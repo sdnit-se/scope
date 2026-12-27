@@ -1,0 +1,32 @@
+namespace scope
+
+test "what was seen covers the fallback for the second reader and the list itself" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, people) = listed_people(by, ["first@acme.example", "last@acme.example"])?
+            let other = new_id()
+            wrote(by, [Change.make("list", other, [to("name", "News")]), on_the_list(other, people[0]), on_the_list(other, people[1])])?
+            let field = r#"{"t":"field","field":"firstName","fallback":"friend","marks":{"bold":false,"italic":false}}"#
+            let part = "{\"id\":\"h\",\"type\":\"heading\",\"level\":1,\"text\":[$field]}"
+            let draft = mail_to(by, list, "business", part)?
+            let seen = at(looked(by, draft)?, "seen")
+            let other_sender = scope.mailings.WriteMailing { draft, from: "olga@example.test", seen }
+            assert refusal(by, "mailing.write", other_sender).contains("sender changed")
+            let words = mail_of(part)
+            let changes = [
+                ("subject", to("content", as_json(words.replace("|du", "|other"))?)),
+                ("template", to("content", as_json(words.replace("|du", "|other").replace("friend", "stranger"))?)),
+                ("list", to("list", other)),
+            ]
+            for (what, change) in changes {
+                let seen = at(looked(by, draft)?, "seen")
+                wrote(by, [Change.to("draft", draft, [change.clone()])])?
+                let late = refusal(by, "mailing.write", scope.mailings.WriteMailing { draft, from: "hello@example.test", seen })
+                std.test.assert_msg(late.starts_with("moved:") && late.contains(what), late)
+            }
+            assert all_done()? == 0 && mail_out()?.is_empty()
+        }
+    }
+}

@@ -39,8 +39,18 @@
 
   let now = $state.raw<{ open?: 'asking' | 'moving'; busy?: boolean; tone?: 'danger' | 'success'; said?: string }>({});
 
+  let requested = 0;
+
   async function count() {
-    found = await look(id);
+    const mine = ++requested;
+    const result = await look(id, undefined, form.from || undefined);
+    if (mine === requested) found = result;
+  }
+
+  function chooseSender(address: string) {
+    form.from = address;
+    found = undefined;
+    void count();
   }
 
   // The month in which it goes may stand in it, so another day can give another email.
@@ -260,7 +270,7 @@
         {#if from}
           <div class="prop">
             <dt class="prop-label">{t('From')}</dt>
-            <dd class="prop-control">{#if senders.length > 1}<MenuButton label={t('From')} options={senders} value={from.value} onchange={(next) => (form.from = next)} />{:else}<span class="one-line">{sender}</span>{/if}</dd>
+            <dd class="prop-control">{#if senders.length > 1}<MenuButton label={t('From')} options={senders} value={from.value} onchange={chooseSender} />{:else}<span class="one-line">{sender}</span>{/if}</dd>
           </div>
         {/if}
         <div class="prop"><dt class="prop-label">{t('Subject')}</dt><dd class="prop-control"><span class="one-line">{subject}</span></dd></div>

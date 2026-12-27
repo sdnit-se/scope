@@ -72,9 +72,13 @@ priv fn subject_of(c: Content, values: scope.designer.Values) -> str {
 
 // ── Looking ──
 
-@derive(Copy, std.Json, scope.Ts)
+@derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct LookMailing { pub draft: scope.Id }
+pub struct LookMailing {
+    pub draft: scope.Id,
+    /// The chosen sender, or the first in the list when left out.
+    @std.Json(omit_empty) pub from: Option<str> = .None,
+}
 
 @derive(std.Json, scope.Ts)
 pub struct Look {
@@ -112,9 +116,7 @@ priv struct Found { look: Look, content: Content, ours: bool, to: Vec<scope.audi
 priv struct Chosen { list: Option<scope.Id>, live: bool }
 
 priv fn look(ask: LookMailing) -> Look needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let look = found_for(ask.draft)?.look
-    look.seen = "${scope.seconds_of(scope.moment())}.${look.seen}"
-    look
+    found_for(ask.draft, ask.from)?.look
 }
 
 priv fn chosen(draft: scope.Id) -> Chosen needs { scope.Records } fails { scope.Refusal } {
@@ -134,7 +136,7 @@ priv fn may_see(kind: str, id: scope.Id, why: str) needs { scope.Records } fails
     if found.is_empty() { fail scope.Refusal { record: .Some(id), ..scope.Refusal.new(.Unknown, why) } }
 }
 
-priv fn found_for(draft: scope.Id) -> Found needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn found_for(draft: scope.Id, from: Option<str> = .None) -> Found needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let (now, who, month) = (chosen(draft)?, me()?, month_of(scope.moment())?)
     let content = Content { mail: scope.designer.whole(draft)?, brand: scope.designer.brand()? }
     let found = Found {
@@ -159,13 +161,49 @@ priv fn found_for(draft: scope.Id) -> Found needs { scope.Records, scope.Vault }
         let first: view scope.audience.Somebody = found.to[0]
         found.look.first = .Some(First { name: first.name.clone(), email: (first.email ?? "").clone(), values })
     }
-    found.look.stops = in_the_way(found, now.live, made.html)?
-    // Only the first one's mail is shown, and whoever presses sends to the address that each of them has now.
-    let receivers = ["${one.id} ${(one.email ?? "").lower()}" for one in found.to]
-    receivers.sort()
-    let stands_for = "${std.text.join(receivers, " ")} ${found.content.mail.ground ?? ""} ${made.html}"
-    found.look.seen = std.enc.hex_str(scope.Vault.sign("seen: $stands_for"))
+    let pictures = scope.letters.pictures_of(made.html)?
+    found.look.stops = in_the_way(found, now.live, pictures)?
+    let sender: Option<scope.letters.Sender> = if from is .Some(address) {
+        .Some(chosen_sender(found.look.senders, address)?)
+    } else { found.look.senders.get_cloned(0) }
+    found.look.seen = seen(draft, found, pictures, sender)
     found
+}
+
+/// Keep the parts separate to say what changed, and sign them together with the time so two previews cannot be mixed.
+priv const PARTS: Vec<str> = ["draft", "subject", "pictures", "template", "sender", "list", "recipients", "month", "mailing settings"]
+
+priv fn stamp<T: std.Json>(value: T) -> str needs { scope.Vault } {
+    std.enc.base64_str(scope.Vault.sign("mailing part: ${std.json.encode(value)}"), .UrlNoPad)
+}
+
+priv fn seen(draft: scope.Id, found: Found, pictures: Vec<scope.letters.Picture>, sender: Option<scope.letters.Sender>)
+    -> str needs { scope.Records, scope.Vault }
+{
+    let parts: Vec<str> = [
+        stamp(draft), stamp(found.content.mail.content.subject), stamp(pictures), stamp(found.content),
+        stamp(sender), stamp("${std.json.encode(found.look.list)} ${found.look.name}"),
+        stamp(found.to), stamp(found.month), stamp("${found.ours} ${scope.Records.address()}"),
+    ]
+    let together = "${scope.seconds_of(scope.moment())}.${std.text.join(parts, ".")}"
+    "$together.${stamp(together)}"
+}
+
+priv fn changed(why: str) -> scope.Refusal {
+    scope.Refusal { code: .Moved, ..scope.Refusal.on("seen", "$why, so look again before sending.") }
+}
+
+priv fn still_same(before: str, now: str) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let (old, current) = (before.split("."), now.split("."))
+    let last = PARTS.len() + 1
+    if old.len() != last + 1 || old[last] != stamp(std.text.join(old.slice(0, last), ".")) {
+        fail changed("This preview is no longer valid")
+    }
+    let (when, today) = (std.num.parse_i64(old[0]) ?? 0, scope.seconds_of(scope.moment()))
+    if when > today || when < today - SEEN_FOR { fail changed("This preview has expired") }
+    for i in 0..PARTS.len() {
+        if old[i + 1] != current[i + 1] { fail changed("The ${PARTS[i]} changed") }
+    }
 }
 
 /// Who of those on the list gets it, and why each of the others does not.
@@ -194,14 +232,14 @@ priv fn who_gets_it(
     f.look.gets = f.to.len()
 }
 
-priv fn in_the_way(f: Found, live: bool, page: str) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
+priv fn in_the_way(f: Found, live: bool, pictures: Vec<scope.letters.Picture>) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
     let out: Vec<str> = []
     if !f.ours && !scope.Records.may("mailing.customers") { out.push("customers") }
     if mode()? == "off" { out.push("off") }
     if live { out.push("under_way") }
     if f.look.senders.is_empty() { out.push("no_sender") }
     if f.content.mail.content.subject.trim().is_empty() { out.push("no_subject") }
-    if scope.letters.is_heavy(scope.letters.pictures_of(page)?)? { out.push("heavy") }
+    if scope.letters.is_heavy(pictures)? { out.push("heavy") }
     out
 }
 
@@ -237,13 +275,8 @@ pub struct Mailing { pub mailing: scope.Id }
 priv const SEEN_FOR: i64 = 900
 
 priv fn write_mailing(ask: WriteMailing) -> Mailing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let found = found_for(ask.draft)?
-    let two = ask.seen.split_once(".") catch { NotFound => fail scope.Refusal.on("seen", "Look at the mailing first.") }
-    let when = std.num.parse_i64(two.before) ?? 0
-    if two.after != found.look.seen || when + SEEN_FOR < scope.seconds_of(scope.moment()) {
-        let why = "Something has changed since you looked. Look again before you send."
-        fail scope.Refusal { code: .Moved, ..scope.Refusal.on("seen", why) }
-    }
+    let found = found_for(ask.draft, .Some(ask.from.clone()))?
+    still_same(ask.seen, found.look.seen)?
     for stop in found.look.stops {
         fail scope.Refusal.new(if stop == "customers" { .Forbidden } else { .Invalid }, said_of(stop))
     }

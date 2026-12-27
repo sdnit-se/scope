@@ -286,8 +286,8 @@ type Stop = 'only_tests' | 'customers' | 'off' | 'under_way' | 'no_sender' | 'no
 export const stopsIn = ({ only_tests, stops }: Looked) => [...(typeof only_tests === 'number' ? ['only_tests'] : []), ...stops] as Stop[];
 
 /** Who would get a mail now. With `set`, after choosing the list or the kind of mailing. */
-export const look = (id: Id, set?: { list: Id } | { ground: Ground }): Promise<Outcome<Looked>> =>
-  tried(scope.call([...(set ? [{ do: 'change', with: { changes: [{ kind: 'draft', id, set }] } }] : []), { do: 'mailing.look', with: { draft: id } }]).then(({ answers }) => answers.at(-1)));
+export const look = (id: Id, set?: { list: Id } | { ground: Ground }, from?: string): Promise<Outcome<Looked>> =>
+  tried(scope.call([...(set ? [{ do: 'change', with: { changes: [{ kind: 'draft', id, set }] } }] : []), { do: 'mailing.look', with: { draft: id, from } }]).then(({ answers }) => answers.at(-1)));
 
 export type List = { id: Id; name: string; view: boolean; byHand: boolean; people: number | undefined; at: string };
 
