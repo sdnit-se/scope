@@ -161,6 +161,7 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
 | `./start company -- screens/books.ts` | a year of invented bookkeeping, notes and mail, so that customers stand under every heading |
 | `./start company -- screens/letters.ts` | mail to many: a design, mails that are written, one that waits and six that went |
+| `./start company -- screens/mailed.ts` | presses a mailing through as its owner does, and counts the letters that the pretended outside took |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `screens/play` | builds the release, makes a fresh company with the books filled in, and plays through all the screens with axe. It takes its own ports and leaves an open company alone |
 | `screens/play --built` | the same with the release already in `screens/dist`. Give the names of parts to play those alone, as in `screens/play --built record halves` |
