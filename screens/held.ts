@@ -6,11 +6,11 @@ import assert from 'node:assert/strict'
 
 const control = process.env.CONTROL
 assert(process.env.SCREENS_TRIAL === '1' && control?.startsWith('http://localhost:') && at.startsWith('http://localhost:'))
-const timer = ends_by(110)
+const timer = ends_by(160)
 const browser = await starts()
 try {
-  for (const way of ['Team', 'Mine', 'Withdraw', 'Reload']) {
-    const mine = way === 'Mine'
+  for (const way of ['Newer', 'Team', 'Mine', 'Withdraw', 'Reload']) {
+    const mine = way === 'Mine', newer = way === 'Newer', eva = 'eva@kund.example.test'
     const context = await colleague(browser), page = await context.newPage()
     page.setDefaultTimeout(7500)
     const act = async (name: string, input = {}) => {
@@ -20,7 +20,7 @@ try {
     }
     const { senders } = await act('reply.senders')
     assert(senders[0].own && !senders[1].own)
-    const sender = senders[1].address, subject = `Weekend ${way}`, body = 'Ready at noon'
+    const sender = senders[newer ? 0 : 1].address, subject = `Weekend ${way}`, body = 'Ready at noon'
     const kim = 'kim@kund.example.test', bo = 'bo@kund.example.test', id = crypto.randomUUID()
     const raw = `From: Kim Lund <${kim}>\r\nTo: info@scope.example.test\r\nCc: Bo <${bo}>\r\nSubject: ${subject}\r\nMessage-ID: <${id}@kund.example.test>\r\nDate: Thu, 24 Dec 2026 10:00:00 +0100\r\n\r\nWeekend?\r\n`
     assert((await page.request.post(control + '/resend/arrive', { data: { raw, to: ['ch_0123456789ab@in.example.test'] } })).ok())
@@ -32,9 +32,11 @@ try {
     }
     assert(thread)
     const file = crypto.randomUUID(), name = 'Estimate.txt', bytes = Buffer.from('Meet me by the lake on ' + way)
-    await act('change', { changes: [{ kind: 'file', id: file, make: true, set: { name } }] })
-    assert((await page.request.post(at + '/file/' + file + '/0', { data: bytes })).ok())
-    await act('file.done', { id: file, on: thread, size: bytes.length, picture: false })
+    if (!newer) {
+      await act('change', { changes: [{ kind: 'file', id: file, make: true, set: { name } }] })
+      assert((await page.request.post(at + '/file/' + file + '/0', { data: bytes })).ok())
+      await act('file.done', { id: file, on: thread, size: bytes.length, picture: false })
+    }
     let stop = way === 'Reload' || way === 'Withdraw', stopped = '', checked = false
     const letters = async () => (await page.request.get(control + '/letters')).json() as Promise<{ raw: string; to: string[] }[]>
     const before = (await letters()).length
@@ -56,17 +58,25 @@ try {
       const said = await answer.json().catch(() => undefined)
       if (!said) return
       steps.forEach((one: { with?: { kind?: string }; do: string }, i: number) => {
-        if (one.with?.kind === 'file') said.answers[i].rows.unshift({ id: file, name, on: { id }, type: 'text/plain' })
+        if (!newer && one.with?.kind === 'file') said.answers[i].rows.unshift({ id: file, name, on: { id }, type: 'text/plain' })
         if (one.do === 'screens.sends') said.answers[i].sends = true
         if (one.do === 'inbox' && mine) said.answers[i].items.unshift({ what: 'reply:' + id, kind: 'reply', id, title: 'Held', about: 'Kim', state: 'Open', late: false, facts: '', read: false, dismissed: false })
-        if (one.with?.kind === 'reply') said.answers[i].rows.unshift({ id, thread: { id: thread }, recipient: kim, state: 'held', body, sender, copies: [bo], made_at: '2026-12-27T09:00:00Z' })
+        if (!newer && one.with?.kind === 'reply') said.answers[i].rows.unshift({ id, thread: { id: thread }, recipient: kim, state: 'held', body, sender, copies: [bo], made_at: '2026-12-27T09:00:00Z' })
       })
       await route.fulfill({ json: said }).catch(() => {})
     })
     await page.goto(at + '/today/' + (mine ? 'reply%3A' + id : 'thread%3A' + thread + '?tray=team'))
     const again = page.getByRole('button', { name: 'Send again', exact: true })
     try {
-      if (!mine) await again.click()
+      if (newer) {
+        await page.getByRole('button', { name: 'Reply all', exact: true }).click()
+        await page.getByRole('textbox', { name: 'Write a reply' }).fill(body)
+        const second = raw.replace('Bo <' + bo + '>', 'Eva <' + eva + '>')
+          .replace('Message-ID: ', 'Message-ID: <' + crypto.randomUUID() + '@kund.example.test>\r\nIn-Reply-To: ')
+          .replace('Weekend?', 'Are we still on for Sunday?').replace('10:00:00', '10:30:00')
+        assert((await page.request.post(control + '/resend/arrive', { data: { raw: second, to: ['ch_0123456789ab@in.example.test'] } })).ok())
+        await page.getByText(/wrote again while you were writing/).waitFor({ timeout: 15000 })
+      } else if (!mine) await again.click()
       const send = page.getByRole('button', { name: 'Send', exact: true })
       await send.click()
       if (way === 'Withdraw' || way === 'Reload') {
@@ -85,7 +95,12 @@ try {
       assert.equal(sent.length, before + 1)
       const letter = sent[before]!
       const from = letter.raw.split(/\r?\n/).find((line) => /^From:/i.test(line))
-      console.log(way, from, letter.to, name)
+      console.log(way, from, letter.to, newer ? '' : name)
+      if (newer) {
+        assert(letter.to.includes(eva) && letter.to.includes(kim) && !letter.to.includes(bo))
+        await context.close()
+        continue
+      }
       assert(letter.raw.includes(name) && letter.raw.replaceAll(/\s/g, '').includes(bytes.toString('base64')))
       assert(from?.includes(sender) && !from.includes(senders[0].address))
       assert(letter.to.includes(bo) && letter.to.includes(kim))

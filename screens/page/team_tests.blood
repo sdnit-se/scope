@@ -133,7 +133,7 @@ test "only the quote added to the review folds, and an identical reply address i
     p.waits(450)
     let preview = "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answers_go_to\":\"seller@example.test\",\"subject\":\"Re: A quote\",\"text\":\"Yes\\n\\nDen fredag\\n> My own example\\n\\n—\\nSara\\n\\nDen 27 december skrev Kim:\\n> The quote from Kim\",\"html\":\"\",\"files\":[]}"
     let _ = looked_at(mut p, preview)?
-    assert !p.shows("Answers go to") && p.shows("My own example") && p.shows("—") && !p.shows("The quote from Kim")
+    assert !p.shows("Answers go to") && p.holds("Write a reply").contains("My own example") && p.shows("—") && !p.shows("The quote from Kim")
     let before = p.sent.len()
     p.press("Show quoted reply")
     assert p.shows("The quote from Kim") && p.sent.len() == before
@@ -377,11 +377,9 @@ test "Mine opens an unsent reply directly on the conversation with its draft and
     p.press("kim@example.test, It could not leave within an hour.")
     p.settles()
     assert p.shows("What about weekends?") && p.holds("Write a reply") == "Sunday at noon"
+    p.waits(450)
     assert p.sent.any({ q => q.contains("\"also\":[\"dee@example.test\"]") && q.contains("\"preview\":true") })
     assert p.shows("From info@example.test") && p.shows("Estimate.pdf") && !p.sent.any({ q => q.contains("\"expect\":") })
-    p.types("Write a reply", "")
-    p.waits(500)
-    assert p.holds("Write a reply").is_empty()
     p.types("Write a reply", "Monday at noon")
     p.waits(450)
     let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
@@ -603,6 +601,73 @@ test "Team starts Send again with the original address, copies and enclosures" {
     let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let reply = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
     assert preview.preview && reply.from == "info@example.test" && reply.also == ["dee@example.test"] && reply.files == [scope.Id.parse(C)?]
+}
+
+test "a file can be removed and clearing a held answer resets the whole letter" {
+    let p = team_trial()
+    p.press("Team 2")
+    p.press("Kim, Weekends?")
+    p.settles()
+    p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"sender\":\"info@example.test\",\"copies\":[\"dee@example.test\"],\"state\":\"held\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
+    p.becomes("file", "[{\"id\":\"$C\",\"name\":\"Estimate.pdf\",\"on\":{\"id\":\"$B\"},\"type\":\"application/pdf\"}]")
+    p.press("Send again")
+    p.press("Remove Estimate.pdf")
+    p.waits(450)
+    let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let reply = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
+    assert reply.files.is_empty() && reply.also == ["dee@example.test"] && reply.from == "info@example.test"
+    p.types("Write a reply", "")
+    p.press("Send again")
+    assert p.shows("Estimate.pdf")
+    p.types("Write a reply", "")
+    p.hits("j")
+    p.settles()
+    p.hits("k")
+    p.settles()
+    p.types("Write a reply", "New answer")
+    p.waits(450)
+    let fresh = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let next = std.json.decode<scope.mailbox.WriteReply>(fresh.steps[0].input)?
+    assert next.from == "seller@example.test" && next.also.is_empty() && next.files.is_empty()
+}
+
+test "a note awaiting its receipt and the next reply both survive refusal and restart" {
+    let p = team_trial("replied")
+    p.happens(web.Happened { what: "go", text: "/today/thread%3A$A?tray=archive" })
+    p.settles()
+    p.types("Write one more thing", "For a note")
+    p.refuses("No note.")
+    p.press("Keep as note")
+    p.types("Write one more thing", "Another answer")
+    let kept = p.kept.clone()
+    p.settles()
+    let both = "For a note\n\nAnother answer"
+    assert p.holds("Write a reply") == both
+    let again = team_trial("replied", "", true, web.Begins { kept })
+    again.happens(web.Happened { what: "go", text: "/today/thread%3A$A?tray=archive" })
+    again.settles()
+    assert again.holds("Write a reply") == both
+}
+
+test "Reply all follows the latest people and an incoming message invalidates a review" {
+    let p = team_trial()
+    let first = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_name\":\"Kim\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Bo\",\"address\":\"bo@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"Weekends?\",\"direction\":\"received\"}"
+    p.becomes("message", "[$first]")
+    p.press("Team 2")
+    p.press("Kim, Weekends?")
+    p.settles()
+    p.press("Reply all")
+    p.types("Write a reply", "Sunday at noon")
+    p.waits(450)
+    let _ = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[{\"name\":\"Bo\",\"address\":\"bo@example.test\"}],\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Sunday at noon\",\"html\":\"\",\"files\":[]}")?
+    assert p.has("send checked reply")
+    let second = first.replace("$C", "$B").replace("Bo", "Eva").replace("bo@", "eva@").replace("09:00", "09:30")
+    p.becomes("message", "[$second,$first]")
+    assert p.shows("Kim wrote again while you were writing.") && !p.has("send checked reply")
+    p.waits(450)
+    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let reply = std.json.decode<scope.mailbox.WriteReply>(call.steps[0].input)?
+    assert call.preview && reply.also == ["eva@example.test"] && !p.sent.any({ q => q.contains("\"expect\":") })
 }
 
 test "Undo after a send stops before an earlier change" {

@@ -122,6 +122,17 @@ const clocks = async () => {
   }))
 }
 
+const finding = async (page: Page, selector: string, name: string) => {
+  const list = await page.waitForSelector(selector), find = page.getByRole('textbox', { name, exact: true })
+  const before = await list.evaluate((node) => { node.scrollTop = 320; return node.scrollTop })
+  await painted(page)
+  await find.fill('a'); await page.waitForURL(/words=a/); await painted(page)
+  is(`${name} begins with the first hit in the same list`, await list.evaluate((node) => node.isConnected && node.scrollTop === 0 && node.scrollHeight > node.clientHeight))
+  await find.fill('no such task'); await page.waitForURL(/words=no/)
+  await find.clear(); await painted(page)
+  is(`clearing ${name} gives the old place back`, before > 0 && await list.evaluate((node) => node.isConnected && node.scrollTop) === before)
+}
+
 /** Mail to many: the list, and one that was sent. The company has some after `letters.ts`, and there is nothing to try here before that. */
 const mailings = async () => {
   const mine = await colleague(browser, { width: 950 }), page = await mine.newPage()
@@ -169,6 +180,11 @@ const today = async () => {
     })
     is('the assignee receives k even before the browser reports the close', await picker.inputValue() === 'k' && page.url() === here)
     await page.keyboard.press('Escape')
+  })
+  await tells(page, 'finding something in Today', async () => {
+    await page.goto(at + '/today')
+    await page.waitForSelector('.today-row')
+    await finding(page, '.today-waiting', 'Find')
   })
   await close(page.context())
 }
@@ -326,6 +342,7 @@ const conversations = async () => {
 
 const desk = async () => {
   const page = await opens('/customers?view=all')
+  await tells(page, 'finding a customer', () => finding(page, '[role=grid]', 'Filter'))
   await tells(page, 'an agent', async () => {
     await page.evaluate(() => { (globalThis as any).scope.say({ Filter: { words: 'granlunda' } }) })
     is('an agent says what a hand would, and can read the state', (await rows(page)).every((one) => /Granlunda/.test(one!)) && (await page.evaluate(() => (globalThis as any).scope.state().address)) === '/customers?view=all&words=granlunda')
@@ -519,6 +536,12 @@ const values = async () => {
   await tells(page, 'a value by keyboard', async () => {
     await value(page, 'Type of customer').focus(); await page.keyboard.press('Tab')
     is(`Tab goes from one value to the next (${await active()})`, /^City/.test((await active())!))
+    await page.keyboard.type('Nora')
+    await page.keyboard.press('Tab')
+    await value(page, 'Domain name').focus()
+    await page.keyboard.type('berg.test')
+    is('letters just after Tab go to the next value', await page.getByRole('textbox', { name: 'Domain name' }).inputValue() === 'berg.test')
+    await page.keyboard.press('Escape')
     await value(page, 'Account owner').focus(); await page.keyboard.type('ker'); await page.waitForSelector('[role=option]')
     is(`letters begin to look for a colleague (${await page.getByRole('combobox').inputValue()})`, (await page.getByRole('combobox').inputValue()) === 'ker' && (await page.locator('[role=option]').allInnerTexts()).join().includes('Kerstin'))
     await reads(page, 'a picker')
@@ -1265,6 +1288,27 @@ const settings = async () => {
     await admin.getByRole('link', { name: 'Connections' }).click(); await admin.getByRole('group', { name: 'Mail server' }).waitFor()
     is('no secret is shown', !(await admin.innerText('main')).includes('"') && (await admin.getByRole('group', { name: 'Mail server' }).innerText()).includes('Filled in'))
     await reads(admin, 'the connections')
+  })
+  await tells(admin, 'colleagues and roles', async () => {
+    await admin.goto(`${at}/colleagues`); await admin.getByText('Kerstin Kollega').click()
+    await admin.getByText(/Somebody takes over \d+ customers/).waitFor()
+    await reads(admin, 'a colleague')
+    const reader = admin.getByRole('switch', { name: 'Read confidential notes about candidates' }), was = await reader.getAttribute('aria-checked')
+    await reader.click(); await admin.getByText(was === 'true' ? 'The role is taken away.' : 'The role is given.').waitFor()
+    is('a switch holds at once', (await reader.getAttribute('aria-checked')) !== was)
+    await admin.getByRole('button', { name: 'Undo' }).first().click(); await admin.getByText('Undone.').waitFor()
+    await admin.waitForFunction((was) => document.querySelector('aside [role=switch]')?.getAttribute('aria-checked') === was, was)
+    is('and is taken back', true)
+    await admin.goto(`${at}/colleagues/new`); await admin.getByRole('textbox', { name: /e-mail addresses/ }).fill(`new.${Date.now()}@aspvik.example`)
+    await admin.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('button', { name: 'Invite', exact: true }).last().click()
+    await admin.getByText('The invitation is on its way.').waitFor()
+    await admin.waitForURL(/view=invited/); await admin.locator('aside').getByRole('button', { name: 'Close' }).click(); await admin.getByText('Send again').first().waitFor()
+    await reads(admin, 'who is invited')
+    const many = await admin.getByRole('button', { name: 'Withdraw' }).count()
+    await admin.getByRole('button', { name: 'Withdraw' }).first().click(); await admin.getByText('The invitation is withdrawn.').waitFor()
+    is('an invitation is withdrawn', (await admin.getByRole('button', { name: 'Withdraw' }).count()) === many - 1)
+    await admin.goto(`${at}/roles`); await admin.getByRole('gridcell', { name: 'Seller' }).click(); await admin.getByText('Merge records that are the same').waitFor()
+    await reads(admin, 'a role')
   })
   await Promise.all([close(seller.context()), close(admin.context())])
 }
