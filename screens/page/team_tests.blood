@@ -50,6 +50,24 @@ test "Send before the pause or during a slow preview sends once when the exact a
     }
 }
 
+test "leaving before a preview reports the cancellation with a way back to that draft" {
+    for way in ["go", "back", "close"] {
+        let p = quick_answer()
+        let here = p.address().clone()
+        p.press("Send")
+        let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let .Some(id) = call.id else { assert false; return }
+        if way == "close" { p.press("Close") }
+        else { p.happens(web.Happened { what: way.clone(), text: "/today" }) }
+        assert p.address() != here && p.shows("Not sent. Your draft is still here.")
+        p.happens(web.Happened { what: "came", text: "preview:$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$QUICK_REPLY],\"seen\":\"reviewed\"}")
+        p.press("Back to draft")
+        p.settles()
+        assert p.address() == here && p.holds("Write a reply") == "Yes"
+        assert !p.sent.any({ q => q.contains("\"expect\":") })
+    }
+}
+
 test "a warning, expired press, lost line or leaving the page cannot send a late preview" {
     for why in ["changed", "timeout", "down", "gone", "leave"] {
         let p = quick_answer()
