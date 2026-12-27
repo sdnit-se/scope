@@ -7,7 +7,7 @@ fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, be
     let owner = field("owner", "Assignee", "link", ",\"links\":\"member\"")
     let later = field("until", "Set aside until", "time")
     let kinds = "[{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"reply\",\"words\":\"Replies\",\"label\":\"recipient\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"subject\",\"may\":[\"see\",\"change\"],\"fields\":[$owner,$later]}]"
-    let one = "{\"id\":\"$A\",\"who\":\"Kim\",\"state\":\"$state\",\"subject\":\"A quote\",\"words\":\"Weekends?\",\"latest\":\"2026-12-27T09:00:00Z\"}"
+    let one = "{\"id\":\"$A\",\"who\":\"Kim\",\"address\":\"kim@example.test\",\"state\":\"$state\",\"subject\":\"A quote\",\"words\":\"Weekends?\",\"latest\":\"2026-12-27T09:00:00Z\"}"
     let two = "{\"id\":\"$B\",\"who\":\"Bo\",\"state\":\"needs_reply\",\"subject\":\"Meeting\",\"words\":\"Friday?\",\"latest\":\"2026-12-26T09:00:00Z\"}"
     let message = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\",\"quoted\":\"Older words\"}"
     let replies = if state != "unsure" { "[]" } else { "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"recipient\":\"kim@example.test\",\"state\":\"unsure\",\"body\":\"Our answer\",\"made_at\":\"2026-12-27T10:00:00Z\"}]" }
@@ -25,12 +25,73 @@ fn looked_at(mut p: web.Trial, answer: str) -> str fails { std.json.Bad } {
     "$id"
 }
 
+const QUICK_REPLY: str = r#"{"reply":"00000000-0000-4000-8000-00000000000b","from":{"name":"Sara","address":"seller@example.test"},"to":{"name":"Kim","address":"kim@example.test"},"also":[],"answers_go_to":"","subject":"Re: A quote","text":"Yes","html":"","files":[]}"#
+
+fn quick_answer() -> web.Trial needs { std.test.Asserts } {
+    let p = team_trial()
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    p.types("Write a reply", "Yes")
+    p
+}
+
+test "Send before the pause or during a slow preview sends once when the exact answer comes" {
+    for slow in [false, true] {
+        let p = quick_answer()
+        if slow { p.waits(450); p.press("Send") }
+        else { p.hits_in("Write a reply", "Mod+Enter"); p.hits_in("Write a reply", "Mod+Enter") }
+        assert p.shows("Sending…") && p.sent.filter({ q => q.contains("reply.write") }).len() == 1
+        assert p.holds("Write a reply") == "Yes" && p.has_attr("readonly", "readonly")
+        p.waits(3500)
+        assert !p.sent.any({ q => q.contains("\"expect\":") })
+        let id = looked_at(mut p, QUICK_REPLY)?
+        let writes = p.sent.filter({ q => q.contains("\"expect\":") })
+        assert writes.len() == 1 && writes[0].contains(id) && writes[0].contains("\"text\":\"Yes\"")
+    }
+}
+
+test "leaving before a preview reports the cancellation with a way back to that draft" {
+    for way in ["go", "back", "close"] {
+        let p = quick_answer()
+        let here = p.address().clone()
+        p.press("Send")
+        let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let .Some(id) = call.id else { assert false; return }
+        if way == "close" { p.press("Close") }
+        else { p.happens(web.Happened { what: way.clone(), text: "/today" }) }
+        assert p.address() != here && p.shows("Not sent. Your draft is still here.")
+        p.happens(web.Happened { what: "came", text: "preview:$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$QUICK_REPLY],\"seen\":\"reviewed\"}")
+        p.press("Back to draft")
+        p.settles()
+        assert p.address() == here && p.holds("Write a reply") == "Yes"
+        assert !p.sent.any({ q => q.contains("\"expect\":") })
+    }
+}
+
+test "a warning, expired press, lost line or leaving the page cannot send a late preview" {
+    for why in ["changed", "timeout", "down", "gone", "leave"] {
+        let p = quick_answer()
+        p.press("Send")
+        let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let .Some(id) = call.id else { assert false; return }
+        if why == "timeout" { p.waits(10000) }
+        if why == "down" || why == "gone" { p.happens(web.Happened { what: why.clone() }) }
+        if why == "leave" { p.hits("j"); p.settles(); p.hits("k"); p.settles() }
+        let answer = if why == "changed" { QUICK_REPLY.replace("kim@", "bo@") } else { QUICK_REPLY.clone() }
+        p.happens(web.Happened { what: "came", text: "preview:$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$answer],\"seen\":\"reviewed\",\"at\":\"2026-12-27T09:00:00Z\"}")
+        assert !p.sent.any({ q => q.contains("\"expect\":") }) && p.holds("Write a reply") == "Yes"
+        if why == "changed" { assert p.shows("bo@example.test") }
+        if why is "timeout" | "down" { assert p.shows("Not sent. Your draft is still here.") }
+    }
+}
+
 test "Team keeps each draft on its conversation and sends only the reviewed reply" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
-    assert p.shows("What about weekends?") && !p.shows("Older words") && !p.shows("Send reply")
+    assert p.shows("What about weekends?") && !p.shows("Older words") && !p.has("send checked reply")
     p.press("Show earlier text")
     assert p.shows("Older words")
     p.types("Write a reply", "Yes")
@@ -42,18 +103,18 @@ test "Team keeps each draft on its conversation and sends only the reviewed repl
     p.hits("k")
     p.settles()
     assert p.holds("Write a reply") == "Yes"
-    p.press("Review reply")
+    p.waits(450)
     let before = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
-    assert before.preview && before.steps[0].name == "reply.write" && !p.shows("Send reply")
+    assert before.preview && before.steps[0].name == "reply.write" && !p.has("send checked reply")
     let preview = "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Yes, signed by Sara\",\"html\":\"\",\"files\":[]}"
     let _ = looked_at(mut p, preview)?
-    assert p.shows("Yes, signed by Sara") && p.shows("Send reply")
-    p.press("Edit")
+    assert p.shows("Yes, signed by Sara") && p.has("send checked reply")
+
     p.types("Write a reply", "Yes, on Sunday")
-    assert !p.shows("Send reply")
-    p.press("Review reply")
-    let id = looked_at(mut p, preview.replace("Yes,", "Yes, on Sunday,"))?
-    p.press("Send reply")
+    assert !p.has("send checked reply")
+    p.waits(450)
+    let id = looked_at(mut p, preview.replace("Yes, signed by Sara", "Yes, on Sunday\\n\\nSara"))?
+    p.hits_in("Write a reply", "Mod+Enter")
     let confirmed = p.sent.filter({ call => call.contains("\"expect\":") })
     assert confirmed.len() == 1
     let sent = std.json.decode<scope.Call>(confirmed[0])?
@@ -61,8 +122,8 @@ test "Team keeps each draft on its conversation and sends only the reviewed repl
     assert p.address().contains(A)
     p.happens(web.Happened { what: "came", text: id, status: 409 }, "{\"code\":\"moved\",\"sentence\":\"Someone answered first.\"}")
     assert p.shows("Someone answered first.")
-    p.press("Kim, Weekends?")
-    assert p.holds("Write a reply") == "Yes, on Sunday" && !p.shows("Send reply")
+    p.press("Kim, A quote")
+    assert p.holds("Write a reply") == "Yes, on Sunday" && !p.has("send checked reply")
     provide { std.sys.Host } { p.with_server()? }
 }
 
@@ -127,13 +188,13 @@ test "a stale Send shows a fresh preview and says why it did not send" {
 test "only the quote added to the review folds, and an identical reply address is not repeated" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     p.types("Write a reply", "Yes\n\nDen fredag\n> My own example")
-    p.press("Review reply")
+    p.waits(450)
     let preview = "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answers_go_to\":\"seller@example.test\",\"subject\":\"Re: A quote\",\"text\":\"Yes\\n\\nDen fredag\\n> My own example\\n\\n—\\nSara\\n\\nDen 27 december skrev Kim:\\n> The quote from Kim\",\"html\":\"\",\"files\":[]}"
     let _ = looked_at(mut p, preview)?
-    assert !p.shows("Answers go to") && p.shows("My own example") && p.shows("—") && !p.shows("The quote from Kim")
+    assert !p.shows("Answers go to") && p.holds("Write a reply").contains("My own example") && p.shows("—") && !p.shows("The quote from Kim")
     let before = p.sent.len()
     p.press("Show quoted reply")
     assert p.shows("The quote from Kim") && p.sent.len() == before
@@ -142,7 +203,7 @@ test "only the quote added to the review folds, and an identical reply address i
 test "the team can assign a conversation, set it aside and bring it back" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     p.press("Assign")
     p.settles()
@@ -159,7 +220,7 @@ test "the team can assign a conversation, set it aside and bring it back" {
     assert !p.shows("Weekends?")
     p.press("Filter")
     p.press("Later")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     assert p.shows("Sara")
     p.press("Move to inbox")
@@ -173,7 +234,7 @@ test "Mine opens an assigned conversation with the next task beside it" {
     let p = team_trial("needs_reply", "$mail,$task")
     p.press("Ida, A quote")
     p.settles()
-    assert p.shows("What about weekends?") && p.shows("Review reply")
+    assert p.shows("What about weekends?") && p.shows("Send")
     assert !p.shows("Older words")
     p.press("Show earlier text")
     assert p.shows("Older words")
@@ -185,7 +246,7 @@ test "Mine opens an assigned conversation with the next task beside it" {
 
 fn preview_for_kim(mut p: web.Trial) -> str needs { std.test.Asserts } fails { std.json.Bad } {
     p.types("Write a reply", "Sunday at noon")
-    p.press("Review reply")
+    p.waits(450)
     let preview = "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Sunday at noon\",\"html\":\"\",\"files\":[]}"
     looked_at(mut p, preview)?
 }
@@ -197,7 +258,7 @@ test "in Mine a refused reply comes back even after opening the next unread task
     p.press("Ida, A quote")
     p.settles()
     let id = preview_for_kim(mut p)?
-    p.press("Send reply")
+    p.press("Send")
     p.hits("j")
     assert p.address().contains(B)
     p.happens(web.Happened { what: "came", text: id, status: 409 }, "{\"code\":\"moved\",\"sentence\":\"Someone answered first.\"}")
@@ -211,7 +272,7 @@ test "a stopped or held reply is visibly unsent and Send again goes to review" {
     for state in ["held", "stopped"] {
         let p = team_trial()
         p.press("Shared inbox 2")
-        p.press("Kim, Weekends?")
+        p.press("Kim, A quote")
         p.settles()
         p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"letter\":{\"id\":\"$C\"},\"recipient\":\"kim@example.test\",\"state\":\"$state\",\"held\":\"A newer letter came.\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
         assert p.shows("Not sent") && p.shows("Send again")
@@ -224,50 +285,50 @@ test "a stopped or held reply is visibly unsent and Send again goes to review" {
 test "when somebody answers first my draft stays here for a note or another reply" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     p.types("Write a reply", "Sunday at noon")
     p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"sender\":\"bo@example.test\",\"state\":\"sent\",\"body\":\"Friday instead\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
     p.becomes("thread", "[{\"id\":\"$A\",\"who\":\"Kim\",\"state\":\"replied\",\"subject\":\"A quote\",\"words\":\"Friday instead\",\"latest\":\"2026-12-27T10:00:00Z\"}]")
     assert p.shows("bo@example.test") && p.shows("Keep as note") && p.shows("Discard draft")
-    assert p.holds("Write a reply") == "Sunday at noon" && !p.shows("Send reply")
+    assert p.holds("Write a reply") == "Sunday at noon" && !p.has("send checked reply")
 }
 
 test "a second tab sees a reply on its way and cannot lose the first tab's draft" {
     let p = team_trial()
     let other = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     other.press("Shared inbox 2")
-    other.press("Kim, Weekends?")
+    other.press("Kim, A quote")
     other.settles()
     let id = preview_for_kim(mut p)?
-    p.press("Send reply")
+    p.press("Send")
     let key = "reply $A $ME"
     other.happens(web.Happened { what: "kept", key: key.clone(), text: p.kept.lookup(key) ?? "" })
-    assert !other.shows("Review reply") && !other.shows("Send reply") && other.shows("Sending…")
+    assert !other.shows("Review reply") && !other.has("send checked reply") && other.shows("Sending…")
     p.happens(web.Happened { what: "kept", key, text: "\"\"" })
     p.happens(web.Happened { what: "came", text: id, status: 409 }, "{\"code\":\"moved\",\"sentence\":\"Someone answered first.\"}")
-    if p.address().contains(B) { p.press("Kim, Weekends?") }
+    if p.address().contains(B) { p.press("Kim, A quote") }
     assert p.holds("Write a reply") == "Sunday at noon"
 }
 
 test "the minute belongs to the press and a late reply leaves the draft here" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     let id = preview_for_kim(mut p)?
     p.waits(120_000)
-    p.press("Send reply")
+    p.press("Send")
     let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let .Some(until) = call.until else { assert false; return }
     let when = web.moment(until) ?? web.Moment { ms: 0 }
     let before = web.moment("2026-12-27T09:00:00Z") ?? web.Moment { ms: 0 }
     assert when.ms == before.ms + 180_000 && p.address().contains(A)
     p.happens(web.Happened { what: "came", text: id.clone(), status: 0 })
-    assert p.shows("Not sent yet, trying") && p.shows("Take it back") && !p.shows("Send reply")
+    assert p.shows("Not sent yet, trying") && p.shows("Take it back") && !p.has("send checked reply")
     p.press("Take it back")
     p.waits(6_000)
     let question = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
@@ -279,10 +340,10 @@ test "the minute belongs to the press and a late reply leaves the draft here" {
 test "the next item opens only when Scope acknowledges the reply" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     let id = preview_for_kim(mut p)?
-    p.press("Send reply")
+    p.press("Send")
     assert p.address().contains(A)
     p.happens(web.Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[{}]}")
     assert p.address().contains(B)
@@ -291,13 +352,13 @@ test "the next item opens only when Scope acknowledges the reply" {
 test "when the sending tab closes a second tab can only ask with an expired deadline" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     let id = preview_for_kim(mut p)?
-    p.press("Send reply")
+    p.press("Send")
     let other = team_trial()
     other.press("Shared inbox 2")
-    other.press("Kim, Weekends?")
+    other.press("Kim, A quote")
     other.settles()
     let key = "reply $A $ME"
     other.happens(web.Happened { what: "kept", key: key.clone(), text: p.kept.lookup(key) ?? "" })
@@ -308,23 +369,25 @@ test "when the sending tab closes a second tab can only ask with an expired dead
     assert check.id == first.id && check.until == .Some("1970-01-01T00:00:00Z") && !check.preview
     assert std.json.encode(check.steps) == std.json.encode(first.steps)
     other.happens(web.Happened { what: "came", text: id, status: 409 }, "{\"code\":\"late\",\"sentence\":\"Too late.\"}")
-    assert other.holds("Write a reply") == "Sunday at noon" && !other.shows("Send reply")
+    assert other.holds("Write a reply") == "Sunday at noon" && !other.has("send checked reply")
 }
 
 test "the colleague is named and sending another answer needs its own review" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     let _ = preview_for_kim(mut p)?
     p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"made_by\":{\"id\":\"$C\",\"name\":\"Bo Holm\"},\"sender\":\"shared@example.test\",\"state\":\"sent\",\"body\":\"Friday instead\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
     p.becomes("thread", "[{\"id\":\"$A\",\"who\":\"Kim\",\"state\":\"replied\",\"subject\":\"A quote\",\"words\":\"Friday instead\",\"latest\":\"2026-12-27T10:00:00Z\"}]")
-    assert p.shows("Bo Holm") && !p.shows("Send reply") && p.shows("Review another reply")
-    p.press("Review another reply")
+    assert p.shows("Bo Holm") && !p.has("send checked reply")
+    p.waits(450)
     let next = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
-    assert next.preview && !next.steps[0].input.contains("\"once_more\":true") && !p.shows("Send reply")
+    assert next.preview && !next.steps[0].input.contains("\"once_more\":true") && !p.has("send checked reply")
     let _ = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Sunday at noon\",\"html\":\"\",\"files\":[]}")?
-    p.press("Send another reply")
+    assert !p.has("send checked reply")
+    p.press("Review reply")
+    p.press("Send")
     let sent = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     assert !sent.preview && sent.id == next.id && sent.steps[0].input == next.steps[0].input
 }
@@ -332,7 +395,7 @@ test "the colleague is named and sending another answer needs its own review" {
 test "a reply kept as a note comes back on refusal even outside the list" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     p.types("Write a reply", "Sunday at noon")
     p.becomes("thread", "[{\"id\":\"$A\",\"who\":\"Kim\",\"person\":{\"id\":\"$C\",\"name\":\"Kim\"},\"state\":\"replied\",\"subject\":\"A quote\",\"words\":\"Friday instead\"}]")
@@ -349,22 +412,22 @@ test "only a refusal about once_more offers a fresh review of a second reply" {
     for field in ["", "once_more"] {
         let p = team_trial()
         p.press("Shared inbox 2")
-        p.press("Kim, Weekends?")
+        p.press("Kim, A quote")
         p.settles()
         p.types("Write a reply", "Sunday at noon")
-        p.press("Review reply")
+        p.waits(450)
         let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
         let .Some(id) = call.id else { assert false; return }
         p.happens(web.Happened { what: "came", text: "preview:$id", status: 409 },
             "{\"code\":\"taken\",\"field\":\"$field\",\"sentence\":\"Bo answered this at 10:32.\"}")
-        assert p.shows("Bo answered this at 10:32.") && !p.shows("Send reply") && p.holds("Write a reply") == "Sunday at noon"
+        assert p.shows("Bo answered this at 10:32.") && !p.has("send checked reply") && p.holds("Write a reply") == "Sunday at noon"
         assert p.shows("Review another reply") == (field == "once_more")
         if field.is_empty() { continue }
         p.press("Review another reply")
         let fresh = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
         assert fresh.preview && fresh.id != call.id && fresh.steps[0].input.contains("\"once_more\":true")
         let _ = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answered\":\"Bo answered this at 10:32.\",\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Sunday at noon\",\"html\":\"\",\"files\":[]}")?
-        assert p.shows("Send another reply") && p.shows("Bo answered this at 10:32.")
+        assert p.has("send checked reply") && p.shows("Bo answered this at 10:32.")
     }
 }
 
@@ -377,14 +440,15 @@ test "Mine opens an unsent reply directly on the conversation with its draft and
     p.press("kim@example.test, It could not leave within an hour.")
     p.settles()
     assert p.shows("What about weekends?") && p.holds("Write a reply") == "Sunday at noon"
+    p.waits(450)
     assert p.sent.any({ q => q.contains("\"also\":[\"dee@example.test\"]") && q.contains("\"preview\":true") })
     assert p.shows("From info@example.test") && p.shows("Estimate.pdf") && !p.sent.any({ q => q.contains("\"expect\":") })
     p.types("Write a reply", "Monday at noon")
-    p.press("Review reply")
+    p.waits(450)
     let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     assert preview.preview && preview.steps[0].input.contains("\"files\":[\"$C\"]") && preview.steps[0].input.contains("info@example.test") && preview.steps[0].input.contains("Monday at noon") && preview.steps[0].input.contains("dee@example.test")
     let id = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"info@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Monday at noon\",\"html\":\"\",\"files\":[\"Estimate.pdf\"]}")?
-    p.press("Send again")
+    p.press("Send")
     let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     assert !call.preview && call.id == preview.id && call.steps[0].input == preview.steps[0].input
     // The receipt can arrive before the list without the held item.
@@ -396,12 +460,12 @@ test "Mine opens an unsent reply directly on the conversation with its draft and
 test "sending can be closed while reading, editing, reviewing and recording arrival stay open" {
     let p = team_trial("needs_reply", "", false)
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     let _ = preview_for_kim(mut p)?
-    p.press("Send reply")
+    p.hits_in("Write a reply", "Mod+Enter")
     assert p.shows("Sending from here is not open yet") && !p.sent.any({ q => q.contains("\"expect\":") })
-    p.press("Edit")
+
     assert p.holds("Write a reply") == "Sunday at noon"
     let waiting = team_trial("unsure", "", false)
     waiting.press("Shared inbox 2")
@@ -439,14 +503,14 @@ test "a held addition to an earlier answer stays editable even after Done" {
         p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"held\":\"It could not leave within an hour.\",\"recipient\":\"kim@example.test\",\"sender\":\"seller@example.test\",\"state\":\"held\",\"body\":\"Bring boots.\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
         p.press("kim@example.test, It could not leave within an hour.")
         p.settles()
-        assert p.holds("Write a reply") == "Bring boots." && p.shows("Review another reply")
-        p.press("Review another reply")
+        assert p.holds("Write a reply") == "Bring boots."
+        p.waits(450)
         let look = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
         assert look.preview && !look.steps[0].input.contains("\"once_more\":true") && !look.expect.is_some()
         let .Some(id) = look.id else { assert false; return }
         p.happens(web.Happened { what: "came", text: "preview:$id", status: 409 },
             "{\"code\":\"taken\",\"field\":\"once_more\",\"sentence\":\"You sent the same text at 10:32.\"}")
-        assert p.shows("You sent the same text at 10:32.") && !p.shows("Send another reply")
+        assert p.shows("You sent the same text at 10:32.") && !p.has("send checked reply")
         p.press("Review another reply")
         let fresh = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
         assert fresh.preview && fresh.steps[0].input.contains("\"once_more\":true")
@@ -459,14 +523,14 @@ test "an automatic answer folds and Reply all still uses the customer's message"
     let letter = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\",\"others\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}]}"
     p.becomes("message", "[$notice,$letter]")
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     assert p.shows("What about weekends?") && p.shows("Delivery notice") && !p.shows("Delivery is delayed")
     p.press("Automatic answer · Delivery notice")
     assert p.shows("Delivery is delayed")
     p.press("Reply all")
     p.types("Write a reply", "Yes")
-    p.press("Review reply")
+    p.waits(450)
     let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let reply = std.json.decode<scope.mailbox.WriteReply>(call.steps[0].input)?
     assert call.preview && reply.also.len() == 1 && reply.also[0] == "dee@example.test"
@@ -524,19 +588,21 @@ test "a message can be just a contract, with a large file left outside" {
     p.becomes("message", "[{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"direction\":\"received\",\"left_out\":[\"Site plans.zip\"]}]")
     p.becomes("file", "[{\"id\":\"$B\",\"on\":{\"id\":\"$C\"},\"name\":\"Contract.pdf\",\"type\":\"application/pdf\",\"size\":1200},{\"id\":\"$A\",\"on\":{\"id\":\"$C\"},\"name\":\"Original.eml\",\"type\":\"message/rfc822\"}]")
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
-    assert p.shows("Contract.pdf") && p.shows("Site plans.zip") && p.shows("Download the original")
+    assert p.shows("Contract.pdf") && p.shows("Site plans.zip") && !p.shows("Download the original")
+    p.press("Message options")
+    assert p.shows("Download the original")
     provide { std.sys.Host } { p.with_server()? }
 }
 
 test "a reload asks only about this tab's own receipts and the same member's drafts" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     let id = preview_for_kim(mut p)?
-    p.press("Send reply")
+    p.press("Send")
     let key = "reply $A $ME"
     let kept = p.kept.clone()
     kept.insert("reply $B $ME", "\"A private draft\"")
@@ -544,7 +610,7 @@ test "a reload asks only about this tab's own receipts and the same member's dra
     let begins = web.Begins { kept, checking: [id.clone()] }
     let other = team_trial("needs_reply", "", true, begins, C)
     other.press("Shared inbox 2")
-    other.press("Kim, Weekends?")
+    other.press("Kim, A quote")
     other.settles()
     assert !other.shows("Take it back") && other.holds("Write a reply").is_empty()
     other.hits("j")
@@ -555,7 +621,7 @@ test "a reload asks only about this tab's own receipts and the same member's dra
     assert calls.len() == 1 && calls[0].contains("1970-01-01T00:00:00Z") && calls[0].contains("Sunday at noon")
     assert restores.kept.lookup(key) == .Some("\"\"")
     restores.press("Shared inbox 2")
-    restores.press("Bo, Friday?")
+    restores.press("Bo, Meeting")
     restores.settles()
     assert restores.holds("Write a reply") == "A private draft"
 }
@@ -573,14 +639,14 @@ test "the same send can be taken back from Team after starting in Mine" {
     p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"held\":\"It could not leave within an hour.\",\"recipient\":\"kim@example.test\",\"sender\":\"seller@example.test\",\"state\":\"held\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
     p.press("kim@example.test, It could not leave within an hour.")
     p.settles()
-    p.press("Review reply")
+    p.waits(450)
     let id = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Sunday at noon\",\"html\":\"\",\"files\":[]}")?
-    p.press("Send again")
+    p.press("Send")
     p.loses()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
-    assert p.shows("Take it back") && !p.shows("Send reply")
+    assert p.shows("Take it back") && !p.has("send checked reply")
     p.press("Take it back")
     let check = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     assert check.id == .Some(scope.Id.parse(id)?) && check.until == .Some("1970-01-01T00:00:00Z")
@@ -589,14 +655,14 @@ test "the same send can be taken back from Team after starting in Mine" {
 test "Team starts Send again with the original address, copies and enclosures" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     assert p.shows("From seller@example.test")
     p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"recipient\":\"kim@example.test\",\"sender\":\"info@example.test\",\"copies\":[\"dee@example.test\"],\"state\":\"held\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
     p.becomes("file", "[{\"id\":\"$C\",\"name\":\"Estimate.pdf\",\"on\":{\"id\":\"$B\"},\"type\":\"application/pdf\"}]")
     p.press("Send again")
     assert p.shows("From info@example.test") && p.holds("Write a reply") == "Sunday at noon"
-    p.press("Review reply")
+    p.waits(450)
     let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let reply = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
     assert preview.preview && reply.from == "info@example.test" && reply.also == ["dee@example.test"] && reply.files == [scope.Id.parse(C)?]
@@ -606,7 +672,7 @@ test "replacing a reply without leaving keeps the sender and Reply all" {
     let p = team_trial()
     p.becomes("message", "[{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\"}]")
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     p.press("From")
     p.press("info@example.test")
@@ -615,7 +681,7 @@ test "replacing a reply without leaving keeps the sender and Reply all" {
     p.types("Write a reply", "")
     p.waits(500)
     p.types("Write a reply", "Monday")
-    p.press("Review reply")
+    p.waits(450)
     let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let reply = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
     assert reply.text == "Monday" && reply.from == "info@example.test" && reply.also == ["dee@example.test"]
@@ -624,7 +690,7 @@ test "replacing a reply without leaving keeps the sender and Reply all" {
 test "a held answer resets only on returning to an empty field and a file can be removed" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"sender\":\"info@example.test\",\"copies\":[\"dee@example.test\"],\"state\":\"held\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
     p.becomes("file", "[{\"id\":\"$C\",\"name\":\"Estimate.pdf\",\"on\":{\"id\":\"$B\"},\"type\":\"application/pdf\"}]")
@@ -633,7 +699,7 @@ test "a held answer resets only on returning to an empty field and a file can be
     p.types("Write a reply", "Sunday at noon")
     assert p.shows("From info@example.test") && p.shows("Estimate.pdf")
     p.press("Remove Estimate.pdf")
-    p.press("Review reply")
+    p.waits(450)
     let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let reply = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
     assert reply.files.is_empty() && reply.also == ["dee@example.test"] && reply.from == "info@example.test"
@@ -646,7 +712,7 @@ test "a held answer resets only on returning to an empty field and a file can be
     p.hits("k")
     p.settles()
     p.types("Write a reply", "New answer")
-    p.press("Review reply")
+    p.waits(450)
     let fresh = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let next = std.json.decode<scope.mailbox.WriteReply>(fresh.steps[0].input)?
     assert next.from == "seller@example.test" && next.also.is_empty() && next.files.is_empty()
@@ -670,34 +736,96 @@ test "a note awaiting its receipt and the next reply both survive refusal and re
     assert again.holds("Write a reply") == both
 }
 
+test "a held answer warns about a new letter before anyone edits it" {
+    let p = team_trial()
+    let first = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_name\":\"Kim\",\"answer_to\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"Weekends?\",\"direction\":\"received\"}"
+    p.becomes("message", "[$first]")
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"sender\":\"info@example.test\",\"copies\":[\"dee@example.test\"],\"state\":\"held\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
+    p.press("Send again")
+    assert !p.shows("Kim wrote again while you were writing.")
+    let second = first.replace("$C", "$B").replace("09:00", "10:30")
+    p.becomes("message", "[$second,$first]")
+    assert p.shows("Kim wrote again while you were writing.") && p.holds("Write a reply") == "Sunday at noon"
+    p.waits(450)
+    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let answer = std.json.decode<scope.mailbox.WriteReply>(call.steps[0].input)?
+    assert call.preview && answer.also == ["dee@example.test"] && !p.sent.any({ q => q.contains("\"expect\":") })
+}
+
 test "Reply all follows the latest people and an incoming message invalidates a review" {
     let p = team_trial()
     let first = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_name\":\"Kim\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Bo\",\"address\":\"bo@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"Weekends?\",\"direction\":\"received\"}"
     p.becomes("message", "[$first]")
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     p.press("Reply all")
     p.types("Write a reply", "Sunday at noon")
-    p.press("Review reply")
+    p.waits(450)
     let _ = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[{\"name\":\"Bo\",\"address\":\"bo@example.test\"}],\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Sunday at noon\",\"html\":\"\",\"files\":[]}")?
-    assert p.shows("Send reply")
+    assert p.has("send checked reply")
     let second = first.replace("$C", "$B").replace("Bo", "Eva").replace("bo@", "eva@").replace("09:00", "09:30")
     p.becomes("message", "[$second,$first]")
-    assert p.shows("Kim wrote again while you were writing.") && !p.shows("Send reply")
-    p.press("Review reply")
+    assert p.shows("Kim wrote again while you were writing.") && !p.has("send checked reply")
+    p.waits(450)
     let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let reply = std.json.decode<scope.mailbox.WriteReply>(call.steps[0].input)?
     assert call.preview && reply.also == ["eva@example.test"] && !p.sent.any({ q => q.contains("\"expect\":") })
+    let _ = looked_at(mut p, QUICK_REPLY.replace("\"Yes\"", "\"Sunday at noon\"").replace("\"also\":[]", "\"also\":[{\"name\":\"Eva\",\"address\":\"eva@example.test\"}]"))?
+    assert p.shows("Review reply") && !p.has("send checked reply")
+    p.hits_in("Write a reply", "Mod+Enter")
+    p.hits_in("Write a reply", "Mod+Enter")
+    assert p.has("send checked reply") && !p.sent.any({ q => q.contains("\"expect\":") })
+    p.press("Send")
+    assert p.sent.filter({ q => q.contains("\"expect\":") }).len() == 1
+}
+
+test "a held answer with only some copies requires review and Reply all selects the rest" {
+    let p = team_trial()
+    p.becomes("message", "[{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Bo\",\"address\":\"bo@example.test\"},{\"name\":\"Eva\",\"address\":\"eva@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"Weekends?\",\"direction\":\"received\"}]")
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"sender\":\"seller@example.test\",\"recipient\":\"kim@example.test\",\"copies\":[\"bo@example.test\"],\"state\":\"held\",\"body\":\"Yes\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
+    p.press("Send again")
+    p.press("Send")
+    let _ = looked_at(mut p, QUICK_REPLY.replace("\"also\":[]", "\"also\":[{\"name\":\"Bo\",\"address\":\"bo@example.test\"}]"))?
+    p.hits_in("Write a reply", "Mod+Enter")
+    assert p.shows("Copies to") && p.shows("Read the review, then press Send.") && !p.sent.any({ q => q.contains("\"expect\":") })
+    p.press("Reply all")
+    p.waits(450)
+    let fresh = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let answer = std.json.decode<scope.mailbox.WriteReply>(fresh.steps[0].input)?
+    assert answer.also == ["bo@example.test", "eva@example.test"]
+}
+
+test "a follow-up asks for review from the first letter and keeps the field for corrections" {
+    let p = team_trial("replied")
+    p.happens(web.Happened { what: "go", text: "/today/thread%3A$A?tray=archive" })
+    p.settles()
+    p.types("Write one more thing", "Y")
+    assert p.shows("Review reply")
+    p.hits_in("Write a reply", "Mod+Enter")
+    assert p.holds("Write a reply") == "Y" && p.has_attr("readonly", "readonly")
+    let _ = looked_at(mut p, QUICK_REPLY.replace("Yes", "Y"))?
+    assert p.has("send checked reply") && !p.sent.any({ q => q.contains("\"expect\":") })
+    // The same keys once more, before anybody has read it.
+    p.hits_in("Write a reply", "Mod+Enter")
+    assert p.shows("Read the review, then press Send.") && p.holds("Write a reply") == "Y" && !p.sent.any({ q => q.contains("\"expect\":") })
+    p.types("Write a reply", "Yes")
+    assert !p.has("send checked reply") && p.shows("Review reply")
 }
 
 test "Undo after a send stops before an earlier change" {
     let p = team_trial()
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
     let id = preview_for_kim(mut p)?
-    p.press("Send reply")
+    p.press("Send")
     p.happens(web.Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[{}],\"changes\":[],\"later\":[]}")
     p.hits("Mod+z")
     assert p.shows("This cannot be taken back.") && !p.sent.any({ q => q.contains("\"do\":\"undo\"") })
@@ -711,11 +839,11 @@ test "taking a reply back after leaving the conversation restores the sender and
     let p = team_trial("needs_reply", "", true, b)
     p.becomes("message", "[{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\"}]")
     p.press("Shared inbox 2")
-    p.press("Kim, Weekends?")
+    p.press("Kim, A quote")
     p.settles()
-    p.press("Review reply")
-    let id = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Info\",\"address\":\"info@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}],\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Sunday at noon\",\"html\":\"\",\"files\":[]}")?
-    p.press("Send reply")
+    p.waits(450)
+    let id = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Info\",\"address\":\"info@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}],\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Sunday at noon\",\"html\":\"\",\"files\":[\"Estimate.pdf\"]}")?
+    p.press("Send")
     p.loses()
     p.hits("j")
     p.waits(500)
@@ -723,7 +851,7 @@ test "taking a reply back after leaving the conversation restores the sender and
     p.press("Take it back")
     p.happens(web.Happened { what: "came", text: id, status: 409 }, "{\"code\":\"late\",\"sentence\":\"It came too late, so it was not done.\"}")
     assert p.holds("Write a reply") == "Sunday at noon" && p.shows("From info@example.test")
-    p.press("Review reply")
+    p.waits(450)
     let check = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let answer = std.json.decode<scope.mailbox.WriteReply>(check.steps[0].input)?
     assert answer.from == "info@example.test" && answer.also == ["dee@example.test"] && answer.files == [scope.Id.parse(C)?]
@@ -733,10 +861,11 @@ test "from the archive a new follow-up names the earlier writer before it goes" 
     let p = team_trial("replied")
     p.happens(web.Happened { what: "go", text: "/today/thread%3A$A?tray=archive" })
     p.settles()
-    assert p.holds("Write one more thing").is_empty() && !p.shows("Send another reply")
+    assert p.holds("Write one more thing").is_empty() && !p.has("send checked reply")
     p.types("Write one more thing", "Bring boots.")
     p.settles()
-    p.press("Review another reply")
+    p.waits(450)
     let _ = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answered\":\"Bo Holm answered this at 10:32.\",\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Bring boots.\",\"html\":\"\",\"files\":[]}")?
-    assert p.shows("Bo Holm answered this at 10:32.") && p.shows("Send another reply")
+    p.press("Review reply")
+    assert p.shows("Bo Holm answered this at 10:32.") && p.has("send checked reply")
 }

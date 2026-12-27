@@ -44,7 +44,7 @@ test "a word that begins like the name of a place still means the place when it 
     assert p.address().starts_with("/customers") && !p.address().contains(A)
     let p = a_line()
     looks_for(mut p, "task")
-    assert p.shows("New task") && !p.shows("Tasks")
+    assert p.reads().replace("  ", " ").contains("Make New task") && in_order(p, ["New task", "Go to", "Tasks"])
 }
 
 test "half a word finds a customer, somebody by their name and somebody by where they work, the best first" {
@@ -117,7 +117,8 @@ test "a day is picked without leaving the line" {
     p.settles()
     p.press("Set a date Makes a task of your own for that day.")
     p.press("Tomorrow")
-    assert p.sent.any({ one => one.contains("\"title\":\"Stenvik Energi\"") && one.contains("\"due\":\"2026-12-28T09:00\"") }) && !p.shows("Set a date")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"title\":\"Follow up\"") && one.contains("\"due\":\"2026-12-28T09:00\"") }) && !p.shows("Set a date")
 }
 
 /// Under which name this browser keeps what the colleague who sits here has opened.
@@ -173,7 +174,7 @@ test "before anything is written there is what one had open just now, then what 
     assert in_order(p, ["Recent", "Stenvik Energi", "Öberg Data", "Write a note", "Make"])
     let picked = a_line()
     for id in [A, B] { picked.happens(web.Happened { what: "pick", node: picked.node_of("grid"), text: id.clone() }) }
-    looks_for(mut picked, "trash")
+    looks_for(mut picked, "move to")
     assert picked.shows("2 picked")
     picked.keys("Search Scope", "Enter")
     assert picked.sent.any({ one => one.contains("\"id\":\"$A\",\"make\":false,\"trash\":true") && one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") })
@@ -267,13 +268,13 @@ test "the list stays as somebody has it when something is done from the line wit
     looks_for(mut p, "write a")
     p.keys("Search Scope", "Enter")
     assert p.address() == "/customers/$B?view=all&words=sten&sort=-name"
-    looks_for(mut p, "trash")
+    looks_for(mut p, "move to")
     p.keys("Search Scope", "Enter")
     assert p.address() == "/customers?view=all&words=sten&sort=-name"
     // With one that is picked and none that is open nobody goes anywhere.
     let picked = a_line("/customers?view=all&sort=-name")
     picked.happens(web.Happened { what: "pick", node: picked.node_of("grid"), text: B })
-    looks_for(mut picked, "trash")
+    looks_for(mut picked, "move to")
     picked.keys("Search Scope", "Enter")
     assert picked.address() == "/customers?view=all&sort=-name" && picked.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") })
 }
