@@ -32,15 +32,25 @@ done
 rm -f dist/words/sv.txt{,.br}
 cp host/*.woff2 dist/; cat sv.txt words/*.txt | grep -v "^#" > dist/sv.txt
 if [ -n "$dir" ]; then
-  packs() { # a package, and the file that it becomes
-    (cd "$dir" && blood build "$1" --emit cdylib --target wasm32-unknown-unknown --strip-blame --opt z --lto full -o "$2")
-    wasm-opt -Oz --all-features --disable-simd --strip-debug --strip-producers "$2" -o "$2"
-  }
-  BLOOD_DB=$BLOOD_DB.letter packs screens/letter "$PWD/dist/letter.wasm" & small=$!
-  packs screens "$PWD/dist/screens.wasm"
-  wait $small
+  build() { (cd "$dir" && blood build "$1" --emit cdylib --target wasm32-unknown-unknown "$2" --opt z --lto full -o "$3"); }
+  BLOOD_DB=$BLOOD_DB.letter build screens/letter --strip-blame "$PWD/dist/letter.wasm" & small=$!
+  # Name the linked functions until the cut has been made. There is only one build, including for the old names below.
+  file="$dir/all.wasm"
+  flags=--symbols
+  if [ "${1:-}" = one ] || ! wasm-split --help 2>&1 | grep -- --no-placeholders > /dev/null; then flags=--strip-blame; fi
+  build screens "$flags" "$file"
+  wait "$small"
+  if [ "$flags" = --symbols ]; then bun later.ts "$file" dist; fi
+  if [ ! -s dist/later.wasm ]; then cp "$file" dist/screens.wasm; fi
+  for part in dist/*.wasm; do wasm-opt -Oz --one-caller-inline-max-function-size=100 --enable-bulk-memory --enable-nontrapping-float-to-int --disable-simd --strip-debug --strip-producers "$part" -o "$part"; done
 fi
 bun first.ts "$dir"
 [ "${1:-}" = quick ] || brotli --force --best dist/*.wasm dist/*.first dist/*.js dist/index.html dist/*.txt dist/*.svg
 # Tabs already open before the first named release still ask for an area's old name.
-if [ -n "$dir" ]; then for name in screens today; do ln dist/*.screens.wasm "dist/$name.wasm"; done; fi
+if [ -n "$dir" ]; then
+  if compgen -G 'dist/*.later.wasm' > /dev/null; then
+    wasm-opt --disable-simd --strip-debug --strip-producers "$file" -o dist/screens.wasm
+  else ln dist/*.screens.wasm dist/screens.wasm
+  fi
+  ln dist/screens.wasm dist/today.wasm
+fi

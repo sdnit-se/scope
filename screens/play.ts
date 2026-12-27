@@ -920,12 +920,68 @@ const rollout = async () => {
   }))
 }
 
+/** Hold back the second file. Nothing on a page that is here already has to wait for it. */
+const later = async () => {
+  const mine = await colleague(browser), page = seen(await mine.newPage())
+  const held = Promise.withResolvers<void>(), part = current.getStore()!
+  const files: string[] = []
+  page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+  page.on('pageerror', (one) => failed(`the second file: ${one.message}`, part))
+  await page.route('**/*.later.wasm', async (route) => {
+    files.push(route.request().url())
+    await held.promise
+    await route.continue().catch(() => {})
+  })
+  try {
+    await page.goto(at + '/customers', { waitUntil: 'commit' })
+    await page.waitForSelector('[role=row] a')
+    if (!await page.evaluate(() => JSON.parse(document.documentElement.dataset.files ?? '{}')['later.wasm'])) return
+    const here = (name: string) => page.locator(`#page [data-page="${name}"]`).waitFor()
+    const to = (name: string) => page.getByRole('link', { name, exact: true }).click()
+    await page.locator('[role=row] a').first().click()
+    await page.getByRole('textbox', { name: 'Write a note' }).fill('This can wait')
+    const record = page.url()
+    await to('Today'); await page.waitForSelector('.today-row')
+    await page.goBack(); await page.getByRole('textbox', { name: 'Write a note' }).waitFor()
+    is('a record and Today work before the second file arrives', page.url() === record && files.length === 1)
+    await to('Figures')
+    await to('People'); await here('people')
+    await to('Deals'); await here('*')
+    const hereNow = page.url()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.getByRole('combobox').fill('Settings')
+    await page.keyboard.press('Enter'); await gone(page, '#offers')
+    const filter = page.getByRole('textbox', { name: 'Filter' })
+    await filter.fill('still here')
+    is('Ctrl K can ask for Settings and the current page can still be used', (await filter.inputValue()) === 'still here' && new URL(page.url()).pathname === new URL(hereNow).pathname)
+    held.resolve()
+    await here('settings')
+    is('only the last destination opened, with the file that was on its way', files.length === 1)
+    await page.goBack(); await here('*')
+    await page.goForward(); await here('settings')
+    await to('Figures'); await here('figures')
+    is('Back, Forward and another later page use the file already here', files.length === 1)
+  } finally { held.resolve() }
+  await close(mine)
+
+  // A bookmark need not wait for the first program to arrive before asking for the rest.
+  const direct = await colleague(browser), tab = seen(await direct.newPage()), first = Promise.withResolvers<void>()
+  tab.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+  await tab.route('**/*.screens.wasm', async (route) => { await first.promise; await route.continue().catch(() => {}) })
+  try {
+    await Promise.all([tab.waitForRequest('**/*.later.wasm'), tab.goto(at + '/settings/you', { waitUntil: 'commit' })])
+  } finally { first.resolve() }
+  await tab.getByRole('group', { name: 'Job title' }).waitFor()
+  is('a direct link asks for both files together', true)
+  await close(direct)
+}
+
 const areas = async () => {
   const page = await opens('/customers', { width: 950, builds: true })
   await tells(page, 'changing areas', async () => {
     const today = page.getByRole('link', { name: 'Today', exact: true })
-    const programs = () => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('.wasm')).length)
-    is('a list brings one program', await programs() === 1)
+    const programs = () => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('screens.wasm')).length)
+    is('a list starts the program once', await programs() === 1)
     await page.locator('[role=row] a').first().click()
     const field = page.getByRole('textbox', { name: 'Write a note' })
     await field.fill('Half written')
@@ -961,7 +1017,7 @@ const ids = async () => {
   const page = await opens('/customers')
   await tells(page, 'ids', async () => {
     const said = await page.evaluate(async () => {
-      const file = document.querySelector<HTMLLinkElement>('link[type="application/wasm"]')?.href ?? '/next/screens.wasm'
+      const file = JSON.parse(document.documentElement.dataset.files ?? '{}')['screens.wasm'] ?? 'screens.wasm'
       const { exports } = (await WebAssembly.instantiateStreaming(fetch(file), {})).instance, it = exports as any, about = '0a0b0c0d-1122-4334-a556-677889900112'
       const lent = (what: object) => { const raw = new TextEncoder().encode(JSON.stringify(what)), at = it.blood_alloc(raw.length, 16) >>> 0; new Uint8Array(it.memory.buffer, at, raw.length).set(raw); return [at, raw.length] }
       it.__wasm_call_ctors?.()
@@ -989,8 +1045,10 @@ const fallen = async () => {
   const mine = await colleague(browser, { width: 950, builds: true }), page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const part = current.getStore()!
+  const secondFile = Promise.withResolvers<void>()
+  await page.route('**/*.later.wasm', async (route) => { await secondFile.promise; await route.continue().catch(() => {}) })
   let fell = 0
-  page.on('pageerror', (one) => { if (/unreachable|out of bounds|memory|table|stack|indirect/i.test(one.message)) fell++; else failed(`error after a fall: ${one.message} ${one.stack?.split('\n')[1] ?? ''}`, part) })
+  page.on('pageerror', (one) => { if (/unreachable|out of bounds|memory|table|stack|indirect/i.test(one.message)) { fell++; secondFile.resolve() } else failed(`error after a fall: ${one.message} ${one.stack?.split('\n')[1] ?? ''}`, part) })
   await page.addInitScript(() => {
     const ruin: Record<string, number> = ((globalThis as any).ruin = {}), { instantiate } = WebAssembly
     WebAssembly.instantiate = (async (module: WebAssembly.Module, more: WebAssembly.Imports) => {
@@ -1017,7 +1075,9 @@ const fallen = async () => {
     await text.fill(line); await page.getByRole('button', { name: 'Write', exact: true }).click(); await text.fill('The next one')
     // It falls on a letter in the middle of a name, while a note is on its way.
     await value(page, 'Name').click(); await page.keyboard.press('Home'); await page.keyboard.type('Old ')
-    const before = fell; await ruins('type'); await page.keyboard.type('a'); await page.locator('input[aria-label=Name]:focus').waitFor()
+    const before = fell, old = await name.elementHandle()
+    await ruins('type'); await page.keyboard.type('a')
+    await old!.waitForElementState('hidden'); await page.locator('input[aria-label=Name]:focus').waitFor()
     is(`what is being written stands there, with the caret where it was (${await name.inputValue()}, ${await caret()})`, fell === before + 1 && (await name.inputValue()) === `Old a${was}` && (await caret()).endsWith(' 5'))
     await page.keyboard.type('nd '); is('and one goes on writing', (await name.inputValue()) === `Old and ${was}`)
     is('and so does what stood in another field', (await text.inputValue()) === 'The next one')
@@ -1203,6 +1263,7 @@ const named = Object.entries({
   board,
   narrow,
   rollout,
+  later,
   areas,
   ids,
   fallen,

@@ -414,3 +414,29 @@ test "what a page keeps is there when the tab is opened again" {
     let p = pad(Begins { kept: all })
     assert p.holds("Pad") == "from before"
 }
+
+test "going to a page that is on its way leaves this one alive, and the last request wins" {
+    let site = shops()
+    site.pages.push(page<Shops, At, Said_>("later"))
+    let t = trial(site, "/shops", [("company", two_shops())], Tried { begins: Begins { later: ["later"] } })
+    t.happens(Happened { what: "go", text: "/later" })
+    assert t.address() == "/shops" && t.shows("Alpha")
+    t.types("Filter", "still here")
+    assert t.holds("Filter") == "still here"
+    t.happens(Happened { what: "go", text: "/shops/$A" })
+    t.happens(Happened { what: "loaded" })
+    assert t.address() == "/shops/$A"
+}
+
+test "Back into a page that comes later waits without pushing another address and can try again" {
+    let site = shops()
+    site.pages.push(page<Shops, At, Said_>("later"))
+    let t = trial(site, "/shops", [("company", two_shops())], Tried { begins: Begins { later: ["later"] } })
+    t.happens(Happened { what: "back", text: "/later" })
+    t.happens(Happened { what: "missing" })
+    assert t.address() == "/shops"
+    t.happens(Happened { what: "back", text: "/later" })
+    let before = t.pushed
+    t.happens(Happened { what: "loaded" })
+    assert t.address() == "/later" && t.pushed == before
+}

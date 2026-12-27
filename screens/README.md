@@ -125,7 +125,9 @@ Scope checks the colleague’s email against the company setting `screens.for` o
 
 During a rollout the page can try both its script and program again. Its small opener in `host/open.ts` runs as written, so use only TypeScript that a browser reads as is. The build checks its exact hash against the script policy in `server/base/screens.blood`.
 
-One program serves every page. A new page gets a line in `main.blood`, the home page first. Only `screens/make quick` includes the examples at `/parts`. For a release, `make` asks the program for its first draw at each address. The browser shows that frame straight from the page while it fetches the program and the first answer. Going to another page needs no other program.
+One program serves every page. A new page gets a line in `main.blood`, the home page first. Only `screens/make quick` includes the examples at `/parts`. For a release, `make` asks the program for its first draw at each address. The browser shows that frame straight from the page while it fetches the program and the first answer. The everyday pages can all open at once. The browser asks for the rest after the first drawing. A link straight to one of them asks for both files together.
+
+To put a page in the second file, name its address in `later.ts` and give its `web.Page` methods `@inline(never)`, as in `page/figures.blood`. The build can then see what a callback belongs to. A new page comes first unless named there. Anything shared comes first too. Try `screens/play --built later` to hold the second file back while going from page to page.
 
 See [what comes with a page](SIZE.md) for the sizes of the programs and how to find the functions that cost most.
 
@@ -146,7 +148,7 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 |---|---|
 | `screens/try` | what the compiler says and all tests, in some 15 seconds. `screens/try web` is the framework alone, `screens/try page/customers_tests.blood -k note` one test |
 | `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in two seconds, with the state as it was |
-| `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
+| `screens/make` | what people get, in `dist/`, with `one` for the whole release in one file and `quick` for a larger development build in two seconds |
 | `./start company -- screens/books.ts` | a year of invented bookkeeping, notes and mail, so that customers stand under every heading |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `screens/play` | builds the release, makes a fresh company with the books filled in, and plays through all the screens with axe. It takes its own ports and leaves an open company alone |

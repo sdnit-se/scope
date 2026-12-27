@@ -88,6 +88,8 @@ pub struct Begins {
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
     /// The call already answered by the time the program arrived.
     pub first: str = "", pub high: f64 = 900.0,
+    /// The pages whose code is still on its way.
+    pub later: Vec<str> = [],
     /// Somebody writes the screens here.
     pub builds: bool = false, pub programs: Vec<str> = [],
     /// The state of the program before, when there was one, and what had the keyboard there.
@@ -115,6 +117,8 @@ pub struct App {
     made: u32 = 0,
     /// Which page is open, where its state lies, and the rest of its address.
     page: u64 = 0, state: u64 = 0, at: str = "{}", over: u64 = 0,
+    /// While pages are still on the way, the last place asked for, and whether the browser went back to it.
+    later: Vec<str> = [], waiting: str = "", went_back: bool = false,
     /// As the browser shows it.
     address: str = "",
     typed: bool = false,
@@ -130,6 +134,7 @@ pub struct App {
 
 pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = []) -> str {
     a.d.now = now.to_i64()
+    a.later = b.later.clone()
     a.v.touch = b.touch
     a.v.wide = b.wide
     a.v.high = b.high
@@ -192,8 +197,17 @@ pub fn App.where_is(a: App, dom: u32) -> u64 {
     0
 }
 
-priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
+priv fn App.opens(mut a: App, site: Site, address: str, state: str, back: bool = false) {
     let (name, at) = read_address(address)
+    // Only the destination waits. The page here still hears everything, including answers to writes.
+    if a.later.contains(name) {
+        a.waiting = address.clone()
+        a.went_back = back
+        a.out.push(.Load)
+        return
+    }
+    a.waiting = ""
+    if back { a.address = address.clone() }
     let to: u64 = 0
     let found = false
     for i in 0..site.pages.len() { if site.pages[i].name == name { to = i; found = true } }
@@ -209,6 +223,8 @@ priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
 
 /// Something has happened, and `body` is the answer that came, if that is it. Gives what the browser is to do.
 pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
+    if w.what == "loaded" { a.later = [] }
+    if w.what is "loaded" | "missing" && a.waiting.is_empty() { return "" }
     a.d.turn += 1
     a.d.now = w.now.to_i64()
     a.has_focus = w.focus
@@ -221,7 +237,18 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "shut" => a.meets(site, w, .Shut), "drop" => a.meets(site, w, .Drop), "widened" => a.meets(site, w, .Widened),
         "scroll" => { if !a.scrolled(w) { return "" } },
         "go" => a.steps(site, go(w.text)),
-        "back" => { a.opens(site, w.text, "{}"); a.address = w.text.clone() },
+        "back" => a.opens(site, w.text, "{}", true),
+        "loaded" => {
+            let there = std.mem.take(mut a.waiting)
+            let back = a.went_back
+            a.opens(site, there, "{}", back)
+            a.typed = false
+        },
+        "missing" => {
+            if a.went_back { a.out.push(.Go { to: a.address.clone(), push: false }) }
+            a.waiting = ""
+            a.d.tell(AWAY)
+        },
         // An agent, a test or the tools of a browser say what they want without a button.
         "say" => a.steps(site, Act { steps: [.Say(w.text.clone())] }),
         "came" => a.d.came(w.text, w.status, body), "poured" => a.d.poured(w.text, w.status, body), "pictured" => a.d.pictured(w.text, w.status, body), "files" => a.meets(site, w, .Files),

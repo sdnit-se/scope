@@ -2,7 +2,7 @@
 
 At 09365e9 the list program was 1,139,504 bytes or 336,974 over the line with Brotli. Of the original bytes, 1,036,217 were code and 99,712 were in the data section. With the shared encoders the same list was 1,094,102 bytes or 333,381 packed. Parts went from 276,271 to 272,981 packed.
 
-To look inside the program, in a scratch copy of `screens/make` replace `--strip-blame` with `--symbols` and `--strip-debug` with `-g`. Run `screens/make`, then from the repository root run
+To look inside the program, in a scratch copy of `screens/make` replace `--strip-blame` with `--symbols` and `--strip-debug` with `-g`. Run `screens/make one`, then from the repository root run
 
 ```sh
 wasm-opt --metrics --all-features --disable-simd screens/dist/*.screens.wasm
@@ -45,8 +45,16 @@ The independent browser run with `./start company -- screens/measure.ts visits` 
 
 With Figures on the branch at 8efec20, the release program was 528,716 bytes packed. The same browser run took 601.4 KB cold, including 17.6 KB for the answer, and 18.2 KB warm. The first paint was at 436 ms cold and 460 ms warm, and the names at 2,034 and 1,659 ms on a busy machine. The time after the program and the answer were both there was 735 and 712 ms. It asked once for `/version` on each visit.
 
+## One program in two files
+
+`screens/make` keeps the names until after the cut. In the linked program, Blood gives the methods of `web.Page` names with the kind of page in them. Binaryen’s `wasm-dis` shows which callbacks in the table call those methods. From these, `later.ts` follows the calls in that same program. It leaves out everything also reachable from any other callback, an export or a function it cannot place. The list goes to `wasm-split`. Only then are the names removed and each file squeezed. No part of a second build has to match the first.
+
+The second file puts functions into the first one's table. A page already open can keep taking letters and answers while the next is on its way. The last address asked for opens when it comes. After a fault the browser puts both files in place before it restores the saved state. To keep the program whole, use `screens/make one`.
+
+The two largest functions in a trial with the writer grew mostly after linking. Before `wasm-opt`, the record’s `happened` took 25,628 bytes and called the writer, its reader, the timeline and the next step. `List.asks` took 40,745 and called `Open.asks` of 48,707. With `-Oz`, Binaryen put these helpers into their only caller. The two functions took 116,612 and 95,841 bytes. With `--one-caller-inline-max-function-size=100` they took 22,998 and 37,354. Packed with Brotli, the whole program took 831,369 bytes after Blood’s full LTO, 832,144 with plain `-Oz` and 825,680 with the limit.
+
 ## The check on every change
 
-`cloud/check.sh` counts the release files for a first visit to Customers in Swedish. These are the page, script, program, first drawings, words and typeface. At 8efec20 they took 591,748 bytes. The browser measures the replies to `/do` and `/version` and the time separately in `screens/measure.ts visits`.
+`cloud/check.sh` counts the release files for a first visit to Customers in Swedish. These are the page, script, first part of the program, first drawings, words and typeface. The check gives the size of the second file separately. At 8efec20 they took 591,748 bytes. The browser measures the replies to `/do` and `/version` and the time separately in `screens/measure.ts visits`.
 
 Each run on main keeps its count under the commit that was measured. When the base of the queue has one, the check reports the change and fails if it exceeds the limit in `cloud/check.sh`. With no earlier count it reports this release’s size alone. Nothing needs to open the earlier page under a later release’s policy.

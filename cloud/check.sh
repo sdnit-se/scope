@@ -13,6 +13,9 @@ beside trial cloud/try; trial=$!
 # A first visit to Customers in Swedish, including the words and the typeface. Only the files of the release count here.
 limit=40000
 bytes=$(wc -c cloud/build/next/{customers.first.br,*.host.js.br,*.screens.wasm.br,*.signs.svg.br,*.sv.txt.br,*.woff2} | awk 'END { print $1 }')
+for later in cloud/build/next/*.later.wasm.br; do
+  if [ -f "$later" ]; then echo "After the first drawing  $(wc -c < "$later") bytes"; fi
+done
 # The pipeline puts the count of main in `first.bytes`, and nobody else does. This one goes beside it.
 mkdir -p .look; echo "$bytes" > .look/now.bytes
 if [ -s .look/first.bytes ]; then

@@ -5,7 +5,7 @@ import { href } from './link.ts'
 import { pictured, type Cut } from './picture.ts'
 
 type Errand =
-  | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
+  | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Load' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
@@ -21,7 +21,7 @@ const here = () => location.pathname.slice(mount.length) + location.search
 const root = document.getElementById('page')!, sheet = document.head.appendChild(document.createElement('style'))
 const nodes = new Map<number, Node>([[0, root]]), numbers = new WeakMap<Node, number>([[root, 0]]), hears = new WeakMap<Node, Map<string, string[]>>()
 const encoder = new TextEncoder(), decoder = new TextDecoder(), kept = 'scope.', svg = 'http://www.w3.org/2000/svg'
-let program: Program | undefined, app = 0n, line: WebSocket | undefined, clock: ReturnType<typeof setTimeout> | undefined, composing: { node: Node; was: string; now?: string } | undefined
+let program: (Program & WebAssembly.Exports) | undefined, app = 0n, line: WebSocket | undefined, clock: ReturnType<typeof setTimeout> | undefined, composing: { node: Node; was: string; now?: string } | undefined
 
 // ── Between the two ──
 
@@ -212,6 +212,7 @@ const errand = (one: Errand) => {
     it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
   } else if (one.do === 'Ping') line?.send('ping')
   else if (one.do === 'Hang') line?.close()
+  else if (one.do === 'Load') bring()
   else if (one.do === 'Go') history[one.push ? 'pushState' : 'replaceState'](null, '', mount + one.to)
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
@@ -419,12 +420,28 @@ const words = async (language: string) => language === 'sv' ? swedish ??= fetch(
   if (!r.ok) throw Error(r.statusText)
   return r.text()
 }).catch((e) => { swedish = undefined; throw e }) : ''
-let compiled: Promise<WebAssembly.Module> | undefined
 draws(() => fetch(file('letter.wasm')), () => tell({ what: 'has', text: 'letter' }))
-const prepare = () => compiled ??= WebAssembly.compileStreaming(fetch(file('screens.wasm'))).catch((e) => { compiled = undefined; throw e })
+export type Load = (name?: string) => Promise<WebAssembly.Module>
+let load: Load
+// A second file adds functions to this instance's table. No state or calls change hands.
+declare const LATER: string[]
+const attach = (it: WebAssembly.Exports, module: WebAssembly.Module) => WebAssembly.instantiate(module, { primary: it })
+let loading: Program | undefined
+const bring = () => {
+  const it = program
+  if (!it || loading === it) return
+  loading = it
+  void load('later.wasm').then((module) => attach(it, module)).then(() => {
+    if (program === it) tell({ what: 'loaded' })
+  }, () => {
+    if (program !== it) return
+    loading = undefined
+    tell({ what: 'missing' })
+  })
+}
 /** Nothing waits between the copy of the old one and the new one, or a reply could get lost there. Until the new one has said how the page looks, the old one is the program. */
-const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
-  const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
+const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n, waiting = false } = {}) => {
+  const it = next.exports as Program & WebAssembly.Exports, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
   it.__wasm_call_ctors?.()
   const body = lent(it, was ? none : answered)
@@ -432,7 +449,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   // What somebody opened in the screens before these, by its id alone.
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
-  const first = JSON.stringify({ address, language, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
+  const first = JSON.stringify({ address, language, later: waiting ? LATER : undefined, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)
@@ -452,7 +469,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
 
 let falling: number[] = [], again: Happened | undefined, half: { value: string; from: number | null; to: number | null } | undefined
 /** What comes by itself and will come again. All else is somebody's doing. */
-const BY_ITSELF = ['came', 'pictured', 'has', 'up', 'down', 'said', 'tick', 'scroll', 'kept']
+const BY_ITSELF = ['loaded', 'missing', 'came', 'pictured', 'has', 'up', 'down', 'said', 'tick', 'scroll', 'kept']
 /** The program has ended where it stood, by a mistake of ours or of the browser. It is begun anew from the last state that held, and hears once more what somebody did when it fell. When it
  * falls on that again it goes on without, so only what comes by itself can make it fall over and over. */
 const falls = async (why: unknown, what?: Happened, about = 0n) => {
@@ -460,7 +477,7 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
   const now = Date.now(), done = !!what && !BY_ITSELF.includes(what.what)
   falling = falling.filter((at) => now - at < 10_000)
   if (!done) falling.push(now)
-  program = undefined; clearTimeout(clock)
+  program = undefined; loading = undefined; clearTimeout(clock)
   if (line) { line.onclose = null; line.close(); line = undefined }
   if (falling.length > 3) {
     const sorry = document.createElement('p')
@@ -471,7 +488,9 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
   // Letters stand in the field, and are heard from there.
   again = done && !what.again && what.what !== 'type' ? what : undefined
   try {
-    const next = await WebAssembly.instantiate(await prepare(), {}), text = await words(document.documentElement.lang)
+    const next = await WebAssembly.instantiate(await load(), {}), text = await words(document.documentElement.lang)
+    // A missing function may be what it fell on. Restore all of them before replaying an action.
+    if (LATER.length) await attach(next.exports, await load('later.wasm'))
     // Letters may have come until now.
     const field = document.activeElement
     half = !what?.again && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ? { value: field.value, from: field.selectionStart, to: field.selectionEnd } : undefined
@@ -493,7 +512,7 @@ export const renew = async (address: string) => {
   const { instance, module } = await WebAssembly.instantiateStreaming(fetch(address), {}), text = await words(document.documentElement.lang)
   if (program) {
     begins(instance, text, here(), said(program, app, program.screens_saves(app, 0)), { light: false })
-    compiled = Promise.resolve(module)
+    load = () => Promise.resolve(module)
   }
 }
 // Keep each drawing in the page once. External references cost some 50 ms per press at a quarter of the processor.
@@ -508,10 +527,18 @@ const drawings = async (name: string) => {
     document.body.insertAdjacentHTML('beforeend', await response.text())
   } catch { drawn.delete(name) }
 }
-export const start = async () => {
+export const start = async (get: Load) => {
+  load = get
   void drawings('signs.svg')
-  const [module, text] = await Promise.all([prepare(), words(spoken)])
-  try { begins(await WebAssembly.instantiate(module, {}), text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
+  const direct = LATER.includes(location.pathname.slice(mount.length).split('/').find(Boolean) ?? '')
+  const [module, text, other] = await Promise.all([load(), words(spoken), direct ? load('later.wasm') : undefined])
+  try {
+    const next = await WebAssembly.instantiate(module, {})
+    if (other) await attach(next.exports, other)
+    const waiting = !other && LATER.length > 0
+    begins(next, text, here(), undefined, { waiting })
+    if (waiting) requestAnimationFrame(() => { if (program === next.exports) bring() })
+  } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }
 /** For an agent in the browser, and for the tools of one: what is said is what a button would say. */
 Object.assign(globalThis, { scope: { say: (what: unknown) => tell({ what: 'say', text: JSON.stringify(what) }), does: (what: unknown) => tell({ what: 'do', text: JSON.stringify(what) }), state: () => program && JSON.parse(said(program, app, program.screens_saves(app, 0))) as unknown } })
