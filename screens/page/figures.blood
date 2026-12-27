@@ -8,6 +8,7 @@ pub struct Figures { pages: web.Asked<Dashboard> = web.Asked.none() }
 pub enum FiguresSaid {
     Make { name: str }, Trash { id: str }, Rename { id: str, name: str },
     AddTab { name: str }, TabTitle { name: str }, RemoveTab, MoveTab { id: str, before: str },
+    Chart { id: str, question: part.Question },
     Add { what: str, title: str, kind: str }, Duplicate { id: str }, Remove { id: str },
     Move { id: str, drop: str }, Widen { id: str, columns: str },
     Set { id: str, name: str, value: std.json.Value },
@@ -95,6 +96,24 @@ fn Layout.edit(mut l: Layout, i: u64, change: FiguresSaid, mut d: web.Data) -> b
     let .Some(blocks) = l.blocks(i) else { return false }
     let repack = true
     match change {
+        .Chart { id, question } => {
+            if question.title.trim().is_empty() || question.looks != .Number && question.ask.by.is_none() { return false }
+            let at = if id.is_empty() {
+                let p = fresh_piece(d.fresh(), question.title)
+                p.set("type", "chart")
+                if question.looks == .Number { p.at.columns = 4; p.at.rows = 3 }
+                blocks.push(p)
+                blocks.len() - 1
+            } else {
+                repack = false
+                blocks.find_index({ p => p.id == id && p.text("type") == "chart" }) ?? return false
+            }
+            // Keep appearance settings from older editors that we did not touch.
+            let fields = (try std.json.decode<Map<str, std.json.Value>>(std.json.encode(question))).ok() ?? return false
+            fields.for_each({ name, value => {
+                if value is .Null { let _ = blocks[at].whole.remove(name) } else { blocks[at].set(name, value) }
+            } })
+        },
         .Add { what, title, kind } => {
             if !(what is "chart" | "table" | "text" | "web") { return false }
             let p = fresh_piece(d.fresh(), title)

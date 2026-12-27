@@ -71,6 +71,7 @@ fn named(mut v: web.View, key: str, words: web.Words, first: str, act: web.Act, 
 fn Layout.draw(l: Layout, at: FiguresAt, changes: bool, mut v: web.View) {
     let menu = v.own("tab action ${at.tab}", "")
     let tab = l.tab(at.tab)
+    let pieces: Option<Vec<Piece>> = if tab is .Some(i) { l.blocks(i) } else { .None }
     v.el("div", ROW_OF_TABS, []) { v =>
         v.el("nav", part.TABS, [.List("tabs"), .Label(t"Dashboard tabs")]) { v =>
             for j in 0..l.tabs.len() {
@@ -89,7 +90,10 @@ fn Layout.draw(l: Layout, at: FiguresAt, changes: bool, mut v: web.View) {
                 part.Item { words: t"Rename tab", act: menu.set("rename") },
                 part.Item { words: t"Remove tab", act: web.say(FiguresSaid.RemoveTab), bad: true, sign: .Trash },
             ])
-            v.leaf("div", SPACE, [])
+        }
+        v.leaf("div", SPACE, [])
+        if pieces is .Some(blocks) { period_menu(mut v, blocks, at) }
+        if changes && tab.is_some() {
             part.button(mut v, t"Add block", menu.set("add"), kind: .Main, sign: .New)
         }
     }
@@ -98,11 +102,11 @@ fn Layout.draw(l: Layout, at: FiguresAt, changes: bool, mut v: web.View) {
     v.el("h2", ON_PAPER, []) { v => v.text(current.title) }
     if changes && menu.now == "rename" { named(mut v, "rename ${at.open} ${current.id}", t"Rename tab", current.title, web.say(FiguresSaid.TabTitle { name: web.TYPED }), menu.set("")) }
     if changes && menu.now == "add" { add_block(mut v, at.open, current.id, menu.set("")) }
-    let .Some(blocks) = l.blocks(i) else { part.empty(mut v, t"The dashboard could not be read."); return }
+    let .Some(blocks) = pieces else { part.empty(mut v, t"The dashboard could not be read."); return }
     if blocks.is_empty() { part.empty(mut v, t"No blocks on this tab"); return }
     let tracks: Vec<web.Track> = [.Share(1) for _ in 0..12]
     v.el("div", ARRANGED, [.Key(current.id.clone()), .List("blocks"), web.zone("blocks", current.id, if v.narrow { 1 } else { 12 }), .Tracks(tracks)]) { v =>
-        for p in blocks { p.draw(changes, at, mut v) }
+        for p in blocks { p.draw(changes, FiguresAt { tab: current.id.clone(), ..at.clone() }, mut v) }
     }
 }
 
@@ -117,12 +121,13 @@ fn Piece.draw(p: Piece, changes: bool, at: FiguresAt, mut v: web.View) {
     let quiet = !handles.now && v.open != "block $id"
     v.el("article", BLOCK, [.Key(id.clone()), if changes { .Menu(handles.set(true)) } else { .None }, if changes { .Keys("Escape", handles.set(false)) } else { .None }, if changes { .Leave(handles.set(false)) } else { .None }, .Called(title.clone()), .Rides { list: "blocks", key: id.clone() }, .Attr("style", "grid-column-end:span ${p.at.columns};break-inside:avoid")]) { v =>
         let edit = v.own("edit", "")
-        if changes {
+        let what = p.text("type")
+        if changes && edit.now.is_empty() {
             v.el("div", TOOLS, [.IsIf("quiet", quiet)]) { v =>
                 v.el("div", TOOL, []) { v =>
                 v.el("button", GRIP, [.Label(t"Move $title"), .Attr("type", "button"), web.drags(list: "blocks", key: id.clone(), drop: web.say(FiguresSaid.Move { id: id.clone(), drop: web.TYPED }))]) { v => part.sign(mut v, .Grip) }
                 part.menu(mut v, "block $id", t"Settings for $title", [
-                    part.Item { words: t"Rename block", act: edit.set("rename") },
+                    if what == "chart" { part.Item { words: t"Edit chart", act: edit.set("chart") } } else { part.Item { words: t"Rename block", act: edit.set("rename") } },
                     part.Item { words: t"Duplicate block", act: web.say(FiguresSaid.Duplicate { id: id.clone() }) },
                     part.Item { words: t"Remove block", act: web.say(FiguresSaid.Remove { id: id.clone() }), bad: true, apart: true, sign: .Trash },
                 ]) }
@@ -131,8 +136,10 @@ fn Piece.draw(p: Piece, changes: bool, at: FiguresAt, mut v: web.View) {
                 v.el("div", WIDTH, [.IsIf("quiet", quiet), web.widens(list: "blocks", key: id.clone(), now: p.at.columns, least: 1, most: 12, called: v.tongue.says(t"Width of $title"), done: web.say(FiguresSaid.Widen { id: id.clone(), columns: web.TYPED }))]) { v => v.leaf("div", WIDTH_LINE, []) }
             }
         }
-        let what = p.text("type")
-        if what == "chart" && (try std.json.decode<part.Question>(std.json.encode(p.whole))).ok() is .Some(q) { part.question(mut v, q) }
+        if what == "chart" && (try std.json.decode<part.Question>(std.json.encode(p.whole))).ok() is .Some(q) {
+            if changes && edit.now == "chart" { chart_form(mut v, "${at.open} ${at.tab}", id, q, edit.set("")) }
+            else { part.question(mut v, in_period(q, at.period)) }
+        }
         else {
             v.el("h2", BLOCK_TITLE, []) { v => v.text(title) }
             if what == "web" { part.block_page(mut v, title, p.text("address")) }
@@ -145,18 +152,6 @@ fn Piece.draw(p: Piece, changes: bool, at: FiguresAt, mut v: web.View) {
 }
 
 fn add_block(mut v: web.View, page: str, tab: str, cancel: web.Act) {
-    let kind = v.own("count", "company")
-    let all: Vec<part.Item> = []
-    let title = kind.now.clone()
-    for k in v.kinds {
-        if !k.may.contains("see") { continue }
-        let words = v.tongue.word(k.words)
-        if k.name == kind.now { title = words.clone() }
-        all.push(part.Item { words: t"$words", act: kind.set(k.name), on: k.name == kind.now, marks: .One })
-    }
-    v.el("div", DASH_HEAD, []) { v =>
-        v.text(title)
-        part.menu(mut v, "count", t"Records to count", all, .Down)
-    }
-    named(mut v, "add $page $tab", t"Chart title", "", web.say(FiguresSaid.Add { what: "chart", title: web.TYPED, kind: kind.now.clone() }), cancel)
+    let kind = if v.kind("company").is_some() { "company" } else if v.kinds.find_index({ k => k.may.contains("see") }) is .Some(i) { v.kinds[i].name.clone() } else { return }
+    chart_form(mut v, "$page $tab", "", part.Question { looks: .Number, ask: scope.Total { kind } }, cancel)
 }

@@ -151,3 +151,49 @@ test "a list can ask for all two hundred saved rows" {
     let p = figures_with_list()
     assert p.sent.any({ sent => sent.contains("\"kind\":\"deal\"") && sent.contains("\"limit\":200") })
 }
+
+test "the chart editor previews changes, can cancel and only saves the chosen measure" {
+    let p = dashboard(["see", "change"])
+    p.press("Settings for Pipeline")
+    p.press("Edit chart")
+    p.press("Number")
+    p.types("Chart title", "How many")
+    p.press("Cancel")
+    assert p.shows("Pipeline") && !p.sent.any({ sent => sent.contains("\"change\"") })
+    p.press("Settings for Pipeline")
+    p.press("Edit chart")
+    p.press("Bars")
+    p.press("Count")
+    p.press("Different · Stage")
+    p.press("Different · Stage")
+    p.press("Filled in · Stage")
+    p.press("Filled in · Stage")
+    p.press("Different · Stage")
+    p.types("Chart title", "Different stages")
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"works\":\"different\"") && sent.contains("\"title\":\"Different stages\"") && sent.contains("\"by\":\"stage\"") })
+}
+
+test "a period only replaces relative spans, keeping the original dashboard and fixed dates" {
+    let original = std.json.decode<part.Question>(r#"{"title":"Written","looks":"bars","ask":{"kind":"note","by":"owner","where":{"all":[{"field":"made_at","from":"week","before":"week+1w"},{"field":"due","from":"2026-01-01","before":"2027-01-01"}]}}}"#)?
+    let q = in_period(original, "last_week")
+    assert q.ask.fits is .Some(w) && w.all is .Some(rules) && rules[0].from is .Some(from) && from.as_str() == .Some("week-1w") && rules[1].from is .Some(fixed) && fixed.as_str() == .Some("2026-01-01")
+    assert !std.json.encode(original).contains("week-1w")
+}
+
+test "the percentage question keeps its own tests as well as a saved group with a sibling" {
+    let p = dashboard(["see", "change"], r#"{"field":"stage","empty":false,"all":[{"field":"stage","is":"Won"}]}"#)
+    p.press("Settings for Pipeline")
+    p.press("Edit chart")
+    p.press("Number")
+    p.press("Percentage where")
+    p.press("Stage")
+    p.press("Not empty")
+    p.press("Filter by")
+    p.press("Stage")
+    p.press("Not empty")
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"change\"") && sent.contains("\"share\":{") && sent.split("\"empty\":false").len() >= 5 && sent.contains("\"is\":\"Won\"") })
+}
