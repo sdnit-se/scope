@@ -19,10 +19,16 @@ test "everybody changes their own name and title, whatever their role may do" {
     p.press("Job title")
     p.types("Job title", "Head of networks")
     p.keys("Job title", "Enter")
+    // Nobody but whoever may change colleagues could take it back, so that is not offered.
     assert p.shows("Head of networks") && p.sent[p.sent.len() - 1].contains("{\"do\":\"profile.change\",\"with\":{\"title\":\"Head of networks\"}}")
+    p.settles()
+    assert p.shows("Job title is saved.") && !p.shows("Undo")
+    p.press("Job title")
+    p.types("Job title", "Head of everything")
+    p.keys("Job title", "Enter")
     p.refuses("Too long.")
     p.settles()
-    assert p.shows("Too long.") && p.shows("Head of networks")
+    assert p.shows("Too long.") && p.shows("Head of everything")
 }
 
 test "light, dark and the language hold at once, and the server is told" {
@@ -71,4 +77,22 @@ test "on a phone the places are a page, and each has a way back" {
     p.press("Your profile")
     p.settles()
     assert p.address() == "/settings/you" && p.shows("sara@aspvik.example")
+}
+
+test "on a phone what is found is opened too" {
+    let p = in_settings("/settings", "\"see\"", true)
+    p.types("Find a setting", "job title")
+    p.press("Your job title Your profile")
+    p.settles()
+    assert p.address() == "/settings/you?at=title" && p.shows("sara@aspvik.example")
+}
+
+test "a secret is taken away by a press, and never by leaving its field empty" {
+    let p = in_settings("/settings/connections", "\"see\",\"change\"")
+    let sent = p.sent.len()
+    p.press("Secret of that key: Filled in")
+    p.keys("Secret of that key", "Enter")
+    assert p.sent.len() == sent && p.shows("Filled in")
+    p.press("Take Mail server away")
+    assert p.sent.len() == sent + 1 && p.sent[sent].contains("\"set\":{\"secret\":null}") && !p.shows("Filled in")
 }

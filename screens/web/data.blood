@@ -229,13 +229,14 @@ pub fn Write.beside(move w: Write, field: str, id: scope.Id) -> Write {
 /// One value of one record, from wherever it is shown. What was wrong with the one before is forgotten.
 pub fn Data.writes(mut d: Data, kind: str, id: str, field: str, value: str, shown: str, from: str, says: str) {
     d.stands_wrong(id, field, "", "")
-    if value == from || value == std.json.encode(was_seen(from)) { return }
+    // Of what nobody can see, such as a secret, nothing says that it is the same.
+    if !from.is_empty() && (value == from || value == std.json.encode(was_seen(from))) { return }
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
     let put = Put { field: field.clone(), value: std.json.decode<std.json.Value>(value) ?? .Null, shown: shown.clone(), from: if from.is_empty() { .None } else { .Some(was_seen(from)) } }
     if kind == "member" && d.member == .Some(at) && ONES_OWN.contains(field) { d.writes_own(put, says); return }
     d.change([write(kind, at, [put], false)], Words { key: says.clone() })
 }
-/// What everybody says of themselves, whatever else their role may do.
+/// What everybody says of themselves, whatever else their role may do. The server takes nothing of it back for whoever may not change colleagues, so no way back is offered.
 const ONES_OWN: Vec<str> = ["given", "family", "title", "zone", "look", "language"]
 priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
     let me = d.member ?? return
@@ -243,7 +244,7 @@ priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
     d.pending.push(Pending { turn: d.turn, call: call.clone(), kind: "member", id: "$me", set: "{${std.json.encode(put.field)}:${put.shown}}" })
     // An empty text empties it.
     let set = "{${std.json.encode(put.field)}:${if put.value is .Null { "\"\"" } else { std.json.encode(put.value) }}}"
-    d.flights.push(Flight { id: call, steps: "[{\"do\":\"profile.change\",\"with\":$set}]", says: std.json.encode(says), turn: d.turn })
+    d.flights.push(Flight { id: call, steps: "[{\"do\":\"profile.change\",\"with\":$set}]", says: std.json.encode(says), turn: d.turn, back: true })
 }
 /// One thing is wrong with a value at a time, and without a sentence nothing is.
 pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence: str, moved: bool = false) {

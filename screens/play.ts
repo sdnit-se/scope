@@ -670,7 +670,7 @@ const places = async () => {
 
 /** Oneself, how things look, and what the company has filled in. */
 const settings = async () => {
-  const [seller, admin] = await Promise.all([opens('/settings', { width: 950 }), opens('/settings', { as: 'admin', dark: true })])
+  const [seller, admin] = await Promise.all([opens('/settings/you', { width: 950 }), opens('/settings', { as: 'admin', dark: true })])
   await tells(seller, 'one\'s own settings', async () => {
     const title = seller.getByRole('group', { name: 'Job title' }), text = `Networks ${Date.now() % 1_000}`
     is('a seller sees nothing of what an owner sets', !(await seller.getByRole('link', { name: 'Connections' }).count()))
