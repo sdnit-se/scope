@@ -39,19 +39,14 @@ fn stage_shown(mut v: web.View) {
     stage(mut v, "Lost", 5, 4, .Lost)
 }
 
-const MONTHS: web.Look = web.look("months", [.High(.Bars), .Keep])
-/// Twelve months, low and quiet. One without anything is a gap.
+const MONTHS: web.Look = web.look("months", [.High(.Bars), .Keep, .Edge(.Bottom, .Edge)])
+/// Twelve months, low and quiet, in one drawing, since a list has many of them. One without anything is a gap.
 pub fn months(mut v: web.View, label: web.Words, all: Vec<f64>) {
-    let most = all.fold(1.0, { most, one => if one > most { one } else { most } })
-    if all.all({ one => one <= 0.0 }) { return }
-    v.el("svg", MONTHS, [.Attr("viewBox", "0 0 59 16"), .Attr("width", "59"), .Role("img"), .Label(label.clone())]) { v =>
-        for i in 0..all.len() {
-            if all[i] <= 0.0 { continue }
-            let high = std.num.max(2.0, 15.0 * all[i] / most)
-            v.leaf("rect", web.PLAIN, [.Attr("x", "${i * 5}"), .Attr("y", tenths(15.0 - high)), .Attr("width", "4"), .Attr("height", tenths(high)), .Attr("rx", "1"), .Attr("style", "fill:var(--us)")])
-        }
-        v.leaf("rect", web.PLAIN, [.Attr("x", "0"), .Attr("y", "15"), .Attr("width", "59"), .Attr("height", "1"), .Attr("style", "fill:var(--edge)")])
-    }
+    let most = all.fold(0.0, { most, one => if one > most { one } else { most } })
+    if most <= 0.0 { return }
+    let bars: str = ""
+    for i in 0..all.len() { if all[i] > 0.0 { bars.push("M${i * 5} ${tenths(16.0 - std.num.max(2.0, 15.0 * all[i] / most))}q0-1 1-1h2q1 0 1 1V15h-4z") } }
+    v.el("svg", MONTHS, [.Attr("viewBox", "0 0 59 15"), .Attr("width", "59"), .Role("img"), .Label(label.clone())]) { v => v.leaf("path", web.PLAIN, [.Attr("d", bars), .Attr("style", "fill:var(--us)")]) }
 }
 fn months_shown(mut v: web.View) {
     months(mut v, t"Invoiced in twelve months", [90.0, 100.0, 95.0, 80.0, 100.0, 100.0, 40.0, 95.0, 100.0, 95.0, 90.0, 95.0])

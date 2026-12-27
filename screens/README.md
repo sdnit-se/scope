@@ -67,7 +67,13 @@ Anything else is a file in `page/` and a line in `main.blood`, with four things,
 - **a state**, and an enum of **what is said** in it, whose fields have names, since an agent says the same;
 - **`asks`, `on` and `view`.** `d.find(mut s.rows, scope.Find { .. })` in `asks` is all it takes: what comes is kept true. `part.each` and `part.table` draw it, and ask what to say while there is none. Rows go at once when the question is about another record. `d.change([..], t"Note written.")` in `on` shows at once, says so with a way back, and goes back with the server's sentence when it is refused.
 
-What an action needs to know first, it opens: `part.Item { words: t"Set a date", sign: .Date, key: "D", quick: true, body: .Days(act) }` is a sign in the row, a line in its menu, a letter on the keyboard, and a calendar. The act has `web.TYPED` where the day goes.
+**What can be done with a record is said once**, in `part/deed.blood`: its name, its key, a sentence, whether it can be taken back, and `how`, which gives nothing when it cannot be done now. A row, a menu, a key, the line, the page of keys and an agent take it from there.
+
+    Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. ..", sign: .Trash, undo: .Back, how: { k, on => .. } }
+
+`part.can(k, part.On { r, opens })` is all of it for one record, as menu lines, and `part.can_one("trash", k, on)` one of them. What it writes is said with `web.does(part.Do.Trash { .. })`. The site hears that and not the page, so it works wherever somebody is, and `scope.does({ Trash: { kind, ids } })` in the browser is the same. A `web.Site` says `does: .Some(part.does)`, in a test too.
+
+What a deed needs to know first, it opens: `How { body: .Days(act) }` is a calendar, and the act has `web.TYPED` where the day goes. What only one page has stays a `part.Item` there.
 
 **What is slow in a browser:** a style that asks what an element holds (`:has(..)`), since every cell is asked again at each change, and a drawing from another file (`<use href="/signs.svg#..">`), which is read again whenever new ones are drawn. Both doubled the time of a press. What only shows works out nothing for changing it, since there are hundreds of them.
 
@@ -98,6 +104,8 @@ When the program ends by a mistake, of ours or of the browser, nobody is to noti
 ## Giving out a release
 
 Scope checks the colleague’s email against the company setting `screens.for` on every request under `/next/`, including for each file. The setting starts empty. For a server of your own set `SCOPE_NEXT` to the absolute path of `screens/dist` after `screens/make`. The image and `./deploy build` do this for you. A browser asks for the page each time. It can keep every other file of the release for a year, privately, since each has a hash of its content in its name. The page names the files for all areas so a tab stays on its release. On a server of your own the older files stay beside the database. At Cloudflare, deploy from the same folder and keep `cloud/.deployed` between releases. That is where `./deploy` keeps these private files for a day after they change, outside the public list of releases.
+
+A tab older than the files kept for it opens the requested address anew. Its drafts live in the browser. During a rollout the page can try both its script and program again. Its small opener in `host/open.ts` runs as written, so use only TypeScript that a browser reads as is. The build checks its exact hash against the script policy in `server/base/screens.blood`.
 
 The frame and the general list go together. End a page’s line in `main.blood` with `// area NAME` to send it with the other pages of that area. `make` writes each page a first file, `NAME.first`, which has the browser fetch that program at once. Keep one page per line and put the home page first. A release builds a program for each area, with the same framework and the same way of saving state. Pointing at a link or reaching it by keyboard starts fetching its program. Going there carries across what somebody would miss: the drafts, what is on its way to the server and how far each list was scrolled. The area that one leaves stays until the next one stands. `screens/make quick` builds one program for all pages.
 

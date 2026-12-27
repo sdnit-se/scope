@@ -190,7 +190,8 @@ const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {},
   // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
   if (changing) return false
   // A key that is hit while nothing has the keyboard is for the page as a whole.
-  const node = near(event.target === document.body ? root.firstElementChild : event.target, what, key)
+  const from = event.target === document.body ? root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild : event.target
+  const node = near(from, what, key)
   if (node && (what === 'enter' || presses.includes(what))) {
     // A list hears it for its rows, and is told which of them it was.
     const row = (event.target as Element).closest<HTMLElement>('[data-key]')
@@ -202,7 +203,8 @@ const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {},
 }
 /** What stands in a field, or which row it is. */
 const typed = (event: Event) => (event.target as HTMLInputElement).value ?? (event.target as HTMLElement).dataset?.key ?? ''
-addEventListener('pointerdown', () => { down = true }, true)
+let touch = false
+addEventListener('pointerdown', (event) => { down = true; touch = event.pointerType === 'touch' }, true)
 addEventListener('pointerup', () => { down = false }, true); addEventListener('pointercancel', () => { down = false }, true)
 let over: Element | null = null, rests: ReturnType<typeof setTimeout> | undefined
 addEventListener('pointermove', (event) => {
@@ -213,10 +215,24 @@ addEventListener('pointermove', (event) => {
   over = row; clearTimeout(rests)
   if (row) rests = setTimeout(() => { if (row.isConnected && !down) hears_it(event, 'near') }, 30)
 }, { capture: true, passive: true })
+// The first press may have replaced what was under the pointer. Browsers
+// start counting clicks at one again on a new element, as do two taps.
+let lastPress: { on: Element; x: number; y: number; at: number; touch: boolean } | undefined
 root.addEventListener('click', (event) => {
+  const target = event.target as Element
+  const link = target.closest<HTMLAnchorElement>('a[href]'), press = near(target, 'press')
+  const row = target.closest('[data-key]')
+  const on = row && press?.contains(row) ? row : press ?? link ?? target
+  const last = lastPress
+  // Keyboard activation has no click count or pointer position.
+  lastPress = event.detail ? { on, x: event.clientX, y: event.clientY, at: event.timeStamp, touch } : undefined
+  if (lastPress && last && last.touch === touch && last.on !== on &&
+      (event.detail > 1 || event.timeStamp - last.at < 450 && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= (touch ? 18 : 5))) {
+    event.preventDefault()
+    return
+  }
   // A press in a field is the field's: it moves the caret, or marks a word.
   if (in_field(event)) return
-  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]'), press = near(event.target, 'press')
   // On a row it picks that one too, or all as far as there. A name in it is a link, and opens in a tab of its own as links do.
   if (!link && (event.metaKey || event.ctrlKey || event.shiftKey) && hears_it(event, event.shiftKey ? 'reach' : 'pick')) return event.preventDefault()
   if (link && (event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/'))) return
@@ -267,12 +283,13 @@ document.addEventListener('keydown', (event) => {
   // Enter on a button in a row is the button's.
   if ((key === 'Enter' || key === 'Space') && (event.target as Element).matches('button,a[href]') && near(event.target, 'keys', key) !== event.target) return
   // A letter belongs to the field that somebody writes in, whatever it does in the list around that.
-  const letter = in_field(event) && [...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && near(event.target, 'keys', key) !== event.target
-  if (!letter && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
+  const character = [...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
+  const letter = character && near(event.target, 'keys', key) !== event.target
+  // A value that can be written in takes the first letter before a shortcut around it.
+  if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
+  if (!(letter && in_field(event)) && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
   // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
   if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
-  // A letter on something that can be written in begins it, and so does what is pasted there.
-  if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) event.preventDefault()
 })
 const waiting = new WeakSet<HTMLElement>()
 /** Where a list is to stand as soon as its rows are there, unless somebody has gone elsewhere meanwhile. */
@@ -316,8 +333,14 @@ declare const AREAS: Record<string, string>
 const areaOf = (to: string) => AREAS['/' + to.split(/[/?]/)[1]] ?? 'screens'
 const ready = new Map<string, Promise<WebAssembly.Module>>()
 let active = areaOf(here()), turn = 0
+class MissingProgram extends Error {}
+const load = async (area: string) => {
+  const response = await fetch(file(area + '.wasm'))
+  if (response.status === 404) throw new MissingProgram()
+  return WebAssembly.compileStreaming(response)
+}
 const prepare = (area: string) => {
-  if (!ready.has(area)) ready.set(area, WebAssembly.compileStreaming(fetch(file(area + '.wasm'))).catch((e) => { ready.delete(area); throw e }))
+  if (!ready.has(area)) ready.set(area, load(area).catch((e) => { ready.delete(area); throw e }))
   return ready.get(area)!
 }
 for (const what of ['pointerover', 'pointerdown', 'focusin']) root.addEventListener(what, (event) => {
@@ -338,6 +361,9 @@ const travel = async (to: string, push?: boolean) => {
   } catch (e) {
     if (e instanceof WebAssembly.RuntimeError) { reportError(e); if (tries < 3) continue }
     if (mine !== turn) return
+    // A tab older than the kept files. Drafts are already in local storage.
+    // The new page retries its own program in place, so this cannot loop.
+    if (e instanceof MissingProgram) return push ? location.assign(mount + to) : location.replace(mount + to)
     // The one that is there goes on, and the address is its own again.
     if (push === undefined) history.pushState(null, '', mount + (JSON.parse(spare) as { address: string }).address)
     return tell({ what: 'away' })
@@ -428,4 +454,4 @@ export const start = async () => {
   try { begins(await WebAssembly.instantiate(await prepare(active), {}), await text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }
 /** For an agent in the browser, and for the tools of one: what is said is what a button would say. */
-Object.assign(globalThis, { scope: { say: (what: unknown) => tell({ what: 'say', text: JSON.stringify(what) }), state: () => program && JSON.parse(said(program, app, program.screens_saves(app, 0))) as unknown } })
+Object.assign(globalThis, { scope: { say: (what: unknown) => tell({ what: 'say', text: JSON.stringify(what) }), does: (what: unknown) => tell({ what: 'do', text: JSON.stringify(what) }), state: () => program && JSON.parse(said(program, app, program.screens_saves(app, 0))) as unknown } })
