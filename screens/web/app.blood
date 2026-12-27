@@ -152,6 +152,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
         // The answer may have come just as it fell. What is written goes again with the id that it had, and so it is done once.
         if b.fell > 0 {
             for f in mut a.d.flights { f.out = false }
+            for one in mut a.d.files { if one.pours { one.out = false } }
             a.d.line = Wire { heard: a.d.line.heard, day: a.d.line.day }
         }
         if b.address == was.address && b.fell < 3 {
@@ -220,8 +221,8 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "back" => { a.opens(site, w.text, "{}"); a.address = w.text.clone() },
         // An agent, a test or the tools of a browser say what they want without a button.
         "say" => a.steps(site, Act { steps: [.Say(w.text.clone())] }),
+        "came" => a.d.came(w.text, w.status, body), "poured" => a.d.poured(w.text, w.status, body), "files" => a.meets(site, w, .Files),
         "do" => a.steps(site, Act { steps: [.Do(w.text.clone())] }),
-        "came" => a.d.came(w.text, w.status, body),
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
         "hidden" => a.d.hidden = true,
@@ -297,6 +298,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
             .Focus(name) => a.focus = name.clone(),
             .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
+            .Make { kind, id, field, from, to, name } => { std.mem.swap(mut a.d.kinds, mut a.v.kinds); a.d.makes(kind, id, field, from, to, name); std.mem.swap(mut a.d.kinds, mut a.v.kinds) },
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
             .Open { what, text } => {
@@ -386,6 +388,7 @@ priv fn App.lends(mut a: App) {
     std.mem.swap(mut a.d.known, mut a.v.answers)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     std.mem.swap(mut a.d.wrong, mut a.v.wrong)
+    std.mem.swap(mut a.d.files, mut a.v.files)
     a.v.hears_turn = a.d.turn
 }
 
