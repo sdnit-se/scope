@@ -1,7 +1,6 @@
 // What a company is made of at Cloudflare, written down once: for `./deploy`, and for the trials that run the same on a machine of ours. It is the
 // form of a finished build, `.cloudflare/output/v1`, which `cf deploy --prebuilt` takes as it is.
-import { brotliCompressSync } from "node:zlib"
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 
 export type Place = {
   /** What it is called there. Everything of it begins with this name. */
@@ -66,7 +65,7 @@ export const worker = ({ name, address, also = [], through, jurisdiction, files 
     },
     exports: { Company: { type: "durable-object", storage: "sqlite" } },
     // Everybody may have the front end's files, but for those of a trial. The page itself is only given at the company's own address.
-    assets: { runWorkerFirst: gated ? true : ["/", "/index.html"] },
+    assets: { runWorkerFirst: gated ? true : ["/", "/index.html", "/next", "/next/*"] },
     // A night with Kleer reads for minutes, and what it reads takes some time to go through.
     ...(!free && { limits: { cpuMs: 300_000, subrequests: 100_000 } }),
     // Only the lines that the program writes, which name nobody. What Cloudflare would write by itself has addresses in it, and lies outside the EU.
@@ -86,17 +85,9 @@ export const laid = (at: string, place: Place, revision: string, front: string, 
   // Cloudflare packs what it gives out by itself, for whoever can unpack it.
   cpSync(front, `${one}/assets`, { recursive: true, filter: (file) => !/\.(br|gz)$/.test(file) })
   writeFileSync(`${one}/assets/_headers`, HEADERS)
-  const modules: Record<string, { type: string }> = Object.fromEntries(Object.keys(from).map((name) => [name, { type: MODULES[name as keyof typeof MODULES] ?? "esm" }]))
-  // Private modules are never in the public asset manifest. Only the worker,
-  // after Scope has named the file for this colleague, can return their bytes.
-  if (next) for (const file of readdirSync(next, { recursive: true, encoding: "utf8" })) {
-    if (!/^(index\.html|host\.js|words\/sv\.txt|[a-zA-Z0-9-]+\.(wasm|woff2))$/.test(file)) continue
-    const name = `next-${file.replace("/", "-")}.bin`
-    const source = `${next}/${file}`, packed = `${source}.br`, to = `${one}/bundle/${name}`
-    if (existsSync(packed) && statSync(packed).mtimeMs >= statSync(source).mtimeMs) cpSync(packed, to)
-    else writeFileSync(to, brotliCompressSync(readFileSync(source)))
-    modules[name] = { type: "data" }
-  }
+  // Every request for these files, packed or plain, meets the Worker before the assets.
+  if (next) cpSync(next, `${one}/assets/next`, { recursive: true })
+  const modules = Object.fromEntries(Object.keys(from).map((name) => [name, { type: MODULES[name as keyof typeof MODULES] ?? "esm" }]))
   writeFileSync(`${one}/worker.config.json`, JSON.stringify({ ...worker(place, revision), manifest: { type: "complete", mainModule: "main.js", modules } }, null, 2))
   writeFileSync(`${out}/v1/config.json`, JSON.stringify({ producer: { name: "scope", version: "1" }, ...(place.account && { settings: { accountId: place.account } }), buildContext: { isPreview: false } }))
   return one

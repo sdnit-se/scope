@@ -1,5 +1,5 @@
 // Tries what stands around the object, in Cloudflare's own runtime on this machine: `bun cloud/prove/around.ts`. No account is needed.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createHmac } from "node:crypto"
 import { tmpdir } from "node:os"
 import { laid } from "../config.ts"
@@ -11,8 +11,18 @@ const is = (what: string, holds: unknown, more: unknown = "") => { if (!holds) f
 const put = (file: string, text: string) => { mkdirSync(`${dir}/front/${file}`.replace(/\/[^/]*$/, ""), { recursive: true }); writeFileSync(`${dir}/front/${file}`, text) }
 
 put("index.html", "<title>Scope</title>"); put("assets/index-one.js", "export {}".padEnd(5_000)); put("assets/index-one.js.br", "packed"); put("build-version.txt", "/assets/index-one.js\n")
+mkdirSync(`${dir}/next`)
+for (const name of ["host.js", "host.js.br"]) writeFileSync(`${dir}/next/${name}`, "for named colleagues")
 const modules = { "main.js": `${here}/../main.js`, "door.js": `${here}/../door.js`, "paths.js": `${here}/../paths.js`, "near.js": `${here}/../near.js`, "run.js": `${here}/../run.js`, "rim.js": `${here}/company.js` }
-const begins = async (place = {}, secrets = {}) => { laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", vars: { BLOOD: "blood 9.9.9" }, ...place }, "one", `${dir}/front`, modules); return started(dir, { port, secrets: { SCOPE_SECRET: "a word", ...secrets }, says: (line) => (said += line) }) }
+const begins = async (place = {}, secrets = {}, limit = 0) => {
+  const one = laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", vars: { BLOOD: "blood 9.9.9" }, ...place }, "one", `${dir}/front`, modules, `${dir}/next`)
+  if (limit) {
+    const file = `${one}/worker.config.json`, config = JSON.parse(readFileSync(file, "utf8"))
+    config.env.STRANGERS.simple.limit = limit
+    writeFileSync(file, JSON.stringify(config))
+  }
+  return started(dir, { port, secrets: { SCOPE_SECRET: "a word", ...secrets }, says: (line) => (said += line) })
+}
 let it = await begins()
 try {
   const heard = async () => (await (await fetch(`${at}/healthz`)).json()) as { method: string; path: string; head: Record<string, string>; size: number }[]
@@ -53,6 +63,15 @@ try {
   is("nobody hears the lines that are ours by asking for a line of news", !(await fetch(`${at}/file/big`, { headers: { upgrade: "websocket", connection: "upgrade" } }).then((r) => [...r.headers.keys()], () => [])).some((one) => one.startsWith("x-scope-")) && (await fetch(`${at}/live`)).status === 426)
   const falls = await fetch(`${at}/do?falls`, { method: "POST", body: "{}" })
   is("a call is made again when the object goes away under it, by the same name", falls.status === 200 && (await falls.json() as any).times === 2, falls.status)
+
+  for (const name of ["host.js", "host.js.br"]) {
+    const denied = await fetch(`${at}/next/${name}`), unknown = await fetch(`${at}/absent/${name}`)
+    is(`the Worker sees /next/${name} before the asset store`, denied.status === 404 && await denied.text() === await unknown.text() && (await heard()).at(-1)?.path === `/next/${name}`)
+  }
+  for (const method of ["POST", "PUT"]) {
+    const answer = await fetch(`${at}/next/customers`, { method, body: "hello" })
+    is(`${method} at the new screens is like any other unknown address`, answer.status === 405 && answer.status === (await fetch(`${at}/absent`, { method, body: "hello" })).status, answer.status)
+  }
 
   // ── Files ──
   const PART = 1_048_576, bytes = crypto.getRandomValues(new Uint8Array(65_536)), large = new Uint8Array(26 * PART + 12_345).map((_, i) => bytes[(i * 7 + (i >> 16)) & 65_535])
@@ -126,6 +145,9 @@ try {
   await it.ends(); it = await begins({ gated: true, world: true }, { GATE: "sesame" })
   is("but they do where the world is open, and nobody else", (await fetch(`${at}/webhooks/messaging/amazon/word`, { method: "POST", body: "{}" })).status === 200 && (await fetch(`${at}/do`, { method: "POST", body: "{}" })).status === 403)
   is("and one that was made for another word does not", (await link("kim@example.com", soon, signed(`in kim@example.com ${soon} other`))).status === 403)
+  await it.ends(); it = await begins({}, {}, 1)
+  const denied = await fetch(`${at}/next/host.js`, { headers: { cookie: "twenty-session=former" } })
+  is("a refused screen file counts against the stranger limit", denied.status === 404 && (await fetch(`${at}/absent.js`)).status === 429)
 } catch (e) { failed++; console.log("FAIL", e); console.log(said.slice(-3_000)) } finally { await it.ends(); rmSync(dir, { recursive: true, force: true }) }
 console.log(failed ? `${failed} did not hold` : "all of it holds")
 process.exit(failed ? 1 : 0)

@@ -1,7 +1,6 @@
 // What stands before the company's object: the Worker that everybody meets first, in whichever city they are. It keeps nothing and knows nobody. It takes a
 // body whole before the object hears of it, so that a slow line costs the object nothing, it pours files between a browser and R2, which the object
 // has said yes to but never holds, and it turns away whoever asks for too much. Files of the front end do not come this way at all.
-import { brotliDecompressSync } from "node:zlib"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { listed } from "./near.js"
 import PATHS from "./paths.js"
@@ -51,7 +50,7 @@ const met = async (request, env, ctx) => {
   if (/^\/hands(\/|$)/.test(url.pathname)) return by_hand(url, request, env, ctx)
   // Nobody meets a company that is on its way here, or back in time.
   if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, blood: env.BLOOD, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : waits(request)
-  const next = url.pathname.startsWith("/next/")
+  const next = (request.method === "GET" || request.method === "HEAD") && url.pathname.startsWith("/next/")
   const ours = next || PATHS.some((one) => (one.endsWith("*") ? url.pathname.startsWith(one.slice(0, -1)) : url.pathname === one))
   // An address of the screens has no dot in its last part, and the page finds out what to show.
   if (!ours && !url.pathname.split("/").pop().includes(".")) return env.ASSETS.fetch(new Request(new URL("/", url), request))
@@ -82,16 +81,21 @@ const met = async (request, env, ctx) => {
   const body = request.body && (await whole(request, who === undefined ? SMALL : LARGEST))
   if (body === false) return no(413, "invalid", "That is more than Scope takes at once.")
   const answer = await asked(env, ctx, { ...ask, body }, ["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
-  await heard(who, place, answer, env, url.pathname.startsWith("/file/"))
+  await heard(who, place, answer, env, next || url.pathname.startsWith("/file/"))
   if (next) {
     const file = answer.headers.get("x-scope-next")
     if (answer.ok && file) {
-      const packed = await import(`./next-${file.replace("/", "-")}.bin`).then((m) => m.default, () => null)
-      if (!packed) return missing(url, request, env)
+      const asset = (name) => env.ASSETS.fetch(new URL(`/next/${name}`, url), { method: request.method })
       const headers = dressed(answer, null).headers
-      const br = request.headers.get("accept-encoding")?.split(",").some((one) => one.trim() === "br")
-      if (br) headers.set("content-encoding", "br")
-      return new Response(request.method === "HEAD" ? null : br ? packed : brotliDecompressSync(packed), { headers, encodeBody: "manual" })
+      if (request.headers.get("accept-encoding")?.split(",").some((one) => one.trim() === "br")) {
+        const packed = await asset(`${file}.br`)
+        if (packed.ok) {
+          headers.set("content-encoding", "br")
+          return new Response(packed.body, { headers, encodeBody: "manual" })
+        }
+      }
+      const plain = await asset(file === "index.html" ? "" : file)
+      return plain.ok ? new Response(plain.body, { headers }) : missing(url, request, env)
     }
     if (answer.status === 404) return url.pathname.split("/").pop().includes(".") ? missing(url, request, env) : env.ASSETS.fetch(new Request(new URL("/", url), request))
   }
