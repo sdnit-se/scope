@@ -6,6 +6,7 @@ import { Table } from '@/lists/Table';
 import { ListContext, useListOf } from '@/lists/useList';
 import { viewOf } from '@/lists/view';
 import { around, field, kind } from '@/records/__tests__/cell';
+import { whenDropped } from '@/records/keepTyped';
 import { PageFocusId } from '@/types/PageFocusId';
 import { focusStackState } from '@/ui/utilities/focus/states/focusStackState';
 import { FocusComponentType } from '@/ui/utilities/focus/types/FocusComponentType';
@@ -17,7 +18,7 @@ const view = viewOf({ id: 'v', name: 'All', looks: 'table', ask: { kind: 'deal',
 afterEach(() => jest.restoreAllMocks());
 
 /** A list of deals, where the answer to a search comes when `take` lets it. What is saved stands in `stored`. */
-const start = async (take: () => Promise<void>) => {
+const start = async (take: () => Promise<void>, first = 'a') => {
   let rows = ['a', 'b', 'c', 'd'].map((name) => ({ id: name, name, company: null }));
   const looking = new Set<() => void>();
   jest.spyOn(scope, 'act').mockImplementation((async (does: string) => ({ answer: does === 'total' ? { groups: [{ key: null, count: rows.length }] } : { rows } })) as unknown as typeof scope.act);
@@ -44,7 +45,7 @@ const start = async (take: () => Promise<void>) => {
   );
   render(<List />, { wrapper: World });
   await screen.findByText('a');
-  fireEvent.click(document.querySelector('[data-row="a"] [data-cell="company"]')!);
+  fireEvent.click(document.querySelector(`[data-row="${first}"] [data-cell="company"]`)!);
 
   return {
     stored,
@@ -79,4 +80,21 @@ it.each([0, 20, 45, 60, 90, 150, 400])('writes all that is typed ahead where it 
   await user.keyboard('{ArrowDown}four{Enter}');
   await waitFor(() => expect(Object.keys(stored)).toHaveLength(3));
   expect(stored).toEqual({ a: 'the company one', b: 'the company two', d: 'the company four' });
+});
+
+it.each(['Enter', 'Tab'])('keeps the last company and gives back what was typed past the edge with %s while the search was pending', async (key) => {
+  let answer!: () => void;
+  const pending = new Promise<void>((then) => { answer = then; });
+  const { stored } = await start(() => pending, 'd');
+  const told = jest.fn();
+  const stop = whenDropped(told);
+  try {
+    await userEvent.keyboard(`one{${key}}two{Enter}`);
+    await act(async () => answer());
+    await waitFor(() => expect(stored.d).toBe('the company one'));
+    expect(told).toHaveBeenCalledWith('two');
+    expect(document.querySelector('[data-cell][data-spot]')).toBeNull();
+  } finally {
+    stop();
+  }
 });

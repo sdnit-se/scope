@@ -11,6 +11,7 @@ import { IconChevronDown, IconChevronRight } from 'twenty-ui/icon';
 import { themeCssVariables } from 'twenty-ui/theme';
 
 import { useOpenCommandMenuDropdownAtCursor } from '@/command-menu-item/hooks/useOpenCommandMenuDropdownAtCursor';
+import { opensNoBox } from '@/records/keepTyped';
 import { fieldOf } from '@/records/kinds';
 import { letterOf } from '@/records/letterOf';
 import { seen } from '@/records/seen';
@@ -290,7 +291,7 @@ export const Table = () => {
     const step = spot && line < spot.n ? -1 : 1;
     while (to >= 0 && to < lines && lineAt(to)?.is !== 'row') to += step;
     const row = rowAt(to);
-    if (!row || !scroller) return;
+    if (!row || !scroller) return false;
     setSpot({ id: row.id, n: to, column, isOn: isOn ?? spot?.isOn });
     const under = scroller.querySelector<HTMLElement>('[data-foot]')?.offsetHeight ?? 0;
     const from = to * ROW;
@@ -302,6 +303,7 @@ export const Table = () => {
       if (cell.offsetLeft - stuck < scroller.scrollLeft) scroller.scrollLeft = cell.offsetLeft - stuck;
       else if (cell.offsetLeft + cell.offsetWidth > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = cell.offsetLeft + cell.offsetWidth - scroller.clientWidth;
     }
+    return true;
   };
 
   const open = useStill((id: string, column: Shown, typed?: string) => {
@@ -387,10 +389,12 @@ export const Table = () => {
     const at = columns.findIndex(({ field }) => field.name === spot.column);
     const next = way === 'left' ? columns[at - 1] : way === 'right' ? columns[at + 1] : columns[at];
     const here = lineOf(spot.id, spot.n);
-    if (here !== undefined) go(here + (way === 'down' ? 1 : 0), next?.field.name ?? spot.column, true);
     // Where the row has gone, the one that stood below it stands now, and there is no cell beside this one.
-    else if (way === 'down') go(spot.n, spot.column, true);
-    else setSpot(undefined);
+    const line = way === 'down' ? (here === undefined ? spot.n : here + 1) : here;
+    if (line !== undefined && next && go(line, next.field.name, true)) return;
+    // What was typed for the next cell must never replace what was just saved.
+    setSpot(undefined);
+    opensNoBox();
   });
 
   const pick = async (id: string, line: number, isRange: boolean) => {
