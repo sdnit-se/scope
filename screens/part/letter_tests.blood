@@ -79,14 +79,18 @@ test "a design of a letter has its look and none of its words" {
 }
 
 test "the letter in the designer is the one that is sent, with a name on each part" {
-    let (l, brand) = (letter(), scope.designer.PLAIN_BRAND)
-    let (marked, plain) = (l.drawn(brand, scope.designer.Values.sample(), true).html, l.drawn(brand, scope.designer.Values.sample(), false).html)
+    let (l, brand, values) = (letter(), scope.designer.PLAIN_BRAND, scope.designer.Values.sample())
+    let (marked, plain) = (draw.page(l.asked(brand, values, true, false)), draw.page(l.asked(brand, values, false, false)))
+    // The server reads the same letter from where it is kept.
+    let (look, sent): (scope.designer.Design, scope.designer.Mail) = (std.json.decode(LOOK)?, std.json.decode(mail())?)
+    assert plain == scope.designer.drawn(look, sent, std.json.decode<scope.designer.Brand>(brand)?, values, .Shown).html
     for id in ["h", "hc", "logo", "s1", "c1", "a", "b", "s2", "d", "c3", "e", "f", "out"] { assert marked.contains(" data-id=\"$id\"") }
-    assert !plain.contains("data-id")
     // All that is more in it are the names, and a place for the heading that says nothing yet.
     let bare = marked.replace("<tr data-id=\"e\"><td style=\"font-size:0px;\"><div style=\"height:44px;line-height:44px;\">&#8202;</div></td></tr>", "")
     for id in ["h", "hc", "logo", "s1", "c1", "a", "b", "s2", "c2", "d", "c3", "f", "fc", "out"] { bare = bare.replace(" data-id=\"$id\"", "") }
     assert bare == plain
+    let design = Letter.read(true, LOOK, "").shown()
+    assert draw.page(design.asked(brand, values, true, false)).contains("data-id=\"example-heading\"")
 }
 
 test "the words of a part are written as one writes them, and come back as they were" {

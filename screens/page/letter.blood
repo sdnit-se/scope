@@ -13,13 +13,6 @@ struct Back_ { at: u64, was: str, now: str, key: str, when: i64, on: str }
 @derive(std.Json)
 struct Unsaved { name: str, text: str, base: u64, call: str = "" }
 
-@derive(std.Json, web.Row)
-struct Sending_ { id: scope.Id, state: Option<str> }
-@derive(std.Json)
-struct Brands { rows: Vec<BrandRow> = [] }
-@derive(std.Json)
-struct BrandRow { id: scope.Id, kit: std.json.Value }
-
 @derive(std.Json)
 pub struct Writes {
     id: str = "", what: str = "", here: bool = false, trashed: bool = false,
@@ -35,20 +28,24 @@ pub struct Writes {
     on: str = "", done: Vec<Back_> = [], undone: Vec<Back_> = [],
     /// What could not be done, in words of ours, and with which part it was.
     no: str = "",
-    sending: web.Asked<Sending_> = web.Asked.none(),
+    sending: web.Asked<web.Record> = web.Asked.none(),
     /// Which answers of the server all this is from, so that each is read once, and whether the last one could not be taken yet.
     heard: u64 = 0, branded: u64 = 0, waits: bool = false,
 }
+
+/// How what somebody types or picks is read: as it stands, as JSON, a number between two others, a colour, an address, or words with their marks, in lines or as one.
+@derive(Copy, std.Json)
+pub enum As { Text, Json, Number { least: u64, most: u64 }, Paint, Link, Words, Lines }
 
 @derive(std.Json)
 pub enum LetterSaid {
     /// A part, a section, or `page` for the letter as a whole.
     On { id: str },
-    /// Of the letter (`id` is empty: `name`, `subject`, `preheader`), its page, a section or a part. `Text` is what was typed, `Json` any value, `Words` a text with its marks.
-    Text { id: str, name: str, text: str }, Json { id: str, name: str, json: str }, Number { id: str, name: str, least: u64, most: u64, text: str }, Paint { id: str, name: str, text: str }, Link { id: str, name: str, text: str },
-    Words { id: str, name: str, lines: bool, text: str }, Net { id: str, net: str },
+    /// Something of the letter (`id` is empty: `name`, `subject`, `preheader`), of its page, a section or a part becomes what `text` says, read as `as_` has it.
+    Set { id: str, name: str, as_: As, text: str },
     Unset { id: str },
-    Columns { id: str, count: u64 }, Share { id: str, shares: Vec<u64> }, Line { id: str, line: u64, to: str },
+    /// So many columns, each with its share.
+    Share { id: str, shares: Vec<u64> }, Line { id: str, line: u64, to: str },
     /// `new heading` is a new one, and anything else the id of one that is there.
     Put { what: str, spot: letter.Spot }, Dropped { what: str, to: str }, Move { id: str, before: str },
     Section { shares: Vec<u64>, before: str }, Kept { content: str, before: str },
@@ -62,7 +59,7 @@ pub enum LetterSaid {
 }
 
 fn Writes.letter(s: Writes) -> letter.Letter { letter.Letter.read(s.what == "design", s.text, s.look) }
-fn Writes.is_locked(s: Writes) -> bool { s.trashed || s.what == "draft" && s.sending.len() > 0 && web.or_empty(s.sending.row(0).state) is "scheduled" | "going" | "sent" | "stopped" }
+fn Writes.is_locked(s: Writes) -> bool { s.trashed || s.what == "draft" && s.sending.len() > 0 && part.text_in(s.sending.row(0), "state") is "scheduled" | "going" | "sent" | "stopped" }
 /// The same whichever way it is written.
 fn plain_json(text: str) -> str { std.json.encode(std.json.decode<std.json.Value>(text) ?? .Null) }
 
@@ -70,8 +67,8 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
     fn asks(mut s: Self, at: LetterAt, mut d: web.Data) {
         if s.id != at.open || s.what != at.what { s = Writes { id: at.open.clone(), what: at.what.clone(), editor: "${d.fresh()}" } }
         let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
-        if d.is_new("find", BRAND, mut s.branded) && d.look<scope.Find, Brands>("find", BRAND).1 is .Some(all) && !all.rows.is_empty() { s.brand = std.json.encode(all.rows[0].kit) }
-        if s.what == "draft" { d.find(mut s.sending, scope.Find { kind: "draft", fits: .Some(scope.Where { field: .Some("id"), equals: .Some(.Str { value: s.id.clone() }) }) }) }
+        if d.is_new("find", BRAND, mut s.branded) && d.look<scope.Find, part.Rows_>("find", BRAND).1 is .Some(all) && !all.rows.is_empty() { s.brand = all.rows[0].field("kit") }
+        if s.what == "draft" { d.find(mut s.sending, scope.Find { kind: "draft", fields: .Some(["state"]), fits: .Some(scope.Where { field: .Some("id"), equals: .Some(.Str { value: s.id.clone() }) }) }) }
         s.hears_saved(mut d)
         let ask = scope.designer.OpenMail { kind: if s.what == "design" { .Design } else { .Draft }, id }
         // While something is on its way from here, what the server says is older than what stands here.
@@ -237,18 +234,17 @@ fn Writes.puts(mut s: Writes, id: str, name: str, value: str, mut d: web.Data) {
     s.becomes(l, "$id $name", mut d)
 }
 
-/// What a dial says: of what, which thing on it, and what that becomes, as JSON. Nothing while what is typed is none yet, such as half an address.
-fn put_by(what: LetterSaid) -> Option<(str, str, str)> {
-    let (id, name, json): (str, str, str) = match what {
-        .Text { id, name, text } => (id.clone(), name.clone(), std.json.encode(text)),
-        .Json { id, name, json } => (id.clone(), name.clone(), json.clone()),
-        .Number { id, name, least, most, text } => { let n = std.num.parse_u64(text.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }; if n < least || n > most { return .None }; (id.clone(), name.clone(), "$n") },
-        .Paint { id, name, text } => (id.clone(), name.clone(), if text.is_empty() { "null" } else { std.json.encode(part.paint_said(text) ?? return .None) }),
-        .Link { id, name, text } => (id.clone(), name.clone(), if text.trim().is_empty() { "null" } else { std.json.encode(letter.link_of(text) ?? return .None) }),
-        .Words { id, name, lines, text } => (id.clone(), name.clone(), letter.from_words(text, lines)),
-        _ => return .None,
+/// What it is as JSON, or nothing while what is typed is none yet, such as half an address.
+fn read_as(as_: As, text: str) -> Option<str> {
+    let bare = text.trim()
+    match as_ {
+        .Text => .Some(std.json.encode(text)),
+        .Json => .Some(text.clone()),
+        .Number { least, most } => { let n = std.num.parse_u64(bare) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }; if n < least || n > most { .None } else { .Some("$n") } },
+        .Paint => if bare.is_empty() { .Some("null") } else if part.paint_said(bare) is .Some(one) { .Some(std.json.encode(one)) } else { .None },
+        .Link => if bare.is_empty() { .Some("null") } else if letter.link_of(bare) is .Some(one) { .Some(std.json.encode(one)) } else { .None },
+        .Words | .Lines => .Some(letter.from_words(text, as_ is .Lines)),
     }
-    .Some((id, name, json))
 }
 
 fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
@@ -256,14 +252,8 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     let ids = letter.Ids { from: "n${"${d.fresh()}".replace("-", "")[..11]}-" }
     let on = s.on.clone()
     match what {
-        .Text { .. } | .Json { .. } | .Number { .. } | .Paint { .. } | .Link { .. } | .Words { .. } => { if put_by(what) is .Some(one) { s.puts(one.0, one.1, one.2, mut d) }; return },
+        .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { s.puts(id, name, json, mut d) }; return },
         .Restore { name, content } => { s.name = name.clone(); s.on = ""; s.stands(content, "", mut d); return },
-        .Net { id, net } => {
-            let .Some(f) = l.find(id) else { return }
-            let has = std.json.decode<Vec<str>>(f.part.at("nets")) ?? []
-            s.puts(id, "nets", std.json.encode([one.clone() for one in NETS if (one == net) != has.contains(one)]), mut d)
-            return
-        },
         .Undo => { s.steps_back(mut d); return },
         .Redo => { s.steps_on(mut d); return },
         .Follow { design } => {
@@ -295,8 +285,7 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
             return
         },
         .Unset { id } => { if l.find(id) is .Some(f) { let part = f.part.clone(); for name in letter.strays(part) { part = part.with(name, "null") }; l.puts_part(part) } },
-        .Columns { id, count } => { if l.section(id) is .Some(one) { l.puts_section(one.in_columns(count, mut ids)) } },
-        .Share { id, shares } => { if l.section(id) is .Some(one) { l.puts_section(one.shared(shares)) } },
+        .Share { id, shares } => { if l.section(id) is .Some(one) { l.puts_section(one.in_columns(shares.len(), mut ids).shared(shares)) } },
         .Line { id, line, to } => { if l.section(id) is .Some(one) { l.puts_section(one.lined(line, std.num.parse_u64(to) ?? 6)) } },
         .Put { what, spot } => on = s.placed(mut l, what, spot, mut ids),
         .Dropped { what, to } => {

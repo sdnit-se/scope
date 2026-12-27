@@ -69,8 +69,8 @@ fn Writes.stands_with(s: Writes, locked: bool) -> web.Words {
 }
 fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool) {
     v.el("header", part.TOP, []) { v =>
-        part.button(mut v, if s.what == "design" { t"Designs" } else { t"Mailings" }, web.go(if s.what == "design" { "/designs" } else { "/mailing" }), kind: .Bare, sign: .Left, alone: true)
-        v.leaf("input", DESK_NAME, [.Label(t"Name"), .Value(s.name.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(said(.Text { id: "", name: "name", text: web.TYPED }))])
+        part.button(mut v, if s.what == "design" { t"Designs" } else { t"The mailing" }, web.go(if s.what == "design" { "/designs" } else { "/mailings/${s.id}" }), kind: .Bare, sign: .Left, alone: true)
+        v.leaf("input", DESK_NAME, [.Label(t"Name"), .Value(s.name.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(sets(said, "", "name", .Text))])
         if !v.narrow { v.el("span", DESK_STANDS, [.Role("status")]) { v => v.say(s.stands_with(locked)) } }
         if !locked && !v.narrow {
             part.button(mut v, t"Undo", said(.Undo), kind: .Bare, sign: .Undo, alone: true, off: s.done.is_empty())
@@ -132,42 +132,43 @@ fn tells(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
     }
 }
 
-/// Mail programs that are dark turn the colours around and leave the pictures.
-const DARK: str = "<style>html{background:#fff;filter:invert(1) hue-rotate(180deg)}img{filter:invert(1) hue-rotate(180deg)}</style></head>"
-
 fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, on: str, locked: bool) {
-    let drawn = l.shown().drawn(s.brand, somebody(at), at.preview.is_empty())
-    let (page, plain): (str, str) = (drawn.html.clone(), drawn.text.clone())
-    // Whoever only looks sees what the server says, as soon as it has all of this.
-    if !at.preview.is_empty() && !s.dirty && (try scope.Id.parse(s.id)).ok() is .Some(id) {
+    let ask = l.shown().asked(s.brand, somebody(at), at.preview.is_empty(), !at.dark.is_empty())
+    // What the server makes of it: for whoever only looks, and until this browser can draw it by itself.
+    let (page, plain): (str, str) = ("", "")
+    let looks = !at.preview.is_empty()
+    if (looks || !v.has("letter")) && (try scope.Id.parse(s.id)).ok() is .Some(id) {
         let (_, seen) = v.looks<scope.designer.DrawMail, scope.designer.Seen>("draft.draw", scope.designer.DrawMail { kind: if l.is_design { .Design } else { .Draft }, id, values: .Some(somebody(at)) })
         if seen is .Some(it) { page = it.html.clone(); plain = it.text.clone() }
+        // Where nothing has been saved yet of what stands here, the server has another one.
+        if looks && s.dirty { page = "" }
     }
-    let html = if at.dark.is_empty() { page } else { page.replace("</head>", DARK) }
     let wide: u64 = if on_phone(at, v) { 375 } else { std.num.max(letter.page_of(l).width, 600) + 40 }
     v.el("div", STAGE, [.Key("stage"), .Name("stage"), if on.is_empty() || locked { .None } else { .Keys("Delete Backspace", said(.Remove { id: on.clone() })) }]) { v =>
         if s.what == "draft" { v.el("div", web.PLAIN, [.Key("inbox")]) { v => for (name, words, hint, value) in [("subject", t"Subject", t"What they see first", l.subject.clone()), ("preheader", t"Preview", t"The line after it in the inbox", l.preheader.clone())] {
             v.el("label", INBOX, [.Key(name.clone())]) { v =>
                 v.el("span", INBOX_WORD, []) { v => v.say(words) }
-                v.leaf("input", INBOX_IN, [.Name(name.clone()), .Label(words.clone()), .Hint(hint.clone()), .IsIf("strong", name == "subject"), .Value(value.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(said(.Text { id: "", name: name.clone(), text: web.TYPED }))])
+                v.leaf("input", INBOX_IN, [.Name(name.clone()), .Label(words.clone()), .Hint(hint.clone()), .IsIf("strong", name == "subject"), .Value(value.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(sets(said, "", name, .Text))])
             }
         } } }
         if at.preview == "words" { v.el("pre", PLAIN_WORDS, []) { v => v.text(plain) }; return }
+        if !v.has("letter") && !s.done.is_empty() { v.el("p", part.QUIET, [.Role("status")]) { v => v.say(t"What you change shows in the letter once it is saved.") } }
         v.el("div", SHELL, [.Key("shell")]) { v => v.el("div", LETTER_PAPER, []) { v =>
-            page_of_it(mut v, html, wide, t"The letter as it looks")
+            page_of_it(mut v, if looks && !page.is_empty() && at.dark.is_empty() { "" } else { ask }, wide, t"The letter as it looks", page)
             if at.preview.is_empty() && !locked { { let phone = on_phone(at, v); s.over(mut v, l, on, phone) } } else { v.leaf("div", OVER, []) }
         } }
     }
 }
 
 /// A letter in a page of its own, so wide. The browser makes it smaller where there is less room (`host/letter.ts`).
-fn page_of_it(mut v: web.View, html: str, wide: u64, words: web.Words) {
-    v.leaf("iframe", SHEET, [.Attr("srcdoc", "<!doctype html>"), .Attr("sandbox", "allow-same-origin"), .Attr("data-wide", "$wide"), .Attr("tabindex", "-1"), .Attr("style", "display:block;border:0;background:#fff"), .Label(words.clone()), .Attr("letter", html.clone())])
+/// `ask` is what it is drawn from, and `page` what the server has made of it, where that is known.
+fn page_of_it(mut v: web.View, ask: str, wide: u64, words: web.Words, page: str = "") {
+    v.leaf("iframe", SHEET, [.Attr("srcdoc", "<!doctype html>"), .Attr("sandbox", "allow-same-origin"), .Attr("data-wide", "$wide"), .Attr("tabindex", "-1"), .Attr("style", "display:block;border:0;background:#fff"), .Label(words.clone()), .Attr("letter-page", page.clone()), .Attr("letter", ask.clone())])
 }
 /// The same to look at, with nothing in it that can be pressed.
-fn sheet(mut v: web.View, html: str, wide: u64, words: web.Words) {
+fn sheet(mut v: web.View, ask: str, wide: u64, words: web.Words) {
     v.el("div", SHELL, []) { v => v.el("div", LETTER_PAPER, []) { v =>
-        page_of_it(mut v, html, wide, words)
+        page_of_it(mut v, ask, wide, words)
         v.leaf("div", OVER, [])
     } }
 }

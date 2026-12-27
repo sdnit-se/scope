@@ -13,15 +13,6 @@ const PICKS: web.Look = web.look("picture-picks", [.Row(.S4), .Wrap, .Pad(.S5, .
 const PICK: web.Look = web.look("picture-pick", [.Stack(.S1), .Wide(.Column), .Hand, .Round(.Corner), .Hover([.Back(.Point)])])
 const WRITES_IN: web.Look = web.look("letter-writes", [.Pad(.S4, .S4), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Focus([.Ring(.ActInk)])])
 
-@derive(std.Json)
-struct Pictures_ { rows: Vec<Picture_> = [] }
-@derive(std.Json)
-struct Picture_ { sha: str, name: Option<str> }
-@derive(std.Json)
-struct Named_ { rows: Vec<Called__> = [] }
-@derive(std.Json)
-struct Called__ { id: scope.Id, name: Option<str>, content: std.json.Value = .Null }
-
 fn Writes.paints(s: Writes) -> Vec<part.Paint> { paints_of(letter.Bag.read(letter.Bag.read(s.brand).at("colors"))) }
 fn paints_of(c: letter.Bag) -> Vec<part.Paint> { [part.Paint { is: "@${one.0}", hex: c.text(one.0), words: one.1.clone() } for one in [("ink", t"Text and frames"), ("paper", t"Paper"), ("accent", t"Accent"), ("button", t"Buttons"), ("accent2", t"Second accent")]] }
 
@@ -68,7 +59,7 @@ fn Writes.history(s: Writes, mut v: web.View) {
         if versions.is_empty() { if waits { part.waits(mut v) } else { v.el("p", part.PROSE, []) { v => v.say(t"Nobody has changed it since it was made.") } } }
         for one in versions { v.el("div", VERSION, [.Key("${one.revision}")]) { v =>
             let content = std.json.encode(one.content)
-            v.el("div", VERSION_SEEN, []) { v => sheet(mut v, letter.Letter.read(true, content, "").shown().drawn(s.brand, scope.designer.Values.sample(), false).html, 640, t"How it looked") }
+            v.el("div", VERSION_SEEN, []) { v => sheet(mut v, letter.Letter.read(true, content, "").shown().asked(s.brand, scope.designer.Values.sample(), false, false), 640, t"How it looked") }
             v.el("div", part.LINED, []) { v =>
                 v.el("span", part.STRONG, []) { v => v.text(one.name) }
                 if web.moment(one.until) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"Until $when") } }
@@ -123,7 +114,7 @@ fn columns(mut v: web.View, one: letter.Section) {
         for (shares, words) in layouts() {
             let sum = shares.fold(0u64, { n, it => n + it })
             let is = shares.len() == one.cols.len() && one.twelfths() == [it * letter.TWELFTHS / sum for it in shares]
-            layout(mut v, shares, words, is, if shares.len() == one.cols.len() { said(.Share { id: one.id.clone(), shares: shares.clone() }) } else { said(.Columns { id: one.id.clone(), count: shares.len() }) })
+            layout(mut v, shares, words, is, said(.Share { id: one.id.clone(), shares: shares.clone() }))
         }
     } }
 }
@@ -141,11 +132,11 @@ fn Writes.of_all(s: Writes, mut v: web.View, l: letter.Letter) {
     part.dials(mut v, t"A new section") { v =>
         v.el("div", TILES, []) { v => for (shares, words) in layouts() { layout(mut v, shares, words, false, said(.Section { shares: shares.clone(), before: "" })) } }
         if l.is_design && l.header.is_none() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"A header with the logo", said(.Header), sign: .New) } }
-        let (_, kept) = v.looks<scope.Find, Named_>("find", scope.Find { kind: "section", fields: .Some(["name", "content"]), order: .Some(["name"]), limit: .Some(200) })
+        let (_, kept) = v.looks<scope.Find, part.Rows_>("find", scope.Find { kind: "section", fields: .Some(["name", "content"]), order: .Some(["name"]), limit: .Some(200) })
         if kept is .Some(all) && !all.rows.is_empty() { v.el("h4", PROSE_NAME, []) { v => v.say(t"Kept sections") }; for one in all.rows { v.el("div", part.TOLD, [.Key("${one.id}")]) { v =>
-            part.button(mut v, t"${web.or_empty(one.name)}", said(.Kept { content: std.json.encode(one.content), before: "" }), kind: .Bare, sign: .Favorite)
+            part.button(mut v, t"${part.text_in(one, "name")}", said(.Kept { content: one.field("content"), before: "" }), kind: .Bare, sign: .Favorite)
             v.leaf("div", part.GAP, [])
-            part.button(mut v, t"Forget ${web.or_empty(one.name)}", web.does(part.Do.Trash { kind: "section", ids: ["${one.id}"] }), kind: .Bare, sign: .Close, alone: true)
+            part.button(mut v, t"Forget ${part.text_in(one, "name")}", web.does(part.Do.Trash { kind: "section", ids: ["${one.id}"] }), kind: .Bare, sign: .Close, alone: true)
         } } }
     }
     if l.is_design {
@@ -160,9 +151,9 @@ fn Writes.design_of(s: Writes, mut v: web.View) {
         v.el("div", part.AROUND, []) { v =>
             part.button(mut v, now, web.opens("design"), sign: .Down, opens: .Some(open))
             if open { part.popup(mut v, t"Design", "menu", web.shuts()) { v =>
-                let (_, all) = v.looks<scope.Find, Named_>("find", scope.Find { kind: "design", fields: .Some(["name"]), order: .Some(["name"]), limit: .Some(200) })
+                let (_, all) = v.looks<scope.Find, part.Rows_>("find", scope.Find { kind: "design", fields: .Some(["name"]), order: .Some(["name"]), limit: .Some(200) })
                 let items: Vec<part.Item> = []
-                if all is .Some(it) { for one in it.rows { items.push(part.Item { words: t"${web.or_empty(one.name)}", marks: .One, on: s.design == "${one.id}", act: said(.Follow { design: "${one.id}" }) }) } }
+                if all is .Some(it) { for one in it.rows { items.push(part.Item { words: t"${part.text_in(one, "name")}", marks: .One, on: s.design == "${one.id}", act: said(.Follow { design: "${one.id}" }) }) } }
                 items.push(part.Item { words: t"None", marks: .One, on: s.design.is_empty(), act: said(.Follow { design: "" }) })
                 if !s.design.is_empty() { items.push(part.Item { words: t"Open the design", sign: .Right, apart: true, act: web.go(web.to("letter", LetterAt { open: s.design.clone(), what: "design" })) }) }
                 items.push(part.Item { words: t"Make a design of this letter", sign: .New, apart: s.design.is_empty(), act: said(.AsDesign) })
@@ -183,21 +174,22 @@ fn group_of(mut v: web.View, g: letter.Dials, id: str, bag: letter.Bag, paints: 
         if g.says is .Some(why) { v.el("p", part.QUIET, []) { v => v.say(why) } }
     } }
 }
+fn sets(says: fn(LetterSaid) -> web.Act, id: str, name: str, as_: As) -> web.Act { says(.Set { id: id.clone(), name: name.clone(), as_, text: web.TYPED }) }
 fn change(mut v: web.View, d: letter.Dial, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act) {
     let (now, name) = (bag.deep(d.name), d.name.clone())
     let text = (try std.json.decode<str>(now)).ok() ?? ""
     match d.how {
-        .Line { hint } => part.lined(mut v, d.words, text, says(.Text { id: id.clone(), name, text: web.TYPED }), hint, "panel first"),
-        .Prose { lines } => prose_of(mut v, d.words, now, lines, says(.Words { id: id.clone(), name, lines, text: web.TYPED })),
-        .Link { books } => link_of(mut v, d.words, name, text, says(.Link { id: id.clone(), name: d.name.clone(), text: web.TYPED }), books),
-        .Number { least, most, usual, step } => part.number(mut v, d.words, std.num.parse_u64(now) ?? usual, least, most, says(.Number { id: id.clone(), name, least, most, text: web.TYPED }), step),
-        .Turn(usual) => part.turn(mut v, d.words, if now == "null" { usual } else { now == "true" }, says(.Json { id: id.clone(), name, json: web.TYPED })),
-        .One { usual, all } => part.choice(mut v, d.words, if now == "null" { usual.clone() } else { now }, all, says(.Json { id: id.clone(), name, json: web.TYPED })),
-        .Paint { usual, none } => part.paint(mut v, d.words, if now == "null" { usual.clone() } else { text }, paints, says(.Paint { id: id.clone(), name, text: web.TYPED }), none),
-        .Picture => picture_of(mut v, d.words, text, says(.Json { id: id.clone(), name, json: web.TYPED })),
+        .Line { hint } => part.lined(mut v, d.words, text, sets(says, id, d.name, .Text), hint, "panel first"),
+        .Prose { lines } => prose_of(mut v, d.words, now, lines, sets(says, id, d.name, if lines { .Lines } else { .Words })),
+        .Link { books } => link_of(mut v, d.words, name, text, sets(says, id, d.name, .Link), books),
+        .Number { least, most, usual, step } => part.number(mut v, d.words, std.num.parse_u64(now) ?? usual, least, most, sets(says, id, d.name, .Number { least, most }), step),
+        .Turn(usual) => part.turn(mut v, d.words, if now == "null" { usual } else { now == "true" }, sets(says, id, d.name, .Json)),
+        .One { usual, all } => part.choice(mut v, d.words, if now == "null" { usual.clone() } else { now }, all, sets(says, id, d.name, .Json)),
+        .Paint { usual, none } => part.paint(mut v, d.words, if now == "null" { usual.clone() } else { text }, paints, sets(says, id, d.name, .Paint), none),
+        .Picture => picture_of(mut v, d.words, text, sets(says, id, d.name, .Json)),
         .Nets => {
             let has = std.json.decode<Vec<str>>(now) ?? []
-            v.el("div", TILES, []) { v => for net in NETS { part.button(mut v, t"${scope.designer.net_name(net)}", says(.Net { id: id.clone(), net: net.clone() }), on: has.contains(net)) } }
+            v.el("div", TILES, []) { v => for net in NETS { part.button(mut v, t"${scope.designer.net_name(net)}", sets(says, id, d.name, .Json).with(std.json.encode([it.clone() for it in NETS if (it == net) != has.contains(it)])), on: has.contains(net)) } }
         },
     }
 }
@@ -244,12 +236,12 @@ fn picture_of(mut v: web.View, label: web.Words, now: str, act: web.Act) {
             let open = v.open == "pictures"
             part.button(mut v, if now.is_empty() { t"Choose a picture" } else { t"Another picture" }, web.opens("pictures"), sign: .Picture, opens: .Some(open))
             if open { part.popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PICKS, []) { v =>
-                let (waits, all) = v.looks<scope.Find, Pictures_>("find", scope.Find { kind: "picture", fields: .Some(["sha", "name"]), order: .Some(["-made_at"]), limit: .Some(100), fits: .Some(scope.Where { all: .Some([scope.Where { field: .Some("name"), empty: .Some(false) }, scope.Where { field: .Some("size"), empty: .Some(false) }]) }) })
+                let (waits, all) = v.looks<scope.Find, part.Rows_>("find", scope.Find { kind: "picture", fields: .Some(["sha", "name"]), order: .Some(["-made_at"]), limit: .Some(100), fits: .Some(scope.Where { all: .Some([scope.Where { field: .Some("name"), empty: .Some(false) }, scope.Where { field: .Some("size"), empty: .Some(false) }]) }) })
                 let rows = if all is .Some(it) { it.rows.clone() } else { [] }
                 if rows.is_empty() { if waits { part.waits(mut v) } else { part.empty(mut v, t"No pictures are here yet.") } }
-                for one in rows { v.el("button", PICK, [.Key(one.sha.clone()), .Attr("type", "button"), .Press(act.with(std.json.encode(one.sha)).and(web.shuts()))]) { v =>
-                    v.leaf("img", PICTURE_THUMB, [.Attr("src", "${scope.designer.PICTURES}/${one.sha}"), .Attr("alt", ""), .Attr("loading", "lazy")])
-                    v.el("span", part.QUIET, []) { v => v.text(web.or_empty(one.name)) }
+                for one in rows { v.el("button", PICK, [.Key(part.text_in(one, "sha").clone()), .Attr("type", "button"), .Press(act.with(std.json.encode(part.text_in(one, "sha"))).and(web.shuts()))]) { v =>
+                    v.leaf("img", PICTURE_THUMB, [.Attr("src", "${scope.designer.PICTURES}/${part.text_in(one, "sha")}"), .Attr("alt", ""), .Attr("loading", "lazy")])
+                    v.el("span", part.QUIET, []) { v => v.text(part.text_in(one, "name")) }
                 } }
             } } }
         }

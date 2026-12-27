@@ -7,4 +7,5 @@ bun test screens/link.test.ts
 (cd front && bun install --silent --frozen-lockfile --ignore-scripts)
 front/node_modules/.bin/tsc -p screens/tsconfig.json
 screens/make quick
+bun test screens/letter/letter.test.ts
 git diff --exit-code -- screens/page/every.blood || { echo "There is another part than those in screens/page/every.blood. screens/make list writes it." >&2; exit 1; }

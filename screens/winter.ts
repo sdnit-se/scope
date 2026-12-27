@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Gives the invented company a brand, a design, a picture and a letter that somebody has begun, for whoever looks at the designer. Nothing is sent. It says where the letter is.
 //
-//     ./start company -- screens/letters.ts
+//     ./start company -- screens/winter.ts
 import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 

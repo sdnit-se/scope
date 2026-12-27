@@ -1,29 +1,77 @@
 // A letter to many as it will look, in a page of its own, since a phone's width and the looks of a letter hold for a page as a whole. Nothing runs in it. What Blood draws over it, such as
 // what one presses to change a part (`data-lies` with its id), is laid where that part stands (`data-id`), which only a browser can say.
-const letters = new Map<HTMLIFrameElement, string>()
-const sizes = new ResizeObserver(() => lays())
+//
+// The letter is drawn by a small program, `letter.wasm`, which has the server's own lines of code for that and is fetched when somebody opens the first one. It draws after the browser has
+// painted what somebody did, and of letters that follow each other only the last. Until it is there, or when it does not come, what the server has drawn stands there.
+type Letter = { ask: string; page: string; shown: string; timer?: ReturnType<typeof setTimeout>; at: number }
+const letters = new Map<HTMLIFrameElement, Letter>()
+let sizes: ResizeObserver | undefined
 
-const draws = (frame: HTMLIFrameElement) => {
-  const page = frame.contentDocument
+interface Program { memory: WebAssembly.Memory; __wasm_call_ctors?(): void; blood_alloc(size: number, align: number): number; blood_free(at: number, size: number): void
+  letter_draws(at: number, size: number): bigint; letter_says(it: bigint, at: number, size: number): number; letter_goes(it: bigint): void }
+/** What draws, out of the program that has come. */
+export const opened = (instance: WebAssembly.Instance) => {
+  const it = instance.exports as unknown as Program
+  it.__wasm_call_ctors?.()
+  return (ask: string) => {
+    const bytes = new TextEncoder().encode(ask), from = it.blood_alloc(bytes.length, 16) >>> 0
+    new Uint8Array(it.memory.buffer, from, bytes.length).set(bytes)
+    const one = it.letter_draws(from, bytes.length), size = it.letter_says(one, 0, 0), to = it.blood_alloc(size || 1, 16) >>> 0
+    it.letter_says(one, to, size)
+    const page = new TextDecoder().decode(new Uint8Array(it.memory.buffer, to, size))
+    it.letter_goes(one); it.blood_free(from, bytes.length); it.blood_free(to, size || 1)
+    return page
+  }
+}
+let program: ReturnType<typeof opened> | undefined, fetches: (() => Promise<Response>) | undefined, has = () => {}, tried = -Infinity
+/** Where the program is fetched from, and who is told when it is there. */
+export const draws = (from: () => Promise<Response>, then: () => void) => { fetches = from; has = then }
+export const programs = () => (program ? ['letter'] : [])
+const wants = () => {
+  // One that did not come is asked for again when something changes, though not at each letter.
+  if (program || !fetches || performance.now() - tried < 10_000) return
+  tried = performance.now()
+  WebAssembly.compileStreaming(fetches()).then((it) => WebAssembly.instantiate(it, {})).then((it) => { program = opened(it); for (const frame of letters.keys()) shows(frame); has() }).catch(() => {})
+}
+
+const shows = (frame: HTMLIFrameElement) => {
+  const page = frame.contentDocument, it = letters.get(frame)
   // Before its own page has come there is another one, which goes away again.
-  if (page?.URL !== 'about:srcdoc') return
-  const next = new DOMParser().parseFromString(letters.get(frame)!, 'text/html').documentElement
+  if (!it || page?.URL !== 'about:srcdoc') return
+  let html = it.page
+  if (it.ask && program) try { html = program(it.ask) || html } catch (e) { reportError(e); program = undefined }
+  if (!html || html === it.shown) return
+  it.shown = html
+  const next = new DOMParser().parseFromString(html, 'text/html').documentElement
   for (const one of next.querySelectorAll('img')) one.decoding = 'sync'
   page.documentElement.replaceWith(page.adoptNode(next))
+  sizes ??= new ResizeObserver(() => lays())
   sizes.disconnect()
   for (const one of letters.keys()) { if (one.contentDocument?.body) sizes.observe(one.contentDocument.body); if (one.isConnected) sizes.observe(shell(one)) }
+  lays()
 }
-export const letter = (frame: HTMLIFrameElement, html: string) => {
-  if (!letters.has(frame)) frame.addEventListener('load', () => { draws(frame); lays() })
-  letters.set(frame, html)
-  draws(frame)
+/** The first change is drawn as soon as what somebody did has been painted. While more follow at once, as when somebody types, it waits for a pause, though never long. */
+const soon = (frame: HTMLIFrameElement, it: Letter) => {
+  const now = performance.now(), follows = now - it.at < 150
+  it.at = now
+  if (it.timer && !follows) return
+  clearTimeout(it.timer)
+  const go = () => { it.timer = undefined; shows(frame) }
+  it.timer = setTimeout(() => (follows ? go() : requestAnimationFrame(() => { it.timer = setTimeout(go) })), follows ? 60 : 0)
+}
+export const letter = (frame: HTMLIFrameElement, name: string, value: string) => {
+  let it = letters.get(frame)
+  if (!it) { letters.set(frame, (it = { ask: '', page: '', shown: '', at: -Infinity })); frame.addEventListener('load', () => shows(frame)) }
+  if (name === 'letter') it.ask = value; else it.page = value
+  if (it.ask) wants()
+  soon(frame, it)
 }
 
 /** The letter and what lies over it stand in one thing, as wide as the letter, and that in another, which is as wide as there is room. */
 const shell = (frame: HTMLIFrameElement) => frame.parentElement!.parentElement!
 export const lays = () => {
   for (const frame of letters.keys()) {
-    if (!frame.isConnected) { letters.delete(frame); continue }
+    if (!frame.isConnected) { clearTimeout(letters.get(frame)!.timer); letters.delete(frame); continue }
     const page = frame.contentDocument, paper = frame.parentElement!, around = shell(frame), wide = Number(frame.dataset.wide)
     if (page?.URL !== 'about:srcdoc' || !page.body) continue
     frame.style.width = `${wide}px`

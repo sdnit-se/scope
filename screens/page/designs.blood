@@ -4,15 +4,10 @@ namespace page
 /// `/designs`, `/designs?show=brand` and `/designs?show=trash`. `seen` is the design that the brand is looked at in.
 @derive(std.Json)
 pub struct DesignsAt { pub open: str = "", pub show: str = "", pub seen: str = "" }
-@derive(std.Json, web.Row)
-struct DesignRow { id: scope.Id, name: Option<str>, content: std.json.Value, changed_at: Option<str> }
-@derive(std.Json, web.Row)
-struct Thrown { id: scope.Id, name: Option<str>, trashed_at: Option<str> }
-
 @derive(std.Json)
 pub struct Designs {
-    designs: web.Asked<DesignRow> = web.Asked.none(),
-    thrown: web.Asked<Thrown> = web.Asked.none(), letters: web.Asked<Thrown> = web.Asked.none(),
+    designs: web.Asked<web.Record> = web.Asked.none(),
+    thrown: web.Asked<web.Record> = web.Asked.none(), letters: web.Asked<web.Record> = web.Asked.none(),
     /// The brand as it stands here, as it stood when it was saved last, and what of it is on its way.
     id: str = "", kit: str = "", seen: str = "", call: str = "", dirty: bool = false, sorry: str = "", moved: bool = false,
     before: Vec<str> = [], key: str = "", when: i64 = 0,
@@ -20,17 +15,17 @@ pub struct Designs {
 @derive(std.Json)
 pub enum DesignsSaid {
     /// A design with nothing in it, a letter that follows this one (or none), and the same design once more.
-    New, Letter { design: str }, Copy { design: str }, Back { kind: str, id: scope.Id },
+    New, Letter { design: str }, Copy { design: str }, Back { kind: str, id: str },
     /// Something of the brand, as a letter says it of a part.
     Brand(LetterSaid), Undo, Theirs,
 }
 
 impl web.Page<DesignsAt, DesignsSaid> for Designs {
     fn asks(mut s: Self, at: DesignsAt, mut d: web.Data) {
-        d.find(mut s.designs, scope.Find { kind: "design", order: .Some(["name"]), limit: .Some(200) })
+        d.find(mut s.designs, scope.Find { kind: "design", fields: .Some(["name", "content"]), order: .Some(["name"]), limit: .Some(200) })
         if at.show == "trash" {
-            d.find(mut s.thrown, scope.Find { kind: "design", order: .Some(["-trashed_at"]), limit: .Some(200), trashed: true })
-            d.find(mut s.letters, scope.Find { kind: "draft", order: .Some(["-trashed_at"]), limit: .Some(200), trashed: true })
+            d.find(mut s.thrown, scope.Find { kind: "design", fields: .Some(["name", "trashed_at"]), order: .Some(["-trashed_at"]), limit: .Some(200), trashed: true })
+            d.find(mut s.letters, scope.Find { kind: "draft", fields: .Some(["name", "trashed_at"]), order: .Some(["-trashed_at"]), limit: .Some(200), trashed: true })
         }
         if !s.call.is_empty() {
             match d.fate(s.call) {
@@ -39,10 +34,10 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
                 .No { why, code } => { s.call = ""; s.sorry = why.clone(); s.moved = code == "moved" },
             }
         }
-        let (waits, brand) = d.look<scope.Find, Brands>("find", BRAND)
+        let (waits, brand) = d.look<scope.Find, part.Rows_>("find", BRAND)
         if brand is .Some(all) && !all.rows.is_empty() && !waits && !s.dirty {
             s.id = "${all.rows[0].id}"
-            s.kit = std.json.encode(all.rows[0].kit)
+            s.kit = all.rows[0].field("kit")
             s.seen = s.kit.clone()
         }
     }
@@ -60,20 +55,21 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
                 if s.designs.at(design) is .Some(one) {
                     let ids = letter.Ids { from: "n${"$new".replace("-", "")[..11]}-" }
                     let all: Vec<str> = []
-                    for section in letter.Letter.read(true, std.json.encode(one.content), "").body { all.push(letter.fresh(section, mut ids).raw()) }
+                    for section in letter.Letter.read(true, one.field("content"), "").body { all.push(letter.fresh(section, mut ids).raw()) }
                     sections = "[${std.text.join(all, ",")}]"
-                    puts.push(web.put("design", one.id))
+                    puts.push(web.put("design", scope.Id.parse(one.id) ?? return))
                 }
                 puts.push(web.put("content", std.json.decode<std.json.Value>("{\"subject\":\"\",\"preheader\":\"\",\"sections\":$sections}") ?? .Null))
                 d.change([web.make("draft", new, puts)], t"There is a new letter.")
                 d.go(web.to("letter", LetterAt { open: "$new" }))
             },
-            .Copy { design } => { if s.designs.at(design) is .Some(one) { d.change([web.make("design", new, [web.put("name", "Copy of ${web.or_empty(one.name)}"), web.put("content", one.content)])], t"This is a copy of ${web.or_empty(one.name)}.") } },
-            .Back { kind, id } => d.change([web.restore(kind, id)], t"It is back."),
+            .Copy { design } => { if s.designs.at(design) is .Some(one) { d.change([web.make("design", new, [web.put("name", "Copy of ${part.text_in(one, "name")}"), web.put("content", std.json.decode<std.json.Value>(one.field("content")) ?? .Null)])], t"This is a copy of ${part.text_in(one, "name")}.") } },
+            .Back { kind, id } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.restore(kind, it)], t"It is back.") } },
             .Theirs => { s.dirty = false; s.moved = false; s.sorry = ""; s.before = []; d.touched(["brand"]) },
             .Undo => { let was = s.before.pop() catch { NotFound => return }; s.key = ""; s.kit = was; s.saves(mut d) },
             .Brand(said) => {
-                let .Some((_, name, json)) = put_by(said) else { return }
+                let .Set { name, as_, text, .. } = said else { return }
+                let .Some(json) = read_as(as_, text) else { return }
                 // It is what stands where there is no logo, and whom it is from.
                 if name == "name" && (std.json.decode<str>(json) ?? "").trim().is_empty() || s.kit.is_empty() { return }
                 let now = letter.Bag.read(s.kit).with_deep(name, json).raw()
@@ -90,7 +86,7 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
         v.el("section", DESK, [.Label(t"How letters look"), if at.show == "brand" { .Keys("Mod+z", web.say(DesignsSaid.Undo)) } else { .None }]) { v =>
             v.el("header", part.TOP, []) { v =>
                 part.tabs(mut v, t"How letters look", [
-                    part.Tab { words: t"Letters", to: "/mailing" }, part.Tab { words: t"Designs", to: "/designs", on: at.show.is_empty() },
+                    part.Tab { words: t"Letters", to: "/mailings" }, part.Tab { words: t"Designs", to: "/designs", on: at.show.is_empty() },
                     part.Tab { words: t"Brand", to: "/designs?show=brand", on: at.show == "brand" }, part.Tab { words: t"Trash", to: "/designs?show=trash", on: at.show == "trash" },
                 ])
                 v.leaf("div", part.GAP, [])
@@ -125,7 +121,7 @@ const THROWN: web.Look = web.look("thrown", [.Row(.S4), .LowAtLeast(.Bar), .Edge
 const LEAST: web.Look = web.look("trash-list", [.Stack(.S6), .Pad(.S6, .Line), .Wide(.Whole), .AtMost(.Reading)])
 
 fn brand_said(what: LetterSaid) -> web.Act { web.say(DesignsSaid.Brand(what.clone())) }
-fn drawn_design(one: DesignRow, kit: str) -> str { letter.Letter.read(true, std.json.encode(one.content), "").shown().drawn(kit, scope.designer.Values.sample(), false).html }
+fn drawn_design(one: web.Record, kit: str) -> str { letter.Letter.read(true, one.field("content"), "").shown().asked(kit, scope.designer.Values.sample(), false, false) }
 
 fn Designs.cards(s: Designs, mut v: web.View) {
     // The letters that still change with each design.
@@ -135,7 +131,7 @@ fn Designs.cards(s: Designs, mut v: web.View) {
         part.stands(mut v, s.designs.state(), s.designs.len(), t"There is no design yet. Make one, or write a letter and make a design of it.")
         for i in 0..s.designs.len() {
             let one = s.designs.row(i)
-            let (id, name, count) = ("${one.id}", web.or_empty(one.name), if follows is .Some(all) && all.groups.find_index({ g => g.key is .Some(k) && k.id == one.id }) is .Some(g) { all.groups[g].count } else { 0u64 })
+            let (id, name, count) = ("${one.id}", part.text_in(one, "name"), if follows is .Some(all) && all.groups.find_index({ g => g.key is .Some(k) && "${k.id}" == one.id }) is .Some(g) { all.groups[g].count } else { 0u64 })
             let to = web.to("letter", LetterAt { open: id.clone(), what: "design" })
             v.el("article", DESIGN_CARD, [.Key(id.clone())]) { v =>
                 if !s.kit.is_empty() { v.el("a", DESIGN_SEEN, [.To(to.clone()), .Called(name.clone())]) { v => sheet(mut v, drawn_design(one, s.kit), 640, t"How it looks") } }
@@ -163,17 +159,17 @@ fn Designs.trash(s: Designs, mut v: web.View) {
         thrown_of(mut v, "draft", t"Letters", s.letters, t"No letter lies here.")
     } }
 }
-fn thrown_of(mut v: web.View, kind: str, words: web.Words, all: web.Asked<Thrown>, nothing: web.Words) {
+fn thrown_of(mut v: web.View, kind: str, words: web.Words, all: web.Asked<web.Record>, nothing: web.Words) {
     v.el("section", web.PLAIN, [.Key(kind.clone()), .Label(words.clone())]) { v =>
         v.el("h2", part.DIALS_NAME, []) { v => v.say(words) }
         part.stands(mut v, all.state(), all.len(), nothing)
         for i in 0..all.len() {
             let one = all.row(i)
             v.el("div", THROWN, [.Key("${one.id}")]) { v =>
-                v.el("span", part.STRONG, []) { v => v.text(web.or_empty(one.name)) }
-                if web.moment(one.trashed_at ?? "") is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
+                v.el("span", part.STRONG, []) { v => v.text(part.text_in(one, "name")) }
+                if web.moment(part.text_in(one, "trashed_at")) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
                 v.leaf("div", part.GAP, [])
-                part.button(mut v, t"Take back ${web.or_empty(one.name)}", web.say(DesignsSaid.Back { kind: kind.clone(), id: one.id }), sign: .Undo, alone: true)
+                part.button(mut v, t"Take back ${part.text_in(one, "name")}", web.say(DesignsSaid.Back { kind: kind.clone(), id: one.id.clone() }), sign: .Undo, alone: true)
             }
         }
     }
@@ -187,9 +183,9 @@ fn Designs.brand(s: Designs, at: DesignsAt, mut v: web.View) {
         // On a phone the page is what one changes, and the look of it is one press away.
         if !v.narrow { v.el("div", STAGE, []) { v =>
             let here = if s.designs.at(at.seen) is .Some(_) { at.seen.clone() } else if s.designs.len() > 0 { "${s.designs.row(0).id}" } else { "" }
-            if s.designs.len() > 1 { v.el("div", web.PLAIN, []) { v => part.tabs(mut v, t"Seen in", [part.Tab { words: t"${web.or_empty(s.designs.row(i).name)}", to: web.to("designs", DesignsAt { seen: "${s.designs.row(i).id}", ..at.clone() }), on: "${s.designs.row(i).id}" == here } for i in 0..std.num.min(s.designs.len(), 4)]) } }
-            let html = if s.designs.at(here) is .Some(one) { drawn_design(one, s.kit) } else { letter.Letter.read(true, scope.designer.BLANK, "").shown().drawn(s.kit, scope.designer.Values.sample(), false).html }
-            sheet(mut v, html, 640, t"How letters look with this")
+            if s.designs.len() > 1 { v.el("div", web.PLAIN, []) { v => part.tabs(mut v, t"Seen in", [part.Tab { words: t"${part.text_in(s.designs.row(i), "name")}", to: web.to("designs", DesignsAt { seen: "${s.designs.row(i).id}", ..at.clone() }), on: "${s.designs.row(i).id}" == here } for i in 0..std.num.min(s.designs.len(), 4)]) } }
+            let ask = if s.designs.at(here) is .Some(one) { drawn_design(one, s.kit) } else { letter.Letter.read(true, scope.designer.BLANK, "").shown().asked(s.kit, scope.designer.Values.sample(), false, false) }
+            sheet(mut v, ask, 640, t"How letters look with this")
         } }
         v.el("aside", part.PANEL, [.Label(t"Brand"), .IsIf("reading", v.narrow)]) { v => for group in letter.brand_dials() { group_of(mut v, group, "brand", letter.Bag.read(s.kit), [], brand_said) } }
     }
