@@ -754,6 +754,25 @@ priv fn is_mail(text: str) -> bool {
     two.len() == 2 && !two[0].is_empty() && two[1].contains(".") && !two[1].starts_with(".") && !two[1].ends_with(".") && std.bytes.of_str(two[0]).all(in_mail) && std.bytes.of_str(two[1]).all({ c => std.text.is_ascii_alnum(c) || c is '-' | '.' })
 }
 priv fn in_mail(c: u8) -> bool { std.text.is_ascii_alnum(c) || c is '.' | '_' | '+' | '-' }
+/// With all addresses in it as links, also those that nobody has made links of.
+pub fn linked(runs: Vec<Run>) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for r in runs {
+        let (from, at): (u64, u64) = (0, 0)
+        while r.thing.is_empty() && !r.is("link") && !r.is("code") && at < r.text.len() {
+            if std.text.is_ascii_alnum(r.text.byte(at)) && (at == 0 || !std.text.is_ascii_alnum(r.text.byte(at - 1))) && address_at(r.text[at..].clone()) is .Some(one) {
+                if at > from { out.push(Run { text: r.text[from..at].clone(), marks: r.marks.clone() }) }
+                let marks = r.marks.clone()
+                marks.push(link_to(one.1))
+                out.push(Run { text: r.text[at..at + one.0].clone(), marks: in_order(marks) })
+                at += one.0
+                from = at
+            } else { at += 1 }
+        }
+        if from == 0 { out.push(r.clone()) } else if from < r.text.len() { out.push(Run { text: r.text[from..].clone(), marks: r.marks.clone() }) }
+    }
+    out
+}
 /// An address that stands among the words by itself: how long it is, and where it leads.
 priv fn address_at(text: str) -> Option<(u64, str)> {
     let low = text[..std.num.min(text.len(), text.floor_char_boundary(8))].lower()

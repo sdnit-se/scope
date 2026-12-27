@@ -20,10 +20,10 @@ await page.locator('[role=row] a').nth(2).click(); await page.waitForSelector('a
 const text = page.getByRole('textbox', { name: 'Write a note' })
 await text.click(); await page.keyboard.type('half written'); await page.keyboard.press('ArrowLeft')
 await page.getByRole('button', { name: /^When/ }).click(); await page.waitForSelector('[popover]')
-await page.evaluate(() => { (globalThis as any).mine = document.querySelector('textarea') })
-const state = () => page.evaluate(() => JSON.stringify([location.href, document.querySelector('textarea')!.value, document.querySelector('textarea')!.selectionStart, !!document.querySelector(':popover-open'), document.querySelector('textarea') === (globalThis as any).mine, document.activeElement?.textContent]))
+await page.evaluate(() => { (globalThis as any).mine = document.querySelector('[contenteditable]') })
+const state = () => page.evaluate(() => JSON.stringify([location.href, document.querySelector('[contenteditable]')!.textContent, getSelection()!.focusOffset, !!document.querySelector(':popover-open'), document.querySelector('[contenteditable]') === (globalThis as any).mine, document.activeElement?.textContent]))
 const before = await state(), took: number[] = []
-for (const [from, to, seen] of [['.Round(.Medium), .Hand', '.Round(.Full), .Hand', '999px'], ['.Round(.Full), .Hand', '.Round(.None), .Hand', '0px'], ['.Round(.None), .Hand', '.Round(.Medium), .Hand', '8px']] as const) {
+for (const [from, to, seen] of [['.Round(.Corner), .Hand', '.Round(.Full), .Hand', '999px'], ['.Round(.Full), .Hand', '.Round(.None), .Hand', '0px'], ['.Round(.None), .Hand', '.Round(.Corner), .Hand', '8px']] as const) {
   const now = readFileSync(file, 'utf8')
   if (!now.includes(from)) throw new Error(`there is no ${from}`)
   const began = performance.now()

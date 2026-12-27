@@ -28,6 +28,10 @@ pub enum Side { Top, Right, Bottom, Left, All }
 @derive(Copy, Eq)
 pub enum Along { Start, Middle, End, Between, Stretch, Baseline }
 
+/// The colours that somebody can give to letters and to what lies behind them. They say nothing of ours.
+@derive(Copy, Eq, std.Name)
+pub enum Hue { Gray, Brown, Red, Orange, Yellow, Green, Blue, Purple, Pink }
+
 /// One thing that a look says.
 pub enum Rule {
     /// Children beside each other, and under each other, with so much between them.
@@ -67,8 +71,14 @@ pub enum Rule {
     Tail(Side),
     Type(Type), Weight(Weight), Close, OneLine, TwoLines, OnOneLine, Lines, Centered,
     /// `OneLine` is cut where it ends, `TwoLines` after the second, and `OnOneLine` is not.
-    /// Each child has a point or its number before it, and words that lead somewhere.
-    Points, Linked,
+    /// Letters as they are typed, with every blank and line break. And how some of them stand out: slanted, with a line under or through them, or each as wide as the next.
+    Written, Slanted, Underlined, Struck, Mono,
+    /// The points of a list, or its numbers, before its lines.
+    Points, Numbers,
+    /// So much between what stands under each other in it, which goes on as text does. It stands at the top of its cell, or in the middle of what is around it.
+    Spaced(Space), Up, Amid,
+    /// Letters in a colour that somebody chose, and a ground behind them.
+    Lit(Hue), Washed(Hue),
     /// Text in a cell that is as high as its row, in the middle of it. It is quicker to draw than a row of things.
     Cell, AtStart, AtEnd,
     /// What it holds stands in the middle of its height.
@@ -152,6 +162,7 @@ priv fn nested(mut out: str, whose: str, rule: Rule) {
         },
         .Pressed(rules) => written(mut out, "$whose:is(:active,[data-as~=pressed] *)", rules),
         .Focus(rules) => written(mut out, "$whose:is(:focus-visible,[data-as~=focus] *)", rules),
+        .Spaced(much) => out.push("$whose>*+*{margin-top:${much.css()}}\n"),
         .Dropped(rules) => written(mut out, "$whose[data-drops]", rules),
         .Within(rules) => written(mut out, "$whose:focus-within", rules),
         .Is(word, rules) => written(mut out, "$whose[data-is~=$word]", rules),
@@ -215,8 +226,17 @@ priv fn said(rule: Rule) -> str {
         .TwoLines => "display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:clip;overflow-wrap:anywhere;hyphens:auto;",
         .OnOneLine => "white-space:nowrap;min-width:0;",
         .Lines => "white-space:pre-wrap;overflow-wrap:anywhere;",
-        .Points => "list-style:revert;",
-        .Linked => "color:var(--act-ink);text-decoration:underline;text-underline-offset:2px;",
+        .Written => "white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;",
+        .Slanted => "font-style:italic;",
+        .Underlined => "text-decoration:underline;text-underline-offset:2px;",
+        .Struck => "text-decoration:line-through;",
+        .Mono => "font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.93em;",
+        .Points => "list-style:disc;padding-inline-start:var(--space-6);",
+        .Numbers => "list-style:decimal;padding-inline-start:var(--space-6);",
+        .Up => "vertical-align:top;",
+        .Amid => "margin-inline:auto;",
+        .Lit(hue) => "color:var(--hue-${hue.name().lower()});",
+        .Washed(hue) => "background:var(--wash-${hue.name().lower()});",
         .Centered => "text-align:center;justify-content:center;",
         .Cell => "display:block;height:100%;align-content:center;min-width:0;white-space:nowrap;overflow:clip;text-overflow:ellipsis;",
         // What sticks in it is above what else is in it, and above nothing outside.
@@ -285,15 +305,18 @@ pub const GROUND: str = """
     --lift:0 1px 2px light-dark(#1a1f4d14,#00000066);--float:0 0 0 1px light-dark(#1a1f4d1a,#3d4049),0 12px 32px light-dark(#1a1f4d2b,#000000aa)}
     @media(any-pointer:coarse){:root{--row:40px}}@media(max-width:599px){:root{--row:60px}}
     :root[data-theme=light],[data-theme=light]{color-scheme:light}:root[data-theme=dark],[data-theme=dark]{color-scheme:dark}
+    :root{--hue-gray:light-dark(#5f636c,#a9adb6);--hue-brown:light-dark(#7d5233,#d9ae88);--hue-red:light-dark(#b3261e,#ff9d93);--hue-orange:light-dark(#a24400,#ffa569);--hue-yellow:light-dark(#775900,#e9c853);--hue-green:light-dark(#1b683a,#82d9a0);--hue-blue:light-dark(#1d5bb8,#94bfff);--hue-purple:light-dark(#683cbb,#c7acff);--hue-pink:light-dark(#ac286b,#ffa1cc);
+    --wash-gray:light-dark(#eceef2,#3a3d45);--wash-brown:light-dark(#f3e7dd,#4a3829);--wash-red:light-dark(#fde5e2,#55292a);--wash-orange:light-dark(#ffe9d6,#533317);--wash-yellow:light-dark(#fbf1c8,#4a3e12);--wash-green:light-dark(#dff4e6,#1e4530);--wash-blue:light-dark(#e1edff,#233f68);--wash-purple:light-dark(#eee6ff,#3f2f66);--wash-pink:light-dark(#fde4f0,#552a42)}
+    blockquote,pre{margin:0}hr{border:0;margin:0}table{border-collapse:collapse}th{text-align:start;font-weight:inherit}td>*,th>*{min-width:0}img{height:auto}
     *,::before,::after{box-sizing:border-box}html{background:var(--ground);-webkit-tap-highlight-color:transparent}
-    body,h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
+    body,h1,h2,h3,h4,h5,h6,p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
     body{font:var(--plain) var(--text)/var(--text-line) Hanken,system-ui,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
-    h1,h2,h3{font-size:inherit;line-height:inherit;font-weight:var(--strong)}
+    h1,h2,h3,h4,h5,h6{font-size:inherit;line-height:inherit;font-weight:var(--strong)}
     a,button,input,textarea,select,kbd{font:inherit;letter-spacing:inherit;color:inherit;text-decoration:none}
     button,input,textarea{border:0;margin:0;padding:0;background:none;text-align:start;border-radius:0}textarea{display:block;width:100%;resize:none;field-sizing:content}input{min-width:0}
     :focus-visible,[data-as~=focus] :is(a[href],button,input,textarea,[tabindex="0"]){outline:2px solid var(--act-ink);outline-offset:2px;z-index:1}[role=grid]:focus,:is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus{outline:0}
     ::placeholder{color:var(--faint);opacity:1}mark{background:var(--mark-ground);color:inherit;border-radius:var(--corner-small)}
-    dialog,[popover]{visibility:visible;border:0;margin:0;padding:0;color:inherit;background:none;overflow:visible;inset:auto}
+    dialog,[popover]{visibility:visible;white-space:normal;border:0;margin:0;padding:0;color:inherit;background:none;overflow:visible;inset:auto}
     [data-middle]{left:50%;top:min(108px,12dvh);translate:-50%}[data-middle]::backdrop{background:light-dark(#1a1f4d2b,#00000080)}@media(max-width:599px){[data-middle]{top:0}}
     svg,img{display:block;flex:none}iframe{border:0}
     [data-origin]{opacity:.35}[data-insert]{outline:2px solid var(--act-ink);outline-offset:-2px}
