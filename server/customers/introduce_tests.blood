@@ -26,3 +26,24 @@ test "introductions check shared addresses and companies again and leave no half
         }
     }
 }
+
+test "a private domain does not claim a visitor and an explicit choice still checks the company name" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Eva", ["seller"])?
+            let _ = tried(seller, "change", these_changes([
+                Change.make("company", new_id(), [to("name", "Telia"), to("domain", "telia.com")]),
+                Change.make("company", new_id(), [to("name", "Frost AB"), to("domain", "frost.example")]),
+            ]))?
+            for email in ["eva@telia.com", "anna@gmail.com", "kim@bredband.net"] {
+                assert customers.work_domain(email).is_empty()
+            }
+            let _ = tried(seller, "person.introduce", customers.Introduction { given: "Eva", email: "eva@telia.com", new_company: "Lind AB" })?
+            let ask = customers.Introduction { given: "Kim", email: "kim@frost.example", new_company: "LIND AB", choose_company: true }
+            assert refusal(seller, "person.introduce", ask).contains("already")
+            let _ = tried(seller, "person.introduce", customers.Introduction { new_company: "Snow", ..ask.clone() })?
+            let all = tried(seller, "find", asking("person", r#"{"fields":["company"],"where":{"field":"email","is":"kim@frost.example"}}"#))?
+            assert at(all, "rows.0.company.name") == "Snow"
+        }
+    }
+}

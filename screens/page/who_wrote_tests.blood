@@ -40,3 +40,83 @@ test "the message comes first and the proposal names its fields, keeping other a
     p.press("Cancel")
     assert !p.sent.any({ sent => sent.contains("person.introduce") })
 }
+
+fn contact_kinds() -> str {
+    let contacts: Vec<str> = [field("name", "Name", "text"), field("email", "E-mail", "email"), field("more_emails", "Other addresses", "emails")]
+    let company: Vec<str> = [field("name", "Name", "text"), field("domain", "Domain", "text")]
+    "{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[${std.text.join(contacts, ",")}]},{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[${std.text.join(company, ",")}]}"
+}
+
+fn wrote_in(said: str) -> web.Trial needs { std.test.Asserts } {
+    let p = form_trial()
+    p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Anna\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":null,\"state\":\"open\",\"said\":$said}]")
+    archive_of_forms(mut p)
+    p.press("Anna, Contact us")
+    p.settles()
+    p
+}
+
+test "the address and title can change without moving von to Anna’s given name" {
+    let p = wrote_in(r#"{"firstname":"Anna","lastname":"von Essen","email":"anna@example.test"}"#)
+    p.press("New person")
+    p.settles()
+    p.press("Create person")
+    assert p.sent.any({ q => q.contains("person.introduce") && q.contains("\"given\":\"Anna\"") && q.contains("\"family\":\"von Essen\"") })
+}
+
+test "a person or company refresh keeps the field open while typing in the letter" {
+    let p = team_trial("needs_reply", "", true, web.Begins {}, ME, true)
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    p.press("kim@example.test")
+    p.settles()
+    p.press("Add as a person")
+    p.settles()
+    p.press("Company: Add")
+    p.types("Company", "B")
+    p.settles()
+    for kind in ["person", "company"] {
+        p.waits(10_000)
+        p.happens(web.Happened { what: "said", text: kind.clone() })
+        assert p.holds("Company") == "B" && p.shows("Create person and company")
+        p.types("Company", "Bj")
+        assert p.holds("Company") == "Bj"
+        p.types("Company", "B")
+        p.settles()
+    }
+}
+
+test "a telephone-only submission can still make a person in its picker" {
+    let p = wrote_in(r#"{"phone":"0701234567"}"#)
+    p.press("Person")
+    p.types("Person", "Anna Berg")
+    p.settles()
+    assert p.shows("New: Anna Berg")
+}
+
+test "private addresses never choose an employer, and a suggested company can be removed or changed" {
+    let p = wrote_in(r#"{"email":"anna@telia.com","company":"Lind AB"}"#)
+    p.press("New person")
+    p.settles()
+    assert p.shows("Lind AB") && p.shows("Create person and company")
+    assert !p.sent.any({ q => q.contains("\"field\":\"domain\"") && q.contains("telia.com") })
+    for remove in [false, true] {
+        let q = wrote_in(r#"{"email":"anna@frost.example"}"#)
+        q.becomes("company", "[{\"id\":\"$K\",\"name\":\"Frost AB\",\"domain\":\"frost.example\"}]")
+        q.press("New person")
+        q.settles()
+        assert q.shows("Frost AB")
+        if remove {
+            q.press("Remove company")
+            q.press("Create person")
+            assert q.sent.any({ sent => sent.contains("person.introduce") && !sent.contains("$K") })
+        } else {
+            q.press("Change")
+            q.types("Company", "Lind AB")
+            q.settles()
+            q.press("Create person and company")
+            assert q.sent.any({ sent => sent.contains("person.introduce") && sent.contains("\"new_company\":\"Lind AB\"") })
+        }
+    }
+}

@@ -7,6 +7,8 @@ namespace scope.customers
 pub struct Introduction {
     pub email: str, pub given: str = "", pub family: str = "", pub phone: str = "", pub title: str = "",
     pub company: Option<scope.Id> = .None, pub new_company: str = "",
+    /// True only when the person entering the details chose a different company.
+    pub choose_company: bool = false,
     pub submission: Option<scope.Id> = .None,
 }
 
@@ -17,6 +19,10 @@ pub fn with_address(email: str) -> scope.Find {
 
 @derive(std.Json)
 pub struct Employer { pub id: scope.Id, pub name: str, pub domain: Option<str> }
+
+pub fn work_domain(email: str) -> str {
+    if scope.audience.is_private(email) { "" } else { scope.web_address(email) ?? "" }
+}
 
 pub fn employers(domain: str, name: str) -> scope.Find {
     let matches: Vec<scope.Where> = []
@@ -36,7 +42,7 @@ priv fn introduce(ask: Introduction) -> scope.Touched needs { scope.Records } fa
     let company = ask.company
     let name = ask.new_company.trim()
     if !name.is_empty() {
-        let domain = scope.web_address(email) ?? ""
+        let domain = if ask.choose_company { "" } else { work_domain(email) }
         let found: Vec<Employer> = scope.Records.find(employers(domain, name))?.each()?
         if company.is_some() || found.len() == 2000 || found.any({ c => same_name(c.name, name) || !domain.is_empty() && c.domain == .Some(domain.clone()) }) {
             fail scope.Refusal.on("company", "Choose the company that is here already.")

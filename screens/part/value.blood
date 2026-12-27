@@ -111,7 +111,6 @@ fn for_flag(c: Change, now: str, put: str, words: web.Words) -> Item { Item { wo
 
 /// What makes a new one from where a link is picked, for whoever may.
 fn made_here(v: web.View, kind: str, id: str, f: scope.Field, now: str) -> Option<web.Act> {
-    if kind == "submission" && f.name == "person" { return .None }
     let to = f.links?
     if !(f.holds is .Link) || to == "member" || !(v.kind(to)?).may.contains("make") { return .None }
     .Some(web.makes(kind, id, f.name, now, to))
@@ -159,10 +158,10 @@ const TOLD_IN: web.Look = web.look("told-in", [.Grow, .Row(.S4), .Is("long", [.S
 const LONG: u64 = 17
 const TOLD_VALUE: web.Look = web.look("told-value", [.Grow, .Is("long", [.Keep])])
 /// A proposed value belongs to the draft until its whole form is saved.
-pub fn proposed(mut v: web.View, label: web.Words, text: str, typed: web.Act) {
+pub fn proposed(mut v: web.View, label: web.Words, text: str, typed: web.Act, first: bool = false) {
     v.el("div", FACT, [.Key(label.key.clone())]) { v =>
         v.el("span", FACT_KEY, []) { v => v.say(label) }
-        let edit = v.own("typing", false)
+        let edit = v.own("typing", first)
         let done = edit.set(false)
         v.el("div", TOLD_VALUE, [.Leave(done.clone()), if edit.now { .Keys("Enter Escape", done.clone()) } else { .None }]) { v =>
             if edit.now { field(mut v, label, text, typed, first: true) }
@@ -175,10 +174,23 @@ pub fn proposed(mut v: web.View, label: web.Words, text: str, typed: web.Act) {
     }
 }
 
-pub fn proposed_company(mut v: web.View, employer: web.Link, written: str) {
+const EMPLOYER: web.Look = web.look("proposed-company", [.Grow, .Row(.S3), .Wrap])
+pub fn proposed_company(mut v: web.View, employer: web.Link, written: str, change: web.Act, remove: web.Act) {
     v.el("div", FACT, []) { v =>
         v.el("span", FACT_KEY, []) { v => v.say(t"Company") }
-        v.el("a", VALUE, [.Is("may"), .To(address_of("company", "${employer.id}"))]) { v => linked(mut v, "company", employer, false) }
+        v.el("div", EMPLOYER, []) { v =>
+            v.el("a", VALUE, [.Is("may"), .Is("lines"), .To(address_of("company", "${employer.id}"))]) { v =>
+                let name = web.or_empty(employer.name)
+                v.el("span", PERSON, []) { v =>
+                    logo(mut v, name, .None)
+                    v.el("span", PROSE, []) { v => v.text(name) }
+                }
+            }
+            bar(mut v) { v =>
+                button(mut v, t"Change", change, kind: .Bare)
+                button(mut v, t"Remove company", remove, sign: .Close, alone: true, kind: .Bare)
+            }
+        }
     }
     if !written.is_empty() {
         v.el("div", FACT, []) { v =>

@@ -3,6 +3,7 @@ namespace page
 
 @derive(std.Json)
 struct Writer {
+    given: str = "", family: str = "", choose_company: bool = false,
     name: str = "", email: str = "", phone: str = "", title: str = "", company: str = "",
 }
 
@@ -10,9 +11,16 @@ fn visitor(r: web.Record) -> Writer {
     let said = std.json.decode<std.json.Value>(r.field("said")) ?? .Null
     let (given, family) = scope.forms.names_in(said)
     let title = scope.forms.wrote(said, "jobtitle")
-    Writer { name: "$given $family".trim(), email: scope.forms.wrote(said, "email"),
+    Writer { name: "$given $family".trim(), given, family, email: scope.forms.wrote(said, "email"),
         phone: scope.forms.wrote(said, "phone"), company: scope.forms.wrote(said, "company"),
         title: if title.is_empty() { scope.forms.wrote(said, "title") } else { title } }
+}
+
+/// Keep the visitor’s own division, including family names with spaces. A
+/// sender or someone who edited Name gave us one line to divide instead.
+fn Writer.names(w: Writer) -> (str, str) {
+    if w.name.trim() == "${w.given} ${w.family}".trim() { return (w.given.clone(), w.family.clone()) }
+    scope.forms.name_parts(w.name.trim())
 }
 
 /// Only a signature introduced by its own name or a signature separator.
@@ -47,9 +55,16 @@ fn signed_by(name: str, email: str, body: str, country: str = "SE") -> Writer {
 @derive(std.Json)
 struct Employers { rows: Vec<scope.customers.Employer> }
 
+/// Keep the last answer to exactly this question while it refreshes. An
+/// answer for the address before a keystroke must never be offered instead.
+fn matching<T: std.Json>(mut v: web.View, ask: scope.Find) -> web.Answer<T> {
+    let age = web.Age {}
+    v.refresh<scope.Find, T>("find", ask, mut age)
+}
+
 fn known_people(mut v: web.View, address: str) -> Option<PeopleHere> {
     let .Some(email) = scope.mail_address(address) else { return .Some(PeopleHere { rows: [] }) }
-    match move v.answer<scope.Find, PeopleHere>("find", scope.customers.with_address(email)) {
+    match move matching<PeopleHere>(mut v, scope.customers.with_address(email)) {
         .Here(found) => .Some(found),
         .Waits => { part.empty(mut v, t"Fetching ..."); .None },
         .Sorry(why) => { part.sorry(mut v, why); .None },
@@ -71,7 +86,7 @@ fn choose_known(mut v: web.View, found: PeopleHere, submission: Option<scope.Id>
             part.button(mut v, t"Open $name", web.go(part.address_of("person", "${one.id}")), sign: .People, kind: .Bare)
             let fields = [f.clone() for f in ["company", "title", "phone", "email"] if part.field_of(v, "person", f).is_some()]
             let ask = scope.Find { kind: "person", fields: .Some(fields), fits: .Some(web.is("id", one.id)) }
-            if v.answer<scope.Find, ContactRows>("find", ask) is .Here(people) && people.rows.get_cloned(0) is .Some(person) {
+            if matching<ContactRows>(mut v, ask) is .Here(people) && people.rows.get_cloned(0) is .Some(person) {
                 if person.company is .Some(c) { part.fact(mut v, t"Company", web.name_of(.Some(c.clone()))) }
                 part.fact(mut v, t"Job title", person.title ?? "")
                 part.fact(mut v, t"E-mail", person.email ?? "")
@@ -103,9 +118,9 @@ fn visitor_action(mut v: web.View, r: web.Record, draft: web.Own<Option<Writer>>
     if state is "new" | "spam" || !may_check(v) || !part.may(v, "submission change") { return }
     let .Some(f) = part.field_of(v, "submission", "person") else { return }
     if !f.sets { return }
+    if draft.now.is_some() { return }
     let who = visitor(r)
     let .Some(found) = known_people(mut v, who.email) else { return }
-    if draft.now.is_some() { return }
     if !found.rows.is_empty() { choose_known(mut v, found, .Some(id), who.email); return }
     if !part.may(v, "person make") { return }
     part.button(mut v, t"New person", draft.set(.Some(who)), sign: .New, kind: .Bare)
@@ -117,13 +132,12 @@ const CREATE: web.Look = web.look("introduction-actions", [.Row(.S3), .Wrap, .Ke
 fn from_letter(mut v: web.View, m: Message, email: str, name: str) {
     let draft = v.kept("sender ${m.id}", Option<Writer>.None)
     v.el("section", if draft.now.is_some() { web.PLAIN } else { INTRODUCTION }, [.Label(t"Person")]) { v =>
+        if draft.now.is_some() { introduction(mut v, draft, .None, "${m.id}"); return }
         let .Some(found) = known_people(mut v, email) else { return }
         if !found.rows.is_empty() { choose_known(mut v, found, .None, email); return }
         if !part.may(v, "person make") { part.empty(mut v, t"Nobody in Scope has this address."); return }
-        if draft.now.is_none() {
-            let country = if part.field_of(v, "person", "phone") is .Some(f) { f.country ?? "SE" } else { "SE" }
-            part.button(mut v, t"Add as a person", draft.set(.Some(signed_by(name, email, m.body ?? "", country))), sign: .New)
-        } else { introduction(mut v, draft, .None, "${m.id}") }
+        let country = if part.field_of(v, "person", "phone") is .Some(f) { f.country ?? "SE" } else { "SE" }
+        part.button(mut v, t"Add as a person", draft.set(.Some(signed_by(name, email, m.body ?? "", country))), sign: .New)
     }
 }
 
@@ -152,26 +166,28 @@ fn employer(mut v: web.View, draft: web.Own<Option<Writer>>, who: Writer, submis
     let email = scope.mail_address(who.email) ?? ""
     let .Some(found) = known_people(mut v, email) else { return .None }
     if !found.rows.is_empty() { choose_known(mut v, found, submission, email); return .None }
-    let domain = scope.web_address(email) ?? ""
-    let (given, family) = scope.forms.name_parts(who.name.trim())
-    let ask = scope.customers.Introduction { email: email.clone(), given, family, phone: who.phone.clone(), title: who.title.clone(), submission }
+    let domain = if who.choose_company { "" } else { scope.customers.work_domain(email) }
+    let (given, family) = who.names()
+    let ask = scope.customers.Introduction { choose_company: who.choose_company, email: email.clone(), given, family, phone: who.phone.clone(), title: who.title.clone(), submission }
     if !domain.is_empty() {
         let question = scope.customers.employers(domain, "")
-        let matches = v.answer<scope.Find, Employers>("find", question)
+        let matches = matching<Employers>(mut v, question)
         if matches is .Sorry(why) { part.sorry(mut v, why); return .None }
         let .Here(here) = matches else { part.empty(mut v, t"Fetching ..."); return .None }
         if here.rows.len() > 1 { part.sorry(mut v, "Several companies match. Check the name."); return .None }
         if here.rows.get_view(0) is .Some(c) {
             ask.company = .Some(c.id)
             let original = if scope.customers.same_name(who.company, c.name) { "" } else { who.company.trim() }
-            part.proposed_company(mut v, web.Link { id: c.id, name: .Some(c.name.clone()) }, original)
+            let change = draft.set(.Some(Writer { choose_company: true, company: c.name.clone(), ..who.clone() }))
+            let remove = draft.set(.Some(Writer { choose_company: true, company: "", ..who.clone() }))
+            part.proposed_company(mut v, web.Link { id: c.id, name: .Some(c.name.clone()) }, original, change, remove)
         }
     }
     if ask.company.is_none() {
-        part.proposed(mut v, t"Company", who.company, draft.set(.Some(Writer { company: web.TYPED, ..who.clone() })))
+        part.proposed(mut v, t"Company", who.company, draft.set(.Some(Writer { choose_company: true, company: web.TYPED, ..who.clone() })), who.choose_company && !who.company.is_empty())
         if !who.company.trim().is_empty() {
             let question = scope.customers.employers("", who.company)
-            let matches = v.answer<scope.Find, Employers>("find", question)
+            let matches = matching<Employers>(mut v, question)
             if matches is .Sorry(why) { part.sorry(mut v, why); return .None }
             let .Here(here) = matches else { part.empty(mut v, t"Fetching ..."); return .None }
             let same = [c.id for c in here.rows if scope.customers.same_name(c.name, who.company)]
