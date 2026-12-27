@@ -29,6 +29,8 @@ pub struct Flight {
     pub back: bool = false,
     /// The page that sent it asks what became of it with `d.fate`, and says that itself.
     pub own: bool = false,
+    /// It counts until this moment. With one that is over it only asks whether the call with its id was done.
+    @std.Json(omit_empty) pub until: str = "",
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
 }
@@ -365,8 +367,12 @@ pub fn Data.fate(d: Data, call: str) -> Fate {
     for one in d.fates { if one.call == call && !one.refusal.is_empty() { return .No { why: one.refusal.clone(), code: one.code.clone() } } }
     .Done
 }
-/// Whether this call of a page's own is known to have done what it was to do, which is asked by whoever finds what was sent with it.
-pub fn Data.arrived(d: Data, call: str) -> bool { d.fates.any({ one => one.call == call && one.refusal.is_empty() }) }
+/// Asks whether a call was done whose answer nobody here has heard, as when the tab was closed meanwhile. These are the steps that it had. It is not done by this if it was not, and never will
+/// be: `d.fate(call)` says `.Done`, or `.No` with the code `late`.
+pub fn Data.asks_whether(mut d: Data, call: str, steps: Vec<scope.Step>) {
+    if d.flights.any({ f => f.id == call }) || d.fates.any({ one => one.call == call }) { return }
+    d.flights.push(Flight { id: call.clone(), steps: std.json.encode(steps), turn: d.turn, own: true, until: "2000-01-01T00:00:00Z" })
+}
 /// Has the browser bring a picture that was picked, of those that `.Files` gives, or cut one anew. `d.fate` says how it goes, and `d.brought` what it is then: its hash, and where it was cut.
 pub fn Data.brings(mut d: Data, picked: str, of: str = "", cut: Option<Cut> = .None) -> str {
     let one: Picked = if of.is_empty() { let all = std.json.decode<Vec<Picked>>(picked) ?? return ""; if all.is_empty() { return "" }; all[0].clone() } else { Picked { key: "", name: "", size: 0 } }
@@ -606,7 +612,7 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         if f.out || f.wait > now { continue }
         d.flights[i].out = true
         if f.began == 0 { d.flights[i].began = now }
-        out.push(.Fetch { id: f.id.clone(), body: "{\"id\":\"${f.id}\",\"steps\":${f.steps}${if f.preview { ",\"preview\":true" } else { "" }}}" })
+        out.push(.Fetch { id: f.id.clone(), body: "{\"id\":\"${f.id}\",\"steps\":${f.steps}${if f.until.is_empty() { "" } else { ",\"until\":\"${f.until}\"" }}${if f.preview { ",\"preview\":true" } else { "" }}}" })
     }
     for one in mut d.pictures { if !one.out { one.out = true; out.push(.Picture { call: one.call.clone(), key: one.key.clone(), of: one.of.clone(), name: one.name.clone(), cut: one.cut }) } }
     for one in mut d.files { if one.pours && !one.out { one.out = true; out.push(.Pour { id: "${one.id}", key: one.key.clone() }) } }
@@ -763,7 +769,8 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
     let (turn, moved) = (d.turn, code == "moved")
     d.files_go(f.id, !refusal.is_empty())
     if f.own {
-        d.fates.push(End { call: f.id.clone(), refusal: refusal.clone(), code: code.clone() })
+        // It was done before, and what it answered then is not kept any more.
+        d.fates.push(End { call: f.id.clone(), refusal: if code == "done" { "" } else { refusal.clone() }, code: code.clone() })
         if d.fates.len() > 20 { let _ = d.fates.try_remove(0) }
         d.known.for_each_mut({ _ask, mut k =>
             k.old = true
