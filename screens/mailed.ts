@@ -91,12 +91,16 @@ const alone = async () => {
   await page.goto(`${at}/mailings`); await page.getByRole('button', { name: 'Mailings are on' }).click(); await page.getByRole('radio', { name: /^Off/ }).click(); await page.getByRole('button', { name: 'Mailings: Off' }).waitFor()
   await page.goto(`${at}/mailings/${draft}`); await page.getByText('Mail to many is turned off.').waitFor()
   is('while it is off nothing can be sent, and no test', (await page.getByRole('button', { name: /^Send to/ }).getAttribute('aria-disabled')) === 'true' && !(await page.getByRole('button', { name: 'Test to me' }).count()))
+  await page.goto(`${at}/mailings`); await page.getByRole('button', { name: 'Mailings: Off' }).click(); await page.getByRole('radio', { name: /^On To/ }).click(); await page.getByRole('button', { name: 'Turn it on for customers' }).click(); await page.getByText('Sending from here is not open yet.').waitFor()
+  is('nor can it be turned on before sending from here is open', (await does('mailings.standing', {})).mode === 'off')
+  await lets(['marketer@scope.example.test']); await Bun.sleep(3_500)
   await page.goto(`${at}/mailings`); await page.getByRole('button', { name: 'Mailings: Off' }).click(); await page.getByRole('radio', { name: /^On To/ }).click(); await page.getByRole('button', { name: 'Turn it on for customers' }).click(); await page.getByRole('button', { name: 'Mailings are on' }).waitFor(); good++
   const counts = async () => (await does('find', { kind: 'setting', fields: ['value'], where: { field: 'name', is: 'measuring' } })).rows[0]?.value
   // The window stands open still.
   const count = page.getByRole('switch', { name: /^Count opens and clicks/ }); await count.click(); await page.getByText('Opens and clicks are not counted any more.').waitFor()
   is(`counting is turned off for all of us (${await counts()})`, (await counts()) === false)
   await count.click(); await page.getByText('Opens and clicks are counted.').waitFor(); is('and on again', (await counts()) === true)
+  await lets(null); await Bun.sleep(3_500)
   await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Send to 3' }).waitFor()
   await page.getByRole('button', { name: 'Test to me' }).click(); await page.getByText('Sending from here is not open yet.').waitFor()
   await page.getByRole('button', { name: 'Send to 3' }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Send to 3' }).click(); await Bun.sleep(1_500)
