@@ -190,7 +190,7 @@ fn one_series(by: web.Tongue, q: Question, series: Series, field: Option<scope.F
         let short = if cell.amount.as_f64().is_some() { short_sum(by, if q.running { running } else { n }) } else { "" }
         let tick = if ask.per == .Some(.Week) { cell.label.split(" – ")[0].clone() } else { "" }
         let press = if q.running { web.Act {} } else { records_of(ask, cell.key, series.key, series.currency) }
-        out.push(Point { label: if ask.by.is_some() { cell.label.clone() } else { q.title.clone() }, value: if q.running { running } else { n }, shown: "${q.before}$shown${q.after}", short, tick, press })
+        out.push(Point { key: cell.key.encode(), label: if ask.by.is_some() { cell.label.clone() } else { q.title.clone() }, value: if q.running { running } else { n }, shown: "${q.before}$shown${q.after}", short, tick, press })
     }
     out
 }
@@ -219,7 +219,7 @@ fn percentage(by: web.Tongue, q: Question, reply: Groups, of: Groups) -> Point {
     Point { label: q.title.clone(), value, shown: "${by.number(std.json.Value.from_f64(value).encode())}%", press: records_of(ask, .Null, .Null, "") }
 }
 
-const SERIES: web.Look = web.look("series", [.Row(.S3), .Scrolls, .Keep, .Pad(.S2, .S2)])
+const SERIES: web.Look = web.look("series", [.Row(.S2), .Wrap, .Keep, .Pad(.S2, .S2)])
 fn answer_of(mut v: web.View, ask: scope.Total, mut updating: bool) -> Option<Groups> {
     match v.refresh<scope.Total, Groups>("total", ask) {
         .Waits => { waits(mut v); .None },
@@ -254,6 +254,7 @@ pub fn question(mut v: web.View, q: Question) {
         return
     }
     if ask.then.is_some() && all.len() > 1 {
+        order_series(mut all, q, second)
         let together = whole_of(q)
         let .Some(groups) = answer_of(mut v, together.total(), mut updating) else { return }
         let combined = pieces(v.tongue, together, groups, first, .None)
@@ -294,11 +295,13 @@ pub fn question(mut v: web.View, q: Question) {
         }
     }
     let unit = if missing || all.is_empty() { "" } else if all[at].currency == "SEK" { "kr" } else { all[at].currency.clone() }
-    chart(mut v, q.title, if crowded { .Bars } else { q.plot(first) }, points, unit: unit, lying: q.lying || crowded, whole: whole, updating: updating)
+    let layers = if !updating && !points.is_empty() && all[at].combined { stack(v.tongue, q, first, all, points, all[at].currency) } else { [] }
+    let stacked = !layers.is_empty()
+    chart(mut v, q.title, if crowded { .Bars } else { q.plot(first) }, points, unit: unit, lying: q.lying || crowded, whole: whole, updating: updating, layers: layers)
     if missing || all.len() > 1 {
         v.el("div", SERIES, [.Role("group"), .Label(t"Series")]) { v =>
             if missing { button(mut v, t"Show all", selected.set(""), kind: .Bare); return }
-            if all.len() > 5 {
+            if all.len() > 5 && !stacked {
                 let name = all[at].label.clone()
                 let n = all.len() - 1
                 let field = if second is .Some(f) { v.tongue.word(f.words) } else { v.tongue.says(t"Series") }
@@ -311,6 +314,10 @@ pub fn question(mut v: web.View, q: Question) {
             } else {
                 for i in 0..all.len() {
                     let name = all[i].label.clone()
+                    if stacked && i > 0 {
+                        let ink = PIE_INK[(i - 1) % 5]
+                        v.el("span", SERIES_KEY, [.Aria("hidden", "true"), .Attr("style", "box-shadow:inset 0 -3px $ink")]) { v => v.text(LAYER_LETTERS[(i - 1) % 5]) }
+                    }
                     button(mut v, t"$name", selected.set(all[i].id()), kind: .Bare, on: at == i)
                 }
             }
@@ -380,4 +387,44 @@ fn ranked(mut v: web.View, q: Question, series: Series, by: Option<scope.Field>,
         row[0].label = v.tongue.says(t"Others ($left)")
         points.push(row[0].clone())
     }
+}
+
+const SERIES_KEY: web.Look = web.look("series-key", [.Square(.SignPlace), .Round(.Small), .Keep, .Centered, .Type(.Small), .Weight(.Strong), .Ink(.Ink)])
+
+fn order_series(mut all: Vec<Series>, q: Question, field: Option<scope.Field>) {
+    let cells: Vec<Cell> = []
+    for s in all {
+        let size = s.cells.fold(0.0, { n, cell => n + (cell.amount.as_f64() ?? 0.0) })
+        cells.push(Cell { key: s.key.clone(), label: s.label.clone(), amount: std.json.Value.from_f64(size) })
+    }
+    ordered(mut cells, Question { order: q.then_order.clone(), ..q.clone() }, field)
+    let order: Map<str, u64> = Map.new()
+    for i in 0..cells.len() { order.insert(cells[i].label.clone(), i) }
+    all.sort_by { a, b => (order.lookup(a.label) ?? 0).cmp(order.lookup(b.label) ?? 0) }
+}
+
+/// The server's whole is the scale. A sum of averages, overlapping choices and
+/// different currencies must never look like the parts of a single amount.
+fn stack(by: web.Tongue, q: Question, field: Option<scope.Field>, all: Vec<Series>, whole: Vec<Point>, currency: str) -> Vec<Layer> {
+    if !q.stacked || q.lying || q.running || q.looks != .Bars || q.ask.figures.is_some() || all.len() > 6 || all.any({ s => s.currency != currency }) { return [] }
+    let columns: Map<str, u64> = Map.new()
+    for i in 0..whole.len() { columns.insert(whole[i].key.clone(), i) }
+    let totals: Vec<f64> = [0.0 for _ in whole]
+    let out: Vec<Layer> = []
+    for i in 1..all.len() {
+        let parts = one_series(by, q, all[i], field)
+        for p in parts {
+            let at = columns.lookup(p.key) ?? return []
+            if p.value == 0.0 { continue }
+            if (p.value < 0.0) != (whole[at].value < 0.0) { return [] }
+            let point = Point { label: "${p.label} · ${all[i].label}", ..p.clone() }
+            out.push(Layer { column: at, series: i - 1, from: totals[at], point })
+            totals[at] += p.value
+        }
+    }
+    for i in 0..whole.len() {
+        if std.f64.round(whole[i].value * 100.0) != std.f64.round(totals[i] * 100.0) { return [] }
+    }
+    out.sort_by { a, b => if a.column == b.column { a.series.cmp(b.series) } else { a.column.cmp(b.column) } }
+    out
 }

@@ -9,9 +9,11 @@ pub enum Plot {
 pub struct Point {
     pub label: str, pub value: f64, pub shown: str, pub press: web.Act = web.Act {},
     /// A short name under the mark, such as the first letter of a month.
-    pub tick: str = "", pub short: str = "", pub partial: bool = false, pub remainder: bool = false,
+    pub tick: str = "", pub short: str = "", pub partial: bool = false, pub remainder: bool = false, pub key: str = "",
 }
-pub struct ChartOptions { pub updating: bool = false, pub whole: str = "", pub lying: bool = false, pub unit: str = "", pub compact: bool = false, pub summary: str = "" }
+/// From the base of its column up. A segment has its own readout and link.
+pub struct Layer { pub column: u64, pub series: u64, pub from: f64, pub point: Point }
+pub struct ChartOptions { pub layers: Vec<Layer> = [], pub updating: bool = false, pub whole: str = "", pub lying: bool = false, pub unit: str = "", pub compact: bool = false, pub summary: str = "" }
 
 const CHART: web.Look = web.look("chart", [.Stack(.S2), .Wide(.Whole), .Shrink, .Keep])
 const CHART_HEAD: web.Look = web.look("chart-head", [.Row(.S3), .Weight(.Strong), .LowAtLeast(.Catch), .Is("compact", [.LowAtLeast(.Button)])])
@@ -27,16 +29,21 @@ const LEGEND_VALUE: web.Look = web.look("plot-value", [.AtEnd, .Weight(.Strong)]
 const SLICE: web.Look = web.look("plot-slice", [.Row(.S2), .LowAtLeast(.Tab), .Is("chosen", [.Ink(.ActInk), .Weight(.Strong)]), .Is("link", [.Hand, .Hover([.Ink(.ActInk)])])])
 
 pub fn chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>, more: ChartOptions = ChartOptions {}) {
+    if more.layers.is_empty() { draw_chart(mut v, title, looks, points, points, more) }
+    else { draw_chart(mut v, title, looks, points, [one.point.clone() for one in more.layers], more) }
+}
+
+priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>, targets: Vec<Point>, more: ChartOptions) {
     v.el("figure", CHART, [.Called(title.clone()), .Attr("style", "break-inside:avoid")]) { v =>
         let at = v.own("point", std.u64.MAX)
         let table = v.own("table", false)
         let pie = looks == .Pie && points.all({ p => p.value > 0.0 })
-        let reads = !more.updating && !table.now && looks != .Number && at.now < points.len()
+        let reads = !more.updating && !table.now && looks != .Number && at.now < targets.len()
         v.el("figcaption", CHART_HEAD, [.IsIf("compact", more.compact || looks == .Number)]) { v =>
-            v.el("span", PROSE, []) { v => v.text(if reads { points[at.now].label } else { title }) }
+            v.el("span", PROSE, []) { v => v.text(if reads { targets[at.now].label } else { title }) }
             if !more.unit.is_empty() && !reads { v.el("span", QUIET, []) { v => v.text(more.unit) } }
             v.el("span", READOUT, [.IsIf("reading", reads && !more.compact)]) { v =>
-                if reads { let p = points[at.now]; v.text(p.shown) }
+                if reads { let p = targets[at.now]; v.text(p.shown) }
                 else if !more.updating { v.text(more.summary) }
             }
             if !points.is_empty() && looks != .Number {
@@ -45,7 +52,7 @@ pub fn chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>, more:
         }
         if more.updating { v.el("div", PLOT, [.Aria("busy", "true"), .IsIf("compact", more.compact), .IsIf("number", looks == .Number)]) { v => waits(mut v) }; return }
         if points.is_empty() { empty(mut v, t"No data") }
-        else if table.now { chart_table(mut v, title, points, at, false) }
+        else if table.now { chart_table(mut v, title, targets, at, false) }
         else if looks == .Number {
             for p in points { number_plot(mut v, p) }
         } else if pie {
@@ -58,7 +65,7 @@ pub fn chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>, more:
             if looks == .Pie { v.el("p", QUIET, []) { v => v.say(t"Shown as bars because some values are zero or negative.") } }
             v.el("div", PLOT_WINDOW, []) { v =>
                 v.el("div", web.PLAIN, [.Least(points.len() * (if more.compact { 24 } else if points.len() > 10 { 0 } else { 64 }))]) { v =>
-                    across_plot(mut v, points, at, looks == .Lines, more.compact)
+                    across_plot(mut v, points, at, looks == .Lines, more.compact, more.layers)
                 }
             }
         }
@@ -93,7 +100,7 @@ fn Scale.y(s: Scale, value: f64) -> f64 {
     4.0 + 92.0 * ((s.high - value) / (s.high - s.low))
 }
 
-priv fn across_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines: bool, compact: bool) {
+priv fn across_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines: bool, compact: bool, layers: Vec<Layer>) {
     let n = points.len()
     let scale = Scale {}
     for p in points { scale.low = std.num.min(scale.low, p.value); scale.high = std.num.max(scale.high, p.value) }
@@ -109,13 +116,27 @@ priv fn across_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines
             }
         }
         v.el("div", PLOT_BODY, []) { v =>
-            plotted_marks(mut v, points, at, lines, compact, scale, width, base)
+            if !layers.is_empty() {
+                v.el("div", LAYER_NUMBERS, [.Aria("hidden", "true")]) { v =>
+                    for layer in layers {
+                        let top = scale.y(layer.from + layer.point.value)
+                        let bottom = scale.y(layer.from)
+                        if std.num.max(top, bottom) - std.num.min(top, bottom) < 14.0 || n > 15 { continue }
+                        let x = tenths((layer.column.to_f64() + 0.5) * 100.0 / n.to_f64())
+                        let y = tenths((top + bottom) / 2.0)
+                        v.el("span", LAYER_NUMBER, [.Attr("style", "left:$x%;top:$y%;transform:translate(-50%,-50%)")]) { v => v.text(LAYER_LETTERS[layer.series % 5]) }
+                    }
+                }
+            }
+            plotted_marks(mut v, points, at, lines, compact, scale, width, base, layers)
         }
     }
 }
 
 const PLOT_ROW: web.Look = web.look("plot-row", [.Row(.S3), .Across(.Start)])
-const PLOT_BODY: web.Look = web.look("plot-body", [.Grow, .Shrink])
+const PLOT_BODY: web.Look = web.look("plot-body", [.Grow, .Shrink, .Holds])
+const LAYER_NUMBERS: web.Look = web.look("layer-numbers", [.Over(.Top), .Above, .High(.Name), .Through])
+const LAYER_NUMBER: web.Look = web.look("layer-number", [.Over(.Left), .Square(.Sign), .Type(.Small), .Weight(.Strong), .Back(.Sheet), .Round(.Full), .Centered])
 const SCALE: web.Look = web.look("plot-scale", [.Stack(.None), .High(.Name), .Keep, .Along(.Between), .AtEnd, .Ink(.Faint), .Type(.Small)])
 fn short_sum(by: web.Tongue, n: f64) -> str {
     let magnitude = std.num.max(n, -n)
@@ -125,13 +146,25 @@ fn short_sum(by: web.Tongue, n: f64) -> str {
     "${by.number(bare)}$suffix"
 }
 
-priv fn plotted_marks(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines: bool, compact: bool, scale: Scale, width: u64, base: f64) {
+priv fn plotted_marks(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines: bool, compact: bool, scale: Scale, width: u64, base: f64, layers: Vec<Layer>) {
     let n = points.len()
     v.el("svg", PLOT, [.Attr("viewBox", "0 0 $width 100"), .Attr("preserveAspectRatio", "none"), .Leave(at.set(std.u64.MAX)), .IsIf("compact", compact), .Role("group")]) { v =>
         if (lines || n > 10) && !compact {
             v.leaf("path", web.PLAIN, [.Attr("d", "M0 4H$width M0 50H$width M0 96H$width"), .Attr("style", "stroke:var(--line);vector-effect:non-scaling-stroke")])
         }
         v.leaf("path", web.PLAIN, [.Attr("d", "M0 ${tenths(base)}H$width"), .Attr("style", "stroke:var(--edge-seen);vector-effect:non-scaling-stroke")])
+        if !layers.is_empty() {
+            for j in 0..layers.len() {
+                let one = layers[j]
+                let a = scale.y(one.from)
+                let b = scale.y(one.from + one.point.value)
+                let ink = if j == at.now { "var(--act)" } else { PIE_INK[one.series % 5] }
+                let hit = mark(one.point, at, j, layers.len())
+                hit.append_move([.Attr("x", "${one.column * 24 + 2}"), .Attr("width", "20"), .Attr("y", tenths(std.num.min(a, b))), .Attr("height", tenths(std.num.max(a, b) - std.num.min(a, b))), .Attr("style", "fill:$ink;stroke:var(--sheet);vector-effect:non-scaling-stroke")])
+                v.leaf("rect", MARK, hit)
+            }
+            return
+        }
         if lines {
             let path: str = "M"
             for i in 0..n { path.push("${i * 24 + 12} ${tenths(scale.y(points[i].value))} ") }
@@ -168,11 +201,12 @@ priv fn plotted_marks(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lin
     v.el("div", TICKS, [.Aria("hidden", "true")]) { v =>
         for i in 0..n {
             let p = points[i]
-            v.el("span", TICK, [.IsIf("chosen", i == at.now)]) { v => v.text(if p.tick.is_empty() { p.label } else { p.tick }) }
+            v.el("span", TICK, [.IsIf("chosen", if layers.is_empty() { i == at.now } else { at.now < layers.len() && layers[at.now].column == i })]) { v => v.text(if p.tick.is_empty() { p.label } else { p.tick }) }
         }
     }
 }
 
+const LAYER_LETTERS: [str; 5] = ["A", "B", "C", "D", "E"]
 const PIE_INK: [str; 5] = ["var(--us)", "var(--them)", "var(--late)", "var(--soft)", "var(--act-ink)"]
 fn on_circle(turn: f64, radius: f64) -> (str, str) {
     let angle = turn * 6.283185307179586
