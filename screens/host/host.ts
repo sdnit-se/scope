@@ -176,8 +176,16 @@ root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposi
 // A press gives the keyboard to what is pressed, and then does something. What it does comes first, so that nothing is drawn between the press and that.
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
 root.addEventListener('focusout', (event) => { if ((event.target as Node).isConnected) hears_it(event, 'leave', { text: typed(event) }) })
-const menu = (event: Event, x: number, y: number) => { pointed = { x, y, at: performance.now() }; if (hears_it(event, 'menu')) event.preventDefault() }
-root.addEventListener('contextmenu', (event) => { if (!pointed || performance.now() - pointed.at > 1_000) menu(event, event.clientX, event.clientY); else event.preventDefault() })
+/** The menu of a thing where the pointer is, once that is up again: a browser shuts whatever has opened under a button that is let go. */
+const menu = (event: Event, x: number, y: number) => {
+  if (!near(event.target, 'menu')) return
+  event.preventDefault()
+  const opens = () => { pointed = { x, y, at: performance.now() }; hears_it(event, 'menu') }
+  if (!down) return opens()
+  const up = new AbortController()
+  for (const one of ['pointerup', 'pointercancel']) addEventListener(one, () => { up.abort(); setTimeout(opens) }, { signal: up.signal })
+}
+root.addEventListener('contextmenu', (event) => menu(event, event.clientX, event.clientY))
 // An iPhone says nothing of a finger that is held still. The menu comes when it is lifted, since a browser shuts whatever has opened under a finger that is down.
 let holds: ReturnType<typeof setTimeout> | undefined, held: { x: number; y: number } | undefined
 root.addEventListener('touchstart', (event) => {

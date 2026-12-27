@@ -1,18 +1,18 @@
 #!/usr/bin/env bun
 // Plays through the screens that `dev.ts` has standing, as people do, and says what did not go as it should: `./start company -- screens/play.ts`, some twenty seconds.
 import { existsSync, readFileSync } from 'node:fs'
-import { at, colleague, crowd, ends_by, pictures, starts, type How, type Page } from './stage.ts'
+import { at, colleague, crowd, ends_by, engine, pictures, starts, type How, type Page } from './stage.ts'
 
 const bad: string[] = []
 let good = 0
 const is = (what: string, holds: unknown) => { if (holds) good++; else bad.push(what) }
-ends_by(60, () => bad.join('\n'))
+ends_by(engine === 'chromium' ? 60 : 100, () => bad.join('\n'))
 const browser = await starts()
 
 const opens = async (address: string, how: How = {}) => {
   const mine = await colleague(browser, how)
   const page = await mine.newPage()
-  page.setDefaultTimeout(4_000)
+  page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   page.on('pageerror', (one) => bad.push(`error in ${address}: ${one.message} ${one.stack?.split('\n')[1] ?? ''}`))
   await page.goto(at + address)
   await page.waitForSelector(address === '/parts' ? 'h2' : '[role=row][tabindex]')
@@ -102,14 +102,15 @@ const record = async () => {
     await text.click(); await page.keyboard.type(line)
     // A colleague changes the same company while somebody writes in Japanese with a caret in the middle of the text.
     for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft')
-    const cdp = await page.context().newCDPSession(page)
-    await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 })
+    // Only Chromium lets somebody else compose. In the others the two letters are typed.
+    const cdp = engine === 'chromium' ? await page.context().newCDPSession(page) : undefined
+    if (cdp) await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 }); else await page.keyboard.insertText('にほ')
     await other.getByRole('link', { name: 'Havsbris Data AB' }).or(other.getByRole('link', { name: /Havsbris Later/ })).first().click()
     const theirs = `Havsbris Later ${Date.now() % 100_000}`
     await other.getByLabel('Name of the company').fill(theirs); await other.keyboard.press('Enter')
     await page.waitForFunction((name) => document.body.innerText.includes(name), theirs, { timeout: 5_000 })
     is('what comes in leaves a word alone that is being composed', (await text.inputValue()) === `${line.slice(0, -3)}にほ${line.slice(-3)}` && (await page.evaluate(() => (document.activeElement as HTMLTextAreaElement).selectionStart)) === line.length - 1)
-    await cdp.send('Input.insertText', { text: '日本' })
+    if (cdp) await cdp.send('Input.insertText', { text: '日本' }); else { await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace'); await page.keyboard.insertText('日本') }
     is(`and what it became is what is saved (${await text.inputValue()})`, (await text.inputValue()) === `${line.slice(0, -3)}日本${line.slice(-3)}`)
     await page.getByRole('button', { name: /^When/ }).click(); await page.waitForSelector('[role=grid][aria-label=Days]')
     const today = await page.evaluate(() => document.activeElement?.textContent)
@@ -197,7 +198,9 @@ const first = await colleague(browser)
 await crowd(first)
 await first.close()
 const began = performance.now()
-await Promise.all([desk(), record(), finger(), narrow(), looks(false), looks(true)])
+const all = [desk, record, narrow, () => looks(false), () => looks(true)]
+// The containers of the others draw on the processor, and for one page at a time.
+if (engine === 'chromium') await Promise.all([...all, finger].map((one) => one())); else for (const one of all) await one()
 await browser.close()
-console.log(`${good} held, ${bad.length} did not, in ${Math.round((performance.now() - began) / 1000)} s\n${bad.join('\n')}`)
+console.log(`${engine}: ${good} held, ${bad.length} did not, in ${Math.round((performance.now() - began) / 1000)} s\n${bad.join('\n')}`)
 process.exit(bad.length ? 1 : 0)
