@@ -89,6 +89,8 @@ test "on a phone what is found is opened too" {
     assert p.address() == "/settings/you?at=title" && p.shows("sara@aspvik.example")
 }
 
+@derive(std.Json)
+struct OneId { id: str }
 test "a secret is taken away by a press, and never by leaving its field empty" {
     let p = in_settings("/settings/connections", "\"see\",\"change\"")
     let sent = p.sent.len()
@@ -106,4 +108,8 @@ test "a secret is taken away by a press, and never by leaving its field empty" {
     assert p.sent.len() == sent + 1 && p.sent[sent].contains("\"set\":{\"secret\":null}") && !p.shows("Filled in")
     p.settles()
     assert p.shows("The secret is taken away.") && !p.shows("Undo")
+    // It is still what was done last, so the key takes back nothing that was done before it.
+    let last = std.json.decode<OneId>(p.sent[sent]) ?? OneId { id: "none" }
+    p.hits("Mod+z")
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"${last.id}\"}}")
 }

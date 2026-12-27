@@ -27,6 +27,8 @@ pub struct Flight {
     pub out: bool = false, pub wait: i64 = 0, pub began: i64 = 0, pub tries: u64 = 0, pub turn: u64 = 0,
     /// It takes back what another did, or is taken back itself. Neither can be taken back once more.
     pub back: bool = false,
+    /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
+    pub stays: bool = false,
 }
 
 /// A change that shows before the server has said yes, and after that until a newer answer has it.
@@ -239,7 +241,7 @@ pub fn Data.writes(mut d: Data, kind: str, id: str, field: str, value: str, show
     let is_secret = from.is_empty()
     d.change([write(kind, at, [put], false)], Words { key: says.clone() })
     // The one before is gone for good on the server.
-    if is_secret { let last = d.flights.len() - 1; d.flights[last].back = true }
+    if is_secret { let last = d.flights.len() - 1; d.flights[last].stays = true }
 }
 /// What everybody says of themselves, whatever else their role may do.
 const ONES_OWN: Vec<str> = ["given", "family", "title", "zone", "look", "language"]
@@ -534,7 +536,7 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
         for p in mut d.pending { if p.call == f.id { p.done = turn } }
         if !f.back { d.past.push(f.id.clone()) }
         let says = std.json.decode<str>(f.says) ?? ""
-        if !says.is_empty() { d.tell(says, false, if f.back { "" } else { f.id }) }
+        if !says.is_empty() { d.tell(says, false, if f.back || f.stays { "" } else { f.id }) }
     } else {
         for p in d.pending { if p.call == f.id && !p.make && !p.trash {
             let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
