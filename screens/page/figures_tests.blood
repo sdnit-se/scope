@@ -51,7 +51,7 @@ test "emptying the old name leaves an empty field until somebody types a new one
     }
 }
 
-fn editable_figures() -> web.Trial {
+fn figures_with_list() -> web.Trial {
     let site = web.Site { around: part.site, pages: [web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")] }
     let kinds: Vec<scope.Kind> = [
         scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
@@ -64,44 +64,20 @@ fn editable_figures() -> web.Trial {
     web.trial(site, "/figures", [("dashboard", page), ("view", views), ("deal", deals)], kinds: std.json.encode(kinds), says: [("total", totals)])
 }
 
-test "typing in a list survives a refresh of the rows and of the view" {
-    let p = editable_figures()
-    p.press("Mora")
-    p.types("City", "Malmö")
-    for kind in ["deal", "view"] {
-        p.waits(10_000)
-        p.happens(web.Happened { what: "said", text: kind.clone() })
-        assert p.holds("City") == "Malmö"
-        p.settles()
-        assert p.holds("City") == "Malmö"
-    }
-}
-
-test "saving by Tab does not wipe the next cell" {
-    let p = editable_figures()
-    p.press("Mora")
-    p.types("City", "Malmö")
-    p.hits_in("City", "Tab")
-    p.press("Stage: Requested")
-    p.types("Stage", "Proposed")
-    p.settles()
-    assert p.holds("Stage") == "Proposed"
-    assert p.sent.any({ sent => sent.contains("Malmö") })
-}
-
-test "the name in an editable dashboard list opens its record" {
-    let p = editable_figures()
+test "even a list saved as editable opens the record and leaves changes to the full list" {
+    let p = figures_with_list()
     // A listener inside the link takes the press before the link itself.
     for i in 0..p.app.drawn.nodes.len() {
         let n = i.to_u32()
-        if p.called(n) == "Switches" { assert !(p.app.drawn.attr(n, "on") ?? "").contains("press") }
+        if p.called(n) is "Switches" | "Mora" | "Requested" { assert !(p.app.drawn.attr(n, "on") ?? "").contains("press") }
     }
+    assert p.shows("Open list")
     p.press("Switches")
     assert p.address().starts_with("/deal/00000000-0000-4000-8000-000000000059")
 }
 
 test "the sort, series and table stay while totals are asked again and no old number is shown" {
-    let p = editable_figures()
+    let p = figures_with_list()
     p.press("City")
     p.settles()
     p.press("Lund")
@@ -116,4 +92,23 @@ test "the sort, series and table stay while totals are asked again and no old nu
     p.settles()
     assert p.shows("Won 11") && !p.shows("Won 22")
     assert p.has_attr("aria-sort", "ascending")
+}
+
+test "the last figure is dated and stays while disconnected" {
+    let p = dashboard(["see"])
+    p.press("Show table")
+    p.happens(web.Happened { what: "down" })
+    p.happens(web.Happened { what: "down" })
+    assert p.shows("Won 20") && p.shows("As of ") && p.shows("Reconnecting to Scope")
+    assert !p.shows("Scope cannot be reached")
+    p.happens(web.Happened { what: "up" })
+    p.settles()
+    assert p.shows("Won 20") && !p.shows("As of ")
+}
+
+test "a list can be sorted only by fields the server accepts" {
+    for h in [scope.Holds.Choices, .Links, .Any, .Phones, .Emails, .Data, .Secret] {
+        assert !part.sortable(scope.Field.plain("field", "Field", h))
+    }
+    assert part.sortable(scope.Field.plain("amount", "Amount", .Money))
 }

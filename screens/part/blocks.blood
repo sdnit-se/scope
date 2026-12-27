@@ -38,15 +38,14 @@ struct Found<T> { rows: Vec<T> }
 
 const PAPER_CELL: web.Look = web.look("paper-cell", [.Lines, .AtStart, .Is("end", [.AtEnd])])
 const PAPER_LIST: web.Look = web.look("paper-list", [.Gone, .Print([.Seen, .Wide(.Whole), .Type(.Small)])])
-const LIST_WINDOW: web.Look = web.look("list-window", [.Is("updating", [.Faded]), .Beyond(.Line), .Stack(.None), .High(.Beside), .Is("long", [.High(.Panel)]), .Keep, .Shrink, .Print([.Gone])])
-pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64, edits: bool) {
+const LIST_WINDOW: web.Look = web.look("list-window", [.Beyond(.Line), .Stack(.None), .Keep, .Shrink, .Print([.Gone])])
+pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64) {
+    let sort = v.own("sort $view_id", "")
     let .Some(key) = (try scope.Id.parse(view_id)).ok() else { empty(mut v, t"Choose a view."); return }
     let find = scope.Find { kind: "view", fields: .Some(["name", "ask", "columns"]), fits: .Some(web.is("id", key)), limit: .Some(1) }
     let absent = t"This list is not available."
-    let updating = false
-    let saved = match v.refresh<scope.Find, Found<SavedList>>("find", find) {
+    let saved = match v.answer<scope.Find, Found<SavedList>>("find", find) {
         .Waits => { waits(mut v); return }, .Sorry(why) => { sorry(mut v, why); return }, .Here(it) => it.clone(),
-        .Updating(it) => { updating = true; it.clone() },
     }
     if saved.rows.is_empty() { empty(mut v, absent); return }
     let list = saved.rows[0]
@@ -63,32 +62,31 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
             let leads = name == label
             let end = f.holds is .Number | .Money
             let spot: Spot = if leads { .Name } else if fields.is_empty() || fields.len() == 1 && fields[0].name == label { .Below } else if end { .Corner } else { .Nowhere }
-            columns.push(Column { px: if end { 90 } else if leads { 128 } else { 110 }, key: name.clone(), still: leads || !edits || !f.sets, words: web.Words { key: f.words.clone() }, leads, grows: leads, end, spot })
+            columns.push(Column { px: if end { 90 } else if leads { 128 } else { 110 }, key: name.clone(), still: !leads, sorts: sortable(f), words: web.Words { key: f.words.clone() }, leads, grows: leads, end, spot })
             fields.push(f)
         }
     }
     if fields.is_empty() || ask.fits is .Some(test_) && !visible_filter(v, kind, test_) { empty(mut v, absent); return }
-    let sort = v.own("sort $view_id", "")
-    if !sort.now.is_empty() { ask.order = .Some([sort.now.clone()]) }
+    if !sort.now.is_empty() && columns.any({ c => c.sorts && (sort.now == c.key || sort.now == "-${c.key}") }) { ask.order = .Some([sort.now.clone()]) }
     let order = if ask.order is .Some(all) && !all.is_empty() { all[0].clone() } else { "" }
     ask.fields = .Some([f.name.clone() for f in fields])
     ask.limit = .Some(std.num.min(100, std.num.max(1, limit)))
-    let found = match v.refresh<scope.Find, Found<web.Record>>("find", ask) {
+    let found = match v.answer<scope.Find, Found<web.Record>>("find", ask) {
         .Waits => { waits(mut v); return }, .Sorry(why) => { sorry(mut v, why); return }, .Here(it) => it.clone(),
-        .Updating(it) => { updating = true; it.clone() },
     }
     let page = if kind == "company" { "customers" } else if kind == "person" { "people" } else { web.encoded(kind) }
     let address = "?view=${web.encoded(view_id)}"
     let of = Table { name: "block-$id", label: t"$title", columns, count: found.rows.len(), state: .Here, nothing: t"No data", sort: order, sorts: sort.set(web.TYPED), leads: "/$page/${web.encoded(web.TYPED)}$address" }
-    v.el("div", LIST_WINDOW, [.Key(view_id.clone()), .Aria("busy", "$updating"), .IsIf("updating", updating), .IsIf("long", limit > 10)]) { v =>
+    let rows = std.num.min(found.rows.len(), if limit > 10 { 10u64 } else { 7u64 })
+    v.el("div", LIST_WINDOW, [.Key(view_id.clone()), .Attr("style", "height:calc(var(--field) + ${std.num.max(rows, 1)} * var(--row))")]) { v =>
         table(mut v, of, { i => found.rows[i].id.clone() }, { _ => (.None, "", []) }) { v, i, name =>
             if fields.find_index({ f => f.name == name }) is .Some(j) {
                 let f = fields[j]
-                stands_there(mut v, kind, scope.Field { sets: edits && f.sets, ..f.clone() }, found.rows[i], f.name == label)
+                let raw = found.rows[i].field(f.name)
+                if f.name == label { named(mut v, said(v.tongue, f, raw)) } else { shows(mut v, f, raw) }
             }
         }
     }
-    if updating { return }
     // A scrolling list only draws the rows in sight. On paper use every row this block asked for.
     v.el("table", PAPER_LIST, [.Called(title.clone())]) { v =>
         v.el("thead", web.PLAIN, []) { v => v.el("tr", web.PLAIN, []) { v =>
