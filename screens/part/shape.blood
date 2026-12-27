@@ -11,6 +11,8 @@ pub enum Shape {
     Choices { field: str, now: Vec<scope.Choice>, was: std.json.Value }, Add { field: str, words: str, was: std.json.Value }, Move { field: str, value: str, to: str, was: std.json.Value },
     /// From the field, from every record that has it and from the lists and pages that go by it. They get the other one instead, or nothing.
     Drop { kind: str, field: str, value: str, becomes: str },
+    /// Somebody is about to: how many have it is counted anew.
+    Dropping { kind: str, field: str, value: str, becomes: str },
     /// What is off keeps all that is in it, and nobody sees it.
     Off { kind: str, id: str }, On { kind: str, id: str }, Erase { id: str },
 }
@@ -73,12 +75,14 @@ pub fn does_shape(said: Shape, mut d: web.Data) {
             if now.len() < all.len() { now.push(all[at].clone()) }
             chooses(mut d, field, now, was)
         },
-        .Drop { kind, field, value, becomes } => d.does("choice.drop", scope.shape.DropChoice { kind: kind.clone(), field: field.clone(), value: value.clone(), becomes: if becomes.is_empty() { .None } else { .Some(becomes.clone()) } }, t"The choice is taken away."),
+        .Drop { kind, field, value, becomes } => d.does("choice.drop", dropped(kind, field, value, becomes), t"The choice is taken away."),
+        .Dropping { kind, field, value, becomes } => d.forgets_before("choice.drop", dropped(kind, field, value, becomes)),
         .Off { kind, id } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash(kind, it)], t"It is off. What is in it stays.") } },
         .On { kind, id } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.restore(kind, it)], t"It is on again.") } },
         .Erase(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.does("erase", scope.Erase { id: it }, t"It is erased for good.", true); d.go("/kinds") } },
     }
 }
+pub fn dropped(kind: str, field: str, value: str, becomes: str) -> scope.shape.DropChoice { scope.shape.DropChoice { kind: kind.clone(), field: field.clone(), value: value.clone(), becomes: if becomes.is_empty() { .None } else { .Some(becomes.clone()) } } }
 @derive(std.Json)
 struct As { as: str }
 fn chooses(mut d: web.Data, field: str, now: Vec<scope.Choice>, was: std.json.Value) {
