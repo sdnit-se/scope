@@ -140,7 +140,6 @@ fn pieces(by: web.Tongue, q: Question, groups: Groups, first: Option<scope.Field
             if q.skip_empty && ask.by.is_some() && value.as_f64() == .Some(0.0) { continue }
             let id = "${then.encode()} $currency"
             if !positions.contains(id) {
-                if out.len() >= 50 { continue }
                 positions.insert(id.clone(), out.len())
                 let other = if ask.then.is_some() { key_said(by, second, ask.then_per, then) } else { "" }
                 let title = std.text.join([s.clone() for s in [other, currency.clone()] if !s.is_empty()], " · ")
@@ -182,15 +181,16 @@ fn one_series(by: web.Tongue, q: Question, series: Series, field: Option<scope.F
     let out: Vec<Point> = []
     let running = 0.0
     for cell in cells {
-        if out.len() >= 100 { break }
         let n = cell.amount.as_f64() ?? 0.0
         running += n
         let number = if q.running { std.json.Value.from_f64(std.f64.round(running * 100.0) / 100.0).encode() } else { cell.amount.encode() }
         let shown = if cell.amount is .Null { "–" }
             else if cell.amount is .Str { value } { if web.day(value) is .Some(d) { by.day(d) } else { value.clone() } }
             else if series.currency.is_empty() { by.number(number) } else { by.sum(number, series.currency) }
+        let short = if cell.amount.as_f64().is_some() { short_sum(by, if q.running { running } else { n }) } else { "" }
+        let tick = if ask.per == .Some(.Week) { cell.label.split(" – ")[0].clone() } else { "" }
         let press = if q.running { web.Act {} } else { records_of(ask, cell.key, series.key, series.currency) }
-        out.push(Point { label: if ask.by.is_some() { cell.label.clone() } else { q.title.clone() }, value: if q.running { running } else { n }, shown: "${q.before}$shown${q.after}", press })
+        out.push(Point { label: if ask.by.is_some() { cell.label.clone() } else { q.title.clone() }, value: if q.running { running } else { n }, shown: "${q.before}$shown${q.after}", short, tick, press })
     }
     out
 }
@@ -227,7 +227,7 @@ fn answer_of(mut v: web.View, ask: scope.Total) -> Option<Groups> {
         .Here(groups) => .Some(groups.clone()),
     }
 }
-pub fn question(mut v: web.View, q: Question, inset: bool = false) {
+pub fn question(mut v: web.View, q: Question) {
     let ask = q.total()
     if !visible_question(v, ask) || q.share is .Some(rule) && !visible_filter(v, ask.kind, rule) {
         empty(mut v, t"This chart is not available.")
@@ -238,7 +238,7 @@ pub fn question(mut v: web.View, q: Question, inset: bool = false) {
     let .Some(reply) = answer_of(mut v, ask) else { return }
     if q.looks == .Number && q.share is .Some(rule) {
         let .Some(part) = answer_of(mut v, with_share(ask, rule)) else { return }
-        chart(mut v, q.title, .Number, [percentage(v.tongue, q, reply, part)], inset: inset)
+        chart(mut v, q.title, .Number, [percentage(v.tongue, q, reply, part)])
         return
     }
     let all = pieces(v.tongue, q, reply, first, second)
@@ -247,7 +247,7 @@ pub fn question(mut v: web.View, q: Question, inset: bool = false) {
         let shown: Vec<Point> = []
         for series in all { shown.append_move(one_series(v.tongue, q, series, first)) }
         if shown.is_empty() && measure(ask).0 == "count" { shown.push(Point { label: q.title.clone(), shown: "0", value: 0.0, press: records_of(ask, .Null, .Null, "") }) }
-        chart(mut v, q.title, .Number, shown, inset: inset)
+        chart(mut v, q.title, .Number, shown)
         return
     }
     if ask.then.is_some() && all.len() > 1 {
@@ -262,6 +262,11 @@ pub fn question(mut v: web.View, q: Question, inset: bool = false) {
         combined.append_move(move all)
         all = move combined
     }
+    if all.len() > 1 && all.all({ s => s.currency == all[0].currency }) {
+        for s in mut all {
+            s.label = if s.combined { v.tongue.says(t"All") } else { key_said(v.tongue, second, ask.then_per, s.key) }
+        }
+    }
     let selected = v.own("series", "")
     let at = all.find_index({ s => s.id() == selected.now }) ?? 0
     let points: Vec<Point> = []
@@ -270,7 +275,9 @@ pub fn question(mut v: web.View, q: Question, inset: bool = false) {
         points = one_series(v.tongue, which, all[at], first)
     }
     let whole: str = ""
-    if q.looks == .Pie && q.whole && !points.is_empty() {
+    let crowded = q.looks == .Pie && points.len() > 6
+    if crowded { ranked(mut v, q, all[at], first, mut points) }
+    if q.looks == .Pie && !crowded && q.whole && !points.is_empty() {
         let total = Question { looks: .Number, ..q.clone() }
         let .Some(answer) = answer_of(mut v, total.total()) else { return }
         let sums = pieces(v.tongue, total, answer, .None, .None)
@@ -281,17 +288,27 @@ pub fn question(mut v: web.View, q: Question, inset: bool = false) {
             }
         }
     }
-    chart(mut v, q.title, q.plot(first), points, inset: inset, lying: q.lying, whole: whole)
+    let unit = if all.is_empty() { "" } else if all[at].currency == "SEK" { "kr" } else { all[at].currency.clone() }
+    chart(mut v, q.title, if crowded { .Bars } else { q.plot(first) }, points, unit: unit, lying: q.lying || crowded, whole: whole)
     if all.len() > 1 {
         v.el("div", SERIES, [.Role("group"), .Label(t"Series")]) { v =>
-            for i in 0..all.len() {
-                let name = all[i].label.clone()
-                button(mut v, t"$name", selected.set(all[i].id()), kind: .Bare, on: at == i)
+            if all.len() > 5 {
+                let name = all[at].label.clone()
+                let n = all.len() - 1
+                let field = if second is .Some(f) { v.tongue.word(f.words) } else { v.tongue.says(t"Series") }
+                let options: Vec<Item> = []
+                for i in 0..all.len() {
+                    let one = all[i].label.clone()
+                    options.push(Item { words: t"$one", act: selected.set(all[i].id()), marks: .One, on: i == at })
+                }
+                actions(mut v, "series ${selected.slot}", [Item { words: t"$field · $name ($n)", act: web.nothing(), sign: .Down, body: .Lines, lines: options }])
+            } else {
+                for i in 0..all.len() {
+                    let name = all[i].label.clone()
+                    button(mut v, t"$name", selected.set(all[i].id()), kind: .Bare, on: at == i)
+                }
             }
         }
-    }
-    if all.len() >= 50 || all.len() > at && all[at].cells.len() > 100 {
-        v.el("p", QUIET, []) { v => v.say(t"Some groups are hidden. Narrow the filter to see them.") }
     }
 }
 fn Series.id(s: Series) -> str { "${s.combined} ${s.key.encode()} ${s.currency}" }
@@ -320,5 +337,39 @@ fn gaps(by: web.Tongue, q: Question, groups: Groups, mut series: Vec<Series>) {
         }
         let .Some(next) = following(at, per) else { break }
         at = next
+    }
+}
+
+/// The server also counts the remainder. Adding slices would double-count records
+/// with more than one choice and give a wrong answer for averages or distinct values.
+fn rest_of(q: Question, first: Vec<Cell>, split: bool) -> Option<Question> {
+    let ask = q.total()
+    let .Some(field) = (if split { ask.then.clone() } else { ask.by.clone() }) else { return .None }
+    let per = if split { ask.then_per } else { ask.per }
+    let tests: Vec<scope.Where> = []
+    for cell in first { tests.push(group_test(field, per, cell.key) ?? return .None) }
+    let other = with_share(ask, scope.Where { none: .Some(tests) })
+    other.then = .None
+    other.then_per = .None
+    .Some(Question { ask: other, looks: if split { q.looks } else { .Number }, ..q.clone() })
+}
+
+fn ranked(mut v: web.View, q: Question, series: Series, by: Option<scope.Field>, mut points: Vec<Point>) {
+    let cells = series.cells.clone()
+    ordered(mut cells, Question { order: .Str { value: "-value" }, ..q.clone() }, by)
+    let top: Vec<Cell> = [cells[i].clone() for i in 0..5]
+    let .Some(rest) = rest_of(q, top, false) else { return }
+    let .Some(answer) = answer_of(mut v, rest.total()) else { return }
+    let others = pieces(v.tongue, rest, answer, .None, .None)
+    let five = Series { cells: top, ..series.clone() }
+    let sorted = Question { order: .Str { value: "-value" }, ..q.clone() }
+    points = one_series(v.tongue, sorted, five, by)
+    for s in others {
+        if s.currency != series.currency { continue }
+        let row = one_series(v.tongue, rest, s, .None)
+        if row.is_empty() { continue }
+        let left = cells.len() - 5
+        row[0].label = v.tongue.says(t"Others ($left)")
+        points.push(row[0].clone())
     }
 }

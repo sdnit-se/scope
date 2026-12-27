@@ -3,7 +3,7 @@ namespace part
 
 const NOTE_LINE: web.Look = web.look("block-line", [.Lines, .Is("heading", [.Weight(.Strong), .Type(.Read)])])
 const NOTE_MARK: web.Look = web.look("block-mark", [.Is("strong", [.Weight(.Strong)]), .Is("link", [.Ink(.ActInk), .Hand]), .Is("code", [.Back(.Well), .Round(.Small), .Pad(.S1, .S2)])])
-const WEB_PAGE: web.Look = web.look("block-page", [.Wide(.Whole), .High(.Panel), .Round(.Corner), .Keep])
+const WEB_PAGE: web.Look = web.look("block-page", [.Wide(.Whole), .High(.Beside), .Round(.Corner), .Keep])
 
 pub fn block_text(mut v: web.View, body: std.json.Value) {
     let source = if body is .Str { value } { prose.Kept { body: value.clone() } } else { prose.Kept { blocks: body.encode() } }
@@ -16,7 +16,7 @@ pub fn block_text(mut v: web.View, body: std.json.Value) {
                 let code = run.is("code")
                 let link = !to.is_empty()
                 v.el(if link { "a" } else if code { "code" } else { "span" }, NOTE_MARK, [
-                    if link { .To(to.clone()) } else { .None }, .IsIf("link", link), .IsIf("code", code), .IsIf("strong", run.is("bold")),
+                    if link { .To(to.clone()) } else { .None }, if link { .Attr("style", "text-decoration:underline") } else { .None }, .IsIf("link", link), .IsIf("code", code), .IsIf("strong", run.is("bold")),
                 ]) { v => v.text(run.text) }
             }
         }
@@ -25,7 +25,7 @@ pub fn block_text(mut v: web.View, body: std.json.Value) {
 /// Give the page no access to our origin or navigation. A link remains if it will not be framed.
 pub fn block_page(mut v: web.View, title: str, address: str) {
     if !address.starts_with("https://") || address.contains("\\") { empty(mut v, t"Enter an HTTPS address."); return }
-    v.leaf("iframe", WEB_PAGE, [.Attr("title", title.clone()), .Attr("sandbox", "allow-scripts"), .Attr("loading", "lazy"), .Attr("referrerpolicy", "no-referrer"), .Attr("src", address.clone())])
+    v.leaf("iframe", WEB_PAGE, [.Attr("style", "border:0"), .Attr("title", title.clone()), .Attr("sandbox", "allow-scripts"), .Attr("loading", "lazy"), .Attr("referrerpolicy", "no-referrer"), .Attr("src", address.clone())])
     v.el("a", NOTE_MARK, [.Is("link"), .To(address.clone()), .Attr("rel", "noreferrer"), .Attr("target", "_blank")]) { v => v.say(t"Open in a new tab") }
 }
 
@@ -36,7 +36,7 @@ struct SavedColumn { field: str }
 @derive(std.Json)
 struct Found<T> { rows: Vec<T> }
 
-const LIST_WINDOW: web.Look = web.look("list-window", [.Stack(.None), .High(.Panel), .Keep, .Shrink])
+const LIST_WINDOW: web.Look = web.look("list-window", [.Stack(.None), .High(.Beside), .Is("long", [.High(.Panel)]), .Keep, .Shrink])
 pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64, edits: bool) {
     let .Some(key) = (try scope.Id.parse(view_id)).ok() else { empty(mut v, t"Choose a view."); return }
     let find = scope.Find { kind: "view", fields: .Some(["name", "ask", "columns"]), fits: .Some(web.is("id", key)), limit: .Some(1) }
@@ -59,7 +59,7 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
             let leads = name == label
             let end = f.holds is .Number | .Money
             let spot: Spot = if leads { .Name } else if fields.is_empty() || fields.len() == 1 && fields[0].name == label { .Below } else if end { .Corner } else { .Nowhere }
-            columns.push(Column { key: name.clone(), words: web.Words { key: f.words.clone() }, leads, grows: leads, end, spot })
+            columns.push(Column { px: if end { 90 } else if leads { 128 } else { 110 }, key: name.clone(), words: web.Words { key: f.words.clone() }, leads, grows: leads, end, spot })
             fields.push(f)
         }
     }
@@ -75,7 +75,7 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
     let page = if kind == "company" { "customers" } else if kind == "person" { "people" } else { web.encoded(kind) }
     let address = "?view=${web.encoded(view_id)}"
     let of = Table { name: "block-$id", label: t"$title", columns, count: found.rows.len(), state: .Here, nothing: t"No data", sort: order, sorts: sort.set(web.TYPED), leads: "/$page/${web.encoded(web.TYPED)}$address" }
-    v.el("div", LIST_WINDOW, [.Key(view_id.clone())]) { v =>
+    v.el("div", LIST_WINDOW, [.Key(view_id.clone()), .IsIf("long", limit > 10)]) { v =>
         table(mut v, of, { i => found.rows[i].id.clone() }, { _ => (.None, "", []) }) { v, i, name =>
             if fields.find_index({ f => f.name == name }) is .Some(j) {
                 let f = fields[j]

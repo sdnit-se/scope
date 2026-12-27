@@ -9,13 +9,13 @@ pub enum Plot {
 pub struct Point {
     pub label: str, pub value: f64, pub shown: str, pub press: web.Act = web.Act {},
     /// A short name under the mark, such as the first letter of a month.
-    pub tick: str = "", pub partial: bool = false,
+    pub tick: str = "", pub short: str = "", pub partial: bool = false,
 }
-pub struct ChartOptions { pub whole: str = "", pub lying: bool = false, pub inset: bool = false, pub compact: bool = false, pub summary: str = "" }
+pub struct ChartOptions { pub whole: str = "", pub lying: bool = false, pub unit: str = "", pub compact: bool = false, pub summary: str = "" }
 
 const CHART: web.Look = web.look("chart", [.Stack(.S2), .Wide(.Whole), .Shrink, .Keep])
-const CHART_HEAD: web.Look = web.look("chart-head", [.Row(.S3), .Weight(.Strong), .LowAtLeast(.Button), .Is("inset", [.Pad(.None, .S7)])])
-const READOUT: web.Look = web.look("chart-readout", [.Grow, .AtEnd, .Lines])
+const CHART_HEAD: web.Look = web.look("chart-head", [.Row(.S3), .Weight(.Strong), .LowAtLeast(.Button)])
+const READOUT: web.Look = web.look("chart-readout", [.Grow, .AtEnd, .Lines, .Is("reading", [.Apart(.Right, .S7), .PadSide(.Right, .S7)])])
 const PLOT: web.Look = web.look("plot", [.Wide(.Whole), .High(.Name), .Is("compact", [.High(.Chart)]), .Is("number", [.High(.Bar), .Type(.Large), .Weight(.Strong)])])
 const MARK: web.Look = web.look("plot-mark", [.NoMarking, .Is("link", [.Hand])])
 const PLOT_WINDOW: web.Look = web.look("plot-window", [.Scrolls])
@@ -32,10 +32,11 @@ pub fn chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>, more:
         let table = v.own("table", false)
         let pie = looks == .Pie && points.all({ p => p.value > 0.0 })
         let reads = !table.now && looks != .Number && at.now < points.len()
-        v.el("figcaption", CHART_HEAD, [.IsIf("inset", more.inset)]) { v =>
-            v.el("span", PROSE, []) { v => v.text(if reads && more.compact { points[at.now].label } else { title }) }
-            v.el("span", READOUT, []) { v =>
-                if reads { let p = points[at.now]; v.text(if more.compact { p.shown.clone() } else { "${p.label}  ${p.shown}" }) }
+        v.el("figcaption", CHART_HEAD, []) { v =>
+            v.el("span", PROSE, []) { v => v.text(if reads { points[at.now].label } else { title }) }
+            if !more.unit.is_empty() && !reads { v.el("span", QUIET, []) { v => v.text(more.unit) } }
+            v.el("span", READOUT, [.IsIf("reading", reads && !more.compact)]) { v =>
+                if reads { let p = points[at.now]; v.text(p.shown) }
                 else { v.text(more.summary) }
             }
             if !points.is_empty() && looks != .Number {
@@ -97,7 +98,38 @@ priv fn across_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines
     for p in points { scale.low = std.num.min(scale.low, p.value); scale.high = std.num.max(scale.high, p.value) }
     let base = scale.y(0.0)
     let width = n * 24
+    let axis = lines || n > 10
+    v.el("div", PLOT_ROW, []) { v =>
+        if axis && !compact {
+            v.el("div", SCALE, [.Aria("hidden", "true")]) { v =>
+                for n in [scale.high, (scale.high + scale.low) / 2.0, scale.low] {
+                    v.el("span", web.PLAIN, []) { v => v.text(short_sum(v.tongue, n)) }
+                }
+            }
+        }
+        v.el("div", PLOT_BODY, []) { v =>
+            plotted_marks(mut v, points, at, lines, compact, scale, width, base)
+        }
+    }
+}
+
+const PLOT_ROW: web.Look = web.look("plot-row", [.Row(.S3), .Across(.Start)])
+const PLOT_BODY: web.Look = web.look("plot-body", [.Grow, .Shrink])
+const SCALE: web.Look = web.look("plot-scale", [.Stack(.None), .High(.Name), .Keep, .Along(.Between), .AtEnd, .Ink(.Faint), .Type(.Small)])
+fn short_sum(by: web.Tongue, n: f64) -> str {
+    let magnitude = std.num.max(n, -n)
+    let (divisor, suffix): (f64, str) = if magnitude >= 1_000_000_000.0 { (1_000_000_000.0, " B") } else if magnitude >= 1_000_000.0 { (1_000_000.0, " M") } else if magnitude >= 1_000.0 { (1_000.0, " k") } else { (1.0, "") }
+    let raw = std.text.fmt_f64_fixed(n / divisor, if magnitude / divisor >= 100.0 { 0 } else { 1 })
+    let bare = if raw.ends_with(".0") { raw[..raw.len() - 2].clone() } else { raw.clone() }
+    "${by.number(bare)}$suffix"
+}
+
+priv fn plotted_marks(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines: bool, compact: bool, scale: Scale, width: u64, base: f64) {
+    let n = points.len()
     v.el("svg", PLOT, [.Attr("viewBox", "0 0 $width 100"), .Attr("preserveAspectRatio", "none"), .Leave(at.set(std.u64.MAX)), .IsIf("compact", compact), .Role("group")]) { v =>
+        if (lines || n > 10) && !compact {
+            v.leaf("path", web.PLAIN, [.Attr("d", "M0 4H$width M0 50H$width M0 96H$width"), .Attr("style", "stroke:var(--line);vector-effect:non-scaling-stroke")])
+        }
         v.leaf("path", web.PLAIN, [.Attr("d", "M0 ${tenths(base)}H$width"), .Attr("style", "stroke:var(--edge-seen);vector-effect:non-scaling-stroke")])
         if lines {
             let path: str = "M"
@@ -123,13 +155,13 @@ priv fn across_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines
     }
     if !compact && n > 10 {
         v.el("div", RANK_KEY, [.Aria("hidden", "true")]) { v =>
-            for i in [0u64, n / 2, n - 1] { v.el("span", QUIET, []) { v => v.text(points[i].label) } }
+            for i in [0u64, n / 2, n - 1] { v.el("span", QUIET, []) { v => v.text(if points[i].tick.is_empty() { points[i].label } else { points[i].tick }) } }
         }
         return
     }
     if !compact {
         v.el("div", TICKS, [.Aria("hidden", "true")]) { v =>
-            for p in points { v.el("span", TICK, []) { v => v.text(p.shown) } }
+            for p in points { v.el("span", TICK, []) { v => v.text(if p.short.is_empty() { p.shown } else { p.short }) } }
         }
     }
     v.el("div", TICKS, [.Aria("hidden", "true")]) { v =>
@@ -216,8 +248,8 @@ fn chart_shown(mut v: web.View) {
 }
 const CHART_SAMPLE: web.Look = web.look("chart-sample", [.Wide(.Beside), .AtMost(.Whole)])
 
-const RANKS: web.Look = web.look("ranks", [.Stack(.S3), .Scrolls, .LowAtMost(.Panel)])
-const RANK: web.Look = web.look("rank", [.Stack(.S2), .Wide(.Whole), .Keep, .Pad(.S2, .S2), .Round(.Small), .Is("link", [.Hand]), .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)])])
+const RANKS: web.Look = web.look("ranks", [.Stack(.S3)])
+const RANK: web.Look = web.look("rank", [.Stack(.S2), .Wide(.Whole), .Keep, .Pad(.S2, .None), .Round(.Small), .Is("link", [.Hand]), .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)])])
 const RANK_KEY: web.Look = web.look("rank-key", [.Row(.S3), .Along(.Between), .Type(.Small), .Wide(.Whole)])
 const RANK_LINE: web.Look = web.look("rank-line", [.Wide(.Whole), .LowAtLeast(.Dot)])
 const PIE_LIST: web.Look = web.look("pie-list", [.Scrolls, .LowAtMost(.Name)])
@@ -234,9 +266,9 @@ fn lying_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>) {
             v.el("button", RANK, mark(p, at, i, points.len())) { v =>
                 v.el("span", RANK_KEY, []) { v =>
                     v.el("span", PROSE, []) { v => v.text(p.label) }
-                    v.el("span", STRONG, []) { v => v.text(p.shown) }
+                    v.el("span", STRONG, []) { v => v.text(if p.short.is_empty() { p.shown } else { p.short }) }
                 }
-                v.el("svg", RANK_LINE, [.Attr("viewBox", "0 0 100 8"), .Attr("preserveAspectRatio", "none"), .Aria("hidden", "true"), .Attr("style", "height:var(--space-4)")]) { v =>
+                v.el("svg", RANK_LINE, [.Attr("viewBox", "4 0 92 8"), .Attr("preserveAspectRatio", "none"), .Aria("hidden", "true"), .Attr("style", "height:var(--space-5)")]) { v =>
                     v.leaf("rect", web.PLAIN, [.Attr("x", "4"), .Attr("width", "92"), .Attr("height", "8"), .Attr("rx", "2"), .Attr("fill", "var(--well)")])
                     v.leaf("rect", web.PLAIN, [.Attr("x", tenths(std.num.min(x, base))), .Attr("width", tenths(std.num.max(x, base) - std.num.min(x, base))), .Attr("height", "8"), .Attr("rx", "2"), .Attr("fill", if at.now == i { "var(--act)" } else { "var(--us)" })])
                     if scale.low < 0.0 { v.leaf("path", web.PLAIN, [.Attr("d", "M${tenths(base)} 0V8"), .Attr("style", "stroke:currentColor;vector-effect:non-scaling-stroke")]) }
