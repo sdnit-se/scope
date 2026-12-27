@@ -59,7 +59,7 @@ fn connected(mut v: web.View, m: Mine, purpose: str, words: web.Words, why: web.
         }
         v.el("div", WHOS, []) { v =>
             if one is .None || one is .Some(it) && it.ended_at.is_some() { to_google(mut v, if one.is_some() { t"Connect again" } else { t"Connect Gmail" }, there) }
-            if one is .Some(it) { let name = web.or_empty(it.account); part.surely(mut v, "leave $purpose", t"Disconnect", t"Scope cannot use $name for this from then on. What is kept here stays.", sorts(.Leave { connection: "${it.id}" })) }
+            if one is .Some(it) { let name = web.or_empty(it.account); part.surely(mut v, "leave $purpose", t"Disconnect", t"Scope cannot use $name for this from then on. What is kept here stays.", sorts(.Leave { connection: "${it.id}" }), false, .Some(t"Disconnect it")) }
         }
     }
 }
@@ -83,7 +83,7 @@ fn sorting(mut v: web.View, m: Mine, at: SettingsAt) {
                     if on { part.button(mut v, t"Pause", sorts(.Off)); part.button(mut v, t"Look now", sorts(.Now), kind: .Bare) } else if m.labels.len() == 0 { part.button(mut v, t"Make the labels", sorts(.Begin), off: !(m.labels.state() is .Here)) } else { part.button(mut v, t"Turn it on", sorts(.On)) }
                 }
             }
-            part.surely(mut v, "leave sort", t"Disconnect", t"Sorting stops, and your labels here and what can be undone go. What is in Gmail stays as it is.", sorts(.Leave { connection: "${it.id}" }))
+            part.surely(mut v, "leave sort", t"Disconnect", t"Sorting stops, and your labels here and what can be undone go. What is in Gmail stays as it is.", sorts(.Leave { connection: "${it.id}" }), false, .Some(t"Disconnect it"))
         }
         if one.is_some() { part.setting(mut v, "sorted", t"What sorting has done", .None, at.at == "sorted") { v =>
             if unsure > 0 { v.el("span", part.STRONG, []) { v => v.say(t"$unsure [needs|need] a look from you") } }
@@ -98,7 +98,7 @@ fn labels(mut v: web.View, m: Mine, at: SettingsAt) {
         if m.labels.len() == 0 { return }
         let (name, says, open) = (v.own("name", ""), v.own("says", ""), v.own("new", false))
         if !open.now { part.bar(mut v) { v => part.button(mut v, t"New label", open.set(true), sign: .New) }; return }
-        v.el("div", ASKS, [.Key("new")]) { v =>
+        v.el("div", ASKED, [.Key("new")]) { v =>
             part.field(mut v, t"What it is called", name.now, name.set(web.TYPED), first: true)
             part.field(mut v, t"What belongs there, in your own words", says.now, says.set(web.TYPED))
             part.bar(mut v) { v =>
@@ -152,7 +152,7 @@ fn set_sorted(mut v: web.View, m: Mine) {
         let h = m.done.now.clone() ?? scope.sorting.History { entries: [], more: false, undoable: 0, rests: [] }
         part.bar(mut v) { v =>
             part.field(mut v, t"Sender, subject or label", words.now, words.set(web.TYPED), sign: .Find)
-            if h.undoable > 0 { part.surely(mut v, "undo all", t"Undo all ${h.undoable}", t"Sorting stops, its labels are taken off, and what it took out of the inbox comes back there. What you have moved yourself stays.", sorts(.UndoAll)) }
+            if h.undoable > 0 { part.surely(mut v, "undo all", t"Undo all ${h.undoable}", t"Sorting stops, its labels are taken off, and what it took out of the inbox comes back there. What you have moved yourself stays.", sorts(.UndoAll), false, .Some(t"Undo all of it")) }
         }
         let wanted = part.sorts_as(words.now.trim())
         let all = [e.clone() for e in h.entries if wanted.is_empty() || part.sorts_as("${e.sender} ${e.subject} ${std.text.join(e.labels, " ")}").contains(wanted)]

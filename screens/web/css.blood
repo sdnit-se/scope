@@ -65,8 +65,8 @@ pub enum Rule {
     Round(Round),
     /// The tight foot of a bubble: ours to the right, theirs to the left.
     Tail(Side),
-    Type(Type), Weight(Weight), Close, OneLine, OnOneLine, Lines, Centered,
-    /// `OneLine` is cut where it ends, and `OnOneLine` is not.
+    Type(Type), Weight(Weight), Close, OneLine, TwoLines, OnOneLine, Lines, Centered,
+    /// `OneLine` is cut where it ends, `TwoLines` after the second, and `OnOneLine` is not.
     /// Each child has a point or its number before it, and words that lead somewhere.
     Points, Linked,
     /// Text in a cell that is as high as its row, in the middle of it. It is quicker to draw than a row of things.
@@ -186,7 +186,8 @@ priv fn said(rule: Rule) -> str {
         .Pad(y, x) => "padding:${y.css()} ${x.css()};",
         .PadSide(side, much) => "padding${side.css()}:${much.css()};",
         .Apart(side, much) => "margin${side.css()}:${much.css()};",
-        .Beyond(much) => "margin-inline:calc(${much.css()}*-1);",
+        // A bare 0 in `calc` is no length, and a browser passes over the whole rule.
+        .Beyond(much) => if much == .None { "margin-inline:0;" } else { "margin-inline:calc(${much.css()}*-1);" },
         .AtMostBeyond(much) => "max-width:calc(100% + 2*${much.css()});",
         .WideBeyond(much) => "width:calc(100% + 2*${much.css()});",
         .Slides => "overflow:auto hidden;scrollbar-width:none;overscroll-behavior-x:contain;",
@@ -211,6 +212,7 @@ priv fn said(rule: Rule) -> str {
         .Close => "letter-spacing:var(--closer);",
         // Clipped, which is quicker than hidden: that would make something that can be scrolled of each.
         .OneLine => "white-space:nowrap;overflow:clip;text-overflow:ellipsis;min-width:0;",
+        .TwoLines => "display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:clip;overflow-wrap:anywhere;hyphens:auto;",
         .OnOneLine => "white-space:nowrap;min-width:0;",
         .Lines => "white-space:pre-wrap;overflow-wrap:anywhere;",
         .Points => "list-style:revert;",

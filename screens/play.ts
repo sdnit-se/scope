@@ -193,6 +193,51 @@ const twice = async () => {
   }
 }
 
+const conversations = async () => {
+  const mine = await colleague(browser, { width: 390 }), page = seen(await mine.newPage())
+  page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+  const id = crypto.randomUUID(), reply = crypto.randomUUID(), atOnce = Promise.withResolvers<void>()
+  const thread = { id, who: 'Kim', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
+  const tried: string[] = []
+  await page.route('**/do', async (route) => {
+    const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
+    if (steps.some((one) => one.do === 'reply.settle')) {
+      tried.push(route.request().postData()!)
+      return route.fulfill({ status: 409, json: { sentence: 'Only trying it.' } })
+    }
+    if (steps.some((one) => one.with.kind === 'message')) await atOnce.promise
+    const answer = await route.fetch().catch(() => undefined); if (!answer) return
+    const said = await answer.json()
+    steps.forEach((one, i) => {
+      if (one.with.kind === 'thread') said.answers[i].rows = [thread]
+      if (one.with.kind === 'reply') said.answers[i].rows = [{ id: reply, thread: { id }, recipient: 'kim@example.test', state: 'unsure', body: 'Our answer', made_at: thread.latest, handed_at: thread.latest }]
+    })
+    await route.fulfill({ status: answer.status(), json: said }).catch(() => {})
+  })
+  const kim = page.getByRole('button', { name: 'Kim, Check before replying' })
+  await page.goto(at + '/today?tray=team')
+  await tells(page, 'a slow conversation on a phone', async () => {
+    await kim.click()
+    await page.locator('.panel').waitFor()
+    is('a conversation opens with a heading and a way out while fetching', await page.locator('.panel h2:focus').count() && await page.locator('.panel').getByRole('button', { name: 'Close' }).count())
+    await page.keyboard.press('Escape')
+    await page.locator('.panel').waitFor({ state: 'hidden' })
+  })
+  atOnce.resolve()
+  await tells(page, 'a double click on It arrived', async () => {
+    if (!await page.locator('.panel').count()) await kim.press('Enter')
+    const arrived = page.getByRole('button', { name: 'It arrived', exact: true })
+    await arrived.dblclick()
+    is('a double click has settled nothing', tried.length === 0)
+    // Two presses on the same trigger may close the question again.
+    if (!await page.getByRole('button', { name: 'Confirm it arrived' }).count()) await arrived.press('Enter')
+    await page.getByRole('button', { name: 'Confirm it arrived' }).click()
+    await page.getByText('Only trying it.').first().waitFor()
+    is('a separate confirmation settles it once', tried.length === 1)
+  })
+  await close(mine)
+}
+
 const desk = async () => {
   const page = await opens('/customers?view=all')
   await tells(page, 'an agent', async () => {
@@ -336,6 +381,12 @@ const record = async () => {
     await page.locator('[role=row][tabindex]').nth(2).click({ button: 'right' }); await page.waitForSelector('[role=menuitem]')
     is('a right click opens what can be done with a row, and nothing else', /^Write a note.*Move to trash$/.test((await page.locator('[role=menuitem]').allTextContents()).join()) && page.url().includes('words=havsbris'))
     await page.keyboard.press('Escape'); await gone(page, '[role=menu]')
+    // As quick as a hand is: where the menu opens again its lines stand where they stood.
+    const row = (await page.locator('[role=row][tabindex]').nth(2).boundingBox())!, [x, y] = [row.x + 60, row.y + row.height / 2]
+    await page.mouse.click(x, y, { button: 'right' }); const pick = (await page.getByRole('menuitem', { name: 'Pick' }).boundingBox())!; await page.keyboard.press('Escape')
+    for (const word of ['Pick', 'Let go']) { await page.mouse.click(x, y, { button: 'right' }); await page.getByRole('menuitem', { name: word }).waitFor(); await page.mouse.click(pick.x + 20, pick.y + 9) }
+    await gone(page, '[role=menu]')
+    is('and a press in it counts, also right after another where that one was', !(await page.$('[role=toolbar][aria-label=Picked]')) && !(await page.$('[role=menu]')))
     const more = page.locator('aside').getByRole('button', { name: 'More' })
     await more.click(); const open = !!(await page.$('[role=menu]')); await more.click(); await gone(page, '[role=menu]')
     is('the button that opens a menu closes it', open && !(await page.$('[role=menu]')))
@@ -528,6 +579,9 @@ const line = async () => {
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await finds(first); await page.keyboard.press('Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/)
     is('Enter opens what was found', true); await page.waitForFunction((name) => document.querySelector('aside,section')!.parentElement!.innerText.includes(name), first); await value(page, 'City').waitFor()
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.locator('#offers [role=row][id]').filter({ hasText: 'Move to trash' }).first().waitFor(); is('what is open can be worked with at once', (await names()).some((one) => one.startsWith('Move to trash'))); await page.keyboard.press('Escape'); await gone(page, '#offers')
+    // What one had open is first when one comes back, by its name, though this browser keeps only its id.
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.locator('#offers [role=row][id]', { hasText: first }).waitFor()
+    is(`what one had open just now stands first (${(await names())[0]})`, (await names())[0]!.includes(first) && !(await page.evaluate(() => JSON.stringify(localStorage))).includes(first)); await page.keyboard.press('ControlOrMeta+Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/); await page.locator('aside').waitFor()
     // Somebody who is in the middle of a value has it saved, as when they leave it in any other way.
     const city = `Linby ${Date.now() % 100_000}`; await written(page, 'City', city); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); is('Ctrl K in the middle of a value saves it', (await holds(page, 'City')) === city)
     await page.keyboard.press('ControlOrMeta+k'); await gone(page, '#offers'); is('and the same key closes the line', !(await page.$('#offers')))
@@ -661,7 +715,7 @@ const board = async () => {
   const page = await opens('/customers'), lane = (n: number) => page.locator('section[data-zone]').nth(n), count = async (n: number) => Number(await lane(n).locator('[data-count]').getAttribute('data-count')), cards = (n: number) => lane(n).locator('article')
   await tells(page, 'a board', async () => {
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Board', exact: true }).click(); await page.waitForSelector('article')
-    is('a stage has a lane, and those that are over are closed', (await lane(0).locator('h2').innerText()) === 'Qualification' && (await page.locator('section[data-zone] > button').count()) === 2)
+    is('a stage has a lane, and those that are over are closed', (await lane(0).locator('h2').innerText()).trim() === 'Qualification' && (await page.locator('section[data-zone] > button').count()) === 2)
     await reads(page, 'a board')
     const id = (await cards(0).first().getAttribute('data-key'))!, card = page.locator(`article[data-key="${id}"]`), before = [await count(0), await count(1)]
     const from = (await card.boundingBox())!, to = (await cards(1).nth(1).boundingBox())!
@@ -1200,6 +1254,7 @@ const named = Object.entries({
   clocks,
   today,
   twice,
+  conversations,
   desk,
   lists,
   line,

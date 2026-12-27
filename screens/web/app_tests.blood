@@ -49,6 +49,20 @@ const A: str = "00000000-0000-4000-8000-00000000000a"
 const B: str = "00000000-0000-4000-8000-00000000000b"
 fn two_shops() -> str { "[{\"id\":\"$A\",\"name\":\"Alpha\",\"city\":\"Umeå\"},{\"id\":\"$B\",\"name\":\"Beta\",\"city\":null}]" }
 
+test "nobody may send from here before the server has said so" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    assert p.app.d.may_send() && p.app.v.may_send()
+    // Another colleague is not named, or the one who was is not any more.
+    let closed = trial(shops(), "/shops", [("company", two_shops())], says: [("screens.sends", "{\"sends\":false,\"rests\":[\"setting\"]}")])
+    assert !closed.app.d.may_send() && !closed.app.v.may_send()
+    closed.answers.insert("screens.sends", "{\"sends\":true,\"rests\":[\"setting\"]}")
+    closed.becomes("setting", "[]")
+    assert closed.app.d.may_send()
+    // A server that knows nothing of it says nothing.
+    let older = trial(shops(), "/shops", [("company", two_shops())], says: [("screens.sends", "{\"touched\":1}")])
+    assert !older.app.d.may_send()
+}
+
 test "what is said becomes the state, the state the address, and the address the state" {
     let p = trial(shops(), "/shops?words=x", [("company", two_shops()), ("person", two_shops())])
     assert p.shows("Alpha") && p.sent.len() == 1 && p.sent[0].contains("\"fields\":[\"name\",\"city\"],\"order\":[\"name\"]")
@@ -399,4 +413,17 @@ test "what a page keeps is there when the tab is opened again" {
     all.insert("unsaved pad b", "another")
     let p = pad(Begins { kept: all })
     assert p.holds("Pad") == "from before"
+}
+
+test "what is saved stands there also where the answer from before it is read again" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Gamma")
+    let (call, _) = p.fetches[0].clone()
+    p.fetches = []
+    p.happens(Happened { what: "came", text: call, status: 200 }, "{\"answers\":[{\"touched\":1}],\"changes\":[],\"later\":[]}")
+    assert p.shows("Gamma") && p.fetches.len() == 1
+    // The list is asked for anew and has not come. Somebody looks at another order meanwhile, and comes back to the first.
+    p.happens(Happened { what: "go", text: "/shops?sort=city" })
+    p.happens(Happened { what: "go", text: "/shops" })
+    assert p.shows("Gamma") && !p.shows("Alpha")
 }
