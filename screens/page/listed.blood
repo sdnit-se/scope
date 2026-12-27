@@ -17,7 +17,8 @@ fn editable_on(one: scope.Where, field: str) -> bool {
 /// Said with what is typed or picked for `value`.
 fn only(index: u64, field: str, how: str) -> web.Act { web.say(ListSaid.Only { index: .Some(index), field: field.clone(), how: how.clone(), value: .Str { value: web.TYPED } }) }
 
-pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web.Data) {
+pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d: web.Data) {
+    s.opens_up(mut at, mut lay)
     match what {
         .Filter(words) => at.words = words.clone(),
         .Only { field, how, value, index } => {
@@ -171,7 +172,11 @@ fn on(s: List, at: ListAt, lay: Lay, r: web.Record) -> part.On {
 
 /// All of it: the lists beside each other, what it is filtered by, the rows, and what is open. `cell` draws the columns that the page has added.
 @inline
-pub fn List.draws(s: List, at: ListAt, lay: Lay, mut v: web.View, cell: (mut web.View, web.Record, str) -> ()) {
+pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: (mut web.View, web.Record, str) -> ()) {
+    let at = asked.clone()
+    s.opens_up(mut at, mut lay)
+    // Its kind is closed, or the list is made by something that is.
+    if v.bars(lay.kind) || lay.kind_of(s.tab(at, lay)) != lay.kind { part.shut(mut v, ""); return }
     let k = if v.kind(lay.kind) is .Some(it) { it.to_owned() } else { nothing_yet(lay) }
     // The line acts on what is open. A selection belongs to the list only while it is seen.
     let alone = !at.open.is_empty() && at.full == "yes"
@@ -188,7 +193,7 @@ pub fn List.draws(s: List, at: ListAt, lay: Lay, mut v: web.View, cell: (mut web
             if v.narrow { finds(mut v, at) }
             tests_shown(mut v, s, at, k)
             let list = part.Table {
-                name: "${lay.kind}-${tab.key}", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: s.rows.state(), nothing: if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." },
+                name: "${lay.kind}-${tab.key}", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing: if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." },
                 chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
                 leads: lay.to(ListAt { open: web.TYPED, ..at.clone() }), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
                 picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),

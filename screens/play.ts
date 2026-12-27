@@ -982,6 +982,28 @@ const figures = async () => {
   }
 }
 
+/** Each role sees other kinds and other fields. Whatever a page asks for is something that whoever sits there may see, and every place that is offered opens. */
+const roles = async () => {
+  await Promise.all(['recruiter', 'seller', 'admin'].map(async (as) => {
+    const mine = await colleague(browser, { as }), page = seen(await mine.newPage()), refused: string[] = []
+    page.setDefaultTimeout(engine === 'chromium' ? 8_000 : 20_000)
+    page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() >= 400) refused.push(`${(await one.text().catch(() => '')).slice(0, 200)} for ${one.request().postData()?.slice(-400)}`) })
+    const stands = () => page.waitForFunction(() => { const text = document.querySelector('main')?.innerText ?? ''; return text.length > 20 && !text.includes('Fetching') })
+    await tells(page, `every place, as ${as}`, async () => {
+      await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')
+      const offered = await page.$$eval('nav a', (all) => all.map((one) => one.getAttribute('href')!))
+      is(`${as} is offered what they may open (${offered.join(' ')})`, offered.includes('/deal') === (as !== 'recruiter') && offered.includes('/today') && offered.includes('/people'))
+      for (const one of [...offered, '/customers?view=all', '/customers?view=former', '/customers?sort=-latest&by=owner', '/people?view=all', '/task?view=all', '/note?view=all', '/files', '/opening']) { await page.goto(at + one); await stands() }
+      // One that is open, and what is done with it.
+      await page.goto(`${at}/customers?view=all`); await page.locator('[role=row][tabindex] a').first().click(); await page.locator('aside').waitFor(); await stands()
+      await page.keyboard.press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type('a'); await page.waitForTimeout(500)
+      if (as === 'recruiter') { await page.goto(`${at}/deal`); await page.getByText('You may not see deals.').waitFor(); await reads(page, 'a page that is closed') }
+    })
+    is(`nothing is refused as ${as} (${refused.join(' | ')})`, !refused.length)
+    await mine.close()
+  }))
+}
+
 const rollout = async () => {
   const page = await opens('/customers')
   if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
@@ -1336,6 +1358,7 @@ const named = Object.entries({
   board,
   narrow,
   rollout,
+  roles,
   areas,
   ids,
   fallen,
