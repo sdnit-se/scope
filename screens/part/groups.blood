@@ -94,6 +94,15 @@ fn records_of(ask: scope.Total, key: std.json.Value, then: std.json.Value, curre
     if ask.fits is .Some(original) { tests.push(original.clone()) }
     if ask.by is .Some(by) { tests.push(group_test(by, ask.per, key) ?? return web.Act {}) }
     if ask.then is .Some(field) { tests.push(group_test(field, ask.then_per, then) ?? return web.Act {}) }
+    if (ask.sum is .None || ask.sum == .Some([])) && ask.figures is .Some(all) && !all.is_empty() {
+        let one = all[0]
+        // A distinct value may belong to many records. No list represents that number.
+        if one.works == .Different { return web.Act {} }
+        let rule = scope.Where { field: .Some(one.field.clone()) }
+        if one.works == .Yes { rule.equals = .Some(std.json.decode<std.json.Value>("true") ?? .Null) }
+        else { rule.empty = .Some(false) }
+        tests.push(rule)
+    }
     if !currency.is_empty() { tests.push(scope.Where { field: .Some(measure(ask).1), has: .Some(currency.clone()) }) }
     behind(ask.kind, tests)
 }

@@ -78,3 +78,16 @@ test "a stack follows the order of its series and opens the records for just one
     whole[0].value = 9.0
     assert stack(by, q, .None, all, whole, "").is_empty()
 }
+
+test "a measure links only to contributing records and a distinct count has no such list" {
+    let yes = std.json.decode<scope.Total>(r#"{"kind":"deal","by":"stage","figures":[{"field":"paid","works":"yes"}]}"#)?
+    let filled = std.json.decode<scope.Total>(r#"{"kind":"deal","by":"stage","figures":[{"field":"paid","works":"filled"}]}"#)?
+    let distinct = std.json.decode<scope.Total>(r#"{"kind":"deal","by":"stage","figures":[{"field":"paid","works":"different"}]}"#)?
+    let stage = std.json.Value.Str { value: "Won" }
+    for pair in [(yes, r#"{"field":"paid","is":true}"#), (filled, r#"{"field":"paid","empty":false}"#)] {
+        let tests: Vec<scope.Where> = [std.json.decode<scope.Where>(r#"{"field":"stage","is":"Won"}"#)?, std.json.decode<scope.Where>(pair.1)?]
+        let press = records_of(pair.0, stage, .Null, "")
+        assert press.steps[0] is .Go(address) && address == "/deal?view=all&only=${web.encoded(std.json.encode(tests))}"
+    }
+    assert records_of(distinct, stage, .Null, "").steps.is_empty()
+}

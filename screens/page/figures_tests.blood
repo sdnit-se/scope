@@ -57,7 +57,7 @@ fn figures_with_list() -> web.Trial {
         scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
         scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see", "change"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("city", "City", .Text), scope.Field.plain("stage", "Stage", .Text)] },
     ]
-    let page = r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"table","title":"Open deals","view":"00000000-0000-4000-8000-000000000058","edits":true},{"type":"chart","title":"Sales by city","looks":"bars","ask":{"kind":"deal","by":"stage","then":"city"}}]}]}}]"#
+    let page = r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"table","title":"Open deals","limit":200,"view":"00000000-0000-4000-8000-000000000058","edits":true},{"type":"chart","title":"Sales by city","looks":"bars","ask":{"kind":"deal","by":"stage","then":"city"}}]}]}}]"#
     let views = r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Current","ask":{"kind":"deal","fields":["name","city","stage"]}}]"#
     let deals = r#"[{"id":"00000000-0000-4000-8000-000000000059","name":"Switches","city":"Mora","stage":"Requested"}]"#
     let totals = r#"{"groups":[{"key":"Won","then":"Lund","count":11},{"key":"Won","then":"Umeå","count":22}],"rests":["deal"]}"#
@@ -111,4 +111,43 @@ test "a list can be sorted only by fields the server accepts" {
         assert !part.sortable(scope.Field.plain("field", "Field", h))
     }
     assert part.sortable(scope.Field.plain("amount", "Amount", .Money))
+}
+
+test "the address and rename keep the dashboard and tab that opened even when a new one comes first" {
+    let p = dashboard(["see", "change", "trash"])
+    let opened = "/figures/00000000-0000-4000-8000-000000000057?tab=tab-0"
+    assert p.address() == opened && p.pushed == 0
+    p.press("Dashboard settings")
+    p.press("Rename dashboard")
+    p.types("Rename dashboard", "Pipeline")
+    p.becomes("dashboard", r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Other","layout":{"tabs":[]}},{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"id":"first","title":"First"},{"id":"tab-0","title":"This week"}]}}]"#)
+    assert p.address() == opened && p.holds("Rename dashboard") == "Pipeline"
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"change\"") && sent.contains("00000000-0000-4000-8000-000000000057") && sent.contains("Pipeline") })
+    p.happens(web.Happened { what: "go", text: "/figures/00000000-0000-4000-8000-000000000058" })
+    let old = "00000000-0000-4000-8000-000000000057"
+    let before = p.sent.len()
+    for stale in [FiguresSaid.Trash { id: old.clone() }, FiguresSaid.Rename { id: old.clone(), name: "Changed" }] {
+        p.happens(web.Happened { what: "say", text: std.json.encode(stale) })
+    }
+    assert p.sent.len() == before && p.shows("Other")
+}
+
+test "a saved list keeps its rows during both refreshes and dates them when disconnected" {
+    let p = figures_with_list()
+    for kind in ["deal", "view"] {
+        p.waits(10_000)
+        p.happens(web.Happened { what: "said", text: kind.clone() })
+        assert p.shows("Switches") && p.has_attr("aria-busy", "true")
+        p.settles()
+    }
+    p.happens(web.Happened { what: "down" })
+    p.happens(web.Happened { what: "down" })
+    assert p.shows("Switches") && p.reads().split("As of ").len() == 3
+}
+
+test "a list can ask for all two hundred saved rows" {
+    let p = figures_with_list()
+    assert p.sent.any({ sent => sent.contains("\"kind\":\"deal\"") && sent.contains("\"limit\":200") })
 }
