@@ -5,7 +5,7 @@ namespace page
 pub struct Customers { list: List = List {}, standing: web.Learnt<Standing_> = web.Learnt.none() }
 /// What the server knows of one, as `customers.standing` gives it.
 @derive(std.Json)
-pub struct Stood { id: str, stands: str, heard: Option<Heard> = .None, placed: Vec<Placed> = [], months: Option<Vec<f64>> = .None }
+pub struct Stood { id: str, stands: str = "", heard: Option<Heard> = .None, placed: Vec<Placed> = [], months: Option<Vec<f64>> = .None }
 @derive(std.Json)
 pub struct Heard { at: str, line: str, sort: Option<str> = .None, who: Option<web.Link> = .None }
 @derive(std.Json)
@@ -27,30 +27,36 @@ fn headings() -> Vec<Head> {
 /// Only those who are customers now stand under a heading. Of the others it is only known when anything was.
 fn has_headings(at: ListAt, kinds: Vec<scope.Kind>) -> bool { at.view is "" | "active" && !tests_of(at).any({ one => is_on(one, "customer") }) && (kinds.is_empty() || part.path_in(kinds, "company", "customer").is_some()) }
 fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>) -> Lay {
-    let headed = has_headings(at, kinds)
+    let all: Vec<Stood> = if s.standing.now is .Some(it) { it.customers.clone() } else { [] }
+    // Whoever may see no notes is told of nobody where we stand with them. Then it is a list by name.
+    let headed = has_headings(at, kinds) && (all.is_empty() || all.any({ one => !one.stands.is_empty() }))
     let (heads, stands): (Vec<Head>, Map<str, Stand>) = (if headed { headings() } else { [] }, Map.new())
-    if headed && s.standing.now is .Some(all) { for one in all.customers { stands.insert(one.id.clone(), Stand { head: heads.find_index({ head => head.key == one.stands }) ?? heads.len(), latest: if one.heard is .Some(heard) { heard.at.clone() } else { "" } }) } }
-    let ending = s.standing.now is .Some(all) && all.customers.any({ one => one.stands == "ending" })
+    if headed { for one in all { stands.insert(one.id.clone(), Stand { head: heads.find_index({ head => head.key == one.stands }) ?? heads.len(), latest: if one.heard is .Some(heard) { heard.at.clone() } else { "" } }) } }
     let extra: Vec<part.Column> = [
-        part.Column { key: "heard", words: t"Latest", px: 200, grows: true, sorts: false, still: true, spot: .Below }, part.Column { key: "latest", words: if headed { t"When" } else { t"Latest activity" }, px: if headed { 90 } else { 110 }, still: true, spot: .Corner }, part.Column { key: "placed", words: t"Consultants", px: if ending { 150 } else { 104 }, sorts: false, still: true },
+        part.Column { key: "placed", words: t"Consultants", px: if all.any({ one => one.stands == "ending" }) { 150 } else { 104 }, sorts: false, still: true },
         part.Column { key: "owner", words: t"Owner", px: 54, spot: .Foot },
+        part.Column { key: "last_said", words: if headed { t"When" } else { t"Last in touch" }, px: if headed { 90 } else { 110 }, still: true, spot: .Corner },
     ]
-    let first: Vec<str> = ["name", "heard", "latest", "placed"]
-    if s.standing.now is .Some(all) && all.customers.any({ one => one.months.is_some() }) {
+    // Under headings it is `customers.standing` that says these, and when anything was. Elsewhere that and the months are fields of the company.
+    let (with, fills): (Vec<str>, Vec<str>) = (["owner", "city", "domain", "logo"], ["placed"])
+    if headed {
+        extra.push(part.Column { key: "heard", words: t"Latest", px: 200, grows: true, sorts: false, still: true, spot: .Below })
+        fills.append_move(["heard", "last_said"])
+    } else { with.push("last_said") }
+    let first: Vec<str> = if headed { ["name", "heard", "last_said"] } else { ["name", "city", "domain"] }
+    if headed || all.any({ one => !one.placed.is_empty() }) { first.push("placed") }
+    if has_headings(at, kinds) && all.any({ one => one.months.is_some() }) {
         extra.push(part.Column { key: "months", words: t"Invoiced", px: 60, sorts: false, still: true })
         first.push("months")
+        fills.push("months")
     }
     first.push("owner")
-    let others: Vec<str> = ["name", "city", "domain", "latest", "owner"]
-    let with: Vec<str> = ["owner", "city", "domain", "logo"]
-    // Under headings it is `customers.standing` that says when anything was, to those too who may not see the field.
-    let fills: Vec<str> = ["heard", "placed", "months"]
-    if headed { fills.push("latest") } else { with.push("latest") }
+    let others: Vec<str> = ["name", "city", "domain", "last_said", "owner"]
     Lay {
         page: "customers", kind: "company", usual: others, extra, with, fills, heads, stands, new: .Some(t"New company"), stamp: "${s.standing.stamp()}",
         tabs: [
-            Tab { key: "active", words: t"Active", fits: customer_is("current"), order: "-latest", columns: first }, Tab { key: "prospects", words: t"Prospects", fits: customer_is("desired"), order: "-latest" }, Tab { key: "former", words: t"Former", fits: customer_is("former") },
-            Tab { key: "all", words: t"All", columns: ["name", "customer", "city", "latest", "owner"] },
+            Tab { key: "active", words: t"Active", fits: customer_is("current"), order: if headed { "-last_said" } else { "" }, columns: first }, Tab { key: "prospects", words: t"Prospects", fits: customer_is("desired"), order: "-last_said" }, Tab { key: "former", words: t"Former", fits: customer_is("former") },
+            Tab { key: "all", words: t"All", columns: ["name", "customer", "city", "last_said", "owner"] },
         ],
     }
 }
@@ -103,9 +109,9 @@ const WHOS: web.Look = web.look("whos", [.Row(.S1)])
 fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
     if key == "owner" { if part.field_of(v, "company", "owner") is .Some(f) { part.value(mut v, "company", f, r, place: .Cell, short: true) }; return }
     match key {
-        "latest" => {
+        "last_said" => {
             // When that was which stands beside it, and nothing where nothing stands. Where nobody stands under headings it is when anything was.
-            let when: str = if one is .Some(it) { if it.heard is .Some(heard) { heard.at.clone() } else { "" } } else { (try std.json.decode<str>(r.field("latest"))).ok() ?? "" }
+            let when: str = if one is .Some(it) { if it.heard is .Some(heard) { heard.at.clone() } else { "" } } else { (try std.json.decode<str>(r.field("last_said"))).ok() ?? "" }
             if web.moment(when) is .Some(moment) { v.el("span", OLD, []) { v => v.say(t"$moment") } }
         },
         "heard" => { if one is .Some(it) && it.heard is .Some(heard) { v.el("div", HEARD, []) { v =>

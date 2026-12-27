@@ -53,12 +53,15 @@ fn belongs(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     // They come together, or each would push down the one below it.
     if !s.has_come(w.id) || s.sides.any({ side => side.rows.state() is .Waits }) { part.empty(mut v, t"Fetching ..."); return }
     for side in s.sides { if side.rows.len() > 0 { if side.kind == "month" { if part.field_of(v, "month", "amount").is_some() { v.el("section", SECTION, [.Key("side ${side.name}")]) { v => part.invoiced(mut v, w.id, web.go("/month?view=all&only=${web.encoded(web.TYPED)}")) } } } else { listed(mut v, w, k, side) } } }
+    if k.name == "company" { in_the_books(mut v, r) }
     details(mut v, s, w, k, r)
     adds(mut v, s, k, r)
 }
 /// What stands below the fields, with one column too: how long it is kept, and what can be put there.
 fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
-    if k.name == "application" && s.has_come(r.id) { keeping(mut v, s, k, r) }
+    // One that is closed asks of that in the place of the next step.
+    if k.name == "application" && s.has_come(r.id) && r.field("keeping") is "null" | "\"open\"" { keeping(mut v, s, k, r) }
+    if k.name == "person" && s.has_come(r.id) { in_the_pool(mut v, r) }
     // What there is nothing of is no empty box, but a press that makes the first.
     let lacks = [side.clone() for side in s.sides if side.rows.len() == 0 && side.rows.state() is .Here && !joins_here(v, side).is_empty()]
     if !lacks.is_empty() { v.el("section", SECTION, [.Key("add")]) { v =>
@@ -145,11 +148,12 @@ const NAME_OF: web.Look = web.look("name-of", [.Weight(.Firm), .OneLine])
 fn second_line(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
     if side.kind == "assignment" {
         let role = (try std.json.decode<str>(r.field("role"))).ok() ?? ""
-        let since = web.day((try std.json.decode<str>(r.field("since"))).ok() ?? "")
-        let ended = r.field("state") is "\"may_have_ended\"" | "\"ended\""
-        let last = web.day((try std.json.decode<str>(r.field("last"))).ok() ?? "")
+        // The books know months, and only somebody of ours knows the last day.
+        let (since, last, until) = (web.day(text_in(r, "since")), web.day(text_in(r, "last")), web.day(text_in(r, "until")))
         if !role.is_empty() { v.text(role) }
-        if ended && last is .Some(day) { v.el("span", web.PLAIN, []) { v => v.say(t"last invoiced $day") } } else if since is .Some(day) { v.el("span", web.PLAIN, []) { v => v.say(t"since $day") } }
+        if until is .Some(day) { v.el("span", web.PLAIN, []) { v => v.say(t"until $day") } } else if r.field("runs_on") == "true" { v.el("span", web.PLAIN, []) { v => v.say(t"runs on") } } else if r.field("state") is "\"may_have_ended\"" | "\"ended\"" {
+            if last is .Some(day) { let month = v.tongue.month_of(day); v.el("span", web.PLAIN, []) { v => v.say(t"last invoiced $month") } }
+        } else if since is .Some(day) { let month = v.tongue.month_of(day); v.el("span", web.PLAIN, []) { v => v.say(t"since $month") } }
         return
     }
     let n: u64 = 0
@@ -157,6 +161,18 @@ fn second_line(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
         if name == k.label || name is "logo" | "picture" | "phone" | "email" | "amount" || n >= 1 { continue }
         for f in k.fields { if f.name == name { let now = r.field(name); if now != "null" && n < 1 { n += 1; part.shows(mut v, f, now) } } }
     }
+}
+
+/// The page that a company arranged before asks when anything was, which counts what the old system logged by itself. Here it has when somebody said something.
+fn as_said(name: str, k: scope.Kind) -> str { if name == "latest" && k.fields.any({ f => f.name == "last_said" }) { "last_said" } else { name.clone() } }
+/// A company can have a field of its own beside ours with the same name. While both say the same, one is enough: the one that it looks at, or else the first.
+fn said_once(v: web.View, r: web.Record, first: Vec<str>, mut fields: Vec<scope.Field>) {
+    let said: Vec<(str, str, str)> = []
+    for looked_at in [true, false] { for f in fields { if first.contains(f.name) == looked_at && r.field(f.name) != "null" {
+        let (words, value) = (v.tongue.word(f.words), part.said(v.tongue, f, r.field(f.name)))
+        if !said.any({ one => one.0 == words && one.1 == value }) { said.push((words, value, f.name.clone())) }
+    } } }
+    fields.retain({ f => r.field(f.name) == "null" || said.any({ one => one.2 == f.name }) })
 }
 
 /// The fields that the company looks at, those with something in them first, and all others behind a press.
@@ -167,10 +183,14 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         let all = v.own("all", false)
         let laid = s.laid_out()
         let above = [name.clone() for name in under_name(k) if part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
+        // Nor what has a place of its own on the record: the same value twice would open and shut at once.
+        if k.name == "application" { if r.field("person") == "null" { above.push("person") }; if r.field("keeping") == "\"check\"" { above.push("closed_on") } }
+        if k.name == "person" && is_candidate(r) { for (name, _) in POOL_FIELDS { above.push(name.clone()) } }
         let owner: str = if owner_of(k) is .Some(f) { f.name.clone() } else { "" }
-        let fields = [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !above.contains(f.name) && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks")]
+        let first = [as_said(name, k) for name in if laid.is_empty() { usual_of(k) } else { laid }]
+        let fields = [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !above.contains(f.name) && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks" | "said") && as_said(f.name, k) == f.name]
+        said_once(v, r, first, mut fields)
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"Details") } }
-        let first = [name.clone() for name in if laid.is_empty() { usual_of(k) } else { laid }]
         let hidden: u64 = 0
         for name in first { for f in fields { if f.name == name && (r.field(name) != "null" || f.sets) { part.told(mut v, k.name, name, r) } } }
         for f in fields { if (!first.contains(f.name) || r.field(f.name) == "null" && !f.sets) { if all.now && (f.sets || r.field(f.name) != "null") && !first.contains(f.name) { part.told(mut v, k.name, f.name, r) } else if f.sets || r.field(f.name) != "null" { hidden += 1 } } }
