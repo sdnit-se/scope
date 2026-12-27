@@ -278,8 +278,8 @@ priv fn Outline.written(o: Outline) -> str {
 @derive(std.Json)
 priv struct Read {
     spam: bool,
-    /// Whether a program sent it by itself, as its head says.
-    machine: bool = false,
+    /// Whether a program sent it by itself, as its head says. Of what says nothing of who is there, such as spam, nobody knows.
+    machine: Option<bool> = .None,
     /// The id that it has, and one made from what stands in it.
     id: str, made: str, refers: Vec<str>, at: Option<str>, subject: str, from: Option<scope.mail.Person>,
     to: Vec<scope.mail.Person>, reply_to: Vec<scope.mail.Person>, behind: Vec<scope.mail.Person>,
@@ -311,8 +311,9 @@ priv fn read(whole: scope.mail.Part) -> Read fails { scope.Refusal } {
     to.append_move(few(mail.cc, MOST_OTHERS + 100 - to.len()))
     let marks = short(scope.mail.head_in(whole.heads, REPLY_MARK).trim())
     let (from, made) = (named_in(whole.heads, "from"), scope.mail.id_from(mail.from, mail.at, mail.subject, mail.text))
+    let spam = is_spam(whole.heads)
     Read {
-        spam: is_spam(whole.heads), machine: is_from_a_program(whole.heads), id: mail.id.clone(), made, refers: refers_in(whole.heads), at: mail.at.clone(),
+        spam, machine: if spam { .None } else { is_from_a_program(whole.heads) }, id: mail.id.clone(), made, refers: refers_in(whole.heads), at: mail.at.clone(),
         subject: short(mail.subject), from: from.get_cloned(0), to, reply_to: named_in(whole.heads, "reply-to"),
         behind: named_in(whole.heads, "x-original-from"), marks, body, quoted,
     }
@@ -350,12 +351,12 @@ priv fn is_spam(heads: Vec<scope.Header>) -> bool {
 }
 
 /// Whether a program sent it by itself: that somebody is away, or what a website or a list of matters sends. A mail list says that it is one, and people write
-/// there. That a letter of ours did not arrive is no such thing: whoever wrote it has to hear that, or they believe that it is answered.
-priv fn is_from_a_program(heads: Vec<scope.Header>) -> bool {
-    if scope.mail.head_in(heads, "content-type").lower().contains("delivery-status") { return false }
+/// there. That a letter of ours did not arrive is no such thing: whoever wrote it has to hear that, or they believe that it is answered. Nor is it somebody there who writes.
+priv fn is_from_a_program(heads: Vec<scope.Header>) -> Option<bool> {
+    if scope.mail.head_in(heads, "content-type").lower().contains("delivery-status") { return .None }
     let said = [scope.mail.head_in(heads, name).split(";")[0].trim().lower() for name in ["auto-submitted", "x-autoreply", "x-autorespond"]]
-    said.any({ one => !(one is "" | "no") }) || scope.mail.head_in(heads, "precedence").trim().lower() is "bulk" | "auto_reply"
-        || scope.mail.head_in(heads, "return-path").trim() == "<>"
+    .Some(said.any({ one => !(one is "" | "no") }) || scope.mail.head_in(heads, "precedence").trim().lower() is "bulk" | "auto_reply"
+        || scope.mail.head_in(heads, "return-path").trim() == "<>")
 }
 
 // ── Its files ──
@@ -475,7 +476,7 @@ priv fn keep_mail(ask: Asked, found: Option<Fetched>) -> scope.Touched needs { s
         changes.push(scope.Change.make("thread", thread, [scope.to("mailbox", mailbox), scope.to("subject", subject)]))
     }
     // Somebody who writes again is heard, though the conversation was thrown away, and is not what their program answers.
-    let writes = !mail.spam && !(mail.machine && home is .Some(there) && is_spoken(there.thread)?)
+    let writes = !mail.spam && !(mail.machine == .Some(true) && home is .Some(there) && is_spoken(there.thread)?)
     if home is .Some(there) && there.trashed && writes { changes.push(binned("thread", thread, false)) }
     if home is .Some(there) && there.later && writes && !who.sent {
         changes.push(scope.Change.to("thread", thread, [scope.to("until", std.json.Value.Null)]))
