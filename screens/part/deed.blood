@@ -20,6 +20,8 @@ pub enum Undo { Nothing, Back, Never }
 /// What something is done with: a record, or all that are picked.
 pub struct On {
     pub r: web.Record, pub ids: Vec<str> = [],
+    /// Those that are picked, with what the list has of each, for what cannot be done with just any of them.
+    pub rows: Vec<web.Record> = [],
     /// Where it opens, and where one goes when it is thrown away while it is open.
     pub opens: str, pub leaves: str = "",
     /// Where one writes about it, when that is another place: a page of its own that is open stays.
@@ -31,6 +33,8 @@ pub struct On {
 pub struct How { pub act: web.Act = web.Act {}, pub body: Body = .None, pub out: str = "", pub words: Option<web.Words> = .None }
 
 fn On.many(on: On) -> bool { on.ids.len() > 1 }
+/// Every record that it is done with, as the list has it, or none when some of them are not known.
+fn On.all(on: On) -> Vec<web.Record> { if on.ids.is_empty() { [on.r.clone()] } else if on.rows.len() < on.ids.len() { [] } else { on.rows.clone() } }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
 
 /// What stands among the settings. Nobody writes notes about these, or picks several.
@@ -47,11 +51,26 @@ pub fn deeds() -> Vec<Deed> {
             if on.many() { .None } else if k.name == "company" { .Some(How { body: .Calls(on.r.id.clone()) }) } else if phone.is_empty() { .None } else { .Some(How { out: "tel:$phone" }) }
         } },
         Deed { name: "date", words: t"Set a date", says: t"Makes a task of your own for that day.", sign: .Date, key: "D", quick: true, undo: .Back, how: { k, on =>
-            if on.many() || !(k.name is "company" | "person" | "deal") || !k.may.contains("change") { .None } else { .Some(How { body: .Days(web.does(Do.Plan { id: on.r.id.clone(), name: text_in(on.r, k.label), day: web.TYPED })) }) }
+            if on.many() || !k.may.contains("change") { return .None }
+            // An application has a day of its own for that, and the server makes its task.
+            if k.name == "application" { return .Some(How { body: .Days(web.does(Do.Review { id: on.r.id.clone(), day: web.TYPED })), words: .Some(t"Next review") }) }
+            if !(k.name is "company" | "person" | "deal") { .None } else { .Some(How { body: .Days(web.does(Do.Plan { id: on.r.id.clone(), name: text_in(on.r, k.label), day: web.TYPED })) }) }
         } },
         Deed { name: "assign", words: t"Assign", says: t"Gives it to a colleague.", sign: .Assign, key: "A", quick: true, undo: .Back, how: { k, on =>
             if on.many() || !k.may.contains("change") { return .None }
             for f in k.fields { if f.name is "owner" | "picked" && f.sets { return .Some(How { body: .Value { field: f.clone(), now: on.r.field(f.name), writes: web.writes(k.name, on.r.id, f.name, on.r.field(f.name), "Saved.") } }) } }
+            .None
+        } },
+        Deed { name: "stage", words: t"Move to", says: t"Says how far it has come.", sign: .Right, key: "S", undo: .Back, how: { k, on =>
+            if on.many() || !(k.name is "application" | "deal") || !k.may.contains("change") { return .None }
+            for f in k.fields { if f.name == "stage" && f.sets { return .Some(How { body: .Value { field: scope.Field { needed: true, ..f.clone() }, now: on.r.field("stage"), writes: web.writes(k.name, on.r.id, "stage", on.r.field("stage"), "Saved.") } }) } }
+            .None
+        } },
+        Deed { name: "turn_down", words: t"Turn down", says: t"Closes an application, and says why.", sign: .Close, key: "T", undo: .Back, how: { k, on =>
+            // Only what is open is closed by it: among several nobody who was hired is lost, and no reason goes over another.
+            let rows = on.all()
+            if k.name != "application" || !k.may.contains("change") || rows.is_empty() || rows.any({ r => r.field("stage") is "\"lost\"" | "\"hired\"" }) { return .None }
+            for f in k.fields { if f.name == "why_not" && f.sets { return .Some(How { body: .Value { field: scope.Field { needed: true, ..f.clone() }, now: "null", writes: web.does(Do.TurnDown { ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() }, why: web.TYPED }) } }) } }
             .None
         } },
         Deed { name: "runs_on", words: t"Runs on", says: t"Says that an assignment has no last day.", sign: .Time, key: "R", undo: .Back, how: { k, on =>
@@ -62,6 +81,15 @@ pub fn deeds() -> Vec<Deed> {
         Deed { name: "open", words: t"Open beside", says: t"Shows all of it beside the list.", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
         Deed { name: "pick", words: t"Pick", says: t"Picks it, so that something is done with several at once.", sign: .Done, key: "X", how: { k, on =>
             if on.many() || on.picks.is_nothing() || SETTLED.contains(k.name) { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Let go") } else { .None } }) }
+        } },
+        Deed { name: "erase", words: t"Erase", says: t"Erases an application whose time is over, for good.", sign: .Trash, undo: .Never, bad: true, apart: true, how: { k, on =>
+            // Nobody can bring one back, so it is offered only when the time of each of them is known to be over.
+            let rows = on.all()
+            if k.name != "application" || !k.may.contains("erase") || rows.is_empty() || rows.any({ r => r.field("keeping") != "\"over\"" }) { return .None }
+            let ids: Vec<str> = if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() }
+            let n = ids.len()
+            let act = web.does(Do.Erase { ids })
+            .Some(How { body: .Sure { sentence: t"$n [application goes|applications go] for good, with what was sent from the website. Nobody can bring [it|them] back.", act: if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } } })
         } },
         Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. It can be fetched back from the trash.", sign: .Trash, undo: .Back, bad: true, apart: true, how: { k, on =>
             // A colleague leaves, and is not thrown away.
@@ -91,6 +119,8 @@ pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
 @derive(std.Json)
 pub enum Do {
     Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str },
+    /// The day on which an application is looked at again, and what is said when one is closed.
+    Review { id: str, day: str }, TurnDown { ids: Vec<str>, why: str }, Erase { ids: Vec<str> },
     /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
     Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
     Access { said: Access }, Shape { said: Shape }, Runs { said: Runs },
@@ -108,6 +138,24 @@ pub fn does(what: str, mut d: web.Data) {
             for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.trash(kind, id)) } }
             let n = writes.len()
             if n > 0 { d.change(writes, if n == 1 { t"Moved to the trash." } else { t"$n moved to the trash." }) }
+        },
+        .Review { id, day } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("application", it, [web.put("review", "${day}T09:00")])], t"It is looked at again that day.") } },
+        .Erase(ids) => {
+            // A hundred at a time, and all of those or none, as when one is on hold.
+            let all: Vec<scope.Id> = []
+            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { all.push(id) } }
+            let (n, from): (u64, u64) = (all.len(), 0)
+            while from < n {
+                let to = std.num.min(n, from + 100)
+                d.does("erase", scope.Erase { id: all[from], also: [all[i] for i in from + 1..to] }, if to == n { t"$n [application is|applications are] erased." } else { t"" }, true)
+                from = to
+            }
+        },
+        .TurnDown { ids, why } => {
+            let writes: Vec<web.Write> = []
+            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set("application", id, [web.put("stage", "lost"), web.put("why_not", why)])) } }
+            let n = writes.len()
+            if n > 0 { d.change(writes, t"$n [application is|applications are] closed.") }
         },
         .Ends { ids, day, runs_on, quiet } => {
             let (writes, until, runs): (Vec<web.Write>, Option<str>, Option<bool>) = ([], if day.is_empty() { .None } else { .Some(day.clone()) }, if runs_on { .Some(true) } else { .None })
