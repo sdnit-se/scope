@@ -47,6 +47,10 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 - What one may not write says why when it is pressed.
 - `part.said(v.tongue, field, json)` is the value as text, in the language of whoever reads.
 
+## A text
+
+`part/prose.blood` is a text as data: lines, and what each stands in. `prose.read(prose.Kept { body, blocks })` reads what the server has of a note or a task, and `prose.kept(lines, was)` gives what it is to have, with every block that nobody touched byte for byte as it was. `part/prose_words.blood` is the same in words with Markdown's marks. `part/written.json` is what the old editor makes of each block and mark, written by its own test, and the tests here hold all of that there and back.
+
 ## A page
 
 A file in `page/` and a line in `main.blood`. `page/people.blood` is a small one, `page/customers.blood` a whole one. It has four things, and every field in them something that it is from the beginning:
