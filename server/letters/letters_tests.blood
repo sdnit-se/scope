@@ -79,6 +79,11 @@ priv fn letter_settled(by: Actor, letter: Id, arrived: bool) -> str needs { Db, 
     refusal(by, "letter.settle", scope.letters.SettleLetter { letter, arrived })
 }
 
+/// Has a letter tried again that nobody has to say the end of, since it surely has not gone.
+priv fn letter_again(letter: Id) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    refusal(olga()?, "job.again", ThisJob { job: uuid(Db.ask(sql"SELECT uid FROM job WHERE record = $letter")?)? })
+}
+
 /// Fields of a letter as an owner sees them.
 priv fn letter_now(letter: Id, fields: Vec<str>) -> str needs { Db, Vault, Outside } fails { Refusal } {
     let ask = "{\"fields\":${std.json.encode(fields)},\"where\":{\"field\":\"id\",\"is\":\"$letter\"}}"
@@ -176,7 +181,8 @@ test "a letter goes once, a refused one goes later, and one that nobody knows th
             let sixth = write_letter(sven, "Sixth")?
             let _ = worked_off()?
             let _ = Db.ask(sql"UPDATE job SET due = NULL, tries = 8 WHERE record = $sixth")?
-            assert letter_now(sixth, ["state"])? == "stopped" && letter_settled(olga, sixth, false) == "done"
+            assert letter_now(sixth, ["state"])? == "stopped" && letter_again(sixth)? == "done"
+                && letter_settled(olga, sixth, false) == "invalid: It waits for its time, and nothing has gone wrong with it."
             assert worked_off()? == 1 && letter_now(sixth, ["state"])? == "sent"
         }
     }
@@ -668,7 +674,8 @@ test "a letter comes from an address that is set up, also when that has changed 
             let not_left = "invalid: That letter has not left, so it cannot have arrived."
             assert letter_settled(olga, waits.id, true) == not_left
             letters_come_from(["example.test"])?
-            assert letter_settled(olga, waits.id, false) == "done" && worked_off()? == 1
+            assert letter_settled(olga, waits.id, false) == "invalid: Everybody knows how that letter ended."
+            assert letter_again(waits.id)? == "done" && worked_off()? == 1
                 && letter_now(waits.id, ["state"])? == "sent"
         }
     }

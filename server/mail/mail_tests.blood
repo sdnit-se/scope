@@ -249,6 +249,32 @@ test "what is not as it was reviewed does not go" {
     }
 }
 
+test "whoever answers a mail that a colleague has answered hears so in the review, and sends it all the same after that" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (desk, tove, asked) = (at_a_desk()?, hired("Tove", ["seller"])?, new_id())
+            let _ = connected_to_gmail(tove, "send", "tove@example.test")?
+            let _ = as_scope([
+                Change.make("note", asked, [
+                    to("sort", "email"), to("heading", "Email: Båten"), to("direction", "received"), to("message_id", "k1@boats.test"),
+                    to("thread_id", "k1@boats.test"), to("sender", "kim@boats.test"), to("mailed_at", moment_after(Db.now(), "-1 hours")),
+                ]),
+            ])?
+            let draft = scope.mail.Draft { answers: .Some(asked), ..a_draft(desk.kim) }
+            let (his, hers) = (reviewed_mail(desk.sven, draft)?, reviewed_mail(tove, draft)?)
+            assert !std.json.encode(hers).contains("\"answered\"")
+            let _ = tried(desk.sven, "mail.write", written_mail(his, [desk.kim]))?
+            assert worked_off()? > 0
+            let clock = clock_in("Europe/Stockholm", Db.now())[..16]
+            let said = refusal(tove, "mail.write", written_mail(hers, [desk.kim]))
+            std.test.assert_msg(said.starts_with("taken: Sven answered this at ${clock[11..13]}"), said)
+            let again = reviewed_mail(tove, draft)?
+            assert "taken: ${at(again, "mail.answered")}" == said
+            assert refusal(tove, "mail.write", written_mail(again, [desk.kim])) == "done" && worked_off()? > 0 && all_handed_over().len() == 2
+        }
+    }
+}
+
 priv const TOO_FAST: str = r#"{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}"#
 
 test "only what Gmail surely did not take is not sent, and for the rest a person says how it ended" {

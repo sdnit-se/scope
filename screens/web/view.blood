@@ -110,6 +110,7 @@ pub struct View {
     /// What is open on the page, and the text that it was opened with.
     pub open: str = "", pub open_text: str = "",
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
+    pub offline: bool = false,
     pub kinds: Vec<scope.Kind> = [], pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
     /// The `.Name` of what has the keyboard, and of what Tab goes to from what is being drawn, where that is not the next thing on the page.
@@ -129,6 +130,8 @@ pub struct View {
     /// What is kept and has become something else while this was drawn.
     pub changed: Vec<u64> = [],
     /// How many rows are drawn beyond those that are seen: some while somebody scrolls, and hardly any otherwise, since each costs as much as one that is seen.
+    /// The height of the page until a list has been measured.
+    pub high: f64 = 900.0,
     pub spare: u64 = SPARE,
     /// How much air there is in all between the rows that `many` draws next, such as over headings. Those below it say so with `.Lower`.
     pub air: u64 = 0,
@@ -156,12 +159,27 @@ pub fn View.why(v: View, id: str, field: str) -> Option<view Wrong> {
 pub enum Answer<T> { Waits, Sorry(str), Here(T) }
 
 pub fn View.answer<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> Answer<T> {
+    let age = Age {}
+    match move v.refresh<I, T>(name, input, mut age) {
+        .Waits => .Waits, .Sorry(why) => .Sorry(why), .Here(value) => if age.updating || age.since > 0 { .Waits } else { .Here(value) },
+    }
+}
+
+/// Keep choices while the same question is asked again. Hide the old values
+/// while updating, or give their time if disconnected. When several answers
+/// make one figure they share an age and take the earliest time.
+@derive(Copy)
+pub struct Age { pub updating: bool = false, pub since: i64 = 0 }
+pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I, mut age: Age) -> Answer<T> {
     let ask = step(name, input)
     uses(mut v.answers, ask, v.hears_turn)
     let .Some(k) = v.answers.get_view(ask) else { return .Waits }
-    if !k.sorry.is_empty() { return .Sorry(k.sorry.clone()) }
-    if k.version == 0 || k.old || k.flies { return .Waits }
+    if !k.sorry.is_empty() && !(v.offline && k.sorry == AWAY) { return .Sorry(k.sorry.clone()) }
+    if k.version == 0 { return .Waits }
     let reply = std.json.decode<T>(k.text) catch { bad => return .Sorry("The answer cannot be read: ${bad.format()}") }
+    if v.offline {
+        if age.since == 0 || age.since > k.came { age.since = k.came }
+    } else if k.old || k.flies { age.updating = true }
     .Here(reply)
 }
 
@@ -473,7 +491,7 @@ const MANY: Look = look("many", [.Holds])
 priv fn View.scrolled(mut v: View) -> Scrolled {
     let at = v.at
     while !v.tree.nodes[at].scrolls && v.tree.nodes[at].parent != NONE { at = v.tree.nodes[at].parent }
-    v.slot(scroll_slot(v.tree.nodes[at].id), "", Scrolled {}).now
+    v.slot(scroll_slot(v.tree.nodes[at].id), "", Scrolled { high: v.high }).now
 }
 pub fn scroll_slot(id: u64) -> u64 { mixed(id, "scrolled") }
 

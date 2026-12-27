@@ -82,6 +82,8 @@ pub struct Data {
     pub hidden: bool = false,
     pub dice: Dice = Dice {},
     pub versions: u64 = 0,
+    /// The full address when a page learns which record it opened only after asking.
+    @std.Json(omit_empty) resolved: str = "",
     /// What a page wants done besides: the keyboard somewhere, another address.
     @std.Json(omit_empty) pub steps: Vec<Said> = [],
 }
@@ -98,8 +100,9 @@ const AWAY: str = "Scope cannot be reached. Try again."
 /// Asks for rows, and puts them there when they come. They stand until others do, also when the question has become another one.
 pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: scope.Find) {
     // A `Record` has the fields that the page itself names.
-    if !Row.names<T>().is_empty() { ask.fields = .Some(Row.names<T>()) }
-    let text = "{\"do\":\"find\",\"with\":${std.json.encode(ask)}}"
+    let fields = Row.names<T>()
+    if !fields.is_empty() { ask.fields = .Some(fields) }
+    let text = step("find", ask)
     if into.ask != text {
         let about = things(ask.fits)
         if into.about != about { into.rows = [] }
@@ -135,19 +138,22 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     into.turn = turn
     into.waits = false
 }
+
 @derive(std.Json)
 struct Rows<T> { rows: Vec<T> }
 
 /// The records that a question is about, by the ids in it. Another order or another word is still about the same.
 fn things(asked: Option<scope.Where>) -> str {
     let out: str = ""
-    let .Some(w) = asked else { return out }
-    if w.equals is .Some(value) {
-        let text = std.json.encode(value)
-        if (try scope.Id.parse(text.replace("\"", ""))).is_ok() { out.push(text) }
-    }
-    for one in [w.all.clone(), w.any.clone(), w.none.clone()] { for inner in one ?? [] { out.push(things(.Some(inner.clone()))) } }
+    if asked is .Some(w) { ids_in(w, mut out) }
     out
+}
+
+fn ids_in(w: scope.Where, mut out: str) {
+    if w.equals is .Some(.Str { value }) && (try scope.Id.parse(value)).is_ok() { out.push(value) }
+    if w.all is .Some(all) { for one in all { ids_in(one, mut out) } }
+    if w.any is .Some(any) { for one in any { ids_in(one, mut out) } }
+    if w.none is .Some(none) { for one in none { ids_in(one, mut out) } }
 }
 
 /// Has a question stay open for as long as somebody asks it.
@@ -155,6 +161,8 @@ fn uses(mut known: Map<str, Known>, ask: str, turn: u64) {
     if !known.contains(ask) { known.insert(ask.clone(), Known {}) }
     let _ = known.modify(ask, { mut k => k.used = turn })
 }
+/// Share the encoder for a find across every row type.
+@inline(never)
 fn step<I: std.Json>(name: str, input: I) -> str { "{\"do\":${std.json.encode(name)},\"with\":${std.json.encode(input)}}" }
 
 /// What an operation that only looks answers, when it has. The first one is `true` while a newer answer is on its way.
@@ -325,6 +333,7 @@ pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for
 /// This moment as the server writes one.
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
 pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
+pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
 pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "") {
@@ -533,8 +542,8 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         return
     }
     let _ = d.flights.try_remove(at)
-    let why = std.json.decode<Refused>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }
-    let refusal = if whole { "" } else { why.sentence.clone() }
+    let why = if whole { Refused { sentence: "" } } else { std.json.decode_bytes<Refused>(body) catch { std.json.Bad { .. } => Refused { sentence: AWAY } } }
+    let refusal = why.sentence.clone()
     if f.asks.is_empty() {
         d.written(f, refusal, why.code == "moved")
         return
@@ -544,12 +553,24 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         for one in f.asks { d.asks_for([one.clone()]) }
         return
     }
-    for i in 0..f.asks.len() {
+    d.heard(f.asks, answers, whole, status, refusal)
+}
+
+/// The page can have asked while the program was on its way. Keep each answer under the exact question that went out, as for a later call.
+fn Data.before(mut d: Data, call: str, body: [u8]) {
+    let (asks, answers): (Vec<str>, Vec<str>) = ([], [])
+    if !read_answers(std.bytes.of_str(call), mut asks, "steps") || !read_answers(body, mut answers) || asks.len() != answers.len() { return }
+    for ask in asks { d.known.insert(ask.clone(), Known { old: false, paid: d.now + TURN }) }
+    d.heard(asks, answers, true, 200, "")
+}
+
+priv fn Data.heard(mut d: Data, asks: Vec<str>, answers: Vec<str>, whole: bool, status: u64, refusal: str) {
+    for i in 0..asks.len() {
         d.versions += 1
         let (version, now, text) = (d.versions, d.now, if whole { answers[i].clone() } else { "" })
         // Who somebody is says nothing of what it rests on, and is asked for by every page.
-        let rests: Vec<str> = if f.asks[i].starts_with("{\"do\":\"me\"") { ["member", "holds", "role"] } else { (std.json.decode<Rests>(text) catch { std.json.Bad { .. } => Rests {} }).rests }
-        let _ = d.known.modify(f.asks[i], { mut k =>
+        let rests: Vec<str> = if asks[i].starts_with("{\"do\":\"me\"") { ["member", "holds", "role"] } else { (std.json.decode<Rests>(text) catch { std.json.Bad { .. } => Rests {} }).rests }
+        let _ = d.known.modify(asks[i], { mut k =>
             k.flies = false
             k.sorry = refusal.clone()
             if whole {
@@ -569,9 +590,9 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
 @derive(std.Json)
 struct Refused { sentence: str, code: str = "" }
 
-priv fn read_answers(body: [u8], mut out: Vec<str>) -> bool {
+priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bool {
     try {
-        let list = std.json.Cursor.new(body).field("answers")?
+        let list = std.json.Cursor.new(body).field(name)?
         while list.next_elem()? is .Some(one) { out.push(std.text.from_utf8_lossy(one.raw()?)) }
         true
     } catch { std.json.Bad { .. } => false }

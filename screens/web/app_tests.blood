@@ -267,3 +267,40 @@ test "what is taken back is what was done last, also while that waits" {
     p.keys("All", "Mod+z")
     assert p.sent[p.sent.len() - 1].contains("undo") && !p.sent[p.sent.len() - 1].contains(call)
 }
+
+test "the address of a typed value is encoded as one component, byte for byte" {
+    for value in ["", "A-Z.a_b~3", "Åmål / 顧客?&= #+%", "🪑", TYPED, std.text.join([std.text.from_scalar(c) for c in 0u32..128], "")] {
+        let expected: str = ""
+        std.url.encode_component(mut expected, value)
+        assert encoded(value) == expected
+    }
+}
+
+test "the rows of an answer retain the JSON of fields that a page does not know" {
+    let text = r#"{"id":"one","more":[1.00, {"two":true}]}"#
+    let answer = std.json.decode<Rows<Record>>("{\"rows\":[$text],\"rests\":[\"company\"]}")?
+    assert answer.rows.len() == 1 && answer.rows[0].id == "one" && std.json.encode(answer.rows[0]) == text
+    assert std.json.encode(Record { id: "", raw: "not JSON" }) == "null"
+    assert (try std.json.decode<Rows<Record>>("{\"rows\":[{}]}")).is_err()
+}
+
+test "what came before the program belongs to the exact questions in that call" {
+    let d = Data { now: 1_000 }
+    let one = step("one", scope.Nothing {})
+    let two = step("two", scope.Nothing {})
+    let call = "{\"steps\":[$one,$two]}"
+    d.before(call, std.bytes.of_str("{\"answers\":[{\"n\":1}]}"))
+    assert d.known.is_empty()
+    d.before(call, std.bytes.of_str("{\"answers\":[{\"n\":1,\"rests\":[\"company\"]},{\"n\":2}]}"))
+    let .Some(first) = d.known.get_view(one) else { assert false; return }
+    assert first.text == "{\"n\":1,\"rests\":[\"company\"]}" && first.came == 1_000
+    uses(mut d.known, two, 0)
+    uses(mut d.known, one, 0)
+    let out: Vec<Errand> = []
+    d.sends(mut out)
+    assert d.flights.is_empty()
+    let third = step("third", scope.Nothing {})
+    uses(mut d.known, third, 0)
+    d.sends(mut out)
+    assert d.flights.len() == 1 && d.flights[0].asks.len() == 1 && d.flights[0].asks[0] == third
+}
