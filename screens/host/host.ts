@@ -255,7 +255,8 @@ document.addEventListener('keydown', (event) => {
 const waiting = new WeakSet<HTMLElement>()
 /** Where a list is to stand as soon as its rows are there, unless somebody has gone elsewhere meanwhile. */
 const places = new Map<HTMLElement, number>()
-for (const what of ['pointerdown', 'wheel', 'keydown']) addEventListener(what, () => places.clear(), { capture: true, passive: true })
+// The program thinks that it stands there already, so it is told where it really is.
+for (const what of ['pointerdown', 'wheel', 'keydown']) addEventListener(what, () => { const all = [...places.keys()]; places.clear(); for (const one of all) if (one.isConnected) measured(one) }, { capture: true, passive: true })
 const measured = (node: HTMLElement) => tell({ what: 'scroll', node: numbers.get(node)!, top: places.get(node) ?? node.scrollTop, high: node.clientHeight })
 root.addEventListener('scroll', (event) => {
   const node = event.target as HTMLElement
