@@ -29,8 +29,8 @@ pub struct Item {
 
 @derive(Copy, Eq)
 pub enum Marks { None, One, Any }
-/// A day to pick, which stands where the act has `TYPED`; the value of a field; whom one can call at a company; or `lines`, which are worked out only while they are open: `is_open(v, "list", t"Columns")`.
-pub enum Body { None, Days(web.Act), Value { field: scope.Field, now: str, writes: web.Act, makes: Option<web.Act> = .None }, Calls(str), Lines,
+/// A day to pick, which stands where the act has `TYPED`; that and what is to be done then; the value of a field; whom one can call at a company; or `lines`, which are worked out only while they are open: `is_open(v, "list", t"Columns")`.
+pub enum Body { None, Days(web.Act), Plan { id: str, likely: web.Words }, Value { field: scope.Field, now: str, writes: web.Act, makes: Option<web.Act> = .None }, Calls { company: str, writes: str }, Lines,
     /// What cannot be taken back says so, and is pressed once more.
     Sure { sentence: web.Words, act: web.Act },
 }
@@ -49,8 +49,9 @@ fn bodied(mut v: web.View, what: str, one: Item) {
     match one.body {
         .None | .Lines => (),
         .Days(act) => popup(mut v, one.words, "dialog", web.shuts()) { v => calendar(mut v, .None, web.shuts().and(act.clone()), .None, true) },
+        .Plan { id, likely } => plans(mut v, id, likely, one.words),
         .Value { field, now, writes, makes } => changes(mut v, field, now, writes, one.words, makes),
-        .Calls(company) => calls(mut v, company, one.words),
+        .Calls { company, writes } => calls(mut v, company, writes, one.words),
         .Sure { sentence, act } => popup(mut v, one.words, "dialog", web.shuts()) { v => sure(mut v, sentence, t"Keep it", t"Erase for good", act) },
     }
 }
@@ -69,18 +70,48 @@ pub fn sure(mut v: web.View, why: web.Words, no: web.Words, yes: web.Words, act:
 struct Reached { rows: Vec<Called_> = [] }
 @derive(std.Json)
 struct Called_ { id: scope.Id, name: Option<str>, phone: Option<str>, title: Option<str> }
+/// Something to do on a day: the day first, and then what it is, which has a likely word that Enter takes and that goes when somebody types. Where the day is asked, `call Adam on Tuesday` says both. A day that has been picked stands, whatever the words say.
+fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
+    popup(mut v, label, "dialog", web.shuts()) { v =>
+        let day = v.own("on", "")
+        let what = v.own("what", v.tongue.says(likely))
+        let .Some(picked) = web.day(day.now) else { calendar(mut v, .None, day.set(web.TYPED), .None, true, .Some(what)); return }
+        let words = what.now.trim().clone()
+        let done = web.shuts().and(web.does(Do.Plan { id: id.clone(), name: words.clone(), day: iso(picked) }))
+        v.el("div", FINDER, []) { v =>
+            v.el("label", FIELD, []) { v =>
+                sign(mut v, .Tasks)
+                v.leaf("input", INNER, [.Label(t"What is to be done"), .Value(what.now.clone()), .Type(what.set(web.TYPED)), if words.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off")])
+            }
+            bar(mut v) { v =>
+                button(mut v, t"$picked", day.set(""), kind: .Bare, sign: .Date)
+                button(mut v, t"Save", done, kind: .Main, off: words.is_empty())
+            }
+        }
+    }
+}
 /// Everybody at a company who has a number.
-fn calls(mut v: web.View, company: str, label: web.Words) {
+fn calls(mut v: web.View, company: str, writes: str, label: web.Words) {
     let id = scope.Id.parse(company) catch { std.Malformed { .. } => return }
     let ask = scope.Find { kind: "person", fields: .Some(["name", "phone", "title"]), order: .Some(["name"]), limit: .Some(20), fits: .Some(scope.Where { all: .Some([web.is("company", id), scope.Where { field: .Some("phone"), empty: .Some(false) }]) }) }
     let (waits_, found) = v.looks<scope.Find, Reached>("find", ask)
     let items: Vec<Item> = []
     if found is .Some(all) { for one in all.rows {
         let name = web.or_empty(one.name)
-        items.push(Item { words: t"$name", act: web.shuts(), to: .Some(web.Link { id: one.id, name: .Some(name), kind: .Some("person") }), more: phone_said(web.or_empty(one.phone), "SE"), out: "tel:${web.or_empty(one.phone)}" })
+        items.push(Item { words: t"$name", act: rings(note_of_call(writes, "${one.id}"), web.or_empty(one.phone)), to: .Some(web.Link { id: one.id, name: .Some(name), kind: .Some("person") }), more: phone_said(web.or_empty(one.phone), "SE") })
     } }
     popup(mut v, label, "menu", web.shuts()) { v => if items.is_empty() { if waits_ { waits(mut v) } else { empty(mut v, t"Nobody there has a phone number.") } } else { items_of(mut v, items, web.shuts()) } }
 }
+/// The face is the control, including when nobody is assigned.
+pub fn assign_face(mut v: web.View, what: str, action: Item, owner: Option<web.Link>) {
+    v.el("div", AROUND, []) { v =>
+        v.el("button", BUTTON, [.Attr("type", "button"), .Label(action.words.clone()), .Attr("title", v.tongue.says(action.words)), .Press(action.does(what)), .Is("bare"), .Aria("expanded", if is_open(v, what, action.words) { "true" } else { "false" })]) { v =>
+            if owner is .Some(who) { colleague(mut v, who, named: !v.narrow) } else { nobody(mut v) }
+        }
+        bodied(mut v, what, action)
+    }
+}
+
 /// Actions beside each other, by their signs alone or with their words, each with what it opens.
 /// `main` is the one that a page is there for.
 pub fn actions(mut v: web.View, what: str, items: Vec<Item>, alone: bool = false, main: bool = false) {

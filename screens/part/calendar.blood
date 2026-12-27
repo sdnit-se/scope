@@ -13,29 +13,38 @@ const DAY: web.Look = web.look("day", [
 const NEAR_DAYS: web.Look = web.look("near-days", [.Row(.S4), .PadSide(.Top, .S2)])
 
 /// A month at a time, under a field that understands `fri 8`, `8 jan` and `+2w`. The arrows go by days and weeks, Page Up and Page Down by months, and Home and End along the week. `empties` is
-/// there when it may be no day at all.
-pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None, ahead: bool = false) {
+/// there when it may be no day at all. `what` is where the words go that are typed before a day. Where a
+/// time is set beside it, `beside` is what is typed as a day, and `day_in` the day that stands there.
+pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None, ahead: bool = false, what: Option<web.Own<str>> = .None, beside: Option<web.Own<str>> = .None) {
     let today = v.tongue.today()
     let at = v.own("day", iso(value ?? today))
-    let typed = v.own("typed", v.open_text.clone())
+    let typed = if beside is .Some(it) { it.clone() } else { v.own("typed", v.open_text.clone()) }
+    // It stays open there: whoever takes a day means that one and not what they typed before, and looks on from it.
+    let picks = if beside.is_some() { picks.clone().and(typed.set("")).and(at.set(web.TYPED)) } else { picks.clone() }
     let said = day_said(typed.now, today, ahead)
-    // What is typed leads the month along, and the arrows go on from there.
-    let day = said ?? web.day(at.now) ?? today
+    // Where it is asked what is to be done as well, both can be said at once: `call Adam on Tuesday`.
+    let (words, both): (str, Option<std.time.Date>) = if said.is_none() && what.is_some() { parted(typed.now, today) } else { ("", .None) }
+    if said.is_none() { said = both }
+    let takes = if what is .Some(it) && both.is_some() { it.set(words).and(picks.clone()) } else { picks.clone() }
+    // What is typed leads the month along, and the arrows go on from there. Beside a time it stays what was said while one looks about, which `led` knows by its text.
+    let led = v.own("led", "")
+    let looks = if beside.is_some() { led.set(typed.now.clone()) } else { typed.set("") }
+    let day = if !led.now.is_empty() && led.now == typed.now { web.day(at.now) ?? today } else { said ?? web.day(at.now) ?? today }
     let first = std.time.Date { day: std.time.Day(1), ..day }
     let begins = after(first, 0 - weekday(first))
     v.el("div", CALENDAR, []) { v =>
         v.el("label", FIELD, [.IsIf("wrong", !typed.now.is_empty() && said.is_none())]) { v =>
-            v.leaf("input", INNER, [.Label(t"A day, such as fri 8 or +2w"), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", picks.with(iso(d))) } else { .None }, .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, .Attr("autocomplete", "off")])
+            v.leaf("input", INNER, [.Label(t"A day, such as fri 8 or +2w"), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", takes.with(iso(d))) } else { .None }, .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, .Attr("autocomplete", "off")])
             if said is .Some(d) { v.el("span", FAINT, []) { v => v.say(t"$d") } }
         }
         v.el("div", MONTH, []) { v =>
             v.el("span", MONTH_NAME, [.Aria("live", "polite")]) { v => v.text(v.tongue.month(day)) }
-            button(mut v, t"Month before", at.set(iso(std.time.add_months(day, -1))).and(typed.set("")), kind: .Bare, sign: .Left, alone: true)
-            button(mut v, t"Month after", at.set(iso(std.time.add_months(day, 1))).and(typed.set("")), kind: .Bare, sign: .Right, alone: true)
+            button(mut v, t"Month before", at.set(iso(std.time.add_months(day, -1))).and(looks.clone()), kind: .Bare, sign: .Left, alone: true)
+            button(mut v, t"Month after", at.set(iso(std.time.add_months(day, 1))).and(looks.clone()), kind: .Bare, sign: .Right, alone: true)
         }
         v.el("div", web.PLAIN, [
-            .Role("grid"), .Label(t"Days"), .Keys("ArrowLeft", day_goes(at, typed, after(day, -1))), .Keys("ArrowRight", day_goes(at, typed, after(day, 1))), .Keys("ArrowUp", day_goes(at, typed, after(day, -7))), .Keys("ArrowDown", day_goes(at, typed, after(day, 7))),
-            .Keys("PageUp", day_goes(at, typed, std.time.add_months(day, -1))), .Keys("PageDown", day_goes(at, typed, std.time.add_months(day, 1))), .Keys("Home", day_goes(at, typed, after(day, 0 - weekday(day)))), .Keys("End", day_goes(at, typed, after(day, 6 - weekday(day)))),
+            .Role("grid"), .Label(t"Days"), .Keys("ArrowLeft", day_goes(at, looks, after(day, -1))), .Keys("ArrowRight", day_goes(at, looks, after(day, 1))), .Keys("ArrowUp", day_goes(at, looks, after(day, -7))), .Keys("ArrowDown", day_goes(at, looks, after(day, 7))),
+            .Keys("PageUp", day_goes(at, looks, std.time.add_months(day, -1))), .Keys("PageDown", day_goes(at, looks, std.time.add_months(day, 1))), .Keys("Home", day_goes(at, looks, after(day, 0 - weekday(day)))), .Keys("End", day_goes(at, looks, after(day, 6 - weekday(day)))),
         ]) { v =>
             v.el("div", WEEK, [.Role("row")]) { v =>
                 v.leaf("span", WEEKDAY, [.Role("columnheader"), .Label(t"Week")])
@@ -64,11 +73,13 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
         }
     }
 }
+/// The day that a calendar beside a time has: what is typed there, before Enter too, or else what was picked. None while nobody can tell what is typed.
+pub fn day_in(v: web.View, typed: web.Own<str>, picked: str, ahead: bool = false) -> Option<std.time.Date> { if typed.now.trim().is_empty() { web.day(picked) } else { day_said(typed.now, v.tongue.today(), ahead) } }
 pub const FAINT: web.Look = web.look("faint", [.Ink(.Faint), .OneLine, .Keep])
 /// Takes what is left between what stands before it and what stands after.
 pub const GAP: web.Look = web.look("gap", [.Grow])
 /// From there the arrows go, and what was typed is behind them.
-fn day_goes(at: web.Own<str>, typed: web.Own<str>, to: std.time.Date) -> web.Act { at.set(iso(to)).and(typed.set("")).and(web.focus("day ${iso(to)}")) }
+fn day_goes(at: web.Own<str>, looks: web.Act, to: std.time.Date) -> web.Act { at.set(iso(to)).and(looks.clone()).and(web.focus("day ${iso(to)}")) }
 /// The week that has the Thursday, as the calendars here count them.
 fn number_of_week(monday: std.time.Date) -> i64 {
     let thursday = after(monday, 3)

@@ -450,6 +450,7 @@ addEventListener('popstate', () => { if (document.activeElement?.matches(writabl
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') lights()
   if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
+addEventListener('pagehide', () => tell({ what: 'gone' }))
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
 
 // ── Beginning, and beginning again with a new version ──
