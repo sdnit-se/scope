@@ -311,7 +311,8 @@ const menu = (event: Event, x: number, y: number) => {
   // So is its menu, where one pastes.
   if (in_field(event) || !near(event.target, 'menu')) return
   event.preventDefault()
-  const opens = () => { pointed = { x, y, at: performance.now() }; hears_it(event, 'menu') }
+  // What is pressed in it is meant, however near the last press it is.
+  const opens = () => { pointed = { x, y, at: performance.now() }; lastPress = undefined; hears_it(event, 'menu') }
   if (!down) return opens()
   const up = new AbortController()
   for (const one of ['pointerup', 'pointercancel']) addEventListener(one, () => { up.abort(); setTimeout(opens) }, { signal: up.signal })
