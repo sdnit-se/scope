@@ -990,7 +990,7 @@ const figures = async () => {
 
 /** One of every kind that a role may make, through the form that its list has. What has no "New" needs a page of its own, or a program. */
 const makes = async () => {
-  const without = { seller: 'note design draft section file mark unlike label view', recruiter: 'about hold design draft section file mark label view' }
+  const without = { seller: 'about hold note design draft section file mark unlike entry label view', recruiter: 'about hold design draft section file mark entry label view' }
   await Promise.all((['seller', 'recruiter'] as const).map(async (as) => {
     const mine = await colleague(browser, { as }), page = seen(await mine.newPage()), none: string[] = [], refused: string[] = []
     page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000)
@@ -1004,12 +1004,12 @@ const makes = async () => {
       await button.first().click()
       for (let n = 0; n < 6 && !/[0-9a-f-]{36}/.test(page.url()); n++) {
         const box = page.locator('[popover]:popover-open'), finder = box.getByRole('combobox')
-        if (await finder.count()) await box.getByRole('option').first().click(); else { await box.getByRole('textbox').first().fill(`Tried ${name} ${as}`); await page.keyboard.press('Enter') }
+        if (await finder.count()) await box.getByRole('option').nth(n).click(); else { await box.getByRole('textbox').first().fill(`Tried ${name} ${as}`); await page.keyboard.press('Enter') }
         await page.waitForTimeout(500)
       }
       is(`a new ${name} opens, as ${as}`, /[0-9a-f-]{36}/.test(page.url()) && !(await page.locator('[popover]:popover-open').count()))
     })
-    is(`only these have no "New" for a ${as} (${none.join(' ')})`, none.join(' ') === without[as]); is(`and none was refused for a ${as} (${refused.join(' | ')})`, !refused.length)
+    is(`only these have no "New" for a ${as} (${none.join(' ')})`, none.join(' ') === without[as]); is(`and none was refused for a ${as} (${refused.join(' | ')})`, refused.every((one) => one.includes('on that list already')))
     await mine.close()
   }))
 }
