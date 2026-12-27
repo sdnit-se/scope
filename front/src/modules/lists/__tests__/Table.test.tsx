@@ -440,9 +440,11 @@ describe('the keyboard on a cell', () => {
     const from = cell(leave === 'Enter' ? 2 : 1, column);
     fireEvent.click(from);
     await userEvent.keyboard(`${column === 'stage' ? 'För' : 'New'}${key(leave)}`);
+    // The box it was written in is gone, which takes a list to choose from a moment, or it would hear the next key.
+    await waitFor(() => expect(document.querySelector('input:not([type=checkbox]), textarea')).toBeNull());
     expect(from).toHaveAttribute('data-spot');
     await userEvent.keyboard(key(move));
-    expect(cell(row, to)).toHaveAttribute('data-spot');
+    await waitFor(() => expect(cell(row, to)).toHaveAttribute('data-spot'));
   });
 
   it.each(['F2', 'a press'])('keeps pasted text out of the last cell and lets %s reopen it on purpose', async (way) => {
