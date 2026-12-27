@@ -21,11 +21,15 @@ struct SavedList { name: Option<str> = .None, ask: scope.Find, columns: Option<V
 struct SavedColumn { field: str }
 @derive(std.Json)
 struct Found<T> { rows: Vec<T> }
+@derive(std.Json)
+struct ListTotal { groups: Vec<ListCount> }
+@derive(std.Json)
+struct ListCount { count: u64 }
 
 const PAPER_CELL: web.Look = web.look("paper-cell", [.Lines, .AtStart, .Is("end", [.AtEnd])])
 const PAPER_LIST: web.Look = web.look("paper-list", [.Gone, .Print([.Seen, .Wide(.Whole), .Type(.Small)])])
 const LIST_WINDOW: web.Look = web.look("list-window", [.Is("old", [.Faded]), .Beyond(.Line), .Stack(.None), .Keep, .Shrink, .Print([.Gone])])
-pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64) {
+pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64, room: Option<i64> = .None) {
     let sort = v.own("sort $view_id", "")
     let .Some(key) = (try scope.Id.parse(view_id)).ok() else { empty(mut v, t"Choose a view."); return }
     let find = scope.Find { kind: "view", fields: .Some(["name", "ask", "columns"]), fits: .Some(web.is("id", key)), limit: .Some(1) }
@@ -41,7 +45,7 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
     let .Some(k) = v.kind(kind) else { empty(mut v, absent); return }
     let label = k.label.clone()
     let names = if list.columns is .Some(all) { [one.field.clone() for one in all] } else { ask.fields.clone() ?? [] }
-    if !names.contains(label) { names.push(label.clone()) }
+    names.insert(0, label.clone())
     let fields: Vec<scope.Field> = []
     let columns: Vec<Column> = []
     for name in names {
@@ -49,7 +53,7 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
             let leads = name == label
             let end = f.holds is .Number | .Money
             let spot: Spot = if leads { .Name } else if fields.is_empty() || fields.len() == 1 && fields[0].name == label { .Below } else if end { .Corner } else { .Nowhere }
-            columns.push(Column { px: if end { 90 } else if leads { 128 } else { 110 }, key: name.clone(), still: !leads, sorts: sortable(f), words: web.Words { key: f.words.clone() }, leads, grows: leads, end, spot })
+            columns.push(Column { px: if end { 90 } else if leads { 128 } else { 100 }, key: name.clone(), still: !leads, sorts: sortable(f), words: web.Words { key: f.words.clone() }, leads, grows: leads, end, spot })
             fields.push(f)
         }
     }
@@ -58,12 +62,13 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
     let order = if ask.order is .Some(all) && !all.is_empty() { all[0].clone() } else { "" }
     ask.fields = .Some([f.name.clone() for f in fields])
     ask.limit = .Some(std.num.min(200, std.num.max(1, limit)))
+    let total = v.answer<scope.Total, ListTotal>("total", scope.Total { kind: kind.clone(), fits: ask.fits.clone(), trashed: ask.trashed })
     let found = match v.refresh<scope.Find, Found<web.Record>>("find", ask, mut age) {
         .Waits => { waits(mut v); return }, .Sorry(why) => { sorry(mut v, why); return }, .Here(it) => it.clone(),
     }
     let page = if kind == "company" { "customers" } else if kind == "person" { "people" } else { web.encoded(kind) }
     let address = "?view=${web.encoded(view_id)}"
-    let of = Table { name: "block-$id", label: t"$title", columns, count: found.rows.len(), state: .Here, nothing: t"No data", sort: order, sorts: sort.set(web.TYPED), leads: "/$page/${web.encoded(web.TYPED)}$address" }
+    let of = Table { name: "block-$id", label: t"$title", columns, room, count: found.rows.len(), state: .Here, nothing: t"No data", sort: order, sorts: sort.set(web.TYPED), leads: "/$page/${web.encoded(web.TYPED)}$address" }
     let rows = std.num.min(found.rows.len(), if limit > 10 { 10u64 } else { 7u64 })
     v.el("div", LIST_WINDOW, [.Key(view_id.clone()), .IsIf("old", age.since > 0), if age.updating { .Aria("busy", "true") } else { .None }, .Attr("style", "height:calc(var(--field) + ${std.num.max(rows, 1)} * var(--row))")]) { v =>
         table(mut v, of, { i => found.rows[i].id.clone() }, { _ => (.None, "", []) }) { v, i, name =>
@@ -86,5 +91,9 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
             }
         } }
     }
-    v.el("a", NOTE_MARK, [.Attr("data-screen", ""), .Is("link"), .To("/$page$address")]) { v => v.say(t"Open list") }
+    let words = if total is .Here(all) && !all.groups.is_empty() {
+        let n = all.groups[0].count
+        if n == 1 { t"Open list" } else { t"Open all $n" }
+    } else { t"Open list" }
+    v.el("a", NOTE_MARK, [.Attr("data-screen", ""), .Is("link"), .To("/$page$address")]) { v => v.say(words) }
 }
