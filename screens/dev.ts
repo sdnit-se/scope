@@ -29,6 +29,7 @@ const serving = Bun.serve<Line, never>({
   port: Number(process.env.SCREENS_PORT ?? 0), hostname: '127.0.0.1', idleTimeout: 0,
   async fetch(request, self) {
     const { pathname, search } = new URL(request.url)
+    if (pathname === '/version') return fetch(`${server}/version`)
     if (pathname.startsWith('/next/')) return file(pathname.slice(6), request.headers.get('accept-encoding') ?? '')
     if (pathname === '/live') {
       const to = new WebSocket(`${server.replace('http', 'ws')}/live${search}`, { headers: { cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } } as unknown as string[])

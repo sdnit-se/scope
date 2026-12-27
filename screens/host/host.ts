@@ -149,7 +149,7 @@ const errand = (one: Errand) => {
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
   } else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
-    it.onopen = () => tell({ what: 'up' }); it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
+    it.onopen = () => { tell({ what: 'up' }); document.dispatchEvent(new Event('line')) }; it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
   } else if (one.do === 'Ping') line?.send('ping')
   else if (one.do === 'Hang') line?.close()
   else if (one.do === 'Go') void travel(one.to, one.push)
@@ -277,6 +277,8 @@ root.addEventListener('scroll', (event) => {
 addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
 addEventListener('popstate', () => { if (document.activeElement?.matches('input,textarea')) (document.activeElement as HTMLElement).blur(); void travel(here()) })
+// Another tab of this browser has kept something else.
+addEventListener('storage', ({ key, newValue }) => { if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
 
 // ── Beginning, and beginning again with a new version ──
@@ -342,7 +344,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
 
 let falling: number[] = [], again: Happened | undefined, half: { value: string; from: number | null; to: number | null } | undefined
 /** What comes by itself and will come again. All else is somebody's doing. */
-const BY_ITSELF = ['came', 'up', 'down', 'said', 'tick', 'scroll']
+const BY_ITSELF = ['came', 'up', 'down', 'said', 'tick', 'scroll', 'kept']
 /** The program has ended where it stood, by a mistake of ours or of the browser. It is begun anew from the last state that held, and hears once more what somebody did when it fell. When it
  * falls on that again it goes on without, so only what comes by itself can make it fall over and over. */
 const falls = async (why: unknown, what?: Happened, about = 0n) => {

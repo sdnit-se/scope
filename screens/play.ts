@@ -463,13 +463,59 @@ const fallen = async () => {
   await mine.close()
 }
 
+const interrupted = async () => {
+  const page = await opens('/customers', { width: 950, dark: true })
+  await tells(page, 'losing a reply and signing in again', async () => {
+    let version = 'one'
+    await page.route('**/version', (route) => route.fulfill({ json: { revision: version } }))
+    await Promise.all([page.waitForResponse((r) => r.url().endsWith('/version')), page.reload()])
+    const calls: string[] = []
+    const note = `One note ${Date.now()}`, text = page.getByRole('textbox', { name: 'Write a note' })
+    await page.locator('[role=row] a').first().click()
+    await text.fill(note)
+    await page.route('**/do', async (route) => {
+      const body = route.request().postData()!
+      if (!body.includes(note)) return route.continue()
+      calls.push(body)
+      if (calls.length === 1) { await route.fetch(); return route.abort() }
+      if (calls.length === 2) return route.fulfill({ status: 401, body: '' })
+      return route.continue()
+    })
+    await page.getByRole('button', { name: 'Write', exact: true }).click()
+    const again = page.getByText('Sign in to Scope again', { exact: false })
+    await again.waitFor()
+    await text.fill('Next draft')
+    version = 'two'
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await again.waitFor({ state: 'hidden' })
+    await page.getByText('Note written.', { exact: true }).waitFor()
+    await page.getByText('A new version is ready.', { exact: false }).waitFor()
+    is('the release is announced just once', (await page.getByText('A new version is ready.', { exact: false }).count()) === 1)
+    is('a lost answer and a sign-in keep the call id', calls.length === 3 && new Set(calls).size === 1)
+    is('one note was made and the next draft is still here', (await page.locator('article', { hasText: note }).count()) === 1 && await text.inputValue() === 'Next draft')
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await page.locator('article', { hasText: note }).waitFor({ state: 'hidden' })
+    // Signed out again. This time the note is written in the tab that one signs in with.
+    const twice = `In the other tab ${Date.now()}`; let out = true
+    await page.unroute('**/do'); await page.route('**/do', (route) => out ? route.fulfill({ status: 401, body: '' }) : route.continue())
+    await text.fill(twice); await page.getByRole('button', { name: 'Write', exact: true }).click(); await again.waitFor()
+    const other = await page.context().newPage(); await other.goto(page.url())
+    const there = other.getByRole('textbox', { name: 'Write a note' }); await there.waitFor()
+    is('what waits in one tab stands in the next one', (await there.inputValue()) === twice)
+    await other.getByRole('button', { name: 'Write', exact: true }).click(); await other.getByText('Note written.', { exact: true }).waitFor()
+    out = false; await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await again.waitFor({ state: 'hidden' }); await page.waitForTimeout(600)
+    is('and is written once, though both had it', (await page.locator('article', { hasText: twice }).count()) === 1 && (await other.locator('article', { hasText: twice }).count()) === 1)
+  })
+  await page.context().close()
+}
+
 const first = await colleague(browser)
 await crowd(first)
 await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ desk, record, values, halves, narrow, areas, ids, fallen, light, dark, finger }), only = process.argv.slice(2)
+const named = Object.entries({ desk, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))

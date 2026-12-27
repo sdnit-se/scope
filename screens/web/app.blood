@@ -131,8 +131,8 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64) -> str {
     if b.was is .Some(was) {
         a.d = was.data.clone()
         a.d.now = now.to_i64()
-        // One that is not drawn at once stays until the rows are there that it stands in.
-        for one in was.slots { if b.fell < 3 || !one.slot.kept.is_empty() { a.v.slots.insert(std.num.parse_u64(one.id) ?? 0, Slot { turn: if one.slot.kept.is_empty() { WAITS } else { 0 }, ..one.slot.clone() }) } }
+        // One that is not drawn at once stays until the rows are there that it stands in. What is kept and belongs to where somebody is now goes on too, such as a day that was picked for a note.
+        for one in was.slots { if b.fell < 3 || !one.slot.kept.is_empty() { a.v.slots.insert(std.num.parse_u64(one.id) ?? 0, Slot { turn: if one.slot.kept.is_empty() || b.address == was.address { WAITS } else { 0 }, ..one.slot.clone() }) } }
         a.drawn = was.tree.clone()
         a.made = was.made
         a.returns = b.returns
@@ -217,8 +217,10 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
         "hidden" => a.d.hidden = true,
-        "seen" => a.d.hidden = false,
+        "seen" => { a.d.hidden = false; a.d.again = a.d.now },
+        "newer" => a.d.newer = true,
         "away" => a.d.tell(AWAY),
+        "kept" => a.kept_elsewhere(w.key, w.text),
         "narrow" => {
             a.v.narrow = !w.text.is_empty()
             a.v.fits()
@@ -284,7 +286,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             },
             .Copy(text) => a.out.push(.Copy { text: text.clone() }),
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
-            .Undo => { if a.d.past.len() > 0 { let last = a.d.past[a.d.past.len() - 1].clone(); a.d.takes_back(last) } },
+            .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
             .TakeBack(call) => a.d.takes_back(call),
             .Sends { slot, empty, along } => a.lends_out(slot, empty, along),
         }
@@ -300,6 +302,16 @@ priv fn App.puts(mut a: App, slot: u64, value: str) {
     if value == "\"\"" { s.sorry = "" }
     s.turn = a.v.turn
     a.keeps(slot, s)
+}
+/// What is kept in this browser is the same in all its tabs. A text that waits here to be sent, and that somebody has sent, changed or thrown away in another tab, is that tab's from then on.
+priv fn App.kept_elsewhere(mut a: App, name: str, value: str) {
+    let slot = mixed(7, name)
+    let s = a.v.slots.lookup(slot) ?? Slot { value: "", kept: name.clone(), turn: a.v.turn }
+    if s.all() == value { return }
+    for one in std.mem.take(mut s.sent) { a.d.lets_go(one.call) }
+    s.value = value.clone()
+    s.sorry = ""
+    a.v.slots.insert(slot, s)
 }
 priv fn App.keeps(mut a: App, slot: u64, move s: Slot) {
     if !s.kept.is_empty() { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) }
@@ -346,7 +358,7 @@ priv fn App.knows(mut a: App) {
     if now == a.kinds_of { return }
     a.kinds_of = now
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = all.kinds.clone() }
-    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.v.me = me.clone() }
+    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone() }
 }
 /// What is known stands with the data, and with the view while that is drawn.
 priv fn App.lends(mut a: App) {
@@ -371,7 +383,9 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     if path != a.path && a.opened != a.d.turn { a.v.open = "" }
     a.path = path
     let around = site.around
-    around(Around { page: site.pages[a.page].name.clone(), address: now.clone(), notices: a.d.notices.clone(), is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
+    let notices = a.d.notices.clone()
+    if a.d.message() is .Some(words) { notices.push(Notice { id: 0, text: words.key.clone() }) }
+    around(Around { page: site.pages[a.page].name.clone(), address: now.clone(), notices, is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
     a.v.into_hole()
     view(a.state, a.at, mut a.v)
     for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) } }
