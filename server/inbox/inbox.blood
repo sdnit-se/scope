@@ -70,6 +70,8 @@ pub struct Item {
     pub dismissed: bool,
     /// What an answer said that did not leave, so that it can be sent now. Then `about` says why it did not.
     @std.Json(omit_empty) pub text: Option<str> = .None,
+    /// The address to find this applicant by.
+    @std.Json(omit_empty) pub email: Option<str> = .None,
     /// Mark this task in the same call as the review, using its own facts for dismissal.
     @std.Json(omit_empty) pub along: Option<Along> = .None,
 }
@@ -201,15 +203,24 @@ priv fn Asked.rows(mut a: Asked, asks: Asks) -> Vec<Row> needs { scope.Records }
         about = link.told()
         a.rests_on(link.links ?? "")
     }
-    let (person, task) = (sql"NULL", sql"NULL")
+    let (person, email, task) = (sql"NULL", sql"NULL", sql"NULL")
     if a.together && asks.kind == "application" {
         if a.sees("application", "person").is_some() {
-            person = kind.field("person")?.told()
+            let link = kind.field("person")?
+            person = link.told()
+            if !link.open.is_empty() && a.sees("person", "email").is_some() {
+                email = sql"(SELECT p.email FROM record o JOIN person p ON p.id = o.id WHERE o.id = t.person AND ${sql.frag(link.open)})"
+            }
             a.rests_on("person")
         }
-        if a.sees("application", "review_task").is_some() {
-            task = kind.field("review_task")?.told()
-            a.rests_on("task")
+        if a.sees("application", "review_task").is_some() && a.sees("task", "title body").is_some() {
+            // A colleague's instructions must have a row of their own.
+            let plain = sql"""
+                EXISTS (SELECT 1 FROM task k WHERE k.id = t.review_task AND coalesce(k.body, '') = ''
+                  AND k.title IN (${scope.recruitment.review_title(true)}, ${scope.recruitment.review_title(false)}))
+                """
+            task = sql"CASE WHEN $plain THEN ${kind.field("review_task")?.told()} END"
+            a.rests.push("task")
         }
     }
     let active = if a.together { sql.frag(asks.active) } else { sql"1" }
@@ -218,7 +229,7 @@ priv fn Asked.rows(mut a: Asked, asks: Asks) -> Vec<Row> needs { scope.Records }
     scope.known_unseen(SEEN, sql"""
         WITH w (today, soon, week) AS (SELECT ${scope.day_in(zone, a.now)}, $soon, $week)
         SELECT r.uid AS id, t.${sql.ident(asks.title)} AS title, t.${sql.ident(asks.state)} AS state, $due AS due,
-          ${sql.frag(asks.at)} AS at, $about AS about, $person AS applicant, $task AS follow_up
+          ${sql.frag(asks.at)} AS at, $about AS about, $person AS applicant, $email AS email, $task AS follow_up
         FROM w CROSS JOIN (${asks.mine(scope.it(a.by.member))}) m CROSS JOIN ${kind.rows()}
         WHERE t.id = m.id AND NOT t.trashed AND ${kind.guard()} AND $active AND (${sql.frag(asks.now)} OR $put_away)
         ORDER BY $put_away DESC, $due IS NULL, $due, t.id DESC LIMIT ${500 + away.len()}
@@ -252,7 +263,7 @@ priv fn dotted(one: str, other: str) -> str {
 @derive(std.Json, scope.Row)
 priv struct Row {
     id: str, title: Option<str>, state: Option<str>, due: Option<str>, at: Option<str>, about: Option<Led>,
-    applicant: Option<Led>, follow_up: Option<Led>,
+    applicant: Option<Led>, email: Option<str>, follow_up: Option<Led>,
 }
 
 @derive(std.Json, scope.Row)
@@ -295,10 +306,16 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records } fails { scope.Re
     for one in a.rows(APPLICATIONS)? {
         let state = a.worded("application", "stage", one.state)
         if one.follow_up is .Some(task) { pairs.push((items.len(), task.id)) }
-        let title = if together { applicant(named(one.applicant), said(one.title)) } else { said(one.title) }
-        let about = named(one.about)
-        if together && about.is_empty() { about = scope.forms.applicant(said(one.title)).form }
-        items.push(Item { title, about, state, late: a.is_over(one.due), ..of("application", one)? })
+        let (title, about, email) = (said(one.title), named(one.about), one.email.clone())
+        if together {
+            let written = scope.forms.applicant(title)
+            let person = named(one.applicant)
+            title = if person.is_empty() || person.contains("@") && !written.sender.is_empty() { written.sender.clone() } else { person }
+            if title.is_empty() { title = said(email) }
+            if about.is_empty() { about = written.form.clone() }
+            if !written.email.is_empty() { email = .Some(written.email.clone()) }
+        }
+        items.push(Item { title, about, email, state, late: a.is_over(one.due), ..of("application", one)? })
     }
     items.append_move(conversations(mut a)?)
     items.append_move(kept_back(mut a)?)
@@ -327,11 +344,6 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records } fails { scope.Re
     let unread = items.filter({ one => !one.read && !one.dismissed && one.until.is_none() }).len()
     if a.changes_at(items) is .Some(moment) { a.rests.push("clock:$moment") }
     Contents { items, unread, missing: scope.once_each(a.missing), rests: scope.once_each(a.rests) }
-}
-
-priv fn applicant(person: str, title: str) -> str {
-    let written = scope.forms.applicant(title)
-    if person.is_empty() || person.contains("@") && !written.sender.is_empty() { written.sender } else { person.clone() }
 }
 
 /// What stands in the row of a record, whatever its kind.
@@ -568,7 +580,7 @@ priv fn tasks(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.R
         // Where the task says no company, it is the one that the person works at.
         if links.find_index({ link => link.kind == "company" }) is .Some(at) { works_at = said(links[at].name) }
         if item.about.is_empty() && links.find_index({ link => link.kind == "application" }) is .Some(at) {
-            item.about = applicant("", said(links[at].name))
+            item.about = scope.forms.applicant(said(links[at].name)).sender
         }
         item.about = dotted(item.about, works_at)
         items.push(item)

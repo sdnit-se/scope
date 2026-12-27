@@ -376,3 +376,31 @@ test "Undo from a direct link restores two new marks and leaves a later reminder
         }
     }
 }
+
+test "a task a colleague has named or written in keeps its own row" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            let _ = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(1))])?
+            let task = inbox_of(rut)?.items[0].id
+            assert folded(rut)?.items.len() == 1
+            wrote(rut, [Change.to("task", task, [to("body", "Call before Friday")])])?
+            assert folded(rut)?.items.len() == 2 && folded_item(rut, "Kim")?.along.is_none()
+            wrote(rut, [Change.to("task", task, [to("body", ""), to("title", "Ask about the salary")])])?
+            assert folded_item(rut, "Ask about the salary")?.id == task
+        }
+    }
+}
+
+test "Today can search the address of a named applicant with or without a person" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (rut, kim) = (hired("Rut", ["recruiter"])?, new_id())
+            wrote(rut, [Change.make("person", kim, [to("given", "Kim"), to("email", "kim@example.test")])])?
+            let _ = applied(rut, [to("name", "Kim · Support"), to("person", kim), to("owner", rut.member), to("review", hours(1))])?
+            let _ = applied(rut, [to("name", "Bo <bo@example.test> · nobody has that address · Service"), to("owner", rut.member), to("review", hours(1))])?
+            let answer = std.json.encode(folded(rut)?)
+            assert answer.contains("kim@example.test") && answer.contains("bo@example.test")
+        }
+    }
+}

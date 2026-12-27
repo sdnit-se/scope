@@ -10,7 +10,8 @@ fn today_trial(items: Vec<str>, address: str = "/today") -> web.Trial {
     let company: Vec<str> = [field("customer", "Type of customer", "choice"), field("latest", "Latest activity", "time")]
     let form: Vec<str> = [field("said", "What the visitor said", "data"), field("state", "Status", "choice")]
     let application: Vec<str> = [field("name", "Name", "text"), field("person", "Person", "link", ",\"links\":\"person\""), field("review", "Next review", "time")]
-    let kinds: Vec<str> = [r#"{"name":"person","words":"People","label":"name","may":["see","make"],"fields":[]}"#]
+    let person: Vec<str> = [field("name", "Name", "text"), field("email", "E-mail", "email"), field("more_emails", "Other addresses", "emails")]
+    let kinds: Vec<str> = ["{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[${std.text.join(person, ",")}]}"]
     let reminders: Vec<str> = [field("what", "Item", "text"), field("until", "Set aside until", "time")]
     for (name, fields) in [("application", std.text.join(application, ",")), ("mark", std.text.join(reminders, ",")), ("task", std.text.join(task, ",")), ("company", std.text.join(company, ",")), ("submission", std.text.join(form, ","))] {
         kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[$fields]}")
@@ -206,9 +207,25 @@ test "an unresolved application gives the address, the reason and a way to make 
     p.press("Kim Lund, Ida")
     p.settles()
     p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Kim Lund <kim@example.test> · 3 personer har adressen, välj en · Service engineer\"}]")
-    assert p.shows("kim@example.test") && p.shows("3 people have this address, choose one.") && !p.shows("Create person")
-    p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Kim Lund <kim@example.test> · nobody has that address · Service engineer\"}]")
-    assert p.shows("Nobody in Scope has this address.")
+    p.becomes("person", "[]")
+    assert p.shows("kim@example.test") && p.shows("Nobody in Scope has this address.")
     p.press("Create person")
     assert p.sent.any({ q => q.contains("\"kind\":\"person\"") && q.contains("\"family\":\"Lund\"") && q.contains("\"email\":\"kim@example.test\"") && q.contains("\"kind\":\"application\"") && q.contains(A) })
+    p.settles()
+    assert p.shows("Person created.") && !p.shows("Undo")
+}
+
+test "the address in Find and the people who have it now, regardless of what was written then" {
+    let p = today_trial([waiting("application", A, "Kim Lund", ",\"email\":\"kim@example.test\"")])
+    p.types("Find", "kim@")
+    p.press("Kim Lund, Ida")
+    p.settles()
+    p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Kim Lund <kim@example.test> · nobody has that address · Support\"}]")
+    p.becomes("person", "[{\"id\":\"$B\",\"name\":\"Kim Lund\"},{\"id\":\"$C\",\"name\":\"Bo Holm\"}]")
+    assert p.shows("2 people have this address, choose one.") && p.shows("Bo Holm") && !p.shows("Create person")
+    p.becomes("person", "[{\"id\":\"$B\",\"name\":\"Kim Lund\"}]")
+    assert !p.shows("Bo Holm") && !p.shows("Create person")
+    p.press("Choose Kim Lund")
+    assert p.sent.any({ q => q.contains("\"person\":\"$B\"") && q.contains("\"id\":\"$A\"") && !q.contains("\"make\":true") })
+    provide { std.sys.Host } { p.with_server()? }
 }
