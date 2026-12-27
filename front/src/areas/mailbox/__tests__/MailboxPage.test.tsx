@@ -441,6 +441,30 @@ it('says why a reply did not leave, and writes it once more with its files, also
   delete rows.file;
 });
 
+it('folds an automatic answer, and still answers whoever wrote', async () => {
+  const before = rows.message;
+  rows.message = () => [
+    ...before(),
+    {
+      ...before()[0],
+      id: 'm2',
+      automatic: true,
+      answer_to: 'mailer-daemon@kund.test',
+      answer_name: 'Mail Delivery System',
+      made_at: '2026-12-24T12:00:00Z',
+      body: 'I am away until Monday.',
+    },
+  ];
+  const user = show();
+  const text = await screen.findByText('I am away until Monday.');
+  expect(text).not.toBeVisible();
+  await user.click(screen.getByText(/Automatic answer/));
+  expect(text).toBeVisible();
+  await press(user, 'Reply');
+  expect(screen.getByText(/^To/)).toHaveTextContent('Kim Lund <kim@kund.test>');
+  rows.message = before;
+});
+
 it('marks what stands on the screen as done, and no mail that comes at the same time', async () => {
   const user = show();
   await press(user, 'Mark done');
