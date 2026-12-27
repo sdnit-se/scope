@@ -713,6 +713,10 @@ const line = async () => {
     page.on('request', hears)
     for (const words of [`Create person`, 'Shared inbox', `Nobody ${Date.now()}`]) { await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type(words); await page.waitForTimeout(400); await page.keyboard.press('Enter'); await page.waitForTimeout(300); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); if (await page.$('#offers')) await page.keyboard.press('ControlOrMeta+k'); await gone(page, '#offers') }
     is(`Enter alone makes nothing, whatever is written (${new_ones.length})`, new_ones.length === 0); page.off('request', hears)
+    // They lead where they did.
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type('Create person'); await page.locator('#offers [aria-selected=true]', { hasText: 'New person' }).waitFor(); await page.keyboard.press('Enter')
+    is('Create person opens the form for one, and nothing stands in it', (await page.getByRole('textbox', { name: 'New person' }).inputValue()) === ''); await page.keyboard.press('Escape'); await gone(page, '#offers')
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type('Shared inbox'); await page.locator('#offers [aria-selected=true]', { hasText: 'Shared inbox' }).waitFor(); await page.keyboard.press('Enter'); await page.waitForURL(/today\?tray=team/); is('and Shared inbox goes to the conversations', true)
     // What one had open is first when one comes back, by its name, though this browser keeps only its id.
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.locator('#offers [role=row][id]', { hasText: first }).waitFor()
     is(`what one had open just now stands first (${(await names())[0]})`, (await names())[0]!.includes(first) && !(await page.evaluate(() => JSON.stringify(localStorage))).includes(first)); await page.keyboard.press('ControlOrMeta+Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/); await page.locator('aside').waitFor()
@@ -1003,6 +1007,28 @@ const figures = async () => {
     await change({ trash: true })
     await close(page.context())
   }
+}
+
+/** Each role sees other kinds and other fields. Whatever a page asks for is something that whoever sits there may see, and every place that is offered opens. */
+const roles = async () => {
+  await Promise.all(['recruiter', 'seller', 'admin'].map(async (as) => {
+    const mine = await colleague(browser, { as }), page = seen(await mine.newPage()), refused: string[] = []
+    page.setDefaultTimeout(engine === 'chromium' ? 8_000 : 20_000)
+    page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() >= 400) refused.push(`${(await one.text().catch(() => '')).slice(0, 200)} for ${one.request().postData()?.slice(-400)}`) })
+    const stands = () => page.waitForFunction(() => { const text = document.querySelector('main')?.innerText ?? ''; return text.length > 20 && !text.includes('Fetching') })
+    await tells(page, `every place, as ${as}`, async () => {
+      await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')
+      const offered = await page.$$eval('nav a', (all) => all.map((one) => one.getAttribute('href')!))
+      is(`${as} is offered what they may open (${offered.join(' ')})`, offered.includes('/deal') === (as !== 'recruiter') && offered.includes('/today') && offered.includes('/people'))
+      for (const one of [...offered, '/customers?view=all', '/customers?view=former', '/customers?sort=-latest&by=owner', '/people?view=all', '/task?view=all', '/note?view=all', '/files', '/opening']) { await page.goto(at + one); await stands() }
+      // One that is open, and what is done with it.
+      await page.goto(`${at}/customers?view=all`); await page.locator('[role=row][tabindex] a').first().click(); await page.locator('aside').waitFor(); await stands()
+      await page.keyboard.press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type('a'); await page.waitForTimeout(500)
+      if (as === 'recruiter') { await page.goto(`${at}/deal`); await page.getByText('You may not see deals.').waitFor(); await reads(page, 'a page that is closed') }
+    })
+    is(`nothing is refused as ${as} (${refused.join(' | ')})`, !refused.length)
+    await mine.close()
+  }))
 }
 
 const rollout = async () => {
@@ -1359,6 +1385,7 @@ const named = Object.entries({
   board,
   narrow,
   rollout,
+  roles,
   areas,
   ids,
   fallen,
