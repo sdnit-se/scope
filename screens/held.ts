@@ -80,9 +80,28 @@ try {
     try {
       if (attach) {
         const field = page.getByRole('textbox', { name: 'Write a reply' })
-        const chooser = page.waitForEvent('filechooser')
-        await page.getByRole('button', { name: 'Attach a file' }).click()
-        await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: bytes })
+        const choose = async (label: string, name: string, buffer: Buffer) => {
+          const chooser = page.waitForEvent('filechooser')
+          await page.getByRole('button', { name: label, exact: true }).click()
+          await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer })
+        }
+        const blocked = Promise.withResolvers<string>(), released = Promise.withResolvers<void>()
+        await page.route('**/file/*/0', async route => {
+          blocked.resolve(route.request().url().split('/').at(-2)!)
+          await released.promise
+          await route.abort().catch(() => {})
+        }, { times: 1 })
+        await choose('Attach a file', 'In transit.txt', bytes)
+        const cancelled = await blocked.promise
+        await page.getByRole('button', { name: 'Remove In transit.txt' }).click()
+        released.resolve()
+        await choose('Attach a file', 'Empty.txt', Buffer.alloc(0))
+        await page.getByText('Empty.txt could not be uploaded.').waitFor()
+        await page.reload()
+        await page.getByText('Empty.txt could not be uploaded.').waitFor()
+        assert.equal((await page.request.get(at + '/file/' + cancelled)).status(), 404)
+        await choose('Try again', name, bytes)
+        await page.getByText('Empty.txt could not be uploaded.').waitFor({ state: 'hidden' })
         await page.getByText(name, { exact: true }).waitFor()
         await field.evaluate((node) => {
           const dataTransfer = new DataTransfer()
@@ -175,7 +194,7 @@ try {
       }
       assert(letter.raw.includes(name) && letter.raw.replaceAll(/\s/g, '').includes(bytes.toString('base64')))
       if (attach) {
-        assert(letter.raw.includes('Map.png') && !letter.raw.includes('Other.txt'))
+        assert(letter.raw.includes('Map.png') && !/Other\.txt|Empty\.txt|In transit\.txt/.test(letter.raw))
         assert.equal(attempts, 1)
         await page.unrouteAll({ behavior: 'wait' })
         await context.close()
