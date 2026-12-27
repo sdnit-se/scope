@@ -252,3 +252,149 @@ test "one currency beside two amounts never silently turns euros into kronor" {
     p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Name,Cost,Price,Currency\nLund,100,150,EUR")
     assert p.shows("Choose which currency goes with this amount.") && !p.shows("Import 1 deal")
 }
+
+test "the corrected sheet survives opening a record and coming back before saving" {
+    let p = dropped_sheet("Name,Sales stage,Value\nKiruna,Unknown,2500\nBoden,Won,50")
+    p.press("Unknown")
+    p.press("Meeting")
+    p.press("Leave out")
+    p.press("Amount")
+    p.press("Row 2, Name")
+    p.types("Row 2, Name", "Sund")
+    p.leaves("Row 2, Name", "Sund")
+    p.press("Leave out row 3")
+    let to = p.app.address.clone()
+    p.happens(web.Happened { what: "go", text: "/deal/$A" })
+    p.settles()
+    assert p.app.address != to
+    p.falls()?
+    assert p.warns
+    p.happens(web.Happened { what: "back", text: to })
+    p.settles()
+    assert p.shows("sales.csv") && p.shows("Import 1 deal") && p.shows("Left out 1")
+    p.press("Import 1 deal")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.contains("Sund") && sent.contains("meeting") && sent.contains("2500") && !sent.contains("Boden")
+    p.settles()
+    assert !p.warns
+}
+
+fn exported_people() -> web.Trial needs { std.test.Asserts } {
+    let places = ",\"choices\":[{\"is\":\"east\",\"words\":\"East\"},{\"is\":\"west\",\"words\":\"West\"}]"
+    let fields: Vec<str> = [
+        field("id", "Id", "id"), field("name", "Name", "text", ",\"sets\":false,\"formula\":\"name\",\"reads\":[\"given\",\"family\"]"),
+        field("given", "First name", "text"), field("family", "Last name", "text"), field("title", "Job title", "text"),
+        field("budget", "Budget", "money"), field("company", "Company", "link", ",\"links\":\"company\""),
+        field("office", "Office", "choice", places), field("regions", "Regions", "choices", places), field("started", "Started", "date"),
+        field("at", "At", "time"), field("phone", "Phone", "phone"), field("more", "More", "phones"),
+        field("email", "E-mail", "email"), field("others", "Others", "emails"), field("domain", "Domain", "web"),
+        field("agreed", "Agreed", "flag"), field("rate", "Rate", "number"), field("note", "Note", "prose"),
+        field("about", "About", "any"), field("related", "Related", "links", ",\"links\":\"company\",\"sets\":false"),
+        field("private", "Private", "secret"), field("details", "Details", "data"),
+    ]
+    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]},{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("id", "Id", "id")}]}]"
+    let anna = "{\"id\":\"$A\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"title\":\"Writer\",\"budget\":{\"amount\":-124.375,\"currency\":\"EUR\"},\"company\":{\"id\":\"$C\",\"name\":\"Alnö Bygg\"},\"office\":\"east\",\"regions\":[\"west\",\"east\"],\"started\":\"2025-03-26\",\"at\":\"2026-03-19T13:00:00Z\",\"phone\":\"+46701234567\",\"more\":[\"+46709876543\"],\"email\":\"a@example.test\",\"others\":[\"b@example.test\"],\"domain\":\"example.test\",\"agreed\":false,\"rate\":1.235,\"note\":\"=1, \\\"2\\\"\\n   a longer text  \\n\"}"
+    let berg = "{\"id\":\"$B\",\"name\":\"Berg\",\"given\":null,\"family\":\"Berg\",\"title\":null,\"regions\":[],\"more\":[],\"others\":[]}"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Import, ImportAt, ImportSaid>("import")] }
+    let p = web.trial(site, "/people?columns=name,title,budget,company,office,regions,started,at,phone,more,email,others,domain,agreed,rate,note,about,related,private,details", [("person", "[$anna,$berg]"), ("company", companies())], kinds: kinds)
+    p.press("Files")
+    p.press("Export list as CSV")
+    assert p.downloaded.starts_with("\u{feff}Id,Name,Job title,Budget / Amount,Budget / Currency,Company Id,Office,Regions,Started,At,Phone,More,E-mail,Others,Domain,Agreed,Rate,Note")
+    assert p.downloaded.contains("$A,Anna Karin Berg") && p.downloaded.contains("$B,Berg") && p.downloaded.contains("a longer text")
+    assert !p.downloaded.contains("Private")
+    p
+}
+
+fn take_people_back(mut p: web.Trial, file: str) {
+    p.drops_files(r#"[{"key":"return","name":"people.csv","size":100}]"#)
+    p.happens(web.Happened { what: "read", text: "return", status: 200 }, file)
+    p.settles()
+}
+
+test "the list exported from People comes back with no change to any field, even empty ones" {
+    let p = exported_people()
+    let file = p.downloaded.clone()
+    take_people_back(mut p, file)
+    assert p.shows("Unchanged 2") && !p.shows("To look at") && !p.shows("Changes what is here")
+    assert !p.sent.any({ sent => sent.contains("\"through\":\"import\"") })
+    p.press("Row 2, Job title")
+    p.types("Row 2, Job title", "Editor")
+    p.leaves("Row 2, Job title", "Editor")
+    p.settles()
+    assert p.shows("Unchanged 1") && p.shows("Import 1 person")
+    p.press("Import 1 person")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.contains("\"set\":{\"title\":\"Editor\"}") && sent.contains(A) && !sent.contains(B)
+    p.settles()
+    assert p.shows("1 of 1 rows saved") && p.shows("Unchanged 1") && !p.shows("Download unsaved rows")
+}
+
+test "a changed full name keeps the given or family names still there" {
+    let p = exported_people()
+    take_people_back(mut p, "Id,Name\n$A,Anna Karin Ek\n$B,Una Maj Berg")
+    p.press("Import 2 people")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.contains("\"set\":{\"family\":\"Ek\"}") && sent.contains("\"set\":{\"given\":\"Una Maj\"}")
+    assert p.sent.any({ s => s.contains("\"fields\"") && s.contains("\"given\"") && s.contains("\"family\"") && s.contains("\"name\"") && s.contains("\"field\":\"id\"") })
+}
+
+test "the end of a word is no match and explicit parts still take precedence" {
+    let p = exported_people()
+    take_people_back(mut p, "Id,Name,First name\n$A,Anna Karin Holm,Anna\n$B,Kim Forsberg,")
+    p.press("Import 2 people")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.contains("\"given\":\"Anna\"") && sent.contains("\"family\":\"Holm\"")
+    assert sent.contains("\"given\":\"Kim\"") && sent.contains("\"family\":\"Forsberg\"")
+}
+
+test "no omitted name part, blank cell or empty collection clears a value on import" {
+    for name in ["Anna Karin", "Berg", ""] {
+        let p = exported_people()
+        take_people_back(mut p, "Id,Name,First name,Last name,Job title,Company Id,Regions,More,Others,Started,Agreed,Rate,Phone,Note\n$A,$name,,,Editor,,[],[],[],,,,,")
+        p.press("Import 1 person")
+        let sent = p.sent[p.sent.len() - 1]
+        assert sent.contains("\"set\":{\"title\":\"Editor\"}")
+    }
+}
+
+test "a second import asks before giving up corrections to the first, even on a drop" {
+    let p = dropped_sheet("Name\nBoden")
+    p.press("Row 2, Name")
+    p.types("Row 2, Name", "Sund")
+    p.leaves("Row 2, Name", "Sund")
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.settles()
+    p.press("Files")
+    p.press("Import a spreadsheet")
+    assert p.warns && p.shows("sales.csv") && p.shows("Discard preview")
+    p.press("Keep preview")
+    p.settles()
+    assert p.shows("Sund") && p.shows("Import 1 deal")
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.settles()
+    p.drops_files(r#"[{"key":"file-2","name":"companies.csv","size":100}]"#)
+    assert p.warns && p.shows("sales.csv") && p.shows("Discard preview")
+    p.press("Discard preview")
+    p.happens(web.Happened { what: "read", text: "file-2", status: 200 }, "Name\nKiruna AB")
+    p.settles()
+    assert p.shows("Kiruna AB") && p.shows("Import 1 company") && !p.shows("Sund")
+}
+
+test "on return the import checks links again and protects the new values it has read" {
+    let p = exported_people()
+    take_people_back(mut p, "Id,Name,Company Id,Others\n$A,Anna Karin Berg,$K,new@example.test")
+    assert p.shows("No record matches.")
+    let to = p.app.address.clone()
+    p.happens(web.Happened { what: "go", text: "/people/$A" })
+    p.settles()
+    p.becomes("company", "[{\"id\":\"$K\",\"name\":\"Kiruna\"}]")
+    p.becomes("person", "[{\"id\":\"$A\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"others\":[\"via@example.test\"],\"company\":{\"id\":\"$C\",\"name\":\"Alnö Bygg\"}}]")
+    let before = p.sent.len()
+    p.happens(web.Happened { what: "back", text: to })
+    p.settles()
+    assert p.sent.len() > before && !p.shows("No record matches.") && p.shows("This row changed while you were away.")
+    p.press("Import 1 person")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.contains("\"others\":[\"via@example.test\",\"new@example.test\"]") && sent.contains("\"company\":\"$K\"")
+    assert sent.contains("\"from\":{") && sent.contains("\"company\":\"$C\"") && sent.contains("\"others\":[\"via@example.test\"]")
+}

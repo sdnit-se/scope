@@ -7,7 +7,7 @@ import { pictured, type Cut } from './picture.ts'
 
 type Errand =
   | { do: 'Aside'; sheet: string }
-  | { do: 'OnClose'; name: string; value: string }
+  | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
@@ -154,8 +154,8 @@ const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (con
 const shows = (it: HTMLElement) => {
   const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
   it.showPopover()
-  // One that lies in the middle of the page has its place from its look.
-  if (it.dataset.middle !== undefined) return
+  // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
+  if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
   const { width, height } = it.getBoundingClientRect(), under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
@@ -206,7 +206,7 @@ const warn = () => {
   else removeEventListener('beforeunload', stays)
 }
 addEventListener('pagehide', (event) => {
-  if (onClose && !event.persisted) localStorage.setItem(kept + onClose.name, onClose.value)
+  if (onClose?.value && !event.persisted) localStorage.setItem(kept + onClose.name, onClose.value)
 })
 const taken = (node: Node | undefined, all: Iterable<File>) => {
   const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size } })
@@ -250,7 +250,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Aside') aside = one.sheet
-  else if (one.do === 'OnClose') { onClose = one.value ? one : undefined; warn() }
+  else if (one.do === 'OnClose') { onClose = one.warn ? one : undefined; warn() }
   else if (one.do === 'Keep') {
     localStorage.setItem(kept + one.name, one.value)
     // Only the tab which handed this over may check it on reload. Another tab opening must not withdraw a send.
@@ -386,8 +386,13 @@ document.addEventListener('paste', (event) => {
   // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.
   if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain') && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
   const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
+/** G and then P is one key of two letters. The first of them is a letter that nothing hears and that stands in no word. */
+let first: { letter: string; at: number } | undefined, lastLetter = -Infinity, jumps: ReturnType<typeof setTimeout> | undefined
 document.addEventListener('keydown', (event) => {
-  if (event.isComposing) return
+  if (event.isComposing || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return
+  clearTimeout(jumps)
+  const before = first, since = performance.now() - lastLetter, plain = /^\p{L}$/u.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat
+  first = undefined; if (plain) lastLetter = performance.now()
   // An Enter that is held is one Enter, or it would save the form that it has just opened. Only where one writes several lines each is a new one.
   if (event.repeat && event.key === 'Enter' && !(event.target as Element).closest('textarea,[contenteditable]')) return event.preventDefault()
   // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
@@ -423,9 +428,16 @@ document.addEventListener('keydown', (event) => {
   if (letter && document.activeElement === writtenIn && performance.now() - lastInput < 500 && /^[\p{L}]$/u.test(event.key)) return
   // A value that can be written in takes the first letter before a shortcut around it.
   if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
+  const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(event.target === document.body ? root.firstElementChild : event.target, 'keys', both)
+  if (to) {
+    // Whoever writes a word that nothing takes means none of its letters, so this waits a moment for the next one.
+    event.preventDefault(); jumps = setTimeout(() => tell({ what: 'keys', node: numbers.get(to)!, key: both }), 300)
+    return
+  }
   if (!(letter && in_field(event)) && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
   // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
   if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
+  if (plain && !in_field(event) && since > 300) first = { letter: event.key.toLowerCase(), at: performance.now() }
 })
 const waiting = new WeakSet<HTMLElement>()
 /** Where a list is to stand as soon as its rows are there, unless somebody has gone elsewhere meanwhile. */
@@ -456,6 +468,7 @@ addEventListener('popstate', () => { if (document.activeElement?.matches(writabl
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') lights()
   if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
+addEventListener('pagehide', () => tell({ what: 'gone' }))
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
 
 // ── Beginning, and beginning again with a new version ──

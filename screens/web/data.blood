@@ -57,11 +57,12 @@ pub struct Notice {
     pub id: u64, pub text: str, pub holds: Vec<Hold> = [], pub bad: bool = false, pub until: i64 = 0,
     /// The call that it speaks of, when that can be taken back.
     pub undo: str = "",
+    pub return_to: str = "",
     @std.Json(omit_empty) pub sheet: str = "",
 }
 
-/// One sheet can be on its way in this tab. The app keeps the page until another sheet replaces it.
-@derive(std.Json)
+/// Keep one sheet in this tab, from preview through undo. It gets a call number when saving begins.
+@derive(Eq, std.Json)
 pub struct Importing {
     pub whole: str, pub to: str, pub busy: bool, pub saved: u64, pub total: u64,
 }
@@ -73,15 +74,14 @@ pub fn Importing.progress(it: Importing) -> Words {
 struct Counted { saved: u64, total: u64 }
 
 /// Keep only what the server confirmed, and only if this tab is closed. Opening a second tab is harmless.
-pub fn Data.sheet(mut d: Data, move it: Importing) {
+pub fn Data.sheet(mut d: Data, move next: Option<Importing>) {
+    if d.importing == next { return }
     if d.member is .Some(me) {
-        let changed = if d.importing is .Some(old) { old.busy != it.busy || old.saved != it.saved } else { it.busy }
-        if changed {
-            let value = if it.busy { std.json.encode(Counted { saved: it.saved, total: it.total }) } else { "" }
-            d.now_here.local_files.push(.OnClose { name: "${UNSAVED}import $me", value })
-        }
+        let warn = next is .Some(sheet) && (sheet.whole.is_empty() || sheet.busy)
+        let value = if next is .Some(it) && it.busy { std.json.encode(Counted { saved: it.saved, total: it.total }) } else { "" }
+        d.now_here.local_files.push(.OnClose { name: "${UNSAVED}import $me", warn, value })
     }
-    d.importing = .Some(it)
+    d.importing = move next
 }
 
 /// What became of a call that wrote something: why it was refused, or nothing.
@@ -112,6 +112,7 @@ pub struct Dice { pub one: u64 = 1, pub two: u64 = 2 }
 
 /// What a page exchanges with the browser in one turn. A recovery copy has no files in transit or replies already consumed.
 pub struct Exchange {
+    pub returned: bool = false,
     pub other: Map<str, str> = Map.new(), pub local_files: Vec<Errand> = [],
     pub read: Option<Read> = .None, pub receipt: Option<Receipt> = .None,
 }
@@ -344,7 +345,7 @@ pub fn shows_as<T: std.Json>(field: str, value: T) -> Put { Put { sent: false, .
 /// Refused when a colleague was first, so that nobody writes over what they have not seen.
 pub fn Put.from<T: std.Json>(move p: Put, was: T) -> Put { Put { from: .Some(was_seen(std.json.encode(was))), ..p } }
 /// What was seen, as the server holds it against what stands there. A link is known by its id, whatever it is called by now.
-fn was_seen(was: str) -> std.json.Value {
+pub fn was_seen(was: str) -> std.json.Value {
     if (try std.json.decode<Link>(was)).ok() is .Some(to) { .Str { value: "${to.id}" } } else { std.json.decode<std.json.Value>(was) ?? .Null }
 }
 
@@ -569,9 +570,9 @@ pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
-pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], sheet: str = "") {
+pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "", sheet: str = "") {
     d.versions += 1
-    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), sheet: sheet.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
+    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), sheet: sheet.clone(), return_to: return_to.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
     if d.notices.len() > 3 { let _ = d.notices.try_remove(0) }
 }
 
@@ -669,7 +670,7 @@ pub enum Errand {
     /// What it fell on is told again, about this.
     Again { node: u32 },
     Keep { name: str, value: str, checking: str },
-    OnClose { name: str, value: str },
+    OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
     Language { is: str }, Copy { text: str }, Leave { to: str },
@@ -957,7 +958,7 @@ priv fn Data.hides(mut d: Data, call: str) {
 pub fn Data.takes_back(mut d: Data, call: str) {
     if call.starts_with("import ") {
         if d.importing is .Some(it) && call == "import ${it.whole}" {
-            d.tell(t"Take the import back on its page.".key, false, "", [], it.to)
+            d.tell(t"Take the import back on its page.".key, false, "", [], "", it.to)
         } else {
             d.tell(t"This cannot be taken back.".key)
             d.past.retain({ one => one != call })
