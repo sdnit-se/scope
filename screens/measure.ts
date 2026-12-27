@@ -4,7 +4,7 @@
 // A press is a real one, sent through Chromium's own input. What is measured is the time from the moment that Chromium gives the event until the frame with what came of it has been drawn:
 // script, style, layout and paint. The display would add up to 16.7 ms of waiting for its next turn, which no page can do anything about, so its beat is off here. The first page is loaded by
 // a new browser with nothing in store, over the line that Chromium's own tools call "Fast 4G": 8.1 Mbit/s and 165 ms there and back.
-import { at, colleague, crowd, ends_by, starts, type Page } from './stage.ts'
+import { at, colleague, crowd, ends_by, firstVisit, read, starts, type Page } from './stage.ts'
 
 const SLOWED = 4, said: string[] = []
 ends_by(110, () => said.join('\n'))
@@ -95,28 +95,23 @@ const finds = async () => {
 }
 
 const visits = async () => {
-  type Load = { page: number; seen: number; bytes: number; parts: string }
+  type Load = { after: number; page: number; seen: number; bytes: number; parts: string }
   const cold: Load[] = [], warm: Load[] = []
   for (let n = 0; n < 5; n++) {
-    const mine = await colleague(browser), page = await mine.newPage(), cdp = await slowed(page)
+    const mine = await colleague(browser), page = await mine.newPage(), cdp = await firstVisit(page)
     const sizes = new Map<string, number>(), names = new Map<string, string>(), counts = new Map<string, number>()
-    await cdp.send('Network.enable')
     cdp.on('Network.responseReceived', ({ requestId, response }) => {
       const path = new URL(response.url).pathname
       names.set(requestId, path)
       counts.set(path, (counts.get(path) ?? 0) + 1)
     })
     cdp.on('Network.loadingFinished', ({ requestId, encodedDataLength }: any) => sizes.set(names.get(requestId) ?? requestId, (sizes.get(names.get(requestId) ?? requestId) ?? 0) + encodedDataLength))
-    await cdp.send('Network.emulateNetworkConditions', { offline: false, downloadThroughput: (9e6 / 8) * 0.9, uploadThroughput: (1.5e6 / 8) * 0.9, latency: 165 })
-    // When the names of the first companies have been drawn.
-    await page.addInitScript(() => { const looks = () => { if (document.querySelector('[role=row] a')) requestAnimationFrame(() => { (globalThis as any).seen = performance.now() }); else requestAnimationFrame(looks) }; requestAnimationFrame(looks) })
     for (const loads of [cold, warm]) {
       sizes.clear(); counts.clear()
       await page.goto(release ? `${process.env.SCOPE_SERVER}/next/customers` : `${at}/customers`)
-      await page.waitForFunction(() => (globalThis as any).seen, undefined, { timeout: 15_000 })
+      const { seen, after, paint } = await read(page)
       await page.waitForTimeout(600)
-      const [seen, paint] = await page.evaluate(() => [(globalThis as any).seen as number, performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0])
-      loads.push({ seen: seen!, page: paint!, bytes: [...sizes.values()].reduce((a, b) => a + b, 0), parts: [...sizes].map(([name, size]) => `${name}${counts.get(name)! > 1 ? ` ×${counts.get(name)}` : ""} ${(size / 1000).toFixed(1)}`).join(', ') })
+      loads.push({ seen, after, page: paint, bytes: [...sizes.values()].reduce((a, b) => a + b, 0), parts: [...sizes].map(([name, size]) => `${name}${counts.get(name)! > 1 ? ` ×${counts.get(name)}` : ""} ${(size / 1000).toFixed(1)}`).join(', ') })
       await page.goto('about:blank')
     }
     await mine.close()
@@ -124,6 +119,7 @@ const visits = async () => {
   for (const [how, loads] of Object.entries({ cold, warm })) {
     line(`the first page, ${how}, until something can be read`, loads.map((one) => one.page))
     line(`the first page, ${how}, until the companies can be read`, loads.map((one) => one.seen))
+    line(`the first page, ${how}, from program and answer to names`, loads.map((one) => one.after))
     const ordered = loads.sort((a, b) => a.bytes - b.bytes)
     for (const load of new Set([ordered[2]!, ordered.at(-1)!])) said.push(`${how} ${load === ordered[2] ? 'median' : 'worst'} ${(load.bytes / 1000).toFixed(1)} KB   ${load.parts}`)
   }
