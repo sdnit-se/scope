@@ -1,0 +1,160 @@
+namespace page
+
+fn waiting(kind: str, id: str, title: str, more: str = "") -> str {
+    "{\"what\":\"$kind:$id\",\"kind\":\"$kind\",\"id\":\"$id\",\"title\":\"$title\",\"about\":\"Ida\",\"state\":\"Open\",\"late\":false,\"facts\":\"as it was\",\"read\":false,\"dismissed\":false$more}"
+}
+
+fn today_trial(items: Vec<str>, address: str = "/today") -> web.Trial {
+    let site = web.Site { around: part.site, pages: [web.page<Today, TodayAt, TodaySaid>("today")] }
+    let task: Vec<str> = [field("body", "Body", "prose"), field("state", "Status", "choice"), field("about", "Relations", "links")]
+    let company: Vec<str> = [field("customer", "Type of customer", "choice"), field("latest", "Latest activity", "time")]
+    let form: Vec<str> = [field("said", "What the visitor said", "data"), field("state", "Status", "choice")]
+    let kinds: Vec<str> = []
+    let reminders: Vec<str> = [field("what", "Item", "text"), field("until", "Set aside until", "time")]
+    for (name, fields) in [("mark", std.text.join(reminders, ",")), ("task", std.text.join(task, ",")), ("company", std.text.join(company, ",")), ("submission", std.text.join(form, ","))] {
+        kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[$fields]}")
+    }
+    let tasks: Vec<str> = [
+        "{\"id\":\"$A\",\"body\":\"Talk to Ida\",\"state\":\"todo\",\"about\":{\"first\":[{\"id\":\"$B\",\"kind\":\"company\"}]}}",
+        "{\"id\":\"$B\",\"body\":\"Check the contract\",\"state\":\"doing\",\"about\":{\"first\":[{\"id\":\"$A\",\"kind\":\"company\"}]}}",
+        "{\"id\":\"$C\",\"state\":\"todo\"}",
+    ]
+    let companies = "[{\"id\":\"$A\",\"customer\":\"former\"},{\"id\":\"$B\",\"customer\":\"current\",\"latest\":\"2026-12-10T00:00:00Z\"}]"
+    let submissions = "[{\"id\":\"$C\",\"state\":\"open\",\"said\":{\"Question\":\"What time?\"},\"body\":\"Private receipt\"}]"
+    let box = "{\"items\":[${std.text.join(items, ",")}],\"missing\":[],\"rests\":[\"mark\",\"task\"],\"unread\":1}"
+    web.trial(site, address, [("task", "[${std.text.join(tasks, ",")}]"), ("company", companies), ("submission", submissions)], kinds: "[${std.text.join(kinds, ",")}]", says: [("inbox", box)])
+}
+
+test "from a task to the website answer and back, without closing either first" {
+    let p = today_trial([waiting("task", A, "Call"), waiting("submission", C, "Question")])
+    p.hits_in("Find", "j")
+    assert p.address() == "/today"
+    p.press("Ida, Call")
+    p.settles()
+    assert p.shows("Talk to Ida") && p.shows("Up next") && p.sent.any({ s => s.contains("inbox.mark") && s.contains("\"read\":true") })
+    p.hits("j")
+    p.settles()
+    assert !p.shows("Talk to Ida") && p.shows("What time?") && !p.shows("Private receipt") && !p.shows("Up next")
+    p.hits("k")
+    p.settles()
+    assert p.shows("Talk to Ida")
+    p.press("Done")
+    p.settles()
+    assert p.shows("What time?") && p.sent.any({ s => s.contains("\"state\":\"done\"") && s.contains("\"state\":\"todo\"") && s.contains(A) })
+    p.hits("Mod+z")
+    assert p.sent.any({ s => s.contains("\"do\":\"undo\"") })
+    provide { std.sys.Host } { p.with_server()? }
+}
+
+test "set aside and dismissed items are separate and only the facts I saw are dismissed" {
+    let p = today_trial([waiting("task", A, "Call"), waiting("task", B, "Write", ",\"until\":\"2027-01-01T10:00:00Z\""), waiting("task", C, "Ask").replace("\"dismissed\":false", "\"dismissed\":true")])
+    assert !p.shows("Write") && !p.shows("Ask")
+    p.press("Ida, Call")
+    p.settles()
+    p.press("More")
+    p.press("Dismiss")
+    p.settles()
+    assert p.sent.any({ s => s.contains("\"dismissed_as\":\"as it was\"") && s.contains("task:$A") })
+    p.press("Later")
+    p.press("Ida, Write")
+    p.settles()
+    p.press("Move to inbox")
+    p.settles()
+    assert p.sent.any({ s => s.contains("\"back\":true") && s.contains("task:$B") })
+    p.press("Dismissed")
+    assert p.shows("Ask") && !p.shows("Write")
+}
+
+test "older tasks can still be found by name and are reviewed by evidence, never by a matching name" {
+    let due = ",\"due\":\"2026-11-01T09:00:00Z\""
+    let p = today_trial([waiting("task", A, "Call", due), waiting("task", B, "Write", due), waiting("task", C, "Ask", due)])
+    assert p.shows("3 older tasks")
+    p.types("Find", "wri")
+    assert p.shows("Write") && !p.shows("Call")
+    p.types("Find", "")
+    p.press("3 older tasks")
+    p.settles()
+    assert in_order(p, ["Newer activity", "Call", "Former customers", "Write", "Other tasks", "Ask"])
+    p.press("Look first")
+    p.settles()
+    assert p.shows("Talk to Ida") && !p.shows("Write") && !p.sent.any({ s => s.contains("\"do\":\"change\"") })
+    provide { std.sys.Host } { p.with_server()? }
+}
+
+test "the chosen kind governs Up next and Later sets a time without completing a task" {
+    let p = today_trial([waiting("task", A, "Call"), waiting("submission", C, "Question"), waiting("task", B, "Write")])
+    p.press("Filter")
+    p.press("Tasks")
+    p.press("Ida, Call")
+    p.settles()
+    assert p.shows("Up next Ida Write") && !p.shows("Question")
+    p.press("Remind me")
+    p.press("Tomorrow")
+    p.settles()
+    assert p.shows("Check the contract") && p.sent.any({ s => s.contains("\"until\":\"2026-12-28T") && s.contains("task:$A") })
+    assert !p.sent.any({ s => s.contains("\"do\":\"change\"") })
+}
+
+test "a refusal leaves the task to be dealt with and explains why" {
+    let p = today_trial([waiting("task", A, "Call")])
+    p.press("Ida, Call")
+    p.settles()
+    p.refuses("The task moved.")
+    p.press("Done")
+    p.settles()
+    assert p.shows("The task moved.") && p.shows("Call") && !p.shows("Marked done.")
+}
+
+test "a returned reminder stays in the inbox even after it was read or moved back by hand" {
+    let due = ",\"due\":\"2026-11-01T09:00:00Z\""
+    let p = today_trial([waiting("task", A, "Call", due), waiting("task", B, "Write", due).replace("\"read\":false", "\"read\":true"), waiting("task", C, "Ask", due)])
+    p.becomes("mark", "[{\"id\":\"$A\",\"what\":\"task:$A\",\"until\":\"2026-12-01T09:00:00Z\"},{\"id\":\"$B\",\"what\":\"task:$B\",\"until\":\"2026-12-01T10:00:00Z\"}]")
+    assert p.shows("1 older task")
+    p.press("Ida, Call")
+    p.settles()
+    assert p.shows("Talk to Ida")
+    p.hits("j")
+    p.settles()
+    assert p.shows("Check the contract") && !p.shows("Up next")
+    provide { std.sys.Host } { p.with_server()? }
+}
+
+test "finishing a task can change company activity without changing the open pile" {
+    let due = ",\"due\":\"2026-11-01T09:00:00Z\""
+    let second = waiting("task", B, "Write", due)
+    let p = today_trial([waiting("task", A, "Call", due), second.clone()])
+    p.becomes("company", "[{\"id\":\"$C\",\"customer\":\"current\"}]")
+    p.becomes("task", "[{\"id\":\"$A\",\"state\":\"todo\",\"about\":{\"first\":[{\"id\":\"$C\",\"kind\":\"company\"}]}},{\"id\":\"$B\",\"state\":\"todo\",\"body\":\"Second task\",\"about\":{\"first\":[{\"id\":\"$C\",\"kind\":\"company\"}]}}]")
+    p.press("2 older tasks")
+    p.settles()
+    p.press("Look first")
+    p.settles()
+    assert p.shows("Other tasks") && p.shows("Up next")
+    p.answers.insert("inbox", "{\"items\":[$second],\"missing\":[],\"rests\":[\"task\",\"mark\"],\"unread\":1}")
+    p.press("Done")
+    p.settles()
+    p.becomes("company", "[{\"id\":\"$C\",\"customer\":\"current\",\"latest\":\"2026-12-25T09:00:00Z\"}]")
+    assert p.shows("Other tasks") && p.shows("Second task") && !p.shows("Call")
+    p.press("Older tasks")
+    p.settles()
+    assert p.shows("Newer activity")
+}
+
+test "Undo after dismissing or setting aside takes back that mark, not an earlier Done" {
+    for later in [true, false] {
+        let p = today_trial([waiting("task", A, "Call"), waiting("task", B, "Write"), waiting("task", C, "Ask")])
+        p.press("Ida, Call")
+        p.settles()
+        p.press("Done")
+        p.settles()
+        if later { p.press("Remind me"); p.press("Tomorrow") }
+        else { p.press("More"); p.press("Dismiss") }
+        p.settles()
+        let .Some(n) = p.sent.find_index({ s => s.contains("task:$B") && s.contains(if later { "\"until\":" } else { "\"dismissed_as\":" }) }) else { assert false; return }
+        let call = std.json.decode<scope.Call>(p.sent[n])?
+        let .Some(id) = call.id else { assert false; return }
+        assert p.shows(if later { "Reminder set." } else { "Dismissed." })
+        p.hits("Mod+z")
+        assert p.sent.any({ s => s.contains("\"do\":\"undo\"") && s.contains("\"call\":\"$id\"") })
+    }
+}
