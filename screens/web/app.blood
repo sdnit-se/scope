@@ -59,7 +59,7 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json, M: std.Json>(n
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
 /// `does` hears what is said with `web.does`, whichever page is open. `over` is a page that lies over all others, such as the one that finds, and stands where the one around says `v.over()`. Its
 /// address is an `Over`. It has nothing that somebody would miss, so it begins anew with the program.
-pub struct Site { pub pages: Vec<PageOf>, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None }
+pub struct Site { pub pages: Vec<PageOf>, pub aliases: Vec<(str, str)> = [], pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None }
 /// What the page that lies over the others knows of the rest: what is open, and where somebody is.
 @derive(std.Json)
 pub struct Over { pub open: str = "", pub address: str = "" }
@@ -199,7 +199,7 @@ pub fn App.where_is(a: App, dom: u32) -> u64 {
 }
 
 priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
-    let (name, at) = read_address(address)
+    let (name, at) = read_address(address, site.aliases)
     let to: u64 = 0
     let found = false
     for i in 0..site.pages.len() { if site.pages[i].name == name { to = i; found = true } }
@@ -538,7 +538,9 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || s.stays && !many })
     // Whoever goes on typing in the same field has one step back from all of it.
     if now != a.address {
-        a.out.push(.Go { to: now.clone(), push: !a.typed && !replace })
+        // The link already in the address bar gets its usual name. Back must not open the same page again.
+        let alias = site.aliases.any({ pair => a.address == "/${pair.0}" || a.address.starts_with("/${pair.0}/") || a.address.starts_with("/${pair.0}?") })
+        a.out.push(.Go { to: now.clone(), push: !a.typed && !replace && !alias })
         a.address = now
     }
     a.d.sends(mut a.out)
