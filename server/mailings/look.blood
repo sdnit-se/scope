@@ -64,10 +64,19 @@ priv fn page_of(c: Content, values: scope.designer.Values, measured: bool = fals
     scope.designer.drawn(c.mail.look, c.mail.content, theirs, values, .Leaves)
 }
 
-/// Without a subject it is what the mail is called among colleagues.
-priv fn subject_of(c: Content, values: scope.designer.Values) -> str {
+/// A draft name is only for colleagues. Check the actual subject also for tests and mail already in the queue.
+priv fn subject_of(c: Content, values: scope.designer.Values, email: str) -> str fails { scope.Refusal } {
     let said = values.filled(c.mail.content.subject)
-    if said.trim().is_empty() { c.mail.name.clone() } else { said }
+    if said.trim().is_empty() { fail empty_subject(email) }
+    said
+}
+
+priv fn empty_subject(email: str) -> scope.Refusal {
+    scope.Refusal.on("subject", "The subject is empty for $email, so write a subject that also works with empty fields.")
+}
+
+priv fn lost_picture(sha: str) -> scope.Refusal {
+    scope.Refusal.on("content", "Picture $sha is missing for everyone, so restore it or replace it before sending.")
 }
 
 // ── Looking ──
@@ -78,6 +87,8 @@ pub struct LookMailing {
     pub draft: scope.Id,
     /// The chosen sender, or the first in the list when left out.
     @std.Json(omit_empty) pub from: Option<str> = .None,
+    /// When it will go, with a zone, as in `mailing.write`.
+    @std.Json(omit_empty) pub at: Option<str> = .None,
 }
 
 @derive(std.Json, scope.Ts)
@@ -93,8 +104,11 @@ pub struct Look {
     pub gets: u64,
     /// Set when it only goes to those of them that are addresses for tests, and how many of these are on the list.
     @std.Json(omit_empty) pub only_tests: Option<u64>,
-    /// What stands in the way: `customers`, `off`, `under_way`, `no_sender`, `no_subject` or `heavy`.
+    /// What stands in the way: `customers`, `off`, `under_way`, `no_sender`, `no_subject`, `empty_subject`, `lost_picture` or `heavy`.
     pub stops: Vec<str>,
+    /// The first recipient whose subject would be empty, and the first missing picture, if any.
+    @std.Json(omit_empty) pub empty_subject: Option<str> = .None,
+    @std.Json(omit_empty) pub lost_picture: Option<str> = .None,
     pub senders: Vec<scope.letters.Sender>,
     /// Where a test may go, with the caller's own address first.
     pub tests: Vec<str>,
@@ -116,7 +130,7 @@ priv struct Found { look: Look, content: Content, ours: bool, to: Vec<scope.audi
 priv struct Chosen { list: Option<scope.Id>, live: bool }
 
 priv fn look(ask: LookMailing) -> Look needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    found_for(ask.draft, ask.from)?.look
+    found_for(ask.draft, ask.from, ask.at)?.look
 }
 
 priv fn chosen(draft: scope.Id) -> Chosen needs { scope.Records } fails { scope.Refusal } {
@@ -136,8 +150,12 @@ priv fn may_see(kind: str, id: scope.Id, why: str) needs { scope.Records } fails
     if found.is_empty() { fail scope.Refusal { record: .Some(id), ..scope.Refusal.new(.Unknown, why) } }
 }
 
-priv fn found_for(draft: scope.Id, from: Option<str> = .None) -> Found needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let (now, who, month) = (chosen(draft)?, me()?, month_of(scope.moment())?)
+priv fn found_for(draft: scope.Id, from: Option<str>, at: Option<str>, test_only: bool = false)
+    -> Found needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let chosen_time = if at is .Some(time) { to_come(time)? } else { scope.moment() }
+    let when = if test_only { chosen_time.clone() } else { soonest(chosen_time)? }
+    let (now, who, month) = (chosen(draft)?, me()?, month_of(when)?)
     let content = Content { mail: scope.designer.whole(draft)?, brand: scope.designer.brand()? }
     let found = Found {
         look: Look {
@@ -161,29 +179,37 @@ priv fn found_for(draft: scope.Id, from: Option<str> = .None) -> Found needs { s
         let first: view scope.audience.Somebody = found.to[0]
         found.look.first = .Some(First { name: first.name.clone(), email: (first.email ?? "").clone(), values })
     }
-    let pictures = scope.letters.pictures_of(made.html)?
+    let (pictures, lost) = scope.letters.pictures_in(made.html)?
+    found.look.lost_picture = lost
+    for one in found.to {
+        let values = values_of(one, month)
+        if values.filled(found.content.mail.content.subject).trim().is_empty() {
+            found.look.empty_subject = one.email.clone()
+            break
+        }
+    }
     found.look.stops = in_the_way(found, now.live, pictures)?
     let sender: Option<scope.letters.Sender> = if from is .Some(address) {
         .Some(chosen_sender(found.look.senders, address)?)
     } else { found.look.senders.get_cloned(0) }
-    found.look.seen = seen(draft, found, pictures, sender)
+    found.look.seen = seen(draft, found, pictures, sender, if at.is_some() { chosen_time } else { "" })
     found
 }
 
 /// Keep the parts separate to say what changed, and sign them together with the time so two previews cannot be mixed.
-priv const PARTS: Vec<str> = ["draft", "subject", "pictures", "template", "sender", "list", "recipients", "month", "mailing settings"]
+priv const PARTS: Vec<str> = ["draft", "subject", "pictures", "template", "sender", "list", "recipients", "sending time", "mailing settings"]
 
 priv fn stamp<T: std.Json>(value: T) -> str needs { scope.Vault } {
     std.enc.base64_str(scope.Vault.sign("mailing part: ${std.json.encode(value)}"), .UrlNoPad)
 }
 
-priv fn seen(draft: scope.Id, found: Found, pictures: Vec<scope.letters.Picture>, sender: Option<scope.letters.Sender>)
+priv fn seen(draft: scope.Id, found: Found, pictures: Vec<scope.letters.Picture>, sender: Option<scope.letters.Sender>, at: str)
     -> str needs { scope.Records, scope.Vault }
 {
     let parts: Vec<str> = [
         stamp(draft), stamp(found.content.mail.content.subject), stamp(pictures), stamp(found.content),
         stamp(sender), stamp("${std.json.encode(found.look.list)} ${found.look.name}"),
-        stamp(found.to), stamp(found.month), stamp("${found.ours} ${scope.Records.address()}"),
+        stamp(found.to), stamp("$at ${found.month}"), stamp("${found.ours} ${scope.Records.address()}"),
     ]
     let together = "${scope.seconds_of(scope.moment())}.${std.text.join(parts, ".")}"
     "$together.${stamp(together)}"
@@ -239,6 +265,8 @@ priv fn in_the_way(f: Found, live: bool, pictures: Vec<scope.letters.Picture>) -
     if live { out.push("under_way") }
     if f.look.senders.is_empty() { out.push("no_sender") }
     if f.content.mail.content.subject.trim().is_empty() { out.push("no_subject") }
+    else if f.look.empty_subject.is_some() { out.push("empty_subject") }
+    if f.look.lost_picture.is_some() { out.push("lost_picture") }
     if scope.letters.is_heavy(pictures)? { out.push("heavy") }
     out
 }
@@ -275,9 +303,11 @@ pub struct Mailing { pub mailing: scope.Id }
 priv const SEEN_FOR: i64 = 900
 
 priv fn write_mailing(ask: WriteMailing) -> Mailing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let found = found_for(ask.draft, .Some(ask.from.clone()))?
+    let found = found_for(ask.draft, .Some(ask.from.clone()), ask.at)?
     still_same(ask.seen, found.look.seen)?
     for stop in found.look.stops {
+        if stop == "empty_subject" { fail empty_subject(found.look.empty_subject ?? "") }
+        if stop == "lost_picture" { fail lost_picture(found.look.lost_picture ?? "") }
         fail scope.Refusal.new(if stop == "customers" { .Forbidden } else { .Invalid }, said_of(stop))
     }
     if found.to.is_empty() { fail scope.Refusal.new(.Invalid, "Nobody on the list can get it.") }
@@ -315,8 +345,8 @@ priv fn begun(f: Found, draft: scope.Id, a_test: bool, from: scope.letters.Sende
     let id = scope.Records.fresh()?
     let when: str = if at is .Some(time) { to_come(time)? } else { scope.moment() }
     if !a_test { when = soonest(when)? }
-    let values = if f.look.first is .Some(one) { one.values.clone() } else { scope.designer.Values {} }
-    let subject = subject_of(f.content, scope.designer.Values { month: .Some(month_of(when)?), ..values })
+    let .Some(first) = f.look.first else { fail scope.Refusal.broken() }
+    let subject = subject_of(f.content, first.values, first.email)?
     let list: Option<scope.Id> = if a_test { .None } else { f.look.list }
     scope.Records.acting("mailing")?
     let _ = scope.Records.put([scope.Change.make("mailing", id, [
@@ -335,13 +365,14 @@ priv fn begun(f: Found, draft: scope.Id, a_test: bool, from: scope.letters.Sende
 pub struct TestMailing { pub draft: scope.Id, pub to: str, pub from: str }
 
 priv fn write_test(ask: TestMailing) -> Mailing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let (found, who) = (found_for(ask.draft)?, me()?)
+    let (found, who) = (found_for(ask.draft, .None, .None, true)?, me()?)
     let email = scope.mail_address(ask.to) ?? fail scope.Refusal.on("to", "${ask.to} is not an e-mail address.")
     if !tests_for(who)?.contains(email) {
         fail scope.Refusal.on("to", "A test goes to yourself or to an address that is set up for tests.")
     }
     for stop in found.look.stops {
-        if stop is "off" | "no_sender" | "heavy" { fail scope.Refusal.new(.Invalid, said_of(stop)) }
+        if stop == "lost_picture" { fail lost_picture(found.look.lost_picture ?? "") }
+        if stop is "off" | "no_sender" | "heavy" | "no_subject" { fail scope.Refusal.new(.Invalid, said_of(stop)) }
     }
     let from = chosen_sender(found.look.senders, ask.from)?
     let asks = sql"SELECT id FROM person WHERE lower(email) IN ${scope.listed(scope.mail_spellings(email))}"

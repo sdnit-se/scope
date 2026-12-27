@@ -47,3 +47,57 @@ test "stopping in the middle distinguishes letters leaving from letters in doubt
         }
     }
 }
+
+test "a blank subject for a later reader and a missing picture stop the whole mailing" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, people) = listed_people(by, ["first@acme.example", "last@acme.example"])?
+            let draft = mail_to(by, list, "business")?
+            let words = mail_of(heading("p", "Hej")).replace("Hej {{firstName|du}}", "{{firstName}}")
+            wrote(by, [
+                Change.to("person", people[1], [to("given", ""), to("family", "Last")]),
+                Change.to("draft", draft, [to("content", as_json(words)?)]),
+            ])?
+            assert at(looked(by, draft)?, "stops") == "[\"empty_subject\"]"
+            assert pressed(by, draft).contains("last@acme.example")
+            let sha = a_coast(100)?
+            let photo = mail_to(by, list, "business", image_of(sha))?
+            assert put_away(by, "picture", the_only("picture")?) == "done"
+            assert at(looked(by, photo)?, "stops") == "[\"lost_picture\"]"
+            assert pressed(by, photo).contains(sha)
+            assert all_done()? == 0 && mail_out()?.is_empty()
+        }
+    }
+}
+
+test "the preview takes the month of the chosen day in the company zone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["one@acme.example"])?
+            let draft = mail_to(by, list, "business")?
+            let words = mail_of(heading("p", "Hej")).replace("Hej {{firstName|du}}", "News {{month}}")
+            wrote(by, [Change.to("draft", draft, [to("content", as_json(words)?)])])?
+            let ask = json_of("{\"draft\":\"$draft\",\"at\":\"2127-01-31T23:30:00Z\"}")
+            let look = tried(by, "mailing.look", ask)?
+            assert at(look, "subject") == "News februari" && at(look, "first.values.month") == "februari"
+        }
+    }
+}
+
+test "a picture thrown away after pressing cannot leave as a broken link" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["one@acme.example"])?
+            let photo = mail_to(by, list, "business", image_of(a_coast(100)?))?
+            assert pressed(by, photo).len() == 36
+            assert put_away(by, "picture", the_only("picture")?) == "done"
+            assert all_done()? == 1 && mail_out()?.is_empty()
+        }
+    }
+}

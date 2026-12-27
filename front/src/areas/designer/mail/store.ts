@@ -281,13 +281,13 @@ export function reasonsIn(people: Reached[], ground: Ground): [Reason, Reached[]
 }
 
 /** What stands in the way of a mailing. `only_tests` only makes it smaller. */
-type Stop = 'only_tests' | 'customers' | 'off' | 'under_way' | 'no_sender' | 'no_subject' | 'heavy';
+type Stop = 'only_tests' | 'customers' | 'off' | 'under_way' | 'no_sender' | 'no_subject' | 'empty_subject' | 'lost_picture' | 'heavy';
 
 export const stopsIn = ({ only_tests, stops }: Looked) => [...(typeof only_tests === 'number' ? ['only_tests'] : []), ...stops] as Stop[];
 
 /** Who would get a mail now. With `set`, after choosing the list or the kind of mailing. */
-export const look = (id: Id, set?: { list: Id } | { ground: Ground }, from?: string): Promise<Outcome<Looked>> =>
-  tried(scope.call([...(set ? [{ do: 'change', with: { changes: [{ kind: 'draft', id, set }] } }] : []), { do: 'mailing.look', with: { draft: id, from } }]).then(({ answers }) => answers.at(-1)));
+export const look = (id: Id, set?: { list: Id } | { ground: Ground }, from?: string, at?: string): Promise<Outcome<Looked>> =>
+  tried(scope.call([...(set ? [{ do: 'change', with: { changes: [{ kind: 'draft', id, set }] } }] : []), { do: 'mailing.look', with: { draft: id, from, at } }]).then(({ answers }) => answers.at(-1)));
 
 export type List = { id: Id; name: string; view: boolean; byHand: boolean; people: number | undefined; at: string };
 

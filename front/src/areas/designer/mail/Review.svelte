@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
 
-  import { localDay, localInstant, monthText, sendDay, sendTime, slotOf } from '../lib/format.ts';
+  import { localDay, localInstant, sendDay, sendTime, slotOf } from '../lib/format.ts';
   import { MAIL } from '../lib/route.ts';
   import { LOCALE, t } from '../lib/text.ts';
   import Button from '../ui/Button.svelte';
@@ -39,17 +39,31 @@
 
   let now = $state.raw<{ open?: 'asking' | 'moving'; busy?: boolean; tone?: 'danger' | 'success'; said?: string }>({});
 
+  const times = $derived(opens(form.day));
+
+  const hour = $derived(times.includes(form.hour) ? form.hour : (times[0] ?? form.hour));
+
+  const picked = $derived(localInstant(form.day, hour));
+
+  const at = $derived(form.when === 'later' ? picked : undefined);
+
   let requested = 0;
 
   async function count() {
     const mine = ++requested;
-    const result = await look(id, undefined, form.from || undefined);
+    const result = await look(id, undefined, form.from || undefined, at?.toISOString());
     if (mine === requested) found = result;
   }
 
   function chooseSender(address: string) {
     form.from = address;
+    refresh();
+  }
+
+  function refresh() {
+    if (send) return;
     found = undefined;
+    copy = undefined;
     void count();
   }
 
@@ -60,7 +74,7 @@
     const { first } = found.body;
     let old = false;
 
-    void drawn('email', id, { ...first?.values, month }).then((seen) => {
+    void drawn('email', id, { ...first?.values }).then((seen) => {
       if (seen.ok && !old) copy = { name: first?.name ?? '', email: first?.email ?? '', subject: seen.body.subject, html: seen.body.html };
     });
 
@@ -107,16 +121,6 @@
 
   const from = $derived(senders.find((each) => each.value === form.from) ?? senders[0]);
 
-  const times = $derived(opens(form.day));
-
-  const hour = $derived(times.includes(form.hour) ? form.hour : (times[0] ?? form.hour));
-
-  const picked = $derived(localInstant(form.day, hour));
-
-  const at = $derived(form.when === 'later' ? picked : undefined);
-
-  const month = $derived(monthText(at ?? new Date()));
-
   const sender = $derived(send ? senderChoice({ name: send.sender_name ?? '', address: send.sender ?? '' }).label : (from?.label ?? ''));
 
   const subject = $derived((send?.subject ?? copy?.subject) || t('No subject yet'));
@@ -151,6 +155,8 @@
       !who.list ? t('Choose a list first.')
       : who.refused ? t('Choose another list.')
       : !ground ? t('Choose what kind of mailing it is.')
+      : stops === 'empty_subject' ? t('stop.empty_subject', { email: who.empty_subject ?? '' })
+      : stops === 'lost_picture' ? t('stop.lost_picture', { picture: who.lost_picture ?? '' })
       : stops ? t(`stop.${stops}`)
       : who.people.length === 0 ? t('The list is empty.')
       : who.only_tests === 0 ? t('Sending to customers is not switched on yet, so only test addresses can get the email, and there are none in this list. The person responsible for the CRM switches it on in Sending and automation.')
@@ -212,8 +218,8 @@
 
 {#snippet pick()}
   <div class="button-row">
-    <MenuButton label={t('Day')} icon="calendar-event" options={DAYS.map((each) => ({ value: each, label: sendDay(localInstant(each, '12:00'), true) }))} value={form.day} onchange={(next) => (form.day = next)} />
-    <MenuButton label={t('Time')} icon="clock" options={times.map((each) => ({ value: each, label: sendTime(localInstant(form.day, each)) }))} value={hour} onchange={(next) => (form.hour = next)} />
+    <MenuButton label={t('Day')} icon="calendar-event" options={DAYS.map((each) => ({ value: each, label: sendDay(localInstant(each, '12:00'), true) }))} value={form.day} onchange={(next) => { form.day = next; refresh(); }} />
+    <MenuButton label={t('Time')} icon="clock" options={times.map((each) => ({ value: each, label: sendTime(localInstant(form.day, each)) }))} value={hour} onchange={(next) => { form.hour = next; refresh(); }} />
   </div>
 {/snippet}
 
@@ -309,7 +315,7 @@
             { value: 'later', label: t('At a certain time') },
           ]}
           value={form.when}
-          onchange={(next) => (form.when = next)}
+          onchange={(next) => { form.when = next; refresh(); }}
         />
         {#if at}{@render pick()}{/if}
       </div>

@@ -275,16 +275,26 @@ priv struct Shown { id: scope.Id, sha: str, type: str }
 /// The pictures that a page shows by `cid:`, which is the hash of each, and what their bytes are, as a letter takes
 /// them.
 pub fn pictures_of(html: str) -> Vec<Picture> needs { scope.Records } fails { scope.Refusal } {
+    pictures_in(html)?.0.clone()
+}
+
+/// The pictures that can go and the first reference that would be broken, if any.
+pub fn pictures_in(html: str) -> (Vec<Picture>, Option<str>) needs { scope.Records } fails { scope.Refusal } {
     let names: Vec<str> = []
-    for part in html.split("cid:") {
+    let parts = html.split("cid:")
+    for part in parts[1..] {
         let named = part.len() >= 64 && part.is_char_boundary(64) && std.enc.is_lower_hex(part[..64])
         if named { names.push(part[..64].clone()) }
     }
-    if names.is_empty() { return [] }
+    if names.is_empty() { return ([], .None) }
     let there = scope.listed(names)
-    let asks = sql"SELECT id, sha, type FROM picture WHERE lower(sha) IN $there AND size IS NOT NULL ORDER BY sha"
+    let asks = sql"SELECT id, sha, type FROM picture WHERE lower(sha) IN $there AND size > 0 ORDER BY sha"
     let shown: Vec<Shown> = scope.known_unseen("Whoever has the page has its pictures.", asks)?
-    [Picture { of: one.id, cid: one.sha.clone(), kind: one.type.clone() } for one in shown]
+    let found: Set<str> = Set.new()
+    for one in shown { let _ = found.insert(one.sha.clone()) }
+    let lost: Option<str> = .None
+    for name in names { if !found.contains(name) { lost = .Some(name.clone()); break } }
+    ([Picture { of: one.id, cid: one.sha.clone(), kind: one.type.clone() } for one in shown], lost)
 }
 
 /// Whether it can stand in a header as one word: short enough, plain, and with none of `but`.

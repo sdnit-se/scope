@@ -56,7 +56,8 @@ priv fn looked(by: Actor, mail: Id) -> std.json.Value needs { Db, Vault, Outside
 
 /// Looks and presses, and gives the mailing or why not.
 priv fn pressed(by: Actor, mail: Id, when: Option<str> = .None) -> str needs { Db, Vault, Outside } {
-    let seen = at(looked(by, mail) ?? .Null, "seen")
+    let look = scope.mailings.LookMailing { draft: mail, from: .Some("hello@example.test"), at: when.clone() }
+    let seen = at(tried(by, "mailing.look", look) ?? .Null, "seen")
     let ask = scope.mailings.WriteMailing { draft: mail, from: "hello@example.test", at: when.clone(), seen }
     match (try tried(by, "mailing.write", ask)) {
         .Ok(answer) => at(answer, "mailing"),
@@ -409,7 +410,7 @@ test "what somebody pressed is what they saw, and nothing goes when anything has
                 let late = refusal(olga, "mailing.write", scope.mailings.WriteMailing { seen, ..ask.clone() })
                 assert late.starts_with("moved: The ") && late.contains("changed")
             }
-            // Without a subject everybody would get the name that the mail has among colleagues.
+            // Nobody should get the name that the mail has among colleagues.
             let bare = as_json(mail_of(heading("p", "Hejsan")).replace("Hej {{firstName|du}}", " "))?
             let _ = tried(olga, "change", these_changes([Change.to("draft", mail, [to("content", bare)])]))?
             assert at(looked(olga, mail)?, "stops") == "[\"no_subject\"]"

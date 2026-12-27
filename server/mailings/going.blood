@@ -231,10 +231,11 @@ priv fn sent_out(m: Due, move copies: Vec<Copy>) -> Goes needs { scope.Records, 
     let ways = scope.audience.ways_out([one.email.clone() for one in copies])?
     for i in 0..copies.len() { copies[i].way_out = ways[i].clone() }
     // All of them show the same pictures.
-    let pictures = scope.letters.pictures_of(page_of(m.content, copies[0].values).html)?
+    let (pictures, lost) = scope.letters.pictures_in(page_of(m.content, copies[0].values).html)?
+    if lost is .Some(sha) { fail lost_picture(sha) }
     let from = scope.letters.Sender { address: m.sender.clone(), name: (m.sender_name ?? "").clone() }
     let route = scope.letters.set_out("mailing.send", from, [
-        scope.letters.Going { id: one.letter, to: one.email.clone(), subject: subject_of(m.content, one.values) }
+        scope.letters.Going { id: one.letter, to: one.email.clone(), subject: subject_of(m.content, one.values, one.email)? }
         for one in copies
     ])?
     let weights = scope.letters.weights_of(pictures)?
@@ -263,7 +264,7 @@ priv fn drawn_for(goes: Goes, one: Copy) -> scope.letters.Page needs { scope.Vau
         html = goes.marks.links(one.letter, false, html).replace("</body>", "$seen</body>")
     }
     scope.letters.Page {
-        id: one.letter, to: one.email.clone(), subject: subject_of(goes.content, one.values),
+        id: one.letter, to: one.email.clone(), subject: made.subject,
         html: html.replace(out, one.way_out), text: made.text.replace(out, one.way_out), way_out: one.way_out.clone(),
     }
 }
