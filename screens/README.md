@@ -64,6 +64,8 @@ part.writer(mut v, t"Write a note", draft, sends)
 
 In `on`, `prose.kept(prose.drafted(text), prose.Kept {})` is the `body` and the `blocks` that the server gets. All that a hand does in it is data (`prose.Did`), and `part/prose_write.blood` says what becomes of the text. In a test `p.writes("Write a note", "Called\nand more")` types, `p.asks("Write a note", "deleteContentBackward")` is what a browser asks, and `p.holds` is what stands there.
 
+A text that is there already is `part.text_of(mut v, "note", r, t"Text")`, where `r` has its `body` and `blocks`. It is written in where it stands and saves itself when somebody rests, without a word to the page. What has not been saved lies in the browser, so it is there without a line, when the tab was closed and in another window. When a colleague has written in the same text, both are kept (`prose.merged`), and only where two wrote other words in the same place do both stand after each other. In a test `p.rests("Text")` is when somebody has not written for a second.
+
 The browser puts letters into a line by itself, since that is what an IME, a mended spelling and the keyboard of a phone need, and `host/writes.ts` tells what the line says afterwards. Before anything else, such as a new line or a paste, the browser is stopped and Blood does it. Where a browser does more than letters without asking, it is taken back. A line in which a word is being composed is not touched.
 
 ## A letter to many
