@@ -1,4 +1,5 @@
 // What the scripts that look at the screens have in common: a browser, a colleague who is signed in, and as many people as the real company has.
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium, type BrowserContext, type Page } from '../front/node_modules/playwright-core/index.mjs'
 
 export type { Page }
@@ -13,8 +14,28 @@ export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean
 export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { as = 'seller', width = 1440, touch = width < 1000, dark = false, sv = false }: How = {}): Promise<BrowserContext> => {
   const mine = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 900 }, hasTouch: touch, ...(engine !== 'firefox' && { isMobile: width < 500 }), colorScheme: dark ? 'dark' : 'light', timezoneId: 'Europe/Stockholm' })
   await mine.request.get(`${process.env.CONTROL}/in?pass=start-${as}&to=/`, { maxRedirects: 0 })
+  if (process.env.FELL) await hears(mine)
   if (sv) await mine.addInitScript(() => { if (!localStorage.getItem('scope.language')) localStorage.setItem('scope.language', 'sv') })
   return mine
+}
+
+/** With `FELL=1` all that the program is told is written down, and lies in `.look/` when it falls. Under the name `.look/fell.json` it is told again by `screens/try page/fell_tests.blood`, where Blood says which line it was. What does not fall there is the engine's: the WebKit of Playwright 1.54.2 computes wrongly once in a thousand beginnings. */
+const hears = async (mine: BrowserContext) => {
+  await mine.exposeFunction('fell', (told: string) => { mkdirSync(pictures, { recursive: true }); const file = `${pictures}/fell-${Date.now()}.json`; writeFileSync(file, told); console.log(`the program fell: ${file}`) })
+  await mine.addInitScript(() => {
+    const real = WebAssembly.instantiateStreaming, decoder = new TextDecoder()
+    WebAssembly.instantiateStreaming = async (from, imports) => {
+      const made = await real(from, imports), its = made.instance.exports as any, told: { what: string; body: string; now: number }[] = []
+      const text = (at: number, size: number) => decoder.decode(new Uint8Array(its.memory.buffer).slice(at, at + size))
+      const exports = { ...its,
+        screens_begin(at: number, size: number, now: number) { told.push({ what: '', body: text(at, size), now }); return its.screens_begin(at, size, now) },
+        screens_happened(app: bigint, at: number, size: number, body: number, long: number) {
+          told.push({ what: text(at, size), body: text(body, long), now: 0 })
+          try { return its.screens_happened(app, at, size, body, long) } catch (e) { void (globalThis as any).fell(JSON.stringify(told)); throw e }
+        } }
+      return { module: made.module, instance: { exports } }
+    }
+  })
 }
 
 /** Brings the invented company up to 1,261 people. */

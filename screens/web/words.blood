@@ -5,7 +5,7 @@ namespace web
 pub struct Words { pub key: str, pub holds: Vec<Hold> = [] }
 
 /// What a hole holds.
-pub enum Hold { Text(str), Number(i64), Day(std.time.Date), Moment(i64), Sum { amount: f64, currency: str }, Words(Words) }
+pub enum Hold { Text(str), Number(i64), Day(std.time.Date), Moment(i64), Sum { amount: str, currency: str }, Words(Words) }
 
 /// What can stand in `t"..."`.
 pub trait Told { fn told(x: Self) -> Hold; }
@@ -15,7 +15,7 @@ impl Told for i64 { fn told(x: Self) -> Hold { .Number(x) } }
 impl Told for Words { fn told(x: Self) -> Hold { .Words(x.clone()) } }
 impl Told for std.time.Date { fn told(x: Self) -> Hold { .Day(x) } }
 impl Told for Moment { fn told(x: Self) -> Hold { .Moment(x.ms) } }
-impl Told for scope.Money { fn told(x: Self) -> Hold { .Sum { amount: std.num.parse_f64(std.json.encode(x.amount)) ?? 0.0, currency: x.currency.clone() } } }
+impl Told for scope.Money { fn told(x: Self) -> Hold { .Sum { amount: std.json.encode(x.amount), currency: x.currency.clone() } } }
 
 /// A moment as the server writes it, in milliseconds since 1970.
 @derive(Copy, Eq)
@@ -74,8 +74,8 @@ priv fn Tongue.shown(t: Tongue, h: Hold) -> str {
         .Day(date) => t.day(date),
         .Moment(ms) => t.moment(ms),
         .Sum { amount, currency } => {
-            let whole = t.grouped((amount + (if amount < 0.0 { -0.5 } else { 0.5 })).to_i64())
-            if t.language == .Swedish { "$whole ${if currency == "SEK" { "kr" } else { currency.clone() }}" } else { "$currency $whole" }
+            let much = std.num.parse_f64(amount) ?? 0.0
+            t.sum("${(much + (if much < 0.0 { -0.5 } else { 0.5 })).to_i64()}", currency)
         },
     }
 }
@@ -89,6 +89,24 @@ priv fn Tongue.grouped(t: Tongue, n: i64) -> str {
         out.push(digits[i..i + 1])
     }
     out
+}
+
+/// A number as JSON has it, with all that it says after its point: `12,500.5` or `12 500,5`.
+pub fn Tongue.number(t: Tongue, number: str) -> str {
+    let two = number.split(".")
+    let whole = t.grouped(std.num.parse_i64(two[0]) ?? return number.clone())
+    let out = if number.starts_with("-") && !whole.starts_with("-") { "-$whole" } else { whole }
+    if two.len() < 2 { out } else { "$out${if t.language == .Swedish { "," } else { "." }}${two[1]}" }
+}
+/// A sum with its currency behind it, in either language: `12,500 kr`, `40 EUR`.
+pub fn Tongue.sum(t: Tongue, amount: str, currency: str) -> str { "${t.number(amount)}\u{a0}${if currency == "SEK" { "kr" } else { currency.clone() }}" }
+
+/// The moment in which it is so many minutes past midnight on a day, where somebody sits, as the server writes it.
+pub fn Tongue.at(t: Tongue, day: std.time.Date, minutes: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: (std.time.days_from_civil(day) * 86_400 + minutes * 60 - t.ahead) * 1_000_000_000 }) }
+/// The day and the time, `14:30`, of a moment.
+pub fn Tongue.clock(t: Tongue, of: Moment) -> (std.time.Date, str) {
+    let at = local(of.ms, t.ahead)
+    (at.date, "${two(at.time.hour.to_u64())}:${two(at.time.minute.to_u64())}")
 }
 
 /// The day that it is where somebody sits.
@@ -115,6 +133,6 @@ pub fn Tongue.day(t: Tongue, date: std.time.Date) -> str {
 /// A moment of today is its time, and any other is its day.
 priv fn Tongue.moment(t: Tongue, ms: i64) -> str {
     let at = local(ms, t.ahead)
-    if at.date == t.today() { "${two(at.time.hour.to_u64())}:${two(at.time.minute.to_u64())}" } else { t.day(at.date) }
+    if at.date == t.today() { t.clock(Moment { ms }).1 } else { t.day(at.date) }
 }
 priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }

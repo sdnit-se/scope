@@ -20,7 +20,7 @@ pub enum Set {
     /// What stands in a field, and what it says while nothing does.
     Value(str), Hint(Words),
     Press(Act), Type(Act),
-    /// The keyboard comes to it or to something in it, and leaves.
+    /// The keyboard comes to it or to something in it, and leaves all of it.
     Enter(Act), Leave(Act),
     /// A right click, a long press and the menu key alike.
     Menu(Act),
@@ -30,6 +30,8 @@ pub enum Set {
     Keys(str, Act),
     /// Shown over the page beside what stands before it, until somebody presses elsewhere or on Escape. Then this is done.
     Popup(Act),
+    /// Shown over the page in the same way, for as long as it is drawn.
+    Floats,
     /// Can be dragged. It is written `web.drags(list: ..)`.
     Drag(Box<Drag>),
     /// Goes along when that one is dragged, as the cells of a column do.
@@ -104,6 +106,8 @@ pub struct View {
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
     pub kinds: Vec<scope.Kind> = [], pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
+    /// The `.Name` of what has the keyboard, and of what Tab goes to from what is being drawn, where that is not the next thing on the page.
+    pub has: str = "", pub next: str = "",
     /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600.
     pub row: u64 = 36, pub touch: bool = false, pub narrow: bool = false,
     /// The looks that the browser has, and those that it has to get.
@@ -312,9 +316,10 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
             v.hears(node, .Keys, act, mut hears, said, keys)
         },
         .Popup(act) => {
-            v.attr("popover", "auto")
+            if !v.still { v.attr("popover", "auto") }
             v.hears(node, .Shut, act, mut hears, "shut")
         },
+        .Floats => { if !v.still { v.attr("popover", "manual") } },
         .List(name) => v.attr("data-list", name),
         .Rides { list, key } => {
             v.attr("data-rides", "$list $key")

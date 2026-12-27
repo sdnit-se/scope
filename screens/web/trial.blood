@@ -13,7 +13,7 @@ pub struct Trial {
     /// Every call that was sent, the last one last.
     pub sent: Vec<str> = [],
     pub kept: Map<str, str> = Map.new(),
-    says_no: str = "",
+    says_no: str = "", says_code: str = "",
     pub now: f64 = 1_798_372_800_000.0,
     pub pushed: u64 = 0,
     /// The kinds of the server with their fields, once it is asked to fit them.
@@ -104,7 +104,24 @@ struct Sent_ { steps: Vec<OneStep> }
 @derive(std.Json)
 struct OneStep { @std.Json(rename: "do") name: str, @std.Json(rename: "with") input: OneInput }
 @derive(std.Json)
-struct OneInput { kind: str = "", fields: Vec<str> = [], order: Vec<str> = [] }
+struct OneInput { kind: str = "", fields: Vec<str> = [], order: Vec<str> = [], changes: Vec<OneChange> = [] }
+@derive(std.Json)
+struct OneChange { kind: str, id: str = "", make: bool = false, set: std.json.Value = .Null }
+
+/// What was written stands in the lists from then on. A link does not, since only its id is written and a list has its name too.
+priv fn Trial.keeps(mut t: Trial, c: OneChange) {
+    let .Some(rows) = t.has.lookup(c.kind) else { return }
+    let .Object { keys, values } = c.set else { return }
+    let set: str = "{"
+    for i in 0..keys.len() {
+        let value = std.json.encode(values.get(i))
+        if (try scope.Id.parse(value.replace("\"", ""))).is_ok() { continue }
+        set.push("${if set.len() == 1 { "" } else { "," }}${std.json.encode(keys.get(i))}:$value")
+    }
+    set.push("}")
+    let all: Vec<Record> = std.json.decode(rows) ?? return
+    t.has.insert(c.kind.clone(), "[${std.text.join([if one.id == c.id { merged(set, one.raw) } else { one.raw.clone() } for one in all], ",")}]")
+}
 
 /// Lets the server answer all that was asked, and what is asked because of that.
 pub fn Trial.settles(mut t: Trial) {
@@ -112,11 +129,12 @@ pub fn Trial.settles(mut t: Trial) {
         let all = std.mem.take(mut t.fetches)
         for (id, body) in all {
             let steps = (std.json.decode<Sent_>(body) ?? Sent_ { steps: [] }).steps
-            if !t.says_no.is_empty() && steps.len() == 1 && steps[0].name != "find" {
-                let no = "{\"code\":\"moved\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}}"
-                t.happens(Happened { what: "came", text: id.clone(), status: 409 }, no)
+            if !t.says_no.is_empty() && steps.len() == 1 && steps[0].name is "change" | "undo" {
+                let no = "{\"code\":\"${t.says_code}\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}}"
+                t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
                 continue
             }
+            for one in steps { for c in one.input.changes { if !c.make { t.keeps(c) } } }
             let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(one.input.kind) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
             t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":[],\"later\":[]}")
         }
@@ -124,8 +142,11 @@ pub fn Trial.settles(mut t: Trial) {
 }
 /// The connection is away while these are sent.
 pub fn Trial.loses(mut t: Trial) { for (id, _) in std.mem.take(mut t.fetches) { t.happens(Happened { what: "came", text: id.clone() }) } }
-/// The next thing that is written is refused with this.
-pub fn Trial.refuses(mut t: Trial, sentence: str) { t.says_no = sentence.clone() }
+/// The next thing that is written is refused with this. `moved` is that a colleague was first.
+pub fn Trial.refuses(mut t: Trial, sentence: str, code: str = "invalid") {
+    t.says_no = sentence.clone()
+    t.says_code = code.clone()
+}
 /// A colleague has done something, and lists of this kind hold this from now on.
 pub fn Trial.becomes(mut t: Trial, kind: str, rows: str) {
     t.has.insert(kind.clone(), rows.clone())
@@ -184,6 +205,13 @@ pub fn Trial.types(mut t: Trial, name: str, text: str) needs { std.test.Asserts 
 pub fn Trial.leaves(mut t: Trial, name: str, text: str) needs { std.test.Asserts } {
     let node = t.the("leave", name)
     t.tells("leave", node, text, "")
+}
+/// The keyboard leaves the field that is called this, for something outside of what it stands in. What stands there now is `text`, or what stood there.
+pub fn Trial.leaves_(mut t: Trial, name: str, text: str) needs { std.test.Asserts } {
+    if !text.is_empty() && t.holds(name) != text { t.types(name, text) }
+    let at = t.the("type", name)
+    while at != NONE && !(t.app.drawn.attr(at, "on") ?? "").split(" ").contains("leave") { at = t.app.drawn.nodes[at].parent }
+    if at != NONE { t.tells("leave", at, "", "") }
 }
 pub fn Trial.keys(mut t: Trial, name: str, key: str, text: str = "") needs { std.test.Asserts } {
     let node = t.the("keys", name)

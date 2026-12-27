@@ -161,6 +161,8 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
     a.d.turn += 1
     a.d.now = w.now.to_i64()
     a.has_focus = w.focus
+    a.v.has = ""
+    if w.focus != 0 { for i in 0..a.drawn.nodes.len() { if a.drawn.nodes[i].dom == w.focus { a.v.has = a.drawn.nodes[i].name.clone() } } }
     if w.what is "press" | "type" | "go" | "back" { a.v.spare = SPARE }
     match w.what {
         "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "near" => a.meets(site, w, .Near), "keys" => a.meets(site, w, .Keys),
@@ -229,7 +231,9 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             } },
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
             .Focus(name) => a.focus = name.clone(),
-            .Write { kind, id, field, value, shown, from } => a.d.writes(kind, id, field, value, shown, from),
+            .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
+            .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
+            .Tells(said) => a.d.tell(said),
             .Open { what, text } => {
                 a.v.open = what.clone()
                 a.opened = a.d.turn
@@ -311,6 +315,7 @@ priv fn App.lends(mut a: App) {
 
 priv fn App.draws(mut a: App, site: Site) -> str {
     a.v.tongue.now = a.d.now
+    if !a.focus.is_empty() { a.v.has = a.focus.clone() }
     a.knows()
     let (asks, view, address) = (site.pages[a.page].asks, site.pages[a.page].view, site.pages[a.page].address)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
@@ -346,7 +351,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     std.mem.swap(mut a.drawn, mut a.v.tree)
     let turn = a.v.turn
     let many = a.v.slots.len() > 400
-    a.v.slots.retain({ _id, s => s.turn + 1 >= turn || !s.kept.is_empty() || s.stays && !many })
+    a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || s.stays && !many })
     // Whoever goes on typing in the same field has one step back from all of it.
     if now != a.address {
         a.out.push(.Go { to: now.clone(), push: !a.typed })

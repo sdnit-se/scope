@@ -13,7 +13,7 @@ const opens = async (address: string, how: How = {}) => {
   const mine = await colleague(browser, how)
   const page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
-  page.on('pageerror', (one) => bad.push(`error in ${address}: ${one.message} ${one.stack?.split('\n')[1] ?? ''}`))
+  page.on('pageerror', (one) => bad.push(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`))
   await page.goto(at + address)
   await page.waitForSelector(address === '/parts' ? 'h2' : '[role=row][tabindex]')
   return page
@@ -22,6 +22,11 @@ const heads = (page: Page) => page.$$eval('[role=columnheader] button', (all) =>
 const rows = (page: Page) => page.$$eval('[role=row][tabindex]', (all) => all.map((one) => one.querySelector('a')!.lastElementChild!.textContent))
 const tells = async (page: Page, what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { bad.push(`${what}: ${(e as Error).message.split('\n').slice(0, 3).join(' ')} at ${page.url()}`) } }
 const middle = async (page: Page, on: string) => { const box = (await page.locator(on).first().boundingBox())!; return { left: box.x, x: box.x + box.width / 2, y: box.y + box.height / 2 } }
+
+/** A field of the company that is open: what stands there, and the same with something else written in it. */
+const value = (page: Page, name: string) => page.locator('aside').getByRole('button', { name: new RegExp(`^${name}(:|$)`) })
+const holds = async (page: Page, name: string) => (await value(page, name).getAttribute('aria-label'))!.replace(`${name}: `, '')
+const written = async (page: Page, name: string, text: string) => { await value(page, name).click(); await page.getByRole('textbox', { name, exact: true }).fill(text) }
 
 /** What axe finds, with the rules of WCAG 2.2 AA. */
 const shelf = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/scope-axe/4.10.3`
@@ -111,10 +116,10 @@ const record = async () => {
   await tells(page, 'a company', async () => {
     await page.getByRole('link', { name: 'Havsbris Bygg AB' }).or(page.getByRole('link', { name: /Havsbris Trial/ })).first().click()
     await page.waitForSelector('aside article')
-    const address = page.url(), field = page.getByLabel('Name of the company'), was = await field.inputValue()
+    const address = page.url(), was = await holds(page, 'Name')
     await page.goBack(); is('back closes it', !(await page.$('aside')))
     await page.goForward(); await page.waitForSelector('aside'); is('and forward opens it', page.url() === address)
-    await field.fill(name); await page.keyboard.press('Enter')
+    await written(page, 'Name', name); await page.keyboard.press('Enter')
     is('a new name shows at once in the list', (await rows(page)).includes(name))
     await other.waitForFunction((name) => document.body.innerText.includes(name), name, { timeout: 5_000 })
     is('and at a colleague by itself', (await rows(other)).includes(name))
@@ -132,7 +137,7 @@ const record = async () => {
     if (cdp) await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 }); else await page.keyboard.insertText('にほ')
     await other.getByRole('link', { name: 'Havsbris Data AB' }).or(other.getByRole('link', { name: /Havsbris Later/ })).first().click()
     const theirs = `Havsbris Later ${Date.now() % 100_000}`
-    await other.getByLabel('Name of the company').fill(theirs); await other.keyboard.press('Enter')
+    await written(other, 'Name', theirs); await other.keyboard.press('Enter')
     await page.waitForFunction((name) => document.body.innerText.includes(name), theirs, { timeout: 5_000 })
     is('what comes in leaves a word alone that is being composed', (await text.inputValue()) === `${line.slice(0, -3)}にほ${line.slice(-3)}` && (await page.evaluate(() => (document.activeElement as HTMLTextAreaElement).selectionStart)) === line.length - 1)
     if (cdp) await cdp.send('Input.insertText', { text: '日本' }); else { await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace'); await page.keyboard.insertText('日本') }
@@ -183,15 +188,59 @@ const record = async () => {
   await Promise.all([page.context().close(), other.context().close()])
 }
 
+/** One value after the other, by mouse, by keyboard and by finger, and with a colleague in the same one. */
+const values = async () => {
+  const [page, other] = await Promise.all([opens('/customers?words=rimfrost'), opens('/customers?words=rimfrost', { as: 'colleague' })]), city = `Trialby ${Date.now() % 100_000}`
+  const active = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName)
+  await tells(page, 'a value', async () => {
+    for (const one of [page, other]) { await one.locator('[role=row] a').first().click(); await one.waitForSelector('aside article') }
+    const [was, below] = [(await value(page, 'City').boundingBox())!, (await value(page, 'Domain name').boundingBox())!]
+    await value(page, 'City').click()
+    const [field, now] = [(await page.getByRole('textbox', { name: 'City' }).boundingBox())!, (await value(page, 'Domain name').boundingBox())!]
+    is(`what is written in stands where the value stood, and nothing moves (${JSON.stringify([was, field])})`, was.x === field.x && was.y === field.y && was.height === field.height && below.y === now.y)
+    await page.getByRole('textbox', { name: 'City' }).fill(city); await page.locator('h1').click()
+    is('leaving saves it', (await holds(page, 'City')) === city)
+    await other.waitForFunction((city) => document.querySelector('aside')!.textContent!.includes(city), city, { timeout: 5_000 }); good++
+    // Both write in the same one.
+    await written(page, 'City', 'Mine'); await written(other, 'City', `${city} T`); await other.keyboard.press('Enter')
+    await page.waitForSelector('[role=alert]')
+    is('who writes sees that somebody else has', (await page.innerText('[role=alert]')).includes(`${city} T`) && (await page.getByRole('textbox', { name: 'City' }).inputValue()) === 'Mine')
+    await reads(page, 'a value that somebody else has changed')
+    await page.getByRole('button', { name: 'Keep theirs' }).click(); await page.waitForTimeout(150)
+    is('and can keep theirs', (await holds(page, 'City')) === `${city} T` && !(await page.$('[role=alert]')))
+    await written(page, 'City', 'Mine'); await written(other, 'City', city); await other.keyboard.press('Enter'); await page.waitForSelector('[role=alert]')
+    await page.getByRole('button', { name: 'Write mine' }).click(); await other.waitForFunction(() => document.querySelector('aside')!.textContent!.includes('Mine'), undefined, { timeout: 5_000 }); good++
+  })
+  await tells(page, 'a value by keyboard', async () => {
+    await value(page, 'City').focus(); await page.keyboard.press('Tab')
+    is(`Tab goes from one value to the next (${await active()})`, /^Account owner|^Domain/.test((await active())!))
+    await value(page, 'Account owner').focus(); await page.keyboard.type('ker'); await page.waitForSelector('[role=option]')
+    is(`letters begin to look for a colleague (${await page.getByRole('combobox').inputValue()})`, (await page.getByRole('combobox').inputValue()) === 'ker' && (await page.locator('[role=option]').allInnerTexts()).join().includes('Kerstin'))
+    await reads(page, 'a picker')
+    await page.keyboard.press('Escape'); await page.waitForTimeout(80)
+    is('Escape closes what one picks from and not the company', !(await page.$('[role=option]')) && !!(await page.$('aside')))
+    await value(page, 'Account owner').focus(); await page.keyboard.type('sig'); await page.waitForSelector('[role=option]'); await page.keyboard.press('Enter'); await page.waitForTimeout(80)
+    is(`Enter picks, and the keyboard is back on the value (${await active()})`, (await active()) === 'Account owner: Sigge Säljare')
+    await page.keyboard.press('Delete'); await page.waitForTimeout(400); is('Delete empties it', (await holds(page, 'Account owner')) === 'Account owner')
+    await page.keyboard.press('ControlOrMeta+z'); await page.waitForFunction(() => document.querySelector('aside [aria-label="Account owner: Sigge Säljare"]')).catch(() => {})
+    is(`and one key takes it back (${await holds(page, 'Account owner')})`, (await holds(page, 'Account owner')) === 'Sigge Säljare')
+    await value(page, 'Domain name').focus(); await page.keyboard.type('not one'); await page.keyboard.press('Enter'); await page.waitForSelector('aside [data-is~=wrong]')
+    is('what the server refuses stands there', (await holds(page, 'Domain name')) === 'not one')
+    await value(page, 'Domain name').click(); await page.waitForSelector('[role=alert]'); await page.keyboard.press('Escape'); await page.waitForTimeout(80)
+    is('until it is let be', !(await page.$('aside [data-is~=wrong]')) && !(await page.$('[role=alert]')))
+  })
+  await Promise.all([page.context().close(), other.context().close()])
+}
+
 /** What is half written stays with what it was written on, and nothing of it is lost. */
 const halves = async () => {
   const page = await opens('/customers?words=granlunda'), said: string[] = []
   page.on('request', (one) => { if (one.url().endsWith('/do')) said.push(one.postData() ?? '') })
   await tells(page, 'half written', async () => {
-    const names = page.locator('[role=row] a'), field = page.getByLabel('Name of the company')
-    await names.nth(1).click(); await page.waitForSelector('aside'); const first = await field.inputValue()
-    await names.nth(2).click(); await page.waitForFunction((was) => document.querySelector<HTMLInputElement>('aside input')!.value !== was, first); const second = await field.inputValue()
-    await field.click(); await page.keyboard.press('End'); await page.keyboard.type(' X')
+    const names = page.locator('[role=row] a'), field = page.getByRole('textbox', { name: 'Name', exact: true })
+    await names.nth(1).click(); await page.waitForSelector('aside article'); const first = await holds(page, 'Name')
+    await names.nth(2).click(); await page.waitForFunction((was) => document.querySelector('aside [data-is~=title]')!.textContent !== was, first); const second = await holds(page, 'Name')
+    await value(page, 'Name').click(); await page.keyboard.press('End'); await page.keyboard.type(' X')
     // The WebKit that is tried here takes back no letters at all: in a bare field without us it does nothing at Control, at Meta or when asked by name (`execCommand`). There it is only seen that we
     // leave the key to the browser, which is what it takes on a Mac.
     const left = page.evaluate(() => new Promise<boolean>((done) => addEventListener('keydown', (event) => { if (event.key === 'z') setTimeout(() => done(!event.defaultPrevented)) })))
@@ -199,7 +248,7 @@ const halves = async () => {
     await page.waitForTimeout(50)
     is(`the field takes back its own letters (${await field.inputValue()})`, (await left) && (engine === 'webkit' || (await field.inputValue()) !== `${second} X`) && !said.some((one) => one.includes('"undo"')))
     await field.fill(`${second} Y`); await page.goBack(); await page.waitForTimeout(100)
-    is('a name that is half typed does not come along to another company', (await field.inputValue()) === first)
+    is('a name that is half typed does not come along to another company', (await holds(page, 'Name')) === first)
     is('and is saved where it was typed', said.some((one) => one.includes(`"set":{"name":"${second} Y"},"from":{"name":"${second}"}`)))
     await page.locator('h1').click(); await page.waitForTimeout(200); await page.keyboard.press('ControlOrMeta+z'); await page.waitForTimeout(400)
     is('and outside of a field that key takes back what was saved', said.some((one) => one.includes('"undo"')) && (await rows(page)).includes(second))
@@ -235,6 +284,13 @@ const finger = async () => {
     await page.goBack(); await page.waitForSelector('text=Job title'); await page.waitForTimeout(120)
     is('whoever comes back finds the list where it was', Math.abs((await page.evaluate(() => document.querySelector('[role=grid]')!.scrollTop)) - 20_000) < 5)
     await page.getByRole('link', { name: 'Customers' }).tap(); await page.waitForSelector('[role=row] a')
+    // By finger the keyboard stays down until somebody asks for it.
+    await page.locator('[role=row] a').nth(3).tap(); await page.waitForSelector('aside article'); await value(page, 'Account owner').tap(); await page.waitForSelector('[role=option]')
+    is('a finger picks without the keyboard in the way', (await page.evaluate(() => document.activeElement?.tagName)) !== 'INPUT')
+    const names = await page.locator('[role=option]').allInnerTexts(), other = names.find((one) => one.includes('Kerstin'))!
+    await page.locator('[role=option]', { hasText: 'Kerstin' }).tap(); await page.waitForTimeout(80)
+    is(`and what is tapped is there (${names.length}, ${other})`, (await holds(page, 'Account owner')) === 'Kerstin Kollega')
+    await page.getByRole('button', { name: 'Close' }).tap(); await page.waitForTimeout(80)
     const row = await middle(page, '[role=row][tabindex]')
     await touch('touchStart', row.x, row.y); await page.waitForTimeout(700); await touch('touchEnd')
     is('a row that is held opens its menu, and that is seen', (await page.locator('[role=menuitem]').allTextContents()).join() === 'Move to trash' && (await page.locator('[role=menuitem]').isVisible()))
@@ -271,9 +327,13 @@ const first = await colleague(browser)
 await crowd(first)
 await first.close()
 const began = performance.now()
-const all = [desk, record, halves, narrow, () => looks(false), () => looks(true)]
+const light = () => looks(false), dark = () => looks(true)
+// `play.ts halves halves` is that part alone, twice.
+const named = Object.entries({ desk, record, values, halves, narrow, light, dark, finger }), only = process.argv.slice(2)
+const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
-if (engine === 'chromium') await Promise.all([...all, finger].map((one) => one())); else for (const one of all) await one()
+const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))
+if (engine === 'chromium') await Promise.all(all.map(plays)); else for (const one of all) await plays(one)
 await browser.close()
 console.log(`${engine}: ${good} held, ${bad.length} did not, in ${Math.round((performance.now() - began) / 1000)} s\n${bad.join('\n')}`)
 process.exit(bad.length ? 1 : 0)

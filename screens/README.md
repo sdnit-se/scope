@@ -32,10 +32,20 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 - **`t"..."` is words of ours**, and `v.say` says them. A name from the database is a `str`, for `v.text`. One does not pass for the other. `t"$n [note|notes] by $day"` knows numbers, days, moments and sums. The Swedish stands in `sv.txt`, and a test says what lacks it.
 - **A state of its own** is `let open = v.own("open", false)`, asked for inside the part's element. `open.now` is what it is, `open.set(true)` something to give to a button. `v.kept("name", ..)` stays in the browser. One that is more than set, such as columns, has an `on` and is asked for with `v.part` (`part/table.blood`).
 - **What a button does is a value**: `web.say(Msg.Open { id })`, `web.go(address)`, `open.set(false).and(..)`. What is typed, picked or dropped comes where `web.TYPED` stands: `web.say(Msg.Rename { id, name: web.TYPED })`.
-- **What somebody writes is never lost.** A text is sent with `web.sends(draft, "", web.say(..))`: the field is free at once, this browser keeps the words until the server has them, and they stand there again with the reason when it says no. What goes along with it, such as a day, is `v.along(..)` and `web.sends_along(..)`. What is typed belongs to a record, so `part.panel` and `part.renamed` want its id. In a field Ctrl+Z is the field's.
+- **What somebody writes is never lost.** A text is sent with `web.sends(draft, "", web.say(..))`: the field is free at once, this browser keeps the words until the server has them, and they stand there again with the reason when it says no. What goes along with it, such as a day, is `v.along(..)` and `web.sends_along(..)`. What is typed belongs to a record, so `part.panel` and `part.value` want its id. In a field Ctrl+Z is the field's.
 - **Dragging, widening and menus** are set on an element (`web.drags`, `web.widens`, `.Menu`), and work by mouse, finger and keyboard.
 - Whatever takes a body is `@inline`, and calls it in one place.
 - `sorry_shown` puts it on the page `/parts`, by day and by night, at rest, under the pointer, pressed and with the keyboard.
+
+## A value
+
+`part.told(mut v, "company", "owner", r)` is one field of a record on a line, `part.title` the same over it, and `part.value(mut v, kind, field, r)` the value alone, wherever it stands. `r` is a `web.Record`, and `web.record_of(row)` makes one of a row. The field is taken as the server describes it, so one that a company has made itself is shown and changed without a line of ours, and the page says nothing in `on`.
+
+- Enter, Tab and leaving save. Escape lets it be. A letter begins, Delete empties, Ctrl+C copies. Each saving is told with a way back.
+- What cannot be taken stands there with why until somebody has written it anew or let it be, whether we said no (`many` is no number) or the server.
+- When a colleague has written there meanwhile, that is said before anything goes over it: keep theirs, or write mine.
+- What one may not write says why when it is pressed.
+- `part.said(v.tongue, field, json)` is the value as text, in the language of whoever reads.
 
 ## A page
 
@@ -53,8 +63,9 @@ Without a browser, in milliseconds. `page/customers_tests.blood` has them all.
 ```blood
 let p = web.trial(site, "/customers", [("company", companies())])
 p.press("Stenvik Energi")
-p.types("Name of the company", "Stenvik Kraft")
-p.keys("Name of the company", "Enter")
+p.press("Name: Stenvik Energi")
+p.types("Name", "Stenvik Kraft")
+p.keys("Name", "Enter")
 assert p.shows("Stenvik Kraft")
 p.refuses("Somebody was first.")
 p.settles()
@@ -76,6 +87,7 @@ assert p.shows("Stenvik Energi")
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.54.2` before it is Safari 26.0, `firefox@1.54.2` Firefox 140 |
+| `env FELL=1` before `play` | writes down all that the program is told when it falls, for `page/fell_tests.blood`, which tells it again and says where |
 | `./start company -- screens/measure.ts` | how quick it is with the processor at a quarter, and the first page over "Fast 4G" |
 
 For `see`, `play` and `measure`, `SCREENS_PORT=18777 screens/dev.ts still` stands in another window with what `make` has made.
