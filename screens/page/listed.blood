@@ -254,8 +254,9 @@ fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
     }
     let first: Option<web.Record> = if s.rows.at(at.open) is .Some(it) { .Some(it.to_owned()) } else { .None }
     // One that is open may stand in another list than this.
-    let whole: Option<web.Record> = if s.one.whole.at(at.open) is .Some(it) { .Some(it.to_owned()) } else { first.clone() }
-    let does = if whole is .Some(r) { part.can(k, on(s, at, lay, r)) } else { [] }
+    // Whether it lies in the trash is asked of the record and not of the list: once it is taken back it is one like any other, and is never offered to be erased.
+    let (whole, trashed): (Option<web.Record>, bool) = if s.one.whole.at(at.open) is .Some(it) { (.Some(it.to_owned()), false) } else if s.one.gone.at(at.open) is .Some(it) { (.Some(it.to_owned()), true) } else { (first.clone(), !at.trashed.is_empty()) }
+    let does = if whole is .Some(r) { part.can(k, part.On { trashed, ..on(s, at, lay, r) }) } else { [] }
     if s.one.whole.at(at.open).is_some() && at.trashed.is_empty() { does.push(list_csv(mut v, lay, s.tab(at, lay), own_columns(k), "one")) }
     w.calls = [it.clone() for it in does if it.sign == .Call]
     s.one.draws(w, first, [it.clone() for it in does if it.key != "Enter" && it.key != "X" && it.key != "N"], mut v)
