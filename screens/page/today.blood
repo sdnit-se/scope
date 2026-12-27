@@ -36,8 +36,8 @@ fn Today.queue(s: Today, at: TodayAt, box: scope.inbox.Contents, now: i64) -> Ve
     for item in box.items {
         if ordinary && s.older.includes(item, now) { continue }
         if item.kind == "reply" && s.team.held.by(item.id) is .Some(r) && r.recipient is .Some(to) {
-            let addressed = scope.inbox.Item { title: to.clone(), ..item.clone() }
-            if fits_today(addressed, at) || fits_today(item, at) { rows.push(addressed) }
+            let addressed = scope.inbox.Item { title: to.clone(), written: .Some(item.title.clone()), ..item.clone() }
+            if fits_today(addressed, at) { rows.push(addressed) }
         } else if fits_today(item, at) { rows.push(item.clone()) }
     }
     rows
@@ -321,6 +321,9 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
             v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(title) }
             // A conversation in the trash has no link to open. Its writer
             // can still read and dismiss what was held.
+            if i.kind == "reply" && i.written is .Some(subject) && !subject.is_empty() && subject != title {
+                v.el("span", part.STRONG, []) { v => v.text(subject.clone()) }
+            }
             if i.kind == "reply" && i.text is .Some(text) { v.el("p", part.PROSE, []) { v => v.text(text.clone()) } }
             if i.kind is "job" | "connection" | "click" | "submission" && !i.state.is_empty() {
                 v.el("span", part.PROSE, []) { v => v.text(v.tongue.word(i.state)) }
