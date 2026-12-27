@@ -89,13 +89,20 @@ priv fn without_marks(line: str) -> str {
         while digits < rest.len() && std.text.is_ascii_digit(rest.byte(digits)) { digits += 1 }
         if digits > 0 && digits + 1 < rest.len() && rest.byte(digits) is '.' | ')' && rest.byte(digits + 1) == ' ' { rest = rest[digits + 1..].clone() }
     }
-    let (out, at): (str, u64) = ("", 0)
+    let (out, at, slants): (str, u64, bool) = ("", 0, false)
     while at < rest.len() {
         let c = rest.byte(at)
         // An escaped mark is the mark itself.
-        if c == '\\' && at + 1 < rest.len() && "\\`*_{}[]()#+.!>|~-".contains(rest[at + 1..at + 2 + (if rest.byte(at + 1) < 128 { 0 } else { rest.len() - at - 2 })]) { out.push(rest[at + 1..at + 2]); at += 2; continue }
-        if rest[at..].starts_with("**") || rest[at..].starts_with("__") { at += 2; continue }
+        if c == '\\' && at + 1 < rest.len() && "\\`*_{}[]()#+.!<>|~&-".contains(rest[at + 1..at + 2 + (if rest.byte(at + 1) < 128 { 0 } else { rest.len() - at - 2 })]) { out.push(rest[at + 1..at + 2]); at += 2; continue }
+        if rest[at..].starts_with("**") || rest[at..].starts_with("__") || rest[at..].starts_with("~~") { at += 2; continue }
+        // Around words it slants them, and within one, as in `the_name`, it is a letter.
+        if c == '_' && (if slants { ends_word(rest, at) } else { (at == 0 || !in_word(rest.byte(at - 1))) && slants_from(rest, at) }) { slants = !slants; at += 1; continue }
         if c == '`' { at += 1; continue }
+        // A line under words has no sign of its own.
+        if rest[at..].starts_with("<u>") { at += 3; continue }
+        if rest[at..].starts_with("</u>") { at += 4; continue }
+        // Whom or what somebody has named stands there by that name.
+        if rest[at..].starts_with("[[record:") && (try rest.find_from("]]", at)).ok() is .Some(end) { let said = rest[at + 9..end].clone().splitn(":", 3); if said.len() == 3 { out.push(said[2]); at = end + 2; continue } }
         let open = if c == '!' && rest[at..].starts_with("![") { at + 1 } else { at }
         if rest.byte(open) == '[' && (try rest.find_from("](", open)).ok() is .Some(close) && (try rest.find_from(")", close)).ok() is .Some(end) && !rest[open + 1..close].contains("]") { out.push(rest[open + 1..close]); at = end + 1; continue }
         let next = at + 1
@@ -104,6 +111,16 @@ priv fn without_marks(line: str) -> str {
         at = next
     }
     out
+}
+
+priv fn in_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c >= 128 }
+priv fn ends_word(text: str, at: u64) -> bool { at > 0 && !(text.byte(at - 1) is ' ' | '\\') && (at + 1 == text.len() || !in_word(text.byte(at + 1))) }
+
+/// Whether another one ends what this one begins.
+priv fn slants_from(text: str, at: u64) -> bool {
+    if at + 1 < text.len() && text.byte(at + 1) == ' ' { return false }
+    for i in at + 2..text.len() { if text.byte(i) == '_' && ends_word(text, i) { return true } }
+    false
 }
 
 /// When what a link leads to happened, or nothing: a note when it was, or else when it was written, and a task when it was done. A mail that
