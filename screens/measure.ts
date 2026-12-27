@@ -80,6 +80,20 @@ const customers = async () => {
   await page.context().close()
 }
 
+const finds = async () => {
+  const page = await (await colleague(browser)).newPage()
+  await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); await slowed(page); await watches(page); await rests(page)
+  const opening: number[] = [], typing: number[] = []
+  for (const word of ['berg', 'stenvik', 'ada lind', 'umea', 'offer']) {
+    await page.keyboard.press('Control+k'); await page.waitForTimeout(500); opening.push(...(await taken(page)))
+    for (const letter of word) { await page.keyboard.press(letter === ' ' ? 'Space' : letter); await page.waitForTimeout(90) }
+    typing.push(...(await taken(page))); await page.keyboard.press('Escape'); await rests(page)
+  }
+  line('Ctrl K, until the line can be written in', opening)
+  line('a letter in the line, over all names', typing)
+  await page.context().close()
+}
+
 const visits = async () => {
   type Load = { page: number; seen: number; bytes: number; parts: string }
   const cold: Load[] = [], warm: Load[] = []
@@ -117,7 +131,7 @@ const visits = async () => {
 
 // One after the other, so that none of them slows another.
 let failed = false
-for (const one of release ? [visits] : [people, customers, visits]) await one().catch((e) => { failed = true; said.push(`${one.name}: ${(e as Error).message}`) })
+for (const one of release ? [visits] : [people, customers, finds, visits]) await one().catch((e) => { failed = true; said.push(`${one.name}: ${(e as Error).message}`) })
 await browser.close()
 console.log(said.join('\n'))
 process.exit(failed ? 1 : 0)

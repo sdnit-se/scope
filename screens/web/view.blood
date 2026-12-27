@@ -69,6 +69,9 @@ pub enum Track { Px(u64), Hug, Share(u64), Least(u64) }
 @derive(Copy, Eq, std.Json)
 pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Near, Pick, Reach }
 
+/// What somebody is at: records of a kind, where one of them opens on the page as it stands, with `TYPED` for its id, and where one goes when what is open is thrown away with them.
+pub struct About { pub kind: str = "", pub ids: Vec<str> = [], pub opens: str = "", pub leaves: str = "" }
+
 pub struct Deed { pub node: u32, pub on: On_, pub keys: str = "", pub act: Act }
 
 /// What parts have for themselves. One that is not drawn any more loses it, unless it is `kept`, which has a name and stays in this browser.
@@ -117,6 +120,8 @@ pub struct View {
     pub has: str = "", pub next: str = "",
     /// What a value in a row is called for `focus`: `cell ID owner`. The arrows go from there, and it stays with its record when others pass that.
     pub cell: str = "",
+    /// What is open or picked. A page says so while it is drawn, and what lies over it knows what is meant.
+    pub about: About = About {},
     /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600.
     pub row: u64 = 36, pub touch: bool = false, pub narrow: bool = false,
     /// How wide the page is, in steps of fifty pixels.
@@ -140,7 +145,7 @@ pub struct View {
     /// While parts are shown and not used, none of them takes the keyboard.
     pub still: bool = false,
     /// Where the page goes in what stands around it.
-    pub hole: u32 = NONE,
+    pub hole: u32 = NONE, over: u32 = NONE,
     priv at: u32 = NONE,
     priv counts: Vec<(u64, u64)> = [],
 }
@@ -220,6 +225,8 @@ pub fn View.begin(mut v: View) {
     v.counts.clear()
     v.turn += 1
     v.hole = NONE
+    v.over = NONE
+    v.about = About {}
     v.at = v.tree.add(Node { id: 1, own: 1, tag: "" })
 }
 
@@ -261,6 +268,15 @@ pub fn View.here(mut v: View) { v.hole = v.at }
 pub fn View.into_hole(mut v: View) {
     if v.hole != NONE { v.at = v.hole }
     v.counts.push((0, 0))
+}
+
+/// What lies over the page goes here, after all else that stands in the same element.
+pub fn View.over(mut v: View) { v.over = v.at }
+fn View.into_over(mut v: View) -> bool {
+    if v.over == NONE { return false }
+    v.at = v.over
+    v.counts.push((0, 0))
+    true
 }
 
 /// One with nothing in it, such as a field.
@@ -422,6 +438,21 @@ pub fn View.own<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
 
 /// One that stays in this browser, and is the same wherever it is asked for by this name.
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> { v.slot(mixed(7, name), name, first) }
+
+/// Whether this part is drawn for the first time, and not again. What is written then is written once: two tabs that write the same thing whenever they are drawn would wake each other for ever.
+pub fn View.is_new(mut v: View, name: str) -> bool {
+    let own = v.own(name, false)
+    if own.now { return false }
+    v.slots.insert(own.slot, Slot { value: "true", turn: v.turn })
+    true
+}
+/// Puts something in what is kept by this name, while the page is drawn. Say it once, with `is_new`.
+pub fn View.keeps<T: std.Json>(mut v: View, name: str, value: T) {
+    let slot = mixed(7, name)
+    let was = v.slots.lookup(slot) ?? Slot { value: "", kept: name.clone() }
+    v.slots.insert(slot, Slot { value: std.json.encode(value), turn: v.turn, ..was })
+    v.changed.push(slot)
+}
 
 /// One that goes along with a text that somebody writes, such as the day of a note: `v.along("day ..", draft, "")`. It stays for as long as there is a text, and begins anew when somebody comes to
 /// where none is.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Plays through the screens that `dev.ts` has standing, as people do, and says what did not go as it should: `./start company -- screens/play.ts`, some twenty seconds.
+// Plays through the screens that `dev.ts` has standing, as people do, and says what did not go as it should: `./start company -- screens/play.ts`, about a minute.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, readFileSync } from 'node:fs'
 import { at, colleague, crowd, ends_by, engine, pictures, starts, type How, type Page } from './stage.ts'
@@ -90,6 +90,35 @@ const reads = async (page: Page, where: string) => {
   const found = await page.evaluate(async () => ((await (globalThis as any).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] })).violations as { id: string; nodes: { html: string; failureSummary: string }[] }[]).map((one) => `${one.id} ×${one.nodes.length}: ${one.nodes[0]!.html.slice(0, 140)} ${one.nodes[0]!.failureSummary.split('\n')[1] ?? ''}`))
   for (const one of found) failed(`axe, ${where}: ${one}`)
   if (!found.length) good++
+}
+
+/** A time that is set on another day is the one that the clock shows then, wherever the browser stands. The server says which moment it became. */
+const clocks = async () => {
+  await Promise.all(['Europe/Stockholm', 'America/New_York'].map(async (zone) => {
+    const mine = await colleague(browser, { zone }), page = seen(await mine.newPage())
+    page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+    const does = async (name: string, input: object) => { const said = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
+    const id = crypto.randomUUID()
+    await tells(page, `a time in ${zone}`, async () => {
+      await does('change', { changes: [{ kind: 'task', id, make: true, set: { title: `Clock ${zone}` } }] })
+      await page.goto(`${at}/task/${id}?view=all`)
+      const due = value(page, 'Due date'), year = new Date().getUTCFullYear() + 1
+      for (const [day, moment] of [[`${year}-04-08`, '07:00'], [`${year}-11-08`, '08:00'], [`${year}-01-18`, '08:00']]) {
+        await due.click(); await page.getByRole('textbox', { name: /^A day/ }).fill(day!); await page.keyboard.press('Enter')
+        await page.getByRole('textbox', { name: /^Time/ }).fill('09:00')
+        await Promise.all([
+          page.waitForResponse((response) => response.url().endsWith('/do') && !!response.request().postData()?.includes('"due":') && !!response.request().postData()?.includes(id)),
+          page.getByRole('button', { name: 'Save', exact: true }).click(),
+        ])
+        const { rows } = await does('find', { kind: 'task', fields: ['due'], where: { field: 'id', is: id } })
+        is(`nine on ${day} is nine there (${rows[0].due}, seen from ${zone})`, rows[0].due?.startsWith(`${day}T${moment}`))
+        await due.click(); const shows = await page.getByRole('textbox', { name: /^Time/ }).inputValue(); await page.keyboard.press('Escape')
+        is(`and is shown as that (${shows}, seen from ${zone})`, shows === '09:00')
+      }
+    })
+    await does('change', { changes: [{ kind: 'task', id, trash: true }] })
+    await close(mine)
+  }))
 }
 
 const today = async () => {
@@ -419,6 +448,55 @@ const lists = async () => {
     is('and so it is in what a row has opened', await finds.isVisible() && new URL(page.url()).pathname === '/customers'); await page.keyboard.press('Escape')
   })
   await close(page.context())
+}
+
+/** Find or do: by the keyboard on a desk, and by a finger on an unfolded phone. */
+const line = async () => {
+  const page = await opens('/customers'), field = page.getByRole('combobox'), names = () => page.locator('#offers [role=row][id]').allInnerTexts(), here = () => new URL(page.url()).pathname
+  const active = () => page.evaluate(() => { const it = document.activeElement!, id = it.getAttribute('aria-activedescendant'); return id ? document.getElementById(id)!.innerText.split('\n')[0]! : it.tagName })
+  const finds = async (letters: string) => {
+    await page.keyboard.type(letters)
+    await page.locator('#offers [role=row][id]').filter({ hasText: letters }).first().waitFor()
+  }
+  await tells(page, 'the line', async () => {
+    const first = (await page.locator('[role=row] a').first().innerText()).split('\n').at(-1)!, half = first.slice(0, 5)
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await reads(page, 'the line before anything is written')
+    await finds(half)
+    is(`half a word finds a customer (${half}: ${(await names())[0]})`, (await names())[0]!.includes(half)); await reads(page, 'the line with what it has found')
+    const box = await page.locator('#offers').boundingBox(); for (let n = 0; n < 9; n++) await page.keyboard.press('ArrowDown')
+    const on = (await page.locator('#offers [aria-selected=true]').boundingBox())!
+    is('what the arrows have come to is seen', on.y >= box!.y - 1 && on.y + on.height <= box!.y + box!.height + 1)
+    await page.keyboard.press('Escape'); await gone(page, '#offers'); is('Escape closes it, and one is where one was', !(await page.$('#offers')) && here() === '/customers')
+    await page.keyboard.press('ControlOrMeta+k'); await finds(first); await page.keyboard.press('Tab'); await page.getByText('Set a date').first().waitFor(); await reads(page, 'what can be done with one')
+    is('Tab shows what can be done with it, and the keyboard stays', /^Write a note/.test(await active()))
+    await page.keyboard.type('set'); await page.keyboard.press('Enter'); await page.waitForSelector('[role=grid][aria-label=Days]'); await page.keyboard.press('Escape'); await gone(page, '[role=grid][aria-label=Days]')
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type('deals'); await page.keyboard.press('Enter'); await page.waitForURL((url) => url.pathname.endsWith('/deal'))
+    is('a place is gone to by its name', true); await page.waitForSelector('[role=row][tabindex]')
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await finds(first); await page.keyboard.press('Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/)
+    is('Enter opens what was found', true); await page.waitForFunction((name) => document.querySelector('aside,section')!.parentElement!.innerText.includes(name), first); await value(page, 'City').waitFor()
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.locator('#offers [role=row][id]').filter({ hasText: 'Move to trash' }).first().waitFor(); is('what is open can be worked with at once', (await names()).some((one) => one.startsWith('Move to trash'))); await page.keyboard.press('Escape'); await gone(page, '#offers')
+    // Somebody who is in the middle of a value has it saved, as when they leave it in any other way.
+    const city = `Linby ${Date.now() % 100_000}`; await written(page, 'City', city); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); is('Ctrl K in the middle of a value saves it', (await holds(page, 'City')) === city)
+    await page.keyboard.press('ControlOrMeta+k'); await gone(page, '#offers'); is('and the same key closes the line', !(await page.$('#offers')))
+    // Whoever looks something up in the middle of a note goes on where they were in it.
+    const note = page.getByRole('textbox', { name: 'Write a note' }); await note.click(); await page.keyboard.type('before after'); for (let n = 0; n < 5; n++) await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape'); await gone(page, '#offers'); await page.keyboard.type('and ')
+    is(`after the line one writes on where one was (${await note.inputValue()})`, (await note.inputValue()) === 'before and after'); await note.fill('')
+    const mail = `a${Date.now()}@example.test`; await page.goto(`${at}/people?columns=name,more_emails`); await page.locator('[role=row][tabindex]').nth(7).focus(); for (const key of ['ArrowRight', 'ArrowRight', 'Enter']) await page.keyboard.press(key)
+    await page.locator('[popover] textarea').waitFor(); await page.locator('[popover] textarea').fill(mail); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape')
+    is('and so is what stands in a box of several lines', await page.locator('[role=row]', { hasText: mail }).first().waitFor().then(() => true, () => false))
+    await page.locator('body').click({ position: { x: 2, y: 2 } }); await page.keyboard.press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); await reads(page, 'the page of keys')
+  })
+  await close(page.context())
+  const held = await opens('/customers', { width: 950 })
+  await tells(held, 'the line by a finger', async () => {
+    const press = (what: ReturnType<Page['locator']>) => engine === 'firefox' ? what.click() : what.tap()
+    await press(held.getByRole('button', { name: 'Find or do' })); await held.getByRole('combobox').waitFor(); await held.keyboard.type('bygg')
+    await press(held.locator('#offers').getByRole('button', { name: /^What to do with/ }).first()); await held.getByText('Set a date').first().waitFor(); await reads(held, 'what can be done, by a finger')
+    await press(held.getByRole('button', { name: 'Back' })); await held.getByText('Set a date').first().waitFor({ state: 'detached' }); is('and there is a way back', !(await held.getByText('Set a date').count()))
+    await press(held.getByRole('button', { name: 'Close', exact: true })); await gone(held, '#offers'); is('and a way out', !(await held.$('#offers')))
+  })
+  await close(held.context())
 }
 
 /** What is half written stays with what it was written on, and nothing of it is lost. */
@@ -960,10 +1038,12 @@ const light = () => looks(false), dark = () => looks(true)
 // Each on a line of its own, so that two who add one do not meet.
 const named = Object.entries({
   figures,
+  clocks,
   today,
   twice,
   desk,
   lists,
+  line,
   record,
   values,
   halves,
@@ -994,7 +1074,7 @@ const plays = ([name, one]: [string, () => Promise<unknown>]) => current.run({ n
 // Give the parts that can move a customer in the list their turns. Others can go beside them.
 // On a busy machine, twenty pages compiling the program together use up the time meant for the first row.
 if (engine === 'chromium' && !only.length) {
-  const customers = ['desk', 'lists', 'finger', 'record', 'values', 'halves', 'fallen', 'interrupted']
+  const customers = ['desk', 'lists', 'line', 'finger', 'record', 'values', 'halves', 'fallen', 'interrupted']
   const changes = all.filter(([name]) => customers.includes(name))
   // The rollout waits ten seconds for files to arrive, so give it a head start.
   const rest = all.filter(([name]) => !customers.includes(name)).sort(([a], [b]) => Number(b === 'rollout') - Number(a === 'rollout'))
