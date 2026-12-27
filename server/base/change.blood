@@ -343,7 +343,7 @@ priv fn named_now(kind: str, record: i64, name: str) needs { Db } fails { Refusa
 }
 
 /// The fields to set and their values in JSON, checked against the rights and against what each field holds.
-priv fn cleaned(w: Work, kind: Kind, ask: Change) -> Vec<(str, str)> needs { Db, Vault } fails { Refusal } {
+priv fn cleaned(w: Work, kind: Kind, ask: Change) -> Vec<(str, str)> needs { Db, Vault, Working } fails { Refusal } {
     let .Some(set) = ask.set else { return [] }
     let .Object { keys, values } = set else { fail Refusal.on("set", "`set` is an object of fields and values.") }
     let out: Vec<(str, str)> = []
@@ -356,6 +356,8 @@ priv fn cleaned(w: Work, kind: Kind, ask: Change) -> Vec<(str, str)> needs { Db,
         if field.holds is .Secret && value != "null" {
             // It is sealed to its place, so there has to be one place.
             let .Some(id) = ask.id else { fail Refusal.on(field.name, "${field.words} is set for one record at a time.") }
+            // Its line says only that there is one. Whoever has seen a letter has seen this one, and the seal of what is seen tells nobody what it is.
+            Working.stands_for("${kind.name}.${field.name}:$id $value")
             value = std.json.encode(Vault.seal(decoded(value)?, "${kind.name}.${field.name}:$id").sealed)
         }
         out.push((field.name.clone(), value))

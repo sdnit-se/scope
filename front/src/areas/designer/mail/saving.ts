@@ -173,7 +173,7 @@ export class Saving<Write, Answer extends { revision: number }> {
 
     if (code === 'unknown') return this.#stand({ is: 'gone', why: field === 'trashed_at' ? 'archived' : 'missing' });
 
-    if (code === 'moved' || (code === 'taken' && !newer)) return this.#stand({ is: 'conflict' });
+    if (code === 'moved' || (['taken', 'done'].includes(code) && !newer)) return this.#stand({ is: 'conflict' });
 
     this.#stand(newer ? { is: 'unsaved' } : { is: 'refused', why: outcome.message });
 

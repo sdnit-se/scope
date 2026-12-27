@@ -216,6 +216,16 @@ it('keeps what was typed while the server is away, says so, and sends the same c
   jest.useRealTimers();
 });
 
+it('takes what was done so long ago that its answer is gone for saved', async () => {
+  const call = jest.spyOn(scope, 'call').mockRejectedValue(
+    new Refused({ code: 'done', sentence: 'This has been done already.' }),
+  );
+  const { save } = open();
+  await act(async () => expect(await save({ name: 'Åkdon' })).toBe(true));
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('This has been done already.')).toBeNull();
+});
+
 it('sends what was typed when the session ended once they are in again', async () => {
   const me = { id: 'm1' } as CurrentWorkspaceMember;
   const call = jest.spyOn(scope, 'call').mockRejectedValue(out());

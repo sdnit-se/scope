@@ -8,7 +8,7 @@ import { type Made, making, useSorry, written } from '@/records/useSave';
 /** Whether it is the call that was used, and not a value of the record that another one has. */
 const isMade = (error: unknown) =>
   error instanceof Refused &&
-  error.refusal.code === 'taken' &&
+  ['taken', 'done'].includes(error.refusal.code) &&
   !error.refusal.field;
 
 /**
