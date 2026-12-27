@@ -1,0 +1,44 @@
+namespace part
+
+const FIELD: web.Look = web.look("field", [.High(.Control), .Pad(.None, .Small), .Round(.Medium), .Edge(.All, .Strong), .Back(.Page), .Shrink, .Wide(.Whole)])
+const FIELD_BOX: web.Look = web.look("field-box", [.Holds, .Wide(.Menu), .Shrink])
+pub struct Field { pub first: bool = false }
+
+/// What is written in it is the page's at every letter, as in a filter.
+pub fn field(mut v: web.View, label: web.Words, value: str, typed: web.Act, more: Field = Field {}) {
+    v.el("div", FIELD_BOX, []) { v => v.leaf("input", FIELD, [.Label(label.clone()), .Hint(label.clone()), .Value(value.clone()), .Type(typed.clone()), .Attr("autocomplete", "off"), .Attr("spellcheck", "false"), if more.first { .First } else { .None }]) }
+}
+
+const HEADING_FIELD: web.Look = web.look("heading-field", [
+    .High(.Control), .Pad(.None, .Tiny), .Round(.Small), .Type(.Title), .Weight(.Strong), .Wide(.Whole), .Shrink, .Hover([.Back(.Hover)]), .Focus([.Back(.Page)]),
+])
+
+/// A name that is changed where it stands. It is saved with Enter or when the keyboard leaves it, and Escape lets it be.
+pub fn renamed(mut v: web.View, label: web.Words, value: str, saves: web.Act) {
+    v.el("div", WHOLE, []) { v =>
+        let typed = v.own("typed", Option<str>.None)
+        let lets_be = typed.set(.None)
+        let shown = if typed.now is .Some(text) { text.clone() } else { value.clone() }
+        let done = if typed.now is .Some(text) && text != value && !text.trim().is_empty() { saves.with(text.trim()).and(lets_be.clone()) } else { lets_be.clone() }
+        v.leaf("input", HEADING_FIELD, [
+            .Label(label.clone()), .Value(shown.clone()), .Type(typed.set(.Some(web.TYPED))), .Leave(if typed.now is .None { web.nothing() } else { done.clone() }), .Keys("Enter", done), .Keys("Escape", lets_be),
+            .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
+        ])
+    }
+}
+const WHOLE: web.Look = web.look("whole", [.Grow])
+
+const TEXT: web.Look = web.look("text", [.Pad(.Small, .Small), .Round(.Medium), .Edge(.All, .Strong), .Back(.Page)])
+
+/// A longer text. What is half written stays in this browser under `draft` until it is sent.
+pub fn text(mut v: web.View, label: web.Words, draft: web.Own<str>, sends: web.Act) {
+    v.leaf("textarea", TEXT, [.Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.clone()), .Type(draft.set(web.TYPED)), .Keys("Mod+Enter", sends.clone())])
+}
+
+fn field_shown(mut v: web.View) {
+    field(mut v, t"Filter", "", web.say(web.TYPED))
+    field(mut v, t"Filter", "sten", web.say(web.TYPED))
+    renamed(mut v, t"Name", "Stenvik Energi", web.say(web.TYPED))
+    let draft = v.own("draft", "Half written")
+    text(mut v, t"Write a note", draft, web.nothing())
+}

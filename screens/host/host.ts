@@ -77,7 +77,7 @@ const does = (text: string) => {
       attribute(node, name, page[i + 3] as string); i += 4
       if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node)
     } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
-    else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, nodes.get(page[i + 3] as number) ?? null); if (!page[i + 3]) (nodes.get(page[i + 2] as number)!).appendChild; i += 4 }
+    else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, nodes.get(page[i + 3] as number) ?? null); i += 4 }
     else { away(nodes.get(dom)!); i += 2 }
   }
   for (const one of opened) if (one.isConnected) shows(one)
@@ -118,7 +118,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Focus') (nodes.get(one.node) as HTMLElement | undefined)?.focus()
   else if (one.do === 'Scroll') (nodes.get(one.node) as HTMLElement).scrollTop = one.top
   else if (one.do === 'Keep') localStorage.setItem(kept + one.name, one.value)
-  else document.documentElement.lang = one.is
+  else { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; void words(one.is).then((text) => tell({ what: 'words', key: one.is }, encoder.encode(text))) }
 }
 
 // ── Hands ──
@@ -140,14 +140,14 @@ addEventListener('pointerdown', () => { down = true }, true)
 addEventListener('pointerup', () => { down = false }, true); addEventListener('pointercancel', () => { down = false }, true)
 addEventListener('pointermove', () => { moved = performance.now() }, { capture: true, passive: true })
 root.addEventListener('click', (event) => {
-  if (hears_it(event, 'press')) { event.preventDefault(); return }
-  const link = (event.target as Element).closest('a[href]')
-  if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || (link as HTMLAnchorElement).origin !== location.origin) return
-  event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')! })
+  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]'), press = near(event.target, 'press')
+  if (link && (event.metaKey || event.ctrlKey || event.shiftKey || link.origin !== location.origin)) return
+  if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')! }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
 root.addEventListener('compositionstart', (event) => { composing = event.target as Node })
 root.addEventListener('compositionend', (event) => { composing = undefined; hears_it(event, 'type', { text: typed(event) }) })
 root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) }) })
+root.addEventListener('focusin', (event) => hears_it(event, 'enter'))
 root.addEventListener('focusout', (event) => { if ((event.target as Node).isConnected) hears_it(event, 'leave', { text: typed(event) }) })
 root.addEventListener('contextmenu', (event) => { if (hears_it(event, 'menu')) event.preventDefault() })
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)

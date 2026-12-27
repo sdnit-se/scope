@@ -19,7 +19,9 @@ pub enum Set {
     To(str),
     /// What stands in a field, and what it says while nothing does.
     Value(str), Hint(Words),
-    Press(Act), Type(Act), Leave(Act),
+    Press(Act), Type(Act),
+    /// The keyboard comes to it or to something in it, and leaves.
+    Enter(Act), Leave(Act),
     /// A right click, a long press and the menu key alike.
     Menu(Act),
     /// Keys, such as `Enter Mod+Enter ArrowDown`. The browser does nothing of its own with them.
@@ -36,8 +38,8 @@ pub enum Set {
     List(str),
     /// Scrolls, and is asked how far it has by `v.many`.
     Scroll,
-    /// The columns of a `.Grid`.
-    Tracks(Vec<Track>),
+    /// The columns of a `.Grid`, and how wide all of them are at least.
+    Tracks(Vec<Track>), Least(u64),
     /// The row with this number among `v.many`.
     At(u64),
     /// The keyboard goes there when it comes, and all its text is marked.
@@ -48,7 +50,7 @@ pub enum Set {
 pub enum Track { Px(u64), Hug, Share(u64), Rides { key: str, px: u64 } }
 
 @derive(Copy, Eq, std.Json)
-pub enum On_ { Press, Type, Leave, Menu, Keys, Shut, Drop, Widened, Scroll }
+pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll }
 
 pub struct Deed { pub node: u32, pub on: On_, pub keys: str = "", pub act: Act }
 
@@ -77,6 +79,8 @@ pub struct View {
     pub turn: u64 = 0,
     /// What is kept and has become something else while this was drawn, and what it was.
     pub changed: Vec<(u64, str)> = [],
+    /// While parts are shown and not used, none of them takes the keyboard.
+    pub still: bool = false,
     /// Where the page goes in what stands around it.
     pub hole: u32 = NONE,
     priv at: u32 = NONE,
@@ -222,6 +226,7 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         .Hint(words) => { let said = v.tongue.says(words); v.attr("placeholder", said) },
         .Press(act) => v.hears(node, .Press, act, mut hears, "press"),
         .Type(act) => v.hears(node, .Type, act, mut hears, "type"),
+        .Enter(act) => v.hears(node, .Enter, act, mut hears, "enter"),
         .Leave(act) => v.hears(node, .Leave, act, mut hears, "leave"),
         .Menu(act) => v.hears(node, .Menu, act, mut hears, "menu"),
         .Keys(keys, act) => v.hears(node, .Keys, act, mut hears, "keys:${keys.replace(" ", ",")}", keys),
@@ -260,8 +265,9 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
             }
             style.push(";")
         },
+        .Least(px) => style.push("min-width:${px}px;"),
         .At(i) => style.push("position:absolute;inset:${i * v.row}px 0 auto;height:${v.row}px;"),
-        .First => v.attr("autofocus", ""),
+        .First => { if !v.still { v.attr("autofocus", "") } },
     }
 }
 

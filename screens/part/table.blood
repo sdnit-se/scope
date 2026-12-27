@@ -1,0 +1,111 @@
+/// A list with columns that are sorted, widened and moved where they stand. How each colleague has it stays in their browser, under the name of the list.
+namespace part
+
+pub struct Column { pub key: str, pub words: web.Words, pub px: u64 = 140, pub sorts: bool = true }
+
+@derive(std.Json)
+pub struct Columns { pub order: Vec<str> = [], pub wide: Map<str, u64> = Map.new() }
+@derive(std.Json)
+pub enum Shift { Move { column: str, before: str, now: Vec<str> }, Widen { column: str, px: str } }
+impl web.On<Shift> for Columns {
+    fn on(mut s: Self, what: Shift) {
+        match what {
+            .Move { column, before, now } => {
+                s.order = []
+                for one in now {
+                    if one == before { s.order.push(column.clone()) }
+                    if one != column { s.order.push(one.clone()) }
+                }
+                if before.is_empty() { s.order.push(column.clone()) }
+            },
+            .Widen { column, px } => s.wide.insert(column.clone(), std.num.parse_u64(px) ?? 140),
+        }
+    }
+}
+/// The columns as somebody has them. One that is new to them stands last.
+fn arranged(columns: Vec<Column>, own: Columns) -> Vec<Column> {
+    let out: Vec<Column> = []
+    for name in own.order { for one in columns { if one.key == name { out.push(one.clone()) } } }
+    for one in columns { if !own.order.contains(one.key) { out.push(one.clone()) } }
+    for one in mut out { one.px = own.wide.lookup(one.key) ?? one.px }
+    out
+}
+
+pub struct Table {
+    /// What it is called where it is kept, and to whoever does not see it.
+    pub name: str, pub label: web.Words,
+    pub columns: Vec<Column>, pub count: u64,
+    /// `name` or `-name`, and where to go for another, with `TYPED` for that.
+    pub sort: str, pub sorts: web.Act,
+    pub chosen: Option<u64> = .None,
+}
+
+const LIST: web.Look = web.look("list", [.Grow, .Scrolls, .Holds])
+const HEADS: web.Look = web.look("heads", [.Grid(.None), .Sticks, .High(.Row), .Back(.Page), .Edge(.Bottom, .Faint), .Pad(.None, .Small), .Ink(.Muted)])
+const HEAD: web.Look = web.look("head", [.Holds, .Row(.None), .Shrink, .High(.Whole)])
+const SORT: web.Look = web.look("sort", [.Row(.Tiny), .Grow, .High(.Control), .Pad(.None, .Small), .Round(.Small), .Hand, .NoMarking, .OneLine, .Type(.Small), .Weight(.Medium), .StillUnderFinger, .Hover([.Back(.Hover), .Ink(.Text)])])
+const EDGE: web.Look = web.look("edge", [.Over(.Right), .Pad(.Small, .Tight), .Widens, .StillUnderFinger, .NoMarking, .Hover([.Back(.Pressed)]), .Focus([.Back(.Key)])])
+const EDGE_LINE: web.Look = web.look("edge-line", [.High(.Whole), .Edge(.Left, .Faint)])
+const LINE: web.Look = web.look("line", [.Grid(.None), .Pad(.None, .Small), .Edge(.Bottom, .Faint), .Hand, .Hover([.Back(.Quiet)]), .Is("chosen", [.Back(.Chosen), .Hover([.Back(.Chosen)])])])
+const CELL: web.Look = web.look("cell", [.Row(.None), .Pad(.None, .Small), .Shrink, .OneLine])
+
+/// `row` says what a row is and where it leads, and `cell` draws one of its columns by the key of that.
+@inline
+pub fn table(mut v: web.View, of: Table, row: u64 -> (str, str), cell: (mut web.View, u64, str) -> ()) {
+    v.el("div", LIST, [.Scroll, .List(of.name.clone()), .Role("grid"), .Label(of.label.clone()), .Aria("rowcount", "${of.count + 1}")]) { v =>
+        let columns = heads(mut v, of)
+        let at = v.own("at", 0u64)
+        let now = if at.now < of.count { at.now } else { 0 }
+        v.many(of.count, .Some(now)) { v, i =>
+            let (key, to) = row(i)
+            v.el("div", LINE, line(of, columns, at, now, i, key, to)) { v => for one in columns { v.el("div", CELL, [.Key(one.key.clone()), .Role("gridcell"), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v => cell(mut v, i, one.key) } } }
+        }
+    }
+}
+
+fn tracks(columns: Vec<Column>) -> Vec<web.Track> {
+    let out: Vec<web.Track> = [.Rides { key: one.key.clone(), px: one.px } for one in columns]
+    out.push(.Share(1))
+    out
+}
+fn wide(columns: Vec<Column>) -> u64 { columns.fold(16u64, { sum, one => sum + one.px }) }
+
+fn row_goes(at: web.Own<u64>, n: u64) -> web.Act { at.set(n).and(web.focus("row $n")) }
+/// What is set on a row. One row is in the way of the Tab key, and the arrows go from there.
+fn line(of: Table, columns: Vec<Column>, at: web.Own<u64>, now: u64, i: u64, key: str, to: str) -> Vec<web.Set> {
+    let is_chosen = of.chosen is .Some(c) && c == i
+    [
+        .At(i), .Key(key.clone()), .Role("row"), .Aria("rowindex", "${i + 2}"), .Aria("selected", "$is_chosen"), .IsIf("chosen", is_chosen), .Tracks(tracks(columns)), .Least(wide(columns)), .Attr("tabindex", if i == now { "0" } else { "-1" }), .Name("row $i"),
+        .Press(web.go(to)), .Keys("Enter", web.go(to)), if i == now { .None } else { .Enter(at.set(i)) }, if i + 1 < of.count { .Keys("ArrowDown", row_goes(at, i + 1)) } else { .None }, if i > 0 { .Keys("ArrowUp", row_goes(at, i - 1)) } else { .None },
+        .Keys("Home", row_goes(at, 0)), .Keys("End", row_goes(at, of.count - 1)),
+    ]
+}
+
+/// The headings, and the columns as they stand.
+fn heads(mut v: web.View, of: Table) -> Vec<Column> {
+    let own = v.part<Columns, Shift>("${of.name}.columns", true, Columns {})
+    let columns = arranged(of.columns, own.now)
+    let now = [one.key.clone() for one in columns]
+    v.el("div", HEADS, [.Role("row"), .Tracks(tracks(columns)), .Least(wide(columns))]) { v => for one in columns {
+        let (up, down) = (of.sort == one.key, of.sort == "-${one.key}")
+        let said = v.tongue.says(one.words)
+        v.el("div", HEAD, [.Key(one.key.clone()), .Role("columnheader"), .Aria("sort", if up { "ascending" } else if down { "descending" } else { "none" }), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v =>
+            v.el("button", SORT, [.Attr("type", "button"), .Press(if one.sorts { of.sorts.with(if up { "-${one.key}" } else { one.key.clone() }) } else { web.nothing() }), .Drag { list: of.name.clone(), key: one.key.clone(), called: said.clone(), drop: own.tell(Shift.Move { column: one.key.clone(), before: web.TYPED, now: now.clone() }) }]) { v =>
+                v.say(one.words)
+                icon(mut v, if up { .Up } else if down { .Down } else { .None })
+            }
+            v.el("div", EDGE, [.Widen { list: of.name.clone(), key: one.key.clone(), now: one.px, least: 60, most: 640, called: v.tongue.says(t"Width of $said"), done: own.tell(Shift.Widen { column: one.key.clone(), px: web.TYPED }) }]) { v => v.leaf("div", EDGE_LINE, []) }
+        }
+    } }
+    columns
+}
+
+const ROW_LINK: web.Look = web.look("row-link", [.OneLine, .Weight(.Medium)])
+/// The name of a row, which is a real link that can be opened in a tab of its own.
+pub fn row_link(mut v: web.View, to: str, name: str) { v.el("a", ROW_LINK, [.To(to.clone()), .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v => v.text(name) } }
+
+const TABLE_SHOWN: web.Look = web.look("table-shown", [.Wide(.Panel), .Row(.None), .Across(.Stretch), .Clips])
+fn table_shown(mut v: web.View) {
+    let list = Table { name: "shown", label: t"Customers", columns: [Column { key: "name", words: t"Name", px: 180 }, Column { key: "city", words: t"City" }], count: 3, sort: "name", sorts: web.nothing(), chosen: .Some(1) }
+    v.el("div", TABLE_SHOWN, [.Attr("style", "height:160px")]) { v => table(mut v, list, { i => ("$i", "/parts") }) { v, i, key => if key == "name" { row_link(mut v, "/parts", "Company $i") } else { v.text("Umeå") } } }
+}

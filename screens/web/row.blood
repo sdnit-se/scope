@@ -24,6 +24,10 @@ pub fn derive_row(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
 @derive(std.Json, Eq)
 pub struct Link { pub id: scope.Id, pub name: Option<str> = .None, pub kind: Option<str> = .None }
 
+/// The name of it, and what a field holds, or nothing where there is nothing.
+pub fn name_of(to: Option<Link>) -> str { if to is .Some(one) { or_empty(one.name) } else { "" } }
+pub fn or_empty(text: Option<str>) -> str { if text is .Some(it) { it.clone() } else { "" } }
+
 /// The answer to one question, which stays true by itself. A page keeps it in its state and says in `asks` what is asked.
 pub struct Asked<T> {
     pub rows: Vec<T>,
@@ -34,8 +38,10 @@ pub struct Asked<T> {
     priv ask: str,
     priv version: u64,
     priv turn: u64,
+    /// The last change of ours that is in the rows and not yet in the answer.
+    priv touched: u64,
 }
-pub fn Asked.none<T>() -> Asked<T> { Asked { rows: [], waits: true, sorry: "", ask: "", version: 0, turn: 0 } }
+pub fn Asked.none<T>() -> Asked<T> { Asked { rows: [], waits: true, sorry: "", ask: "", version: 0, turn: 0, touched: 0 } }
 /// It is not kept with the state, since the answers themselves are.
 impl<T> std.Json for Asked<T> {
     fn to_json(x: Self, mut out: [u8], mut at: u64) {
@@ -49,6 +55,8 @@ impl<T> std.Json for Asked<T> {
     }
     fn absent() -> Self fails { std.json.Bad } { Asked.none() }
 }
+/// Another number when the rows are others, for what is worked out from them.
+pub fn Asked.stamp<T>(a: Asked<T>) -> u64 { a.version * 1_000_000 + a.touched }
 pub fn Asked.by<T: Row>(a: Asked<T>, id: scope.Id) -> Option<view T> {
     let key = "$id"
     for i in 0..a.rows.len() { if Row.key(a.rows[i]) == key { return a.rows.get_view(i) } }

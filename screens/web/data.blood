@@ -97,9 +97,13 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
             return
         } }
         into.rows = found.rows
+        into.touched = 0
         since = 0
     }
-    for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.asked) { shows(p, mut into, ask) } }
+    for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.asked) {
+        shows(p, mut into, ask)
+        into.touched = p.turn
+    } }
     into.version = k.version
     into.turn = turn
     into.waits = false
@@ -107,14 +111,19 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
 @derive(std.Json)
 struct Rows<T> { rows: Vec<T> }
 
+/// The rows whose field leads to this record.
+pub fn is(field: str, id: scope.Id) -> scope.Where { scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: "$id" }) } }
+
 /// One value that is written, and how it shows until the server has it.
-pub struct Put { field: str, value: std.json.Value, shown: str, from: Option<std.json.Value> = .None }
+pub struct Put { field: str, value: std.json.Value, shown: str, from: Option<std.json.Value> = .None, sent: bool = true }
 pub fn put<T: std.Json>(field: str, value: T) -> Put {
     let shown = std.json.encode(value)
     Put { field: field.clone(), value: std.json.decode<std.json.Value>(shown) ?? .Null, shown }
 }
 /// To another record, which is shown by its name.
 pub fn put_link(field: str, to: Link) -> Put { Put { shown: std.json.encode(to), ..put(field, to.id) } }
+/// What the server works out by itself, as it will be.
+pub fn shows_as<T: std.Json>(field: str, value: T) -> Put { Put { sent: false, ..put(field, value) } }
 /// Refused when a colleague was first, so that nobody writes over what they have not seen.
 pub fn Put.from<T: std.Json>(move p: Put, was: T) -> Put { Put { from: .Some(std.json.decode<std.json.Value>(std.json.encode(was)) ?? .Null), ..p } }
 
@@ -123,7 +132,7 @@ pub struct Write { change: scope.Change, shown: Pending }
 priv fn write(kind: str, id: scope.Id, puts: Vec<Put>, make: bool) -> Write {
     let (set, from, shown): (Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>, str) = ([], [], "{")
     for one in puts {
-        set.push((one.field.clone(), one.value.clone()))
+        if one.sent { set.push((one.field.clone(), one.value.clone())) }
         if one.from is .Some(was) { from.push((one.field.clone(), was.clone())) }
         shown.push("${if shown.len() == 1 { "" } else { "," }}${std.json.encode(one.field)}:${one.shown}")
     }

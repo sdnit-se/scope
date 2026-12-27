@@ -1,0 +1,121 @@
+/// The companies, and the one that is open beside them.
+namespace page
+
+@derive(std.Json, web.Row)
+pub struct Company { pub id: scope.Id, pub name: Option<str>, pub customer: Option<str>, pub owner: Option<web.Link>, pub city: Option<str>, pub domain: Option<str>, pub latest: Option<str> }
+@derive(std.Json, web.Row)
+pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub at: Option<str> }
+
+@derive(std.Json)
+pub struct CustomersAt { pub open: str = "", pub words: str = "", pub sort: str = "name" }
+@derive(std.Json)
+pub struct Customers { companies: web.Asked<Company> = web.Asked.none(), shown: part.Shown = part.Shown.none(), notes: web.Asked<Note> = web.Asked.none() }
+@derive(std.Json)
+pub enum CustomersSaid { Filter(str), Rename { id: scope.Id, name: str }, Write { about: scope.Id, text: str, day: str }, Trash(scope.Id) }
+
+impl web.Page<CustomersAt, CustomersSaid> for Customers {
+    fn asks(mut s: Self, at: CustomersAt, mut d: web.Data) {
+        d.find(mut s.companies, scope.Find { kind: "company", limit: .Some(2_000) })
+        s.shown.picks(s.companies, at.sort, at.words, value_of, { c => "${c.name ?? ""} ${c.city ?? ""} ${c.domain ?? ""} ${web.name_of(c.owner)}" })
+        if s.open(at) is .Some(c) { d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(100), fits: .Some(web.is("about", c.id)) }) }
+    }
+
+    fn on(mut s: Self, mut at: CustomersAt, what: CustomersSaid, mut d: web.Data) {
+        match what {
+            .Filter(words) => at.words = words.clone(),
+            .Rename { id, name } => { if s.companies.by(id) is .Some(c) { d.change([web.set("company", id, [web.put("name", name).from(c.name)])], t"Renamed.") } },
+            .Write { about, text, day } => {
+                let note = d.fresh()
+                let puts: Vec<web.Put> = [web.put("body", text), web.shows_as("title", text.split("\n")[0])]
+                if !day.is_empty() { puts.push(web.put("happened", "${day}T12:00:00.000000Z")) }
+                d.change([web.make("note", note, puts).beside("about", about), web.make("about", d.fresh(), [web.put("item", note), web.put("target", about)])], t"Note written.")
+            },
+            .Trash(id) => {
+                d.change([web.trash("company", id)], t"Thrown away.")
+                at.open = ""
+            },
+        }
+    }
+
+    fn view(s: Self, at: CustomersAt, mut v: web.View) {
+        part.beside(mut v) { v =>
+            part.pane(mut v, t"Customers", s.shown.rows.len(), at.words, web.say(CustomersSaid.Filter(web.TYPED))) { v =>
+                if s.companies.waits { part.empty(mut v, if s.companies.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.companies.sorry.clone() } }) }
+                part.table(mut v, s.list(at), { i => s.row(at, i) }) { v, i, key => cell(mut v, s.companies.rows[s.shown.rows[i]], s.row(at, i).1, key) }
+            }
+            if s.open(at) is .Some(c) { opened(mut v, s, at, c) }
+        }
+    }
+}
+
+fn Customers.open(s: Customers, at: CustomersAt) -> Option<view Company> { s.companies.by(scope.Id.parse(at.open) catch { _ => return .None }) }
+fn Customers.row(s: Customers, at: CustomersAt, i: u64) -> (str, str) {
+    let id = "${s.companies.rows[s.shown.rows[i]].id}"
+    (id.clone(), web.to("customers", CustomersAt { open: id, ..at.clone() }))
+}
+fn Customers.list(s: Customers, at: CustomersAt) -> part.Table {
+    let chosen: Option<u64> = .None
+    if s.open(at) is .Some(c) { for i in 0..s.shown.rows.len() { if s.companies.rows[s.shown.rows[i]].id == c.id { chosen = .Some(i) } } }
+    part.Table {
+        name: "customers", label: t"Customers", count: s.shown.rows.len(), chosen, sort: at.sort.clone(), sorts: web.go(web.to("customers", CustomersAt { sort: web.TYPED, ..at.clone() })),
+        columns: [
+            part.Column { key: "name", words: t"Name", px: 240 }, part.Column { key: "customer", words: t"Relation", px: 150 }, part.Column { key: "owner", words: t"Owner", px: 170 },
+            part.Column { key: "city", words: t"City", px: 120 }, part.Column { key: "latest", words: t"Latest activity", px: 130 },
+        ],
+    }
+}
+
+fn value_of(c: Company, field: str) -> str {
+    match field { "customer" => web.or_empty(c.customer), "owner" => web.name_of(c.owner), "city" => web.or_empty(c.city), "latest" => web.or_empty(c.latest), _ => web.or_empty(c.name) }
+}
+fn cell(mut v: web.View, c: Company, to: str, key: str) {
+    match key {
+        "customer" => relation(mut v, c.customer), "owner" => { if c.owner is .Some(o) { part.person(mut v, o.name ?? "") } },
+        "latest" => { if web.moment(c.latest ?? "") is .Some(when) { v.say(t"$when") } },
+        "name" => part.row_link(mut v, to, c.name ?? ""), _ => v.text(value_of(c, key)),
+    }
+}
+fn relation(mut v: web.View, is: Option<str>) {
+    match is ?? "" { "current" => part.tag(mut v, t"Current customer", .Good), "desired" => part.tag(mut v, t"Desired customer", .Warn), "former" => part.tag(mut v, t"Former customer"), _ => () }
+}
+
+fn opened(mut v: web.View, s: Customers, at: CustomersAt, c: Company) {
+    let shuts = web.to("customers", CustomersAt { open: "", ..at.clone() })
+    part.panel(mut v, c.name ?? "", shuts) { v =>
+        part.bar(mut v) { v =>
+            part.renamed(mut v, t"Name of the company", c.name ?? "", web.say(CustomersSaid.Rename { id: c.id, name: web.TYPED }))
+            part.menu(mut v, t"More", [part.Item { words: t"Throw away", bad: true, act: web.say(CustomersSaid.Trash(c.id)) }])
+            part.button(mut v, t"Close", web.go(shuts), icon: .Cross, bare: true)
+        }
+        part.facts(mut v) { v =>
+            relation(mut v, c.customer)
+            if c.owner is .Some(o) { part.person(mut v, o.name ?? "") }
+            if c.city is .Some(city) { v.el("span", web.PLAIN, []) { v => v.text(city) } }
+        }
+        composer(mut v, c)
+        for one in s.notes.rows { note(mut v, one) }
+        if s.notes.rows.is_empty() && !s.notes.waits { part.empty(mut v, t"Nothing has been written here yet.") }
+    }
+}
+
+fn composer(mut v: web.View, c: Company) {
+    v.el("section", part.CARD, [.Key("write ${c.id}"), .Label(t"Write a note")]) { v =>
+        let (draft, day) = (v.kept("note ${c.id}", ""), v.own("day", ""))
+        let sends = if draft.now.trim().is_empty() { web.nothing() } else { web.say(CustomersSaid.Write { about: c.id, text: draft.now.trim(), day: day.now.clone() }).and(draft.set("")).and(day.set("")) }
+        part.text(mut v, t"Write a note", draft, sends)
+        part.bar(mut v) { v =>
+            part.date(mut v, t"When", .Some(web.day(day.now) ?? v.tongue.today()), day.set(web.TYPED))
+            part.button(mut v, t"Write", sends, kind: .Main, off: draft.now.trim().is_empty())
+        }
+    }
+}
+
+fn note(mut v: web.View, n: Note) {
+    v.el("article", part.CARD, [.Key("${n.id}")]) { v =>
+        part.bar(mut v) { v =>
+            v.el("h3", part.STRONG, []) { v => v.text(n.title ?? "") }
+            if web.moment(n.at ?? "") is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
+        }
+        if n.body is .Some(body) && body != (n.title ?? "") { v.el("p", part.PROSE, []) { v => v.text(body) } }
+    }
+}

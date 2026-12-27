@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Makes the screens: `screens/make` the way that people get them, in `screens/dist`, and `screens/make quick` in two seconds, larger. A list of all parts is written first, for the
+# page that shows them.
+set -euo pipefail; cd "$(dirname "$0")"
+{ echo "/// Written by \`screens/make\`: every function in \`part/\` whose name ends with \`_shown\`."; echo "namespace page"; echo; echo "fn every_part(mut v: web.View) {"
+  grep -rhoP '^fn \K\w+(?=_shown\(mut v: web\.View\))' part | sort | sed 's/.*/    sample(mut v, "&", { mut v => part.&_shown(mut v) })/'; echo "}"; } > .every
+cmp -s .every page/every.blood || cp .every page/every.blood; rm .every
+[ "${1:-}" != list ] || exit 0
+mkdir -p dist; how=(--opt z --lto full); [ "${1:-}" != quick ] || how=(--dev)
+(cd .. && BLOOD_DB=$(./try stores)/screens-build blood build screens --emit cdylib --target wasm32-unknown-unknown "${how[@]}" -o screens/dist/next.wasm)
+[ "${1:-}" = quick ] || wasm-opt -Oz --all-features --strip-debug --strip-producers dist/next.wasm -o dist/next.wasm
+mv dist/next.wasm dist/screens.wasm; mkdir -p dist/words; cp sv.txt dist/words/; cp host/inter.woff2 dist/
+bun build host/begin.ts --minify --target browser --outfile dist/host.js > /dev/null
+bun -e 'const [page, script] = await Promise.all(["host/index.html", "dist/host.js"].map((one) => Bun.file(one).text())); await Bun.write("dist/index.html", page.replace("/*host*/", () => script.replaceAll("</script", "<\\/script")))'
