@@ -10,7 +10,7 @@ export const started = async (at: string, { port = 0, keeps, secrets = {}, says 
   // The runtime here knows of no EU.
   delete env.JURISDICTION
   for (const [name, value] of Object.entries(secrets)) env[name] = { type: "text", value }
-  const modules = Object.fromEntries(Object.keys(manifest.modules).map((name) => { const { type } = manifest.modules[name], file = readFileSync(`${one}/bundle/${name}`); return [name, { type, contents: type === "wasm" ? file : `${file}` }] }))
+  const modules = Object.fromEntries(Object.keys(manifest.modules).map((name) => { const { type } = manifest.modules[name], file = readFileSync(`${one}/bundle/${name}`); return [name, { type, contents: type === "wasm" || type === "data" ? file : `${file}` }] }))
   const it = new Miniflare({
     host: "127.0.0.1", port, telemetry: { enabled: false }, ...(keeps && { resourcePersistencePath: keeps }),
     log: new (class extends Log { override log(line: string) { says(`${line}\n`) } })(LogLevel.INFO), handleStructuredLogs: ({ message }) => says(`${message}\n`),

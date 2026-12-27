@@ -1,6 +1,7 @@
 // What stands before the company's object: the Worker that everybody meets first, in whichever city they are. It keeps nothing and knows nobody. It takes a
 // body whole before the object hears of it, so that a slow line costs the object nothing, it pours files between a browser and R2, which the object
 // has said yes to but never holds, and it turns away whoever asks for too much. Files of the front end do not come this way at all.
+import { brotliDecompressSync } from "node:zlib"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { listed } from "./near.js"
 import PATHS from "./paths.js"
@@ -50,7 +51,8 @@ const met = async (request, env, ctx) => {
   if (/^\/hands(\/|$)/.test(url.pathname)) return by_hand(url, request, env, ctx)
   // Nobody meets a company that is on its way here, or back in time.
   if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, blood: env.BLOOD, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : waits(request)
-  const ours = PATHS.some((one) => (one.endsWith("*") ? url.pathname.startsWith(one.slice(0, -1)) : url.pathname === one))
+  const next = url.pathname.startsWith("/next/")
+  const ours = next || PATHS.some((one) => (one.endsWith("*") ? url.pathname.startsWith(one.slice(0, -1)) : url.pathname === one))
   // An address of the screens has no dot in its last part, and the page finds out what to show.
   if (!ours && !url.pathname.split("/").pop().includes(".")) return env.ASSETS.fetch(new Request(new URL("/", url), request))
   // In a trial the files of the front end come this way too, or anybody would get them.
@@ -81,6 +83,18 @@ const met = async (request, env, ctx) => {
   if (body === false) return no(413, "invalid", "That is more than Scope takes at once.")
   const answer = await asked(env, ctx, { ...ask, body }, ["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
   await heard(who, place, answer, env, url.pathname.startsWith("/file/"))
+  if (next) {
+    const file = answer.headers.get("x-scope-next")
+    if (answer.ok && file) {
+      const packed = await import(`./next-${file.replace("/", "-")}.bin`).then((m) => m.default, () => null)
+      if (!packed) return missing(url, request, env)
+      const headers = dressed(answer, null).headers
+      const br = request.headers.get("accept-encoding")?.split(",").some((one) => one.trim() === "br")
+      if (br) headers.set("content-encoding", "br")
+      return new Response(request.method === "HEAD" ? null : br ? packed : brotliDecompressSync(packed), { headers, encodeBody: "manual" })
+    }
+    if (answer.status === 404) return url.pathname.split("/").pop().includes(".") ? missing(url, request, env) : env.ASSETS.fetch(new Request(new URL("/", url), request))
+  }
   if (env.GATE && answer.status === 404 && url.pathname === "/do") return not_yet(answer)
   return request.method === "HEAD" ? measured(answer) : dressed(answer, await poured(answer, env, ctx))
 }
@@ -88,7 +102,7 @@ const met = async (request, env, ctx) => {
 /** The sessions and keys that the object has let in lately, and until when an address is a stranger's that has come with too many that it has not. */
 const taken_lately = new Set(), refused = new Map()
 /** What somebody shows who asks for what is not for everybody. Elsewhere it does not matter what they carry, and there they are a stranger like any other. */
-const carried = (request, { pathname }) => (/^\/(do|mcp|live|scope\.ts|file\/.*|assets\/.*)$/.test(pathname) ? request.headers.get("authorization") ?? /(?:^|; )(?:__Host-)?twenty-session=([^;]+)/.exec(request.headers.get("cookie"))?.[1] : undefined)
+const carried = (request, { pathname }) => (/^\/(do|mcp|live|scope\.ts|file\/.*|assets\/.*|next\/.*)$/.test(pathname) ? request.headers.get("authorization") ?? /(?:^|; )(?:__Host-)?twenty-session=([^;]+)/.exec(request.headers.get("cookie"))?.[1] : undefined)
 /** Anybody can write a key that is none, and to find that out costs the object as much as an answer. So those count as a stranger's. A `file` says only that it is not there. */
 const heard = async (who, place, answer, env, file = false) => {
   if (who === undefined) return answer
