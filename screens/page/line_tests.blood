@@ -87,6 +87,9 @@ test "a day is picked without leaving the line" {
     assert p.sent.any({ one => one.contains("\"title\":\"Stenvik Energi\"") && one.contains("\"due\":\"2026-12-28T09:00\"") }) && !p.shows("Set a date")
 }
 
+/// Under which name this browser keeps what the colleague who sits here has opened.
+const MINE: str = "lately 00000000-0000-4000-8000-0000000000ff"
+
 test "the line acts on the record by itself, even when others were picked in the list" {
     let p = a_line()
     for id in [A, C] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
@@ -123,16 +126,18 @@ test "Open beside from a full record returns to the same list" {
     assert p.address() == "/customers/$B?view=all" && p.shows("Öberg Data")
 }
 
-test "what is open or picked stands first before anything is written, and what was opened lately" {
+test "before anything is written there is what one had open just now, then what can be done with what is open, and what can be made" {
     let p = a_line("/customers/$B?view=all")
     p.hits("Mod+k")
     p.settles()
-    assert in_order(p, ["Stenvik Energi", "Write a note", "Move to trash", "Make", "New customer", "Go to", "Today"])
-    // What is open is not told once more among what was opened lately.
+    // The places stand at the side already.
+    assert in_order(p, ["Stenvik Energi", "Write a note", "Move to trash", "Make", "New customer"]) && !p.shows("Recent") && !p.shows("Go to")
     p.press("Öberg Data")
+    p.settles()
     p.hits("Mod+k")
     p.settles()
-    assert in_order(p, ["Recent", "Stenvik Energi", "Öberg Data", "Write a note"])
+    // What is open is not told once more.
+    assert in_order(p, ["Recent", "Stenvik Energi", "Öberg Data", "Write a note", "Make"])
     let picked = a_line()
     for id in [A, B] { picked.happens(web.Happened { what: "pick", node: picked.node_of("grid"), text: id.clone() }) }
     looks_for(mut picked, "trash")
@@ -141,11 +146,64 @@ test "what is open or picked stands first before anything is written, and what w
     assert picked.sent.any({ one => one.contains("\"id\":\"$A\",\"make\":false,\"trash\":true") && one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") })
 }
 
-test "a name that nobody has can be made, and a place is gone to" {
+test "what one had open is kept by its id and for oneself, and is called what the server says, if it still gives it" {
+    let gone = "00000000-0000-4000-8000-0000000000dd"
+    let mine = "[{\"kind\":\"company\",\"id\":\"$gone\"},{\"kind\":\"company\",\"id\":\"$B\"}]"
+    // There were names here once, and somebody else has sat at this computer.
+    let p = a_line("/note", "[]", [(MINE, mine), ("lately", "[{\"id\":\"$gone\",\"name\":\"Erased Person\",\"kind\":\"person\"}]"), ("lately $C", "[{\"kind\":\"company\",\"id\":\"$C\"}]")])
+    p.hits("Mod+k")
+    // Its line is there before its name is.
+    assert p.shows("Recent Fetching ...")
+    p.settles()
+    assert p.shows("Recent Stenvik Energi") && !p.shows("Fetching") && !p.shows("Erased") && !p.shows("Alnö") && p.kept.lookup("lately") == .Some("[]")
+    p.keys("Find or do", "Enter")
+    assert p.address().starts_with("/customers/$B")
+    p.settles()
+    let now = p.kept.lookup(MINE) ?? ""
+    assert now.starts_with("[{\"kind\":\"company\",\"id\":\"$B\"}") && !now.contains("Stenvik")
+}
+
+test "whoever comes from the screens before these finds there what they had open in those" {
+    let p = a_line("/note", "[]", [("lately before", "[\"00000000-0000-4000-8000-0000000000dd\",\"$C\",\"$A\"]")])
+    p.hits("Mod+k")
+    p.settles()
+    assert in_order(p, ["Recent", "Alnö Bygg", "Öberg Data", "Make"])
+}
+
+// Found on 27 December 2026: whoever wrote the name of a command of the screens before these, and pressed Enter as they always had, made a company that was called so.
+test "nothing is ever made by Enter alone, whatever is written" {
+    for words in ["Create person", "Shared inbox", "Kustfrys", "Skapa person", "x"] {
+        let p = a_line()
+        looks_for(mut p, words)
+        for _ in 0..3 { p.keys_if("Find or do", "Enter") }
+        p.settles()
+        assert !p.sent.any({ one => one.contains("\"make\":true") })
+    }
+}
+
+test "of a name that nobody has the form opens with the name in it, once somebody has chosen it, and saving it can be taken back" {
     let p = a_line()
     looks_for(mut p, "Kustfrys")
+    assert p.shows("Nothing is called that. You can make it:") && !p.has_attr("aria-activedescendant", "offer-0")
+    p.keys("Find or do", "ArrowDown")
     p.keys("Find or do", "Enter")
+    // Enter has opened it, and nothing is written.
+    assert p.holds("New customer") == "Kustfrys" && !p.sent.any({ one => one.contains("\"make\":true") })
+    p.keys("New customer", "Enter")
     assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\"}") }) && p.address().starts_with("/customers/")
+    p.settles()
+    assert p.shows("Kustfrys is there now. Undo")
+}
+
+test "a press makes nothing by itself either" {
+    let p = a_line()
+    looks_for(mut p, "Kustfrys")
+    p.press("New customer Kustfrys")
+    assert p.holds("New customer") == "Kustfrys" && !p.sent.any({ one => one.contains("\"make\":true") })
+}
+
+test "a place is gone to by its name" {
+    let p = a_line()
     looks_for(mut p, "deals")
     p.keys("Find or do", "Enter")
     assert p.address() == "/deal"
@@ -189,16 +247,16 @@ test "the list stays as somebody has it when something is done from the line wit
 test "two tabs with a record each do not write over what the other has opened, again and again" {
     let p = a_line("/customers/$B?view=all")
     p.settles()
-    assert (p.kept.lookup("lately") ?? "").contains("Stenvik Energi")
-    p.kept.insert("lately", "nothing since")
-    p.happens(web.Happened { what: "kept", key: "lately", text: "[{\"id\":\"$A\",\"name\":\"Öberg Data\",\"kind\":\"company\"}]" })
+    assert (p.kept.lookup(MINE) ?? "").contains(B)
+    p.kept.insert(MINE.clone(), "nothing since")
+    p.happens(web.Happened { what: "kept", key: MINE, text: "[{\"kind\":\"company\",\"id\":\"$A\"}]" })
     p.waits(1_000)
-    assert p.kept.lookup("lately") == .Some("nothing since")
+    assert p.kept.lookup(MINE) == .Some("nothing since")
     // Another one that is opened here is told.
     p.press("Alnö Bygg")
     p.settles()
-    let now = p.kept.lookup("lately") ?? ""
-    assert now.contains("Alnö Bygg") && now.contains("Öberg Data")
+    let now = p.kept.lookup(MINE) ?? ""
+    assert now.contains(C) && now.contains(A)
 }
 
 test "every kind that the line finds has a page that knows it" {

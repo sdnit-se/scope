@@ -75,3 +75,19 @@ test "the preview and the planned write survive a new version of the screens" {
     p.press("Import 1 deal")
     assert p.sent.any({ sent => sent.contains("Umeå") && sent.contains("3270") && sent.contains("\"through\":\"import\"") })
 }
+
+test "an unrecognised column and a missing name do not enter a change to an existing company" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
+    let name = field("name", "Name", "text").replace("\"needed\":false", "\"needed\":true")
+    let fields = [field("id", "Id", "id"), name, field("city", "City", "text")]
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let p = web.trial(site, "/import/company", [("company", companies())], kinds: kinds)
+    p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
+    p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Id,Name,City,Quarter bonus\n$A,Öberg Data,Lund,Stock A\n,Björksund Verkstad,Kiruna,Stock B\n,,Piteå,Stock C")
+    p.settles()
+    assert p.shows("From Quarter bonus") && p.shows("Leave out")
+    assert in_order(p, ["To look at 1", "Fill in Name.", "Changes what is here 1", "Öberg Data", "New 1", "Björksund Verkstad"])
+    p.press("Import 2 companies")
+    let write = p.sent[p.sent.len() - 1]
+    assert write.contains(A) && write.contains("Lund") && write.contains("Kiruna") && !write.contains("Piteå") && !write.contains("Stock")
+}
