@@ -112,13 +112,21 @@ test("an alarm that stands already is not set again, not after a sleep either, a
   const it = await world(); await it.start(); await it.ask("/make/1"); const text = async (path) => (await it.ask(path)).text
   try {
   const woken = async () => (await text("/said")).split("woken").length, wait = (ms) => new Promise((r) => setTimeout(r, ms))
-  const [alarms, instances, times] = [it.alarms(), it.instances(), await woken()], moment = Date.now() + 24_000
-  for (let i = 0; i < 5; i++) await text(`/alarm-at/${moment}`)
-  assert.equal(it.alarms() - alarms, 1)
-  // An object that nobody has asked for ten seconds has forgotten everything, and on a small machine somewhat later.
-  await wait(22_000); await text(`/alarm-at/${moment}`); assert.ok(it.instances() > instances); assert.equal(it.alarms() - alarms, 1)
-  await wait(3_000); assert.equal(await woken(), times + 1)
+  const wakes = async (times) => { for (const end = Date.now() + 30_000; await woken() < times && Date.now() < end; ) await wait(100); assert.equal(await woken(), times) }
+  // An object that nobody has asked for ten seconds has forgotten everything, and on a busy machine later. Only asking shows whether it has, and keeps it awake, so whoever finds it awake lets it sleep longer.
+  let slept = false, moment = 0
+  for (const ms of [13_000, 20_000, 30_000, 45_000]) {
+    const [alarms, times] = [it.alarms(), await woken()]; moment = Date.now() + ms + 5_000
+    for (let i = 0; i < 5; i++) await text(`/alarm-at/${moment}`)
+    assert.equal(it.alarms() - alarms, 1)
+    const instances = it.instances(); await wait(ms); await text(`/alarm-at/${moment}`); slept = it.instances() > instances
+    // A machine that was away for so long that the moment is over says nothing of it.
+    if (Date.now() < moment) assert.equal(it.alarms() - alarms, 1); else slept = false
+    await wakes(times + 1); if (slept) break
+  }
+  assert.ok(slept, "it never fell asleep")
   // The same moment is over now, so whoever names it once more is to be woken at once.
-  await text(`/alarm-at/${moment}`); assert.equal(it.alarms() - alarms, 2); await wait(500); assert.equal(await woken(), times + 2)
+  const [alarms, times] = [it.alarms(), await woken()]
+  await text(`/alarm-at/${moment}`); assert.equal(it.alarms() - alarms, 1); await wakes(times + 1)
   } finally { await it.end() }
 })
