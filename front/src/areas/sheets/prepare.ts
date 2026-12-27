@@ -365,6 +365,8 @@ export type Part = { call: string; rows: number };
 export type Kept = {
   saved: number;
   refused: { nr: number; why: string }[];
+  /** Those of which nobody knows, since whoever waited had enough of it while the line was gone. */
+  unsure: number[];
   parts: Part[];
 };
 
@@ -384,7 +386,7 @@ export const save = async (
   /** Called after every part. When it says `false` nothing more is sent. */
   onKept: (kept: Kept) => boolean,
 ): Promise<Kept> => {
-  const kept: Kept = { saved: 0, refused: [], parts: [] };
+  const kept: Kept = { saved: 0, refused: [], unsure: [], parts: [] };
   for (const some of parts(changes, TOGETHER)) {
     let left = some;
     let waited = 0;
@@ -402,8 +404,13 @@ export const save = async (
       } catch (error) {
         if (!(error instanceof Refused)) throw error;
         const { code, record } = error.refusal;
-        if (code === 'busy' && waited < 5) {
-          await pause(waited++);
+        // It may have come, with only its answer lost, so nothing else is sent until somebody answers to this.
+        if (error.isAway && !onKept({ ...kept })) {
+          kept.unsure.push(...left.map(({ nr }) => nr));
+          return kept;
+        }
+        if (error.isAway || (code === 'busy' && waited < 5)) {
+          await pause(Math.min(waited++, 9));
           continue;
         }
         const at = left.findIndex(({ change }) => change.id === record);
@@ -412,9 +419,10 @@ export const save = async (
           const half = Math.ceil(left.length / 2);
           const under: Kept[] = [];
           for (const one of [left.slice(0, half), left.slice(half)])
-            under.push(await save(one, whole, () => true));
+            under.push(await save(one, whole, () => onKept({ ...kept })));
           kept.saved += under[0].saved + under[1].saved;
           kept.refused.push(...under[0].refused, ...under[1].refused);
+          kept.unsure.push(...under[0].unsure, ...under[1].unsure);
           kept.parts.push(...under[0].parts, ...under[1].parts);
           left = [];
           continue;

@@ -206,6 +206,37 @@ describe('an import', () => {
   });
 });
 
+describe('while the line is gone', () => {
+  const rows = [1, 2, 3].map((nr) => ({
+    nr,
+    change: { kind: 'company', id: `id ${nr}`, make: true },
+  }));
+  const away = new Refused({ code: 'busy', sentence: '' }, true);
+  beforeEach(() => {
+    jest
+      .spyOn(globalThis, 'setTimeout')
+      .mockImplementation(((next: () => void) => next()) as never);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('sends the same call until somebody answers, however long that takes', async () => {
+    const change = jest.spyOn(scope, 'change').mockResolvedValue({} as never);
+    for (let n = 0; n < 40; n++) change.mockRejectedValueOnce(away);
+    const kept = await save(rows, 'whole', () => true);
+    expect(kept).toMatchObject({ saved: 3, refused: [], unsure: [] });
+    expect(change).toHaveBeenCalledTimes(41);
+    expect(new Set(change.mock.calls.map((one) => JSON.stringify(one)))).toHaveProperty('size', 1);
+  });
+
+  it('says of no row that it is not saved when somebody stops, since it may have come', async () => {
+    const change = jest.spyOn(scope, 'change').mockRejectedValue(away);
+    let asked = 0;
+    const kept = await save(rows, 'whole', () => ++asked < 3);
+    expect(kept).toEqual({ saved: 0, refused: [], unsure: [1, 2, 3], parts: [] });
+    expect(change).toHaveBeenCalledTimes(3);
+  });
+});
+
 it('sends rows whose answer was lost as the same call, so that none is told of as refused', async () => {
   const change = jest
     .spyOn(scope, 'change')
