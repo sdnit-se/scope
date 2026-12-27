@@ -40,8 +40,18 @@ try {
     let stop = way === 'Reload' || way === 'Withdraw', stopped = '', checked = false
     const letters = async () => (await page.request.get(control + '/letters')).json() as Promise<{ raw: string; to: string[] }[]>
     const before = (await letters()).length
+    const seen = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    let delay = false, attempts = 0
     await page.route('**/do', async (route) => {
       const { id: call, steps, preview, until } = route.request().postDataJSON()
+      if (delay && preview && steps[0]?.do === 'reply.write') {
+        delay = false
+        const ready = await route.fetch()
+        seen.resolve()
+        await release.promise
+        return route.fulfill({ response: ready })
+      }
+      if (steps[0]?.do === 'reply.write' && !preview) attempts++
       if (steps[0]?.do === 'reply.write' && !preview && stop) {
         if (until !== '1970-01-01T00:00:00Z') {
           stopped = call
@@ -70,14 +80,33 @@ try {
     try {
       if (newer) {
         await page.getByRole('button', { name: 'Reply all', exact: true }).click()
-        await page.getByRole('textbox', { name: 'Write a reply' }).fill(body)
+        const field = page.getByRole('textbox', { name: 'Write a reply' })
+        const action = page.getByRole('button', { name: 'Send', exact: true })
+        const original = (await action.boundingBox())!
+        await field.fill('Ready')
+        await page.getByRole('button', { name: 'Show quoted reply' }).waitFor()
+        const after = (await action.boundingBox())!
+        const later = (await page.getByRole('button', { name: 'Later', exact: true }).boundingBox())!
+        assert.equal(original.y, after.y)
+        assert(later.x - after.x - after.width > 24)
+        delay = true
+        await field.fill(body)
+        await page.getByRole('button', { name: 'Send', exact: true }).click()
+        await page.getByRole('button', { name: 'Sending…' }).waitFor()
+        await seen.promise
         const second = raw.replace('Bo <' + bo + '>', 'Eva <' + eva + '>')
           .replace('Message-ID: ', 'Message-ID: <' + crypto.randomUUID() + '@kund.example.test>\r\nIn-Reply-To: ')
           .replace('Weekend?', 'Are we still on for Sunday?').replace('10:00:00', '10:30:00')
         assert((await page.request.post(control + '/resend/arrive', { data: { raw: second, to: ['ch_0123456789ab@in.example.test'] } })).ok())
         await page.getByText(/wrote again while you were writing/).waitFor({ timeout: 15000 })
-        await page.getByRole('button', { name: 'Review reply', exact: true }).click()
-        await page.getByRole('button', { name: 'Send reply', exact: true }).click()
+        release.resolve()
+        await page.getByText(eva, { exact: false }).last().waitFor()
+        const review = page.getByRole('button', { name: 'Review reply', exact: true })
+        await review.waitFor()
+        await field.press('ControlOrMeta+Enter')
+        await page.getByRole('button', { name: 'Edit', exact: true }).waitFor()
+        await field.press('ControlOrMeta+Enter')
+        assert.equal(attempts, 0)
       } else if (!mine) {
         await again.click()
         const text = page.getByRole('textbox', { name: 'Write a reply' })
@@ -86,9 +115,9 @@ try {
         assert.equal(await text.inputValue(), '')
         await text.press('ControlOrMeta+z')
         assert.equal(await text.inputValue(), body)
-        await page.getByRole('button', { name: 'Review reply', exact: true }).click()
       }
-      if (!newer) await again.click()
+      const send = page.getByRole('button', { name: 'Send', exact: true })
+      await send.click()
       if (way === 'Withdraw' || way === 'Reload') {
         const take = page.getByRole('button', { name: 'Take it back', exact: true })
         await take.waitFor()
@@ -98,8 +127,8 @@ try {
         await text.waitFor()
         assert(checked && await text.inputValue() === body)
         assert.equal((await letters()).length, before)
-        await page.getByRole('button', { name: 'Review reply', exact: true }).click()
-        await again.click()
+        await page.getByRole('button', { name: 'Edit', exact: true }).waitFor()
+        await send.click()
       }
       let sent = await letters()
       for (let n = 0; sent.length === before && n < 65; n++) { await page.waitForTimeout(150); sent = await letters() }
@@ -109,22 +138,24 @@ try {
       console.log(way, from, letter.to, newer ? '' : name)
       if (newer) {
         assert(letter.to.includes(eva) && letter.to.includes(kim) && !letter.to.includes(bo))
-        await context.close()
+        await page.unrouteAll({ behavior: 'wait' })
+    await context.close()
         continue
       }
       assert(letter.raw.includes(name) && letter.raw.replaceAll(/\s/g, '').includes(bytes.toString('base64')))
       assert(from?.includes(sender) && !from.includes(senders[0].address))
       assert(letter.to.includes(bo) && letter.to.includes(kim))
-    } catch (e) { console.log((await page.innerText('body')).slice(-700)); throw e }
-    await page.unrouteAll({ behavior: 'wait' })
+    } catch (e) { release.resolve(); console.log((await page.innerText('body')).slice(-700)); throw e }
     if (way === 'Team') {
       await page.goto(at + '/today/thread%3A' + thread + '?tray=archive')
       const next = page.getByRole('textbox', { name: 'Write one more thing' })
       await next.click()
       await page.keyboard.type('Bring boots.')
       assert.equal(await page.getByRole('textbox', { name: 'Write a reply' }).inputValue(), 'Bring boots.')
-      await page.getByRole('button', { name: 'Review another reply' }).click()
+      await page.getByRole('button', { name: 'Review reply', exact: true }).waitFor()
+      await page.keyboard.press('ControlOrMeta+Enter')
       await page.getByText(/You answered this/).waitFor()
+      assert(await page.getByRole('textbox', { name: 'Write a reply' }).evaluate((node) => node === document.activeElement))
       await page.getByRole('button', { name: 'Edit', exact: true }).click()
       const here = page.url()
       assert(await page.getByRole('textbox', { name: 'Write a reply' }).evaluate((node) => node === document.activeElement))
