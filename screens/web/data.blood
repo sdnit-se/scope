@@ -57,6 +57,7 @@ pub struct Notice {
     pub id: u64, pub text: str, pub holds: Vec<Hold> = [], pub bad: bool = false, pub until: i64 = 0,
     /// The call that it speaks of, when that can be taken back.
     pub undo: str = "",
+    pub return_to: str = "",
     @std.Json(omit_empty) pub sheet: str = "",
 }
 
@@ -568,9 +569,9 @@ pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
-pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], sheet: str = "") {
+pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "", sheet: str = "") {
     d.versions += 1
-    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), sheet: sheet.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
+    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), sheet: sheet.clone(), return_to: return_to.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
     if d.notices.len() > 3 { let _ = d.notices.try_remove(0) }
 }
 
@@ -956,7 +957,7 @@ priv fn Data.hides(mut d: Data, call: str) {
 pub fn Data.takes_back(mut d: Data, call: str) {
     if call.starts_with("import ") {
         if d.importing is .Some(it) && call == "import ${it.whole}" {
-            d.tell(t"Take the import back on its page.".key, false, "", [], it.to)
+            d.tell(t"Take the import back on its page.".key, false, "", [], "", it.to)
         } else {
             d.tell(t"This cannot be taken back.".key)
             d.past.retain({ one => one != call })

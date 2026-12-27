@@ -97,3 +97,24 @@ pub fn sum_said(text: str, before: str) -> Option<(str, str)> {
     let currency = match letters.upper() { "" => before.clone(), "KR" | "SEK" => "SEK", "€" => "EUR", "$$" => "USD", "£" => "GBP", other if other.len() == 3 => other.clone(), _ => return .None }
     .Some((number_said(number) ?? return .None, currency))
 }
+
+/// Words that may end with the day that they are for: `ring Adam på tisdag`, `skicka priset imorgon`. A name can be the beginning of a day, as Tor is, so a short one counts only after `on`.
+pub fn parted(text: str, today: std.time.Date) -> (str, Option<std.time.Date>) {
+    let words = [one.clone() for one in text.trim().split(" ") if !one.is_empty()]
+    for many in [4u64, 3, 2, 1] {
+        if words.len() <= many { continue }
+        let (from, tail): (u64, str) = (words.len() - many, std.text.join([words[i].clone() for i in words.len() - many..words.len()], " "))
+        let .Some(day) = day_said(tail, today, true) else { continue }
+        let before = words[from - 1].lower()
+        let led = before is "on" | "på" | "den"
+        // A number alone is a sum or a room as often as a day.
+        if before != "den" && (try std.num.parse_u64(tail)).ok().is_some() { continue }
+        let low = tail.lower()
+        if !led && !(low is "today" | "idag" | "i dag" | "tomorrow" | "imorgon" | "i morgon") && !DAYS_SAID.any({ one => one.0 == low.split(" ")[0] }) && !(many > 1 && MONTHS_SAID.any({ one => low.contains(one.0[..3]) })) && !low.starts_with("+") { continue }
+        let to = if led { from - 1 } else { from }
+        // `on the 8th` alone says no thing to do.
+        if to == 0 { return (text.trim().clone(), .None) }
+        return (std.text.join([words[i].clone() for i in 0..to], " "), .Some(day))
+    }
+    (text.trim().clone(), .None)
+}
