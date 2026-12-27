@@ -336,7 +336,12 @@ root.addEventListener('compositionend', (event) => {
   if (now?.endsWith(was)) becomes(event.target as HTMLInputElement, was, now)
   hears_it(event, 'type', { text: typed(event) })
 })
-root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) }) })
+let lastInput = -Infinity, writtenIn: EventTarget | null = null
+root.addEventListener('input', (event) => {
+  lastInput = performance.now()
+  writtenIn = event.target
+  if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) })
+})
 // A press gives the keyboard to what is pressed, and then does something. What it does comes first, so that nothing is drawn between the press and that.
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
 // It has left when it is in none of what hears of that: a field and the buttons under it are one. A press on such a button leaves the keyboard in the field, which Safari would otherwise not.
@@ -402,6 +407,8 @@ document.addEventListener('keydown', (event) => {
   // A letter belongs to the field that somebody writes in, whatever it does in the list around that.
   const character = [...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
   const letter = character && near(event.target, 'keys', key) !== event.target
+  // A letter in the same word is never a shortcut. Tab hands the next letter to the new cell.
+  if (letter && document.activeElement === writtenIn && performance.now() - lastInput < 500 && /^[\p{L}]$/u.test(event.key)) return
   // A value that can be written in takes the first letter before a shortcut around it.
   if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
   if (!(letter && in_field(event)) && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }

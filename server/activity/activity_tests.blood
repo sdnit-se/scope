@@ -220,3 +220,24 @@ test "the timeline tells who did what, joins what belongs together, names what i
         }
     }
 }
+
+test "what the old system logged as notes is told of as its changes, and stays where it is" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let g = a_group(sven)?
+            let (log, call, old) = (new_id(), new_id(), new_id())
+            let _ = as_scope([
+                Change.make("note", log, [to("body", "Deal history: moved to won"), to("origin", "71"), to("happened", "2026-03-07T10:00:00Z")]), about_it(log, g.asa)?,
+                // What people wrote there has its sort, and what is written here has no origin.
+                Change.make("note", call, [to("body", "She called"), to("origin", "72"), to("sort", "call"), to("happened", "2026-03-06T10:00:00Z")]), about_it(call, g.asa)?,
+                Change.make("note", old, [to("body", "A thought"), to("happened", "2026-03-05T10:00:00Z")]), about_it(old, g.asa)?,
+            ])?
+            let told = tried(sven, "timeline", scope.activity.Timeline { record: g.asa })?
+            for n in 0..at(told, "entries.*.id").split("|").len() { let one = value_at(told, "entries.$n"); if at(one, "kind") == "note" { assert (at(one, "logged") == "true") == (at(one, "id") == "$log") } }
+            assert at(told, "entries.*.name").contains("Deal history: moved to won")
+            let ask = asking("note", r#"{"fields":["title","said"],"order":["-at"],"where":{"field":"said","is":true}}"#)
+            assert at(tried(sven, "find", ask)?, "rows.*.title") == "She called|A thought"
+        }
+    }
+}
