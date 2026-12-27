@@ -2,12 +2,12 @@
 namespace page
 
 fn stood(id: str, stands: str, line: str, kind: str = "member", day: str = "2026-12-25") -> str { "{\"id\":\"$id\",\"stands\":\"$stands\",\"heard\":{\"id\":\"$id\",\"at\":\"${day}T10:00:00Z\",\"line\":\"$line\",\"who\":{\"kind\":\"$kind\",\"id\":\"$A\",\"name\":\"Kim Lind\"}},\"placed\":[{\"id\":\"$A\",\"name\":\"Elin Sand\",\"may_have_ended\":false}]}" }
-fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25") -> web.Trial {
+fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str = "") -> web.Trial {
     let choices = ",\"choices\":[{\"is\":\"desired\",\"words\":\"Desired customer\"},{\"is\":\"current\",\"words\":\"Current customer\"}]"
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("latest", "Latest activity", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", choices)]
     let deal: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"), field("amount", "Amount", "money"), field("closes", "Closes", "date"), field("starts", "Starts", "time"), field("others", "Others", "emails")]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}]"
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}$more]"
     let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
     web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
@@ -166,7 +166,10 @@ test "a moment is asked for until the end of a day" {
     let p = a_list("/customers?view=all")
     p.press("Filter by")
     p.press("Latest activity")
-    p.press("Last 30 days")
+    p.types("From", "2026-11-27")
+    p.keys("From", "Enter")
+    p.types("Until", "today")
+    p.keys("Until", "Enter")
     p.settles()
     assert p.sent.any({ one => one.contains("\"field\":\"latest\",\"from\":\"2026-11-27\",\"before\":\"2026-12-28\"") }) && p.shows("Latest activity: Fri 27 Nov to Today")
 }

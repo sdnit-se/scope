@@ -16,16 +16,7 @@ pub struct ListAt {
 }
 
 /// One of the lists of a kind: one that somebody has saved, or one that a page is made with.
-pub struct Tab { pub key: str, pub words: web.Words, pub fits: Option<scope.Where> = .None, pub order: str = "", pub columns: Vec<str> = [], pub by: str = "", pub looks: str = "" }
-
-@derive(std.Json, web.Row)
-pub struct Saved { pub id: scope.Id, pub name: Option<str>, pub looks: Option<str>, pub ask: Option<Asks>, pub columns: Option<Vec<OneColumn>>, pub groups: Option<By> }
-@derive(std.Json)
-pub struct Asks { @std.Json(rename: "where") pub fits: Option<scope.Where> = .None, pub order: Option<Vec<str>> = .None }
-@derive(std.Json)
-pub struct OneColumn { pub field: str }
-@derive(std.Json)
-pub struct By { pub by: str = "" }
+pub struct Tab { pub key: str, pub words: web.Words, pub fits: Option<scope.Where> = .None, pub order: str = "", pub columns: Vec<str> = [], pub by: str = "", pub looks: str = "", pub saved: bool = false }
 
 /// What a page adds: lists of its own, which come first, columns that are no fields, what these need to be asked for besides, and headings in their order.
 pub struct Lay {
@@ -53,6 +44,8 @@ pub struct List {
     pub picked: Vec<str> = [], pub last: str = "",
     /// The lanes, when it is a board, what they were worked out from, and how many cards of each are drawn.
     pub lanes: Vec<Laned> = [], pub laned: str = "", pub cards: u64 = 20,
+    /// The saved lists that nobody here can open, and what that was worked out from.
+    pub shut: Vec<str> = [], pub shut_by: u64 = 0,
     /// How many there are, which may be more than a list holds. Then the server looks for the words and sorts.
     pub count: u64 = 0,
 }
@@ -91,18 +84,9 @@ fn usual_of(k: scope.Kind) -> Vec<str> {
 pub fn List.tabs(s: List, lay: Lay) -> Vec<Tab> {
     // Beside what somebody has saved there is always a way to all of them.
     let out = if lay.tabs.is_empty() { [Tab { key: "all", words: t"All" }] } else { lay.tabs.clone() }
-    for i in 0..s.views.len() {
-        let one = s.views.row(i)
-        let name = web.or_empty(one.name)
-        let new = Tab { key: "${one.id}", words: t"$name" }
-        if one.ask is .Some(ask) {
-            new.fits = ask.fits.clone()
-            if ask.order is .Some(order) && !order.is_empty() { new.order = order[0].clone() }
-        }
-        if one.columns is .Some(all) { new.columns = [c.field.clone() for c in all] }
-        if one.groups is .Some(groups) { new.by = groups.by.clone() }
-        if one.looks is .Some(looks) { new.looks = looks.clone() }
-        out.push(new)
+    for i in s.in_order() {
+        let name = web.or_empty(s.views.row(i).name)
+        out.push(Tab { key: s.views.key(i), words: if name.is_empty() { t"Without a name" } else { t"$name" }, saved: true })
     }
     out
 }
@@ -110,6 +94,7 @@ pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
     let all = s.tabs(lay)
     let now = all[0].clone()
     for one in all { if one.key == at.view { now = one.clone() } }
+    if now.saved { return s.filled(now) }
     // Whoever filters by the very field that a list of the page is made by, asks all of them that.
     if lay.tabs.any({ one => one.key == now.key }) && now.fits is .Some(fits) && each_of([fits.clone()]).any({ one => tests_of(at).any({ it => is_on(it, web.or_empty(one.field)) }) }) { for one in lay.tabs { if one.key == "all" { now = one.clone() } } }
     now
@@ -136,19 +121,21 @@ pub fn List.asks(mut s: List, at: ListAt, lay: Lay, mut d: web.Data) {
     let kind: Option<scope.Kind> = if d.kind(lay.kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
     // What a page is made with is there for everybody who may open it, and need not wait for that.
     if kind.is_none() && lay.usual.is_empty() { return }
+    if kind is .Some(k) { s.finds_shut(k) }
+    // One that somebody has saved says what is asked for, so that is waited for.
+    if s.views.state() is .Waits && (try scope.Id.parse(at.view)).ok().is_some() { return }
     let tab = s.tab(at, lay)
     let label = if kind is .Some(k) { k.label.clone() } else { "name" }
     let fields: Vec<str> = [label.clone()]
     for one in lay.with { if !fields.contains(one) { fields.push(one.clone()) } }
     let board = as_board(at, tab, kind)
     let is_placed = board.is_some() && kind is .Some(k) && by_places(at, tab, k)
-    let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if !tab.order.is_empty() { tab.order.clone() } else { label.clone() }
+    let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if !tab.order.is_empty() && !(tab.saved && kind is .Some(k) && named_in(k.fields, tab.order.replace("-", "")).is_none()) { tab.order.clone() } else { label.clone() }
     let grouped: str = if board is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
     let sorted: str = if sort.starts_with("-") { sort[1..].clone() } else { sort.clone() }
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "owner" | "picked" || f.name == "phone" && lay.kind != "company" || f.name == sorted) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
     for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.extra.any({ x => x.key == one }) { fields.push(one.clone()) } } }
-    let tests = tests_of(at)
-    if tab.fits is .Some(fits) { tests.push(fits.clone()) }
+    let tests = all_tests(at, tab)
     let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests) })
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
     let is_large = s.count > MOST
@@ -161,7 +148,7 @@ pub fn List.asks(mut s: List, at: ListAt, lay: Lay, mut d: web.Data) {
     s.shown.picks(s.rows, if is_large { "" } else { "$sort ${lay.stamp}" }, if is_large { "" } else { at.words }, { r, _name =>
         if is_large { "" } else if sorted == "latest" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else { sorts_by(by, r) }
     }, { r => found_by(known, r, fields) })
-    s.stands(grouped, "$sort ${at.words} ${lay.stamp}", lay, known)
+    s.stands(grouped, "$sort ${at.words} ${lay.stamp}", lay, known, d.member)
     if board is .Some(f) {
         let money: Option<str> = if known.find_index({ one => one.holds is .Money }) is .Some(i) { .Some(known[i].name.clone()) } else { .None }
         s.lays_lanes(lay, f, money, tests, mut d)
@@ -205,14 +192,14 @@ fn found_by(known: Vec<scope.Field>, r: web.Record, fields: Vec<str>) -> str {
 }
 
 /// Puts the rows under their headings. It is worked out again only when something of that has become another.
-fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field>) {
-    let stamp = "${s.rows.stamp()} $by $more ${known.len()}"
+fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field>, me: Option<scope.Id>) {
+    let stamp = "${s.rows.stamp()} $by $more ${known.len()} ${me.is_some()}"
     if s.stamp == stamp { return }
     s.stamp = stamp
     // What is picked is changed all at once, so nothing is that is not in the list any more.
     if !s.picked.is_empty() { let there = [s.rows.key(i) for i in s.shown.rows]; s.picked.retain({ one => there.contains(one) }) }
     s.groups = []
-    s.adds_up(known)
+    s.adds_up(known, me)
     let own = by.is_empty() && !lay.heads.is_empty()
     if by.is_empty() && !own { s.order = s.shown.rows.clone(); return }
     // Under which each stands, and what says in which order these come.
@@ -228,8 +215,8 @@ fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field
         if many > 0 && s.groups[many - 1].key == key { s.groups[many - 1].count += 1 } else { s.groups.push(Grouped { key, at: n, count: 1 }) }
     }
 }
-/// Sums in one currency each, since nobody adds two of them, and the five who own most of the rows.
-fn List.adds_up(mut s: List, known: Vec<scope.Field>) {
+/// Sums in one currency each, since nobody adds two of them, and the five who own most of the rows, with whoever looks before the others.
+fn List.adds_up(mut s: List, known: Vec<scope.Field>, me: Option<scope.Id>) {
     let (sums, owners): (Vec<(str, str, f64)>, Vec<(web.Link, u64)>) = ([], [])
     let money = [f.name.clone() for f in known if f.holds is .Money]
     let owned = known.any({ f => f.name == "owner" })
@@ -243,7 +230,7 @@ fn List.adds_up(mut s: List, known: Vec<scope.Field>) {
         if owned && (try std.json.decode<web.Link>(r.field("owner"))).ok() is .Some(who) { if owners.find_index({ one => one.0.id == who.id }) is .Some(at) { owners[at].1 += 1 } else { owners.push((who, 1)) } }
     }
     s.sums = [web.Pair { name: one.0.clone(), value: "${std.text.fmt_f64_fixed(one.2, 0)} ${one.1}" } for one in sums]
-    owners.sort_by { a, b => b.1.cmp(a.1) }
+    owners.sort_by { a, b => if (me == .Some(a.0.id)) != (me == .Some(b.0.id)) { (me == .Some(b.0.id)).cmp(me == .Some(a.0.id)) } else { b.1.cmp(a.1) } }
     owners.truncate(5)
     s.owners = [one.0.clone() for one in owners]
 }

@@ -4,7 +4,7 @@ const POPUP: web.Look = web.look("popup", [.Back(.Near), .Round(.Large), .Float,
 pub const AROUND: web.Look = web.look("around", [.Holds, .Keep, .Row(.None)])
 /// Whatever floats beside what opened it, until somebody presses elsewhere or on Escape. It is drawn right after that.
 @inline
-pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body: (mut web.View) -> ()) { v.el("div", POPUP, [.Popup(shuts.clone()), .Role(role.clone()), .Label(label.clone())], body) }
+pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body: (mut web.View) -> ()) { v.el("div", POPUP, [.Popup(shuts.clone()), .Role(role.clone()), .Label(label.clone()), if v.sheet && v.narrow { .Attr("data-sheet", "") } else { .None }], body) }
 
 pub struct Item {
     pub words: web.Words, pub act: web.Act,
@@ -25,6 +25,8 @@ pub struct Item {
     pub body: Body = .None,
     /// More to pick from, which stay there meanwhile.
     pub lines: Vec<Item> = [],
+    /// What it is called among those that are put in order by dragging, and what comes of that.
+    pub rides: str = "", pub drop: web.Act = web.Act {},
 }
 
 @derive(Copy, Eq)
@@ -82,30 +84,42 @@ const ITEM: web.Look = web.look("item", [
 ])
 const APART: web.Look = web.look("apart", [.Pad(.S2, .S4)])
 const APART_LINE: web.Look = web.look("apart-line", [.Edge(.Top, .Line)])
+const ITEM_MARK: web.Look = web.look("item-mark", [.Away])
 const KEY: web.Look = web.look("key", [.Away, .Type(.Small), .Ink(.Faint), .Touch([.Gone])])
 
 /// What can be done with a thing, behind three dots. `what` names it among all that can be open, so the same opens from anywhere with `web.opens(what)`: a right click, a long press, a key.
-pub fn menu(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, sign: Sign = .More) {
+/// Its lines can be dragged within `list`, when they say so.
+pub fn menu(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, sign: Sign = .More, list: str = "") {
     v.el("div", AROUND, []) { v =>
         let open = v.open == what
         button(mut v, label, if open { web.shuts() } else { web.opens(what) }, kind: .Bare, sign: sign, alone: true, opens: .Some(open))
-        if open { popup(mut v, label, "menu", web.shuts()) { v => items_of(mut v, items, web.shuts()) } }
+        menu_of(mut v, what, label, items, .None, list)
     }
 }
+/// The menu itself while it is open, or what one of its lines has to know first.
+fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot: Option<web.Words>, list: str = "") {
+    if v.open == what { popup(mut v, label, "menu", web.shuts()) { v =>
+        items_of(mut v, [Item { act: one.does(what), ..one.clone() } for one in items], web.shuts(), list)
+        if foot is .Some(words) { v.el("p", MENU_FOOT, []) { v => v.say(words) } }
+    } }
+    for one in items { bodied(mut v, what, one) }
+}
+const MENU_FOOT: web.Look = web.look("menu-foot", [.Pad(.S3, .S5), .PadSide(.Bottom, .S4), .Ink(.Faint), .Type(.Small)])
 
 /// The lines of a menu, by the arrows, Home and End, and by the letters that they begin with.
-fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act) {
+fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act, list: str = "") {
     let n = items.len()
     if n == 0 { return }
     // It begins at the one that is on. Which one the keyboard is at.
     let first = items.find_index({ one => one.on && one.marks != .Any }) ?? 0
     let at = v.own("at", first)
-    v.el("div", ITEMS, [.Role("presentation"), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1))]) { v => for i in 0..n {
+    v.el("div", ITEMS, [.Role("presentation"), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1)), if list.is_empty() { .None } else { web.zone(list, "more") }]) { v => for i in 0..n {
         let one = items[i]
         if one.apart { v.el("div", APART, [.Role("separator")]) { v => v.leaf("div", APART_LINE, []) } }
         if !one.out.is_empty() { v.el("a", ITEM, [.To(one.out.clone()), if one.out.starts_with("/file/") { .Attr("download", "") } else { .None }, .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == first { .First } else { .None }, .Enter(at.set(i))]) { v => inside(mut v, one) } } else { v.el("button", ITEM, [
             .Attr("type", "button"), .Role(match one.marks { .None => "menuitem", .One => "menuitemradio", .Any => "menuitemcheckbox" }), if one.marks == .None { .None } else { .Aria("checked", "${one.on}") }, .Name("item $i"), .Attr("tabindex", "-1"),
             if i == first { .First } else { .None }, .IsIf("bad", one.bad), .IsIf("on", one.on), .Enter(at.set(i)), .Press(if one.marks == .Any { one.act.clone() } else { shuts.clone().and(one.act.clone()) }),
+            if one.drop.is_nothing() { .None } else { .Rides { list: list.clone(), key: one.rides.clone() } }, if one.drop.is_nothing() { .None } else { web.drags(list: list.clone(), key: one.rides.clone(), called: v.tongue.says(one.words), drop: one.drop.clone()) },
         ]) { v => inside(mut v, one) } }
     } }
 }
@@ -115,7 +129,7 @@ fn inside(mut v: web.View, one: Item) {
     v.el("span", NAMED, []) { v => v.say(one.words) }
     if !one.more.is_empty() { v.el("span", MORE, []) { v => v.text(one.more) } }
     if !one.key.is_empty() { v.el("kbd", KEY, [.Aria("hidden", "true")]) { v => v.text(one.key) } }
-    if one.on && one.marks != .None { v.el("span", KEY, []) { v => sign(mut v, .Done, same: true) } }
+    if one.on && one.marks != .None { v.el("span", ITEM_MARK, []) { v => sign(mut v, .Done) } }
 }
 /// The picture of whom or what a link leads to, before its name.
 pub fn face(mut v: web.View, kind: str, to: web.Link, mark: Option<web.Link> = .None, large: bool = false) {

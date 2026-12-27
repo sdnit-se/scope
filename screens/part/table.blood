@@ -25,23 +25,24 @@ pub enum Shift { Move { column: str, before: str, now: Vec<str> }, Widen { colum
 impl web.On<Shift> for Columns {
     fn on(mut s: Self, what: Shift) {
         match what {
-            .Move { column, before, now } => {
-                s.order = []
-                for one in now {
-                    if one == before { s.order.push(column.clone()) }
-                    if one != column { s.order.push(one.clone()) }
-                }
-                if before.is_empty() { s.order.push(column.clone()) }
-            },
+            .Move { column, before, now } => s.order = moved(now, column, before),
             .Widen { column, px } => s.wide.insert(column.clone(), std.num.parse_u64(px) ?? 140),
         }
     }
 }
+/// The same with this one before that, or last.
+pub fn moved(now: Vec<str>, which: str, before: str) -> Vec<str> {
+    if which == before { return now.clone() }
+    let out: Vec<str> = []
+    for one in now { if one == before { out.push(which.clone()) }; if one != which { out.push(one.clone()) } }
+    if !out.contains(which) { out.push(which.clone()) }
+    out
+}
 /// The columns as somebody has them. One that is new to them stands last.
-fn arranged(columns: Vec<Column>, own: Columns) -> Vec<Column> {
+fn arranged(columns: Vec<Column>, own: Columns, keeps: bool) -> Vec<Column> {
     let out: Vec<Column> = []
-    for name in own.order { for one in columns { if one.key == name { out.push(one.clone()) } } }
-    for one in columns { if !own.order.contains(one.key) { out.push(one.clone()) } }
+    for name in if keeps { own.order.clone() } else { [] } { for one in columns { if one.key == name { out.push(one.clone()) } } }
+    for one in columns { if !keeps || !own.order.contains(one.key) { out.push(one.clone()) } }
     for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false } }
     out
 }
@@ -60,6 +61,8 @@ pub struct Table {
     pub state: web.State, pub nothing: web.Words,
     /// `name` or `-name`, and where to go for another, with `TYPED` for that.
     pub sort: str, pub sorts: web.Act,
+    /// What a column that is dragged comes to, `TYPED`, and the one that it is put before, `SHOWN`. Without it the order stays in the browser.
+    pub moves: Option<web.Act> = .None,
     pub chosen: Option<u64> = .None,
     /// Where a row leads, with `TYPED` for its key.
     pub leads: str,
@@ -123,7 +126,7 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
         if of.menu && !does.any({ it => it.0 == id }) { does.push((id, all)) }
     }
     let own = v.part<Columns, Shift>("${of.name}.columns", true, Columns {})
-    let columns = if v.narrow { on_a_phone(of.columns) } else if of.room is .Some(px) { within(arranged(of.columns, own.now), px) } else { arranged(of.columns, own.now) }
+    let columns = if v.narrow { on_a_phone(of.columns) } else if of.room is .Some(px) { within(arranged(of.columns, own.now, of.moves.is_none()), px) } else { arranged(of.columns, own.now, of.moves.is_none()) }
     // Tab goes to the next that something can be written in.
     let next: Vec<str> = []
     for c in 0..columns.len() { let key: str = ""; for n in c + 1..columns.len() { if key.is_empty() && !columns[n].still { key = columns[n].key.clone() } }; next.push(key) }
@@ -273,7 +276,7 @@ fn heads(mut v: web.View, of: Table, own: web.Own<Columns>, columns: Vec<Column>
         let (up, down) = (of.sort == one.key, of.sort == "-${one.key}")
         let said = v.tongue.says(one.words)
         v.el("div", HEAD, [.Key(one.key.clone()), .Role("columnheader"), .IsIf("end", one.end), .Aria("sort", if up { "ascending" } else if down { "descending" } else { "none" }), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v =>
-            v.el("button", SORT, [.Attr("type", "button"), .IsIf("by", up || down), .Press(if one.sorts { of.sorts.with(if up { "-${one.key}" } else { one.key.clone() }) } else { web.nothing() }), web.drags(list: of.name.clone(), key: one.key.clone(), called: said.clone(), drop: own.tell(Shift.Move { column: one.key.clone(), before: web.TYPED, now: now.clone() }))]) { v =>
+            v.el("button", SORT, [.Attr("type", "button"), .IsIf("by", up || down), .Press(if one.sorts { of.sorts.with(if up { "-${one.key}" } else { one.key.clone() }) } else { web.nothing() }), web.drags(list: of.name.clone(), key: one.key.clone(), called: said.clone(), drop: if of.moves is .Some(act) { act.with_value(std.json.encode(one.key), std.json.encode(web.TYPED)) } else { own.tell(Shift.Move { column: one.key.clone(), before: web.TYPED, now: now.clone() }) })]) { v =>
                 v.el("span", NAMED, []) { v => v.say(one.words) }
                 sign(mut v, if up { .Up } else if down { .Down } else { .None }, same: true)
             }
