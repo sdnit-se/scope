@@ -28,6 +28,8 @@ type Draft = {
   files: string;
   /** The reply that did not leave and is written once more here, for the files that lie on it. */
   again: string;
+  /** Those of its files that do not go along this time. */
+  left: string;
 };
 
 /** What is being written in a conversation, for whoever has something to put there. */
@@ -60,23 +62,32 @@ export const Composer = ({
   const senders = answer?.senders ?? [];
   const [draft, write, letGo] = useReply(thread);
   const text = draft.text ?? '';
-  const now = asWritten<Draft>(draft, 'reply', 'sent', 'files', 'again');
+  const now = asWritten<Draft>(draft, 'reply', 'sent', 'files', 'again', 'left');
   // Whoever is not in the latest mail any more gets no answer to it.
   const also = (draft.also ?? '')
     .split(' ')
     .filter((address) => others.some((one) => one.address === address));
-  // What somebody has put on the conversation themselves waits there for their reply, and goes with it.
+  // What somebody has put on the conversation themselves waits there for their reply, and goes with it. So does what lies on one that did not leave.
   const files = useFind('file', {
-    fields: ['name'],
+    fields: ['name', 'on'],
     where: {
       all: [
-        { field: 'on', is: draft.again ? [thread, draft.again] : thread },
-        { field: 'made_by', is: 'me' },
         { field: 'type', empty: false },
+        {
+          any: [
+            {
+              all: [
+                { field: 'on', is: thread },
+                { field: 'made_by', is: 'me' },
+              ],
+            },
+            { field: 'on', is: draft.again || [] },
+          ],
+        },
       ],
     },
     order: ['made_at'],
-  });
+  })?.filter(({ id }) => !draft.left?.includes(id));
   const addFiles = useAddFiles(thread);
   const [open, setOpen] = useState(text !== '');
   const [look, setLook] = useState<{
@@ -180,7 +191,7 @@ export const Composer = ({
               disabled={busy}
               onClick={() => {
                 // Whoever has begun with all of them and written nothing has thought better of it.
-                if (!text) write({ also: '' });
+                if (!text) write({ also: '', again: '', left: '' });
                 setOpen(true);
               }}
             >{t`Reply`}</Button>
@@ -307,7 +318,7 @@ export const Composer = ({
         value={text}
         onChange={(event) => write({ text: event.target.value })}
       />
-      {files?.map(({ id, name }) => (
+      {files?.map(({ id, name, on }) => (
         <span key={id}>
           <IconPaperclip size={14} /> {name}{' '}
           <button
@@ -315,7 +326,9 @@ export const Composer = ({
             aria-label={t`Take ${name ?? ''} away`}
             onClick={() =>
               void attempt(async () => {
-                await scope.change([{ kind: 'file', id, trash: true }]);
+                if (on && on.id === draft.again)
+                  write({ left: `${draft.left ?? ''} ${id}` });
+                else await scope.change([{ kind: 'file', id, trash: true }]);
               })
             }
           >

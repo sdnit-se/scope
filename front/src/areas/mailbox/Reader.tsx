@@ -229,6 +229,7 @@ const Written = ({
   const again = () =>
     write({
       again: one.id,
+      left: '',
       from: one.sender ?? '',
       also: (one.copies ?? []).join(' '),
       text: [draft.text, one.body].filter(Boolean).join('\n\n'),
@@ -373,11 +374,7 @@ export const Reader = ({ id, onBack }: { id: Id; onBack: () => void }) => {
           key={one.id}
           one={one}
           files={filesOn(one.id)}
-          thread={
-            i === replies.length - 1 && thread.state === 'needs_reply'
-              ? id
-              : undefined
-          }
+          thread={i === replies.length - 1 ? id : undefined}
         />
       ),
     })),

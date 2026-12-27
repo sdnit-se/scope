@@ -352,21 +352,20 @@ priv fn conversations(mut a: Asked) -> Vec<Item> needs { scope.Records } fails {
 @derive(std.Json, scope.Row)
 priv struct KeptRow { id: str, subject: Option<str>, held: str, body: str, at: str }
 
-/// An answer of mine that did not leave after all, for as long as the conversation waits for one. I have pressed, and would think that it has gone. One that I
-/// have stopped myself is no news.
+/// An answer of mine that did not leave after all, until somebody writes to the customer after it. I have pressed, and would think that it has gone. It may be one
+/// thing more to a customer who has an answer already, so how it stands with the conversation says nothing of it. One that I have stopped myself is no news.
 priv fn kept_back(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
-    let (reply, thread) = (a.sees("reply", "body held"), a.sees("thread", "state subject"))
+    let (reply, thread) = (a.sees("reply", "body held"), a.sees("thread", "subject"))
     let .Some(kind) = thread else { return [] }
     if reply.is_none() { return [] }
     a.rests_on("letter message")
     let since = sql"(${scope.acts_until(scope.moment_after(a.now, "-14 days"))} + 1) * ${scope.ROOM}"
     let rows: Vec<KeptRow> = scope.known_unseen(MINE, sql"""
         SELECT k.uid AS id, t.subject, l.held, v.body, c.at
-        FROM reply_all v CROSS JOIN record k CROSS JOIN act c CROSS JOIN letter_all l CROSS JOIN ${kind.rows()}
+        FROM reply_all v CROSS JOIN record k CROSS JOIN act c CROSS JOIN letter_all l CROSS JOIN thread_now n CROSS JOIN ${kind.rows()}
         WHERE v.id >= $since AND k.id = v.id AND c.id = k.made AND c.by = ${scope.it(a.by.member)} AND l.id = v.letter
           AND l.held IS NOT NULL AND l.held <> ${scope.letters.THROWN} AND t.id = v.thread AND NOT t.trashed AND ${kind.guard()}
-          AND ${kind.field("state")?.at()} = 'needs_reply'
-          AND NOT EXISTS (SELECT 1 FROM reply_all o WHERE o.thread = v.thread AND o.id > v.id)
+          AND n.id = v.thread AND coalesce(n.ours, '') < c.at AND NOT EXISTS (SELECT 1 FROM reply_all o WHERE o.thread = v.thread AND o.id > v.id)
         ORDER BY v.id DESC LIMIT 500
         """)?
     [Item {

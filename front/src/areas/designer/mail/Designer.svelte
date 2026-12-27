@@ -98,7 +98,7 @@
 
       handed ||= outcome.ok;
 
-      if (outcome.ok || outcome.code === 'taken' || (outcome.code === 'unknown' && outcome.field === undefined)) unsaved.forget(left.write);
+      if (outcome.ok || ['taken', 'done'].includes(outcome.code) || (outcome.code === 'unknown' && outcome.field === undefined)) unsaved.forget(left.write);
       else if (!['busy', 'broken', 'unsure', 'signed-out'].includes(outcome.code)) waiting.push({ ...left, why: outcome.code === 'moved' ? 'conflict' : 'refused' });
     }
 

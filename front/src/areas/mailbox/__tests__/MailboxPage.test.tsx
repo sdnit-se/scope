@@ -74,7 +74,16 @@ const rows: Record<string, () => object[]> = {
 const person = (address: string, name = '') => ({ address, name });
 
 const answerTo = ({ do: name, with: given }: Step) => {
-  if (name === 'find') return { rows: rows[given.kind]?.() ?? [], rests: [] };
+  if (name === 'find') {
+    const found = (rows[given.kind]?.() ?? []) as { on?: { id: string } }[];
+    // A file that lies on something is given to whoever asks for what lies there.
+    return {
+      rows: found.filter(
+        ({ on }) => !on || JSON.stringify(given.where).includes(`"${on.id}"`),
+      ),
+      rests: [],
+    };
+  }
   if (name === 'total') return { groups: [{ key: null, count: 1 }], rests: [] };
   if (name === 'reply.senders')
     return {
@@ -333,7 +342,13 @@ it('says who has answered already, and replies all the same for whoever says so 
   expect(sent.steps).toEqual(look.steps);
 });
 
-it('says why a reply did not leave, and writes it once more with its files after what somebody has begun', async () => {
+it('says why a reply did not leave, and writes it once more with its files, also those of a colleague', async () => {
+  // Somebody has the customer's letter answered already, and this was one more thing.
+  state = 'replied';
+  rows.file = () => [
+    { id: 'f1', name: 'Old.pdf', type: 'application/pdf', on: { id: 'r1' } },
+    { id: 'f2', name: 'Offer.pdf', type: 'application/pdf', on: { id: 'r1' } },
+  ];
   left = [
     {
       id: 'r1',
@@ -356,9 +371,27 @@ it('says why a reply did not leave, and writes it once more with its files after
   expect(screen.getByLabelText('Bo <bo@kund.test>')).toBeChecked();
   expect(
     did('find').some(({ steps }) =>
-      JSON.stringify(steps[0].with.where).includes('"is":["t1","r1"]'),
+      JSON.stringify(steps[0].with.where).includes(
+        '{"field":"on","is":"r1"}]',
+      ),
     ),
   ).toBe(true);
+  // It lies on the reply that did not leave, where nobody throws it away. It is left out of this one.
+  await press(user, 'Take Old.pdf away');
+  expect(did('change')).toEqual([]);
+  await press(user, 'Review reply');
+  await screen.findByRole('region', { name: 'Review reply' });
+  expect(did('reply.write')[0].steps[0].with.files).toEqual(['f2']);
+  await press(user, 'Edit');
+  await user.clear(screen.getByLabelText('Message'));
+  await press(user, 'Cancel');
+  await press(user, 'Reply');
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Take Offer.pdf away' }),
+    ).not.toBeInTheDocument(),
+  );
+  delete rows.file;
 });
 
 it('marks what stands on the screen as done, and no mail that comes at the same time', async () => {

@@ -170,6 +170,32 @@ test "an answer leaves within an hour and before the customer writes again, or i
     }
 }
 
+test "one more thing to a customer who has an answer already waits in the inbox too when it did not leave" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, thread) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, kim_writes()?)
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            assert worked_off()? == 1 && whats(sven)? == ""
+            for state in ["replied", "done"] {
+                if state == "done" {
+                    let latest = at(threads(sven, "[\"latest\"]")?, "rows.0.latest")
+                    let _ = tried(sven, "change", these_changes([Change.to("thread", thread, [to("done_at", latest)])]))?
+                }
+                Posted.next(.Refused)
+                let _ = tried(sven, "reply.write", once_more(reply_to(thread, "hello@boats.test", "Bring boots.")))?
+                let _ = worked_off()?
+                left_ago(61)?
+                due_now()?
+                let _ = worked_off()?
+                assert letters_left() == 1 && thread_state(thread)? == state && at(json_of(std.json.encode(inbox_item(sven, "The boat")?)), "text") == "Bring boots."
+            }
+            // It is out of the way when somebody has written to the customer after it.
+            let _ = tried(tove, "reply.write", once_more(reply_to(thread, "hello@boats.test", "And a coat.")))?
+            assert worked_off()? == 1 && whats(sven)? == ""
+        }
+    }
+}
+
 test "what somebody has looked for and has sent again goes, however long ago it was written" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
