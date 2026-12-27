@@ -169,7 +169,7 @@ priv fn read_picked(one: Picked) -> Read needs { scope.Outside, scope.Vault } fa
 priv fn show(one: Picked, read: Read) -> Opened needs { scope.Records } fails { scope.Refusal } {
     let (ours, folk): (Ours, Vec<Person>) = (ours(read.own)?, [])
     for mail in read.mails { for who in everybody(mail) {
-        if !ours.has(who.address) && !folk.any({ other => other.address == who.address }) { folk.push(who.clone()) }
+        if !ours.has(who.address) && !folk.any({ other => scope.same_mail(other.address, who.address) }) { folk.push(who.clone()) }
     } }
     let threads = scope.once_each([mail.thread.clone() for mail in read.mails])
     let links = proposed(one.ask.about, [who.address.clone() for who in folk], threads)?
@@ -228,7 +228,7 @@ priv fn everybody(mail: Message) -> Vec<Person> {
 pub struct Ours { addresses: Vec<str>, domains: Vec<str> }
 
 pub fn Ours.has(o: Ours, address: str) -> bool {
-    o.addresses.contains(address) || o.domains.contains(domain_of(address))
+    scope.mail_spellings(address).any { one => o.addresses.contains(one) || o.domains.contains(domain_of(one)) }
 }
 
 /// What stands behind the `@`.
@@ -572,7 +572,7 @@ priv fn outsider(ask: Log, one: NewPerson, ours: Ours) -> str fails { scope.Refu
     let .Some(address) = scope.mail_address(one.address) else {
         fail scope.Refusal.on("people", "${one.address} is not an e-mail address.")
     }
-    let in_them = ask.mails.any { each => everybody(each.mail).any({ who => who.address == address }) }
+    let in_them = ask.mails.any { each => everybody(each.mail).any({ who => scope.same_mail(who.address, address) }) }
     if !in_them || ours.has(address) {
         fail scope.Refusal.on("people", "Only somebody outside the company who is in the mail is made a contact.")
     }
