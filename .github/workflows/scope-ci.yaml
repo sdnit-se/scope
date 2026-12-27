@@ -31,6 +31,8 @@ jobs:
     name: check (${{ matrix.part }}${{ matrix.of && format(' {0}', matrix.of) }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      AGAINST: ${{ github.event.merge_group.base_sha || (github.ref == 'refs/heads/main' && github.event.before) || 'main' }}
     strategy:
       # The first that fails in the queue ends the others, since all that stands behind it waits to start over.
       fail-fast: ${{ github.event_name == 'merge_group' }}
@@ -74,6 +76,29 @@ jobs:
           key: ${{ env.KEPT }}${{ env.TURN }}
           restore-keys: ${{ env.KEPT }}
       - run: ${{ matrix.part }}/check.sh ${{ matrix.of }}
+      # Keep the size for this exact revision of main. The queue can be ahead of that run, so build the earlier screens if necessary.
+      - if: matrix.part == 'cloud'
+        id: earlier
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .look/first.bytes
+          key: first-page-${{ env.AGAINST }}
+      - if: matrix.part == 'cloud' && steps.earlier.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.AGAINST }}
+          persist-credentials: false
+          path: .look/main
+      - if: matrix.part == 'cloud'
+        name: What the first page costs
+        run: |
+          if [ ! -s .look/first.bytes ]; then .look/main/screens/make; fi
+          CHROMIUM=$(command -v google-chrome) bun screens/cost.ts cloud/build/scope.wasm cloud/build/next .look/first.bytes .look/main/screens/dist
+      - if: matrix.part == 'cloud' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .look/first.bytes
+          key: first-page-${{ github.sha }}
       - if: matrix.part == 'cloud'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -11,13 +11,13 @@ const free = () => { const it = Bun.serve({ port: 0, hostname: "127.0.0.1", fetc
 export type Office = Awaited<ReturnType<typeof office>>
 
 /** `more.port` and `more.keeps` have it stand where it stood and go on with what it had, and `more.settings` are what a place sets. */
-export const office = async (program: string, front?: string, more: { port?: number; keeps?: string; settings?: Record<string, string> } = {}) => {
+export const office = async (program: string, front?: string, more: { port?: number; keeps?: string; settings?: Record<string, string>; next?: string } = {}) => {
   const dir = mkdtempSync(`${tmpdir()}/office-`), port = more.port ?? free(), at = `http://127.0.0.1:${port}`
   if (!front) { mkdirSync(`${dir}/front`); writeFileSync(`${dir}/front/index.html`, "<title>Scope</title>") }
   Object.assign(MODULES, { "real.js": "esm" })
   const own = Object.fromEntries(readdirSync(cloud).filter((one) => one.endsWith(".js") && one !== "main.js").map((one) => [one, `${cloud}/${one}`]))
   for (const name of Object.keys(own)) Object.assign(MODULES, { [name]: "esm" })
-  laid(dir, { name: "scope-trial", address: at, object: "company" }, "one", front ?? `${dir}/front`, { ...own, "main.js": `${import.meta.dir}/meter.js`, "real.js": `${cloud}/main.js`, "scope.wasm": program })
+  laid(dir, { name: "scope-trial", address: at, object: "company" }, "one", front ?? `${dir}/front`, { ...own, "main.js": `${import.meta.dir}/meter.js`, "real.js": `${cloud}/main.js`, "scope.wasm": program }, more.next)
   let said = ""
   const it = await started(dir, { port, keeps: more.keeps, secrets: { SCOPE_SECRET: WORD, ...more.settings }, says: (line) => (said += line) })
   const ask = async (path: string, how: RequestInit = {}) => { const got = await fetch(at + path, how), text = await got.text(); if (!got.ok) throw new Error(`${path} ${got.status}: ${text.slice(0, 600)}\n${said.slice(-1500)}`); return text }

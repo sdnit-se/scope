@@ -7,7 +7,7 @@ export const at = process.env.SCREENS_AT ?? 'http://localhost:18777', pictures =
 /** Which engine: `BROWSER=webkit@1.60.0` is Safari 26.4, and `firefox@1.54.2` Firefox 140, the oldest that the screens have to work in. */
 export const engine = (process.env.BROWSER ?? 'chromium').split('@')[0]!
 /** `still` is without the beat of a display, for measuring. */
-export const starts = async ({ still = false } = {}) => engine !== 'chromium' ? await (await import('../front/browser.ts')).launch(process.env.BROWSER) : await chromium.launch({ args: ['--no-sandbox', '--font-render-hinting=none', ...(still ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] })
+export const starts = async ({ still = false } = {}) => engine !== 'chromium' ? await (await import('../front/browser.ts')).launch(process.env.BROWSER) : await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--no-sandbox', '--font-render-hinting=none', ...(still ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] })
 export const ends_by = (seconds: number, says = () => '') => setTimeout(() => { console.log(`it took longer than ${seconds} seconds\n${says()}`); process.exit(1) }, seconds * 1_000)
 
 export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean; sv?: boolean; builds?: boolean }
@@ -49,4 +49,35 @@ export const crowd = async (mine: BrowserContext) => {
   }
   const lacks = 1_261 - (await does('find', { kind: 'person', fields: ['title'], limit: 2_000 })).rows.length, names = ['Ada', 'Bo', 'Cilla', 'Dan', 'Elsa', 'Folke', 'Greta'], places = ['Alm', 'Berg', 'Dal', 'Ek', 'Fors', 'Gran', 'Holm', 'Lind', 'Strand']
   for (let n = 0; n < lacks; n += 100) await does('change', { changes: Array.from({ length: Math.min(100, lacks - n) }, (_, i) => ({ kind: 'person', id: crypto.randomUUID(), make: true, set: { given: names[(n + i) % 7], family: `${places[(n + i) % 9]}${places[Math.floor((n + i) / 9) % 9]!.toLowerCase()}`, title: 'Network engineer' } })) })
+}
+
+/** A cold visit at a quarter of the processor on Fast 4G. Count until the frame showing the names has been painted. */
+export const firstVisit = async (page: Page) => {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+  await cdp.send('Network.enable')
+  await cdp.send('Network.emulateNetworkConditions', { offline: false, downloadThroughput: 8.1e6 / 8, uploadThroughput: 1.35e6 / 8, latency: 165 })
+  await page.addInitScript(() => {
+    const { instantiate } = WebAssembly
+    WebAssembly.instantiate = (async (module: WebAssembly.Module, imports: WebAssembly.Imports) => {
+      const it = await instantiate(module, imports)
+      performance.mark('ready')
+      return it
+    }) as typeof instantiate
+    const seen = () => {
+      if (document.querySelector('[role=row] a')) requestAnimationFrame(() => performance.mark('seen'))
+      else requestAnimationFrame(seen)
+    }
+    requestAnimationFrame(seen)
+  })
+  return cdp
+}
+export const read = async (page: Page) => {
+  await page.waitForFunction(() => performance.getEntriesByName('seen').length, undefined, { timeout: 15_000 })
+  return page.evaluate(() => {
+    const answer = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).find((one) => one.name.endsWith('/do'))!
+    const seen = performance.getEntriesByName('seen')[0]!.startTime
+    const after = seen - Math.max(performance.getEntriesByName('ready')[0]!.startTime, answer.responseEnd)
+    return { seen, after, paint: performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0 }
+  })
 }
