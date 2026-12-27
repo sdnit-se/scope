@@ -9,7 +9,7 @@ import { pictured, type Cut } from './picture.ts'
 type Errand =
   | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string } | { do: 'Pack'; name: string; parts: Part[] }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'Leave'; to: string } | { do: 'Pack'; name: string; parts: Part[] }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
@@ -242,7 +242,7 @@ const errand = (one: Errand) => {
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
   else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
-  else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
+  else if (one.do === 'Copy') void navigator.clipboard.writeText(one.is_place ? location.origin + href(mount, one.text) : one.text)
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
 

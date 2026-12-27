@@ -76,7 +76,7 @@ impl web.Page<web.Over, str> for Line {
         } }
     }
     fn on(mut s: Self, mut at: web.Over, what: str, mut d: web.Data) { let _ = (s.stamp.len(), at.open.len(), what.len(), d.now) }
-    fn view(s: Self, at: web.Over, mut v: web.View) { if at.open == "keys" { keys(mut v) } else if is_line(at.open) { drawn(mut v, s) } }
+    fn view(s: Self, at: web.Over, mut v: web.View) { if at.open == "keys" { keys(mut v) } else if is_line(at.open) { drawn(mut v, s, at.address) } }
 }
 /// What it opens in its turn, such as a calendar, has a name that begins like this.
 fn is_line(open: str) -> bool { open == "line" || open.starts_with("line ") }
@@ -212,7 +212,7 @@ fn Line.of_kind(s: Line, mut v: web.View, kind: str, words: str, lately: Vec<sco
     (still, out)
 }
 
-fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str) -> (bool, Vec<Offer>) {
+fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str, address: str) -> (bool, Vec<Offer>) {
     let sought = wanted(words)
     if of is .Some(to) { let name = web.or_empty(to.name); return (false, [one.clone() for one in offers_on(mut v, to, t"$name", true) if says_so(v, one.item.words, sought)]) }
     let old = part.before()
@@ -256,11 +256,11 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str)
     // Where the places stand beside it already they are not told once more.
     if sought.is_empty() {
         sections.push(makes(v, words))
-        if v.narrow { sections.push(goes(v, words, old)) }
+        if v.narrow { sections.push(goes(v, words, old, address)) }
         lays_out(mut out, sections)
         return (false, out)
     }
-    let places = goes(v, words, old)
+    let places = goes(v, words, old, address)
     // A company can itself be called Shared inbox. Its record stands after the place.
     // What is done with the open one by that name comes before a place: Restore, for one that lies in the trash.
     let is_deed = sections.any({ one => one.best() == 0 })
@@ -289,7 +289,7 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str)
     if out.is_empty() && !waits { out = guesses(v, words, "") }
     (waits, out)
 }
-fn goes(v: web.View, words: str, old: Vec<part.Before>) -> Section {
+fn goes(v: web.View, words: str, old: Vec<part.Before>, address: str) -> Section {
     let (out, meant, seen): (Section, str, Vec<str>) = (Section { head: t"Go to" }, part.gone_to(words), [])
     let sides: Vec<(str, web.Words, part.Sign)> = [("/${one.0}", one.1.clone(), one.2) for one in part.places(v)]
     sides.push(("/settings", t"Settings", .Settings))
@@ -315,6 +315,8 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>) -> Section {
         let rank = if fits == 0 || i < many { fits } else { fits + 2 }
         out.all.push(Offer { about, rank: if was_so { std.num.min(rank, 3) } else { rank }, item: part.Item { words: name, sign, key: if jumps.find_index({ one => one.to == to }) is .Some(n) { v.tongue.says(t"G then ${jumps[n].letter}") } else { "" }, act: web.go(to) } })
     }
+    let was: Vec<part.Called> = [part.Called { name: "Copy link to page" }, part.Called { name: "Kopiera länk till sidan" }]
+    if !meant.trim().is_empty() && !address.is_empty() { if fits_it(v, t"Copy link to this page", meant, was) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Copy link to this page", sign: .Link, act: web.copies_place(address).and(web.tells("The link is copied.")) } }) } }
     if fits_it(v, t"Keys", meant, []) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
     out
 }
@@ -376,10 +378,10 @@ const NOTHING: web.Look = web.look("line-nothing", [.Pad(.S6, .S5), .Ink(.Soft)]
 
 const GUESS: web.Look = web.look("line-guess", [.Pad(.S4, .S6), .PadSide(.Bottom, .None), .Ink(.Soft), .Keep])
 
-fn drawn(mut v: web.View, s: Line) {
+fn drawn(mut v: web.View, s: Line, address: str) {
     v.el("div", LIES, [.Popup(web.shuts()), .Attr("data-middle", ""), .Role("dialog"), .Label(t"Search")]) { v =>
         let (typed, chosen, of, only) = (v.own("words", ""), v.own("chosen", NOBODY), v.own<Option<web.Link>>("of", .None), v.own("only", ""))
-        let (waits, all) = offers(mut v, s, typed.now, of.now, only.now)
+        let (waits, all) = offers(mut v, s, typed.now, of.now, only.now, address)
         let n = all.len()
         // The first one is chosen by itself, unless it is only a guess. Then nobody has chosen anything, and Enter does nothing.
         let now = if chosen.now < n { chosen.now } else if n > 0 && all[0].guess.is_empty() { 0 } else { NOBODY }
