@@ -7,7 +7,7 @@ fn waiting(kind: str, id: str, title: str, more: str = "") -> str {
 fn today_trial(items: Vec<str>, address: str = "/today") -> web.Trial {
     let site = web.Site { around: part.site, pages: [web.page<Today, TodayAt, TodaySaid>("today")] }
     let task: Vec<str> = [field("body", "Body", "prose"), field("state", "Status", "choice"), field("about", "Relations", "links")]
-    let company: Vec<str> = [field("customer", "Type of customer", "choice"), field("latest", "Latest activity", "time")]
+    let company: Vec<str> = [field("customer", "Type of customer", "choice"), field("last_said", "Last in touch", "time")]
     let form: Vec<str> = [field("said", "What the visitor said", "data"), field("state", "Status", "choice")]
     let application: Vec<str> = [field("name", "Name", "text"), field("person", "Person", "link", ",\"links\":\"person\""), field("review", "Next review", "time")]
     let person: Vec<str> = [field("name", "Name", "text"), field("email", "E-mail", "email"), field("more_emails", "Other addresses", "emails")]
@@ -21,7 +21,7 @@ fn today_trial(items: Vec<str>, address: str = "/today") -> web.Trial {
         "{\"id\":\"$B\",\"body\":\"Check the contract\",\"state\":\"doing\",\"about\":{\"first\":[{\"id\":\"$A\",\"kind\":\"company\"}]}}",
         "{\"id\":\"$C\",\"state\":\"todo\"}",
     ]
-    let companies = "[{\"id\":\"$A\",\"customer\":\"former\"},{\"id\":\"$B\",\"customer\":\"current\",\"latest\":\"2026-12-10T00:00:00Z\"}]"
+    let companies = "[{\"id\":\"$A\",\"customer\":\"former\"},{\"id\":\"$B\",\"customer\":\"current\",\"last_said\":\"2026-12-10T00:00:00Z\"}]"
     let submissions = "[{\"id\":\"$C\",\"state\":\"open\",\"said\":{\"Question\":\"What time?\"},\"body\":\"Private receipt\"}]"
     let box = "{\"items\":[${std.text.join(items, ",")}],\"missing\":[],\"rests\":[\"mark\",\"task\"],\"unread\":1}"
     web.trial(site, address, [("application", "[{\"id\":\"$A\",\"review\":\"2026-12-27T09:00:00Z\"},{\"id\":\"$B\",\"review\":\"2026-12-27T09:00:00Z\"}]"), ("task", "[${std.text.join(tasks, ",")}]"), ("company", companies), ("submission", submissions)], kinds: "[${std.text.join(kinds, ",")}]", says: [("inbox", box)])
@@ -29,7 +29,7 @@ fn today_trial(items: Vec<str>, address: str = "/today") -> web.Trial {
 
 test "from a task to the website answer and back, without closing either first" {
     let p = today_trial([waiting("task", A, "Call"), waiting("submission", C, "Question")])
-    p.hits_in("Find", "j")
+    p.hits_in("Search", "j")
     assert p.address() == "/today"
     p.press("Ida, Call")
     p.settles()
@@ -73,9 +73,9 @@ test "older tasks can still be found by name and are reviewed by evidence, never
     let due = ",\"due\":\"2026-11-01T09:00:00Z\""
     let p = today_trial([waiting("task", A, "Call", due), waiting("task", B, "Write", due), waiting("task", C, "Ask", due)])
     assert p.shows("3 older tasks")
-    p.types("Find", "wri")
+    p.types("Search", "wri")
     assert p.shows("Write") && !p.shows("Call")
-    p.types("Find", "")
+    p.types("Search", "")
     p.press("3 older tasks")
     p.settles()
     assert in_order(p, ["Newer activity", "Call", "Former customers", "Write", "Other tasks", "Ask"])
@@ -137,7 +137,7 @@ test "finishing a task can change company activity without changing the open pil
     p.answers.insert("inbox", "{\"items\":[$second],\"missing\":[],\"rests\":[\"task\",\"mark\"],\"unread\":1}")
     p.press("Done")
     p.settles()
-    p.becomes("company", "[{\"id\":\"$C\",\"customer\":\"current\",\"latest\":\"2026-12-25T09:00:00Z\"}]")
+    p.becomes("company", "[{\"id\":\"$C\",\"customer\":\"current\",\"last_said\":\"2026-12-25T09:00:00Z\"}]")
     assert p.shows("Other tasks") && p.shows("Second task") && !p.shows("Call")
     p.press("Older tasks")
     p.settles()
@@ -183,7 +183,7 @@ test "the address is searchable when an applicant gave no name" {
     let entry = waiting("application", A, "kim@example.test").replace("\"Ida\"", "\"\"")
     let p = today_trial([entry])
     assert p.sent.any({ q => q.contains("\"together\":true") })
-    p.types("Find", "kim@")
+    p.types("Search", "kim@")
     p.press("kim@example.test, Open")
     p.settles()
     assert p.address().contains(A) && p.shows("kim@example.test")
@@ -222,7 +222,7 @@ test "an unresolved application gives the address, the reason and a way to make 
 
 test "what somebody has written in the name of an application is found and read, also beside a person and a job" {
     let p = today_trial([waiting("application", A, "Sofia Lund", ",\"written\":\"Sofia Lund · can start in March\"")])
-    p.types("Find", "march")
+    p.types("Search", "march")
     p.press("Sofia Lund, Ida")
     p.settles()
     p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Sofia Lund · can start in March\",\"person\":{\"id\":\"$B\",\"name\":\"Sofia Lund\"}}]")
@@ -235,7 +235,7 @@ test "what somebody has written in the name of an application is found and read,
 
 test "the address in Find and the people who have it now, regardless of what was written then" {
     let p = today_trial([waiting("application", A, "Kim Lund", ",\"email\":\"kim@example.test\"")])
-    p.types("Find", "kim@")
+    p.types("Search", "kim@")
     p.press("Kim Lund, Ida")
     p.settles()
     p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Kim Lund <kim@example.test> · nobody has that address · Support\"}]")

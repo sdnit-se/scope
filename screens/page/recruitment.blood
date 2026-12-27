@@ -1,0 +1,86 @@
+/// Recruitment: who has applied and how far they have come, what is kept of those that are over and why, the jobs, and the talent pool. It is one page with lists of three kinds, since whoever recruits goes between them all day.
+namespace page
+
+@derive(std.Json)
+pub struct Recruitment { list: List = List {}, stood: str = "" }
+
+fn kind_there(view_: str) -> str { match view_ { "jobs" => "opening", "pool" => "person", _ => "application" } }
+/// Which field says under which heading a row stands, in the lists that are there to be gone through.
+fn headed_by(view_: str) -> str { match view_ { "closed" => "keeping", "pool" => "pool", "jobs" => "state", _ => "" } }
+/// What somebody has to do comes first.
+fn heads_there(view_: str) -> Vec<Head> {
+    match view_ {
+        "closed" => [
+            Head { key: "over", words: t"To be erased", why: .Some(t"Kept as long as they may be"), deed: "erase" }, Head { key: "check", words: t"Somebody has to look at it", why: .Some(t"Nobody knows when it was closed") },
+            Head { key: "unset", words: t"Kept, and nobody has said for how long", why: .Some(t"The settings lack a number of months") }, Head { key: "kept", words: t"Kept as evidence", why: .Some(t"Until the day that stands there") }, Head { key: "held", words: t"On legal hold", why: .Some(t"Nothing of it is erased") },
+        ],
+        "pool" => [
+            Head { key: "expired", words: t"The year is over", why: .Some(t"Ask again, or erase") }, Head { key: "review", words: t"No reason to keep them", why: .Some(t"Ask whether they want to be in the talent pool, or erase") }, Head { key: "in", words: t"In the talent pool", why: .Some(t"A yes holds for a year") },
+        ],
+        "jobs" => [Head { key: "open", words: t"Open now" }, Head { key: "draft", words: t"Draft" }, Head { key: "closed", words: t"Closed" }],
+        _ => [],
+    }
+}
+fn Recruitment.lay(s: Recruitment, at: ListAt) -> Lay {
+    let (heads, stands, by): (Vec<Head>, Map<str, Stand>, str) = (heads_there(at.view), Map.new(), headed_by(at.view))
+    if !by.is_empty() { for i in 0..s.list.rows.len() {
+        let r = s.list.rows.row(i)
+        let now = (try std.json.decode<str>(r.field(by))).ok() ?? ""
+        stands.insert(r.id.clone(), Stand { head: heads.find_index({ one => one.key == now }) ?? heads.len(), latest: "" })
+    } }
+    let (kind, jobs) = (kind_there(at.view), at.view == "jobs")
+    let of_applications = kind == "application"
+    let extra: Vec<part.Column> = if of_applications { [
+        part.Column { key: "name", words: t"Applicant", px: 190, leads: true, grows: true, spot: .Name }, part.Column { key: "opening", words: t"Job", px: 180, sorts: false, spot: .Below }, part.Column { key: "stage", words: t"Stage", px: 110 },
+        part.Column { key: "made_at", words: t"Came", px: 84, still: true }, part.Column { key: "review", words: t"Next review", px: 100, spot: .Corner }, part.Column { key: "why_not", words: t"How it ended", px: 120 }, part.Column { key: "closed_at", words: t"Closed on", px: 90 }, part.Column { key: "kept_until", words: t"Kept until", px: 90, spot: .Corner },
+        part.Column { key: "owner", words: t"Owner", px: 54, spot: .Foot },
+    ] } else if jobs { [part.Column { key: "applications", words: t"Applications", px: 100, sorts: false, still: true, end: true, spot: .Foot }, part.Column { key: "owner", words: t"Owner", px: 54 }] } else { [
+        part.Column { key: "candidate", words: t"Status", px: 100, spot: .Below }, part.Column { key: "came_from", words: t"Came by", px: 90 }, part.Column { key: "pool_consent", words: t"Said yes", px: 90 }, part.Column { key: "pool_evidence", words: t"How we know", px: 140 }, part.Column { key: "pool_until", words: t"Until", px: 90, spot: .Corner },
+    ] }
+    let with: Vec<str> = if of_applications { ["person", "stage"] } else { [] }
+    if !by.is_empty() { with.push(by) }
+    Lay {
+        page: "application", kind, extra, heads, stands, stamp: s.stood.clone(), with, new: .Some(if jobs { t"New job" } else if of_applications { t"New application" } else { t"New candidate" }), gives: if at.view == "pool" { [("candidate", "warm_up")] } else if jobs { [("state", "open")] } else if at.view == "closed" { [] } else { [("stage", "application")] },
+        whose: if of_applications { "person" } else { "" },
+        elsewhere: if jobs { .Some(("*", "opening")) } else if at.view == "pool" { .Some(("people", "")) } else { .None },
+        tabs: [
+            // The next to be looked at stands first under each stage.
+            Tab { key: "open", words: t"Open", fits: other_than("stage", ["hired", "lost"]), by: "stage", order: "review", columns: ["name", "opening", "stage", "review", "made_at", "owner"] },
+            Tab { key: "closed", words: t"Closed", fits: one_of("stage", ["hired", "lost"]), order: "kept_until", columns: ["name", "opening", "why_not", "closed_at", "kept_until", "owner"] },
+            Tab { key: "jobs", kind: "opening", words: t"Jobs", order: "name", columns: ["name", "company", "state", "applications", "owner"] },
+            Tab { key: "pool", kind: "person", words: t"Talent pool", fits: .Some(scope.Where { field: .Some("pool"), empty: .Some(false) }), order: "pool_until", columns: ["name", "candidate", "came_from", "pool_consent", "pool_evidence", "pool_until"] },
+            Tab { key: "all", words: t"All", order: "-made_at", columns: ["name", "opening", "stage", "review", "made_at", "owner"] },
+        ],
+    }
+}
+
+impl web.Page<ListAt, ListSaid> for Recruitment {
+    fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
+        s.list.asks(at, s.lay(at), mut d)
+        // Under which heading each stands is known once the rows are there.
+        let now = "${at.view} ${s.list.rows.stamp()}"
+        if s.stood != now && !headed_by(at.view).is_empty() { s.stood = now; s.list.asks(at, s.lay(at), mut d) }
+    }
+    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = s.lay(at); s.list.on(mut at, lay, what, mut d) }
+    fn view(s: Self, at: ListAt, mut v: web.View) {
+        let kind = kind_there(at.view)
+        s.list.draws(at, s.lay(at), mut v) { v, r, key =>
+            match key {
+                "name" => part.applicant(mut v, r),
+                "made_at" => { if web.moment((try std.json.decode<str>(r.field(key))).ok() ?? "") is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } } },
+                // Most were turned down, so it says why, and only of the few others that they were hired.
+                "why_not" => { if part.field_of(v, kind, if r.field("stage") == "\"hired\"" { "stage" } else { key.clone() }) is .Some(f) { part.value(mut v, kind, f, r, place: .Cell, instead: .Some(t"Without a reason")) } },
+                "applications" => {
+                    let n = (try std.json.decode<Counted_>(r.field(key))).ok() ?? Counted_ {}
+                    let only_its = "[${std.json.encode(web.is("opening", scope.Id.parse(r.id) ?? return))}]"
+                    if n.count > 0 { v.el("a", COUNTED, [.To(web.to("application", ListAt { view: "all", only: only_its })), .Attr("tabindex", "-1"), .Label(t"${n.count} [application|applications]")]) { v => v.say(t"${n.count}") } }
+                },
+                _ => { if part.field_of(v, kind, key) is .Some(f) { part.value(mut v, kind, f, r, place: .Cell, short: key == "owner") } },
+            }
+        }
+    }
+}
+
+@derive(std.Json)
+struct Counted_ { count: u64 = 0 }
+const COUNTED: web.Look = web.look("counted", [.Row(.None), .Centered, .AtLeast(.Button), .High(.Button), .Round(.Corner), .Catch, .Hover([.Back(.Near), .Edge(.All, .EdgeSeen)])])

@@ -48,6 +48,7 @@ fn link_in(r: web.Record, field: str) -> Option<web.Link> { (try std.json.decode
 
 impl web.Page<MailingsAt, MailingsSaid> for Mailings {
     fn asks(mut s: Self, at: MailingsAt, mut d: web.Data) {
+        if d.bars("mailing") { return }
         let me = d.kind("draft").is_some()
         if me { d.find(mut s.drafts, scope.Find { kind: "draft", fields: .Some(DRAFTED.split(" ")), order: .Some(["-changed_at"]), limit: .Some(MOST), fits: .Some(is_so("state", "draft")) }) }
         d.find(mut s.went, scope.Find { kind: "mailing", fields: .Some(WENT.split(" ")), order: .Some(["-goes_at"]), limit: .Some(MOST), fits: .Some(no_test()) })
@@ -75,7 +76,9 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
     }
 
     fn view(s: Self, at: MailingsAt, mut v: web.View) {
-        part.beside(mut v) { v =>
+        // Escape closes what is open, also for whoever has just pressed a row.
+        let shuts = web.go(web.to("mailings", MailingsAt { open: "", ..at.clone() }))
+        part.beside(mut v, [.Keys("/", web.focus("words")), if at.open.is_empty() { .None } else { .Keys("Escape", shuts) }]) { v =>
             all_of_them(mut v, s, at)
             if !at.open.is_empty() { came_of(mut v, s, at) }
         }
@@ -123,9 +126,7 @@ fn Mailings.record(s: Mailings, i: u64) -> view web.Record { if s.lines.all[i].d
 fn Mailings.place_of(s: Mailings, id: str) -> Option<u64> { s.lines.all.find_index({ one => one.id == id }) }
 
 fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
-    // Escape closes what is open, also for whoever has just pressed a row.
-    let shuts = web.go(web.to("mailings", MailingsAt { open: "", ..at.clone() }))
-    v.el("section", part.PANE, [.Label(t"Mailings"), .Keys("/", web.focus("words")), if at.open.is_empty() { .None } else { .Keys("Escape", shuts) }]) { v =>
+    v.el("section", part.PANE, [.Label(t"Mailings")]) { v =>
         v.el("header", part.TOP, []) { v =>
             v.el("h1", HIDDEN, []) { v => v.say(t"Mailings") }
             mail_tabs(mut v, "mailings", .Some(s.lines.all.len()))
@@ -142,7 +143,7 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
         if !at.open.is_empty() && v.wide < 1_200 { columns.truncate(1); columns.push(part.Column { key: "when", words: t"When", px: 124, still: true }) }
         let kinds: Vec<scope.Kind> = [k.clone() for k in v.kinds if k.name is "draft" | "mailing"]
         let list = part.Table {
-            name: "mailings", label: t"Mailings", columns, count: s.lines.all.len(), groups: [part.Group { at: g.at, words: heads[std.num.parse_u64(g.key) ?? 0].clone(), count: g.count } for g in s.lines.groups],
+            name: "mailings", words: at.words.clone(), label: t"Mailings", columns, count: s.lines.all.len(), groups: [part.Group { at: g.at, words: heads[std.num.parse_u64(g.key) ?? 0].clone(), count: g.count } for g in s.lines.groups],
             state: if waits { .Waits } else { s.went.state() }, nothing: if at.words.is_empty() { t"No mail to many has been written yet." } else { t"Nothing here fits." }, chosen: s.place_of(at.open),
             sort: if at.sort.is_empty() { "-when" } else { at.sort.clone() }, sorts: web.go(web.to("mailings", MailingsAt { sort: web.TYPED, ..at.clone() })), leads: web.to("mailings", MailingsAt { open: web.TYPED, ..at.clone() }), menu: true,
         }
@@ -152,7 +153,7 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
         }) { v, i, key => stands_in_it(mut v, s, i, key) }
     }
 }
-fn finds_mail(mut v: web.View, at: MailingsAt) { v.el("div", part.FINDS, []) { v => part.field(mut v, t"Filter", at.words, web.say(MailingsSaid.Filter { words: web.TYPED }), sign: .Find, name: "words") } }
+fn finds_mail(mut v: web.View, at: MailingsAt) { v.el("div", part.FINDS, []) { v => part.field(mut v, t"Search", at.words, web.say(MailingsSaid.Filter { words: web.TYPED }), sign: .Find, name: "words") } }
 /// The places that belong to mail to many, on each of them.
 fn mail_tabs(mut v: web.View, here: str, count: Option<u64>) {
     let all: Vec<part.Tab> = [part.Tab { words: t"Mailings", to: "/mailings", on: here == "mailings", count }]
