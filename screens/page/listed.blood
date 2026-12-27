@@ -210,6 +210,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                 let r = s.row(i)
                 if lay.extra.any({ x => x.key == key }) { cell(mut v, r, key) } else { for f in fields { if f.name == key { stands_there(mut v, lay.kind, f, r, f.name == k.label) } } }
             } }
+            outside(mut v, s, at, lay)
             chosen(mut v, s, at, lay, k)
         }
         if !at.open.is_empty() && !lay.own { opened(mut v, s, at, lay, k) }
@@ -223,6 +224,17 @@ fn keys_of_list(lay: Lay, at: ListAt, has_picked: bool) -> Vec<web.Set> {
 fn around(s: List, at: ListAt, lay: Lay) -> (str, str) {
     let .Some(i) = s.place_of(at.open) else { return ("", "") }
     (if i > 0 { to_another(lay, at, s.row(i - 1).id, at.full) } else { "" }, if i + 1 < s.order.len() { to_another(lay, at, s.row(i + 1).id, at.full) } else { "" })
+}
+const OUTSIDE: web.Look = web.look("outside", [.Row(.S5), .Keep, .High(.Field), .Pad(.None, .S6), .Edge(.Top, .Line), .Ink(.Soft), .Type(.Small)])
+const BESIDE_IT: web.Look = web.look("beside-it", [.Row(.None), .High(.Button), .Ink(.ActInk), .Weight(.Firm), .Hand, .OnOneLine, .Hover([.Underlined])])
+/// Below the list: how many that somebody has filtered it to stand in the lists beside it, each a press away with the same filter.
+fn outside(mut v: web.View, s: List, at: ListAt, lay: Lay) {
+    if s.outside.is_empty() { return }
+    let tabs = s.tabs(lay)
+    v.el("div", OUTSIDE, [.Role("status")]) { v => for one in s.outside { for tab in tabs { if tab.key == one.name {
+        let (n, words) = (one.value.clone(), v.tongue.says(tab.words))
+        v.el("a", BESIDE_IT, [.Key(one.name.clone()), .To(lay.to(ListAt { kind: at.kind.clone(), view: tab.key.clone(), only: at.only.clone() }))]) { v => v.say(t"$n more under $words") }
+    } } } }
 }
 /// The record that is open, with the ones before and after it in this list.
 fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
