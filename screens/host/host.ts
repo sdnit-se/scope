@@ -359,6 +359,8 @@ document.addEventListener('paste', (event) => {
   const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
 document.addEventListener('keydown', (event) => {
   if (event.isComposing) return
+  // An Enter that is held is one Enter, or it would save the form that it has just opened. Only where one writes several lines each is a new one.
+  if (event.repeat && event.key === 'Enter' && !(event.target as Element).closest('textarea,[contenteditable]')) return event.preventDefault()
   // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
   const mod = event.ctrlKey || event.metaKey, named = event.key === ' ' ? 'Space' : mod ? event.key.replace(/^.$/, (one) => one.toLowerCase()) : event.key
   const key = `${mod ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && (mod || event.key.length > 1) ? 'Shift+' : ''}${named}`
