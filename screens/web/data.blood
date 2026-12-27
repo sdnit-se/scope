@@ -469,21 +469,17 @@ fn fits(p: Pending, asked: Option<scope.Where>) -> bool {
     let .Some(w) = asked else { return true }
     if w.any.is_some() || w.none.is_some() || w.words.is_some() || w.has.is_some() || w.from.is_some() || w.before.is_some() || w.to.is_some() || w.empty.is_some() { return false }
     for one in w.all ?? [] { if !fits(p, .Some(one.clone())) { return false } }
-    if w.field is .Some(field) && w.equals is .Some(value) {
-        let wants = std.json.encode(value)
-        for one in p.beside { if one.name == field && std.json.encode(one.value) == wants { return true } }
-        let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
-        let is = std.text.from_utf8_lossy((c.field(field) catch { std.json.Bad { .. } => return false }).raw() catch { std.json.Bad { .. } => return false })
-        return is == wants
-    }
-    // What is not said to be this is something else.
-    if w.differs is .Some(value) {
-        let not = std.json.encode(value)
-        let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
-        let there = c.get_field(web.or_empty(w.field)) catch { std.json.Bad { .. } => return true }
-        if there is .Some(one) { return std.text.from_utf8_lossy(one.raw() catch { std.json.Bad { .. } => return true }) != not }
-    }
-    true
+    let .Some(field) = w.field else { return true }
+    let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
+    // What a new one was not given is empty, which is no other value than the server will put there only if that is said with it.
+    let held: str = try { std.text.from_utf8_lossy(c.field(field)?.raw()?) } catch { std.json.Bad { .. } => "null" }
+    if w.equals is .Some(value) && !p.beside.any({ one => one.name == field && is_one_of(value, std.json.encode(one.value)) }) && !is_one_of(value, held) { return false }
+    w.differs is .None || w.differs is .Some(value) && !is_one_of(value, held)
+}
+/// Whether a value is this one, or one of these.
+pub fn is_one_of(all: std.json.Value, one: str) -> bool {
+    let raw = std.json.encode(all)
+    raw == one || raw.starts_with("[") && ((try std.json.decode<Vec<std.json.Value>>(raw)).ok() ?? []).any({ it => std.json.encode(it) == one })
 }
 
 // ── What goes and what comes ──
