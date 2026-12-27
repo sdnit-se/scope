@@ -61,12 +61,17 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
         as_of(mut v, more.age)
         if more.age.updating { v.el("div", PLOT, [.Aria("busy", "true"), .IsIf("compact", more.compact), .IsIf("number", looks == .Number)]) { v => waits(mut v) }; return }
         if points.is_empty() { empty(mut v, t"No data") }
-        else if table.now { chart_table(mut v, title, targets, at, false) }
+        else if table.now { chart_table(mut v, title, targets, at, .None) }
         else if looks == .Number {
             for p in points { number_plot(mut v, p) }
         } else if pie {
-            pie_plot(mut v, points, at, more.whole)
-            v.el("div", PIE_LIST, []) { v => chart_table(mut v, title, points, at, true) }
+            let hidden = v.own<Vec<str>>("hidden slices", [])
+            let visible: Vec<u64> = [i for i in 0..points.len() if !hidden.now.contains(points[i].slice_key())]
+            if !visible.is_empty() { pie_plot(mut v, points, at, if visible.len() == points.len() { more.whole.clone() } else { "" }, visible) }
+            if visible.len() < points.len() {
+                button(mut v, t"Show all slices", hidden.set([]).and(at.set(std.u64.MAX)), kind: .Bare)
+            }
+            v.el("div", PIE_LIST, []) { v => chart_table(mut v, title, points, at, .Some(hidden.clone())) }
         } else {
             let axes = more.axes
             let scale = scale_of(points, axes)
@@ -106,14 +111,21 @@ fn number_plot(mut v: web.View, p: Point) {
 fn to_point(at: web.Own<u64>, i: u64) -> web.Act { at.set(i).and(web.focus("point ${at.slot} $i")) }
 
 /// One tab stop per chart. A tap opens the rows, a held finger reads the amount in place.
-fn mark(p: Point, at: web.Own<u64>, i: u64, n: u64) -> Vec<web.Set> {
+fn mark(p: Point, at: web.Own<u64>, i: u64, n: u64, visible: Vec<u64> = []) -> Vec<web.Set> {
+    let (first, last, left, right, chosen) = if visible.is_empty() {
+        (0u64, n - 1, (i + n - 1) % n, (i + 1) % n, if at.now < n { at.now } else { 0u64 })
+    } else {
+        let count = visible.len()
+        let j = visible.find_index({ index => index == i }) ?? 0
+        (visible[0], visible[count - 1], visible[(j + count - 1) % count], visible[(j + 1) % count], if visible.contains(at.now) { at.now } else { visible[0] })
+    }
     let press = if p.press.is_nothing() { at.set(i) } else { p.press.clone() }
     [
         .Name("point ${at.slot} $i"), .Attr("data-key", "$i"), .Role("button"), .Called("${p.label} ${p.shown}"), .IsIf("link", !p.press.is_nothing()),
-        .Attr("tabindex", if i == (if at.now < n { at.now } else { 0 }) { "0" } else { "-1" }),
+        .Attr("tabindex", if i == chosen { "0" } else { "-1" }),
         .Near(at.set(i)), .Enter(at.set(i)), .Menu(at.set(i)), .Press(press.clone()), .Keys("Enter Space", press), .Keys("Escape", at.set(std.u64.MAX)),
-        .Keys("ArrowLeft ArrowUp", to_point(at, (i + n - 1) % n)), .Keys("ArrowRight ArrowDown", to_point(at, (i + 1) % n)),
-        .Keys("Home", to_point(at, 0)), .Keys("End", to_point(at, n - 1)),
+        .Keys("ArrowLeft ArrowUp", to_point(at, left)), .Keys("ArrowRight ArrowDown", to_point(at, right)),
+        .Keys("Home", to_point(at, first)), .Keys("End", to_point(at, last)),
     ]
 }
 
@@ -258,16 +270,19 @@ fn on_circle(turn: f64, radius: f64) -> (str, str) {
 }
 
 /// The slices are numbered clockwise from the top, like the rows below, so they can be read in monochrome.
-fn pie_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, whole: str) {
-    let sum = points.fold(0.0, { total, p => total + p.value })
+fn Point.slice_key(p: Point) -> str { if p.key.is_empty() { p.label.clone() } else { p.key.clone() } }
+
+/// Keep the original label, colour and shortcut when another slice is hidden.
+fn pie_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, whole: str, visible: Vec<u64>) {
+    let sum = visible.fold(0.0, { total, i => total + points[i].value })
     let start = 0.0
     v.el("svg", PLOT, [.Attr("viewBox", "0 0 100 100"), .Leave(at.set(std.u64.MAX)), .Role("group")]) { v =>
-        for i in 0..points.len() {
+        for i in visible {
             let size = points[i].value / sum
-            let hit = mark(points[i], at, i, points.len())
+            let hit = mark(points[i], at, i, points.len(), visible)
             let ink = if i == at.now { "var(--act)" } else { series_ink(i, points[i].missing) }
             hit.push(.Attr("style", "fill:$ink;stroke:var(--sheet);vector-effect:non-scaling-stroke"))
-            if points.len() == 1 {
+            if visible.len() == 1 {
                 hit.append_move([.Attr("cx", "50"), .Attr("cy", "50"), .Attr("r", "38")])
                 v.leaf("circle", MARK, hit)
             } else {
@@ -289,16 +304,26 @@ fn pie_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, whole: str) {
     }
 }
 
-fn chart_table(mut v: web.View, title: str, points: Vec<Point>, at: web.Own<u64>, legend: bool) {
+fn chart_table(mut v: web.View, title: str, points: Vec<Point>, at: web.Own<u64>, hidden: Option<web.Own<Vec<str>>>) {
     v.el("table", LEGEND, [.Called(title.clone())]) { v =>
         v.el("tbody", web.PLAIN, []) { v =>
             for i in 0..points.len() {
                 let p = points[i]
                 v.el("tr", web.PLAIN, []) { v =>
                     v.el("th", LEGEND_NAME, [.Attr("scope", "row")]) { v =>
-                        v.el(if p.press.is_nothing() { "span" } else { "button" }, SLICE, [.Press(p.press.clone()), .IsIf("link", !p.press.is_nothing()), .IsIf("chosen", i == at.now), .Enter(at.set(i)), .Near(at.set(i)), .Attr("data-key", "$i")]) { v =>
-                            if legend { v.text("${i + 1}. ") }
-                            v.text(p.label)
+                        if hidden is .Some(off) {
+                            let key = p.slice_key()
+                            let on = !off.now.contains(key)
+                            let next = off.now.clone()
+                            if on { next.push(key.clone()) } else { next.retain({ one => one != key }) }
+                            let read = at.set(if on { i } else { std.u64.MAX })
+                            v.el("button", SLICE, [.Press(off.set(next).and(at.set(std.u64.MAX))), .Is("link"), .IsIf("chosen", on && i == at.now),
+                                .Aria("pressed", "$on"), .Called("${i + 1}. ${p.label}"), .Enter(read.clone()), .Near(read), .Attr("data-key", "$i")]) { v =>
+                                v.text("${i + 1}. ${p.label}")
+                                if !on { v.el("span", QUIET, []) { v => v.say(t"Hidden") } }
+                            }
+                        } else {
+                            v.el(if p.press.is_nothing() { "span" } else { "button" }, SLICE, [.Press(p.press.clone()), .IsIf("link", !p.press.is_nothing())]) { v => v.text(p.label) }
                         }
                     }
                     v.el("td", LEGEND_VALUE, []) { v => v.text(p.shown) }
