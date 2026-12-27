@@ -42,7 +42,7 @@ pub struct Wire { pub begun: bool = false, pub up: bool = false, pub asked: bool
 /// What somebody is told in passing.
 @derive(std.Json)
 pub struct Notice {
-    pub id: u64, pub text: str, pub bad: bool = false, pub until: i64 = 0,
+    pub id: u64, pub text: str, pub holds: Vec<Hold> = [], pub bad: bool = false, pub until: i64 = 0,
     /// The call that it speaks of, when that can be taken back.
     pub undo: str = "",
 }
@@ -283,7 +283,7 @@ pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
         changes.push(w.change.clone())
     }
     let steps = "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]"
-    d.flights.push(Flight { id: call, steps, says: std.json.encode(says.key), turn: d.turn })
+    d.flights.push(Flight { id: call, steps, says: std.json.encode(says), turn: d.turn })
 }
 /// These are gone for good, with their history. Nobody can take that back, so nothing offers to.
 pub fn Data.erases(mut d: Data, kind: str, ids: Vec<scope.Id>, says: Words) {
@@ -310,9 +310,9 @@ pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
-pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "") {
+pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = []) {
     d.versions += 1
-    d.notices.push(Notice { id: d.versions, text: english.clone(), bad, undo: undo.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
+    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
     if d.notices.len() > 3 { let _ = d.notices.try_remove(0) }
 }
 
@@ -577,8 +577,9 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
     if refusal.is_empty() {
         for p in mut d.pending { if p.call == f.id { p.done = turn } }
         if !f.back { d.past.push(f.id.clone()) }
-        let says = std.json.decode<str>(f.says) ?? ""
-        if !says.is_empty() { d.tell(says, false, if f.back || f.stays { "" } else { f.id }) }
+        // One that was written before this version said its sentence alone.
+        let says = std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" }
+        if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds) }
     } else {
         for p in d.pending { if p.call == f.id && !p.make && !p.trash {
             let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
