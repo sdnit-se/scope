@@ -56,7 +56,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.field("quoted", "What it quotes", .Prose, fixed: true, program: true)
     // The names of files that came with it and are not kept here, since it was too large or too much came at once.
     b.field("left_out", "Files that are not here", .Choices, fixed: true, program: true)
-    // As its head says when it comes. Of those that came before this was written down nobody knows, and they count as a person's.
+    // As its head says when it comes. Of those that came before this was written down nobody knows.
     b.field("machine", "Sent by a program", .Flag, fixed: true, program: true)
     b.field("automatic", "Automatic answer", .Flag, formula: "NOT ${is_said("t")}", reads: "machine thread direction")
     // Our own reply, which the shared address got a copy of.
@@ -88,16 +88,13 @@ priv const NOW: str = "at TEXT, theirs TEXT, ours TEXT, last INTEGER, words TEXT
 /// How the reply stands that has no end yet, for a row `n`. One that was given up counts as if it were not there.
 priv const OPEN: str = "coalesce((SELECT ${scope.letters.STATE} FROM letter_all t WHERE t.id = n.letter), 'stopped')"
 
-/// Whether a person has spoken in a conversation before a message, or before all that comes: somebody of theirs, or a colleague who began it.
+/// Whether we know that a person of theirs has spoken in a conversation before a message.
 priv fn is_spoken_in(thread: str, before: str) -> str {
-    """
-    EXISTS (SELECT 1 FROM message_all o WHERE o.thread = $thread AND o.id < $before AND NOT coalesce(o.machine, false)
-      AND (o.direction = 'received' OR NOT EXISTS (SELECT 1 FROM message_all p WHERE p.thread = o.thread AND p.id < o.id)))
-    """
+    "EXISTS (SELECT 1 FROM message_all o WHERE o.thread = $thread AND o.id < $before AND o.direction = 'received' AND NOT o.machine)"
 }
 
-/// Whether a message `m` is somebody writing. What a program sends where a person has spoken is an automatic answer, such as that they are away or that a mail did
-/// not arrive, and moves nothing. Where none has, it is all that we hear of them: a website's form, or a customer whose mail leaves from their list of matters.
+/// Whether a message `m` is somebody writing. What a program sends where a person has spoken is an automatic answer, such as that they are away, and moves nothing.
+/// Where none has, it may be all that we hear of them: a website's form, or a customer whose mail leaves from their list of matters.
 priv fn is_said(m: str) -> str { "(NOT coalesce($m.machine, false) OR NOT ${is_spoken_in("$m.thread", "$m.id")})" }
 
 priv const LATEST: str = """

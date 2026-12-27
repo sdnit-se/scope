@@ -56,6 +56,26 @@ test "an automatic answer stands in the conversation as what it is, and moves no
     }
 }
 
+test "that a letter of ours did not arrive is heard, and nothing is said of letters that were here before" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            assert worked_off()? == 1 && thread_state(thread)? == "replied"
+            let heads = "In-Reply-To: <a1@kund.test>\r\nAuto-Submitted: auto-replied\r\nReturn-Path: <>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=b\r\n"
+            let says = "--b\r\nContent-Type: text/plain\r\n\r\nYour message was not delivered.\r\n--b\r\nContent-Type: message/delivery-status\r\n\r\nFinal-Recipient: rfc822; kim@kund.test\r\nAction: failed\r\n--b--"
+            let _ = arrives(plain_mail("Mail Delivery System <mailer-daemon@kund.test>", "e1@kund.test", heads, says, 1))?
+            assert thread_state(thread)? == "needs_reply" && automatic_ones(sven)? == "false|false"
+            // Nobody knows of a letter from before whether a person wrote it. So whoever writes by way of a program there is heard as they were.
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Monday."))?
+            let _ = worked_off()?
+            let _ = Db.ask(sql"UPDATE message_all SET machine = NULL")?
+            let _ = arrives(from_her_program("b1", "Auto-Submitted: auto-generated", "Matter 7: when?"))?
+            assert thread_state(thread)? == "needs_reply"
+        }
+    }
+}
+
 test "what a program writes first, such as a website's form or a customer's list of matters, is heard like anybody" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -76,12 +96,13 @@ test "what a program writes first, such as a website's form or a customer's list
             assert worked_off()? == 1
             let _ = arrives(from_her_program("b1", "Auto-Submitted: auto-replied"))?
             assert thread_state(thread)? == "replied"
-            // A conversation that a colleague began from their own mail is no program's.
+            // Whoever answers a colleague's own mail from such a list is heard, and can be answered.
             let own = plain_mail("Sven <sven@example.test>", "s1@example.test", "Cc: info@boats.test\r\n", "An offer.", 3)
             let _ = arrives(own.replace("To: info@boats.test", "To: Bo <bo@other.test>"))?
             let begun = uuid(only("thread")?)?
-            let _ = arrives(plain_mail("Bo <bo@other.test>", "o1@other.test", "In-Reply-To: <s1@example.test>\r\nAuto-Submitted: auto-replied\r\n", "Away.", 4))?
-            assert thread_state(begun)? == "replied" && count(sql"SELECT 1 FROM thread")? == "2"
+            let _ = arrives(plain_mail("Bo <bo@other.test>", "o1@other.test", "In-Reply-To: <s1@example.test>\r\n$program", "Matter 8: yes.", 4))?
+            assert thread_state(begun)? == "needs_reply" && count(sql"SELECT 1 FROM thread")? == "2"
+                && refusal(sven, "reply.write", reply_to(begun, "hello@boats.test", "Good.")) == "done"
         }
     }
 }
