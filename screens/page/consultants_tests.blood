@@ -60,6 +60,19 @@ test "several who are picked get the same last day at once" {
     assert p.sent[p.sent.len() - 1].split("\"set\":{\"until\":\"2027-03-31\"}").len() == 3
 }
 
+test "a list that is kept asks for those without an answer, and not for those who lacked one that day" {
+    let p = consultants_at("/assignment?view=until&sort=last")
+    p.press("Keep this list")
+    p.types("Keep this list", "To ask")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"kind\":\"view\"") && one.contains("\"field\":\"runs_on\"") && !one.contains("\"field\":\"id\"") })
+}
+
+test "filtered by how it stands it is all of them, and the number is how many those are" {
+    let p = consultants_at("/assignment?view=until&only=${web.encoded("[{\"field\":\"state\",\"is\":[\"ongoing\"]}]")}")
+    assert p.shows("All 3") && !p.shows("All 2")
+}
+
 test "whoever may only see gets no days to press" {
     let p = consultants_at("/assignment?view=until", "\"see\"")
     assert p.shows("Elin Sand") && !p.shows("31 Mar")

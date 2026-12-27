@@ -9,13 +9,21 @@ pub struct Consultants {
 }
 
 const UNTIL_WHEN: str = "until"
+/// Whether that list is what shows. One that is filtered by what it is made of becomes All.
+fn Consultants.is_asking(s: Consultants, at: ListAt) -> bool { s.list.tab(at, s.lists()).key == UNTIL_WHEN }
 fn Consultants.lay(s: Consultants, at: ListAt) -> Lay {
-    let now = one_of("state", ["ongoing", "may_have_ended"])
-    let here = at.view == UNTIL_WHEN
+    let lay = s.lists()
+    if !s.is_asking(at) { return lay }
     let left: u64 = 0
-    if here { for i in 0..s.list.order.len() { if !is_answered(s.list.row(i)) { left += 1 } } }
+    for i in 0..s.list.order.len() { if !is_answered(s.list.row(i)) { left += 1 } }
+    lay.count = .Some(left)
+    lay.nothing = .Some(t"Everybody here has a last day, or runs on.")
+    lay
+}
+fn Consultants.lists(s: Consultants) -> Lay {
+    let now = one_of("state", ["ongoing", "may_have_ended"])
     Lay {
-        page: "assignment", kind: "assignment", with: ["since", "last", "until", "runs_on"], count: if here { .Some(left) } else { .None }, nothing: if here { .Some(t"Everybody here has a last day, or runs on.") } else { .None },
+        page: "assignment", kind: "assignment", with: ["since", "last", "until", "runs_on"],
         extra: [
             part.Column { key: "answers", words: t"Last day", px: 440, grows: true, sorts: false, still: true, spot: .Below },
             // The books know months and no days.
@@ -39,13 +47,17 @@ fn is_answered(r: web.Record) -> bool { r.field("until") != "null" || r.field("r
 
 impl web.Page<ListAt, ListSaid> for Consultants {
     fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
-        if at.view != UNTIL_WHEN { s.asked = [] }
+        if !s.is_asking(at) { s.asked = [] }
         s.list.asks(at, s.lay(at), mut d)
-        if at.view != UNTIL_WHEN { return }
+        if !s.is_asking(at) { return }
         let more = [s.list.rows.key(i) for i in 0..s.list.rows.len() if !is_answered(s.list.rows.row(i)) && !s.asked.contains(s.list.rows.key(i))]
         if !more.is_empty() { s.asked.append_move(more); s.list.asks(at, s.lay(at), mut d) }
     }
-    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = s.lay(at); s.list.on(mut at, lay, what, mut d) }
+    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) {
+        // Who it was asked of is for as long as the list is open, and no part of a list that somebody keeps.
+        let lay = Consultants {}.lists()
+        s.list.on(mut at, lay, what, mut d)
+    }
     fn view(s: Self, at: ListAt, mut v: web.View) { s.list.draws(at, s.lay(at), mut v) { v, r, key => of_work(mut v, r, key) } }
 }
 
