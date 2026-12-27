@@ -530,6 +530,69 @@ const figures = async () => {
   }
 }
 
+const rollout = async () => {
+  const page = await opens('/customers')
+  await tells(page, 'a tab older than the files kept for it', async () => {
+    if (!await page.evaluate(() => !!document.documentElement.dataset.files)) return
+    const old = await page.request.get(at + '/next/today.wasm')
+    is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
+    await page.locator('[role=row] a').first().click()
+    const field = page.getByRole('textbox', { name: 'Write a note' })
+    const pending = `On the way ${Date.now()}`, reply = Promise.withResolvers<void>()
+    await page.route('**/do', async (route) => {
+      if (route.request().postData()?.includes(pending)) await reply.promise
+      await route.continue()
+    })
+    await field.fill(pending)
+    await page.getByRole('button', { name: 'Write', exact: true }).click()
+    await field.fill('Keep this through the release')
+    let pages = 0, gone = 0
+    page.on('request', (r) => { if (r.isNavigationRequest() && r.url().endsWith('/today')) pages++ })
+    await page.route('**/*.today.wasm', (route) => {
+      if (pages) return route.continue()
+      gone++
+      return route.fulfill({ status: 404 })
+    })
+    await page.getByRole('link', { name: 'Today', exact: true }).click()
+    await page.getByText('A new version is ready.', { exact: false }).waitFor()
+    is('an expired file cannot take a write with it', pages === 0)
+    reply.resolve()
+    await page.waitForSelector('.today-row')
+    is('a missing program brings the requested page anew once', gone > 0 && pages === 1)
+    await page.goBack()
+    await field.waitFor()
+    is('the unfinished note is still there', await field.inputValue() === 'Keep this through the release')
+  })
+  await page.context().close()
+
+  const swedish = await colleague(browser, { sv: true }), retry = await swedish.newPage()
+  await tells(retry, 'the first attempt to bring the Swedish words fails', async () => {
+    let attempts = 0
+    await retry.route('**/*sv.txt', (route) => ++attempts === 1 ? route.abort() : route.continue())
+    await retry.goto(at + '/customers')
+    await retry.waitForSelector('[role=row][tabindex]')
+    is('Swedish comes through on the second attempt', attempts === 2 && await retry.locator('html').getAttribute('lang') === 'sv' && await retry.getByRole('link', { name: 'Kunder', exact: true }).isVisible())
+  })
+  await swedish.close()
+
+  await Promise.all(['host.js', 'screens.wasm'].map(async (name) => {
+    const mine = await colleague(browser), next = await mine.newPage()
+    await tells(next, `a page reaches a city ten seconds before ${name}`, async () => {
+      let attempts = 0
+      const until = Date.now() + 10_000
+      await next.route((url) => url.pathname.endsWith(name), (route) => {
+        attempts++
+        return Date.now() < until ? route.fulfill({ status: 404 }) : route.continue()
+      })
+      await next.goto(at + '/customers')
+      await next.getByText('Scope is trying again …').waitFor()
+      await next.waitForSelector('[role=row][tabindex]', { timeout: 24_000 })
+      is(`${name} was tried again and the page opened`, attempts > 1 && !await next.$('#waiting'))
+    })
+    await mine.close()
+  }))
+}
+
 const areas = async () => {
   const page = await opens('/customers', { width: 950, builds: true })
   await tells(page, 'changing areas', async () => {
@@ -540,8 +603,8 @@ const areas = async () => {
     const field = page.getByRole('textbox', { name: 'Write a note' })
     await field.fill('Half written')
     const here = page.url()
-    if (existsSync(`${import.meta.dir}/dist/parts.wasm.br`)) {
-      const asked = page.waitForResponse((r) => r.url().endsWith('/parts.wasm'))
+    if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
+      const asked = page.waitForResponse((r) => r.url().endsWith('.parts.wasm'))
       await parts.focus()
       is('the keyboard brings the area before entering it', (await asked).ok() && page.url() === here)
     }
@@ -572,7 +635,8 @@ const areas = async () => {
 const ids = async () => {
   const page = await opens('/customers')
   await tells(page, 'ids', async () => {
-    const said = await page.evaluate(async (file) => {
+    const said = await page.evaluate(async () => {
+      const file = document.querySelector<HTMLLinkElement>('link[type="application/wasm"]')?.href ?? '/next/screens.wasm'
       const { exports } = (await WebAssembly.instantiateStreaming(fetch(file), {})).instance, it = exports as any, about = '0a0b0c0d-1122-4334-a556-677889900112'
       const lent = (what: object) => { const raw = new TextEncoder().encode(JSON.stringify(what)), at = it.blood_alloc(raw.length, 16) >>> 0; new Uint8Array(it.memory.buffer, at, raw.length).set(raw); return [at, raw.length] }
       it.__wasm_call_ctors?.()
@@ -589,7 +653,7 @@ const ids = async () => {
         tell({ what: 'came', text: one.id, status: 200 }, { answers: [{ touched: 1 }] })
       }
       return { ids: seen.size, wrong: [...wrong, ...[...seen].filter(([, n]) => n > 1).map(([id]) => `twice ${id}`)] }
-    }, `/next/${existsSync(`${import.meta.dir}/dist/customers.wasm`) ? 'customers' : 'screens'}.wasm`)
+    })
     is(`4,500 ids are whole, and none is there twice (${said.ids}, ${said.wrong.length} wrong, such as ${said.wrong[0]})`, said.ids === 4_500 && !said.wrong.length)
   })
   await page.context().close()
@@ -706,6 +770,14 @@ const interrupted = async () => {
     const twice = `In the other tab ${Date.now()}`; let out = true
     await page.unroute('**/do'); await page.route('**/do', (route) => out ? route.fulfill({ status: 401, body: '' }) : route.continue())
     await text.fill(twice); await page.getByRole('button', { name: 'Write', exact: true }).click(); await again.waitFor()
+    if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
+      const here = page.url()
+      await page.route('**/*.today.wasm', (route) => route.fulfill({ status: 404 }))
+      const checked = page.waitForResponse((r) => r.status() === 401 && r.request().postData()?.includes('"do":"me"') === true)
+      await page.getByRole('link', { name: 'Today', exact: true }).click()
+      await checked
+      is('a missing file while signed out leaves the pending write in its tab', page.url() === here && await again.isVisible())
+    }
     const other = await page.context().newPage(); await other.goto(page.url())
     const there = other.getByRole('textbox', { name: 'Write a note' }); await there.waitFor()
     is('what waits in one tab stands in the next one', (await there.inputValue()) === twice)
@@ -767,7 +839,7 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ figures, today, twice, desk, lists, record, values, halves, rooms, narrow, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
+const named = Object.entries({ figures, today, twice, desk, lists, record, values, halves, rooms, narrow, rollout, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))
