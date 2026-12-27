@@ -157,45 +157,37 @@ const TOLD: web.Look = web.look("told", [.Row(.S4), .LowAtLeast(.Field), .Keep])
 const TOLD_IN: web.Look = web.look("told-in", [.Grow, .Row(.S4), .Is("long", [.Stack(.None), .Across(.Stretch)])])
 const LONG: u64 = 17
 const TOLD_VALUE: web.Look = web.look("told-value", [.Grow, .Is("long", [.Keep])])
-/// A proposed value belongs to the draft until its whole form is saved.
-pub fn proposed(mut v: web.View, label: web.Words, text: str, typed: web.Act, first: bool = false) {
+const EMPLOYER: web.Look = web.look("proposed-company", [.Grow, .Row(.S3), .Wrap])
+
+/// Only a press may put the keyboard here. A lookup never opens an editor.
+pub fn proposed(mut v: web.View, label: web.Words, text: str, typed: web.Act, company: Option<web.Link> = .None) {
     v.el("div", FACT, [.Key(label.key.clone())]) { v =>
         v.el("span", FACT_KEY, []) { v => v.say(label) }
-        let edit = v.own("typing", first)
+        let edit = v.own("typing", false)
         let done = edit.set(false)
+        let target = "proposal ${label.key}"
+        let start = edit.set(true).and(web.focus(target))
         v.el("div", TOLD_VALUE, [.Leave(done.clone()), if edit.now { .Keys("Enter Escape", done.clone()) } else { .None }]) { v =>
-            if edit.now { field(mut v, label, text, typed, first: true) }
-            else {
+            if edit.now { field(mut v, label, text, typed, name: target) }
+            else if company is .Some(employer) {
+                let name = web.or_empty(employer.name)
+                v.el("div", EMPLOYER, []) { v =>
+                    v.el("a", VALUE, [.Is("may"), .Is("lines"), .To(address_of("company", "${employer.id}"))]) { v =>
+                        v.el("span", PERSON, []) { v =>
+                            logo(mut v, name, .None)
+                            v.el("span", PROSE, []) { v => v.text(name) }
+                        }
+                    }
+                    bar(mut v) { v =>
+                        button(mut v, t"Change", typed.with(name).and(start.clone()), kind: .Bare)
+                        button(mut v, t"Remove company", typed.with(""), sign: .Close, alone: true, kind: .Bare)
+                    }
+                }
+            } else {
                 let name = v.tongue.says(label)
                 let value = if text.is_empty() { v.tongue.says(t"Add") } else { text.clone() }
-                v.el("button", VALUE, [.Attr("type", "button"), .Is("may"), .Is("lines"), .IsIf("empty", text.is_empty()), .Label(t"$name: $value"), .Press(edit.set(true))]) { v => v.text(value) }
+                v.el("button", VALUE, [.Attr("type", "button"), .Is("may"), .Is("lines"), .IsIf("empty", text.is_empty()), .Label(t"$name: $value"), .Press(start)]) { v => v.text(value) }
             }
-        }
-    }
-}
-
-const EMPLOYER: web.Look = web.look("proposed-company", [.Grow, .Row(.S3), .Wrap])
-pub fn proposed_company(mut v: web.View, employer: web.Link, written: str, change: web.Act, remove: web.Act) {
-    v.el("div", FACT, []) { v =>
-        v.el("span", FACT_KEY, []) { v => v.say(t"Company") }
-        v.el("div", EMPLOYER, []) { v =>
-            v.el("a", VALUE, [.Is("may"), .Is("lines"), .To(address_of("company", "${employer.id}"))]) { v =>
-                let name = web.or_empty(employer.name)
-                v.el("span", PERSON, []) { v =>
-                    logo(mut v, name, .None)
-                    v.el("span", PROSE, []) { v => v.text(name) }
-                }
-            }
-            bar(mut v) { v =>
-                button(mut v, t"Change", change, kind: .Bare)
-                button(mut v, t"Remove company", remove, sign: .Close, alone: true, kind: .Bare)
-            }
-        }
-    }
-    if !written.is_empty() {
-        v.el("div", FACT, []) { v =>
-            v.el("span", FACT_KEY, []) { v => v.say(t"They wrote") }
-            v.el("span", QUIET, []) { v => v.text(written.clone()) }
         }
     }
 }

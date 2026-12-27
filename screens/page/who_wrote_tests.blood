@@ -120,3 +120,24 @@ test "private addresses never choose an employer, and a suggested company can be
         }
     }
 }
+
+test "typing an address after the company keeps the keyboard on the address through each lookup" {
+    let p = wrote_in(r#"{"firstname":"Eva","email":"eva@example.test"}"#)
+    p.press("New person")
+    p.settles()
+    p.press("Company: Add")
+    p.types("Company", "Lind AB")
+    p.hits_in("Company", "Enter")
+    p.settles()
+    p.press("E-mail: eva@example.test")
+    let email = ""
+    for letter in "eva@lind.se".chars() {
+        email.push(std.text.from_scalar(letter))
+        p.types("E-mail", email)
+        assert p.focus == "proposal E-mail" && p.holds("E-mail") == email && p.shows("Lind AB")
+        p.settles()
+        assert p.focus == "proposal E-mail" && p.holds("E-mail") == email && p.shows("Lind AB")
+    }
+    p.press("Create person and company")
+    assert p.sent.any({ q => q.contains("person.introduce") && q.contains("eva@lind.se") && q.contains("Lind AB") })
+}
