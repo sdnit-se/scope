@@ -429,8 +429,9 @@ const files: Record<string, string> = JSON.parse(document.documentElement.datase
 const file = (name: string) => files[name] ?? name
 /** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
-let was_wide = wide()
-addEventListener('resize', () => { if (wide() !== was_wide) tell({ what: 'wide', text: `${was_wide = wide()}` }) })
+const size = () => `${wide()} ${Math.floor(innerHeight / 50)}`
+let was_size = size()
+addEventListener('resize', () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: innerHeight }) } })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {

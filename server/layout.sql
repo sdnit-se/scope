@@ -661,6 +661,7 @@ CREATE TABLE "member_all" (
   "dates" TEXT,   -- Dates
   "times" TEXT,   -- Times
   "numbers" TEXT,   -- Numbers
+  "places" TEXT CHECK (json_valid("places")),   -- Places at the side
   "google" TEXT   -- Google's number for them
 ) STRICT;
 CREATE VIEW "member" AS SELECT * FROM "member_all" WHERE NOT trashed;
