@@ -2,9 +2,12 @@
 namespace page
 
 @derive(std.Json)
+pub struct ExtraCells { heard: str = "", latest: str = "", placed: str = "", months: str = "" }
+@derive(std.Json)
 pub struct Export {
+    more: Map<str, ExtraCells> = Map.new(), own: Vec<str> = [],
     columns: Vec<web.Pair> = [],
-    ask: Option<scope.Find> = .None, rows: web.Asked<web.Record> = web.Asked.none(),
+    ask: Option<scope.Find> = .None, started: bool = false,
     body: str = "", count: u64 = 0,
 }
 fn list_csv(mut v: web.View, lay: Lay, tab: Tab, columns: Vec<part.Column>, which: str) -> part.Item {
@@ -31,6 +34,8 @@ fn csv_fields(mut values: Vec<str>, f: scope.Field, text: str) {
     if text == "null" || text.is_empty() { values.push(""); return }
     if f.holds is .Number { values.push(csv_number(text)); return }
     let raw = (try std.json.decode<str>(text)).ok() ?? text.clone()
+    // A phone number already normalized by Scope is data, including its international prefix.
+    if f.holds is .Phone && raw.starts_with("+") && raw.len() > 1 && std.bytes.of_str(raw[1..]).all({ c => c >= '0' && c <= '9' }) { values.push(raw); return }
     let cell = match f.holds {
         .Link | .Any => if (try std.json.decode<web.Link>(text)).ok() is .Some(to) { "${to.id}" } else { "" },
         .Links => {
@@ -45,7 +50,15 @@ fn csv_fields(mut values: Vec<str>, f: scope.Field, text: str) {
 }
 fn Export.add(mut e: Export, k: scope.Kind, r: web.Record) {
     let cells: Vec<str> = [part.csv_cell(r.id)]
-    for column in e.columns { if named_in(k.fields, column.name) is .Some(f) { csv_fields(mut cells, f, r.field(f.name)) } }
+    for column in e.columns {
+        if e.own.contains(column.name) {
+            let one = e.more.lookup(r.id) ?? ExtraCells {}
+            cells.push(match column.name {
+                "heard" => part.csv_cell(one.heard), "placed" => part.csv_cell(one.placed),
+                "months" => one.months.clone(), _ => part.csv_cell(one.latest),
+            })
+        } else if named_in(k.fields, column.name) is .Some(f) { csv_fields(mut cells, f, r.field(f.name)) }
+    }
     e.body.push(std.text.join(cells, ","))
     e.body.push("\r\n")
     e.count += 1
@@ -59,9 +72,15 @@ fn List.export_csv(mut s: List, lay: Lay, at: ListAt, which: str, columns: Vec<w
     let .Some(kind) = d.kind(lay.kind) else { return }
     let k = kind.to_owned()
     let headings: Vec<str> = ["Id"]
-    let e = Export {}
+    let e = Export { more: lay.for_file.clone() }
     for c in columns {
-        let .Some(f) = named_in(k.fields, c.name) else { continue }
+        if which != "one" && lay.page == "customers" && has_headings(at) && (c.name is "heard" | "latest" | "placed" | "months") {
+            e.own.push(c.name.clone())
+            e.columns.push(c.clone())
+            headings.push(part.csv_cell(c.value))
+            continue
+        }
+        let .Some(f) = named_in(k.fields, c.name) else { d.tell("A column cannot be exported. Remove it and try again.", true); return }
         if f.holds is .Id | .Secret { continue }
         e.columns.push(c.clone())
         match f.holds {
@@ -79,7 +98,7 @@ fn List.export_csv(mut s: List, lay: Lay, at: ListAt, which: str, columns: Vec<w
         if tab.fits is .Some(fits) { tests.push(fits.clone()) }
         if !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
         let sort = if !at.sort.is_empty() { at.sort.clone() } else if !tab.order.is_empty() { tab.order.clone() } else { k.label.clone() }
-        e.ask = .Some(scope.Find { kind: lay.kind.clone(), fields: .Some([c.name.clone() for c in e.columns]), order: .Some([sort]), limit: .Some(MOST), fits: all_of(tests) })
+        e.ask = .Some(scope.Find { kind: lay.kind.clone(), fields: .Some([c.name.clone() for c in e.columns if !e.own.contains(c.name)]), order: .Some([sort]), limit: .Some(MOST), fits: all_of(tests) })
         s.outgoing = e
         return
     } else {
@@ -90,19 +109,18 @@ fn List.export_csv(mut s: List, lay: Lay, at: ListAt, which: str, columns: Vec<w
 fn Export.next(mut e: Export, kind: str, mut d: web.Data) {
     let .Some(ask) = e.ask.clone() else { return }
     if ask.kind != kind { e = Export {}; return }
-    d.find(mut e.rows, ask.clone())
-    match e.rows.state() {
-        .Waits => return,
+    let rows = match move d.fresh_page(ask, !e.started) {
+        .Waits => { e.started = true; return },
         .Sorry(why) => { d.tell(why, true); e = Export {}; return },
-        .Here => (),
+        .Here(rows) => rows,
     }
+    if rows.is_empty() { e.done(kind, mut d); return }
     let .Some(k) = d.kind(kind) else { return }
-    let rows = e.rows.clone()
-    e.rows = web.Asked.none()
-    for i in 0..rows.len() { e.add(k, rows.row(i)) }
-    if rows.len() == MOST {
-        let id = (try scope.Id.parse(rows.key(MOST - 1))).ok() ?? return
-        e.ask = .Some(scope.Find { after: .Some(id), ..ask })
-        if e.ask is .Some(next) { d.find(mut e.rows, next.clone()) }
-    } else { e.done(kind, mut d) }
+    for r in rows { e.add(k, r) }
+    // A short page can have a successor. Only an empty page ends a find.
+    let after = (try scope.Id.parse(rows[rows.len() - 1].id)).ok()
+    if after.is_none() || after == ask.after { d.tell("The list could not be exported.", true); e = Export {}; return }
+    let next = scope.Find { after, ..ask }
+    let _ = d.fresh_page(next, true)
+    e.ask = .Some(next)
 }
