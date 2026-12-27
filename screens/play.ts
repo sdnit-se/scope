@@ -393,12 +393,12 @@ const trash = async () => {
   const opens_menu = async () => { await row.waitFor(); await row.click({ button: 'right', position: { x: 300, y: 18 } }) }, does = async (what: string) => { await opens_menu(); await page.getByRole('menuitem', { name: what }).click() }
   await tells(page, 'the trash', async () => {
     await page.evaluate((name) => (globalThis as any).scope.does({ Make: { kind: 'company', name } }), name); await page.waitForURL(/customers\/[0-9a-f-]{36}/); await page.getByText(`${name} is there now.`).or(page.getByText('is there now.')).first().waitFor()
-    await page.goto(`${at}/customers?view=all`); await does('Move to trash'); await row.waitFor({ state: 'detached' }); await page.getByText('Moved to the trash.').waitFor()
+    await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await does('Move to trash'); await row.waitFor({ state: 'detached' }); await page.getByText('Moved to the trash.').waitFor()
     await page.goto(`${at}/trash`); await page.getByRole('link', { name: /^Companies/ }).waitFor(); await reads(page, 'the trash')
     await page.getByRole('link', { name: /^Companies/ }).click(); await row.waitFor(); is('what was thrown away lies there', true); await reads(page, 'a list of what lies there')
     await does('Restore'); await row.waitFor({ state: 'detached' }); await page.getByText('It is back where it was.').waitFor()
-    await page.goto(`${at}/customers?view=all`); await row.waitFor(); is('and is back in its list once it is restored', true)
-    await does('Move to trash'); await page.getByText('Moved to the trash.').waitFor(); await page.goto(`${at}/customers?view=all&trashed=yes`); await does('Erase for good')
+    await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await row.waitFor(); is('and is back in its list once it is restored', true)
+    await does('Move to trash'); await page.getByText('Moved to the trash.').waitFor(); await page.goto(`${at}/customers?view=all&trashed=yes&words=${encodeURIComponent(name)}`); await does('Erase for good')
     const sure = page.getByRole('dialog', { name: 'Erase for good' }); await sure.waitFor(); await reads(page, 'the question before something is erased')
     is('it is asked by name, with the keyboard on what does nothing', (await sure.innerText()).includes(name) && (await page.evaluate(() => document.activeElement?.textContent)) === 'Cancel')
     await page.keyboard.press('Escape'); await page.waitForTimeout(100); is('Escape erases nothing', await row.count() === 1)
