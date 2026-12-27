@@ -71,11 +71,16 @@ test "an agent that is refused is told what to do next, and a name that is not t
                 (r#"{"steps":[{"do":"find","with":{"kind":"deal","fields":["ammount"]}}]}"#, "called ammount that you may see.\"", r#"Nearest to ammount: amount, account. Read what it takes, scope_types with names [\"find\",\"deal\"]"#),
                 (r#"{"steps":[{"do":"change","with":{"changes":[{"kind":"deal","set":{"name":"x"}}]}}]}"#, "Say which record", r#""next":"Read what it takes, scope_types with names [\"change\",\"deal\"]"#),
                 (r#"{"step":[]}"#, "The call cannot be read", r#"scope_types with names [\"find\"]"#),
+                // An expect that is of another call is said to be that, and not that the record has changed.
+                (r#"{"expect":"0a1b","steps":[{"do":"change","with":{"changes":[{"kind":"company","id":"0a0b0c0d-1111-4222-8333-444455556666","make":true,"set":{"name":"x"}}]}}]}"#, "Something changed since you looked.", "One from another call, other steps or another id never fits. Send this call with preview true and an id that you choose"),
             ]
             for (call, sentence, next) in asked {
                 let (text, refused) = tool_gives(claude, "scope_do", call)?
                 std.test.assert_msg(refused && text.contains(sentence) && text.contains("\"next\":\"") && text.contains(next), text)
             }
+            // The look that it is told to take is not refused for the expect that is still in it.
+            let look = tool_gives(claude, "scope_do", r#"{"expect":"0a1b","preview":true,"steps":[{"do":"change","with":{"changes":[{"kind":"company","id":"0a0b0c0d-1111-4222-8333-444455556666","make":true,"set":{"name":"x"}}]}}]}"#)?
+            std.test.assert_msg(!look.1 && look.0.contains("\"seen\":\""), look.0)
             // A field that Scope works out is left out and written where it comes from, which is no reason to give up.
             let linked = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"note\",\"id\":\"${new_id()}\",\"make\":true,\"set\":{\"body\":\"x\",\"about\":[]}}]}}]}"
             let (worked_out, _) = tool_gives(claude, "scope_do", linked)?

@@ -74,7 +74,7 @@ test("a run is done once: sent again under its id it is not begun anew, however 
     return rows.length`
   assert.equal((await runs(counts, { id })).gives, 1)
   // It would read two now, make another number of calls before it writes, and write another company.
-  assert.match(await runs(counts, { id }), /A run with this id has written already, and nothing is done twice\. What it wrote stands: lines of history, 1 of company\./)
+  assert.match(await runs(counts, { id }), /A run with this id has run already, and nothing is done twice\. What it wrote stands: lines of history, 1 of company\./)
   assert.deepEqual(await companies(), ["Counted 1", "Fjäll AB"])
   // Sent again while it is still at work, as when a line dropped, it does not run beside itself.
   const slow = `
