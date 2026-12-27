@@ -276,6 +276,17 @@ document.addEventListener('paste', (event) => { const text = event.clipboardData
 document.addEventListener('keydown', (event) => {
   if (event.isComposing) return
   const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
+  // The line takes the place of what is open. What is written there is saved first, as whenever one leaves it. A box says that it was shut only a moment later.
+  const boxes = key === 'Mod+k' ? [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')] : []
+  if (key === 'Mod+k' && (boxes.length || in_field(event)) && !boxes.some((one) => one.dataset.middle !== undefined)) {
+    event.preventDefault()
+    const shut = boxes.map((one) => new Promise((go) => one.addEventListener('toggle', go, { once: true })))
+    for (const one of boxes.reverse()) if (one.matches(':popover-open')) one.hidePopover()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    const site = root.firstElementChild!
+    void Promise.all(shut).then(() => tell({ what: 'keys', node: numbers.get(site)!, key }))
+    return
+  }
   // Escape closes what lies on top first. A browser does that by itself, but WebKit does not while somebody writes in it.
   const top = key === 'Escape' && [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
   if (top) { event.preventDefault(); top.hidePopover(); return }

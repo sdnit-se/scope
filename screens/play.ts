@@ -367,6 +367,12 @@ const line = async () => {
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type(first); await page.waitForTimeout(300); await page.keyboard.press('Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/)
     is('Enter opens what was found', true); await page.waitForFunction((name) => document.querySelector('aside,section')!.parentElement!.innerText.includes(name), first); await page.waitForTimeout(200)
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.waitForTimeout(200); is('what is open can be worked with at once', (await names()).some((one) => one.startsWith('Move to trash'))); await page.keyboard.press('Escape'); await page.waitForTimeout(60)
+    // Somebody who is in the middle of a value has it saved, as when they leave it in any other way.
+    const city = `Linby ${Date.now() % 100_000}`; await written(page, 'City', city); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); is('Ctrl K in the middle of a value saves it', (await holds(page, 'City')) === city)
+    await page.keyboard.press('ControlOrMeta+k'); await page.waitForTimeout(100); is('and the same key closes the line', !(await page.$('#offers')))
+    const mail = `a${Date.now()}@example.test`; await page.goto(`${at}/people?columns=name,more_emails`); await page.locator('[role=row][tabindex]').nth(1).focus(); for (const key of ['ArrowRight', 'ArrowRight', 'Enter']) await page.keyboard.press(key)
+    await page.locator('[popover] textarea').waitFor(); await page.locator('[popover] textarea').fill(mail); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape')
+    is('and so is what stands in a box of several lines', await page.locator('[role=row]', { hasText: mail }).first().waitFor().then(() => true, () => false))
     await page.locator('body').click({ position: { x: 2, y: 2 } }); await page.keyboard.press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); await reads(page, 'the page of keys')
   })
   await page.context().close()
