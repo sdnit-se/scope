@@ -2,7 +2,8 @@
 // Presses a mail to many through as its owner does: a test, planned, another time, stopped, sent and stopped within its minute, and sent for good. After each it counts the letters that the
 // pretended outside took, so that nobody gets one too many. It ends in a minute and a half, since the last one waits for its minute.
 //
-//     ./start company -- screens/mailed.ts
+//     ./start company -- screens/mailed.ts                what somebody does by themselves
+//     ./start company -- screens/mailed.ts meanwhile      what happens while they do it: another changes the mail, the line is lost, and it is stopped on its way
 import { at, colleague, ends_by, pictures, starts, type Page } from './stage.ts'
 
 const control = process.env.CONTROL!
@@ -31,7 +32,58 @@ for (const { id, email } of people.slice(0, 3)) await does('consent.record', { p
 const before = (await letters()).length, came = async () => (await letters()).slice(before), until = async (many: number, seconds: number) => { for (let n = 0; n < seconds * 4 && (await came()).length < many; n++) await Bun.sleep(250); return (await came()).length }
 const mailings = async () => (await does('find', { kind: 'mailing', fields: ['state', 'gone', 'test', 'goes_at'], where: { field: 'draft', is: draft }, order: ['made_at'] })).rows as { state: string; gone: number; test?: boolean; goes_at: string }[]
 
-try {
+const plans = async () => {
+  await page.getByRole('button', { name: /^When/ }).click(); await page.getByRole('textbox', { name: /^A day/ }).fill('+2w'); await page.getByRole('button', { name: 'Use this time' }).click()
+  await page.getByRole('button', { name: 'Plan for 3' }).click()
+}
+/** Whether the browser would ask somebody who closes the page now. */
+const asks_to_stay = () => page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })))
+const ways = (way?: object) => fetch(`${control}/ways`, way ? { method: 'POST', body: JSON.stringify(way) } : { method: 'DELETE' })
+const says_state = async () => (await mailings()).map((one) => one.state).join()
+
+const meanwhile = async () => {
+  await lets(['marketer@scope.example.test'])
+  await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Send to 3' }).click(); await page.getByText('It leaves in a minute').waitFor()
+  // An agent, a colleague or a form writes in it while the question stands open.
+  const { rows } = await does('find', { kind: 'draft', fields: ['content'], where: { field: 'id', is: draft } })
+  await does('change', { changes: [{ kind: 'draft', id: draft, set: { content: { ...rows[0].content, subject: 'Not to be sent' } } }] })
+  await page.getByText('Something has changed since you pressed').waitFor()
+  is('a question that is open is no yes to what has come since', !(await page.getByText('It leaves in a minute').count()) && !(await mailings()).length)
+  await page.screenshot({ path: `${pictures}/changed.png` })
+  await page.getByRole('button', { name: 'Look at it' }).click()
+  await does('change', { changes: [{ kind: 'draft', id: draft, set: { content: rows[0].content } }] })
+
+  // The line is lost under the press, and somebody goes elsewhere.
+  is('nobody is asked to stay while nothing is on its way', !(await asks_to_stay()))
+  await page.route('**/do', (route) => route.request().postData()?.includes('mailing.write') ? route.abort() : route.continue())
+  await page.waitForTimeout(600); await plans(); await page.waitForTimeout(300)
+  is('whoever closes the page under a press is asked first', await asks_to_stay())
+  await page.getByRole('link', { name: 'Companies' }).click(); await page.getByText('You left before Scope had answered.').waitFor()
+  await page.unroute('**/do'); await page.getByText('This was not sent.').waitFor({ timeout: 12_000 })
+  is('a press that was left behind is never done, and nobody is asked to stay for it', !(await mailings()).length && !(await asks_to_stay()))
+
+  // Planned, and then sending from here is closed again.
+  await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Send to 3' }).waitFor(); await plans(); await page.getByText('It goes').waitFor()
+  await lets(null); await Bun.sleep(3_500)
+  const was = (await mailings())[0]!.goes_at
+  await page.getByRole('button', { name: 'Another time' }).click(); await page.getByRole('textbox', { name: /^A day/ }).fill('+3w'); await page.getByRole('button', { name: 'Use this time' }).click(); await page.getByText('Sending from here is not open yet.').waitFor()
+  is('no other time is given while sending from here is not open', (await mailings())[0]!.goes_at === was)
+  await page.getByRole('button', { name: 'Stop it' }).click(); await page.getByRole('button', { name: 'Plan for 3' }).or(page.getByRole('button', { name: 'Send to 3' })).waitFor()
+
+  // The mail server takes its time, and somebody stops it under the first letters.
+  await ways({ how: 'slow', to: 'email.eu-north-1.amazonaws.com', ms: 6_000 })
+  const seen = await does('mailing.look', { draft })
+  await does('mailing.write', { draft, from: seen.senders[0].address, at: new Date(Date.now() + 2_500).toISOString(), seen: seen.seen })
+  await page.getByRole('button', { name: 'Stop the rest' }).click({ timeout: 15_000 }); await page.getByText('Stopping').first().waitFor()
+  is(`one that is stopped under way does not say that nobody got it (${await says_state()})`, !(await page.getByText('before anybody got it').count()))
+  await page.screenshot({ path: `${pictures}/stopping.png` })
+  await page.goto(`${at}/mailings`); await page.getByText('Stopping').first().waitFor(); is('and stands in the list', true)
+  await page.goto(`${at}/mailings/${draft}`)
+  await page.getByText('It was stopped. 3 got it before that').waitFor({ timeout: 20_000 })
+  is(`those that were on their way got it once (${(await came()).length})`, (await came()).length === 3 && new Set((await came()).map((one) => one.to[0])).size === 3)
+}
+
+const alone = async () => {
   await page.goto(`${at}/mailings/${draft}`)
   await page.getByRole('button', { name: 'Send to 3' }).waitFor()
   is('three of four get it, and the page says why the fourth does not', (await page.innerText('aside')).includes('Has not said yes to newsletters'))
@@ -96,7 +148,8 @@ try {
   is(`and one press there is a no (${left.status}, ${await says()})`, left.ok && (await says()) === 'no')
   const again = await does('mailing.look', { draft })
   is('after which a newsletter does not go to them', again.people.find((one: { email?: string }) => one.email === who)?.newsletter === 'no_consent')
-} catch (e) { bad.push((e as Error).message.split('\n').slice(0, 4).join(' ')); await page.screenshot({ path: `${pictures}/fell.png` }); console.log((await page.innerText('body')).replace(/\n+/g, ' | ').slice(0, 900)) }
-await browser.close()
+}
+try { await (process.argv[2] === 'meanwhile' ? meanwhile() : alone()) } catch (e) { bad.push((e as Error).message.split('\n').slice(0, 4).join(' ')); await page.screenshot({ path: `${pictures}/fell.png` }); console.log((await page.innerText('body')).replace(/\n+/g, ' | ').slice(0, 900)) }
+await ways(); await browser.close()
 console.log(`${good} held, ${bad.length} did not\n${bad.join('\n')}`)
 process.exit(bad.length ? 1 : 0)
