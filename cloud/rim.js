@@ -253,6 +253,8 @@ export class Company extends DurableObject {
     if (scope.alarm !== undefined) this.wakes(scope.alarm)
     // A window that has been told `bye` goes by itself. A line that is only closed here it would notice ten seconds later.
     for (const window of this.ctx.getWebSockets()) {
+      // One that has been hung up on stands here until the other end says goodbye, which a telephone that fell asleep never does. Whoever sends to it breaks.
+      if (window.readyState !== WebSocket.READY_STATE_OPEN) continue
       if (scope.hangsUp) { window.send("bye"); window.close(1012); continue }
       for (const what of scope.tells) { const heard = heardBy(window.deserializeAttachment(), what); if (heard) window.send(heard) }
     }

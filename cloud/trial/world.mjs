@@ -23,7 +23,7 @@ export default { fetch: async (request, env) => request.url.includes("/its-own/"
   const { port } = free.address(); await new Promise((r) => free.close(r))
   let said = "", child
   const it = {
-    here, get said() { return said }, get pid() { return child.pid },
+    here, port, get said() { return said }, get pid() { return child.pid },
     // The time until the first answer, with the program compiled anew.
     async start(flags = []) {
       const since = performance.now()
