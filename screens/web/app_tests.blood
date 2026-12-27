@@ -307,3 +307,19 @@ test "what lies in the trash comes back, and several calls are taken back as one
     p.happens(Happened { what: "say", text: std.json.encode(Said_.Undo(scope.Id.parse(B)?)) })
     assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"$B\",\"also\":[\"")
 }
+
+test "the address of a typed value is encoded as one component, byte for byte" {
+    for value in ["", "A-Z.a_b~3", "Åmål / 顧客?&= #+%", "🪑", TYPED, std.text.join([std.text.from_scalar(c) for c in 0u32..128], "")] {
+        let expected: str = ""
+        std.url.encode_component(mut expected, value)
+        assert encoded(value) == expected
+    }
+}
+
+test "the rows of an answer retain the JSON of fields that a page does not know" {
+    let text = r#"{"id":"one","more":[1.00, {"two":true}]}"#
+    let answer = std.json.decode<Rows<Record>>("{\"rows\":[$text],\"rests\":[\"company\"]}")?
+    assert answer.rows.len() == 1 && answer.rows[0].id == "one" && std.json.encode(answer.rows[0]) == text
+    assert std.json.encode(Record { id: "", raw: "not JSON" }) == "null"
+    assert (try std.json.decode<Rows<Record>>("{\"rows\":[{}]}")).is_err()
+}
