@@ -56,6 +56,9 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.field("quoted", "What it quotes", .Prose, fixed: true, program: true)
     // The names of files that came with it and are not kept here, since it was too large or too much came at once.
     b.field("left_out", "Files that are not here", .Choices, fixed: true, program: true)
+    // As its head says when it comes. Of those that came before this was written down nobody knows.
+    b.field("machine", "Sent by a program", .Flag, fixed: true, program: true)
+    b.field("automatic", "Automatic answer", .Flag, formula: "NOT ${is_said("t")}", reads: "machine thread direction")
     // Our own reply, which the shared address got a copy of.
     let tells = "thread message_id direction answer_to reply.* letter.*"
     b.field("reply", "The reply that this is", .Link, to: "reply", formula: copy_of("t"), reads: tells)
@@ -84,6 +87,15 @@ priv const NOW: str = "at TEXT, theirs TEXT, ours TEXT, last INTEGER, words TEXT
 
 /// How the reply stands that has no end yet, for a row `n`. One that was given up counts as if it were not there.
 priv const OPEN: str = "coalesce((SELECT ${scope.letters.STATE} FROM letter_all t WHERE t.id = n.letter), 'stopped')"
+
+/// Whether we know that a person of theirs has spoken in a conversation before a message.
+priv fn is_spoken_in(thread: str, before: str) -> str {
+    "EXISTS (SELECT 1 FROM message_all o WHERE o.thread = $thread AND o.id < $before AND o.direction = 'received' AND NOT o.machine)"
+}
+
+/// Whether a message `m` is somebody writing. What a program sends where a person has spoken is an automatic answer, such as that they are away, and moves nothing.
+/// Where none has, it may be all that we hear of them: a website's form, or a customer whose mail leaves from their list of matters.
+priv fn is_said(m: str) -> str { "(NOT coalesce($m.machine, false) OR NOT ${is_spoken_in("$m.thread", "$m.id")})" }
 
 priv const LATEST: str = """
     (SELECT CASE WHEN $OPEN = 'stopped' THEN n.at ELSE max(coalesce(n.at, ''), n.letter_at) END
@@ -123,7 +135,7 @@ priv fn person_of(address: str) -> str {
 }
 
 @derive(std.Json, scope.Row)
-priv struct Piece { thread: i64, id: i64, at: str, came: bool, ours: bool, copy: bool, known: bool, words: str }
+priv struct Piece { thread: i64, id: i64, at: str, came: bool, ours: bool, copy: bool, known: bool, said: bool, words: str }
 
 @derive(std.Json, scope.Row)
 priv struct Reply { thread: i64, letter: i64, at: str, sent: bool, held: bool, words: str }
@@ -146,7 +158,7 @@ priv fn kept_now(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.R
     let these = sql"(SELECT value FROM json_each(${std.json.encode([one.id for one in all])}))"
     let pieces: Vec<Piece> = scope.known(sql"""
         SELECT m.thread, m.id, a.at, m.direction = 'received' AS came, m.direction = 'sent' AS ours,
-          ${sql.frag(copy_of("m"))} IS NOT NULL AS copy, m.answer_to IS NOT NULL AS known,
+          ${sql.frag(copy_of("m"))} IS NOT NULL AS copy, m.answer_to IS NOT NULL AS known, ${sql.frag(is_said("m"))} AS said,
           coalesce(substr(m.body, 1, 1000), '') AS words
         FROM message m JOIN record r ON r.id = m.id JOIN act a ON a.id = r.made WHERE m.thread IN $these ORDER BY m.id
         """)?
@@ -172,7 +184,7 @@ priv struct Number { id: i64 }
 priv fn now_of(thread: i64, pieces: Vec<Piece>, replies: Vec<Reply>) -> Now {
     let now = Now {}
     for one in pieces {
-        if one.thread != thread { continue }
+        if one.thread != thread || !one.said { continue }
         if !one.copy { now.hears(one.at, one.ours, one.words) }
         let less = if now.last is .Some(before) { one.says_who() < before.says_who() } else { false }
         if !less { now.last = .Some(one.clone()) }
