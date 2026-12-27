@@ -160,6 +160,10 @@ pub struct Scrolled { pub top: f64 = 0.0, pub high: f64 = 900.0, pub list: str =
 
 pub struct View {
     pub tree: Tree = Tree {},
+    question: str = "",
+    // A press belongs only to this page in this tab. Never put it in a kept slot.
+    pressed_for: str = "", pressed_at: str = "", expires: i64 = 0, waiting_here: bool = false,
+    approved: Act = Act {},
     pub deeds: Vec<Deed> = [],
     pub slots: Map<u64, Slot> = Map.new(),
     pub tongue: Tongue = Tongue {},
@@ -282,7 +286,35 @@ priv fn View.count(mut v: View, sort: u64) -> u64 {
     0
 }
 
+/// Ask for a preview once the question has stood unchanged for a moment.
+/// Leaving the field's page drops the request. A write still needs a press.
+pub fn View.when_still(mut v: View, ask: Act) {
+    if ask.steps.len() == 1 && ask.steps[0] is .Say(what) { v.question = what.clone() }
+}
+
+/// Only a freshly drawn, identical letter can finish a press. If its
+/// review needs attention, leave the checked action for a second press.
+pub fn View.send_after(mut v: View, key: str, ask: Act, checked: Act, pending: bool, caution: bool) -> Act {
+    if !v.may_send() { return nothing() }
+    if v.offline { return tells(not_sent().key) }
+    if !v.pressed_for.is_empty() {
+        if v.pressed_for == key {
+            v.waiting_here = pending
+            if !pending && !caution { v.approved = checked.clone() }
+        }
+        return nothing()
+    }
+    if !pending { return checked.clone() }
+    Act { steps: [.AwaitPreview(key.clone())] }.and(ask.clone())
+}
+
+pub fn View.waiting_to_send(v: View) -> bool { v.waiting_here }
+fn not_sent() -> Words { t"Not sent. Your draft is still here." }
+
 pub fn View.begin(mut v: View) {
+    v.waiting_here = false
+    v.approved = Act {}
+    v.question = ""
     v.tree.clear()
     v.deeds.clear()
     v.counts.clear()
