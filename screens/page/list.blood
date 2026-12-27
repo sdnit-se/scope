@@ -41,7 +41,9 @@ pub fn Lay.to(lay: Lay, at: ListAt) -> str { web.to(lay.page, at) }
 pub struct List {
     pub rows: web.Asked<web.Record> = web.Asked.none(), pub views: web.Asked<Saved> = web.Asked.none(), pub shown: part.Shown = part.Shown.none(),
     /// The record that is open, with all of its fields, and what has been written about it.
-    pub whole: web.Asked<web.Record> = web.Asked.none(), pub notes: web.Asked<Note> = web.Asked.none(),
+    pub whole: web.Asked<web.Record> = web.Asked.none(), pub notes: web.Asked<Note> = web.Asked.none(), pub texts: Texts = Texts {},
+    /// How many of these are read and drawn, since some have a hundred long letters.
+    pub reads: u64 = 12,
     /// The rows as they stand under their headings, and what that was worked out from.
     pub order: Vec<u64> = [], pub groups: Vec<Grouped> = [], priv stamp: str = "",
     /// What the sums in it come to, by their fields, and whose most of it is.
@@ -54,6 +56,21 @@ pub struct List {
 pub struct Grouped { pub key: str, pub at: u64, pub count: u64 }
 @derive(std.Json, web.Row)
 pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub at: Option<str> }
+
+/// The notes as they are read, worked out from them once and not kept with the state.
+pub struct Texts { pub all: Vec<part.Text> = [], pub stamp: u64 = 0 }
+impl std.Json for Texts {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let _ = x
+        std.Json.to_json(false, mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
+        Texts {}
+    }
+    fn absent() -> Self fails { std.json.Bad } { Texts {} }
+}
 
 const MOST: u64 = 2_000
 
@@ -137,6 +154,8 @@ pub fn List.asks(mut s: List, at: ListAt, lay: Lay, mut d: web.Data) {
     if !at.open.is_empty() && (try scope.Id.parse(at.open)).ok() is .Some(id) {
         d.find(mut s.whole, scope.Find { kind: lay.kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
         d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(100), fits: .Some(web.is("about", id)) })
+        let many = std.num.min(s.reads, s.notes.len())
+        if s.texts.stamp != s.notes.stamp() || s.texts.all.len() != many { s.texts = Texts { all: [part.read_text(web.or_empty(s.notes.row(i).title), web.or_empty(s.notes.row(i).body)) for i in 0..many], stamp: s.notes.stamp() } }
     }
 }
 
