@@ -387,6 +387,14 @@ test "a note does not say its first line twice, and a long one opens" {
     assert long.shows("Letter 39.") && !long.shows("Show older")
 }
 
+test "a condition without a field has a chip that removes just that condition" {
+    let tests = r#"[{"any":[{"field":"name","has":"A"},{"field":"name","has":"B"}]},{"field":"stage","is":"won"}]"#
+    let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
+    assert p.shows("More conditions") && p.shows("Sales stage: Won")
+    p.press("More conditions")
+    assert !p.address().contains("any") && p.address().contains("stage") && !p.shows("More conditions")
+}
+
 test "whose assignment ends within two months stands alone at the customer, with the day" {
     let there = "{\"id\":\"$B\",\"stands\":\"ending\",\"placed\":[{\"id\":\"$A\",\"name\":\"Elin Sand\",\"may_have_ended\":false,\"until\":\"2027-01-31\"},{\"id\":\"$C\",\"name\":\"Nils Falk\",\"may_have_ended\":false}]}"
     let site = web.Site { around: part.site, pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
@@ -437,6 +445,50 @@ test "a filter by what a list is made by asks all of them, and a list can stand 
     assert grouped.shows("Meeting 2 Cameras")
 }
 
+test "the exact time on a dashboard stays on the server and is removable beside a list" {
+    let tests = r#"[{"field":"starts","before":"now"}]"#
+    let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
+    assert p.shows("Starts: before now")
+    p.press("Starts: before now")
+    assert p.shows("Until")
+    p.press("Take away")
+    assert p.address() == "/deal?view=all"
+}
+
+test "a saved list keeps this month while its two calendar dates follow the clock" {
+    let tests = r#"[{"field":"closes","from":"month","before":"month+1m"}]"#
+    let url = "/deal?view=all&only=${web.encoded(tests)}"
+    let p = a_list(url)
+    p.press("Closes: This month")
+    assert p.holds("From") == "2026-12-01" && p.holds("Until") == "2026-12-31"
+    p.leaves_("From", "")
+    p.leaves_("Until", "")
+    assert p.address() == url
+    p.happens(web.Happened { what: "shut" })
+    p.press("Keep this list")
+    p.types("Keep this list", "Closing soon")
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("Closing soon") && sent.contains("\"from\":\"month\",\"before\":\"month+1m\"") })
+    p.waits(10 * 86_400_000)
+    p.happens(web.Happened { what: "go", text: url.clone() })
+    p.settles()
+    p.press("Closes: This month")
+    assert p.holds("From") == "2027-01-01" && p.holds("Until") == "2027-01-31"
+    p.leaves_("From", "2027-01-10")
+    assert p.address().contains("2027-01-10") && p.address().contains("month%2B1m") && p.shows("31 Jan")
+}
+
+test "Filter by opens the calendar even for an exact time, and changing Until replaces it" {
+    let tests = r#"[{"field":"starts","before":"now"}]"#
+    let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
+    p.press("Filter by")
+    p.press("Starts")
+    assert p.shows("Until")
+    p.leaves_("Until", "2026-12-29")
+    assert p.address().contains("2026-12-30") && !p.address().contains("now")
+}
+
 test "what is told of a change has the name and the number in it" {
     let p = a_list("/customers?view=all")
     p.press("New customer")
@@ -444,4 +496,25 @@ test "what is told of a change has the name and the number in it" {
     p.press("Save")
     p.settles()
     assert p.shows("Kustfrys is there now.") && !p.shows("{}")
+}
+
+test "both conditions on the same collection can be read, changed and removed separately" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let skills = field("skills", "Skills", "choices", ",\"choices\":[{\"is\":\"Cisco\"},{\"is\":\"Juniper\"},{\"is\":\"Nokia\"}]")
+    let kinds = "[{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},$skills]}]"
+    let tests = r#"[{"field":"skills","is":"Cisco"},{"field":"skills","is":"Juniper"}]"#
+    for first in [false, true] {
+        let p = web.trial(site.clone(), "/deal?view=all&only=${web.encoded(tests)}", [("deal", "[]")], kinds: kinds.clone())
+        assert p.shows("Skills: Cisco") && p.shows("Skills: Juniper") && !p.shows("More conditions")
+        let who = if first { "Cisco" } else { "Juniper" }
+        let other = if first { "Juniper" } else { "Cisco" }
+        p.press("Skills: $who")
+        p.press("Nokia")
+        assert p.shows("Skills: $who, Nokia") && p.shows("Skills: $other")
+        p.press(who)
+        p.press("Nokia")
+        assert !p.address().contains(who) && !p.address().contains("Nokia") && p.address().contains(other)
+        p.press("Take away")
+        assert !p.address().contains("only=")
+    }
 }
