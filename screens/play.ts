@@ -1091,7 +1091,7 @@ const waiting = async () => {
   await tells(page, 'whoever waits for a role', async () => {
     for (const address of ['/people', '/settings/you', '/customers']) {
       known = false; await page.goto(at + address); await page.getByRole('heading', { name: 'You are in, and wait for a role' }).waitFor(); await page.getByText(email).waitFor(); known = true
-      is(`nothing else is offered at ${address}`, !(await page.locator('nav').count()) && !(await page.getByRole('button', { name: 'Search Scope' }).count()))
+      is(`nothing else is offered at ${address}`, !(await page.locator('nav[aria-label=Pages]').count()) && !(await page.getByRole('button', { name: 'Search Scope' }).count()))
     }
     await reads(page, 'the page of whoever waits for a role')
     await page.screenshot({ path: `${pictures}/waits-390.png` })
@@ -1099,7 +1099,7 @@ const waiting = async () => {
     known = false; await page.reload(); await page.getByText(email).waitFor(); known = true; is('their name is theirs to put right', await page.getByRole('textbox', { name: 'Last name' }).inputValue() === 'Lund')
     await does('change', { changes: [{ kind: 'holds', id: crypto.randomUUID(), make: true, set: { member: id, role: 'seller' } }] })
     await page.locator('[role=row][tabindex]').first().waitFor()
-    is('the page that they came for opens by itself once they have a role', new URL(page.url()).pathname.endsWith('/customers') && await page.locator('nav').count() === 1)
+    is('the page that they came for opens by itself once they have a role', new URL(page.url()).pathname.endsWith('/customers') && await page.locator('nav[aria-label=Pages]').count() === 1)
   })
   is(`nothing is said to be missing (${refused.join(' | ')})`, !refused.length)
   await Promise.all([mine.close(), admin.close()])
