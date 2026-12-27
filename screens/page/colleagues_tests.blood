@@ -20,7 +20,7 @@ fn staff_at(address: str, sees: bool = true) -> web.Trial {
     let roles = "{\"roles\":[{\"name\":\"seller\",\"words\":\"Seller\",\"kinds\":[{\"kind\":\"company\",\"may\":[\"see\"],\"hidden\":[\"invoiced_this_year\"]},{\"kind\":\"person\",\"may\":[\"see\"],\"hidden\":[]}],\"does\":[],\"all\":false},{\"name\":\"admin\",\"words\":\"Administrator\",\"kinds\":[],\"does\":[],\"all\":true}],\"rests\":[\"role\"]}"
     web.trial(site, address, [
         ("member", "[${staff_member(ALMA, "Alma")},${staff_member(KIM, "Kim")},${staff_member(IDA, "Ida")}]"), ("holds", "[${staff_holds("00000000-0000-4000-8000-000000000300", ALMA, "admin")},${staff_holds(HELD, KIM, "seller")},${staff_holds(NEW, IDA, "newcomer")}]"),
-        ("role", "[{\"id\":\"$ROLE\",\"name\":\"seller\",\"words\":\"Seller\"}]"), ("rights", "[{\"id\":\"$LINE\",\"role\":\"seller\",\"kind\":\"company\",\"may\":[\"see\"],\"opens\":null}]"), ("field", "[]"),
+        ("role", "[{\"id\":\"$ROLE\",\"name\":\"seller\",\"words\":\"Seller\"}]"), ("rights", "[{\"id\":\"$LINE\",\"role\":\"seller\",\"kind\":\"company\",\"may\":[\"see\"],\"opens\":null},{\"id\":\"$NEW\",\"role\":\"seller\",\"kind\":\"invitation\",\"may\":[\"see\",\"make\",\"do\"],\"opens\":null}]"), ("field", "[]"),
     ], kinds: if sees { "[${std.text.join(more, ",")}]" } else { "[${member.replace(",\"make\",\"change\",\"trash\"", "")}]" }, says: [("roles", roles), ("total", "{\"groups\":[{\"count\":3}]}")])
 }
 fn last_of(p: web.Trial) -> str { p.sent[p.sent.len() - 1].clone() }
@@ -63,6 +63,11 @@ test "many are invited at once, and what was written is there again when it is r
     assert p.address() == "/colleagues/new?view=invited"
     let sent = std.text.join([one.clone() for one in p.sent if one.contains("\"do\":\"change\"")], "")
     assert sent.contains("\"email\":\"per@aspvik.example\",\"role\":\"seller\"") && sent.contains("\"email\":\"eva@aspvik.example\"") && sent.split("\"make\":true").len() == 3
+    p.settles()
+    // The letters have left, so nothing says that they can be taken back.
+    assert p.shows("2 invitations are on their way.") && !p.shows("Undo")
+    p.types("Their e-mail addresses, one or many", "per@aspvik.example, eva@aspvik.example")
+    p.press("Invite 2")
     p.refuses("eva@aspvik.example is a colleague already.")
     p.settles()
     assert p.shows("eva@aspvik.example is a colleague already.") && p.holds("Their e-mail addresses, one or many").contains("per@aspvik.example")
@@ -81,6 +86,22 @@ test "a role is changed kind by kind, and seeing comes and goes with the rest" {
     // An operation that has no line yet gets one.
     p.press("Merge records that are the same")
     assert last_of(p).contains("\"may\":[\"do\"],\"role\":\"seller\",\"kind\":\"merge\"")
+}
+
+test "a tick takes nothing away that is not among the ticks" {
+    let p = staff_at("/roles/$ROLE")
+    p.press("See, Make")
+    p.press("Change")
+    assert last_of(p).contains("\"set\":{\"may\":[\"see\",\"make\",\"change\",\"do\"]}")
+}
+
+test "what is looked for stands there once, and goes when it is not looked for any more" {
+    let p = staff_at("/colleagues")
+    p.types("Find a setting", "r")
+    p.types("Find a setting", "role")
+    assert p.shows("What a role may see and do") && p.shows("Give somebody a role")
+    p.types("Find a setting", "")
+    assert !p.shows("What a role may see and do") && !p.shows("Give somebody a role") && p.reads().split("Roles").len() == 2
 }
 
 test "addresses are read out of what people paste, and a name becomes a permanent one" {

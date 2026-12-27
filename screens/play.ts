@@ -890,7 +890,7 @@ const settings = async () => {
     is('and is taken back', true)
     await admin.goto(`${at}/colleagues/new`); await admin.getByRole('textbox', { name: /e-mail addresses/ }).fill(`new.${Date.now()}@aspvik.example`)
     await admin.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('button', { name: 'Invite', exact: true }).last().click()
-    await admin.getByText('The invitation is on its way.').waitFor(); await admin.getByRole('button', { name: 'Undo' }).waitFor()
+    await admin.getByText('The invitation is on its way.').waitFor()
     await admin.waitForURL(/view=invited/); await admin.locator('aside').getByRole('button', { name: 'Close' }).click(); await admin.getByText('Send again').first().waitFor()
     await reads(admin, 'who is invited')
     const many = await admin.getByRole('button', { name: 'Withdraw' }).count()
