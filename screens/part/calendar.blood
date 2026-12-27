@@ -10,7 +10,7 @@ const DAY: web.Look = web.look("day", [
     // Today is a colour, and what is picked is a ground of it. Nothing else says either, here or in any list.
     .Is("other", [.Ink(.Faint)]), .Is("today", [.Ink(.ActInk), .Weight(.Strong)]), .Is("picked", [.Back(.Act), .Ink(.OnAct), .Weight(.Strong), .Tail(.Right), .Hover([.Back(.ActPoint)])]),
 ])
-const NEAR_DAYS: web.Look = web.look("near-days", [.Row(.S4), .PadSide(.Top, .S2)])
+const NEAR_DAYS: web.Look = web.look("near-days", [.Row(.S4), .Wrap, .AtMost(.Beside), .PadSide(.Top, .S2)])
 
 /// A month at a time, under a field that understands `fri 8`, `8 jan` and `+2w`. The arrows go by days and weeks, Page Up and Page Down by months, and Home and End along the week. `empties` is
 /// there when it may be no day at all. `what` is where the words go that are typed before a day. Where a
@@ -96,7 +96,7 @@ pub fn date(mut v: web.View, what: str, label: web.Words, value: Option<std.time
 }
 
 /// From one day until another, either of which may be open. Each is typed as people say it, and what is meant most is a press.
-pub fn between(mut v: web.View, label: web.Words, from: str, to: str, sets_from: web.Act, sets_to: web.Act) {
+pub fn between(mut v: web.View, label: web.Words, from: str, to: str, sets_from: web.Act, sets_to: web.Act, near: Vec<Item>) {
     popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", CALENDAR, []) { v =>
         let today = v.tongue.today()
         for (words, now, sets) in [(t"From", from.clone(), sets_from.clone()), (t"Until", to.clone(), sets_to.clone())] {
@@ -109,10 +109,7 @@ pub fn between(mut v: web.View, label: web.Words, from: str, to: str, sets_from:
                 if said is .Some(d) { v.el("span", FAINT, []) { v => v.say(t"$d") } }
             }
         }
-        v.el("div", NEAR_DAYS, []) { v =>
-            button(mut v, t"Last 30 days", sets_from.with(iso(after(today, -30))).and(sets_to.with(iso(today))).and(web.shuts()))
-            button(mut v, t"Next 30 days", sets_from.with(iso(today)).and(sets_to.with(iso(after(today, 30)))).and(web.shuts()))
-        }
+        v.el("div", NEAR_DAYS, []) { v => for one in near { button(mut v, one.words, one.act.clone().and(web.shuts()), on: one.on) } }
     } }
 }
 
