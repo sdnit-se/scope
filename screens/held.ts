@@ -66,11 +66,9 @@ try {
     await page.goto(at + '/today/' + (mine ? 'reply%3A' + id : 'thread%3A' + thread + '?tray=team'))
     const again = page.getByRole('button', { name: 'Send again', exact: true })
     try {
-      if (!mine) {
-        await again.click()
-        await page.getByRole('button', { name: 'Review reply', exact: true }).click()
-      }
-      await again.click()
+      if (!mine) await again.click()
+      const send = page.getByRole('button', { name: 'Send', exact: true })
+      await send.click()
       if (way === 'Withdraw' || way === 'Reload') {
         const take = page.getByRole('button', { name: 'Take it back', exact: true })
         await take.waitFor()
@@ -80,8 +78,7 @@ try {
         await text.waitFor()
         assert(checked && await text.inputValue() === body)
         assert.equal((await letters()).length, before)
-        await page.getByRole('button', { name: 'Review reply', exact: true }).click()
-        await again.click()
+        await send.click()
       }
       let sent = await letters()
       for (let n = 0; sent.length === before && n < 65; n++) { await page.waitForTimeout(150); sent = await letters() }
@@ -100,7 +97,6 @@ try {
       await next.click()
       await page.keyboard.type('Bring boots.')
       assert.equal(await page.getByRole('textbox', { name: 'Write a reply' }).inputValue(), 'Bring boots.')
-      await page.getByRole('button', { name: 'Review another reply' }).click()
       await page.getByText(/You answered this/).waitFor()
       await page.getByRole('button', { name: 'Edit', exact: true }).click()
       const here = page.url()

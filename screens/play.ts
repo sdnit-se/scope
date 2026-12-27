@@ -290,9 +290,9 @@ const conversations = async () => {
     await page.goto(at + '/today?tray=team')
     await button('Kim, Weekends?').press('Enter')
     await page.getByRole('textbox', { name: 'Write a reply' }).fill('Yes')
-    await twice('Review reply', 'Send reply')
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Send' && !b.hasAttribute('aria-disabled')))
     const before = tried.length
-    await button('Send reply').dblclick()
+    await button('Send').dblclick()
     await page.getByText('Only trying it.').first().waitFor()
     is('a double click sends the reviewed reply once', tried.length === before + 1)
   })
@@ -309,9 +309,9 @@ const conversations = async () => {
     await draft.fill('Tuesday')
     await signIn('admin')
     is('the first draft is still there', await draft.inputValue() === 'Monday')
-    await button('Review reply').press('Enter')
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Send' && !b.hasAttribute('aria-disabled')))
     loseAnswer = true
-    await button('Send reply').press('Enter')
+    await button('Send').press('Enter')
     await button('Take it back').waitFor()
     const first = JSON.parse(tried.at(-1)!)
     await signIn('colleague')
