@@ -97,7 +97,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 /** Texts of many lines that are written in where they stand. */
-const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what))
+const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to))
 let changing = false
 const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); changing = false } }
 const changes = (text: string) => {

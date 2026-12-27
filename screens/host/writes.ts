@@ -67,7 +67,8 @@ const made = ([text, looks, to, thing]: Letters) => {
   return node
 }
 
-export const writes = (root: HTMLElement, number: (node: Node) => number, tell: Tell) => {
+/** `way` is where an address of ours leads from here. */
+export const writes = (root: HTMLElement, number: (node: Node) => number, tell: Tell, way: (to: string) => string) => {
   const wanted = new WeakMap<HTMLElement, Letters[]>(), marks = new WeakMap<HTMLElement, string>(), copies = new WeakMap<HTMLElement, string[]>()
   /** The line in which a word is being composed, which nobody touches until it is there. */
   let composing: HTMLElement | undefined, asked: Asked | undefined, told = ''
@@ -203,7 +204,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
 
   return {
     marked, settles,
-    letters: (line: HTMLElement, all: string) => { wanted.set(line, JSON.parse(all) as Letters[]); draws(line) },
+    letters: (line: HTMLElement, all: string) => { wanted.set(line, (JSON.parse(all) as Letters[]).map(([text, looks, to, thing]) => [text, looks, to && way(to), thing])); draws(line) },
     marks: (here: HTMLElement, places: string) => { marks.set(here, places) },
     copies: (here: HTMLElement, what: string) => { copies.set(here, JSON.parse(what) as string[]) },
     opens: (here: HTMLElement) => watching.observe(here, { subtree: true, childList: true, characterData: true, characterDataOldValue: true }),
