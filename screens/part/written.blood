@@ -14,7 +14,8 @@ pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
     for one in prose.read(prose.Kept { body: some, blocks: k.blocks.clone() }).lines {
         let line = one.clone()
         if prose.has_letters(line.is) {
-            line.runs = tidy(line.runs)
+            // The words alone have their addresses as links already.
+            line.runs = tidy(if k.blocks.is_empty() || line.is == "codeBlock" { line.runs.clone() } else { prose.linked(line.runs) })
             // A cell and a point are there also when nothing stands in them.
             if line.runs.is_empty() && !line.within.any({ one => one.is is "tableCell" | "tableHeader" | "listItem" | "taskItem" }) { continue }
         }
@@ -28,8 +29,8 @@ pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
     // The server cuts a long first line for a name, and here it has room.
     let short = if t.title.ends_with("…") { t.title[..t.title.len() - 3].clone() } else { "" }
     if !first.is_empty() && (first == t.title || !short.is_empty() && first.starts_with(short)) {
-        t.title = first.clone()
-        without_first(mut t.lines)
+        // A point of a list says it itself, and the list would begin with the next one without it.
+        if t.lines[0].within.is_empty() { t.title = first.clone(); without_first(mut t.lines) } else { t.title = "" }
     }
     t
 }

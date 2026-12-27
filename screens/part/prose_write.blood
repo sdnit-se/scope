@@ -303,8 +303,11 @@ fn Writing.input(mut w: Writing, how: str, text: str, own: str, from: Place, to:
     let (a, start, b, end) = w.between(from, to)
     let nothing = a == b && start == end
     match how {
-        "insertParagraph" => { w.cuts(a, start, b, end); w.splits() },
-        "insertLineBreak" => { w.cuts(a, start, b, end); w.adds_letters("\n") },
+        "insertParagraph" | "insertLineBreak" => {
+            w.cuts(a, start, b, end)
+            let _ = w.is_an_address(w.marked.to.line, true)
+            if how == "insertParagraph" { w.splits() } else { w.adds_letters("\n") }
+        },
         _ if how.starts_with("delete") => {
             let (i, at, last, _) = w.span()
             // From the front of a line one goes out of what it stands in first, whatever the browser takes for the way back.
@@ -386,13 +389,14 @@ pub fn number_of(lines: Vec<Line>, i: u64, d: u64) -> u64 {
     }
     n
 }
-/// Letters where the caret stands.
-fn Writing.adds_letters(mut w: Writing, text: str) {
+/// Letters where the caret stands, and the addresses among them are links when they were not typed.
+fn Writing.adds_letters(mut w: Writing, text: str, links: bool = false) {
     let (i, at, _, _) = w.span()
     if !has_letters(w.lines[i].is) || text.is_empty() { return }
     let (before, after) = parted(w.lines[i].runs, at)
     let marks: Vec<str> = if w.lines[i].is == "codeBlock" { [] } else if w.pen is .Some(pen) { pen.clone() } else { marks_at(w.lines[i].runs, at) }
-    w.lines[i].runs = joined(joined(before, [Run { text: text.clone(), marks }]), after)
+    let new: Vec<Run> = [Run { text: text.clone(), marks }]
+    w.lines[i].runs = joined(joined(before, if links { linked(new) } else { new }), after)
     w.stands(i, at + units(text))
 }
 /// Plain text, where an empty line begins another paragraph.
@@ -404,7 +408,7 @@ fn Writing.adds_lines(mut w: Writing, text: str) {
     for part in all.split("\n\n") {
         if !first { w.splits() }
         first = false
-        w.adds_letters(part.trim_matches("\n"))
+        w.adds_letters(part.trim_matches("\n"), true)
     }
 }
 
@@ -730,7 +734,8 @@ fn sign_of(text: str) -> Option<(str, u64)> {
         _ => {
             if text.starts_with("[ ] ") { return .Some(("taskList", 4)) }
             if front != "$digits." || digits.is_empty() || digits.len() > 4 || !std.bytes.of_str(digits).all({ c => std.text.is_ascii_digit(c) }) { return .None }
-            "orderedList $digits"
+            // As a number, since `01` is none in what the server keeps.
+            "orderedList ${std.bytes.of_str(digits).fold(0u64, { n, c => n * 10 + (c - '0').to_u64() })}"
         },
     }
     .Some((into, front.len() + 1))
@@ -750,8 +755,9 @@ fn Writing.becomes_what_it_says(mut w: Writing, line: u64) -> bool {
     w.lines[i].runs = parted(w.lines[i].runs, sign.1).1
     w.stands(i, 0)
     if sign.0 == "divider" {
-        w.lines[i] = Line { id: w.fresh(), is: "divider", within: w.lines[i].within.clone() }
-        w.splits()
+        // What already stood after the signs stays below it.
+        w.puts(i, 0, [Line { id: w.fresh(), is: "divider", within: w.lines[i].within.clone() }])
+        w.stands(i + 1, 0)
         return true
     }
     let into = sign.0.split(" ")
@@ -792,12 +798,12 @@ fn Writing.is_marked_by_signs(mut w: Writing, line: u64) -> bool {
     }
     false
 }
-/// An address becomes a link when a blank follows it.
-fn Writing.is_an_address(mut w: Writing, line: u64) -> bool {
+/// An address becomes a link when a blank follows it, or when the line has `ended` there.
+fn Writing.is_an_address(mut w: Writing, line: u64, ended: bool = false) -> bool {
     let i = w.at(line) ?? 0
     let (l, at) = (w.lines[i].clone(), w.marked.to.at)
     let text = text_of(parted(l.runs, at).0)
-    if l.is == "codeBlock" || !text.ends_with(" ") { return false }
+    if l.is == "codeBlock" || !ended && !text.ends_with(" ") { return false }
     let words = text.trim_end().split(" ")
     let word = words[words.len() - 1].split("\n")
     let last = word[word.len() - 1].clone()
