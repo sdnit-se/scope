@@ -94,7 +94,7 @@ pub struct Data {
 }
 /// The steps that a page takes itself.
 @derive(std.Json)
-pub enum Said { Go(str), Focus(str) }
+pub enum Said { Go(str), Focus(str), Pack { name: str, parts: Vec<Packs> } }
 
 /// How often a question is asked again that has news all the time, in milliseconds.
 const TURN: i64 = 3_000
@@ -403,6 +403,11 @@ pub fn Data.makes(mut d: Data, kind: str, id: str, field: str, from: str, to: st
     d.change([make(to, new, named(to, label, name)), set(kind, at, [Put { from: .Some(was_seen(from)), ..put_link(field, Link { id: new, name: .Some(name.trim().clone()), kind: .Some(to.clone()) }) }])], t"${name.trim()} is there now.")
 }
 
+/// A file in an archive: a text, or what lies at an address of the server.
+@derive(std.Json)
+pub struct Packs { pub name: str, pub text: str = "", pub from: str = "" }
+pub fn Data.packs(mut d: Data, name: str, parts: Vec<Packs>) { d.steps.push(.Pack { name: name.clone(), parts: parts.clone() }) }
+
 /// This moment as the server writes one.
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
 pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
@@ -509,6 +514,8 @@ pub enum Errand {
     /// What it fell on is told again, about this.
     Again { node: u32 },
     Keep { name: str, value: str },
+    /// One file of several, which the browser saves. It says when one of them could not be read, and saves nothing then.
+    Pack { name: str, parts: Vec<Packs> },
     Language { is: str }, Copy { text: str }, Leave { to: str },
 }
 

@@ -10,7 +10,7 @@ pub struct Deed {
     pub sign: Sign, pub key: str = "", pub undo: Undo = .Nothing,
     /// It stands in the row itself, after a line in the menu, and in the colour of what is thrown away.
     pub quick: bool = false, pub apart: bool = false, pub bad: bool = false,
-    /// It is done with what lies in the trash, and all others with what does not. To open and to pick are for both.
+    /// It is done with what lies in the trash, and all others with what does not. To open, to pick and to see everything about somebody are for both.
     pub in_trash: bool = false,
     /// How it is done with this one, or nothing when it cannot be done now.
     pub how: fn(scope.Kind, On) -> Option<How>,
@@ -61,6 +61,7 @@ pub fn deeds() -> Vec<Deed> {
         Deed { name: "pick", words: t"Pick", says: t"Picks it, so that something is done with several at once.", sign: .Done, key: "X", how: { _k, on =>
             if on.many() || on.picks.is_nothing() { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Let go") } else { .None } }) }
         } },
+        Deed { name: "everything", words: t"Everything about this person", says: t"All that is kept about them, to read, to give to them, or to erase.", sign: .Files, apart: true, how: { k, on => if on.many() || k.name != "person" { .None } else { .Some(How { act: web.go("/everything/${on.r.id}") }) } } },
         Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. It can be fetched back from the trash.", sign: .Trash, undo: .Back, bad: true, apart: true, how: { k, on =>
             if !k.may.contains("trash") { return .None }
             .Some(How { act: on.gone(web.does(Do.Trash { kind: k.name.clone(), ids: on.all() })) })
@@ -80,7 +81,7 @@ pub fn deeds() -> Vec<Deed> {
     ]
 }
 
-fn Deed.fits(one: Deed, on: On) -> bool { one.in_trash == on.trashed || one.name is "open" | "pick" }
+fn Deed.fits(one: Deed, on: On) -> bool { one.in_trash == on.trashed || one.name is "open" | "pick" | "everything" }
 fn Deed.item(one: Deed, how: How) -> Item {
     Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, says: .Some(one.says.clone()), act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: one.key.clone(), quick: one.quick, apart: one.apart, bad: one.bad }
 }

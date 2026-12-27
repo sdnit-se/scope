@@ -503,6 +503,29 @@ const trash = async () => {
   await page.context().close()
 }
 
+/** Everything about somebody who was made for it: what has to be decided on, the file that they are given, and that they are gone for good while what others share stays. */
+const forgotten = async () => {
+  const page = await opens('/people', { width: 950 }), id = () => crypto.randomUUID(), [nora, bo, shared, named] = [id(), id(), id(), id()], stamp = Date.now() % 1_000_000
+  const does = async (name: string, input: object) => { const said = await page.context().request.post(`${at}/do`, { data: { id: id(), steps: [{ do: name, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
+  await tells(page, 'everything about somebody', async () => {
+    const about = (item: string, target: string) => ({ kind: 'about', id: id(), make: true, set: { item, target } })
+    await does('change', { changes: [
+      { kind: 'person', id: nora, make: true, set: { given: 'Nora', family: `Borta${stamp}`, email: `nora${stamp}@example.test` } }, { kind: 'person', id: bo, make: true, set: { given: 'Bo', family: `Kvar${stamp}` } },
+      { kind: 'note', id: shared, make: true, set: { body: 'Lunch with the two of them' } }, about(shared, nora), about(shared, bo), { kind: 'note', id: named, make: true, set: { body: `Ask nora${stamp}@example.test` } }, about(named, bo),
+    ] })
+    await page.keyboard.press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type(`borta${stamp}`); await page.locator('#offers [role=row][id]', { hasText: 'Nora' }).waitFor(); await page.keyboard.press('Tab')
+    await page.getByText('Everything about this person').first().click(); await page.waitForURL(/everything/); await page.getByText('Say first of 2 more records').waitFor(); await reads(page, 'everything about somebody')
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Take it as a file' }).click()])
+    is('all of it is one file', file.suggestedFilename() === `Nora Borta${stamp}.zip` && !(await file.failure()))
+    is('nobody is erased before all is said', !(await page.getByRole('button', { name: 'Erase', exact: true }).count()))
+    await page.getByRole('group', { name: 'Lunch with the two of them' }).getByRole('button', { name: 'Stays' }).click(); await page.getByRole('group', { name: `Ask nora${stamp}@example.test` }).getByRole('button', { name: 'Goes' }).click()
+    await page.getByRole('button', { name: 'Erase', exact: true }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Erase for good' }).click(); await page.getByText('This person is erased for good').waitFor()
+    const left = async (kind: string, ids: string[]) => (await does('find', { kind, fields: [], where: { field: 'id', is: ids } })).rows.map((one: { id: string }) => one.id)
+    is('they are gone, and what only named them', JSON.stringify([await left('person', [nora, bo]), await left('note', [shared, named])]) === JSON.stringify([[bo], [shared]]))
+  })
+  await page.context().close()
+}
+
 /** What is half written stays with what it was written on, and nothing of it is lost. */
 const halves = async () => {
   const page = await opens('/customers?view=all&words=granlunda'), said: string[] = []
@@ -1044,6 +1067,7 @@ const named = Object.entries({
   lists,
   line,
   trash,
+  forgotten,
   record,
   whole,
   values,

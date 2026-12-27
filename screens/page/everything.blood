@@ -1,0 +1,215 @@
+/// Everything that is kept about one person: to read, to give to whoever asks what is known about them, and to erase when they ask for that. What is about others too, or only names them, goes or
+/// stays as somebody says of each, and nothing goes before that has been said of all of them.
+namespace page
+
+@derive(std.Json)
+pub struct EverythingAt { pub open: str = "" }
+@derive(std.Json)
+pub enum EverythingSaid { Say { ids: Vec<str>, goes: bool }, Erase, Take }
+@derive(std.Json)
+pub struct Everything {
+    all: web.Learnt<Dossier> = web.Learnt.none(), opened: Vec<Opened> = [], said: Vec<Verdict> = [],
+    /// Of whom that is, whether they are being erased, and whether they are gone.
+    of: str = "", erases: bool = false, gone: bool = false,
+}
+/// The dossier as the server gives it, with its records as they are.
+@derive(std.Json)
+pub struct Dossier { parts: Vec<KeptOf> = [], history: Vec<std.json.Value> = [] }
+@derive(std.Json)
+pub struct KeptOf { kind: str, ends: str, why: Option<str> = .None, rows: Vec<web.Record> = [] }
+@derive(std.Json)
+pub struct Verdict { id: str, goes: bool }
+/// What is confidential is only opened where it is asked for by itself, and only for those who hold that role.
+@derive(std.Json)
+pub struct Opened { about: str, notes: web.Learnt<scope.recruitment.Notes> = web.Learnt.none(), wrote: web.Learnt<scope.recruitment.Answers> = web.Learnt.none(), applied: bool = false }
+
+/// In the order in which somebody has to read them.
+fn endings() -> Vec<(str, web.Words, web.Words)> {
+    [
+        ("shared", t"About others too", t"Read these before you erase anybody. Say of each whether it goes. Of one that stays, take out first what is about the person."), ("named", t"Names the person", t"These are not linked to the person, but have the name, an address or a number in them. Say of each whether it goes."),
+        ("goes", t"Belongs to the person", t"All of this goes with the person, with its files and its history."), ("loses", t"Leads to the person", t"These stay, without the person."), ("stays", t"Stays all the same", t"Why it does stands with each."),
+    ]
+}
+fn is_asked(ends: str) -> bool { ends is "shared" | "named" }
+
+fn Everything.ids(s: Everything, asked: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.all.now is .Some(all) { for one in all.parts { if is_asked(one.ends) == asked && (asked || one.ends == "goes") { for r in one.rows { out.push(r.id.clone()) } } } }
+    out
+}
+fn Everything.verdict(s: Everything, id: str) -> Option<bool> { for one in s.said { if one.id == id { return .Some(one.goes) } }; .None }
+/// Until all that is confidential has come there is more than what stands here, and a file would look like all there is.
+fn Everything.is_whole(s: Everything) -> bool { s.all.now.is_some() && s.opened.all({ one => one.notes.now.is_some() && (!one.applied || one.wrote.now.is_some()) }) }
+fn Everything.person(s: Everything, id: str) -> Option<web.Record> {
+    if s.all.now is .Some(all) { for one in all.parts { if one.kind == "person" { for r in one.rows { if r.id == id { return .Some(r.clone()) } } } } }
+    .None
+}
+
+impl web.Page<EverythingAt, EverythingSaid> for Everything {
+    fn asks(mut s: Self, at: EverythingAt, mut d: web.Data) {
+        let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
+        // What was said of one person is never said of the next.
+        if s.of != at.open { s = Everything { of: at.open.clone() } }
+        if s.gone { return }
+        d.asks(mut s.all, "person.all", scope.many.AllAbout { person: id })
+        // They are gone once the server knows nobody by that id any more. When it refused, it has said why, and all stands as it was.
+        if s.erases && !s.all.sorry.is_empty() { s = Everything { of: at.open.clone(), gone: true }; return }
+        if d.kind("sealed").is_none() { return }
+        let wants: Vec<(str, bool)> = []
+        if s.all.now is .Some(all) { for one in all.parts { if one.ends == "goes" && one.kind is "person" | "application" { for r in one.rows { wants.push((r.id.clone(), one.kind == "application")) } } } }
+        if std.text.join([one.0.clone() for one in wants], " ") != std.text.join([one.about.clone() for one in s.opened], " ") { s.opened = [Opened { about: one.0.clone(), applied: one.1 } for one in wants] }
+        for one in mut s.opened {
+            let about = scope.Id.parse(one.about) catch { std.Malformed { .. } => continue }
+            d.asks(mut one.notes, "sealed.read", scope.recruitment.ReadSealed { about })
+            if one.applied { d.asks(mut one.wrote, "application.answers", scope.recruitment.ThisCase { application: about }) }
+        }
+    }
+    fn on(mut s: Self, mut at: EverythingAt, what: EverythingSaid, mut d: web.Data) {
+        let id = scope.Id.parse(at.open) catch { std.Malformed { .. } => return }
+        match what {
+            .Say { ids, goes } => { s.said.retain({ one => !ids.contains(one.id) }); for one in ids { s.said.push(Verdict { id: one.clone(), goes }) } },
+            .Erase => {
+                let (goes, stays): (Vec<scope.Id>, Vec<scope.Id>) = ([], [])
+                for one in s.ids(true) {
+                    // Nothing is sent while one of them has not been spoken of.
+                    let .Some(yes) = s.verdict(one) else { return }
+                    let that = scope.Id.parse(one) catch { std.Malformed { .. } => return }
+                    if yes { goes.push(that) } else { stays.push(that) }
+                }
+                s.erases = true
+                d.does("person.erase", scope.many.Forget { person: id, erase: goes, keep: stays }, t"Erased for good.", true)
+            },
+            .Take => { if s.is_whole() { s.takes(at.open, mut d) } },
+        }
+    }
+    fn view(s: Self, at: EverythingAt, mut v: web.View) {
+        let name = s.called(v.kinds, at.open)
+        v.el("section", part.PANE, [.Label(t"Everything about $name")]) { v =>
+            v.el("header", part.TOP, []) { v =>
+                v.el("h1", part.STRONG, []) { v => if name.is_empty() { v.say(t"Everything about a person") } else { v.say(t"Everything about $name") } }
+                v.leaf("div", part.GAP, [])
+                if s.all.now.is_some() { part.button(mut v, t"Take it as a file", web.say(EverythingSaid.Take), sign: .Down, off: !s.is_whole()) }
+            }
+            v.el("div", READ, [.Scroll]) { v =>
+                if s.gone {
+                    v.el("p", web.PLAIN, [.Role("status")]) { v => v.say(t"This person is erased for good. What stays does not speak of them any more.") }
+                    v.el("div", web.PLAIN, []) { v => part.button(mut v, t"People", web.go("/people"), sign: .People) }
+                    return
+                }
+                if !s.all.sorry.is_empty() { part.sorry(mut v, s.all.sorry) } else if s.all.now.is_none() { part.empty(mut v, t"Fetching ...") }
+                for one in s.opened { part.sorry(mut v, if one.notes.sorry.is_empty() { one.wrote.sorry } else { one.notes.sorry }) }
+                if s.all.now is .Some(all) {
+                    v.el("p", TELLS, []) { v => v.say(t"What is closed to you is not shown here, but it goes too when the person is erased. Let somebody who may see everything take the file that the person is given.") }
+                    let may = if v.kind("person") is .Some(k) { k.may.contains("erase") } else { false }
+                    for (ends, title, why) in endings() { if all.parts.any({ one => one.ends == ends }) { ending(mut v, s, all, ends, title, why, may && is_asked(ends)) } }
+                    if may { last(mut v, s, name) }
+                }
+            }
+        }
+    }
+}
+
+const READ: web.Look = web.look("everything", [.Grow, .Stack(.S6), .Scrolls, .Pad(.S4, .Line), .PadSide(.Bottom, .S7)])
+const TELLS: web.Look = web.look("everything-tells", [.Ink(.Soft), .AtMost(.Reading), .Keep])
+const ENDING: web.Look = web.look("everything-ending", [.Stack(.S3), .AtMost(.Reading), .Keep])
+const LINE_OF: web.Look = web.look("everything-line", [.Row(.S4), .Wrap, .Keep])
+const ONE_OF: web.Look = web.look("everything-one", [.Stack(.S2), .Keep, .Edge(.Top, .Line), .PadSide(.Top, .S2), .PadSide(.Bottom, .S2)])
+const FACT_OF: web.Look = web.look("everything-fact", [.Row(.S5), .Across(.Start), .PadSide(.Left, .S7), .Narrow([.PadSide(.Left, .S4)])])
+const FACT_NAME: web.Look = web.look("everything-name", [.Wide(.Column), .Keep, .Ink(.Soft)])
+const LAST: web.Look = web.look("everything-last", [.Stack(.S4), .AtMost(.Reading), .Keep, .Edge(.Top, .Line), .PadSide(.Top, .S5), .Across(.Start)])
+
+fn ending(mut v: web.View, s: Everything, all: Dossier, ends: str, title: web.Words, why: web.Words, asks: bool) {
+    let ids: Vec<str> = []
+    for one in all.parts { if one.ends == ends { for r in one.rows { ids.push(r.id.clone()) } } }
+    v.el("section", ENDING, [.Key(ends.clone()), .Label(title.clone())]) { v =>
+        v.el("div", LINE_OF, []) { v =>
+            v.el("h2", web.PLAIN, []) { v => v.say(title) }
+            v.leaf("span", part.GAP, [])
+            if asks && ids.len() > 1 { part.button(mut v, t"All go", web.say(EverythingSaid.Say { ids: ids.clone(), goes: true })); part.button(mut v, t"All stay", web.say(EverythingSaid.Say { ids, goes: false })) }
+        }
+        v.el("p", TELLS, []) { v => v.say(why) }
+        for one in all.parts { if one.ends == ends { of_kind(mut v, s, one, asks) } }
+    }
+}
+fn of_kind(mut v: web.View, s: Everything, one: KeptOf, asks: bool) {
+    let known: Option<scope.Kind> = if v.kind(one.kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
+    let .Some(k) = known else { return }
+    let many = one.rows.len()
+    v.el("h3", TELLS, []) { v => v.say(t"${v.tongue.word(k.words)} $many") }
+    if one.why is .Some(why) { v.el("p", TELLS, []) { v => v.text(v.tongue.word(why)) } }
+    for r in one.rows { v.el("article", ONE_OF, [.Key(r.id.clone())]) { v =>
+        // What has to be decided on stands open. Of the rest there may be hundreds.
+        let open = v.own("open", asks)
+        let name = called_in(v.tongue, k, r)
+        v.el("div", LINE_OF, []) { v =>
+            part.button(mut v, t"$name", open.set(!open.now), kind: .Bare, sign: if open.now { .Down } else { .Right }, opens: .Some(open.now))
+            if r.field("trashed_at") != "null" { v.el("span", part.QUIET, []) { v => v.say(t"In the trash") } }
+            v.leaf("span", part.GAP, [])
+            if asks { for (goes, words) in [(true, t"Goes"), (false, t"Stays")] { let is = s.verdict(r.id) == .Some(goes); v.el("span", web.PLAIN, [.Role("group"), .Called(name.clone()), .Key("$goes")]) { v => part.button(mut v, words, web.say(EverythingSaid.Say { ids: [r.id.clone()], goes }), on: is) } } }
+        }
+        if open.now { for (words, text) in s.facts(v.tongue, k, r, false) { v.el("div", FACT_OF, []) { v => v.el("span", FACT_NAME, []) { v => v.text(words) }; v.el("span", part.PROSE, []) { v => v.text(text) } } } }
+    } }
+}
+fn last(mut v: web.View, s: Everything, name: str) {
+    let asked = s.ids(true)
+    let left = asked.filter({ id => s.verdict(id).is_none() }).len()
+    let goes = s.ids(false).len() + asked.filter({ id => s.verdict(id) == .Some(true) }).len()
+    v.el("section", LAST, [.Key("last"), .Label(t"Erase for good")]) { v =>
+        v.el("h2", web.PLAIN, []) { v => v.say(t"Erase for good") }
+        if left > 0 { v.el("p", TELLS, [.Aria("live", "polite")]) { v => v.say(t"Say first of $left more [record|records] above whether they go or stay.") } } else {
+            v.el("p", TELLS, [.Aria("live", "polite")]) { v => v.say(t"$goes [record goes|records go], with all history. What stays forgets what it said before.") }
+            erases(mut v, "erase the person", t"Everything that is only about $name goes for good. Nobody can bring it back.", web.say(EverythingSaid.Erase))
+        }
+    }
+}
+
+// ── What a record says ──
+
+fn Everything.called(s: Everything, kinds: Vec<scope.Kind>, id: str) -> str { if s.person(id) is .Some(r) { for k in kinds { if k.name == "person" { return called_in(web.Tongue {}, k, r) } } }; "" }
+/// What it is called: its name, what it leads to beside the person when it is only a link, or the day on which it was made.
+fn called_in(by: web.Tongue, k: scope.Kind, r: web.Record) -> str {
+    for f in k.fields { if (if k.label == "id" { f.holds is .Link && f.links != .Some("person") && !f.common } else { f.name == k.label }) { let text = part.said(by, f, r.field(f.name)); if !text.is_empty() { return text } } }
+    let made = (try std.json.decode<str>(r.field("made_at"))).ok() ?? ""
+    if web.moment(made) is .Some(when) { by.says(t"$when") } else { by.word(part.one_called(k)) }
+}
+/// Field by field, `named` with what it is called by, which on the page stands over them already. Without what is empty, what the editor keeps beside the text that it shows, and secrets. What is confidential stands last.
+fn Everything.facts(s: Everything, by: web.Tongue, k: scope.Kind, r: web.Record, named: bool) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for f in k.fields {
+        if f.holds is .Id | .Secret || f.name == "blocks" || !named && f.name == k.label { continue }
+        let now = r.field(f.name)
+        if now is "null" | "\"\"" | "[]" { continue }
+        out.push((by.word(f.words), if f.holds is .Data { now } else { part.said(by, f, now) }))
+    }
+    for one in s.opened {
+        if one.notes.now is .Some(all) { for note in all.notes { if one.about == r.id || "${note.id}" == r.id { out.push((by.word("Confidential"), note.text.clone())) } } }
+        if one.about == r.id && one.wrote.now is .Some(it) && it.answers is .Some(wrote) { out.push((by.word("Written on the website"), std.json.encode(wrote.said))) }
+    }
+    out
+}
+
+/// One archive: a page that opens in any browser, the same as data with its history, and every file.
+fn Everything.takes(s: Everything, id: str, mut d: web.Data) {
+    let .Some(all) = s.all.now else { return }
+    let (by, name) = (web.Tongue { now: d.now, ahead: d.ahead }, s.called(d.kinds, id))
+    let page = "<!doctype html><html><meta charset=\"utf-8\"><title>${safely(name)}</title><style>body{font:15px/1.5 system-ui;max-width:50rem;margin:2rem auto;padding:0 1rem}dl{display:grid;grid-template-columns:12rem 1fr;gap:.2rem 1rem;border-bottom:1px solid #ddd;padding:.6rem 0;margin:0}dt{color:#666}dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>${safely(name)}</h1>"
+    let packs: Vec<web.Packs> = []
+    let taken: Set<str> = Set.new()
+    for one in all.parts { for k in d.kinds { if k.name == one.kind {
+        page.push("<h2>${safely(k.words)}</h2>")
+        for r in one.rows {
+            page.push("<dl>")
+            for (words, text) in s.facts(by, k, r, true) { page.push("<dt>${safely(words)}</dt><dd>${safely(text)}</dd>") }
+            page.push("</dl>")
+            if one.kind == "file" && taken.insert(r.id.clone()) { packs.push(web.Packs { name: "files/${r.id}/${called_in(by, k, r).replace("/", "_").replace("\\", "_")}", from: "/file/${r.id}" }) }
+        }
+    } } }
+    page.push("</html>")
+    let opened = [Confidential { about: one.about.clone(), notes: if one.notes.now is .Some(it) { std.json.decode<std.json.Value>(std.json.encode(it.notes)) ?? .Null } else { .Null }, wrote: if one.wrote.now is .Some(it) { std.json.decode<std.json.Value>(std.json.encode(it.answers)) ?? .Null } else { .Null } } for one in s.opened]
+    let first: Vec<web.Packs> = [web.Packs { name: "everything.html", text: page }, web.Packs { name: "everything.json", text: "{\"parts\":${std.json.encode(all.parts)},\"history\":${std.json.encode(all.history)},\"confidential\":${std.json.encode(opened)}}" }]
+    first.append_move(packs)
+    d.packs("${if name.is_empty() { id.clone() } else { name.replace("/", "_") }}.zip", first)
+}
+@derive(std.Json)
+struct Confidential { about: str, notes: std.json.Value, wrote: std.json.Value }
+fn safely(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
