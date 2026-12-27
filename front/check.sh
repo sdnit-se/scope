@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
-# Checks, tests and builds the front end. `check.sh types` only sees whether the screens still fit the server, which is all that a change to the
-# server can break.
+# Checks, tests and builds the front end. The pipeline does it on three machines at once: `check.sh tests 1/2`, `check.sh tests 2/2` and `check.sh others`.
+# `check.sh types` only sees whether the screens still fit the server, which is all that a change to the server can break.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 ../try types & # It takes a while where nobody has met this server before.
 bun install --frozen-lockfile
 wait $!
-if [ "${1:-}" = types ]; then bun run typecheck; exit; fi
-bun run lint
-bun run typecheck
-bun run test
-../try once front/packages front/bun.lock front/tsconfig.base.json -- bash -c "cd front && bun run test:packages"
-bun run build
+others() {
+  bun run lint
+  bun run typecheck
+  ../try once front/packages front/bun.lock front/tsconfig.base.json -- bash -c "cd front && bun run test:packages"
+  bun run build
+}
+case ${1:-} in
+  types) bun run typecheck ;;
+  tests) bun run test --shard="$2" ;;
+  others) others ;;
+  "") # Side by side, and all that does not hold is said, not only what is first.
+    bun run packages; said=$(mktemp) bad=0
+    ( others ) > "$said" 2>&1 & rest=$!
+    trap 'pkill -P $rest; kill $rest; rm -f "$said"; exit 1' INT TERM
+    bun run test || bad=1; wait $rest || bad=1
+    cat "$said"; rm -f "$said"; exit $bad ;;
+  *) echo "It is: front/check.sh [types | tests N/M | others]" >&2; exit 1 ;;
+esac

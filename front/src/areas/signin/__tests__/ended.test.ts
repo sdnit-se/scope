@@ -11,6 +11,11 @@ it('has everything on the page ask again once a press is told that nobody is sig
         })
       : new Promise(() => {}),
   ) as typeof fetch;
+  // A line that stands: a page whose line breaks asks again for that as well, and how often is a matter of how quick the machine is.
+  globalThis.WebSocket = class {
+    send() {}
+    close() {}
+  } as unknown as typeof WebSocket;
   const ask = jest.fn(async () => ({ rests: ['deal'] }));
   const stop = scope.watch(ask, () => {});
   await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
