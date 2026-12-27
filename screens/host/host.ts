@@ -143,6 +143,10 @@ const shows = (it: HTMLElement) => {
 
 // ── What it is asked to do ──
 
+/** Light, dark, or as the computer has it. */
+const lights = () => { const is = JSON.parse(localStorage.getItem(kept + 'look') ?? '""') as string; if (is) document.documentElement.dataset.theme = is; else delete document.documentElement.dataset.theme }
+lights()
+
 const asks = (body: string) => fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: document.visibilityState === 'hidden' && body.length < 30_000 })
   .then(async (answer) => ({ status: answer.status, body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, body: none }))
 /** What this page asks first, which goes while the program is still on its way. Which that is stands here since the program was built. */
@@ -170,7 +174,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
-  else if (one.do === 'Keep') localStorage.setItem(kept + one.name, one.value)
+  else if (one.do === 'Keep') { localStorage.setItem(kept + one.name, one.value); if (one.name === 'look') lights() }
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
@@ -329,7 +333,8 @@ addEventListener('resize', () => { for (const node of nodes.values()) if (hears.
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
 addEventListener('popstate', () => { if (document.activeElement?.matches('input,textarea')) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
 // Another tab of this browser has kept something else.
-addEventListener('storage', ({ key, newValue }) => { if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
+addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') lights()
+  if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
 
 // ── Beginning, and beginning again with a new version ──
