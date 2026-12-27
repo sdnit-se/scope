@@ -467,3 +467,60 @@ test "an automatic answer folds and Reply all still uses the customer's message"
     assert call.preview && reply.also.len() == 1 && reply.also[0] == "dee@example.test"
     provide { std.sys.Host } { p.with_server()? }
 }
+
+test "the writer can put away a held reply without moving the conversation" {
+    let item = waiting("reply", B, "A quote", ",\"text\":\"Sunday at noon\"")
+    let p = team_trial("needs_reply", item)
+    p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"recipient\":\"kim@example.test\",\"state\":\"held\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
+    p.press("kim@example.test, Ida")
+    p.settles()
+    assert p.shows("Your unsent reply") && p.shows("Shared conversation")
+    p.press("Remind me")
+    p.press("Tomorrow")
+    assert p.sent.any({ q => q.contains("reply:$B") && q.contains("\"until\":\"20") })
+    assert !p.sent.any({ q => q.contains("\"set\":{\"until\"") })
+}
+
+test "a dismissed conversation in Mine comes back by clearing its mark" {
+    let item = waiting("thread", A, "A quote").replace("\"dismissed\":false", "\"dismissed\":true")
+    let p = team_trial("needs_reply", item)
+    p.press("Filter")
+    p.press("Dismissed")
+    p.press("Ida, A quote")
+    p.settles()
+    p.press("Move to inbox")
+    assert p.sent.any({ q => q.contains("inbox.mark") && q.contains("thread:$A") && q.contains("\"back\":true") })
+}
+
+test "an uncertain answer says so and recording arrival identifies the attempt" {
+    let p = team_trial("unsure", waiting("thread", A, "A quote"))
+    let reply = "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"state\":\"unsure\",\"recipient\":\"kim@example.test\",\"body\":\"Our answer\",\"made_at\":\"2026-12-27T09:00:00Z\",\"handed_at\":\"2026-12-27T10:01:00Z\"}]"
+    p.becomes("reply", reply)
+    p.press("Ida, A quote")
+    p.settles()
+    assert p.shows("Nobody knows whether this arrived.") && p.shows("kim@example.test")
+    p.press("More")
+    p.press("Dismiss")
+    assert p.sent.any({ q => q.contains("thread:$A") && q.contains("\"dismissed_as\":\"as it was\"") })
+    let q = team_trial("unsure")
+    q.becomes("reply", reply)
+    q.press("Team 2")
+    q.press("Kim, Check before replying")
+    q.settles()
+    q.press("It arrived")
+    assert !q.sent.any({ call => call.contains("\"expect\":") })
+    let _ = looked_at(mut q, "{}")?
+    q.press("Confirm it arrived")
+    assert q.sent.any({ call => call.contains("\"expect\":") && call.contains("reply.settle") && call.contains("\"arrived\":true") && call.contains("\"handed_at\":\"2026-12-27T10:01:00Z\"") })
+}
+
+test "a message can be just a contract, with a large file left outside" {
+    let p = team_trial()
+    p.becomes("message", "[{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"direction\":\"received\",\"left_out\":[\"Site plans.zip\"]}]")
+    p.becomes("file", "[{\"id\":\"$B\",\"on\":{\"id\":\"$C\"},\"name\":\"Contract.pdf\",\"type\":\"application/pdf\",\"size\":1200},{\"id\":\"$A\",\"on\":{\"id\":\"$C\"},\"name\":\"Original.eml\",\"type\":\"message/rfc822\"}]")
+    p.press("Team 2")
+    p.press("Kim, Weekends?")
+    p.settles()
+    assert p.shows("Contract.pdf") && p.shows("Site plans.zip") && p.shows("Download the original")
+    provide { std.sys.Host } { p.with_server()? }
+}
