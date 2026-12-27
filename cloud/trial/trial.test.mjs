@@ -3,6 +3,7 @@ import { test, before, after } from "node:test"
 import assert from "node:assert/strict"
 import { createCipheriv, createHash, createHmac } from "node:crypto"
 import { createServer } from "node:http"
+import { connect } from "node:net"
 import { world } from "./world.mjs"
 
 let it, outside, url, busy = 0, most = 0
@@ -97,6 +98,14 @@ test("the alarm wakes the program, and a window hears of it", async () => {
   await text("/hang-up/1"); await text("/stays"); await hears(window, ["first", "stays", "pong", "woken", "stays", "stays"])
   await text("/hang-up/2"); await hears(window, ["first", "stays", "pong", "woken", "stays", "stays", "bye"]); await hears(others, ["first", "stays", "woken", "stays", "stays", "bye"])
   for (const end = Date.now() + 10_000; window.readyState === WebSocket.OPEN && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10)); assert.notEqual(window.readyState, WebSocket.OPEN)
+})
+test("a window that was hung up on and never says goodbye is in nobody's way", async () => {
+  // A telephone that fell asleep: its line stands there until Cloudflare gives it up, and all that others do meanwhile has to be answered.
+  const line = connect(it.port, "127.0.0.1"); line.resume()
+  line.write(`GET /live HTTP/1.1\r\nhost: 127.0.0.1\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-version: 13\r\nsec-websocket-key: ${Buffer.alloc(16).toString("base64")}\r\n\r\n`)
+  await new Promise((good, bad) => { line.once("data", good); line.once("error", bad) })
+  for (const path of ["/hang-up/2", "/stays", "/hang-up/2"]) assert.equal((await it.ask(path)).status, 200, path)
+  line.destroy()
 })
 test("an alarm that stands already is not set again, not after a sleep either, and one that has called is", async () => {
   const woken = async () => (await text("/said")).split("woken").length, wait = (ms) => new Promise((r) => setTimeout(r, ms))
