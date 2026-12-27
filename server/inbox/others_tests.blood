@@ -140,3 +140,285 @@ test "whoever clicks in a mail of mine waits for me until I have written somethi
         }
     }
 }
+
+priv fn folded(by: Actor) -> scope.inbox.Contents needs { Db, Vault, Outside } fails { Refusal } {
+    decoded(std.json.encode(tried(by, "inbox", scope.inbox.Inbox { together: .Some(true) })?))?
+}
+
+priv fn folded_item(by: Actor, title: str) -> scope.inbox.Item needs { Db, Vault, Outside } fails { Refusal } {
+    let found = folded(by)?.items.filter { one => one.title == title }
+    if found.len() != 1 { fail Refusal.new(.Unknown, "There are ${found.len()} called $title.") }
+    found[0].clone()
+}
+
+priv fn folded_titles(by: Actor) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    std.text.join([one.title.clone() for one in folded(by)?.items if !one.dismissed && one.until.is_none()], "|")
+}
+
+test "the website application and its review task wait once under the applicant's name" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let _ = website()?
+            let rut = hired("Rut", ["recruiter"])?
+            let job = new_id()
+            wrote(olga()?, [
+                Change.make("opening", job, [to("name", "Network engineer")]),
+                Change.make("form", new_id(), [
+                    to("name", "Rekrytering · ansökan 8f417994-1b53-4d4e-941f-1c0c18600000"),
+                    to("source", "site:jobs"), to("sort", "application"), to("state", "active"),
+                    to("owner", rut.member), to("days", 1u64), to("opening", job),
+                ]),
+            ])?
+            let _ = visit_with(submission("visit-job", "site:jobs", r#"{"email":"sofia@example.test","name":"Sofia Lund"}"#))?
+            let _ = worked_off()?
+            let box = folded(rut)?
+            assert box.items.len() == 1 && box.unread == 1
+            let one = folded_item(rut, "Sofia Lund")?
+            assert one.kind == "application" && one.about == "Network engineer" && one.due.is_some()
+            wrote(rut, [Change.to("application", one.id, [to("review", Option<str>.None)])])?
+            assert folded(rut)?.items.is_empty() && Db.ask(sql"SELECT state FROM task")? == "done"
+        }
+    }
+}
+
+test "the person names the application and its own task still waits when given to somebody else" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (rut, eva, kim) = (hired("Rut", ["recruiter"])?, hired("Eva", ["recruiter"])?, new_id())
+            wrote(rut, [Change.make("person", kim, [to("given", "Kim")])])?
+            let _ = applied(rut, [
+                to("name", "Old name <old@example.test> · Rekrytering"), to("person", kim),
+                to("stage", "application"), to("owner", rut.member), to("review", hours(1)),
+            ])?
+            assert folded_titles(rut)? == "Kim"
+            let task = uuid(Db.ask(sql"SELECT r.uid FROM application a JOIN record r ON a.review_task = r.id")?)?
+            wrote(rut, [Change.to("task", task, [to("owner", eva.member)])])?
+            assert folded_titles(rut)? == "Kim" && folded(eva)?.items[0].about == "Kim"
+            wrote(eva, [Change.to("task", task, [to("state", "done")])])?
+            assert folded(rut)?.items.is_empty() && folded(eva)?.items.is_empty()
+        }
+    }
+}
+
+test "the public message takes the place of a website identifier" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = website()?
+            wrote(olga()?, [Change.make("form", new_id(), [
+                to("name", "letters-with-lines-20261027"), to("source", "site:letters-with-lines-20261027"),
+                to("sort", "contact"), to("state", "active"), to("owner", sven.member), to("days", 1u64),
+            ])])?
+            let _ = visit_with(submission("visit-lines", "site:letters-with-lines-20261027",
+                r#"{"email":"sara@example.test","name":"Sara","message":"Do you cover Stockholm?\nThanks!"}"#))?
+            let _ = worked_off()?
+            assert folded_titles(sven)? == "Sara" && folded_item(sven, "Sara")?.about == "Do you cover Stockholm?"
+        }
+    }
+}
+
+test "a task by itself identifies the applicant even when the form could not find a person" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (rut, eva) = (hired("Rut", ["recruiter"])?, hired("Eva", ["recruiter"])?)
+            let _ = applied(rut, [
+                to("name", "Kim <kim@example.test> · Rekrytering"), to("owner", rut.member), to("review", hours(1)),
+            ])?
+            let task = uuid(Db.ask(sql"SELECT r.uid FROM application a JOIN record r ON a.review_task = r.id")?)?
+            wrote(rut, [Change.to("task", task, [to("owner", eva.member)])])?
+            let box = folded(eva)?
+            assert box.items.len() == 1 && box.items[0].kind == "task" && box.items[0].about == "Kim"
+        }
+    }
+}
+
+test "an old mark cannot bring a completed review back" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            for back in [false, true] {
+                let id = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(1))])?
+                let what = "application:$id"
+                let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: what.clone(), until: .Some(hours(3)) })?
+                if back { let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what, back: true })? }
+                else { let _ = Db.ask(sql"UPDATE mark_all SET until = ${hours(-1)}")? }
+                let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: "application:$id", read: .Some(true) })?
+                assert folded_item(rut, "Kim")?.until.is_none()
+                wrote(rut, [Change.to("application", id, [to("review", Option<str>.None)])])?
+                assert folded(rut)?.items.is_empty()
+            }
+        }
+    }
+}
+
+test "whoever mends a website form knows which source to enter" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = website()?
+            let _ = visit_with(submission("visit-unmapped", "site:unmapped", "{}"))?
+            let _ = worked_off()?
+            assert folded_item(olga()?, "site:unmapped")?.kind == "submission"
+            wrote(olga()?, [Change.make("form", new_id(), [
+                to("name", "letters-with-lines-20261027"), to("source", "site:letters-with-lines-20261027"),
+                to("sort", "contact"), to("state", "active"), to("owner", sven.member), to("days", 1u64),
+            ])])?
+            let _ = visit_with(submission("visit-no-words", "site:letters-with-lines-20261027",
+                r#"{"email":"sara@example.test","name":"Sara"}"#))?
+            let _ = worked_off()?
+            assert folded_item(sven, "Sara")?.about == "site:letters-with-lines-20261027"
+        }
+    }
+}
+
+test "the original inbox still lists the task before the website application under its full name" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            let full = "kim@example.test <kim@example.test> · Rekrytering · ansökan 8f417994-1b53-4d4e-941f-1c0c18600000"
+            let _ = applied(rut, [to("name", full), to("owner", rut.member), to("stage", "application"), to("review", hours(1))])?
+            let old = inbox_of(rut)?
+            assert old.items.len() == 2 && old.items[0].kind == "task" && old.items[0].title == "Follow up an application"
+            assert old.items[1].kind == "application" && old.items[1].title == full && old.unread == 2
+            assert folded_titles(rut)? == "kim@example.test"
+        }
+    }
+}
+
+test "a review and task in different trays stay there until marked together" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            let _ = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(1))])?
+            let old = inbox_of(rut)?
+            let (task, app) = (old.items[0].clone(), old.items[1].clone())
+            let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: task.what.clone(), until: .Some(hours(8)) })?
+            let split = folded(rut)?
+            assert split.items.len() == 2 && split.items[0].until.is_some() && split.items[1].until.is_none()
+            let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: task.what.clone(), back: true })?
+            assert folded(rut)?.items.len() == 1 && folded(rut)?.unread == 1
+            // Opening the folded row marks both as read before the user dismisses it.
+            let row = folded_item(rut, "Kim")?
+            let .Some(along) = row.along else { assert false; return }
+            assert along.what == task.what && along.facts == task.facts
+            let _ = calls(rut, Call { steps: [step("inbox.mark", scope.inbox.Mark {
+                what: key.clone(), read: .Some(true),
+            }) for key in [app.what.clone(), along.what.clone()]] })?
+            assert inbox_of(rut)?.unread == 0
+            let call = calls(rut, Call { steps: [step("inbox.mark", scope.inbox.Mark {
+                what: row.what.clone(), dismissed_as: .Some(row.facts.clone()),
+            }) for row in [app, task]] })?
+            assert folded(rut)?.items.len() == 1 && folded(rut)?.items[0].dismissed
+            assert inbox_of(rut)?.items.all({ i => i.dismissed })
+            let _ = tried(rut, "undo", Undo { call: uuid(at(call, "id"))? })?
+            assert folded_titles(rut)? == "Kim" && inbox_of(rut)?.items.all({ i => !i.dismissed })
+        }
+    }
+}
+
+test "an application without an opening keeps the job named on its form" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            let _ = applied(rut, [
+                to("name", "Kim <kim@example.test> · nobody has that address · Service engineer"),
+                to("owner", rut.member), to("stage", "application"), to("review", hours(1)),
+            ])?
+            assert folded_item(rut, "Kim")?.about == "Service engineer"
+        }
+    }
+}
+
+test "an application that somebody has named by hand keeps that name beside the person" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (rut, kim) = (hired("Rut", ["recruiter"])?, new_id())
+            wrote(rut, [Change.make("person", kim, [to("given", "Kim")])])?
+            let _ = applied(rut, [
+                to("name", "Network engineer, Lund"), to("person", kim), to("owner", rut.member), to("stage", "application"), to("review", hours(1)),
+            ])?
+            assert folded_item(rut, "Kim")?.about == "Network engineer, Lund"
+            assert folded_item(rut, "Kim")?.written == .Some("Network engineer, Lund")
+            let _ = applied(rut, [
+                to("name", "Kim · Open application"), to("person", kim), to("owner", rut.member), to("stage", "interview"), to("review", hours(2)),
+            ])?
+            assert folded(rut)?.items.any({ one => one.title == "Kim" && one.about == "Open application" })
+        }
+    }
+}
+
+test "setting the website form aside also sets aside the task that came of it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = website()?
+            let _ = visit_with(submission("visit-later", "site:contact", r#"{"email":"asa@fjall.test","name":"Åsa"}"#))?
+            let _ = worked_off()?
+            let one = folded_item(sven, "Åsa")?
+            let _ = tried(sven, "inbox.mark", scope.inbox.Mark { what: one.what.clone(), until: .Some(hours(24)) })?
+            assert folded(sven)?.items.len() == 1 && folded(sven)?.unread == 0 && folded_titles(sven)? == ""
+            let _ = tried(sven, "inbox.mark", scope.inbox.Mark { what: one.what.clone(), back: true })?
+            assert folded_titles(sven)? == "Åsa"
+        }
+    }
+}
+
+test "the name given by the website can be read in both languages" {
+    let missing: Vec<Option<u64>> = [.None, .Some(0), .Some(3)]
+    for swedish in [false, true] {
+        for many in missing {
+            let name = forms.application_name("Kim", "kim@example.test", "Service engineer", many, swedish)
+            let one = forms.applicant(name)
+            assert one.sender == "Kim" && one.form == "Service engineer" && one.many == many
+            assert one.email == if many.is_some() { "kim@example.test" } else { "" }
+        }
+    }
+}
+
+test "Undo from a direct link restores two new marks and leaves a later reminder alone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            let _ = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(1))])?
+            let rows = inbox_of(rut)?.items
+            let away = calls(rut, Call { steps: [step("inbox.mark", scope.inbox.Mark {
+                what: row.what.clone(), until: .Some(hours(8)),
+            }) for row in rows] })?
+            let call = uuid(at(away, "id"))?
+            assert folded_titles(rut)? == ""
+            let _ = calls(rut, Call { steps: [step("inbox.mark", scope.inbox.Mark {
+                what: row.what.clone(), read: .Some(false), back: true, call: .Some(call),
+            }) for row in rows] })?
+            assert folded_titles(rut)? == "Kim" && inbox_of(rut)?.unread == 2
+            let what = rows[0].what.clone()
+            let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: what.clone(), until: .Some(hours(4)) })?
+            assert refusal(rut, "inbox.mark", scope.inbox.Mark { what, back: true, call: .Some(call) }).starts_with("moved")
+            assert folded(rut)?.items.len() == 2
+        }
+    }
+}
+
+test "a task a colleague has named or written in keeps its own row" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            let _ = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(1))])?
+            let task = inbox_of(rut)?.items[0].id
+            assert folded(rut)?.items.len() == 1
+            wrote(rut, [Change.to("task", task, [to("body", "Call before Friday")])])?
+            assert folded(rut)?.items.len() == 2 && folded_item(rut, "Kim")?.along.is_none()
+            wrote(rut, [Change.to("task", task, [to("body", ""), to("title", "Ask about the salary")])])?
+            assert folded_item(rut, "Ask about the salary")?.id == task
+        }
+    }
+}
+
+test "Today can search the address of a named applicant with or without a person" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (rut, kim) = (hired("Rut", ["recruiter"])?, new_id())
+            wrote(rut, [Change.make("person", kim, [to("given", "Kim"), to("email", "kim@example.test")])])?
+            let _ = applied(rut, [to("name", "Kim · Support"), to("person", kim), to("owner", rut.member), to("review", hours(1))])?
+            let _ = applied(rut, [to("name", "Bo <bo@example.test> · nobody has that address · Service"), to("owner", rut.member), to("review", hours(1))])?
+            let answer = std.json.encode(folded(rut)?)
+            assert answer.contains("kim@example.test") && answer.contains("bo@example.test")
+        }
+    }
+}
