@@ -8,10 +8,10 @@ fn a_maker(address: str) -> web.Trial {
         made_of("mailbox", "Shared mailbox", [field("name", "Name", "text"), needs("address", "Address that customers write to", "email"), needs("forwards_to", "Address that it forwards to", "email"), needs("member", "Whose", "link", ",\"links\":\"member\""), needs("state", "State", "choice", ",\"choices\":[{\"is\":\"on\",\"words\":\"On\",\"usual\":true}]")]),
         made_of("listed", "On a mailing list", [needs("list", "List", "link", ",\"links\":\"list\""), needs("person", "Person", "link", ",\"links\":\"person\"")], "id"),
         made_of("design", "Design", [needs("name", "Name", "text"), needs("content", "What it is made of", "data")]), made_of("mailing", "Mailing", [needs("name", "Name", "text", ",\"sets\":false")]), made_of("label", "Label in Gmail", [needs("key", "Permanent name", "text"), needs("name", "Name", "text")]),
-        made_of("list", "Mailing list", [field("name", "Name", "text")]), made_of("person", "Person", [field("name", "Name", "text", ",\"sets\":false")]),
+        made_of("pause", "Planned pause", [needs("starts_at", "Begins", "time"), needs("ends_at", "Ends", "time")], "starts_at"), made_of("list", "Mailing list", [field("name", "Name", "text")]), made_of("person", "Person", [field("name", "Name", "text", ",\"sets\":false")]),
     ]
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
-    web.trial(site, address, [("mailbox", "[]"), ("listed", "[]"), ("design", "[]"), ("mailing", "[]"), ("label", "[]"), ("list", "[{\"id\":\"$A\",\"name\":\"Autumn\"}]"), ("person", "[{\"id\":\"$B\",\"name\":\"Kim Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("total", "{\"groups\":[{\"count\":0}],\"rests\":[]}")])
+    web.trial(site, address, [("mailbox", "[]"), ("pause", "[]"), ("listed", "[]"), ("design", "[]"), ("mailing", "[]"), ("label", "[]"), ("list", "[{\"id\":\"$A\",\"name\":\"Autumn\"}]"), ("person", "[{\"id\":\"$B\",\"name\":\"Kim Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("total", "{\"groups\":[{\"count\":0}],\"rests\":[]}")])
 }
 
 test "a new one is asked for all that it needs, and is made once there is all of it" {
@@ -56,9 +56,38 @@ test "what the server does not take stays in the form, with why at the field tha
     gone.types("New mailing list", "Autumn")
     gone.refuses("There is a list called that.")
     gone.press("Save")
-    gone.keys("New mailing list", "Escape")
+    gone.shuts()
     gone.settles()
-    assert gone.address() == "/list" && gone.shows("There is a list called that.")
+    assert gone.address() == "/list" && gone.shows("There is a list called that.") && !gone.has_attr("popover", "auto")
+    // Whoever has begun the next one meanwhile is let be in that.
+    let next = a_maker("/list")
+    next.press("New mailing list")
+    next.types("New mailing list", "Autumn")
+    next.press("Save")
+    next.shuts()
+    next.press("New mailing list")
+    next.types("New mailing list", "Winter")
+    next.settles()
+    assert next.address() == "/list" && next.holds("New mailing list") == "Winter" && next.shows("Autumn is there now.")
+}
+
+test "whoever shuts a day has given none, and may begin again" {
+    let p = a_maker("/pause")
+    p.press("New planned pause")
+    p.shuts()
+    assert !p.has_attr("popover", "auto")
+    p.press("New planned pause")
+    p.press("Tue 29 Dec")
+    p.press("Save")
+    p.press("Wed 30 Dec")
+    p.shuts()
+    assert !p.sent.any({ one => one.contains("\"make\":true") }) && !p.has_attr("popover", "auto")
+    p.press("New planned pause")
+    p.press("Tue 29 Dec")
+    p.press("Save")
+    p.press("Wed 30 Dec")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"set\":{\"starts_at\":\"2026-12-29T00:00\",\"ends_at\":\"2026-12-30T00:00\"}") })
 }
 
 test "what a link leads to is picked, one after the other, and what the list is filtered to is not asked for" {

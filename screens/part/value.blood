@@ -47,6 +47,8 @@ struct Change { what: str, now: str, writes: web.Act, wrong: Option<web.Wrong> =
     makes: Option<web.Act> = .None,
     /// Why the server did not take what was given before.
     sorry: str = "",
+    /// It is asked about something new. Whoever shuts it has given no answer, while a value that is there already is saved by leaving it.
+    is_new: bool = false,
 }
 fn Change.puts(c: Change, put: str, shown: str) -> web.Act { c.writes.with_value(put, shown).and(c.done.clone()) }
 
@@ -350,7 +352,7 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
     let text = v.own("lines", if v.open_text.is_empty() { first.clone() } else if first.is_empty() { v.open_text.clone() } else { "$first\n${v.open_text}" })
     let saves = if read(f, text.now, c.now) is .Is(put) && put != c.now { c.puts(put, put) } else { c.done.clone() }
     // Whoever only looks at what was refused writes nothing over a colleague's by closing it.
-    popup(mut v, label, "dialog", if c.wrong.is_some() && text.now == first { c.done.clone() } else { saves.clone() }) { v => v.el("div", PAGE_OF, []) { v =>
+    popup(mut v, label, "dialog", if c.is_new { web.shuts() } else if c.wrong.is_some() && text.now == first { c.done.clone() } else { saves.clone() }) { v => v.el("div", PAGE_OF, []) { v =>
         v.leaf("textarea", WRITER, [.Label(label.clone()), .Value(text.now.clone()), .Type(text.set(web.TYPED)), .Keys("Mod+Enter", saves.clone()), .Last, .Attr("rows", if f.holds is .Prose { "6" } else { "3" })])
         if c.wrong is .Some(w) {
             sorry(mut v, w.sentence)
@@ -380,7 +382,7 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     let saves = if web.day(day.now) is .Some(d) && minutes is .Some(m) && (day.now != was_day || clock.now != was_clock) {
         c.puts(std.json.encode("${day.now}T${two(m / 60)}:${two(m % 60)}"), std.json.encode(v.tongue.at(d, m)))
     } else { c.done.clone() }
-    popup(mut v, label, "dialog", saves.clone()) { v =>
+    popup(mut v, label, "dialog", if c.is_new { web.shuts() } else { saves.clone() }) { v =>
         sorry(mut v, c.sorry)
         calendar(mut v, web.day(day.now), day.set(web.TYPED), empties, lies_ahead(f))
         v.el("div", CLOCK, [if minutes.is_some() { .Keys("Enter", saves.clone()) } else { .None }]) { v =>

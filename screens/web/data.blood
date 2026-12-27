@@ -128,8 +128,8 @@ pub struct Data {
 /// The steps that a page takes itself.
 @derive(std.Json)
 pub enum Said { Go(str), Focus(str),
-    /// What the form of this name asked about is made, or is not.
-    Comes { form: str, to: str }, Stays { form: str, why: str },
+    /// What the form of this name asked about is made.
+    Comes { form: str, to: str },
 }
 
 /// How often a question is asked again that has news all the time, in milliseconds.
@@ -869,12 +869,12 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
         // There is nothing to take back then.
         d.other_ways.retain({ one => one.name != f.id })
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
-        if f.form.is_empty() { d.tell(refusal, true) }
+        // Whoever has shut the form since, or has begun another in it, is told as of anything else.
+        if f.form.is_empty() || d.making.call != f.id { d.tell(refusal, true) }
     }
-    if !f.form.is_empty() {
-        let mine = d.making.call == f.id
-        if refusal.is_empty() { d.steps.push(.Comes { form: f.form.clone(), to: f.leads.clone() }) } else { d.steps.push(.Stays { form: if mine { f.form.clone() } else { "" }, why: refusal.clone() }) }
-        if mine && refusal.is_empty() { d.making = Making {} } else if mine {
+    // The form that waits for this one, and no other that has the same name.
+    if !f.form.is_empty() && d.making.call == f.id {
+        if refusal.is_empty() { d.steps.push(.Comes { form: f.form.clone(), to: f.leads.clone() }); d.making = Making {} } else {
             // It can be about something that nobody was asked for. Then it stands at what was asked last.
             let last = d.making.given[d.making.given.len() - 1].field.clone()
             d.making.call = ""
