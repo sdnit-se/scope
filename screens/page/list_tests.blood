@@ -490,3 +490,24 @@ test "what is told of a change has the name and the number in it" {
     p.settles()
     assert p.shows("Kustfrys is there now.") && !p.shows("{}")
 }
+
+test "both conditions on the same collection can be read, changed and removed separately" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let skills = field("skills", "Skills", "choices", ",\"choices\":[{\"is\":\"Cisco\"},{\"is\":\"Juniper\"},{\"is\":\"Nokia\"}]")
+    let kinds = "[{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},$skills]}]"
+    let tests = r#"[{"field":"skills","is":"Cisco"},{"field":"skills","is":"Juniper"}]"#
+    for first in [false, true] {
+        let p = web.trial(site.clone(), "/deal?view=all&only=${web.encoded(tests)}", [("deal", "[]")], kinds: kinds.clone())
+        assert p.shows("Skills: Cisco") && p.shows("Skills: Juniper") && !p.shows("More conditions")
+        let who = if first { "Cisco" } else { "Juniper" }
+        let other = if first { "Juniper" } else { "Cisco" }
+        p.press("Skills: $who")
+        p.press("Nokia")
+        assert p.shows("Skills: $who, Nokia") && p.shows("Skills: $other")
+        p.press(who)
+        p.press("Nokia")
+        assert !p.address().contains(who) && !p.address().contains("Nokia") && p.address().contains(other)
+        p.press("Take away")
+        assert !p.address().contains("only=")
+    }
+}
