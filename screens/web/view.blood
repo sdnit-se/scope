@@ -84,13 +84,15 @@ pub struct View {
     /// How high a row is: 36 pixels, and 44 for a finger.
     pub row: u64 = 36,
     /// The looks that the browser has, and those that it has to get.
-    pub known: Map<str, ()> = Map.new(),
+    pub known: Map<str, u64> = Map.new(),
     pub css: str = "",
     pub turn: u64 = 0,
     /// What is kept and has become something else while this was drawn, and what it was.
     pub changed: Vec<(u64, str)> = [],
     /// How many rows are drawn beyond those that are seen: some while somebody scrolls, and hardly any otherwise, since each costs as much as one that is seen.
     pub spare: u64 = SPARE,
+    /// In a test: whatever `.Is` says has to be in the look.
+    pub strict: bool = false,
     /// While parts are shown and not used, none of them takes the keyboard.
     pub still: bool = false,
     /// Where the page goes in what stands around it.
@@ -128,8 +130,12 @@ pub fn View.begin(mut v: View) {
 
 /// Has a style sheet with this look in it, once.
 priv fn View.dressed(mut v: View, look: Look) {
-    if v.known.contains(look.name) { return }
-    v.known.insert(look.name.clone(), ())
+    if v.known.get_view(look.name) is .Some(size) {
+        // Two looks have the same name.
+        assert !v.strict || size == look.css.len()
+        return
+    }
+    v.known.insert(look.name.clone(), look.css.len())
     v.css.push(look.css)
 }
 
@@ -208,7 +214,10 @@ priv fn View.opened(mut v: View, tag: str, look: Look, move set: Vec<Set>) -> u3
     if !look.name.is_empty() { v.attr("class", look.name) }
     let (is, hears, style): (str, str, str) = ("", "", "")
     for one in move set { v.put(node, one, mut is, mut hears, mut style) }
-    if !is.is_empty() { v.attr("data-is", is) }
+    if !is.is_empty() {
+        v.attr("data-is", is)
+        if v.strict { for one in is.split(" ") { assert look.css.contains("[data-is~=$one]") } }
+    }
     if !style.is_empty() { v.attr("style", style) }
     // What the browser has to tell of. It is no attribute there.
     if !hears.is_empty() { v.attr("on", hears) }

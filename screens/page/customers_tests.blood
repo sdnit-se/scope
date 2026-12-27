@@ -82,3 +82,21 @@ test "a colleague's change comes in by itself" {
     p.becomes("company", companies().replace("Alnö Bygg", "Alnö Bygg & Son"))
     assert p.shows("Alnö Bygg & Son") && p.shows("3 rows")
 }
+
+test "what the pages ask for is there to be asked for" {
+    let (customers, people) = (opens("/customers/$B?sort=-latest"), opens("/people"))
+    provide { std.sys.Host } {
+        customers.with_server()?
+        people.with_server()?
+    }
+    assert customers.sent.len() == 2 && people.sent.len() == 1
+}
+
+test "somebody opens beside the list" {
+    let site = web.Site { around: part.site, pages: [web.page<People, PeopleAt, PeopleSaid>("people")] }
+    let p = web.trial(site, "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\",\"title\":\"CEO\",\"company\":null,\"email\":\"kim@example.test\",\"phone\":null}]")])
+    p.press("Kim Lind")
+    assert p.address() == "/people/$A" && in_order(p, ["CEO", "kim@example.test"])
+    p.hits("Escape")
+    assert p.address() == "/people"
+}

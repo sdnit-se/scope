@@ -37,7 +37,12 @@ const said = (size: number) => {
 const none = new Uint8Array()
 export const tell = (what: Happened, body = none) => {
   const head = lent(encoder.encode(JSON.stringify({ ...what, focus: numbers.get(document.activeElement ?? root) ?? 0, now: Date.now() }))), rest = lent(body)
-  const size = program.screens_happened(app, ...head, ...rest)
+  let size = 0
+  try { size = program.screens_happened(app, ...head, ...rest) } catch (e) {
+    // A mistake of ours in Blood ends the program where it stood. The page begins again from its address, with what was half written, but not over and over.
+    if (Date.now() - Number(sessionStorage.getItem(kept + 'fell') ?? 0) > 10_000) { sessionStorage.setItem(kept + 'fell', `${Date.now()}`); location.reload() }
+    throw e
+  }
   back(head); back(rest)
   does(said(size))
 }
@@ -214,6 +219,8 @@ const begins = async (next: Program, was?: string) => {
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
   const first = JSON.stringify({ address: location.pathname + location.search, language, words: await (was ? words(language) : first_words), ahead: -new Date().getTimezoneOffset() * 60, row: matchMedia('(any-pointer:coarse)').matches ? 44 : 36, kept: all })
   program = next
+  // The new one brings its own looks.
+  if (was) sheet.textContent = ''
   program.__wasm_call_ctors?.()
   const head = lent(encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"was":${was}` : ''}}`))
   document.documentElement.lang = language

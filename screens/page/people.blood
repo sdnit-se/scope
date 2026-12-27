@@ -20,10 +20,11 @@ impl web.Page<PeopleAt, PeopleSaid> for People {
         match what { .Filter(words) => at.words = words.clone() }
     }
     fn view(s: Self, at: PeopleAt, mut v: web.View) {
-        part.beside(mut v) { v => part.pane(mut v, t"People", s.shown.rows.len(), at.words, web.say(PeopleSaid.Filter(web.TYPED))) { v =>
+        part.beside(mut v) { v =>
+            part.pane(mut v, t"People", s.shown.rows.len(), at.words, web.say(PeopleSaid.Filter(web.TYPED))) { v =>
             if s.people.waits { part.empty(mut v, if s.people.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.people.sorry.clone() } }) }
             let list = part.Table {
-                name: "people", label: t"People", count: s.shown.rows.len(), sort: at.sort.clone(), sorts: web.go(web.to("people", PeopleAt { sort: web.TYPED, ..at.clone() })),
+                name: "people", label: t"People", count: s.shown.rows.len(), chosen: s.shown.place_of(s.people, at.open), sort: at.sort.clone(), sorts: web.go(web.to("people", PeopleAt { sort: web.TYPED, ..at.clone() })),
                 leads: web.to("people", PeopleAt { open: web.TYPED, ..at.clone() }),
                 columns: [
                     part.Column { key: "name", words: t"Name", px: 200, leads: true }, part.Column { key: "title", words: t"Job title", px: 180 }, part.Column { key: "company", words: t"Company", px: 200 },
@@ -34,7 +35,18 @@ impl web.Page<PeopleAt, PeopleSaid> for People {
                 let p = s.people.rows[s.shown.rows[i]]
                 if key == "name" { part.person(mut v, p.name ?? "") } else { v.text(person_value(p, key)) }
             }
-        } }
+            }
+            if s.people.at(at.open) is .Some(p) { opened_person(mut v, p, web.to("people", PeopleAt { open: "", ..at.clone() })) }
+        }
+    }
+}
+fn opened_person(mut v: web.View, p: Person, shuts: str) {
+    part.panel(mut v, p.name ?? "", shuts) { v =>
+        part.bar(mut v) { v =>
+            v.el("h2", part.STRONG, []) { v => v.text(p.name ?? "") }
+            part.button(mut v, t"Close", web.go(shuts), icon: .Cross, bare: true)
+        }
+        for (label, field) in [(t"Job title", "title"), (t"Company", "company"), (t"E-mail", "email"), (t"Phone", "phone")] { part.fact(mut v, label, person_value(p, field)) }
     }
 }
 fn person_value(p: Person, field: str) -> str { match field { "title" => web.or_empty(p.title), "company" => web.name_of(p.company), "email" => web.or_empty(p.email), "phone" => web.or_empty(p.phone), _ => web.or_empty(p.name) } }
