@@ -1,0 +1,22 @@
+/// A single value is lent to one checked write. A restarted browser, a
+/// withdrawal and a refusal all put exactly this value back in its slot.
+namespace page
+
+@derive(std.Json)
+struct LetterDraft {
+    text: str = "", from: Option<str> = .None, to: str = "", subject: str = "",
+    copies: Vec<str> = [], all: bool = false, files: Vec<scope.Id> = [], source: str = "",
+}
+
+fn letter_draft(mut v: web.View, key: str) -> web.Own<LetterDraft> {
+    let draft = v.kept(key, LetterDraft {})
+    // The first reader of the shared inbox kept plain words, by member.
+    if draft.now.text.is_empty() {
+        let old = v.kept(key, "")
+        if !old.now.is_empty() {
+            draft.now.text = old.now.clone()
+            v.becomes(draft, draft.now)
+        }
+    }
+    draft
+}

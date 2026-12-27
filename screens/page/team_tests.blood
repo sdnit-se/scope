@@ -342,7 +342,7 @@ test "a reply kept as a note comes back on refusal even outside the list" {
     p.settles()
     assert p.holds("Write a reply") == "Sunday at noon"
     p.press("Discard draft")
-    assert p.kept.lookup("reply $A $ME") == .Some("\"\"")
+    assert p.kept.lookup("reply $A $ME") == .Some(std.json.encode(LetterDraft {}))
 }
 
 test "only a refusal about once_more offers a fresh review of a second reply" {
@@ -619,9 +619,9 @@ test "Undo after a send stops before an earlier change" {
 
 test "taking a reply back after leaving the conversation restores the sender and Reply all" {
     let b = web.Begins {}
-    b.kept.insert("reply $A $ME", "\"Sunday at noon\"")
-    b.kept.insert("from $A $ME", "\"info@example.test\"")
-    b.kept.insert("all $A $ME", "true")
+    b.kept.insert("reply $A $ME", std.json.encode(LetterDraft {
+        text: "Sunday at noon", from: .Some("info@example.test"), all: true, copies: ["dee@example.test"], files: [scope.Id.parse(C)?], subject: "A quote",
+    }))
     let p = team_trial("needs_reply", "", true, b)
     p.becomes("message", "[{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\"}]")
     p.press("Team 2")
@@ -640,7 +640,7 @@ test "taking a reply back after leaving the conversation restores the sender and
     p.press("Review reply")
     let check = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let answer = std.json.decode<scope.mailbox.WriteReply>(check.steps[0].input)?
-    assert answer.from == "info@example.test" && answer.also == ["dee@example.test"]
+    assert answer.from == "info@example.test" && answer.also == ["dee@example.test"] && answer.files == [scope.Id.parse(C)?]
 }
 
 test "from the archive a new follow-up names the earlier writer before it goes" {
