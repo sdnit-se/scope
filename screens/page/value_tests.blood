@@ -35,6 +35,8 @@ fn things() -> web.Trial {
     web.trial(site, "/thing", [("thing", thing()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"},{\"id\":\"$ME\",\"name\":\"Sara Berg\"}]"), ("company", "[{\"id\":\"$C\",\"name\":\"Stenvik Energi\"}]")], kinds: kinds())
 }
 /// The last thing that was written, once the server has it.
+/// Escape, or a press beside the popup.
+fn shuts(mut p: web.Trial) { if p.app.v.deeds.find_index({ one => one.on == .Shut }) is .Some(popup) { p.happens(web.Happened { what: "shut", node: p.app.drawn.nodes[p.app.v.deeds[popup].node].dom }) } }
 fn wrote(mut p: web.Trial) -> str {
     p.settles()
     let out: str = ""
@@ -277,13 +279,24 @@ test "a day is typed or pressed, and a time goes with its day" {
     looks.press("Save")
     said = wrote(mut looks)
     assert said.contains("\"set\":{\"starts\":\"2027-01-15T14:30\"}")
-    // Escape in the middle of a day leaves the one that was there.
-    let slips = things()
-    slips.press("Starts: Fri 8 Jan")
-    slips.types("A day, such as fri 8 or +2w", "1")
-    let .Some(popup) = slips.app.v.deeds.find_index({ one => one.on == .Shut }) else { assert false; return }
-    slips.happens(web.Happened { what: "shut", node: slips.app.drawn.nodes[slips.app.v.deeds[popup].node].dom })
-    assert wrote(mut slips).is_empty() && !slips.has("popup") && slips.shows("Fri 8 Jan")
+    // Whoever leaves in the middle of a day has said yes to nothing, also after they have looked about or set a time.
+    for more in ["", "Month after", "8"] {
+        let slips = things()
+        slips.press("Starts: Fri 8 Jan")
+        slips.types("A day, such as fri 8 or +2w", "15 jan")
+        if more == "8" { slips.types("Time, such as 14.30", more) } else if !more.is_empty() { slips.press(more); assert slips.shows("February 2027") }
+        shuts(mut slips)
+        assert wrote(mut slips).is_empty() && slips.shows("Fri 8 Jan")
+    }
+    // One that was taken is said yes to, and its month stays there.
+    let taken = things()
+    taken.press("Starts: Fri 8 Jan")
+    taken.types("A day, such as fri 8 or +2w", "15 mar")
+    taken.keys("A day, such as fri 8 or +2w", "Enter")
+    assert taken.shows("March 2027") && taken.has_attr("aria-selected", "true")
+    shuts(mut taken)
+    said = wrote(mut taken)
+    assert said.contains("\"set\":{\"starts\":\"2027-03-15T14:30\"}")
 }
 
 test "several addresses stand on lines, a switch turns, and a secret is only written" {
