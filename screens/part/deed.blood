@@ -37,6 +37,16 @@ fn On.many(on: On) -> bool { on.ids.len() > 1 }
 fn On.all(on: On) -> Vec<web.Record> { if on.ids.is_empty() { [on.r.clone()] } else if on.rows.len() < on.ids.len() { [] } else { on.rows.clone() } }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
 
+fn where_one_writes(on: On) -> str { if on.writes.is_empty() { on.opens.clone() } else { on.writes.clone() } }
+/// Has a note of a call ready, with somebody at a company when `whom` says who, and hands over to the phone. Nobody can know whether they answered, so nothing is kept of it before somebody saves it.
+pub fn rings(note: str, phone: str) -> web.Act { web.go(note).and(web.focus("write")).and(web.leaves("tel:$phone")) }
+fn note_of_call(address: str, whom: str = "") -> str { "$address${if address.contains("?") { "&" } else { "?" }}write=call${if whom.is_empty() { "" } else { ".$whom" }}" }
+/// What one most likely wants to do on a day that is set.
+pub fn likely_for(k: scope.Kind, r: web.Record) -> web.Words {
+    let first = text_in(r, k.label).split(" ")[0].clone()
+    if k.name == "person" && !text_in(r, "phone").is_empty() && !first.is_empty() { t"Call $first" } else { t"Follow up" }
+}
+
 /// What stands among the settings. Nobody writes notes about these, or picks several.
 const SETTLED: Vec<str> = ["member", "role", "invitation", "kind", "field", "pass", "mailbox", "label", "setting"]
 /// In the order in which they stand in a menu.
@@ -44,17 +54,17 @@ pub fn deeds() -> Vec<Deed> {
     [
         Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { k, on =>
             // A text is not written about another, and nothing on what one may only see.
-            if on.many() || SETTLED.contains(k.name) || k.name is "note" | "task" | "file" | "message" | "reply" | "mailing" | "draft" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(if on.writes.is_empty() { on.opens } else { on.writes }).and(web.focus("write")) }) }
+            if on.many() || SETTLED.contains(k.name) || k.name is "note" | "task" | "file" | "message" | "reply" | "mailing" | "draft" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(where_one_writes(on)).and(web.focus("write")) }) }
         } },
-        Deed { name: "call", words: t"Call", says: t"Rings them, or shows whom one can call there.", sign: .Call, key: "C", quick: true, how: { k, on =>
+        Deed { name: "call", words: t"Call", says: t"Rings them, and has a note of the call ready for when one is back.", sign: .Call, key: "C", quick: true, how: { k, on =>
             let phone = text_in(on.r, "phone")
-            if on.many() { .None } else if k.name == "company" { .Some(How { body: .Calls(on.r.id.clone()) }) } else if phone.is_empty() { .None } else { .Some(How { out: "tel:$phone" }) }
+            if on.many() { .None } else if k.name == "company" { .Some(How { body: .Calls { company: on.r.id.clone(), writes: where_one_writes(on) } }) } else if phone.is_empty() { .None } else { .Some(How { act: rings(note_of_call(where_one_writes(on)), phone) }) }
         } },
         Deed { name: "date", words: t"Set a date", says: t"Makes a task of your own for that day.", sign: .Date, key: "D", quick: true, undo: .Back, how: { k, on =>
             if on.many() || !k.may.contains("change") { return .None }
             // An application has a day of its own for that, and the server makes its task.
             if k.name == "application" { return .Some(How { body: .Days(web.does(Do.Review { id: on.r.id.clone(), day: web.TYPED })), words: .Some(t"Next review") }) }
-            if !(k.name is "company" | "person" | "deal") { .None } else { .Some(How { body: .Days(web.does(Do.Plan { id: on.r.id.clone(), name: text_in(on.r, k.label), day: web.TYPED })) }) }
+            if !(k.name is "company" | "person" | "deal") { .None } else { .Some(How { body: .Plan { id: on.r.id.clone(), likely: likely_for(k, on.r) } }) }
         } },
         Deed { name: "assign", words: t"Assign", says: t"Gives it to a colleague.", sign: .Assign, key: "A", quick: true, undo: .Back, how: { k, on =>
             if on.many() || !k.may.contains("change") { return .None }
@@ -170,7 +180,7 @@ pub fn does(what: str, mut d: web.Data) {
             // Nine in the morning where somebody sits, which the server is told as it is said there. It shows at once wherever the tasks of this record stand.
             if web.day(day) is .Some(on) { puts.push(web.put_shown("due", .Str { value: "${day}T09:00" }, .Str { value: web.Tongue { ahead: d.ahead }.at(on, 540) })) }
             if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
-            d.change([web.make("task", task, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], t"There is a task for that day.")
+            d.change([web.make("task", task, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], if web.day(day) is .Some(on) { t"$name, $on" } else { t"$name" })
         },
         .Make { kind, name } => {
             if name.trim().is_empty() { return }
@@ -184,7 +194,7 @@ pub fn does(what: str, mut d: web.Data) {
 
 /// The keys that are the same wherever somebody is. What a row hears besides is said in `deeds`.
 pub fn keys_everywhere() -> Vec<(str, web.Words)> {
-    [("Ctrl K", t"Find or do"), ("/", t"Filter the list"), ("Ctrl Z", t"Undo"), ("?", t"Keys"), ("Esc", t"Close what is open"), ("Ctrl Enter", t"Send what is written")]
+    [("Ctrl K", t"Search"), ("/", t"Search the list"), ("Ctrl Z", t"Undo"), ("?", t"Keys"), ("Esc", t"Close what is open"), ("Ctrl Enter", t"Save a note")]
 }
 /// The sign of what is not somebody and has no logo.
 pub fn sign_of(kind: str) -> Sign {

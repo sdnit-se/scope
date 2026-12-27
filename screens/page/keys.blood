@@ -19,15 +19,16 @@ fn doors_lay(at: ListAt) -> Lay {
 impl web.Page<ListAt, ListSaid> for Doors {
     fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
         let lay = doors_lay(at)
-        s.list.asks(at, lay, mut d)
-        if at.kind == "mailboxes" { if d.kind("setting").is_some() { d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["name", "value"]), limit: .Some(1), fits: .Some(is_named("resend.domain")) }) } } else { d.asks(mut s.roles, "roles", scope.Nothing {}) }
+        s.list.asks(at, lay.clone(), mut d)
+        d.asks(mut s.roles, "roles", scope.Nothing {})
+        if at.kind == "mailboxes" { if d.kind("setting").is_some() { d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["name", "value"]), limit: .Some(1), fits: .Some(is_named("resend.domain")) }) } }
         if (try scope.Id.parse(at.open)).ok() is .Some(id) { d.find(mut s.one, scope.Find { kind: lay.kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) }) }
     }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { s.list.on(mut at, doors_lay(at), what, mut d) }
     fn view(s: Self, at: ListAt, mut v: web.View) {
         let lay = doors_lay(at)
         part.beside(mut v) { v =>
-            part.settings_list(mut v, "/${lay.page}") { v => s.list.draws(at, lay, mut v) { v, r, key => if key == "address" { part.named(mut v, text_in(r, "address")) } else { v.text(s.role_called(v.tongue, text_in(r, "role"))) } } }
+            part.settings_list(mut v, "/${lay.page}") { v => s.list.draws(at, lay.clone(), mut v) { v, r, key => if key == "address" { part.named(mut v, text_in(r, "address")) } else { v.text(s.role_called(v.tongue, text_in(r, "role"))) } } }
             if at.open.is_empty() { return }
             let shuts = lay.to(ListAt { open: "", ..at.clone() })
             match at.open {
@@ -39,7 +40,7 @@ impl web.Page<ListAt, ListSaid> for Doors {
                     part.panel(mut v, r.id, name, shuts) { v =>
                         shape_top(mut v, name, shuts, .None)
                         if r.raw == "{}" { part.stands(mut v, s.one.state(), 0, t"This is not there any more, or closed to you."); return }
-                        if lay.kind == "pass" { key_open(mut v, s, r, name) } else { mailbox_open(mut v, r, name) }
+                        if lay.kind == "pass" { key_open(mut v, s, r, name) } else { mailbox_open(mut v, s, r, name) }
                     }
                 },
             }
@@ -125,13 +126,19 @@ fn agents(mut v: web.View, shuts: str) {
 
 // ── Shared mailboxes ──
 
-fn mailbox_open(mut v: web.View, r: web.Record, name: str) {
+fn mailbox_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
     v.el("div", web.PLAIN, [.Key("facts")]) { v => part.told(mut v, "mailbox", "name", r) }
     let to = text_in(r, "forwards_to")
     section_of(mut v, t"Forwarding") { v =>
         v.el("p", part.PROSE, []) { v => v.say(t"Have all mail to $name forwarded to this address, where the mail of the company is set up. Then it comes to Today, for everybody who answers there.") }
         to_copy(mut v, t"Copy the address", to)
     }
+    if s.roles.now is .Some(all) { section_of(mut v, t"Who sees it") { v =>
+        let who = [role_said(v.tongue, one.words) for one in all.roles if one.all || part.role_may(one, "mailbox", "see") && part.role_may(one, "thread", "see")]
+        v.el("p", part.PROSE, []) { v => v.text(std.text.join(who, ", ")) }
+        v.el("p", part.QUIET_LINES, []) { v => v.say(t"All shared mailboxes go together: a role that sees conversations sees them all.") }
+        part.bar(mut v) { v => part.button(mut v, t"Roles", web.go("/roles")) }
+    } }
     if v.kind("mailbox") is .Some(k) && k.may.contains("trash") { section_of(mut v, t"Take it away") { v =>
         v.el("p", part.PROSE, []) { v => v.say(t"Mail to $name does not come here any more. The conversations that are here stay.") }
         part.bar(mut v) { v => part.button(mut v, t"Take the mailbox away", web.does(part.Do.Trash { kind: "mailbox", ids: [r.id.clone()] }).and(web.go("/mailboxes")), sign: .Trash, wrong: true) }

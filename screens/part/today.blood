@@ -85,6 +85,9 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
                 if i.kind is "task" | "deal" | "application" | "thread" && mine is .Some(owner) { colleague(mut v, owner, named: false) }
                 else if i.kind == "thread" { nobody(mut v) }
             }
+            if i.kind == "thread" && i.text is .Some(words) && !words.is_empty() && words != subject {
+                v.el("span", TOPIC_KIND, []) { v => v.text(words.clone()) }
+            }
         }
     }
 }
@@ -104,7 +107,7 @@ struct AboutTask { first: Vec<web.Link> }
 @derive(std.Json, web.Row)
 struct TaskWith { id: scope.Id, about: Option<AboutTask> }
 @derive(std.Json, web.Row)
-struct Since { id: scope.Id, customer: Option<str>, latest: Option<str> }
+struct Since { id: scope.Id, customer: Option<str>, last_said: Option<str> }
 @derive(std.Json, web.Row)
 struct Reminder { id: scope.Id, what: str, until: Option<str> }
 @derive(std.Json)
@@ -181,7 +184,7 @@ fn Older.related(mut o: Older, mut d: web.Data, items: Vec<scope.inbox.Item>) {
     if !o.needs_tasks { return }
     d.find(mut o.tasks, these_ids("task", ids))
     let .Some(company) = d.kind("company") else { return }
-    if !company.fields.any({ f => f.name == "latest" }) || !company.fields.any({ f => f.name == "customer" }) { return }
+    if !company.fields.any({ f => f.name == "last_said" }) || !company.fields.any({ f => f.name == "customer" }) { return }
     let companies: Vec<scope.Id> = []
     for n in 0..o.tasks.len() {
         if o.tasks.row(n).about is .Some(about) { for link in about.first {
@@ -202,7 +205,7 @@ fn Older.which(o: Older, i: scope.inbox.Item) -> str {
             if link.kind != .Some("company") { continue }
             let .Some(c) = o.companies.by(link.id) else { continue }
             if c.customer == .Some("former") { return "former" }
-            if web.moment(c.latest ?? "") is .Some(when) && web.moment(i.due ?? "") is .Some(due) && when.ms > due.ms { return "since" }
+            if web.moment(c.last_said ?? "") is .Some(when) && web.moment(i.due ?? "") is .Some(due) && when.ms > due.ms { return "since" }
         }
     }
     "other"
