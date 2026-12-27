@@ -464,6 +464,7 @@ const rooms = async () => {
 const narrow = async () => {
   const page = await opens('/customers', { width: 390 })
   await tells(page, 'a phone', async () => {
+    await reads(page, 'Customers at 390')
     is('the list fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.locator('[role=row] a').nth(2).tap(); await page.waitForSelector('aside')
     is('and so does a company', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('aside')!.getBoundingClientRect().width === innerWidth))
