@@ -1,0 +1,64 @@
+namespace prose
+
+/// What becomes of a text that two have written in: what both began from, mine, theirs, and what both have then.
+fn both(base: str, mine: str, theirs: str, after: str) needs { std.test.Asserts } {
+    let now = merged(lines_of(base), lines_of(mine), lines_of(theirs))
+    holds("$base: $mine and $theirs", now)
+    std.test.assert_eq_str("$base: $mine and $theirs", words(now), after)
+}
+
+test "what two have written in one text stands there, and nothing goes" {
+    both("a\n\nb\n\nc", "a1\n\nb\n\nc", "a\n\nb\n\nc1", "a1\n\nb\n\nc1")
+    both("a\n\nb", "a\n\nb\n\nmine", "a\n\nb\n\ntheirs", "a\n\nb\n\ntheirs\n\nmine")
+    both("a\n\nb\n\nc", "a\n\nc", "a\n\nb\n\nc\n\nd", "a\n\nc\n\nd")
+    both("a", "a", "a new one", "a new one")
+    both("a", "mine", "mine", "mine")
+    // In the same line, in different places of it, and in the same.
+    both("Ring Kim om båten", "Ring Kim på fredag om båten", "Ring Kim om båten!", "Ring Kim på fredag om båten!")
+    both("Ring Kim om båten", "Ring Kim om den stora båten", "Snälla, Ring Kim om båten", "Snälla, Ring Kim om den stora båten")
+    both("Ring Kim", "Ring Bo", "Ring Åsa", "Ring Åsa\n\nRing Bo")
+    // Somebody has thrown away what the other one has gone on with.
+    both("a\n\nb", "a\n\nb and more", "a", "a\n\nb and more")
+    both("- a\n- b", "- a\n- b\n- c", "- a\n- b\n\nslut", "- a\n- b\n- c\n\nslut")
+    both("", "mine", "theirs", "theirs\n\nmine")
+    both("**fet** text", "**fet** text här", "En **fet** text", "En **fet** text här")
+}
+
+test "a caret stays among its letters when somebody else has written before it" {
+    let base = lines_of("one\n\ntwo words\n\nthree")
+    let w = writing(base)
+    w.marked = Marked { from: Place { line: base[1].id, at: 4 }, to: Place { line: base[1].id, at: 4 } }
+    w.takes(merged(base, w.lines, lines_of("new\n\none\n\nmy two words\n\nthree")))
+    assert w.shown() == "new\n\none\n\nmy two |words\n\nthree"
+    // Its line is gone, so it stands at the end of the one before.
+    let gone = writing(base)
+    gone.marked = Marked { from: Place { line: base[1].id, at: 4 }, to: Place { line: base[1].id, at: 4 } }
+    gone.takes(merged(base, gone.lines, lines_of("one\n\nthree")))
+    assert gone.shown() == "one|\n\nthree"
+}
+
+test "whatever two do to the same text, all that either wrote is in what both have" {
+    let seed: u64 = 5
+    for round in 0..400 {
+        let base = lines_of("one\n\ntwo\n\n- three\n- four\n\nfive")
+        let (mine, theirs, wrote): (Vec<Line>, Vec<Line>, Vec<str>) = (base.clone(), base.clone(), [])
+        for n in 0..4 {
+            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+            let word = "w${round}x$n"
+            let i = dice(seed, base.len())
+            wrote.push(word.clone())
+            let w = writing(if n % 2 == 0 { mine.clone() } else { theirs.clone() })
+            w.stands(i, dice(seed / 7, size(w.lines[i].runs) + 1))
+            if dice(seed / 3, 3) == 0 { w.does(.Input { how: "insertParagraph", text: "", own: "", was: "", from: w.marked.from, to: w.marked.to, when: 0.0 }) }
+            w.types(word)
+            if n % 2 == 0 { mine = w.lines } else { theirs = w.lines }
+        }
+        let now = merged(base, mine, theirs)
+        holds("round $round", now)
+        for one in wrote { std.test.assert_msg(words(now).contains(one) || !words(mine).contains(one) && !words(theirs).contains(one), "round $round: $one is in ${words(now)}") }
+        // Whoever has it already gets nothing new.
+        std.test.assert_eq_str("round $round, again", document(merged(base, now, now)), document(now))
+        std.test.assert_eq_str("round $round, nothing of theirs", document(merged(base, mine, base)), document(mine))
+        std.test.assert_eq_str("round $round, nothing of mine", document(merged(base, base, theirs)), document(theirs))
+    }
+}
