@@ -28,6 +28,10 @@ fn Import.send(mut s: Import, mut d: web.Data) {
     let steps: Vec<scope.Step> = [scope.Step { name: "change", input: std.json.encode(changes) }]
     d.flights.push(web.Flight { id: s.saving.call.clone(), steps: std.json.encode(steps), part_of: s.saving.whole.clone(), report: true, turn: d.turn, back: true })
 }
+fn Import.stopped(mut s: Import) {
+    for i in 0..s.plan.len() { if !s.plan[i].saved && s.plan[i].why.is_empty() { s.plan[i].why = "Stopped" } }
+    s.saving.done = true
+}
 fn Import.stop(mut s: Import, mut d: web.Data) {
     if s.saving.undoing || s.saving.done { return }
     s.saving.stopped = true
@@ -40,7 +44,7 @@ fn Import.stop(mut s: Import, mut d: web.Data) {
         s.plan[i].why = "The answer was lost. Look for this record before importing it again."
     } }
     s.saving.call = ""
-    s.saving.done = true
+    s.stopped()
 }
 fn Import.back(mut s: Import, mut d: web.Data) {
     if !s.saving.done || !s.saving.call.is_empty() || s.saving.parts.is_empty() { return }
@@ -78,7 +82,7 @@ fn Import.progress(mut s: Import, mut d: web.Data) {
             s.plan[pending[bad ?? 0]].why = reply.refusal.clone()
         } else { s.saving.cap = (pending.len() + 1) / 2 }
     }
-    if s.saving.stopped { s.saving.done = true } else { s.send(mut d) }
+    if s.saving.stopped { s.stopped() } else { s.send(mut d) }
 }
 fn Import.unsaved(s: Import, mut d: web.Data) {
     if s.which >= s.sheets.len() { return }
