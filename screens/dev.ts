@@ -17,7 +17,7 @@ const makes = async () => {
 const file = async (name: string, take: string) => {
   const it = Bun.file(`${here}/dist/${name}`), type = kinds[name.split('.').at(-1)!]!
   if (!(await it.exists())) return new Response('', { status: 404 })
-  if (name.endsWith('html') && !still) return new Response((await it.text()).replace('<html', '<html data-writes'), { headers: { 'content-type': type } })
+  if (name.endsWith('html') && !still) return new Response((await it.text()).replace('/next/', '/').replace('<html', '<html data-writes'), { headers: { 'content-type': type } })
   // Packed by `make`, unless that was the quick one.
   const small = Bun.file(`${here}/dist/${name}.br`)
   if (still && take.includes('br') && (await small.exists()) && small.lastModified >= it.lastModified) return new Response(small, { headers: { 'content-type': type, 'content-encoding': 'br' } })
@@ -29,6 +29,7 @@ const serving = Bun.serve<Line, never>({
   port: Number(process.env.SCREENS_PORT ?? 0), hostname: '127.0.0.1', idleTimeout: 0,
   async fetch(request, self) {
     const { pathname, search } = new URL(request.url)
+    if (pathname.startsWith('/next/')) return file(pathname.slice(6), request.headers.get('accept-encoding') ?? '')
     if (pathname === '/live') {
       const to = new WebSocket(`${server.replace('http', 'ws')}/live${search}`, { headers: { cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } } as unknown as string[])
       return self.upgrade(request, { data: { to, waits: [] } }) ? undefined : new Response('', { status: 400 })

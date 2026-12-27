@@ -1,0 +1,28 @@
+/// Scope names a file to its host only after checking this request. Nothing of
+/// the new screens lives among the files that everybody can have.
+namespace scope
+
+priv fn next_screen(book: Book, head: str, path: str) -> host.Answer needs { Db, Vault } fails { Refusal } {
+    let by = caller(book, head, "GET")?
+    let no = Refusal.new(.Unknown, "There is nothing at this address.")
+    let .Some(id) = by.member else { fail no }
+    if !by.in_person() || Db.ask(sql"""
+        SELECT 1 FROM member m, setting s, json_each(s.value) e
+        WHERE m.id = $id AND lower(s.name) = 'screens.for' AND json_type(s.value) = 'array'
+          AND e.type = 'text' AND lower(e.value) = lower(m.email) LIMIT 1
+        """)?.is_empty() { fail no }
+    let file = if path.contains(".") { path.clone() } else { "index.html" }
+    let kind = match file {
+        "index.html" => "text/html; charset=utf-8",
+        "words/sv.txt" => "text/plain; charset=utf-8",
+        "host.js" => "text/javascript; charset=utf-8",
+        _ => {
+            if !std.bytes.of_str(file).all({ c => std.text.is_ascii_alnum(c) || c == '-' || c == '.' }) || file.contains("..") || file.starts_with(".") { fail no }
+            if file.ends_with(".wasm") { "application/wasm" } else if file.ends_with(".woff2") { "font/woff2" } else { fail no }
+        },
+    }
+    host.Answer { head: [
+        ("x-scope-next", file), ("content-type", kind), ("cache-control", "private, no-store"), ("vary", "cookie, accept-encoding"),
+        ("x-content-type-options", "nosniff"), ("content-security-policy", "script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"),
+    ] }
+}

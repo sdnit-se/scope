@@ -70,6 +70,20 @@ priv layer Hands(front: str): http.WorkerHandler
         }
         if path == "/in" && req.method() is .Get { return .Reply(comes_in(std.text.from_utf8_lossy(req.query()))) }
         let answer = scope_says(req)
+        if looks && path.starts_with("/next/") && line_in(answer, "x-scope-next") is .Some(file) {
+            let .Some(dir) = host.Settings.setting("SCOPE_NEXT") else { return .Reply(http.Response.empty(404)) }
+            let root = std.path.OsPath.from_str(dir)
+            let options = http.FileOptions { cache_control: .Some("private, no-store") }
+            let found = http.Response.empty(404)
+            if req.header("range").is_none() && (req.header("accept-encoding") ?? "").split(",").any({ e => e.trim() == "br" }) {
+                found = http.serve_file(root, "/$file.br", req, options).with_added_header("content-encoding", "br")
+            }
+            if found.status == 404 { found = http.serve_file(root, "/$file", req, options) }
+            for (name, value) in told(answer) {
+                found = if name == "content-type" { found.with_content_type(value) } else { found.with_header(name, value) }
+            }
+            return .Reply(found)
+        }
         if pour_of(answer) is .Some(what) {
             if !lies_there(what) { return .Reply(http.Response.empty(404)) }
             if req.method() is .Head { return .Reply(http.Response { body: .SizedEmpty(what.to - what.at), ..as_response(answer) }) }

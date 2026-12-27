@@ -41,7 +41,7 @@
 //
 // What a company is called, where it lies and the words that open it are kept in ~/.config/scope/NAME.json. KEEP THAT FILE: without the word in it neither
 // what is sealed in the database nor a backup can be opened, by anybody.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto"
 import { laid, MODULES } from "./cloud/config.ts"
 
@@ -91,9 +91,15 @@ const build = async () => {
   const [made, types, rim] = await Promise.all([made_of("*.blood", "sqlite", "package.lock", "cloud/ready.mjs"), made_of("server/*.blood"), made_of("cloud/*.js", "cloud/config.ts")])
   // The screens are written against what the server says it does, which most changes to it leave as it was.
   const said = `${root}/server/client/scope.ts`, screens = async () => (await made_of("front", "server/client")) + createHash("sha256").update(existsSync(said) ? readFileSync(said) : "").digest("hex").slice(0, 12)
+  const next = await made_of("screens", "server/*.blood", "package.lock")
   // A program of which nobody wrote down what made it is made again.
   if (!existsSync(by())) rmSync(`${built}/${quick ? "quick" : "program"}.made`, { force: true })
   await Promise.all([
+    part("next", next, async () => {
+      await run(["screens/make"])
+      rmSync(`${built}/next`, { recursive: true, force: true })
+      cpSync(`${root}/screens/dist`, `${built}/next`, { recursive: true })
+    }),
     !screensOnly && part(quick ? "quick" : "program", made + program, async () => {
       const file = `${built}/${quick ? "quick" : "scope"}.wasm`, how = quick ? ["--dev"] : ["--opt", "z", "--lto", "full", "--strip-blame"]
       await run(["./try", "blood", "build", program, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", ...how, "-o", file], { env: { BLOOD_WASM_LD: `${cloud}/wasm-ld` } })
@@ -118,7 +124,7 @@ const build = async () => {
   // Where another machine has built it, files of an earlier time may still lie beside the new ones.
   const list = existsSync(`${built}/front.list`) && new Set<string>(JSON.parse(readFileSync(`${built}/front.list`, "utf8")))
   if (list) for (const file of files_in(`${built}/front`)) if (!list.has(file)) rmSync(`${built}/front${file}`)
-  return createHash("sha256").update(made + program + (await screens()) + rim + [main, beside].map((one) => (one ? readFileSync(`${root}/${one}`) : "")).join("")).digest("hex").slice(0, 12)
+  return createHash("sha256").update(made + program + (await screens()) + next + rim + [main, beside].map((one) => (one ? readFileSync(`${root}/${one}`) : "")).join("")).digest("hex").slice(0, 12)
 }
 
 const files_in = (dir: string, at = ""): string[] => readdirSync(`${dir}${at}`, { withFileTypes: true }).flatMap((one) => (one.isDirectory() ? files_in(dir, `${at}/${one.name}`) : [`${at}/${one.name}`]))
@@ -157,7 +163,7 @@ if (name === "build") { say(`${await build()} is built, its program by ${made_by
 
 if (port) {
   const { started } = await import("./cloud/local.ts"), revision = await build()
-  const one = laid(shelf, { name, address: `http://localhost:${port}`, object: "company", gated }, revision, `${built}/front`, modules)
+  const one = laid(shelf, { name, address: `http://localhost:${port}`, object: "company", gated }, revision, `${built}/front`, modules, `${built}/next`)
   await with_older(one + "/assets", `${shelf}/older`, `http://localhost:${port}`)
   const secrets = { SCOPE_SECRET: "a word that keeps nothing secret here", ...(gated && { GATE: "open" }) }
   const it = await started(shelf, { port: Number(port), keeps: `${shelf}/kept`, secrets, says: (line) => process.stdout.write(line) })
@@ -382,7 +388,7 @@ let older = 0
 const goes = async (held = !!company.held) => {
   // Until its first version is there nobody knows what address Cloudflare gives it.
   const also = [...new Set([...(company.here ? [company.here] : []), ...(company.also ?? [])])].filter((one) => one !== company.address)
-  const one = laid(shelf, { ...company, held, vars: { BLOOD: made_by() }, address: company.address || "https://unknown.workers.dev", also, ...(home && { through: { zone: home.zone, names: [company.address, ...also].map((one) => new URL(one).hostname).filter(lies_elsewhere) } }) }, revision, `${built}/front`, modules)
+  const one = laid(shelf, { ...company, held, vars: { BLOOD: made_by() }, address: company.address || "https://unknown.workers.dev", also, ...(home && { through: { zone: home.zone, names: [company.address, ...also].map((one) => new URL(one).hostname).filter(lies_elsewhere) } }) }, revision, `${built}/front`, modules, `${built}/next`)
   if (company.made && company.address) older = await with_older(`${one}/assets`, `${shelf}/older`, at_home(), { "x-gate": company.secrets.GATE ?? "" })
   writeFileSync(secrets, JSON.stringify(company.secrets), { mode: 0o600 })
   try { await cf("deploy", "--prebuilt", "--secrets-file", secrets, "--tag", revision, "--message", `Scope ${revision} by ${made_by()}${held ? ", held still" : ""}`) } finally { rmSync(secrets, { force: true }) }

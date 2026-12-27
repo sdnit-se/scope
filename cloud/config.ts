@@ -65,7 +65,7 @@ export const worker = ({ name, address, also = [], through, jurisdiction, files 
     },
     exports: { Company: { type: "durable-object", storage: "sqlite" } },
     // Everybody may have the front end's files, but for those of a trial. The page itself is only given at the company's own address.
-    assets: { runWorkerFirst: gated ? true : ["/", "/index.html"] },
+    assets: { runWorkerFirst: gated ? true : ["/", "/index.html", "/next", "/next/*"] },
     // A night with Kleer reads for minutes, and what it reads takes some time to go through.
     ...(!free && { limits: { cpuMs: 300_000, subrequests: 100_000 } }),
     // Only the lines that the program writes, which name nobody. What Cloudflare would write by itself has addresses in it, and lies outside the EU.
@@ -77,7 +77,7 @@ export const worker = ({ name, address, also = [], through, jurisdiction, files 
 export const MODULES = { "main.js": "esm", "door.js": "esm", "rim.js": "esm", "near.js": "esm", "run.js": "esm", "paths.js": "esm", "scope.wasm": "wasm" }
 
 /** Lays a build out in `at`. The front end's files are in `front`, and `from` has the modules. */
-export const laid = (at: string, place: Place, revision: string, front: string, from: Record<string, string>) => {
+export const laid = (at: string, place: Place, revision: string, front: string, from: Record<string, string>, next?: string) => {
   const out = `${at}/.cloudflare/output`, one = `${out}/v1/workers/default`
   rmSync(out, { recursive: true, force: true })
   mkdirSync(`${one}/bundle`, { recursive: true })
@@ -85,6 +85,8 @@ export const laid = (at: string, place: Place, revision: string, front: string, 
   // Cloudflare packs what it gives out by itself, for whoever can unpack it.
   cpSync(front, `${one}/assets`, { recursive: true, filter: (file) => !/\.(br|gz)$/.test(file) })
   writeFileSync(`${one}/assets/_headers`, HEADERS)
+  // Every request for these files, packed or plain, meets the Worker before the assets.
+  if (next) cpSync(next, `${one}/assets/next`, { recursive: true })
   const modules = Object.fromEntries(Object.keys(from).map((name) => [name, { type: MODULES[name as keyof typeof MODULES] ?? "esm" }]))
   writeFileSync(`${one}/worker.config.json`, JSON.stringify({ ...worker(place, revision), manifest: { type: "complete", mainModule: "main.js", modules } }, null, 2))
   writeFileSync(`${out}/v1/config.json`, JSON.stringify({ producer: { name: "scope", version: "1" }, ...(place.account && { settings: { accountId: place.account } }), buildContext: { isPreview: false } }))

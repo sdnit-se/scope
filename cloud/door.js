@@ -50,7 +50,8 @@ const met = async (request, env, ctx) => {
   if (/^\/hands(\/|$)/.test(url.pathname)) return by_hand(url, request, env, ctx)
   // Nobody meets a company that is on its way here, or back in time.
   if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, blood: env.BLOOD, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : waits(request)
-  const ours = PATHS.some((one) => (one.endsWith("*") ? url.pathname.startsWith(one.slice(0, -1)) : url.pathname === one))
+  const next = (request.method === "GET" || request.method === "HEAD") && url.pathname.startsWith("/next/")
+  const ours = next || PATHS.some((one) => (one.endsWith("*") ? url.pathname.startsWith(one.slice(0, -1)) : url.pathname === one))
   // An address of the screens has no dot in its last part, and the page finds out what to show.
   if (!ours && !url.pathname.split("/").pop().includes(".")) return env.ASSETS.fetch(new Request(new URL("/", url), request))
   // In a trial the files of the front end come this way too, or anybody would get them.
@@ -80,7 +81,24 @@ const met = async (request, env, ctx) => {
   const body = request.body && (await whole(request, who === undefined ? SMALL : LARGEST))
   if (body === false) return no(413, "invalid", "That is more than Scope takes at once.")
   const answer = await asked(env, ctx, { ...ask, body }, ["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
-  await heard(who, place, answer, env, url.pathname.startsWith("/file/"))
+  await heard(who, place, answer, env, next || url.pathname.startsWith("/file/"))
+  if (next) {
+    const file = answer.headers.get("x-scope-next")
+    if (answer.ok && file) {
+      const asset = (name) => env.ASSETS.fetch(new URL(`/next/${name}`, url), { method: request.method })
+      const headers = dressed(answer, null).headers
+      if (request.headers.get("accept-encoding")?.split(",").some((one) => one.trim() === "br")) {
+        const packed = await asset(`${file}.br`)
+        if (packed.ok) {
+          headers.set("content-encoding", "br")
+          return new Response(packed.body, { headers, encodeBody: "manual" })
+        }
+      }
+      const plain = await asset(file === "index.html" ? "" : file)
+      return plain.ok ? new Response(plain.body, { headers }) : missing(url, request, env)
+    }
+    if (answer.status === 404) return url.pathname.split("/").pop().includes(".") ? missing(url, request, env) : env.ASSETS.fetch(new Request(new URL("/", url), request))
+  }
   if (env.GATE && answer.status === 404 && url.pathname === "/do") return not_yet(answer)
   return request.method === "HEAD" ? measured(answer) : dressed(answer, await poured(answer, env, ctx))
 }
@@ -88,7 +106,7 @@ const met = async (request, env, ctx) => {
 /** The sessions and keys that the object has let in lately, and until when an address is a stranger's that has come with too many that it has not. */
 const taken_lately = new Set(), refused = new Map()
 /** What somebody shows who asks for what is not for everybody. Elsewhere it does not matter what they carry, and there they are a stranger like any other. */
-const carried = (request, { pathname }) => (/^\/(do|mcp|live|scope\.ts|file\/.*|assets\/.*)$/.test(pathname) ? request.headers.get("authorization") ?? /(?:^|; )(?:__Host-)?twenty-session=([^;]+)/.exec(request.headers.get("cookie"))?.[1] : undefined)
+const carried = (request, { pathname }) => (/^\/(do|mcp|live|scope\.ts|file\/.*|assets\/.*|next\/.*)$/.test(pathname) ? request.headers.get("authorization") ?? /(?:^|; )(?:__Host-)?twenty-session=([^;]+)/.exec(request.headers.get("cookie"))?.[1] : undefined)
 /** Anybody can write a key that is none, and to find that out costs the object as much as an answer. So those count as a stranger's. A `file` says only that it is not there. */
 const heard = async (who, place, answer, env, file = false) => {
   if (who === undefined) return answer
