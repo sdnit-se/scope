@@ -59,7 +59,10 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json, M: std.Json>(n
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
 /// `does` hears what is said with `web.does`, whichever page is open. `over` is a page that lies over all others, such as the one that finds, and stands where the one around says `v.over()`. Its
 /// address is an `Over`. It has nothing that somebody would miss, so it begins anew with the program.
-pub struct Site { pub pages: Vec<PageOf>, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None }
+pub struct Site { pub pages: Vec<PageOf>, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None,
+    /// Where something stands now that had another address before, which people may still have.
+    pub moved: Vec<(str, str)> = [],
+}
 /// What the page that lies over the others knows of the rest: what is open, and where somebody is.
 @derive(std.Json)
 pub struct Over { pub open: str = "", pub address: str = "" }
@@ -131,6 +134,8 @@ pub struct App {
     /// Which answer the kinds are from.
     kinds_of: u64 = 0,
     out: Vec<Errand> = [],
+    /// The address that was opened is one from before.
+    moved: bool = false,
 }
 
 pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = []) -> str {
@@ -199,7 +204,9 @@ pub fn App.where_is(a: App, dom: u32) -> u64 {
 }
 
 priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
-    let (name, at) = read_address(address)
+    let path = address.split("?")[0].clone()
+    for (was, now) in site.moved { if path == was { a.moved = true; path = now.clone() } }
+    let (name, at) = read_address(if a.moved { path } else { address })
     let to: u64 = 0
     let found = false
     for i in 0..site.pages.len() { if site.pages[i].name == name { to = i; found = true } }
@@ -538,9 +545,10 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || s.stays && !many })
     // Whoever goes on typing in the same field has one step back from all of it.
     if now != a.address {
-        a.out.push(.Go { to: now.clone(), push: !a.typed && !replace })
+        a.out.push(.Go { to: now.clone(), push: !a.typed && !replace && !a.moved })
         a.address = now
     }
+    a.moved = false
     a.d.sends(mut a.out)
     let due = a.d.due()
     let css = std.mem.take(mut a.v.css)

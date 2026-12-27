@@ -6,7 +6,7 @@ pub struct Shapes { list: List = List {}, fields: web.Asked<Shaped> = web.Asked.
 /// A field, as whoever shapes Scope sees it.
 @derive(std.Json, web.Row)
 pub struct Shaped {
-    pub id: scope.Id, pub kind: Option<str>, pub name: Option<str>, pub words: Option<str>, pub description: Option<str>, pub type: Option<str>, pub links: Option<str>, pub choices: Option<Vec<scope.Choice>>, pub shown: Option<std.json.Value>, pub formula: Option<str>, pub reads: Option<Vec<str>>,
+    pub id: scope.Id, pub kind: Option<str>, pub name: Option<str>, pub words: Option<str>, pub description: Option<str>, pub type: Option<str>, pub links: Option<str>, pub choices: Option<std.json.Value>, pub shown: Option<std.json.Value>, pub formula: Option<str>, pub reads: Option<Vec<str>>,
     pub one: Option<bool>, pub needed: Option<bool>, pub program: Option<bool>, pub searched: Option<bool>,
 }
 fn Shaped.is_scopes(f: Shaped) -> bool { f.program == .Some(true) || f.formula.is_some() }
@@ -26,6 +26,8 @@ impl web.Page<ListAt, ListSaid> for Shapes {
         s.list.asks(at, kinds_lay(s, at), mut d)
         let ask = scope.Find { kind: "field", order: .Some(["id"]), limit: .Some(2_000) }
         d.find(mut s.fields, ask.clone())
+        // What is new gets a name that nothing has, also nothing that is off.
+        if at.open.starts_with("new") { d.find(mut s.off, scope.Find { trashed: true, ..ask.clone() }) }
         if at.open == "new" { d.find(mut s.rights, scope.Find { kind: "rights", limit: .Some(200), fits: .Some(scope.Where { field: .Some("kind"), equals: .Some(.Str { value: "company" }) }) }) }
         let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
         d.find(mut s.off, scope.Find { trashed: true, ..ask.clone() })
@@ -50,6 +52,14 @@ impl web.Page<ListAt, ListSaid> for Shapes {
 fn Shapes.of(s: Shapes, kind: str) -> Vec<Shaped> { [s.fields.row(i).to_owned() for i in 0..s.fields.len() if web.or_empty(s.fields.row(i).kind) == kind] }
 /// The field with this id, and whether it is off.
 fn Shapes.field_at(s: Shapes, id: str) -> Option<(Shaped, bool)> { if s.fields.at(id) is .Some(it) { .Some((it.to_owned(), false)) } else if s.off.at(id) is .Some(it) { .Some((it.to_owned(), true)) } else { .None } }
+fn Shaped.names(f: Shaped, kind: str, mut out: Vec<str>) { if kind.is_empty() { out.push(web.or_empty(f.kind)) } else if web.or_empty(f.kind) == kind { out.push(web.or_empty(f.name)) } }
+/// The permanent names of all fields of a kind, or of all kinds, with those that are off.
+fn Shapes.names(s: Shapes, kind: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..s.fields.len() { s.fields.row(i).names(kind, mut out) }
+    for i in 0..s.off.len() { s.off.row(i).names(kind, mut out) }
+    out
+}
 fn Shapes.used(s: Shapes, field: str) -> Option<scope.shape.FieldUse> {
     if s.uses.now is .Some(all) { for one in all.fields { if one.field == field { return .Some(one.clone()) } } }
     .None
@@ -95,6 +105,7 @@ fn heading_field(mut v: web.View, s: Shapes, r: web.Record, kind: str) {
         v.el("span", LINE_WORDS, []) { v => v.say(t"Called by") }
         part.value(mut v, "kind", scope.Field { choices: .Some(choices), needed: true, ..scope.Field.plain("label", "Called by", .Choice) }, r)
     }
+    if s.uses.now is .Some(it) && it.records > 0 { v.el("p", part.QUIET_LINES, []) { v => v.say(t"With another one, what is there already keeps the name it has until that is written anew.") } }
 }
 fn field_line(mut v: web.View, s: Shapes, at: ListAt, lay: Lay, f: Shaped, is_off: bool, records: u64) {
     v.el("a", FIELD_LINE, [.Key("${f.id}"), .To(lay.to(ListAt { open: "${f.id}", ..at.clone() })), .IsIf("off", is_off)]) { v =>
@@ -164,7 +175,8 @@ const CHOICE: web.Look = web.look("choice", [.Row(.S2), .LowAtLeast(.Field), .Ro
 const CHOICE_GRIP: web.Look = web.look("choice-grip", [.Row(.None), .Centered, .Square(.Button), .Hand, .StillUnderFinger, .NoMarking, .Round(.Corner), .Catch, .Hover([.Back(.Point)])])
 /// What it may be, in the order in which it is offered. Each is dragged, called something else, no longer offered, or taken away.
 fn choices_of(mut v: web.View, s: Shapes, f: Shaped, id: str, kind: str, name: str) {
-    let all = f.choices.clone() ?? []
+    let was = f.choices.clone() ?? .Null
+    let all = part.choices_in(was)
     let several = web.or_empty(f.type) == "choices"
     section_of(mut v, t"Choices") { v =>
         v.el("div", CHOICES, [.List("choices"), web.zone("choices", "all")]) { v => for i in 0..all.len() {
@@ -172,18 +184,18 @@ fn choices_of(mut v: web.View, s: Shapes, f: Shaped, id: str, kind: str, name: s
             let (words, retired) = (v.tongue.word(part.choice_called(one)), one.retired == .Some(true))
             let many: u64 = if s.used(name) is .Some(use) { use.choices.fold(0u64, { sum, it => if it.value == one.value { sum + it.records } else { sum } }) } else { 0 }
             v.el("div", CHOICE, [.Key(one.value.clone()), .Rides { list: "choices", key: one.value.clone() }, .IsIf("off", retired)]) { v =>
-                v.el("button", CHOICE_GRIP, [.Attr("type", "button"), .Label(t"Move $words"), web.drags(list: "choices", key: one.value.clone(), called: words.clone(), drop: shape(.Move { field: id.clone(), value: one.value.clone(), to: web.TYPED, was: all.clone() }))]) { v => part.sign(mut v, .Grip) }
-                part.actions(mut v, "choice ${one.value}", [part.Item { words: t"$words", act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("words", "Name", .Text) }, now: std.json.encode(part.choice_called(one)), writes: shape(.Choices { field: id.clone(), now: with_choice(all, i, scope.Choice { words: .Some(web.TYPED), ..one.clone() }, false), was: all.clone() }) } }], false)
+                v.el("button", CHOICE_GRIP, [.Attr("type", "button"), .Label(t"Move $words"), web.drags(list: "choices", key: one.value.clone(), called: words.clone(), drop: shape(.Move { field: id.clone(), value: one.value.clone(), to: web.TYPED, was: was.clone() }))]) { v => part.sign(mut v, .Grip) }
+                part.actions(mut v, "choice ${one.value}", [part.Item { words: t"$words", act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("words", "Name", .Text) }, now: std.json.encode(part.choice_called(one)), writes: shape(.Choices { field: id.clone(), now: with_choice(all, i, scope.Choice { words: .Some(web.TYPED), ..one.clone() }, false), was: was.clone() }) } }], false)
                 v.el("span", SORT_SAID, []) { v => if retired && many > 0 { v.say(t"Not offered, $many") } else if retired { v.say(t"Not offered") } else if one.usual == .Some(true) && many > 0 { v.say(t"New ones get it, $many") } else if one.usual == .Some(true) { v.say(t"New ones get it") } else if many > 0 { v.say(t"$many") } }
                 part.menu(mut v, "of ${one.value}", t"More for $words", [
-                    part.Item { words: if one.usual == .Some(true) { t"Do not give it to new ones" } else { t"Give it to new ones" }, act: shape(.Choices { field: id.clone(), now: with_choice(all, i, scope.Choice { usual: if one.usual == .Some(true) { .None } else { .Some(true) }, retired: .None, ..one.clone() }, !several), was: all.clone() }), sign: .Favorite },
-                    part.Item { words: if retired { t"Offer it again" } else { t"Do not offer it any more" }, act: shape(.Choices { field: id.clone(), now: with_choice(all, i, scope.Choice { retired: if retired { .None } else { .Some(true) }, usual: .None, ..one.clone() }, false), was: all.clone() }), sign: .Close },
+                    part.Item { words: if one.usual == .Some(true) { t"Do not give it to new ones" } else { t"Give it to new ones" }, act: shape(.Choices { field: id.clone(), now: with_choice(all, i, scope.Choice { usual: if one.usual == .Some(true) { .None } else { .Some(true) }, retired: .None, ..one.clone() }, !several), was: was.clone() }), sign: .Favorite },
+                    part.Item { words: if retired { t"Offer it again" } else { t"Do not offer it any more" }, act: shape(.Choices { field: id.clone(), now: with_choice(all, i, scope.Choice { retired: if retired { .None } else { .Some(true) }, usual: .None, ..one.clone() }, false), was: was.clone() }), sign: .Close },
                     part.Item { words: t"Take it away", act: web.opens("drop ${one.value}"), sign: .Trash, bad: true, apart: true },
                 ])
                 if v.open == "drop ${one.value}" { drops(mut v, all, one, words, many, kind, name, f.needed == .Some(true)) }
             }
         } }
-        part.actions(mut v, "choices", [part.Item { words: t"New choice", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("words", "Name", .Text) }, now: "null", writes: shape(.Add { field: id.clone(), words: web.TYPED, was: all.clone() }) } }])
+        part.actions(mut v, "choices", [part.Item { words: t"New choice", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("words", "Name", .Text) }, now: "null", writes: shape(.Add { field: id.clone(), words: web.TYPED, was: was.clone() }) } }])
     }
 }
 /// The same with this one in its place. `alone` is that no other is given to new records.
@@ -200,7 +212,7 @@ fn drops(mut v: web.View, all: Vec<scope.Choice>, one: scope.Choice, words: str,
         for other in all { if other.value != one.value && other.retired != .Some(true) { let name = v.tongue.word(part.choice_called(other)); items.push(part.Item { words: t"Make them $name", act: shape(.Drop { kind: kind.clone(), field: field.clone(), value: one.value.clone(), becomes: other.value.clone() }) }) } }
     }
     part.popup(mut v, t"Take $words away", "dialog", web.shuts()) { v => v.el("div", DROPS_IT, []) { v =>
-        v.el("p", web.PLAIN, []) { v => if many == 0 { v.say(t"No record has it.") } else { v.say(t"$many [record has|records have] it. What are they to be instead?") } }
+        v.el("p", web.PLAIN, []) { v => if many == 0 { v.say(t"No record has it. If one in the trash does, it is emptied there.") } else { v.say(t"$many [record has|records have] it. What are they to be instead?") } }
         for it in items { part.button(mut v, it.words, web.shuts().and(it.act.clone()), sign: it.sign, wrong: it.bad) }
     } }
 }
@@ -213,16 +225,18 @@ fn new_kind(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
     part.panel(mut v, "new", v.tongue.says(t"New kind"), shuts) { v =>
         shape_top(mut v, v.tongue.says(t"New kind"), shuts, .None)
         v.el("p", part.PROSE, []) { v => v.say(t"Something of your own to keep records of, such as contracts. It has a list, pages and a history like all others.") }
-        let (many, one) = (v.own("many", ""), v.own("one", ""))
+        // What somebody has called it is there again when the server says no.
+        let many = v.kept("new kind", "")
+        let one = v.along("new kind one", many, "")
         v.el("div", ASKED, []) { v =>
             part.field(mut v, t"What many are called, such as Contracts", many.now, many.set(web.TYPED), first: true)
             part.field(mut v, t"What one is called, such as Contract", one.now, one.set(web.TYPED))
         }
         let like = [part.Alike { role: web.or_empty(s.rights.row(i).role), may: s.rights.row(i).may.clone() ?? [] } for i in 0..s.rights.len()]
-        let lacks = many.now.trim().is_empty() || one.now.trim().is_empty() || !(s.rights.state() is .Here)
+        let lacks = many.now.trim().is_empty() || one.now.trim().is_empty() || !(s.rights.state() is .Here && s.off.state() is .Here)
         part.bar(mut v) { v =>
             v.el("span", part.QUIET_LINES, []) { v => v.say(t"Whoever sees customers sees it") }
-            part.button(mut v, t"Make it", shape(.Kind { many: many.now.clone(), one: one.now.clone(), like: like.clone() }), kind: .Main, off: lacks)
+            part.button(mut v, t"Make it", web.sends(many, "", web.sends_along(one, "", shape(.Kind { many: many.now.clone(), one: one.now.clone(), like: like.clone(), taken: s.names("") }))), kind: .Main, off: lacks)
         }
     }
 }
@@ -233,7 +247,7 @@ fn new_field(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
     let (name, words) = (text_in(kind, "name"), v.tongue.word(text_in(kind, "words")))
     part.panel(mut v, at.open, v.tongue.says(t"New field"), shuts) { v =>
         shape_top(mut v, v.tongue.says(t"New field"), shuts, .Some((words.clone(), shuts.clone())))
-        let (called, holds, links) = (v.own("words", ""), v.own("holds", "text"), v.own("links", "company"))
+        let (called, holds, links) = (v.kept("new field $id", ""), v.own("holds", "text"), v.own("links", "company"))
         v.el("div", ASKED, []) { v =>
             part.field(mut v, t"What it is called", called.now, called.set(web.TYPED), first: true)
         }
@@ -255,7 +269,7 @@ fn new_field(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
         }
         part.bar(mut v) { v =>
             v.el("span", part.QUIET_LINES, []) { v => v.say(t"What it holds stays as it is now") }
-            part.button(mut v, t"Make it", shape(.Field { kind: name.clone(), words: called.now.clone(), holds: holds.now.clone(), links: links.now.clone() }), kind: .Main, off: called.now.trim().is_empty() || name.is_empty())
+            part.button(mut v, t"Make it", web.sends(called, "", shape(.Field { kind: name.clone(), words: called.now.clone(), holds: holds.now.clone(), links: links.now.clone(), taken: s.names(name) })), kind: .Main, off: called.now.trim().is_empty() || name.is_empty() || !(s.off.state() is .Here))
         }
     }
 }
