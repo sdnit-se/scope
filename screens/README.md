@@ -53,19 +53,30 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 
 ## A page
 
-A file in `page/` and a line in `main.blood`. `page/people.blood` is a small one, `page/customers.blood` a whole one. It has four things, and every field in them something that it is from the beginning:
+Most pages are a list. One of any kind is there without a line of ours: `/deal`, `/task`, or a kind that a company has made itself (`page/any.blood`). It has the server's fields as columns, saved views as its first line, and grouping, filters, sums, picking several, what one does with a row and the record beside it. All that somebody does with it stands in its address (`ListAt`).
 
-- **a row** for each kind, `@derive(std.Json, web.Row)`, whose fields are what the server is asked for and are called what they are there;
+A page with more to say gives a `Lay` to the same list. `page/customers.blood` is one, with headings from `customers.standing`, columns that are no fields, and lists of its own:
+
+    s.list.asks(at, lay, mut d, { r => which_heading(r) })
+    s.list.draws(at, lay, mut v) { v, r, key => a_column_of_mine(mut v, r, key) }
+
+Anything else is a file in `page/` and a line in `main.blood`, with four things, and every field in them something that it is from the beginning:
+
+- **rows**, `web.Record` or a struct with `@derive(std.Json, web.Row)`, whose fields are what the server is asked for and are called what they are there;
 - **an address**, a struct of texts. `open` stands in the path, the others behind the question mark, and back and forward work by themselves;
 - **a state**, and an enum of **what is said** in it, whose fields have names, since an agent says the same;
-- **`asks`, `on` and `view`.** `d.find(mut s.companies, scope.Find { .. })` in `asks` is all it takes: what comes is kept true. `part.each` and `part.table` draw it, and ask what to say while there is none. Rows go at once when the question is about another record. `d.change([web.set("company", id, [web.put("name", name).from(was)])], t"Renamed.")` in `on` shows at once, says so with a way back, and goes back with the server's sentence when it is refused.
+- **`asks`, `on` and `view`.** `d.find(mut s.rows, scope.Find { .. })` in `asks` is all it takes: what comes is kept true. `part.each` and `part.table` draw it, and ask what to say while there is none. Rows go at once when the question is about another record. `d.change([..], t"Note written.")` in `on` shows at once, says so with a way back, and goes back with the server's sentence when it is refused.
+
+What an action needs to know first, it opens: `part.Item { words: t"Set a date", sign: .Date, key: "D", quick: true, body: .Days(act) }` is a sign in the row, a line in its menu, a letter on the keyboard, and a calendar. The act has `web.TYPED` where the day goes.
+
+**What is slow in a browser:** a style that asks what an element holds (`:has(..)`), since every cell is asked again at each change, and a drawing from another file (`<use href="/signs.svg#..">`), which is read again whenever new ones are drawn. Both doubled the time of a press. What only shows works out nothing for changing it, since there are hundreds of them.
 
 ## A test
 
 Without a browser, in milliseconds. `page/customers_tests.blood` has them all.
 
 ```blood
-let p = web.trial(site, "/customers", [("company", companies())])
+let p = web.trial(site, "/customers", [("company", companies())], kinds: kinds())
 p.press("Stenvik Energi")
 p.press("Name: Stenvik Energi")
 p.types("Name", "Stenvik Kraft")
@@ -108,6 +119,7 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 | `screens/try` | what the compiler says and all tests, in some 15 seconds. `screens/try web` is the framework alone, `screens/try page/customers_tests.blood -k note` one test |
 | `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in two seconds, with the state as it was |
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
+| `./start company -- screens/books.ts` | a year of invented bookkeeping, notes and mail, so that customers stand under every heading |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
 | `env FELL=1` before `play` | writes down all that the program is told when it falls, for `page/fell_tests.blood`, which tells it again and says where |
