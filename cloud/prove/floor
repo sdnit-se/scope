@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Run from the root after npm install --prefix cloud. The invented release lives only in a temporary directory.
+set -euo pipefail
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+tar --exclude=node_modules --exclude=build -cf - workspace.blood package.lock blood-lint.json try server amazon cloud copies own sqlite stand | tar -xf - -C "$dir"
+(
+  cd "$dir"
+  git init -q
+  build() {
+    ./try blood build own.main -o "$1"
+    BLOOD_WASM_LD="$PWD/cloud/wasm-ld" ./try blood build cloud/scope --emit cdylib --target wasm32-unknown-unknown --opt z --lto full --strip-blame -o "$1.wasm"
+    node cloud/ready.mjs "$1.wasm"
+  }
+  build old
+  sed -i '
+    /CREATE TABLE record /s/) STRICT;/, weight INTEGER) STRICT;/
+    /CREATE TABLE job /s/) STRICT;/, lane TEXT) STRICT;/
+    /CREATE INDEX job_record/a\    CREATE INDEX job_lane ON job (lane);
+    /CREATE TABLE answer /s/) STRICT;/, held INTEGER NOT NULL DEFAULT 0) STRICT;/
+  ' server/base/floor.blood
+  cat > steps <<'STEPS'
+    b.floor("weight", "ALTER TABLE record ADD COLUMN weight INTEGER;\nUPDATE record SET weight = length(kind);")
+    b.floor("lane", "ALTER TABLE job ADD COLUMN lane TEXT;\nCREATE INDEX job_lane ON job (lane);")
+    b.floor("answers", """
+        CREATE TABLE answers (act INTEGER PRIMARY KEY REFERENCES act, asked TEXT, said TEXT, held INTEGER NOT NULL DEFAULT 0) STRICT;
+        INSERT INTO answers (act, asked, said) SELECT act, asked, said FROM answer;
+        DROP TABLE answer;
+        ALTER TABLE answers RENAME TO answer;
+        """)
+STEPS
+  sed -i '/priv fn ground(/r steps' server/base/ground.blood
+  # The first run writes the changed layout and fails. A missing step must still stop a release.
+  ./try server/base/layout_tests.blood || ./try server/base/layout_tests.blood
+  bun cloud/floor.ts
+  sed -i '/^-- Step .*"weight"/d' server/layout.sql
+  if bun cloud/floor.ts; then echo "The missing step was not noticed"; exit 1; fi
+  build next
+)
+bun cloud/prove/floor.ts "$dir/old" "$dir/next" "$@"
