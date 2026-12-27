@@ -5,6 +5,7 @@ namespace page
 pub enum ListSaid {
     Filter { words: str }, Only { field: str, how: str, value: std.json.Value }, Unonly { field: str },
     Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Make { name: str }, Save { name: str, everybody: bool },
+    Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str },
     One { said: OpenSaid },
 }
 fn kept_as(tests: Vec<scope.Where>) -> str { if tests.is_empty() { "" } else { std.json.encode(tests) } }
@@ -94,6 +95,7 @@ pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web
             d.change([web.make("view", id, puts)], t"The list is saved.")
             at = ListAt { kind: at.kind.clone(), view: "$id" }
         },
+        .Export { which, columns, amount, currency } => s.export_csv(lay, at, which, columns, amount, currency, mut d),
         .One(said) => s.one.on(lay.kind, at.open, said, mut d),
     }
 }
@@ -190,6 +192,7 @@ fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
     // One that is open may stand in another list than this.
     let whole: Option<web.Record> = if s.one.whole.at(at.open) is .Some(it) { .Some(it.to_owned()) } else { first.clone() }
     let does = if whole is .Some(r) { part.can(k, on(s, at, lay, r)) } else { [] }
+    if s.one.whole.at(at.open).is_some() { does.push(list_csv(mut v, lay, s.tab(at, lay), [column(f, false) for f in k.fields], "one")) }
     w.calls = [it.clone() for it in does if it.sign == .Call]
     s.one.draws(w, first, [it.clone() for it in does if it.key != "Enter" && it.key != "X" && it.key != "N"], mut v)
 }
@@ -270,6 +273,9 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let shapes: Vec<part.Item> = [part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !at.only.is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(v, at, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(v, at, lay, k, columns) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(at, lay, tab, k) } else { [] } }]
         if !room.has_shapes { shapes.truncate(1) }
         part.actions(mut v, "list", shapes, true)
+        let files: Vec<part.Item> = []
+        if s.rows.state() is .Here { files.push(list_csv(mut v, lay, tab, columns, "all")) }
+        if !files.is_empty() { part.menu(mut v, "files", t"Files", files, .Files) }
         // What somebody has made of a list can be kept, and is one of the lists from then on.
         if keeps { part.actions(mut v, "keep", [part.Item { words: t"Keep this list", act: web.nothing(), sign: .Favorite, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: web.say(ListSaid.Save { name: web.TYPED, everybody: false }) } }], true) }
         if makes { part.actions(mut v, "new", [part.Item { words: new, act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", k.label, .Text) }, now: "null", writes: web.say(ListSaid.Make { name: web.TYPED }) } }], !room.has_words, true) }
@@ -380,6 +386,8 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
         } } }
         // All that are picked go, and what is open with them when it is one of those.
         let all = part.On { r: web.Record { id: s.picked[0].clone(), raw: "{}" }, ids: s.picked.clone(), opens: "", leaves: if s.picked.contains(at.open) { closed(lay, at) } else { "" } }
+        let tab = s.tab(at, lay)
+        items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked"))
         if part.can_one("trash", k, all) is .Some(it) { items.push(it) }
         part.actions(mut v, "picked", items)
         part.button(mut v, t"Let go", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)

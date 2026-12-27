@@ -65,6 +65,7 @@ pub struct Dice { pub one: u64 = 1, pub two: u64 = 2 }
 
 @derive(std.Json)
 pub struct Data {
+    @std.Json(omit_empty) pub local_files: Vec<Errand> = [],
     pub known: Map<str, Known> = Map.new(),
     pub flights: Vec<Flight> = [],
     pub pending: Vec<Pending> = [],
@@ -495,6 +496,7 @@ pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
     Pour { id: str, key: str },
+    Download { name: str, @std.Json(rename: "type") mime: str, body: str },
     Line { to: str }, Ping, Hang,
     Go { to: str, push: bool },
     /// `back` is to what had the keyboard when the program was begun anew.
@@ -507,6 +509,7 @@ pub enum Errand {
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
+    out.append_move(std.mem.take(mut d.local_files))
     if d.signed_out {
         if !d.hidden && d.now >= d.again {
             d.again = d.now + 5_000

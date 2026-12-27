@@ -3,6 +3,7 @@ import { hands } from './hands.ts'
 import { href } from './link.ts'
 
 type Errand =
+  | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
@@ -196,7 +197,13 @@ const errand = (one: Errand) => {
     early = undefined
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
   } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
-  else if (one.do === 'Line') {
+  else if (one.do === 'Download') {
+    const link = document.createElement('a')
+    link.download = one.name
+    link.href = URL.createObjectURL(new Blob([one.body], { type: one.type }))
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+  } else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
     // Startup already asks for the version. Ask again only when a lost line comes back.
     it.onopen = () => { tell({ what: 'up' }); if (disconnected) document.dispatchEvent(new Event('line')) }
