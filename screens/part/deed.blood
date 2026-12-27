@@ -37,12 +37,14 @@ fn On.many(on: On) -> bool { on.ids.len() > 1 }
 fn On.all(on: On) -> Vec<web.Record> { if on.ids.is_empty() { [on.r.clone()] } else if on.rows.len() < on.ids.len() { [] } else { on.rows.clone() } }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
 
+/// What stands among the settings. Nobody writes notes about these, or picks several.
+const SETTLED: Vec<str> = ["member", "role", "invitation", "kind", "field", "pass", "mailbox", "label", "setting"]
 /// In the order in which they stand in a menu.
 pub fn deeds() -> Vec<Deed> {
     [
         Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { k, on =>
             // A text is not written about another, and nothing on what one may only see.
-            if on.many() || k.name is "note" | "task" | "file" | "message" | "reply" | "mailing" | "draft" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(if on.writes.is_empty() { on.opens } else { on.writes }).and(web.focus("write")) }) }
+            if on.many() || SETTLED.contains(k.name) || k.name is "note" | "task" | "file" | "message" | "reply" | "mailing" | "draft" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(if on.writes.is_empty() { on.opens } else { on.writes }).and(web.focus("write")) }) }
         } },
         Deed { name: "call", words: t"Call", says: t"Rings them, or shows whom one can call there.", sign: .Call, key: "C", quick: true, how: { k, on =>
             let phone = text_in(on.r, "phone")
@@ -81,8 +83,8 @@ pub fn deeds() -> Vec<Deed> {
             let kind = text_in(on.r, "kind")
             if on.many() || k.name != "view" || kind.is_empty() { .None } else { .Some(How { act: web.go(list_of(kind).replace("view=all", "view=${on.r.id}")) }) }
         } },
-        Deed { name: "pick", words: t"Pick", says: t"Picks it, so that something is done with several at once.", sign: .Done, key: "X", how: { _k, on =>
-            if on.many() || on.picks.is_nothing() { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Let go") } else { .None } }) }
+        Deed { name: "pick", words: t"Pick", says: t"Picks it, so that something is done with several at once.", sign: .Done, key: "X", how: { k, on =>
+            if on.many() || on.picks.is_nothing() || SETTLED.contains(k.name) { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Let go") } else { .None } }) }
         } },
         Deed { name: "erase", words: t"Erase", says: t"Erases an application whose time is over, for good.", sign: .Trash, undo: .Never, bad: true, apart: true, how: { k, on =>
             // Nobody can bring one back, so it is offered only when the time of each of them is known to be over.
@@ -94,7 +96,8 @@ pub fn deeds() -> Vec<Deed> {
             .Some(How { body: .Sure { sentence: t"$n [application goes|applications go] for good, with what was sent from the website. Nobody can bring [it|them] back.", act: if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } } })
         } },
         Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. It can be fetched back from the trash.", sign: .Trash, undo: .Back, bad: true, apart: true, how: { k, on =>
-            if !k.may.contains("trash") { return .None }
+            // A colleague leaves, and is not thrown away.
+            if !k.may.contains("trash") || k.name == "member" { return .None }
             let act = web.does(Do.Trash { kind: k.name.clone(), ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() } })
             .Some(How { act: if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } })
         } },
@@ -124,12 +127,14 @@ pub enum Do {
     Review { id: str, day: str }, TurnDown { ids: Vec<str>, why: str }, Erase { ids: Vec<str> },
     /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
     Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
+    Access { said: Access },
 }
 
 /// All of it can be taken back, since each is one change.
 pub fn does(what: str, mut d: web.Data) {
     let said = std.json.decode<Do>(what) catch { std.json.Bad { .. } => return }
     match said {
+        .Access(it) => does_access(it, mut d),
         .Trash { kind, ids } => {
             let writes: Vec<web.Write> = []
             for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.trash(kind, id)) } }
