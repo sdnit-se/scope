@@ -33,6 +33,10 @@ pub fn goes_again(letter: scope.Id) needs { scope.Records } fails { scope.Refusa
         WHERE c.letter = $letter
         """)?
     for one in found {
+        // It may wait to go again already, since Amazon did not want it just then or somebody else has pressed.
+        if waits(sql"m.id = ${one.mailing}")?.any({ some => some.to.any({ gets => gets.key == one.key }) }) {
+            fail scope.Refusal.new(.Taken, "It waits to go again already.")
+        }
         let ask = SendMailing { mailing: one.mailing, to: [Gets { person: one.person, key: one.key.clone() }] }
         // An agent's waits its two minutes, as the mailing itself did.
         scope.later("mailing.send", ask, "mailing: $letter ${scope.Records.fresh()?}", scope.leaves_at()?, .Some(one.mailing))?

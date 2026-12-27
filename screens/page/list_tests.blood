@@ -26,20 +26,20 @@ test "customers stand under headings that say why, in the order that matters" {
 }
 
 test "a list of any kind has the columns that the server says, sorts numbers by how much they are, and groups by a field" {
-    let p = a_list("/deal")
+    let p = a_list("/deal?view=all")
     assert in_order(p, ["Name", "Company", "Sales stage", "Amount", "Closes"]) && in_order(p, ["Cameras", "Network", "Switches"]) && p.shows("210,000\u{a0}kr")
     p.press("Amount")
-    assert p.address() == "/deal?sort=amount" && in_order(p, ["Cameras", "Network", "Switches"])
+    assert p.address() == "/deal?view=all&sort=amount" && in_order(p, ["Cameras", "Network", "Switches"])
     p.press("Amount")
     assert in_order(p, ["Switches", "Network", "Cameras"])
     // Sums stand below what they are of.
     assert p.shows("304,000\u{a0}kr")
-    let grouped = a_list("/deal?by=stage")
+    let grouped = a_list("/deal?view=all&by=stage")
     assert in_order(grouped, ["Meeting 2", "Cameras", "Switches", "Won 1", "Network"])
 }
 
 test "a view that somebody has saved is a list beside the others" {
-    let p = a_list("/deal", "[{\"id\":\"$K\",\"name\":\"Won lately\",\"ask\":{\"kind\":\"deal\",\"where\":{\"field\":\"stage\",\"is\":\"won\"},\"order\":[\"-closes\"]},\"columns\":[{\"field\":\"name\"},{\"field\":\"closes\"}],\"groups\":null}]")
+    let p = a_list("/deal?view=all", "[{\"id\":\"$K\",\"name\":\"Won lately\",\"ask\":{\"kind\":\"deal\",\"where\":{\"field\":\"stage\",\"is\":\"won\"},\"order\":[\"-closes\"]},\"columns\":[{\"field\":\"name\"},{\"field\":\"closes\"}],\"groups\":null}]")
     // Without a word of which, there are all of them, also where somebody has saved some.
     assert in_order(p, ["All 3", "Won lately", "Cameras"]) && !p.sent.any({ one => one.contains("\"field\":\"stage\"") })
     p.press("Won lately")
@@ -48,7 +48,7 @@ test "a view that somebody has saved is a list beside the others" {
 }
 
 test "what somebody has made of a list is kept as a view" {
-    let p = a_list("/deal?by=stage&sort=-amount")
+    let p = a_list("/deal?view=all&by=stage&sort=-amount")
     p.press("Keep this list")
     p.types("Keep this list", "By stage")
     p.press("Save")
@@ -74,10 +74,10 @@ test "it is filtered by any field, and that stands in the address" {
 }
 
 test "columns come and go with a press" {
-    let p = a_list("/deal")
+    let p = a_list("/deal?view=all")
     p.press("Columns")
     p.press("Closes")
-    assert p.address() == "/deal?columns=name%2Ccompany%2Cstage%2Camount"
+    assert p.address() == "/deal?view=all&columns=name%2Ccompany%2Cstage%2Camount"
 }
 
 test "several are picked, and one press changes them all" {
@@ -155,11 +155,11 @@ test "customers are found by their city also where that is no column" {
 }
 
 test "a filter that is emptied is none" {
-    let p = a_list("/deal?only=%5B%7B%22field%22%3A%22name%22%2C%22has%22%3A%22net%22%7D%5D")
+    let p = a_list("/deal?view=all&only=%5B%7B%22field%22%3A%22name%22%2C%22has%22%3A%22net%22%7D%5D")
     p.press("Name: net")
     p.types("Name", "")
     p.keys("Name", "Enter")
-    assert p.address() == "/deal"
+    assert p.address() == "/deal?view=all"
 }
 
 test "a moment is asked for until the end of a day" {
@@ -262,13 +262,13 @@ test "what is thrown away while it is open closes, by its menu and among several
 }
 
 test "an agent does the same without a button, whichever page is open" {
-    let p = a_list("/deal")
+    let p = a_list("/deal?view=all")
     p.happens(web.Happened { what: "do", text: "{\"Trash\":{\"kind\":\"company\",\"ids\":[\"$A\"]}}" })
-    assert p.address() == "/deal" && p.sent[p.sent.len() - 1].contains("{\"kind\":\"company\",\"id\":\"$A\",\"make\":false,\"trash\":true}")
+    assert p.address() == "/deal?view=all" && p.sent[p.sent.len() - 1].contains("{\"kind\":\"company\",\"id\":\"$A\",\"make\":false,\"trash\":true}")
 }
 
 test "a heading goes when nothing stands under it" {
-    let p = a_list("/deal?by=stage")
+    let p = a_list("/deal?view=all&by=stage")
     assert p.shows("Meeting 2") && p.shows("Won 1")
     p.types("Filter", "net")
     assert !p.shows("Meeting") && p.shows("Won 1")
@@ -278,7 +278,7 @@ test "a heading goes when nothing stands under it" {
 }
 
 test "the keyboard stays with the record that somebody has written in, wherever that goes" {
-    let p = a_list("/deal?sort=-amount")
+    let p = a_list("/deal?view=all&sort=-amount")
     assert in_order(p, ["Switches", "Network", "Cameras"])
     p.press("85,000\u{a0}kr")
     p.types("Amount", "900000")
@@ -288,7 +288,7 @@ test "the keyboard stays with the record that somebody has written in, wherever 
 }
 
 test "what cannot be read keeps the keyboard, and says why" {
-    let p = a_list("/deal")
+    let p = a_list("/deal?view=all")
     p.press("85,000\u{a0}kr")
     p.types("Amount", "about 85")
     p.focus = ""
@@ -318,7 +318,7 @@ test "Tab saves, and goes on to the next that can be written in" {
 }
 
 test "a key in what lies on top of a list is not for the list" {
-    let p = a_list("/deal?columns=name,starts,others")
+    let p = a_list("/deal?view=all&columns=name,starts,others")
     p.press("bo@example.test")
     p.types("Others", "kim@example.test")
     p.hits_in("Others", "Enter")
@@ -333,7 +333,7 @@ test "a key in what lies on top of a list is not for the list" {
 }
 
 test "a list that is kept has the words that it was filtered by" {
-    let p = a_list("/deal?words=net&sort=name")
+    let p = a_list("/deal?view=all&words=net&sort=name")
     p.press("Keep this list")
     p.types("Keep this list", "Networks")
     p.press("Save")
@@ -385,4 +385,47 @@ test "a note does not say its first line twice, and a long one opens" {
     assert long.shows("Letter 11.") && !long.shows("Letter 12.")
     long.press("Show 28 earlier")
     assert long.shows("Letter 35.") && long.shows("Show 4 earlier")
+}
+
+test "each kind begins with what one comes for" {
+    let p = a_list("/deal")
+    assert p.sent.any({ one => one.contains("\"where\":{\"field\":\"stage\",\"not\":[\"won\",\"lost\"]}") }) && in_order(p, ["Open 3", "Won", "Lost", "All", "Network", "Cameras"])
+    p.press("New deal")
+    p.types("New deal", "Phones")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Phones\"}") })
+}
+
+test "of many consultants three are seen, and how many more there are" {
+    let more = std.text.join(["{\"id\":\"$A\",\"name\":\"Kim Lind\",\"may_have_ended\":false}" for _ in 0..5u64], ",")
+    let site = web.Site { around: part.site, pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
+    let p = web.trial(site, "/customers", [("company", companies())], says: [("customers.standing", "{\"customers\":[{\"id\":\"$A\",\"stands\":\"in_touch\",\"placed\":[$more]}],\"rests\":[]}")])
+    assert p.shows("KL KL KL +2") && !p.shows("KL KL KL KL")
+}
+
+test "beside an open customer only the columns show that have room" {
+    let p = a_list("/customers/$B")
+    assert p.shows("ES KL")
+    p.happens(web.Happened { what: "wide", text: "950" })
+    assert !p.shows("ES KL") && p.shows("Could you be there at weekends too? Fri 25 Dec")
+    p.press("Close")
+    assert p.shows("ES KL")
+}
+
+test "a filter by what a list is made by asks all of them, and a list can stand without its headings" {
+    let won = web.encoded("[{\"field\":\"stage\",\"is\":[\"won\"]}]")
+    let p = a_list("/deal?only=$won")
+    assert !p.sent.any({ one => one.contains("\"not\":[\"won\"") }) && p.shows("All 3")
+    let current = a_list("/customers?only=${web.encoded("[{\"field\":\"customer\",\"is\":[\"desired\"]}]")}")
+    assert current.shows("All 3") && !current.shows("Our turn")
+    let grouped = a_list("/deal?view=all", "[{\"id\":\"$K\",\"name\":\"By stage\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"stage\"}}]")
+    grouped.press("By stage")
+    grouped.settles()
+    assert grouped.shows("Meeting 2 Cameras")
+    grouped.press("Group by")
+    grouped.press("Sales stage")
+    assert !grouped.shows("Meeting 2 Cameras") && grouped.address().contains("by=none")
+    grouped.press("Group by")
+    grouped.press("Sales stage")
+    assert grouped.shows("Meeting 2 Cameras")
 }
