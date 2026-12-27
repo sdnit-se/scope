@@ -516,6 +516,7 @@ const rooms = async () => {
 const narrow = async () => {
   const page = await opens('/customers', { width: 390 })
   await tells(page, 'a phone', async () => {
+    await reads(page, 'Customers at 390')
     is('the list fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.locator('[role=row] a').nth(2).tap(); await page.waitForSelector('aside')
     is('and so does a company', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('aside')!.getBoundingClientRect().width === innerWidth))
@@ -536,6 +537,49 @@ const looks = async (dark: boolean) => {
   await reads(parts, `the parts, ${dark ? 'dark' : 'light'}`)
   await list.screenshot({ path: `${pictures}/open-${dark ? 'dark' : 'light'}.png` }); await parts.screenshot({ path: `${pictures}/parts-${dark ? 'dark' : 'light'}.png` })
   await Promise.all([list.context().close(), parts.context().close()])
+}
+
+const figures = async () => {
+  const page = await opens('/customers')
+  const id = crypto.randomUUID()
+  const change = async (how: object) => {
+    const changes = [{ kind: 'dashboard', id, ...how }]
+    const answer = await page.request.post(at + '/do', { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })
+    if (!answer.ok()) throw new Error(await answer.text())
+  }
+  const blocks = [
+    { type: 'chart', title: 'Deals by stage', looks: 'bars', ask: { kind: 'deal', by: 'stage' } },
+    { type: 'text', title: 'Target', body: 'Three meetings' },
+  ]
+  await change({ make: true, set: { name: 'Sales', layout: { tabs: [{ title: 'Today', blocks }, { title: 'Later', blocks: [] }] } } })
+  try {
+    await tells(page, 'a dashboard on paper and on the keyboard', async () => {
+      await page.emulateMedia({ media: 'print' })
+      is('printing the dashboard has left ordinary lists their rows', (await page.locator('[role=grid]').first().boundingBox())!.height > 100)
+      await page.goto(at + '/figures/' + id)
+      await page.locator('.plot-mark').first().waitFor()
+      is('the report stands without the side rail', !await page.locator('.side').isVisible())
+      await page.emulateMedia({ media: 'screen' })
+      const tabs = page.getByRole('navigation', { name: 'Dashboard tabs' })
+      await tabs.getByText('Later').click()
+      await page.getByText('No blocks on this tab').waitFor()
+      await tabs.getByText('Today').click()
+      const table = page.getByRole('button', { name: 'Show table' })
+      await table.click()
+      await page.getByRole('table', { name: 'Deals by stage' }).waitFor()
+      await reads(page, 'a dashboard')
+      await page.getByRole('button', { name: 'Show chart' }).click()
+      const bar = page.locator('.plot-mark').first()
+      await bar.focus()
+      await page.keyboard.press('Enter')
+      await page.waitForURL(/\/deal\?view=all&only=/)
+      const tests = JSON.parse(new URL(page.url()).searchParams.get('only')!)
+      is('a bar leads to its own stage', tests.length === 1 && tests[0].field === 'stage')
+    })
+  } finally {
+    await change({ trash: true })
+    await page.context().close()
+  }
 }
 
 const rollout = async () => {
@@ -847,7 +891,7 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ today, twice, desk, lists, record, whole, values, halves, rooms, narrow, rollout, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
+const named = Object.entries({ figures, today, twice, desk, lists, record, whole, values, halves, rooms, narrow, rollout, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))
