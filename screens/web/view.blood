@@ -44,8 +44,8 @@ pub enum Set {
     Widen(Box<Widen>),
     /// A list that `Drag` and `Widen` happen in.
     List(str),
-    /// Scrolls, and is asked how far it has by `v.many`.
-    Scroll,
+    /// Scrolls. A search starts at the top, and so does another list in the same element. Clearing the words gives the old place back.
+    Scroll { list: str, words: str },
     /// The columns of a `.Grid`, and how wide all of them are at least.
     Tracks(Vec<Track>), Least(u64),
     /// The row with this number among `v.many`, and its key. Its look has `.Over(.Top)` and `.High(.Row)`. What the list around it hears of a press or a menu in it has the key for `TYPED`, and of
@@ -142,8 +142,8 @@ pub fn Slot.all(s: Slot) -> str {
 }
 
 /// How far something has been scrolled and how high it is.
-@derive(Copy, Eq, std.Json)
-pub struct Scrolled { pub top: f64 = 0.0, pub high: f64 = 900.0 }
+@derive(std.Json)
+pub struct Scrolled { pub top: f64 = 0.0, pub high: f64 = 900.0, pub list: str = "", pub words: str = "", pub before: f64 = 0.0 }
 
 pub struct View {
     pub tree: Tree = Tree {},
@@ -178,6 +178,8 @@ pub struct View {
     pub turn: u64 = 0,
     /// What is kept and has become something else while this was drawn.
     pub changed: Vec<u64> = [],
+    /// Each list in this drawing, where it stands and whether the search changed.
+    pub scrolls: Vec<(u32, Scrolled, bool)> = [],
     /// How many rows are drawn beyond those that are seen: some while somebody scrolls, and hardly any otherwise, since each costs as much as one that is seen.
     /// The height of the page until a list has been measured.
     pub high: f64 = 900.0,
@@ -447,9 +449,20 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
             for (name, value) in [("role", "separator"), ("tabindex", "0"), ("aria-orientation", "vertical"), ("data-widen", "${w.list} ${w.key}"), ("aria-valuenow", "${w.now}"), ("aria-valuemin", "${w.least}"), ("aria-valuemax", "${w.most}"), ("aria-label", w.called.clone())] { v.attr(name, value) }
             v.hears(node, .Widened, w.done, mut hears, "widened")
         },
-        .Scroll => {
+        .Scroll { list, words } => {
+            let at = v.slot(scroll_slot(v.tree.nodes[node].id), "", Scrolled { high: v.high, list: list.clone(), words: words.clone() })
+            let other = list != at.now.list
+            let changed = other || words != at.now.words
+            if changed {
+                if at.now.words.is_empty() { at.now.before = at.now.top }
+                if other { at.now.before = 0.0 }
+                at.now.top = if words.is_empty() { at.now.before } else { 0.0 }
+                at.now.list = list
+                at.now.words = words
+                v.becomes(at, at.now)
+            }
+            v.scrolls.push((node, at.now, changed))
             v.attr("tabindex", "-1")
-            v.tree.nodes[node].scrolls = true
             v.hears(node, .Scroll, nothing(), mut hears, "scroll")
         },
         .Tracks(tracks) => {
@@ -609,10 +622,13 @@ pub fn View.many(mut v: View, count: u64, also: Option<u64>, row: (mut View, u64
 const MANY: Look = look("many", [.Holds])
 
 /// How far that has been scrolled which is being drawn, or what it stands in.
-priv fn View.scrolled(mut v: View) -> Scrolled {
+priv fn View.scrolled(v: View) -> Scrolled {
     let at = v.at
-    while !v.tree.nodes[at].scrolls && v.tree.nodes[at].parent != NONE { at = v.tree.nodes[at].parent }
-    v.slot(scroll_slot(v.tree.nodes[at].id), "", Scrolled { high: v.high }).now
+    while at != NONE {
+        for (node, place, _) in v.scrolls { if node == at { return place.clone() } }
+        at = v.tree.nodes[at].parent
+    }
+    Scrolled { high: v.high }
 }
 pub fn scroll_slot(id: u64) -> u64 { mixed(id, "scrolled") }
 

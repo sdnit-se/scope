@@ -44,7 +44,7 @@ const hears = async (mine: BrowserContext) => {
 }
 
 /** Brings the invented company up to 1,261 people. */
-export const crowd = async (mine: BrowserContext) => {
+export const crowd = async (mine: BrowserContext, notes = 0) => {
   const does = async (name: string, input: object) => {
     const said = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] } })
     if (!said.ok()) throw new Error(await said.text())
@@ -52,6 +52,14 @@ export const crowd = async (mine: BrowserContext) => {
   }
   const lacks = 1_261 - (await does('find', { kind: 'person', fields: ['title'], limit: 2_000 })).rows.length, names = ['Ada', 'Bo', 'Cilla', 'Dan', 'Elsa', 'Folke', 'Greta'], places = ['Alm', 'Berg', 'Dal', 'Ek', 'Fors', 'Gran', 'Holm', 'Lind', 'Strand']
   for (let n = 0; n < lacks; n += 100) await does('change', { changes: Array.from({ length: Math.min(100, lacks - n) }, (_, i) => ({ kind: 'person', id: crypto.randomUUID(), make: true, set: { given: names[(n + i) % 7], family: `${places[(n + i) % 9]}${places[Math.floor((n + i) / 9) % 9]!.toLowerCase()}`, title: 'Network engineer' } })) })
+  if (!notes) return
+  const customers = (await does('find', { kind: 'company', fields: [], where: { field: 'customer', is: 'current' }, order: ['name'], limit: 2_000 })).rows as { id: string }[]
+  const more = notes - (await does('total', { kind: 'note' })).groups[0].count
+  for (let n = 0; n < more; n += 100) await does('change', { changes: Array.from({ length: Math.min(100, more - n) }, (_, i) => {
+    const id = crypto.randomUUID(), happened = new Date(Date.now() - (400 + ((n + i) % 700)) * 86_400_000).toISOString()
+    return [{ kind: 'note', id, make: true, set: { body: `**From:** Sales\n\nCall again next week.\n\n---\n\nLetter ${n + i}`, happened } },
+      { kind: 'about', id: crypto.randomUUID(), make: true, set: { item: id, target: customers[(n + i) % customers.length]!.id } }]
+  }).flat() })
 }
 
 /** A cold visit at a quarter of the processor on Fast 4G. Count until the frame showing the names has been painted. */
