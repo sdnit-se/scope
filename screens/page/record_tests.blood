@@ -464,6 +464,25 @@ test "a call that nobody saved is no call about the next one, and what is writte
     assert last_made(one).contains("\"sort\":\"call\"") && last_made(one).contains("\"target\":\"$P1\"")
 }
 
+test "a call that nobody answered makes no call of a note that was half written, here or in another tab" {
+    let p = much()
+    p.writes("Write a note", "Send the price")
+    p.press("Call Nora Nykund")
+    p.press("The next one")
+    p.press("The one before")
+    assert p.holds("Write a note") == "Send the price" && !p.has_attr("aria-label", "What time")
+    p.press("Save")
+    assert last_made(p).contains("\"sort\":\"note\"") && !last_made(p).contains("\"target\":\"$P1\"")
+    // This tab stands at a call, and in another one somebody writes a note there. Nothing is said back to that tab.
+    let left = much("?full=yes&view=all&write=call.$P1")
+    let whose = if p.kept.contains("note $B $ME") { " $ME" } else { "" }
+    left.happens(web.Happened { what: "kept", key: "note $B$whose", text: "\"S\"" })
+    assert !(left.kept.lookup("how $B$whose") ?? "").contains("call")
+    // The first letter that is written here says that it is one.
+    left.writes("Write a note", "he")
+    assert (left.kept.lookup("how $B$whose") ?? "").contains("call.$P1")
+}
+
 test "whoever calls from a page by itself stays on it" {
     let p = much()
     p.press("Call")

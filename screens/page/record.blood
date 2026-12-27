@@ -392,17 +392,19 @@ struct How_ { time: str = "", sort: str = "" }
 const SORTS: [(str, str); 3] = [("note", "Note"), ("call", "Call"), ("meeting", "Meeting")]
 const ABOUT_WHEN: web.Look = web.look("about-when", [.Row(.S3), .Wrap, .Keep])
 const TIME_OF: web.Look = web.look("time-of", [.High(.Button), .Pad(.None, .S3), .Round(.Corner), .Edge(.All, .Edge), .Back(.Near), .Keep])
+/// Whoever picks what it is has said so of what is written there.
+fn is_said_as(how: web.Own<How_>, what: str) -> web.Act { how.set(How_ { sort: what.clone(), ..how.now.clone() }) }
 fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
     let id = w.id.clone()
     v.el("section", WRITES, [.Key("write $id"), .Label(t"Write a note")]) { v =>
         let draft = part.draft(mut v, "note $id")
         let (picked, how) = (v.along("day $id", draft.text, ""), v.along("how $id", draft.text, How_ {}))
-        // The address says what it is until something is written. From then on that stays with the text, wherever somebody looks meanwhile, and when the server did not take it.
-        if !w.writing.is_empty() && !draft.is_empty() && how.now.sort != w.writing { how.now.sort = w.writing.clone(); v.becomes(how, how.now.clone()) }
+        // The address says what it is. That stays with the text from the first letter that is written so, or when it is picked here. A call that nobody answered leaves no trace, in this tab or in another.
+        if draft.is_new && !w.writing.is_empty() && how.now.sort != w.writing { how.now.sort = w.writing.clone(); v.becomes(how, how.now.clone()) }
         let (writing, slot) = (if w.writing.is_empty() { how.now.sort.clone() } else { w.writing.clone() }, web.encoded(web.TYPED))
         let (sort, whom): (str, str) = if (try writing.split_once(".")).ok() is .Some(two) { (two.before.clone(), two.after.clone()) } else { (if SORTS.any({ one => one.0 == writing }) { writing.clone() } else { "note" }, "") }
         let goes_on = if whom.is_empty() { "" } else { ".$whom" }
-        part.tabs(mut v, t"What it is", [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 != "note" { "${one.0}$goes_on" } else if how.now.sort.is_empty() { "" } else { "note" }), on: one.0 == sort } for one in SORTS])
+        part.tabs(mut v, t"What it is", [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else { "${one.0}$goes_on" }), does: is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }), on: one.0 == sort } for one in SORTS])
         let today = v.tongue.today()
         let day = web.day(picked.now) ?? today
         let (_, clock) = v.tongue.clock(web.Moment { ms: v.tongue.now })
@@ -420,8 +422,8 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
             part.date(mut v, "when", t"When", .Some(day), picked.set(web.TYPED))
             v.leaf("input", TIME_OF, [.Attr("type", "time"), .Label(t"What time"), .Value(time.clone()), .Type(how.set(How_ { time: web.TYPED, ..how.now.clone() }))])
             if !all.is_empty() {
-                let lines: Vec<part.Item> = [part.Item { words: t"${web.or_empty(one.name)}", act: web.go(w.writes.replace(slot, "$sort.${one.id}")), to: .Some(one.clone()), on: likely is .Some(it) && it.id == one.id, marks: .One } for one in all]
-                lines.push(part.Item { words: t"Nobody", act: web.go(w.writes.replace(slot, "$sort.nobody")), sign: .Close, level: true, on: likely.is_none(), marks: .One })
+                let lines: Vec<part.Item> = [part.Item { words: t"${web.or_empty(one.name)}", act: is_said_as(how, "$sort.${one.id}").and(web.go(w.writes.replace(slot, "$sort.${one.id}"))), to: .Some(one.clone()), on: likely is .Some(it) && it.id == one.id, marks: .One } for one in all]
+                lines.push(part.Item { words: t"Nobody", act: is_said_as(how, "$sort.nobody").and(web.go(w.writes.replace(slot, "$sort.nobody"))), sign: .Close, level: true, on: likely.is_none(), marks: .One })
                 part.actions(mut v, "with", [part.Item { words: if likely is .Some(it) { t"With ${web.or_empty(it.name)}" } else { t"With whom" }, act: web.nothing(), sign: .People, body: .Lines, lines }])
             }
         } }
