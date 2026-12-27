@@ -143,8 +143,9 @@ priv const DEALS: str = """
 /// The latest that has happened with somebody until now, by when it happened. What concerns recruitment dates only the candidates and the recruitment deals it is about, or a
 /// colleague could tell from a customer that it is there.
 priv fn latest_with(one: str, only: str = "") -> str {
-    "(SELECT max(d.at) FROM dated d WHERE d.target = $one AND d.at <= :now$only AND (NOT EXISTS (SELECT 1 FROM apart x WHERE x.item = d.item) OR EXISTS (SELECT 1 FROM candidate c WHERE c.id = $one) OR EXISTS (SELECT 1 FROM deal_all x WHERE x.id = $one AND x.sort = 'recruitment')))"
+    "(SELECT max(d.at) FROM dated d WHERE d.target = $one AND d.at <= :now$only AND ${may_date(one, "d.item")})"
 }
+priv fn may_date(one: str, item: str) -> str { "(NOT EXISTS (SELECT 1 FROM apart x WHERE x.item = $item) OR EXISTS (SELECT 1 FROM candidate c WHERE c.id = $one) OR EXISTS (SELECT 1 FROM deal_all x WHERE x.id = $one AND x.sort = 'recruitment'))" }
 /// The same of what somebody said: no finished task, and nothing that a system logged by itself.
 priv const ONLY_SAID: str = " AND EXISTS (SELECT 1 FROM note n WHERE n.id = d.item AND ${scope.activity.by_somebody("n")})"
 /// A list is sorted by it every morning, so it is kept in `latest`, and in `last_said` what somebody said. `again` is when the next thing that is planned happens, and from then on it is worked out as it is read, until
@@ -173,7 +174,7 @@ pub const LAST_SAID: str = """
     """
 
 @derive(std.Json, scope.Row)
-priv struct Latest { id: i64, at: Option<str>, again: Option<str>, candidate: bool }
+priv struct Latest { id: i64, at: Option<str>, again: Option<str>, said: Option<str>, said_again: Option<str>, candidate: bool }
 
 /// Everything that a line may have dated anew: what a link leads to, all that a note or a task is about, and for somebody who becomes a candidate or a deal that becomes a
 /// recruitment all that is written with them. A link that comes or goes can do the same to all else that its note is about.
@@ -196,14 +197,18 @@ priv fn latest_kept(lines: Vec<scope.Done>) needs { scope.Records } fails { scop
         SELECT id FROM record WHERE +kind IN ('person', 'company', 'deal') AND id IN (SELECT id FROM ${scope.these(targets)} UNION SELECT a.target FROM about_all a WHERE a.item IN ${scope.these(items)} OR a.id IN ${scope.these(items)}
           UNION SELECT o.target FROM about_all a JOIN about_all o ON o.item = a.item WHERE a.target IN ${scope.these(targets)} UNION SELECT o.target FROM about_all a JOIN about_all o ON o.item = a.item WHERE a.id IN ${scope.these(items)})
         """
-    for (table, only) in [("latest", ""), ("last_said", ONLY_SAID)] {
-        let new: Vec<Latest> = scope.known(sql"""
-            SELECT o.id, ${sql.frag(latest_with("o.id", only))} AS at, (SELECT min(d.at) FROM dated d WHERE d.target = o.id AND d.at > :now${sql.frag(only)}) AS again, EXISTS (SELECT 1 FROM candidate c WHERE c.id = o.id) AS candidate FROM ($of) o
-            """)?
-        scope.Records.keep(table, ["id", "at", "again", "candidate"], [if one.at.is_none() && one.again.is_none() { [sql.int(one.id)] } else { [sql.int(one.id), said(one.at), said(one.again), sql.bool(one.candidate)] } for one in new])?
-    }
+    // Both days of each, in one walk over all that is written about it.
+    let new: Vec<Latest> = scope.known(sql"""
+        WITH o AS MATERIALIZED ($of), told AS MATERIALIZED (SELECT o.id, d.item, d.at FROM o CROSS JOIN dated d ON d.target = o.id WHERE d.at IS NOT NULL),
+          these AS MATERIALIZED (SELECT t.id, t.at, t.at > :now OR ${sql.frag(may_date("t.id", "t.item"))} AS dates, EXISTS (SELECT 1 FROM note n WHERE n.id = t.item AND ${sql.frag(scope.activity.by_somebody("n"))}) AS said FROM told t)
+        SELECT o.id, max(t.at) FILTER (WHERE t.dates AND t.at <= :now) AS at, min(t.at) FILTER (WHERE t.at > :now) AS again, max(t.at) FILTER (WHERE t.dates AND t.said AND t.at <= :now) AS said, min(t.at) FILTER (WHERE t.said AND t.at > :now) AS said_again,
+          EXISTS (SELECT 1 FROM candidate c WHERE c.id = o.id) AS candidate FROM o LEFT JOIN these t ON t.id = o.id GROUP BY o.id
+        """)?
+    scope.Records.keep("latest", ["id", "at", "again", "candidate"], [dates_row(one.id, one.at, one.again, one.candidate) for one in new])?
+    scope.Records.keep("last_said", ["id", "at", "again", "candidate"], [dates_row(one.id, one.said, one.said_again, one.candidate) for one in new])?
 }
 
+priv fn dates_row(id: i64, at: Option<str>, again: Option<str>, candidate: bool) -> Vec<sql.Val> { if at.is_none() && again.is_none() { [sql.int(id)] } else { [sql.int(id), said(at), said(again), sql.bool(candidate)] } }
 priv fn said(text: Option<str>) -> sql.Val { if text is .Some(one) { sql.text(one) } else { sql.null() } }
 
 /// A deal that somebody wins with their own hands makes a customer of its company and of the account above it. An import, a
