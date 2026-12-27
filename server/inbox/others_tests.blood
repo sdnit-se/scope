@@ -8,7 +8,7 @@ test "a website form and its task are one thing, and one that nobody answers for
             let _ = visit_with(submission("visit-0001", "site:contact", r#"{"email":"asa@fjall.test","name":"Åsa"}"#))?
             let _ = visit_with(submission("visit-0002", "site:unknown", "{}"))?
             let _ = worked_off()?
-            assert whats(sven)? == "Åsa" && inbox_item(olga, "")?.kind == "submission"
+            assert whats(sven)? == "Åsa" && whats(olga)? == "site:unknown"
                 && inbox_item(sven, "Åsa")?.about == "Kontakt" && inbox_item(sven, "Åsa")?.due.is_some()
             // Here the form is known, and nobody answers for it.
             let _ = tried(
@@ -51,7 +51,7 @@ test "what is held comes to whoever answers for the form, and what nobody has ma
             assert at(tried(sven, "inbox", Nothing {})?, "items.*.kind") == "submission"
             let _ = visit_with(submission("visit-doris", "site:contact", r#"{"email":"doris@example.test"}"#))?
             let _ = Db.ask(sql"UPDATE submission_all SET received = ${moment_after(Db.now(), "-6 minutes")} WHERE outside_id = 'visit-doris'")?
-            assert inbox_item(olga, "")?.kind == "submission"
+            assert at(tried(olga, "inbox", Nothing {})?, "items.*.title").contains("site:contact")
         }
     }
 }
@@ -213,6 +213,63 @@ test "a task by itself identifies the applicant even when the form could not fin
             wrote(rut, [Change.to("task", task, [to("owner", eva.member)])])?
             let box = inbox_of(eva)?
             assert box.items.len() == 1 && box.items[0].kind == "task" && box.items[0].about == "Kim"
+        }
+    }
+}
+
+test "the application and its task share a row only when both stand in the same tray" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            let id = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(-2))])?
+            let what = "application:$id"
+            let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: what.clone(), until: .Some(hours(2)) })?
+            let task = inbox_item(rut, "Follow up an application")?
+            assert task.late && task.until.is_none() && inbox_of(rut)?.unread == 1
+            let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: task.what.clone(), until: .Some(hours(3)) })?
+            assert inbox_of(rut)?.items.len() == 1 && inbox_item(rut, "Kim")?.until.is_some()
+            let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what, dismissed_as: .Some(inbox_item(rut, "Kim")?.facts) })?
+            assert inbox_of(rut)?.items.len() == 2 && inbox_item(rut, task.title)?.until.is_some()
+            let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: task.what.clone(), back: true })?
+            assert inbox_item(rut, task.title)?.until.is_none() && inbox_item(rut, "Kim")?.dismissed
+        }
+    }
+}
+
+test "an old mark cannot bring a completed review back" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            for back in [false, true] {
+                let id = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(1))])?
+                let what = "application:$id"
+                let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: what.clone(), until: .Some(hours(3)) })?
+                if back { let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what, back: true })? }
+                else { let _ = Db.ask(sql"UPDATE mark_all SET until = ${hours(-1)}")? }
+                let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: "application:$id", read: .Some(true) })?
+                assert inbox_item(rut, "Kim")?.until.is_none()
+                wrote(rut, [Change.to("application", id, [to("review", Option<str>.None)])])?
+                assert inbox_of(rut)?.items.is_empty()
+            }
+        }
+    }
+}
+
+test "whoever mends a website form knows which source to enter" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = website()?
+            let _ = visit_with(submission("visit-unmapped", "site:unmapped", "{}"))?
+            let _ = worked_off()?
+            assert inbox_item(olga()?, "site:unmapped")?.kind == "submission"
+            wrote(olga()?, [Change.make("form", new_id(), [
+                to("name", "letters-with-lines-20261027"), to("source", "site:letters-with-lines-20261027"),
+                to("sort", "contact"), to("state", "active"), to("owner", sven.member), to("days", 1u64),
+            ])])?
+            let _ = visit_with(submission("visit-no-words", "site:letters-with-lines-20261027",
+                r#"{"email":"sara@example.test","name":"Sara"}"#))?
+            let _ = worked_off()?
+            assert inbox_item(sven, "Sara")?.about == "site:letters-with-lines-20261027"
         }
     }
 }
