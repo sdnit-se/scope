@@ -1,7 +1,12 @@
 namespace part
 
 /// Where a tab leads, and how many there are behind it.
-pub struct Tab { pub words: web.Words, pub to: str, pub count: Option<u64> = .None, pub on: bool = false,
+pub struct Tab {
+    pub words: web.Words, pub to: str, pub count: Option<u64> = .None, pub on: bool = false,
+    /// What can be done with it, under a press on it while it is the one that is open, and what is said below that.
+    pub items: Vec<Item> = [], pub foot: Option<web.Words> = .None,
+    /// What it is called among those that are put in order by dragging, and what comes of that.
+    pub key: str = "", pub drop: web.Act = web.Act {},
     /// What a press on it does besides going there.
     pub does: web.Act = web.Act {},
 }
@@ -16,8 +21,8 @@ pub const TAB: web.Look = web.look("tab", [
 ])
 
 /// Lists beside each other, of which one is seen. Each is a link. `quiet` ones are words alone, for what narrows a thing down
-/// and is no part of it. With `room`, in pixels, those that do not fit whole are behind a press that says how many they are.
-pub fn tabs(mut v: web.View, label: web.Words, all: Vec<Tab>, quiet: bool = false, room: i64 = 0) {
+/// and is no part of it. With `room`, in pixels, those that do not fit whole are behind a press that says how many they are. Those that have a `key` can be dragged within `list`.
+pub fn tabs(mut v: web.View, label: web.Words, all: Vec<Tab>, quiet: bool = false, room: i64 = 0, list: str = "") {
     if room > 0 {
         // A letter is taken for eight pixels, which is more than most take, and a small one for the six that it takes. The one that is open is always there.
         let (around, letter): (i64, i64) = if quiet { (12, 6) } else { (16, 8) }
@@ -44,13 +49,26 @@ pub fn tabs(mut v: web.View, label: web.Words, all: Vec<Tab>, quiet: bool = fals
             return
         }
     }
-    v.el("nav", TABS, [.Label(label.clone()), .IsIf("quiet", quiet)]) { v => for one in all {
-        let press = one.does.clone().and(web.go(one.to))
-        v.el(if one.does.is_nothing() { "a" } else { "button" }, TAB, [if one.does.is_nothing() { .To(one.to.clone()) } else { .Press(press) }, if one.does.is_nothing() { .None } else { .Attr("type", "button") }, .IsIf("on", one.on && !quiet), .IsIf("quiet", quiet), .IsIf("quiet-on", one.on && quiet), if one.on { .Aria("current", "page") } else { .None }]) { v =>
-            v.el("span", TAB_NAME, []) { v => v.say(one.words) }
-            if one.count is .Some(n) { v.el("span", HINT, []) { v => v.say(t"$n") } }
+    v.el("nav", TABS, [.Label(label.clone()), .IsIf("quiet", quiet), if list.is_empty() { .None } else { web.zone(list, "tabs", 1) }]) { v => for one in all {
+        let has_menu = one.on && !one.items.is_empty()
+        let set: Vec<web.Set> = [.IsIf("on", one.on && !quiet), .IsIf("quiet", quiet), .IsIf("quiet-on", one.on && quiet), if one.on { .Aria("current", "page") } else { .None }]
+        if !one.drop.is_nothing() { set.append_move([.Attr("draggable", "false"), .Rides { list: list.clone(), key: one.key.clone() }, web.drags(list: list.clone(), key: one.key.clone(), called: v.tongue.says(one.words), drop: one.drop.clone())]) }
+        if !one.does.is_nothing() { set.append_move([.Attr("type", "button"), .Press(one.does.clone().and(web.go(one.to)))]); v.el("button", TAB, set) { v => tab_said(mut v, one, false) }; continue }
+        if !has_menu { set.push(.To(one.to.clone())); v.el("a", TAB, set) { v => tab_said(mut v, one, false) }; continue }
+        let open = v.open == "tab"
+        set.append_move([.Attr("type", "button"), .Aria("haspopup", "menu"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens("tab") }), .Menu(web.opens("tab"))])
+        v.el("div", TAB_AROUND, []) { v =>
+            v.el("button", TAB, set) { v => tab_said(mut v, one, true) }
+            let said = v.tongue.says(one.words)
+            menu_of(mut v, "tab", t"More for $said", one.items, one.foot)
         }
     } }
+}
+const TAB_AROUND: web.Look = web.look("tab-around", [.Holds, .Row(.None), .Shrink])
+fn tab_said(mut v: web.View, one: Tab, opens: bool) {
+    v.el("span", TAB_NAME, []) { v => v.say(one.words) }
+    if one.count is .Some(n) { v.el("span", HINT, []) { v => v.say(t"$n") } }
+    if opens { sign(mut v, .Down, same: true) }
 }
 fn tabs_shown(mut v: web.View) {
     tabs(mut v, t"Lists", [Tab { words: t"Active", to: "/parts", count: .Some(46), on: true }, Tab { words: t"Prospects", to: "/parts", count: .Some(35) }, Tab { words: t"All", to: "/parts", count: .Some(1_261) }])

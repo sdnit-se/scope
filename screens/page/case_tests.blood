@@ -126,3 +126,31 @@ test "what a customer owes is seen beside the list, in a narrow window and on a 
         assert in_order(p, ["In the books", "40,000\u{a0}kr is overdue since Mon 30 Nov, on 2 invoices", "Details"])
     }
 }
+
+test "what goes on and is on legal hold keeps its next step, and says that nothing of it is erased" {
+    let p = a_case("/application/$A?full=yes", application: applying("held", "application"), sealed: false)
+    p.settles()
+    assert p.shows("How long it is kept")
+    let over = a_case("/application/$A?full=yes", application: applying("held", "lost"), sealed: false)
+    over.settles()
+    assert !over.shows("How long it is kept")
+}
+
+test "a confidential note that was first written today is made now, and one from before has its day" {
+    for (day, has) in [("2026-12-27", false), ("2026-12-01", true)] {
+        let p = a_case("/application/$A?full=yes", application: applying("open", "application"))
+        p.types("Write a confidential note", "They want to start in May")
+        p.press("First written")
+        p.types("A day, such as fri 8 or +2w", day)
+        p.hits_in("A day, such as fri 8 or +2w", "Enter")
+        p.press("Save")
+        let sent = p.sent[p.sent.len() - 1].clone()
+        assert sent.contains("They want to start in May") && sent.contains("\"written\":\"${day}T12") == has
+    }
+}
+
+test "what a customer owes stands among the details beside a list too" {
+    let p = a_case("/customers/$C?side=details", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\",\"overdue\":{\"amount\":40000,\"currency\":\"SEK\"},\"overdue_count\":2,\"overdue_since\":\"2026-11-30\"}")
+    p.settles()
+    assert in_order(p, ["Details", "In the books", "40,000\u{a0}kr is overdue since Mon 30 Nov, on 2 invoices"])
+}

@@ -5,7 +5,7 @@ namespace page
 pub enum ListSaid {
     Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 },
     Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str },
-    Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Make { name: str }, MakeOf { id: std.json.Value, shown: std.json.Value }, MakeIn { name: str, lane: str }, Land { id: str, drop: str }, More, Save { name: str, everybody: bool },
+    Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Make { name: str }, MakeOf { id: std.json.Value, shown: std.json.Value }, MakeIn { name: str, lane: str }, Land { id: str, drop: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
     One { said: OpenSaid },
 }
 fn kept_as(tests: Vec<scope.Where>) -> str { if tests.is_empty() { "" } else { std.json.encode(tests) } }
@@ -23,7 +23,8 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
     match what {
         .Filter(words) => at.words = words.clone(),
         .Only { field, how, value, index } => {
-            let (tests, given) = (tests_of(at), std.json.encode(value))
+            let tab = s.tab(at, lay)
+            let (tests, given) = (tests_in(at, tab), std.json.encode(value))
             let f = part.path_in(d.kinds, lay.kind, field)
             let which = if index is .Some(id) { s.chips.find_index({ chip => chip == id }) } else { tests.find_index({ one => editable_on(one, field) }) }
             if which is .Some(i) && (i >= tests.len() || !editable_on(tests[i], field)) { return }
@@ -31,7 +32,7 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             let nobody = given == "null" && f is .Some(it) && it.holds is .Link
             if !nobody && given is "null" | "[]" | "\"\"" {
                 if which is .Some(i) { let _ = s.chips.try_remove(i); let _ = tests.try_remove(i) }
-                at.only = kept_as(tests)
+                asks_by(mut at, tab, tests)
                 return
             }
             // Of a moment the server takes no last day, but the one that it is before.
@@ -41,26 +42,42 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             if id >= s.next_chip { s.next_chip = id + 1 }
             // One that is empty is no other thing at the same time.
             if nobody { tests[i] = scope.Where { field: .Some(field.clone()), empty: .Some(true) } } else {
-                let one = scope.Where { empty: .None, ..tests[i].clone() }
+                // Where one end is a day that somebody has picked, the other is one as well, and does not go on by itself.
+                let was: scope.Where = if how is "from" | "to" { date_filter(tests[i], web.Tongue { now: d.now, ahead: d.ahead }.today()) ?? tests[i].clone() } else { tests[i].clone() }
+                // Until now is no day, and goes on.
+                if how == "from" && tests[i].before is .Some(end) && end.as_str() == .Some("now") { was.before = .Some(end.clone()) }
+                let one = scope.Where { empty: .None, ..was }
                 if how == "is" { one.has = .None }
                 match how { "is" => one.equals = .Some(value.clone()), "has" => one.has = (try std.json.decode<str>(std.json.encode(value))).ok(), "from" => one.from = .Some(value.clone()), _ if moment => { one.to = .None; one.before = .Some(.Str { value: day_after(value, 1) }) }, _ => { one.before = .None; one.to = .Some(value.clone()) } }
                 tests[i] = one
             }
-            at.only = kept_as(tests)
+            asks_by(mut at, tab, tests)
         },
         .DropTest(id) => {
-            let tests = tests_of(at)
+            let tab = s.tab(at, lay)
+            let tests = tests_in(at, tab)
             if s.chips.find_index({ chip => chip == id }) is .Some(i) {
                 let _ = s.chips.try_remove(i)
                 let _ = tests.try_remove(i)
-                at.only = kept_as(tests)
+                asks_by(mut at, tab, tests)
             }
         },
         .Unonly(field) => {
-            let tests = tests_of(at)
+            let tab = s.tab(at, lay)
+            let tests = tests_in(at, tab)
             s.chips = [s.chips[i] for i in 0..tests.len() if !editable_on(tests[i], field)]
-            at.only = kept_as([one.clone() for one in tests if !editable_on(one, field)])
+            asks_by(mut at, tab, [one.clone() for one in tests if !editable_on(one, field)])
         },
+        .Span { field, from, before, index } => {
+            // It is kept as it is said, so that the last 30 days in a saved list are those before whoever opens it.
+            let tab = s.tab(at, lay)
+            let (tests, one) = (tests_in(at, tab), scope.Where { field: .Some(field.clone()), from: .Some(.Str { value: from.clone() }), before: .Some(.Str { value: before.clone() }) })
+            let i = s.chips.find_index({ chip => chip == index }) ?? add_chip(mut s.chips, mut tests, index, field)
+            if index >= s.next_chip { s.next_chip = index + 1 }
+            tests[i] = one
+            asks_by(mut at, tab, tests)
+        },
+        .Saved(said) => s.on_saved(mut at, lay, said, mut d),
         .Pick(id) => {
             if s.picked.contains(id) { s.picked.retain({ one => one != id }) } else { s.picked.push(id.clone()) }
             s.last = id.clone()
@@ -85,24 +102,6 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
         .MakeIn { name, lane } => s.makes(mut at, lay, name, lane, mut d),
         .Land { id, drop } => s.lands(at, lay, id, drop, mut d),
         .More => s.cards += 40,
-        .Save { name, everybody } => {
-            let tests = tests_of(at)
-            let tab = s.tab(at, lay)
-            if tab.fits is .Some(fits) { tests.push(fits.clone()) }
-            if !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
-            let kind: Option<scope.Kind> = if d.kind(lay.kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
-            // Only what is a field can be asked for by whoever opens it elsewhere, such as in a chart.
-            let fields: Vec<scope.Field> = if kind is .Some(k) { k.fields.clone() } else { [] }
-            let (id, sort) = (d.fresh(), if at.sort.is_empty() { tab.order.clone() } else { at.sort.clone() })
-            let puts: Vec<web.Put> = [
-                web.put("name", name.trim()), web.put("looks", if as_board(at, tab, kind).is_some() { "board" } else { "table" }), web.put("ask", Asked_ { kind: lay.kind.clone(), fits: all_of(tests), order: if sort.is_empty() { .None } else { .Some([sort]) } }),
-                web.put("columns", [OneColumn { field: one.clone() } for one in columns_of(at, tab, lay, kind) if named_in(fields, one).is_some()]), web.put("groups", By { by: if as_board(at, tab, kind) is .Some(f) { f.name.clone() } else { grouped_by(at, tab) } }),
-            ]
-            if !everybody && d.member is .Some(me) { puts.push(web.put("owner", me)) }
-            d.change([web.make("view", id, puts)], t"The list is saved.")
-            // One of another kind than the page's stands where all of that kind do.
-            if lay.elsewhere is .Some(there) { d.go(web.to(there.0, ListAt { kind: there.1.clone(), view: "$id" })) } else { at = ListAt { kind: at.kind.clone(), view: "$id" } }
-        },
         .Export { which, columns, amount, currency } => s.export_csv(lay, at, which, columns, amount, currency, mut d),
         .One(said) => s.one.on(lay.kind, at.open, said, mut d),
     }
@@ -119,8 +118,7 @@ fn begins_with(v: web.View, lay: Lay, k: scope.Kind) -> part.Body {
 fn List.makes(mut s: List, mut at: ListAt, lay: Lay, name: str, lane: str, mut d: web.Data, move first: Vec<web.Write> = [], who: Option<web.Link> = .None) {
     let (id, puts) = (d.fresh(), web.named(lay.kind, if d.kind(lay.kind) is .Some(k) { k.label.clone() } else { "name" }, name))
     // It is made so that it stands in the list that somebody looks at.
-    let tests = tests_of(at)
-    if s.tab(at, lay).fits is .Some(fits) { tests.push(fits.clone()) }
+    let tests = all_tests(at, s.tab(at, lay))
     let fields: Vec<scope.Field> = if d.kind(lay.kind) is .Some(k) { k.fields.clone() } else { [] }
     for one in part.each_of(tests) { if one.field is .Some(field) && one.equals is .Some(value) && named_in(fields, field) is .Some(f) && f.sets && !(f.holds is .Date | .Time | .Money) {
         let now = std.json.encode(value)
@@ -130,22 +128,19 @@ fn List.makes(mut s: List, mut at: ListAt, lay: Lay, name: str, lane: str, mut d
         if f.holds is .Choices { puts.push(web.put(field, all)) } else if f.holds is .Link && std.json.encode(all[0]) == "\"me\"" { if d.member is .Some(me) { puts.push(web.put(field, me)) } } else { puts.push(web.put(field, all[0])) }
     } }
     let board = as_board(at, s.tab(at, lay), if d.kind(lay.kind) is .Some(k) { .Some(k.to_owned()) } else { .None })
-    // What the page gives a new one, unless it is made in a lane that says otherwise.
-    for (field, value) in lay.gives { if lane.is_empty() || !(board is .Some(f) && f.name == field) { puts.push(web.put(field, value)) } }
+    // What the page gives a new one, unless the list that it is made in says otherwise, or the lane.
+    for (field, value) in lay.gives { if !puts.any({ one => one.field == field }) && (lane.is_empty() || !(board is .Some(f) && f.name == field)) { puts.push(web.put(field, value)) } }
     if board is .Some(f) {
         // Without a word it is what the server gives a new one. It stands first there, which the server sees to.
-        if !lane.is_empty() { puts.push(web.put_shown(f.name, value_of(bare(lane)), value_of(lane))) } else { for one in f.choices ?? [] { if one.is_given() { puts.push(web.shows_as(f.name, one.value)); break } } }
+        if !lane.is_empty() { puts.retain({ one => one.field != f.name }); puts.push(web.put_shown(f.name, value_of(bare(lane)), value_of(lane))) } else if !puts.any({ one => one.field == f.name }) { for one in f.choices ?? [] { if one.is_given() { puts.push(web.shows_as(f.name, one.value)); break } } }
         puts.push(web.shows_as<f64>("place", -1_000_000.0))
     }
-    if who is .Some(it) { puts.push(web.put_link(lay.whose, it)) }
+    if who is .Some(it) { puts.retain({ one => one.field != lay.whose }); puts.push(web.put_link(lay.whose, it)) }
     first.push(web.make(lay.kind, id, puts))
     d.change(first, t"${name.trim()} is there now.")
     at.open = "$id"
     at.write = ""
 }
-@derive(std.Json)
-struct Asked_ { kind: str, @std.Json(rename: "where", omit_empty) fits: Option<scope.Where> = .None, @std.Json(omit_empty) order: Option<Vec<str>> = .None }
-
 pub fn List.place_of(s: List, id: str) -> Option<u64> {
     if id.is_empty() { return .None }
     for i in 0..s.order.len() { if s.rows.key(s.order[i]) == id { return .Some(i) } }
@@ -214,7 +209,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             top(mut v, s, at, lay, k, tab, columns)
             for one in mut columns { one.sum = summed(v, s, one.key) }
             if v.narrow { finds(mut v, at) }
-            tests_shown(mut v, s, at, k)
+            tests_shown(mut v, s, at, tab, k)
             let list = part.Table {
                 name: "${lay.kind}-${tab.key}", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing: if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." },
                 chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
@@ -290,7 +285,8 @@ fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) ->
             let does: Option<part.Item> = .None
             if !h.deed.is_empty() && g.count > 0 {
                 let (ids, n) = ([s.row(i).id.clone() for i in g.at..g.at + g.count], g.count)
-                if part.can_one(h.deed, k, part.On { r: s.row(g.at).to_owned(), ids, rows: [s.row(i).to_owned() for i in g.at..g.at + g.count], opens: "" }) is .Some(it) { let words = v.tongue.says(it.words); does = .Some(part.Item { words: if n == 1 { it.words.clone() } else { t"$words these $n" }, ..it.clone() }) }
+                let leaves: str = if ids.contains(at.open) { closed(lay, at) } else { "" }
+                if part.can_one(h.deed, k, part.On { r: s.row(g.at).to_owned(), ids, rows: [s.row(i).to_owned() for i in g.at..g.at + g.count], opens: "", leaves }) is .Some(it) { let words = v.tongue.says(it.words); does = .Some(part.Item { words: if n == 1 { it.words.clone() } else { t"$words these $n" }, ..it.clone() }) }
             }
             out.push(part.Group { at: g.at, words: h.words.clone(), count: g.count, why: h.why.clone(), does })
         } } } else { for f in k.fields { if f.name == by {
@@ -302,86 +298,145 @@ fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) ->
 }
 
 /// What the head has room for: how many of the lists, whose they are, the words on the button that makes a new one, all three ways to shape the list, and the filter as a field.
-struct Room { lists: u64, owners: u64, has_words: bool, has_shapes: bool, has_field: bool, has_files: bool }
+struct Room { lists: u64, owners: u64, has_words: bool, has_shapes: bool, has_filter: bool, has_field: bool }
 /// Worked out from how wide it is, with a letter as eight pixels, which is more than most take. Beside something that is open the filter gives way first and becomes its sign, and then the lists. Else the
 /// lists do, and whose they are.
-fn room_of(wide: i64, is_phone: bool, is_beside: bool, lists: Vec<(u64, bool)>, own_lists: u64, count: u64, new: u64, keeps: bool, owners: u64, has_board: bool, files: bool) -> Room {
+fn room_of(wide: i64, is_phone: bool, is_beside: bool, lists: Vec<(u64, bool)>, own_lists: u64, count: u64, new: u64, keeps: i64, owners: u64, mine: i64, has_board: bool) -> Room {
     let widths = [std.num.min(248, 16 + 8 * one.0.to_i64() + (if one.1 { 6 + 8 * "$count".len().to_i64() } else { 0 })) for one in lists]
     let (every, own) = (widths.fold(4i64, { sum, one => sum + one }), if lists.find_index({ one => one.1 }) is .Some(i) { widths[i] + 4 } else { 4 })
     // Each stands eight from the next. A sign is 28 wide, and the filter 112 at least as a field and 32 as a sign.
     let has_words = wide >= 800
-    let room = wide - 40 - (if new == 0 { 0 } else if has_words { 52 + 8 * new.to_i64() } else { 36 }) - (if keeps { 36 } else { 0 }) - (if has_board { 36 } else { 0 })
-    // Beside what is open on a small screen the name of the list comes before its files, which are back when that is closed.
-    let has_files = files && (!is_beside || room - 112 >= own + 36)
-    room -= if has_files { 36 } else { 0 }
-    let has_shapes = !is_phone && room - 108 >= own + 76
-    room -= if has_shapes { 108 } else { 36 }
+    let room = wide - 40 - (if new == 0 { 0 } else if has_words { 52 + 8 * new.to_i64() } else { 36 }) - keeps
+    // All that a list can be, each with its sign, or the filter and one sign for the rest, or that one alone.
+    let shapes: i64 = if has_board { 180 } else { 144 }
+    let has_shapes = !is_phone && room - shapes >= own + 76
+    let has_filter = has_shapes || room - 72 - (if is_phone { 0 } else { 40 }) >= own + 36
+    room -= if has_shapes { shapes } else if has_filter { 72 } else { 36 }
     let has_field = !is_phone && room - 120 >= (if is_beside { std.num.min(400, every) } else { own + 36 })
     room -= if is_phone { 0 } else if has_field { 120 } else { 40 }
     // Whose they are comes before what somebody has saved, and after the lists of the page. One of the places is for the press that has the rest.
     let ours: i64 = 4
     for i in 0..lists.len() { if i < own_lists || lists[i].1 { ours += widths[i] } }
-    let many = (room - ours - (if every > ours { 36 } else { 0 }) - 8) / 30
-    let faces: u64 = if many < 2 || owners < 2 { 0 } else { std.num.min(owners, many.to_u64()) }
-    room -= if faces == 0 { 0 } else { 8 + 30 * faces.to_i64() }
+    let many = (room - ours - (if every > ours { 36 } else { 0 }) - 8 - mine) / 30
+    let faces: u64 = if many < (if mine > 0 { 1 } else { 2 }) { 0 } else { std.num.min(owners, many.to_u64()) }
+    room -= if faces == 0 { 0 } else { 8 + mine + 30 * faces.to_i64() }
     let (left, n): (i64, u64) = (room - own - 36, 0)
     if room >= every { n = lists.len() } else { for i in 0..lists.len() { if !lists[i].1 { left -= widths[i]; if left < 0 { break } }; n += 1 } }
-    Room { lists: n, owners: faces, has_words, has_shapes, has_field, has_files }
+    Room { lists: n, owners: faces, has_words, has_shapes, has_filter, has_field }
 }
 
 fn new_said(v: web.View, lay: Lay, k: scope.Kind) -> web.Words { if lay.new is .Some(words) { words.clone() } else { t"New ${v.tongue.word(part.one_called(k)).lower()}" } }
 fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>) {
-    v.el("header", part.TOP, []) { v =>
-        let all: Vec<part.Tab> = [part.Tab { words: one.words.clone(), to: lay.to(ListAt { kind: at.kind.clone(), view: one.key.clone(), open: if one.kind == tab.kind { at.open.clone() } else { "" }, looks: if lay.tabs.any({ own => own.key == one.key }) { at.looks.clone() } else { "" } }), on: one.key == tab.key, count: if one.key == tab.key { .Some(lay.count ?? s.order.len()) } else { .None } } for one in s.tabs(lay)]
+    v.el("header", part.TOP, [.List("views")]) { v =>
+        let all: Vec<part.Tab> = [part.Tab { words: one.words.clone(), to: lay.to(ListAt { kind: at.kind.clone(), view: one.key.clone(), open: if one.kind == tab.kind { at.open.clone() } else { "" }, looks: if lay.tabs.any({ own => own.key == one.key }) { at.looks.clone() } else { "" } }), on: one.key == tab.key, count: if one.key == tab.key { .Some(lay.count ?? s.order.len()) } else { .None }, key: if one.saved { one.key.clone() } else { "" } } for one in s.tabs(lay)]
+        // On a phone, where the faces have no room, one's own are a list, so that they are a press away.
+        if v.narrow && !lay.own && lay.elsewhere.is_none() && named_in(k.fields, "owner").is_some() && v.me.member.is_some() {
+            let (key, only) = (if lay.mine.is_empty() { s.tabs(lay)[0].key.clone() } else { lay.mine.clone() }, kept_as([scope.Where { field: .Some("owner"), equals: .Some(.Str { value: "me" }) }]))
+            let on = tab.key == key && at.only == only
+            let mine_ = part.Tab { words: t"Mine", to: lay.to(ListAt { kind: at.kind.clone(), view: key, only }), on, count: if on { .Some(s.order.len()) } else { .None } }
+            let others: Vec<part.Tab> = [part.Tab { on: one.on && !on, count: if on { .None } else { one.count }, ..one.clone() } for one in all]
+            // It stands after the first of them.
+            all = []
+            for one in others { all.push(one.clone()); if all.len() == 1 { all.push(mine_.clone()) } }
+        }
         v.el("h1", HIDDEN, []) { v => v.text(v.tongue.word(k.words)) }
         let new = new_said(v, lay, k)
-        // A file is made of what is in it, and dropped on what it belongs to.
-        let makes = k.may.contains("make") && k.name != "file"
-        let keeps = !v.narrow && (!at.looks.is_empty() || !at.only.is_empty() || !at.columns.is_empty() || !at.by.is_empty() || !at.sort.is_empty())
-        let room = room_of(part.list_wide(v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 }), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len(), one.on) for one in all], std.num.max(1, lay.tabs.len()), s.order.len(), if makes { v.tongue.says(new).len() } else { 0 }, keeps, if v.narrow { 0 } else { s.owners.len() }, lanes_by(at, tab, k).is_some(), !lay.own)
+        // A file is made of what is in it, and dropped on what it belongs to. A saved list is made of one that stands somewhere.
+        let makes = k.may.contains("make") && !(k.name is "file" | "view")
+        // What somebody has made of a list can be kept: in the list itself when it is theirs to change, and as another one that is theirs.
+        let other = !lay.own && differs(at, tab, lay, k)
+        // How somebody has put the columns in order stays in their browser. In a list of their own it is a part of it, and in one that everybody sees they may make it one.
+        let names = columns_of(at, tab, lay, .Some(k.clone()))
+        let own = v.part<part.Columns, part.Shift>("${lay.kind}-${tab.key}.columns", true, part.Columns {})
+        let order = part.in_order_of(names, own.now.order)
+        let moved = tab.saved && order != names
+        other = other || !lay.own && moved && s.is_own(tab.key)
+        // What is saved for everybody leaves alone how somebody has the columns for themselves.
+        let kept = if s.is_own(tab.key) { order.clone() } else { names.clone() }
+        let saves = other && s.saved_one(tab.key) is .Some(one) && may_change(v.kind("view"), one)
+        for i in 0..all.len() { if all[i].on && tab.saved { all[i].items = s.its_items(mut v, at, lay, tab, other, moved, order, kept, own.set(part.Columns { order: [], ..own.now.clone() })); all[i].foot = s.last_said(tab) } }
+        let keeps: i64 = if v.narrow || !other { 0 } else if saves { 36 + 24 + 8 * v.tongue.says(t"Save").len().to_i64() } else { 36 }
+        // Whoever filters by whose they are has the way back where they pressed, though only one is left then.
+        let (by_owner, has_mine) = (tests_in(at, tab).any({ one => is_on(one, "owner") }), !s.owners.is_empty() && v.me.member == .Some(s.owners[0].id))
+        let room = room_of(part.list_wide(v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 }), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len() + (if one.items.is_empty() { 0 } else { 3 }), one.on) for one in all], std.num.max(1, lay.tabs.len()), s.order.len(), if makes { v.tongue.says(new).len() } else { 0 }, keeps, if v.narrow || s.owners.len() < 2 && !by_owner { 0 } else { s.owners.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, lanes_by(at, tab, k).is_some())
         // As many as there is room for, the one that is open among them, and the rest behind a press.
         let (first, more): (Vec<part.Tab>, Vec<part.Item>) = ([], [])
-        for i in 0..all.len() { if i < room.lists || all[i].on { first.push(all[i].clone()) } else { more.push(part.Item { words: all[i].words.clone(), act: web.go(all[i].to) }) } }
-        part.tabs(mut v, t"Lists", first)
-        if !more.is_empty() { part.menu(mut v, "lists", t"More lists", more, .Down) }
+        let next: str = ""
+        for i in 0..all.len() { if i >= room.lists && !all[i].on && next.is_empty() { next = all[i].key.clone() } }
+        for i in 0..all.len() {
+            if s.saved_one(all[i].key) is .Some(one) && may_change(v.kind("view"), one) { all[i].drop = saved(.Place { id: all[i].key.clone(), drop: web.TYPED, next: next.clone() }) }
+            if i < room.lists || all[i].on { first.push(all[i].clone()) } else { more.push(part.Item { words: all[i].words.clone(), act: web.go(all[i].to), rides: all[i].key.clone(), drop: all[i].drop.clone() }) }
+        }
+        if !more.is_empty() && v.kind("view").is_some() { more.push(all_saved(lay.kind)) }
+        part.tabs(mut v, t"Lists", first, false, 0, "views")
+        if !more.is_empty() { part.menu(mut v, "lists", t"More lists", more, .Down, "views") }
         v.leaf("div", part.GAP, [])
-        if room.owners > 0 { owners(mut v, s, at, room.owners) }
+        if room.owners > 0 { owners(mut v, s, at, tab, room.owners) }
         if !v.narrow { finds(mut v, at, room.has_field) }
         // Where it can be a board, that is a press away, and so is the list from there.
         let board = as_board(at, tab, .Some(k.clone())).is_some()
         let shapes: Vec<part.Item> = if lanes_by(at, tab, k).is_none() { [] } else { [part.Item { words: t"Board", act: web.go(lay.to(ListAt { looks: if !board { "board" } else if tab.looks == "board" { "table" } else { "" }, sort: "", ..at.clone() })), sign: .Board, on: board }] }
-        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !at.only.is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, at, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(v, at, lay, k, columns) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(at, lay, tab, k) } else { [] } }])
-        if !room.has_shapes { shapes.truncate(if lanes_by(at, tab, k).is_some() { 2 } else { 1 }) }
+        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(at, lay, k, names) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(at, lay, tab, k) } else { [] } }])
         // Those among the settings are short, and want none of it.
-        if !lay.own {
+        // It stands there from the first drawing, so that nothing moves when the rows come.
+        let files: Vec<part.Item> = if lay.own { [] } else { [list_csv(mut v, lay, tab, columns, "all")] }
+        if lay.own { } else if room.has_shapes {
             part.actions(mut v, "list", shapes, true)
-            // It stands there from the first drawing, so that nothing moves when the rows come.
-            if room.has_files {
-                let files: Vec<part.Item> = [list_csv(mut v, lay, tab, columns, "all")]
-                part.menu(mut v, "files", t"Files", files, .Files)
+            part.menu(mut v, "files", t"Files", files, .Files)
+        } else {
+            // Where these have no room they stand behind one sign, and the filter beside it. On a phone all that a list can be is there.
+            v.sheet = true
+            if room.has_filter { part.actions(mut v, "list", [one.clone() for one in shapes if one.words.key == t"Filter by".key], true) }
+            let all: Vec<part.Item> = if !v.narrow || named_in(k.fields, "owner").is_none() || v.me.member.is_none() { [] } else { let on = is_mine(v, at, tab); [part.Item { words: t"Mine", act: mine(on), sign: .People, marks: .Any, on }] }
+            for one in shapes { if !room.has_filter || one.words.key != t"Filter by".key { all.push(if one.opens() { one.clone() } else { part.Item { marks: .Any, ..one.clone() } }) } }
+            all.push(part.Item { words: t"Sort by", act: web.nothing(), sign: if at.sort.starts_with("-") { .Down } else { .Up }, body: .Lines, lines: if part.is_open(v, "list", t"Sort by") { sorts_offered(at, lay, tab, k, columns) } else { [] } })
+            for one in files { all.push(one.clone()) }
+            if v.narrow && other {
+                if saves { all.push(part.Item { words: t"Save", act: saved(.Keep { columns: kept.clone() }), sign: .Done, apart: true }) }
+                all.push(part.Item { apart: !saves, ..kept_anew(tab, order) })
             }
+            part.menu(mut v, "list", t"How it is shown", all, .Columns)
+            v.sheet = false
         }
-        // What somebody has made of a list can be kept, and is one of the lists from then on.
-        if keeps && !lay.own { part.actions(mut v, "keep", [part.Item { words: t"Keep this list", act: web.nothing(), sign: .Favorite, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: web.say(ListSaid.Save { name: web.TYPED, everybody: false }) } }], true) }
+        if keeps > 0 {
+            if saves { part.button(mut v, t"Save", saved(.Keep { columns: kept.clone() })) }
+            part.actions(mut v, "keep", [kept_anew(tab, order)], true)
+        }
         if lay.makes is .Some(one) { part.actions(mut v, "new", [one.clone()], !room.has_words, true) } else if makes && !lay.own { part.actions(mut v, "new", [part.Item { words: new, act: web.nothing(), sign: .New, body: begins_with(v, lay, k) }], !room.has_words, true) }
     }
 }
 fn finds(mut v: web.View, at: ListAt, has_field: bool = true) { v.el("div", part.FINDS, [.IsIf("alone", !has_field), .IsIf("on", !has_field && !at.words.is_empty())]) { v => part.field(mut v, t"Search", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words") } }
 /// Whose they are: a press on somebody shows only theirs, and another one all of them again.
-fn owners(mut v: web.View, s: List, at: ListAt, many: u64) {
+fn owners(mut v: web.View, s: List, at: ListAt, tab: Tab, many: u64) {
     v.el("div", OWNERS, [.Role("group"), .Label(t"Owner")]) { v => for i in 0..many {
         let who = s.owners[i].clone()
-        let on = tests_of(at).any({ one => editable_on(one, "owner") && one.equals is .Some(it) && std.json.encode(it).contains("${who.id}") })
+        if v.me.member == .Some(who.id) {
+            let on = is_mine(v, at, tab)
+            v.el("button", OWNER, [.Key("mine"), .Is("mine"), .Attr("type", "button"), .IsIf("on", on), .Aria("pressed", "$on"), .Attr("title", web.or_empty(who.name)), .Press(mine(on))]) { v => { part.face(mut v, "member", who); v.say(t"Mine") } }
+            continue
+        }
+        let on = tests_in(at, tab).any({ one => editable_on(one, "owner") && one.equals is .Some(it) && std.json.encode(it).contains("${who.id}") })
         v.el("button", OWNER, [.Key("${who.id}"), .Attr("type", "button"), .IsIf("on", on), .Aria("pressed", "$on"), .Called(web.or_empty(who.name)), .Attr("title", web.or_empty(who.name)), .Press(if on { web.say(ListSaid.Unonly { field: "owner" }) } else { web.say(ListSaid.Only { index: .None, field: "owner", how: "is", value: .Str { value: "${who.id}" } }) })]) { v => part.face(mut v, "member", who) }
     } }
 }
+/// One's own, which is kept as that and not by name, so that a list that everybody sees shows each what is theirs.
+fn mine(on: bool) -> web.Act { if on { web.say(ListSaid.Unonly { field: "owner" }) } else { web.say(ListSaid.Only { index: .None, field: "owner", how: "is", value: .Str { value: "me" } }) } }
+fn is_mine(v: web.View, at: ListAt, tab: Tab) -> bool { let me = if v.me.member is .Some(id) { "\"$id\"" } else { "" }; tests_in(at, tab).any({ one => is_on(one, "owner") && one.equals is .Some(it) && (std.json.encode(it) == "\"me\"" || std.json.encode(it) == me) }) }
+/// What a list can be sorted by. A press on the one that it is sorted by turns it.
+fn sorts_offered(at: ListAt, lay: Lay, tab: Tab, k: scope.Kind, columns: Vec<part.Column>) -> Vec<part.Item> {
+    let now: str = if !at.sort.is_empty() { at.sort.clone() } else if !tab.order.is_empty() { tab.order.clone() } else { k.label.clone() }
+    let out: Vec<part.Item> = []
+    for one in columns { if one.sorts { let (up, down) = (now == one.key, now == "-${one.key}"); out.push(part.Item { words: one.words.clone(), sign: if up { .Up } else if down { .Down } else { .None }, on: up || down, act: web.go(lay.to(ListAt { sort: if up { "-${one.key}" } else { one.key.clone() }, ..at.clone() })) }) } }
+    out
+}
 const OWNERS: web.Look = web.look("owners", [.Row(.S1), .Keep])
-const OWNER: web.Look = web.look("owner", [.Pad(.S1, .S1), .Round(.Corner), .Hand, .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Ring(.ActInk)])])
+const OWNER: web.Look = web.look("owner", [.Row(.S2), .Pad(.S1, .S1), .Weight(.Firm), .Round(.Corner), .Hand, .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Ring(.ActInk)]), .Is("mine", [.PadSide(.Right, .S3)])])
 const HIDDEN: web.Look = web.look("only-said", [.OnlySaid])
 
 /// Which fields show, by pressing on them, what it is grouped by, and a way to keep it all.
-fn columns_offered(v: web.View, at: ListAt, lay: Lay, k: scope.Kind, columns: Vec<part.Column>) -> Vec<part.Item> {
-    let (out, now) = (Vec.new<part.Item>(), [one.key.clone() for one in columns])
+fn columns_offered(at: ListAt, lay: Lay, k: scope.Kind, names: Vec<str>) -> Vec<part.Item> {
+    // All of the list's, also the one that it is grouped by, which is not drawn meanwhile, or it would be gone from the list when that is saved.
+    let (out, now) = (Vec.new<part.Item>(), names.clone())
     for f in k.fields {
         if f.holds is .Data | .Id || f.name == k.label { continue }
         let on = now.contains(f.name)
@@ -389,7 +444,6 @@ fn columns_offered(v: web.View, at: ListAt, lay: Lay, k: scope.Kind, columns: Ve
         if !on { next.push(f.name.clone()) }
         out.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.go(lay.to(ListAt { columns: std.text.join(next, ","), ..at.clone() })), on, marks: .Any })
     }
-    let _ = v
     out
 }
 /// What it can be grouped by: whatever has few enough values to be headings.
@@ -399,8 +453,8 @@ fn groups_offered(at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) -> Vec<part.Ite
     out
 }
 /// What a list can be filtered by. Each opens what it can be.
-fn tests_offered(s: List, at: ListAt, k: scope.Kind) -> Vec<part.Item> {
-    let tests = tests_of(at)
+fn tests_offered(s: List, at: ListAt, tab: Tab, k: scope.Kind) -> Vec<part.Item> {
+    let tests = tests_in(at, tab)
     let out: Vec<part.Item> = []
     for f in k.fields { if !(f.holds is .Data | .Id | .Secret | .Links | .Any) {
         let which = tests.find_index({ one => editable_on(one, f.name) })
@@ -457,57 +511,99 @@ fn calendar_label(v: web.View, f: scope.Field, original: scope.Where) -> Option<
     }
     .None
 }
-/// What it is filtered by beside the list itself: each says what it is, opens to be another, and goes with a press.
-fn tests_shown(mut v: web.View, s: List, at: ListAt, k: scope.Kind) {
-    let tests = tests_of(at)
+/// What it is filtered by: each says what it is, opens to be another where a press can say that, and goes with one.
+fn tests_shown(mut v: web.View, s: List, at: ListAt, tab: Tab, k: scope.Kind) {
+    let tests = tests_in(at, tab)
     let ids = s.chips.clone()
     if v.open.starts_with("only ") && (try v.open[5..].split_once(" ")).ok() is .Some(pair) && (try std.num.parse_u64(pair.before)).ok() is .Some(id) && !ids.contains(id) {
         let _ = add_chip(mut ids, mut tests, id, pair.after)
     }
     if tests.is_empty() { return }
     v.el("div", TESTS, [.Role("group"), .Label(t"Filter by")]) { v => for i in 0..tests.len() {
-        let id = ids[i]
-        let asked = tests[i]
-        let name = web.or_empty(asked.field)
-        let what = "only $id $name"
-        let field = part.path(v, k.name, name)
-        let dates = field is .Some(it) && it.holds is .Date | .Time
-        let shown: Option<scope.Where> = if dates { date_filter(asked, v.tongue.today()) } else { .Some(asked.clone()) }
-        if field.is_none() || shown.is_none() || !editable_on(asked, name) {
-            v.el("div", part.CHIP, [.Key("other $id")]) { v =>
-                part.button(mut v, t"More conditions", web.say(ListSaid.DropTest { index: id }).and(web.shuts()), kind: .Bare, sign: .Close)
-                if v.open == what && field is .Some(f) && editable_on(asked, name) && shown.is_none() {
-                    tested(mut v, f, asked, id, name)
-                }
-            }
-            continue
-        }
-        let .Some(f) = field else { continue }
-        let .Some(now) = shown else { continue }
-        let label = if dates { calendar_label(v, f, asked) ?? said_test(v, s, f, now) } else { said_test(v, s, f, now) }
+        let (id, asked, name) = (ids[i], tests[i].clone(), web.or_empty(tests[i].field))
+        let (what, field) = ("only $id $name", part.path(v, k.name, name))
+        // Days that are counted from today are days, where they are changed.
+        let now: Option<scope.Where> = if field is .Some(f) && f.holds is .Date | .Time { date_filter(asked, v.tongue.today()) } else { .Some(asked.clone()) }
         v.el("div", part.CHIP, [.Key(what.clone())]) { v =>
-            let open = v.open == what
-            part.button(mut v, label, if open { web.nothing() } else { web.opens(what) }, kind: .Bare, opens: .Some(open))
-            if open { tested(mut v, f, now, id, name) }
+            let (words, open) = (said_whole(mut v, s, k, asked, now), v.open == what)
+            if field is .Some(f) && editable_on(asked, name) {
+                part.button(mut v, words, if open { web.nothing() } else { web.opens(what) }, kind: .Bare, opens: .Some(open))
+                if open { tested(mut v, f, now ?? asked, id, name, asked) }
+            } else { v.el("span", CHIP_SAID, []) { v => v.say(words) } }
             part.button(mut v, t"Take away", web.say(ListSaid.DropTest { index: id }).and(web.shuts()), kind: .Bare, sign: .Close, alone: true)
         }
     } }
 }
-fn said_test(v: web.View, s: List, f: scope.Field, asked: scope.Where) -> web.Words {
+const CHIP_SAID: web.Look = web.look("chip-said", [.PadSide(.Left, .S4), .Weight(.Firm), .Type(.Text), .OneLine])
+/// Any test in words, also one that is not made here, such as that something is not so. `now` has the days that it comes to today.
+fn said_whole(mut v: web.View, s: List, k: scope.Kind, asked: scope.Where, now: Option<scope.Where>) -> web.Words {
+    if asked.words is .Some(text) { return t"With the words: $text" }
+    let not = asked.none is .Some(all) && all.len() == 1 && asked.field.is_none()
+    let one = if not && asked.none is .Some(all) { all[0].clone() } else { asked.clone() }
+    let .Some(f) = part.path(v, k.name, web.or_empty(one.field)) else { return t"More conditions" }
+    let words = v.tongue.word(f.words)
+    if not {
+        let value = if one.equals is .Some(it) { values_said(mut v, s, f, it) } else { one.has.clone() ?? "" }
+        return if value.is_empty() { t"More conditions" } else { t"$words: not $value" }
+    }
+    if span_said(asked) is .Some(span) { return t"$words: ${v.tongue.says(span)}" }
+    calendar_label(v, f, asked) ?? (if now is .Some(it) { said_test(mut v, s, f, it) } else { t"More conditions" })
+}
+fn said_test(mut v: web.View, s: List, f: scope.Field, asked: scope.Where) -> web.Words {
     let words = v.tongue.word(f.words)
     if asked.empty is .Some(yes) { return if yes { t"$words: nothing" } else { t"$words: something" } }
-    if asked.equals is .Some(is_) {
-        let now = std.json.encode(is_)
-        // A link has its name from any row that has the same.
-        let name: str = if f.holds is .Link { s.name_of(f.name, now) } else if f.holds.several() && is_.as_str().is_some() { part.said(v.tongue, f, "[$now]") } else if f.holds is .Choice && now.starts_with("[") { part.said(v.tongue, scope.Field { holds: .Choices, ..f.clone() }, now) } else { part.said(v.tongue, f, now) }
-        return t"$words: $name"
-    }
+    if asked.equals is .Some(it) { let name = values_said(mut v, s, f, it); return t"$words: $name" }
+    if asked.differs is .Some(it) { let name = values_said(mut v, s, f, it); return t"$words: not $name" }
     if asked.has is .Some(text) { return t"$words: $text" }
     let (from, to) = (if asked.from is .Some(it) { part.said(v.tongue, if f.holds is .Time { scope.Field { holds: .Date, ..f.clone() } } else { f.clone() }, std.json.encode(it)) } else { "" }, if until(asked) is .Some(it) { part.said(v.tongue, scope.Field { holds: .Date, ..f.clone() }, std.json.encode(it)) } else { "" })
     if !from.is_empty() && !to.is_empty() { return t"$words: $from to $to" }
     if !from.is_empty() { return t"$words: from $from" }
     if !to.is_empty() { return t"$words: until $to" }
     web.Words { key: f.words.clone() }
+}
+/// A value or several, by their names. That of a link is taken from any row that has the same, and asked for when none has.
+fn values_said(mut v: web.View, s: List, f: scope.Field, value: std.json.Value) -> str {
+    let raw = std.json.encode(value)
+    if f.name == "kind" && v.kind(value.as_str() ?? "") is .Some(k) { return v.tongue.word(k.words) }
+    if !(f.holds is .Link | .Any) { return part.said(v.tongue, if f.holds is .Choice && raw.starts_with("[") { scope.Field { holds: .Choices, ..f.clone() } } else { f.clone() }, if f.holds.several() && value.as_str().is_some() { "[$raw]" } else { raw }) }
+    let ids: Vec<str> = if raw.starts_with("[") { (try std.json.decode<Vec<str>>(raw)).ok() ?? [] } else { [value.as_str() ?? ""] }
+    let out: Vec<str> = []
+    for id in ids {
+        let name = if id == "me" { v.tongue.says(t"me") } else { s.name_of(f.name, std.json.encode(id)) }
+        if name.is_empty() && f.links is .Some(to) && (try scope.Id.parse(id)).ok() is .Some(it) && v.kind(to) is .Some(k) {
+            let label = k.label.clone()
+            if v.looks<scope.Find, MatchingNames>("find", scope.Find { kind: to.clone(), fields: .Some([label.clone()]), fits: .Some(web.is("id", it)), limit: .Some(1) }).1 is .Some(all) && !all.rows.is_empty() { name = (try std.json.decode<str>(all.rows[0].field(label))).ok() ?? "" }
+        }
+        out.push(name)
+    }
+    std.text.join(out, ", ")
+}
+/// What is counted from the day that somebody looks, as one says it: `today-29d` until `today+1d` is the last 30 days.
+fn span_said(asked: scope.Where) -> Option<web.Words> {
+    if asked.to.is_some() { return .None }
+    let (from, before) = (if asked.from is .Some(it) { it.as_str() ?? "" } else { "" }, if asked.before is .Some(it) { it.as_str() ?? "" } else { "" })
+    if from.is_empty() && before == "today" { return .Some(t"in the past") }
+    if before.is_empty() && from is "now" | "today+1d" { return .Some(t"to come") }
+    for p in periods() { if p.from == from && p.before == before { return .Some(p.name.clone()) } }
+    let (a, b) = (counted_by(from)?, counted_by(before)?)
+    if a.start != b.start || a.unit != b.unit && a.many != 0 && b.many != 0 { return .None }
+    let (each, unit) = (if a.start == "quarter" { 3i64 } else { 1 }, if a.start == "quarter" { "q" } else if a.many != 0 { a.unit } else { b.unit })
+    // Those with this day among them, or this week, end at the next one.
+    let back = if b.many == each { (b.many - a.many) / each } else if b.many == 0 { 0 - a.many / each } else { 0 }
+    if back > 0 { return .Some(match unit { "w" => t"last $back [week|weeks]", "m" => t"last $back [month|months]", "q" => t"last $back [quarter|quarters]", "y" => t"last $back [year|years]", _ => t"last $back [day|days]" }) }
+    let on = if a.many is 0 { b.many / each } else if a.many == each { (b.many - a.many) / each } else { 0 }
+    if on > 0 { .Some(match unit { "w" => t"next $on [week|weeks]", "m" => t"next $on [month|months]", "q" => t"next $on [quarter|quarters]", "y" => t"next $on [year|years]", _ => t"next $on [day|days]" }) } else { .None }
+}
+struct Counted { start: str, many: i64, unit: str }
+/// `month-2m` is two months before the first of this one, and `-30d` counts from today.
+fn counted_by(text: str) -> Option<Counted> {
+    let at = text.len()
+    for i in 0..text.len() { if text.byte(i) is '+' | '-' { at = i; break } }
+    let start: str = if at == 0 { "today" } else { text[..at].clone() }
+    if !(start is "today" | "week" | "month" | "quarter" | "year") { return .None }
+    if at + 3 > text.len() { return if at == text.len() { .Some(Counted { start, many: 0, unit: "" }) } else { .None } }
+    let much = std.num.parse_i64(text[at + 1..text.len() - 1]) ?? return .None
+    .Some(Counted { start, many: if text.byte(at) == '-' { 0 - much } else { much }, unit: text[text.len() - 1..].clone() })
 }
 /// The last day of a test, also when it is said as the one that it is before.
 fn until(asked: scope.Where) -> Option<std.json.Value> { if asked.before is .Some(it) { .Some(.Str { value: day_after(it, -1) }) } else if asked.to is .Some(it) { .Some(it.clone()) } else { .None } }
@@ -516,14 +612,20 @@ fn List.name_of(s: List, field: str, id: str) -> str {
     for i in 0..s.rows.len() { let now = s.rows.row(i).field(field); if now.contains(id) && (try std.json.decode<web.Link>(now)).ok() is .Some(to) { return web.or_empty(to.name) } }
     ""
 }
+/// The stretches of days that are asked for most.
+fn spans() -> Vec<Period> {
+    let out = [p.clone() for p in periods() if p.key is "today" | "this_week" | "this_month" | "this_quarter" | "this_year" | "last_30_days"]
+    out.push(Period { key: "next_30_days", name: t"Next 30 days", from: "today", before: "today+30d" })
+    out
+}
 /// What a field can be asked to be.
-fn tested(mut v: web.View, f: scope.Field, asked: scope.Where, index: u64, field: str) {
+fn tested(mut v: web.View, f: scope.Field, asked: scope.Where, index: u64, field: str, original: scope.Where) {
     let words = web.Words { key: f.words.clone() }
     let now = if asked.equals is .Some(it) { std.json.encode(it) } else if asked.has is .Some(text) { std.json.encode(text) } else { "null" }
     match f.holds {
         .Choice | .Choices => part.changes(mut v, scope.Field { holds: .Choices, needed: false, ..f.clone() }, if now.starts_with("\"") { "[$now]" } else { now }, only(index, field, "is"), words),
         .Link | .Flag => part.changes(mut v, f, now, only(index, field, "is"), words),
-        .Date | .Time => part.between(mut v, words, if asked.from is .Some(it) && it.as_str() is .Some(text) && part.boundary(text, v.tongue.today()) is .Some(day) { std.json.encode(std.time.format_date(day)) } else { "null" }, if until(asked) is .Some(it) { std.json.encode(it) } else { "null" }, only(index, field, "from"), only(index, field, "to")),
+        .Date | .Time => part.between(mut v, words, if asked.from is .Some(it) && it.as_str() is .Some(text) && part.boundary(text, v.tongue.today()) is .Some(day) { std.json.encode(std.time.format_date(day)) } else { "null" }, if until(asked) is .Some(it) { std.json.encode(it) } else { "null" }, only(index, field, "from"), only(index, field, "to"), [part.Item { words: p.name.clone(), act: web.say(ListSaid.Span { index, field: field.clone(), from: p.from.clone(), before: p.before.clone() }), on: original.from is .Some(it) && it.as_str() == .Some(p.from.clone()) && original.before is .Some(end) && end.as_str() == .Some(p.before.clone()) } for p in spans()]),
         .Number | .Money => part.changes(mut v, scope.Field.plain(f.name, f.words, .Number), if asked.from is .Some(it) { std.json.encode(it) } else { "null" }, only(index, field, "from"), words),
         _ => part.changes(mut v, scope.Field.plain(f.name, f.words, .Text), now, only(index, field, if asked.equals.is_some() { "is" } else { "has" }), words),
     }
