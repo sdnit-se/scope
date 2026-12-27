@@ -68,10 +68,22 @@ pub struct Slot {
     pub value: str, pub kept: str = "", pub turn: u64 = 0, pub stays: bool = false,
     /// What a part has been told since it was drawn.
     @std.Json(omit_empty) pub heard: Vec<str> = [],
+    /// Texts that have been sent from it and are not known to have arrived, and why the last one came back.
+    @std.Json(omit_empty) pub sent: Vec<Sent> = [], @std.Json(omit_empty) pub sorry: str = "",
 }
 
 pub const SPARE: u64 = 2
 pub const SCROLLS: u64 = 12
+@derive(std.Json)
+pub struct Sent { pub call: str, pub text: str }
+/// All that lies in it, as it is kept in the browser: what was sent and may not have arrived comes before what is written now.
+pub fn Slot.all(s: Slot) -> str {
+    if s.sent.is_empty() { return s.value.clone() }
+    let texts = [one.text.clone() for one in s.sent]
+    texts.push(std.json.decode<str>(s.value) ?? "")
+    std.json.encode(std.text.join([one.clone() for one in texts if !one.is_empty()], "\n\n"))
+}
+
 /// How far something has been scrolled and how high it is.
 @derive(Copy, Eq, std.Json)
 pub struct Scrolled { pub top: f64 = 0.0, pub high: f64 = 900.0 }
@@ -92,8 +104,8 @@ pub struct View {
     pub known: Map<str, u64> = Map.new(),
     pub css: str = "",
     pub turn: u64 = 0,
-    /// What is kept and has become something else while this was drawn, and what it was.
-    pub changed: Vec<(u64, str)> = [],
+    /// What is kept and has become something else while this was drawn.
+    pub changed: Vec<u64> = [],
     /// How many rows are drawn beyond those that are seen: some while somebody scrolls, and hardly any otherwise, since each costs as much as one that is seen.
     pub spare: u64 = SPARE,
     /// In a test: whatever `.Is` says has to be in the look.
@@ -280,7 +292,16 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         .Enter(act) => v.hears(node, .Enter, act, mut hears, "enter"),
         .Leave(act) => v.hears(node, .Leave, act, mut hears, "leave"),
         .Menu(act) => v.hears(node, .Menu, act, mut hears, "menu"),
-        .Keys(keys, act) => v.hears(node, .Keys, act, mut hears, "keys:${keys.replace(" ", ",")}", keys),
+        .Keys(keys, act) => {
+            // In a field the keys of writing are the field's, unless it is the field itself that asks for them. The browser takes back letters, and this never something that was saved.
+            let writing: Vec<str> = []
+            let others: Vec<str> = []
+            for one in keys.split(" ") { if is_of_writing(one) { writing.push(one.clone()) } else { others.push(one.clone()) } }
+            let said: str = ""
+            if !others.is_empty() { said.push("keys:${std.text.join(others, ",")}") }
+            if !writing.is_empty() { said.push("${if said.is_empty() { "" } else { " " }}writing:${std.text.join(writing, ",")}") }
+            v.hears(node, .Keys, act, mut hears, said, keys)
+        },
         .Popup(act) => {
             v.attr("popover", "auto")
             v.hears(node, .Shut, act, mut hears, "shut")
@@ -327,6 +348,8 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
     }
 }
 
+fn is_of_writing(key: str) -> bool { key is "Mod+z" | "Mod+Shift+z" | "Mod+y" | "Mod+a" | "Mod+c" | "Mod+x" | "Mod+v" | "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Home" | "End" | "Delete" | "Backspace" | "Space" | "Letter" }
+
 /// A state of its own for the part that is being drawn. It is asked for inside the element that the part is.
 pub fn View.own<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
     let sort = mixed(5, name) | 1
@@ -345,17 +368,17 @@ pub fn View.part<T: On<M> + std.Json, M: std.Json>(mut v: View, name: str, kept:
     for what in slot.heard { if (try std.json.decode<M>(what)).ok() is .Some(said) { own.now.on(said) } }
     let value = std.json.encode(own.now)
     v.slots.insert(own.slot, Slot { value, heard: [], ..slot.clone() })
-    if !slot.kept.is_empty() { v.changed.push((own.slot, slot.value.clone())) }
+    if !slot.kept.is_empty() { v.changed.push(own.slot) }
     own
 }
 
 priv fn View.slot<T: std.Json>(mut v: View, slot: u64, kept: str, move first: T) -> Own<T> {
     let turn = v.turn
     if v.slots.get_view(slot) is .Some(known) {
-        let now = (try std.json.decode<T>(known.value)).ok()
+        let (now, sorry) = ((try std.json.decode<T>(known.value)).ok(), known.sorry.clone())
         let same = Slot { kept: kept.clone(), turn, ..known.to_owned() }
         v.slots.insert(slot, same)
-        return Own { now: now ?? first, slot }
+        return Own { now: now ?? first, slot, sorry }
     }
     v.slots.insert(slot, Slot { value: std.json.encode(first), kept: kept.clone(), turn })
     Own { now: first, slot }

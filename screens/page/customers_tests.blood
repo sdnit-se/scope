@@ -28,16 +28,17 @@ test "the list is filtered at every letter, and sorted by a press on a heading" 
     assert p.address() == "/customers?sort=-latest" && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
 }
 
-test "columns are moved and widened where they stand, that is kept, and one step takes it back" {
+test "columns are moved and widened where they stand, and that is kept" {
     let p = opens("/customers")
     assert in_order(p, ["Name", "Relation", "Owner", "City"])
     p.drops("City", "customer")
     assert in_order(p, ["Name", "City", "Relation", "Owner"]) && (p.kept.lookup("customers.columns") ?? "").contains("\"name\",\"city\",\"customer\"")
     p.widens("Width of Name", 320)
     assert (p.kept.lookup("customers.columns") ?? "").contains("\"name\":320")
+    // It is no change of what is saved, so it is not in the way of one that is taken back.
+    let sent = p.sent.len()
     p.hits("Mod+z")
-    p.hits("Mod+z")
-    assert in_order(p, ["Name", "Relation", "Owner", "City"])
+    assert p.sent.len() == sent && in_order(p, ["Name", "City", "Relation", "Owner"])
 }
 
 test "a company opens beside the list, with its notes, and has an address" {
@@ -72,7 +73,7 @@ test "a note is there as soon as it is written, on the day that was picked, and 
     p.press("When: Today")
     p.press("22 Dec")
     p.press("Write")
-    assert in_order(p, ["They want an offer", "22 Dec", "Called them"]) && p.kept.lookup("note $B") == .Some("\"\"")
+    assert in_order(p, ["They want an offer", "22 Dec", "Called them"]) && p.holds("Write a note") == ""
     let sent = p.sent[p.sent.len() - 1]
     assert sent.contains("\"happened\":\"2026-12-22T12:00:00.000000Z\"") && sent.contains("\"kind\":\"about\"") && sent.contains("\"target\":\"$B\"") && !sent.contains("\"title\"")
 }
@@ -99,4 +100,77 @@ test "somebody opens beside the list" {
     assert p.address() == "/people/$A" && in_order(p, ["CEO", "kim@example.test"])
     p.hits("Escape")
     assert p.address() == "/people"
+}
+
+// ── What two readers found on 27 December 2026. Each of these lost what somebody had written, or saved it in the wrong place ──
+
+test "what is half typed on one company is not there on another" {
+    let p = opens("/customers/$A")
+    p.press("Stenvik Energi")
+    p.types("Name of the company", "Stenv half")
+    p.happens(web.Happened { what: "back", text: "/customers/$A" })
+    assert p.holds("Name of the company") == "Öberg Data" && !p.sent[p.sent.len() - 1].contains("half")
+}
+
+test "what was written is kept until the server has it, and stands there again when it has not" {
+    let p = opens("/customers/$B")
+    p.types("Write a note", "A long note")
+    p.press("Write")
+    // The field is free for the next one, and this browser still has the words.
+    assert p.holds("Write a note") == "" && (p.kept.lookup("note $B") ?? "").contains("A long note")
+    p.refuses("Sign in again.")
+    p.settles()
+    assert p.holds("Write a note") == "A long note" && p.shows("Sign in again.")
+    p.press("Write")
+    p.settles()
+    assert p.holds("Write a note") == "" && p.kept.lookup("note $B") == .Some("\"\"")
+    // What was begun meanwhile is not written over by what comes back.
+    p.types("Write a note", "The first")
+    p.press("Write")
+    p.types("Write a note", "The second")
+    p.refuses("Not now.")
+    p.settles()
+    assert p.holds("Write a note") == "The first\n\nThe second"
+}
+
+test "a key that takes back letters is the field's" {
+    let p = opens("/customers/$B")
+    p.press("More")
+    p.press("Throw away")
+    p.settles()
+    let sent = p.sent.len()
+    p.hits_in("Filter", "Mod+z")
+    assert p.sent.len() == sent
+    p.hits("Mod+z")
+    assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
+}
+
+test "a notice takes back what it speaks of, once" {
+    let p = opens("/customers/$B")
+    p.types("Name of the company", "Stenvik Kraft")
+    p.keys("Name of the company", "Enter")
+    p.settles()
+    let call: str = ""
+    for one in p.sent { if one.contains("\"set\":{\"name\":\"Stenvik Kraft\"}") { call = one[7..43].clone() } }
+    p.types("Write a note", "x")
+    p.press("Close")
+    p.press("Undo")
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}") && !p.shows("Renamed.")
+    p.settles()
+    let sent = p.sent.len()
+    p.hits("Mod+z")
+    // It has been taken back already, and there was nothing before it.
+    assert p.sent.len() == sent
+}
+
+test "one company's notes never stand under another's name, and why there are none is said" {
+    let p = opens("/customers/$B")
+    assert p.shows("Called them")
+    p.press("Öberg Data")
+    assert !p.shows("Called them")
+    for _ in 0..3u64 {
+        p.loses()
+        p.waits(2_000)
+    }
+    assert !p.shows("Called them") && p.shows("Scope cannot be reached. Try again.") && !p.shows("Nothing has been written here yet.")
 }

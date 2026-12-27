@@ -176,6 +176,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         },
         _ => (),
     }
+    a.hears_ends()
     let out = a.draws(site)
     // What comes from elsewhere between two letters makes no step of its own.
     if w.what == "type" { a.typed = true } else if w.what is "press" | "keys" | "go" | "back" | "say" { a.typed = false }
@@ -213,7 +214,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 let (state, at) = (a.state, a.at.clone())
                 a.at = on(state, at, what, mut a.d).clone()
             },
-            .Own { slot, value } => a.sets(slot, value),
+            .Own { slot, value } => a.puts(slot, value),
             .Tell { slot, what } => { if a.v.slots.lookup(slot) is .Some(s) {
                 s.heard.push(what.clone())
                 a.v.slots.insert(slot, s)
@@ -227,28 +228,53 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             },
             .Copy(text) => a.out.push(.Copy { text: text.clone() }),
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
-            .Undo => {
-                match (try a.d.past.pop()).ok() {
-                    .Some(.Call(id)) => a.d.takes_back(id),
-                    .Some(.Kept { slot, value }) => a.puts(slot, value),
-                    .None => (),
-                }
-            },
+            .Undo => { if a.d.past.len() > 0 { let last = a.d.past[a.d.past.len() - 1].clone(); a.d.takes_back(last) } },
+            .TakeBack(call) => a.d.takes_back(call),
+            .Sends { slot } => a.lends_text(slot),
         }
     }
     let more = std.mem.take(mut a.d.steps)
     for one in more { match one { .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone() } }
 }
 
-/// What is kept can be taken back like anything else.
-priv fn App.sets(mut a: App, slot: u64, value: str) {
-    if a.v.slots.get_view(slot) is .Some(s) && !s.kept.is_empty() && s.value != value { a.d.past.push(.Kept { slot, value: s.value.clone() }) }
-    a.puts(slot, value)
-}
 priv fn App.puts(mut a: App, slot: u64, value: str) {
-    let kept: str = if a.v.slots.get_view(slot) is .Some(s) { s.kept.clone() } else { "" }
-    if !kept.is_empty() { a.out.push(.Keep { name: kept.clone(), value: value.clone() }) }
-    a.v.slots.insert(slot, Slot { value: value.clone(), kept, turn: a.v.turn })
+    let s = a.v.slots.lookup(slot) ?? Slot { value: "" }
+    s.value = value.clone()
+    s.sorry = ""
+    s.turn = a.v.turn
+    a.keeps(slot, s)
+}
+priv fn App.keeps(mut a: App, slot: u64, move s: Slot) {
+    if !s.kept.is_empty() { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) }
+    a.v.slots.insert(slot, s)
+}
+/// The text goes with the call that has just been made. When none was, it stays.
+priv fn App.lends_text(mut a: App, slot: u64) {
+    let call: str = ""
+    for f in a.d.flights { if f.turn == a.d.turn && f.asks.is_empty() { call = f.id.clone() } }
+    let .Some(s) = a.v.slots.lookup(slot) else { return }
+    if call.is_empty() { return }
+    s.sent.push(Sent { call, text: std.json.decode<str>(s.value) ?? "" })
+    s.value = "\"\""
+    a.keeps(slot, s)
+}
+/// Whatever was sent with a call that has ended is forgotten now, or stands where it was written again.
+priv fn App.hears_ends(mut a: App) {
+    for end in std.mem.take(mut a.d.ends) {
+        let slots: Vec<u64> = []
+        a.v.slots.for_each({ id, s => if s.sent.any({ one => one.call == end.call }) { slots.push(id) } })
+        for slot in slots {
+            let .Some(s) = a.v.slots.lookup(slot) else { continue }
+            if !end.refusal.is_empty() {
+                let (back, rest): (Vec<Sent>, Vec<Sent>) = ([], [])
+                for one in s.sent { if one.call == end.call { back.push(one.clone()) } else { rest.push(one.clone()) } }
+                s.value = Slot { sent: back, ..s.clone() }.all()
+                s.sent = rest
+                s.sorry = end.refusal.clone()
+            } else { s.sent.retain({ one => one.call != end.call }) }
+            a.keeps(slot, s)
+        }
+    }
 }
 
 /// What everything rests on: which kinds and fields there are, and who sits here.
@@ -283,10 +309,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     around(Around { page: site.pages[a.page].name.clone(), address: now.clone(), notices: a.d.notices.clone(), is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
     a.v.into_hole()
     view(a.state, a.at, mut a.v)
-    for one in std.mem.take(mut a.v.changed) {
-        a.d.past.push(.Kept { slot: one.0, value: one.1.clone() })
-        if a.v.slots.get_view(one.0) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.value.clone() }) }
-    }
+    for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.value.clone() }) } }
     a.lends()
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     let p = Patch { out: std.bytes.Bytes.new(), made: a.made, focus: a.has_focus }

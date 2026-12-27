@@ -163,7 +163,7 @@ priv fn Trial.the(t: Trial, how: str, name: str) -> u32 needs { std.test.Asserts
     for i in 0..t.app.drawn.nodes.len() {
         let node = i.to_u32()
         let hears = t.app.drawn.attr(node, "on") ?? ""
-        if !hears.contains(how) && !(how == "press" && t.app.drawn.attr(node, "href") is .Some(_)) { continue }
+        if !hears.contains(how) && !(how == "keys" && hears.contains("writing:")) && !(how == "press" && t.app.drawn.attr(node, "href") is .Some(_)) { continue }
         let called = t.called(node)
         if called == name { return node }
         there.push(called)
@@ -188,6 +188,24 @@ pub fn Trial.leaves(mut t: Trial, name: str, text: str) needs { std.test.Asserts
 pub fn Trial.keys(mut t: Trial, name: str, key: str, text: str = "") needs { std.test.Asserts } {
     let node = t.the("keys", name)
     t.tells("keys", node, text, key)
+}
+/// What stands in a field.
+pub fn Trial.holds(t: Trial, name: str) -> str {
+    for i in 0..t.app.drawn.nodes.len() { let node = i.to_u32(); if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(node) == name { return t.app.drawn.attr(node, "value") ?? "" } }
+    "there is no $name"
+}
+/// A key that is hit while somebody writes in a field. The first around it that listens hears it, if the field leaves it to others.
+pub fn Trial.hits_in(mut t: Trial, name: str, key: str) {
+    let at = NONE
+    for i in 0..t.app.drawn.nodes.len() { if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(i.to_u32()) == name { at = i.to_u32() } }
+    while at != NONE {
+        let (hears, mine) = (t.app.drawn.attr(at, "on") ?? "", t.app.drawn.nodes[at].tag is "input" | "textarea")
+        for part in hears.split(" ") { if (try part.split_once(":")).ok() is .Some(two) && two.after.split(",").contains(key) && (mine || two.before == "keys") {
+            t.tells("keys", at, "", key)
+            return
+        } }
+        at = t.app.drawn.nodes[at].parent
+    }
 }
 /// A key that is hit wherever the keyboard is, for whatever on the page hears it.
 pub fn Trial.hits(mut t: Trial, key: str) {

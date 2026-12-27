@@ -23,6 +23,7 @@ fn tag_shown(mut v: web.View) { tag(mut v, t"Late", .Bad) }
 - **`t"..."` is words of ours**, and `v.say` says them. A name from the database is a `str`, for `v.text`. One does not pass for the other. `t"$n [note|notes] by $day"` knows numbers, days, moments and sums. The Swedish stands in `sv.txt`, and a test says what lacks it.
 - **A state of its own** is `let open = v.own("open", false)`, asked for inside the part's element. `open.now` is what it is, `open.set(true)` something to give to a button. `v.kept("name", ..)` stays in the browser. One that is more than set, such as columns, has an `on` and is asked for with `v.part` (`part/table.blood`).
 - **What a button does is a value**: `web.say(Msg.Open { id })`, `web.go(address)`, `open.set(false).and(..)`. What is typed, picked or dropped comes where `web.TYPED` stands: `web.say(Msg.Rename { id, name: web.TYPED })`.
+- **What somebody writes is never lost.** A text is sent with `web.sends(draft, web.say(..))`: the field is free at once, this browser keeps the words until the server has them, and they stand there again with the reason when it says no. What is typed belongs to a record, so `part.panel` and `part.renamed` want its id. In a field Ctrl+Z is the field's.
 - **Dragging, widening and menus** are set on an element (`web.drags`, `web.widens`, `.Menu`), and work by mouse, finger and keyboard.
 - Whatever takes a body is `@inline`, and calls it in one place.
 - `tag_shown` puts it on the page `/parts`, by day and by night, at rest, under the pointer, pressed and with the keyboard.
@@ -34,7 +35,7 @@ A file in `page/` and a line in `main.blood`. `page/people.blood` is a small one
 - **a row** for each kind, `@derive(std.Json, web.Row)`, whose fields are what the server is asked for and are called what they are there;
 - **an address**, a struct of texts. `open` stands in the path, the others behind the question mark, and back and forward work by themselves;
 - **a state**, and an enum of **what is said** in it, whose fields have names, since an agent says the same;
-- **`asks`, `on` and `view`.** `d.find(mut s.companies, scope.Find { .. })` in `asks` is all it takes: what comes is kept true. `d.change([web.set("company", id, [web.put("name", name).from(was)])], t"Renamed.")` in `on` shows at once, says so with a way back, and goes back with the server's sentence when it is refused.
+- **`asks`, `on` and `view`.** `d.find(mut s.companies, scope.Find { .. })` in `asks` is all it takes: what comes is kept true. `part.each` and `part.table` draw it, and ask what to say while there is none. Rows go at once when the question is about another record. `d.change([web.set("company", id, [web.put("name", name).from(was)])], t"Renamed.")` in `on` shows at once, says so with a way back, and goes back with the server's sentence when it is refused.
 
 ## A test
 

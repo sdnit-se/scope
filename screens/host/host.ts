@@ -162,7 +162,7 @@ const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {},
     if (row && node.contains(row) && row !== node) more = { text: (what === 'enter' ? row.dataset.at : row.dataset.key)! }
     else if (node.dataset.list !== undefined) return false
   }
-  if (node) tell({ what, node: numbers.get(node)!, ...(key !== undefined && { key }), ...more })
+  if (node) tell({ what: what === 'writing' ? 'keys' : what, node: numbers.get(node)!, ...(key !== undefined && { key }), ...more })
   return !!node
 }
 /** What stands in a field, or which row it is. */
@@ -202,17 +202,18 @@ root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { 
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
 const in_field = (event: Event) => (event.target as Element).matches('input,textarea,select')
-root.addEventListener('paste', (event) => { const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'keys', { text }, 'Letter')) event.preventDefault() })
+root.addEventListener('paste', (event) => { const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
 root.addEventListener('keydown', (event) => {
   if (event.isComposing) return
   const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
   // Escape closes what lies on top first, which the browser does, and Enter on a button in a row is the button's.
   if (key === 'Escape' && document.querySelector(':popover-open')) return
-  if (near(event.target, 'keys', key)?.dataset.list !== undefined && in_field(event)) return
   if ((key === 'Enter' || key === 'Space') && (event.target as Element).matches('button,a[href]') && near(event.target, 'keys', key) !== event.target) return
   if (hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
+  // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
+  if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
   // A letter on something that can be written in begins it, and so does what is pasted there.
-  if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !in_field(event) && hears_it(event, 'keys', { text: event.key }, 'Letter')) event.preventDefault()
+  if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) event.preventDefault()
 })
 let scrolls = new Set<HTMLElement>()
 const measured = (node: HTMLElement) => tell({ what: 'scroll', node: numbers.get(node)!, top: node.scrollTop, high: node.clientHeight })
@@ -222,7 +223,8 @@ root.addEventListener('scroll', (event) => {
   scrolls.add(node); requestAnimationFrame(() => { scrolls.delete(node); if (node.isConnected) measured(node) })
 }, { capture: true, passive: true })
 addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
-addEventListener('popstate', () => tell({ what: 'back', text: location.pathname + location.search }))
+// Whoever goes back leaves the field first, and what stands in it is saved where it was written.
+addEventListener('popstate', () => { (document.activeElement as HTMLElement | null)?.blur(); tell({ what: 'back', text: location.pathname + location.search }) })
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
 
 // ── Beginning, and beginning again with a new version ──
