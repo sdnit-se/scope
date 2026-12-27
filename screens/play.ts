@@ -667,7 +667,7 @@ const ids = async () => {
       const { exports } = (await WebAssembly.instantiateStreaming(fetch(file), {})).instance, it = exports as any, about = '0a0b0c0d-1122-4334-a556-677889900112'
       const lent = (what: object) => { const raw = new TextEncoder().encode(JSON.stringify(what)), at = it.blood_alloc(raw.length, 16) >>> 0; new Uint8Array(it.memory.buffer, at, raw.length).set(raw); return [at, raw.length] }
       it.__wasm_call_ctors?.()
-      const app = it.screens_begin(...lent({ address: '/customers', dice: { one: 1234567, two: 7654321 } }), 1), seen = new Map<string, number>(), wrong: string[] = []
+      const app = it.screens_begin(...lent({ address: '/customers', dice: { one: 1234567, two: 7654321 } }), 1, 0, 0), seen = new Map<string, number>(), wrong: string[] = []
       const tell = (what: object, body: object) => {
         const size = it.screens_happened(app, ...lent({ now: 1, ...what }), ...lent(body)), out = it.blood_alloc(size, 16) >>> 0
         it.screens_said(app, out, size); const text = new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size)); it.blood_free(out, size)
