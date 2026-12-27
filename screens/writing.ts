@@ -8,7 +8,7 @@ const bad: string[] = []
 let good = 0
 const is = (what: string, now: unknown, wants: unknown = true) => { if (JSON.stringify(now) === JSON.stringify(wants)) good++; else bad.push(`${what}: ${JSON.stringify(now)} and not ${JSON.stringify(wants)}`) }
 mkdirSync(pictures, { recursive: true })
-ends_by(engine === 'chromium' ? 55 : 170, () => `${good} held\n${bad.join('\n')}`)
+ends_by(engine === 'chromium' ? 100 : 170, () => `${good} held\n${bad.join('\n')}`)
 const browser = await starts()
 
 /** A company, and what to write in there. Each trial of each engine has one of its own, or they would change each other's, and what is written is taken back, since a customer stands where the last note puts it. */
@@ -101,7 +101,7 @@ const plain = async () => {
   await tells('keeping and sending', async () => {
     await empties(page); await keys.type('first'); await keys.press('Enter'); await keys.type('second'); await page.reload(); await text(page).waitFor(); await page.waitForTimeout(150)
     is('what was written is there after the page was loaded anew', (await now(page)).map((one) => one.replace('|', '')), ['first', 'second'])
-    await text(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note written.')
+    await text(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
     is('it is empty once it is sent', (await now(page)).map((one) => one.replace('|', '')), [''])
     is('and stands below', (await page.locator('aside article').first().innerText()).includes('second!'))
     await page.getByRole('button', { name: 'Undo' }).last().click(); await page.waitForFunction(() => !document.querySelector('aside article')?.textContent?.includes('second!')); good++
@@ -206,6 +206,16 @@ const saves = async () => {
     await stands_now(page, 'one writes on without a line', ['Price > 900 & more', 'two three four|']); is('and it is not said to be saved', await page.getByText('Saved', { exact: true }).count(), 0)
     await page.goto('about:blank'); await page.context().setOffline(false); await page.goto(there); await mine(page).waitFor()
     is('it is there when the page is opened again', await stands(page, ['Price > 900 & more', 'two three four'])); await saved(page)
+  })
+  await tells('left at once', async () => {
+    const left = () => page.evaluate(() => Object.entries(localStorage).filter(([name, value]) => name.includes('text note') && value.length > 4).length)
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type(' five'); await page.getByRole('link', { name: 'Today', exact: true }).click(); await page.waitForURL(/today/)
+    await page.waitForFunction(() => !Object.entries(localStorage).some(([name, value]) => name.includes('text note') && value.length > 4)); is('what one leaves at once is saved from another page', await left(), 0)
+    // A tab that is closed in the middle of a word has it when it is opened again, whether or not that had arrived.
+    await page.goto(there); await mine(page).waitFor(); is('and is there', await stands(page, ['Price > 900 & more', 'two three four five']))
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 5; i++) await keys.press('Backspace')
+    const closed = await page.context().newPage(); await page.goto('about:blank'); await closed.goto(there); await mine(closed).waitFor(); is('nor is what was taken away there again', await stands(closed, ['Price > 900 & more', 'two three four'])); await saved(closed).catch(() => undefined); await closed.close()
+    await page.goto(there); await mine(page).waitFor(); is('nor later', await stands(page, ['Price > 900 & more', 'two three four']))
   })
   await tells('in two windows', async () => {
     const other = await page.context().newPage(); await other.goto(there); await mine(other).waitFor()

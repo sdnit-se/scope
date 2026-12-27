@@ -5,6 +5,8 @@ namespace part
 pub struct Setting { pub words: web.Words, pub to: str, pub sign: Sign, pub needs: str = "", pub finds: Vec<Finds> = [] }
 /// One thing that is set, in the words of somebody who looks for it, and what it is called in the address.
 pub struct Finds { pub words: web.Words, pub at: str, pub needs: str = "" }
+/// On a list what is looked for is done with one of its rows, so it leads to the list, or to what makes a new one.
+pub fn Finds.to_from(it: Finds, one: Setting) -> str { if it.at.is_empty() { one.to.clone() } else if one.to.starts_with("/settings") || one.to == "/bookkeeping" { "${one.to}?at=${web.encoded(it.at)}" } else if it.at == "invite" { "${one.to}/new" } else { one.to.clone() } }
 pub struct Settings { pub head: web.Words, pub all: Vec<Setting> }
 
 pub fn settings() -> Vec<Settings> {
@@ -15,7 +17,10 @@ pub fn settings() -> Vec<Settings> {
         ] },
         Settings { head: t"Company", all: [
             Setting { words: t"About the company", to: "/settings/company", sign: .Customers, needs: "setting change", finds: [Finds { words: t"Name of the company", at: "company" }, Finds { words: t"Time zone of the company", at: "zone" }, Finds { words: t"Country, for phone numbers", at: "country" }, Finds { words: t"Privacy policy", at: "privacy" }, Finds { words: t"How long applications are kept", at: "recruitment.months" }] },
-            Setting { words: t"Connections", to: "/settings/connections", sign: .Link, needs: "setting change", finds: [Finds { words: t"Mail server and sender", at: "mail" }, Finds { words: t"Shared mailboxes and Resend", at: "resend" }, Finds { words: t"Bookkeeping, Kleer", at: "kleer" }, Finds { words: t"Gmail for colleagues", at: "gmail.client" }] },
+            Setting { words: t"Colleagues", to: "/colleagues", sign: .People, needs: "member see", finds: [Finds { words: t"Invite somebody", at: "invite", needs: "invitation make" }, Finds { words: t"Give somebody a role", at: "role", needs: "holds make" }, Finds { words: t"Somebody leaves", at: "leave", needs: "member change" }] },
+            Setting { words: t"Roles", to: "/roles", sign: .Key, needs: "rights change", finds: [Finds { words: t"What a role may see and do", at: "rights" }] },
+            Setting { words: t"Connections", to: "/settings/connections", sign: .Link, needs: "setting change", finds: [Finds { words: t"Mail server and sender", at: "mail" }, Finds { words: t"Shared mailboxes and Resend", at: "resend" }, Finds { words: t"Gmail for colleagues", at: "gmail.client" }] },
+            Setting { words: t"Bookkeeping", to: "/bookkeeping", sign: .Invoice, needs: "night see", finds: [Finds { words: t"Kleer, its number and key", at: "kleer" }, Finds { words: t"Tasks about new customers", at: "kleer.makes_tasks" }, Finds { words: t"Which customer in Kleer is which company", at: "" }, Finds { words: t"What the products in Kleer are", at: "" }] },
         ] },
     ]
 }
@@ -51,11 +56,11 @@ pub fn settings_places(mut v: web.View, here: str, alone: bool = false) {
         let found: Vec<(Setting, Option<web.Words>, str)> = []
         if !words.is_empty() { for group in groups { for one in group.all {
             if fits_all(v.tongue.says(one.words), words) { found.push((one.clone(), .None, one.to.clone())) }
-            for it in one.finds { if may(v, it.needs) && fits_all(v.tongue.says(it.words), words) { found.push((one.clone(), .Some(it.words.clone()), "${one.to}?at=${web.encoded(it.at)}")) } }
+            for it in one.finds { if may(v, it.needs) && fits_all(v.tongue.says(it.words), words) { found.push((one.clone(), .Some(it.words.clone()), it.to_from(one))) } }
         } } }
-        v.el("div", SET_GAP, [if found.is_empty() { .None } else { .Keys("Enter", web.go(found[0].2).and(typed.set(""))) }]) { v => field(mut v, t"Find a setting", typed.now, typed.set(web.TYPED), sign: .Find, name: "settings") }
+        v.el("div", SET_GAP, [if found.is_empty() { .None } else { .Keys("Enter", web.go(found[0].2).and(typed.set(""))) }]) { v => field(mut v, t"Search settings", typed.now, typed.set(web.TYPED), sign: .Find, name: "settings") }
         if !words.is_empty() {
-            for one in found { v.el("a", SET_PLACE, [.Key(one.2.clone()), .To(one.2.clone())]) { v =>
+            for one in found { v.el("a", SET_PLACE, [.Key("${one.2} ${if one.1 is .Some(it) { it.key.clone() } else { "" }}"), .To(one.2.clone())]) { v =>
                 sign(mut v, one.0.sign)
                 v.el("span", SET_WORDS, []) { v =>
                     v.el("span", web.PLAIN, []) { v => v.say(if one.1 is .Some(it) { it.clone() } else { one.0.words.clone() }) }
@@ -86,7 +91,7 @@ const SET_BACK: web.Look = web.look("set-back", [.Row(.S3), .Keep, .High(.Catch)
 /// A page of settings that is no list: one column under its name, with the places beside it.
 @inline
 pub fn settings_page(mut v: web.View, here: str, name: web.Words, body: (mut web.View) -> ()) {
-    beside(mut v) { v =>
+    beside(mut v, []) { v =>
         if !v.narrow { settings_places(mut v, here) }
         v.el("section", SET_PAGE, [.Label(name.clone()), .Keys("/", web.focus("settings"))]) { v => v.el("div", SET_COLUMN, []) { v =>
             v.el("header", web.PLAIN, []) { v =>
@@ -98,6 +103,23 @@ pub fn settings_page(mut v: web.View, here: str, name: web.Words, body: (mut web
     }
 }
 const SET_NAME: web.Look = web.look("set-name", [.Type(.Large), .Weight(.Strong)])
+/// How much of the page the places take beside a list.
+pub fn places_wide(v: web.View) -> i64 { if v.narrow { 0 } else if v.wide < 1_200 { 184 } else { 224 } }
+const SET_LIST: web.Look = web.look("set-list", [.Grow, .Stack(.None)])
+/// A list that stands among the settings, with the places beside it. What it draws beside its rows it draws in `body` too.
+@inline
+pub fn settings_list(mut v: web.View, here: str, body: (mut web.View) -> ()) {
+    beside(mut v, []) { v =>
+        if !v.narrow { settings_places(mut v, here) }
+        v.el("div", SET_LIST, []) { v =>
+            if v.narrow { v.el("div", TOP_BACK, []) { v => to_settings(mut v) } }
+            body(mut v)
+        }
+    }
+}
+const TOP_BACK: web.Look = web.look("top-back", [.Keep, .Pad(.None, .Line)])
+/// Which pages of Scope these are.
+pub const AMONG_SETTINGS: Vec<str> = ["bookkeeping", "settings", "colleagues", "roles"]
 /// On a phone, where the places are a page of their own.
 pub fn to_settings(mut v: web.View) {
     v.el("a", SET_BACK, [.To("/settings")]) { v =>
@@ -108,12 +130,13 @@ pub fn to_settings(mut v: web.View) {
 
 const SET_GROUP: web.Look = web.look("set-group", [.Stack(.None), .Keep])
 const SET_GROUP_NAME: web.Look = web.look("set-group-name", [.Type(.Read), .Weight(.Strong), .PadSide(.Bottom, .S2)])
+const SET_GROUP_WHY: web.Look = web.look("set-group-why", [.Ink(.Soft), .Type(.Small), .PadSide(.Bottom, .S4)])
 /// Settings that belong together, with what they are for if that is not plain.
 @inline
 pub fn settings_group(mut v: web.View, name: web.Words, why: Option<web.Words>, body: (mut web.View) -> ()) {
     v.el("section", SET_GROUP, [.Label(name.clone())]) { v =>
         v.el("h2", SET_GROUP_NAME, []) { v => v.say(name) }
-        if why is .Some(it) { v.el("p", QUIET, []) { v => v.say(it) } }
+        if why is .Some(it) { v.el("p", SET_GROUP_WHY, []) { v => v.say(it) } }
         body(mut v)
     }
 }
@@ -136,12 +159,14 @@ const SET_WHY: web.Look = web.look("set-why", [.Ink(.Soft), .Type(.Small)])
 
 /// One of a few, side by side: what is pressed holds at once.
 pub fn either(mut v: web.View, label: web.Words, all: Vec<Item>) {
+    // By all that it says, since many of these may differ in a name alone, and the arrows go within one.
+    let called = v.tongue.says(label)
     v.el("div", TABS, [.Role("radiogroup"), .Label(label.clone())]) { v => for i in 0..all.len() {
         let one = all[i]
         let (on, before) = ((i + 1) % all.len(), (i + all.len() - 1) % all.len())
         v.el("button", TAB, [
-            .Attr("type", "button"), .Role("radio"), .Name("${label.key} $i"), .IsIf("on", one.on), .Aria("checked", "${one.on}"), .Attr("tabindex", if one.on || i == 0 && !all.any({ it => it.on }) { "0" } else { "-1" }), .Press(one.act.clone()),
-            .Keys("ArrowRight ArrowDown", all[on].act.clone().and(web.focus("${label.key} $on"))), .Keys("ArrowLeft ArrowUp", all[before].act.clone().and(web.focus("${label.key} $before"))),
+            .Attr("type", "button"), .Role("radio"), .Name("$called $i"), .IsIf("on", one.on), .Aria("checked", "${one.on}"), .Attr("tabindex", if one.on || i == 0 && !all.any({ it => it.on }) { "0" } else { "-1" }), .Press(one.act.clone()),
+            .Keys("ArrowRight ArrowDown", all[on].act.clone().and(web.focus("$called $on"))), .Keys("ArrowLeft ArrowUp", all[before].act.clone().and(web.focus("$called $before"))),
         ]) { v => v.say(one.words) }
     } }
 }

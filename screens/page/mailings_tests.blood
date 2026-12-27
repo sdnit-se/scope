@@ -1,0 +1,63 @@
+namespace page
+
+/// A mail on a list of four: two get a newsletter, one has not said yes and one has no address, and three may be written to as people at companies.
+fn a_look(more: str = "\"stops\":[],", ground: str = "newsletter", list: str = K) -> str {
+    let people = "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\"},{\"id\":\"$B\",\"name\":\"Olle Myr\",\"email\":\"olle@stenvik.example\"},{\"id\":\"$C\",\"name\":\"Tore Lind\",\"email\":\"tore@stenvik.example\",\"newsletter\":\"no_consent\"},{\"name\":\"Ida Ek\",\"newsletter\":\"no_address\",\"business\":\"no_address\"}]"
+    let ground_: str = if ground.is_empty() { "" } else { "\"ground\":\"$ground\"," }
+    "{\"list\":\"$list\",\"name\":\"Customers\",\"people\":$people,$ground_\"gets\":${if ground == "business" { 3u64 } else { 2u64 }},$more\"senders\":[{\"address\":\"sara@aspvik.example\",\"name\":\"Sara Lind\"},{\"address\":\"hello@aspvik.example\",\"name\":\"Aspvik\"}],\"tests\":[\"sara@aspvik.example\",\"test@aspvik.example\"],\"most\":2000,\"first\":{\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\",\"values\":{\"firstName\":\"Nora\"}},\"subject\":\"Hi\",\"seen\":\"1798372860.abc\"}"
+}
+fn a_draft(more: str = "", ground: str = "\"newsletter\"") -> str { "{\"id\":\"$A\",\"name\":\"On call\",\"list\":{\"id\":\"$K\",\"name\":\"Customers\"},\"ground\":$ground,\"changed_at\":\"2026-12-27T09:00:00Z\",\"changed_by\":{\"id\":\"$B\",\"name\":\"Sara Lind\"}$more}" }
+fn a_mailing(state: str, more: str = "") -> str { "{\"id\":\"$C\",\"name\":\"October news\",\"subject\":\"Two new colleagues\",\"state\":\"$state\",\"list\":{\"id\":\"$K\",\"name\":\"Customers\"},\"goes_at\":\"2026-12-28T08:00:00Z\",\"people\":29,\"gone\":29,\"delivered\":27,\"bounced\":2,\"complained\":0,\"left\":1,\"measured\":10,\"opened\":7,\"clicked\":3,\"links\":[{\"link\":\"https://example.com/ten\",\"people\":3}]$more}" }
+fn mail_trial(address: str, drafts: str, mailings: str, look: str) -> web.Trial {
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
+    let ground = ",\"choices\":[{\"is\":\"newsletter\",\"words\":\"Newsletter\"},{\"is\":\"business\",\"words\":\"To business contacts\"}]"
+    let draft = std.text.join([field("name", "Name", "text"), field("list", "Goes to", "link", ",\"links\":\"list\""), field("ground", "Kind of mailing", "choice", ground)], ",")
+    let kinds = "[{\"name\":\"draft\",\"words\":\"Mails to many\",\"label\":\"name\",$may,\"fields\":[$draft]},{\"name\":\"mailing\",\"words\":\"Mailings\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}]"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")] }
+    let lists = "[{\"id\":\"$K\",\"name\":\"Customers\",\"view\":null,\"people\":{\"count\":4,\"first\":[]}},{\"id\":\"$B\",\"name\":\"Prospects\",\"view\":{\"id\":\"$C\",\"name\":\"All\"},\"people\":null}]"
+    web.trial(site, address, [("draft", drafts.clone()), ("mailing", mailings.clone()), ("list", lists)], kinds: kinds, says: [
+        ("mailing.look", look.clone()), ("draft.draw", "{\"subject\":\"On site within two hours\",\"preheader\":\"\",\"html\":\"<p>Hi Nora</p>\",\"text\":\"\",\"misfits\":[]}"), ("mailing.shown", "{\"subject\":\"Two new colleagues\",\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\",\"html\":\"<p>Hi</p>\"}"),
+        ("mailings.standing", "{\"mode\":\"on\",\"waiting\":0,\"tests\":1,\"may_turn_on\":true}"),
+    ])
+}
+fn sent_with(p: web.Trial, name: str) -> Vec<str> { [one.clone() for one in p.sent if one.contains("\"do\":\"$name\"")] }
+
+test "what is written, waits and went stands in one list, and each says what matters of it" {
+    let p = mail_trial("/mailings", "[${a_draft()}]", "[${a_mailing("sent")}]", a_look())
+    assert in_order(p, ["Being written 1", "On call", "Customers", "Sara, 10:00", "Sent 1", "October news", "29", "27", "3 of 10"]) && !p.shows("On its way")
+    p.types("Search", "october")
+    assert !p.shows("On call") && p.shows("October news") && p.address() == "/mailings?words=october"
+    let waits = mail_trial("/mailings", "[]", "[${a_mailing("scheduled")}]", a_look())
+    assert in_order(waits, ["Waits for its time 1", "October news", "28 Dec 09:00", "29"]) && !waits.shows("27")
+}
+
+test "one that went says what became of it, and one that waits can be stopped" {
+    let p = mail_trial("/mailings/$C", "[]", "[${a_mailing("sent")}]", a_look())
+    assert in_order(p, ["Sent to 29 on Customers", "27 Delivered", "2 Bounced", "0 Spam", "1 Said no after", "Of the 10 who have agreed to be counted, 3 clicked and 7 may have opened it.", "example.com/ten", "This is what Nora Nykund got"]) && !p.shows("Stop it")
+    let waits = mail_trial("/mailings/$C", "[]", "[${a_mailing("scheduled")}]", a_look())
+    assert waits.shows("It goes Mon 28 Dec at 09:00, to 29 people")
+    waits.press("Stop it")
+    let sent = sent_with(waits, "mailing.stop")
+    assert sent.len() == 1 && sent[0].contains("\"mailing\":\"$C\"")
+}
+
+test "one that was stopped before anybody had it is the mail again, and one that some have says so" {
+    let stopped = "\"draft\":{\"id\":\"$A\",\"name\":\"On call\"},\"id\":\"$C\",\"name\":\"On call\",\"state\":\"stopped\",\"goes_at\":\"2027-01-17T08:00:00Z\""
+    let p = mail_trial("/mailings", "[${a_draft()}]", "[{$stopped,\"gone\":0}]", a_look())
+    assert p.shows("Being written 1") && !p.shows("Sent 1")
+    let some = mail_trial("/mailings", "[]", "[{$stopped,\"gone\":12}]", a_look())
+    assert some.shows("Sent 1") && in_order(some, ["Stopped, Sun 17 Jan", "12"])
+}
+
+test "one from the program before Scope shows what somebody had written there, and says so when that was not kept" {
+    let p = mail_trial("/mailings", "[]", "[${a_mailing("sent")}]", a_look())
+    p.answers.insert("mailing.shown", "{\"subject\":\"Spring\",\"email\":\"\",\"html\":\"\",\"body\":\"We have moved.\"}")
+    p.press("October news")
+    p.settles()
+    assert p.app.drawn.attrs.any({ one => one.name == "srcdoc" && one.value.contains("<p>We have moved.</p>") }) && !p.shows("This is what")
+    let bare = mail_trial("/mailings", "[]", "[${a_mailing("sent")}]", a_look())
+    bare.answers.insert("mailing.shown", "{\"subject\":\"Spring\",\"email\":\"\",\"html\":\"\"}")
+    bare.press("October news")
+    bare.settles()
+    assert bare.shows("What it said was not kept.")
+}

@@ -158,21 +158,23 @@ const TOLD_IN: web.Look = web.look("told-in", [.Grow, .Row(.S4), .Is("long", [.S
 const LONG: u64 = 17
 const TOLD_VALUE: web.Look = web.look("told-value", [.Grow, .Is("long", [.Keep])])
 /// The address of a record of any kind by itself.
-pub fn address_of(kind: str, id: str) -> str { "/${match kind { "company" => "customers", "person" => "people", "file" => "files", other => other.clone() }}/$id?full=yes" }
+pub fn address_of(kind: str, id: str) -> str { "/${match kind { "company" => "customers", "person" => "people", "file" => "files", "mailing" | "draft" => "mailings", other => other.clone() }}/$id?full=yes" }
 /// The same beside the list of its kind, and that list.
 pub fn beside_of(kind: str, id: str) -> str { address_of(kind, id).replace("full=yes", "view=all") }
+/// The kind that a page of ours is about, or nothing where it is about more than one. All others are called what their kind is.
+pub fn kind_at(page: str) -> str { match page { "customers" => "company", "people" => "person", "files" => "file", "mailings" => "mailing", "figures" => "dashboard", "colleagues" => "member", "roles" => "role", "assignment" | "application" | "deal" => page.clone(), _ => "" } }
 pub fn list_of(kind: str) -> str { let all = address_of(kind, ""); "${all.replace("/?full=yes", "")}?view=all" }
 pub const WAY_THERE: web.Look = web.look("way-there", [.Row(.None), .Centered, .Square(.Button), .Round(.Corner), .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
 /// What a record is called, over it, and `less` large where there is little room.
 pub fn title(mut v: web.View, kind: str, name: str, r: web.Record, less: bool = false) { if field_of(v, kind, name) is .Some(f) { v.el("div", TOLD_VALUE, [.Key("title $kind")]) { v => value(mut v, kind, f, r, place: .Title, short: less) } } }
 /// A field of a record on a line of its own, called what the server calls it, with the way to where it leads.
-pub fn told(mut v: web.View, kind: str, name: str, r: web.Record) {
+pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "") {
     let .Some(f) = field_of(v, kind, name) else { return }
     v.el("div", TOLD, [.Key("$kind $name")]) { v =>
         let is_long = !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
-            v.el("span", FACT_KEY, []) { v => v.text(v.tongue.word(f.words)) }
-            v.el("div", TOLD_VALUE, [.IsIf("long", is_long)]) { v => value(mut v, kind, f, r) }
+            v.el("span", FACT_KEY, []) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) }
+            v.el("div", TOLD_VALUE, [.IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine) }
         }
         if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
         let text = (try std.json.decode<str>(r.field(name))).ok() ?? ""
@@ -372,17 +374,21 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     let (was_day, was_clock): (str, str) = if web.moment(text) is .Some(at) { let (d, time) = v.tongue.clock(at); (iso(d), time) } else { ("", "") }
     let (day, clock) = (v.own("day", was_day.clone()), v.own("clock", was_clock.clone()))
     let minutes: Option<i64> = if clock.now.trim().is_empty() { .Some(0i64) } else { time_said(clock.now) }
-    let saves = if web.day(day.now) is .Some(d) && minutes is .Some(m) && (day.now != was_day || clock.now != was_clock) {
-        c.puts(std.json.encode("${day.now}T${two(m / 60)}:${two(m % 60)}"), std.json.encode(v.tongue.at(d, m)))
-    } else { c.done.clone() }
-    popup(mut v, label, "dialog", saves.clone()) { v =>
-        calendar(mut v, web.day(day.now), day.set(web.TYPED), empties, lies_ahead(f))
-        v.el("div", CLOCK, [if minutes.is_some() { .Keys("Enter", saves.clone()) } else { .None }]) { v =>
+    let typed = v.own("typed", v.open_text.clone())
+    let on = day_in(v, typed, day.now, lies_ahead(f))
+    let is_wrong = minutes.is_none() || on.is_none() && !typed.now.trim().is_empty()
+    let saves = if on is .Some(d) && minutes is .Some(m) && (iso(d) != was_day || clock.now != was_clock) { puts_moment(v, c, d, m) } else { c.done.clone() }
+    // Whoever leaves it while a day is typed still has said yes to nothing, neither to that one nor to the one before.
+    let shuts = if typed.now.trim().is_empty() { saves.clone() } else { c.done.clone() }
+    popup(mut v, label, "dialog", shuts) { v =>
+        calendar(mut v, on, day.set(web.TYPED), empties, lies_ahead(f), .None, .Some(typed.clone()))
+        v.el("div", CLOCK, [if !is_wrong { .Keys("Enter", saves.clone()) } else { .None }]) { v =>
             field(mut v, t"Time, such as 14.30", clock.now, clock.set(web.TYPED), sign: .Time, wrong: minutes.is_none())
-            button(mut v, t"Save", saves.clone(), kind: .Main, off: minutes.is_none())
+            button(mut v, t"Save", saves.clone(), kind: .Main, off: is_wrong)
         }
     }
 }
+fn puts_moment(v: web.View, c: Change, day: std.time.Date, m: i64) -> web.Act { c.puts(std.json.encode("${iso(day)}T${two(m / 60)}:${two(m % 60)}"), std.json.encode(v.tongue.at(day, m))) }
 const CLOCK: web.Look = web.look("clock", [.Row(.S4), .PadSide(.Left, .S5), .PadSide(.Right, .S5), .PadSide(.Bottom, .S5)])
 fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 

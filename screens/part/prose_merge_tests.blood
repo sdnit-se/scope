@@ -16,11 +16,20 @@ test "what two have written in one text stands there, and nothing goes" {
     // In the same line, in different places of it, and in the same.
     both("Ring Kim om båten", "Ring Kim på fredag om båten", "Ring Kim om båten!", "Ring Kim på fredag om båten!")
     both("Ring Kim om båten", "Ring Kim om den stora båten", "Snälla, Ring Kim om båten", "Snälla, Ring Kim om den stora båten")
-    both("Ring Kim", "Ring Bo", "Ring Åsa", "Ring Åsa\n\nRing Bo")
+    both("Ring Kim", "Ring Bo", "Ring Åsa", "Ring Åsa Bo")
     // Somebody has thrown away what the other one has gone on with.
     both("a\n\nb", "a\n\nb and more", "a", "a\n\nb and more")
     both("- a\n- b", "- a\n- b\n- c", "- a\n- b\n\nslut", "- a\n- b\n- c\n\nslut")
     both("", "mine", "theirs", "theirs\n\nmine")
+    // Each word stands there once, also in a list, and when a line was parted, joined or gone on with by both.
+    both("- a\n- b", "- a mine\n- b", "- a\n- b theirs", "- a mine\n- b theirs")
+    both("- a\n- b", "- a mine\n- b", "- a theirs\n- b\n- c", "- a theirs mine\n- b\n- c")
+    both("one two", "one\n\ntwo", "one two three", "one three\n\ntwo")
+    both("one\n\ntwo", "one two", "one\n\ntwo three", "one two\n\nthree")
+    both("a", "a\n\nnew", "a\n\nnew and more", "a\n\nnew and more")
+    both("Called", "Called Kim", "Called Kim and Bo", "Called Kim and Bo")
+    both("a\n\nb", "a", "b", "")
+    both("ab cd\n\nad\n\nae", "ab xy cd\n\nad\n\nae", "ab fd\n\nad gh\n\nij", "ab fd xy\n\nad gh\n\nij")
     both("**fet** text", "**fet** text här", "En **fet** text", "En **fet** text här")
 }
 
@@ -57,8 +66,20 @@ test "whatever two do to the same text, all that either wrote is in what both ha
         holds("round $round", now)
         for one in wrote { std.test.assert_msg(words(now).contains(one) || !words(mine).contains(one) && !words(theirs).contains(one), "round $round: $one is in ${words(now)}") }
         // Whoever has it already gets nothing new.
-        std.test.assert_eq_str("round $round, again", document(merged(base, now, now)), document(now))
-        std.test.assert_eq_str("round $round, nothing of theirs", document(merged(base, mine, base)), document(mine))
-        std.test.assert_eq_str("round $round, nothing of mine", document(merged(base, base, theirs)), document(theirs))
+        for (what, one, other, wants) in [("again", now.clone(), now.clone(), now.clone()), ("nothing of theirs", mine.clone(), base.clone(), mine.clone()), ("nothing of mine", base.clone(), theirs.clone(), theirs.clone())] {
+            let got = merged(base, one, other)
+            std.test.assert_msg(document(got) == document(wants), "round $round, $what: ${std.json.encode(words(got))} and not ${std.json.encode(words(wants))}")
+        }
+    }
+}
+
+test "a tick, a heading and another kind of list stay when somebody else writes in the same lines meanwhile" {
+    for (base, mine, theirs, both) in [
+        ("- [ ] one\n- [ ] two", "- [ ] one\n- [ ] two more", "- [x] one\n- [ ] two", "- [x] one\n- [ ] two more"),
+        ("- one\n- two", "- one\n- two more", "1. one\n2. two", "1. one\n2. two more"),
+        ("one", "one more", "## one", "## one more"),
+    ] {
+        std.test.assert_eq_str("theirs beside mine", words(merged(lines_of(base), lines_of(mine), lines_of(theirs))), both)
+        std.test.assert_eq_str("and the other way round", words(merged(lines_of(base), lines_of(theirs), lines_of(mine))), both)
     }
 }

@@ -2,12 +2,18 @@
 namespace page
 
 fn stood(id: str, stands: str, line: str, kind: str = "member", day: str = "2026-12-25") -> str { "{\"id\":\"$id\",\"stands\":\"$stands\",\"heard\":{\"id\":\"$id\",\"at\":\"${day}T10:00:00Z\",\"line\":\"$line\",\"who\":{\"kind\":\"$kind\",\"id\":\"$A\",\"name\":\"Kim Lind\"}},\"placed\":[{\"id\":\"$A\",\"name\":\"Elin Sand\",\"may_have_ended\":false}]}" }
-fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25") -> web.Trial {
+/// The lists that somebody has saved are a kind too.
+const A_VIEW: str = "{\"name\":\"view\",\"words\":\"Views\",\"single\":\"View\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[]}"
+fn company_kind() -> str {
     let choices = ",\"choices\":[{\"is\":\"desired\",\"words\":\"Desired customer\"},{\"is\":\"current\",\"words\":\"Current customer\"}]"
-    let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("latest", "Latest activity", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", choices)]
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
+    let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", choices)]
+    "{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]}"
+}
+fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str = "") -> web.Trial {
     let deal: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"), field("amount", "Amount", "money"), field("closes", "Closes", "date"), field("starts", "Starts", "time"), field("others", "Others", "emails")]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}]"
+    let kinds = "[${if more.contains("\"name\":\"view\"") { "" } else { "$A_VIEW," }}${company_kind()},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}$more]"
     let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
     web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
@@ -44,7 +50,7 @@ test "a view that somebody has saved is a list beside the others" {
     assert in_order(p, ["All 3", "Won lately", "Cameras"]) && !p.sent.any({ one => one.contains("\"field\":\"stage\"") })
     p.press("Won lately")
     p.settles()
-    assert p.sent.any({ one => one.contains("\"field\":\"stage\",\"is\":\"won\"") && one.contains("\"fields\":[\"name\",\"closes\"]") })
+    assert p.sent.any({ one => one.contains("\"field\":\"stage\",\"is\":\"won\"") && one.contains("\"fields\":[\"name\",\"stage\",\"closes\"]") })
 }
 
 test "what somebody has made of a list is kept as a view" {
@@ -102,8 +108,9 @@ test "what one does most with a row is a letter away, and the same by its menu" 
     p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1" })
     p.hits("d")
     p.press("Tomorrow")
+    p.keys("What is to be done", "Enter")
     let sent = p.sent[p.sent.len() - 1]
-    assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Stenvik Energi\"") && sent.contains("\"due\":\"2026-12-28T09:00\"") && sent.contains("\"target\":\"$B\"")
+    assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Follow up\"") && sent.contains("\"due\":\"2026-12-28T09:00\"") && sent.contains("\"target\":\"$B\"")
     p.settles()
     p.hits("n")
     assert p.address() == "/customers/$B"
@@ -114,8 +121,8 @@ test "what one does most with a row is a letter away, and the same by its menu" 
 
 test "a new one is made with what the list asks for, and opens" {
     let p = a_list("/customers?view=prospects")
-    p.press("New customer")
-    p.types("New customer", "Kustfrys")
+    p.press("New company")
+    p.types("New company", "Kustfrys")
     p.press("Save")
     assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\",\"customer\":\"desired\"}") }) && p.address().starts_with("/customers/") && p.shows("Kustfrys")
 }
@@ -125,7 +132,7 @@ test "a new one is made with what the list asks for, and opens" {
 test "a letter in a field is that field's, whatever it does in the list around it" {
     let p = a_list("/customers")
     p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1" })
-    for key in ["/", "n", "x", "a"] { p.hits_in("Filter", key) }
+    for key in ["/", "n", "x", "a"] { p.hits_in("Search", key) }
     assert p.address() == "/customers" && !p.shows("picked")
 }
 
@@ -134,7 +141,7 @@ test "what is picked goes when it is no longer in the list, so nothing is change
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
     assert p.shows("2 picked")
-    p.types("Filter", "sten")
+    p.types("Search", "sten")
     assert p.shows("1 picked")
     p.press("Move to trash")
     assert p.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") }) && !p.sent.any({ one => one.contains("\"id\":\"$A\",\"make\":false,\"trash\":true") })
@@ -145,12 +152,12 @@ test "a list that is kept has all of its columns that are fields" {
     p.press("Keep this list")
     p.types("Keep this list", "Mine")
     p.press("Save")
-    assert p.sent.any({ one => one.contains("\"columns\":[{\"field\":\"name\"},{\"field\":\"latest\"},{\"field\":\"owner\"}]") })
+    assert p.sent.any({ one => one.contains("\"columns\":[{\"field\":\"name\"},{\"field\":\"last_said\"},{\"field\":\"owner\"}]") })
 }
 
 test "customers are found by their city also where that is no column" {
     let p = a_list("/customers")
-    p.types("Filter", "luleå")
+    p.types("Search", "luleå")
     assert p.shows("Stenvik Energi") && !p.shows("Alnö Bygg")
 }
 
@@ -165,10 +172,13 @@ test "a filter that is emptied is none" {
 test "a moment is asked for until the end of a day" {
     let p = a_list("/customers?view=all")
     p.press("Filter by")
-    p.press("Latest activity")
-    p.press("Last 30 days")
+    p.press("Last in touch")
+    p.types("From", "2026-11-27")
+    p.keys("From", "Enter")
+    p.types("Until", "today")
+    p.keys("Until", "Enter")
     p.settles()
-    assert p.sent.any({ one => one.contains("\"field\":\"latest\",\"from\":\"2026-11-27\",\"before\":\"2026-12-28\"") }) && p.shows("Latest activity: Fri 27 Nov to Today")
+    assert p.sent.any({ one => one.contains("\"field\":\"last_said\",\"from\":\"2026-11-27\",\"before\":\"2026-12-28\"") }) && p.shows("Last in touch: Fri 27 Nov to Today")
 }
 
 test "letters do something with the row that the arrows came to" {
@@ -193,13 +203,13 @@ test "many saved lists leave room for the rest, and the open one is always seen"
 test "customers of whom little is known stand there without a guess" {
     // Without a note, an owner, a city or a name, and one that the server's question does not name yet.
     let p = a_list("/customers")
-    p.becomes("company", "[{\"id\":\"$K\",\"name\":\"Bare\",\"owner\":null,\"city\":null,\"domain\":null,\"latest\":null,\"customer\":\"current\"},{\"id\":\"$B\",\"name\":null,\"owner\":null,\"city\":null,\"domain\":null,\"latest\":null,\"customer\":\"current\"}]")
+    p.becomes("company", "[{\"id\":\"$K\",\"name\":\"Bare\",\"owner\":null,\"city\":null,\"domain\":null,\"last_said\":null,\"customer\":\"current\"},{\"id\":\"$B\",\"name\":null,\"owner\":null,\"city\":null,\"domain\":null,\"last_said\":null,\"customer\":\"current\"}]")
     assert p.shows("Bare") && p.shows("Without a name") && p.shows("Our turn 1")
 }
 
 test "a company shows its mark where it has one, and its first letter where it has none" {
     let p = a_list("/customers")
-    p.becomes("company", "[{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"owner\":null,\"city\":null,\"domain\":null,\"latest\":null,\"logo\":{\"id\":\"$C\",\"name\":\"stenvik.example.test\"}},{\"id\":\"$A\",\"name\":\"Kustfrys\",\"owner\":null,\"city\":null,\"domain\":null,\"latest\":null,\"logo\":null}]")
+    p.becomes("company", "[{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"owner\":null,\"city\":null,\"domain\":null,\"last_said\":null,\"logo\":{\"id\":\"$C\",\"name\":\"stenvik.example.test\"}},{\"id\":\"$A\",\"name\":\"Kustfrys\",\"owner\":null,\"city\":null,\"domain\":null,\"last_said\":null,\"logo\":null}]")
     assert p.app.drawn.nodes.any({ one => one.tag == "img" }) && p.has_attr("src", "/file/$C")
 }
 
@@ -211,12 +221,12 @@ test "customers stand in the order of the days that one reads there" {
 }
 
 test "what is done with a row and what it is sorted by is asked for also where it is no column" {
-    let p = a_list("/company?columns=name&sort=-latest")
-    assert p.sent.any({ one => one.contains("\"kind\":\"company\",\"fields\":[\"name\",\"owner\",\"latest\"]") }) && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
+    let p = a_list("/company?columns=name&sort=-last_said")
+    assert p.sent.any({ one => one.contains("\"kind\":\"company\",\"fields\":[\"name\",\"owner\",\"last_said\"]") }) && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
 }
 
 test "a new one gets only what a filter says for certain, and what may be written" {
-    let p = a_list("/company?only=${web.encoded("[{\"field\":\"customer\",\"is\":[\"desired\"]},{\"field\":\"latest\",\"is\":\"2026-12-01\"},{\"all\":[{\"field\":\"city\",\"is\":\"Umeå\"},{\"field\":\"owner\",\"is\":[\"$A\",\"$B\"]}]}]")}")
+    let p = a_list("/company?only=${web.encoded("[{\"field\":\"customer\",\"is\":[\"desired\"]},{\"field\":\"last_said\",\"is\":\"2026-12-01\"},{\"all\":[{\"field\":\"city\",\"is\":\"Umeå\"},{\"field\":\"owner\",\"is\":[\"$A\",\"$B\"]}]}]")}")
     p.press("New company")
     p.types("New company", "Kustfrys")
     p.press("Save")
@@ -270,9 +280,9 @@ test "an agent does the same without a button, whichever page is open" {
 test "a heading goes when nothing stands under it" {
     let p = a_list("/deal?view=all&by=stage")
     assert p.shows("Meeting 2") && p.shows("Won 1")
-    p.types("Filter", "net")
+    p.types("Search", "net")
     assert !p.shows("Meeting") && p.shows("Won 1")
-    p.types("Filter", "")
+    p.types("Search", "")
     p.press("Filter by")
     assert p.shows("Meeting 2") && p.shows("Won 1")
 }
@@ -300,7 +310,7 @@ test "a person is found by a number however it is written" {
     let fields = "${field("name", "Name", "text")},${field("phone", "Phone", "phone")}"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people")] }
     let p = web.trial(site, "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\",\"phone\":\"+46701234567\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\",\"phone\":null}]")], kinds: "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[$fields]}]")
-    for words in ["070-123 45 67", "0701234567", "+46701234567", "701234"] { p.types("Filter", words); assert p.shows("Kim Lind") && !p.shows("Åsa Ek") }
+    for words in ["070-123 45 67", "0701234567", "+46701234567", "701234"] { p.types("Search", words); assert p.shows("Kim Lind") && !p.shows("Åsa Ek") }
 }
 
 test "Tab saves, and goes on to the next that can be written in" {
@@ -391,14 +401,14 @@ test "a condition without a field has a chip that removes just that condition" {
     let tests = r#"[{"any":[{"field":"name","has":"A"},{"field":"name","has":"B"}]},{"field":"stage","is":"won"}]"#
     let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
     assert p.shows("More conditions") && p.shows("Sales stage: Won")
-    p.press("More conditions")
+    p.press("Take away")
     assert !p.address().contains("any") && p.address().contains("stage") && !p.shows("More conditions")
 }
 
 test "whose assignment ends within two months stands alone at the customer, with the day" {
     let there = "{\"id\":\"$B\",\"stands\":\"ending\",\"placed\":[{\"id\":\"$A\",\"name\":\"Elin Sand\",\"may_have_ended\":false,\"until\":\"2027-01-31\"},{\"id\":\"$C\",\"name\":\"Nils Falk\",\"may_have_ended\":false}]}"
     let site = web.Site { around: part.site, pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
-    let p = web.trial(site, "/customers", [("company", companies())], says: [("customers.standing", "{\"customers\":[$there],\"rests\":[]}")])
+    let p = web.trial(site, "/customers", [("company", companies())], kinds: "[${company_kind()}]", says: [("customers.standing", "{\"customers\":[$there],\"rests\":[]}")])
     assert in_order(p, ["Assignment ending 1 Within two months", "NF", "ES", "31 Jan"])
 }
 
@@ -414,7 +424,7 @@ test "each kind begins with what one comes for" {
 test "of many consultants three are seen, and how many more there are" {
     let more = std.text.join(["{\"id\":\"$A\",\"name\":\"Kim Lind\",\"may_have_ended\":false}" for _ in 0..5u64], ",")
     let site = web.Site { around: part.site, pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
-    let p = web.trial(site, "/customers", [("company", companies())], says: [("customers.standing", "{\"customers\":[{\"id\":\"$A\",\"stands\":\"in_touch\",\"placed\":[$more]}],\"rests\":[]}")])
+    let p = web.trial(site, "/customers", [("company", companies())], kinds: "[${company_kind()}]", says: [("customers.standing", "{\"customers\":[{\"id\":\"$A\",\"stands\":\"in_touch\",\"placed\":[$more]}],\"rests\":[]}")])
     assert p.shows("KL KL KL +2") && !p.shows("KL KL KL KL")
 }
 
@@ -476,7 +486,8 @@ test "a saved list keeps this month while its two calendar dates follow the cloc
     p.press("Closes: This month")
     assert p.holds("From") == "2027-01-01" && p.holds("Until") == "2027-01-31"
     p.leaves_("From", "2027-01-10")
-    assert p.address().contains("2027-01-10") && p.address().contains("month%2B1m") && p.shows("31 Jan")
+    // Who picks one of the two days sees both as days, so from then on both are.
+    assert p.address().contains("2027-01-10") && p.address().contains("2027-02-01") && p.shows("31 Jan")
 }
 
 test "Filter by opens the calendar even for an exact time, and changing Until replaces it" {
@@ -491,8 +502,8 @@ test "Filter by opens the calendar even for an exact time, and changing Until re
 
 test "what is told of a change has the name and the number in it" {
     let p = a_list("/customers?view=all")
-    p.press("New customer")
-    p.types("New customer", "Kustfrys")
+    p.press("New company")
+    p.types("New company", "Kustfrys")
     p.press("Save")
     p.settles()
     assert p.shows("Kustfrys is there now.") && !p.shows("{}")
@@ -527,15 +538,42 @@ test "both conditions on the same collection can be read, changed and removed se
 }
 
 test "a link and a moment reached through a company keep their types when a chip changes" {
-    let tests = r#"[{"field":"company.owner","is":"00000000-0000-4000-8000-00000000000a"},{"field":"company.latest","before":"now"}]"#
+    let tests = r#"[{"field":"company.owner","is":"00000000-0000-4000-8000-00000000000a"},{"field":"company.last_said","before":"now"}]"#
     let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
     p.press("Account owner: ")
     p.settles()
     p.press("Nobody")
     p.settles()
     assert p.shows("Account owner: nothing") && p.sent.any({ sent => sent.contains(r#"{"field":"company.owner","empty":true}"#) })
-    p.press("Latest activity: before now")
+    p.press("Last in touch: before now")
     p.leaves_("Until", "2026-12-29")
     p.settles()
-    assert p.sent.any({ sent => sent.contains(r#"{"field":"company.latest","before":"2026-12-30"}"#) })
+    assert p.sent.any({ sent => sent.contains(r#"{"field":"company.last_said","before":"2026-12-30"}"#) })
+}
+
+test "a kept list has the day that was picked for it, the latest of all or the latest that somebody said" {
+    let k = scope.Kind { name: "company", words: "Companies", label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("latest", "Latest activity", .Time), scope.Field.plain("last_said", "Last in touch", .Time)] }
+    let lay = Lay { page: "*", kind: "company" }
+    assert columns_of(ListAt {}, Tab { key: "x", words: t"Mine", columns: ["name", "latest"] }, lay, .Some(k.clone())) == ["name", "latest"]
+    assert columns_of(ListAt {}, Tab { key: "all", words: t"All" }, lay, .Some(k)) == ["name", "last_said"]
+}
+
+test "with a record open beside the list its keys are heard wherever the keyboard is, also on a row" {
+    let p = a_list("/deal/$C?view=all")
+    p.settles()
+    // Cameras, Network, Switches.
+    p.hits("Alt+ArrowDown")
+    p.settles()
+    assert p.address() == "/deal/$A?view=all"
+    p.hits("Alt+ArrowDown")
+    p.settles()
+    assert p.address() == "/deal/$B?view=all"
+    p.hits("Alt+ArrowDown")
+    assert p.address() == "/deal/$B?view=all"
+    p.hits("Alt+ArrowUp")
+    p.settles()
+    assert p.address() == "/deal/$A?view=all"
+    p.hits("Escape")
+    p.settles()
+    assert p.address() == "/deal?view=all"
 }

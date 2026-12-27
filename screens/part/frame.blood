@@ -20,11 +20,13 @@ const EMPTY: web.Look = web.look("empty", [.Pad(.S6, .S6), .Ink(.Soft), .Centere
 pub const SAID: web.Look = web.look("said-by", [.Stack(.S2), .Keep, .PadSide(.Top, .S5), .Edge(.Top, .Line)])
 pub const STRONG: web.Look = web.look("strong", [.Weight(.Strong), .Shrink])
 pub const QUIET: web.Look = web.look("quiet", [.Ink(.Soft), .Type(.Small), .Keep])
+/// The same where it can take more than one line.
+pub const QUIET_LINES: web.Look = web.look("quiet-lines", [.Ink(.Soft), .Type(.Small)])
 pub const PROSE: web.Look = web.look("prose", [.Lines, .Shrink])
 
-/// A list and what is open, beside each other. On a phone what is open covers the list.
+/// A list and what is open, beside each other. On a phone what is open covers the list. Its keys are heard from a row, from what is open and when nothing has the keyboard.
 @inline
-pub fn beside(mut v: web.View, body: (mut web.View) -> ()) { v.el("div", BESIDE, [], body) }
+pub fn beside(mut v: web.View, move keys: Vec<web.Set>, body: (mut web.View) -> ()) { v.el("div", BESIDE, keys, body) }
 
 /// A list with its name, how many are in it, and a filter.
 @inline
@@ -34,7 +36,7 @@ pub fn pane(mut v: web.View, name: web.Words, count: u64, words: str, typed: web
             v.el("h1", TOP_NAME, []) { v => v.say(name) }
             v.el("span", FAINT, [.Aria("live", "polite")]) { v => v.say(t"$count") }
             v.leaf("div", GAP, [])
-            v.el("div", FINDS, []) { v => field(mut v, t"Filter", words, typed, sign: .Find) }
+            v.el("div", FINDS, []) { v => field(mut v, t"Search", words, typed, sign: .Find) }
         }
         body(mut v)
     }
@@ -94,7 +96,10 @@ const PAGE: web.Look = web.look("page", [.Grow, .Row(.None), .Across(.Stretch), 
 
 /// The pages at the side, the one that is open, and what is said in passing.
 pub fn site(a: web.Around, mut v: web.View) {
-    v.el("div", SITE, [.IsIf("report", a.page == "figures"), .Keys("Mod+z", web.Act { steps: [.Undo] }), .Keys("Mod+k", if v.open == "line" { web.shuts() } else { web.opens("line") }), .Keys("?", web.opens("keys").and(web.focus("shuts keys")))]) { v =>
+    // A list has a search of its own on this key.
+    let keys: Vec<web.Set> = [.IsIf("report", a.page == "figures"), .Keys("Mod+z", web.Act { steps: [.Undo] }), .Keys("Mod+k", if v.open == "line" { web.shuts() } else { web.opens("line") }), .Keys("/", web.opens("line")), .Keys("?", web.opens("keys").and(web.focus("shuts keys")))]
+    for one in jumps(v) { keys.push(.Keys("g>${one.letter.lower()}", web.go(one.to))) }
+    v.el("div", SITE, keys) { v =>
         v.el("nav", SIDE, [.IsIf("report", a.page == "figures"), .Label(t"Pages")]) { v =>
             v.el("div", BRAND, []) { v =>
                 v.el("svg", BRAND_SIGN, [.Aria("hidden", "true")]) { v => v.leaf("use", web.PLAIN, [.Attr("href", "#scope")]) }
@@ -103,7 +108,7 @@ pub fn site(a: web.Around, mut v: web.View) {
             let places = places(v)
             if v.builds { places.push(("parts", t"Parts", .Board)) }
             if !v.narrow { finder(mut v) }
-            // A phone has room for three beside Find, and the rest is behind the fifth.
+            // A phone has room for three beside Search, and the rest is behind the fifth.
             for i in 0..places.len() { if !v.narrow || i < 3 { place(mut v, a, places[i].0, places[i].1, places[i].2) } }
             if v.narrow {
                 finder(mut v)
@@ -125,27 +130,40 @@ pub fn site(a: web.Around, mut v: web.View) {
         v.el("main", MAIN, [.IsIf("report", a.page == "figures")]) { v =>
             notices(mut v, a.notices)
             // Another page is another thing, with a place of its own that it was scrolled to.
-            v.el("div", PAGE, [.IsIf("report", a.page == "figures"), .Key(a.page.clone()), .Attr("data-page", a.page.clone())]) { v => v.here() }
+            v.el("div", PAGE, [.IsIf("report", a.page == "figures"), .Key(a.page.clone()), .Attr("data-page", a.page.clone())]) { v => if v.bars(if a.page == "*" { first_of(a) } else { kind_at(a.page) }) { shut(mut v, first_of(a)) } else { v.here() } }
         }
+        left_texts(mut v)
         v.over()
     }
 }
-/// The places at the side, in their order. `first.ts` reads here which signs a page needs at first.
-pub fn places(v: web.View) -> Vec<(str, web.Words, Sign)> {
-    let places: Vec<(str, web.Words, Sign)> = [("today", t"Today", .Today), ("customers", t"Customers", .Customers), ("people", t"People", .People), ("deal", t"Deals", .Deals), ("assignment", t"Consultants", .Consultants), ("application", t"Recruitment", .Recruitment), ("mailing", t"Mailings", .Mailings)]
-    if v.kind("dashboard").is_some() { places.push(("figures", t"Figures", .Figures)) }
-    places
+fn first_of(a: web.Around) -> str { let parts = a.address.split("?")[0].split("/"); if a.page == "*" && parts.len() > 1 { parts[1].clone() } else { a.page.clone() } }
+/// What stands where a page would be of which whoever sits here may see nothing.
+pub fn shut(mut v: web.View, page: str) {
+    let what = ""
+    for one in all_places() { if one.0 == page { what = v.tongue.says(one.1).lower() } }
+    v.el("section", PANE, []) { v => empty(mut v, if what.is_empty() { t"You may not see this." } else { t"You may not see $what." }) }
+}
+/// The places at the side, in their order, without those where one may see nothing.
+pub fn places(v: web.View) -> Vec<(str, web.Words, Sign)> { [one.clone() for one in all_places() if !v.bars(kind_at(one.0))] }
+fn all_places() -> Vec<(str, web.Words, Sign)> {
+    [("today", t"Today", .Today), ("customers", t"Companies", .Customers), ("people", t"People", .People), ("deal", t"Deals", .Deals), ("assignment", t"Consultants", .Consultants), ("application", t"Recruitment", .Recruitment), ("mailings", t"Mailings", .Mailings), ("figures", t"Figures", .Figures)]
+}
+/// G and then a letter goes to a place, as it did in the screens before these. Nothing else begins with G.
+pub struct Jump { pub letter: str, pub to: str, pub words: web.Words }
+pub fn jumps(v: web.View) -> Vec<Jump> {
+    let all: Vec<(str, str, web.Words, str)> = [("C", "/customers", t"Companies", "company"), ("D", "/figures", t"Figures", "dashboard"), ("N", "/note", t"Notes", "note"), ("O", "/deal", t"Deals", "deal"), ("P", "/people", t"People", "person"), ("T", "/today?only=task", t"Tasks", "task"), ("S", "/settings", t"Settings", "")]
+    [Jump { letter: one.0.clone(), to: one.1.clone(), words: one.2.clone() } for one in all if !v.bars(one.3)]
 }
 const FINDER_KEY: web.Look = web.look("finder-key", [.Gone, .Broad([.Seen, .Away, .Ink(.Faint), .Weight(.Plain)])])
 fn finder(mut v: web.View) {
-    v.el("button", PLACE, [.Attr("type", "button"), .Label(t"Find or do"), .Aria("haspopup", "dialog"), .Aria("keyshortcuts", "Control+K"), .Press(web.opens("line"))]) { v =>
+    v.el("button", PLACE, [.Attr("type", "button"), .Label(t"Search"), .Aria("haspopup", "dialog"), .Aria("keyshortcuts", "Control+K"), .Press(web.opens("line"))]) { v =>
         sign(mut v, .Find, place: true)
-        v.el("span", web.PLAIN, []) { v => v.say(t"Find") }
+        v.el("span", web.PLAIN, []) { v => v.say(t"Search") }
         v.el("kbd", FINDER_KEY, []) { v => v.text("Ctrl K") }
     }
 }
 fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign) {
-    let here = a.page == page || a.page == "*" && a.address.split("?")[0].split("/")[1] == page
+    let here = first_of(a) == page || page == "settings" && AMONG_SETTINGS.contains(a.page)
     v.el("a", PLACE, [.To("/$page"), .IsIf("here", here), if here { .Aria("current", "page") } else { .None }]) { v =>
         sign(mut v, of, place: true, meets: here)
         v.say(words)

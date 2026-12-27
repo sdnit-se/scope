@@ -1,0 +1,74 @@
+namespace page
+
+test "formatted money, links, numbers and a secret in a file" {
+    let cells: Vec<str> = []
+    csv_fields(mut cells, scope.Field.plain("secret", "Secret", .Secret), "\"should not appear\"")
+    csv_fields(mut cells, scope.Field.plain("value", "Amount", .Money), r#"{"amount":124.375,"currency":"EUR"}"#)
+    csv_fields(mut cells, scope.Field.plain("company", "Company", .Link), "{\"id\":\"$A\",\"name\":\"Å\"}")
+    csv_fields(mut cells, scope.Field.plain("note", "Note", .Text), "\"-1+2\"")
+    assert std.text.join(cells, ",") == "124.3750,EUR,$A,\u{200d}-1+2"
+}
+
+test "the file follows the filter, visible columns and order of the list" {
+    let p = a_list("/deal?sort=-amount&columns=name,amount&words=c")
+    p.press("Files")
+    p.press("Export list as CSV")
+    assert p.downloaded == "\u{feff}Id,Name,Amount / Amount,Amount / Currency\r\n$B,Switches,210000,SEK\r\n$C,Cameras,9000,SEK\r\n"
+}
+test "a list that has not come yet is not said to be empty" {
+    let p = a_list("/deal")
+    p.happens(web.Happened { what: "go", text: "/deal?view=won" })
+    p.press("Files")
+    p.press("Export list as CSV")
+    assert p.shows("The list is not here yet.") && !p.shows("There is nothing to export.") && p.downloaded.is_empty()
+    p.settles()
+    p.press("Files")
+    p.press("Export list as CSV")
+    assert p.downloaded.contains("Network")
+}
+
+test "the file of one record has no column for what the record does not bring along" {
+    let made = scope.Field { common: true, ..scope.Field.plain("made_at", "Creation date", .Time) }
+    let k = scope.Kind { name: "deal", words: "Deals", label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), made] }
+    assert [c.key.clone() for c in own_columns(k)] == ["name"]
+}
+
+test "a phone stays a phone while formula text gets the same prefix as on the older screens" {
+    let cells: Vec<str> = []
+    csv_fields(mut cells, scope.Field.plain("phone", "Phone", .Phone), "\"+46701234567\"")
+    assert cells[0] == "+46701234567"
+    assert part.csv_cell("=SUM(1)") == "\u{200d}=SUM(1)" && part.csv_cell("@name") == "\u{200d}@name"
+}
+
+test "customer columns use the latest note and its day, all the consultants and the sum of the months" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("customer", "Type of customer", "choice", ",\"choices\":[]")},${field("owner", "Owner", "link")},${field("last_said", "Last in touch", "time")},${field("months", "Months", "links")}]}]"
+    let stood = "{\"id\":\"$A\",\"stands\":\"in_touch\",\"heard\":{\"at\":\"2026-03-19T13:00:00Z\",\"line\":\"A call, a visit\"},\"placed\":[{\"id\":\"$B\",\"name\":\"Åsa\",\"may_have_ended\":false},{\"id\":\"$C\",\"name\":\"Kim\",\"may_have_ended\":false}],\"months\":[12,0,45]}"
+    let p = web.trial(site, "/customers", [("company", companies())], kinds: kinds, says: [("customers.standing", "{\"customers\":[$stood],\"rests\":[\"company\"]}")])
+    p.press("Files")
+    p.press("Export list as CSV")
+    assert p.downloaded.contains("Name,Latest,When,Consultants,Invoiced,Owner Id")
+    assert p.downloaded.split("\r\n")[1] == "$A,Öberg Data,\"A call, a visit\",2026-03-19T13:00:00Z,\"Åsa, Kim\",57.00,$A"
+}
+
+test "two paged exports ask anew for every page and stop at an empty answer even after a short one" {
+    let d = web.Data { turn: 1, kinds: [scope.Kind { name: "deal", label: "name", words: "Deals", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text)] }] }
+    for name in ["First", "Revised"] {
+        d.turn += 1
+        let e = Export { ask: .Some(scope.Find { kind: "deal" }), columns: [web.Pair { name: "name", value: "Name" }] }
+        e.next("deal", mut d)
+        for rows in ["[{\"id\":\"$A\",\"name\":\"$name\"}]", "[{\"id\":\"$C\",\"name\":\"Last\"}]", "[]"] {
+            let out: Vec<web.Errand> = []
+            d.sends(mut out)
+            assert d.flights.len() == 1
+            let id = d.flights[0].id.clone()
+            let reply = "{\"answers\":[{\"rows\":$rows,\"rests\":[\"deal\"]}]}"
+            d.turn += 1
+            d.came(id, 200, std.bytes.of_str(reply).view_of())
+            e.next("deal", mut d)
+        }
+        let files = std.mem.take(mut d.local_files)
+        assert files.len() == 1 && files[0] is .Download { body, .. } && body == "$A,$name\r\n$C,Last\r\n"
+        d.touched(["deal"])
+    }
+}

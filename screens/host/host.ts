@@ -6,8 +6,9 @@ import { writes } from './writes.ts'
 import { pictured, type Cut } from './picture.ts'
 
 type Errand =
+  | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
@@ -155,8 +156,8 @@ const shows = (it: HTMLElement) => {
   const line = it.dataset.caret === undefined ? undefined : getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined
   const by = line ?? (pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect())
   it.showPopover()
-  // One that lies in the middle of the page has its place from its look.
-  if (it.dataset.middle !== undefined) return
+  // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
+  if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
   const { width, height } = it.getBoundingClientRect(), under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
@@ -205,12 +206,26 @@ const taken = (node: Node | undefined, all: Iterable<File>) => {
 }
 
 let disconnected = false
+/** What the program knows to be kept of a text, and whether that is another now, which it is told at once. */
+const had = new Map<string, string>()
+const differs = (name: string) => {
+  const now = localStorage.getItem(kept + name) ?? '""'
+  if (now === (had.get(name) ?? '""')) return false
+  had.set(name, now); queueMicrotask(() => tell({ what: 'kept', key: name, text: now })); return true
+}
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
     early = undefined
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
   } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
+  else if (one.do === 'Download') {
+    const link = document.createElement('a')
+    link.download = one.name
+    link.href = URL.createObjectURL(new Blob([one.body], { type: one.type }))
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+  }
   else if (one.do === 'Picture') {
     const from = one.of ? fetch(`/platform/api/mail/assets/${one.of}`).then((it) => it.blob()) : Promise.resolve(picked.get(one.key) ?? new Blob())
     void from.catch(() => new Blob()).then((it) => pictured(it, one.name, one.cut ?? undefined, asks)).then(({ status, body }) => { picked.delete(one.key); tell({ what: 'pictured', text: one.call, status }, body) })
@@ -227,7 +242,16 @@ const errand = (one: Errand) => {
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
-  else if (one.do === 'Keep') { localStorage.setItem(kept + one.name, one.value); if (one.name === 'look') lights() }
+  else if (one.do === 'Keep') {
+    // Several windows write in a text by turns. One that has not heard what another has just written there hears that first, and nothing is written over.
+    if (one.name.startsWith('text ')) { if (differs(one.name)) return; had.set(one.name, one.value) }
+    localStorage.setItem(kept + one.name, one.value)
+    // Only the tab which handed this over may check it on reload. Another tab opening must not withdraw a send.
+    const receipt = 'checking.' + one.name
+    if (one.checking) sessionStorage.setItem(receipt, one.checking)
+    else sessionStorage.removeItem(receipt)
+    if (one.name === 'look') lights()
+  }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
@@ -317,7 +341,12 @@ root.addEventListener('compositionend', (event) => {
   if (now?.endsWith(was)) becomes(event.target as HTMLInputElement, was, now)
   hears_it(event, 'type', { text: typed(event) })
 })
-root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) }) })
+let lastInput = -Infinity, writtenIn: EventTarget | null = null
+root.addEventListener('input', (event) => {
+  lastInput = performance.now()
+  writtenIn = event.target
+  if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) })
+})
 // A press gives the keyboard to what is pressed, and then does something. What it does comes first, so that nothing is drawn between the press and that.
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
 // It has left when it is in none of what hears of that: a field and the buttons under it are one. A press on such a button leaves the keyboard in the field, which Safari would otherwise not.
@@ -350,8 +379,15 @@ document.addEventListener('paste', (event) => {
   // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.
   if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain') && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
   const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
+/** G and then P is one key of two letters. The first of them is a letter that nothing hears and that stands in no word. */
+let first: { letter: string; at: number } | undefined, lastLetter = -Infinity, jumps: ReturnType<typeof setTimeout> | undefined
 document.addEventListener('keydown', (event) => {
-  if (event.isComposing) return
+  if (event.isComposing || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return
+  clearTimeout(jumps)
+  const before = first, since = performance.now() - lastLetter, plain = /^\p{L}$/u.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat
+  first = undefined; if (plain) lastLetter = performance.now()
+  // An Enter that is held is one Enter, or it would save the form that it has just opened. Only where one writes several lines each is a new one.
+  if (event.repeat && event.key === 'Enter' && !(event.target as Element).closest('textarea,[contenteditable]')) return event.preventDefault()
   // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
   const mod = event.ctrlKey || event.metaKey, named = event.key === ' ' ? 'Space' : mod ? event.key.replace(/^.$/, (one) => one.toLowerCase()) : event.key
   const key = `${mod ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && (mod || event.key.length > 1) ? 'Shift+' : ''}${named}`
@@ -381,11 +417,20 @@ document.addEventListener('keydown', (event) => {
   // A letter belongs to the field that somebody writes in, whatever it does in the list around that.
   const character = [...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
   const letter = character && near(event.target, 'keys', key) !== event.target
+  // A letter in the same word is never a shortcut. Tab hands the next letter to the new cell.
+  if (letter && document.activeElement === writtenIn && performance.now() - lastInput < 500 && /^[\p{L}]$/u.test(event.key)) return
   // A value that can be written in takes the first letter before a shortcut around it.
   if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
+  const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(event.target === document.body ? root.firstElementChild : event.target, 'keys', both)
+  if (to) {
+    // Whoever writes a word that nothing takes means none of its letters, so this waits a moment for the next one.
+    event.preventDefault(); jumps = setTimeout(() => tell({ what: 'keys', node: numbers.get(to)!, key: both }), 300)
+    return
+  }
   if (!(letter && in_field(event)) && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
   // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
   if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
+  if (plain && !in_field(event) && since > 300) first = { letter: event.key.toLowerCase(), at: performance.now() }
 })
 const waiting = new WeakSet<HTMLElement>()
 /** Where a list is to stand as soon as its rows are there, unless somebody has gone elsewhere meanwhile. */
@@ -415,8 +460,13 @@ addEventListener('resize', () => { for (const node of nodes.values()) if (hears.
 addEventListener('popstate', () => { if (document.activeElement?.matches(writable)) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') lights()
-  if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
-document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
+  if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
+  else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
+addEventListener('pagehide', () => tell({ what: 'gone' }))
+// A page that has slept, or that one goes back to, may have been told nothing of what was kept meanwhile.
+const wakes = () => { for (const key of Object.keys(localStorage)) if (key.startsWith(kept + 'text ')) differs(key.slice(kept.length)) }
+addEventListener('pageshow', (event) => { if (event.persisted) wakes() })
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakes(); tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }) })
 
 // ── Beginning, and beginning again with a new version ──
 
@@ -439,13 +489,15 @@ const prepare = () => compiled ??= WebAssembly.compileStreaming(fetch(file('scre
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
   const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
+  for (const [name, value] of Object.entries(all)) if (name.startsWith('text ')) had.set(name, value!)
   it.__wasm_call_ctors?.()
   const body = lent(it, was ? none : answered)
   if (body[1]) early = undefined
   // What somebody opened in the screens before these, by its id alone.
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
-  const first = JSON.stringify({ address, language, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
+  const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
+  const first = JSON.stringify({ address, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)

@@ -7,6 +7,8 @@ pub const TYPED: str = "\u{1}"
 pub const SHOWN: str = "\u{2}"
 
 pub enum Step {
+    /// A press for this draft, valid only while its preview is being fetched.
+    AwaitPreview(str),
     /// Said to the page, whose `on` gets it.
     Say(str),
     /// Said to the site, whose `does` gets it, so that it is done wherever somebody is.
@@ -23,7 +25,7 @@ pub enum Step {
     Write { kind: str, id: str, field: str, value: str, shown: str, from: str, says: str },
     /// Written to several fields of a record at once, as JSON, and said nowhere: whoever has this slot hears `Saved` with how it went, and shows until then what they have. `from` is what was
     /// seen there before.
-    Saves { kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64 },
+    Saves { kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str },
     /// A new record of the kind `to`, called `name`, which this field leads to from then on.
     Make { kind: str, id: str, field: str, from: str, to: str, name: str },
     /// What somebody wrote and what cannot be taken as it is stands beside that field, with why. Without a sentence it is forgotten.
@@ -40,7 +42,7 @@ pub enum Step {
     Undo, TakeBack(str),
     /// What stands in this slot goes with what has just been said, and `empty` stands there instead. It is lent and not given: it is there again when the server says no, and until it has said
     /// yes this browser keeps it.
-    Sends { slot: u64, empty: str, along: bool },
+    Sends { slot: u64, empty: str, along: bool, call: str },
     /// `en` or `sv`, from now on in this browser.
     Speak(str),
 }
@@ -58,7 +60,7 @@ pub fn shuts() -> Act { opens("") }
 pub fn copies(text: str) -> Act { Act { steps: [.Copy(text.clone())] } }
 /// The value is `TYPED` until `with_value` says which. `from` is what was seen there, as JSON, or nothing for what nobody can see, such as a secret.
 pub fn writes(kind: str, id: str, field: str, from: str, says: str = "") -> Act { Act { steps: [.Write { kind: kind.clone(), id: id.clone(), field: field.clone(), value: std.json.encode(TYPED), shown: std.json.encode(TYPED), from: from.clone(), says: says.clone() }] } }
-pub fn saves(kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64) -> Act { Act { steps: [.Saves { kind: kind.clone(), id: id.clone(), set: set.clone(), from: from.clone(), slot }] } }
+pub fn saves(kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str) -> Act { Act { steps: [.Saves { kind: kind.clone(), id: id.clone(), set: set.clone(), from: from.clone(), slot, call: call.clone() }] } }
 pub fn stands_wrong(id: str, field: str, shown: str, sentence: str) -> Act { Act { steps: [.Wrong { id: id.clone(), field: field.clone(), shown: shown.clone(), sentence: sentence.clone() }] } }
 /// Makes what a link is to lead to: `TYPED` is what it is called.
 pub fn makes(kind: str, id: str, field: str, from: str, to: str) -> Act { Act { steps: [.Make { kind: kind.clone(), id: id.clone(), field: field.clone(), from: from.clone(), to: to.clone(), name: TYPED }] } }
@@ -66,6 +68,7 @@ pub fn makes(kind: str, id: str, field: str, from: str, to: str) -> Act { Act { 
 pub fn lets_be(id: str, field: str) -> Act { stands_wrong(id, field, "", "") }
 pub fn tells(said: str) -> Act { Act { steps: [.Tells(said.clone())] } }
 pub fn takes_back(call: str) -> Act { Act { steps: [.TakeBack(call.clone())] } }
+pub fn Act.awaits_preview(a: Act) -> bool { a.steps.any({ step => step is .AwaitPreview(_) }) }
 pub fn nothing() -> Act { Act {} }
 pub fn Act.and(move a: Act, move b: Act) -> Act {
     a.steps.append_move(move b.steps)
@@ -125,8 +128,13 @@ pub fn Own.set<T: std.Json>(o: Own<T>, value: T) -> Act { Act { steps: [.Own { s
 /// Sends what somebody has written, such as a note: `sends(draft, "", say(Msg.Write { text: draft.now }))`. The field is empty at once, and nothing is lost before the server has it. What
 /// goes along with it, such as a day that was picked, is a state from `v.along` and is said around it with `sends_along`, so that all of it comes back together. The text is a `kept` one, since
 /// the answer may come when the part is gone.
-pub fn sends(draft: Own<str>, empty: str, move act: Act) -> Act { act.and(Act { steps: [.Sends { slot: draft.slot, empty: std.json.encode(empty), along: false }] }) }
-pub fn sends_along<T: std.Json>(one: Own<T>, empty: T, move act: Act) -> Act { act.and(Act { steps: [.Sends { slot: one.slot, empty: std.json.encode(empty), along: true }] }) }
+pub fn sends<T: std.Json>(draft: Own<T>, empty: T, move act: Act) -> Act { act.and(Act { steps: [.Sends { call: "", slot: draft.slot, empty: std.json.encode(empty), along: false }] }) }
+/// A reviewed write names its own call. Opening the next record can also
+/// start a write in this turn, such as marking it read.
+pub fn sends_with<T>(draft: Own<T>, call: str, move act: Act) -> Act {
+    act.and(Act { steps: [.Sends { call: call.clone(), slot: draft.slot, empty: std.json.encode(""), along: true }] })
+}
+pub fn sends_along<T: std.Json>(one: Own<T>, empty: T, move act: Act) -> Act { act.and(Act { steps: [.Sends { call: "", slot: one.slot, empty: std.json.encode(empty), along: true }] }) }
 
 /// A part whose own state is more than something that is set, such as columns that are moved, says what comes of each thing. It asks for its state with `v.part`.
 pub trait On<M> { fn on(mut s: Self, what: M); }
