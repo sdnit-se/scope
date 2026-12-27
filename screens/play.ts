@@ -84,18 +84,32 @@ const twice = async () => {
       await page.getByText('Look first', { exact: true }).first().click()
       const done = page.getByRole('button', { name: 'Done', exact: true })
       await done.waitFor()
-      // Warm the next record so the second Done stands where the first was.
+      // The DOM can already show the next task while Playwright still reports the old URL.
+      const first = await page.evaluate(() => location.href)
+      const id = decodeURIComponent(new URL(first).pathname).split('task:')[1]
       await page.keyboard.press('j')
+      await page.waitForURL((at) => at.href !== first)
       await done.waitFor()
       const next = page.url()
       await page.keyboard.press('k')
+      await page.waitForURL(first)
       await done.waitFor()
-      // Leave both tasks as they were, also if this check fails.
-      await page.route('**/do', (route) => route.request().postData()?.includes('"do":"change"') ? route.fulfill({ status: 409, json: { sentence: 'Only trying it.' } }) : route.continue())
+      // Count the writes too. Leave both tasks as they were, even on failure.
+      const tried: string[] = []
+      await page.route('**/do', (route) => {
+        const { steps } = route.request().postDataJSON()
+        for (const step of steps) if (step.do === 'change') {
+          for (const change of step.with.changes) tried.push(change.id)
+          return route.fulfill({ status: 409, json: { sentence: 'Only trying it.' } })
+        }
+        return route.continue()
+      })
       const box = (await done.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2
       if (touch) { await page.touchscreen.tap(x, y); await page.touchscreen.tap(x, y) }
       else await page.mouse.dblclick(x, y)
-      is('only the first task was finished', page.url() === next)
+      await page.waitForURL(next)
+      await page.getByText('Only trying it.', { exact: true }).first().waitFor()
+      is('only the first task was finished', tried.length === 1 && tried[0] === id && await page.evaluate(() => location.href) === next)
     })
     await page.context().close()
   }
