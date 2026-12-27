@@ -63,7 +63,22 @@ impl web.Page<ListAt, ListSaid> for Customers {
         }
         s.list.asks(at, customers(s, at), mut d)
     }
-    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = customers(s, at); s.list.on(mut at, lay, what, mut d) }
+    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) {
+        let lay = customers(s, at)
+        if what is .Export { which, .. } && which != "one" && has_headings(at) {
+            if s.version == 0 { d.tell("Wait for the customer columns to load before exporting.", true); return }
+            for one in s.stands {
+                let last = one.heard
+                lay.for_file.insert(one.id.clone(), ExtraCells {
+                    heard: if last is .Some(h) { h.line.clone() } else { "" },
+                    latest: if last is .Some(h) { h.at.clone() } else { "" },
+                    placed: std.text.join([who.name.clone() for who in one.placed], ", "),
+                    months: if one.months is .Some(sums) { std.text.fmt_f64_fixed(sums.fold(0.0, { total, amount => total + amount }), 2) } else { "" },
+                })
+            }
+        }
+        s.list.on(mut at, lay, what, mut d)
+    }
     fn view(s: Self, at: ListAt, mut v: web.View) { s.list.draws(at, customers(s, at), mut v) { v, r, key => cell_of(mut v, s.of(at, r.id), r, key) } }
 }
 
