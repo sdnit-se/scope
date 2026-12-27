@@ -81,7 +81,8 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
       return
     }
     const node = target.closest<HTMLElement>('[data-drag]')
-    if (!node) return
+    // In a field one marks words, and what lies over a card is not the card.
+    if (!node || node.contains(target.closest('input,textarea,[popover]'))) return
     down = { node, x: event.clientX, y: event.clientY, touch: event.pointerType !== 'mouse' }
     if (down.touch) down.timer = setTimeout(() => { if (down) { lifts(down.node, down.x, down.y); navigator.vibrate?.(10) } }, LIFTED)
   })
