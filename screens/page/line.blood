@@ -251,6 +251,7 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>) -> Section {
         for one in part.KINDS_BEFORE { if !sides.any({ it => it.0 == one.to }) { if v.kind(one.kind) is .Some(k) { all.push((one.to.clone(), web.Words { key: k.words.clone() }, part.sign_of(one.kind))) } } }
         for one in old { if one.now is .Goes(to) { if is_open_to(v, to) { all.push((to.clone(), one.was.clone(), if to.starts_with("/settings") { .Settings } else { .Link })) } } }
     }
+    let jumps = part.jumps(v)
     for i in 0..all.len() {
         let (to, name, sign) = (all[i].0.clone(), all[i].1.clone(), all[i].2)
         if seen.contains(to) || !(fits_it(v, name, meant, part.was_called(old, to)) is .Some(_)) { continue }
@@ -263,7 +264,7 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>) -> Section {
         let said = std.text.join(wanted(meant), " ")
         let was_so = said.len() > 2 && old.any({ one => one.now is .Goes(it) && it == to && (plainly(one.was.key).starts_with(said) || plainly(one.sv).starts_with(said)) })
         let rank = if fits == 0 || i < many { fits } else { fits + 2 }
-        out.all.push(Offer { about, rank: if was_so { std.num.min(rank, 3) } else { rank }, item: part.Item { words: name, sign, act: web.go(to) } })
+        out.all.push(Offer { about, rank: if was_so { std.num.min(rank, 3) } else { rank }, item: part.Item { words: name, sign, key: if jumps.find_index({ one => one.to == to }) is .Some(n) { v.tongue.says(t"G then ${jumps[n].letter}") } else { "" }, act: web.go(to) } })
     }
     if fits_it(v, t"Keys", meant, []) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
     out
@@ -406,6 +407,10 @@ fn keys(mut v: web.View) {
         v.el("div", KEYS, [.Attr("tabindex", "0"), .Role("group"), .Label(t"Keys")]) { v =>
             v.el("h3", KEYS_HEAD, []) { v => v.say(t"Everywhere") }
             for (key, words) in part.keys_everywhere() { key_of(mut v, key, words, .None) }
+            v.el("h3", KEYS_HEAD, []) { v => v.say(t"Go to") }
+            for one in part.jumps(v) { let letter = one.letter.clone(); key_of(mut v, v.tongue.says(t"G then $letter"), one.words, .None) }
+            v.el("h3", KEYS_HEAD, []) { v => v.say(t"In a list") }
+            for (key, words) in part.keys_in_lists() { key_of(mut v, key, words, .None) }
             v.el("h3", KEYS_HEAD, []) { v => v.say(t"On a row in a list") }
             for one in part.deeds() { if !one.key.is_empty() { key_of(mut v, one.key, one.words, .Some(one.says.clone())) } }
         }
