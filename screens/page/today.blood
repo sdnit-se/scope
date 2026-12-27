@@ -31,7 +31,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             d.find(mut s.mine, scope.Find { kind: "member", fields: .Some(["name"]), fits: .Some(web.is("id", id)) })
         }
         if at.tray.is_empty() && at.only.is_empty() && at.words.is_empty() {
-            let (_, answer) = d.look<scope.Nothing, scope.inbox.Contents>("inbox", scope.Nothing {})
+            let (_, answer) = d.look<scope.inbox.Inbox, scope.inbox.Contents>("inbox", today_inbox())
             if answer is .Some(box) { s.older.asks(mut d, box.items, at.pile, at.open == "older" || home(at)) }
         }
         let .Some(two) = (try at.open.split_once(":")).ok() else { return }
@@ -51,7 +51,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             .Open(key) => {
                 at.open = key.clone()
                 d.focus("today heading")
-                let (_, answer) = d.look<scope.Nothing, scope.inbox.Contents>("inbox", scope.Nothing {})
+                let (_, answer) = d.look<scope.inbox.Inbox, scope.inbox.Contents>("inbox", today_inbox())
                 if answer is .Some(box) && box.items.any({ i => i.what == key && !i.read }) {
                     mark_inbox(mut d, scope.inbox.Mark { what: key.clone(), read: .Some(true) }, true)
                 }
@@ -74,9 +74,9 @@ impl web.Page<TodayAt, TodaySaid> for Today {
     }
 
     fn view(s: Self, at: TodayAt, mut v: web.View) {
-        let (_, answer) = v.looks<scope.Nothing, scope.inbox.Contents>("inbox", scope.Nothing {})
+        let (_, answer) = v.looks<scope.inbox.Inbox, scope.inbox.Contents>("inbox", today_inbox())
         let .Some(box) = answer else {
-            let ask = scope.Step { name: "inbox", input: std.json.encode(scope.Nothing {}) }
+            let ask = scope.Step { name: "inbox", input: std.json.encode(today_inbox()) }
             if v.answers.get_view(std.json.encode(ask)) is .Some(a) && (!a.sorry.is_empty() || a.version > 0) {
                 part.sorry(mut v, a.sorry)
                 part.button(mut v, t"Try again", web.say(TodaySaid.Refresh))
@@ -137,6 +137,8 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         }
     }
 }
+
+fn today_inbox() -> scope.inbox.Inbox { scope.inbox.Inbox { together: .Some(true) } }
 
 fn home(at: TodayAt) -> bool {
     at.open.is_empty() && at.tray.is_empty() && at.words.is_empty() && at.only.is_empty() && at.pile.is_empty()
