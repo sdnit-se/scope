@@ -13,19 +13,23 @@ const DAY: web.Look = web.look("day", [
 const NEAR_DAYS: web.Look = web.look("near-days", [.Row(.S4), .Wrap, .AtMost(.Beside), .PadSide(.Top, .S2)])
 
 /// A month at a time, under a field that understands `fri 8`, `8 jan` and `+2w`. The arrows go by days and weeks, Page Up and Page Down by months, and Home and End along the week. `empties` is
-/// there when it may be no day at all.
-pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None, ahead: bool = false) {
+/// there when it may be no day at all. `what` is where the words go that are typed before a day.
+pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None, ahead: bool = false, what: Option<web.Own<str>> = .None) {
     let today = v.tongue.today()
     let at = v.own("day", iso(value ?? today))
     let typed = v.own("typed", v.open_text.clone())
     let said = day_said(typed.now, today, ahead)
+    // Where it is asked what is to be done as well, both can be said at once: `call Adam on Tuesday`.
+    let (words, both): (str, Option<std.time.Date>) = if said.is_none() && what.is_some() { parted(typed.now, today) } else { ("", .None) }
+    if said.is_none() { said = both }
+    let takes = if what is .Some(it) && both.is_some() { it.set(words).and(picks.clone()) } else { picks.clone() }
     // What is typed leads the month along, and the arrows go on from there.
     let day = said ?? web.day(at.now) ?? today
     let first = std.time.Date { day: std.time.Day(1), ..day }
     let begins = after(first, 0 - weekday(first))
     v.el("div", CALENDAR, []) { v =>
         v.el("label", FIELD, [.IsIf("wrong", !typed.now.is_empty() && said.is_none())]) { v =>
-            v.leaf("input", INNER, [.Label(t"A day, such as fri 8 or +2w"), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", picks.with(iso(d))) } else { .None }, .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, .Attr("autocomplete", "off")])
+            v.leaf("input", INNER, [.Label(t"A day, such as fri 8 or +2w"), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", takes.with(iso(d))) } else { .None }, .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, .Attr("autocomplete", "off")])
             if said is .Some(d) { v.el("span", FAINT, []) { v => v.say(t"$d") } }
         }
         v.el("div", MONTH, []) { v =>
