@@ -1,3 +1,5 @@
+import { readdirSync, renameSync } from 'node:fs'
+
 // Each release program has the same exports and a different set of pages. While writing there is just one program.
 const source = await Bun.file('main.blood').text(), dir = process.argv[2]
 const entries = [...source.matchAll(/^ +web\.page<.*>\("([^"]+)"\),(?: \/\/ area ([a-z0-9-]+))?$/gm)]
@@ -32,6 +34,23 @@ for (const area of new Set(Object.values(areas))) {
 const home = Object.keys(areas)[0]!
 first['/'] = first[home]!
 areas['/'] = areas[home]!
-// A page's own first file has the browser fetch its program while `host.js` is on its way, which saves a whole turn there and back.
-if (dir) for (const [name, area] of Object.entries(areas)) if (name !== '/*') await Bun.write(`dist/${name.slice(1) || 'index'}.first`, (await Bun.file('host/index.html').text()).replace('<style>', `<link rel="preload" href="${area}.wasm" as="fetch" type="application/wasm" crossorigin>\n<style>`))
 await Bun.$`bun build host/begin.ts --minify --target browser --define ${'FIRST=' + JSON.stringify(first)} --define ${'AREAS=' + JSON.stringify(areas)} --outfile dist/host.js`.quiet()
+
+// Each page names its own release's files, including those that this tab may first need tomorrow.
+const files: Record<string, string> = {}
+// The page can ask again even if its first script is missing. Only these exact bytes may run inline.
+const open = await Bun.file('host/open.ts').text()
+const hash = new Bun.CryptoHasher('sha256').update(open).digest('base64')
+if (!(await Bun.file('../server/base/screens.blood').text()).includes(`'sha256-${hash}'`)) throw Error(`The hash of host/open.ts in server/base/screens.blood must be 'sha256-${hash}'`)
+let page = (await Bun.file('host/index.html').text()).replace('</script>', () => open + '</script>')
+if (dir) {
+  for (const name of readdirSync('dist').sort().filter((name) => /\.(wasm|js|woff2|txt|svg)$/.test(name))) {
+    const hash = new Bun.CryptoHasher('sha256').update(await Bun.file(`dist/${name}`).arrayBuffer()).digest('hex').slice(0, 20)
+    files[name] = `${hash}.${name}`
+    renameSync(`dist/${name}`, `dist/${files[name]}`)
+  }
+  page = page.replace('host.js', files['host.js']!).replace('hanken.woff2', files['hanken.woff2']!).replace('<html', `<html data-files='${JSON.stringify(files)}'`)
+  // A page's own first file starts its program while the host is on the way.
+  for (const [name, area] of Object.entries(areas)) if (name !== '/*') await Bun.write(`dist/${name.slice(1) || 'index'}.first`, page.replace('<style>', `<link rel="preload" href="${files[area + '.wasm']}" as="fetch" type="application/wasm" crossorigin>\n<style>`))
+}
+await Bun.write('dist/index.html', page)

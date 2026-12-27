@@ -31,8 +31,12 @@ const taken = (page: Page) => page.evaluate(() => (globalThis as any).took.splic
 const rests = async (page: Page) => { await page.waitForTimeout(700); await taken(page) }
 
 const browser = await starts({ still: true })
-const first = await colleague(browser)
-await crowd(first); await first.close()
+// "visits" goes through the real file server with a seller named in screens.for.
+const release = process.argv.includes('visits')
+if (!release) {
+  const first = await colleague(browser)
+  await crowd(first); await first.close()
+}
 
 const people = async () => {
   const page = await (await colleague(browser)).newPage()
@@ -90,32 +94,44 @@ const finds = async () => {
   await page.context().close()
 }
 
-const cold = async () => {
-  const loads: { page: number; seen: number; bytes: number; parts: string }[] = []
+const visits = async () => {
+  type Load = { page: number; seen: number; bytes: number; parts: string }
+  const cold: Load[] = [], warm: Load[] = []
   for (let n = 0; n < 5; n++) {
     const mine = await colleague(browser), page = await mine.newPage(), cdp = await slowed(page)
-    const sizes = new Map<string, number>(), names = new Map<string, string>()
+    const sizes = new Map<string, number>(), names = new Map<string, string>(), counts = new Map<string, number>()
     await cdp.send('Network.enable')
-    cdp.on('Network.responseReceived', ({ requestId, response }: any) => names.set(requestId, new URL(response.url).pathname))
+    cdp.on('Network.responseReceived', ({ requestId, response }) => {
+      const path = new URL(response.url).pathname
+      names.set(requestId, path)
+      counts.set(path, (counts.get(path) ?? 0) + 1)
+    })
     cdp.on('Network.loadingFinished', ({ requestId, encodedDataLength }: any) => sizes.set(names.get(requestId) ?? requestId, (sizes.get(names.get(requestId) ?? requestId) ?? 0) + encodedDataLength))
     await cdp.send('Network.emulateNetworkConditions', { offline: false, downloadThroughput: (9e6 / 8) * 0.9, uploadThroughput: (1.5e6 / 8) * 0.9, latency: 165 })
     // When the names of the first companies have been drawn.
     await page.addInitScript(() => { const looks = () => { if (document.querySelector('[role=row] a')) requestAnimationFrame(() => { (globalThis as any).seen = performance.now() }); else requestAnimationFrame(looks) }; requestAnimationFrame(looks) })
-    await page.goto(`${at}/customers`)
-    await page.waitForFunction(() => (globalThis as any).seen, undefined, { timeout: 15_000 })
-    await page.waitForTimeout(600)
-    const [seen, paint] = await page.evaluate(() => [(globalThis as any).seen as number, performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0])
-    loads.push({ seen: seen!, page: paint!, bytes: [...sizes.values()].reduce((a, b) => a + b, 0), parts: [...sizes].map(([name, size]) => `${name} ${(size / 1000).toFixed(1)}`).join(', ') })
+    for (const loads of [cold, warm]) {
+      sizes.clear(); counts.clear()
+      await page.goto(release ? `${process.env.SCOPE_SERVER}/next/customers` : `${at}/customers`)
+      await page.waitForFunction(() => (globalThis as any).seen, undefined, { timeout: 15_000 })
+      await page.waitForTimeout(600)
+      const [seen, paint] = await page.evaluate(() => [(globalThis as any).seen as number, performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0])
+      loads.push({ seen: seen!, page: paint!, bytes: [...sizes.values()].reduce((a, b) => a + b, 0), parts: [...sizes].map(([name, size]) => `${name}${counts.get(name)! > 1 ? ` ×${counts.get(name)}` : ""} ${(size / 1000).toFixed(1)}`).join(', ') })
+      await page.goto('about:blank')
+    }
     await mine.close()
   }
-  line('the first page, cold, until something can be read', loads.map((one) => one.page))
-  line('the first page, cold, until the companies can be read', loads.map((one) => one.seen))
-  said.push(`over the line in all: ${(worst(loads.map((one) => one.bytes)) / 1000).toFixed(1)} KB   ${loads[0]!.parts}`)
+  for (const [how, loads] of Object.entries({ cold, warm })) {
+    line(`the first page, ${how}, until something can be read`, loads.map((one) => one.page))
+    line(`the first page, ${how}, until the companies can be read`, loads.map((one) => one.seen))
+    const ordered = loads.sort((a, b) => a.bytes - b.bytes)
+    for (const load of new Set([ordered[2]!, ordered.at(-1)!])) said.push(`${how} ${load === ordered[2] ? 'median' : 'worst'} ${(load.bytes / 1000).toFixed(1)} KB   ${load.parts}`)
+  }
 }
 
-// One after the other, so that none of them slows another. `measure.ts finds` is that part alone.
-const only = process.argv.slice(2)
-for (const one of [people, customers, finds, cold]) if (!only.length || only.includes(one.name)) await one().catch((e) => said.push(`${one.name}: ${(e as Error).message}`))
+// One after the other, so that none of them slows another.
+let failed = false
+for (const one of release ? [visits] : [people, customers, finds, visits]) await one().catch((e) => { failed = true; said.push(`${one.name}: ${(e as Error).message}`) })
 await browser.close()
 console.log(said.join('\n'))
-process.exit(0)
+process.exit(failed ? 1 : 0)

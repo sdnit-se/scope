@@ -1,6 +1,6 @@
 // What a company is made of at Cloudflare, written down once: for `./deploy`, and for the trials that run the same on a machine of ours. It is the
 // form of a finished build, `.cloudflare/output/v1`, which `cf deploy --prebuilt` takes as it is.
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 
 export type Place = {
   /** What it is called there. Everything of it begins with this name. */
@@ -76,6 +76,26 @@ export const worker = ({ name, address, also = [], through, jurisdiction, files 
 /** The modules that Cloudflare runs, as they stand in this folder. Nothing puts them together, so what runs there is what one reads here. */
 export const MODULES = { "main.js": "esm", "door.js": "esm", "rim.js": "esm", "near.js": "esm", "run.js": "esm", "paths.js": "esm", "scope.wasm": "wasm" }
 
+/** Unlike the public files in releases.json, these cannot be fetched from the company by a deploy.
+ * Keep them on the machine that deploys, for a day starting when they leave the current release. */
+const withEarlierScreens = (next: string, kept: string, out: string) => {
+  cpSync(next, out, { recursive: true })
+  mkdirSync(kept, { recursive: true })
+  const record = `${kept}/left.json`, now = Date.now()
+  const was: Record<string, number> = existsSync(record) ? JSON.parse(readFileSync(record, "utf8")) : {}, left: Record<string, number> = {}
+  const files = (dir: string) => readdirSync(dir).filter((name) => /^[a-f0-9]{20}\./.test(name))
+  const current = new Set(files(next))
+  for (const name of current) if (!existsSync(`${kept}/${name}`)) cpSync(`${next}/${name}`, `${kept}/${name}`)
+  for (const name of files(kept)) {
+    if (current.has(name)) continue
+    const since = was[name] ?? now
+    if (since < now - 86_400_000) { rmSync(`${kept}/${name}`); continue }
+    left[name] = since
+    cpSync(`${kept}/${name}`, `${out}/${name}`)
+  }
+  writeFileSync(record, JSON.stringify(left))
+}
+
 /** Lays a build out in `at`. The front end's files are in `front`, and `from` has the modules. */
 export const laid = (at: string, place: Place, revision: string, front: string, from: Record<string, string>, next?: string) => {
   const out = `${at}/.cloudflare/output`, one = `${out}/v1/workers/default`
@@ -86,7 +106,7 @@ export const laid = (at: string, place: Place, revision: string, front: string, 
   cpSync(front, `${one}/assets`, { recursive: true, filter: (file) => !/\.(br|gz)$/.test(file) })
   writeFileSync(`${one}/assets/_headers`, HEADERS)
   // Every request for these files, packed or plain, meets the Worker before the assets.
-  if (next) cpSync(next, `${one}/assets/next`, { recursive: true })
+  if (next) withEarlierScreens(next, `${at}/older/next`, `${one}/assets/next`)
   const modules = Object.fromEntries(Object.keys(from).map((name) => [name, { type: MODULES[name as keyof typeof MODULES] ?? "esm" }]))
   writeFileSync(`${one}/worker.config.json`, JSON.stringify({ ...worker(place, revision), manifest: { type: "complete", mainModule: "main.js", modules } }, null, 2))
   writeFileSync(`${out}/v1/config.json`, JSON.stringify({ producer: { name: "scope", version: "1" }, ...(place.account && { settings: { accountId: place.account } }), buildContext: { isPreview: false } }))

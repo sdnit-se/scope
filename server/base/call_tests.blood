@@ -20,6 +20,55 @@ test "a preview shows what follows and changes nothing, and then exactly that is
     }
 }
 
+test "a call that counts until a moment is not begun after it, and whoever lost the answer learns which it was" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let make = Call { id: .Some(new_id()), steps: [step("change", these_changes([Change.make("task", new_id(), [to("title", "Call")])]))] }
+            // Whoever reckons it does so from Scope's clock, since their own may be wrong.
+            let look = calls(sven, Call { preview: true, ..make.clone() })?
+            let press = Call { until: .Some(moment_after(at(look, "at"), "+1 minutes")), ..make.clone() }
+            let lost = Call { id: .Some(new_id()), steps: [step("change", these_changes([Change.make("task", new_id(), [to("title", "Lost")])]))], ..press.clone() }
+            let first = std.json.encode(calls(sven, press)?)
+            Turned.it_is(moment_after(Db.now(), "+2 minutes"))
+            // What was done is told of also when its time is over, and what never came is not done any more.
+            assert std.json.encode(calls(sven, press)?) == first
+            assert (try calls(sven, lost)) is .Err(e) && e.code is .Late
+            assert (try calls(sven, lost)) is .Err(e) && e.code is .Late
+            assert Db.ask(sql"SELECT group_concat(title, ' ') FROM task")? == "Call"
+            // What was only to be shown closes nothing.
+            let other = Call { id: .Some(new_id()), ..lost.clone() }
+            assert (try calls(sven, Call { preview: true, ..other.clone() })) is .Err(e) && e.code is .Late
+            let _ = calls(sven, Call { until: .Some(moment_after(Db.now(), "+1 minutes")), ..other.clone() })?
+            assert Db.ask(sql"SELECT group_concat(title, ' ') FROM task")? == "Call Lost"
+            assert (try calls(sven, Call { id: .None, until: .Some("soon"), ..lost.clone() })) is .Err(e) && e.field == .Some("until")
+        }
+    }
+}
+
+test "whoever takes a call back asks with a moment that is over, and then its first copy is never begun, however late it comes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            let first = Call { id: .Some(new_id()), until: .Some(moment_after(Db.now(), "+1 hours")), steps: [step("change", these_changes([Change.make("task", new_id(), [to("title", "Slow")])]))] }
+            let back = Call { until: .Some(moment_after(Db.now(), "-1 seconds")), ..first.clone() }
+            for call in [back.clone(), first.clone(), Call { until: .None, ..first.clone() }, back.clone()] {
+                assert (try calls(sven, call)) is .Err(e) && e.code is .Late
+            }
+            // So it stays when answers of that age are forgotten, and it is nobody else's to ask.
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-8 days")}")?
+            as_a_call({ => try calls_forgotten() })?
+            assert (try calls(sven, first)) is .Err(e) && e.code is .Late
+            assert (try calls(tove, first)) is .Err(e) && e.code is .Taken
+            assert count(sql"SELECT 1 FROM task")? == "0"
+            // One that was done before it was taken back says so.
+            let done = Call { id: .Some(new_id()), until: .Some(moment_after(Db.now(), "+1 hours")), ..first.clone() }
+            let said = std.json.encode(calls(sven, done)?)
+            assert std.json.encode(calls(sven, Call { until: back.until.clone(), ..done.clone() })?) == said
+        }
+    }
+}
+
 test "a call has a most of steps, since all of them are one transaction in which nobody else is answered" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
