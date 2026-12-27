@@ -80,6 +80,12 @@ try {
         await page.getByRole('button', { name: 'Send reply', exact: true }).click()
       } else if (!mine) {
         await again.click()
+        const text = page.getByRole('textbox', { name: 'Write a reply' })
+        await text.press('ControlOrMeta+a')
+        await text.press('Backspace')
+        assert.equal(await text.inputValue(), '')
+        await text.press('ControlOrMeta+z')
+        assert.equal(await text.inputValue(), body)
         await page.getByRole('button', { name: 'Review reply', exact: true }).click()
       }
       if (!newer) await again.click()
