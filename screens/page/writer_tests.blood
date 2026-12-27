@@ -207,6 +207,35 @@ test "a blank at the end that nobody keeps is not taken for something that was w
     assert p.holds("Text") == "Called Kim today\ntwo, he wants two\nthree "
 }
 
+test "whoever goes from one window to the other while the first one saves has each word once" {
+    let (a, b) = (a_text("a"), a_text("a"))
+    a.writes("Text", "b")
+    hears_of(mut b, a)
+    a.rests("Text")
+    hears_of(mut b, a)
+    b.writes("Text", "c")
+    // The first has arrived, and only the first window was told.
+    b.becomes("note", in_note("ab"))
+    assert b.holds("Text") == "abc"
+    b.rests("Text")
+    b.settles()
+    assert b.holds("Text") == "abc" && last_saved(b).contains("\"body\":\"abc\"") && last_saved(b).contains("\"from\":{\"body\":\"ab\"")
+}
+
+test "what another window had begun is saved here once that is gone, first what it had sent, and as the same call" {
+    let (a, b) = (a_text("a"), a_text("a"))
+    a.writes("Text", "b")
+    a.rests("Text")
+    a.writes("Text", "c")
+    hears_of(mut b, a)
+    assert b.holds("Text") == "abc" && saves(b) == 0
+    b.waits(20_000)
+    std.test.assert_eq_str("the same call", last_saved(b), last_saved(a))
+    b.settles()
+    b.settles()
+    assert saves(b) == 2 && last_saved(b).contains("\"body\":\"abc\"") && b.holds("Text") == "abc"
+}
+
 test "what one has left unsaved here is not saved for somebody else who signs in on the same computer" {
     let first = a_text("one")
     first.writes("Text", " more")

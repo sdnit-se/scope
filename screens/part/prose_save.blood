@@ -8,7 +8,7 @@ namespace prose
 pub struct Saving {
     pub w: Writing,
     from: Kept,
-    /// What is on its way, as which call, and whether that has to be asked again, since another day's page has sent it and nobody knows whether it arrived.
+    /// What is on its way, as which call, and whether that has to be asked again before anything else goes, since another window or another day's page has sent it.
     sent: Option<Kept> = .None, call: str = "", again: bool = false,
     /// What the server said last, and what it had before each of these was saved. An answer that is on its way may still say one of those, and that is nobody's change.
     heard: Option<Kept> = .None, before: Vec<Kept> = [],
@@ -55,6 +55,7 @@ fn Saving.arrives(mut s: Saving) {
     s.before.push(std.mem.replace(mut s.from, now))
     if s.before.len() > 20 { let _ = s.before.try_remove(0) }
     s.sent = .None
+    s.again = false
     s.has_saved = true
 }
 
@@ -68,7 +69,13 @@ pub fn saving(there: Kept, kept: str) -> Saving {
 }
 /// Whether nobody goes on with what was kept there. A window that is open writes it anew whenever something is done.
 pub fn is_left(kept: str, now: i64) -> bool { (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) && now - it.when > 10_000 }
-pub fn Saving.is_unsaved(s: Saving) -> bool { s.w.edits != s.saved || s.sent.is_some() }
+pub fn Saving.is_unsaved(s: Saving) -> bool { s.w.edits != s.saved || s.sent.is_some() && !s.again }
+/// The window that had this to save is gone, or has not done anything with it for a while, so this one does.
+pub fn Saving.takes_over(mut s: Saving) {
+    if s.holds || s.waits { return }
+    s.saved = std.u64.MAX
+    s.wants = true
+}
 /// Whether it is this window's to save.
 pub fn Saving.is_ours(s: Saving) -> bool { s.holds && s.is_unsaved() }
 
@@ -77,7 +84,8 @@ pub fn Saving.sees(mut s: Saving, kept: str) -> bool {
     let was = s.seal
     if seal_of(kept) == was || seal_of(kept) == s.others { return false }
     s.seal = seal_of(kept)
-    let .Some(it) = (try std.json.decode<Unsaved>(kept)).ok() else { return false }
+    // With nothing left in it, what the other window had on its way has arrived.
+    let .Some(it) = (try std.json.decode<Unsaved>(kept)).ok() else { if s.again { s.arrives() }; return false }
     let (follows, mine) = (!s.wrote || it.on == was, s.w.lines.clone())
     s.others = s.seal
     s.wrote = false
@@ -91,7 +99,9 @@ pub fn Saving.sees(mut s: Saving, kept: str) -> bool {
     s.w.takes(it.lines)
     s.w.marked = it.marked
     s.from = it.from
-    s.sent = .None
+    s.again = it.sent.is_some()
+    s.sent = it.sent
+    s.call = it.call
     s.saved = s.w.edits
     s.holds = false
     true
@@ -121,7 +131,7 @@ pub fn Saving.hears(mut s: Saving, there: Kept) -> bool {
 pub struct Goes { pub now: Kept, pub from: Kept, pub call: str }
 /// What is to be sent now, as this call, if it is another one than what is there.
 pub fn Saving.goes(mut s: Saving, call: str) -> Option<Goes> {
-    if s.again && s.sent is .Some(now) { s.again = false; return .Some(Goes { now: now.clone(), from: s.from.clone(), call: s.call.clone() }) }
+    if s.again && s.wants && s.sent is .Some(now) { s.again = false; return .Some(Goes { now: now.clone(), from: s.from.clone(), call: s.call.clone() }) }
     if !s.wants || s.waits || s.sent.is_some() { return .None }
     s.wants = false
     if s.w.edits == s.saved { return .None }

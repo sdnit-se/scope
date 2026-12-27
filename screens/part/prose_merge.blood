@@ -115,6 +115,8 @@ fn turned(was: str, now: str) -> Turned {
     while !was.is_char_boundary(was.len() - back) || !now.is_char_boundary(now.len() - back) { back -= 1 }
     Turned { from: units(was[..front].clone()), to: units(was[..was.len() - back].clone()), now_to: units(now[..now.len() - back].clone()) }
 }
+/// What one of them has made of it, or nothing when both have made something else of it.
+fn either(base: (str, str), mine: (str, str), theirs: (str, str)) -> Option<(str, str)> { if theirs == base || theirs == mine { .Some(mine.clone()) } else if mine == base { .Some(theirs.clone()) } else { .None } }
 fn both_in_one(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Option<Vec<Line>> {
     if base.len() != mine.len() || base.len() != theirs.len() { return .None }
     let out = mine.clone()
@@ -122,7 +124,16 @@ fn both_in_one(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Option<Ve
         let b = base[i]
         let m = mine[i]
         let t = theirs[i]
-        if b.is != m.is || b.is != t.is || b.set != m.set || b.set != t.set || b.within.len() != m.within.len() || b.within.len() != t.within.len() || !has_letters(b.is) { return .None }
+        if b.within.len() != m.within.len() || b.within.len() != t.within.len() || !has_letters(b.is) || !has_letters(m.is) || !has_letters(t.is) { return .None }
+        // A heading, a tick and the kind of a list are not in the letters, and one may turn those while the other writes.
+        let sort = either((b.is.clone(), b.set.clone()), (m.is.clone(), m.set.clone()), (t.is.clone(), t.set.clone()))?
+        out[i].is = sort.0.clone()
+        out[i].set = sort.1.clone()
+        for d in 0..b.within.len() {
+            let around = either((b.within[d].is.clone(), b.within[d].set.clone()), (m.within[d].is.clone(), m.within[d].set.clone()), (t.within[d].is.clone(), t.within[d].set.clone()))?
+            out[i].within[d].is = around.0.clone()
+            out[i].within[d].set = around.1.clone()
+        }
         if t.runs == b.runs { continue }
         if m.runs == b.runs { out[i].runs = t.runs.clone(); continue }
         let (was, a, o) = (text_of(b.runs), text_of(m.runs), text_of(t.runs))
