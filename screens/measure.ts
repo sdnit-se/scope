@@ -41,7 +41,7 @@ if (!release) {
 const people = async () => {
   const page = await (await colleague(browser)).newPage()
   await page.goto(`${at}/people`); await page.waitForSelector('[role=row][tabindex]'); await slowed(page); await watches(page); await rests(page)
-  const count = Number(await page.locator('[role=grid]').getAttribute('aria-rowcount')) - 1, field = page.getByRole('textbox', { name: 'Filter' })
+  const count = Number(await page.locator('[role=grid]').getAttribute('aria-rowcount')) - 1, field = page.getByRole('textbox', { name: 'Search' })
   await field.click(); await rests(page)
   const typing: number[] = []
   for (const word of ['andersson', 'network', 'umea lind', 'berg']) {

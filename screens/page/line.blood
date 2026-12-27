@@ -1,4 +1,4 @@
-/// Find or do, over every page: a record by half a word, a place, something to do with what is open or found, or something new. The names of customers, people and deals are held here while it
+/// Search, over every page: a record by half a word, a place, something to do with what is open or found, or something new. The names of customers, people and deals are held here while it
 /// is open, so that each letter is answered at once. The server finds the rest, such as notes, and what is written nearly right.
 namespace page
 
@@ -196,13 +196,19 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>) -> (bool, 
 fn goes(v: web.View, mut out: Vec<Offer>, sought: Vec<str>) {
     let first = out.len()
     for (page, name, sign) in part.places(v) { if says_so(v, name, sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: name.clone(), sign, act: web.go("/$page") } }) } }
+    if !sought.is_empty() {
+        for (name, to, sign) in [(t"Inbox", "/today", part.Sign.Mail), (t"Tasks", "/today?only=task", .Tasks), (t"Shared inbox", "/today?tray=team", .Mail)] {
+            if to == "/today?tray=team" && v.kind("thread").is_none() { continue }
+            if says_so(v, name, sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: name.clone(), sign, act: web.go(to) } }) }
+        }
+    }
     if says_so(v, t"Settings", sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: t"Settings", sign: .Settings, act: web.go("/settings") } }) }
     if says_so(v, t"Keys", sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
 }
 /// Something new, when the words say which. When they say nothing that is known they are what it is to be called.
 fn makes(v: web.View, mut out: Vec<Offer>, words: str, sought: Vec<str>, named: bool) {
     let (first, name) = (out.len(), words.trim().clone())
-    for (kind, new, sign) in [("company", t"New customer", part.Sign.Customers), ("person", t"New person", .People), ("deal", t"New deal", .Deals), ("task", t"New task", .Tasks)] {
+    for (kind, new, sign) in [("company", t"New company", part.Sign.Customers), ("person", t"New person", .People), ("deal", t"New deal", .Deals), ("task", t"New task", .Tasks)] {
         let (may, label): (bool, str) = if v.kind(kind) is .Some(k) { (k.may.contains("make"), k.label.clone()) } else { (false, "") }
         let called = says_so(v, new, sought)
         if !may || !called && !named { continue }
@@ -232,17 +238,17 @@ const CAP: web.Look = web.look("line-cap", [.Pad(.S1, .S3), .Round(.Small), .Bac
 const NOTHING: web.Look = web.look("line-nothing", [.Pad(.S6, .S5), .Ink(.Soft)])
 
 fn drawn(mut v: web.View, s: Line) {
-    v.el("div", LIES, [.Popup(web.shuts()), .Attr("data-middle", ""), .Role("dialog"), .Label(t"Find or do")]) { v =>
+    v.el("div", LIES, [.Popup(web.shuts()), .Attr("data-middle", ""), .Role("dialog"), .Label(t"Search")]) { v =>
         let (typed, chosen, of) = (v.own("words", ""), v.own("chosen", 0u64), v.own<Option<web.Link>>("of", .None))
         let (waits, all) = offers(mut v, s, typed.now, of.now)
         let n = all.len()
         let now = if chosen.now < n { chosen.now } else { 0 }
         let begins = chosen.set(0)
-        let asks = if of.now is .Some(to) { let name = web.or_empty(to.name); t"What to do with $name" } else { t"Find or do" }
+        let asks = if of.now is .Some(to) { let name = web.or_empty(to.name); t"What to do with $name" } else { t"Search" }
         v.el("label", ASKS, []) { v =>
             if of.now is .Some(_) { part.button(mut v, t"Back", to_one(of, .None, typed, chosen), kind: .Bare, sign: .Left, alone: true) } else { part.sign(mut v, .Find) }
             v.leaf("input", part.INNER, [
-                .Role("combobox"), .Name("line"), .Label(asks.clone()), .Hint(asks), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(begins)),
+                .Role("combobox"), .Name("line"), .Label(if of.now.is_some() { asks.clone() } else { t"Search Scope" }), .Hint(asks), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(begins)),
                 .Aria("expanded", "true"), .Aria("haspopup", "grid"), .Aria("controls", "offers"), if n > 0 { .Aria("activedescendant", "offer-$now") } else { .None },
                 if n > 0 { .Keys("ArrowDown", chosen.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", chosen.set((now + n - 1) % n)) } else { .None }, if n > 0 { .Keys("Enter", does(all[now])) } else { .None },
                 if n > 0 && all[now].thing is .Some(to) { .Keys("Tab", to_one(of, .Some(to.clone()), typed, chosen)) } else { .None }, if n > 0 && all[now].thing is .Some(to) { .Keys("Mod+Enter", web.shuts().and(web.go(part.beside_of(web.or_empty(to.kind), "${to.id}")))) } else { .None },
@@ -251,7 +257,7 @@ fn drawn(mut v: web.View, s: Line) {
             if waits { part.waits(mut v) }
             if v.touch { part.button(mut v, t"Close", web.shuts(), kind: .Bare, sign: .Close, alone: true) }
         }
-        v.el("div", OFFERS, [.Attr("id", "offers"), .Role("grid"), .Label(t"Find or do")]) { v => for i in 0..n {
+        v.el("div", OFFERS, [.Attr("id", "offers"), .Role("grid"), .Label(t"Search")]) { v => for i in 0..n {
             let one = all[i]
             if one.head is .Some(head) { v.el("div", OVER_SOME, [.Key("head $i"), .Role("row")]) { v => v.el("span", web.PLAIN, [.Role("gridcell")]) { v => v.say(head) } } }
             v.el("div", OFFER, [.Key("offer $i"), .Role("row"), .Attr("id", "offer-$i"), .Aria("selected", "${i == now}"), .IsIf("on", i == now)]) { v =>
