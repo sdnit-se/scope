@@ -44,7 +44,7 @@ if (!release) {
 const people = async () => {
   const page = await (await colleague(browser)).newPage()
   await page.goto(`${at}/people`); await page.waitForSelector('[role=row][tabindex]'); await slowed(page); await watches(page); await rests(page)
-  const count = Number(await page.locator('[role=grid]').getAttribute('aria-rowcount')) - 1, field = page.getByRole('textbox', { name: 'Filter' })
+  const count = Number(await page.locator('[role=grid]').getAttribute('aria-rowcount')) - 1, field = page.getByRole('textbox', { name: 'Search' })
   await field.click(); await rests(page)
   const typing: number[] = []
   for (const word of ['andersson', 'network', 'umea lind', 'berg']) {
@@ -99,8 +99,8 @@ const finds = async () => {
 
 // Include the keydown that preceded the input. Deleting the last letter puts the whole list back.
 const typing = async () => {
-  for (const name of ['Filter', 'Find', 'Name', 'Write a note']) {
-    const page = await (await colleague(browser)).newPage(), today = name === 'Find', filters = today || name === 'Filter'
+  for (const [name, today] of [['Search', false], ['Search', true], ['Name', false], ['Write a note', false]] as const) {
+    const page = await (await colleague(browser)).newPage(), filters = name === 'Search'
     await page.goto(at + (today ? '/today' : '/customers')); await page.waitForSelector(today ? '.today-row' : '[role=row] a')
     if (!filters) {
       await page.locator('[role=row] a').first().click()
@@ -111,7 +111,7 @@ const typing = async () => {
     const keys = filters ? ['an', 'la', 'be', 'ar', 'de', 'st', 'in', 'ha'].flatMap((one) => [...one, 'Backspace', 'Backspace']) : [...'they want an offer before friday']
     for (const key of keys) { await page.keyboard.press(key === ' ' ? 'Space' : key); await page.waitForTimeout(90) }
     await page.waitForFunction((n) => (globalThis as any).took.length === n, keys.length, { timeout: 3_000 })
-    line(`a key in ${today ? 'Today' : 'Customers'}, ${name}`, await taken(page))
+    line(`a key in ${today ? 'Today' : 'Companies'}, ${name}`, await taken(page))
     await page.context().close()
   }
 }
