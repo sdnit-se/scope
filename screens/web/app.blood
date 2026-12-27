@@ -57,8 +57,12 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json, M: std.Json>(n
 }
 
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
-/// `does` hears what is said with `web.does`, whichever page is open.
-pub struct Site { pub pages: Vec<PageOf>, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None }
+/// `does` hears what is said with `web.does`, whichever page is open. `over` is a page that lies over all others, such as the one that finds, and stands where the one around says `v.over()`. Its
+/// address is an `Over`. It has nothing that somebody would miss, so it begins anew with the program.
+pub struct Site { pub pages: Vec<PageOf>, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None }
+/// What the page that lies over the others knows of the rest: what is open, and where somebody is.
+@derive(std.Json)
+pub struct Over { pub open: str = "", pub address: str = "" }
 /// What stands around a page can show of the whole.
 pub struct Around { pub page: str, pub address: str, pub notices: Vec<Notice>, pub is_up: bool }
 
@@ -110,7 +114,7 @@ pub struct App {
     pub drawn: Tree = Tree {},
     made: u32 = 0,
     /// Which page is open, where its state lies, and the rest of its address.
-    page: u64 = 0, state: u64 = 0, at: str = "{}",
+    page: u64 = 0, state: u64 = 0, at: str = "{}", over: u64 = 0,
     /// As the browser shows it.
     address: str = "",
     typed: bool = false,
@@ -301,6 +305,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 a.opened = a.d.turn
                 a.v.open_text = text.clone()
             },
+            .Leave(to) => a.out.push(.Leave { to: to.clone() }),
             .Copy(text) => a.out.push(.Copy { text: text.clone() }),
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
@@ -375,7 +380,7 @@ priv fn App.knows(mut a: App) {
     if now == a.kinds_of { return }
     a.kinds_of = now
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
-    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone() }
+    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
 }
 /// What is known stands with the data, and with the view while that is drawn.
 priv fn App.lends(mut a: App) {
@@ -397,6 +402,12 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     // Complete the current address in place. Back should not reopen its incomplete form.
     let replace = !a.d.resolved.is_empty() && a.address == address(site.pages[a.page].name, a.at)
     if !a.d.resolved.is_empty() { a.at = std.mem.take(mut a.d.resolved) }
+    let lies = std.json.encode(Over { open: a.v.open.clone(), address: a.address.clone() })
+    if site.over is .Some(over) {
+        let (open, wants) = (over.open, over.asks)
+        if a.over == 0 { a.over = open("{}") }
+        wants(a.over, lies, mut a.d)
+    }
     a.lends()
     a.v.begin()
     let now = address(site.pages[a.page].name, a.at).clone()
@@ -410,6 +421,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     around(Around { page: site.pages[a.page].name.clone(), address: now.clone(), notices, is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
     a.v.into_hole()
     view(a.state, a.at, mut a.v)
+    if site.over is .Some(over) && a.v.into_over() { let draws = over.view; draws(a.over, lies, mut a.v) }
     for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) } }
     a.lends()
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)

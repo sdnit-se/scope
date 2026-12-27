@@ -74,6 +74,8 @@ Anything else is a file in `page/` and a line in `main.blood`, with four things,
 
 `part.can(k, part.On { r, opens })` is all of it for one record, as menu lines, and `part.can_one("trash", k, on)` one of them. What it writes is said with `web.does(part.Do.Trash { .. })`. The site hears that and not the page, so it works wherever somebody is, and `scope.does({ Trash: { kind, ids } })` in the browser is the same. A `web.Site` says `does: .Some(part.does)`, in a test too.
 
+**The line** (Ctrl K, `page/line.blood`) lies over every page as `web.Site.over`. It holds the names of customers, people and deals while it is open, so a letter is answered without the server, and the server adds the rest below. A deed is in it by itself, and on the page of keys (`?`) when it has one. A page says what is open or picked with `v.about = [kind, id, ..]`, and `part.was_opened(mut v, link)` that somebody has opened a record, for "Recent".
+
 What a deed needs to know first, it opens: `How { body: .Days(act) }` is a calendar, and the act has `web.TYPED` where the day goes. What only one page has stays a `part.Item` there.
 
 **What is slow in a browser:** a style that asks what an element holds (`:has(..)`), since every cell is asked again at each change, and a drawing from another file (`<use href="/signs.svg#..">`), which is read again whenever new ones are drawn. Both doubled the time of a press. What only shows works out nothing for changing it, since there are hundreds of them.
