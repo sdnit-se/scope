@@ -3,7 +3,7 @@ namespace part
 
 const NOTE_LINE: web.Look = web.look("block-line", [.Lines, .Is("heading", [.Weight(.Strong), .Type(.Read)])])
 const NOTE_MARK: web.Look = web.look("block-mark", [.Is("strong", [.Weight(.Strong)]), .Is("link", [.Ink(.ActInk), .Hand]), .Is("code", [.Back(.Well), .Round(.Small), .Pad(.S1, .S2)])])
-const WEB_PAGE: web.Look = web.look("block-page", [.Wide(.Whole), .High(.Beside), .Round(.Corner), .Keep])
+const WEB_PAGE: web.Look = web.look("block-page", [.Wide(.Whole), .High(.Beside), .Round(.Corner), .Keep, .Print([.Gone])])
 
 pub fn block_text(mut v: web.View, body: std.json.Value) {
     let source = if body is .Str { value } { prose.Kept { body: value.clone() } } else { prose.Kept { blocks: body.encode() } }
@@ -36,7 +36,9 @@ struct SavedColumn { field: str }
 @derive(std.Json)
 struct Found<T> { rows: Vec<T> }
 
-const LIST_WINDOW: web.Look = web.look("list-window", [.Stack(.None), .High(.Beside), .Is("long", [.High(.Panel)]), .Keep, .Shrink])
+const PAPER_CELL: web.Look = web.look("paper-cell", [.Lines, .AtStart, .Is("end", [.AtEnd])])
+const PAPER_LIST: web.Look = web.look("paper-list", [.Gone, .Print([.Seen, .Wide(.Whole), .Type(.Small)])])
+const LIST_WINDOW: web.Look = web.look("list-window", [.Beyond(.Line), .Stack(.None), .High(.Beside), .Is("long", [.High(.Panel)]), .Keep, .Shrink, .Print([.Gone])])
 pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64, edits: bool) {
     let .Some(key) = (try scope.Id.parse(view_id)).ok() else { empty(mut v, t"Choose a view."); return }
     let find = scope.Find { kind: "view", fields: .Some(["name", "ask", "columns"]), fits: .Some(web.is("id", key)), limit: .Some(1) }
@@ -83,5 +85,16 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
             }
         }
     }
-    v.el("a", NOTE_MARK, [.Is("link"), .To("/$page$address")]) { v => v.say(t"Open list") }
+    // A scrolling list only draws the rows in sight. On paper use every row this block asked for.
+    v.el("table", PAPER_LIST, [.Called(title.clone())]) { v =>
+        v.el("thead", web.PLAIN, []) { v => v.el("tr", web.PLAIN, []) { v =>
+            for f in fields { v.el("th", PAPER_CELL, [.IsIf("end", f.holds is .Number | .Money), .Attr("scope", "col")]) { v => v.text(v.tongue.word(f.words)) } }
+        } }
+        v.el("tbody", web.PLAIN, []) { v => for row in found.rows {
+            v.el("tr", web.PLAIN, [.Attr("style", "break-inside:avoid")]) { v =>
+                for f in fields { v.el("td", PAPER_CELL, [.IsIf("end", f.holds is .Number | .Money)]) { v => v.text(said(v.tongue, f, row.field(f.name))) } }
+            }
+        } }
+    }
+    v.el("a", NOTE_MARK, [.Attr("data-screen", ""), .Is("link"), .To("/$page$address")]) { v => v.say(t"Open list") }
 }

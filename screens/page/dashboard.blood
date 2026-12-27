@@ -1,19 +1,19 @@
 namespace page
 
-const DASH: web.Look = web.look("dash", [.Grow, .Stack(.S3), .Scrolls, .Pad(.S5, .Line), .Narrow([.Pad(.S4, .S4)])])
+const ON_PAPER: web.Look = web.look("dash-paper", [.Gone, .Print([.Seen, .Weight(.Strong)])])
+const DASH: web.Look = web.look("dash", [.Grow, .Stack(.S3), .Scrolls, .Pad(.S5, .Line), .Narrow([.Pad(.S4, .S4)]), .Print([.Seen, .Flow])])
 const DASH_HEAD: web.Look = web.look("dash-head", [.Row(.S3), .Wrap, .Keep])
 const DASH_NAME: web.Look = web.look("dash-name", [.Type(.Read), .Weight(.Strong), .Grow, .Lines])
-const ROW_OF_TABS: web.Look = web.look("dash-tabs", [.Row(.S3), .Scrolls, .Keep, .Pad(.S2, .S2)])
-const DASH_TAB: web.Look = web.look("dash-tab", [.Row(.S2), .High(.Button), .Round(.Corner), .Keep, .NoMarking, .Pad(.None, .S4), .Hover([.Back(.Point)]), .Is("on", [.Back(.Chosen), .Ink(.ActInk), .Weight(.Strong)])])
-const ARRANGED: web.Look = web.look("arranged", [.Grid(.S6), .Keep, .Across(.Stretch), .Narrow([.Stack(.S5)])])
-const BLOCK: web.Look = web.look("dash-block", [.Stack(.S3), .Shrink, .Holds, .Apart(.Bottom, .S6), .Narrow([.Apart(.Bottom, .None)]), .Back(.Sheet), .Edge(.Top, .Line), .Pad(.S4, .None)])
-const TOOLS: web.Look = web.look("dash-tools", [.Over(.Top), .Pad(.S4, .S7), .Row(.None), .Along(.End), .Through, .Above, .Is("quiet", [.WhenNear])])
+const ROW_OF_TABS: web.Look = web.look("dash-tabs", [.Row(.S3), .Scrolls, .Keep, .Pad(.S2, .S2), .Print([.Gone])])
+const ARRANGED: web.Look = web.look("arranged", [.Grid(.S6), .Keep, .Across(.Stretch), .Narrow([.Stack(.S5)]), .Print([.Seen])])
+const BLOCK: web.Look = web.look("dash-block", [.Stack(.S3), .Shrink, .Holds, .Apart(.Bottom, .S6), .Narrow([.Apart(.Bottom, .None)]), .Back(.Sheet), .Edge(.Top, .Line), .Pad(.S4, .None), .Print([.Seen, .Flow])])
+const TOOLS: web.Look = web.look("dash-tools", [.Over(.Top), .Pad(.S4, .S7), .Row(.None), .Along(.End), .Through, .Above, .Is("quiet", [.WhenNear]), .Print([.Gone])])
 const TOOL: web.Look = web.look("dash-tool", [.Solid, .Back(.Sheet), .Row(.None)])
 const BLOCK_TITLE: web.Look = web.look("dash-title", [.LowAtLeast(.Button), .Middle, .Weight(.Strong)])
 const GRIP: web.Look = web.look("dash-grip", [.Row(.None), .High(.Button), .Wide(.Button), .Round(.Corner), .Along(.Middle), .NoMarking, .Solid, .Catch, .Hover([.Back(.Press)])])
-const WIDTH: web.Look = web.look("dash-width", [.Over(.Right), .Widens, .StillUnderFinger, .NoMarking, .Pad(.S6, .S2), .Catch, .Round(.Corner), .Hover([.Back(.Chosen)]), .Is("quiet", [.WhenNear])])
+const WIDTH: web.Look = web.look("dash-width", [.Over(.Right), .Widens, .StillUnderFinger, .NoMarking, .Pad(.S6, .S2), .Catch, .Round(.Corner), .Hover([.Back(.Chosen)]), .Is("quiet", [.WhenNear]), .Print([.Gone])])
 const WIDTH_LINE: web.Look = web.look("dash-width-line", [.High(.Whole), .Edge(.Left, .EdgeSeen)])
-const FORM: web.Look = web.look("dash-form", [.Stack(.S4), .Pad(.S4, .S4), .Back(.Well), .Round(.Corner), .Keep])
+const FORM: web.Look = web.look("dash-form", [.Stack(.S4), .Pad(.S4, .S4), .Back(.Well), .Round(.Corner), .Keep, .Print([.Gone])])
 const CONTENTS: web.Look = web.look("dash-contents", [.Stack(.S4), .Keep])
 const SPACE: web.Look = web.look("dash-space", [.Grow])
 
@@ -30,14 +30,14 @@ fn Figures.draw(s: Figures, at: FiguresAt, mut v: web.View) {
         }
         let name = if s.which(at) is .Some(item) { web.or_empty(item.name) } else { v.tongue.says(t"Dashboards") }
         v.el("header", DASH_HEAD, []) { v =>
-            if !next.is_empty() { part.menu(mut v, "dashboards", t"Dashboards", next, .Figures) }
+            if !next.is_empty() { v.el("div", web.PLAIN, [.Attr("data-screen", "")]) { v => part.menu(mut v, "dashboards", t"Dashboards", next, .Figures) } }
             v.el("h1", DASH_NAME, []) { v => v.text(name) }
             if may.contains("make") && next.is_empty() { part.button(mut v, t"New dashboard", menu.set("make"), kind: .Bare, sign: .New, alone: v.narrow) }
             if !next.is_empty() && changes {
                 let items: Vec<part.Item> = [part.Item { words: t"Rename dashboard", act: menu.set("rename") }, part.Item { words: t"Add tab", sign: .New, act: menu.set("tab") }]
                 if may.contains("make") { items.push(part.Item { words: t"New dashboard", sign: .New, act: menu.set("make") }) }
                 if may.contains("trash") { items.push(part.Item { words: t"Move to trash", sign: .Trash, bad: true, apart: true, act: web.say(FiguresSaid.Trash) }) }
-                part.menu(mut v, "organise", t"Dashboard settings", items)
+                v.el("div", web.PLAIN, [.Attr("data-screen", "")]) { v => part.menu(mut v, "organise", t"Dashboard settings", items) }
             }
         }
         if menu.now == "make" { named(mut v, "new dashboard", t"New dashboard", "", web.say(FiguresSaid.Make { name: web.TYPED }), menu.set("")) }
@@ -70,15 +70,17 @@ fn named(mut v: web.View, key: str, words: web.Words, first: str, act: web.Act, 
 fn Layout.draw(l: Layout, at: FiguresAt, changes: bool, mut v: web.View) {
     let menu = v.own("tab action", "")
     let tab = l.tab(at.tab)
-    v.el("nav", ROW_OF_TABS, [.List("tabs"), .Label(t"Dashboard tabs")]) { v =>
-        for j in 0..l.tabs.len() {
-            let one = l.tabs[j]
-            let active = tab == .Some(j)
-            let title = one.title.clone()
-            v.el("a", DASH_TAB, [.Key(one.id.clone()), .IsIf("on", active), .To(web.to("figures", FiguresAt { tab: one.id.clone(), ..at.clone() })), .Rides { list: "tabs", key: one.id.clone() },
-                if active { .Aria("current", "page") } else { .None },
-                if changes { web.drags(list: "tabs", key: one.id.clone(), drop: web.say(FiguresSaid.MoveTab { before: web.TYPED, id: one.id.clone() })) } else { .None }]) { v =>
-                v.text(title)
+    v.el("div", ROW_OF_TABS, []) { v =>
+        v.el("nav", part.TABS, [.List("tabs"), .Label(t"Dashboard tabs")]) { v =>
+            for j in 0..l.tabs.len() {
+                let one = l.tabs[j]
+                let active = tab == .Some(j)
+                let title = one.title.clone()
+                v.el("a", part.TAB, [.Key(one.id.clone()), .IsIf("on", active), .To(web.to("figures", FiguresAt { tab: one.id.clone(), ..at.clone() })), .Rides { list: "tabs", key: one.id.clone() },
+                    if active { .Aria("current", "page") } else { .None },
+                    if changes { web.drags(list: "tabs", key: one.id.clone(), drop: web.say(FiguresSaid.MoveTab { before: web.TYPED, id: one.id.clone() })) } else { .None }]) { v =>
+                    v.text(title)
+                }
             }
         }
         if changes && tab.is_some() {
@@ -92,6 +94,7 @@ fn Layout.draw(l: Layout, at: FiguresAt, changes: bool, mut v: web.View) {
     }
     let .Some(i) = tab else { part.empty(mut v, t"No tab selected"); return }
     let current = l.tabs[i]
+    v.el("h2", ON_PAPER, []) { v => v.text(current.title) }
     if changes && menu.now == "rename" { named(mut v, "rename ${at.open} ${current.id}", t"Rename tab", current.title, web.say(FiguresSaid.TabTitle { name: web.TYPED }), menu.set("")) }
     if changes && menu.now == "add" { add_block(mut v, at.open, current.id, menu.set("")) }
     let .Some(blocks) = l.blocks(i) else { part.empty(mut v, t"The dashboard could not be read."); return }
