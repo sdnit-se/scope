@@ -1,5 +1,6 @@
 // What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
 import { hands } from './hands.ts'
+import { lays, letter } from './letter.ts'
 import { href } from './link.ts'
 
 type Errand =
@@ -78,6 +79,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     for (const one of (value ?? '').split(' ')) { const [what = '', keys = ''] = one.split(':'); all.set(what, [...(all.get(what) ?? []), ...keys.split(',')]) }
     hears.set(node, all); return
   }
+  if (name === 'letter') { letter(node as HTMLIFrameElement, value ?? ''); return }
   // What stands in a field is left alone while somebody writes in it, unless the page has made it something else.
   if (name === 'value' && (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
     if (node === composing?.node) composing.now = value ?? ''
@@ -111,6 +113,7 @@ const changes = (text: string) => {
   }
   for (const one of opened) if (one.isConnected) shows(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
+  lays()
   for (const one of then) errand(one)
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // How high a new list is decides how many rows it needs, and that is known before anything is painted.

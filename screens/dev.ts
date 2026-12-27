@@ -36,7 +36,7 @@ const serving = Bun.serve<Line, never>({
       return self.upgrade(request, { data: { to, waits: [] } }) ? undefined : new Response('', { status: 400 })
     }
     if (pathname === '/changed') return new Response(new ReadableStream({ start(it) { const tell = (what: string) => { try { it.enqueue(`data: ${what}\n\n`) } catch { listeners.delete(tell) } }; listeners.add(tell); it.enqueue(': here\n\n') } }), { headers: { 'content-type': 'text/event-stream' } })
-    if (pathname.startsWith('/file/')) return fetch(`${server}${pathname}`, { headers: { cookie: request.headers.get('cookie') ?? '' } })
+    if (pathname.startsWith('/file/') || pathname.startsWith('/platform/')) return fetch(`${server}${pathname}`, { headers: { cookie: request.headers.get('cookie') ?? '' } })
     if (pathname === '/do') return fetch(`${server}/do`, { method: 'POST', body: await request.text(), decompress: false, headers: { 'content-type': 'application/json', 'accept-encoding': request.headers.get('accept-encoding') ?? 'identity', cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } })
     const own = `${pathname.split('/')[1] || 'index'}.first`
     return file(/\.\w+$/.test(pathname) ? pathname.slice(1) : still && existsSync(`${here}/dist/${own}`) ? own : 'index.html', request.headers.get('accept-encoding') ?? '')

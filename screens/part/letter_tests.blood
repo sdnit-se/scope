@@ -1,0 +1,107 @@
+namespace letter
+
+const LOOK: str = r#"{"page":{"outer":"@paper"},"header":{"id":"h","cols":[{"id":"hc","share":1,"parts":[{"id":"logo","type":"logo","size":22}]}]},"footer":{"id":"f","cols":[{"id":"fc","share":1,"parts":[{"id":"out","type":"footer","align":"center","size":12}]}]},"starter":[]}"#
+fn run(text: str) -> str { "[{\"t\":\"text\",\"text\":\"$text\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":null}}]" }
+fn mail() -> str {
+    "{\"subject\":\"Hej\",\"preheader\":\"\",\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\",\"type\":\"heading\",\"level\":1,\"text\":${run("On site")}},{\"id\":\"b\",\"type\":\"button\",\"label\":\"Book\",\"link\":null}]}],\"bg\":\"@paper\"},{\"id\":\"s2\",\"cols\":[{\"id\":\"c2\",\"share\":100,\"parts\":[{\"id\":\"d\",\"type\":\"spacer\",\"h\":32}]},{\"id\":\"c3\",\"share\":200,\"parts\":[{\"id\":\"e\",\"type\":\"heading\",\"level\":2}]}]}]}"
+}
+fn letter() -> Letter { Letter.read(false, mail(), LOOK) }
+fn ids() -> Ids { Ids { from: "n" } }
+/// The parts as they stand: sections apart by a stroke, columns by a comma.
+fn stands(l: Letter) -> str { std.text.join([std.text.join([std.text.join([p.id() for p in c.parts], " ") for c in s.cols], ",") for s in l.body], " | ") }
+fn spot(what: str) -> Spot { std.json.decode<Spot>(what) ?? Spot.Own { before: "" } }
+
+test "a letter is read and written without losing anything" {
+    assert letter().content() == mail()
+    assert Letter.read(true, LOOK, "").content() == LOOK
+    assert stands(letter()) == "a b | d,e"
+}
+
+test "a part is put down wherever there is a place, and what is empty then goes" {
+    for (id, to, then) in [
+        ("b", Spot.In { column: "c1", before: "a" }, "b a | d,e"), ("a", Spot.In { column: "c1", before: "" }, "b a | d,e"), ("a", Spot.In { column: "c3", before: "e" }, "b | d,a e"),
+        ("d", Spot.In { column: "c3", before: "" }, "a b | e d"), ("d", Spot.In { column: "c2", before: "" }, "a b | d,e"), ("b", Spot.Beside { section: "s1", at: 0 }, "b,a | d,e"), ("d", Spot.Beside { section: "s2", at: 2 }, "a b | e,d"),
+        ("b", Spot.Own { before: "s1" }, "b | a | d,e"), ("e", Spot.Own { before: "" }, "a b | d | e"), ("a", Spot.In { column: "hc", before: "" }, "a b | d,e"), ("a", Spot.In { column: "gone", before: "" }, "a b | d,e"),
+        ("logo", Spot.In { column: "c1", before: "" }, "a b | d,e"),
+    ] {
+        let (l, n) = (letter(), ids())
+        let part = if l.find(id) is .Some(f) { f.part.clone() } else { begun("text") }
+        l.places(part, to, mut n)
+        assert stands(l) == then
+    }
+}
+
+test "sections move, double and go, and the design's stay" {
+    let (l, n) = (letter(), ids())
+    l.places_section(l.body[1].clone(), "s1")
+    assert stands(l) == "d,e | a b"
+    l.places_section(l.body[1].clone(), "h")
+    assert stands(l) == "a b | d,e"
+    let two = l.doubles("s1", mut n)
+    assert two == "n1" && stands(l) == "a b | n3 n4 | d,e"
+    assert l.doubles("e", mut n) == "n5" && stands(l) == "a b | n3 n4 | d,e n5"
+    l.removes("n1")
+    l.removes("h")
+    l.removes("logo")
+    l.removes("out")
+    l.removes("d")
+    assert stands(l) == "a b | e n5" && l.header.is_some()
+}
+
+test "columns come and go with what stands in them, and share the width" {
+    let (s, n) = (letter().body[1].clone(), ids())
+    assert s.twelfths() == [4, 8]
+    assert s.lined(0, 7).twelfths() == [7, 5] && s.lined(0, 40).twelfths() == [11, 1]
+    let one = s.in_columns(1, mut n)
+    assert one.cols.len() == 1 && one.cols[0].parts.len() == 2
+    assert s.in_columns(4, mut n).twelfths() == [3, 3, 3, 3]
+}
+
+test "what has no room is told before the server would refuse it, and what had none may stay" {
+    let (was, now) = (letter(), letter())
+    let narrow = now.body[1].shared([1, 11])
+    now.body[1] = Section { cols: [Column { parts: [begun("button").with("id", "\"w\"").with("label", "\"Boka\"").with("box", "{\"px\":48}")], ..narrow.cols[0].clone() }, narrow.cols[1].clone()], ..narrow.clone() }
+    let no = now.refused(was)
+    assert no is .Some(it) && it.part == "w"
+    assert now.refused(now).is_none()
+    now.body[0].set = now.body[0].set.with("pt", "900")
+    assert now.refused(now) is .Some(it) && it.why.contains("from 0 to 80")
+}
+
+test "a design of a letter has its look and none of its words" {
+    let n = ids()
+    let made = letter().as_design(mut n)
+    assert made.refused(made).is_none()
+    assert !made.content().contains("On site") && made.content().contains("\"level\":1") && made.content().contains("\"bg\":\"@paper\"")
+    let bare = Letter { header: .None, ..made.clone() }
+    bare.heads(mut n)
+    assert bare.header.is_some() && bare.refused(made).is_none()
+}
+
+test "the letter in the designer is the one that is sent, with a name on each part" {
+    let (l, brand) = (letter(), scope.designer.PLAIN_BRAND)
+    let (marked, plain) = (l.drawn(brand, scope.designer.Values.sample(), true).html, l.drawn(brand, scope.designer.Values.sample(), false).html)
+    for id in ["h", "hc", "logo", "s1", "c1", "a", "b", "s2", "d", "c3", "e", "f", "out"] { assert marked.contains(" data-id=\"$id\"") }
+    assert !plain.contains("data-id")
+    // All that is more in it are the names, and a place for the heading that says nothing yet.
+    let bare = marked.replace("<tr data-id=\"e\"><td style=\"font-size:0px;\"><div style=\"height:44px;line-height:44px;\">&#8202;</div></td></tr>", "")
+    for id in ["h", "hc", "logo", "s1", "c1", "a", "b", "s2", "c2", "d", "c3", "f", "fc", "out"] { bare = bare.replace(" data-id=\"$id\"", "") }
+    assert bare == plain
+}
+
+test "the words of a part are written as one writes them, and come back as they were" {
+    let one = "{\"list\":false,\"inline\":[{\"t\":\"text\",\"text\":\"Hi \",\"marks\":{\"bold\":false,\"italic\":false,\"link\":null}},{\"t\":\"field\",\"field\":\"firstName\",\"fallback\":\"there\",\"marks\":{\"bold\":true,\"italic\":false,\"link\":null}},{\"t\":\"text\",\"text\":\", 2 * 3 is_six\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":null}}]}"
+    let two = "{\"list\":true,\"inline\":[{\"t\":\"text\",\"text\":\"Book\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":\"{{bookingLink}}\"}}]}"
+    let all = "[$one,$two,{\"list\":false,\"inline\":[]}]"
+    let said = words(all, true)
+    assert said.contains("{{firstName|there}}") && said.contains("\n- [Book](")
+    assert from_words(said, true) == all
+    assert words(from_words("Hello **you** and {{nobody}}", false), false) == "Hello **you** and {{nobody}}"
+    assert from_words("", true) == "[]"
+}
+
+test "an address is what somebody means by it" {
+    for (typed, is) in [("example.se/a", "https://example.se/a"), ("eva@example.se", "mailto:eva@example.se"), ("http://example.se", "http://example.se"), ("{{bookingLink}}", "{{bookingLink}}"), ("javascript:alert(1)", ""), ("two words.se", ""), ("half", ""), ("", "")] {
+        assert (link_of(typed) ?? "") == is
+    }
+}
