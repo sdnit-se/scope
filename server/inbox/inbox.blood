@@ -13,7 +13,6 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.field("what", "Item", .Text, needed: true, fixed: true)
     b.field("read_at", "Read", .Time)
     b.field("until", "Set aside until", .Time)
-    b.field("put_at", "Set aside or dismissed", .Time)
     b.field("dismissed_as", "Dismissed as", .Text)
     b.unique("mark", "member what", "There is one mark for each thing.")
     b.index("task", "owner state", "what somebody still has to do")
@@ -71,7 +70,12 @@ pub struct Item {
     pub dismissed: bool,
     /// What an answer said that did not leave, so that it can be sent now. Then `about` says why it did not.
     @std.Json(omit_empty) pub text: Option<str> = .None,
+    /// Mark this task in the same call as the review, using its own facts for dismissal.
+    @std.Json(omit_empty) pub along: Option<Along> = .None,
 }
+
+@derive(std.Json, scope.Ts)
+pub struct Along { pub what: str, pub facts: str }
 
 priv fn item(kind: str, id: str, title: Option<str>) -> Item fails { scope.Refusal } {
     Item {
@@ -258,7 +262,7 @@ priv struct JobRow { uid: str, does: str, state: str, trouble: Option<str>, at: 
 priv struct SorterRow { uid: str, account: str, stopped: Option<str>, failures: u64, at: Option<str> }
 
 @derive(std.Json, scope.Row)
-priv struct MarkRow { what: str, put_at: Option<str>, read_at: Option<str>, until: Option<str>, dismissed_as: Option<str> }
+priv struct MarkRow { what: str, read_at: Option<str>, until: Option<str>, dismissed_as: Option<str> }
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
@@ -270,44 +274,46 @@ pub struct Inbox {
 priv fn waiting(ask: Inbox) -> Contents needs { scope.Records } fails { scope.Refusal } {
     let by = scope.Records.by()
     let together = ask.together ?? false
-    // Marks from before put_at have the time in their history. Reading one does not change it.
-    let put_at = if together { sql"""
-        CASE WHEN (m.until IS NOT NULL OR m.dismissed_as IS NOT NULL)
-          AND (m.what LIKE 'application:%' OR m.what LIKE 'submission:%') THEN coalesce(m.put_at,
-          (SELECT a.at FROM act a WHERE a.id = coalesce(
-            (SELECT c.act FROM change c WHERE c.record = m.id AND
-              (json_type(c.was, '$$.until') IS NOT NULL OR json_type(c.was, '$$.dismissed_as') IS NOT NULL)
-              ORDER BY c.id DESC LIMIT 1), m.id / ${scope.ROOM})))
-        END
-        """ } else { sql"NULL" }
-    let marks: Vec<MarkRow> = scope.known_unseen(MINE, sql"""
-        SELECT m.what, m.read_at, m.until, m.dismissed_as, $put_at AS put_at
-        FROM mark m WHERE m.member = ${scope.it(by.member)}
-        """)?
+    let mine = sql"member = ${scope.it(by.member)}"
+    let marks: Vec<MarkRow> = scope.known_unseen(
+        MINE, sql"SELECT what, read_at, until, dismissed_as FROM mark WHERE $mine"
+    )?
     let a = Asked { by, together, now: scope.moment(), open: scope.Records.kinds()?, marks }
     a.rests_on("mark")
-    // Fold in only the tasks the server keeps in step with these records.
-    // A task given to another person stays in their own inbox.
+    // The task that came with a form is the same thing as the form.
     let came: Vec<scope.Id> = []
     let items = submissions(mut a, mut came)?
-    items.append_move(tasks(mut a)?)
+    for one in tasks(mut a)? { if !came.contains(one.id) { items.push(one.clone()) } }
     for one in a.rows(DEALS)? {
         let state = a.worded("deal", "stage", one.state)
         items.push(Item { about: named(one.about), state, late: true, ..of("deal", one)? })
     }
+    let pairs: Vec<(u64, scope.Id)> = []
     for one in a.rows(APPLICATIONS)? {
         let state = a.worded("application", "stage", one.state)
-        if one.follow_up is .Some(task) { came.push(task.id) }
+        if one.follow_up is .Some(task) { pairs.push((items.len(), task.id)) }
         let title = if together { applicant(named(one.applicant), said(one.title)) } else { said(one.title) }
-        items.push(Item { title, about: named(one.about), state, late: a.is_over(one.due), ..of("application", one)? })
+        let about = named(one.about)
+        if together && about.is_empty() { about = scope.forms.applicant(said(one.title)).form }
+        items.push(Item { title, about, state, late: a.is_over(one.due), ..of("application", one)? })
     }
-    items.retain({ one => one.kind != "task" || !came.contains(one.id) })
     items.append_move(conversations(mut a)?)
     items.append_move(kept_back(mut a)?)
     items.append_move(undone(a)?)
     items.append_move(unsorted(mut a)?)
     items.append_move(clicks(mut a)?)
     for one in mut items { a.say(mut one) }
+    // A task marked separately in the other inbox keeps its own place.
+    for (n, id) in pairs {
+        let .Some(k) = items.find_index({ one => one.id == id && one.kind == "task" }) else { continue }
+        let task = items[k].clone()
+        if items[n].dismissed != task.dismissed || items[n].until.is_some() != task.until.is_some() { continue }
+        if task.until < items[n].until { items[n].until = task.until.clone() }
+        items[n].read = items[n].read && task.read
+        items[n].along = .Some(Along { what: task.what.clone(), facts: task.facts.clone() })
+        came.push(id)
+    }
+    if !pairs.is_empty() { items.retain({ one => one.kind != "task" || !came.contains(one.id) }) }
     items.sort_by { one, other =>
         if one.late != other.late { return other.late.cmp(one.late) }
         if one.due != other.due { return (one.due ?? "~").cmp(other.due ?? "~") }
@@ -318,19 +324,9 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records } fails { scope.Re
     Contents { items, unread, missing: scope.once_each(a.missing), rests: scope.once_each(a.rests) }
 }
 
-/// The website calls an application "Name <address> · reason · form id".
-/// The address is useful only when no name is known.
 priv fn applicant(person: str, title: str) -> str {
-    let address = ""
-    for name in [person.clone(), title.clone()] {
-        let parts = name.split(" · ")[0].split("<")
-        if parts.len() > 1 { address = parts[1].split(">")[0].trim().clone() }
-        let first = parts[0].trim().clone()
-        if first.is_empty() || scope.words_of(first).any({ word => (try scope.Id.parse(word)).is_ok() }) { continue }
-        if !first.contains("@") { return first }
-        if address.is_empty() { address = first }
-    }
-    if address.contains("@") { address } else { "" }
+    let written = scope.forms.applicant(title)
+    if person.is_empty() || person.contains("@") && !written.sender.is_empty() { written.sender } else { person.clone() }
 }
 
 /// What stands in the row of a record, whatever its kind.
@@ -347,11 +343,6 @@ priv fn Asked.say(a: Asked, mut one: Item) {
     if reminder is .Some(until) && until <= a.now { one.until = .None }
     let .Some(at) = a.marks.find_index({ mark => mark.what == one.what }) else { return }
     let mark: view MarkRow = a.marks[at]
-    if a.together && one.kind is "application" | "submission" && one.due is .Some(due)
-        && mark.put_at is .Some(put) && put < due && due <= a.now {
-        one.read = mark.read_at is .Some(read) && read >= due
-        return
-    }
     // It is new again when its time has come, and what is put away is nothing that anybody has left unread.
     let personal: Option<str> = if one.kind == "thread" { .None } else { mark.until.clone() }
     one.read = mark.read_at is .Some(read) && !(personal is .Some(until) && until <= a.now && read < until)
@@ -659,10 +650,6 @@ pub struct Mark {
 priv fn marked(ask: Mark) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     let me = scope.Records.by().member ?? fail scope.Refusal.new(.Forbidden, "Only a colleague has an inbox.")
     let (now, nothing, set): (str, std.json.Value, Vec<(str, std.json.Value)>) = (scope.moment(), .Null, [])
-    // When its task falls due a row comes back. The same reminder or dismissal can then be chosen again.
-    if ask.what.starts_with("application:") || ask.what.starts_with("submission:") {
-        if ask.until.is_some() || ask.dismissed_as.is_some() || ask.back { set.push(scope.to("put_at", now)) }
-    }
     if ask.read is .Some(read) { set.push(scope.to("read_at", if read { now } else { "" })) }
     // Nobody has read what it is by the time that it comes back.
     if ask.dismissed_as is .Some(facts) {

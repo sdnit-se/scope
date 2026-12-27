@@ -283,33 +283,46 @@ test "the original inbox still lists the task before the website application und
     }
 }
 
-test "a folded task stays put until it falls due, even after someone reads it" {
+test "a review and task in different trays stay there until marked together" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let rut = hired("Rut", ["recruiter"])?
-            let id = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(-1))])?
-            let what = "application:$id"
-            for dismiss in [false, true] {
-                let facts = folded_item(rut, "Kim")?.facts
-                let mark = if dismiss { scope.inbox.Mark { what: what.clone(), dismissed_as: .Some(facts) } }
-                    else { scope.inbox.Mark { what: what.clone(), until: .Some(hours(8)) } }
-                let _ = tried(rut, "inbox.mark", mark)?
-                let box = folded(rut)?
-                assert box.items.len() == 1 && box.unread == 0 && box.items[0].dismissed == dismiss
-                // One mark predates put_at. The other has it.
-                if dismiss { let _ = Db.ask(sql"UPDATE mark_all SET put_at = ${hours(-2)}")? }
-                else { let _ = Db.ask(sql"UPDATE mark_all SET put_at = NULL")? }
-                let _ = Db.ask(sql"""
-                    UPDATE act SET at = ${hours(-2)} WHERE id IN (SELECT changed FROM record WHERE kind = 'mark')
-                    """)?
-                let back = folded(rut)?
-                assert back.items.len() == 1 && back.unread == 1 && back.items[0].until.is_none() && !back.items[0].dismissed
-                let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: what.clone(), read: .Some(true) })?
-                assert folded_titles(rut)? == "Kim" && folded(rut)?.unread == 0
-                // The same dismissal or time can be chosen again after it comes back.
-                let _ = tried(rut, "inbox.mark", mark)?
-                assert folded_titles(rut)? == ""
-            }
+            let _ = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(1))])?
+            let old = inbox_of(rut)?
+            let (task, app) = (old.items[0].clone(), old.items[1].clone())
+            let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: task.what.clone(), until: .Some(hours(8)) })?
+            let split = folded(rut)?
+            assert split.items.len() == 2 && split.items[0].until.is_some() && split.items[1].until.is_none()
+            let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: task.what.clone(), back: true })?
+            assert folded(rut)?.items.len() == 1 && folded(rut)?.unread == 1
+            // Opening the folded row marks both as read before the user dismisses it.
+            let row = folded_item(rut, "Kim")?
+            let .Some(along) = row.along else { assert false; return }
+            assert along.what == task.what && along.facts == task.facts
+            let _ = calls(rut, Call { steps: [step("inbox.mark", scope.inbox.Mark {
+                what: key.clone(), read: .Some(true),
+            }) for key in [app.what.clone(), along.what.clone()]] })?
+            assert inbox_of(rut)?.unread == 0
+            let call = calls(rut, Call { steps: [step("inbox.mark", scope.inbox.Mark {
+                what: row.what.clone(), dismissed_as: .Some(row.facts.clone()),
+            }) for row in [app, task]] })?
+            assert folded(rut)?.items.len() == 1 && folded(rut)?.items[0].dismissed
+            assert inbox_of(rut)?.items.all({ i => i.dismissed })
+            let _ = tried(rut, "undo", Undo { call: uuid(at(call, "id"))? })?
+            assert folded_titles(rut)? == "Kim" && inbox_of(rut)?.items.all({ i => !i.dismissed })
+        }
+    }
+}
+
+test "an application without an opening keeps the job named on its form" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            let _ = applied(rut, [
+                to("name", "Kim <kim@example.test> · nobody has that address · Service engineer"),
+                to("owner", rut.member), to("stage", "application"), to("review", hours(1)),
+            ])?
+            assert folded_item(rut, "Kim")?.about == "Service engineer"
         }
     }
 }
@@ -325,6 +338,18 @@ test "setting the website form aside also sets aside the task that came of it" {
             assert folded(sven)?.items.len() == 1 && folded(sven)?.unread == 0 && folded_titles(sven)? == ""
             let _ = tried(sven, "inbox.mark", scope.inbox.Mark { what: one.what.clone(), back: true })?
             assert folded_titles(sven)? == "Åsa"
+        }
+    }
+}
+
+test "the name given by the website can be read in both languages" {
+    let missing: Vec<Option<u64>> = [.None, .Some(0), .Some(3)]
+    for swedish in [false, true] {
+        for many in missing {
+            let name = forms.application_name("Kim", "kim@example.test", "Service engineer", many, swedish)
+            let one = forms.applicant(name)
+            assert one.sender == "Kim" && one.form == "Service engineer" && one.many == many
+            assert one.email == if many.is_some() { "kim@example.test" } else { "" }
         }
     }
 }

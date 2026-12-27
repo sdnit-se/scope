@@ -9,9 +9,10 @@ fn today_trial(items: Vec<str>, address: str = "/today") -> web.Trial {
     let task: Vec<str> = [field("body", "Body", "prose"), field("state", "Status", "choice"), field("about", "Relations", "links")]
     let company: Vec<str> = [field("customer", "Type of customer", "choice"), field("latest", "Latest activity", "time")]
     let form: Vec<str> = [field("said", "What the visitor said", "data"), field("state", "Status", "choice")]
-    let kinds: Vec<str> = []
+    let application: Vec<str> = [field("name", "Name", "text"), field("person", "Person", "link", ",\"links\":\"person\""), field("review", "Next review", "time")]
+    let kinds: Vec<str> = [r#"{"name":"person","words":"People","label":"name","may":["see","make"],"fields":[]}"#]
     let reminders: Vec<str> = [field("what", "Item", "text"), field("until", "Set aside until", "time")]
-    for (name, fields) in [("application", field("review", "Next review", "time")), ("mark", std.text.join(reminders, ",")), ("task", std.text.join(task, ",")), ("company", std.text.join(company, ",")), ("submission", std.text.join(form, ","))] {
+    for (name, fields) in [("application", std.text.join(application, ",")), ("mark", std.text.join(reminders, ",")), ("task", std.text.join(task, ",")), ("company", std.text.join(company, ",")), ("submission", std.text.join(form, ","))] {
         kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[$fields]}")
     }
     let tasks: Vec<str> = [
@@ -180,4 +181,33 @@ test "the address is searchable when an applicant gave no name" {
     p.press("kim@example.test, Open application")
     p.settles()
     assert p.address().contains(A) && p.shows("kim@example.test")
+}
+
+test "the mark on a review belongs to both records in the same call, each with its own facts" {
+    let entry = waiting("application", A, "Kim", ",\"along\":{\"what\":\"task:$B\",\"facts\":\"todo tomorrow\"}").replace("\"Ida\"", "\"\"")
+    let p = today_trial([entry])
+    p.press("Kim, Open application")
+    p.settles()
+    let read = std.json.decode<scope.Call>(p.sent.filter({ q => q.contains("\"read\":true") })[0])?
+    assert read.steps.len() == 2 && read.steps[1].input.contains("task:$B")
+    p.press("More")
+    p.press("Dismiss")
+    p.settles()
+    let away = std.json.decode<scope.Call>(p.sent.filter({ q => q.contains("dismissed_as") })[0])?
+    assert away.steps.len() == 2 && away.steps[0].input.contains("as it was") && away.steps[1].input.contains("todo tomorrow")
+    let .Some(call) = away.id else { assert false; return }
+    p.hits("Mod+z")
+    assert p.sent.any({ q => q.contains("\"do\":\"undo\"") && q.contains("\"call\":\"$call\"") })
+}
+
+test "an unresolved application gives the address, the reason and a way to make a person" {
+    let p = today_trial([waiting("application", A, "Kim Lund")])
+    p.press("Kim Lund, Ida")
+    p.settles()
+    p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Kim Lund <kim@example.test> · 3 personer har adressen, välj en · Service engineer\"}]")
+    assert p.shows("kim@example.test") && p.shows("3 people have this address, choose one.") && !p.shows("Create person")
+    p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Kim Lund <kim@example.test> · nobody has that address · Service engineer\"}]")
+    assert p.shows("Nobody in Scope has this address.")
+    p.press("Create person")
+    assert p.sent.any({ q => q.contains("\"kind\":\"person\"") && q.contains("\"family\":\"Lund\"") && q.contains("\"email\":\"kim@example.test\"") && q.contains("\"kind\":\"application\"") && q.contains(A) })
 }

@@ -277,6 +277,40 @@ priv fn what_to_do(one: Sorting, sender: str, email: str, known: bool, many: u64
     "$has $email. ${one.either("Välj vem det är", "Choose who it is")}"
 }
 
+/// Keep the spelling used by existing applications. Only a visitor without a matching person needs the address and reason.
+pub fn application_name(sender: str, email: str, form: str, unmatched: Option<u64>, swedish: bool) -> str {
+    let .Some(many) = unmatched else { return "$sender · $form" }
+    let whose = if many == 0 { if swedish { "ingen person har adressen" } else { "nobody has that address" } }
+        else if swedish { "$many personer har adressen, välj en" } else { "$many people have that address, choose one" }
+    "$sender <$email> · $whose · $form"
+}
+
+pub struct Applicant { pub sender: str, pub form: str, pub email: str = "", pub many: Option<u64> = .None }
+
+/// The parts of a website application, also for a colleague who reads another language.
+pub fn applicant(title: str) -> Applicant {
+    let parts = title.split(" · ")
+    let who = parts[0].split("<")
+    let email = if who.len() > 1 { scope.mail_address(who[1].split(">")[0]) ?? "" } else { "" }
+    let sender = who[0].trim().clone()
+    if sender.is_empty() || has_id(sender) { sender = email.clone() }
+    let many: Option<u64> = .None
+    if !email.is_empty() && parts.len() > 2 {
+        let why = parts[1]
+        if why is "ingen person har adressen" | "nobody has that address" { many = .Some(0) }
+        else if why.ends_with(" personer har adressen, välj en") || why.ends_with(" people have that address, choose one") {
+            many = (try std.json.decode<u64>(why.split(" ")[0])).ok()
+        }
+    }
+    let words: Vec<str> = []
+    for n in (if many.is_some() { 2u64 } else { 1u64 })..parts.len() {
+        if !has_id(parts[n]) && !(parts[n].lower() is "spontanansökan" | "open application") { words.push(parts[n].clone()) }
+    }
+    Applicant { sender, email, many, form: std.text.join(words, " · ") }
+}
+
+priv fn has_id(name: str) -> bool { scope.words_of(name).any({ word => (try scope.Id.parse(word)).is_ok() }) }
+
 /// An application for a job, for whoever answers for the form. It is called by who sent it, and says when nobody or
 /// more than one has the address.
 priv fn applied(
@@ -284,9 +318,7 @@ priv fn applied(
 ) -> Vec<scope.Change> needs { scope.Records } fails { scope.Refusal } {
     let came: view Unsorted = one.came
     let application = scope.Records.id_for("submission:${one.id}:application")?
-    let whose = if many == 0 { one.either("ingen person har adressen", "nobody has that address") }
-        else { one.either("$many personer har adressen, välj en", "$many people have that address, choose one") }
-    let name = if person.is_some() { "$sender · ${came.name}" } else { "$sender <$email> · $whose · ${came.name}" }
+    let name = application_name(sender, email, came.name, if person.is_some() { .None } else { .Some(many) }, came.swedish)
     let changes: Vec<scope.Change> = [scope.Change.make("application", application, [
         scope.to("name", name), scope.to("person", person), scope.to("opening", came.opening),
         scope.to("owner", came.owner), scope.to("stage", came.stage ?? "application"),
