@@ -256,6 +256,34 @@ test "a day is typed or pressed, and a time goes with its day" {
     assert p.shows("Sat 9 Jan")
     said = wrote(mut p)
     assert said.contains("\"set\":{\"starts\":\"2027-01-09T08:00\"}")
+    // A day that is typed counts without Enter, and one that is pressed after that counts more.
+    let typed = things()
+    typed.press("Starts: Fri 8 Jan")
+    typed.types("A day, such as fri 8 or +2w", "15 jan")
+    typed.press("Save")
+    said = wrote(mut typed)
+    assert said.contains("\"set\":{\"starts\":\"2027-01-15T14:30\"}")
+    let pressed = things()
+    pressed.press("Starts: Fri 8 Jan")
+    pressed.types("A day, such as fri 8 or +2w", "15 jan")
+    pressed.press("Tomorrow")
+    pressed.press("Save")
+    said = wrote(mut pressed)
+    assert said.contains("\"set\":{\"starts\":\"2026-12-28T14:30\"}")
+    let looks = things()
+    looks.press("Starts: Fri 8 Jan")
+    looks.types("A day, such as fri 8 or +2w", "15 jan")
+    looks.press("Month after")
+    looks.press("Save")
+    said = wrote(mut looks)
+    assert said.contains("\"set\":{\"starts\":\"2027-01-15T14:30\"}")
+    // Escape in the middle of a day leaves the one that was there.
+    let slips = things()
+    slips.press("Starts: Fri 8 Jan")
+    slips.types("A day, such as fri 8 or +2w", "1")
+    let .Some(popup) = slips.app.v.deeds.find_index({ one => one.on == .Shut }) else { assert false; return }
+    slips.happens(web.Happened { what: "shut", node: slips.app.drawn.nodes[slips.app.v.deeds[popup].node].dom })
+    assert wrote(mut slips).is_empty() && !slips.has("popup") && slips.shows("Fri 8 Jan")
 }
 
 test "several addresses stand on lines, a switch turns, and a secret is only written" {

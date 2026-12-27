@@ -374,17 +374,21 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     let (was_day, was_clock): (str, str) = if web.moment(text) is .Some(at) { let (d, time) = v.tongue.clock(at); (iso(d), time) } else { ("", "") }
     let (day, clock) = (v.own("day", was_day.clone()), v.own("clock", was_clock.clone()))
     let minutes: Option<i64> = if clock.now.trim().is_empty() { .Some(0i64) } else { time_said(clock.now) }
-    let saves = if web.day(day.now) is .Some(d) && minutes is .Some(m) && (day.now != was_day || clock.now != was_clock) {
-        c.puts(std.json.encode("${day.now}T${two(m / 60)}:${two(m % 60)}"), std.json.encode(v.tongue.at(d, m)))
-    } else { c.done.clone() }
-    popup(mut v, label, "dialog", saves.clone()) { v =>
-        calendar(mut v, web.day(day.now), day.set(web.TYPED), empties, lies_ahead(f))
-        v.el("div", CLOCK, [if minutes.is_some() { .Keys("Enter", saves.clone()) } else { .None }]) { v =>
+    let typed = v.own("typed", v.open_text.clone())
+    let on = day_in(v, typed, day.now, lies_ahead(f))
+    let is_wrong = minutes.is_none() || on.is_none() && !typed.now.trim().is_empty()
+    let saves = if on is .Some(d) && minutes is .Some(m) && (iso(d) != was_day || clock.now != was_clock) { puts_moment(v, c, d, m) } else { c.done.clone() }
+    // Whoever leaves it has said yes to no day that they were still typing.
+    let shuts = if web.day(day.now) is .Some(d) && minutes is .Some(m) && (day.now != was_day || clock.now != was_clock) { puts_moment(v, c, d, m) } else { c.done.clone() }
+    popup(mut v, label, "dialog", shuts) { v =>
+        calendar(mut v, on, day.set(web.TYPED), empties, lies_ahead(f), .Some(typed.clone()))
+        v.el("div", CLOCK, [if !is_wrong { .Keys("Enter", saves.clone()) } else { .None }]) { v =>
             field(mut v, t"Time, such as 14.30", clock.now, clock.set(web.TYPED), sign: .Time, wrong: minutes.is_none())
-            button(mut v, t"Save", saves.clone(), kind: .Main, off: minutes.is_none())
+            button(mut v, t"Save", saves.clone(), kind: .Main, off: is_wrong)
         }
     }
 }
+fn puts_moment(v: web.View, c: Change, day: std.time.Date, m: i64) -> web.Act { c.puts(std.json.encode("${iso(day)}T${two(m / 60)}:${two(m % 60)}"), std.json.encode(v.tongue.at(day, m))) }
 const CLOCK: web.Look = web.look("clock", [.Row(.S4), .PadSide(.Left, .S5), .PadSide(.Right, .S5), .PadSide(.Bottom, .S5)])
 fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
