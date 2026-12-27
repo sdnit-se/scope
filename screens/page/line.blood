@@ -212,8 +212,10 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>) -> (bool, 
     let exact = [Offer { head: .Some(places.head.clone()), ..one.clone() } for one in places.all if one.rank == 0]
     if !exact.is_empty() { places.all.retain({ one => one.rank != 0 }); let rest = std.mem.take(mut out); out = exact; out.append_move(rest) }
     let is_exact = !out.is_empty() && out[0].thing.is_none()
+    let set = settings_in(v, words, places)
     sections.push(places)
     sections.push(makes(v, here, words))
+    sections.push(set)
     // The whole name of a command that has nothing here yet is never taken for something else.
     let lacks = not_yet(v, words, old)
     if lacks.best() == 0 && !is_exact && !sections.any({ one => one.best() == 0 }) { out.append_cloned(lacks.all) }
@@ -259,6 +261,15 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>) -> Section {
         out.all.push(Offer { about, rank: if was_so { std.num.min(rank, 3) } else { rank }, item: part.Item { words: name, sign, key: if jumps.find_index({ one => one.to == to }) is .Some(n) { v.tongue.says(t"G then ${jumps[n].letter}") } else { "" }, act: web.go(to) } })
     }
     if fits_it(v, t"Keys", meant, []) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
+    out
+}
+/// Settings, by their names and by what they do, each where it is set. They come after what an ordinary word leads to, and a few are enough.
+fn settings_in(v: web.View, words: str, places: Section) -> Section {
+    let out = Section { head: t"Settings" }
+    for group in part.settings() { for one in group.all { if part.may(v, one.needs) {
+        if !places.all.any({ it => it.item.words.key == one.words.key }) { if fits_it(v, one.words, words, []) is .Some(rank) { out.all.push(Offer { rank: rank + 3, item: part.Item { words: one.words.clone(), sign: one.sign, act: web.go(one.to) } }) } }
+        for it in one.finds { if part.may(v, it.needs) && out.all.len() < AS_MANY { if fits_it(v, it.words, words, []) is .Some(rank) { out.all.push(Offer { rank: rank + 3, about: v.tongue.says(one.words), item: part.Item { words: it.words.clone(), sign: one.sign, act: web.go(it.to_from(one)) } }) } } }
+    } } }
     out
 }
 /// Whether a setting, or the list of a kind, is there for whoever sits here.
