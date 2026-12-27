@@ -33,6 +33,10 @@ pub struct How { pub act: web.Act = web.Act {}, pub body: Body = .None, pub out:
 fn On.many(on: On) -> bool { on.ids.len() > 1 }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
 
+pub fn may_merge(k: scope.Kind) -> bool {
+    k.may.contains("change") && k.may.contains("trash") && (k.name is "company" | "person" | "deal" | "task" | "note" | "opening" | "application" | "list")
+}
+
 /// In the order in which they stand in a menu.
 pub fn deeds() -> Vec<Deed> {
     [
@@ -55,6 +59,11 @@ pub fn deeds() -> Vec<Deed> {
         Deed { name: "open", words: t"Open beside", says: t"Shows all of it beside the list.", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
         Deed { name: "pick", words: t"Pick", says: t"Picks it, so that something is done with several at once.", sign: .Done, key: "X", how: { _k, on =>
             if on.many() || on.picks.is_nothing() { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Let go") } else { .None } }) }
+        } },
+        Deed { name: "merge", words: t"Merge", says: t"Compare the records and choose which one stays.", sign: .Beside, undo: .Back, how: { k, on =>
+            if !may_merge(k) || on.ids.len() > 9 || !on.many() && on.leaves.is_empty() { return .None }
+            let ids = if on.ids.is_empty() { on.r.id.clone() } else { std.text.join(on.ids, ",") }
+            .Some(How { act: web.go("/doubles/${k.name}?ids=${web.encoded(ids)}"), words: if on.many() { .None } else { .Some(t"Merge with another") } })
         } },
         Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. It can be fetched back from the trash.", sign: .Trash, undo: .Back, bad: true, apart: true, how: { k, on =>
             if !k.may.contains("trash") { return .None }

@@ -1,0 +1,45 @@
+namespace page
+
+fn alike_trial() -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Doubles, DoublesAt, DoublesSaid>("doubles"), web.page<Customers, ListAt, ListSaid>("customers")] }
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("city", "City", "text")}]},{\"name\":\"unlike\",\"words\":\"Pairs\",\"label\":\"id\",\"may\":[\"see\",\"make\",\"trash\"],\"fields\":[]}]"
+    let pairs = "{\"pairs\":[{\"one\":\"$A\",\"other\":\"$B\",\"names\":[\"Öberg Data\",\"Stenvik Energi\"],\"why\":[\"name\"]}],\"rests\":[\"company\",\"unlike\"]}"
+    web.trial(site, "/doubles/company", [("company", companies())], kinds: kinds, says: [("alike", pairs)])
+}
+
+test "a suggested pair needs a new look when the keeper changes, and writes from just that look" {
+    let p = alike_trial()
+    assert p.shows("Stenvik Energi") && p.shows("Öberg Data")
+    p.press("Compare")
+    let preview = p.app.d.flights[0].id.clone()
+    p.settles()
+    p.press("Keep this one")
+    let changed = p.app.d.flights[0].clone()
+    assert changed.preview && changed.id != preview && changed.steps.contains("\"into\":\"$B\"")
+    p.happens(web.Happened { what: "came", text: changed.id.clone(), status: 200 }, "{\"answers\":[{}, {\"rows\":[{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"city\":\"Umeå\"}]}],\"seen\":\"checked\"}")
+    assert p.shows("After the merge") && p.shows("Umeå")
+    p.press("Merge")
+    let call = p.app.d.flights[0].clone()
+    assert !call.preview && call.id == changed.id && call.steps == changed.steps && call.expect == "checked"
+    p.happens(web.Happened { what: "came", text: changed.id.clone(), status: 200 }, "{\"answers\":[{},{}]}")
+    assert p.app.address.contains("/customers/$B") && p.app.d.latest() == .Some(call.id.clone())
+}
+test "a rejected pair is remembered by an undoable record" {
+    let p = alike_trial()
+    p.press("Not the same")
+    p.settles()
+    assert p.sent.any({ body => body.contains("\"unlike\"") && body.contains(A) && body.contains(B) })
+    assert p.app.d.latest().is_some()
+}
+test "merge is offered only for two to nine picked records with both rights" {
+    let k = scope.Kind { name: "company", words: "Companies", label: "name", may: ["see", "change", "trash"], fields: [] }
+    let picked = part.On { r: web.Record { id: A, raw: "{}" }, opens: "", ids: [A, B] }
+    assert part.can_one("merge", k, picked).is_some()
+    picked.ids = [A]
+    assert part.can_one("merge", k, picked).is_none()
+    picked.ids = [A, B, C, A, B, C, A, B, C, A]
+    assert part.can_one("merge", k, picked).is_none()
+    picked.ids = [A, B]
+    k.may = ["see", "change"]
+    assert part.can_one("merge", k, picked).is_none()
+}
