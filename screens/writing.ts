@@ -8,7 +8,7 @@ const bad: string[] = []
 let good = 0
 const is = (what: string, now: unknown, wants: unknown = true) => { if (JSON.stringify(now) === JSON.stringify(wants)) good++; else bad.push(`${what}: ${JSON.stringify(now)} and not ${JSON.stringify(wants)}`) }
 mkdirSync(pictures, { recursive: true })
-ends_by(55, () => bad.join('\n'))
+ends_by(engine === 'chromium' ? 55 : 170, () => `${good} held\n${bad.join('\n')}`)
 const browser = await starts()
 
 /** A company, and what to write in there. Each trial of each engine has one of its own, or they would change each other's, and what is written is taken back, since a customer stands where the last note puts it. */
