@@ -1,0 +1,81 @@
+/// Something new, asked for one thing after the other, and what becomes of it when the server says no.
+namespace page
+
+fn needs(name: str, words: str, holds: str, more: str = "") -> str { field(name, words, holds, more).replace("\"needed\":false", "\"needed\":true") }
+fn made_of(name: str, words: str, fields: Vec<str>, label: str = "name") -> str { "{\"name\":\"$name\",\"words\":\"${words}s\",\"single\":\"$words\",\"label\":\"$label\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}" }
+fn a_maker(address: str) -> web.Trial {
+    let kinds: Vec<str> = [
+        made_of("mailbox", "Shared mailbox", [field("name", "Name", "text"), needs("address", "Address that customers write to", "email"), needs("forwards_to", "Address that it forwards to", "email"), needs("member", "Whose", "link", ",\"links\":\"member\""), needs("state", "State", "choice", ",\"choices\":[{\"is\":\"on\",\"words\":\"On\",\"usual\":true}]")]),
+        made_of("listed", "On a mailing list", [needs("list", "List", "link", ",\"links\":\"list\""), needs("person", "Person", "link", ",\"links\":\"person\"")], "id"),
+        made_of("design", "Design", [needs("name", "Name", "text"), needs("content", "What it is made of", "data")]), made_of("mailing", "Mailing", [needs("name", "Name", "text", ",\"sets\":false")]), made_of("label", "Label in Gmail", [needs("key", "Permanent name", "text"), needs("name", "Name", "text")]),
+        made_of("list", "Mailing list", [field("name", "Name", "text")]), made_of("person", "Person", [field("name", "Name", "text", ",\"sets\":false")]),
+    ]
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    web.trial(site, address, [("mailbox", "[]"), ("listed", "[]"), ("design", "[]"), ("mailing", "[]"), ("label", "[]"), ("list", "[{\"id\":\"$A\",\"name\":\"Autumn\"}]"), ("person", "[{\"id\":\"$B\",\"name\":\"Kim Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("total", "{\"groups\":[{\"count\":0}],\"rests\":[]}")])
+}
+
+test "a new one is asked for all that it needs, and is made once there is all of it" {
+    let p = a_maker("/mailbox")
+    p.press("New shared mailbox")
+    p.types("New shared mailbox", "Support")
+    p.press("Save")
+    assert !p.sent.any({ one => one.contains("\"make\":true") })
+    p.types("Address that customers write to", "support@example.test")
+    p.press("Save")
+    p.types("Address that it forwards to", "in@example.test")
+    p.keys("Address that it forwards to", "Enter")
+    // A second press while it is on its way makes no second one. Whose it is, is whoever makes it, and what has a usual value is not asked for.
+    p.keys("Address that it forwards to", "Enter")
+    let made = [one.clone() for one in p.sent if one.contains("\"make\":true")]
+    assert made.len() == 1 && made[0].contains("\"set\":{\"name\":\"Support\",\"address\":\"support@example.test\",\"forwards_to\":\"in@example.test\",\"member\":\"00000000-0000-4000-8000-0000000000ff\"}") && p.address() == "/mailbox"
+    p.settles()
+    assert p.address().starts_with("/mailbox/") && p.shows("Support is there now.")
+}
+
+test "what the server does not take stays in the form, with why at the field that it is about" {
+    let p = a_maker("/mailbox")
+    p.press("New shared mailbox")
+    p.types("New shared mailbox", "Support")
+    p.press("Save")
+    p.types("Address that customers write to", "support@example")
+    p.press("Save")
+    p.types("Address that it forwards to", "in@example.test")
+    p.refuses("The address lacks its end, such as .se", "invalid", "address")
+    p.press("Save")
+    p.settles()
+    assert p.address() == "/mailbox" && p.holds("Address that customers write to") == "support@example" && p.reads().split("The address lacks its end, such as .se").len() == 2
+    p.types("Address that customers write to", "support@example.test")
+    p.press("Save")
+    // All else that they wrote is still there.
+    assert p.sent[p.sent.len() - 1].contains("\"set\":{\"name\":\"Support\",\"forwards_to\":\"in@example.test\",\"address\":\"support@example.test\"")
+    p.settles()
+    assert p.address().starts_with("/mailbox/")
+    // Somebody who has shut the form meanwhile is told, and is taken nowhere.
+    let gone = a_maker("/list")
+    gone.press("New mailing list")
+    gone.types("New mailing list", "Autumn")
+    gone.refuses("There is a list called that.")
+    gone.press("Save")
+    gone.keys("New mailing list", "Escape")
+    gone.settles()
+    assert gone.address() == "/list" && gone.shows("There is a list called that.")
+}
+
+test "what a link leads to is picked, one after the other, and what the list is filtered to is not asked for" {
+    let p = a_maker("/listed")
+    p.press("New on a mailing list")
+    p.settles()
+    p.press("Autumn")
+    p.settles()
+    p.press("Kim Lind")
+    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"list\":\"$A\",\"person\":\"$B\"}") })
+    let of_one = a_maker("/listed?only=${web.encoded("[{\"field\":\"list\",\"is\":\"$A\"}]")}")
+    of_one.press("New on a mailing list")
+    of_one.settles()
+    of_one.press("Kim Lind")
+    assert of_one.sent.any({ one => one.contains("\"make\":true,\"set\":{\"list\":\"$A\",\"person\":\"$B\"}") })
+}
+
+test "what needs a page of its own, or a program, is not offered by its name alone" {
+    for kind in ["design", "mailing", "label"] { let p = a_maker("/$kind"); assert !p.reads().contains("New ") }
+}

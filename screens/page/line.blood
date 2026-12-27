@@ -172,7 +172,7 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>) -> (bool, 
             let name = (try std.json.decode<str>(r.field(k.label))).ok() ?? ""
             here = .Some(web.Link { name: .Some(name.clone()), ..to.clone() })
             // Something new stands with the others that are new, below the places: whoever writes "deal" wants the list of them.
-            let some = [one.clone() for one in offers_on(mut v, to, t"$name", false) if says_so(v, one.item.words, sought) && (sought.is_empty() || one.item.words.key != "New deal")]
+            let some = [one.clone() for one in offers_on(mut v, to, t"$name", false) if says_so(v, one.item.words, sought) && (sought.is_empty() || !(one.item.body is .New(_)))]
             if !some.is_empty() { some[0].head = .Some(t"$name") }
             out.append_move(some)
         }
@@ -225,18 +225,18 @@ fn goes(v: web.View, mut out: Vec<Offer>, sought: Vec<str>) {
 fn makes(v: web.View, mut out: Vec<Offer>, here: Option<web.Link>, words: str, sought: Vec<str>, named: bool) {
     let (first, name) = (out.len(), words.trim().clone())
     for (kind, new, sign) in [("company", t"New company", part.Sign.Customers), ("person", t"New person", .People), ("deal", t"New deal", .Deals), ("task", t"New task", .Tasks)] {
-        let (may, label): (bool, str) = if v.kind(kind) is .Some(k) { (k.may.contains("make"), k.label.clone()) } else { (false, "") }
         let called = says_so(v, new, sought)
-        if !may || !called && !named { continue }
-        let field = scope.Field { needed: true, ..scope.Field.plain("name", label, .Text) }
-        let with: Option<web.Link> = if here is .Some(to) && v.kind(kind) is .Some(k) && v.kind(web.or_empty(to.kind)) is .Some(of) && part.leads_back(k, of).is_some() { .Some(to.clone()) } else { .None }
         // What is offered with the record itself already stands above, and two that open the same would close each other.
-        if called && out.any({ one => one.item.words.key == new.key && one.item.opens() }) { continue }
-        let make = web.does(if with is .Some(to) { part.Do.MakeOn { kind: kind.clone(), name: web.TYPED, of: web.or_empty(to.kind), on: "${to.id}", called: web.or_empty(to.name) } } else { part.Do.Make { kind: kind.clone(), name: web.TYPED } })
+        if !called && !named || called && out.any({ one => one.item.words.key == new.key && one.item.opens() }) { continue }
+        let .Some(it) = v.kind(kind) else { continue }
+        let k = it.to_owned()
+        let about = part.Newly { kind: kind.clone() }
+        if here is .Some(to) && v.kind(web.or_empty(to.kind)) is .Some(of) && part.leads_back(k, of).is_some() { about = part.Newly { kind: kind.clone(), of: web.or_empty(to.kind), on: "${to.id}", called: web.or_empty(to.name) } }
         // What it is made with stands beside it, so that nobody is taken by surprise.
-        let who: str = if with is .Some(to) { web.or_empty(to.name) } else { "" }
+        let who = about.called.clone()
         let beside: str = if who.is_empty() { "" } else { v.tongue.says(t"with $who") }
-        out.push(Offer { about: if called { beside } else if beside.is_empty() { name.clone() } else { "$name, $beside" }, head: if out.len() == first && called { .Some(t"Make") } else { .None }, guess: if called { "" } else { name.clone() }, item: part.Item { words: new.clone(), sign, act: web.nothing(), body: .Value { field, now: "null", writes: make } } })
+        let .Some(item) = part.new_one(k, new, about) else { continue }
+        out.push(Offer { about: if called { beside } else if beside.is_empty() { name.clone() } else { "$name, $beside" }, head: if out.len() == first && called { .Some(t"Make") } else { .None }, guess: if called { "" } else { name.clone() }, item: part.Item { sign, ..item } })
     }
 }
 fn thing_of(v: web.View, to: web.Link, about: str, mark: Option<web.Link>, head: Option<web.Words>) -> Offer {
