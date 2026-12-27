@@ -398,13 +398,74 @@ describe('the keyboard on a cell', () => {
     ['name', 'one', 'two', 'one'],
     ['amount', '123', '456', { amount: 123, currency: 'SEK' }],
     ['stage', 'För', 'Vun', 'lost'],
-  ] as const)('leaves the last %s as it was saved when somebody types on after Enter', async (column, first, next, saved) => {
+  ] as const)('shows what is typed half a second after Enter on the last %s without replacing it', async (column, first, next, saved) => {
     const { changed } = serve(names(1));
     await start(viewOf({ ...some, columns: [{ field: 'name' }, { field: 'amount' }, { field: 'stage' }] }), kind('deal', [...FIELDS, field('amount', { type: 'money' })]));
     fireEvent.click(document.querySelector(`[data-row] [data-cell="${column}"]`)!);
-    await userEvent.keyboard(`{Control>}a{/Control}${first}{Enter}${next}{Enter}`);
+    await userEvent.keyboard(`{Control>}a{/Control}${first}{Enter}`);
+    jest.useFakeTimers();
+    try {
+      await act(() => jest.advanceTimersByTimeAsync(500));
+    } finally {
+      jest.useRealTimers();
+    }
+    await userEvent.keyboard(`${next}{Enter}more{Enter}`);
+    expect(screen.getByText(next)).toBeVisible();
+    expect(screen.getByText('more')).toBeVisible();
     expect(changed().flat()).toMatchObject([{ id: 'id-deal 000', set: { [column]: saved } }]);
-    expect(document.querySelector('[data-cell][data-spot]')).toBeNull();
+    expect(document.querySelector(`[data-cell="${column}"]`)).toHaveAttribute('data-spot');
+  });
+
+  it.each([
+    ['Enter', 'stage', 'ArrowLeft', 'phone', 2],
+    ['Enter', 'stage', 'ArrowRight', 'tags', 2],
+    ['Enter', 'stage', 'ArrowUp', 'stage', 1],
+    ['Enter', 'stage', 'Tab', 'tags', 2],
+    ['Enter', 'stage', 'Shift+Tab', 'phone', 2],
+    ['Tab', 'stage', 'ArrowLeft', 'phone', 1],
+    ['Tab', 'stage', 'ArrowRight', 'stage', 1],
+    ['Tab', 'stage', 'ArrowUp', 'stage', 0],
+    ['Tab', 'stage', 'Tab', 'stage', 1],
+    ['Tab', 'stage', 'Shift+Tab', 'phone', 1],
+    ['Shift+Tab', 'name', 'ArrowLeft', 'name', 1],
+    ['Shift+Tab', 'name', 'ArrowRight', 'phone', 1],
+    ['Shift+Tab', 'name', 'ArrowUp', 'name', 0],
+    ['Shift+Tab', 'name', 'Shift+Tab', 'name', 1],
+    ['Shift+Tab', 'name', 'Tab', 'phone', 1],
+  ] as const)('after %s past the edge from %s, %s still moves from that cell', async (leave, column, move, to, row) => {
+    serve(names(3));
+    await start(leave === 'Enter' ? some : viewOf({ ...some, columns: some.columns.slice(0, 3) }), kind('deal', FIELDS));
+    const key = (name: string) => name === 'Shift+Tab' ? '{Shift>}{Tab}{/Shift}' : `{${name}}`;
+    const cell = (n: number, field: string) => document.querySelector(`[data-row="id-deal 00${n}"] [data-cell="${field}"]`)!;
+    const from = cell(leave === 'Enter' ? 2 : 1, column);
+    fireEvent.click(from);
+    await userEvent.keyboard(`${column === 'stage' ? 'För' : 'New'}${key(leave)}`);
+    expect(from).toHaveAttribute('data-spot');
+    await userEvent.keyboard(key(move));
+    expect(cell(row, to)).toHaveAttribute('data-spot');
+  });
+
+  it.each(['Enter', 'F2'])('keeps pasted text out of the last cell and lets %s reopen it on purpose', async (key) => {
+    const { changed } = serve(names(1));
+    await start();
+    fireEvent.click(document.querySelector('[data-row] [data-cell="name"]')!);
+    await userEvent.keyboard('{Control>}a{/Control}one{Enter}');
+    await userEvent.paste('two');
+    expect(screen.getByText('two')).toBeVisible();
+    await userEvent.keyboard(key === 'Enter' ? '{Enter}{Enter}' : '{F2}');
+    expect(await screen.findByRole('textbox')).toHaveValue('one');
+    expect(changed().flat()).toHaveLength(1);
+  });
+
+  it('writes in the cell reached with the arrows after going past the end', async () => {
+    const { changed } = serve(names(2));
+    await start();
+    fireEvent.click(document.querySelector('[data-row="id-deal 001"] [data-cell="name"]')!);
+    await userEvent.keyboard('{Control>}a{/Control}one{Enter}two{Backspace}{Delete}{ArrowUp}three{Enter}');
+    expect(changed().flat()).toMatchObject([
+      { id: 'id-deal 001', set: { name: 'one' } },
+      { id: 'id-deal 000', set: { name: 'three' } },
+    ]);
   });
 
   it('goes on below the row that was written in, wherever that stands by then', async () => {

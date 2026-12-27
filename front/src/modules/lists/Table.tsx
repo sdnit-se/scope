@@ -11,9 +11,9 @@ import { IconChevronDown, IconChevronRight } from 'twenty-ui/icon';
 import { themeCssVariables } from 'twenty-ui/theme';
 
 import { useOpenCommandMenuDropdownAtCursor } from '@/command-menu-item/hooks/useOpenCommandMenuDropdownAtCursor';
-import { opensNoBox } from '@/records/keepTyped';
 import { fieldOf } from '@/records/kinds';
 import { letterOf } from '@/records/letterOf';
+import { type Unwritten, useUnwritten } from '@/records/Missed';
 import { seen } from '@/records/seen';
 import { useOpen } from '@/records/useOpen';
 import { doneState, useSave, useSorry } from '@/records/useSave';
@@ -107,7 +107,7 @@ const Sorry = styled.div`
 type Placed = Part & { part: string; from: number; count: number; isOpen: boolean; foot: boolean };
 
 /** Where the keyboard is: on a row, or on one of its cells, and whether it came there from a box, as it does down a column. */
-type Spot = { id: string; n: number; column: string | null; isOn?: boolean };
+type Spot = { id: string; n: number; column: string | null; isOn?: boolean; past?: Unwritten };
 
 /** Where somebody was in a list before they opened something in it. */
 const left = new Map<string, number>();
@@ -272,6 +272,7 @@ export const Table = () => {
   };
 
   // ── The keyboard, and editing where it is ──
+  const unwritten = useUnwritten();
   const [spot, setSpot] = useState<Spot>();
   const [edited, setEdited] = useState<{ row: Row; column: Shown; element: HTMLElement; typed?: string }>();
   const lineOf = (id: string, near: number) => {
@@ -392,9 +393,8 @@ export const Table = () => {
     // Where the row has gone, the one that stood below it stands now, and there is no cell beside this one.
     const line = way === 'down' ? (here === undefined ? spot.n : here + 1) : here;
     if (line !== undefined && next && go(line, next.field.name, true)) return;
-    // What was typed for the next cell must never replace what was just saved.
-    setSpot(undefined);
-    opensNoBox();
+    // Keep the cell for the arrows, but what is typed next is for a cell that does not exist.
+    setSpot({ ...spot, isOn: true, past: unwritten() });
   });
 
   const pick = async (id: string, line: number, isRange: boolean) => {
@@ -455,8 +455,24 @@ export const Table = () => {
     const here = spot && lineOf(spot.id, spot.n);
     const column = columns.findIndex(({ field }) => field.name === spot?.column);
     const letter = letterOf(event);
+    const enters = (key === Key.Enter || (spot?.past && key === Key.F2)) && !isCommand && !shiftKey;
+    if (spot?.past) {
+      if (letter !== undefined || key === Key.Backspace || key === Key.Delete) {
+        done();
+        if (letter) spot.past.write(letter);
+        return;
+      }
+      // Enter ends this text too. A separate Enter or F2 opens the chosen cell again.
+      if (enters) {
+        if (key === Key.Enter && spot.past.hasText) {
+          done();
+          return setSpot({ ...spot, past: unwritten() });
+        }
+        setSpot({ ...spot, past: undefined });
+      }
+    }
     // Whoever has scrolled away from the cell sees it again first, and not that something they cannot see has changed.
-    const isOpening = letter !== undefined || (key === Key.Enter && !isCommand && !shiftKey);
+    const isOpening = letter !== undefined || enters;
     if (scroller && here !== undefined && spot?.column && !isInView(here) && (isOpening || key === Key.Backspace || key === Key.Delete)) {
       done();
       // The row is drawn at once, so that the box is there for the next letter, and before somebody presses another cell.
@@ -482,7 +498,7 @@ export const Table = () => {
       done();
       void copyToClipboard(textOf(field, row));
     } else if (key === Key.Escape) {
-      if (spot && spot.column !== null) setSpot({ ...spot, column: null });
+      if (spot && spot.column !== null) setSpot({ ...spot, column: null, past: undefined });
       else {
         setSpot(undefined);
         picks.none();
@@ -501,7 +517,7 @@ export const Table = () => {
     } else if (key === Key.Enter && isCommand) {
       done();
       openRecordInSidePanel({ recordId: spot.id, objectNameSingular: kind.name });
-    } else if (key === Key.Enter) {
+    } else if (enters) {
       done();
       if (spot.column === null) go(here, columns[0].field.name);
       else if (columns[column]) open(spot.id, columns[column]);
@@ -540,12 +556,14 @@ export const Table = () => {
     const target = event.target as HTMLElement;
     if (!spot || edited || store.get(currentFocusIdSelector.atom) !== own) return;
     if (event.type === 'paste') {
-      const text = (event as ClipboardEvent).clipboardData?.getData('text/plain').trim();
+      const pasted = (event as ClipboardEvent).clipboardData?.getData('text/plain');
+      const text = spot.past ? pasted : pasted?.trim();
       const column = columns.find(({ field }) => field.name === spot.column);
       if (!text || !column || target.closest('input, textarea, [contenteditable]')) return;
       // The box that opens has the keyboard at once, and would be given it a second time.
       event.preventDefault();
-      open(spot.id, column, text);
+      if (spot.past) spot.past.write(text);
+      else open(spot.id, column, text);
     } else if (!scroller?.contains(target) || isBelow(target)) setSpot(undefined);
   });
   useEffect(() => {
