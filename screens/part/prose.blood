@@ -1,0 +1,309 @@
+/// A text as data: what a note, a task or a letter says, line by line, whatever each line stands in. It is read from what the server has and written back, and nothing is lost on the way.
+///
+/// The server keeps the words as `body`, with Markdown's marks, and beside that the document as `blocks` when it says more than they do. `blocks` is what the editor of the old screens
+/// writes, node for node. What is not known here is kept as it came. What nobody has changed is given back byte for byte, from the very text that it was read from.
+namespace prose
+
+/// A paragraph, a heading, a picture, and what it stands in, from the outside in.
+@derive(std.Json)
+pub struct Line {
+    /// The same for as long as the text is open, so that the page keeps what shows it. It is not a part of the text.
+    pub id: u64 = 0,
+    pub is: str = "paragraph",
+    /// All that is set on it, as the JSON that it came as. Nothing is what `usual` says. Of a line that is `kept` it is the whole of it.
+    @std.Json(omit_empty) pub set: str = "",
+    @std.Json(omit_empty) pub runs: Vec<Run> = [],
+    @std.Json(omit_empty) pub within: Vec<Around> = [],
+}
+/// A list, an item in it, a quote, a part that folds, a cell. Lines that stand in the same one follow each other, and one without a line is not there.
+@derive(std.Json)
+pub struct Around { pub id: u64 = 0, pub is: str = "", @std.Json(omit_empty) pub set: str = "" }
+/// Letters with the same marks. A line break in it is `\n`. A mark is its name, or JSON when it has more to say, in the order that the server has them.
+@derive(std.Json)
+pub struct Run {
+    pub text: str = "",
+    @std.Json(omit_empty) pub marks: Vec<str> = [],
+    /// Something that stands among the letters and counts as one of them, such as a mention, as JSON.
+    @std.Json(omit_empty) pub thing: str = "",
+}
+/// What stands in the text for a thing among letters.
+pub const THING: str = "\u{fffc}"
+
+/// As the server keeps it.
+@derive(std.Json, Eq)
+pub struct Kept { pub body: str = "", pub blocks: str = "" }
+/// `strange` is a document that is none that we know: its words are shown, and nobody writes over it.
+pub struct Read { pub lines: Vec<Line>, pub strange: bool = false }
+
+/// What a new one has set on it, in the order of the old editor, or nothing for one that never has anything.
+pub fn usual(is: str) -> str {
+    match is {
+        "paragraph" => "{\"indent\":0,\"textAlign\":null}", "heading" => "{\"indent\":0,\"textAlign\":null,\"level\":1}", "codeBlock" => "{\"indent\":0,\"language\":null}",
+        "bulletList" | "taskList" | "blockquote" => "{\"indent\":0}", "orderedList" => "{\"indent\":0,\"start\":1,\"type\":null}", "taskItem" => "{\"checked\":false}", "toggle" => "{\"indent\":0,\"id\":null}",
+        "tableCell" | "tableHeader" => "{\"colspan\":1,\"rowspan\":1,\"colwidth\":null,\"align\":null}", "file" => "{\"url\":\"\",\"name\":\"\"}",
+        "image" => "{\"src\":null,\"alt\":null,\"title\":null,\"width\":null,\"height\":null,\"align\":\"left\",\"fileId\":null,\"href\":\"\"}",
+        _ => "",
+    }
+}
+/// Whether letters stand in it.
+pub fn has_letters(is: str) -> bool { is is "paragraph" | "heading" | "codeBlock" }
+priv fn is_around(is: str) -> bool { is is "bulletList" | "orderedList" | "taskList" | "listItem" | "taskItem" | "blockquote" | "toggle" | "table" | "tableRow" | "tableCell" | "tableHeader" }
+
+// ── What is set on something ──
+
+/// What `name` is in some JSON, itself as JSON. What is not there is `null`.
+pub fn held(set: str, name: str) -> str {
+    let c = std.json.Cursor.new(std.bytes.of_str(set).view_of())
+    let .Some(one) = (c.get_field(name) catch { std.json.Bad { .. } => .None }) else { return "null" }
+    raw_of(one) catch { std.json.Bad { .. } => "null" }
+}
+pub fn held_text(set: str, name: str) -> str { (try std.json.decode<str>(held(set, name))).ok() ?? "" }
+pub fn held_number(set: str, name: str) -> u64 { (try std.json.decode<u64>(held(set, name))).ok() ?? 0 }
+/// The same with something else there, and the others in their places.
+pub fn held_with(set: str, name: str, value: str) -> str {
+    let (out, there): (str, bool) = ("{", false)
+    let c = std.json.Cursor.new(std.bytes.of_str(set).view_of())
+    while (c.next_field() catch { std.json.Bad { .. } => .None }) is .Some(f) {
+        let key = f.key_str() catch { std.json.Bad { .. } => break }
+        if out.len() > 1 { out.push(",") }
+        out.push("${std.json.encode(key)}:")
+        if key == name { out.push(value) } else { out.push(raw_of(f.value) catch { std.json.Bad { .. } => "null" }) }
+        there = there || key == name
+    }
+    if !there { out.push("${if out.len() > 1 { "," } else { "" }}${std.json.encode(name)}:$value") }
+    out.push("}")
+    out
+}
+pub fn Line.has(l: Line, name: str) -> str { held(if l.set.is_empty() { usual(l.is) } else { l.set.clone() }, name) }
+pub fn Around.has(a: Around, name: str) -> str { held(if a.set.is_empty() { usual(a.is) } else { a.set.clone() }, name) }
+/// What it is once `name` is this, or nothing when it is a new one's again.
+pub fn set_with(is: str, set: str, name: str, value: str) -> str {
+    let now = held_with(if set.is_empty() { usual(is) } else { set.clone() }, name, value)
+    if now == usual(is) { "" } else { now }
+}
+priv fn raw_of(c: std.json.Cursor) -> str fails { std.json.Bad } { std.text.from_utf8_lossy(c.raw()?) }
+
+/// A mark by its name, whichever way it is written.
+pub fn mark_is(mark: str, name: str) -> bool { mark == name || mark.starts_with("{\"type\":\"$name\"") }
+pub fn Run.is(r: Run, name: str) -> bool { r.marks.any({ one => mark_is(one, name) }) }
+
+// ── From the document ──
+
+/// The lines of a document and each of its blocks as it is written there, or nothing when it is no such document.
+priv fn from_blocks(blocks: str) -> Option<(Vec<Line>, Vec<str>)> {
+    try {
+        if type_of(blocks)? != "doc" { return .None }
+        let (lines, raws, next): (Vec<Line>, Vec<str>, u64) = ([], elements(blocks, "content")?, 1)
+        for one in raws { takes(mut lines, one, [], mut next)? }
+        .Some((lines, raws))
+    } catch { std.json.Bad { .. } => .None }
+}
+/// Those in the list that a field holds, each as it is written. Without that field there are none.
+priv fn elements(node: str, name: str) -> Vec<str> fails { std.json.Bad } {
+    let (out, bytes): (Vec<str>, Vec<u8>) = ([], std.bytes.of_str(node))
+    let .Some(found) = std.json.Cursor.new(bytes.view_of()).get_field(name)? else { return out }
+    let all = found
+    while all.next_elem()? is .Some(one) { out.push(raw_of(one)?) }
+    out
+}
+/// What sort of thing this is. All of them say it.
+priv fn type_of(node: str) -> str fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(node)
+    std.json.Cursor.new(bytes.view_of()).field("type")?.as_str()?
+}
+priv fn takes(mut out: Vec<Line>, node: str, within: Vec<Around>, mut next: u64) fails { std.json.Bad } {
+    let (is, id) = (type_of(node)?, next)
+    next += 1
+    let set = held(node, "attrs")
+    if set == usual(is) || set == "null" { set = "" }
+    if has_letters(is) { out.push(Line { id, is: is.clone(), set, runs: runs_of(node, is == "codeBlock")?, within: within.clone() }); return }
+    if is is "image" | "file" | "divider" { out.push(Line { id, is, set, within: within.clone() }); return }
+    let first = out.len()
+    if is_around(is) {
+        let inner = within.clone()
+        inner.push(Around { id, is: is.clone(), set })
+        for one in elements(node, "content")? { takes(mut out, one, inner, mut next)? }
+    }
+    // One that we do not know, or that has nothing in it, stays whole.
+    if out.len() == first { out.push(Line { id, is: "kept", set: node.clone(), within: within.clone() }) }
+}
+priv fn runs_of(node: str, code: bool) -> Vec<Run> fails { std.json.Bad } {
+    let out: Vec<Run> = []
+    for one in elements(node, "content")? {
+        let is = type_of(one)?
+        let marks: Vec<str> = []
+        for mark in elements(one, "marks")? {
+            let name = type_of(mark)?
+            marks.push(if mark == "{\"type\":\"$name\"}" { name } else { mark.clone() })
+        }
+        if is == "text" { adds(mut out, Run { text: std.json.decode<str>(held(one, "text"))?, marks }) } else if is == "hardBreak" && !code && held(one, "attrs") == "null" { adds(mut out, Run { text: "\n", marks }) } else { out.push(Run { text: THING, thing: one.clone() }) }
+    }
+    out
+}
+/// Puts letters last, among those before them when they have the same marks.
+pub fn adds(mut runs: Vec<Run>, move one: Run) {
+    if one.text.is_empty() { return }
+    let n = runs.len()
+    if n > 0 && one.thing.is_empty() && runs[n - 1].thing.is_empty() && runs[n - 1].marks == one.marks { runs[n - 1].text.push(one.text) } else { runs.push(one) }
+}
+
+// ── To the document ──
+
+/// Where the block ends that begins at this line, as far in as `depth`.
+pub fn block_end(lines: Vec<Line>, from: u64, depth: u64) -> u64 {
+    if lines[from].within.len() <= depth { return from + 1 }
+    let (id, to) = (lines[from].within[depth].id, from + 1)
+    while to < lines.len() && lines[to].within.len() > depth && lines[to].within[depth].id == id { to += 1 }
+    to
+}
+priv fn puts(mut out: str, lines: Vec<Line>, from: u64, to: u64, depth: u64) {
+    let i = from
+    while i < to {
+        let end = block_end(lines, i, depth)
+        if i > from { out.push(",") }
+        if lines[i].within.len() > depth {
+            let a = lines[i].within[depth]
+            opens(mut out, a.is, a.set)
+            out.push(",\"content\":[")
+            puts(mut out, lines, i, end, depth + 1)
+            out.push("]}")
+        } else { puts_line(mut out, lines[i]) }
+        i = end
+    }
+}
+priv fn opens(mut out: str, is: str, set: str) {
+    out.push("{\"type\":\"$is\"")
+    let all = if set.is_empty() { usual(is) } else { set.clone() }
+    if !all.is_empty() { out.push(",\"attrs\":$all") }
+}
+priv fn puts_line(mut out: str, l: Line) {
+    if l.is == "kept" {
+        // Marks that we could not read, from a text that had no document, stand there as letters.
+        if l.set.starts_with("{") { out.push(l.set) } else { puts_line(mut out, Line { runs: [Run { text: l.set.clone() }] }) }
+        return
+    }
+    opens(mut out, l.is, l.set)
+    let first = true
+    for r in l.runs { for part in pieces(r.text, l.is == "codeBlock") {
+        if part.is_empty() { continue }
+        out.push(if first { ",\"content\":[" } else { "," })
+        first = false
+        if !r.thing.is_empty() { out.push(r.thing); continue }
+        let breaks = part == "\n" && l.is != "codeBlock"
+        out.push(if breaks { "{\"type\":\"hardBreak\"" } else { "{\"type\":\"text\"" })
+        if !r.marks.is_empty() { out.push(",\"marks\":[${std.text.join([if one.starts_with("{") { one.clone() } else { "{\"type\":\"$one\"}" } for one in r.marks], ",")}]") }
+        out.push(if breaks { "}" } else { ",\"text\":${std.json.encode(part)}}" })
+    } }
+    if !first { out.push("]") }
+    out.push("}")
+}
+/// Letters and line breaks, each by itself. In code a line break is a letter.
+priv fn pieces(text: str, code: bool = false) -> Vec<str> {
+    let out: Vec<str> = []
+    if code { out.push(text.clone()); return out }
+    for part in text.split("\n") {
+        if !out.is_empty() { out.push("\n") }
+        out.push(part.clone())
+    }
+    out
+}
+
+const HEAD: str = "{\"type\":\"doc\",\"content\":["
+const FOOT: str = "],\"attrs\":{\"schemaVersion\":1}}"
+/// Each block of the text as the document has it.
+priv fn all_blocks(lines: Vec<Line>) -> Vec<str> {
+    let (out, i): (Vec<str>, u64) = ([], 0)
+    while i < lines.len() {
+        let (end, one): (u64, str) = (block_end(lines, i, 0), "")
+        puts(mut one, lines, i, end, 0)
+        out.push(one)
+        i = end
+    }
+    out
+}
+pub fn document(lines: Vec<Line>) -> str { "$HEAD${std.text.join(all_blocks(lines), ",")}$FOOT" }
+
+// ── What the server has, and back ──
+
+/// The lines of a text as the server has it. There is always one.
+pub fn read(k: Kept) -> Read {
+    let strange = false
+    if !k.blocks.trim().is_empty() {
+        if from_blocks(k.blocks) is .Some(all) && !all.0.is_empty() { return Read { lines: all.0.clone() } }
+        strange = !k.blocks.starts_with(HEAD) && !k.blocks.starts_with("{\"type\":\"doc\",\"attrs\"")
+    }
+    let lines = lines_of(k.body)
+    if lines.is_empty() { lines.push(Line { id: 1 }) }
+    Read { lines, strange }
+}
+
+/// What the server is to keep of these lines, where it had `was`. Each block that is as it was there is written with the very bytes that it had.
+pub fn kept(lines: Vec<Line>, was: Kept) -> Kept {
+    let now = all_blocks(lines)
+    if !was.blocks.trim().is_empty() && from_blocks(was.blocks) is .Some(before) {
+        let old = all_blocks(before.0)
+        if now == old { return was.clone() }
+        let same = alike(old, now)
+        let body = words(lines)
+        if is_all_said(lines, now, body) { return Kept { body } }
+        return Kept { body, blocks: "$HEAD${std.text.join([if same[i] is .Some(at) { before.1[at].clone() } else { now[i].clone() } for i in 0..now.len()], ",")}$FOOT" }
+    }
+    let (before, spans) = lines_with_spans(was.body)
+    let old = all_blocks(before)
+    if now == old || old.is_empty() && lines.len() == 1 && is_empty(lines) { return was.clone() }
+    let same = alike(old, now)
+    let (body, i, n): (str, u64, u64) = ("", 0, 0)
+    while i < lines.len() {
+        let end = block_end(lines, i, 0)
+        // What stood between two that still follow each other stands there still.
+        if n > 0 { body.push(if same[n] is .Some(at) && same[n - 1] is .Some(last) && at == last + 1 { was.body[spans[last].1..spans[at].0].clone() } else { "\n\n" }) }
+        body.push(if same[n] is .Some(at) { was.body[spans[at].0..spans[at].1].clone() } else { words_of(lines, i, end) })
+        i = end
+        n += 1
+    }
+    body = trimmed(body)
+    Kept { blocks: if is_all_said(lines, now, body) { "" } else { "$HEAD${std.text.join(now, ",")}$FOOT" }, body }
+}
+/// Which of the old blocks each of the new ones is: from the front, from the back, and between those in order.
+priv fn alike(old: Vec<str>, now: Vec<str>) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = [Option<u64>.None for _ in now]
+    let (front, back): (u64, u64) = (0, 0)
+    while front < old.len() && front < now.len() && old[front] == now[front] { out[front] = .Some(front); front += 1 }
+    while back < old.len() - front && back < now.len() - front && old[old.len() - 1 - back] == now[now.len() - 1 - back] { back += 1; out[now.len() - back] = .Some(old.len() - back) }
+    let next = front
+    for i in front..now.len() - back { for at in next..old.len() - back { if old[at] == now[i] { out[i] = .Some(at); next = at + 1; break } } }
+    out
+}
+pub fn is_empty(lines: Vec<Line>) -> bool { lines.all({ l => l.runs.is_empty() && l.within.is_empty() && has_letters(l.is) }) }
+
+pub fn stands_in(l: Line, id: u64) -> bool { l.within.any({ a => a.id == id }) }
+
+/// Whether the old editor opens the words alone as this very text. Then they are all that is kept of it. What it reads otherwise than it wrote it is named here, and the rest is tried.
+priv fn is_all_said(lines: Vec<Line>, now: Vec<str>, body: str) -> bool {
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let deep = l.within.len()
+        if l.is is "image" | "file" | "kept" || l.is == "codeBlock" && !l.runs.is_empty() || l.within.any({ a => a.is is "taskList" | "toggle" }) { return false }
+        // It takes a point with nothing in it for a dash when it is the first and something follows, or when more stands in it,
+        if l.runs.is_empty() && i + 1 < lines.len() && deep > 1 && l.within[deep - 1].is == "listItem" && (i == 0 || !stands_in(lines[i - 1], l.within[deep - 2].id) || stands_in(lines[i + 1], l.within[deep - 1].id)) { return false }
+        for r in l.runs {
+            if !r.thing.is_empty() || r.is("textStyle") { return false }
+            // several blanks in code for one, and an address for one in the middle of a word too.
+            if r.is("code") && (r.text.contains("  ") || r.text.starts_with(" ") || r.text.ends_with(" ")) { return false }
+            if !r.is("code") && !r.is("link") && ["http://", "https://", "www."].any({ one => r.text.lower().contains(one) }) { return false }
+        }
+    }
+    let (again, trims) = (all_blocks(lines_of(body)), without_ends(lines))
+    if again.is_empty() { is_empty(trims) && trims.len() == 1 } else { again == now || again == all_blocks(trims) }
+}
+/// Without the spaces that a line ends with. Nobody sees them, and whoever stops to think has mostly just written one.
+priv fn without_ends(lines: Vec<Line>) -> Vec<Line> {
+    let out = lines.clone()
+    for l in mut out {
+        let n = l.runs.len()
+        if n == 0 || l.is == "codeBlock" { continue }
+        while l.runs[n - 1].text.ends_with(" ") { l.runs[n - 1].text = l.runs[n - 1].text[..l.runs[n - 1].text.len() - 1].clone() }
+        if l.runs[n - 1].text.is_empty() { l.runs.truncate(n - 1) }
+    }
+    out
+}
