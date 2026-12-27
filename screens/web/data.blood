@@ -68,6 +68,8 @@ pub struct Data {
     pub notices: Vec<Notice> = [],
     /// The calls that saved something, the last one last. What only concerns this browser, such as letters and the width of a column, is not among them.
     pub past: Vec<str> = [],
+    /// What takes one of them back where the server's own way is closed to whoever sits here, by its call.
+    @std.Json(omit_empty) pub other_ways: Vec<Pair> = [],
     @std.Json(omit_empty) pub ends: Vec<End> = [],
     pub wrong: Vec<Wrong> = [],
     /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
@@ -234,18 +236,23 @@ pub fn Data.writes(mut d: Data, kind: str, id: str, field: str, value: str, show
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
     let put = Put { field: field.clone(), value: std.json.decode<std.json.Value>(value) ?? .Null, shown: shown.clone(), from: if from.is_empty() { .None } else { .Some(was_seen(from)) } }
     if kind == "member" && d.member == .Some(at) && ONES_OWN.contains(field) { d.writes_own(put, says); return }
+    let is_secret = from.is_empty()
     d.change([write(kind, at, [put], false)], Words { key: says.clone() })
+    // The one before is gone for good on the server.
+    if is_secret { let last = d.flights.len() - 1; d.flights[last].back = true }
 }
-/// What everybody says of themselves, whatever else their role may do. The server takes nothing of it back for whoever may not change colleagues, so no way back is offered.
+/// What everybody says of themselves, whatever else their role may do.
 const ONES_OWN: Vec<str> = ["given", "family", "title", "zone", "look", "language"]
 priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
     let me = d.member ?? return
     let call = "${d.fresh()}"
     d.pending.push(Pending { turn: d.turn, call: call.clone(), kind: "member", id: "$me", set: "{${std.json.encode(put.field)}:${put.shown}}" })
-    // An empty text empties it.
-    let set = "{${std.json.encode(put.field)}:${if put.value is .Null { "\"\"" } else { std.json.encode(put.value) }}}"
-    d.flights.push(Flight { id: call, steps: "[{\"do\":\"profile.change\",\"with\":$set}]", says: std.json.encode(says), turn: d.turn, back: true })
+    // The server takes back only what somebody may change on any colleague, so what stood there is written again. How things look is this browser's, and no change of what is saved.
+    if put.from is .Some(was) { d.other_ways.push(Pair { name: call.clone(), value: own_step(put.field, was) }) }
+    d.flights.push(Flight { id: call, steps: own_step(put.field, put.value), says: std.json.encode(says), turn: d.turn, back: put.from.is_none() })
 }
+/// An empty text empties it.
+fn own_step(field: str, value: std.json.Value) -> str { "[{\"do\":\"profile.change\",\"with\":{${std.json.encode(field)}:${if value is .Null { "\"\"" } else { std.json.encode(value) }}}}]" }
 /// One thing is wrong with a value at a time, and without a sentence nothing is.
 pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence: str, moved: bool = false) {
     d.wrong.retain({ one => one.id != id || one.field != field })
@@ -576,6 +583,12 @@ pub fn Data.takes_back(mut d: Data, call: str) {
     d.past.retain({ one => one != call })
     d.notices.retain({ one => one.undo != call })
     let id = "${d.fresh()}"
+    if d.other_ways.find_index({ one => one.name == call }) is .Some(at) {
+        let steps = d.other_ways[at].value.clone()
+        d.other_ways.retain({ one => one.name != call })
+        d.flights.push(Flight { id, steps, says: std.json.encode("Undone."), turn: d.turn, back: true })
+        return
+    }
     d.flights.push(Flight { id, steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
 }
 

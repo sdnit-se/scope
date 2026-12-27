@@ -19,10 +19,12 @@ test "everybody changes their own name and title, whatever their role may do" {
     p.press("Job title")
     p.types("Job title", "Head of networks")
     p.keys("Job title", "Enter")
-    // Nobody but whoever may change colleagues could take it back, so that is not offered.
     assert p.shows("Head of networks") && p.sent[p.sent.len() - 1].contains("{\"do\":\"profile.change\",\"with\":{\"title\":\"Head of networks\"}}")
     p.settles()
-    assert p.shows("Job title is saved.") && !p.shows("Undo")
+    // The server takes nothing back on a colleague for a seller, so what stood there is written again.
+    p.press("Undo")
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"profile.change\",\"with\":{\"title\":\"\"}}")
+    p.settles()
     p.press("Job title")
     p.types("Job title", "Head of everything")
     p.keys("Job title", "Enter")
@@ -93,6 +95,15 @@ test "a secret is taken away by a press, and never by leaving its field empty" {
     p.press("Secret of that key: Filled in")
     p.keys("Secret of that key", "Enter")
     assert p.sent.len() == sent && p.shows("Filled in")
+    // Nor by a letter that was taken away again before somebody left.
+    p.keys("Secret of that key: Filled in", "Letter", "x")
+    p.types("Secret of that key", "")
+    p.leaves_("Secret of that key", "")
+    assert p.sent.len() == sent && p.shows("Filled in")
     p.press("Take Mail server away")
+    assert p.shows("The secret goes for good") && p.sent.len() == sent
+    p.press("Take it away for good")
     assert p.sent.len() == sent + 1 && p.sent[sent].contains("\"set\":{\"secret\":null}") && !p.shows("Filled in")
+    p.settles()
+    assert p.shows("The secret is taken away.") && !p.shows("Undo")
 }
