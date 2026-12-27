@@ -4,7 +4,7 @@ import { href } from './link.ts'
 
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
@@ -96,6 +96,8 @@ const does = (text: string, anew?: () => void) => { changing = true; try { anew?
 const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
+  // What the arrows have come to in a list whose field keeps the keyboard.
+  let points = ''
   if (css) sheet.append(css)
   for (let i = 0; i < page.length; ) {
     const what = page[i] as number, dom = page[i + 1] as number
@@ -107,6 +109,7 @@ const changes = (text: string) => {
     else if (what === 2) {
       const node = nodes.get(dom) as HTMLElement, name = page[i + 2] as string
       attribute(node, name, page[i + 3] as string); i += 4
+      if (name === 'aria-activedescendant') points = page[i - 1] as string
       if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node); else if (name === 'on' && hears.get(node)?.has('scroll')) lists.push(node)
     } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
     else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, page[i + 3] ? nodes.get(page[i + 3] as number)! : null); i += 4 }
@@ -114,6 +117,7 @@ const changes = (text: string) => {
   }
   for (const one of opened) if (one.isConnected) shows(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
+  if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
   for (const one of then) errand(one)
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // A new list fills the viewport. A list that returns may have stood in a smaller window.
@@ -136,6 +140,8 @@ const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (con
 const shows = (it: HTMLElement) => {
   const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
   it.showPopover()
+  // One that lies in the middle of the page has its place from its look.
+  if (it.dataset.middle !== undefined) return
   const { width, height } = it.getBoundingClientRect(), under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
@@ -175,6 +181,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Keep') { localStorage.setItem(kept + one.name, one.value); if (one.name === 'look') lights() }
+  else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
@@ -286,6 +293,18 @@ document.addEventListener('paste', (event) => { const text = event.clipboardData
 document.addEventListener('keydown', (event) => {
   if (event.isComposing) return
   const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
+  // The line takes the place of what is open. A value that is written there is saved first, as whenever one leaves it. A box says that it was shut only a moment later. A note keeps each letter
+  // by itself, and is left as it is, or nobody would find the way back to where they were in it.
+  const boxes = key === 'Mod+k' ? [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')] : []
+  if (key === 'Mod+k' && (boxes.length || (in_field(event) && near(event.target, 'leave'))) && !boxes.some((one) => one.dataset.middle !== undefined)) {
+    event.preventDefault()
+    const shut = boxes.map((one) => new Promise((go) => one.addEventListener('toggle', go, { once: true })))
+    for (const one of boxes.reverse()) if (one.matches(':popover-open')) one.hidePopover()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    const site = root.firstElementChild!
+    void Promise.all(shut).then(() => tell({ what: 'keys', node: numbers.get(site)!, key }))
+    return
+  }
   // Escape closes what lies on top first. A browser does that by itself, but WebKit does not while somebody writes in it.
   const top = key === 'Escape' && [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
   if (top) {
