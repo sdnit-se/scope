@@ -160,6 +160,15 @@ fn looked<T: std.Json>(mut known: Map<str, Known>, ask: str, turn: u64) -> (bool
     let .Some(k) = known.get_view(ask) else { return (true, .None) }
     (k.old || k.flies, if k.version == 0 { .None } else { (try std.json.decode<T>(k.text)).ok() })
 }
+/// Whether there is another answer than the one that a page has worked something out from, whose number is `seen`.
+pub fn Data.is_new<I: std.Json>(mut d: Data, name: str, input: I, mut seen: u64) -> bool {
+    let ask = step(name, input)
+    uses(mut d.known, ask, d.turn)
+    let now = answered(d.known, ask)
+    if now == seen { return false }
+    seen = now
+    true
+}
 /// Another number when there is another answer, for what is worked out from it. 0 is none.
 fn answered(known: Map<str, Known>, ask: str) -> u64 { if known.get_view(ask) is .Some(k) { k.version } else { 0 } }
 
@@ -178,6 +187,8 @@ pub fn put<T: std.Json>(field: str, value: T) -> Put {
     let shown = std.json.encode(value)
     Put { field: field.clone(), value: std.json.decode<std.json.Value>(shown) ?? .Null, shown }
 }
+/// A value of any sort with how it shows, as an act with `TYPED` and `SHOWN` gives it.
+pub fn put_shown(field: str, value: std.json.Value, shown: std.json.Value) -> Put { Put { field: field.clone(), value: value.clone(), shown: std.json.encode(shown) } }
 /// To another record, which is shown by its name.
 pub fn put_link(field: str, to: Link) -> Put { Put { shown: std.json.encode(to), ..put(field, to.id) } }
 /// What the server works out by itself, as it will be.

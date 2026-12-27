@@ -1,0 +1,328 @@
+/// The list, with everything that somebody does in one: on customers, which have headings, and on a kind that is only what the server says of it.
+namespace page
+
+fn stood(id: str, stands: str, line: str, kind: str = "member", day: str = "2026-12-25") -> str { "{\"id\":\"$id\",\"stands\":\"$stands\",\"heard\":{\"id\":\"$id\",\"at\":\"${day}T10:00:00Z\",\"line\":\"$line\",\"who\":{\"kind\":\"$kind\",\"id\":\"$A\",\"name\":\"Kim Lind\"}},\"placed\":[{\"id\":\"$A\",\"name\":\"Elin Sand\",\"may_have_ended\":false}]}" }
+fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25") -> web.Trial {
+    let choices = ",\"choices\":[{\"is\":\"desired\",\"words\":\"Desired customer\"},{\"is\":\"current\",\"words\":\"Current customer\"}]"
+    let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("latest", "Latest activity", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", choices)]
+    let deal: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"), field("amount", "Amount", "money"), field("closes", "Closes", "date"), field("starts", "Starts", "time"), field("others", "Others", "emails")]
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]}]"
+    let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
+    let site = web.Site { around: part.site, pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
+    web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
+}
+
+test "customers stand under headings that say why, in the order that matters" {
+    let p = a_list("/customers")
+    assert in_order(p, ["Our turn 1 They wrote last", "Stenvik Energi", "Could you be there at weekends too?", "In touch 2", "Öberg Data", "Lunch with Bo", "Alnö Bygg"]) && !p.shows("Out of touch")
+    // The arrows pass over the headings.
+    p.hits("End")
+    assert p.focus == "row $C"
+    // Prospects have no turn.
+    p.press("Prospects")
+    p.settles()
+    assert !p.shows("Our turn") && p.address() == "/customers?view=prospects" && p.sent.any({ one => one.contains("\"field\":\"customer\",\"is\":\"desired\"") })
+}
+
+test "a list of any kind has the columns that the server says, sorts numbers by how much they are, and groups by a field" {
+    let p = a_list("/deal")
+    assert in_order(p, ["Name", "Company", "Sales stage", "Amount", "Closes"]) && in_order(p, ["Cameras", "Network", "Switches"]) && p.shows("210,000\u{a0}kr")
+    p.press("Amount")
+    assert p.address() == "/deal?sort=amount" && in_order(p, ["Cameras", "Network", "Switches"])
+    p.press("Amount")
+    assert in_order(p, ["Switches", "Network", "Cameras"])
+    // Sums stand below what they are of.
+    assert p.shows("304,000\u{a0}kr")
+    let grouped = a_list("/deal?by=stage")
+    assert in_order(grouped, ["Meeting 2", "Cameras", "Switches", "Won 1", "Network"])
+}
+
+test "a view that somebody has saved is a list beside the others" {
+    let p = a_list("/deal", "[{\"id\":\"$K\",\"name\":\"Won lately\",\"ask\":{\"kind\":\"deal\",\"where\":{\"field\":\"stage\",\"is\":\"won\"},\"order\":[\"-closes\"]},\"columns\":[{\"field\":\"name\"},{\"field\":\"closes\"}],\"groups\":null}]")
+    // Without a word of which, there are all of them, also where somebody has saved some.
+    assert in_order(p, ["All 3", "Won lately", "Cameras"]) && !p.sent.any({ one => one.contains("\"field\":\"stage\"") })
+    p.press("Won lately")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"field\":\"stage\",\"is\":\"won\"") && one.contains("\"fields\":[\"name\",\"closes\"]") })
+}
+
+test "what somebody has made of a list is kept as a view" {
+    let p = a_list("/deal?by=stage&sort=-amount")
+    p.press("Keep this list")
+    p.types("Keep this list", "By stage")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"kind\":\"view\"") && one.contains("\"name\":\"By stage\"") && one.contains("\"ask\":{\"kind\":\"deal\",\"order\":[\"-amount\"]}") && one.contains("\"groups\":{\"by\":\"stage\"}") }) && p.address().starts_with("/deal?view=")
+}
+
+test "it is filtered by any field, and that stands in the address" {
+    let p = a_list("/customers?view=all")
+    p.press("Filter by")
+    p.press("Account owner")
+    p.settles()
+    p.press("Åsa Ek")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"field\":\"owner\",\"is\":\"$B\"") }) && p.address().contains("only=")
+    p.press("Take away")
+    assert p.address() == "/customers?view=all"
+    p.press("Filter by")
+    p.press("City")
+    p.types("City", "umeå")
+    p.press("Save")
+    p.settles()
+    assert p.shows("City: umeå") && p.sent.any({ one => one.contains("\"field\":\"city\",\"has\":\"umeå\"") })
+}
+
+test "columns come and go with a press" {
+    let p = a_list("/deal")
+    p.press("Columns")
+    p.press("Closes")
+    assert p.address() == "/deal?columns=name%2Ccompany%2Cstage%2Camount"
+}
+
+test "several are picked, and one press changes them all" {
+    let p = a_list("/customers?view=all")
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
+    p.happens(web.Happened { what: "reach", node: p.node_of("grid"), text: C })
+    assert p.shows("2 picked") || p.shows("3 picked")
+    p.press("Account owner")
+    p.settles()
+    p.press("Åsa Ek")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.split("\"set\":{\"owner\":\"$B\"}").len() == 4 && p.shows("ÅE")
+    p.settles()
+    p.press("Undo")
+    assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
+    p.press("Let go")
+    assert !p.shows("picked")
+}
+
+test "what one does most with a row is a letter away, and the same by its menu" {
+    let p = a_list("/customers")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1" })
+    p.hits("d")
+    p.press("Tomorrow")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Stenvik Energi\"") && sent.contains("\"due\":\"2026-12-28T09:00\"") && sent.contains("\"target\":\"$B\"")
+    p.settles()
+    p.hits("n")
+    assert p.address() == "/customers/$B"
+    p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: C })
+    p.press("Move to trash")
+    assert p.sent[p.sent.len() - 1].contains("\"trash\":true") && !p.shows("Alnö Bygg")
+}
+
+test "a new one is made with what the list asks for, and opens" {
+    let p = a_list("/customers?view=prospects")
+    p.press("New customer")
+    p.types("New customer", "Kustfrys")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\",\"customer\":\"desired\"}") }) && p.address().starts_with("/customers/") && p.shows("Kustfrys")
+}
+
+// ── What two readers found before this was given out ──
+
+test "a letter in a field is that field's, whatever it does in the list around it" {
+    let p = a_list("/customers")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1" })
+    for key in ["/", "n", "x", "a"] { p.hits_in("Filter", key) }
+    assert p.address() == "/customers" && !p.shows("picked")
+}
+
+test "what is picked goes when it is no longer in the list, so nothing is changed that nobody sees" {
+    let p = a_list("/customers?view=all")
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
+    assert p.shows("2 picked")
+    p.types("Filter", "sten")
+    assert p.shows("1 picked")
+    p.press("Move to trash")
+    assert p.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") }) && !p.sent.any({ one => one.contains("\"id\":\"$A\",\"make\":false,\"trash\":true") })
+}
+
+test "a list that is kept has all of its columns that are fields" {
+    let p = a_list("/customers?sort=name")
+    p.press("Keep this list")
+    p.types("Keep this list", "Mine")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"columns\":[{\"field\":\"name\"},{\"field\":\"latest\"},{\"field\":\"owner\"}]") })
+}
+
+test "customers are found by their city also where that is no column" {
+    let p = a_list("/customers")
+    p.types("Filter", "luleå")
+    assert p.shows("Stenvik Energi") && !p.shows("Alnö Bygg")
+}
+
+test "a filter that is emptied is none" {
+    let p = a_list("/deal?only=%5B%7B%22field%22%3A%22name%22%2C%22has%22%3A%22net%22%7D%5D")
+    p.press("Name: net")
+    p.types("Name", "")
+    p.keys("Name", "Enter")
+    assert p.address() == "/deal"
+}
+
+test "a moment is asked for until the end of a day" {
+    let p = a_list("/customers?view=all")
+    p.press("Filter by")
+    p.press("Latest activity")
+    p.press("Last 30 days")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"field\":\"latest\",\"from\":\"2026-11-27\",\"before\":\"2026-12-28\"") }) && p.shows("Latest activity: Fri 27 Nov to Today")
+}
+
+test "letters do something with the row that the arrows came to" {
+    let p = a_list("/customers?view=all")
+    p.hits("ArrowDown")
+    p.hits("x")
+    p.hits("n")
+    assert p.shows("1 picked") && p.address() == "/customers/$B?view=all"
+}
+
+test "many saved lists leave room for the rest, and the open one is always seen" {
+    let views = ["{\"id\":\"00000000-0000-4000-8000-0000000001${10 + i}\",\"name\":\"List number ${i}.\",\"ask\":{\"kind\":\"company\"},\"columns\":null,\"groups\":null}" for i in 0..12u64]
+    let p = a_list("/customers", "[${std.text.join(views, ",")}]")
+    assert p.shows("Prospects") && !p.shows("List number")
+    p.press("More lists")
+    p.press("List number 7.")
+    p.settles()
+    assert p.address() == "/customers?view=00000000-0000-4000-8000-000000000117" && p.shows("List number 7.") && !p.shows("List number 1.") && !p.shows("Former")
+}
+
+test "customers of whom little is known stand there without a guess" {
+    // Without a note, an owner, a city or a name, and one that the server's question does not name yet.
+    let p = a_list("/customers")
+    p.becomes("company", "[{\"id\":\"$K\",\"name\":\"Bare\",\"owner\":null,\"city\":null,\"domain\":null,\"latest\":null,\"customer\":\"current\"},{\"id\":\"$B\",\"name\":null,\"owner\":null,\"city\":null,\"domain\":null,\"latest\":null,\"customer\":\"current\"}]")
+    assert p.shows("Bare") && p.shows("Without a name") && p.shows("Our turn 1")
+}
+
+test "a company shows its mark where it has one, and its first letter where it has none" {
+    let p = a_list("/customers")
+    p.becomes("company", "[{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"owner\":null,\"city\":null,\"domain\":null,\"latest\":null,\"logo\":{\"id\":\"$C\",\"name\":\"stenvik.example.test\"}},{\"id\":\"$A\",\"name\":\"Kustfrys\",\"owner\":null,\"city\":null,\"domain\":null,\"latest\":null,\"logo\":null}]")
+    assert p.app.drawn.nodes.any({ one => one.tag == "img" }) && p.has_attr("src", "/file/$C")
+}
+
+// ── And what two more found in all of it ──
+
+test "customers stand in the order of the days that one reads there" {
+    // A finished task counts as an activity of the company, and has no line here.
+    assert in_order(a_list("/customers", "[]", "2026-12-26"), ["In touch 2", "Alnö Bygg", "Öberg Data"]) && in_order(a_list("/customers", "[]", "2026-12-01"), ["In touch 2", "Öberg Data", "Alnö Bygg"])
+}
+
+test "what is done with a row and what it is sorted by is asked for also where it is no column" {
+    let p = a_list("/company?columns=name&sort=-latest")
+    assert p.sent.any({ one => one.contains("\"kind\":\"company\",\"fields\":[\"name\",\"owner\",\"latest\"]") }) && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
+}
+
+test "a new one gets only what a filter says for certain, and what may be written" {
+    let p = a_list("/company?only=${web.encoded("[{\"field\":\"customer\",\"is\":[\"desired\"]},{\"field\":\"latest\",\"is\":\"2026-12-01\"},{\"all\":[{\"field\":\"city\",\"is\":\"Umeå\"},{\"field\":\"owner\",\"is\":[\"$A\",\"$B\"]}]}]")}")
+    p.press("New company")
+    p.types("New company", "Kustfrys")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\",\"customer\":\"desired\",\"city\":\"Umeå\"}") })
+}
+
+test "a letter is for the row that has the keyboard, also when others have passed it" {
+    let p = a_list("/customers?view=all")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1 $B" })
+    p.becomes("company", companies().replace("Stenvik", "Östervik"))
+    assert in_order(p, ["Alnö Bygg", "Öberg Data", "Östervik Energi"])
+    p.hits("n")
+    assert p.address() == "/customers/$B?view=all"
+    // The arrows say which row they come to, and nothing else does.
+    let by_arrow = a_list("/customers?view=all")
+    by_arrow.hits("ArrowDown")
+    by_arrow.becomes("company", companies().replace("Stenvik", "Östervik"))
+    by_arrow.hits("n")
+    assert by_arrow.address() == "/customers/$B?view=all"
+}
+
+test "one that is thrown away from its own menu is that one, also when others are picked" {
+    let p = a_list("/customers?view=all")
+    for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: A })
+    p.press("Move to trash")
+    assert p.sent.any({ one => one.contains("\"id\":\"$A\",\"make\":false,\"trash\":true") }) && !p.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") }) && p.shows("1 picked")
+}
+
+test "a heading goes when nothing stands under it" {
+    let p = a_list("/deal?by=stage")
+    assert p.shows("Meeting 2") && p.shows("Won 1")
+    p.types("Filter", "net")
+    assert !p.shows("Meeting") && p.shows("Won 1")
+    p.types("Filter", "")
+    p.press("Filter by")
+    assert p.shows("Meeting 2") && p.shows("Won 1")
+}
+
+test "the keyboard stays with the record that somebody has written in, wherever that goes" {
+    let p = a_list("/deal?sort=-amount")
+    assert in_order(p, ["Switches", "Network", "Cameras"])
+    p.press("85,000\u{a0}kr")
+    p.types("Amount", "900000")
+    p.keys("Amount", "Tab")
+    p.settles()
+    assert in_order(p, ["Network", "Switches", "Cameras"]) && p.focus == "cell $A closes"
+}
+
+test "what cannot be read keeps the keyboard, and says why" {
+    let p = a_list("/deal")
+    p.press("85,000\u{a0}kr")
+    p.types("Amount", "about 85")
+    p.focus = ""
+    p.keys("Amount", "Tab")
+    assert p.holds("Amount") == "about 85" && p.focus.is_empty() && p.shows("such as")
+}
+
+test "a person is found by a number however it is written" {
+    let fields = "${field("name", "Name", "text")},${field("phone", "Phone", "phone")}"
+    let site = web.Site { around: part.site, pages: [web.page<Any, ListAt, ListSaid>("people")] }
+    let p = web.trial(site, "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\",\"phone\":\"+46701234567\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\",\"phone\":null}]")], kinds: "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[$fields]}]")
+    for words in ["070-123 45 67", "0701234567", "+46701234567", "701234"] { p.types("Filter", words); assert p.shows("Kim Lind") && !p.shows("Åsa Ek") }
+}
+
+test "Tab saves, and goes on to the next that can be written in" {
+    let p = a_list("/customers?view=prospects")
+    p.press("Luleå")
+    p.types("City", "Boden")
+    p.keys("City", "Tab")
+    assert p.sent.any({ one => one.contains("\"set\":{\"city\":\"Boden\"}") }) && p.focus.ends_with(" domain")
+    // The latest activity is passed by, since nobody writes that.
+    let all = a_list("/customers?view=all")
+    all.press("Luleå")
+    all.types("City", "Boden")
+    all.keys("City", "Tab")
+    assert all.focus.ends_with(" owner")
+}
+
+test "a key in what lies on top of a list is not for the list" {
+    let p = a_list("/deal?columns=name,starts,others")
+    p.press("bo@example.test")
+    p.types("Others", "kim@example.test")
+    p.hits_in("Others", "Enter")
+    assert p.address().starts_with("/deal?") && p.holds("Others") == "kim@example.test"
+    p.press("Save")
+    p.settles()
+    p.press("Fri 8 Jan")
+    p.press("Sat 9 Jan")
+    p.types("Time, such as 14.30", "8")
+    p.hits_in("Time, such as 14.30", "Enter")
+    assert p.address().starts_with("/deal?") && p.sent.any({ one => one.contains("\"set\":{\"starts\":\"2027-01-09T08:00\"}") })
+}
+
+test "a list that is kept has the words that it was filtered by" {
+    let p = a_list("/deal?words=net&sort=name")
+    p.press("Keep this list")
+    p.types("Keep this list", "Networks")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"ask\":{\"kind\":\"deal\",\"where\":{\"words\":\"net\"}") })
+}
+
+test "nobody is an answer when one filters by whose they are" {
+    let p = a_list("/company?only=${web.encoded("[{\"field\":\"owner\",\"is\":\"$A\"}]")}")
+    p.press("Account owner: Kim Lind")
+    p.settles()
+    p.press("Nobody")
+    p.settles()
+    assert p.sent.any({ one => one.contains("{\"field\":\"owner\",\"empty\":true}") }) && p.shows("Account owner: nothing")
+}

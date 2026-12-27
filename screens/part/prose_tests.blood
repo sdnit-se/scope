@@ -1,0 +1,97 @@
+/// Whether a text comes back as it was. `written.json` is made by the old editor itself (`front/src/modules/advanced-text-editor/__tests__/written.test.ts`): each block, mark and attribute
+/// that it can make, what it keeps of that, and how it opens the plain words.
+namespace prose
+
+@derive(std.Json)
+struct Corpus { documents: Vec<Made>, texts: Vec<Typed> }
+@derive(std.Json)
+struct Made { name: str, blocks: str, body: str, @std.Json(rename: "isAllSaid") all_said: bool, again: str }
+@derive(std.Json)
+struct Typed { name: str, text: str, blocks: str, body: str }
+fn corpus() -> Corpus needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } { std.json.decode<Corpus>(std.sys.Fs.read_text("screens/part/written.json")?)? }
+
+test "every block and mark of the old editor is written again byte for byte from what was read of it" {
+    provide { std.sys.Host } {
+        for one in corpus()?.documents {
+            let read = read(Kept { blocks: one.blocks.clone() })
+            std.test.assert_msg(!read.strange && !read.lines.any({ l => l.is == "kept" }), "${one.name} is known")
+            std.test.assert_eq_str(one.name, document(read.lines), one.blocks)
+            std.test.assert_eq_str(one.name, words(read.lines), one.body)
+        }
+    }
+}
+
+test "the words alone are kept only where the old editor opens them as the same text" {
+    provide { std.sys.Host } {
+        for one in corpus()?.documents {
+            let lines = read(Kept { blocks: one.blocks.clone() }).lines
+            let said = is_all_said(lines, all_blocks(lines), words(lines))
+            std.test.assert_msg(!said || one.all_said, "${one.name} would lose something")
+            // Where it does not, that costs only bytes, and these are all of them.
+            std.test.assert_msg(said == one.all_said, "${one.name}: $said and not ${one.all_said}")
+        }
+    }
+}
+
+/// What is read otherwise than the old editor does, and why that is better or the same to whoever reads it.
+const OTHERWISE: [(str, str); 7] = [
+    ("a row of equals signs", "It ends the paragraph after them."), ("code", "It puts an empty line at the end of each piece of code."), ("loose lists", "It throws the boxes of a list away."), ("html", "It takes blocks of HTML apart, which we show as they are and leave alone."),
+    ("mentions", "It shows a mention that an agent wrote as its signs."), ("marks", "It leaves the blank before what follows a picture."),
+    ("references", "It hides where `[1]` leads, which we show."),
+]
+
+test "plain words are read as the old editor reads them, and are given back untouched" {
+    provide { std.sys.Host } {
+        for one in corpus()?.texts {
+            let was = Kept { body: one.text.clone() }
+            let lines = read(was).lines
+            std.test.assert_eq(one.name, kept(lines, was), was)
+            if !OTHERWISE.any({ it => it.0 == one.name }) { std.test.assert_eq_str(one.name, document(lines), one.blocks) }
+        }
+    }
+}
+
+/// Something is written in each line of a text by turns. All other blocks have to stand there with the bytes that they had, in their order, and what is kept has to open as what was on the
+/// screen.
+fn stays_around(name: str, was: Kept) needs { std.test.Asserts } {
+    let lines = read(was).lines
+    let (old, spans) = lines_with_spans(was.body)
+    let raws = if was.blocks.is_empty() { [was.body[one.0..one.1].clone() for one in spans] } else if from_blocks(was.blocks) is .Some(all) { all.1.clone() } else { [] }
+    for i in 0..lines.len() {
+        if !has_letters(lines[i].is) || !was.blocks.is_empty() && old.is_empty() && raws.is_empty() { continue }
+        let changed = lines.clone()
+        adds(mut changed[i].runs, Run { text: "zz" })
+        let now = kept(changed, was)
+        let (text, at, block, from) = (if was.blocks.is_empty() { now.body.clone() } else { now.blocks.clone() }, 0u64, 0u64, 0u64)
+        while from < lines.len() {
+            let to = block_end(lines, from, 0)
+            if !(i >= from && i < to) && !text.is_empty() {
+                let found = (try text.find_from(raws[block], at)).ok()
+                std.test.assert_msg(found.is_some(), "$name, line $i: ${raws[block]} is not as it was in $text")
+                at = (found ?? 0) + raws[block].len()
+            }
+            from = to
+            block += 1
+        }
+        if !lines.any({ l => l.is == "kept" }) { std.test.assert_eq_str("$name, line $i", document(without_ends(read(now).lines)), document(without_ends(changed))) }
+    }
+}
+test "whoever writes in one block leaves every byte of the others" {
+    provide { std.sys.Host } {
+        let all = corpus()?
+        for one in all.documents { stays_around(one.name, Kept { body: one.body.clone(), blocks: one.blocks.clone() }); if one.all_said { stays_around(one.name, Kept { body: one.body.clone() }) } }
+        for one in all.texts { stays_around(one.name, Kept { body: one.text.clone() }) }
+    }
+}
+
+test "what is no document of ours is shown by its words, and one that is a little otherwise keeps what we do not know" {
+    let strange = read(Kept { body: "Hej", blocks: "[{\"id\":\"1\",\"props\":{}}]" })
+    assert strange.strange && words(strange.lines) == "Hej"
+    let head = "{\"type\":\"doc\",\"content\":["
+    let odd = "{\"type\":\"chart\",\"attrs\":{\"of\":[1,2]},\"content\":[{\"type\":\"text\",\"text\":\"Sales\"}]}"
+    let was = Kept { body: "a", blocks: "$head{\"type\":\"paragraph\",\"attrs\":{\"indent\":0,\"textAlign\":null,\"new\":true},\"content\":[{\"type\":\"text\",\"marks\":[{\"type\":\"glow\",\"attrs\":{\"much\":2}}],\"text\":\"a\"}]},$odd],\"attrs\":{\"schemaVersion\":1}}" }
+    let lines = read(was).lines
+    assert lines[1].is == "kept" && kept(lines, was) == was
+    lines[0].runs.push(Run { text: "b" })
+    assert kept(lines, was).blocks == was.blocks.replace("\"text\":\"a\"}]", "\"text\":\"a\"},{\"type\":\"text\",\"text\":\"b\"}]") && kept(lines, was).body == "ab\n\nSales"
+}
