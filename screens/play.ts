@@ -15,6 +15,8 @@ const opens = async (address: string, how: How = {}) => {
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   // WebKit says the last of a request that was cut off because the page was loaded anew.
   page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`) })
+  // Nothing that is written here is about something that is not there. An id that has been broken on its way is.
+  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404) bad.push(`404 for ${one.request().postData()?.slice(0, 300)}`) })
   await page.goto(at + address)
   await page.waitForSelector(address === '/parts' ? 'h2' : '[role=row][tabindex]')
   return page
@@ -351,6 +353,34 @@ const areas = async () => {
   await page.context().close()
 }
 
+/** A browser can compute wrongly once a program has run for a while, and say nothing (see the README). So some thousand notes are written in one start, to a server that says yes to everything, and each
+ * number is looked at. */
+const ids = async () => {
+  const page = await opens('/customers')
+  await tells(page, 'ids', async () => {
+    const said = await page.evaluate(async (file) => {
+      const { exports } = (await WebAssembly.instantiateStreaming(fetch(file), {})).instance, it = exports as any, about = '0a0b0c0d-1122-4334-a556-677889900112'
+      const lent = (what: object) => { const raw = new TextEncoder().encode(JSON.stringify(what)), at = it.blood_alloc(raw.length, 16) >>> 0; new Uint8Array(it.memory.buffer, at, raw.length).set(raw); return [at, raw.length] }
+      it.__wasm_call_ctors?.()
+      const app = it.screens_begin(...lent({ address: '/customers', dice: { one: 1234567, two: 7654321 } }), 1), seen = new Map<string, number>(), wrong: string[] = []
+      const tell = (what: object, body: object) => {
+        const size = it.screens_happened(app, ...lent({ now: 1, ...what }), ...lent(body)), out = it.blood_alloc(size, 16) >>> 0
+        it.screens_said(app, out, size); const text = new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size)); it.blood_free(out, size)
+        return (JSON.parse(text) as { then: { do: string; id: string; body: string }[] }).then.filter((one) => one.do === 'Fetch' && one.body.includes('"change"'))
+      }
+      for (let n = 0; n < 1_500; n++) for (const one of tell({ what: 'say', text: JSON.stringify({ Write: { about, text: `Note ${n}`, day: '' } }) }, {})) {
+        const [note, link] = (JSON.parse(one.body) as { steps: { with: { changes: { id: string; set: Record<string, string> }[] } }[] }).steps[0]!.with.changes
+        if (link!.set.target !== about || link!.set.item !== note!.id || note!.set.body !== `Note ${n}`) wrong.push(one.body.slice(0, 400))
+        for (const id of [one.id, note!.id, link!.id]) { seen.set(id, (seen.get(id) ?? 0) + 1); if (/0{8}$|^0{8}/.test(id)) wrong.push(id) }
+        tell({ what: 'came', text: one.id, status: 200 }, { answers: [{ touched: 1 }] })
+      }
+      return { ids: seen.size, wrong: [...wrong, ...[...seen].filter(([, n]) => n > 1).map(([id]) => `twice ${id}`)] }
+    }, `/next/${existsSync(`${import.meta.dir}/dist/customers.wasm`) ? 'customers' : 'screens'}.wasm`)
+    is(`4,500 ids are whole, and none is there twice (${said.ids}, ${said.wrong.length} wrong, such as ${said.wrong[0]})`, said.ids === 4_500 && !said.wrong.length)
+  })
+  await page.context().close()
+}
+
 /** The program's memory is ruined under it, so that it ends as it would by a mistake of ours or of the browser. Nobody is to notice. */
 const fallen = async () => {
   const mine = await colleague(browser, { width: 950 }), page = await mine.newPage()
@@ -429,7 +459,7 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ desk, record, values, halves, narrow, areas, fallen, light, dark, finger }), only = process.argv.slice(2)
+const named = Object.entries({ desk, record, values, halves, narrow, areas, ids, fallen, light, dark, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))

@@ -86,6 +86,15 @@ Scope checks the colleague’s email against the company setting `screens.for` o
 
 The frame and the general list go together. End a page’s line in `main.blood` with `// area NAME` to send it with the other pages of that area. `make` writes each page a first file, `NAME.first`, which has the browser fetch that program at once. Keep one page per line and put the home page first. A release builds a program for each area, with the same framework and the same way of saving state. Pointing at a link or reaching it by keyboard starts fetching its program. Going there carries across what somebody would miss: the drafts, what is on its way to the server and how far each list was scrolled. The area that one leaves stays until the next one stands. `screens/make quick` builds one program for all pages.
 
+## Two faults in Safari
+
+Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an iPhone has them has not been tried.
+
+- **Safari 26.4 loses half of a value of 128 bits** on its way into a function, once that function has run for a while. Half of every new id was zeros then, and what was written about a record came back as unknown. WebKit 27.2 does not. So `make` builds the program without SIMD (`BLOOD_CPU=-mno-simd128`), which costs 25 KB, and refuses one that has any. It can go when nobody has a Safari older than 27.
+- **Safari 26.0 computes wrongly now and then while it compiles in the background**, in about one start of a thousand: a value is another one, and mostly the program falls on it. Nothing in how the program is built holds that off. The host begins it anew, and the server checks what stood there before. The WebKit that calls itself 26.4 does not do it. A fall that comes only in `webkit@1.54.2`, and not when the same is told again, is this one.
+
+`play.ts ids` looks for what such a fault does and not for its cause: it writes 1,500 notes in one start and looks at every id.
+
 ## Every day
 
 | | |
@@ -94,7 +103,7 @@ The frame and the general list go together. End a page’s line in `main.blood` 
 | `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in two seconds, with the state as it was |
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
-| `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, `firefox@1.54.2` Firefox 140. The engine that Safari 26.0 has, `webkit@1.54.2`, computes wrongly now and then while it compiles a program in the background, so a fall that comes only there and not again is its own |
+| `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
 | `env FELL=1` before `play` | writes down all that the program is told when it falls, for `page/fell_tests.blood`, which tells it again and says where |
 | `./start company -- screens/measure.ts` | how quick it is with the processor at a quarter, and the first page over "Fast 4G" |
 
