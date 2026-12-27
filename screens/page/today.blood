@@ -3,10 +3,11 @@
 namespace page
 
 @derive(std.Json)
-pub struct TodayAt { pub open: str = "", pub tray: str = "", pub pile: str = "", pub only: str = "", pub words: str = "" }
+pub struct TodayAt { pub form: str = "", pub skip: str = "", pub open: str = "", pub tray: str = "", pub pile: str = "", pub only: str = "", pub words: str = "" }
 
 @derive(std.Json)
 pub struct Today {
+    submissions: Submissions = Submissions {},
     older: part.Older = part.Older {},
     mine: web.Asked<web.Record> = web.Asked.none(),
     detail: web.Asked<web.Record> = web.Asked.none(),
@@ -20,10 +21,12 @@ pub enum TodaySaid {
     Mark { mark: scope.inbox.Mark },
     Done { what: str },
     Refresh,
+    Submission(SubmissionSaid),
 }
 
 impl web.Page<TodayAt, TodaySaid> for Today {
     fn asks(mut s: Self, at: TodayAt, mut d: web.Data) {
+        s.submissions.asks(at, mut d)
         if d.member is .Some(id) && d.kind("member") is .Some(k) && k.fields.any({ f => f.name == "name" }) {
             d.find(mut s.mine, scope.Find { kind: "member", fields: .Some(["name"]), fits: .Some(web.is("id", id)) })
         }
@@ -41,7 +44,8 @@ impl web.Page<TodayAt, TodaySaid> for Today {
 
     fn on(mut s: Self, mut at: TodayAt, what: TodaySaid, mut d: web.Data) {
         match what {
-            .Filter(words) => { at.words = words.clone(); at.open = "" },
+            .Filter(words) => { at.words = words.clone(); at.open = ""; at.skip = "" },
+            .Submission(action) => s.submission(at, action, mut d),
             .Refresh => d.touched(["*"]),
             .Review(pile) => at.pile = pile.clone(),
             .Open(key) => {
@@ -83,7 +87,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         let reviewing = !at.pile.is_empty()
         let preview = !v.narrow && home(at) && !old.is_empty()
         let overview = at.open == "older" || preview
-        let rows = if reviewing { s.older.remaining(box.items) } else {
+        let rows = if at.tray == "forms" { s.submissions.queue(at) } else if reviewing { s.older.remaining(box.items) } else {
             [i.clone() for i in box.items if fits_today(i, at) && !(ordinary && s.older.includes(i, v.tongue.now))]
         }
         let here = rows.find_index({ i => i.what == at.open })
@@ -105,11 +109,15 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     }
                     else { filters(mut v, at, box) }
                     if !box.missing.is_empty() { part.empty(mut v, t"Your role hides some items.") }
-                    if reviewing && s.older.waits() { part.empty(mut v, t"Fetching ...") }
+                    if at.tray == "forms" {
+                        s.submissions.filters(mut v, at)
+                        part.stands(mut v, s.submissions.answers.state(), rows.len(), t"Nothing here fits.")
+                    }
+                    else if reviewing && s.older.waits() { part.empty(mut v, t"Fetching ...") }
                     else if rows.is_empty() && (old.is_empty() || reviewing) { part.empty(mut v, if at.words.is_empty() && at.only.is_empty() { t"Nothing waiting here." } else { t"Nothing here fits." }) }
                     let list: Vec<web.Set> = []
                     list.push(.Scroll)
-                    list.push(.Key("${at.tray} ${at.only} ${at.words} ${at.pile}"))
+                    list.push(.Key("${at.form} ${at.skip} ${at.tray} ${at.only} ${at.words} ${at.pile}"))
                     v.el("div", WAITING, list) { v =>
                         for i in rows { part.waiting_row(mut v, i, i.what == at.open, open_waiting(i), mine) }
                         if !reviewing && !old.is_empty() {
@@ -173,11 +181,18 @@ const UPCOMING: web.Look = web.look("today-upcoming", [.Grow, .Row(.S4)])
 
 fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents) {
     let all = TodayAt { open: "", only: "", ..at.clone() }
+    if at.tray == "forms" {
+        archive_filters(mut v, at)
+        return
+    }
     let items: Vec<part.Item> = [part.Item { words: t"All", act: web.go(web.to("today", all)), marks: .One, on: at.only.is_empty() }]
     for kind in ["task", "submission", "deal", "application", "click", "connection", "job"] {
         if at.only != kind && !box.items.any({ i => i.kind == kind }) { continue }
         let (words, sign) = part.today_kind(kind)
         items.push(part.Item { words, sign, act: web.go(web.to("today", TodayAt { only: kind.clone(), ..all.clone() })), marks: .One, on: at.only == kind })
+    }
+    if v.kind("submission").is_some() {
+        items.push(part.Item { words: t"All submissions", act: web.go("/today?tray=forms"), sign: .Web, apart: true })
     }
     items.push(part.Item { words: t"Refresh", apart: true, act: web.say(TodaySaid.Refresh) })
     part.bar(mut v) { v =>
@@ -222,8 +237,9 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
                 if k.fields.any({ f => f.name == "state" && f.sets }) && can_finish(i.kind, r).is_some() {
                     part.button(mut v, t"Done", web.say(TodaySaid.Done(i.what.clone())).and(next.clone()), kind: .Main, sign: .Done)
                 }
+                if i.kind == "submission" { s.submissions.actions(mut v, r, i.id, next) }
             }
-            marks(mut v, i, next)
+            if at.tray != "forms" { marks(mut v, i, next) }
         }
         if n + 1 < rows.len() {
             v.el("footer", NEXT, []) { v =>
@@ -242,18 +258,11 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
 }
 
 fn detail_of(mut v: web.View, kind: str, r: web.Record) {
+    if kind == "submission" { visitor_words(mut v, r) }
     for name in today_fields(kind) {
-        if name == "about" || name == "company" && kind == "deal" { continue }
+        if name == "about" || name == "company" && kind == "deal" || name == "said" || kind == "submission" && name == "form" { continue }
         let raw = r.field(name)
-        if name == "said" {
-            if (try std.json.decode<std.json.Value>(raw)).ok() is .Some(.Object { keys, values }) {
-                for j in 0..keys.len() {
-                    let value = values.get(j)
-                    if value is .Null { continue }
-                    part.fact(mut v, t"${keys.get(j)}", if value is .Str(text) { text } else { std.json.encode(value) })
-                }
-            }
-        } else if name == "body" {
+        if name == "body" {
             if (try std.json.decode<str>(raw)).ok() is .Some(body) { v.el("p", part.PROSE, []) { v => v.text(body) } }
         } else if name != "state" && (raw != "null" || name is "owner" | "due" | "review" | "closes" | "person") {
             part.told(mut v, kind, name, r)
