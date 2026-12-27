@@ -205,8 +205,11 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let by = if at.columns.is_empty() { grouped_by(at, tab) } else { "" }
     let columns = columns_drawn([one.clone() for one in columns_of(at, tab, lay, .Some(k.clone())) if one != by], lay, k)
     let fields = k.fields.clone()
-    part.beside(mut v) { v =>
-        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), .Keys("/", web.focus("words"))]) { v =>
+    let (before, after) = around(s, at, lay)
+    let keys = keys_of_list(lay, at, !s.picked.is_empty())
+    if !lay.own { keys.append_move(keys_between(before, after)) }
+    part.beside(mut v, keys) { v =>
+        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() })]) { v =>
             top(mut v, s, at, lay, k, tab, columns)
             for one in mut columns { one.sum = summed(v, s, one.key) }
             if v.narrow { finds(mut v, at) }
@@ -229,15 +232,24 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
         if !at.open.is_empty() && !lay.own { opened(mut v, s, at, lay, k) }
     }
 }
+/// What a list hears wherever the keyboard is in it, and when it is nowhere. Escape lets go of what is picked first, and then closes what is open.
+fn keys_of_list(lay: Lay, at: ListAt, has_picked: bool) -> Vec<web.Set> {
+    [.Keys("/", web.focus("words")), if has_picked { .Keys("Escape", web.say(ListSaid.LetGo)) } else if at.open.is_empty() { .None } else { .Keys("Escape", web.go(closed(lay, at))) }]
+}
+/// Where the records before and after the open one are, or nothing.
+fn around(s: List, at: ListAt, lay: Lay) -> (str, str) {
+    let .Some(i) = s.place_of(at.open) else { return ("", "") }
+    (if i > 0 { to_another(lay, at, s.row(i - 1).id, at.full) } else { "" }, if i + 1 < s.order.len() { to_another(lay, at, s.row(i + 1).id, at.full) } else { "" })
+}
 /// The record that is open, with the ones before and after it in this list.
 fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
     let alone = at.full == "yes"
-    let place = s.place_of(at.open)
+    let (place, (before, after)) = (s.place_of(at.open), around(s, at, lay))
     let w = Way {
         kind: lay.kind.clone(), id: at.open.clone(), alone, shuts: closed(lay, at), turns: to_another(lay, at, at.open, if alone { "" } else { "yes" }),
         told: at.told.clone(), tells: lay.to(ListAt { told: web.TYPED, ..at.clone() }), side: at.side.clone(), leads: lay.to(ListAt { side: web.TYPED, ..at.clone() }),
         place: place ?? 0, count: if place.is_some() { if at.words.is_empty() { std.num.max(s.count, s.order.len()) } else { s.order.len() } } else { 0 },
-        before: if place is .Some(i) && i > 0 { to_another(lay, at, s.row(i - 1).id, at.full) } else { "" }, after: if place is .Some(i) && i + 1 < s.order.len() { to_another(lay, at, s.row(i + 1).id, at.full) } else { "" },
+        before, after,
     }
     let first: Option<web.Record> = if s.rows.at(at.open) is .Some(it) { .Some(it.to_owned()) } else { .None }
     // One that is open may stand in another list than this.
