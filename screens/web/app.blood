@@ -59,7 +59,7 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json, M: std.Json>(n
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
 /// `does` hears what is said with `web.does`, whichever page is open. `over` is a page that lies over all others, such as the one that finds, and stands where the one around says `v.over()`. Its
 /// address is an `Over`. It has nothing that somebody would miss, so it begins anew with the program.
-pub struct Site { pub pages: Vec<PageOf>, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None }
+pub struct Site { pub pages: Vec<PageOf>, pub aliases: Vec<(str, str)> = [], pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None }
 /// What the page that lies over the others knows of the rest: what is open, and where somebody is.
 @derive(std.Json)
 pub struct Over { pub open: str = "", pub address: str = "" }
@@ -130,6 +130,7 @@ pub struct App {
     returns: u64 = 0, again: u64 = 0,
     /// Which answer the kinds are from.
     kinds_of: u64 = 0,
+    ask_at: i64 = 0,
     out: Vec<Errand> = [],
 }
 
@@ -199,7 +200,7 @@ pub fn App.where_is(a: App, dom: u32) -> u64 {
 }
 
 priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
-    let (name, at) = read_address(address)
+    let (name, at) = read_address(address, site.aliases)
     let to: u64 = 0
     let found = false
     for i in 0..site.pages.len() { if site.pages[i].name == name { to = i; found = true } }
@@ -228,6 +229,13 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "near" => a.meets(site, w, .Near), "pick" => a.meets(site, w, .Pick), "reach" => a.meets(site, w, .Reach), "keys" => a.meets(site, w, .Keys),
         "shut" => a.meets(site, w, .Shut), "drop" => a.meets(site, w, .Drop), "widened" => a.meets(site, w, .Widened), "writes" => a.meets(site, w, .Writes),
         "scroll" => { if !a.scrolled(w) { return "" } },
+        "tick" => {
+            if a.ask_at != 0 && a.ask_at <= a.d.now {
+                let question = std.mem.take(mut a.v.question)
+                a.ask_at = 0
+                a.steps(site, Act { steps: [.Say(question)] })
+            }
+        },
         "go" => a.steps(site, go(w.text)),
         "back" => { a.opens(site, w.text, "{}"); a.address = w.text.clone() },
         // An agent, a test or the tools of a browser say what they want without a button.
@@ -237,6 +245,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
         "hidden" => a.d.hidden = true,
+        "gone" => a.v.pressed_for = "",
         "seen" => { a.d.hidden = false; a.d.again = a.d.now },
         "has" => { if !a.v.has(w.text) { a.v.programs.push(w.text.clone()) } },
         "newer" => a.d.newer = true,
@@ -252,7 +261,12 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "away" => a.d.tell(AWAY),
         _ => (),
     }
+    if !a.v.pressed_for.is_empty() && (a.d.now >= a.v.expires || a.d.away || w.what == "down" || w.what == "came" && w.status == 0) {
+        a.v.pressed_for = ""
+        a.d.tell(not_sent().key, true)
+    }
     a.hears_ends(site)
+    a.follows(site)
     let out = a.draws(site)
     // What comes from elsewhere between two letters makes no step of its own.
     if w.what == "type" { a.typed = true } else if w.what is "press" | "keys" | "go" | "back" | "say" | "do" { a.typed = false }
@@ -278,8 +292,8 @@ priv fn App.scrolled(mut a: App, w: Happened) -> bool {
     for node in a.drawn.nodes {
         if node.dom != w.node { continue }
         let slot = scroll_slot(node.id)
-        let was = Scrolled { top: a.top_of(node.id), high: if a.v.slots.get_view(slot) is .Some(s) { (std.json.decode<Scrolled>(s.value) ?? Scrolled {}).high } else { a.v.high } }
-        let now = Scrolled { top: w.top, high: w.high }
+        let was = if a.v.slots.get_view(slot) is .Some(s) { std.json.decode<Scrolled>(s.value) ?? Scrolled {} } else { Scrolled { high: a.v.high } }
+        let now = Scrolled { top: w.top, high: w.high, ..was.clone() }
         a.v.slots.insert(slot, Slot { value: std.json.encode(now), turn: a.v.turn, stays: true })
         let spare = std.mem.replace(mut a.v.spare, SCROLLS)
         return spare != SCROLLS || seen_rows(was, std.u32.MAX.to_u64(), a.v.row, SCROLLS) != seen_rows(now, std.u32.MAX.to_u64(), a.v.row, SCROLLS)
@@ -287,11 +301,15 @@ priv fn App.scrolled(mut a: App, w: Happened) -> bool {
     false
 }
 
-priv fn App.top_of(a: App, id: u64) -> f64 { if a.v.slots.get_view(scroll_slot(id)) is .Some(s) { (std.json.decode<Scrolled>(s.value) ?? Scrolled {}).top } else { 0.0 } }
-
 priv fn App.steps(mut a: App, site: Site, act: Act) {
     for step in act.steps {
         match step {
+            .AwaitPreview(key) => {
+                if !a.v.pressed_for.is_empty() { return }
+                a.v.pressed_for = key.clone()
+                a.v.pressed_at = a.address.clone()
+                a.v.expires = a.d.now + 10_000
+            },
             .Say(what) => {
                 let on = site.pages[a.page].on
                 let (state, at) = (a.state, a.at.clone())
@@ -321,6 +339,8 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
             .Open { what, text } => {
+                // A form that is shut or opened begins anew.
+                if a.v.open != what { a.d.making = Making {} }
                 a.v.open = what.clone()
                 a.opened = a.d.turn
                 a.v.open_text = text.clone()
@@ -333,8 +353,14 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Sends { slot, empty, along, call } => a.lends_out(slot, empty, along, call),
         }
     }
-    let more = std.mem.take(mut a.d.steps)
-    for one in more { match one { .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone() } }
+    a.follows(site)
+}
+priv fn App.follows(mut a: App, site: Site) {
+    for one in std.mem.take(mut a.d.steps) { match one {
+        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(),
+        // Whoever has gone on to something else is not taken from there.
+        .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
+    } }
 }
 
 priv fn App.puts(mut a: App, slot: u64, value: str) {
@@ -449,7 +475,7 @@ priv fn App.check_receipts(mut a: App, me: scope.Id) {
         let .Some(s) = a.v.slots.lookup(slot) else { continue }
         let .Some(it) = s.elsewhere else { continue }
         a.d.withdraw_elsewhere("", it.checking, it.step)
-        a.lends_out(slot, std.json.encode(""), false, it.checking)
+        a.lends_out(slot, std.json.encode(""), true, it.checking)
     }
 }
 
@@ -474,6 +500,7 @@ priv fn App.lends(mut a: App) {
     std.mem.swap(mut a.d.known, mut a.v.answers)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     std.mem.swap(mut a.d.wrong, mut a.v.wrong)
+    std.mem.swap(mut a.d.making, mut a.v.making)
     std.mem.swap(mut a.d.files, mut a.v.files)
     a.v.hears_turn = a.d.turn
 }
@@ -489,7 +516,13 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     }
     let (asks, view, address) = (site.pages[a.page].asks, site.pages[a.page].view, site.pages[a.page].address)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
-    asks(a.state, a.at, mut a.d)
+    if !a.v.waits() { asks(a.state, a.at, mut a.d) }
+    // Where an answer leads, as to a copy that is there now, somebody is taken at once and not at their next press.
+    if !a.d.steps.is_empty() {
+        std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+        a.steps(site, Act {})
+        return a.draws(site)
+    }
     for one in std.mem.take(mut a.d.keeps) { a.out.push(.Keep { name: one.name.clone(), value: one.value.clone(), checking: "" }) }
     // Complete the current address in place. Back should not reopen its incomplete form.
     let replace = !a.d.resolved.is_empty() && a.address == address(site.pages[a.page].name, a.at)
@@ -498,9 +531,10 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     if site.over is .Some(over) {
         let (open, wants) = (over.open, over.asks)
         if a.over == 0 { a.over = open("{}") }
-        wants(a.over, lies, mut a.d)
+        if !a.v.waits() { wants(a.over, lies, mut a.d) }
     }
     a.lends()
+    let last = std.mem.take(mut a.v.question)
     a.v.begin()
     let now = address(site.pages[a.page].name, a.at).clone()
     // What was open on one record is not open on the next, unless it was opened on the way there.
@@ -517,15 +551,23 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.stored(), checking: "" }) } }
     a.lends()
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+    if !a.v.pressed_for.is_empty() && (!a.v.waiting_here || now != a.v.pressed_at) {
+        // Consume before running the normal checked write and lending its
+        // draft. The second draw cannot repeat this press.
+        a.v.pressed_for = ""
+        if now != a.v.pressed_at { a.d.tell(not_sent().key, true, "", [], a.v.pressed_at) }
+        else if a.v.approved.is_nothing() { a.d.tell(not_sent().key, true) }
+        else { let send = a.v.approved.clone(); a.steps(site, send) }
+        return a.draws(site)
+    }
     let p = Patch { out: std.bytes.Bytes.new(), made: a.made, focus: a.has_focus }
     let made = a.made
     patch(a.drawn, mut a.v.tree, mut p)
     a.made = p.made
-    // Where a list stood when somebody was here before.
-    for node in a.v.tree.nodes {
-        if node.dom <= made { continue }
-        let top = a.top_of(node.id)
-        if top > 0.0 { a.out.push(.Scroll { node: node.dom, top }) }
+    // A list can stay in place while the search in it changes.
+    for (node, place, changed) in std.mem.take(mut a.v.scrolls) {
+        let dom = a.v.tree.nodes[node].dom
+        if changed || dom > made && place.top > 0.0 { a.out.push(.Scroll { node: dom, top: place.top }) }
     }
     if a.returns != 0 || a.again != 0 {
         for node in a.v.tree.nodes {
@@ -543,11 +585,18 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || s.stays && !many })
     // Whoever goes on typing in the same field has one step back from all of it.
     if now != a.address {
-        a.out.push(.Go { to: now.clone(), push: !a.typed && !replace })
+        // The link already in the address bar gets its usual name. Back must not open the same page again.
+        let alias = site.aliases.any({ pair => a.address == "/${pair.0}" || a.address.starts_with("/${pair.0}/") || a.address.starts_with("/${pair.0}?") })
+        a.out.push(.Go { to: now.clone(), push: !a.typed && !replace && !alias })
         a.address = now
     }
     a.d.sends(mut a.out)
     let due = a.d.due()
+    if a.v.waiting_here { due = std.num.min(due, a.v.expires) }
+    if a.v.question.is_empty() { a.ask_at = 0 } else {
+        if a.ask_at == 0 || a.v.question != last { a.ask_at = a.d.now + 400 }
+        due = std.num.min(due, std.num.max(a.ask_at, a.d.now))
+    }
     let css = std.mem.take(mut a.v.css)
     let then = std.json.encode(std.mem.take(mut a.out))
     "{\"page\":[${p.out.to_str() ?? ""}],\"css\":${std.json.encode(css)},\"then\":$then,\"wake\":${if due == std.i64.MAX { -1 } else { due - a.d.now }}}"

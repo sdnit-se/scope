@@ -99,7 +99,7 @@ const plain = async () => {
   await tells('keeping and sending', async () => {
     await empties(page); await keys.type('first'); await keys.press('Enter'); await keys.type('second'); await page.reload(); await text(page).waitFor(); await page.waitForTimeout(150)
     is('what was written is there after the page was loaded anew', (await now(page)).map((one) => one.replace('|', '')), ['first', 'second'])
-    await text(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note written.')
+    await text(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
     is('it is empty once it is sent', (await now(page)).map((one) => one.replace('|', '')), [''])
     is('and stands below', (await page.locator('aside article').first().innerText()).includes('second!'))
     await page.getByRole('button', { name: 'Undo' }).last().click(); await page.waitForFunction(() => !document.querySelector('aside article')?.textContent?.includes('second!')); good++

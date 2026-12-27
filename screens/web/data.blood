@@ -35,7 +35,12 @@ pub struct Flight {
     pub own: bool = false,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
+    /// It makes what the form of this name asks about, and leads there once it is made. See `Making`.
+    @std.Json(omit_empty) pub form: str = "", @std.Json(omit_empty) pub leads: str = "",
 }
+/// Something new that somebody is asked about, one thing after the other: what they have answered so far, the call that makes it, and at which field the server said no, and why.
+@derive(std.Json)
+pub struct Making { pub form: str = "", pub given: Vec<Put> = [], pub call: str = "", pub field: str = "", pub sorry: str = "" }
 
 /// A change that shows before the server has said yes, and after that until a newer answer has it.
 @derive(std.Json)
@@ -55,6 +60,7 @@ pub struct Notice {
     pub id: u64, pub text: str, pub holds: Vec<Hold> = [], pub bad: bool = false, pub until: i64 = 0,
     /// The call that it speaks of, when that can be taken back.
     pub undo: str = "",
+    pub return_to: str = "",
 }
 
 /// What became of a call that wrote something: why it was refused, or nothing.
@@ -82,6 +88,7 @@ pub struct Dice { pub one: u64 = 1, pub two: u64 = 2 }
 
 @derive(std.Json)
 pub struct Data {
+    @std.Json(omit_empty) pub local_files: Vec<Errand> = [],
     pub known: Map<str, Known> = Map.new(),
     pub flights: Vec<Flight> = [],
     @std.Json(omit_empty) reviewed: Option<Review> = .None,
@@ -101,7 +108,7 @@ pub struct Data {
     @std.Json(omit_empty) pub pictures: Vec<Picturing> = [],
     /// What pages keep in this browser until the server has it, by name, and what of it has just become something else.
     @std.Json(omit_empty) pub unsaved: Vec<Pair> = [], @std.Json(omit_empty) pub keeps: Vec<Pair> = [],
-    pub wrong: Vec<Wrong> = [],
+    pub wrong: Vec<Wrong> = [], pub making: Making = Making {},
     /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
     @std.Json(omit_empty) pub kinds: Vec<scope.Kind> = [],
     /// Whether they have come. There may be none for somebody who has no role yet.
@@ -120,7 +127,10 @@ pub struct Data {
 }
 /// The steps that a page takes itself.
 @derive(std.Json)
-pub enum Said { Go(str), Focus(str) }
+pub enum Said { Go(str), Focus(str),
+    /// What the form of this name asked about is made.
+    Comes { form: str, to: str },
+}
 
 /// How often a question is asked again that has news all the time, in milliseconds.
 const TURN: i64 = 3_000
@@ -196,6 +206,21 @@ fn uses(mut known: Map<str, Known>, ask: str, turn: u64) {
 @inline(never)
 fn step<I: std.Json>(name: str, input: I) -> str { "{\"do\":${std.json.encode(name)},\"with\":${std.json.encode(input)}}" }
 
+/// A download needs a fresh answer, even to a question that has just been answered for the list.
+/// When a previous question is still away, mark it old so that its return starts the new one.
+pub fn Data.fresh_page(mut d: Data, ask: scope.Find, start: bool) -> Answer<Vec<Record>> {
+    let key = step("find", ask)
+    uses(mut d.known, key, d.turn)
+    if start {
+        let _ = d.known.modify(key, { mut k => { k.old = true; k.paid = 0; k.sorry = "" } })
+        return .Waits
+    }
+    let .Some(k) = d.known.get_view(key) else { return .Waits }
+    if !k.sorry.is_empty() { return .Sorry(k.sorry.clone()) }
+    if k.flies || k.old || k.version == 0 { return .Waits }
+    let rows = std.json.decode<Rows<Record>>(k.text) catch { bad => return .Sorry(bad.format()) }
+    .Here(rows.rows)
+}
 /// What an operation that only looks answers, when it has. The first one is `true` while a newer answer is on its way.
 pub fn Data.look<I: std.Json, T: std.Json>(mut d: Data, name: str, input: I) -> (bool, Option<T>) { looked(mut d.known, step(name, input), d.turn) }
 fn looked<T: std.Json>(mut known: Map<str, Known>, ask: str, turn: u64) -> (bool, Option<T>) {
@@ -242,6 +267,9 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     into.now = (try std.json.decode<T>(k.text)).ok()
 }
 
+/// A list that groups or sorts by this answer has to do so again when the answer changes.
+pub fn Learnt.stamp<T>(answer: Learnt<T>) -> u64 { answer.version }
+
 /// Whether there is another answer than the one that a page has worked something out from, whose number is `seen`.
 pub fn Data.is_new<I: std.Json>(mut d: Data, name: str, input: I, mut seen: u64) -> bool {
     let ask = step(name, input)
@@ -266,6 +294,7 @@ fn kind_of(kinds: Vec<scope.Kind>, name: str) -> Option<view scope.Kind> {
 pub fn is(field: str, id: scope.Id) -> scope.Where { scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: "$id" }) } }
 
 /// One value that is written, and how it shows until the server has it.
+@derive(std.Json)
 pub struct Put { field: str, value: std.json.Value, shown: str, from: Option<std.json.Value> = .None, sent: bool = true }
 pub fn put<T: std.Json>(field: str, value: T) -> Put {
     let shown = std.json.encode(value)
@@ -304,6 +333,8 @@ pub fn trash(kind: str, id: scope.Id) -> Write {
     let w = write(kind, id, [], false)
     Write { change: scope.Change { trash: .Some(true), set: .None, ..w.change }, shown: Pending { trash: true, ..w.shown } }
 }
+/// Refused when this is not so any more.
+pub fn Write.only_if(move w: Write, field: str, was: std.json.Value) -> Write { Write { change: scope.Change { from: scope.Change.to(w.shown.kind, w.change.id ?? return w, [(field.clone(), was.clone())]).set, ..w.change }, shown: w.shown } }
 /// Out of the trash again.
 pub fn restore(kind: str, id: scope.Id) -> Write {
     let w = write(kind, id, [], false)
@@ -326,8 +357,10 @@ pub fn Data.writes(mut d: Data, kind: str, id: str, field: str, value: str, show
     let is_secret = from.is_empty()
     d.change([write(kind, at, [put], false)], Words { key: says.clone() })
     // The one before is gone for good on the server.
-    if is_secret { let last = d.flights.len() - 1; d.flights[last].stays = true }
+    if is_secret { d.stays() }
 }
+/// The server takes back for nobody what was just done, such as a letter that has left.
+pub fn Data.stays(mut d: Data) { if !d.flights.is_empty() { let last = d.flights.len() - 1; d.flights[last].stays = true } }
 /// What everybody says of themselves, whatever else their role may do.
 const ONES_OWN: Vec<str> = ["given", "family", "title", "zone", "look", "language"]
 priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
@@ -361,6 +394,14 @@ pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
 }
 @derive(std.Json)
 struct Changes_ { changes: Vec<scope.Change> }
+/// The same for what a form has asked about, which stands there until it is made.
+pub fn Data.makes_by(mut d: Data, move writes: Vec<Write>, says: Words, leads: str) {
+    d.change(writes, says)
+    let last = d.flights.len() - 1
+    d.flights[last].form = d.making.form.clone()
+    d.flights[last].leads = leads.clone()
+    d.making.call = d.flights[last].id.clone()
+}
 
 /// Sends these steps when nobody has asked for others in their place for so many milliseconds, and gives the call that they go as. `before` is the call that these take the place of, if it
 /// has not gone yet.
@@ -376,8 +417,14 @@ pub fn Data.fate(d: Data, call: str) -> Fate {
     for one in d.fates { if one.call == call && !one.refusal.is_empty() { return .No { why: one.refusal.clone(), code: one.code.clone() } } }
     .Done
 }
-/// Whether this call of a page's own is known to have done what it was to do, which is asked by whoever finds what was sent with it.
-pub fn Data.arrived(d: Data, call: str) -> bool { d.fates.any({ one => one.call == call && one.refusal.is_empty() }) }
+/// Asks whether a call was done whose answer nobody here has heard, as when the tab was closed meanwhile. These are the steps that it had. It is not done by this if it was not, and never will
+/// be: `d.fate(call)` says `.Done`, or `.No` with the code `late`.
+pub fn Data.asks_whether(mut d: Data, call: str, steps: Vec<scope.Step>) {
+    if d.flights.any({ f => f.id == call }) || d.fates.any({ one => one.call == call }) { return }
+    let id = scope.Id.parse(call) catch { std.Malformed { .. } => return }
+    // What counted until a moment that is over is only the question whether it was done.
+    d.flights.push(Flight { own: true, ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until: .Some("2000-01-01T00:00:00Z") }, call, d.turn, "") })
+}
 /// Has the browser bring a picture that was picked, of those that `.Files` gives, or cut one anew. `d.fate` says how it goes, and `d.brought` what it is then: its hash, and where it was cut.
 pub fn Data.brings(mut d: Data, picked: str, of: str = "", cut: Option<Cut> = .None) -> str {
     let one: Picked = if of.is_empty() { let all = std.json.decode<Vec<Picked>>(picked) ?? return ""; if all.is_empty() { return "" }; all[0].clone() } else { Picked { key: "", name: "", size: 0 } }
@@ -487,9 +534,9 @@ pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
-pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = []) {
+pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "") {
     d.versions += 1
-    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
+    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), return_to: return_to.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
     if d.notices.len() > 3 { let _ = d.notices.try_remove(0) }
 }
 
@@ -576,6 +623,7 @@ pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
     Pour { id: str, key: str },
+    Download { name: str, @std.Json(rename: "type") mime: str, body: str },
     /// Brings a picture, as `Data.brings` has it.
     Picture { call: str, key: str, of: str, name: str, cut: Option<Cut> },
     Line { to: str }, Ping, Hang,
@@ -590,6 +638,7 @@ pub enum Errand {
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
+    out.append_move(std.mem.take(mut d.local_files))
     d.reviewed = .None
     if d.signed_out {
         if !d.hidden && d.now >= d.again {
@@ -726,7 +775,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         return
     }
     if f.asks.is_empty() {
-        d.written(f, refusal, why.code)
+        d.written(f, refusal, why.code, or_empty(why.field))
         return
     }
     if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
@@ -790,7 +839,7 @@ priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bo
     } catch { std.json.Bad { .. } => false }
 }
 
-fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
+fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "") {
     let (turn, moved) = (d.turn, code == "moved")
     d.files_go(f.id, !refusal.is_empty())
     if f.own {
@@ -820,7 +869,18 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
         // There is nothing to take back then.
         d.other_ways.retain({ one => one.name != f.id })
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
-        d.tell(refusal, true)
+        // Whoever has shut the form since, or has begun another in it, is told as of anything else.
+        if f.form.is_empty() || d.making.call != f.id { d.tell(refusal, true) }
+    }
+    // The form that waits for this one, and no other that has the same name.
+    if !f.form.is_empty() && d.making.call == f.id {
+        if refusal.is_empty() { d.steps.push(.Comes { form: f.form.clone(), to: f.leads.clone() }); d.making = Making {} } else {
+            // It can be about something that nobody was asked for. Then it stands at what was asked last.
+            let last = d.making.given[d.making.given.len() - 1].field.clone()
+            d.making.call = ""
+            d.making.field = if d.making.given.any({ one => one.field == about }) { about.clone() } else { last }
+            d.making.sorry = refusal.clone()
+        }
     }
     d.ends.push(End { call: f.id.clone(), refusal: refusal.clone(), after: f.after.clone() })
     // Whoever does something sees at once what came of it.
@@ -908,7 +968,13 @@ pub fn Data.line_said(mut d: Data, text: str) -> bool {
     if d.line.day != 0 && d.line.day != day { d.touched(["*"]) }
     d.line.day = day
     if text.is_empty() || text == "pong" { return false }
-    if text == "bye" { return true }
+    // Somebody may have been given a role, or had one taken: who they are and what they may see is asked anew.
+    if text == "bye" {
+        d.touched(["holds"])
+        // What was refused may be theirs to see now, and does not wait its turn.
+        d.known.for_each_mut({ _ask, mut k => { if !k.sorry.is_empty() { k.old = true; k.paid = 0 } } })
+        return true
+    }
     d.touched(text.split(" "))
     false
 }

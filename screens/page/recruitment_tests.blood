@@ -44,7 +44,7 @@ test "a stage is a key and a press, and turning somebody down says why in the sa
 
 test "what is closed stands under what somebody has to do with it" {
     let p = recruits("/application?view=closed")
-    assert in_order(p, ["How it ended", "Its time is over 1 Unless there is another reason to keep it Erase", "Nora Nykund", "Without a reason", "Kept as evidence 1", "Kim Ek", "Mon 1 Mar"])
+    assert in_order(p, ["How it ended", "To be erased 1 Kept as long as they may be Erase", "Nora Nykund", "Without a reason", "Kept as evidence 1", "Kim Ek", "Mon 1 Mar"])
 }
 
 test "the talent pool says of whom to ask again, and jobs are a list beside" {
@@ -102,4 +102,81 @@ test "several are turned down only when all of them are open" {
     p.settles()
     // Now they are closed, and no second reason goes over the first.
     assert p.shows("2 picked") && !p.shows("Turn down")
+}
+
+test "a new application begins with who applies, who is found or made with it" {
+    let p = recruits("/application")
+    p.press("New application")
+    p.settles()
+    p.press("Bo Alm")
+    assert p.sent.any({ one => one.contains("\"set\":{\"name\":\"Bo Alm\",\"stage\":\"application\",\"person\":\"$C\"}") })
+    let q = recruits("/application")
+    q.press("New application")
+    q.settles()
+    q.types("New application", "Ada Lind")
+    // Those that stand there answer what was asked before, so Enter takes none of them.
+    let many = q.sent.len()
+    q.keys("New application", "Enter")
+    assert !q.sent.any({ one => one.contains("\"do\":\"change\"") }) && q.sent.len() == many
+    q.settles()
+    q.press("New: Ada Lind")
+    assert q.sent.any({ sent => sent.contains("\"kind\":\"person\"") && sent.contains("\"set\":{\"given\":\"Ada\",\"family\":\"Lind\"}") && sent.contains("\"name\":\"Ada Lind\",\"stage\":\"application\",\"person\":") })
+}
+
+test "under their stages the rows do not say the stage once more, and a list asked for with that column does" {
+    let p = recruits("/application")
+    assert in_order(p, ["Applicant", "Job", "Next review"]) && !in_order(p, ["Job", "Stage", "Next review"])
+    assert in_order(recruits("/application?columns=name,opening,stage,review"), ["Job", "Stage", "Next review"])
+}
+
+test "the arrows come to how many have applied for a job, and Enter leads to them" {
+    let p = recruits("/application?view=jobs")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "0 $B" })
+    p.keys("2 applications", "Enter")
+    p.settles()
+    assert p.address().starts_with("/application?view=all&only=")
+}
+
+test "the arrows go past a job that nobody has applied for, to whose it is and back" {
+    let p = recruits("/application?view=jobs")
+    p.becomes("opening", "[{\"id\":\"$B\",\"name\":\"Technician\",\"state\":\"open\",\"applications\":{\"count\":0,\"first\":[]}}]")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "0 $B" })
+    // Each press is heard where the keyboard stands, and that has to be there.
+    let (went, dom): (Vec<str>, u32) = ([], 0)
+    for key in ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft"] {
+        p.happens(web.Happened { what: "keys", node: p.node_of("grid"), key: key.clone(), focus: dom })
+        let at = [one.dom for one in p.app.drawn.nodes if one.name == p.focus]
+        assert at.len() == 1
+        dom = at[0]
+        went.push(p.focus.split(" ")[2].clone())
+    }
+    assert went == ["name", "state", "applications", "state"]
+}
+
+test "applicants stand by the name that one reads, and the server is asked for that when they are many" {
+    assert in_order(recruits("/application?view=all&sort=name"), ["Kim Ek", "Nora Nykund"])
+    let (k, lay) = (scope.Kind { name: "application", words: "Applications", label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("person", "Person", .Link), scope.Field.plain("review", "Next review", .Time)] }, Lay { page: "application", kind: "application", whose: "person" })
+    assert whose_order(lay, k, "-name") == .Some(["-person", "-name"]) && whose_order(lay, k, "review") == .Some(["review"])
+}
+
+test "a new one has what the list is filtered by, and what the page gives only besides" {
+    let p = recruits("/application?view=jobs&only=${web.encoded("[{\"field\":\"state\",\"is\":\"draft\"}]")}")
+    p.press("New job")
+    p.types("New job", "Technician")
+    p.hits_in("New job", "Enter")
+    assert p.sent.any({ one => one.contains("\"state\":\"draft\"") && one.contains("Technician") }) && !p.sent.any({ one => one.contains("\"state\":\"open\"") })
+}
+
+test "on a board of stages one thing changes them, by the key that does it in a list" {
+    let p = recruits("/application?view=all&looks=board&by=stage")
+    p.happens(web.Happened { what: "menu", node: p.node_of("group"), text: A })
+    assert p.shows("Move to Alt ← →") && !p.shows("Change stage")
+}
+
+test "what is open beside the list closes when all under its heading is erased" {
+    let p = recruits("/application/$B?view=closed")
+    p.press("Erase")
+    p.press("Erase for good")
+    p.settles()
+    assert p.address() == "/application?view=closed"
 }

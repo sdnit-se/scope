@@ -25,20 +25,27 @@ pub enum Shift { Move { column: str, before: str, now: Vec<str> }, Widen { colum
 impl web.On<Shift> for Columns {
     fn on(mut s: Self, what: Shift) {
         match what {
-            .Move { column, before, now } => {
-                s.order = []
-                for one in now {
-                    if one == before { s.order.push(column.clone()) }
-                    if one != column { s.order.push(one.clone()) }
-                }
-                if before.is_empty() { s.order.push(column.clone()) }
-            },
+            .Move { column, before, now } => s.order = moved(now, column, before),
             .Widen { column, px } => s.wide.insert(column.clone(), std.num.parse_u64(px) ?? 140),
         }
     }
 }
+/// The same with this one before that, or last.
+pub fn moved(now: Vec<str>, which: str, before: str) -> Vec<str> {
+    if which == before { return now.clone() }
+    let out: Vec<str> = []
+    for one in now { if one == before { out.push(which.clone()) }; if one != which { out.push(one.clone()) } }
+    if !out.contains(which) { out.push(which.clone()) }
+    out
+}
+/// These names as somebody has put them in order, with one that is new to them last.
+pub fn in_order_of(names: Vec<str>, order: Vec<str>) -> Vec<str> {
+    let out = [one.clone() for one in order if names.contains(one)]
+    for one in names { if !order.contains(one) { out.push(one.clone()) } }
+    out
+}
 /// The columns as somebody has them. One that is new to them stands last.
-fn arranged(columns: Vec<Column>, own: Columns) -> Vec<Column> {
+pub fn arranged(columns: Vec<Column>, own: Columns) -> Vec<Column> {
     let out: Vec<Column> = []
     for name in own.order { for one in columns { if one.key == name { out.push(one.clone()) } } }
     for one in columns { if !own.order.contains(one.key) { out.push(one.clone()) } }
@@ -58,6 +65,8 @@ pub fn sortable(f: scope.Field) -> bool { !(f.holds is .Prose | .Data | .Links |
 pub struct Table {
     /// What it is called where it is kept, and to whoever does not see it.
     pub name: str, pub label: web.Words,
+    /// What is searched for in it, which decides where it stands.
+    pub words: str,
     pub columns: Vec<Column>, pub count: u64, pub groups: Vec<Group> = [],
     /// How it stands with the answer that the rows are from, and what is said when there are none.
     pub state: web.State, pub nothing: web.Words,
@@ -208,7 +217,7 @@ fn listens(v: web.View, of: Table, h: Hands, columns: Vec<Column>, ends: Vec<(u6
     let c = if stops.find_index({ one => one == column }) is .Some(i) { i + 1 } else { 0 }
     let picks = !of.picks.is_nothing()
     let out: Vec<web.Set> = [
-        .Scroll, .List(of.name.clone()), .Role("grid"), .Label(of.label.clone()), .Aria("rowcount", "${of.count + of.groups.len() + 1}"), .Aria("multiselectable", "$picks"),
+        .Scroll { list: of.name.clone(), words: of.words.clone() }, .List(of.name.clone()), .Role("grid"), .Label(of.label.clone()), .Aria("rowcount", "${of.count + of.groups.len() + 1}"), .Aria("multiselectable", "$picks"),
         // Once some are picked, a press picks too, since that is what a finger has.
         .Press(if of.picked.is_empty() { web.go(of.leads) } else { of.picks.clone() }), .Pick(of.picks.clone()), .Reach(of.reaches.clone()),
         if of.menu { .Menu(h.menu.set(web.TYPED)) } else { .None }, if of.menu { .Near(h.near.set(web.TYPED)) } else { .None }, .Enter(h.at.set(web.TYPED)),
@@ -305,7 +314,7 @@ fn sorted(mut v: web.View, of: Table) {
 const TABLE_SHOWN: web.Look = web.look("table-shown", [.Wide(.Dialog), .High(.Menu), .Row(.None), .Across(.Stretch), .Clips])
 fn table_shown(mut v: web.View) {
     let list = Table {
-        name: "shown", label: t"Customers", leads: "/parts", menu: true, count: 4, state: .Here, nothing: t"Nothing here fits.", sort: "name", sorts: web.nothing(), chosen: .Some(1),
+        name: "shown", words: "", label: t"Companies", leads: "/parts", menu: true, count: 4, state: .Here, nothing: t"Nothing here fits.", sort: "name", sorts: web.nothing(), chosen: .Some(1),
         columns: [Column { key: "name", words: t"Name", px: 160, leads: true, spot: .Name }, Column { key: "city", words: t"City", grows: true, spot: .Below }, Column { key: "sum", words: t"Invoiced", px: 80, end: true, spot: .Corner }],
         groups: [Group { at: 0, words: t"Our turn", count: 1, why: .Some(t"They wrote last") }, Group { at: 1, words: t"In touch", count: 3 }],
     }
