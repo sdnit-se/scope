@@ -304,7 +304,7 @@ const conversations = async () => {
   thread.state = 'needs_reply'
   await tells(page, 'a reply', async () => {
     await page.goto(at + '/today?tray=team')
-    await button('Kim, Weekends?').press('Enter')
+    await button('Kim, A quote').press('Enter')
     await page.getByRole('textbox', { name: 'Write a reply' }).fill('Yes')
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Send' && !b.hasAttribute('aria-disabled')))
     const before = tried.length
