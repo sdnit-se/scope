@@ -14,7 +14,7 @@ struct Asks { @std.Json(omit_empty) kind: str = "", @std.Json(rename: "where", o
 struct OneColumn { field: str, @std.Json(omit_empty) width: Option<std.json.Value> = .None, @std.Json(omit_empty) total: Option<std.json.Value> = .None }
 @derive(std.Json)
 struct By { by: str = "" }
-fn read_as<T: std.Json>(raw: Option<std.json.Value>) -> Option<T> { if raw is .Some(it) { (try std.json.decode<T>(std.json.encode(it))).ok() } else { .None } }
+fn kept_in<T: std.Json>(raw: Option<std.json.Value>) -> Option<T> { if raw is .Some(it) { (try std.json.decode<T>(std.json.encode(it))).ok() } else { .None } }
 
 @derive(std.Json)
 pub enum SavedSaid {
@@ -43,7 +43,7 @@ fn List.saved_one(s: List, key: str) -> Option<view Saved> { s.views.at(key) }
 /// What it asks for, shows and is grouped by, which is read for the one that is open and not for all.
 fn List.filled(s: List, tab: Tab) -> Tab {
     let .Some(one) = s.saved_one(tab.key) else { return tab.clone() }
-    let (ask, columns, groups) = (read_as<Asks>(one.ask) ?? Asks {}, read_as<Vec<OneColumn>>(one.columns) ?? [], read_as<By>(one.groups) ?? By {})
+    let (ask, columns, groups) = (kept_in<Asks>(one.ask) ?? Asks {}, kept_in<Vec<OneColumn>>(one.columns) ?? [], kept_in<By>(one.groups) ?? By {})
     // A calendar of today's screens is a table here, and by the day that it is laid out by there would be a heading for each.
     Tab { fits: ask.fits.clone(), order: if ask.order is .Some(all) && !all.is_empty() { all[0].clone() } else { "" }, columns: [c.field.clone() for c in columns], by: if one.looks == .Some("calendar") { "" } else { groups.by.clone() }, looks: web.or_empty(one.looks), ..tab.clone() }
 }
@@ -95,7 +95,7 @@ fn List.on_saved(mut s: List, mut at: ListAt, lay: Lay, said: SavedSaid, mut d: 
         .Keep(columns) => {
             let puts: Vec<web.Put> = []
             if !at.only.is_empty() || !at.sort.is_empty() {
-                let was = read_as<Asks>(one.ask) ?? Asks {}
+                let was = kept_in<Asks>(one.ask) ?? Asks {}
                 puts.push(web.put("ask", Asks { kind: lay.kind.clone(), fits: if at.only.is_empty() { was.fits.clone() } else { all_of(tests_of(at)) }, order: if at.sort.is_empty() { was.order.clone() } else { .Some([at.sort.clone()]) } }).from(one.ask))
             }
             if columns != columns_of(ListAt { columns: "", ..at.clone() }, tab, lay, .Some(k.clone())) { puts.push(web.put("columns", s.its_columns(columns, tab, k)).from(one.columns)) }
@@ -123,10 +123,12 @@ fn List.on_saved(mut s: List, mut at: ListAt, lay: Lay, said: SavedSaid, mut d: 
 }
 /// The columns that show and are fields, each as wide as it was and with the same below it.
 fn List.its_columns(s: List, names: Vec<str>, tab: Tab, k: scope.Kind) -> Vec<OneColumn> {
-    let was: Vec<OneColumn> = if s.saved_one(tab.key) is .Some(one) { read_as<Vec<OneColumn>>(one.columns) ?? [] } else { [] }
+    let was: Vec<OneColumn> = if s.saved_one(tab.key) is .Some(one) { kept_in<Vec<OneColumn>>(one.columns) ?? [] } else { [] }
     let out: Vec<OneColumn> = []
     // Only what is a field can be asked for by whoever opens it elsewhere, such as in a chart.
     for name in names { if named_in(k.fields, name).is_some() { out.push(if was.find_index({ one => one.field == name }) is .Some(i) { was[i].clone() } else { OneColumn { field: name.clone() } }) } }
+    // One that is closed to whoever saves it is there for others, and stays where it stood.
+    for i in 0..was.len() { if named_in(k.fields, was[i].field).is_none() { out.insert(std.num.min(i, out.len()), was[i].clone()) catch { std.NotFound { .. } => out.push(was[i].clone()) } } }
     out
 }
 /// Whether it is a table or a board, and by what.

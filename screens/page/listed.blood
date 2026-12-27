@@ -201,8 +201,11 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let by = if at.columns.is_empty() { grouped_by(at, tab) } else { "" }
     let columns = columns_drawn([one.clone() for one in columns_of(at, tab, lay, .Some(k.clone())) if one != by], lay, k)
     let fields = k.fields.clone()
-    part.beside(mut v) { v =>
-        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), .Keys("/", web.focus("words"))]) { v =>
+    let (before, after) = around(s, at, lay)
+    let keys = keys_of_list(lay, at, !s.picked.is_empty())
+    if !lay.own { keys.append_move(keys_between(before, after)) }
+    part.beside(mut v, keys) { v =>
+        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() })]) { v =>
             top(mut v, s, at, lay, k, tab, columns)
             for one in mut columns { one.sum = summed(v, s, one.key) }
             if v.narrow { finds(mut v, at) }
@@ -225,15 +228,24 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
         if !at.open.is_empty() && !lay.own { opened(mut v, s, at, lay, k) }
     }
 }
+/// What a list hears wherever the keyboard is in it, and when it is nowhere. Escape lets go of what is picked first, and then closes what is open.
+fn keys_of_list(lay: Lay, at: ListAt, has_picked: bool) -> Vec<web.Set> {
+    [.Keys("/", web.focus("words")), if has_picked { .Keys("Escape", web.say(ListSaid.LetGo)) } else if at.open.is_empty() { .None } else { .Keys("Escape", web.go(closed(lay, at))) }]
+}
+/// Where the records before and after the open one are, or nothing.
+fn around(s: List, at: ListAt, lay: Lay) -> (str, str) {
+    let .Some(i) = s.place_of(at.open) else { return ("", "") }
+    (if i > 0 { to_another(lay, at, s.row(i - 1).id, at.full) } else { "" }, if i + 1 < s.order.len() { to_another(lay, at, s.row(i + 1).id, at.full) } else { "" })
+}
 /// The record that is open, with the ones before and after it in this list.
 fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
     let alone = at.full == "yes"
-    let place = s.place_of(at.open)
+    let (place, (before, after)) = (s.place_of(at.open), around(s, at, lay))
     let w = Way {
         kind: lay.kind.clone(), id: at.open.clone(), alone, shuts: closed(lay, at), turns: to_another(lay, at, at.open, if alone { "" } else { "yes" }),
         told: at.told.clone(), tells: lay.to(ListAt { told: web.TYPED, ..at.clone() }), side: at.side.clone(), leads: lay.to(ListAt { side: web.TYPED, ..at.clone() }), writing: at.write.clone(), writes: lay.to(ListAt { write: web.TYPED, side: "", ..at.clone() }),
         place: place ?? 0, count: if place.is_some() { if at.words.is_empty() { std.num.max(s.count, s.order.len()) } else { s.order.len() } } else { 0 },
-        before: if place is .Some(i) && i > 0 { to_another(lay, at, s.row(i - 1).id, at.full) } else { "" }, after: if place is .Some(i) && i + 1 < s.order.len() { to_another(lay, at, s.row(i + 1).id, at.full) } else { "" },
+        before, after,
     }
     let first: Option<web.Record> = if s.rows.at(at.open) is .Some(it) { .Some(it.to_owned()) } else { .None }
     // One that is open may stand in another list than this.
@@ -320,9 +332,11 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         if v.narrow && !lay.own && lay.elsewhere.is_none() && named_in(k.fields, "owner").is_some() && v.me.member.is_some() {
             let (key, only) = (if lay.mine.is_empty() { s.tabs(lay)[0].key.clone() } else { lay.mine.clone() }, kept_as([scope.Where { field: .Some("owner"), equals: .Some(.Str { value: "me" }) }]))
             let on = tab.key == key && at.only == only
-            let rest: Vec<part.Tab> = [part.Tab { on: one.on && !on, count: if on { .None } else { one.count }, ..one.clone() } for one in all]
-            rest.insert(1, part.Tab { words: t"Mine", to: lay.to(ListAt { kind: at.kind.clone(), view: key, only }), on, count: if on { .Some(s.order.len()) } else { .None } }) catch { std.NotFound { .. } => () }
-            all = rest
+            let mine_ = part.Tab { words: t"Mine", to: lay.to(ListAt { kind: at.kind.clone(), view: key, only }), on, count: if on { .Some(s.order.len()) } else { .None } }
+            let others: Vec<part.Tab> = [part.Tab { on: one.on && !on, count: if on { .None } else { one.count }, ..one.clone() } for one in all]
+            // It stands after the first of them.
+            all = []
+            for one in others { all.push(one.clone()); if all.len() == 1 { all.push(mine_.clone()) } }
         }
         v.el("h1", HIDDEN, []) { v => v.text(v.tongue.word(k.words)) }
         let new = new_said(v, lay, k)
@@ -361,7 +375,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         // Where it can be a board, that is a press away, and so is the list from there.
         let board = as_board(at, tab, .Some(k.clone())).is_some()
         let shapes: Vec<part.Item> = if lanes_by(at, tab, k).is_none() { [] } else { [part.Item { words: t"Board", act: web.go(lay.to(ListAt { looks: if !board { "board" } else if tab.looks == "board" { "table" } else { "" }, sort: "", ..at.clone() })), sign: .Board, on: board }] }
-        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(v, at, lay, k, columns) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(at, lay, tab, k) } else { [] } }])
+        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(at, lay, k, names) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(at, lay, tab, k) } else { [] } }])
         // Those among the settings are short, and want none of it.
         // It stands there from the first drawing, so that nothing moves when the rows come.
         let files: Vec<part.Item> = if lay.own { [] } else { [list_csv(mut v, lay, tab, columns, "all")] }
@@ -419,8 +433,9 @@ const OWNER: web.Look = web.look("owner", [.Row(.S2), .Pad(.S1, .S1), .Weight(.F
 const HIDDEN: web.Look = web.look("only-said", [.OnlySaid])
 
 /// Which fields show, by pressing on them, what it is grouped by, and a way to keep it all.
-fn columns_offered(v: web.View, at: ListAt, lay: Lay, k: scope.Kind, columns: Vec<part.Column>) -> Vec<part.Item> {
-    let (out, now) = (Vec.new<part.Item>(), [one.key.clone() for one in columns])
+fn columns_offered(at: ListAt, lay: Lay, k: scope.Kind, names: Vec<str>) -> Vec<part.Item> {
+    // All of the list's, also the one that it is grouped by, which is not drawn meanwhile, or it would be gone from the list when that is saved.
+    let (out, now) = (Vec.new<part.Item>(), names.clone())
     for f in k.fields {
         if f.holds is .Data | .Id || f.name == k.label { continue }
         let on = now.contains(f.name)
@@ -428,7 +443,6 @@ fn columns_offered(v: web.View, at: ListAt, lay: Lay, k: scope.Kind, columns: Ve
         if !on { next.push(f.name.clone()) }
         out.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.go(lay.to(ListAt { columns: std.text.join(next, ","), ..at.clone() })), on, marks: .Any })
     }
-    let _ = v
     out
 }
 /// What it can be grouped by: whatever has few enough values to be headings.
