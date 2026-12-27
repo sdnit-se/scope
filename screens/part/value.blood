@@ -16,7 +16,7 @@ pub struct Valued {
 
 const VALUE: web.Look = web.look("value", [
     .Wide(.Fit), .AtMostBeyond(.S2), .LowAtLeast(.Who), .Middle, .OneLine, .Pad(.S1, .S2), .Beyond(.S2), .Round(.Small), .Is("may", [.Hand, .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])]), .Is("open", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
-    .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Large), .Weight(.Strong)]), .Is("lines", [.Lines]),
+    .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Large), .Weight(.Strong), .Lines]), .Is("less", [.Type(.Read)]), .Is("lines", [.Lines]),
 ])
 
 /// How a sort of field is changed.
@@ -63,12 +63,12 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let f = if names && !of.needed { scope.Field { needed: true, ..of.clone() } } else { of.clone() }
     let label = v.tongue.word(f.words)
     let c = Change { what: what.clone(), now: now.clone(), writes: web.writes(kind, r.id, f.name, if f.holds is .Secret { "" } else { now.clone() }, v.tongue.says(t"$label is saved.")), wrong, done: web.shuts().and(web.focus(called)), makes: made_here(v, kind, r.id, f, now) }
-    if open && how == .Types { types(mut v, f, c, r.id, more.place); return }
+    if open && how == .Types { types(mut v, f, c, r.id, more.place, more.short); return }
     let text = if c.wrong is .Some(w) { written(v.tongue, f, w.shown) } else { said(v.tongue, f, now) }
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
-        .Name(called.clone()), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty()), .IsIf("title", more.place == .Title), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
+        .Name(called.clone()), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
         .Attr("tabindex", if more.place == .Cell { "-1" } else { "0" }), .Press(if may || more.place != .Cell { does.clone() } else { web.nothing() }),
         if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if text.is_empty() { label.clone() } else { "$label: $text" }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
@@ -153,8 +153,8 @@ const TOLD_VALUE: web.Look = web.look("told-value", [.Grow, .Is("long", [.Keep])
 /// The address of a record of any kind by itself.
 pub fn address_of(kind: str, id: str) -> str { "/${match kind { "company" => "customers", "person" => "people", "file" => "files", other => other.clone() }}/$id?full=yes" }
 pub const WAY_THERE: web.Look = web.look("way-there", [.Row(.None), .Centered, .Square(.Button), .Round(.Corner), .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
-/// What a record is called, over it.
-pub fn title(mut v: web.View, kind: str, name: str, r: web.Record) { if field_of(v, kind, name) is .Some(f) { v.el("div", TOLD_VALUE, [.Key("title $kind")]) { v => value(mut v, kind, f, r, place: .Title) } } }
+/// What a record is called, over it, and `less` large where there is little room.
+pub fn title(mut v: web.View, kind: str, name: str, r: web.Record, less: bool = false) { if field_of(v, kind, name) is .Some(f) { v.el("div", TOLD_VALUE, [.Key("title $kind")]) { v => value(mut v, kind, f, r, place: .Title, short: less) } } }
 /// A field of a record on a line of its own, called what the server calls it, with the way to where it leads.
 pub fn told(mut v: web.View, kind: str, name: str, r: web.Record) {
     let .Some(f) = field_of(v, kind, name) else { return }
@@ -252,7 +252,7 @@ fn linked(mut v: web.View, kind: str, to: web.Link, short: bool) {
 const TYPES: web.Look = web.look("types", [.Holds, .Wide(.Whole)])
 /// The letters as they are written, so that the field over them is as wide as they are.
 const UNDERNEATH: web.Look = web.look("underneath", [.Unseen, .LowAtLeast(.Who), .AtLeast(.Catch), .Pad(.S1, .None), .Middle, .OneLine])
-const TYPED_IN: web.Look = web.look("typed-in", [.Wide(.Whole), .AtLeast(.Name), .LowAtLeast(.Who), .Pad(.S1, .S2), .Beyond(.S2), .Round(.Small), .Back(.Near), .Ring(.ActInk), .Is("wrong", [.Ring(.Late)]), .Is("title", [.Type(.Large), .Weight(.Strong)]), .Is("over", [.Over(.All), .WideBeyond(.S2), .AtLeast(.Catch), .Above])])
+const TYPED_IN: web.Look = web.look("typed-in", [.Wide(.Whole), .AtLeast(.Name), .LowAtLeast(.Who), .Pad(.S1, .S2), .Beyond(.S2), .Round(.Small), .Back(.Near), .Ring(.ActInk), .Is("wrong", [.Ring(.Late)]), .Is("title", [.Type(.Large), .Weight(.Strong)]), .Is("less", [.Type(.Read)]), .Is("over", [.Over(.All), .WideBeyond(.S2), .AtLeast(.Catch), .Above])])
 const TROUBLE: web.Look = web.look("trouble", [.Back(.Near), .Round(.Corner), .Float, .Pad(.S4, .S5), .Stack(.S4), .AtMost(.Beside)])
 
 /// What was written there, as text to go on with. What was refused may be no value of this sort at all.
@@ -283,7 +283,7 @@ fn read(f: scope.Field, text: str, before: str) -> Read {
     }
 }
 
-fn types(mut v: web.View, f: scope.Field, c: Change, id: str, place: Place) {
+fn types(mut v: web.View, f: scope.Field, c: Change, id: str, place: Place, less: bool) {
     v.el("div", TYPES, [.Key("types ${c.what}")]) { v =>
         // What stood there when somebody began. When it is another one now, they are told before theirs goes over it.
         let from = v.own("from", c.now.clone())
@@ -306,7 +306,7 @@ fn types(mut v: web.View, f: scope.Field, c: Change, id: str, place: Place) {
             if place == .Among { v.el("div", UNDERNEATH, [.Aria("hidden", "true")]) { v => v.text(text.now) } }
             v.leaf("input", TYPED_IN, [
                 .Name("types ${c.what}"), .Called(v.tongue.word(f.words)), .Value(text.now.clone()), .Type(text.set(web.TYPED).and(sorry.set(""))), .Keys("Enter", saves.clone()), .Keys("Escape", let_be.clone()),
-                if place == .Cell && !v.next.is_empty() { .Keys("Tab", if taken is .Not(_) { saves.clone() } else { saves.clone().and(web.focus(v.next)) }) } else { .None }, if v.open_text.is_empty() { .First } else { .Last }, .IsIf("wrong", !sorry.now.is_empty() || moved), .IsIf("title", place == .Title), .IsIf("over", place == .Among),
+                if place == .Cell && !v.next.is_empty() { .Keys("Tab", if taken is .Not(_) { saves.clone() } else { saves.clone().and(web.focus(v.next)) }) } else { .None }, if v.open_text.is_empty() { .First } else { .Last }, .IsIf("wrong", !sorry.now.is_empty() || moved), .IsIf("title", place == .Title), .IsIf("less", place == .Title && less), .IsIf("over", place == .Among),
                 .Attr("type", if f.holds is .Secret { "password" } else { "text" }), .Attr("inputmode", match f.holds { .Number | .Money => "decimal", .Email => "email", .Phone => "tel", .Web => "url", _ => "text" }), .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
                 if !sorry.now.is_empty() { .Aria("invalid", "true") } else { .None },
             ])
