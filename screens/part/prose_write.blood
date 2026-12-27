@@ -17,6 +17,8 @@ pub struct Writing {
     pub edits: u64 = 0,
     /// The parts that are unfolded here.
     @std.Json(omit_empty) pub open: Vec<u64> = [],
+    /// What it may hold beside plain lines, when that is not all: `["bulletList", "bold", "link"]`. Nothing else gets in, however it comes.
+    @std.Json(omit_empty) pub only: Vec<str> = [],
     /// The last thing that was done was to write, and here nobody looks for anything though there is a sign.
     writes: bool = false, shut: Option<Place> = .None,
     /// How many of them are in the draft, and what that was then. When it is another one, somebody else has written it: it was sent, came back, or was changed in another tab.
@@ -54,6 +56,8 @@ pub enum Did {
     Remove, Before, After,
     /// `@` or `/` comes in where the caret is, what was looked for after one goes, and one looks no further. And what was found after `@` takes its place.
     Seeks { sign: str }, Sought, NotNow, Names { kind: str, id: str, name: str },
+    /// Something of the page's own that counts as one letter comes in where the caret is, as JSON: `{"type":"field","attrs":{"label":"First name"}}`. The text shows its `label`.
+    Puts { thing: str },
     /// Whoever wrote has not for a moment. And how it went with what was saved.
     Rests, Saved { sorry: str, moved: bool },
     Undo, Redo,
@@ -218,27 +222,21 @@ pub fn Writing.does(mut w: Writing, what: Did) {
             }
         },
         .Said(it) => w.input(it.how, it.text, it.own, it.from, it.to),
-        .Mark(name) => w.mark(name),
-        .Turn(into) => w.turn(into),
+        .Mark(name) => { if w.may(name) { w.mark(name) } },
+        .Turn(into) => { if w.may(into.split(" ")[0]) { w.turn(into) } },
         .Deeper => w.deeper(),
         .Out => w.out(),
         .Tick(point) => { for l in mut w.lines { for a in mut l.within { if a.id == point { a.set = if a.has("checked") == "true" { "" } else { "{\"checked\":true}" } } } } },
-        .Link(to) => w.links(to),
+        .Link(to) => { if w.may("link") { w.links(to) } },
         .Seeks(sign) => {
             let (i, at, _, _) = w.span()
             let before = text_of(parted(w.lines[i].runs, at).0)
             w.adds_letters(if before.is_empty() || before.ends_with(" ") || before.ends_with("\n") { sign.clone() } else { " $sign" })
         },
         .Sought => { let _ = w.gives_up() },
-        .Names { kind, id, name } => {
-            let i = w.gives_up()
-            let at = w.marked.to.at
-            let (front, rest) = parted(w.lines[i].runs, at)
-            let named: Vec<Run> = [Run { text: THING, thing: mention(kind, id, name) }, Run { text: " " }]
-            w.lines[i].runs = joined(joined(front, named), rest)
-            w.stands(i, at + 2)
-        },
-        .Rule => {
+        .Names { kind, id, name } => { let _ = w.gives_up(); w.adds_thing(mention(kind, id, name)); w.adds_letters(" ") },
+        .Puts(thing) => { let (a, from, b, to) = w.span(); w.cuts(a, from, b, to); w.adds_thing(thing) },
+        .Rule if w.may("divider") => {
             w.splits()
             let (i, _, _, _) = w.span()
             let id = w.fresh()
@@ -340,7 +338,7 @@ fn Writing.input(mut w: Writing, how: str, text: str, own: str, from: Place, to:
         "formatIndent" => w.deeper(), "formatOutdent" => w.out(), "insertUnorderedList" => w.turn("bulletList"), "insertOrderedList" => w.turn("orderedList"),
         // What we do not know the name of does nothing, or it would take away what is marked.
         _ if !how.starts_with("insert") => (),
-        _ => { w.cuts(a, start, b, end); if own.is_empty() { w.adds_lines(text) } else { w.adds_all(drafted(own)) } },
+        _ => { w.cuts(a, start, b, end); if own.is_empty() { w.adds_lines(text) } else { w.adds_all(w.fitting(drafted(own))) } },
     }
 }
 /// What was copied from a text of ours, with all that is set on it.
@@ -411,6 +409,31 @@ pub fn number_of(lines: Vec<Line>, i: u64, d: u64) -> u64 {
     }
     n
 }
+/// Whether it may hold this: a sort of line or list, or a mark.
+pub fn Writing.may(w: Writing, what: str) -> bool { w.only.is_empty() || what == "paragraph" || w.only.contains(what) }
+/// Lines as they may stand in it: what it may not hold becomes plain, and all the words stay.
+fn Writing.fitting(w: Writing, lines: Vec<Line>) -> Vec<Line> {
+    if w.only.is_empty() { return lines.clone() }
+    let out: Vec<Line> = []
+    for l in lines {
+        let (within, kept): (Vec<Around>, bool) = ([], false)
+        // A point goes with its list.
+        for a in l.within { kept = if a.is is "listItem" | "taskItem" { kept } else { w.may(a.is) }; if kept { within.push(a.clone()) } }
+        let runs: Vec<Run> = []
+        for r in l.runs { runs = joined(runs, [if r.thing.is_empty() { Run { text: r.text.clone(), marks: [m.clone() for m in r.marks if w.only.any({ one => mark_is(m, one) })] } } else if w.may("mention") { r.clone() } else { Run { text: held_text(held(r.thing, "attrs"), "label") } }]) }
+        if w.may(l.is) { out.push(Line { runs, within, ..l.clone() }); continue }
+        if !has_letters(l.is) { runs = [Run { text: plain_text([Line { within: [], ..l.clone() }]) }]; if l.is == "divider" || runs[0].text.is_empty() { continue } }
+        out.push(Line { id: l.id, runs, within })
+    }
+    out
+}
+fn Writing.adds_thing(mut w: Writing, thing: str) {
+    let (i, at, _, _) = w.span()
+    if !has_letters(w.lines[i].is) || w.lines[i].is == "codeBlock" { return }
+    let (front, rest) = parted(w.lines[i].runs, at)
+    w.lines[i].runs = joined(joined(front, [Run { text: THING, thing: thing.clone() }]), rest)
+    w.stands(i, at + 1)
+}
 /// Letters where the caret stands, and the addresses among them are links when they were not typed.
 fn Writing.adds_letters(mut w: Writing, text: str, links: bool = false) {
     let (i, at, _, _) = w.span()
@@ -418,7 +441,7 @@ fn Writing.adds_letters(mut w: Writing, text: str, links: bool = false) {
     let (before, after) = parted(w.lines[i].runs, at)
     let marks: Vec<str> = if w.lines[i].is == "codeBlock" { [] } else if w.pen is .Some(pen) { pen.clone() } else { marks_at(w.lines[i].runs, at) }
     let new: Vec<Run> = [Run { text: text.clone(), marks }]
-    w.lines[i].runs = joined(joined(before, if links { linked(new) } else { new }), after)
+    w.lines[i].runs = joined(joined(before, if links && w.may("link") { linked(new) } else { new }), after)
     w.stands(i, at + units(text))
 }
 /// Plain text, where an empty line begins another paragraph.
@@ -606,7 +629,7 @@ fn Writing.deeper(mut w: Writing) {
     while i <= b && i < w.lines.len() {
         let .Some(d) = point_at(w.lines[i]) else {
             let n = held_number(w.lines[i].set, "indent")
-            if has_letters(w.lines[i].is) && n < 8 { w.lines[i].set = set_with(w.lines[i].is, w.lines[i].set, "indent", "${n + 1}") }
+            if has_letters(w.lines[i].is) && n < 8 && w.may("indent") { w.lines[i].set = set_with(w.lines[i].is, w.lines[i].set, "indent", "${n + 1}") }
             i += 1
             continue
         }
@@ -767,7 +790,7 @@ fn Writing.begins_something(w: Writing, line: u64) -> bool {
     let .Some(i) = w.at(line) else { return false }
     let l = w.lines[i]
     if l.is != "paragraph" || l.runs.is_empty() || !l.runs[0].marks.is_empty() || l.within.len() > 0 && !(l.within[l.within.len() - 1].is is "toggle" | "tableCell" | "tableHeader") { return false }
-    if sign_of(text_of(l.runs)) is .Some(sign) { w.marked.to.at == sign.1 } else { false }
+    if sign_of(text_of(l.runs)) is .Some(sign) { w.marked.to.at == sign.1 && w.may(sign.0.split(" ")[0]) } else { false }
 }
 fn Writing.becomes_what_it_says(mut w: Writing, line: u64) -> bool {
     if !w.begins_something(line) { return false }
@@ -802,7 +825,7 @@ fn Writing.is_marked_by_signs(mut w: Writing, line: u64) -> bool {
     if l.is == "codeBlock" { return false }
     let text = text_of(parted(l.runs, at).0)
     for (sign, name) in [("**", "bold"), ("__", "bold"), ("~~", "strike"), ("`", "code"), ("*", "italic"), ("_", "italic")] {
-        if !text.ends_with(sign) { continue }
+        if !text.ends_with(sign) || !w.may(name) { continue }
         let front = text[..text.len() - sign.len()].clone()
         let .Some(open) = last_of(front, sign) else { return false }
         let inner = front[open + sign.len()..].clone()
@@ -825,7 +848,7 @@ fn Writing.is_an_address(mut w: Writing, line: u64, ended: bool = false) -> bool
     let i = w.at(line) ?? 0
     let (l, at) = (w.lines[i].clone(), w.marked.to.at)
     let text = text_of(parted(l.runs, at).0)
-    if l.is == "codeBlock" || !ended && !text.ends_with(" ") { return false }
+    if l.is == "codeBlock" || !w.may("link") || !ended && !text.ends_with(" ") { return false }
     let words = text.trim_end().split(" ")
     let word = words[words.len() - 1].split("\n")
     let last = word[word.len() - 1].clone()
@@ -900,6 +923,7 @@ pub fn Writing.seeks(w: Writing) -> Option<Seek> {
     if !w.writes || i != b || at != to || !has_letters(w.lines[i].is) || w.lines[i].is == "codeBlock" { return .None }
     let text = text_of(parted(w.lines[i].runs, at).0)
     for sign in ["@", "/"] {
+        if !w.may(if sign == "@" { "mention" } else { "/" }) { continue }
         let .Some(from) = last_of(text, sign) else { continue }
         let (before, words) = (text[..from].clone(), text[from + 1..].clone())
         // It stands in front of a word, and names have two of those, but what a line can become has one.

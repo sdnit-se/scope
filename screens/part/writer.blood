@@ -48,13 +48,14 @@ pub fn text_of(mut v: web.View, kind: str, r: web.Record, label: web.Words, clos
 /// As the server has them, where nothing is `null`.
 fn fields_of(k: prose.Kept) -> Vec<web.Pair> { [web.Pair { name: "body", value: if k.body.is_empty() { "null" } else { std.json.encode(k.body) } }, web.Pair { name: "blocks", value: if k.blocks.is_empty() { "null" } else { std.json.encode(k.blocks) } }] }
 
-/// The text, and the row of tools under it. `h` hears what is done in it. One that saves itself `says` how far it is, and `unsaved` counts what is not saved.
-fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field, says: Option<web.Words> = .None, unsaved: u64 = 0) {
+/// The text, and the row of tools under it, for whoever holds the text themselves: `let own = v.part<prose.Writing, prose.Did>("text", false, ..)`, and `h` is `web.Own { now: true, slot: own.slot }`.
+/// Only what `w` may hold has a tool. One that saves itself `says` how far it is, and `unsaved` counts what is not saved. `puts` is what a page of its own lets one put in, with `prose.Did.Puts`.
+pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = []) {
     let name = if more.name.is_empty() { "writer" } else { more.name.clone() }
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
     // A press on a button in here leaves the keyboard in the text.
     v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some())]) { v =>
-        let lines = lines_for(h, web.focus(name), w.sort())
+        let lines = lines_for(h, web.focus(name), w)
         let (found, waits__) = sought(mut v, h, w, lines)
         let at = v.own("found", 0u64)
         let (n, now) = (found.len(), if at.now < found.len() { at.now } else { 0 })
@@ -74,7 +75,7 @@ fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writ
         ]) { v => blocks(mut v, w.lines, 0, w.lines.len(), 0, Hand { own: .Some(web.Own { now: true, slot: h.slot }), marked: w.marked_whole(), open: w.open.clone() }) }
         if prose.is_empty(w.lines) { v.el("div", ASKS, [.Aria("hidden", "true")]) { v => v.say(label) } }
         if n > 0 || waits__ { finds_here(mut v, found, now, waits__, h.tell(prose.Did.NotNow)) }
-        tools(mut v, h, w, name, lines, says)
+        tools(mut v, h, w, name, lines, says, puts)
     }
 }
 
@@ -84,33 +85,36 @@ fn turns(h: web.Own<bool>, into: str) -> web.Act { h.tell(prose.Did.Turn(into.cl
 const TOOLS: web.Look = web.look("writer-tools", [.Row(.S1), .Wrap, .Beyond(.S3)])
 const SAYS: web.Look = web.look("writer-says", [.Away, .Pad(.None, .S3), .Type(.Small), .Ink(.Faint)])
 /// What can be made of a line, and how letters look. Each is a key as well, or signs that one types: `# `, `- `, `1. `, `[] `, `> `, and `**bold**`.
-fn tools(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, lines: Vec<Item>, says: Option<web.Words>) {
+fn tools(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, lines: Vec<Item>, says: Option<web.Words>, puts: Vec<Item>) {
     let (now, sort, back) = (w.marks(), w.sort(), web.focus(name))
     let has = now.clone()
     v.el("div", TOOLS, [.Role("toolbar"), .Label(t"Formatting")]) { v =>
-        menu(mut v, "lines $name", t"Text style", lines, .Heading)
+        if lines.len() > 2 { menu(mut v, "lines $name", t"Text style", lines, .Heading) }
         tool(mut v, t"Bold", marks(h, "bold").and(back.clone()), .Bold, now.contains("bold"))
         tool(mut v, t"Italic", marks(h, "italic").and(back.clone()), .Italic, now.contains("italic"))
-        tool(mut v, t"Bulleted list", turns(h, "bulletList").and(back.clone()), .List, sort == "bulletList")
-        tool(mut v, t"To-do list", turns(h, "taskList").and(back.clone()), .Tasks, sort == "taskList")
-        tool(mut v, t"Mention somebody", h.tell(prose.Did.Seeks { sign: "@" }).and(back.clone()), .Mention, false)
-        link(mut v, h, w, name, now.any({ one => prose.mark_is(one, "link") }))
-        let more: Vec<Item> = [
-            letter_item(h, back, has, "underline", t"Underline", "Ctrl U"), letter_item(h, back, has, "strike", t"Strikethrough", ""), letter_item(h, back, has, "code", t"Code", "Ctrl E"),
-            Item { words: t"Indent", act: h.tell(prose.Did.Deeper).and(back.clone()), key: "Tab", apart: true }, Item { words: t"Indent less", act: h.tell(prose.Did.Out).and(back.clone()) },
-        ]
-        menu(mut v, "letters $name", t"More formatting", more)
+        if w.may("bulletList") { tool(mut v, t"Bulleted list", turns(h, "bulletList").and(back.clone()), .List, sort == "bulletList") }
+        if w.may("taskList") { tool(mut v, t"To-do list", turns(h, "taskList").and(back.clone()), .Tasks, sort == "taskList") }
+        if w.may("mention") { tool(mut v, t"Mention somebody", h.tell(prose.Did.Seeks { sign: "@" }).and(back.clone()), .Mention, false) }
+        if w.may("link") { link(mut v, h, w, name, now.any({ one => prose.mark_is(one, "link") })) }
+        if !puts.is_empty() { menu(mut v, "puts $name", t"Insert", puts, .New) }
+        let more: Vec<Item> = [one.1.clone() for one in [
+            ("underline", letter_item(h, back, has, "underline", t"Underline", "Ctrl U")), ("strike", letter_item(h, back, has, "strike", t"Strikethrough", "")), ("code", letter_item(h, back, has, "code", t"Code", "Ctrl E")),
+            ("indent", Item { words: t"Indent", act: h.tell(prose.Did.Deeper).and(back.clone()), key: "Tab", apart: true }), ("indent", Item { words: t"Indent less", act: h.tell(prose.Did.Out).and(back.clone()) }),
+        ] if w.may(one.0)]
+        if !more.is_empty() { menu(mut v, "letters $name", t"More formatting", more) }
         if says is .Some(words) { v.el("span", SAYS, [.Role("status")]) { v => v.say(words) } }
     }
 }
 /// What a line can be, for the button and for `/`.
-fn lines_for(h: web.Own<bool>, back: web.Act, sort: str) -> Vec<Item> {
-    [
-        line_item(h, back, sort, "paragraph", t"Text", .None, ""), line_item(h, back, sort, "heading 1", t"Heading 1", .Heading, "#"), line_item(h, back, sort, "heading 2", t"Heading 2", .Heading, "##"), line_item(h, back, sort, "heading 3", t"Heading 3", .Heading, "###"),
-        line_item(h, back, sort, "bulletList", t"Bulleted list", .List, "-"), line_item(h, back, sort, "orderedList", t"Numbered list", .Numbers, "1."), line_item(h, back, sort, "taskList", t"To-do list", .Tasks, "[]"),
-        line_item(h, back, sort, "blockquote", t"Quote", .Quote, ">"), line_item(h, back, sort, "codeBlock", t"Code", .Code, "```"), line_item(h, back, sort, "toggle", t"Section that folds", .Right, ""),
-        Item { words: t"Divider", act: h.tell(prose.Did.Rule).and(back.clone()), sign: .None, level: true, key: "---", apart: true },
+fn lines_for(h: web.Own<bool>, back: web.Act, w: prose.Writing) -> Vec<Item> {
+    let sort = w.sort()
+    let all: Vec<(str, Item)> = [
+        ("paragraph", line_item(h, back, sort, "paragraph", t"Text", .None, "")), ("heading", line_item(h, back, sort, "heading 1", t"Heading 1", .Heading, "#")), ("heading", line_item(h, back, sort, "heading 2", t"Heading 2", .Heading, "##")), ("heading", line_item(h, back, sort, "heading 3", t"Heading 3", .Heading, "###")),
+        ("bulletList", line_item(h, back, sort, "bulletList", t"Bulleted list", .List, "-")), ("orderedList", line_item(h, back, sort, "orderedList", t"Numbered list", .Numbers, "1.")), ("taskList", line_item(h, back, sort, "taskList", t"To-do list", .Tasks, "[]")),
+        ("blockquote", line_item(h, back, sort, "blockquote", t"Quote", .Quote, ">")), ("codeBlock", line_item(h, back, sort, "codeBlock", t"Code", .Code, "```")), ("toggle", line_item(h, back, sort, "toggle", t"Section that folds", .Right, "")),
+        ("divider", Item { words: t"Divider", act: h.tell(prose.Did.Rule).and(back.clone()), sign: .None, level: true, key: "---", apart: true }),
     ]
+    [one.1.clone() for one in all if w.may(one.0)]
 }
 fn tool(mut v: web.View, words: web.Words, act: web.Act, of: Sign, on: bool) { button(mut v, words, act, kind: .Bare, sign: of, alone: true, on: on) }
 fn line_item(h: web.Own<bool>, back: web.Act, sort: str, into: str, words: web.Words, of: Sign, key: str) -> Item { Item { words: words.clone(), act: turns(h, into).and(back.clone()), sign: of, level: true, key: key.clone(), on: sort == into, marks: .One } }
