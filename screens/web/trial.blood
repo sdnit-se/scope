@@ -62,7 +62,7 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
             .Chance => t.happens(Happened { what: "chance", text: "x".repeat(43) }),
             .Copy { text } => t.copied = text.clone(), .Leave { to } => t.left = to.clone(),
             .Pour { id, .. } => t.pours.push(id.clone()),
-            .Keep { name, value } => t.kept.insert(name.clone(), value.clone()),
+            .Keep { name, value, .. } => t.kept.insert(name.clone(), value.clone()),
             .Go { push, .. } => { if push { t.pushed += 1 } },
             .Focus { node, back } => { if back { t.back += 1 }; for one in t.app.drawn.nodes { if one.dom == node { t.focus = one.name.clone() } } },
             .Again { .. } => t.back += 1,
@@ -196,13 +196,25 @@ pub fn Trial.called(t: Trial, node: u32) -> str { t.app.drawn.attr(node, "aria-l
 pub fn Trial.reads_in(t: Trial, node: u32) -> str {
     if t.app.drawn.attr(node, "aria-hidden") is .Some(_) { return "" }
     let n = t.app.drawn.nodes[node]
-    let out = n.text.clone()
+    let out = "${n.text}${t.letters_in(node)}"
     let child = n.first
     while child != NONE {
         let more = t.reads_in(child)
         if !out.is_empty() && !more.is_empty() { out.push(" ") }
         out.push(more)
         child = t.app.drawn.nodes[child].next
+    }
+    out
+}
+/// What a line of a text says.
+priv fn Trial.letters_in(t: Trial, node: u32) -> str { std.text.join([one[0].clone() for one in std.json.decode<Vec<Vec<str>>>(t.app.drawn.attr(node, "letters") ?? "[]") ?? []], "") }
+/// The lines of the text that this is.
+priv fn Trial.lines_of(t: Trial, text: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in text..t.app.drawn.nodes.len().to_u32() {
+        let at = i
+        while at != NONE && at != text { at = t.app.drawn.nodes[at].parent }
+        if at == text && t.app.drawn.attr(i, "data-line").is_some() { out.push(i) }
     }
     out
 }
@@ -249,17 +261,59 @@ pub fn Trial.keys(mut t: Trial, name: str, key: str, text: str = "") needs { std
     let node = t.the("keys", name)
     t.tells("keys", node, text, key)
 }
+/// Letters where the caret stands in the text that is called this, as a browser puts them in, and Enter for `\n`. A program that `composes` puts a word together that is not there yet.
+pub fn Trial.writes(mut t: Trial, name: str, letters: str, composes: bool = false) needs { std.test.Asserts } {
+    for c in letters.chars() {
+        let node = t.the("writes", name)
+        let at = [std.num.parse_u64(one) ?? 0 for one in (t.app.drawn.attr(node, "marked") ?? "").split(" ")]
+        if c == 10 { t.asks(name, "insertParagraph"); continue }
+        let line = NONE
+        for i in t.lines_of(node) { if t.app.drawn.attr(i, "data-line") == .Some("${at[2]}") { line = i } }
+        let (now, one, n, out): (str, str, u64, str) = (t.letters_in(line), std.text.from_scalar(c), 0, "")
+        // A browser counts a picture sign as two.
+        for d in now.chars() { if n == at[3] { out.push(one) }; n += if d > 0xffff { 2 } else { 1 }; out.push(std.text.from_scalar(d)) }
+        if at[3] >= n { out.push(one) }
+        let (dom, then) = (t.app.drawn.nodes[node].dom, at[3] + (if c > 0xffff { 2 } else { 1 }))
+        let said = "{\"Said\":{\"it\":{\"text\":${std.json.encode(out)},\"to\":{\"line\":${at[2]},\"at\":$then},\"was\":\"${at[0]} ${at[1]} ${at[2]} ${at[3]}\",\"composes\":$composes,\"when\":${t.now.to_i64()}}}}"
+        // A browser has put the caret after the letter before it says anything.
+        t.happens(Happened { what: "writes", node: dom, focus: dom, marked: "${at[2]} $then ${at[2]} $then", text: said })
+    }
+}
+/// All of it is marked and taken away.
+pub fn Trial.empties(mut t: Trial, name: str) needs { std.test.Asserts } {
+    let node = t.the("writes", name)
+    let lines = t.lines_of(node)
+    let (a, b) = (lines[0], lines[lines.len() - 1])
+    let all = "${t.app.drawn.attr(a, "data-line") ?? ""} 0 ${t.app.drawn.attr(b, "data-line") ?? ""} 100000"
+    let said = "{\"Marks\":{\"at\":\"$all\"}}"
+    t.tells("writes", node, said, "")
+    t.asks(name, "deleteContentBackward")
+}
+/// What a browser asks for itself there, by its own name for that: `deleteContentBackward`.
+pub fn Trial.asks(mut t: Trial, name: str, how: str, text: str = "") needs { std.test.Asserts } {
+    let node = t.the("writes", name)
+    let at = (t.app.drawn.attr(node, "marked") ?? "").split(" ")
+    t.tells("writes", node, "{\"Said\":{\"it\":{\"how\":\"$how\",\"text\":${std.json.encode(text)},\"own\":\"\",\"was\":\"${std.text.join(at, " ")}\",\"from\":{\"line\":${at[0]},\"at\":${at[1]}},\"to\":{\"line\":${at[2]},\"at\":${at[3]}},\"when\":${t.now.to_i64()}}}}", "")
+}
+/// The same when whatever is called this may be gone, or not hear that key.
+pub fn Trial.keys_if(mut t: Trial, name: str, key: str) {
+    for i in 0..t.app.drawn.nodes.len() {
+        let node = i.to_u32()
+        if t.called(node) == name && (t.app.drawn.attr(node, "on") ?? "").contains(key) { t.tells("keys", node, "", key); return }
+    }
+}
 /// What stands in a field.
 pub fn Trial.holds(t: Trial, name: str) -> str {
+    for i in 0..t.app.drawn.nodes.len() { let node = i.to_u32(); if t.app.drawn.attr(node, "marked").is_some() && t.called(node) == name { return std.text.join([t.letters_in(k) for k in t.lines_of(node)], "\n") } }
     for i in 0..t.app.drawn.nodes.len() { let node = i.to_u32(); if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(node) == name { return t.app.drawn.attr(node, "value") ?? "" } }
     "there is no $name"
 }
 /// A key that is hit while somebody writes in a field. The first around it that listens hears it, if the field leaves it to others.
 pub fn Trial.hits_in(mut t: Trial, name: str, key: str) {
     let at = NONE
-    for i in 0..t.app.drawn.nodes.len() { if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(i.to_u32()) == name { at = i.to_u32() } }
+    for i in 0..t.app.drawn.nodes.len() { if t.is_written_in(i.to_u32()) && t.called(i.to_u32()) == name { at = i.to_u32() } }
     while at != NONE {
-        let (hears, mine) = (t.app.drawn.attr(at, "on") ?? "", t.app.drawn.nodes[at].tag is "input" | "textarea")
+        let (hears, mine) = (t.app.drawn.attr(at, "on") ?? "", t.is_written_in(at))
         for part in hears.split(" ") { if (try part.split_once(":")).ok() is .Some(two) && two.after.split(",").contains(key) && (mine || two.before == "keys" && key.len() > 1) {
             t.tells("keys", at, "", key)
             return
@@ -268,10 +322,11 @@ pub fn Trial.hits_in(mut t: Trial, name: str, key: str) {
         at = t.app.drawn.nodes[at].parent
     }
 }
-/// A key that is hit wherever the keyboard is, for whatever on the page hears it.
+fn Trial.is_written_in(t: Trial, at: u32) -> bool { t.app.drawn.nodes[at.to_u64()].tag is "input" | "textarea" || t.app.drawn.attr(at, "contenteditable") == .Some("true") }
+/// A key that is hit wherever the keyboard is, for whatever on the page hears it. What one writes in hears its own only from `hits_in`.
 pub fn Trial.hits(mut t: Trial, key: str) {
     let node: Option<u32> = .None
-    for one in t.app.v.deeds { if one.on == .Keys && one.keys.split(" ").contains(key) { node = .Some(one.node) } }
+    for one in t.app.v.deeds { if one.on == .Keys && one.keys.split(" ").contains(key) && !t.is_written_in(one.node) { node = .Some(one.node) } }
     if node is .Some(at) { t.tells("keys", at, "", key) }
 }
 pub fn Trial.menu(mut t: Trial, name: str) needs { std.test.Asserts } {
@@ -298,7 +353,10 @@ pub fn Trial.node_called(t: Trial, tag: str, text: str) -> u32 {
     0
 }
 /// Whether anything has this attribute, such as a picture its address.
-pub fn Trial.has_attr(t: Trial, name: str, value: str) -> bool { t.app.drawn.attrs.any({ one => one.name == name && one.value == value }) }
+pub fn Trial.has_attr(t: Trial, name: str, value: str) -> bool {
+    // A link among letters stands in its line.
+    t.app.drawn.attrs.any({ one => one.name == name && one.value == value || one.name == "letters" && name == "href" && (std.json.decode<Vec<Vec<str>>>(one.value) ?? []).any({ run => run[2] == value }) })
+}
 /// Whether something was given the keyboard by this name.
 pub fn Trial.has(t: Trial, name: str) -> bool { t.app.drawn.nodes.any({ one => one.name == name }) }
 pub fn Trial.address(t: Trial) -> str { t.app.address.clone() }
