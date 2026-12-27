@@ -88,6 +88,7 @@ await Promise.all(mailings.map(async (mailing, i) => {
 // The first of them is from the program before Scope, which kept what somebody had written and not what anybody got.
 const tree = { type: 'doc', content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: went[0]![2] }] }, { type: 'paragraph', content: [{ type: 'text', text: 'All of it is in ' }, { type: 'text', text: 'our notes', marks: [{ type: 'link', attrs: { href: 'https://example.com/ten' } }] }, { type: 'text', text: '.' }] }] }
 kept.run('UPDATE mailing_all SET content = ?, draft = NULL WHERE id = (SELECT id FROM record WHERE uid = ?)', [JSON.stringify({ body: JSON.stringify(tree) }), mailings[0]!])
+await does(seller, 'change', { changes: [{ kind: 'draft', id: gone[0]!.key, trash: true }] })
 await goes(planned.key, new Date(Date.now() + 6 * 86_400_000).toISOString())
 kept.close()
 console.log(`${gone.length} went, one is planned, and ${written.length} are being written`)
