@@ -210,7 +210,12 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     part.beside(mut v, keys) { v =>
         v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if lay.own { .None } else { .Keys("Mod+a", web.say(ListSaid.PickAll)) }]) { v =>
             top(mut v, s, at, lay, k, tab, columns)
-            for one in mut columns { one.sum = summed(v, s, one.key) }
+            let sums = sums_of(at, tab, k.fields)
+            // One row says all of it already, unless somebody has asked for more.
+            if !s.sums.is_empty() && !sums.is_empty() && (s.order.len() > 1 || !at.sums.is_empty()) { for n in 0..columns.len() { for f in k.fields { if f.name == columns[n].key {
+                if sums.find_index({ one => one.0 == f.name }) is .Some(i) { columns[n].sum = sum_said(v.tongue, f, sums[i].1, s.sums) }
+                columns[n].below = .Some(sums_offered(at, lay, sums, f))
+            } } } }
             if v.narrow { finds(mut v, at) }
             tests_shown(mut v, s, at, tab, k)
             let list = part.Table {
@@ -292,12 +297,6 @@ fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
 /// The list as it is without what is open in it.
 fn closed(lay: Lay, at: ListAt) -> str { lay.to(ListAt { open: "", full: "", told: "", side: "", write: "", ..at.clone() }) }
 fn to_another(lay: Lay, at: ListAt, open: str, full: str) -> str { lay.to(ListAt { open: open.clone(), full: full.clone(), side: "", write: "", ..at.clone() }) }
-/// What a column comes to, when it has sums and more than one row.
-fn summed(v: web.View, s: List, key: str) -> str {
-    let out: Vec<str> = []
-    if s.order.len() > 1 { for one in s.sums { if one.name == key { let two = one.value.split(" "); out.push(v.tongue.sum(two[0], two[1])) } } }
-    std.text.join(out, " + ")
-}
 /// What there is to draw with before the server has said what a kind has.
 fn nothing_yet(lay: Lay) -> scope.Kind { scope.Kind { name: lay.kind.clone(), words: "", label: "name", may: [], fields: [] } }
 
@@ -419,7 +418,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             let on = (if at.looks.is_empty() { tab.looks } else { at.looks }) == looks
             shapes.push(part.Item { words: words.clone(), act: web.go(lay.to(ListAt { looks: if !on { looks.clone() } else if tab.looks == looks { "table" } else { "" }, sort: "", per: "", day: "", ..at.clone() })), sign: look, on })
         }
-        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(at, lay, k, names) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(at, lay, tab, k) } else { [] } }])
+        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(at, lay, tab, k, names) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(at, lay, tab, k) } else { [] } }])
         // Those among the settings are short, and want none of it.
         // It stands there from the first drawing, so that nothing moves when the rows come.
         let files: Vec<part.Item> = if lay.own { [] } else { [list_csv(mut v, lay, tab, columns, "all")] }
@@ -477,9 +476,13 @@ const OWNER: web.Look = web.look("owner", [.Row(.S2), .Pad(.S1, .S1), .Weight(.F
 const HIDDEN: web.Look = web.look("only-said", [.OnlySaid])
 
 /// Which fields show, by pressing on them, what it is grouped by, and a way to keep it all.
-fn columns_offered(at: ListAt, lay: Lay, k: scope.Kind, names: Vec<str>) -> Vec<part.Item> {
+fn columns_offered(at: ListAt, lay: Lay, s_tab: Tab, k: scope.Kind, names: Vec<str>) -> Vec<part.Item> {
     // All of the list's, also the one that it is grouped by, which is not drawn meanwhile, or it would be gone from the list when that is saved.
     let (out, now) = (Vec.new<part.Item>(), names.clone())
+    // Whether anything stands below them. What that is, is chosen there.
+    let sums = sums_of(at, s_tab, k.fields)
+    let first: str = if k.fields.any({ f => f.holds is .Money && now.contains(f.name) }) { "" } else { "${k.label}=count" }
+    out.push(part.Item { words: t"Sums below", act: web.go(lay.to(ListAt { sums: if sums.is_empty() { first } else { "none" }, ..at.clone() })), on: !sums.is_empty(), marks: .Any })
     for f in k.fields {
         if f.holds is .Data | .Id || f.name == k.label { continue }
         let on = now.contains(f.name)

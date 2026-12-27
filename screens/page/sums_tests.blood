@@ -1,0 +1,47 @@
+/// What stands below a column.
+namespace page
+
+test "below a column stands what somebody wants to know of it" {
+    let p = a_list("/deal?view=all")
+    assert p.shows("304,000\u{a0}kr")
+    p.press("Below Amount: 304,000\u{a0}kr")
+    p.press("Average")
+    assert p.address() == "/deal?view=all&sums=amount%3Daverage" && p.shows("101,333\u{a0}kr") && !p.shows("304,000")
+    p.press("Below Closes")
+    p.press("Last")
+    p.press("Below Name")
+    p.press("How many")
+    assert p.shows("Fri 8 Jan") && p.address().ends_with("&sums=amount%3Daverage%2Ccloses%3Dmost%2Cname%3Dcount")
+    // What is chosen goes with another press on it.
+    p.press("Below Name: 3")
+    p.press("How many")
+    assert p.address().ends_with("&sums=amount%3Daverage%2Ccloses%3Dmost")
+    p.press("Columns")
+    p.press("Sums below")
+    assert p.address() == "/deal?view=all&sums=none" && !p.shows("101,333")
+}
+
+test "what is left empty is counted, and shares are" {
+    let p = a_list("/deal?view=all&sums=${web.encoded("company=empty,closes=filled_share,stage=different,amount=most")}")
+    // Of three deals two have no company, one of three has a day, and there are two stages.
+    assert in_order(p, ["Cameras", "Network", "Switches", "2 2 210,000\u{a0}kr 33\u{a0}%"])
+    let answer = "{\"count\":3,\"filled_company\":1,\"filled_closes\":2,\"different_stage\":2,\"yes_ok\":1,\"filled_ok\":2}"
+    let f = scope.Field.plain("closes", "Closes", .Date)
+    assert sum_said(web.Tongue {}, f, "filled_share", answer) == "67\u{a0}%" && sum_said(web.Tongue {}, f, "empty", answer) == "1" && sum_said(web.Tongue {}, scope.Field.plain("ok", "Ok", .Flag), "no", answer) == "1"
+    assert p.shows("210,000\u{a0}kr") && p.shows("33\u{a0}%")
+}
+
+test "a saved view has its sums, and what somebody chooses is kept with a list" {
+    let p = a_list("/deal?view=$K", "[{\"id\":\"$K\",\"name\":\"Large\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\"},\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\",\"total\":\"most\"}],\"groups\":null}]")
+    assert in_order(p, ["Cameras", "Network", "Switches", "210,000\u{a0}kr", "210,000\u{a0}kr"])
+    let mine = a_list("/deal?view=all&sums=${web.encoded("amount=least")}")
+    mine.press("Keep this list")
+    mine.types("Keep this list", "Small")
+    mine.press("Save")
+    assert mine.sent.any({ one => one.contains("{\"field\":\"amount\",\"total\":\"least\"}") && one.contains("{\"field\":\"name\"}") })
+}
+
+test "the server is asked for the same when there is more than comes at once" {
+    let ask = asks_sums(scope.Total { kind: "deal" }, [("amount", "sum"), ("closes", "empty"), ("ok", "no"), ("name", "count")])
+    assert std.json.encode(ask) == "{\"kind\":\"deal\",\"sum\":[\"amount\"],\"figures\":[{\"works\":\"filled\",\"field\":\"closes\"},{\"works\":\"yes\",\"field\":\"ok\"},{\"works\":\"filled\",\"field\":\"ok\"}],\"trashed\":false}"
+}

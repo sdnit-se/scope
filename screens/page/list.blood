@@ -13,6 +13,8 @@ pub struct ListAt {
     pub full: str = "", pub told: str = "", pub side: str = "",
     /// What is written there, when that is no note: `call`, `meeting` or `mail`, and with a dot after it whom it was with.
     pub write: str = "",
+    /// What stands below the columns: `amount=average,closes=least`, or `none`.
+    pub sums: str = "",
     /// `board`, `calendar` or `table`, when that is another than the list has by itself. How long a stretch of time is that it is grouped by or that a calendar shows, and a day in that.
     pub looks: str = "", pub per: str = "", pub day: str = "",
 }
@@ -21,7 +23,7 @@ pub struct ListAt {
 pub struct Tab {
     /// When it is a list of another kind than the page is of.
     pub kind: str = "",
-    pub key: str, pub words: web.Words, pub fits: Option<scope.Where> = .None, pub order: str = "", pub columns: Vec<str> = [], pub by: str = "", pub per: str = "", pub looks: str = "", pub saved: bool = false }
+    pub key: str, pub words: web.Words, pub fits: Option<scope.Where> = .None, pub order: str = "", pub columns: Vec<str> = [], pub by: str = "", pub per: str = "", pub looks: str = "", pub sums: str = "", pub saved: bool = false }
 
 /// What a page adds: lists of its own, which come first, columns that are no fields, what these need to be asked for besides, and headings in their order.
 pub struct Lay {
@@ -69,8 +71,8 @@ pub struct List {
     pub one: Open = Open {},
     /// The rows as they stand under their headings, and what that was worked out from.
     pub order: Vec<u64> = [], pub groups: Vec<Grouped> = [], priv stamp: str = "",
-    /// What the sums in it come to, by their fields, and whose most of it is.
-    pub sums: Vec<web.Pair> = [], pub owners: Vec<web.Link> = [],
+    /// What stands below the columns, as the server would say it, what that was worked out from, and whose most of it is.
+    pub sums: str = "", pub summed: str = "", pub owners: Vec<web.Link> = [],
     /// A popup stays with the condition it opened, even when another condition on the same field moves into its place.
     pub chips: Vec<u64> = [], pub next_chip: u64 = 0,
     pub picked: Vec<str> = [], pub last: str = "",
@@ -299,6 +301,11 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     }, { r => found_by(known, r, fields) })
     s.stands(grouped, if calendar.is_some() { .Day } else { per_of(at, tab) }, sort.starts_with("-"), "$sort ${at.words} ${lay.stamp}", lay, known, d)
     if calendar.is_some() { s.lays_days(from, many) }
+    let sums = sums_of(at, tab, known)
+    if is_large { s.sums = if d.look<scope.Total, Tallied>("total", asks_sums(scope.Total { kind: lay.kind.clone(), fits: all_of(tests) }, sums)).1 is .Some(all) && !all.groups.is_empty() { std.json.encode(all.groups[0]) } else { "" } } else if board.is_none() && calendar.is_none() {
+        let stamp = "${s.stamp} ${sums_kept(sums)}"
+        if s.summed != stamp { s.sums = s.sums_here(sums, known); s.summed = stamp }
+    }
     if board is .Some(f) {
         let money: Option<str> = if known.find_index({ one => one.holds is .Money }) is .Some(i) { .Some(known[i].name.clone()) } else { .None }
         s.lays_lanes(lay, f, money, tests, mut d)
@@ -349,7 +356,7 @@ fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay:
     // What is picked is changed all at once, so nothing is that is not in the list any more.
     if !s.picked.is_empty() { let there = [s.rows.key(i) for i in s.shown.rows]; s.picked.retain({ one => there.contains(one) }) }
     s.groups = []
-    s.adds_up(known, d.member)
+    s.counts_owners(known, d.member)
     let own = by.is_empty() && !lay.heads.is_empty()
     if by.is_empty() && !own { s.order = s.shown.rows.clone(); return }
     // Under which each stands, and what says in which order these come.
@@ -367,21 +374,12 @@ fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay:
         if many > 0 && s.groups[many - 1].key == key { s.groups[many - 1].count += 1 } else { s.groups.push(Grouped { key, at: n, count: 1 }) }
     }
 }
-/// Sums in one currency each, since nobody adds two of them, and the five who own most of the rows, with whoever looks before the others.
-fn List.adds_up(mut s: List, known: Vec<scope.Field>, me: Option<scope.Id>) {
-    let (sums, owners): (Vec<(str, str, f64)>, Vec<(web.Link, u64)>) = ([], [])
-    let money = [f.name.clone() for f in known if f.holds is .Money]
-    let owned = known.any({ f => f.name == "owner" })
-    if !owned && money.is_empty() { s.sums = []; s.owners = []; return }
-    for i in s.shown.rows {
-        let r = s.rows.row(i)
-        for name in money { if (try std.json.decode<scope.Money>(r.field(name))).ok() is .Some(sum) {
-            let much = std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0
-            if sums.find_index({ one => one.0 == name && one.1 == sum.currency }) is .Some(at) { sums[at].2 += much } else { sums.push((name.clone(), sum.currency.clone(), much)) }
-        } }
-        if owned && (try std.json.decode<web.Link>(r.field("owner"))).ok() is .Some(who) { if owners.find_index({ one => one.0.id == who.id }) is .Some(at) { owners[at].1 += 1 } else { owners.push((who, 1)) } }
-    }
-    s.sums = [web.Pair { name: one.0.clone(), value: "${std.text.fmt_f64_fixed(one.2, 0)} ${one.1}" } for one in sums]
+/// The five who own most of the rows, with whoever looks before the others.
+fn List.counts_owners(mut s: List, known: Vec<scope.Field>, me: Option<scope.Id>) {
+    let owners: Vec<(web.Link, u64)> = []
+    if known.any({ f => f.name == "owner" }) { for i in s.shown.rows {
+        if (try std.json.decode<web.Link>(s.rows.row(i).field("owner"))).ok() is .Some(who) { if owners.find_index({ one => one.0.id == who.id }) is .Some(at) { owners[at].1 += 1 } else { owners.push((who, 1)) } }
+    } }
     owners.sort_by { a, b => if (me == .Some(a.0.id)) != (me == .Some(b.0.id)) { (me == .Some(b.0.id)).cmp(me == .Some(a.0.id)) } else { b.1.cmp(a.1) } }
     owners.truncate(5)
     s.owners = [one.0.clone() for one in owners]
