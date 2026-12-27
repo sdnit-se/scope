@@ -114,7 +114,7 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
     d.find(mut box.files, scope.Find { kind: "file", fits: .Some(wanted), limit: .Some(2000) })
     // When the unsent answer itself was opened, have the checked copy ready
     // beside its editable text. This request is only a preview.
-    if !at.open.starts_with("reply:") || box.prepared == at.open || !(box.files.state() is .Here) { return }
+    if !at.open.starts_with("reply:") || box.prepared == at.open || box.files.len() == 2000 || !(box.files.state() is .Here) { return }
     let source = scope.Id.parse(at.open[6..]) ?? return
     let .Some(r) = box.replies.by(source) else { return }
     if r.state != "held" || r.thread.id != id || box.busy(at) || !box.review.id.is_empty() { return }
@@ -458,6 +458,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str
     if (try scope.Id.parse(source)).ok() is .Some(key) && box.replies.by(key) is .Some(r) && r.thread.id == c.id {
         if r.sender is .Some(address) && senders.senders.any({ s => s.address == address }) { sender = address.clone() }
         if !(box.files.state() is .Here) { part.stands(mut v, box.files.state(), 0, t"Fetching ..."); return }
+        if box.files.len() == 2000 { part.empty(mut v, t"There are too many files to check this reply."); return }
         files = box.enclosed(key)
     }
     let from = v.along("from ${c.id}", draft, sender)
