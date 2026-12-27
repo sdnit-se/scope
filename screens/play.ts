@@ -984,7 +984,7 @@ const roles = async () => {
   await Promise.all(['recruiter', 'seller', 'admin'].map(async (as) => {
     const mine = await colleague(browser, { as }), page = seen(await mine.newPage()), refused: string[] = []
     page.setDefaultTimeout(engine === 'chromium' ? 8_000 : 20_000)
-    page.on('response', (one) => { if (one.url().endsWith('/do') && one.status() >= 400) refused.push(`${one.status()} for ${one.request().postData()?.slice(50, 400)}`) })
+    page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() >= 400) refused.push(`${(await one.text().catch(() => '')).slice(0, 200)} for ${one.request().postData()?.slice(-400)}`) })
     const stands = () => page.waitForFunction(() => { const text = document.querySelector('main')?.innerText ?? ''; return text.length > 20 && !text.includes('Fetching') })
     await tells(page, `every place, as ${as}`, async () => {
       await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')
