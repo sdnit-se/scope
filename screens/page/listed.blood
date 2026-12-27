@@ -307,6 +307,7 @@ fn date_filter(one: scope.Where, today: std.time.Date) -> Option<scope.Where> {
     let next = one.clone()
     for (name, end) in [("from", one.from.clone()), ("before", one.before.clone()), ("to", one.to.clone())] {
         let .Some(value) = end else { continue }
+        if name == "before" && value.as_str() == .Some("now") { next.before = .None; continue }
         let day = part.boundary(value.as_str() ?? "", today) ?? return .None
         let actual = as_value(std.time.format_date(day))
         match name { "from" => next.from = .Some(actual), "before" => next.before = .Some(actual), _ => next.to = .Some(actual) }
@@ -314,6 +315,13 @@ fn date_filter(one: scope.Where, today: std.time.Date) -> Option<scope.Where> {
     .Some(next)
 }
 fn calendar_label(v: web.View, f: scope.Field, original: scope.Where) -> Option<web.Words> {
+    if original.before is .Some(end) && end.as_str() == .Some("now") {
+        let words = v.tongue.word(f.words)
+        if original.from is .Some(start) && start.as_str() is .Some(text) && part.boundary(text, v.tongue.today()) is .Some(day) {
+            return .Some(t"$words: from $day until now")
+        }
+        return .Some(t"$words: before now")
+    }
     let from = (original.from ?? return .None).as_str() ?? return .None
     let before = (original.before ?? return .None).as_str() ?? return .None
     for p in periods() {
@@ -339,11 +347,10 @@ fn tests_shown(mut v: web.View, s: List, at: ListAt, k: scope.Kind) {
         let shown: Option<scope.Where> = if dates { date_filter(asked, v.tongue.today()) } else { .Some(asked.clone()) }
         if field.is_none() || shown.is_none() || !is_on(asked, name) || tests.find_index({ one => is_on(one, name) }) != .Some(i) {
             v.el("div", part.CHIP, [.Key("other $i")]) { v =>
-                let label = if asked.before is .Some(end) && end.as_str() == .Some("now") && field is .Some(f) && asked.from.is_none() {
-                    let words = v.tongue.word(f.words)
-                    t"$words: before now"
-                } else { t"More conditions" }
-                part.button(mut v, label, web.say(ListSaid.DropTest { index: i }).and(web.shuts()), kind: .Bare, sign: .Close)
+                part.button(mut v, t"More conditions", web.say(ListSaid.DropTest { index: i }).and(web.shuts()), kind: .Bare, sign: .Close)
+                if new == name && !new.is_empty() && field is .Some(f) && is_on(asked, name) && shown.is_none() {
+                    tested(mut v, f, asked)
+                }
             }
             continue
         }
@@ -388,7 +395,7 @@ fn tested(mut v: web.View, f: scope.Field, asked: scope.Where) {
     match f.holds {
         .Choice | .Choices => part.changes(mut v, scope.Field { holds: .Choices, needed: false, ..f.clone() }, if now.starts_with("\"") { "[$now]" } else { now }, only(f.name, "is"), words),
         .Link | .Flag => part.changes(mut v, f, now, only(f.name, "is"), words),
-        .Date | .Time => part.between(mut v, words, if asked.from is .Some(it) { std.json.encode(it) } else { "null" }, if until(asked) is .Some(it) { std.json.encode(it) } else { "null" }, only(f.name, "from"), only(f.name, "to")),
+        .Date | .Time => part.between(mut v, words, if asked.from is .Some(it) && it.as_str() is .Some(text) && part.boundary(text, v.tongue.today()) is .Some(day) { std.json.encode(std.time.format_date(day)) } else { "null" }, if until(asked) is .Some(it) { std.json.encode(it) } else { "null" }, only(f.name, "from"), only(f.name, "to")),
         .Number | .Money => part.changes(mut v, scope.Field.plain(f.name, f.words, .Number), if asked.from is .Some(it) { std.json.encode(it) } else { "null" }, only(f.name, "from"), words),
         _ => part.changes(mut v, scope.Field.plain(f.name, f.words, .Text), if asked.has is .Some(it) { std.json.encode(it) } else { "null" }, only(f.name, "has"), words),
     }

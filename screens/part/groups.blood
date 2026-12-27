@@ -126,7 +126,7 @@ fn add_group(mut tests: Vec<scope.Where>, group: scope.Where, today: std.time.Da
         let low = web.day(start.as_str() ?? "") ?? return
         let high = web.day(end.as_str() ?? "") ?? return
         tests.retain({ one => {
-            if one.field != group.field || std.json.encode(one) != std.json.encode(scope.Where { field: one.field.clone(), from: one.from.clone(), before: one.before.clone(), to: one.to.clone() }) { return true }
+            if one.field != group.field || one.any.is_some() || one.none.is_some() || one.all.is_some() || one.words.is_some() { return true }
             let a = if one.from is .Some(val) { boundary(val.as_str() ?? "", today) ?? return true } else { low }
             let b = if one.before is .Some(val) { boundary(val.as_str() ?? "", today) ?? return true } else if one.to is .Some(val) { after(boundary(val.as_str() ?? "", today) ?? return true, 1) } else { high }
             if std.time.days_from_civil(a) > std.time.days_from_civil(low) { low = a }
@@ -134,7 +134,11 @@ fn add_group(mut tests: Vec<scope.Where>, group: scope.Where, today: std.time.Da
             false
         } })
         tests.push(scope.Where { field: group.field.clone(), from: .Some(.Str { value: iso(low) }), before: .Some(.Str { value: iso(high) }) })
-    } else { tests.push(group.clone()) }
+    } else {
+        // The bar identifies one value among those the chart allows.
+        tests.retain({ one => one.field != group.field || one.any.is_some() || one.none.is_some() || one.all.is_some() || one.words.is_some() })
+        tests.push(group.clone())
+    }
 }
 
 fn records_of(ask: scope.Total, key: std.json.Value, then: std.json.Value, currency: str, by: web.Tongue = web.Tongue {}) -> web.Act {
@@ -149,9 +153,12 @@ fn records_of(ask: scope.Total, key: std.json.Value, then: std.json.Value, curre
         let rule = scope.Where { field: .Some(one.field.clone()) }
         if one.works == .Yes { rule.equals = .Some(std.json.decode<std.json.Value>("true") ?? .Null) }
         else { rule.empty = .Some(false) }
-        tests.push(rule)
+        if rule.field != ask.by && rule.field != ask.then { tests.push(rule) }
     }
-    if !currency.is_empty() { tests.push(scope.Where { field: .Some(measure(ask).1), has: .Some(currency.clone()) }) }
+    if !currency.is_empty() {
+        let field = measure(ask).1
+        if ask.by != .Some(field.clone()) && ask.then != .Some(field.clone()) { tests.push(scope.Where { field: .Some(field), has: .Some(currency.clone()) }) }
+    }
     behind(ask.kind, tests)
 }
 

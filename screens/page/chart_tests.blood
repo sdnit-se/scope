@@ -133,3 +133,15 @@ test "the pie legend hides slices without renumbering them or losing the records
     p.press("Feb")
     assert p.address() == "/chart/february"
 }
+
+test "the selected bar replaces every simple test on its own field" {
+    let won = std.json.Value.Str { value: "won" }
+    for condition in [r#"{"is":"won"}"#, r#"{"is":["open","won"]}"#, r#"{"empty":false}"#, r#"{"from":"a","before":"z"}"#, r#"{"from":"month","before":"month+1m"}"#] {
+        let rule = std.json.decode<scope.Where>(condition)?
+        rule.field = .Some("stage")
+        let ask = scope.Total { kind: "deal", by: .Some("stage"), fits: .Some(rule) }
+        let open = records_of(ask, won, .Null, "")
+        let expected = r#"[{"field":"stage","is":"won"}]"#
+        assert open.steps[0] is .Go(address) && address == "/deal?view=all&only=${web.encoded(expected)}"
+    }
+}
