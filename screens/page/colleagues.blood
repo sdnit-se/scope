@@ -52,7 +52,7 @@ fn Staff.here_last(s: Staff, member: str) -> str {
 
 fn staff_lay(s: Staff, at: ListAt) -> Lay {
     if at.kind == "roles" {
-        return Lay { page: "roles", kind: "role", own: true, usual: ["words", "held"], with: ["name"], extra: [part.Column { key: "held", words: t"Who has it", px: 200, sorts: false, still: true, grows: true, spot: .Below }], stamp: "${s.holds.stamp()}",
+        return Lay { page: "roles", kind: "role", own: true, usual: ["words", "held"], with: ["name"], extra: [part.Column { key: "words", words: t"Name", px: 160, leads: true, spot: .Name }, part.Column { key: "held", words: t"Who has it", px: 200, sorts: false, still: true, grows: true, spot: .Below }], stamp: "${s.holds.stamp()}",
             tabs: [Tab { key: "all", words: t"Roles", fits: .Some(scope.Where { field: .Some("program"), equals: .Some(.Bool { value: false }) }) }], makes: .Some(part.Item { words: t"New role", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: access(.Role { name: web.TYPED }) } }) }
     }
     let invites = part.Item { words: t"Invite", act: web.go("/colleagues/new"), sign: .New }
@@ -115,6 +115,7 @@ impl web.Page<ListAt, ListSaid> for Staff {
 const LOW: web.Look = web.look("low", [.OneLine, .Ink(.Soft)])
 fn staff_cell(mut v: web.View, s: Staff, r: web.Record, key: str) {
     match key {
+        "words" => v.el("span", part.STRONG, []) { v => v.text(role_said(v.tongue, text_in(r, "words"))) },
         "role" => { let name = s.role_of(r.id); if name.is_empty() { if s.holds.len() > 0 { v.el("span", LOW, []) { v => v.say(t"None yet") } } } else { v.text(s.role_words(v.tongue, name)) } },
         "used" => { if web.moment(s.here_last(r.id)) is .Some(when) { v.el("span", LOW, []) { v => v.say(t"$when") } } },
         "asked" => v.text(s.role_words(v.tongue, text_in(r, "role"))),
@@ -164,7 +165,7 @@ fn staffed(mut v: web.View, s: Staff, at: ListAt, lay: Lay) {
     part.panel(mut v, r.id, name, shuts) { v =>
         part.bar(mut v) { v =>
             if lay.kind == "member" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.colleague(mut v, web.Link { id, name: .Some(name.clone()) }, named: false, large: true) }
-            v.el("h1", part.STRONG, []) { v => v.text(v.tongue.word(name)) }
+            v.el("h1", part.STRONG, []) { v => v.text(if lay.kind == "role" { role_said(v.tongue, name) } else { name }) }
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
