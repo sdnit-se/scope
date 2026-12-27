@@ -413,6 +413,23 @@ const finger = async () => {
 }
 
 /** Nothing makes the page itself wider than the screen. */
+/** What each place in the menu shows first, and that nothing is cut beside something that is open. */
+const firsts = async () => {
+  const page = await opens('/people', { width: 950 })
+  await tells(page, 'what each place shows first', async () => {
+    for (const [kind, tab] of [['deal', 'Open'], ['assignment', 'Ongoing'], ['application', 'Open'], ['mailing', 'All']]) {
+      await page.goto(`${at}/${kind}`); const on = page.locator('header nav [aria-current=page]'); await on.waitFor()
+      is(`${kind} begins with ${tab} (${await on.innerText()})`, (await on.innerText()).startsWith(tab!)); await reads(page, `the first view of ${kind}`)
+    }
+    const fits = () => page.evaluate(() => { const list = document.querySelector('[role=grid]')!; return list.scrollWidth <= list.clientWidth })
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); is('the deals fit on an unfolded phone', await fits())
+    await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); is('and the customers', await fits())
+    await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
+    is('beside a customer no column is cut', await fits())
+  })
+  await page.context().close()
+}
+
 /** The head of a list at each width that an unfolded phone, a tablet and a small window have, with somebody open and not, in both languages, with five who own something, and with lists that somebody has saved beside ours. */
 const rooms = async () => {
   await Promise.all([false, true].map(async (sv) => {
@@ -839,7 +856,29 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ figures, today, twice, desk, lists, record, values, halves, rooms, narrow, rollout, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
+// Each on a line of its own, so that two who add one do not meet.
+const named = Object.entries({
+  figures,
+  today,
+  twice,
+  desk,
+  lists,
+  record,
+  values,
+  halves,
+  rooms,
+  firsts,
+  narrow,
+  rollout,
+  areas,
+  ids,
+  fallen,
+  interrupted,
+  light,
+  dark,
+  places,
+  finger,
+}), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))
