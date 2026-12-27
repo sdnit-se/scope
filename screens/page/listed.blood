@@ -8,6 +8,9 @@ pub enum ListSaid {
     Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Make { name: str }, MakeOf { id: std.json.Value, shown: std.json.Value }, MakeIn { name: str, lane: str }, Land { id: str, drop: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
     One { said: OpenSaid },
 }
+fn import_to(lay: Lay, at: ListAt) -> web.Act {
+    web.go(web.to("import", ImportAt { open: lay.kind.clone(), back: lay.to(at) }))
+}
 fn kept_as(tests: Vec<scope.Where>) -> str { if tests.is_empty() { "" } else { std.json.encode(tests) } }
 /// The day so many after one that stands as JSON.
 fn day_after(day: std.json.Value, many: i64) -> str { if web.day((try std.json.decode<str>(std.json.encode(day))).ok() ?? "") is .Some(d) { std.time.format_date(std.time.add_days(d, many)) } else { "" } }
@@ -205,7 +208,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
     if !lay.own { keys.append_move(keys_between(before, after)) }
     part.beside(mut v, keys) { v =>
-        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() })]) { v =>
+        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }]) { v =>
             top(mut v, s, at, lay, k, tab, columns)
             for one in mut columns { one.sum = summed(v, s, one.key) }
             if v.narrow { finds(mut v, at) }
@@ -379,7 +382,11 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(at, lay, k, names) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(at, lay, tab, k) } else { [] } }])
         // Those among the settings are short, and want none of it.
         // It stands there from the first drawing, so that nothing moves when the rows come.
-        let files: Vec<part.Item> = if lay.own { [] } else { [list_csv(mut v, lay, tab, columns, "all")] }
+        let files: Vec<part.Item> = []
+        if !lay.own {
+            if k.may.contains("make") || k.may.contains("change") { files.push(part.Item { words: t"Import a spreadsheet", sign: .Files, act: import_to(lay, at) }) }
+            files.push(list_csv(mut v, lay, tab, columns, "all"))
+        }
         if lay.own { } else if room.has_shapes {
             part.actions(mut v, "list", shapes, true)
             part.menu(mut v, "files", t"Files", files, .Files)
