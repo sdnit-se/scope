@@ -119,6 +119,11 @@ fn usual_of(k: scope.Kind) -> Vec<str> {
 
 /// The field that a list is in the order of, whichever way.
 fn ordered_by(order: str) -> str { if order.starts_with("-") { order[1..].clone() } else { order.clone() } }
+/// In which order the server is asked to give them: by what it is sorted by, or by the name where that is closed or known to the page alone.
+fn order_of(k: scope.Kind, sort: str) -> Option<Vec<str>> {
+    for one in [sort.clone(), k.label.clone()] { if named_in(k.fields, ordered_by(one)).is_some() { return .Some([one.clone()]) } }
+    .None
+}
 /// Every field that a test asks about.
 fn named_by(one: scope.Where) -> Vec<str> {
     let out: Vec<str> = if one.field is .Some(name) { [name.clone()] } else { [] }
@@ -247,7 +252,7 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
     let is_large = s.count > MOST
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
-    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(fields.clone()), fits: all_of(tests), limit: .Some(MOST), order: if is_large && kind is .Some(k) && named_in(k.fields, sorted).is_some() { .Some([sort.clone()]) } else { .None } })
+    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(fields.clone()), fits: all_of(tests), limit: .Some(MOST), order: if is_large && kind is .Some(k) { order_of(k, sort) } else { .None } })
     // Only what was asked for can be sorted by, found or added up.
     let known: Vec<scope.Field> = if kind is .Some(k) { [f.clone() for f in k.fields if fields.contains(f.name)] } else { [] }
     let by = named_in(known, sorted)
