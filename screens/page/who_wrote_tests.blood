@@ -24,3 +24,19 @@ test "a secret that the server reports as false is empty" {
     p.settles()
     assert !p.shows("Filled in")
 }
+
+test "the message comes first and the proposal names its fields, keeping other answers below" {
+    let p = form_trial()
+    p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":null,\"state\":\"open\",\"said\":{\"name\":\"Eva Berg\",\"email\":\"eva@lind.example\",\"company\":\"Lind AB\",\"message\":\"Can we meet?\",\"Interests\":\"Networks\"}}]")
+    archive_of_forms(mut p)
+    p.press("Eva Berg, Contact us")
+    p.settles()
+    p.press("New person")
+    p.settles()
+    assert in_order(p, ["Can we meet?", "Person", "Name", "Eva Berg", "E-mail", "eva@lind.example", "Phone", "Add", "Company", "Lind AB", "Create person and company", "Cancel", "Networks"])
+    p.press("Job title: Add")
+    p.types("Job title", "Buyer")
+    assert p.holds("Job title") == "Buyer"
+    p.press("Cancel")
+    assert !p.sent.any({ sent => sent.contains("person.introduce") })
+}
