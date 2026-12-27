@@ -130,6 +130,7 @@ pub struct App {
     returns: u64 = 0, again: u64 = 0,
     /// Which answer the kinds are from.
     kinds_of: u64 = 0,
+    ask_at: i64 = 0,
     out: Vec<Errand> = [],
 }
 
@@ -228,6 +229,13 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "near" => a.meets(site, w, .Near), "pick" => a.meets(site, w, .Pick), "reach" => a.meets(site, w, .Reach), "keys" => a.meets(site, w, .Keys),
         "shut" => a.meets(site, w, .Shut), "drop" => a.meets(site, w, .Drop), "widened" => a.meets(site, w, .Widened), "writes" => a.meets(site, w, .Writes),
         "scroll" => { if !a.scrolled(w) { return "" } },
+        "tick" => {
+            if a.ask_at != 0 && a.ask_at <= a.d.now {
+                let question = std.mem.take(mut a.v.question)
+                a.ask_at = 0
+                a.steps(site, Act { steps: [.Say(question)] })
+            }
+        },
         "go" => a.steps(site, go(w.text)),
         "back" => { a.opens(site, w.text, "{}"); a.address = w.text.clone() },
         // An agent, a test or the tools of a browser say what they want without a button.
@@ -499,6 +507,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         wants(a.over, lies, mut a.d)
     }
     a.lends()
+    let last = std.mem.take(mut a.v.question)
     a.v.begin()
     let now = address(site.pages[a.page].name, a.at).clone()
     // What was open on one record is not open on the next, unless it was opened on the way there.
@@ -546,6 +555,10 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     }
     a.d.sends(mut a.out)
     let due = a.d.due()
+    if a.v.question.is_empty() { a.ask_at = 0 } else {
+        if a.v.question != last { a.ask_at = a.d.now + 400 }
+        due = std.num.min(due, std.num.max(a.ask_at, a.d.now))
+    }
     let css = std.mem.take(mut a.v.css)
     let then = std.json.encode(std.mem.take(mut a.out))
     "{\"page\":[${p.out.to_str() ?? ""}],\"css\":${std.json.encode(css)},\"then\":$then,\"wake\":${if due == std.i64.MAX { -1 } else { due - a.d.now }}}"
