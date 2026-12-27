@@ -309,7 +309,7 @@ const taken = async (
 
       return id;
     } catch (error) {
-      if (!isRefused(error, 'taken')) throw error;
+      if (!isRefused(error, 'taken') && !isRefused(error, 'done')) throw error;
       // It is there: the page before this one was closed too soon to hear it.
       for (const one of links)
         await change([one]).catch((other: unknown) => {

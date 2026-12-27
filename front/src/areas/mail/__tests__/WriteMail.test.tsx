@@ -10,6 +10,7 @@ const server = {
   asked: [] as { name: string; input: unknown; id?: string }[],
   broken: false,
   went: undefined as string | undefined,
+  answered: '',
 };
 const begun = {
   sends: 'sven@example.test',
@@ -40,6 +41,9 @@ const review = {
 const bo = { id: 'p2', kind: 'person', name: 'Bo', why: 'in_mail', usual: true };
 
 jest.mock('scope', () => ({
+  Refused: class extends Error {
+    refusal = { code: 'taken', field: 'answers' };
+  },
   sentence: (error: Error) => error.message,
   useFind: (kind: string) =>
     kind === 'note' && server.went ? [{ id: 'n1', went: server.went }] : [],
@@ -47,13 +51,19 @@ jest.mock('scope', () => ({
     act: async (name: string, input: unknown, more?: { id: string }) => {
       server.asked.push({ name, input, id: more?.id });
       if (name === 'mail.write' && server.broken) throw new Error('No line.');
+      const seen = (input as { mail?: { answered?: string } }).mail?.answered;
+      if (name === 'mail.write' && server.answered && !seen)
+        throw new (jest.requireMock('scope').Refused)(server.answered);
 
       return {
         answer: {
           'mail.begin': begun,
           'mail.review': (input as { cc?: string[] }).cc?.length
             ? { ...review, links: [...review.links, bo] }
-            : review,
+            : {
+                ...review,
+                mail: { ...review.mail, answered: server.answered || undefined },
+              },
         }[name],
       };
     },
@@ -77,6 +87,20 @@ beforeEach(() => {
   sessionStorage.clear();
   server.asked = [];
   server.went = undefined;
+  server.answered = '';
+});
+
+it('says that a colleague has answered meanwhile, and sends it all the same for whoever presses once more', async () => {
+  const user = userEvent.setup();
+  render(panel());
+  await user.type(await screen.findByLabelText('Subject'), 'The boat');
+  await user.type(screen.getByLabelText('Text'), 'It is ready.');
+  await user.click(screen.getByRole('button', { name: 'Look it over' }));
+  server.answered = 'Kerstin answered this at 10:32.';
+  await user.click(await screen.findByRole('button', { name: 'Send now' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(server.answered);
+  await user.click(screen.getByRole('button', { name: 'Send now' }));
+  expect(await screen.findByText('Sending…')).toBeVisible();
 });
 
 it('sends what was looked over once, also when the line breaks on the way, and says how it went', async () => {
