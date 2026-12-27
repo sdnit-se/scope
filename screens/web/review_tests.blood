@@ -1,0 +1,149 @@
+namespace web
+
+fn first_call(mut d: Data) -> str {
+    let out: Vec<Errand> = []
+    d.sends(mut out)
+    for one in out { if one is .Fetch { body, .. } { return body.clone() } }
+    ""
+}
+
+test "a preview survives a restart and only the call that was shown can go" {
+    let d = Data {}
+    let r = d.preview("example", "One")
+    let id = r.id.clone()
+    let look = first_call(mut d)
+    let before = std.json.decode<scope.Call>(look)?
+    assert before.preview && before.expect.is_none() && before.steps[0].input == "\"One\"" && before.id == .Some(scope.Id.parse(id)?)
+    assert !d.confirm(mut r, id, "example", "One", t"Saved.")
+    d.came("preview:$id", 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{\"text\":\"One\"}],\"at\":\"2026-12-27T09:00:00Z\",\"seen\":\"shown\"}"))
+    d.collect(mut r)
+    assert r.ready() && r.answer == "{\"text\":\"One\"}" && d.ends.is_empty() && d.past.is_empty() && first_call(mut d).is_empty()
+    let again = std.json.decode<Review>(std.json.encode(r))?
+    assert !d.confirm(mut again, id, "example", "Two", t"Saved.")
+    assert !d.confirm(mut again, id, "other", "One", t"Saved.")
+    assert !d.confirm(mut again, "other", "example", "One", t"Saved.")
+    assert d.confirm(mut again, id, "example", "One", t"Saved.")
+    assert !d.confirm(mut again, id, "example", "One", t"Saved.")
+    let sent = first_call(mut d)
+    let after = std.json.decode<scope.Call>(sent)?
+    assert !after.preview && after.id == before.id && after.expect == .Some("shown") && std.json.encode(after.steps) == std.json.encode(before.steps)
+    d.came(id, 0, [])
+    let back = std.json.decode<Data>(std.json.encode(d))?
+    back.now += 1_000
+    assert first_call(mut back) == sent
+    back.came(id, 409, std.bytes.of_str("{\"code\":\"moved\",\"sentence\":\"Look again.\"}"))
+    assert back.ends[0].refusal == "Look again." && back.past == [""] && first_call(mut back).is_empty()
+}
+
+test "a refusal, a missing stamp or the answer to another question cannot become a write" {
+    for status in [200u64, 403u64, 409u64] {
+        let d = Data {}
+        let r = d.preview("example", "First")
+        let older = r.id.clone()
+        let _ = first_call(mut d)
+        r = d.preview("example", "Second")
+        let id = r.id.clone()
+        let _ = first_call(mut d)
+        d.came("preview:$older", 200, std.bytes.of_str("{\"id\":\"$older\",\"answers\":[1],\"at\":\"2026-12-27T09:00:00Z\",\"seen\":\"earlier\"}"))
+        d.collect(mut r)
+        assert !r.ready() && r.sorry.is_empty()
+        d.came("preview:$id", status, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[2],\"sentence\":\"No.\"}"))
+        d.collect(mut r)
+        assert !r.sorry.is_empty() && !d.confirm(mut r, id, "example", "Second", t"Saved.")
+        assert first_call(mut d).is_empty()
+    }
+}
+
+fn next_request(mut d: Data) -> str {
+    let out: Vec<Errand> = []
+    d.sends(mut out)
+    for one in out { if one is .Fetch { id, .. } { return id.clone() } }
+    ""
+}
+
+test "a late preview response cannot finish the confirmed write" {
+    let d = Data {}
+    let r = d.preview("example", "One")
+    let id = r.id.clone()
+    let look = next_request(mut d)
+    let preview = "{\"id\":\"$id\",\"answers\":[{}],\"at\":\"2026-12-27T09:00:00Z\",\"seen\":\"checked\"}"
+    d.came(look, 200, std.bytes.of_str(preview))
+    d.collect(mut r)
+    assert d.confirm(mut r, id, "example", "One", t"Saved.")
+    let write = next_request(mut d)
+    d.came(look, 200, std.bytes.of_str(preview))
+    assert write != look && d.ends.is_empty() && d.flights.len() == 1
+    d.came(write, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}]}"))
+    assert d.ends.len() == 1 && d.flights.is_empty()
+}
+
+test "even repeated 500s never say a reviewed write was refused" {
+    let d = Data {}
+    let r = d.preview("example", "One")
+    let id = r.id.clone()
+    let look = next_request(mut d)
+    d.came(look, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}],\"at\":\"2026-12-27T09:00:00Z\",\"seen\":\"checked\"}"))
+    d.collect(mut r)
+    assert d.confirm(mut r, id, "example", "One", t"Saved.")
+    let write = next_request(mut d)
+    for _i in 0..12 {
+        d.came(write, 500, std.bytes.of_str("{\"sentence\":\"A server fault.\"}"))
+        assert d.ends.is_empty() && d.flights.len() == 1 && d.notices.is_empty()
+        d.now += 6_000
+        assert next_request(mut d) == write
+    }
+    d.came(write, 200, std.bytes.of_str("{\"id\":\"another\",\"answers\":[{}]}"))
+    assert d.ends.is_empty() && d.flights.len() == 1
+    d.now += 6_000
+    assert next_request(mut d) == write
+    d.came(write, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}]}"))
+    assert d.ends.len() == 1 && d.ends[0].refusal.is_empty()
+}
+
+test "the same confirmed call survives lost access and a missing receipt means done" {
+    let d = Data { now: 1_000 }
+    let r = d.preview("example", "One")
+    let id = r.id.clone()
+    let look = next_request(mut d)
+    d.came(look, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}],\"seen\":\"checked\",\"at\":\"2026-12-27T09:00:00Z\"}"))
+    d.collect(mut r)
+    assert d.confirm(mut r, id, "example", "One", t"Saved.")
+    let first = first_call(mut d)
+    for code in ["signed-out", ""] {
+        d.came(id, 403, std.bytes.of_str("{\"code\":\"$code\",\"sentence\":\"Access lost.\"}"))
+        assert d.ends.is_empty() && d.notices.is_empty()
+        d.now += 6_000
+        assert first_call(mut d) == first
+    }
+    d.came(id, 409, std.bytes.of_str("{\"code\":\"done\",\"sentence\":\"The answer is gone.\"}"))
+    assert d.flights.is_empty() && d.ends[0].refusal.is_empty() && !d.notices[0].bad
+}
+
+test "a pending request can be taken back before the original answer arrives" {
+    let d = Data { now: 1_000 }
+    let r = d.preview("example", "One")
+    let id = r.id.clone()
+    let look = next_request(mut d)
+    d.came(look, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}],\"seen\":\"checked\",\"at\":\"2026-12-27T09:00:00Z\"}"))
+    d.collect(mut r)
+    assert d.confirm(mut r, id, "example", "One", t"Saved.")
+    let _ = first_call(mut d)
+    d.withdraw(id)
+    assert first_call(mut d).contains("1970-01-01")
+    d.came(id, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}]}"))
+    d.came(id, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}]}"))
+    assert d.ends.len() == 1 && d.ends[0].refusal.is_empty() && d.notices[0].text == "It had gone already."
+}
+
+test "a definitive refusal for a revoked right releases the queue" {
+    let d = Data { now: 1_000 }
+    let r = d.preview("example", "One")
+    let id = r.id.clone()
+    let look = next_request(mut d)
+    d.came(look, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}],\"seen\":\"checked\",\"at\":\"2026-12-27T09:00:00Z\"}"))
+    d.collect(mut r)
+    assert d.confirm(mut r, id, "example", "One", t"Saved.")
+    let _ = first_call(mut d)
+    d.came(id, 403, std.bytes.of_str("{\"code\":\"forbidden\",\"sentence\":\"Access lost.\"}"))
+    assert d.flights.is_empty() && d.ends[0].refusal == "Access lost."
+}
