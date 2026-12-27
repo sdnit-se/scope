@@ -114,7 +114,7 @@ priv const DEALS: Asks = Asks {
 priv const APPLICATIONS: Asks = Asks {
     kind: "application", fields: "name stage review opening owner", title: "name", state: "stage",
     done: ["hired", "lost"], due: "review", at: CAME, about: "opening",
-    now: "(t.review < w.soon OR t.stage = 'application' AND $CAME >= w.week)",
+    now: "(t.review < w.soon OR t.stage = 'application' AND (t.review IS NOT NULL OR t.review_task IS NULL) AND $CAME >= w.week)",
 }
 
 /// Why these questions may read what they do.
@@ -187,12 +187,23 @@ priv fn Asked.rows(mut a: Asked, asks: Asks) -> Vec<Row> needs { scope.Records }
         about = link.told()
         a.rests_on(link.links ?? "")
     }
+    let (person, task) = (sql"NULL", sql"NULL")
+    if asks.kind == "application" {
+        if a.sees("application", "person").is_some() {
+            person = kind.field("person")?.told()
+            a.rests_on("person")
+        }
+        if a.sees("application", "review_task").is_some() {
+            task = kind.field("review_task")?.told()
+            a.rests_on("task")
+        }
+    }
     let (due, put_away) = (sql"t.${sql.ident(asks.due)}", sql"r.uid IN ${scope.listed(away)}")
     let (soon, week) = (scope.start_of(zone, a.now, "day", "3 days"), scope.start_of(zone, a.now, "day", "-7 days"))
     scope.known_unseen(SEEN, sql"""
         WITH w (today, soon, week) AS (SELECT ${scope.day_in(zone, a.now)}, $soon, $week)
         SELECT r.uid AS id, t.${sql.ident(asks.title)} AS title, t.${sql.ident(asks.state)} AS state, $due AS due,
-          ${sql.frag(asks.at)} AS at, $about AS about
+          ${sql.frag(asks.at)} AS at, $about AS about, $person AS applicant, $task AS follow_up
         FROM w CROSS JOIN (${asks.mine(scope.it(a.by.member))}) m CROSS JOIN ${kind.rows()}
         WHERE t.id = m.id AND NOT t.trashed AND ${kind.guard()} AND (${sql.frag(asks.now)} OR $put_away)
         ORDER BY $put_away DESC, $due IS NULL, $due, t.id DESC LIMIT ${500 + away.len()}
@@ -226,6 +237,7 @@ priv fn dotted(one: str, other: str) -> str {
 @derive(std.Json, scope.Row)
 priv struct Row {
     id: str, title: Option<str>, state: Option<str>, due: Option<str>, at: Option<str>, about: Option<Led>,
+    applicant: Option<Led>, follow_up: Option<Led>,
 }
 
 @derive(std.Json, scope.Row)
@@ -248,18 +260,21 @@ priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails {
     )?
     let a = Asked { by, now: scope.moment(), open: scope.Records.kinds()?, marks }
     a.rests_on("mark")
-    // The task that came with a form is the same thing as the form.
+    // Fold in only the tasks the server keeps in step with these records.
+    // A task given to another person stays in their own inbox.
     let came: Vec<scope.Id> = []
     let items = submissions(mut a, mut came)?
-    for one in tasks(mut a)? { if !came.contains(one.id) { items.push(one.clone()) } }
     for one in a.rows(DEALS)? {
         let state = a.worded("deal", "stage", one.state)
         items.push(Item { about: named(one.about), state, late: true, ..of("deal", one)? })
     }
     for one in a.rows(APPLICATIONS)? {
         let state = a.worded("application", "stage", one.state)
-        items.push(Item { about: named(one.about), state, late: a.is_over(one.due), ..of("application", one)? })
+        if one.follow_up is .Some(task) { came.push(task.id) }
+        let title = applicant(named(one.applicant), said(one.title))
+        items.push(Item { title, about: named(one.about), state, late: a.is_over(one.due), ..of("application", one)? })
     }
+    for one in tasks(mut a)? { if !came.contains(one.id) { items.push(one.clone()) } }
     items.append_move(conversations(mut a)?)
     items.append_move(undone(a)?)
     items.append_move(unsorted(mut a)?)
@@ -273,6 +288,17 @@ priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails {
     let unread = items.filter({ one => !one.read && !one.dismissed && one.until.is_none() }).len()
     if a.changes_at(items) is .Some(moment) { a.rests.push("clock:$moment") }
     Contents { items, unread, missing: scope.once_each(a.missing), rests: scope.once_each(a.rests) }
+}
+
+/// A website application can be named "Name <address> · reason · form id".
+/// Neither a mail address nor an internal identifier identifies the applicant here.
+priv fn applicant(person: str, title: str) -> str {
+    for name in [person.clone(), title.clone()] {
+        let first = name.split("<")[0].split(" · ")[0].trim().clone()
+        if first.is_empty() || first.contains("@") || scope.words_of(first).any({ word => (try scope.Id.parse(word)).is_ok() }) { continue }
+        return first
+    }
+    ""
 }
 
 /// What stands in the row of a record, whatever its kind.
@@ -351,7 +377,7 @@ priv fn conversations(mut a: Asked) -> Vec<Item> needs { scope.Records } fails {
 @derive(std.Json, scope.Row)
 priv struct FormRow {
     id: str, sender: Option<str>, source: str, state: str, received: str, form: Option<Led>, task: Option<scope.Id>,
-    due: Option<str>, done: Option<str>, young: bool,
+    due: Option<str>, done: Option<str>, young: bool, message: Option<str>,
 }
 
 /// Nobody answers for a task or a form `x`: it is not there, or whoever had it has left.
@@ -365,6 +391,7 @@ priv fn nobodys(x: str) -> str {
 priv fn submissions(mut a: Asked, mut came: Vec<scope.Id>) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
     let .Some(kind) = a.shows("submission", "sender source state received form task") else { return [] }
     a.rests_on("form task member")
+    let message = if a.sees("submission", "message").is_some() { kind.field("message")?.at() } else { sql"NULL" }
     let mends = a.open.any({ one => one.name == "form" && one.may.contains("change") })
     let (me, away, minutes) = (scope.it(a.by.member), a.put_away("submission"), scope.moment_after(a.now, "-5 minutes"))
     let (no_task, no_form) = (sql.frag(nobodys("k")), sql.frag(nobodys("f")))
@@ -372,7 +399,7 @@ priv fn submissions(mut a: Asked, mut came: Vec<scope.Id>) -> Vec<Item> needs { 
     let ours = sql"(k.owner IS $me OR $no_task AND f.owner IS $me)"
     let lost = sql"$mends AND $no_task AND $no_form AND ($open OR t.state = 'new')"
     let rows: Vec<FormRow> = scope.known_unseen(MINE, sql"""
-        SELECT r.uid AS id, ${kind.field("sender")?.at()} AS sender, t.source, t.state, t.received,
+        SELECT r.uid AS id, ${kind.field("sender")?.at()} AS sender, t.source, t.state, t.received, substr($message, 1, 100) AS message,
           ${kind.field("form")?.told()} AS form, k.id AS task, k.due, k.state AS done,
           t.state = 'new' AND t.received >= $minutes AS young
         FROM submission_all t JOIN record r ON r.id = t.id LEFT JOIN task k ON k.id = t.task
@@ -386,13 +413,19 @@ priv fn submissions(mut a: Asked, mut came: Vec<scope.Id>) -> Vec<Item> needs { 
         if one.task is .Some(task) { came.push(task) }
         let (due, done): (Option<str>, str) = if tasks { (one.due.clone(), said(one.done)) } else { (.None, "") }
         items.push(Item {
-            about: if named(one.form).is_empty() { one.source.clone() } else { named(one.form) },
+            about: form_title(named(one.form), one.source, one.message),
             state: a.worded("submission", "state", .Some(one.state.clone())), at: .Some(one.received.clone()),
             due: due.clone(), late: one.state != "open" || a.is_over(due), facts: "${one.state} ${due ?? ""} $done",
-            ..item("submission", one.id, .Some((one.sender ?? one.source).clone()))?
+            ..item("submission", one.id, one.sender)?
         })
     }
     items
+}
+
+/// Only the public message can stand in for the name of a form.
+pub fn form_title(name: str, source: str, message: Option<str>) -> str {
+    if !name.trim().is_empty() && name != source && !source.ends_with(":$name") { return name.clone() }
+    scope.shortly(said(message).trim().split("\n")[0])
 }
 
 // ── Clicks ──
@@ -468,6 +501,9 @@ priv fn tasks(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.R
         }
         // Where the task says no company, it is the one that the person works at.
         if links.find_index({ link => link.kind == "company" }) is .Some(at) { works_at = said(links[at].name) }
+        if item.about.is_empty() && links.find_index({ link => link.kind == "application" }) is .Some(at) {
+            item.about = applicant("", said(links[at].name))
+        }
         item.about = dotted(item.about, works_at)
         items.push(item)
     }
@@ -479,13 +515,13 @@ priv fn whom(mut a: Asked, tasks: Vec<str>) -> Vec<About> needs { scope.Records 
     let .Some(link) = a.sees("about", "item target") else { return [] }
     let works_at = sql"NULL"
     if a.sees("person", "company") is .Some(person) { works_at = person.field("company")?.told() }
-    a.rests_on("company")
+    a.rests_on("company application")
     let target = link.field("target")?
     scope.known_unseen(SEEN, sql"""
         SELECT i.uid AS item, o.id, o.kind, ${sql.frag(target.called)} AS name,
           (SELECT $works_at FROM person t WHERE t.id = o.id) AS company
         FROM record i CROSS JOIN about l CROSS JOIN record o
-        WHERE i.uid IN ${scope.listed(tasks)} AND l.item = i.id AND o.id = l.target AND o.kind IN ('person', 'company')
+        WHERE i.uid IN ${scope.listed(tasks)} AND l.item = i.id AND o.id = l.target AND o.kind IN ('person', 'company', 'application')
           AND ${sql.frag(target.open)} ORDER BY l.id
         """)?
 }
