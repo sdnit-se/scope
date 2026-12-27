@@ -15,6 +15,12 @@ pub enum Step {
     Go(str),
     /// The keyboard goes to what has this `.Name`.
     Focus(str),
+    /// Written to a field of a record, wherever that is shown: the value and how it shows until the server has it, both as JSON, and what was seen there before.
+    Write { kind: str, id: str, field: str, value: str, shown: str, from: str },
+    /// What is open on the page: a field that is written in, a menu, a calendar. There is one at a time, and nothing shuts it. `text` is what it begins with.
+    Open { what: str, text: str },
+    /// Into the clipboard.
+    Copy(str),
     /// Takes back what was done last.
     Undo,
     /// `en` or `sv`, from now on in this browser.
@@ -26,6 +32,11 @@ pub struct Act { pub steps: Vec<Step> = [] }
 pub fn say<M: std.Json>(what: M) -> Act { Act { steps: [.Say(std.json.encode(what))] } }
 pub fn go(to: str) -> Act { Act { steps: [.Go(to.clone())] } }
 pub fn focus(name: str) -> Act { Act { steps: [.Focus(name.clone())] } }
+pub fn opens(what: str, text: str = "") -> Act { Act { steps: [.Open { what: what.clone(), text: text.clone() }] } }
+pub fn shuts() -> Act { opens("") }
+pub fn copies(text: str) -> Act { Act { steps: [.Copy(text.clone())] } }
+/// The value is `TYPED` until `with_value` says which.
+pub fn writes(kind: str, id: str, field: str, from: str) -> Act { Act { steps: [.Write { kind: kind.clone(), id: id.clone(), field: field.clone(), value: std.json.encode(TYPED), shown: std.json.encode(TYPED), from: from.clone() }] } }
 pub fn nothing() -> Act { Act {} }
 pub fn Act.and(move a: Act, move b: Act) -> Act {
     a.steps.append_move(move b.steps)
@@ -35,13 +46,22 @@ pub fn Act.is_nothing(a: Act) -> bool { a.steps.is_empty() }
 
 /// The same with this in the place of `TYPED`.
 pub fn Act.with(a: Act, text: str) -> Act {
-    let (hole, put) = (std.json.encode(TYPED), std.json.encode(text))
+    let put = std.json.encode(text)
+    a.with_value(put, put)
+}
+
+/// The same with a value of any sort in the place of `TYPED`, as JSON. A link is sent by its id and shown with its name, so the two may differ.
+pub fn Act.with_value(a: Act, put: str, shown: str) -> Act {
+    let hole = std.json.encode(TYPED)
+    let text = std.json.decode<str>(put) ?? put
     let steps: Vec<Step> = []
     for one in a.steps {
         steps.push(match one {
             .Say(what) => .Say(what.replace(hole, put)),
             .Tell { slot, what } => .Tell { slot, what: what.replace(hole, put) },
             .Own { slot, value } => .Own { slot, value: value.replace(hole, put) },
+            .Write { kind, id, field, value, from, .. } => .Write { kind: kind.clone(), id: id.clone(), field: field.clone(), value: value.replace(hole, put), shown: shown.clone(), from: from.clone() },
+            .Open { what, text: first } => .Open { what: what.clone(), text: first.replace(TYPED, text) },
             .Go(to) => .Go(to.replace(encoded(TYPED), encoded(text))),
             other => other.clone(),
         })

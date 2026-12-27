@@ -3,7 +3,7 @@ import { hands } from './hands.ts'
 
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string }
+  | { do: 'Focus'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number }
 interface Program {
@@ -72,7 +72,9 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   }
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
-const does = (text: string) => {
+let changing = false
+const does = (text: string) => { changing = true; try { changes(text) } finally { changing = false } }
+const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = []
   if (css) sheet.append(css)
@@ -92,7 +94,7 @@ const does = (text: string) => {
     else { away(nodes.get(dom)!); i += 2 }
   }
   for (const one of opened) if (one.isConnected) shows(one)
-  for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement) one.select() }
+  for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
   for (const one of then) errand(one)
   clearTimeout(clock)
   if (wake >= 0) clock = setTimeout(() => tell({ what: 'tick' }), Math.min(wake, 2_000_000_000))
@@ -136,6 +138,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Focus') (nodes.get(one.node) as HTMLElement | undefined)?.focus()
   else if (one.do === 'Scroll') (nodes.get(one.node) as HTMLElement).scrollTop = one.top
   else if (one.do === 'Keep') localStorage.setItem(kept + one.name, one.value)
+  else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
   else { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; void words(one.is).then((text) => tell({ what: 'words', key: one.is }, encoder.encode(text))) }
 }
 
@@ -150,6 +153,8 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
   return undefined
 }
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
+  // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
+  if (changing) return false
   const node = near(event.target, what, key)
   if (node && (what === 'press' || what === 'menu' || what === 'enter')) {
     // A list hears it for its rows, and is told which of them it was.
@@ -196,14 +201,18 @@ root.addEventListener('touchstart', (event) => {
 root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
+const in_field = (event: Event) => (event.target as Element).matches('input,textarea,select')
+root.addEventListener('paste', (event) => { const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'keys', { text }, 'Letter')) event.preventDefault() })
 root.addEventListener('keydown', (event) => {
   if (event.isComposing) return
   const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
   // Escape closes what lies on top first, which the browser does, and Enter on a button in a row is the button's.
   if (key === 'Escape' && document.querySelector(':popover-open')) return
-  if (near(event.target, 'keys', key)?.dataset.list !== undefined && (event.target as Element).matches('input,textarea,select')) return
+  if (near(event.target, 'keys', key)?.dataset.list !== undefined && in_field(event)) return
   if ((key === 'Enter' || key === 'Space') && (event.target as Element).matches('button,a[href]') && near(event.target, 'keys', key) !== event.target) return
-  if (hears_it(event, 'keys', { text: typed(event) }, key)) event.preventDefault()
+  if (hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
+  // A letter on something that can be written in begins it, and so does what is pasted there.
+  if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !in_field(event) && hears_it(event, 'keys', { text: event.key }, 'Letter')) event.preventDefault()
 })
 let scrolls = new Set<HTMLElement>()
 const measured = (node: HTMLElement) => tell({ what: 'scroll', node: numbers.get(node)!, top: node.scrollTop, high: node.clientHeight })

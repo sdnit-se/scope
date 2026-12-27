@@ -24,7 +24,7 @@ pub enum Set {
     Enter(Act), Leave(Act),
     /// A right click, a long press and the menu key alike.
     Menu(Act),
-    /// Keys, such as `Enter Mod+Enter ArrowDown`. The browser does nothing of its own with them.
+    /// Keys, such as `Enter Mod+Enter ArrowDown`. The browser does nothing of its own with them. `Letter` is any letter where nothing is written in, and what is pasted there: that is `TYPED`.
     Keys(str, Act),
     /// Shown over the page beside what stands before it, until somebody presses elsewhere or on Escape. Then this is done.
     Popup(Act),
@@ -43,8 +43,8 @@ pub enum Set {
     /// The row with this number among `v.many`, and its key. Its look has `.Over(.Top)` and `.High(.Row)`. What the list around it hears of a press or a menu in it has the key for `TYPED`, and of
     /// the keyboard coming to it the number.
     At(u64, str),
-    /// The keyboard goes there when it comes, and all its text is marked.
-    First,
+    /// The keyboard goes there when it comes, and all its text is marked, or with `Last` the caret stands after it.
+    First, Last,
 }
 
 /// Among those of the same list, by pointer, finger (held a while) and Alt with an arrow. `TYPED` becomes the key of the one that it is put before, or nothing for last.
@@ -81,6 +81,11 @@ pub struct View {
     pub deeds: Vec<Deed> = [],
     pub slots: Map<u64, Slot> = Map.new(),
     pub tongue: Tongue = Tongue {},
+    /// What is open on the page, and the text that it was opened with.
+    pub open: str = "", pub open_text: str = "",
+    /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
+    pub kinds: Vec<scope.Kind> = [], pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub hears_turn: u64 = 0,
+    pub me: scope.Me = nobody(),
     /// How high a row is: 36 pixels, and 44 for a finger.
     pub row: u64 = 36,
     /// The looks that the browser has, and those that it has to get.
@@ -99,6 +104,26 @@ pub struct View {
     pub hole: u32 = NONE,
     priv at: u32 = NONE,
     priv counts: Vec<(u64, u64)> = [],
+}
+
+fn nobody() -> scope.Me { scope.Me { member: .None, via: .None, roles: [], zone: "" } }
+pub fn View.kind(v: View, name: str) -> Option<view scope.Kind> { kind_of(v.kinds, name) }
+/// Why a value of a record was not taken, if one was not.
+pub fn View.why(v: View, id: str, field: str) -> Option<view Wrong> {
+    for i in 0..v.wrong.len() { if v.wrong[i].id == id && v.wrong[i].field == field { return v.wrong.get_view(i) } }
+    .None
+}
+/// A part asks for itself, as a picker does for those that one can pick, and is drawn again when the answer comes. Until then it has the answer to what it asked before. The first one is
+/// `true` while it waits.
+pub fn View.looks<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (bool, Option<T>) {
+    let ask = step(name, input)
+    let before = v.own("asked", ask.clone())
+    let (waits, now) = looked<T>(mut v.answers, ask, v.hears_turn)
+    if now is .Some(_) {
+        v.slots.insert(before.slot, Slot { value: std.json.encode(ask), turn: v.turn })
+        return (waits, now)
+    }
+    (true, if before.now == ask { .None } else { looked<T>(mut v.answers, before.now, v.hears_turn).1 })
 }
 
 @overflow(wrap)
@@ -298,6 +323,7 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
             v.tree.nodes[node].reuses = true
         },
         .First => { if !v.still { v.attr("autofocus", "") } },
+        .Last => { if !v.still { v.attr("autofocus", "end") } },
     }
 }
 
