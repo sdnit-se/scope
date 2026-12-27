@@ -12,6 +12,8 @@ pub struct Valued {
     pub place: Place = .Fact,
     /// Colleagues by their letters alone.
     pub short: bool = false,
+    /// It is their own, and theirs to change whatever their role may do.
+    pub mine: bool = false,
 }
 
 const VALUE: web.Look = web.look("value", [
@@ -44,7 +46,7 @@ fn Change.puts(c: Change, put: str, shown: str) -> web.Act { c.writes.with_value
 
 pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: Valued = Valued {}) {
     // What a record is called by is never emptied, or it would be nameless wherever something leads to it.
-    let (names, changes) = if v.kind(kind) is .Some(k) { (k.label == of.name, k.may.contains("change")) } else { (false, true) }
+    let (names, changes) = if v.kind(kind) is .Some(k) { (k.label == of.name, k.may.contains("change") || more.mine) } else { (false, true) }
     // The same value may stand in a row and in the record beside it, and is written in one of them.
     let (now, what, how) = (r.field(of.name), "${r.id} ${of.name}${if more.place == .Cell { " cell" } else { "" }}", way(of))
     let called = if more.place == .Cell && !v.cell.is_empty() { v.cell.clone() } else { "value $what" }
@@ -74,7 +76,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
         if has { .Keys("Enter Space F2", does.clone()) } else { .None }, if has { .Keys("Letter", begins) } else { .None }, if has { .Keys("Mod+c", web.copies(text)) } else { .None },
         // One that was refused is let be by the same key.
-        if !has || !may { .None } else if c.wrong.is_some() { .Keys("Delete Backspace Escape", web.lets_be(r.id, f.name)) } else if !f.needed && now != "null" { .Keys("Delete Backspace", c.writes.with_value("null", "null")) } else { .None },
+        if !has || !may { .None } else if c.wrong.is_some() { .Keys("Delete Backspace Escape", web.lets_be(r.id, f.name)) } else if !f.needed && now != "null" && !(f.holds is .Secret) { .Keys("Delete Backspace", c.writes.with_value("null", "null")) } else { .None },
     ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more.place, may) } else { shows(mut v, f, now, more.short) } }
     if !open { return }
     let words = web.Words { key: f.words.clone() }
@@ -293,13 +295,13 @@ fn types(mut v: web.View, f: scope.Field, c: Change, id: str, place: Place, less
         let let_be = web.lets_be(id, f.name).and(c.done.clone())
         let taken = read(f, text.now, c.now)
         let saves = match taken {
-            .Is(put) => if put == c.now { let_be.clone() } else { c.puts(put, if f.holds is .Secret { "true" } else { put.clone() }) },
+            .Is(put) => if put == c.now || f.holds is .Secret && put == "null" { let_be.clone() } else { c.puts(put, if f.holds is .Secret { "true" } else { put.clone() }) },
             .Not(why) => sorry.set(v.tongue.says(why)),
         }
         // By leaving nothing is written over that has not been seen: the server says no when it is another one than somebody began with.
         let leaves = match taken {
             _ if text.now == first && v.open_text.is_empty() => web.shuts(),
-            .Is(put) => if put == from.now { web.shuts() } else { (if f.holds is .Secret { c.writes.clone() } else { c.from(from.now) }).with_value(put, if f.holds is .Secret { "true" } else { put.clone() }).and(web.shuts()) },
+            .Is(put) => if put == from.now || f.holds is .Secret && put == "null" { web.shuts() } else { (if f.holds is .Secret { c.writes.clone() } else { c.from(from.now) }).with_value(put, if f.holds is .Secret { "true" } else { put.clone() }).and(web.shuts()) },
             .Not(why) => web.stands_wrong(id, f.name, std.json.encode(text.now), v.tongue.says(why)).and(web.shuts()),
         }
         v.el("div", web.PLAIN, [.Leave(leaves)]) { v =>
