@@ -22,7 +22,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.field("origin", "HubSpot ID", .Text, program: true)
     b.field("origin_owner", "HubSpot owner", .Text, program: true)
 
-    b.kind("note", "Notes", single: "Note", label: "title", whose: "about")
+    b.kind("note", "Notes", single: "Note", label: "title", whose: "about", found_when: "said")
     b.field("heading", "Title somebody wrote", .Text, searched: true)
     b.field("body", "Body", .Prose, searched: true, beside: "text")
     b.field("blocks", "Text as the editor keeps it", .Prose, beside: "text")
@@ -37,6 +37,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
 
     b.reads("timeline", "What has happened with a record: who, when, from what to what, and what was linked to it and taken off.", timeline)?
 
+    b.once(KEEP_WRITTEN, "notes.recover", job: true)
+    b.writes("notes.recover", "Gives a sort to old logs somebody wrote in before the search changed.", recovered, open: .Inside)?
     b.index("note", "happened", "the latest notes, and those of a month")
     b.view("dated", DATED, "What each link leads to, and when that happened. A mail that never left did not happen.")
     b.rule("a-link-needs-the-right-to-change", ["about"], [], may_be_linked)?
@@ -44,6 +46,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.rule("recruitment-stays-off-accounts", ["about", "person", "deal", "application"], ["item", "target", "trashed_at", "candidate", "known_as", "sort", "person"], off_the_accounts)?
     b.rule("done-when-it-is-ticked", ["task"], ["state"], ticked)?
     b.rule("a-note-is-called-by-its-title-or-its-first-line", ["note"], ["heading", "body"], titled, checks: true, keeps: true)?
+    b.rule("a-log-somebody-writes-in-becomes-a-note", ["note"], ["heading", "body"], written_in)?
+    b.rule("a-note-from-elsewhere-keeps-a-sort", ["note"], ["sort"], sort_cleared)?
     b.rule("the-editor-starts-from-the-text", ["note", "task"], ["body"], written_as_text)?
 }
 
@@ -222,6 +226,55 @@ priv fn ticked(tasks: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
         if done != (task.before("state") == "done") { changes.push(scope.Change.to("task", task.record, [scope.to("finished_at", if done { now } else { "" })])) }
     }
     let _ = scope.Records.put(changes)?
+}
+
+/// Keep the old id for the import. Giving it a sort lets the timeline and the search agree, also after undo.
+priv fn written_in(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    if scope.Records.by().member.is_some() { as_notes(lines.filter { line => !line.is_new() && line.rule.is_none() })? }
+}
+
+priv fn sort_cleared(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    as_notes(lines.filter { line => !line.before("sort").is_empty() && line.value("sort").is_empty() })?
+}
+
+priv fn as_notes(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    if lines.is_empty() { return }
+    let logs = scope.known<scope.One>(sql"SELECT id FROM note_all t WHERE id IN ${ids(lines)} AND NOT ${sql.frag(by_somebody("t"))}")?
+    let _ = scope.Records.put([scope.Change.to("note", one.id, [scope.to("sort", "note")]) for one in logs])?
+}
+
+priv const KEEP_WRITTEN: str = "keep what somebody wrote in a log"
+priv const LOOK_THROUGH: u64 = 200
+priv const GIVE_SORT: u64 = 5
+
+@derive(Copy, std.Json, scope.Ts)
+priv struct CheckNotes { after: u64 = 0 }
+
+@derive(Copy, std.Json, scope.Row)
+priv struct CheckedNote { nr: u64, edited: Option<scope.Id> }
+
+/// The old editor left no sort. Even when a field was empty, its key stands in the line that changed it.
+/// Bound both the notes looked at and the ones written, with their history and what follows from them.
+priv fn recovered(ask: CheckNotes) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    scope.Records.acting(KEEP_WRITTEN)?
+    let some = scope.known<CheckedNote>(sql"""
+        SELECT t.id AS nr, CASE WHEN NOT ${sql.frag(by_somebody("t"))} AND EXISTS (
+          SELECT 1 FROM change c JOIN act a ON a.id = c.act WHERE c.record = t.id AND a.by IS NOT NULL AND a.why IS NULL
+            AND (json_type(c.was, '$$.heading') IS NOT NULL OR json_type(c.was, '$$.body') IS NOT NULL)
+        ) THEN t.id END AS edited FROM note_all t WHERE t.id > ${ask.after} ORDER BY t.id LIMIT $LOOK_THROUGH
+        """)?
+    let changes: Vec<scope.Change> = []
+    let after = ask.after
+    for one in some {
+        after = one.nr
+        if one.edited is .Some(id) { changes.push(scope.Change.to("note", id, [scope.to("sort", "note")])) }
+        if changes.len() == GIVE_SORT { break }
+    }
+    let _ = scope.Records.put(changes)?
+    if changes.len() == GIVE_SORT || some.len() == LOOK_THROUGH {
+        scope.later("notes.recover", CheckNotes { after }, "notes.recover $after")?
+    } else { scope.tidy_search("note")? }
+    scope.Nothing {}
 }
 
 /// Whoever writes only the text, such as an agent, replaces what the editor kept.
