@@ -2,9 +2,10 @@
 // and the card that will follow this one. Nothing is reordered until Blood has heard it.
 type Zone = { list: string; key: string; columns: number }
 const zoneOf = (node: HTMLElement) => JSON.parse(node.dataset.zone!) as Zone
+/** The nearest one of this list. One of another list may lie in it, as the columns of a letter lie in its sections. */
 const zoneAt = (node: Element | null, list: string) => {
-  const zone = node?.closest<HTMLElement>('[data-zone]')
-  return zone && zoneOf(zone).list === list ? zone : undefined
+  for (let zone = node?.closest<HTMLElement>('[data-zone]'); zone; zone = zone.parentElement?.closest<HTMLElement>('[data-zone]')) if (zoneOf(zone).list === list) return zone
+  return undefined
 }
 const cards = (zone: HTMLElement, name: string) => [...zone.querySelectorAll<HTMLElement>(`[data-rides^="${CSS.escape(name)} "]`)].filter(e => zoneAt(e, name) === zone)
 const position = (zone: HTMLElement, before?: HTMLElement) => {
