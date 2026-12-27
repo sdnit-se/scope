@@ -153,11 +153,19 @@ fn offers_row(v: web.View, kind: str, r: web.Record, head: Option<web.Words>) ->
     let about = if (try std.json.decode<web.Link>(beside)).ok() is .Some(to) { web.or_empty(to.name) } else { (try std.json.decode<str>(beside)).ok() ?? "" }
     .Some(thing_of(v, web.Link { id: scope.Id.parse(r.id) catch { std.Malformed { .. } => return .None }, name: .Some(name), kind: .Some(kind.clone()) }, about, (try std.json.decode<web.Link>(r.field("logo"))).ok(), head))
 }
-fn says_so(v: web.View, one: web.Words, sought: Vec<str>) -> bool { let said = " ${plainly(v.tongue.says(one))}"; sought.all({ word => said.contains(" $word") }) }
+/// `more` is what it was called in the screens before these. It counts from three letters on, since nobody means all of that by one.
+fn says_so(v: web.View, one: web.Words, sought: Vec<str>, more: str = "") -> bool {
+    let said = " ${plainly(v.tongue.says(one))}"
+    if sought.all({ word => said.contains(" $word") }) { return true }
+    if more.is_empty() || sought.fold(0u64, { n, word => n + word.len() }) < 3 { return false }
+    let all = "$said ${plainly(more)}"
+    sought.all({ word => all.contains(" $word") })
+}
 
 fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>) -> (bool, Vec<Offer>) {
     let sought = wanted(words)
     if of is .Some(to) { let name = web.or_empty(to.name); return (false, [one.clone() for one in offers_on(mut v, to, t"$name", true) if says_so(v, one.item.words, sought)]) }
+    let old = part.before()
     let lately = [one.id for one in part.lately(mut v)]
     let (out, waits, held): (Vec<Offer>, bool, Vec<u64>) = ([], false, s.finds(words, lately))
     if sought.is_empty() { out = s.recent(mut v) }
@@ -169,19 +177,19 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>) -> (bool, 
         let to = web.Link { id, kind: .Some(v.about.kind.clone()) }
         if whole(mut v, to) is .Some(r) && v.kind(v.about.kind) is .Some(k) {
             let name = (try std.json.decode<str>(r.field(k.label))).ok() ?? ""
-            let some = [one.clone() for one in offers_on(mut v, to, t"$name", false) if says_so(v, one.item.words, sought)]
+            let some = [one.clone() for one in offers_on(mut v, to, t"$name", false) if says_so(v, one.item.words, sought, part.was_done(old, one.item.words))]
             if !some.is_empty() { some[0].head = .Some(t"$name") }
             out.append_move(some)
         }
     } else if v.about.ids.len() > 1 && v.kind(v.about.kind) is .Some(k) {
         let ids = v.about.ids.clone()
         let n = ids.len()
-        for one in part.can(k.to_owned(), part.On { r: web.Record { id: ids[0].clone(), raw: "{}" }, ids, opens: "", leaves: v.about.leaves.clone() }) { if says_so(v, one.words, sought) { out.push(Offer { item: one.clone(), head: .Some(t"$n picked") }) } }
+        for one in part.can(k.to_owned(), part.On { r: web.Record { id: ids[0].clone(), raw: "{}" }, ids, opens: "", leaves: v.about.leaves.clone() }) { if says_so(v, one.words, sought, part.was_done(old, one.words)) { out.push(Offer { item: one.clone(), head: .Some(t"$n picked") }) } }
     }
     // Where the places stand beside it already they are not told once more.
-    if sought.is_empty() { makes(v, mut out, words, sought, true); if v.narrow { goes(v, mut out, sought) }; return (false, out) }
+    if sought.is_empty() { makes(v, mut out, words, sought, true); if v.narrow { goes(v, mut out, words, old) }; return (false, out) }
     // A place that is called so goes before anything new, or whoever writes "deals" would make a customer of that name.
-    goes(v, mut out, sought)
+    goes(v, mut out, words, old)
     makes(v, mut out, words, sought, false)
     // What the server finds stands below all that is known here, since it also gives what is only nearly called that: whoever writes "deals" and presses Enter means the place, whether or not the
     // answer has come, and nothing moves under a finger when it does. What it found for the letters before stays only if it still fits.
@@ -194,22 +202,43 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>) -> (bool, 
         more += 1
         out.push(thing_of(v, web.Link { id: hit.id, name: .Some(hit.name.clone()), kind: .Some(hit.kind.clone()) }, "", .None, if more == 1 && above > 0 { .Some(t"Also found") } else { .None }))
     } }
+    if out.is_empty() { not_yet(v, mut out, words, old) }
     if out.is_empty() && !waits { makes(v, mut out, words, sought, true) }
     (waits, out)
 }
-fn goes(v: web.View, mut out: Vec<Offer>, sought: Vec<str>) {
-    let first = out.len()
-    for (page, name, sign) in part.places(v) { if says_so(v, name, sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: name.clone(), sign, act: web.go("/$page") } }) } }
-    if says_so(v, t"Settings", sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: t"Settings", sign: .Settings, act: web.go("/settings") } }) }
+fn goes(v: web.View, mut out: Vec<Offer>, words: str, old: Vec<part.Before>) {
+    let (first, sought, seen): (u64, Vec<str>, Vec<str>) = (out.len(), wanted(part.gone_to(words)), [])
+    let all: Vec<(str, web.Words, part.Sign)> = [("/${one.0}", one.1.clone(), one.2) for one in part.places(v)]
+    all.push(("/settings", t"Settings", .Settings))
+    // What has no place at the side was found by its name before, and is so here.
+    for one in part.KINDS_BEFORE { if !all.any({ it => it.0 == one.2 }) { if v.kind(one.0) is .Some(k) { all.push((one.2.clone(), web.Words { key: k.words.clone() }, part.sign_of(one.0))) } } }
+    for one in old { if one.now is .Goes(to) { if !all.any({ it => it.0 == to }) && opens_for(v, to) { all.push((to.clone(), one.was.clone(), if to.starts_with("/settings") { .Settings } else { .Link })) } } }
+    for (to, name, sign) in all {
+        // Nobody who has written nothing yet is given all of it.
+        if sought.is_empty() && !part.places(v).any({ one => "/${one.0}" == to }) && to != "/settings" || !says_so(v, name, sought, part.was_called(old, to)) || seen.contains(to) { continue }
+        seen.push(to.clone())
+        out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: name.clone(), sign, act: web.go(to) } })
+    }
     if says_so(v, t"Keys", sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
+}
+/// Whether a setting, or the list of a kind, is there for whoever sits here.
+fn opens_for(v: web.View, to: str) -> bool {
+    let path = to.split("?")[0].clone()
+    for group in part.settings() { for one in group.all { if one.to == path { return part.may(v, one.needs) } } }
+    !(path is "/member" | "/news" | "/form" | "/list") || v.kind(path[1..].clone()).is_some()
+}
+/// A command that there was and that has nothing here yet says so by its name, so that nobody is left to guess.
+fn not_yet(v: web.View, mut out: Vec<Offer>, words: str, old: Vec<part.Before>) {
+    let sought = wanted(part.gone_to(words))
+    for one in old { if one.now is .Not(says) && out.len() < AS_MANY && says_so(v, one.was, sought, one.sv) { out.push(Offer { waits: true, about: v.tongue.says(says), item: part.Item { words: one.was.clone(), act: web.nothing(), sign: .Warning } }) } }
 }
 /// Something new, when the words say which. When they say nothing that is known they may be what it is to be called. Nothing is made from here: the form opens, with that name in it, and somebody
 /// has to save it.
 fn makes(v: web.View, mut out: Vec<Offer>, words: str, sought: Vec<str>, named: bool) {
     let (first, name) = (out.len(), words.trim().clone())
-    for (kind, new, sign) in [("company", t"New customer", part.Sign.Customers), ("person", t"New person", .People), ("deal", t"New deal", .Deals), ("task", t"New task", .Tasks)] {
+    for (kind, new, sign) in [("company", t"New customer", part.Sign.Customers), ("person", t"New person", .People), ("deal", t"New deal", .Deals), ("task", t"New task", .Tasks), ("opening", t"New job", .Recruitment), ("list", t"New mailing list", .List)] {
         let (may, label): (bool, str) = if v.kind(kind) is .Some(k) { (k.may.contains("make"), k.label.clone()) } else { (false, "") }
-        let called = says_so(v, new, sought)
+        let called = says_so(v, new, sought, part.was_made(kind))
         if !may || !called && !named { continue }
         let field = scope.Field { needed: true, ..scope.Field.plain("name", label, .Text) }
         out.push(Offer { about: if called { "" } else { name.clone() }, head: if out.len() == first && called { .Some(t"Make") } else { .None }, guess: if called { "" } else { name.clone() }, item: part.Item { words: new.clone(), sign, act: web.nothing(), body: .Value { field, now: "null", writes: web.does(part.Do.Make { kind: kind.clone(), name: web.TYPED }) } } })
