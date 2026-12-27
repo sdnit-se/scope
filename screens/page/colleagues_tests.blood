@@ -73,6 +73,22 @@ test "many are invited at once, and what was written is there again when it is r
     assert p.shows("eva@aspvik.example is a colleague already.") && p.holds("Their e-mail addresses, one or many").contains("per@aspvik.example")
 }
 
+test "the role that was picked stays with the addresses while somebody looks at something else" {
+    let p = staff_at("/colleagues/new")
+    p.types("Their e-mail addresses, one or many", "per@aspvik.example, kaj@aspvik.example")
+    p.press("Administrator Send mail to many customers")
+    p.press("Close")
+    p.press("Invite")
+    assert p.holds("Their e-mail addresses, one or many") == "per@aspvik.example, kaj@aspvik.example"
+    p.press("Invite 2")
+    assert std.text.join([one.clone() for one in p.sent if one.contains("\"do\":\"change\"")], "").contains("\"email\":\"per@aspvik.example\",\"role\":\"admin\"")
+    p.settles()
+    // The next ones begin anew.
+    p.types("Their e-mail addresses, one or many", "eva@aspvik.example, bo@aspvik.example")
+    p.press("Invite 2")
+    assert last_of(p).contains("\"email\":\"bo@aspvik.example\",\"role\":\"seller\"")
+}
+
 test "a role is changed kind by kind, and seeing comes and goes with the rest" {
     let p = staff_at("/roles/$ROLE")
     assert p.shows("Companies Only see")
