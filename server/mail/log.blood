@@ -448,18 +448,18 @@ pub fn HasAnswer.said(b: HasAnswer) -> str needs { scope.Records } {
     "$who answered this ${day}at ${there[11..16]}."
 }
 
-/// Who has answered the mail in a note already, or nothing: from here, or from their own Gmail when that mail is kept.
-priv fn answered_by(note: scope.Id) -> str needs { scope.Records } fails { scope.Refusal } {
+/// Who has answered the mail in a note already: from here, or from their own Gmail when that mail is kept. When nobody knows when the mail came, any answer counts.
+priv fn answered_by(note: scope.Id) -> Option<HasAnswer> needs { scope.Records } fails { scope.Refusal } {
     let found: Vec<HasAnswer> = scope.known_unseen("Whoever would answer a mail hears that it has an answer, and nothing of what that says.", sql"""
-        SELECT x.id, iif(x.went IS NULL, x.sender, coalesce((SELECT name FROM record WHERE id = m.by), m.via, '')) AS who,
-          iif(x.went IS NULL, EXISTS (SELECT 1 FROM member_all e WHERE e.id = ${me()} AND lower(e.email) = lower(x.sender)), m.by IS ${me()}) AS mine,
+        SELECT x.id, iif(x.went IS NULL, coalesce(x.sender, ''), coalesce((SELECT name FROM record WHERE id = m.by), m.via, '')) AS who,
+          iif(x.went IS NULL, EXISTS (SELECT 1 FROM member_all e WHERE e.id = ${me()} AND lower(e.email) = lower(x.sender)), coalesce(m.by = ${me()}, false)) AS mine,
           coalesce(x.mailed_at, m.at) AS at
         ${sql.frag(SENT)} JOIN note_mail y ON y.id = $note AND y.direction = 'received' AND x.id <> y.id
         WHERE x.thread_id = coalesce(y.thread_id, y.message_id) AND x.direction = 'sent' AND x.went IS NOT 'not_sent' AND n.trashed = 0
-          AND coalesce(x.mailed_at, m.at) > y.mailed_at
+          AND (y.mailed_at IS NULL OR coalesce(x.mailed_at, m.at) > y.mailed_at)
         ORDER BY 4 DESC LIMIT 1
         """)?
-    if found.is_empty() { "" } else { found[0].said() }
+    found.get_cloned(0)
 }
 
 /// The links that a note still lacks to the records that were chosen.
