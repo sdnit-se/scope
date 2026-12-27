@@ -15,8 +15,8 @@ fn one_of<T: std.Copy>(word: str, among: [(str, T)]) -> Option<T> {
 }
 
 /// `2027-01-08`, `8 jan`, `8 jan 2027`, `8/1`, `fri`, `fri 8`, `8`, `today`, `tomorrow`, `+3`, `+2w` and `+1m`. A weekday and a number alone are the next one there is, and a day without a year is
-/// the one that is nearest.
-pub fn day_said(text: str, today: std.time.Date) -> Option<std.time.Date> {
+/// the one that is nearest, or with `ahead` the next one.
+pub fn day_said(text: str, today: std.time.Date, ahead: bool = false) -> Option<std.time.Date> {
     let low = text.trim().lower()
     if (try std.time.parse_date(low)).ok() is .Some(day) { return .Some(day) }
     match low { "today" | "idag" | "i dag" => return .Some(today), "tomorrow" | "imorgon" | "i morgon" => return .Some(after(today, 1)), "yesterday" | "igår" | "i går" => return .Some(after(today, -1)), _ => () }
@@ -46,7 +46,7 @@ pub fn day_said(text: str, today: std.time.Date) -> Option<std.time.Date> {
     if numbers.len() > more { return dated((if numbers[more] < 100 { 2_000 + numbers[more] } else { numbers[more] }).to_i64(), m, day) }
     let nearest: Option<std.time.Date> = .None
     for year in [today.year.to_i64() - 1, today.year.to_i64(), today.year.to_i64() + 1] {
-        if dated(year, m, day) is .Some(one) && (nearest.is_none() || apart(one, today) < apart(nearest ?? one, today)) { nearest = .Some(one) }
+        if dated(year, m, day) is .Some(one) && !(ahead && apart_from(one, today) < 0) && (nearest.is_none() || apart(one, today) < apart(nearest ?? one, today)) { nearest = .Some(one) }
     }
     nearest
 }
@@ -54,6 +54,7 @@ fn dated(year: i64, month: u64, day: u64) -> Option<std.time.Date> {
     if month == 0 || month > 12 || year < 1_900 || year > 2_200 { return .None }
     (try std.time.parse_date("$year-${if month < 10 { "0" } else { "" }}$month-${if day < 10 { "0" } else { "" }}$day")).ok()
 }
+fn apart_from(a: std.time.Date, b: std.time.Date) -> i64 { std.time.days_from_civil(a) - std.time.days_from_civil(b) }
 fn apart(a: std.time.Date, b: std.time.Date) -> i64 { let days = std.time.days_from_civil(a) - std.time.days_from_civil(b); if days < 0 { 0 - days } else { days } }
 
 /// `8`, `8.30`, `08:30` and `830`, as minutes from midnight.

@@ -69,3 +69,24 @@ test "without invoices nothing is said of them, and who sees no notes hears of n
         }
     }
 }
+
+test "the last day that somebody writes says who ends soon, who has left, and never more than the books bear out" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (soon, later, past) = (day_before("+20 days")?, day_before("+5 months")?, day_before("-40 days")?)
+            let all = [a_customer(name) for name in ["Later", "Over", "Soon", "Still"]]
+            wrote(sven, all)?
+            let works = [works_at(one, "Ada", "ongoing") for one in all]
+            let _ = as_scope(works)?
+            assert stands_to(sven)? == "Later out_of_touch, Over out_of_touch, Soon out_of_touch, Still out_of_touch"
+            // Whoever sells writes the day, though all else of an assignment comes from the books.
+            for (i, day) in [(0u64, later), (1u64, past.clone()), (2u64, soon.clone()), (3u64, past.clone())] { wrote(sven, [Change.to("assignment", works[i].id ?? new_id(), [to("until", day)])])? }
+            let _ = as_scope([Change.to("assignment", works[1].id ?? new_id(), [to("last", past)]), Change.to("assignment", works[3].id ?? new_id(), [to("last", Db.ask(sql"SELECT date(:today, 'start of month')")?)])])?
+            assert stands_to(sven)? == "Later out_of_touch, Over quiet, Soon ending, Still ending"
+            let said = tried(sven, "customers.standing", Nothing {})?
+            for n in 0..4 { if at(said, "customers.$n.stands") == "quiet" { assert at(said, "customers.$n.placed.*.name") == "" } }
+            assert at(said, "customers.*.placed.*.until").contains(soon)
+        }
+    }
+}
