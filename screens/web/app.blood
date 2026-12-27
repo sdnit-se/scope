@@ -230,7 +230,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.past.len() > 0 { let last = a.d.past[a.d.past.len() - 1].clone(); a.d.takes_back(last) } },
             .TakeBack(call) => a.d.takes_back(call),
-            .Sends { slot, empty } => a.lends_out(slot, empty),
+            .Sends { slot, empty, along } => a.lends_out(slot, empty, along),
         }
     }
     let more = std.mem.take(mut a.d.steps)
@@ -240,7 +240,8 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
 priv fn App.puts(mut a: App, slot: u64, value: str) {
     let s = a.v.slots.lookup(slot) ?? Slot { value: "" }
     s.value = value.clone()
-    s.sorry = ""
+    // Why something came back stands there until it is sent again or thrown away, since whoever writes just then would never see it.
+    if value == "\"\"" { s.sorry = "" }
     s.turn = a.v.turn
     a.keeps(slot, s)
 }
@@ -249,12 +250,14 @@ priv fn App.keeps(mut a: App, slot: u64, move s: Slot) {
     a.v.slots.insert(slot, s)
 }
 /// What stands there goes with the call that has just been made. When none was, it stays.
-priv fn App.lends_out(mut a: App, slot: u64, empty: str) {
+priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool) {
     let call: str = ""
     for f in a.d.flights { if f.turn == a.d.turn && f.asks.is_empty() { call = f.id.clone() } }
     let .Some(s) = a.v.slots.lookup(slot) else { return }
+    // It may come back when nothing of the part is left, and then stands nowhere unless this browser keeps it.
+    assert !a.v.strict || !s.kept.is_empty()
     if call.is_empty() { return }
-    s.sent.push(Sent { call, value: s.value.clone(), empty: empty.clone() })
+    s.sent.push(Sent { call, value: s.value.clone(), empty: empty.clone(), along })
     s.value = empty.clone()
     s.sorry = ""
     a.keeps(slot, s)

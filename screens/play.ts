@@ -132,6 +132,21 @@ const record = async () => {
     await page.waitForTimeout(400)
     is(`and stands on the day that was picked (${day})`, (await page.locator('article', { hasText: `${line.slice(0, -3)}日本` }).innerText()).includes(day))
   })
+  await tells(page, 'a note that is refused while the next one is written', async () => {
+    const text = page.getByRole('textbox', { name: 'Write a note' })
+    for (const composes of engine === 'chromium' ? [false, true] : [false]) {
+      await page.route('**/do', async (route) => { if (!route.request().postData()!.includes('"The first"')) return route.fallback(); await page.waitForTimeout(700); await route.fulfill({ status: 400, json: { sentence: 'Not now.' } }) })
+      const refused = page.waitForResponse((answer) => answer.status() === 400)
+      await text.fill('The first'); await page.getByRole('button', { name: 'Write' }).click()
+      await text.click(); await page.keyboard.type('The ')
+      const cdp = composes ? await page.context().newCDPSession(page) : undefined
+      if (cdp) await cdp.send('Input.imeSetComposition', { text: 'sec', selectionStart: 3, selectionEnd: 3 }); else await page.keyboard.type('sec')
+      await refused; await page.waitForTimeout(400)
+      if (cdp) await cdp.send('Input.insertText', { text: 'second' }); else await page.keyboard.type('ond')
+      is(`stands before that one, and the caret stays${composes ? ', also while a word is composed' : ''}`, (await text.inputValue()) === 'The first\n\nThe second')
+      await page.unroute('**/do'); await text.fill('')
+    }
+  })
   await tells(page, 'the menus', async () => {
     await page.locator('[role=row][tabindex]').nth(2).click({ button: 'right' }); await page.waitForSelector('[role=menuitem]')
     is('a right click opens what can be done with a row, and nothing else', (await page.locator('[role=menuitem]').allTextContents()).join() === 'Throw away' && page.url().includes('words=havsbris'))

@@ -152,6 +152,29 @@ test "all that was written comes back together, and why it did is gone once it i
     assert !p.shows("Not now.")
 }
 
+test "what was written comes back together also when it was left meanwhile, and in another window" {
+    let p = opens("/customers/$B")
+    p.types("Write a note", "They called")
+    p.press("When: Today")
+    p.press("22 Dec")
+    // Half written and left, it is all there again.
+    p.press("Close")
+    p.waits(1_000)
+    p.press("Stenvik Energi")
+    assert p.holds("Write a note") == "They called" && p.shows("22 Dec")
+    p.refuses("Not now.")
+    p.press("Write")
+    p.press("Close")
+    assert p.kept.lookup("note $B") == .Some("\"They called\"") && p.kept.lookup("day $B") == .Some("\"2026-12-22\"")
+    for _ in 0..3 { p.happens(web.Happened { what: "tick" }) }
+    p.settles()
+    p.press("Stenvik Energi")
+    assert p.holds("Write a note") == "They called" && p.shows("22 Dec") && p.shows("Not now.")
+    // Whoever writes on still sees why it came back.
+    p.types("Write a note", "They called again")
+    assert p.shows("Not now.")
+}
+
 test "a key that takes back letters is the field's" {
     let p = opens("/customers/$B")
     p.press("More")

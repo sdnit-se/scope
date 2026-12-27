@@ -15,7 +15,7 @@ interface Program {
 const root = document.getElementById('page')!, sheet = document.head.appendChild(document.createElement('style'))
 const nodes = new Map<number, Node>([[0, root]]), numbers = new WeakMap<Node, number>([[root, 0]]), hears = new WeakMap<Node, Map<string, string[]>>()
 const encoder = new TextEncoder(), decoder = new TextDecoder(), kept = 'scope.', svg = 'http://www.w3.org/2000/svg'
-let program: Program, app = 0n, line: WebSocket | undefined, clock: ReturnType<typeof setTimeout> | undefined, composing: Node | undefined
+let program: Program, app = 0n, line: WebSocket | undefined, clock: ReturnType<typeof setTimeout> | undefined, composing: { node: Node; was: string; now?: string } | undefined
 
 // ── Between the two ──
 
@@ -56,6 +56,12 @@ const put = (node: Node, parent: Node, before: Node | null) => {
   parent.insertBefore(node, before)
   active?.focus({ preventScroll: true })
 }
+/** What comes to stand before what somebody writes, such as a note that was refused, leaves that as it is, and the caret where it was in it. */
+const becomes = (node: HTMLInputElement | HTMLTextAreaElement, was: string, now: string) => {
+  const { value, selectionStart } = node, before = now.endsWith(was) ? now.slice(0, now.length - was.length) + (!was && now && value ? '\n\n' : '') : undefined
+  node.value = before === undefined ? now : before + value
+  if (document.activeElement === node && selectionStart !== null) { const at = selectionStart + (before?.length ?? 0); node.setSelectionRange(at, at) }
+}
 const attribute = (node: Element, name: string, value: string | undefined) => {
   if (name === 'on') {
     const all = new Map<string, string[]>()
@@ -64,10 +70,8 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   }
   // What stands in a field is left alone while somebody writes in it, unless the page has made it something else.
   if (name === 'value' && (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
-    if (node.value === (value ?? '') || node === composing) return
-    const at = document.activeElement === node ? node.selectionStart : null
-    node.value = value ?? ''
-    if (at !== null) node.setSelectionRange(at, at)
+    if (node === composing?.node) composing.now = value ?? ''
+    else if (node.value !== (value ?? '')) becomes(node, node.value, value ?? '')
     return
   }
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
@@ -176,8 +180,13 @@ root.addEventListener('click', (event) => {
   if (link && (event.metaKey || event.ctrlKey || event.shiftKey || link.origin !== location.origin)) return
   if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')! }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
-root.addEventListener('compositionstart', (event) => { composing = event.target as Node })
-root.addEventListener('compositionend', (event) => { composing = undefined; hears_it(event, 'type', { text: typed(event) }) })
+root.addEventListener('compositionstart', (event) => { composing = { node: event.target as Node, was: typed(event) } })
+root.addEventListener('compositionend', (event) => {
+  const { was = '', now } = composing ?? {}
+  composing = undefined
+  if (now?.endsWith(was)) becomes(event.target as HTMLInputElement, was, now)
+  hears_it(event, 'type', { text: typed(event) })
+})
 root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) }) })
 // A press gives the keyboard to what is pressed, and then does something. What it does comes first, so that nothing is drawn between the press and that.
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
