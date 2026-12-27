@@ -1152,6 +1152,15 @@ CREATE TABLE "deal_books" (
   invoiced_since_won_in TEXT AS (iif(invoiced_since_won IS NULL, NULL, 'SEK'))
 ) STRICT;
 
+-- When somebody last said something about each contact, company and deal, as `latest` but without finished tasks and
+-- without what a system logged by itself.
+CREATE TABLE "last_said" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  at TEXT,
+  again TEXT,
+  candidate INTEGER NOT NULL
+) STRICT;
+
 -- When something last happened with each contact, company and deal, and `again` when something that is still to come
 -- will be the latest. What happens with a `candidate` does not date their company.
 CREATE TABLE "latest" (
