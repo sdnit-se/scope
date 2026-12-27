@@ -73,7 +73,7 @@ pub fn read_letter(title: str, k: prose.Kept, whole: bool = false) -> Text {
     let t = read_text(title, k, whole)
     let short = if t.title.ends_with("…") { t.title[..t.title.len() - 3].clone() } else { "" }
     let (lines, rows, last): (Vec<prose.Line>, u64, str) = (t.lines.clone(), 0, "")
-    let (from, to): (str, str) = ("", "")
+    let (from, to, goes_on): (str, str, bool) = ("", "", false)
     while !lines.is_empty() && lines[0].within.is_empty() && prose.has_letters(lines[0].is) {
         let row = said_in(lines[0]).split("\n")[0].trim().clone()
         let (key, rest): (str, str) = if (try row.split_once(":")).ok() is .Some(two) { (two.before.trim().lower(), two.after.trim().clone()) } else { ("", "") }
@@ -81,11 +81,13 @@ pub fn read_letter(title: str, k: prose.Kept, whole: bool = false) -> Text {
             "from" | "från" if from.is_empty() => { from = who_of(rest); last = "from" },
             "to" | "till" if to.is_empty() => { to = who_of(rest); last = "to" },
             "subject" | "ämne" if rest.is_empty() || t.title.contains(rest) || !short.is_empty() && rest.starts_with(short) => last = "",
-            // The address stands on the row below its name.
-            _ => if last.is_empty() || !row.contains("@") || row.contains(" ") { break } else { if last == "from" && from.is_empty() { from = who_of(row) } else if last == "to" && to.is_empty() { to = who_of(row) }; last = "" },
+            // The address stands on the row below its name, in the same paragraph. In the next one it is what somebody wrote.
+            _ => if last.is_empty() || !goes_on || !row.contains("@") || row.contains(" ") { break } else { if last == "from" && from.is_empty() { from = who_of(row) } else if last == "to" && to.is_empty() { to = who_of(row) }; last = "" },
         }
         rows += 1
+        let many = lines.len()
         without_first(mut lines)
+        goes_on = lines.len() == many
     }
     // One row alone can be the beginning of what somebody wrote.
     if rows < 2 || from.is_empty() && to.is_empty() { return t }

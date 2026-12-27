@@ -121,12 +121,8 @@ pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
 /// What the rows are grouped by. `none` in the address is by nothing, where the list by itself is by something.
 fn grouped_by(at: ListAt, tab: Tab) -> str { if at.by == "none" { "" } else if at.by.is_empty() { tab.by.clone() } else { at.by.clone() } }
 /// The names of what shows, without those that whoever sits here may not see.
-/// Lists that were kept before ask when anything was, which counts what the old system logged by itself. Here they are given when somebody said something. Whoever picks the other day here has it.
-fn as_said(name: str, k: scope.Kind) -> str { if name is "latest" | "-latest" && k.fields.any({ f => f.name == "last_said" }) { name.replace("latest", "last_said") } else { name.clone() } }
 fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<str> {
-    let kept: Vec<str> = if tab.columns.is_empty() { lay.usual.clone() } else { tab.columns.clone() }
-    if kind is .Some(k) { let now: Vec<str> = []; for one in kept { let name = as_said(one, k); if !now.contains(name) { now.push(name) } }; kept = now }
-    let all: Vec<str> = if !at.columns.is_empty() { at.columns.split(",") } else if !kept.is_empty() { kept } else if kind is .Some(k) { usual_of(k) } else { [] }
+    let all: Vec<str> = if !at.columns.is_empty() { at.columns.split(",") } else if !tab.columns.is_empty() { tab.columns.clone() } else if !lay.usual.is_empty() { lay.usual.clone() } else if kind is .Some(k) { usual_of(k) } else { [] }
     if kind is .Some(k) { [one.clone() for one in all if lay.extra.any({ x => x.key == one }) || k.fields.any({ f => f.name == one })] } else { all }
 }
 fn tests_of(at: ListAt) -> Vec<scope.Where> { if at.only.is_empty() { [] } else { (try std.json.decode<Vec<scope.Where>>(at.only)).ok() ?? [] } }
@@ -155,7 +151,7 @@ pub fn List.asks(mut s: List, at: ListAt, lay: Lay, mut d: web.Data) {
     for one in lay.with { if !fields.contains(one) { fields.push(one.clone()) } }
     let board = as_board(at, tab, kind)
     let is_placed = board.is_some() && kind is .Some(k) && by_places(at, tab, k)
-    let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if !tab.order.is_empty() { if kind is .Some(k) { as_said(tab.order, k) } else { tab.order.clone() } } else { label.clone() }
+    let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if !tab.order.is_empty() { tab.order.clone() } else { label.clone() }
     let grouped: str = if board is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
     let sorted: str = if sort.starts_with("-") { sort[1..].clone() } else { sort.clone() }
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "owner" | "picked" || f.name == "phone" && lay.kind != "company" || f.name == sorted) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
