@@ -1,0 +1,52 @@
+namespace part
+
+/// Each month and the whole year are both counted by the server, under the reader's rights.
+/// Give open an action whose web.TYPED takes the JSON filter for the month list.
+pub fn invoiced(mut v: web.View, company: str, open: web.Act = web.Act {}) {
+    let id = scope.Id.parse(company) catch { std.Malformed { .. } => return }
+    for field in ["amount", "month", "company"] { if field_of(v, "month", field).is_none() { return } }
+    let last = std.time.Date { day: std.time.Day(1), ..v.tongue.today() }
+    let first = std.time.add_months(last, -11)
+    let ask = scope.Total { kind: "month", sum: .Some(["amount"]), fits: .Some(invoice_filter(id, first, 12)) }
+    // A previous company's answer must never be shown in place of one still on its way.
+    v.el("div", web.PLAIN, [.Key("invoiced $company ${iso(first)}")]) { v =>
+        let (_, by_month) = v.looks<scope.Total, Invoices>("total", scope.Total { by: .Some("month"), per: .Some(.Month), ..ask.clone() })
+        let (_, year) = v.looks<scope.Total, Invoices>("total", ask)
+        if by_month is .Some(months) && year is .Some(total) {
+            if !months.groups.is_empty() {
+                let points = twelve_months(v.tongue, months.groups, first, id, open)
+                let summary = if total.groups.get_view(0) is .Some(one) { one.shown(v.tongue) } else { "" }
+                chart(mut v, v.tongue.says(t"Invoiced"), .Bars, points, compact: true, summary: summary)
+            }
+        } else { waits(mut v) }
+    }
+}
+
+fn invoice_filter(id: scope.Id, from: std.time.Date, months: i64) -> scope.Where {
+    let until = std.time.add_months(from, months)
+    scope.Where { all: .Some([web.is("company", id), scope.Where { field: .Some("month"), from: .Some(.Str { value: iso(from) }), before: .Some(.Str { value: iso(until) }) }]) }
+}
+
+@derive(std.Json)
+struct Invoices { groups: Vec<Invoiced> }
+@derive(std.Json)
+struct Invoiced { key: Option<str> = .None, amount: Map<str, std.json.Value> }
+fn Invoiced.shown(one: Invoiced, tongue: web.Tongue) -> str {
+    if one.amount.get_view("SEK") is .Some(amount) { tongue.sum(amount.encode(), "SEK") } else { "" }
+}
+
+fn twelve_months(tongue: web.Tongue, groups: Vec<Invoiced>, first: std.time.Date, id: scope.Id, open: web.Act) -> Vec<Point> {
+    let points: Vec<Point> = []
+    for i in 0i64..12 {
+        let day = std.time.add_months(first, i)
+        let label = tongue.month(day)
+        let tick = label[..std.text.decode_char(label, 0).len].clone()
+        let key = iso(day)
+        if groups.find_index({ g => g.key == .Some(key.clone()) }) is .Some(j) && groups[j].amount.get_view("SEK") is .Some(amount) {
+            points.push(Point { label, tick, value: amount.as_f64() ?? 0.0, shown: groups[j].shown(tongue), partial: i == 11, press: open.with(std.json.encode(invoice_filter(id, day, 1))) })
+        } else {
+            points.push(Point { label, tick, value: 0.0, shown: tongue.says(t"No invoices") })
+        }
+    }
+    points
+}
