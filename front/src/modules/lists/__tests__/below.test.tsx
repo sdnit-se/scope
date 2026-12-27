@@ -6,7 +6,6 @@ import { Table } from '@/lists/Table';
 import { ListContext, useListOf } from '@/lists/useList';
 import { viewOf } from '@/lists/view';
 import { around, field, kind } from '@/records/__tests__/cell';
-import { whenDropped } from '@/records/keepTyped';
 import { PageFocusId } from '@/types/PageFocusId';
 import { focusStackState } from '@/ui/utilities/focus/states/focusStackState';
 import { FocusComponentType } from '@/ui/utilities/focus/types/FocusComponentType';
@@ -86,15 +85,9 @@ it.each(['Enter', 'Tab'])('keeps the last company and gives back what was typed 
   let answer!: () => void;
   const pending = new Promise<void>((then) => { answer = then; });
   const { stored } = await start(() => pending, 'd');
-  const told = jest.fn();
-  const stop = whenDropped(told);
-  try {
-    await userEvent.keyboard(`one{${key}}two{Enter}`);
-    await act(async () => answer());
-    await waitFor(() => expect(stored.d).toBe('the company one'));
-    expect(told).toHaveBeenCalledWith('two');
-    expect(document.querySelector('[data-cell][data-spot]')).toBeNull();
-  } finally {
-    stop();
-  }
+  await userEvent.keyboard(`one{${key}}two{Enter}`);
+  await act(async () => answer());
+  expect(await screen.findByText('two')).toBeVisible();
+  expect(stored).toEqual({ d: 'the company one' });
+  expect(document.querySelector('[data-row="d"] [data-cell="company"]')).toHaveAttribute('data-spot');
 });
