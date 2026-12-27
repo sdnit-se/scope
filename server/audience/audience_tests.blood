@@ -460,10 +460,10 @@ priv fn old_link(token: str) needs { Db, Vault } fails { Refusal } {
 
 /// Follows a link in a letter, or presses the button there, and gives the status and the page.
 priv fn at_way_out(
-    method: str, token: str, body: str = "", kind: str = "application/x-www-form-urlencoded"
+    method: str, token: str, body: str = "", kind: str = "application/x-www-form-urlencoded", query: str = ""
 ) -> str needs { Db, Vault, Outside, std.Log } fails { Refusal } {
     let does = if method == "POST" { "way_out.press" } else { "way_out.show" }
-    let reply = at_door(.Visit { does, method: method.clone(), names: [token.clone()], query: "", head: "Host: crm.example.test\r\nContent-Type: $kind\r\n", body: std.bytes.of_str(body) })?
+    let reply = at_door(.Visit { does, method: method.clone(), names: [token.clone()], query: query.clone(), head: "Host: crm.example.test\r\nContent-Type: $kind\r\n", body: std.bytes.of_str(body) })?
     "${reply.status} ${std.text.from_utf8_lossy(reply.body)}"
 }
 
@@ -614,6 +614,41 @@ test "a second address of an applicant stays out of business mail also after pre
             ])?
             assert left_out(by, list, "business")? == "shared:candidate"
             assert all_done()? == 1 && mail_out()?.is_empty()
+        }
+    }
+}
+
+test "an extra header on a one click part does not hide the answer" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (list, people) = listed_people(by, ["one@acme.example"])?
+            agrees(by, people, ["one@acme.example"])?
+            old_link("former")?
+            let heads = "Content-Disposition: form-data; name=\"List-Unsubscribe\"\r\nContent-Type: text/plain"
+            let form = "--x\r\n$heads\r\n\r\nOne-Click\r\n--x--\r\n"
+            assert at_way_out("POST", "former", form, "multipart/form-data; boundary=y")?.starts_with("400")
+            assert left_out(by, list, "business")? == "one:gets it"
+            assert at_way_out("POST", "former", form, "multipart/form-data; boundary=\"x\"")?.starts_with("200")
+            assert left_out(by, list, "business")? == "one:said_no"
+        }
+    }
+}
+
+test "no thanks on the personal page also stops measuring newsletters" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (list, people) = listed_people(by, ["one@acme.example"])?
+            agrees(by, people, ["one@acme.example"])?
+            old_link("former")?
+            let _ = as_scope([Change.make("consent", new_id(), [
+                to("address", the_only("address")?), to("about", "measuring"), to("said", "yes"),
+                to("source", "Agreed"), to("happened", "2026-03-01T10:00:00Z"),
+            ])])?
+            assert at_way_out("POST", "former", "action=no", "application/x-www-form-urlencoded", "personal")?.contains("Klart")
+            assert at(tried(by, "find", asking("address", "{}"))?, "rows.0.measuring") == "no"
+            assert left_out(by, list, "newsletter")? == "one:gets it"
         }
     }
 }
