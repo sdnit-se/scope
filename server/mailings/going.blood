@@ -101,6 +101,20 @@ priv fn take_some(ask: SendMailing) -> Leaving needs { scope.Records, scope.Vaul
     }
     // What bounces would not be heard, and the next letter would go there all the same.
     if !scope.letters.hears()? { fail scope.Refusal.new(.Busy, UNHEARD) }
+    // Names may have changed since pressing, also for the last batch. Check the whole queue before the first
+    // handover, then each batch again when it leaves. A test and a literal subject need no other batch.
+    if !m.a_test && m.content.mail.content.subject.contains("{{") && !standing(ask.mailing)?.begun {
+        let others: Vec<Gets> = []
+        for batch in waits(sql"m.id = ${ask.mailing} AND NOT ${sql.frag(UNDER_WAY)}")? {
+            others.append_cloned(batch.to)
+        }
+        if !others.is_empty() {
+            let later = SendMailing { mailing: ask.mailing, to: others }
+            for one in asked_again(later, m, mode)? {
+                if one.held.is_none() { let _ = subject_of(m.content, one.values, one.email)? }
+            }
+        }
+    }
     let all = asked_again(ask, m, mode)?
     scope.Records.acting("mailing")?
     Leaving { mailing: ask.mailing, goes: written(ask.mailing, m, all)? }
@@ -177,7 +191,8 @@ priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>) -> Option<Goes>
     needs { scope.Records, scope.Vault } fails { scope.Refusal }
 {
     let known = all.filter { one => !one.email.is_empty() }
-    let addresses = scope.audience.address_of([one.email.clone() for one in known])?
+    let (actual, addresses) = scope.audience.addresses_with_keys([one.email.clone() for one in known])?
+    let changed = false
     let keys = [scope.address_keys(one.email) for one in known]
     let all_keys: Vec<str> = []
     for both in keys { all_keys.append_cloned(both) }
@@ -199,11 +214,24 @@ priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>) -> Option<Goes>
         if one.held is .Some(why) {
             if open == .Some(true) { kept_back(mailing, [one.gets.clone()], why)? }
         } else if open != .Some(false) {
+            let gets = one.gets.clone()
+            if open.is_none() && actual[i] != gets.key {
+                gets.key = actual[i].clone()
+                changed = true
+            }
             copies.push(Copy {
-                gets: one.gets.clone(), email: one.email.clone(), values: one.values.clone(), mailed: id, address,
+                gets, email: one.email.clone(), values: one.values.clone(), mailed: id, address,
                 letter, way_out: "", measured: agreed.contains(address),
             })
         }
+    }
+    // Older queued jobs can predate the address record itself. Keep their key in step with the letter,
+    // in the same transaction, so stopping or settling after a crash can still find it.
+    if changed {
+        let jobs = waits(sql"m.id = ${mailing} AND ${sql.frag(UNDER_WAY)}")?
+        if jobs.len() != 1 { fail scope.Refusal.broken() }
+        let sent = SendMailing { mailing, to: [copy.gets.clone() for copy in copies] }
+        scope.Records.lessened(scope.uuid(jobs[0].job)?, std.json.encode(sent))?
     }
     // The letters come first, since the copies lead to them.
     let goes: Option<Goes> = if copies.is_empty() { .None } else { .Some(sent_out(m, copies)?) }

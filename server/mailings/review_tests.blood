@@ -119,6 +119,40 @@ test "a second move from the same time is refused and the first stays" {
     }
 }
 
+test "a name removed after planning stops the first batch too" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, people) = listed_people(by, ["person$i@acme.example" for i in 0..51])?
+            let draft = mail_to(by, list, "business")?
+            let words = mail_of(heading("p", "Hej")).replace("Hej {{firstName|du}}", "{{firstName}}")
+            wrote(by, [Change.to("draft", draft, [to("content", as_json(words)?)])])?
+            assert pressed(by, draft).len() == 36
+            wrote(by, [Change.to("person", people[9], [to("given", ""), to("family", "Last")])])?
+            assert due_one(working_book()?) && mail_out()?.is_empty()
+        }
+    }
+}
+
+test "a queued wire spelling with no earlier address still identifies the letter after a restart" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["one@älvsjö.example"])?
+            let mailing = uuid(pressed(by, mail_to(by, list, "business")?))?
+            let old = std.enc.hex_str(Vault.hash("one@xn--lvsj-koa6i.example"))
+            let _ = Db.ask(sql"UPDATE job SET input = json_set(input, '$$.to[0].key', $old) WHERE record = $mailing")?
+            assert !cut_off(3)? && mail_out()?.len() == 1
+            let fields = "gone leaving unsure unsent"
+            assert fields_of(by, "mailing", mailing, fields)? == "0 1 0 0"
+            assert nothing_in_hand()? && all_done()? == 0 && mail_out()?.len() == 1
+            assert fields_of(by, "mailing", mailing, fields)? == "0 0 1 0"
+        }
+    }
+}
+
 test "the minute to stop a send counts as now but another time needs another preview" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
