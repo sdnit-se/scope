@@ -1,0 +1,21 @@
+/// Whoever is in and has no role yet, at whatever address they came to.
+namespace page
+
+test "whoever waits for a role reads that, and is offered nothing that is closed to them" {
+    for roles in ["[]", "[\"newcomer\"]"] {
+        let me = "{\"member\":\"$A\",\"via\":null,\"roles\":$roles,\"zone\":\"Europe/Stockholm\"}"
+        let p = web.trial(all_lists(), "/people", [], me: me, says: [("profile", "{\"id\":\"$A\",\"pass\":null,\"given\":\"Sara\",\"family\":\"Lnd\",\"email\":\"sara@example.test\",\"waits\":true,\"second\":false,\"second_needed\":false,\"told\":null,\"rests\":[]}")])
+        p.settles()
+        assert p.shows("You are in, and wait for a role") && p.shows("You are signed in as sara@example.test.") && !p.shows("Deals") && !p.shows("Fetching") && !p.sent.any({ one => one.contains("\"kind\":\"person\"") })
+        p.types("Last name", "Lund")
+        p.press("Save")
+        assert p.sent[p.sent.len() - 1].contains("{\"do\":\"profile.change\",\"with\":{\"given\":\"Sara\",\"family\":\"Lund\"}}")
+        // The server says goodbye to every window when somebody has been given a role, and the page asks anew who they are.
+        p.answers.insert("me", "{\"member\":\"$A\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}")
+        p.answers.insert("kinds", "{\"kinds\":[${made_of("person", "Person", [field("name", "Name", "text")])},${made_of("deal", "Deal", [field("name", "Name", "text")])}],\"rests\":[\"holds\"]}")
+        p.settles()
+        p.happens(web.Happened { what: "said", text: "bye" })
+        p.settles()
+        assert !p.shows("You are in, and wait for a role") && p.shows("Deals") && p.address() == "/people"
+    }
+}
