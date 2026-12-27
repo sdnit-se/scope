@@ -10,9 +10,9 @@ export const engine = (process.env.BROWSER ?? 'chromium').split('@')[0]!
 export const starts = async ({ still = false } = {}) => engine !== 'chromium' ? await (await import('../front/browser.ts')).launch(process.env.BROWSER) : await chromium.launch({ args: ['--no-sandbox', '--font-render-hinting=none', ...(still ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] })
 export const ends_by = (seconds: number, says = () => '') => setTimeout(() => { console.log(`it took longer than ${seconds} seconds\n${says()}`); process.exit(1) }, seconds * 1_000)
 
-export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean; sv?: boolean; builds?: boolean }
-export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { as = 'seller', width = 1440, touch = width < 1000, dark = false, sv = false, builds = false }: How = {}): Promise<BrowserContext> => {
-  const mine = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 900 }, hasTouch: touch, ...(engine !== 'firefox' && { isMobile: width < 500 }), colorScheme: dark ? 'dark' : 'light', timezoneId: 'Europe/Stockholm' })
+export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean; sv?: boolean; builds?: boolean; zone?: string }
+export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { as = 'seller', width = 1440, touch = width < 1000, dark = false, sv = false, builds = false, zone = 'Europe/Stockholm' }: How = {}): Promise<BrowserContext> => {
+  const mine = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 900 }, hasTouch: touch, ...(engine !== 'firefox' && { isMobile: width < 500 }), colorScheme: dark ? 'dark' : 'light', timezoneId: zone })
   await mine.request.get(`${process.env.CONTROL}/in?pass=start-${as}&to=/`, { maxRedirects: 0 })
   if (process.env.FELL) await hears(mine)
   // As whoever writes the screens has them, with a way to their parts.
