@@ -68,7 +68,7 @@ const customers = async () => {
   line('a letter in a note', await taken(page))
   for (let i = 0; i < 10; i++) { await press(page, page.getByRole('button', { name: /^When/ })); await page.waitForTimeout(90); await page.keyboard.press('Escape'); await page.waitForTimeout(90) }
   line('a press that opens the calendar, and one that closes it', await taken(page))
-  const city = (await page.getByRole('button', { name: 'City' }).boundingBox())!
+  const city = (await page.getByRole('button', { name: 'City', exact: true }).boundingBox())!
   await page.mouse.move(city.x + 20, city.y + 10); await page.mouse.down(); await rests(page)
   for (let i = 0; i < 50; i++) { await page.mouse.move(city.x + 20 - i * 8, city.y + 10); await page.waitForTimeout(16) }
   line('a move of a column that is dragged', await taken(page))
