@@ -344,3 +344,17 @@ test "what came before the program belongs to the exact questions in that call" 
     d.sends(mut out)
     assert d.flights.len() == 1 && d.flights[0].asks.len() == 1 && d.flights[0].asks[0] == third
 }
+
+test "nobody may send from here before the server has said so" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    assert p.app.d.may_send() && p.app.v.may_send()
+    // Another colleague is not named, or the one who was is not any more.
+    let closed = trial(shops(), "/shops", [("company", two_shops())], says: [("screens.sends", "{\"sends\":false,\"rests\":[\"setting\"]}")])
+    assert !closed.app.d.may_send() && !closed.app.v.may_send()
+    closed.answers.insert("screens.sends", "{\"sends\":true,\"rests\":[\"setting\"]}")
+    closed.becomes("setting", "[]")
+    assert closed.app.d.may_send()
+    // A server that knows nothing of it says nothing.
+    let older = trial(shops(), "/shops", [("company", two_shops())], says: [("screens.sends", "{\"touched\":1}")])
+    assert !older.app.d.may_send()
+}
