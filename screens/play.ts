@@ -336,6 +336,12 @@ const record = async () => {
     await page.locator('[role=row][tabindex]').nth(2).click({ button: 'right' }); await page.waitForSelector('[role=menuitem]')
     is('a right click opens what can be done with a row, and nothing else', /^Write a note.*Move to trash$/.test((await page.locator('[role=menuitem]').allTextContents()).join()) && page.url().includes('words=havsbris'))
     await page.keyboard.press('Escape'); await gone(page, '[role=menu]')
+    // As quick as a hand is: where the menu opens again its lines stand where they stood.
+    const row = (await page.locator('[role=row][tabindex]').nth(2).boundingBox())!, [x, y] = [row.x + 60, row.y + row.height / 2]
+    await page.mouse.click(x, y, { button: 'right' }); const pick = (await page.getByRole('menuitem', { name: 'Pick' }).boundingBox())!; await page.keyboard.press('Escape')
+    for (const word of ['Pick', 'Let go']) { await page.mouse.click(x, y, { button: 'right' }); await page.getByRole('menuitem', { name: word }).waitFor(); await page.mouse.click(pick.x + 20, pick.y + 9) }
+    await gone(page, '[role=menu]')
+    is('and a press in it counts, also right after another where that one was', !(await page.$('[role=toolbar][aria-label=Picked]')) && !(await page.$('[role=menu]')))
     const more = page.locator('aside').getByRole('button', { name: 'More' })
     await more.click(); const open = !!(await page.$('[role=menu]')); await more.click(); await gone(page, '[role=menu]')
     is('the button that opens a menu closes it', open && !(await page.$('[role=menu]')))
