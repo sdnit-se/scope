@@ -73,7 +73,7 @@ priv layer Hands(front: str): http.WorkerHandler
         if looks && path.starts_with("/next/") && line_in(answer, "x-scope-next") is .Some(file) {
             let .Some(dir) = host.Settings.setting("SCOPE_NEXT") else { return .Reply(http.Response.empty(404)) }
             let root = std.path.OsPath.from_str(dir)
-            let options = http.FileOptions { cache_control: .Some("private, no-store") }
+            let options = http.FileOptions {}
             let found = http.Response.empty(404)
             let br = req.header("range").is_none() && (req.header("accept-encoding") ?? "").split(",").any({ e => e.trim() == "br" })
             // Most pages have a first file of their own. It names their program, so that a browser fetches both at once.
@@ -83,6 +83,10 @@ priv layer Hands(front: str): http.WorkerHandler
                 if found.status == 404 && br { found = http.serve_file(root, "/$name.br", req, options).with_added_header("content-encoding", "br") }
                 if found.status == 404 { found = http.serve_file(root, "/$name", req, options) }
             }
+            if found.status == 404 && scope.marked_screen(file) {
+                found = http.serve_file(std.path.OsPath.from_str(earlier()), "/$file", req, options)
+            }
+            if !(found.status is 200 | 206 | 304) { return .Reply(found) }
             for (name, value) in told(answer) {
                 found = if name == "content-type" { found.with_content_type(value) } else { found.with_header(name, value) }
             }
@@ -249,6 +253,11 @@ priv fn serve() needs { Room, std.sys.Host, std.os.Libc, std.tasks.Tasks, Progra
     if first.status != 200 { fail Stopped { why: std.text.from_utf8_lossy(first.body) } }
     let _ = Room.option(MMAP_THRESHOLD, LARGE)
     try {
+        if host.Settings.setting("SCOPE_NEXT") is .Some(dir) {
+            keep_screens(dir, earlier(), std.sys.Clock.wall().ns / 1_000_000_000) catch {
+                std.sys.IoError { kind, .. } => std.Log.error("cannot keep earlier screens", [.Str("why", kind.message())]),
+            }
+        }
         let at = listen.split_once(":")?
         let workers = http.WorkerPool.new(hands())?
         defer workers.release()

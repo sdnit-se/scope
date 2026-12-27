@@ -366,6 +366,7 @@ test "the new screens and every file of them are only for named colleagues in pe
             let unknown = comes_to("GET /unknown", me)
             assert comes_to("GET /next/", me) == unknown
             let setting = id_of("setting:screens.for")
+            let mark = "ff74017893b62243a803"
             for who in ["somebody@example.test", "olga@example.test", "somebody@example.test"] {
                 let emails: Vec<str> = [who.clone()]
                 assert has_done(me, "change", these_changes([Change.to("setting", setting, [to("value", emails)])])).0 == 200
@@ -373,9 +374,21 @@ test "the new screens and every file of them are only for named colleagues in pe
                     assert comes_to("GET $path", "") == unknown && comes_to("GET $path", key) == unknown
                     assert comes_to("GET $path", me).0 == (if who == "olga@example.test" { 200 } else { 404 })
                 }
+                for name in ["host.js", "sv.txt", "signs.svg", "screens.wasm", "hanken.woff2"] {
+                    let path = "/next/$mark.$name"
+                    let given = "$me\nIf-None-Match: *"
+                    assert comes_to("GET $path", "") == unknown && comes_to("GET $path", key) == unknown
+                    if who != "olga@example.test" { assert comes_to("GET $path", given) == unknown; continue }
+                    let file = carried(.Asked { head: "HEAD $path HTTP/1.1\n$given\n", body: [] })
+                    assert file.head.contains(("x-scope-next", "$mark.$name")) && file.head.contains(("cache-control", "private, max-age=31536000, immutable"))
+                    assert file.head.contains(("vary", "cookie, accept-encoding"))
+                }
                 if who == "olga@example.test" {
+                    for path in ["$mark.host.js.br", "$mark.index.html", "../$mark.a.wasm", "$mark.a/other.wasm", "anything.host.js", "customers.first"] {
+                        assert comes_to("GET /next/$path", me) == unknown
+                    }
                     let answer = carried(.Asked { head: "HEAD /next/people HTTP/1.1\n$me\n", body: [] })
-                    assert answer.head.contains(("x-scope-next", "index.html")) && answer.head.contains(("cache-control", "private, no-store"))
+                    assert answer.head.contains(("x-scope-next", "index.html")) && answer.head.contains(("cache-control", "private, no-cache"))
                     assert comes_to("POST /next/", me) == unknown
                 }
             }
