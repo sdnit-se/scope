@@ -50,7 +50,8 @@ priv struct Does {
 priv struct Brought { pub kind: str, pub path: str, pub set: Values }
 
 /// SQL that is run once in each database, and what is made anew when its words are others: a view or an index.
-priv struct Once { pub name: str, pub text: str, pub breaks: bool }
+@derive(std.Json)
+priv struct Once { pub name: str, pub text: str, pub breaks: bool, pub floor: bool = false, pub takes: str = "" }
 @derive(std.Json, Row)
 /// `why` is the question that an index is there for.
 priv struct Drawn { pub what: str, pub name: str, pub text: str, pub why: str = "" }
@@ -166,6 +167,7 @@ priv fn fault_in(book: Book) -> Option<str> {
         if !there.insert("field ${f.kind}.${f.name}") { return .Some("the field ${f.kind}.${f.name} is in it twice") }
         if f.formula.is_some() { let _ = figures.insert("${f.kind}.${f.name}") }
     }
+    for one in book.onces { if one.name.is_empty() || !there.insert("once ${one.name}") { return .Some("a step needs a name of its own: ${one.name}") } }
     for one in book.brings { if !there.insert("${one.kind} ${one.path}") { return .Some("the ${one.kind} ${one.path} is in it twice") } }
     for one in book.shape.rights { if one.kind != "*" && !there.contains("kind ${one.kind}") && book.operation(one.kind).is_none() { return .Some("${one.role}.${one.kind} is a right to nothing") } }
     for kind in book.shape.kinds {
@@ -365,6 +367,13 @@ pub fn Book.bring(mut b: Book, kind: str, path: str, set: Vec<(str, std.json.Val
 pub fn Book.once(mut b: Book, name: str, text: str, more: AOnce = AOnce {}) {
     if b.page is .List | .Names { b.onces.push(Once { name: name.clone(), text: text.clone(), breaks: more.breaks }) }
 }
+
+/// What a release does before all else in an existing company. A new one gets the result from FLOOR. See server/LAYOUT.md.
+pub fn Book.floor(mut b: Book, name: str, text: str, more: AStep = AStep {}) {
+    if b.page is .List | .Names { b.onces.push(Once { name: name.clone(), text: text.clone(), breaks: more.breaks, floor: true, takes: more.takes.clone() }) }
+}
+
+pub struct AStep { pub breaks: bool = false, pub takes: str = "" }
 
 /// No two records of a kind that are not in the trash have the same in all of these fields: `b.unique("about", "item target", "That is linked already.")`. Its
 /// index is named after the sentence, which is all that SQLite then says of it: with a value beside the columns it gives the name and not the columns.

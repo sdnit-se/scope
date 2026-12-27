@@ -57,6 +57,17 @@ An index costs a row written for each record that is in it, so it has to have a 
 A link leads to a record of the right kind that is there, or to nothing. When a record is erased, base walks what leads to it, so that rules and history hear of it, and the database refuses what was forgotten. Nobody is on a list twice, has a role twice or gets a mailing twice. A legal hold holds its record by that same link.
 
 - **Nothing changes a field without a line in `change`**, or history tells what never was. What changes at each look stands in a table of its own.
-- **A release adds and never makes a table anew**, since that empties or refuses what leads to it. What has to be otherwise gets a new column. So nothing that a company may switch stands in a table: "no two alike" is an index, whose name is what somebody is told, and "never empty" is Blood's.
+- **A release adds to a kind and never makes its table anew**, since that empties or refuses what leads to it. What has to be otherwise gets a new column. So nothing that a company may switch stands in a table: "no two alike" is an index, whose name is what somebody is told, and "never empty" is Blood's.
 - **`trashed` stands twice**, in `record` and in the kind. One function writes both.
 - **What was erased** leaves the search at once, and the bytes of a file go by a job that the erasing leaves.
+
+## Changing the floor
+
+Write the result for a new company in `base/floor.blood`. Append the way there for existing companies in `ground`, for example
+`b.floor("jobs by lane", "ALTER TABLE job ADD COLUMN lane TEXT;\nCREATE INDEX job_lane ON job (lane);")`.
+Give each step a permanent name. Never edit or remove it. End each SQL statement on its own line.
+Only rebuild a table that nothing points to. Copy its rows, drop the old table, rename the copy and restore its indexes.
+Each step checks links and row counts. Only `takes: "table_name"` permits that table to shrink. Failure undoes the whole release.
+Keep old reads and writes working for `./deploy back`, or say `breaks: true` so older programs refuse. Check `over/back.ts` too.
+Run `./try server/base/layout_tests.blood` twice, review and commit `layout.sql`. Leave `layout.live.sql` alone until it goes live.
+`bun cloud/floor.ts` tries the steps on the live layout. Run `cloud/prove/floor` for a full invented company and crashes.
