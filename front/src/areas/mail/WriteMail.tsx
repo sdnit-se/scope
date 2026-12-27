@@ -490,7 +490,10 @@ export default function WriteMail() {
             </label>
           )}
           {review.mail.answered && (
-            <p role="alert">{word(review.mail.answered)}</p>
+            // Whoever has answered themselves knows that, and is not warned.
+            <p role={review.mail.answered.startsWith('You ') ? 'status' : 'alert'}>
+              {word(review.mail.answered)}
+            </p>
           )}
           {review.no_mailings.length > 0 && (
             <p role="alert">{t`No mailings go to ${review.no_mailings.join(', ')}. A personal mail can still be sent, but keep in mind that they do not want any.`}</p>
