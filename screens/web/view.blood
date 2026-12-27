@@ -44,8 +44,8 @@ pub enum Set {
     Widen(Box<Widen>),
     /// A list that `Drag` and `Widen` happen in.
     List(str),
-    /// Scrolls. A search starts at the top. Clearing its words gives the old place back.
-    Scroll(str),
+    /// Scrolls. A search starts at the top, and so does another list in the same element. Clearing the words gives the old place back.
+    Scroll { list: str, words: str },
     /// The columns of a `.Grid`, and how wide all of them are at least.
     Tracks(Vec<Track>), Least(u64),
     /// The row with this number among `v.many`, and its key. Its look has `.Over(.Top)` and `.High(.Row)`. What the list around it hears of a press or a menu in it has the key for `TYPED`, and of
@@ -143,7 +143,7 @@ pub fn Slot.all(s: Slot) -> str {
 
 /// How far something has been scrolled and how high it is.
 @derive(std.Json)
-pub struct Scrolled { pub top: f64 = 0.0, pub high: f64 = 900.0, pub words: str = "", pub before: f64 = 0.0 }
+pub struct Scrolled { pub top: f64 = 0.0, pub high: f64 = 900.0, pub list: str = "", pub words: str = "", pub before: f64 = 0.0 }
 
 pub struct View {
     pub tree: Tree = Tree {},
@@ -449,12 +449,15 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
             for (name, value) in [("role", "separator"), ("tabindex", "0"), ("aria-orientation", "vertical"), ("data-widen", "${w.list} ${w.key}"), ("aria-valuenow", "${w.now}"), ("aria-valuemin", "${w.least}"), ("aria-valuemax", "${w.most}"), ("aria-label", w.called.clone())] { v.attr(name, value) }
             v.hears(node, .Widened, w.done, mut hears, "widened")
         },
-        .Scroll(words) => {
-            let at = v.slot(scroll_slot(v.tree.nodes[node].id), "", Scrolled { high: v.high })
-            let changed = words != at.now.words
+        .Scroll { list, words } => {
+            let at = v.slot(scroll_slot(v.tree.nodes[node].id), "", Scrolled { high: v.high, list: list.clone(), words: words.clone() })
+            let other = list != at.now.list
+            let changed = other || words != at.now.words
             if changed {
                 if at.now.words.is_empty() { at.now.before = at.now.top }
+                if other { at.now.before = 0.0 }
                 at.now.top = if words.is_empty() { at.now.before } else { 0.0 }
+                at.now.list = list
                 at.now.words = words
                 v.becomes(at, at.now)
             }
