@@ -32,7 +32,7 @@ fn saved(said: SavedSaid) -> web.Act { web.say(ListSaid.Saved { said: said.clone
 
 /// One's own first, since these are what one has made for oneself, and each part in the order that it is dragged to.
 fn List.in_order(s: List) -> Vec<u64> {
-    let (out, places): (Vec<u64>, Vec<str>) = ([i for i in 0..s.views.len() if !s.shut.contains(s.views.key(i))], [weighed(std.json.encode(s.views.row(i).place ?? 0.0)) for i in 0..s.views.len()])
+    let (out, places): (Vec<u64>, Vec<str>) = ([i for i in 0..s.views.len()], [weighed(std.json.encode(s.views.row(i).place ?? 0.0)) for i in 0..s.views.len()])
     out.sort_by { a, b =>
         let (one, two) = (s.views.row(a), s.views.row(b))
         if one.owner.is_some() != two.owner.is_some() { one.owner.is_none().cmp(two.owner.is_none()) } else if places[a] != places[b] { places[a].cmp(places[b]) } else { web.or_empty(one.name).cmp(web.or_empty(two.name)) }
@@ -47,17 +47,6 @@ fn List.filled(s: List, tab: Tab) -> Tab {
     // A calendar of today's screens is a table here, and by the day that it is laid out by there would be a heading for each.
     Tab { fits: ask.fits.clone(), order: if ask.order is .Some(all) && !all.is_empty() { all[0].clone() } else { "" }, columns: [c.field.clone() for c in columns], by: if one.looks == .Some("calendar") { "" } else { groups.by.clone() }, looks: web.or_empty(one.looks), ..tab.clone() }
 }
-/// Those that ask for a field that is gone or closed to whoever looks. The server would refuse them, so they are not offered.
-fn List.finds_shut(mut s: List, k: scope.Kind) {
-    let stamp = s.views.stamp()
-    if s.shut_by == stamp { return }
-    s.shut_by = stamp
-    s.shut = [s.views.key(i) for i in 0..s.views.len() if read_as<Asks>(s.views.row(i).ask) is .Some(ask) && ask.fits is .Some(fits) && !all_known(k, [fits.clone()])]
-}
-fn all_known(k: scope.Kind, tests: Vec<scope.Where>) -> bool {
-    tests.all({ one => (if one.field is .Some(name) { let first = name.split(".")[0].clone(); first == "id" || k.fields.any({ f => f.name == first }) } else { true }) && all_known(k, one.all ?? []) && all_known(k, one.any ?? []) && all_known(k, one.none ?? []) })
-}
-
 /// What it is filtered by, one by one. Of a list that a page is made with that is what somebody has added to it, and of a saved one all of it, so that each can be changed where it stands.
 fn tests_in(at: ListAt, tab: Tab) -> Vec<scope.Where> { if tab.saved && at.only.is_empty() { if tab.fits is .Some(fits) { part.each_of([fits.clone()]) } else { [] } } else { tests_of(at) } }
 /// All that it asks for, whoever has said it.

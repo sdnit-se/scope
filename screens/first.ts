@@ -32,9 +32,6 @@ for (const [, name] of entries) {
   }
 }
 first['/'] = first[home]!
-// The frame can add a place only after it knows the colleague's rights.
-const menu = await Bun.file('part/frame.blood').text()
-for (const [, sign] of menu.matchAll(/places\.push\(\([^\n]*?, \.(\w+)\)\)/g)) firstSigns.add(sign!.toLowerCase() + '-20')
 // Keep each drawing in one file. The frame and the first list need only a few of them.
 const signs = await Bun.file('part/signs.svg').text()
 for (const name of ['signs.svg', 'more.svg']) {

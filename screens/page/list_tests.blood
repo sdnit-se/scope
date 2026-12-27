@@ -2,12 +2,18 @@
 namespace page
 
 fn stood(id: str, stands: str, line: str, kind: str = "member", day: str = "2026-12-25") -> str { "{\"id\":\"$id\",\"stands\":\"$stands\",\"heard\":{\"id\":\"$id\",\"at\":\"${day}T10:00:00Z\",\"line\":\"$line\",\"who\":{\"kind\":\"$kind\",\"id\":\"$A\",\"name\":\"Kim Lind\"}},\"placed\":[{\"id\":\"$A\",\"name\":\"Elin Sand\",\"may_have_ended\":false}]}" }
-fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str = "") -> web.Trial {
+/// The lists that somebody has saved are a kind too.
+const A_VIEW: str = "{\"name\":\"view\",\"words\":\"Views\",\"single\":\"View\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[]}"
+fn company_kind() -> str {
     let choices = ",\"choices\":[{\"is\":\"desired\",\"words\":\"Desired customer\"},{\"is\":\"current\",\"words\":\"Current customer\"}]"
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", choices)]
+    "{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]}"
+}
+fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str = "") -> web.Trial {
     let deal: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"), field("amount", "Amount", "money"), field("closes", "Closes", "date"), field("starts", "Starts", "time"), field("others", "Others", "emails")]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}$more]"
+    let kinds = "[${if more.contains("\"name\":\"view\"") { "" } else { "$A_VIEW," }}${company_kind()},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}$more]"
     let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
     web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
@@ -401,7 +407,7 @@ test "a condition without a field has a chip that removes just that condition" {
 test "whose assignment ends within two months stands alone at the customer, with the day" {
     let there = "{\"id\":\"$B\",\"stands\":\"ending\",\"placed\":[{\"id\":\"$A\",\"name\":\"Elin Sand\",\"may_have_ended\":false,\"until\":\"2027-01-31\"},{\"id\":\"$C\",\"name\":\"Nils Falk\",\"may_have_ended\":false}]}"
     let site = web.Site { around: part.site, pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
-    let p = web.trial(site, "/customers", [("company", companies())], says: [("customers.standing", "{\"customers\":[$there],\"rests\":[]}")])
+    let p = web.trial(site, "/customers", [("company", companies())], kinds: "[${company_kind()}]", says: [("customers.standing", "{\"customers\":[$there],\"rests\":[]}")])
     assert in_order(p, ["Assignment ending 1 Within two months", "NF", "ES", "31 Jan"])
 }
 
@@ -417,7 +423,7 @@ test "each kind begins with what one comes for" {
 test "of many consultants three are seen, and how many more there are" {
     let more = std.text.join(["{\"id\":\"$A\",\"name\":\"Kim Lind\",\"may_have_ended\":false}" for _ in 0..5u64], ",")
     let site = web.Site { around: part.site, pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
-    let p = web.trial(site, "/customers", [("company", companies())], says: [("customers.standing", "{\"customers\":[{\"id\":\"$A\",\"stands\":\"in_touch\",\"placed\":[$more]}],\"rests\":[]}")])
+    let p = web.trial(site, "/customers", [("company", companies())], kinds: "[${company_kind()}]", says: [("customers.standing", "{\"customers\":[{\"id\":\"$A\",\"stands\":\"in_touch\",\"placed\":[$more]}],\"rests\":[]}")])
     assert p.shows("KL KL KL +2") && !p.shows("KL KL KL KL")
 }
 

@@ -24,6 +24,8 @@ pub struct Tab {
 /// What a page adds: lists of its own, which come first, columns that are no fields, what these need to be asked for besides, and headings in their order.
 pub struct Lay {
     pub page: str, pub kind: str, pub tabs: Vec<Tab> = [], pub usual: Vec<str> = [], pub extra: Vec<part.Column> = [], pub with: Vec<str> = [], pub heads: Vec<Head> = [],
+    /// Those of the columns in `extra` that the page fills from what it knows itself. The others are fields of the kind, and are not there for whoever may not see them.
+    pub fills: Vec<str> = [],
     /// The rows of which the page knows more: under which heading each stands, by its number, and when it was that `last_said` says there.
     pub stands: Map<str, Stand> = Map.new(),
     pub for_file: Map<str, ExtraCells> = Map.new(),
@@ -50,6 +52,12 @@ pub struct Head { pub key: str, pub words: web.Words, pub why: Option<web.Words>
     pub deed: str = "",
 }
 pub fn Lay.to(lay: Lay, at: ListAt) -> str { web.to(lay.page, at) }
+/// The kind that a list of the page is of.
+fn Lay.kind_of(lay: Lay, tab: Tab) -> str {
+    if !tab.kind.is_empty() { return tab.kind.clone() }
+    let own = part.kind_at(lay.page)
+    if own.is_empty() { lay.kind.clone() } else { own }
+}
 
 @derive(std.Json)
 pub struct List {
@@ -64,10 +72,11 @@ pub struct List {
     /// A popup stays with the condition it opened, even when another condition on the same field moves into its place.
     pub chips: Vec<u64> = [], pub next_chip: u64 = 0,
     pub picked: Vec<str> = [], pub last: str = "",
+    /// Of the fields that the page, its lists and the address name, those that whoever sits here may not see. Nothing is asked with them, and a list that is made by one is not there.
+    /// Each stands with its kind, such as `company.latest`, and a kind that is closed itself as `company.`.
+    pub closed: Vec<str> = [], pub closed_by: str = "",
     /// The lanes, when it is a board, what they were worked out from, and how many cards of each are drawn.
     pub lanes: Vec<Laned> = [], pub laned: str = "", pub cards: u64 = 20,
-    /// The saved lists that nobody here can open, and what that was worked out from.
-    pub shut: Vec<str> = [], pub shut_by: u64 = 0,
     /// How many there are, which may be more than a list holds. Then the server looks for the words and sorts.
     pub count: u64 = 0,
 }
@@ -103,13 +112,72 @@ fn usual_of(k: scope.Kind) -> Vec<str> {
     out
 }
 
+/// The field that a list is in the order of, whichever way.
+fn ordered_by(order: str) -> str { if order.starts_with("-") { order[1..].clone() } else { order.clone() } }
+/// In which order the server is asked to give them: by what it is sorted by, or by the name where that is closed or known to the page alone.
+fn order_of(k: scope.Kind, sort: str) -> Option<Vec<str>> {
+    for one in [sort.clone(), k.label.clone()] { if named_in(k.fields, ordered_by(one)).is_some() { return .Some([one.clone()]) } }
+    .None
+}
+/// Every field that a test asks about.
+fn named_by(one: scope.Where) -> Vec<str> {
+    let out: Vec<str> = if one.field is .Some(name) { [name.clone()] } else { [] }
+    for some in [one.all.clone(), one.any.clone(), one.none.clone()] { if some is .Some(all) { for it in all { out.append_move(named_by(it)) } } }
+    out
+}
+fn List.shuts(s: List, kind: str, name: str) -> bool { s.closed.contains("$kind.$name") }
+fn List.shuts_test(s: List, kind: str, one: scope.Where) -> bool { named_by(one).any({ name => s.shuts(kind, name) }) }
+fn List.finds_closed(mut s: List, at: ListAt, lay: Lay, kinds: Vec<scope.Kind>) {
+    let by = "${s.views.stamp()} ${lay.kind} ${at.only} ${at.sort} ${at.by} ${std.text.join(lay.with, " ")} ${std.text.join([if k.name == lay.kind { std.text.join([f.name.clone() for f in k.fields], " ") } else { "${k.fields.len()}" } for k in kinds], " ")}"
+    if s.closed_by == by { return }
+    s.closed_by = by
+    let (named, closed): (Vec<(str, str)>, Vec<str>) = ([(lay.kind.clone(), name.clone()) for name in lay.with], [])
+    named.append_move([(lay.kind.clone(), ordered_by(at.sort)), (lay.kind.clone(), at.by.clone())])
+    for one in tests_of(at) { for name in named_by(one) { named.push((lay.kind.clone(), name.clone())) } }
+    for one in s.all_tabs(lay, true) {
+        let kind = lay.kind_of(one)
+        if !kinds.any({ k => k.name == kind }) { closed.push("$kind.") }
+        named.append_move([(kind.clone(), ordered_by(one.order)), (kind.clone(), one.by.clone())])
+        if one.fits is .Some(fits) { for name in named_by(fits) { named.push((kind.clone(), name.clone())) } }
+    }
+    for (kind, name) in named { if !(name is "" | "none" | "id") && part.path_in(kinds, kind, name).is_none() { closed.push("$kind.$name") } }
+    s.closed = scope.once_each(closed)
+}
+/// The page and the address without what is closed. So what a colleague sends who sees more shows all that this one may see of it.
+fn List.opens_up(s: List, mut at: ListAt, mut lay: Lay) {
+    if s.closed.is_empty() { return }
+    let tests = tests_of(at)
+    let kind = lay.kind.clone()
+    if tests.any({ one => s.shuts_test(kind, one) }) {
+        at.only = kept_as([one.clone() for one in tests if !s.shuts_test(kind, one)])
+        // In a saved list an address without any means those that it was saved with.
+        if at.only.is_empty() && (try scope.Id.parse(at.view)).ok().is_some() { at.only = "[]" }
+    }
+    if s.shuts(kind, ordered_by(at.sort)) && !lay.fills.contains(ordered_by(at.sort)) { at.sort = "" }
+    if s.shuts(kind, at.by) { at.by = "" }
+    lay.with.retain({ one => !s.shuts(kind, one) })
+}
+
 pub fn List.tabs(s: List, lay: Lay) -> Vec<Tab> {
+    let out = s.all_tabs(lay, !s.closed.is_empty())
+    if s.closed.is_empty() { return out }
+    out.retain({ one => let kind = lay.kind_of(one); !s.shuts(kind, "") && (if one.fits is .Some(fits) { !s.shuts_test(kind, fits) } else { true }) })
+    for one in mut out {
+        let kind = lay.kind_of(one)
+        if s.shuts(kind, ordered_by(one.order)) && !lay.fills.contains(ordered_by(one.order)) { one.order = "" }
+        if s.shuts(kind, one.by) { one.by = "" }
+    }
+    if out.is_empty() { [Tab { key: "all", words: t"All" }] } else { out }
+}
+/// `whole` is with what those that somebody has saved ask for, which is read for all only when something of it may be closed.
+fn List.all_tabs(s: List, lay: Lay, whole: bool) -> Vec<Tab> {
     // Beside what somebody has saved there is always a way to all of them.
     let out = if lay.tabs.is_empty() { [Tab { key: "all", words: t"All" }] } else { lay.tabs.clone() }
     if lay.elsewhere.is_some() { return out }
     for i in s.in_order() {
         let name = web.or_empty(s.views.row(i).name)
-        out.push(Tab { key: s.views.key(i), words: if name.is_empty() { t"Without a name" } else { t"$name" }, saved: true })
+        let one = Tab { key: s.views.key(i), words: if name.is_empty() { t"Without a name" } else { t"$name" }, saved: true }
+        out.push(if whole { s.filled(one) } else { one })
     }
     out
 }
@@ -117,17 +185,26 @@ pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
     let all = s.tabs(lay)
     let now = all[0].clone()
     for one in all { if one.key == at.view { now = one.clone() } }
-    if now.saved { return s.filled(now) }
-    // Whoever filters by the very field that a list of the page is made by, asks all of them that.
-    if lay.tabs.any({ one => one.key == now.key }) && now.fits is .Some(fits) && part.each_of([fits.clone()]).any({ one => tests_of(at).any({ it => is_on(it, web.or_empty(one.field)) }) }) { for one in lay.tabs { if one.key == "all" { now = one.clone() } } }
+    // One that somebody has saved is read when it is the one that is open.
+    if now.saved { return if s.closed.is_empty() { s.filled(now) } else { now } }
+    // Whoever filters by the very field that a list of the page is made by, asks all of that kind.
+    if lay.tabs.any({ one => one.key == now.key }) && now.fits is .Some(fits) && part.each_of([fits.clone()]).any({ one => tests_of(at).any({ it => is_on(it, web.or_empty(one.field)) }) }) {
+        let kind = lay.kind_of(now)
+        for one in all { if one.key == "all" && lay.kind_of(one) == kind { return one.clone() } }
+        now.fits = .None
+    }
     now
 }
 /// What the rows are grouped by. `none` in the address is by nothing, where the list by itself is by something.
 fn grouped_by(at: ListAt, tab: Tab) -> str { if at.by == "none" { "" } else if at.by.is_empty() { tab.by.clone() } else { at.by.clone() } }
 /// The names of what shows, without those that whoever sits here may not see.
 fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<str> {
-    let all: Vec<str> = if !at.columns.is_empty() { at.columns.split(",") } else if !tab.columns.is_empty() { tab.columns.clone() } else if !lay.usual.is_empty() { lay.usual.clone() } else if kind is .Some(k) { usual_of(k) } else { [] }
-    if kind is .Some(k) { [one.clone() for one in all if lay.extra.any({ x => x.key == one }) || k.fields.any({ f => f.name == one })] } else { all }
+    // The first of these of which there is anything to see.
+    for all in [if at.columns.is_empty() { [] } else { at.columns.split(",") }, tab.columns.clone(), lay.usual.clone(), if kind is .Some(k) { usual_of(k) } else { [] }] {
+        let seen: Vec<str> = if kind is .Some(k) { [one.clone() for one in all if lay.fills.contains(one) && lay.extra.any({ x => x.key == one }) || k.fields.any({ f => f.name == one })] } else { all.clone() }
+        if !seen.is_empty() { return seen }
+    }
+    []
 }
 fn tests_of(at: ListAt) -> Vec<scope.Where> { if at.only.is_empty() { [] } else { (try std.json.decode<Vec<scope.Where>>(at.only)).ok() ?? [] } }
 fn all_of(tests: Vec<scope.Where>) -> Option<scope.Where> { if tests.is_empty() { .None } else if tests.len() == 1 { .Some(tests[0].clone()) } else { .Some(scope.Where { all: .Some(tests.clone()) }) } }
@@ -138,38 +215,46 @@ struct Counts { groups: Vec<Count> = [] }
 struct Count { count: u64 = 0 }
 
 /// Asks for all that it shows, and for what is done with a row or sorted by where that is no column.
-pub fn List.asks(mut s: List, at: ListAt, lay: Lay, mut d: web.Data) {
-    if lay.kind.is_empty() { return }
+pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
+    if lay.kind.is_empty() || d.bars(lay.kind) { return }
+    let at = asked.clone()
+    let kind: Option<scope.Kind> = if d.kind(lay.kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
+    if !d.bars("view") { d.find(mut s.views, scope.Find { kind: "view", order: .Some(["place", "name"]), limit: .Some(50), fits: .Some(scope.Where { field: .Some("kind"), equals: .Some(.Str { value: lay.kind.clone() }) }) }) }
+    // What somebody has saved can name what is closed to another, so this goes by the lists that have come.
+    if kind.is_some() { s.finds_closed(at, lay, d.kinds) }
+    s.opens_up(mut at, mut lay)
     s.outgoing.next(lay.kind, mut d)
-    d.find(mut s.views, scope.Find { kind: "view", order: .Some(["place", "name"]), limit: .Some(50), fits: .Some(scope.Where { field: .Some("kind"), equals: .Some(.Str { value: lay.kind.clone() }) }) })
     let n = tests_in(at, s.tab(at, lay)).len()
     if s.chips.len() != n {
         s.chips = [s.next_chip + i for i in 0..n]
         s.next_chip += n
     }
-    let kind: Option<scope.Kind> = if d.kind(lay.kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
-    // What a page is made with is there for everybody who may open it, and need not wait for that.
-    if kind.is_none() && lay.usual.is_empty() { return }
-    if kind is .Some(k) { s.finds_shut(k) }
+    // The first question of a page of ours goes out with the page, before it is known who sits there. So it names only what every role sees. All else waits for the fields.
+    if kind.is_none() && (lay.usual.is_empty() || closed(lay, at) != "/${lay.page}") {
+        // A program that begins again has the order of its rows and not yet the rows.
+        if s.rows.len() == 0 { s.order = []; s.groups = []; s.lanes = []; s.stamp = ""; s.laned = "" }
+        return
+    }
     // One that somebody has saved says what is asked for, so that is waited for.
-    if s.views.state() is .Waits && (try scope.Id.parse(at.view)).ok().is_some() { return }
+    if s.views.state() is .Waits && !d.bars("view") && (try scope.Id.parse(at.view)).ok().is_some() { return }
     let tab = s.tab(at, lay)
+    if lay.kind_of(tab) != lay.kind { return }
     let label = if kind is .Some(k) { k.label.clone() } else { "name" }
-    let fields: Vec<str> = [label.clone()]
+    let fields: Vec<str> = if kind is .Some(k) && named_in(k.fields, label).is_none() { [] } else { [label.clone()] }
     for one in lay.with { if !fields.contains(one) { fields.push(one.clone()) } }
     let board = as_board(at, tab, kind)
     let is_placed = board.is_some() && kind is .Some(k) && by_places(at, tab, k)
-    let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if !tab.order.is_empty() && !(tab.saved && kind is .Some(k) && named_in(k.fields, tab.order.replace("-", "")).is_none()) { tab.order.clone() } else { label.clone() }
+    let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if !tab.order.is_empty() { tab.order.clone() } else { label.clone() }
     let grouped: str = if board is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
-    let sorted: str = if sort.starts_with("-") { sort[1..].clone() } else { sort.clone() }
-    if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "owner" | "picked" | "stage" || f.name == "phone" && lay.kind != "company" || f.name == sorted) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
-    for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && (!lay.extra.any({ x => x.key == one }) || kind is .Some(k) && k.fields.any({ f => f.name == one })) { fields.push(one.clone()) } } }
+    let sorted = ordered_by(sort)
+    if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "owner" | "picked" | "stage" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
+    for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) && (kind.is_some() || !lay.extra.any({ x => x.key == one })) { fields.push(one.clone()) } } }
     let tests = all_tests(at, tab)
     let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests) })
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
     let is_large = s.count > MOST
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
-    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(fields.clone()), fits: all_of(tests), limit: .Some(MOST), order: if is_large { .Some([sort.clone()]) } else { .None } })
+    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(fields.clone()), fits: all_of(tests), limit: .Some(MOST), order: if is_large && kind is .Some(k) { order_of(k, sort) } else { .None } })
     // Only what was asked for can be sorted by, found or added up.
     let known: Vec<scope.Field> = if kind is .Some(k) { [f.clone() for f in k.fields if fields.contains(f.name)] } else { [] }
     let by = named_in(known, sorted)
