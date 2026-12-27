@@ -278,7 +278,13 @@ document.addEventListener('keydown', (event) => {
   const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
   // Escape closes what lies on top first. A browser does that by itself, but WebKit does not while somebody writes in it.
   const top = key === 'Escape' && [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
-  if (top) { event.preventDefault(); top.hidePopover(); return }
+  if (top) {
+    event.preventDefault()
+    top.hidePopover()
+    // The next key may arrive before toggle. Close the picker in the page too.
+    if (top.isConnected && !top.matches(':popover-open')) tell({ what: 'shut', node: numbers.get(top)! })
+    return
+  }
   // Enter on a button in a row is the button's.
   if ((key === 'Enter' || key === 'Space') && (event.target as Element).matches('button,a[href]') && near(event.target, 'keys', key) !== event.target) return
   // A letter belongs to the field that somebody writes in, whatever it does in the list around that.
