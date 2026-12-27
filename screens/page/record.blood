@@ -24,7 +24,7 @@ pub struct Open {
     pub texts: Texts = Texts {},
 }
 @derive(std.Json, web.Row)
-pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub made_by: Option<web.Link> }
+pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub made_by: Option<web.Link>, pub about: Option<With> }
 /// What is written in it, as the server keeps it.
 fn Note.kept(n: Note) -> prose.Kept { prose.Kept { body: web.or_empty(n.body), blocks: web.or_empty(n.blocks) } }
 fn Note.read(n: Note, whole: bool = false) -> part.Text { if n.sort == .Some("email") { part.read_letter(web.or_empty(n.title), n.kept(), whole) } else { part.read_text(web.or_empty(n.title), n.kept(), whole) } }
@@ -49,6 +49,8 @@ pub struct LaidGroup { pub fields: Option<Vec<str>> = .None }
 /// Where it stands, and where its presses lead, with `TYPED` for what is picked.
 pub struct Way {
     pub kind: str, pub id: str, pub shuts: str,
+    /// What is written there, as `write` of the address says it, and where another is picked.
+    pub writing: str = "", pub writes: str = "",
     /// By itself and not beside a list, and what leads from the one to the other.
     pub alone: bool, pub turns: str,
     /// Which part of what has happened is shown, and, where there is no room for two columns, which part of the record.
@@ -62,7 +64,8 @@ fn Way.id_(w: Way) -> Option<scope.Id> { (try scope.Id.parse(w.id)).ok() }
 
 @derive(std.Json)
 pub enum OpenSaid {
-    Write { text: str, day: str }, Tick { id: scope.Id, done: bool },
+    /// `at` is when it was, as the server takes it, or nothing for now, and `with` whom it was with.
+    Write { text: str, sort: str, at: str, with: Vec<web.Link> }, Tick { id: scope.Id, done: bool },
     /// Another record is put on this one by its own field, or by one that joins the two, and taken off it.
     Link { kind: str, field: str, other: str, id: std.json.Value, shown: std.json.Value }, Unlink { kind: str, id: scope.Id },
     Join { kind: str, field: str, id: std.json.Value, shown: std.json.Value }, Part { kind: str, field: str, id: scope.Id }, Make { kind: str, field: str, name: str },
@@ -131,21 +134,11 @@ fn Open.laid_out(s: Open) -> Vec<str> {
     out
 }
 
-fn write_note(mut d: web.Data, id: scope.Id, text: str, day: str) {
-    let note = d.fresh()
-    let when = if day.is_empty() { d.moment() } else { "${day}T12:00:00.000000Z" }
-    let k = prose.kept(prose.drafted(text), prose.Kept {})
-    let puts: Vec<web.Put> = [web.put("body", k.body), web.shows_as("title", k.body.split("\n")[0]), web.shows_as("at", when), web.shows_as("said", true)]
-    if !k.blocks.is_empty() { puts.push(web.put("blocks", k.blocks)) }
-    if d.member is .Some(me) { puts.push(web.shows_as("made_by", web.Link { id: me, name: .Some("") })) }
-    if !day.is_empty() { puts.push(web.put("happened", when)) }
-    d.change([web.make("note", note, puts).beside("about", id), web.make("about", d.fresh(), [web.put("item", note), web.put("target", id)])], t"Note saved.")
-}
 
 pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Data) {
     let .Some(id) = (try scope.Id.parse(open)).ok() else { return }
     match what {
-        .Write { text, day } => write_note(mut d, id, text, day),
+        .Write { text, sort, at, with } => writes_down(mut d, id, text, sort, at, with),
         .Tick { id: task, done } => d.change([web.set("task", task, [web.put("state", if done { "done" } else { "todo" })])], if done { t"Done." } else { t"It is to be done again." }),
         .Join { kind: other, field, id: which, shown: _ } => { if (try scope.Id.parse((try std.json.decode<str>(std.json.encode(which))).ok() ?? "")).ok() is .Some(it) { d.change([web.set(other, it, [web.put(field, id)])], t"It stands here now.") } },
         .Link { kind: by, field, other, id: which, shown } => { if (try scope.Id.parse((try std.json.decode<str>(std.json.encode(which))).ok() ?? "")).ok() is .Some(it) { d.change([web.make(by, d.fresh(), [web.put(field, id), web.put_shown(other, .Str { value: "$it" }, shown)])], t"It stands here now.") } },
@@ -199,6 +192,24 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         .Older => s.many += FIRST * 2,
     }
 }
+/// A note, on another day at noon in Greenwich, which is that day wherever somebody sits.
+fn write_note(mut d: web.Data, id: scope.Id, text: str, day: str) { writes_down(mut d, id, text, "note", noon(day), []) }
+fn noon(day: str) -> str { if day.is_empty() { "" } else { "${day}T12:00:00.000000Z" } }
+/// What somebody has written, about this record and about whom it was with.
+fn writes_down(mut d: web.Data, about: scope.Id, text: str, sort: str, at: str, with: Vec<web.Link>) {
+    let (note, k, when) = (d.fresh(), prose.kept(prose.drafted(text), prose.Kept {}), if at.is_empty() { d.moment() } else { at.clone() })
+    let puts: Vec<web.Put> = [web.put("body", k.body), web.put("sort", sort), web.shows_as("title", k.body.split("\n")[0]), web.shows_as("at", when), web.shows_as("said", true)]
+    if !with.is_empty() { puts.push(web.shows_as("about", With { first: with.clone() })) }
+    if !k.blocks.is_empty() { puts.push(web.put("blocks", k.blocks)) }
+    if d.member is .Some(me) { puts.push(web.shows_as("made_by", web.Link { id: me, name: .Some("") })) }
+    if !at.is_empty() { puts.push(web.put("happened", at)) }
+    let all: Vec<web.Write> = [web.make("note", note, puts).beside("about", about), web.make("about", d.fresh(), [web.put("item", note), web.put("target", about)])]
+    for one in with { if one.id != about { all.push(web.make("about", d.fresh(), [web.put("item", note), web.put("target", one.id)])) } }
+    d.change(all, match sort { "call" => t"Call saved.", "meeting" => t"Meeting saved.", _ => t"Note saved." })
+}
+/// The records that something is about, as the server gives the first of them.
+@derive(std.Json)
+pub struct With { pub first: Vec<web.Link> = [] }
 fn undoing(calls: Vec<scope.Id>) -> scope.Undo { scope.Undo { call: calls[0], also: [calls[i] for i in 1..calls.len()] } }
 @derive(std.Json)
 pub struct Goes { pub records: u64 = 0 }
@@ -370,8 +381,8 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         // Nothing is put on a record by somebody who may only see it.
         let may = k.may.contains("change")
         let closed_ = k.name == "application" && !(r.field("keeping") is "null" | "\"open\"")
-        if closed_ { case_step(mut v, s, w, k, r) } else { next_step(mut v, s, w, name, may) }
-        if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, w, !(takes_files(v, k) is .None)) } else if !w.alone || v.narrow { part.actions(mut v, "head", w.calls) }
+        if closed_ { case_step(mut v, s, w, k, r) } else { next_step(mut v, s, w, k, r, may) }
+        if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, r, !(takes_files(v, k) is .None)) } else if !w.alone || v.narrow { part.actions(mut v, "head", w.calls) }
     }
     written_there(mut v, s)
     confidential(mut v, s, w.id, k)
@@ -379,21 +390,71 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
 }
 
 const WRITES: web.Look = web.look("writes", [.Stack(.S4), .Keep])
-fn composer(mut v: web.View, w: Way, puts_files: bool) {
+/// What stays with a call or a meeting beside its day until it is saved: the time, and what it was saved as, for one that comes back since the server did not take it.
+@derive(std.Json)
+struct How_ { time: str = "", sort: str = "" }
+/// What it can be, in this order. Mail is another thing to write, and stands last.
+const SORTS: [(str, str); 3] = [("note", "Note"), ("call", "Call"), ("meeting", "Meeting")]
+const ABOUT_WHEN: web.Look = web.look("about-when", [.Row(.S3), .Wrap, .Keep])
+const TIME_OF: web.Look = web.look("time-of", [.High(.Button), .Pad(.None, .S3), .Round(.Corner), .Edge(.All, .Edge), .Back(.Near), .Keep])
+/// Whoever picks what it is has said so of what is written there.
+fn is_said_as(how: web.Own<How_>, what: str) -> web.Act { how.set(How_ { sort: what.clone(), ..how.now.clone() }) }
+fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
     let id = w.id.clone()
     v.el("section", WRITES, [.Key("write $id"), .Label(t"Write a note")]) { v =>
         let draft = part.draft(mut v, "note $id")
-        let day = v.along("day $id", draft.text, "")
-        let sends = if draft.is_empty() { web.nothing() } else { web.sends(draft.text, "", web.sends_along(day, "", one(.Write { text: draft.text.now.clone(), day: day.now.clone() }))) }
+        let (picked, how) = (v.along("day $id", draft.text, ""), v.along("how $id", draft.text, How_ {}))
+        // The address says what it is. That stays with the text from the first letter that is written so, or when it is picked here. A call that nobody answered leaves no trace, in this tab or in another.
+        if draft.is_new && !w.writing.is_empty() && how.now.sort != w.writing { how.now.sort = w.writing.clone(); v.becomes(how, how.now.clone()) }
+        let (writing, slot) = (if w.writing.is_empty() { how.now.sort.clone() } else { w.writing.clone() }, web.encoded(web.TYPED))
+        let (sort, whom): (str, str) = if (try writing.split_once(".")).ok() is .Some(two) { (two.before.clone(), two.after.clone()) } else { (if SORTS.any({ one => one.0 == writing }) { writing.clone() } else { "note" }, "") }
+        let goes_on = if whom.is_empty() { "" } else { ".$whom" }
+        part.tabs(mut v, t"What it is", [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else { "${one.0}$goes_on" }), does: is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }), on: one.0 == sort } for one in SORTS])
+        let today = v.tongue.today()
+        let day = web.day(picked.now) ?? today
+        let (_, clock) = v.tongue.clock(web.Moment { ms: v.tongue.now })
+        // A call was just now and a meeting began when the last hour did, until somebody says otherwise. Of another day it is only known that it was that day.
+        let time: str = if !how.now.time.is_empty() { how.now.time.clone() } else if day != today || sort == "note" { "12:00" } else if sort == "meeting" { "${clock[..2]}:00" } else { clock }
+        let at: str = if sort == "note" { noon(picked.now) } else if day == today && how.now.time.is_empty() && sort == "call" { "" } else { v.tongue.at(day, part.time_said(time) ?? 720) }
+        let (likely, all) = whom_with(s, w, r, whom)
+        let with: Vec<web.Link> = if sort == "note" { [] } else if likely is .Some(it) { [it.clone()] } else { [] }
+        let sends = if draft.is_empty() { web.nothing() } else {
+            web.sends(draft.text, "", web.sends_along(picked, "", web.sends_along(how, How_ {}, one(.Write { text: draft.text.now.clone(), sort: sort.clone(), at: at.clone(), with: with.clone() }))))
+                .and(if w.writing.is_empty() { web.nothing() } else { web.go(w.writes.replace(slot, "")) })
+        }
         part.writer(mut v, t"Write a note", draft, sends, name: "write")
+        if sort != "note" { v.el("div", ABOUT_WHEN, []) { v =>
+            part.date(mut v, "when", t"When", .Some(day), picked.set(web.TYPED))
+            v.leaf("input", TIME_OF, [.Attr("type", "time"), .Label(t"What time"), .Value(time.clone()), .Type(how.set(How_ { time: web.TYPED, ..how.now.clone() }))])
+            if !all.is_empty() {
+                let lines: Vec<part.Item> = [part.Item { words: t"${web.or_empty(one.name)}", act: is_said_as(how, "$sort.${one.id}").and(web.go(w.writes.replace(slot, "$sort.${one.id}"))), to: .Some(one.clone()), on: likely is .Some(it) && it.id == one.id, marks: .One } for one in all]
+                lines.push(part.Item { words: t"Nobody", act: is_said_as(how, "$sort.nobody").and(web.go(w.writes.replace(slot, "$sort.nobody"))), sign: .Close, level: true, on: likely.is_none(), marks: .One })
+                part.actions(mut v, "with", [part.Item { words: if likely is .Some(it) { t"With ${web.or_empty(it.name)}" } else { t"With whom" }, act: web.nothing(), sign: .People, body: .Lines, lines }])
+            }
+        } }
         part.bar(mut v) { v =>
-            part.date(mut v, "when", t"When", .Some(web.day(day.now) ?? v.tongue.today()), day.set(web.TYPED))
+            if sort == "note" { part.date(mut v, "when", t"When", .Some(day), picked.set(web.TYPED)) }
             if puts_files { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Add a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true) } }
             if !w.alone || v.narrow { part.actions(mut v, "head", w.calls, true) }
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Save", sends, kind: .Main, off: draft.is_empty())
         }
     }
+}
+/// Whom it was with, and all whom it can have been with: those who work at a company, and whom a deal is with. Without a word it is the one that somebody was last in touch with, or the only one.
+/// With somebody's own record it was with them, which says itself.
+fn whom_with(s: Open, w: Way, r: web.Record, whom: str) -> (Option<web.Link>, Vec<web.Link>) {
+    let all: Vec<(str, web.Link)> = []
+    if w.kind == "person" { return (.None, []) }
+    for side in s.sides { if side.kind == "person" { for i in 0..side.rows.len() {
+        let one = side.rows.row(i)
+        if (try scope.Id.parse(one.id)).ok() is .Some(id) { all.push(((try std.json.decode<str>(one.field("last_said"))).ok() ?? "", web.Link { id, name: .Some((try std.json.decode<str>(one.field("name"))).ok() ?? ""), kind: .Some("person") })) }
+    } } }
+    if all.is_empty() && (try std.json.decode<web.Link>(r.field("contact"))).ok() is .Some(it) { all.push(("", web.Link { kind: .Some("person"), ..it })) }
+    all.sort_by { a, b => b.0.cmp(a.0) }
+    let links = [one.1.clone() for one in all]
+    if !whom.is_empty() { for one in links { if "${one.id}" == whom { return (.Some(one.clone()), links) } }; return (.None, links) }
+    (if all.len() == 1 || !all.is_empty() && !all[0].0.is_empty() { .Some(links[0].clone()) } else { .None }, links)
 }
 
 const NEXT_STEP: web.Look = web.look("next-step", [.Row(.S4), .Keep, .LowAtLeast(.Place), .Back(.Point), .Round(.Large), .Pad(.S4, .S5), .Wrap])
@@ -402,7 +463,7 @@ const TICK_BOX: web.Look = web.look("tick-box", [.Square(.SignPlace), .Keep, .Ro
 const NEXT_WORDS: web.Look = web.look("next-words", [.Grow, .Row(.S4), .AtLeast(.Name), .Wrap])
 const DUE: web.Look = web.look("due", [.Ink(.Soft), .Keep, .Is("late", [.Ink(.Late), .Weight(.Strong)])])
 /// What is to be done, the soonest first, each with the press that says that it is. Where nothing is, a day can be set.
-fn next_step(mut v: web.View, s: Open, w: Way, name: str, changes: bool) {
+fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, changes: bool) {
     let .Some(tasks) = v.kind("task") else { return }
     let (may, all): (bool, Vec<Step>) = (tasks.may.contains("make") && changes, [])
     for i in 0..s.tasks.len() { if s.tasks.row(i).state != .Some("done") { all.push(s.tasks.row(i).to_owned()) } }
@@ -422,7 +483,7 @@ fn next_step(mut v: web.View, s: Open, w: Way, name: str, changes: bool) {
                 v.el("span", part.STRONG, []) { v => v.text(asks) }
                 v.el("span", part.QUIET, []) { v => if since is .Some(when) { let (day, _) = v.tongue.clock(when); v.say(t"They work there. The last note is from $day.") } else { v.say(t"They work there. Nothing has been noted yet.") } }
             } } else { v.el("span", QUIET_, []) { v => v.say(t"Nothing is planned") } }
-            part.actions(mut v, "next", [part.Item { words: t"Set a date", act: web.nothing(), sign: .Date, body: .Days(web.does(part.Do.Plan { id: w.id.clone(), name: if !there.is_empty() && quiet { asks } else { name.clone() }, day: web.TYPED })) }])
+            part.actions(mut v, "next", [part.Item { words: t"Set a date", act: web.nothing(), sign: .Date, body: .Plan { id: w.id.clone(), likely: if !there.is_empty() && quiet { t"$asks" } else { part.likely_for(k, r) } } }])
         }
         return
     }
