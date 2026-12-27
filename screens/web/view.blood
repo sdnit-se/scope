@@ -123,11 +123,11 @@ fn Slot.read(name: str, value: str) -> Slot {
     Slot { kept: name.clone(), value: value.clone() }
 }
 
-pub fn View.sending(v: View, draft: Own<str>) -> bool {
+pub fn View.sending<T>(v: View, draft: Own<T>) -> bool {
     v.slots.get_view(draft.slot) is .Some(s) && (s.elsewhere.is_some() || s.sent.any({ sent => sent.checked.is_some() }))
 }
 
-pub fn View.elsewhere(v: View, draft: Own<str>) -> Option<InTransit> {
+pub fn View.elsewhere<T>(v: View, draft: Own<T>) -> Option<InTransit> {
     let .Some(s) = v.slots.get_view(draft.slot) else { return .None }
     s.elsewhere.clone()
 }
@@ -138,10 +138,23 @@ pub fn Slot.all(s: Slot) -> str {
     if s.sent.is_empty() { return s.value.clone() }
     let last = s.sent[s.sent.len() - 1]
     if last.along { return if s.value == last.empty { last.value.clone() } else { s.value.clone() } }
+    if last.value.starts_with("{") {
+        // A draft sent as a note may have another answer started in its
+        // place. Keep both texts, using the envelope of the new one.
+        if s.value == last.empty && s.sent.len() == 1 { return last.value.clone() }
+        let texts = [(std.json.decode<NoteText>(one.value) ?? NoteText {}).text.clone() for one in s.sent]
+        let current = std.json.decode<NoteText>(s.value) ?? NoteText {}
+        texts.push(current.text.clone())
+        let text = std.text.join([one.clone() for one in texts if !one.is_empty()], "\n\n")
+        return merged(std.json.encode(NoteText { text }), if s.value == last.empty { last.value } else { s.value })
+    }
     let texts = [std.json.decode<str>(one.value) ?? "" for one in s.sent]
     texts.push(std.json.decode<str>(s.value) ?? "")
     std.json.encode(std.text.join([one.clone() for one in texts if !one.is_empty()], "\n\n"))
 }
+
+@derive(std.Json)
+struct NoteText { text: str = "" }
 
 /// How far something has been scrolled and how high it is.
 @derive(std.Json)
@@ -529,6 +542,13 @@ priv fn View.storage(v: View, name: str) -> str {
     if name == "look" || name.ends_with(".columns") || name == "lately" || name.starts_with("lately ") { return name.clone() }
     let .Some(me) = v.me.member else { return "" }
     "$name $me"
+}
+
+/// Check before reading the slot, since reading marks it drawn this turn.
+pub fn View.returning(v: View, name: str) -> bool {
+    let slot = mixed(7, v.storage(name))
+    let .Some(was) = v.slots.get_view(slot) else { return true }
+    was.turn == 0 || was.turn + 1 < v.turn
 }
 
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
