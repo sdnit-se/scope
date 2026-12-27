@@ -123,8 +123,8 @@ priv fn asked_again(ask: SendMailing, m: Due, mode: str) -> Vec<Asked>
     for i in 0..all.len() {
         let one: view Asked = all[i]
         let on_it = m.a_test || one.gets.person is .Some(id) && listed.contains(id)
-        let moved = scope.address_key(one.email) != one.gets.key
-        let only = (m.ours || mode == "test") && !tests.contains(one.email.lower())
+        let moved = !scope.address_keys(one.email).contains(one.gets.key)
+        let only = (m.ours || mode == "test") && !tests.contains(scope.mail_spellings(one.email)[0])
         let why = if moved { "moved" } else if only { "only_tests" } else if !on_it { "off_list" } else { "" }
         all[i].held = if why.is_empty() { may[i].clone() } else { .Some(why) }
     }
@@ -149,27 +149,26 @@ priv fn as_they_are(to: Vec<Gets>, ids: Vec<scope.Id>, month: str) -> Vec<Asked>
 priv fn to_ourselves(to: Vec<Gets>, who: Me, tests: Vec<str>, month: str) -> Vec<Asked> needs { scope.Vault } {
     let out: Vec<Asked> = []
     for gets in to { for email in tests {
-        if scope.address_key(email) != gets.key { continue }
+        if !scope.address_keys(email).contains(gets.key) { continue }
         out.push(Asked { gets: gets.clone(), email: email.clone(), values: values_of_test(who, email, month) })
     } }
     out
 }
 
-@derive(Copy, std.Json, scope.Row)
-priv struct Had { address: scope.Id, open: bool }
+@derive(std.Json, scope.Row)
+priv struct Had { key: str, address: scope.Id, person: Option<scope.Id>, open: bool }
 
-/// The addresses that have a copy already, and whether its letter has no end. Then the mail server did not take it, or
-/// somebody has looked and has it go again.
-priv fn had_before(mailing: scope.Id, addresses: Vec<scope.Id>) -> Map<str, bool>
+/// An earlier batch may have used either spelling. Only the same person's open copy can be retried.
+priv fn had_before(mailing: scope.Id, keys: Vec<str>) -> Map<str, Had>
     needs { scope.Records } fails { scope.Refusal }
 {
     let all: Vec<Had> = scope.known(sql"""
-        SELECT c.address, l.id IS NOT NULL AND l.sent_at IS NULL AND l.held IS NULL AS open
-        FROM mailed_all c LEFT JOIN letter_all l ON l.id = c.letter
-        WHERE c.mailing = $mailing AND c.address IN ${scope.these(addresses)}
+        SELECT lower(a.key) AS key, c.address, c.person, l.id IS NOT NULL AND l.sent_at IS NULL AND l.held IS NULL AS open
+        FROM address_all a JOIN mailed_all c ON c.address = a.id LEFT JOIN letter_all l ON l.id = c.letter
+        WHERE c.mailing = $mailing AND lower(a.key) IN ${scope.listed(keys)}
         """)?
-    let out: Map<str, bool> = Map.new()
-    for one in all { out.insert("${one.address}", one.open) }
+    let out: Map<str, Had> = Map.new()
+    for one in move all { out.insert(one.key.clone(), move one) }
     out
 }
 
@@ -179,14 +178,22 @@ priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>) -> Option<Goes>
 {
     let known = all.filter { one => !one.email.is_empty() }
     let addresses = scope.audience.address_of([one.email.clone() for one in known])?
-    let (had, agreed) = (had_before(mailing, addresses)?, scope.measuring.agreed(addresses)?)
-    let (copies, made): (Vec<Copy>, Vec<scope.Change>) = ([], [])
+    let keys = [scope.address_keys(one.email) for one in known]
+    let all_keys: Vec<str> = []
+    for both in keys { all_keys.append_cloned(both) }
+    let (had, agreed) = (had_before(mailing, all_keys)?, scope.measuring.agreed(addresses)?)
+    let (copies, made, taken): (Vec<Copy>, Vec<scope.Change>, Set<str>) = ([], [], Set.new())
     for i in 0..known.len() {
-        let (one, address): (view Asked, scope.Id) = (known[i], addresses[i])
-        let (id, open) = (scope.Records.id_for("mailed:$mailing:$address")?, had.lookup("$address"))
+        let one: view Asked = known[i]
+        if !taken.insert(keys[i][0].clone()) { continue }
+        if keys[i].any({ key => key != one.gets.key && had.contains(key) }) { continue }
+        let before = had.lookup(one.gets.key)
+        if before is .Some(copy) && copy.person != one.gets.person { continue }
+        let address = if before is .Some(copy) { copy.address } else { addresses[i] }
+        let open = before.map({ move copy => copy.open })
+        let id = scope.Records.id_for("mailed:$mailing:$address")?
         let letter = scope.Records.id_for("mailed:$id")?
         if open.is_none() {
-            had.insert("$address", false)
             made.push(as_a_record(mailing, id, address, letter, one))
         }
         if one.held is .Some(why) {
@@ -224,10 +231,11 @@ priv fn sent_out(m: Due, move copies: Vec<Copy>) -> Goes needs { scope.Records, 
     let ways = scope.audience.ways_out([one.email.clone() for one in copies])?
     for i in 0..copies.len() { copies[i].way_out = ways[i].clone() }
     // All of them show the same pictures.
-    let pictures = scope.letters.pictures_of(page_of(m.content, copies[0].values).html)?
+    let (pictures, lost) = scope.letters.pictures_in(page_of(m.content, copies[0].values).html)?
+    if lost is .Some(sha) { fail lost_picture(sha) }
     let from = scope.letters.Sender { address: m.sender.clone(), name: (m.sender_name ?? "").clone() }
     let route = scope.letters.set_out("mailing.send", from, [
-        scope.letters.Going { id: one.letter, to: one.email.clone(), subject: subject_of(m.content, one.values) }
+        scope.letters.Going { id: one.letter, to: one.email.clone(), subject: subject_of(m.content, one.values, one.email)? }
         for one in copies
     ])?
     let weights = scope.letters.weights_of(pictures)?
@@ -256,7 +264,7 @@ priv fn drawn_for(goes: Goes, one: Copy) -> scope.letters.Page needs { scope.Vau
         html = goes.marks.links(one.letter, false, html).replace("</body>", "$seen</body>")
     }
     scope.letters.Page {
-        id: one.letter, to: one.email.clone(), subject: subject_of(goes.content, one.values),
+        id: one.letter, to: one.email.clone(), subject: made.subject,
         html: html.replace(out, one.way_out), text: made.text.replace(out, one.way_out), way_out: one.way_out.clone(),
     }
 }

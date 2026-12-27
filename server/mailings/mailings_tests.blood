@@ -23,7 +23,8 @@ priv fn switched(by: Actor, mode: str, waiting: Option<str> = .None) -> str need
 
 /// Has a mailing go at another time.
 priv fn moved(by: Actor, mailing: Id, when: str) -> str needs { Db, Vault, Outside } {
-    refusal(by, "mailing.move", scope.mailings.MoveMailing { mailing, at: when.clone() })
+    let from: str = Db.ask(sql"SELECT goes_at FROM mailing WHERE id = $mailing") ?? ""
+    refusal(by, "mailing.move", scope.mailings.MoveMailing { mailing, from: .Some(from), at: when.clone() })
 }
 
 priv fn stopped(by: Actor, mailing: Id) needs { Db, Vault, Outside } fails { Refusal } {
@@ -51,12 +52,13 @@ priv fn mail_to(by: Actor, list: Id, ground: str, parts: str = heading("p", "Hej
 }
 
 priv fn looked(by: Actor, mail: Id) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
-    tried(by, "mailing.look", scope.mailings.LookMailing { draft: mail })?
+    tried(by, "mailing.look", scope.mailings.LookMailing { draft: mail, from: .Some("hello@example.test") })?
 }
 
 /// Looks and presses, and gives the mailing or why not.
 priv fn pressed(by: Actor, mail: Id, when: Option<str> = .None) -> str needs { Db, Vault, Outside } {
-    let seen = at(looked(by, mail) ?? .Null, "seen")
+    let look = scope.mailings.LookMailing { draft: mail, from: .Some("hello@example.test"), at: when.clone() }
+    let seen = at(tried(by, "mailing.look", look) ?? .Null, "seen")
     let ask = scope.mailings.WriteMailing { draft: mail, from: "hello@example.test", at: when.clone(), seen }
     match (try tried(by, "mailing.write", ask)) {
         .Ok(answer) => at(answer, "mailing"),
@@ -178,7 +180,7 @@ test "a mail that is planned says the month in which it goes, and not the one in
             let shown = scope.mailings.Mailing { mailing }
             assert fields_of(olga, "mailing", mailing, "subject")? == "Nytt i januari"
             assert at(tried(olga, "mailing.shown", shown)?, "subject") == "Nytt i januari"
-            let _ = tried(olga, "mailing.move", scope.mailings.MoveMailing { mailing, at: "2127-02-01T08:00:00Z" })?
+            let _ = tried(olga, "mailing.move", scope.mailings.MoveMailing { mailing, from: .Some("2126-12-31T23:30:00Z"), at: "2127-02-01T08:00:00Z" })?
             assert fields_of(olga, "mailing", mailing, "subject")? == "Nytt i februari"
             // Also when it leaves in another one.
             due_now()?
@@ -408,9 +410,9 @@ test "what somebody pressed is what they saw, and nothing goes when anything has
                 let seen = at(looked(olga, mail)?, "seen")
                 let _ = tried(olga, "change", change)?
                 let late = refusal(olga, "mailing.write", scope.mailings.WriteMailing { seen, ..ask.clone() })
-                assert late.starts_with("moved: Something has changed since you looked.")
+                assert late.starts_with("moved: The ") && late.contains("changed")
             }
-            // Without a subject everybody would get the name that the mail has among colleagues.
+            // Nobody should get the name that the mail has among colleagues.
             let bare = as_json(mail_of(heading("p", "Hejsan")).replace("Hej {{firstName|du}}", " "))?
             let _ = tried(olga, "change", these_changes([Change.to("draft", mail, [to("content", bare)])]))?
             assert at(looked(olga, mail)?, "stops") == "[\"no_subject\"]"
@@ -533,7 +535,7 @@ test "wherever it is cut off nobody gets a mailing twice, and those that nobody 
                 assert went == 2 || went == 0 && count(sql"SELECT 1 FROM job WHERE began IS NOT NULL")? == "1"
                 if !whole && count(sql"SELECT 1 FROM job WHERE began IS NOT NULL")? == "1" {
                     assert !copies(mailing)?.contains("sent")
-                        && fields_of(olga, "mailing", uuid(mailing)?, "state gone")? == "sent 0"
+                        && fields_of(olga, "mailing", uuid(mailing)?, "state gone leaving unsure unsent")? == "unsure 0 0 2 0"
                     let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL")?
                 }
             }
@@ -639,6 +641,7 @@ test "what Amazon says of each letter counts for that one, and what it does not 
             ]
             Posted.answers("outbound-bulk", 200, "{\"BulkEmailEntryResults\":[${std.text.join(each, ",")}]}")
             assert all_done()? == 1 && copies(mailing)? == "anna:waits bo:sent cia:refused"
+            assert fields_of(olga, "mailing", uuid(mailing)?, "gone leaving unsure unsent")? == "1 0 0 1"
             assert Db.ask(sql"SELECT held FROM letter WHERE held IS NOT NULL")? == "MESSAGE_REJECTED A virus"
             assert Db.ask(sql"SELECT known_as FROM letter WHERE sent_at IS NOT NULL")? == "0110-b"
             let _ = Posted.told("DELETE /ways", "")?
@@ -924,6 +927,57 @@ test "a mailing that an agent sends to many waits its two minutes too, and is no
             let again = refusal(claude, "letter.settle", scope.letters.SettleLetter { letter, arrived: false })
             let due = Db.ask(sql"SELECT CAST((julianday(due) - julianday(:now)) * 86400 + 0.5 AS INTEGER) FROM job WHERE does = 'mailing.send' AND began IS NULL ORDER BY id DESC LIMIT 1")?
             std.test.assert_msg(again == "done" && due == "120" && all_done()? == 0 && Posted.posted().len() == sent, "$again $due")
+        }
+    }
+}
+
+test "the two spellings of a domain get one letter and either old link stops both" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (local, wire) = ("one@älvsjö.example", "one@xn--lvsj-koa6i.example")
+            let (list, people) = listed_people(by, [local.clone(), "two@acme.example"])?
+            let mail = mail_to(by, list, "business")?
+            // Both the people and the address that owns this link predate the change.
+            let old = std.enc.hex_str(Vault.hash(wire))
+            let _ = Db.ask(sql"UPDATE person_all SET email = $wire WHERE id = ${people[1]}")?
+            let _ = Db.ask(sql"UPDATE person_email SET email = $wire, hash = $old WHERE person = ${people[1]}")?
+            let _ = as_scope([Change.make("address", new_id(), [to("key", old)])])?
+            old_link("former")?
+            assert at(looked(by, mail)?, "gets") == "1"
+            for email in [local, wire.clone()] {
+                let ask = asking("person", "{\"where\":{\"field\":\"email\",\"is\":\"$email\"}}")
+                assert at(tried(by, "find", ask)?, "rows.*.id").split("|").len() == 2
+            }
+            assert pressed(by, mail).len() == 36 && all_done()? == 1
+            assert mail_out()?.len() == 1 && !mail_for(wire)?.is_empty()
+            assert count(sql"SELECT 1 FROM address")? == "1"
+            // An old database can also have both hashes with a different choice on each.
+            let newer = new_id()
+            let _ = as_scope([Change.make("address", newer, [to("key", address_key(wire))])])?
+            assert says(by, people[1], wire, true, "2026-03-01T10:00:00Z") == "done"
+            let other = mail_to(by, list, "business")?
+            assert pressed(by, other).len() == 36
+            assert at_way_out("POST", "former", "List-Unsubscribe=One-Click")?.starts_with("200")
+            assert all_done()? == 1 && mail_out()?.len() == 1
+            assert left_out(by, list, "business")? == "one:said_no two:twice"
+            assert left_out(by, list, "newsletter")? == "one:no_consent two:twice"
+        }
+    }
+}
+
+test "a new address is found by either spelling and cannot be written twice" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (local, wire) = ("one@räksmörgås.example", "one@xn--rksmrgs-5wao1o.example")
+            let (list, people) = listed_people(by, [wire.clone()])?
+            assert (try new_person(by, local)) is .Err(e) && e.code is .Taken
+            assert address_key(local) == address_key(wire)
+            assert at(tried(by, "search", Search { words: wire.clone() })?, "hits.0.id") == "${people[0]}"
+            assert says(by, people[0], local, false, "2026-03-01T10:00:00Z") == "done"
+            assert left_out(by, list, "business")? == "one:said_no"
         }
     }
 }

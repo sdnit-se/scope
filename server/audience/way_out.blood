@@ -51,7 +51,7 @@ priv fn hash_of(token: str) -> str needs { scope.Vault } { std.enc.hex_str(scope
 
 /// The way that `ways_out` makes for one address, only to look at: it leads nowhere before that has been asked for it.
 pub fn way_to(email: str) -> str needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let key = scope.address_key(email)
+    let key = keys_for([email.clone()])?[0].clone()
     let there: Vec<scope.One> = scope.known_unseen("Whoever writes to an address is shown its way out.", sql"""
         SELECT id FROM address_all WHERE lower(key) = $key
         """)?
@@ -110,7 +110,8 @@ priv fn press_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, s
     scope.Records.acting("way-out")?
     // What each press says yes or no to, with the words that were beside it.
     let says: Vec<(str, Option<str>, str)> = match asked {
-        "yes" | "no" => [("personal", one.personal.clone(), std.text.join(FOLLOWS, " "))],
+        "yes" => [("personal", one.personal.clone(), std.text.join(FOLLOWS, " "))],
+        "no" => [("personal", one.personal.clone(), std.text.join(FOLLOWS, " ")), ("measuring", one.measuring.clone(), MEASURED)],
         "stop" => [("measuring", one.measuring.clone(), MEASURED), ("personal", one.personal.clone(), FOLLOWED)],
         _ => [("newsletters", one.newsletters.clone(), UNSUBSCRIBE), ("measuring", one.measuring.clone(), MEASURED)],
     }
@@ -118,7 +119,7 @@ priv fn press_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, s
     let by = if asked == "button" { "The button in their mail program" } else { "The page that the letter leads to" }
     for (about, before, words) in says {
         // Nobody takes back what they never said, but for the mailings that some get without being asked.
-        let never = before.is_none() && about != "newsletters" && !(asked is "yes" | "no")
+        let never = before.is_none() && about != "newsletters" && !(about == "personal" && asked is "yes" | "no")
         if never || before == .Some(word.clone()) { continue }
         made.push(said(scope.Records.fresh()?, one.id, Word {
             email: "", about: about.clone(), yes: asked == "yes", source: words.replace("{brand}", who),
@@ -134,21 +135,20 @@ priv fn press_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, s
 /// What was pressed: `button` in a mail program, `page` on ours, `stop` for being measured, `yes` or `no` to a
 /// colleague who asks about that, or nothing. A mail program may send its one press as a form of either kind.
 priv fn pressed(visit: scope.Visit) -> str {
-    let sent = std.text.from_utf8_lossy(visit.bytes())
-    let parts = (visit.header("content-type") ?? "").lower().starts_with("multipart/form-data")
-    if said_in_form(sent, parts, "List-Unsubscribe") == "One-Click" { return "button" }
-    match said_in_form(sent, parts, "action") {
+    if said_in_form(visit, "List-Unsubscribe") == "One-Click" { return "button" }
+    match said_in_form(visit, "action") {
         "unsubscribe" => "page",
         own if own is "stop" | "yes" | "no" => own.clone(),
         _ => "",
     }
 }
 
-priv fn said_in_form(sent: str, parts: bool, name: str) -> str {
-    if !parts { return std.url.query_param(sent.trim(), name) ?? "" }
-    let after = sent.split_once("name=\"$name\"") catch { NotFound => return "" }
-    let lines = after.after.replace("\r", "").split("\n")
-    if lines.len() > 2 { lines[2].trim().clone() } else { "" }
+priv fn said_in_form(visit: scope.Visit, name: str) -> str {
+    let kind = visit.header("content-type") ?? ""
+    if kind.split(";")[0].trim().lower() == "multipart/form-data" {
+        return scope.mail.form_part(kind, visit.bytes(), name)
+    }
+    std.url.query_param(std.text.from_utf8_lossy(visit.bytes()).trim(), name) ?? ""
 }
 
 priv const UNSUBSCRIBE: str = "Avregistrera mig / Unsubscribe"
@@ -189,10 +189,12 @@ priv const FOLLOWS: Vec<str> = [
         "Då ser den på {brand} som skriver till dig när du öppnar ett mejl och vilka länkar du klickar på,",
         "så att vi hör av oss när det passar. Det gäller bara mejl som någon hos oss skriver till dig själv.",
     ], " "),
+    "Nej tack stoppar också mätning av utskick.",
     "Vi sparar det i högst 90 dagar. Du får samma mejl vad du än svarar, och du kan ta tillbaka ett ja i varje mejl.",
     std.text.join([
         "Whoever writes to you from {brand} then sees when you open a mail and which links you use.",
         "That goes only for mail that one of us writes to you. We keep it for 90 days at most.",
+        "No thanks also stops measuring mass mail.",
         "You get the same mail whatever you answer, and you can take back a yes in each of them.",
     ], " "),
 ]
