@@ -1226,7 +1226,7 @@ const settings = async () => {
     is(`the key that is shown opens Scope with its role (${said})`, said.includes('"recruiter"') && said.includes(name))
     await admin.reload(); await admin.getByRole('textbox', { name: 'What it is for' }).waitFor()
     is('and it is not shown again', !(await admin.innerText('body')).includes(key))
-    await admin.getByRole('gridcell', { name }).click(); await beside.getByRole('button', { name: 'End the key' }).click(); await admin.getByRole('button', { name: 'Take it away for good' }).click()
+    await admin.getByRole('gridcell', { name }).click(); await beside.getByRole('button', { name: 'End the key' }).click(); await admin.getByRole('button', { name: 'End it for good' }).click()
     await admin.getByText('The key has ended.').waitFor()
     is('one that has ended opens nothing', (await opens_it()) === '401')
     await admin.goto(`${at}/mailboxes/new`); await admin.getByRole('textbox', { name: 'Address that customers write to' }).fill(`post.${Date.now()}@scope.example.test`); await admin.getByRole('button', { name: 'Make it' }).click()
