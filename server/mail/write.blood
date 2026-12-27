@@ -45,6 +45,8 @@ pub struct Reviewed {
     /// `asks` when the recipient is asked about opens and clicks, `counts` when they have agreed and theirs are
     /// counted, and otherwise nothing.
     pub measuring: str = "",
+    /// Who has answered the same mail already and when, in a sentence. It goes all the same when it is sent back with this in it.
+    @std.Json(omit_empty) pub answered: str = "",
 }
 
 @derive(std.Json, scope.Ts)
@@ -241,7 +243,7 @@ priv fn plan(ask: Draft) -> Plan needs { scope.Records, scope.Vault } fails { sc
     Plan {
         mail: Reviewed {
             note, from: "", from_name: "", reply_to: "", said: "", signature: "", measuring: measuring.clone(),
-            draft: draft.clone(),
+            draft: draft.clone(), answered: if draft.answers is .Some(before) { answered_by(before)? } else { "" },
         },
         stands, adds: added(note, draft, measuring)?, send: scope.gmail.way("send")?, read,
         answers: if draft.answers is .Some(before) { .Some(answered(before)?) } else { .None },
@@ -387,6 +389,8 @@ priv fn write(ask: Write) -> About needs { scope.Records, scope.Vault } fails { 
         let why = "The mail is not as it was when you looked it over. Look at it once more before it goes."
         fail scope.Refusal.new(.Moved, why)
     }
+    let since = if ask.mail.draft.answers is .Some(before) { answered_by(before)? } else { "" }
+    if !since.is_empty() && since != ask.mail.answered { fail scope.Refusal { code: .Taken, ..scope.Refusal.on("answers", since) } }
     if ask.links.is_empty() { fail scope.Refusal.on("links", "Choose at least one record that the mail is kept on.") }
     let (mail, draft, now) = (ask.mail.clone(), ask.mail.draft.clone(), scope.moment())
     let one = Message {

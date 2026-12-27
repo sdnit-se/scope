@@ -56,6 +56,9 @@ pub service Records {
     fn leave(does: str, input: str, why: str, when: Option<str>, about: Option<Id>) fails { Refusal };
     /// Has a job tried again, or given up. One that is under way is refused.
     fn job(id: Id, again: bool) fails { Refusal };
+    /// What somebody sees of this call stands for this too, such as how it stood with a letter that is to go again, though nothing is written of it. When that is
+    /// another thing by the time that they have it done, they look once more.
+    fn stands_for(what: str) fails { Refusal };
     /// What this operation was left to do for a record needs doing no more, also when it is under way: it has an end that somebody has proved.
     fn over(does: str, about: Id) fails { Refusal };
     fn came(_file: Id, _n: u64, _size: u64) fails { Refusal } {}
@@ -116,6 +119,9 @@ priv service Working {
     fn takes(pen: Pen);
     /// How many things have been written with this pen, with the one that comes now.
     fn counted() -> i64;
+    /// What is seen stands for this too, though no line says it, and `stood_for` is all of that.
+    fn stands_for(what: str);
+    fn stood_for() -> str;
 }
 
 /// What one hand writes in one go is one act. `call` is the act of the whole call.
@@ -150,9 +156,11 @@ pub layer Working.Live(move work: Work): Working {
     fn pen() -> Option<Pen> { done.with({ d => d.pen.clone() }) }
     fn takes(pen: Pen) { done.with({ mut d => { d.pen = .Some(pen.clone()); d.count = 0 } }) }
     fn counted() -> i64 { done.with({ mut d => { d.count += 1; d.count } }) }
+    fn stands_for(what: str) { done.with({ mut d => d.stands_for.push(" $what") }) }
+    fn stood_for() -> str { done.with({ d => d.stands_for.clone() }) }
 }
 
-priv struct Written { lines: Vec<Done> = [], puts: u64 = 0, unput: Option<Vec<Unput>> = .None, pen: Option<Pen> = .None, count: i64 = 0 }
+priv struct Written { lines: Vec<Done> = [], puts: u64 = 0, unput: Option<Vec<Unput>> = .None, pen: Option<Pen> = .None, count: i64 = 0, stands_for: str = "" }
 
 /// Every row the program needs to know, by the names of its columns.
 pub fn known<T: Row + std.Json>(query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } { decoded(Records.know(Row.read<T>(), query, false)?)? }
@@ -322,9 +330,12 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         let w = at_home()?
         // Whoever gives up what waited to be done cannot take that back, since no undo makes a job again: a mail that was stopped would stand there as one on its way.
         let waited = !again && !Db.ask(sql"SELECT 1 FROM job WHERE uid = ${"$id"} AND began IS NULL")?.is_empty()
+        // No line of history says what becomes of a job, so what is seen stands for how it is now. One that has been tried once more since is looked at anew.
+        Working.stands_for("$id ${Db.ask(sql"SELECT concat_ws(' ', ${sql.frag(JOB_STATE)}, tries, began) FROM job WHERE uid = ${"$id"}")?}")
         job_turned(id, again)?
         if waited { stays_done(act_of(w)?, "dropped")? }
     }
+    fn stands_for(what: str) fails { Refusal } { let _ = at_home()?; Working.stands_for(what) }
     fn over(does: str, about: Id) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"DELETE FROM job WHERE record = $about AND does = $does")? }
     fn let_go(kind: str, beside: str, id: Id) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"DELETE FROM ${sql.ident("${kind}_$beside")} WHERE id = $id")? }
     fn forget() fails { Refusal } { let _ = at_home()?; calls_forgotten()?; texts_joined()? }

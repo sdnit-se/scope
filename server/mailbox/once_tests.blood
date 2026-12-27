@@ -1,0 +1,185 @@
+/// An answer goes once, as it was shown, soon or not at all, and whoever wrote it hears when it did not.
+namespace scope
+
+/// The same reply for whoever wants to write once more, though somebody has answered.
+priv fn once_more(ask: scope.mailbox.WriteReply) -> scope.mailbox.WriteReply { scope.mailbox.WriteReply { once_more: true, ..ask.clone() } }
+
+/// How many letters the mail server has got.
+priv fn letters_left() -> u64 needs { Posted } { Posted.posted().filter({ one => one.starts_with("mail to") }).len() }
+
+/// What was left to be done about the last reply was left so long ago.
+priv fn left_ago(minutes: u64) needs { Db } fails { Refusal } {
+    let then = moment_after(Db.now(), "-$minutes minutes")
+    let _ = Db.ask(sql"UPDATE act SET at = $then WHERE id = (SELECT act FROM job WHERE does = 'reply.send')")?
+}
+
+/// Has it done after a look, and says what comes of it when `meanwhile` something else happens.
+priv fn after_a_look(by: Actor, one: Step, meanwhile: Vec<Change>) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let call = Call { id: .Some(new_id()), steps: [one.clone()] }
+    let look = calls(by, Call { preview: true, ..call.clone() })?
+    if !meanwhile.is_empty() { let _ = as_scope(meanwhile)? }
+    if (try calls(by, Call { expect: .Some(at(look, "seen")), ..call })) is .Err(e) { std.text.show(e.code) } else { "done" }
+}
+
+test "whoever answers a letter that a colleague has answered hears who did and when, and answers as well only by saying so" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (kerstin, tove, thread) = (hired("Kerstin", ["seller"])?, hired("Tove", ["seller"])?, kim_writes()?)
+            let ask = reply_to(thread, "hello@boats.test", "On Monday.")
+            let _ = tried(kerstin, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            assert worked_off()? == 1
+            let sent = clock_in("Europe/Stockholm", Db.ask(sql"SELECT sent_at FROM letter")?)
+            assert refusal(tove, "reply.write", ask) == "taken: Kerstin answered this at ${sent[11..16]}."
+                && refusal(kerstin, "reply.write", ask) == "taken: You answered this at ${sent[11..16]}."
+            assert (try tried(tove, "reply.write", ask)) is .Err(e) && e.field == .Some("once_more") && e.record.is_some()
+            let _ = Db.ask(sql"UPDATE letter_all SET sent_at = ${moment_after(Db.now(), "-1 day")}")?
+            let day = day_in("Europe/Stockholm", moment_after(Db.now(), "-1 day"))
+            assert refusal(tove, "reply.write", ask) == "taken: Kerstin answered this on $day at ${sent[11..16]}."
+            // She sees it in the look, and what she saw goes.
+            let call = Call { id: .Some(new_id()), steps: [step("reply.write", once_more(ask))] }
+            let look = calls(tove, Call { preview: true, ..call.clone() })?
+            assert at(look, "answers.0.answered") == "Kerstin answered this on $day at ${sent[11..16]}."
+            let _ = calls(tove, Call { expect: .Some(at(look, "seen")), ..call })?
+            assert worked_off()? == 1 && letters_left() == 2
+            // What the customer writes after that is for anybody to answer.
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "In-Reply-To: <a1@kund.test>\r\n", "Good", 1))?
+            assert after_a_look(kerstin, step("reply.write", ask), [])? == "done" && worked_off()? == 1
+            // A colleague who answers from their own mail has answered too.
+            let _ = hired("Sven", ["seller"])?
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a3@kund.test", "In-Reply-To: <a1@kund.test>\r\n", "And?", 2))?
+            let own = plain_mail("Sven <sven@example.test>", "c2@example.test", "References: <a1@kund.test>\r\nCc: info@boats.test\r\n", "Yes.", 3)
+            let _ = arrives(own.replace("To: info@boats.test", "To: Kim <kim@kund.test>"))?
+            assert refusal(tove, "reply.write", ask).starts_with("taken: Sven answered this at ")
+        }
+    }
+}
+
+test "a reply is sent again once for each time that somebody has looked, however many press" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, thread) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, kim_writes()?)
+            Posted.next(.Unsure)
+            let first = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            let _ = worked_off()?
+            let (reply, letter) = (uuid(at(first, "reply"))?, uuid(only("letter")?)?)
+            let again = step("reply.settle", scope.mailbox.SettleReply { reply, arrived: false })
+            let (his, hers) = (Call { id: .Some(new_id()), steps: [again.clone()] }, Call { id: .Some(new_id()), steps: [again.clone()] })
+            let (seen, saw) = (at(calls(sven, Call { preview: true, ..his.clone() })?, "seen"), at(calls(tove, Call { preview: true, ..hers.clone() })?, "seen"))
+            let owners = Call { id: .Some(new_id()), steps: [step("letter.settle", scope.letters.SettleLetter { letter, arrived: false })] }
+            let olgas = at(calls(olga()?, Call { preview: true, ..owners.clone() })?, "seen")
+            let shown = finds(tove, "reply", r#"{"fields":["handed_at"]}"#, "rows.0.handed_at")?
+            let _ = calls(sven, Call { expect: .Some(seen), ..his })?
+            // It waits, and nothing more is left beside it.
+            assert (try calls(tove, hers)) is .Err(_) && count(sql"SELECT 1 FROM job WHERE does = 'reply.send'")? == "1"
+            Posted.next(.Unsure)
+            assert worked_off()? == 1 && thread_state(thread)? == "unsure" && letters_left() == 2
+            // Nobody knows once more, and that is another thing than what she and Olga looked at.
+            assert (try calls(tove, Call { expect: .Some(saw), ..hers.clone() })) is .Err(e) && e.code is .Moved
+            assert (try calls(olga()?, Call { expect: .Some(olgas), ..owners })) is .Err(e) && e.code is .Moved
+            let on_screen: std.json.Value = decoded("{\"reply\":\"$reply\",\"arrived\":false,\"handed_at\":\"$shown\"}")?
+            assert refusal(tove, "reply.settle", on_screen).starts_with("moved: ")
+            assert worked_off()? == 0 && letters_left() == 2
+            // The list of work has it go again by the same door.
+            let job = ThisJob { job: uuid(Db.ask(sql"SELECT uid FROM job WHERE does = 'reply.send'")?)? }
+            assert refusal(olga()?, "job.again", job) == "done" && refusal(olga()?, "job.again", job) != "done"
+            assert worked_off()? == 1 && letters_left() == 3 && thread_state(thread)? == "replied"
+        }
+    }
+}
+
+test "two that wait for one letter, as the program of before could leave them, are one letter" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            let _ = Db.ask(sql"INSERT INTO job (uid, does, input, record, act, role, due) SELECT ${"${new_id()}"}, does, input, record, act, role, due FROM job WHERE does = 'reply.send'")?
+            Posted.next(.Unsure)
+            let _ = worked_off()?
+            assert letters_left() == 1 && thread_state(thread)? == "unsure"
+        }
+    }
+}
+
+test "what goes is what was shown, also in what is sealed, and nothing is looked up as it leaves" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let (own, ours) = (step("reply.write", reply_to(thread, "sven@boats.test", "On Friday.")), step("reply.write", reply_to(thread, "hello@boats.test", "On Friday.")))
+            let kit: std.json.Value = decoded(scope.designer.PLAIN_BRAND.replace("\"name\":\"", "\"name\":\"Other "))?
+            let senders: Vec<str> = ["Ships <hello@boats.test>", "boats.test"]
+            for (one, change) in [
+                (own.clone(), Change.to("brand", id_of("brand:brand"), [to("kit", kit)])),
+                (own.clone(), Change.to("member", sven.member ?? new_id(), [to("given", "Svante")])),
+                (ours.clone(), filled("mail.senders", "value", senders)?),
+            ] { assert after_a_look(sven, one, [change.clone()])? == "Code.Moved" }
+            // What it quotes was written at another time where he is now.
+            let once = Call { id: .Some(new_id()), steps: [own.clone()] }
+            let seen = at(calls(sven, Call { preview: true, ..once.clone() })?, "seen")
+            let abroad = Actor { zone: "America/New_York", ..sven.clone() }
+            assert (try calls(abroad, Call { expect: .Some(seen), ..once })) is .Err(e) && e.code is .Moved
+            // An address without a name that somebody names before the letter leaves.
+            let bare: Vec<str> = ["hello@boats.test", "boats.test"]
+            let _ = as_scope([filled("mail.from", "value", "crm@boats.test")?, filled("mail.senders", "value", bare)?])?
+            assert after_a_look(sven, ours, [])? == "done"
+            let _ = as_scope([filled("mail.senders", "value", senders)?])?
+            assert worked_off()? == 1 && latest_letter().contains("From: <hello@boats.test>")
+        }
+    }
+}
+
+test "an answer leaves within an hour and before the customer writes again, or it waits in the inbox of whoever wrote it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, thread) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, kim_writes()?)
+            let file = sent_in(sven, "x.txt", std.slice.to_vec(std.bytes.of_str("hi")))?
+            let _ = tried(sven, "file.done", done_with(file, thread, 2))?
+            let ask = scope.mailbox.WriteReply { files: [file], ..reply_to(thread, "hello@boats.test", "On Friday.") }
+            Posted.next(.Refused)
+            let _ = tried(sven, "reply.write", ask)?
+            let _ = worked_off()?
+            assert whats(sven)? == "" && letters_left() == 0
+            left_ago(59)?
+            Posted.next(.Refused)
+            due_now()?
+            assert worked_off()? == 1 && thread_state(thread)? == "sending"
+            // Also one that a program of before has left to be done.
+            left_ago(61)?
+            due_now()?
+            assert worked_off()? == 1 && letters_left() == 0 && thread_state(thread)? == "needs_reply"
+            assert finds(sven, "reply", r#"{"fields":["held","state"]}"#, "rows.0.held")? == "It could not leave within an hour."
+            let item = inbox_item(sven, "The boat")?
+            assert item.kind == "reply" && "${item.id}" == only("reply")? && item.about == "It could not leave within an hour."
+                && at(json_of(std.json.encode(item)), "text") == "On Friday." && whats(tove)? == ""
+            // He has it sent now, with its file, and then nothing waits for him.
+            assert after_a_look(sven, step("reply.write", ask), [])? == "done" && worked_off()? == 1
+            assert letters_left() == 1 && latest_letter().contains("filename*=UTF-8''x.txt") && whats(sven)? == ""
+            // The customer writes again while the next one waits.
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "In-Reply-To: <a1@kund.test>\r\n", "Or?", 1))?
+            Posted.next(.Refused)
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Monday."))?
+            let _ = worked_off()?
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a3@kund.test", "In-Reply-To: <a1@kund.test>\r\n", "Never mind", 2))?
+            due_now()?
+            let _ = worked_off()?
+            assert letters_left() == 1 && inbox_item(sven, "The boat")?.about == "The customer wrote again before it left."
+            // Somebody else answers, so there is nothing more for him to do.
+            assert after_a_look(tove, step("reply.write", reply_to(thread, "hello@boats.test", "All right.")), [])? == "done"
+            let _ = worked_off()?
+            assert letters_left() == 2 && whats(sven)? == ""
+        }
+    }
+}
+
+test "what somebody has looked for and has sent again goes, however long ago it was written" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            Posted.next(.Unsure)
+            let first = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            let _ = worked_off()?
+            left_ago(300)?
+            let again = scope.mailbox.SettleReply { reply: uuid(at(first, "reply"))?, arrived: false }
+            assert refusal(sven, "reply.settle", again) == "done" && worked_off()? == 1 && letters_left() == 2
+        }
+    }
+}

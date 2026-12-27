@@ -9,9 +9,10 @@ import { Button } from 'twenty-ui/primitives';
 
 import { currentWorkspaceMemberState } from '@/auth/states/currentWorkspaceMemberState';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
-import { Composer } from '~/areas/mailbox/Composer';
+import { Composer, useReply } from '~/areas/mailbox/Composer';
 import { inGmail, moment, type Thread, written } from '~/areas/mailbox/mail';
 import { State } from '~/areas/mailbox/State';
+import { word } from '~/areas/word';
 
 const ORIGINAL = 'message/rfc822';
 
@@ -110,6 +111,8 @@ type Reply = Row<
   | 'sender'
   | 'sender_name'
   | 'state'
+  | 'held'
+  | 'handed_at'
   | 'made_at'
   | 'made_by'
 >;
@@ -197,14 +200,39 @@ const Message = ({ one, files }: { one: Mail; files: Kept }) => {
   );
 };
 
-const Written = ({ one, files }: { one: Reply; files: Kept }) => {
+const Written = ({
+  one,
+  files,
+  thread,
+}: {
+  one: Reply;
+  files: Kept;
+  /** The conversation, when this can be written there once more since it did not leave. */
+  thread?: Id;
+}) => {
+  const [draft, write] = useReply(thread ?? '');
   const [sorry, setSorry] = useState<string>();
   const to = [one.recipient, ...(one.copies ?? [])].join(', ');
   const settle = (arrived: boolean) =>
-    scope.act('reply.settle', { reply: one.id, arrived }).then(
-      () => setSorry(undefined),
-      (e) => setSorry(sentence(e)),
-    );
+    scope
+      .act('reply.settle', {
+        reply: one.id,
+        arrived,
+        // What they looked for is this try of it, and not one that a colleague has made since.
+        handed_at: one.handed_at ?? undefined,
+      })
+      .then(
+        () => setSorry(undefined),
+        (e) => setSorry(sentence(e)),
+      );
+  // It goes on below, where it is looked at before it leaves. What somebody has begun there stays.
+  const again = () =>
+    write({
+      again: one.id,
+      from: one.sender ?? '',
+      also: (one.copies ?? []).join(' '),
+      text: [draft.text, one.body].filter(Boolean).join('\n\n'),
+    });
   const said: Record<string, string> = {
     waiting: t`Sending to ${to}`,
     sending: t`Sending to ${to}`,
@@ -227,7 +255,14 @@ const Written = ({ one, files }: { one: Reply; files: Kept }) => {
       </header>
       <p>{one.body}</p>
       <Files files={files} />
-      <small role="status">{said[one.state ?? ''] ?? one.state}</small>
+      <small role="status">
+        {said[one.state ?? ''] ?? one.state} {word(one.held ?? '')}
+      </small>
+      {thread && one.state === 'held' && draft.again !== one.id && (
+        <div>
+          <Button size="sm" onClick={again}>{t`Send it now`}</Button>
+        </div>
+      )}
       {one.state === 'unsure' && (
         <div>
           <Button
@@ -293,6 +328,8 @@ export const Reader = ({ id, onBack }: { id: Id; onBack: () => void }) => {
       'sender',
       'sender_name',
       'state',
+      'held',
+      'handed_at',
       'made_at',
       'made_by',
     ],
@@ -329,9 +366,20 @@ export const Reader = ({ id, onBack }: { id: Id; onBack: () => void }) => {
         at: one.made_at ?? '',
         shown: <Message key={one.id} one={one} files={filesOn(one.id)} />,
       })),
-    ...replies.map((one) => ({
+    ...replies.map((one, i) => ({
       at: one.made_at ?? '',
-      shown: <Written key={one.id} one={one} files={filesOn(one.id)} />,
+      shown: (
+        <Written
+          key={one.id}
+          one={one}
+          files={filesOn(one.id)}
+          thread={
+            i === replies.length - 1 && thread.state === 'needs_reply'
+              ? id
+              : undefined
+          }
+        />
+      ),
     })),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const answered = messages.findLast(

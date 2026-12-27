@@ -25,7 +25,9 @@ type Call = { id: string; preview?: boolean; expect?: string; steps: Step[] };
 let calls: Call[];
 let store: ReturnType<typeof createStore>;
 let state: string;
-let refuses: { code: string; sentence: string } | undefined;
+let refuses: { code: string; sentence: string; field?: string } | undefined;
+let answered: string | undefined;
+let left: object[];
 
 const thread = () => ({
   id: 't1',
@@ -55,7 +57,7 @@ const rows: Record<string, () => object[]> = {
     },
   ],
   reply: () =>
-    state === 'unsure'
+    left.length > 0 ? left : state === 'unsure'
       ? [
           {
             id: 'r1',
@@ -63,6 +65,7 @@ const rows: Record<string, () => object[]> = {
             recipient: 'kim@kund.test',
             sender: 'hello@boats.test',
             state: 'unsure',
+            handed_at: '2026-12-24T11:00:01Z',
             made_at: '2026-12-24T11:00:00Z',
           },
         ]
@@ -90,6 +93,7 @@ const answerTo = ({ do: name, with: given }: Step) => {
     html: '<p>On Friday</p>',
     text: 'On Friday',
     files: (given.files ?? []).map(() => 'Offer.pdf'),
+    answered: given.once_more ? answered : undefined,
   };
 };
 
@@ -99,10 +103,18 @@ beforeEach(() => {
   calls = [];
   state = 'needs_reply';
   refuses = undefined;
+  answered = undefined;
+  left = [];
   globalThis.fetch = jest.fn(async (address: string, how?: RequestInit) => {
     if (address.endsWith('/live')) return new Promise(() => {});
     const call: Call = JSON.parse(`${how?.body}`);
     calls.push(call);
+    if (answered && call.steps[0].do === 'reply.write' && !call.steps[0].with.once_more)
+      return {
+        ok: false,
+        status: 409,
+        json: async () => ({ code: 'taken', field: 'once_more', sentence: answered }),
+      };
     if (refuses && call.expect)
       return { ok: false, status: 409, json: async () => refuses };
     return {
@@ -298,7 +310,55 @@ it('asks how a reply ended that nobody knows the end of, and lets nobody answer 
   expect(did('reply.settle')[0].steps[0].with).toEqual({
     reply: 'r1',
     arrived: true,
+    handed_at: '2026-12-24T11:00:01Z',
   });
+});
+
+it('says who has answered already, and replies all the same for whoever says so and looks at it', async () => {
+  answered = 'Kerstin answered this at 10:32.';
+  const user = show();
+  await press(user, 'Reply');
+  await user.type(screen.getByLabelText('Message'), 'On Friday');
+  await press(user, 'Review reply');
+  expect(await screen.findByRole('alert')).toHaveTextContent(answered);
+  expect(screen.getByLabelText('Message')).toHaveValue('On Friday');
+  await press(user, 'Reply all the same');
+  expect(
+    await screen.findByRole('region', { name: 'Review reply' }),
+  ).toHaveTextContent(answered);
+  await press(user, 'Send reply');
+  await waitFor(() => expect(did('reply.write')).toHaveLength(3));
+  const [, look, sent] = did('reply.write');
+  expect(sent).toMatchObject({ id: look.id, expect: 'seen-1' });
+  expect(sent.steps).toEqual(look.steps);
+});
+
+it('says why a reply did not leave, and writes it once more with its files after what somebody has begun', async () => {
+  left = [
+    {
+      id: 'r1',
+      body: 'On Friday',
+      recipient: 'kim@kund.test',
+      copies: ['bo@kund.test'],
+      sender: 'hello@boats.test',
+      state: 'held',
+      held: 'It could not leave within an hour.',
+      made_at: '2026-12-24T11:00:00Z',
+    },
+  ];
+  const user = show();
+  expect(await screen.findByText(/could not leave within an hour/)).toBeVisible();
+  await press(user, 'Send it now');
+  expect(await screen.findByLabelText('Message')).toHaveValue('On Friday');
+  await waitFor(() =>
+    expect(screen.getByLabelText('From')).toHaveValue('hello@boats.test'),
+  );
+  expect(screen.getByLabelText('Bo <bo@kund.test>')).toBeChecked();
+  expect(
+    did('find').some(({ steps }) =>
+      JSON.stringify(steps[0].with.where).includes('"is":["t1","r1"]'),
+    ),
+  ).toBe(true);
 });
 
 it('marks what stands on the screen as done, and no mail that comes at the same time', async () => {
