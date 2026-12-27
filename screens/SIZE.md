@@ -49,4 +49,4 @@ With Figures on the branch at 8efec20, the release program was 528,716 bytes pac
 
 `cloud/check.sh` counts the release files for a first visit to Customers in Swedish. These are the page, script, program, first drawings, words and typeface. At 8efec20 they took 591,748 bytes. The browser measures the replies to `/do` and `/version` and the time separately in `screens/measure.ts visits`.
 
-Each run on main keeps its count under the commit that was measured. When the base of the queue has one, the check reports the change and fails if it exceeds the limit in `cloud/check.sh`. With no earlier count it reports this release’s size alone. Nothing needs to open the earlier page under a later release’s policy.
+Each run on main keeps its count under the commit that was measured. When the base of the queue has one, the check reports the change and warns if it exceeds the threshold in `cloud/check.sh`. A warning leaves the build running. Measure the time until the names appear on both a cold and a warm visit before deciding what to change. With no earlier count it reports this release’s size alone. Nothing needs to open the earlier page under a later release’s policy.

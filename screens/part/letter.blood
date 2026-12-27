@@ -1,0 +1,364 @@
+/// A letter to many, or the design of one, as data: sections, the columns in them and the parts in those. What stands in a part is kept as the server has it, so what is not known here stays.
+/// How it looks nobody says here: `scope.designer.drawn` draws it, which is what draws the letter that leaves.
+namespace letter
+
+/// What is set on something, each as JSON, in the order that it came in.
+@derive(Eq)
+pub struct Bag { pub has: Vec<(str, str)> = [] }
+pub struct Column { pub id: str, pub share: u64 = 100, pub parts: Vec<Bag> = [] }
+pub struct Section { pub id: str, pub cols: Vec<Column> = [], pub set: Bag = Bag {} }
+/// A design has a page, a header and a footer of its own, and a letter shows those of the design that it follows.
+pub struct Letter {
+    pub is_design: bool, pub subject: str = "", pub preheader: str = "", pub body: Vec<Section> = [],
+    pub page: Bag = Bag {}, pub header: Option<Section> = .None, pub footer: Section,
+}
+
+// ── Read and written ──
+
+pub fn Bag.read(text: str) -> Bag {
+    let out: Vec<(str, str)> = []
+    let c = std.json.Cursor.new(std.bytes.of_str(text).view_of())
+    while (c.next_field() catch { std.json.Bad { .. } => .None }) is .Some(f) {
+        out.push((f.key_str() catch { std.json.Bad { .. } => continue }, std.text.from_utf8_lossy(f.value.raw() catch { std.json.Bad { .. } => continue })))
+    }
+    Bag { has: out }
+}
+pub fn Bag.raw(b: Bag) -> str { "{${std.text.join(["${std.json.encode(name)}:$value" for (name, value) in b.has], ",")}}" }
+pub fn Bag.at(b: Bag, name: str) -> str {
+    for one in b.has { if one.0 == name { return one.1.clone() } }
+    "null"
+}
+pub fn Bag.text(b: Bag, name: str) -> str { (try std.json.decode<str>(b.at(name))).ok() ?? "" }
+pub fn Bag.number(b: Bag, name: str, usual: u64) -> u64 { (try std.json.decode<u64>(b.at(name))).ok() ?? usual }
+/// A number, where it says one itself.
+pub fn Bag.said(b: Bag, name: str) -> Option<u64> { (try std.json.decode<u64>(b.at(name))).ok() }
+pub fn Bag.is(b: Bag, name: str) -> bool { b.at(name) == "true" }
+/// `null` takes it away, so that what is around it says how it is.
+pub fn Bag.with(b: Bag, name: str, value: str) -> Bag {
+    let (out, there): (Vec<(str, str)>, bool) = ([], false)
+    for one in b.has {
+        if one.0 != name { out.push(one.clone()); continue }
+        there = true
+        if value != "null" { out.push((name.clone(), value.clone())) }
+    }
+    if !there && value != "null" { out.push((name.clone(), value.clone())) }
+    Bag { has: out }
+}
+/// `box.pt` is `pt` in `box`.
+pub fn Bag.deep(b: Bag, path: str) -> str { if (try path.split_once(".")).ok() is .Some(two) { Bag.read(b.at(two.before)).at(two.after) } else { b.at(path) } }
+pub fn Bag.with_deep(b: Bag, path: str, value: str) -> Bag {
+    if (try path.split_once(".")).ok() is .Some(two) { b.with(two.before, Bag.read(b.at(two.before)).with(two.after, value).raw()) } else { b.with(path, value) }
+}
+pub fn Bag.id(b: Bag) -> str { b.text("id") }
+pub fn Bag.sort(b: Bag) -> str { b.text("type") }
+
+fn each_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let c = std.json.Cursor.new(std.bytes.of_str(text).view_of())
+    while (c.next_elem() catch { std.json.Bad { .. } => .None }) is .Some(one) { out.push(std.text.from_utf8_lossy(one.raw() catch { std.json.Bad { .. } => continue })) }
+    out
+}
+fn list_of(all: Vec<str>) -> str { "[${std.text.join(all, ",")}]" }
+
+pub fn Section.read(text: str) -> Section {
+    let all = Bag.read(text)
+    let cols: Vec<Column> = []
+    for one in each_in(all.at("cols")) {
+        let c = Bag.read(one)
+        cols.push(Column { id: c.id(), share: c.number("share", 100), parts: [Bag.read(part) for part in each_in(c.at("parts"))] })
+    }
+    Section { id: all.id(), cols, set: all.with("id", "null").with("cols", "null") }
+}
+pub fn Section.raw(s: Section) -> str {
+    let cols = ["{\"id\":${std.json.encode(c.id)},\"share\":${c.share},\"parts\":${list_of([p.raw() for p in c.parts])}}" for c in s.cols]
+    let first: Vec<(str, str)> = [("id", std.json.encode(s.id)), ("cols", list_of(cols))]
+    first.append_cloned(s.set.has)
+    Bag { has: first }.raw()
+}
+fn sections_raw(all: Vec<Section>) -> str { list_of([s.raw() for s in all]) }
+
+/// `content` is what the server has of it, and `look` the design that a letter follows.
+pub fn Letter.read(is_design: bool, content: str, look: str) -> Letter {
+    let (own, around) = (Bag.read(content), Bag.read(if is_design { content.clone() } else { look.clone() }))
+    let header = around.at("header")
+    Letter {
+        is_design, subject: own.text("subject"), preheader: own.text("preheader"), page: Bag.read(around.at("page")),
+        body: [Section.read(one) for one in each_in(own.at(if is_design { "starter" } else { "sections" }))],
+        header: if header == "null" { .None } else { .Some(Section.read(header)) }, footer: Section.read(around.at("footer")),
+    }
+}
+pub fn Letter.content(l: Letter) -> str {
+    if !l.is_design { return "{\"subject\":${std.json.encode(l.subject)},\"preheader\":${std.json.encode(l.preheader)},\"sections\":${sections_raw(l.body)}}" }
+    let header = if l.header is .Some(it) { "\"header\":${it.raw()}," } else { "" }
+    "{\"page\":${l.page.raw()},$header\"footer\":${l.footer.raw()},\"starter\":${sections_raw(l.body)}}"
+}
+
+// ── What stands where ──
+
+/// The header, the body and the footer, as they follow each other.
+pub fn Letter.sections(l: Letter) -> Vec<Section> {
+    let out: Vec<Section> = []
+    if l.header is .Some(it) { out.push(it.clone()) }
+    out.append_cloned(l.body)
+    out.push(l.footer.clone())
+    out
+}
+pub fn Letter.section(l: Letter, id: str) -> Option<Section> {
+    for s in l.sections() { if s.id == id { return .Some(s.clone()) } }
+    .None
+}
+/// Where a part stands: in which section, in which column and as the how manieth there.
+pub struct Found { pub section: Section, pub column: u64, pub at: u64, pub part: Bag }
+pub fn Letter.find(l: Letter, id: str) -> Option<Found> {
+    for s in l.sections() { for c in 0..s.cols.len() { for p in 0..s.cols[c].parts.len() {
+        if s.cols[c].parts[p].id() == id { return .Some(Found { section: s.clone(), column: c, at: p, part: s.cols[c].parts[p].clone() }) }
+    } } }
+    .None
+}
+pub fn Letter.is_header(l: Letter, id: str) -> bool { l.header is .Some(it) && it.id == id }
+/// The header and the footer of a letter are those of its design, and are changed there.
+pub fn Letter.is_fixed(l: Letter, section: str) -> bool { !l.is_design && (l.is_header(section) || l.footer.id == section) }
+pub fn Letter.is_body(l: Letter, section: str) -> bool { l.body.any({ s => s.id == section }) }
+/// The words of the footer, with the way out in them, always stay.
+fn stays(part: Bag) -> bool { part.sort() == "footer" }
+/// Whether somebody may take this part away or put it elsewhere.
+pub fn Letter.moves(l: Letter, id: str) -> bool { if l.find(id) is .Some(f) { !l.is_fixed(f.section.id) && !stays(f.part) } else { false } }
+
+// ── What is done to it ──
+
+/// New ids, one after the other, from the one that the page has thrown.
+pub struct Ids { pub from: str, n: u64 = 0 }
+pub fn Ids.next(mut i: Ids) -> str { i.n += 1; "${i.from}${i.n}" }
+
+fn Letter.puts(mut l: Letter, s: Section) {
+    if l.is_fixed(s.id) { return }
+    if l.is_header(s.id) { l.header = .Some(s.clone()) } else if l.footer.id == s.id { l.footer = s.clone() }
+    for one in mut l.body { if one.id == s.id { one = s.clone() } }
+}
+pub fn Letter.puts_section(mut l: Letter, s: Section) { l.puts(s) }
+pub fn Letter.puts_part(mut l: Letter, part: Bag) {
+    let .Some(f) = l.find(part.id()) else { return }
+    let s = f.section.clone()
+    s.cols[f.column].parts[f.at] = part.clone()
+    l.puts(s)
+}
+
+/// Where something is put down: before a part in a column or last in it, in a column of its own, or in a section of its own before another, or last.
+@derive(Eq)
+pub enum Spot { In { column: str, before: str }, Beside { section: str, at: u64 }, Own { before: str } }
+
+/// Takes a part away, and the column or the section with it when nothing else stands there.
+fn Letter.takes(mut l: Letter, id: str) {
+    let .Some(f) = l.find(id) else { return }
+    let s = f.section.clone()
+    s.cols[f.column].parts = [p.clone() for p in s.cols[f.column].parts if p.id() != id]
+    if s.cols[f.column].parts.is_empty() && s.cols.len() > 1 {
+        s.cols = [s.cols[i].clone() for i in 0..s.cols.len() if i != f.column]
+    } else if s.cols[f.column].parts.is_empty() && l.is_body(s.id) {
+        l.body = [one.clone() for one in l.body if one.id != s.id]
+        return
+    }
+    l.puts(s)
+}
+pub fn Letter.removes(mut l: Letter, id: str) {
+    if l.section(id).is_some() {
+        if l.is_body(id) { l.body = [s.clone() for s in l.body if s.id != id] } else if l.is_design && l.is_header(id) { l.header = .None }
+    } else if l.moves(id) { l.takes(id) }
+}
+
+/// What one goes on with when this is taken away: the part before it or after it in its column, or its section.
+pub fn Letter.beside(l: Letter, id: str) -> str {
+    let .Some(f) = l.find(id) else { return "" }
+    let parts = f.section.cols[f.column].parts.clone()
+    if f.at > 0 { parts[f.at - 1].id() } else if parts.len() > 1 { parts[1].id() } else if f.section.cols.len() > 1 { f.section.id.clone() } else { "" }
+}
+
+/// Puts a part there, wherever it stood before.
+pub fn Letter.places(mut l: Letter, part: Bag, spot: Spot, mut ids: Ids) {
+    let id = part.id()
+    let from = l.find(id)
+    if from.is_some() && !l.moves(id) { return }
+    match spot {
+        .In { column, before } => {
+            if before == id { return }
+            let home = for s in l.sections() { if s.cols.any({ c => c.id == column }) { break s.id.clone() } } else { return }
+            if l.is_fixed(home) { return }
+            // Out of a column that would go with it, into the same one: it stands there already.
+            if from is .Some(f) && f.section.cols[f.column].id == column && f.section.cols[f.column].parts.len() == 1 { return }
+            l.takes(id)
+            let .Some(s) = l.section(home) else { return }
+            let i = s.cols.find_index({ c => c.id == column }) ?? return
+            let parts = s.cols[i].parts.clone()
+            s.cols[i].parts = put_at(parts, part.clone(), parts.find_index({ p => p.id() == before }) ?? parts.len())
+            l.puts(s)
+        },
+        .Beside { section, at } => {
+            let .Some(was) = l.section(section) else { return }
+            if l.is_fixed(section) { return }
+            let alone = from is .Some(f) && f.section.id == section && f.section.cols[f.column].parts.len() == 1
+            let place = if from is .Some(f) && alone && at > f.column { at - 1 } else { at }
+            if was.cols.len() - (if alone { 1 } else { 0 }) >= MOST_COLUMNS || alone && was.cols.len() == 1 { return }
+            l.takes(id)
+            let .Some(s) = l.section(section) else { return }
+            let sum: u64 = 0
+            for c in s.cols { sum += c.share }
+            let one = Column { id: ids.next(), share: std.num.max(1, sum / s.cols.len()), parts: [part.clone()] }
+            s.cols = put_at(s.cols, one, place)
+            l.puts(s)
+        },
+        .Own { before } => {
+            if from is .Some(f) && l.is_body(f.section.id) && f.section.cols.len() == 1 && f.section.cols[0].parts.len() == 1 { l.places_section(f.section, before); return }
+            l.takes(id)
+            l.places_section(Section { id: ids.next(), cols: [Column { id: ids.next(), parts: [part.clone()] }] }, before)
+        },
+    }
+}
+pub const MOST_COLUMNS: u64 = 4
+fn put_at<T: std.Clone>(all: Vec<T>, move one: T, at: u64) -> Vec<T> {
+    let to = std.num.min(at, all.len())
+    let (front, back) = (all.slice(0, to), all.slice(to, all.len()))
+    front.push(one)
+    front.append_cloned(back)
+    front
+}
+/// Before that one, or last.
+pub fn Letter.places_section(mut l: Letter, s: Section, before: str) {
+    if before == s.id { return }
+    let rest = [one.clone() for one in l.body if one.id != s.id]
+    let at = if l.is_header(before) { 0 } else { rest.find_index({ one => one.id == before }) ?? rest.len() }
+    l.body = put_at(rest, s.clone(), at)
+}
+/// The same once more, right after it. Gives the id of the copy.
+pub fn Letter.doubles(mut l: Letter, id: str, mut ids: Ids) -> str {
+    if l.body.find_index({ s => s.id == id }) is .Some(i) {
+        let copy = fresh(l.body[i], mut ids)
+        l.body = put_at(l.body, copy.clone(), i + 1)
+        return copy.id.clone()
+    }
+    let .Some(f) = l.find(id) else { return "" }
+    if !l.moves(id) { return "" }
+    let (copy, s) = (f.part.with("id", std.json.encode(ids.next())), f.section.clone())
+    s.cols[f.column].parts = put_at(s.cols[f.column].parts, copy.clone(), f.at + 1)
+    l.puts(s)
+    copy.id()
+}
+/// The same section with ids of its own.
+pub fn fresh(s: Section, mut ids: Ids) -> Section {
+    let id = ids.next()
+    let cols: Vec<Column> = []
+    for c in s.cols {
+        let own = ids.next()
+        let parts: Vec<Bag> = []
+        for p in c.parts { parts.push(p.with("id", std.json.encode(ids.next()))) }
+        cols.push(Column { id: own, share: c.share, parts })
+    }
+    Section { id, cols, set: s.set.clone() }
+}
+/// So many columns of one width. What stood in those that go stands in the last one.
+pub fn Section.in_columns(s: Section, count: u64, mut ids: Ids) -> Section {
+    if count == 0 || count > MOST_COLUMNS || count == s.cols.len() { return s.clone() }
+    let cols = [Column { share: 100, ..c.clone() } for c in s.cols.slice(0, std.num.min(count, s.cols.len()))]
+    while cols.len() < count { cols.push(Column { id: ids.next() }) }
+    for i in count..s.cols.len() { cols[count - 1].parts.append_cloned(s.cols[i].parts) }
+    Section { cols, ..s.clone() }
+}
+/// How wide the columns are to each other.
+pub fn Section.shared(s: Section, shares: Vec<u64>) -> Section {
+    if shares.len() != s.cols.len() || shares.contains(0) { return s.clone() }
+    Section { cols: [Column { share: shares[i] * 100, ..s.cols[i].clone() } for i in 0..shares.len()], ..s.clone() }
+}
+/// The line between two columns, in twelfths of all of them.
+pub const TWELFTHS: u64 = 12
+pub fn Section.twelfths(s: Section) -> Vec<u64> {
+    let sum: u64 = 0
+    for c in s.cols { sum += c.share }
+    let (out, given): (Vec<u64>, u64) = ([], 0)
+    for c in s.cols { let one = std.num.max(1, (c.share * TWELFTHS + sum / 2) / std.num.max(sum, 1)); out.push(one); given += one }
+    let last = out.len() - 1
+    if given < TWELFTHS { out[last] += TWELFTHS - given }
+    out
+}
+/// The column before the line becomes so many twelfths wide, and the one after it has the rest.
+pub fn Section.lined(s: Section, line: u64, now: u64) -> Section {
+    let all = s.twelfths()
+    if line + 1 >= all.len() { return s.clone() }
+    let both = all[line] + all[line + 1]
+    let to = std.num.clamp(now, 1, both - 1)
+    all[line] = to
+    all[line + 1] = both - to
+    s.shared(all)
+}
+
+/// A header with the brand's logo, for a design that has none.
+pub fn Letter.heads(mut l: Letter, mut ids: Ids) {
+    if !l.is_design || l.header.is_some() { return }
+    let logo = begun("logo").with("id", std.json.encode(ids.next()))
+    l.header = .Some(Section { id: ids.next(), cols: [Column { id: ids.next(), parts: [logo] }], set: Bag { has: [("pt", "22"), ("pb", "18")] } })
+}
+
+/// What a new part of a sort begins with, without an id.
+pub fn begun(sort: str) -> Bag {
+    let set = match sort {
+        "heading" => "\"level\":2", "image" => "\"width\":100,\"align\":\"center\"", "button" => "\"align\":\"left\"", "divider" => "\"thick\":1,\"width\":100,\"line\":\"solid\"", "spacer" => "\"h\":32",
+        "social" => "\"nets\":[\"linkedin\",\"youtube\",\"web\"],\"look\":\"dark\",\"size\":32,\"align\":\"center\"", "logo" => "\"size\":22,\"align\":\"left\"", "footer" => "\"align\":\"center\",\"size\":12", _ => "",
+    }
+    Bag.read("{\"id\":\"\",\"type\":\"$sort\"${if set.is_empty() { "" } else { ",$set" }}}")
+}
+/// What of a part is words, a picture or a link, which a design has none of.
+const WORDS: Vec<str> = ["text", "label", "link", "src", "alt", "crop", "role", "skills", "when", "where", "seats", "who"]
+fn wordless(s: Section, mut ids: Ids) -> Section {
+    let out = fresh(s, mut ids)
+    let cols: Vec<Column> = []
+    for c in out.cols { cols.push(Column { parts: [Bag { has: [one.clone() for one in p.has if !WORDS.contains(one.0)] } for p in c.parts], ..c.clone() }) }
+    Section { cols, ..out }
+}
+/// How this letter looks and how its sections stand, as a design that others can follow.
+pub fn Letter.as_design(l: Letter, mut ids: Ids) -> Letter {
+    let body: Vec<Section> = []
+    for s in l.body { body.push(wordless(s, mut ids)) }
+    let header: Option<Section> = if l.header is .Some(it) { .Some(fresh(it, mut ids)) } else { .None }
+    Letter { is_design: true, page: l.page.clone(), header, footer: fresh(l.footer, mut ids), body }
+}
+
+// ── Whether it holds ──
+
+/// A part that has no room and had some before, which the server says no to. The rest that it asks of a letter the dials hold to, and what is refused all the same the page says.
+pub struct No { pub part: str, pub phone: bool }
+pub fn Letter.crowds(l: Letter, was: Letter) -> Option<No> {
+    let (before, after) = (was.misfits(), l.misfits())
+    for one in after {
+        if before.filter({ it => it.part == one.part }).len() < after.filter({ it => it.part == one.part }).len() { return .Some(No { part: one.part.clone(), phone: one.phone }) }
+    }
+    .None
+}
+/// The parts without room, by the server's own reckoning. It is given what that goes by, and no more is read of each part.
+pub fn Letter.misfits(l: Letter) -> Vec<scope.designer.Misfit> {
+    let header: Option<scope.designer.Section> = if l.header is .Some(it) { .Some(measured(it)) } else { .None }
+    scope.designer.misfits(scope.designer.Design { page: page_of(l), header, footer: measured(l.footer) }, [measured(s) for s in l.body])
+}
+fn measured(s: Section) -> scope.designer.Section {
+    scope.designer.Section { id: s.id.clone(), cols: [scope.designer.Column { id: c.id.clone(), share: c.share, parts: [measured_part(p) for p in c.parts] } for c in s.cols], px: s.set.said("px"), gap: s.set.said("gap"), hide_mobile: s.set.is("hideMobile"), keep_mobile: s.set.is("keepMobile") }
+}
+fn measured_part(p: Bag) -> scope.designer.Part {
+    let box = Bag.read(p.at("box"))
+    scope.designer.Part {
+        id: p.id(), sort: p.sort(), size: p.at("size"), level: p.number("level", 1), spacing: p.said("spacing"), look: if p.at("look") == "null" { .None } else { .Some(p.text("look")) },
+        nets: (try std.json.decode<Vec<str>>(p.at("nets"))).ok() ?? [], badge: if p.at("badge") == "null" { "round" } else { p.text("badge") }, text: if p.sort() == "text" { p.at("text") } else { "[]" },
+        frame: scope.designer.Frame { px: box.number("px", 0), bw: box.number("bw", 0) },
+    }
+}
+
+/// The same, with an example in it where a design has no sections of its own, or nobody would see what its letters and buttons look like.
+pub fn Letter.shown(l: Letter) -> Letter {
+    if !l.is_design || !l.body.is_empty() { return l.clone() }
+    let parts = [begun(sort).with("id", "\"example-$sort\"") for sort in ["heading", "text", "button"]]
+    Letter { body: [Section { id: "example", cols: [Column { id: "example-column", parts }] }], ..l.clone() }
+}
+
+/// What the small program is asked that draws it with the server's own lines of code (`screens/letter`), and the browser's page of it (`host/letter.ts`). `marks` has each section, column and
+/// part named in it by its id.
+pub fn Letter.asked(l: Letter, brand: str, values: scope.designer.Values, marks: bool, dark: bool) -> str {
+    let design = Letter { is_design: true, body: if l.is_design { l.body.clone() } else { [] }, ..l.clone() }.content()
+    let mail = if l.is_design { "" } else { ",\"mail\":${l.content()}" }
+    "{\"design\":$design$mail,\"brand\":$brand,\"values\":${std.json.encode(values)},\"marks\":$marks,\"dark\":$dark}"
+}

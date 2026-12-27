@@ -1,0 +1,88 @@
+/// Who works where, and how the last day of many is filled in.
+namespace page
+
+fn works(id: str, name: str, at: str, until: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"company\":{\"id\":\"$at\",\"name\":\"${if at == A { "Stenvik Energi" } else { "Alnö Bygg" }}\"},\"role\":\"Network engineer\",\"since\":\"2026-02-01\",\"last\":\"2026-11-01\",\"until\":$until,\"state\":\"ongoing\"}" }
+fn consultants_at(address: str, may: str = "\"see\",\"change\",\"trash\"") -> web.Trial {
+    let states = ",\"sets\":false,\"choices\":[{\"is\":\"ongoing\",\"words\":\"Ongoing\"},{\"is\":\"ended\",\"words\":\"Ended\"}]"
+    let fields: Vec<str> = [field("name", "Consultant", "text", ",\"sets\":false"), field("role", "Role", "text", ",\"sets\":false"), field("company", "Company", "link", ",\"sets\":false,\"links\":\"company\""), field("since", "Since", "date", ",\"sets\":false"), field("last", "Last invoiced", "date", ",\"sets\":false"), field("until", "Until", "date"), field("runs_on", "Runs on", "flag"), field("state", "Assignment state", "choice", states)]
+    let kinds = "[{\"name\":\"assignment\",\"words\":\"Assignments\",\"single\":\"Assignment\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Consultants, ListAt, ListSaid>("assignment")] }
+    web.trial(site, address, [("assignment", "[${works(A, "Elin Sand", A, "null")},${works(B, "Nils Falk", B, "\"2027-01-31\"")},${works(C, "Tove Ros", A, "null")}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
+}
+
+test "those who work now come first, whoever ends first at the top, and those of whom nobody knows last" {
+    let p = consultants_at("/assignment")
+    assert in_order(p, ["Ongoing 3", "Nils Falk", "Nov 2026", "Sun 31 Jan", "Elin Sand", "Tove Ros"])
+    assert p.sent.any({ one => one.contains("\"field\":\"state\",\"is\":[\"ongoing\",\"may_have_ended\"]") })
+    assert p.sent.any({ one => one.contains("\"since\",\"last\"") })
+    provide { std.sys.Host } { p.with_server()? }
+}
+
+test "the file of until when has the days, and leaves out what is there to be pressed" {
+    let p = consultants_at("/assignment")
+    p.press("Until when?")
+    p.press("Files")
+    p.press("Export list as CSV")
+    assert p.downloaded.contains("Elin Sand") && p.downloaded.contains("Until") && !p.downloaded.contains("Last day")
+}
+
+test "until when is one press for each, the number falls, and the rows stay where they are" {
+    let p = consultants_at("/assignment")
+    p.press("Until when?")
+    p.settles()
+    // Nils has a day already.
+    assert in_order(p, ["Until when? 2", "Alnö Bygg", "Nils Falk", "Stenvik Energi", "Elin Sand", "Runs on", "31 Dec", "31 Jan", "28 Feb", "31 Mar", "30 Jun", "30 Sep", "Tove Ros"])
+    assert p.sent.any({ one => one.contains("{\"all\":[{\"field\":\"until\",\"empty\":true}],\"none\":[{\"field\":\"runs_on\",\"is\":true}]}") })
+    // Those of whom it was asked are asked for by their ids from then on, so that an answer does not take them away.
+    assert p.sent.any({ one => one.contains("\"field\":\"id\",\"is\":[\"$A\",\"$C\"]") })
+    p.press("31 Mar")
+    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$B\",\"make\":false,\"set\":{\"until\":\"2027-03-31\",\"runs_on\":null}")
+    p.settles()
+    assert p.shows("Wed 31 Mar") && !p.shows("Undo") && in_order(p, ["Until when? 2", "Nils Falk", "Elin Sand", "Tove Ros"])
+    p.press("31 Mar")
+    assert p.sent.any({ one => one.contains("\"set\":{\"until\":null,\"runs_on\":null}") }) && p.shows("Until when? 3")
+    p.settles()
+    p.press("Runs on")
+    assert p.sent.any({ one => one.contains("\"set\":{\"until\":null,\"runs_on\":true}") }) && in_order(p, ["Until when? 2", "Nils Falk", "Runs on", "Elin Sand"])
+    p.settles()
+    p.hits("Mod+z")
+    assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
+}
+
+test "whoever runs on says so where the day would stand, and a key says it too" {
+    let p = consultants_at("/assignment")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1 $A" })
+    p.hits("r")
+    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$A\",\"make\":false,\"set\":{\"until\":null,\"runs_on\":true}")
+    p.settles()
+    assert in_order(p, ["Elin Sand", "Runs on", "Tove Ros"]) && p.shows("Undo")
+}
+
+test "several who are picked get the same last day at once" {
+    let p = consultants_at("/assignment?view=ended")
+    for id in [A, C] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    assert p.shows("2 picked")
+    p.press("Until")
+    // It is the next 30 June, also when the last one is nearer.
+    p.types("A day, such as fri 8 or +2w", "30 jun")
+    p.keys("A day, such as fri 8 or +2w", "Enter")
+    assert p.sent[p.sent.len() - 1].split("\"set\":{\"until\":\"2027-06-30\"}").len() == 3
+}
+
+test "a list that is kept asks for those without an answer, and not for those who lacked one that day" {
+    let p = consultants_at("/assignment?view=until&sort=last")
+    p.press("Keep this list")
+    p.types("Keep this list", "To ask")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"kind\":\"view\"") && one.contains("\"field\":\"runs_on\"") && !one.contains("\"field\":\"id\"") })
+}
+
+test "filtered by how it stands it is all of them, and the number is how many those are" {
+    let p = consultants_at("/assignment?view=until&only=${web.encoded("[{\"field\":\"state\",\"is\":[\"ongoing\"]}]")}")
+    assert p.shows("All 3") && !p.shows("All 2")
+}
+
+test "whoever may only see gets no days to press" {
+    let p = consultants_at("/assignment?view=until", "\"see\"")
+    assert p.shows("Elin Sand") && !p.shows("31 Mar")
+}

@@ -1,0 +1,134 @@
+namespace page
+
+const ALMA: str = "00000000-0000-4000-8000-0000000000ff"
+const KIM: str = "00000000-0000-4000-8000-000000000201"
+const IDA: str = "00000000-0000-4000-8000-000000000202"
+const HOLDS_KIM: str = "00000000-0000-4000-8000-000000000301"
+const NEW: str = "00000000-0000-4000-8000-000000000302"
+const ROLE: str = "00000000-0000-4000-8000-000000000401"
+const LINE: str = "00000000-0000-4000-8000-000000000402"
+fn staff_kind(name: str, words: str, label: str, fields: Vec<str>) -> str { "{\"name\":\"$name\",\"words\":\"$words\",\"label\":\"$label\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}" }
+fn staff_member(id: str, given: str) -> str { "{\"id\":\"$id\",\"given\":\"$given\",\"family\":\"Ek\",\"name\":\"$given Ek\",\"title\":null,\"email\":\"${given.lower()}@aspvik.example\",\"zone\":null,\"left_at\":null}" }
+fn staff_holds(id: str, who: str, role: str) -> str { "{\"id\":\"$id\",\"member\":{\"id\":\"$who\",\"name\":\"x\"},\"role\":\"$role\"}" }
+fn staff_at(address: str, sees: bool = true) -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Staff, ListAt, ListSaid>("colleagues"), web.page<Staff, ListAt, ListSaid>("roles"), web.page<Settings, SettingsAt, str>("settings")] }
+    let member = staff_kind("member", "Colleagues", "name", [field("given", "First name", "text"), field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("email", "E-mail", "email"), field("left_at", "Left", "time")])
+    let more: Vec<str> = [
+        member.clone(), staff_kind("holds", "Roles held", "role", [field("role", "Role", "text")]), staff_kind("role", "Roles", "words", [field("name", "Permanent name", "text"), field("words", "Name", "text"), field("program", "Only for Scope", "flag", ",\"sets\":false")]),
+        staff_kind("rights", "Rights", "kind", [field("may", "May", "choices")]), staff_kind("company", "Companies", "name", [field("name", "Name", "text")]), staff_kind("invitation", "Invitations", "email", [field("email", "E-mail", "email"), field("role", "Role", "text"), field("ends_at", "Ends", "time")]),
+    ]
+    let roles = "{\"roles\":[{\"name\":\"seller\",\"words\":\"Seller\",\"kinds\":[{\"kind\":\"company\",\"may\":[\"see\"],\"hidden\":[\"invoiced_this_year\"]},{\"kind\":\"person\",\"may\":[\"see\"],\"hidden\":[]}],\"does\":[],\"all\":false},{\"name\":\"admin\",\"words\":\"Administrator\",\"kinds\":[],\"does\":[],\"all\":true}],\"rests\":[\"role\"]}"
+    web.trial(site, address, [
+        ("member", "[${staff_member(ALMA, "Alma")},${staff_member(KIM, "Kim")},${staff_member(IDA, "Ida")}]"), ("holds", "[${staff_holds("00000000-0000-4000-8000-000000000300", ALMA, "admin")},${staff_holds(HOLDS_KIM, KIM, "seller")},${staff_holds(NEW, IDA, "newcomer")}]"),
+        ("role", "[{\"id\":\"$ROLE\",\"name\":\"seller\",\"words\":\"Seller\"}]"), ("rights", "[{\"id\":\"$LINE\",\"role\":\"seller\",\"kind\":\"company\",\"may\":[\"see\"],\"opens\":null},{\"id\":\"$NEW\",\"role\":\"seller\",\"kind\":\"invitation\",\"may\":[\"see\",\"make\",\"do\"],\"opens\":null}]"), ("field", "[]"),
+    ], kinds: if sees { "[${std.text.join(more, ",")}]" } else { "[${member.replace(",\"make\",\"change\",\"trash\"", "")}]" }, says: [("roles", roles), ("total", "{\"groups\":[{\"count\":3}]}")])
+}
+fn last_of(p: web.Trial) -> str { p.sent[p.sent.len() - 1].clone() }
+
+test "whoever has just come in stands first, and is given a role where that shows" {
+    let p = staff_at("/colleagues")
+    assert in_order(p, ["Waiting for a role 1", "Ida Ek", "Colleagues 2", "Alma Ek", "Kim Ek"])
+    p.press("Ida Ek")
+    p.settles()
+    p.press("Give a role")
+    p.press("Seller")
+    let sent = last_of(p)
+    // What she had goes in the same breath, unless somebody else was faster.
+    assert sent.contains("\"id\":\"$NEW\"") && sent.contains("\"trash\":true") && sent.contains("\"from\":{\"trashed_at\":null}") && sent.contains("\"member\":\"$IDA\",\"role\":\"seller\"")
+}
+
+test "what is given shows before the server has answered" {
+    let p = staff_at("/colleagues/$KIM")
+    assert !p.has_attr("aria-checked", "true")
+    p.press("Read confidential notes about candidates")
+    assert p.has_attr("aria-checked", "true")
+}
+
+test "nobody changes their own role, and a seller sees only who works here" {
+    let own = staff_at("/colleagues/$ALMA")
+    assert own.shows("Somebody else changes your role") && !own.shows("If Alma leaves")
+    let p = staff_at("/colleagues/$KIM", false)
+    assert p.shows("Ida Ek") && !p.shows("Waiting for a role") && !p.shows("May do") && !p.shows("If Kim leaves") && !p.shows("Invite")
+}
+
+test "whoever leaves hands over their work, and it says what comes of it" {
+    let p = staff_at("/colleagues/$KIM")
+    assert p.shows("Somebody takes over 3 customers, 0 deals, 0 tasks")
+    p.press("Choose who takes over")
+    p.settles()
+    p.types("Choose who takes over", "alma")
+    p.settles()
+    p.keys("Choose who takes over", "Enter")
+    assert last_of(p).contains("{\"do\":\"member.leave\",\"with\":{\"member\":\"$KIM\",\"to\":\"$ALMA\"}}")
+}
+
+test "many are invited at once, and what was written is there again when it is refused" {
+    let p = staff_at("/colleagues/new")
+    p.types("Their e-mail addresses, one or many", "Per <per@aspvik.example>, eva@aspvik.example\nper@aspvik.example")
+    p.press("Invite 2")
+    // Whoever has invited somebody sees who is, beside what they write.
+    assert p.address() == "/colleagues/new?view=invited"
+    let sent = std.text.join([one.clone() for one in p.sent if one.contains("\"do\":\"change\"")], "")
+    assert sent.contains("\"email\":\"per@aspvik.example\",\"role\":\"seller\"") && sent.contains("\"email\":\"eva@aspvik.example\"") && sent.split("\"make\":true").len() == 3
+    p.settles()
+    // The letters have left, so nothing says that they can be taken back.
+    assert p.shows("2 invitations are on their way.") && !p.shows("Undo")
+    p.types("Their e-mail addresses, one or many", "per@aspvik.example, eva@aspvik.example")
+    p.press("Invite 2")
+    p.refuses("eva@aspvik.example is a colleague already.")
+    p.settles()
+    assert p.shows("eva@aspvik.example is a colleague already.") && p.holds("Their e-mail addresses, one or many").contains("per@aspvik.example")
+}
+
+test "the role that was picked stays with the addresses while somebody looks at something else" {
+    let p = staff_at("/colleagues/new")
+    p.types("Their e-mail addresses, one or many", "per@aspvik.example, kaj@aspvik.example")
+    p.press("Administrator Send mail to many customers")
+    p.press("Close")
+    p.press("Invite")
+    assert p.holds("Their e-mail addresses, one or many") == "per@aspvik.example, kaj@aspvik.example"
+    p.press("Invite 2")
+    assert std.text.join([one.clone() for one in p.sent if one.contains("\"do\":\"change\"")], "").contains("\"email\":\"per@aspvik.example\",\"role\":\"admin\"")
+    p.settles()
+    // The next ones begin anew.
+    p.types("Their e-mail addresses, one or many", "eva@aspvik.example, bo@aspvik.example")
+    p.press("Invite 2")
+    assert last_of(p).contains("\"email\":\"bo@aspvik.example\",\"role\":\"seller\"")
+}
+
+test "a role is changed kind by kind, and seeing comes and goes with the rest" {
+    let p = staff_at("/roles/$ROLE")
+    assert p.shows("Companies Only see")
+    p.press("Only see")
+    p.press("Change")
+    assert last_of(p).contains("\"id\":\"$LINE\"") && last_of(p).contains("\"set\":{\"may\":[\"see\",\"change\"]}")
+    p.settles()
+    p.press("See")
+    assert last_of(p).contains("\"set\":{\"may\":[]}")
+    p.settles()
+    // An operation that has no line yet gets one.
+    p.press("Merge records that are the same")
+    assert last_of(p).contains("\"may\":[\"do\"],\"role\":\"seller\",\"kind\":\"merge\"")
+}
+
+test "a tick takes nothing away that is not among the ticks" {
+    let p = staff_at("/roles/$ROLE")
+    p.press("See, Make")
+    p.press("Change")
+    assert last_of(p).contains("\"set\":{\"may\":[\"see\",\"make\",\"change\",\"do\"]}")
+}
+
+test "what is looked for stands there once, and goes when it is not looked for any more" {
+    let p = staff_at("/colleagues")
+    p.types("Find a setting", "r")
+    p.types("Find a setting", "role")
+    assert p.shows("What a role may see and do") && p.shows("Give somebody a role")
+    p.types("Find a setting", "")
+    assert !p.shows("What a role may see and do") && !p.shows("Give somebody a role") && p.reads().split("Roles").len() == 2
+}
+
+test "addresses are read out of what people paste, and a name becomes a permanent one" {
+    let all = part.addresses("Per Ö <Per@A.example>; eva@a.example, x\nper@a.example")
+    assert std.text.join(all, " ") == "per@a.example eva@a.example"
+    assert part.slug(" Säljare, norr 2! ") == "saljare_norr_2"
+}

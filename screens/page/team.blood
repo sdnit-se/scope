@@ -1,0 +1,707 @@
+/// A shared conversation. The draft belongs to this thread, and the second
+/// press belongs to the exact reply the server showed, including its address.
+namespace page
+
+@derive(std.Json, web.Row)
+struct Conversation {
+    id: scope.Id, who: Option<str>, address: Option<str>, subject: Option<str>, words: Option<str>,
+    owner: Option<web.Link>, until: Option<str>,
+    mailbox: Option<web.Link>, person: Option<web.Link>, state: str, latest: Option<str>, done_at: Option<str>,
+}
+@derive(std.Json, web.Row)
+struct Message {
+    id: scope.Id, thread: web.Link, at: str, direction: str, sender: Option<str>, sender_name: Option<str>,
+    subject: Option<str>, automatic: bool = false,
+    answer_to: Option<str>, answer_name: Option<str>, left_out: Option<Vec<str>>,
+    body: Option<str>, quoted: Option<str>, others: Option<Vec<scope.mail.Person>>, reply: Option<web.Link>,
+}
+@derive(std.Json, web.Row)
+struct Reply {
+    copies: Option<Vec<str>>, sender_name: Option<str>,
+    id: scope.Id, thread: web.Link, held: Option<str>, handed_at: Option<str>, body: str, state: str, recipient: Option<str>, sender: Option<str>, made_at: str, made_by: Option<web.Link>,
+}
+
+@derive(std.Json, web.Row)
+struct HeldReply { id: scope.Id, recipient: Option<str>, thread: Option<web.Link> }
+
+@derive(std.Json, web.Row)
+struct Uncertain {
+    id: scope.Id, subject: str, recipient: str, sender: Option<str>, handed_at: Option<str>, goes_by: str, state: str,
+}
+
+@derive(std.Json)
+struct Sending { call: str, open: str, withdrawing: bool = false }
+
+@derive(std.Json)
+struct Team {
+    letters: web.Asked<Uncertain> = web.Asked.none(),
+    waiting: web.Asked<Conversation> = web.Asked.none(),
+    opened: web.Asked<Conversation> = web.Asked.none(),
+    held: web.Asked<HeldReply> = web.Asked.none(),
+    files: web.Asked<Filed> = web.Asked.none(),
+    prepared: str = "",
+    reviewed_state: str = "",
+    file_sources: Vec<scope.Id> = [],
+    archive: web.Asked<Conversation> = web.Asked.none(),
+    messages: web.Asked<Message> = web.Asked.none(),
+    replies: web.Asked<Reply> = web.Asked.none(),
+    review: web.Review = web.Review.none(),
+    sending: Vec<Sending> = [],
+}
+
+@derive(std.Json)
+pub enum TeamSaid {
+    Withdraw(str),
+    Elsewhere(web.InTransit),
+    Look(scope.mailbox.WriteReply),
+    Send { id: str, reply: scope.mailbox.WriteReply },
+    Decide { id: str, reply: scope.Id, arrived: bool },
+    Letter { id: str, letter: scope.Id, arrived: bool },
+    Edit,
+    Close(scope.Id),
+    Note { thread: scope.Id, text: str },
+    Later { id: scope.Id, until: Option<str> },
+}
+
+fn team_tray(at: TodayAt) -> bool { at.tray is "team" | "team-later" | "archive" }
+fn conversation_key(id: scope.Id) -> str { "thread:$id" }
+fn Team.rows(box: Team, at: TodayAt) -> view web.Asked<Conversation> from { box } {
+    if at.tray == "archive" { box.archive } else { box.waiting }
+}
+
+fn conversations(archive: bool) -> scope.Find {
+    let states: Vec<str> = if archive { ["done", "replied"] } else { ["needs_reply", "sending", "unsure"] }
+    scope.Find { kind: "thread", order: .Some(["-latest"]), limit: .Some(2000),
+        fits: .Some(scope.Where { field: .Some("state"), equals: .Some(scope.to("state", states).1) }) }
+}
+
+fn Team.thread(box: Team, at: TodayAt) -> Option<scope.Id> {
+    if at.open.starts_with("reply:") {
+        let reply = scope.Id.parse(at.open[6..]) ?? return .None
+        return .Some(box.held.by(reply)?.thread?.id)
+    }
+    (try scope.Id.parse(at.open.strip_prefix("thread:") ?? return .None)).ok()
+}
+
+fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
+    if d.kind("letter").is_some() {
+        d.find(mut box.letters, scope.Find { kind: "letter", fits: .Some(scope.Where { field: .Some("state"), equals: .Some(.Str { value: "unsure" }) }), order: .Some(["-handed_at"]), limit: .Some(2000) })
+    }
+    if d.kind("thread").is_some() { d.find(mut box.waiting, conversations(false)) }
+    if at.tray == "archive" && d.kind("thread").is_some() { d.find(mut box.archive, conversations(true)) }
+    d.collect(mut box.review)
+    box.sending = [Sending { call: f.id.clone(), open: f.subject.clone(), withdrawing: f.withdrawing }
+        for f in d.flights if !f.subject.is_empty()]
+    if !team_tray(at) && d.kind("reply").is_some() {
+        let (_, answer) = d.look<scope.inbox.Inbox, scope.inbox.Contents>("inbox", today_inbox())
+        if answer is .Some(tray) {
+            let ids = [i.id for i in tray.items if i.kind == "reply"]
+            if at.open.starts_with("reply:") && (try scope.Id.parse(at.open[6..])).ok() is .Some(id) && !ids.contains(id) { ids.push(id) }
+            if !ids.is_empty() {
+                let wanted = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }
+                d.find(mut box.held, scope.Find { kind: "reply", fits: .Some(wanted), limit: .Some(2000) })
+            }
+        }
+    }
+    if at.open != box.prepared { box.prepared = "" }
+    let id = box.thread(at) ?? return
+    d.find(mut box.opened, scope.Find { kind: "thread", fits: .Some(web.is("id", id)) })
+    let fits = web.is("thread", id)
+    d.find(mut box.messages, scope.Find { kind: "message", fits: .Some(fits.clone()), order: .Some(["-at"]), limit: .Some(2000) })
+    d.find(mut box.replies, scope.Find { kind: "reply", fits: .Some(fits), order: .Some(["-made_at"]), limit: .Some(2000) })
+    if d.kind("file").is_none() { return }
+    let ids = [box.messages.row(n).id for n in 0..box.messages.len() if box.messages.row(n).thread.id == id]
+    for n in 0..box.replies.len() {
+        let r = box.replies.row(n)
+        if r.thread.id == id { ids.push(r.id) }
+    }
+    if ids != box.file_sources {
+        box.files = web.Asked.none()
+        box.file_sources = ids.clone()
+    }
+    if ids.is_empty() { return }
+    let wanted = scope.Where { field: .Some("on"), equals: .Some(scope.to("on", ids).1) }
+    d.find(mut box.files, scope.Find { kind: "file", fits: .Some(wanted), order: .Some(["made_at", "name"]), limit: .Some(2000) })
+    // When the unsent answer itself was opened, have the checked copy ready
+    // beside its editable text. This request is only a preview.
+    if !at.open.starts_with("reply:") || box.prepared == at.open || box.files.len() == 2000 || !(box.files.state() is .Here) { return }
+    let source = scope.Id.parse(at.open[6..]) ?? return
+    let .Some(r) = box.replies.by(source) else { return }
+    if r.state != "held" || r.thread.id != id || box.busy(at) || !box.review.id.is_empty() { return }
+    let .Some(c) = box.opened.by(id) else { return }
+    if c.state != "needs_reply" { return }
+    let .Some(sender) = r.sender else { return }
+    let files = box.enclosed(source)
+    box.prepared = at.open.clone()
+    box.review = d.preview("reply.write", scope.mailbox.WriteReply { thread: id, from: sender.clone(), text: r.body.clone(), also: (r.copies ?? []).clone(), files })
+    box.reviewed_state = c.state.clone()
+}
+
+fn Team.enclosed(box: Team, id: scope.Id) -> Vec<scope.Id> {
+    [box.files.row(n).id for n in 0..box.files.len() if box.files.row(n).on is .Some(link) && link.id == id && box.files.row(n).type.is_some()]
+}
+
+fn Team.state(box: Team, at: TodayAt, v: web.View) -> web.State {
+    if at.tray == "team" && v.kind("letter").is_some() && !(box.letters.state() is .Here) { return box.letters.state() }
+    if v.kind("thread").is_none() { .Here } else { box.rows(at).state() }
+}
+
+fn Conversation.later(c: Conversation, now: i64) -> bool {
+    c.state == "needs_reply" && c.until is .Some(stamp) && web.moment(stamp) is .Some(when) && when.ms > now
+}
+
+fn Team.count(box: Team, now: i64) -> u64 {
+    let count = 0u64
+    for n in 0..box.waiting.len() {
+        let c = box.waiting.row(n)
+        if !(c.state is "done" | "replied") && !c.later(now) { count += 1 }
+    }
+    for n in 0..box.letters.len() {
+        let r = box.letters.row(n)
+        if r.state == "unsure" && r.goes_by != "reply.send" { count += 1 }
+    }
+    count
+}
+
+fn Team.queue(box: Team, at: TodayAt, now: i64) -> Vec<scope.inbox.Item> {
+    let rows = box.rows(at)
+    let out: Vec<scope.inbox.Item> = []
+    if at.tray == "team" {
+        for n in 0..box.letters.len() {
+            let letter = box.letters.row(n)
+            if letter.goes_by == "reply.send" || letter.state != "unsure" { continue }
+            let text = "${letter.recipient} ${letter.subject} ${letter.sender ?? ""}".lower()
+            if !at.words.lower().split(" ").all({ word => text.contains(word) }) { continue }
+            out.push(scope.inbox.Item {
+                what: "letter:${letter.id}", kind: "letter", id: letter.id, title: letter.subject.clone(), about: letter.recipient.clone(),
+                person: .None, at: letter.handed_at.clone(), due: .None, state: "unsure", facts: "", late: false,
+                read: true, dismissed: false, until: .None,
+            })
+        }
+    }
+    for n in 0..rows.len() {
+        let c = rows.row(n)
+        if (c.state is "done" | "replied") != (at.tray == "archive") || c.later(now) != (at.tray == "team-later") { continue }
+        let subject = c.subject ?? ""
+        let who = c.who ?? c.address ?? ""
+        let words = c.words ?? subject
+        let text = "$who $subject $words ${c.address ?? ""} ${web.name_of(c.mailbox)}".lower()
+        if !at.words.lower().split(" ").all({ word => text.contains(word) }) { continue }
+        out.push(scope.inbox.Item {
+            what: conversation_key(c.id), kind: "thread", id: c.id, title: words.clone(), about: who.clone(),
+            person: .None, at: c.latest.clone(), due: .None, state: c.state.clone(), facts: "", late: false,
+            read: true, dismissed: false, until: if at.tray == "team-later" { c.until.clone() } else { .None },
+        })
+    }
+    out
+}
+
+/// The held reply in Mine and its conversation in Team share one draft and one send.
+fn Team.subject(box: Team, at: TodayAt) -> str {
+    if box.thread(at) is .Some(thread) { conversation_key(thread) } else { at.open.clone() }
+}
+
+fn Team.confirm<I: std.Json>(mut box: Team, mut d: web.Data, at: TodayAt, id: str, name: str, answer: I, done: web.Words, changed: web.Words) {
+    let open = box.subject(at)
+    if !id.is_empty() && d.confirm(mut box.review, id, name, answer, done, open) {
+        box.sending.push(Sending { call: id.clone(), open })
+    } else {
+        if !id.is_empty() { d.tell(changed.key, true) }
+        box.review = d.preview(name, answer)
+    }
+}
+
+fn Team.busy(box: Team, at: TodayAt) -> bool { box.sending.any({ pair => pair.open == box.subject(at) }) }
+
+fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
+    if said is .Withdraw(id) {
+        let open = box.subject(at)
+        for pair in mut box.sending {
+            if pair.call == id && pair.open == open {
+                d.withdraw(id)
+                pair.withdrawing = true
+            }
+        }
+        return
+    }
+    if box.busy(at) { return }
+    if said is .Elsewhere(it) {
+        if it.step.name != "reply.write" { return }
+        let reply = std.json.decode<scope.mailbox.WriteReply>(it.step.input) ?? return
+        if box.thread(at) == .Some(reply.thread) { d.withdraw_elsewhere(box.subject(at), it.checking, it.step) }
+        return
+    }
+    if said is .Letter { id, letter, arrived } {
+        if at.tray != "team" || at.open != "letter:$letter" { return }
+        let .Some(one) = box.letters.by(letter) else { return }
+        if one.state != "unsure" || one.goes_by == "reply.send" { return }
+        if !arrived && !id.is_empty() && !d.may_send() { d.tell(web.not_open().key, true); return }
+        let answer = scope.letters.SettleLetter { letter, arrived }
+        box.confirm(mut d, at, id, "letter.settle", answer, t"Letter updated.", t"Check the letter again.")
+        return
+    }
+    let thread = box.thread(at) ?? return
+    let .Some(c) = box.opened.by(thread) else { return }
+    let state = c.state.clone()
+    let latest = c.latest.clone()
+    let was = c.done_at.clone()
+    match said {
+        .Edit => box.review = web.Review.none(),
+        .Note { thread: wanted, text } => {
+            if wanted != thread || text.trim().is_empty() { return }
+            let about = if c.person is .Some(person) { person.id } else { thread }
+            write_note(mut d, about, text, "")
+            box.review = web.Review.none()
+        },
+        .Later { id, until } => {
+            if id != thread || state != "needs_reply" { return }
+            d.change([web.set("thread", id, [web.put("until", until.clone()).from(c.until)])], if until.is_some() { t"Reminder set." } else { t"Moved to inbox." })
+        },
+        .Close(id) => {
+            if id != thread || !(state is "done" | "needs_reply") { return }
+            let done: Option<str> = if state == "done" { .None } else { .Some(latest ?? return) }
+            let puts: Vec<web.Put> = [web.put("done_at", done).from(was)]
+            if c.until.is_some() { puts.push(web.put<Option<str>>("until", .None).from(c.until)) }
+            d.change([web.set("thread", id, puts)], if done.is_none() { t"Conversation reopened." } else { t"Marked done." })
+        },
+        .Look(reply) => {
+            if reply.thread != thread || !(state is "needs_reply" | "done" | "replied") { return }
+            if reply.once_more && !(box.review.taken == .Some("once_more") && box.review.matches("reply.write", scope.mailbox.WriteReply { once_more: false, ..reply.clone() })) { return }
+            box.reviewed_state = state.clone()
+            box.review = d.preview("reply.write", reply)
+        },
+        .Send { id, reply } => {
+            if !d.may_send() { d.tell(web.not_open().key, true); return }
+            if reply.thread != thread || box.reviewed_state != state { d.tell("This conversation has changed.", true); return }
+            box.confirm(mut d, at, id, "reply.write", reply, t"Reply queued.", t"Check the updated reply before sending.")
+        },
+        .Letter { .. } | .Withdraw(_) | .Elsewhere(_) => {},
+        .Decide { id, reply, arrived } => {
+            if !arrived && !id.is_empty() && !d.may_send() { d.tell(web.not_open().key, true); return }
+            let .Some(r) = box.replies.by(reply) else { return }
+            if state != "unsure" || r.state != "unsure" || r.thread.id != thread { return }
+            let answer = scope.mailbox.SettleReply { reply, arrived, handed_at: r.handed_at.clone() }
+            box.confirm(mut d, at, id, "reply.settle", answer, t"Reply updated.", t"This conversation has changed.")
+        },
+    }
+}
+
+fn team_action(what: TeamSaid) -> web.Act { web.say(TodaySaid.Team(what.clone())) }
+
+const MAIL_TEXT: web.Look = web.look("today-mail", [.Lines, .Shrink, .PadSide(.Left, .S7)])
+const MAIL_BLOCK: web.Look = web.look("today-message", [.Stack(.S3), .Keep])
+const MAIL_TO: web.Look = web.look("today-address", [.Row(.S4), .Wrap, .Keep, .Ink(.Soft)])
+
+fn mail_address(name: Option<str>, email: Option<str>) -> str {
+    let (who, address) = (web.or_empty(name), web.or_empty(email))
+    if who.is_empty() || who == address { address } else if address.is_empty() { who } else { "$who <$address>" }
+}
+
+fn mail_files(mut v: web.View, files: web.Asked<Filed>, by: Map<str, Vec<u64>>, id: scope.Id) {
+    let .Some(which) = by.get_view("$id") else { return }
+    let kept: Vec<Filed> = []
+    for n in which {
+        let f = files.row(n)
+        if f.type == .Some("message/rfc822") {
+            v.el("a", part.BUTTON, [.Is("bare"), .To("/file/${f.id}?save=1"), .Attr("download", "")]) { v =>
+                part.sign(mut v, .Down)
+                v.say(t"Download the original")
+            }
+        } else { kept.push(f.to_owned()) }
+    }
+    cards(mut v, kept)
+}
+
+fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Act, title: str, about: str) {
+    // The heading takes focus on the very first drawing, even when the mail is still on its way.
+    let opened = box.opened.by(id)
+    let subject = if opened is .Some(c) { (c.subject ?? c.who ?? c.address ?? title).clone() }
+        else if box.rows(at).by(id) is .Some(row) { (row.subject ?? title).clone() } else { title.clone() }
+    part.bar(mut v) { v =>
+        v.el("span", UPCOMING, []) { v =>
+            part.sign(mut v, .Mail)
+            if opened is .Some(c) {
+                part.named(mut v, web.name_of(c.mailbox))
+                if c.person is .Some(person) {
+                    part.button(mut v, t"Open contact", web.go(web.to("people", ListAt { open: "${person.id}" })), kind: .Bare, sign: .People)
+                }
+            } else { v.text(about) }
+        }
+        part.button(mut v, t"Close", web.go(web.to("today", TodayAt { open: "", ..at.clone() })), kind: .Bare, sign: .Close, alone: true)
+    }
+    v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(subject) }
+    let .Some(c) = opened else {
+        part.stands(mut v, box.opened.state(), 0, t"This record is no longer available.")
+        return
+    }
+    let draft = v.kept("reply $id", "")
+    let sending = box.busy(at) || v.sending(draft)
+    // Keep the first draw marked even while the draft is away. The receipt
+    // can arrive before the list without the held reply.
+    if at.open.starts_with("reply:")
+        && (try scope.Id.parse(at.open[6..])).ok() is .Some(key) && box.replies.by(key) is .Some(r)
+        && r.thread.id == id && r.state == "held" && v.is_new("held $key")
+        && !sending && c.state is "needs_reply" | "done" | "replied" && draft.now.is_empty() {
+        v.keeps("reply $id", r.body)
+        v.keeps("enclosures $id", "$key")
+        v.keeps("from $id", r.sender)
+        v.keeps<Option<bool>>("all $id", .None)
+        draft = v.kept("reply $id", "")
+    }
+    let source = v.along("enclosures $id", draft, "")
+    let address = v.along<Option<str>>("from $id", draft, .None)
+    let all = v.along<Option<bool>>("all $id", draft, .None)
+    part.stands(mut v, box.messages.state(), box.messages.len(), t"No messages here.")
+    if !(box.messages.state() is .Here) { return }
+    if box.messages.len() == 2000 { part.empty(mut v, t"Showing the latest 2,000 messages.") }
+    if box.replies.len() == 2000 { part.empty(mut v, t"Showing the latest 2,000 replies.") }
+    if !(box.replies.state() is .Here) { part.stands(mut v, box.replies.state(), 0, t"No messages here."); return }
+    let by: Map<str, Vec<u64>> = Map.new()
+    if v.kind("file").is_some() && box.messages.len() + box.replies.len() > 0 {
+        if !(box.files.state() is .Here) { part.stands(mut v, box.files.state(), 0, t"Fetching ...") }
+        if box.files.len() == 2000 { part.empty(mut v, t"Showing the first 2,000 files.") }
+        for n in 0..box.files.len() {
+            if box.files.row(n).on is .Some(on) {
+                by.push_entry("${on.id}", n)
+            }
+        }
+    }
+    let lines: Vec<(str, bool, u64)> = []
+    for n in 0..box.messages.len() { lines.push((box.messages.row(n).at.clone(), true, n)) }
+    for n in 0..box.replies.len() { lines.push((box.replies.row(n).made_at.clone(), false, n)) }
+    lines.sort_by { a, b => a.0.cmp(b.0) }
+    for (_, incoming, n) in lines {
+        if incoming {
+            let m = box.messages.row(n)
+            if m.thread.id != id || m.reply.is_some() { continue }
+            let answered = m.direction == "received" && m.answer_to.is_some()
+            let sender = if answered { m.answer_name.clone() } else { m.sender_name.clone() }
+            let from = mail_address(sender, if answered { m.answer_to.clone() } else { m.sender.clone() })
+            v.el("div", MAIL_BLOCK, [.Key("${m.id}")]) { v =>
+                if m.automatic {
+                    let open = v.own("automatic", false)
+                    let label = v.tongue.says(t"Automatic answer")
+                    let subject = m.subject ?? from
+                    v.el("button", part.BUTTON, [.Is("bare"), .Attr("type", "button"), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now))]) { v =>
+                        part.sign(mut v, if open.now { .Down } else { .Right })
+                        part.named(mut v, if open.now || subject.is_empty() { label.clone() } else { "$label · $subject" })
+                    }
+                    if !open.now { return }
+                    if !subject.is_empty() { v.el("span", part.PROSE, []) { v => v.text(subject.clone()) } }
+                }
+                part.bar(mut v) { v =>
+                    v.el("span", UPCOMING, []) { v =>
+                        v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => part.contact(mut v, sender ?? from, named: false) }
+                        v.el("span", part.PROSE, []) { v => v.text(from.clone()) }
+                    }
+                    if web.moment(m.at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
+                }
+                if m.direction == "received" && m.others is .Some(others) && !others.is_empty() {
+                    let copies = std.text.join([mail_address(.Some(person.name.clone()), .Some(person.address.clone())) for person in others], ", ")
+                    v.el("span", part.PROSE, []) { v => v.say(t"Also to $copies") }
+                }
+                if m.body is .Some(text) && !text.is_empty() { v.el("p", MAIL_TEXT, []) { v => v.text(text.clone()) } }
+                mail_files(mut v, box.files, by, m.id)
+                if m.left_out is .Some(skipped) && !skipped.is_empty() {
+                    let names = std.text.join(skipped, ", ")
+                    v.el("p", part.PROSE, []) { v => v.say(t"Too large to keep here. See the original for $names.") }
+                }
+                if m.quoted is .Some(quote) && !quote.is_empty() {
+                    let show = v.own("quoted", false)
+                    part.bar(mut v) { v => part.button(mut v, if show.now { t"Hide earlier text" } else { t"Show earlier text" }, show.set(!show.now), kind: .Bare) }
+                    if show.now { v.el("p", MAIL_TEXT, []) { v => v.text(quote.clone()) } }
+                }
+            }
+        } else {
+            let r = box.replies.row(n)
+            if r.thread.id != id { continue }
+            let resumed = source.now == "${r.id}" && !draft.now.is_empty()
+            v.el("div", part.SAID, [.Key("${r.id}")]) { v =>
+                part.bar(mut v) { v =>
+                    let who = web.name_of(r.made_by)
+                    v.el("span", part.STRONG, []) { v => v.text(if who.is_empty() { web.or_empty(r.sender) } else { who.clone() }) }
+                    if web.moment(r.made_at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
+                }
+                if r.sender.is_some() && r.made_by.is_some() {
+                    v.el("span", part.PROSE, []) { v => v.text(mail_address(r.sender_name, r.sender)) }
+                }
+                if !resumed {
+                    v.el("p", part.PROSE, []) { v => v.text(r.body.clone()) }
+                    mail_files(mut v, box.files, by, r.id)
+                }
+                let recipients: Vec<str> = [web.or_empty(r.recipient)]
+                if r.copies is .Some(copies) { recipients.append_cloned(copies) }
+                let to = std.text.join(recipients, ", ")
+                if r.state == "unsure" {
+                    v.el("span", NOT_SENT, [.Role("status")]) { v => v.say(t"Nobody knows whether this arrived.") }
+                    v.el("p", part.PROSE, []) { v => v.say(t"Check the shared mailbox for a copy before you decide whether this reply went to $to.") }
+                    if c.state == "unsure" && !sending { decision(mut v, r.id, box.review, false, r.handed_at) }
+                } else if r.state is "waiting" | "sending" | "sent" {
+                    v.el("span", part.PROSE, []) { v => v.say(if r.state == "sent" { t"Sent to $to" } else { t"Sending to $to" }) }
+                }
+                if r.state is "held" | "stopped" {
+                    let why = v.tongue.word(web.or_empty(r.held))
+                    v.el("span", NOT_SENT, [.Role("alert")]) { v =>
+                        v.say(t"Not sent")
+                        if !why.is_empty() { v.text(" · $why") }
+                        else if r.state == "stopped" { v.text(" · "); v.say(t"Delivery stopped.") }
+                    }
+                    if !sending && c.state == "needs_reply" && draft.now.is_empty() {
+                        part.bar(mut v) { v =>
+                            let restore = draft.set(r.body).and(source.set("${r.id}")).and(address.set(r.sender)).and(all.set(.None))
+                            part.button(mut v, t"Send again", restore.and(team_action(.Edit)).and(web.focus("write")), sign: .Reply)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if sending {
+        box.pending(mut v, at)
+        if v.elsewhere(draft) is .Some(it) {
+            part.button(mut v, t"Take it back", web.sends_with(draft, it.checking, team_action(.Elsewhere(it.clone()))))
+        }
+        return
+    }
+    if c.state == "sending" { part.empty(mut v, t"Sending…") }
+    if c.state == "needs_reply" || c.state == "replied" && draft.now.is_empty() {
+        compose_reply(mut v, c, box, draft, source, address, all)
+    } else if !draft.now.is_empty() {
+        if c.state == "replied" || c.state == "done" && !source.now.is_empty() {
+            if c.state == "replied" { part.empty(mut v, t"This conversation has been answered.") }
+            compose_reply(mut v, c, box, draft, source, address, all)
+        } else { part.text(mut v, t"Write a reply", draft, web.nothing(), name: "write") }
+        v.el("div", ACTIONS, []) { v =>
+            let keep = web.sends_along(source, "", team_action(.Note { thread: id, text: draft.now.clone() }))
+            part.button(mut v, t"Keep as note", web.sends(draft, "", keep), sign: .Note)
+            part.button(mut v, t"Discard draft", draft.set("").and(source.set("")).and(team_action(.Edit)), kind: .Bare)
+        }
+    }
+    if v.kind("thread") is .Some(k) && k.may.contains("change") {
+        let later_allowed = k.fields.any({ f => f.name == "until" && f.sets })
+        let record = web.Record { id: "$id", raw: std.json.encode(c) }
+        let assign = part.can_one("assign", k, part.On { r: record, opens: "" })
+        if at.open.starts_with("reply:") { v.el("span", part.STRONG, []) { v => v.say(t"Shared conversation") } }
+        v.el("div", ACTIONS, []) { v =>
+            if c.state == "needs_reply" && later_allowed && (team_tray(at) || at.open.starts_with("reply:")) {
+                if c.later(v.tongue.now) {
+                    part.button(mut v, t"Move to inbox", team_action(.Later { id, until: .None }).and(next.clone()), sign: .Time, kind: .Bare)
+                } else {
+                    let later: Vec<part.Item> = []
+                    let today = v.tongue.today()
+                    for (words, days) in [(t"Tomorrow", 1i64), (t"Next Monday", 7 - part.weekday(today))] {
+                        let until = v.tongue.at(std.time.add_days(today, days), 540)
+                        later.push(part.Item { words: words.clone(), act: team_action(.Later { id, until: .Some(until) }).and(next.clone()), sign: .Time })
+                    }
+                    part.menu(mut v, "conversation later", t"Later", later, .Time)
+                }
+            }
+            if c.state is "needs_reply" | "unsure" {
+                if assign is .Some(action) {
+                    part.actions(mut v, "assign thread", [action.clone()], true)
+                    if c.owner is .Some(owner) { part.colleague(mut v, owner, named: !v.narrow) } else { part.nobody(mut v) }
+                }
+            }
+            if c.state is "needs_reply" | "done" {
+                v.el("span", RIGHT, []) { _v => }
+                part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: .Done, kind: .Bare)
+            }
+        }
+    }
+}
+
+const NOT_SENT: web.Look = web.look("today-not-sent", [.Ink(.Late), .Lines, .Keep])
+const ADDRESS: web.Look = web.look("today-envelope", [.Row(.S4), .Wrap, .Type(.Small), .Lines, .Shrink])
+const SIGNED: web.Look = web.look("today-signature", [.Type(.Small), .Ink(.Soft), .Lines, .Shrink])
+const RIGHT: web.Look = web.look("today-right", [.Grow])
+
+fn envelope(mut v: web.View, label: web.Words, value: str) {
+    v.el("span", part.PROSE, []) { v =>
+        v.el("span", part.QUIET, []) { v => v.say(label) }
+        v.text(" $value")
+    }
+}
+
+/// Only fold the suffix that the server added. A quoted line in the draft
+/// itself, or a preview whose format has changed, must stay in sight.
+fn reviewed_text(mut v: web.View, text: str, draft: str, editable: bool) -> str {
+    let written = draft.replace("\r\n", "\n").trim().clone()
+    let rest = text.strip_prefix(written) ?? ""
+    if !rest.starts_with("\n\n") {
+        if !editable || written != text { v.el("p", part.PROSE, []) { v => v.text(text.clone()) } }
+        return ""
+    }
+    if !editable { v.el("p", part.PROSE, []) { v => v.text(written) } }
+    let tail = rest[2..].clone()
+    let (signature, quote) = if tail.starts_with("—\n") {
+        if (try tail.split_once("\n\n")).ok() is .Some(two) { (two.before.clone(), two.after.clone()) } else { (tail.clone(), "") }
+    } else { ("", tail.clone()) }
+    if !signature.is_empty() { v.el("p", SIGNED, []) { v => v.text(signature) } }
+    if quote.starts_with("Den ") && quote.contains("\n> ") { return quote }
+    if !quote.is_empty() { v.el("p", part.PROSE, []) { v => v.text(quote) } }
+    ""
+}
+
+/// The server gives the time in the reader's zone, as a sentence.
+fn answered_words(tongue: web.Tongue, sentence: str) -> str {
+    let line = sentence.strip_suffix(".") ?? return sentence.clone()
+    if (try line.strip_prefix("You sent the same text at ")).ok() is .Some(time) { return tongue.says(t"You sent the same text at $time.") }
+    let parts = line.split_once(" answered this ") ?? return sentence.clone()
+    let who = if parts.before == "You" { tongue.says(t"You") } else if parts.before == "Somebody" { tongue.says(t"Somebody") } else { parts.before.clone() }
+    if (try parts.after.strip_prefix("at ")).ok() is .Some(time) { return tongue.says(t"$who answered this at $time.") }
+    let dated = parts.after.strip_prefix("on ") ?? return sentence.clone()
+    let when = dated.split_once(" at ") ?? return sentence.clone()
+    tongue.says(t"$who answered this on ${when.before} at ${when.after}.")
+}
+
+/// Keep the same field under the fingers as the sender and actions appear.
+fn follow_up(mut v: web.View, draft: web.Own<str>, look: web.Act) {
+    v.el("div", part.SAID, [.Key("follow up")]) { v =>
+        part.text(mut v, if draft.now.is_empty() { t"Write one more thing" } else { t"Write a reply" }, draft, look, name: "write")
+    }
+}
+
+fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str>, original: web.Own<str>, address: web.Own<Option<str>>, all: web.Own<Option<bool>>) {
+    let source = original.now.clone()
+    let review: view web.Review = box.review
+    let messages: view web.Asked<Message> = box.messages
+    let (waiting, choices) = v.looks<scope.Nothing, scope.mailbox.Senders>("reply.senders", scope.Nothing {})
+    if c.state == "replied" && source.is_empty() && (draft.now.is_empty() || choices.is_none()) {
+        follow_up(mut v, draft, web.nothing())
+        return
+    }
+    let .Some(senders) = choices else {
+        part.empty(mut v, if waiting { t"Fetching ..." } else { t"No sending address available." })
+        return
+    }
+    if senders.senders.is_empty() { part.empty(mut v, t"No sending address available."); return }
+    let sender = senders.senders[0].address.clone()
+    let files: Vec<scope.Id> = []
+    let copies: Vec<str> = []
+    if (try scope.Id.parse(source)).ok() is .Some(key) && box.replies.by(key) is .Some(r) && r.thread.id == c.id {
+        if r.sender is .Some(held) { sender = held.clone() }
+        if !(box.files.state() is .Here) { part.stands(mut v, box.files.state(), 0, t"Fetching ..."); return }
+        if box.files.len() == 2000 { part.empty(mut v, t"There are too many files to check this reply."); return }
+        files = box.enclosed(key)
+        copies = (r.copies ?? []).clone()
+    }
+    let from = address.now ?? sender
+    let others: Vec<str> = []
+    for n in 0..messages.len() {
+        let m = messages.row(n)
+        if m.direction != "received" || m.thread.id != c.id || m.automatic || m.reply.is_some() || m.answer_to.is_none() { continue }
+        for person in m.others ?? [] { others.push(person.address.clone()) }
+        break
+    }
+    let also = if all.now is .Some(on) { if on { others.clone() } else { [] } } else { copies.clone() }
+    let reply = scope.mailbox.WriteReply { thread: c.id, files: files.clone(), from: from.clone(), text: draft.now.clone(), also: also.clone() }
+    let current = box.reviewed_state == c.state
+    let refused = current && review.matches("reply.write", reply) && review.taken == .Some("once_more")
+    let again = c.state is "replied" | "done"
+    reply.once_more = current && review.matches("reply.write", scope.mailbox.WriteReply { once_more: true, ..reply.clone() })
+    let matching = current && review.matches("reply.write", reply)
+    if !source.is_empty() { part.text(mut v, t"Write a reply", draft, web.nothing(), name: "write") }
+    if matching && review.ready() && (try std.json.decode<scope.mailbox.WrittenReply>(review.answer)).ok() is .Some(letter) {
+        v.el("section", part.SAID, [.Label(t"Review reply")]) { v =>
+            if letter.answered is .Some(said) { v.el("p", part.STRONG, []) { v => v.text(answered_words(v.tongue, said)) } }
+            v.el("div", ADDRESS, []) { v =>
+                envelope(mut v, t"From", if letter.from.name.is_empty() { letter.from.address.clone() } else { "${letter.from.name} <${letter.from.address}>" })
+                envelope(mut v, t"To", letter.to.address)
+                if !letter.also.is_empty() { envelope(mut v, t"Copies to", std.text.join([p.address.clone() for p in letter.also], ", ")) }
+            }
+            v.el("div", ADDRESS, []) { v =>
+                envelope(mut v, t"Subject", letter.subject)
+                if !letter.answers_go_to.is_empty() && letter.answers_go_to != letter.from.address { envelope(mut v, t"Answers go to", letter.answers_go_to) }
+            }
+            for name in letter.files { v.el("span", part.PROSE, []) { v => v.text(name.clone()) } }
+            v.el("div", if source.is_empty() { part.WRITER } else { MAIL_BLOCK }, [.IsIf("review", source.is_empty())]) { v =>
+                let quote = reviewed_text(mut v, letter.text, reply.text, !source.is_empty())
+                let more = v.own("review quote", false)
+                if more.now && !quote.is_empty() { v.el("p", SIGNED, []) { v => v.text(quote.clone()) } }
+                v.el("div", ACTIONS, []) { v =>
+                    if !quote.is_empty() { part.button(mut v, if more.now { t"Hide quoted reply" } else { t"Show quoted reply" }, more.set(!more.now), kind: .Bare, sign: .More, alone: true, on: more.now) }
+                    v.leaf("span", RIGHT, [])
+                    let send = team_action(.Send { id: review.id.clone(), reply: reply.clone() })
+                    send = web.sends_along(address, .None, web.sends_along(all, .None, send))
+                    if !source.is_empty() { send = web.sends_along(original, "", send) }
+                    if source.is_empty() { part.button(mut v, t"Edit", team_action(.Edit), kind: .Bare) }
+                    let title = if again || reply.once_more { t"Send another reply" } else if !source.is_empty() { t"Send again" } else { t"Send reply" }
+                    part.button(mut v, title, web.sends_with(draft, review.id, send), kind: .Main, sign: .Mail)
+                }
+            }
+        }
+        return
+    }
+    v.el("div", MAIL_TO, []) { v =>
+        v.say(t"From $from")
+        if senders.senders.len() > 1 {
+            let items = [part.Item { words: t"${s.address}", act: address.set(.Some(s.address.clone())), marks: .One, on: from == s.address } for s in senders.senders]
+            part.menu(mut v, "from", t"From", items, .Down)
+        }
+        if !others.is_empty() || !copies.is_empty() { part.button(mut v, t"Reply all", all.set(.Some(also.is_empty())), on: !also.is_empty(), kind: .Bare) }
+    }
+    for key in files {
+        if box.files.by(key) is .Some(file) { card(mut v, file) }
+    }
+    let waits = matching && !review.ready() && review.sorry.is_empty()
+    if refused { reply.once_more = true }
+    let another = again || refused || reply.once_more
+    let look = if draft.now.trim().is_empty() || waits { web.nothing() } else { team_action(.Look(reply)) }
+    if source.is_empty() {
+        if c.state == "replied" { follow_up(mut v, draft, look) }
+        else { part.text(mut v, t"Write a reply", draft, look) }
+    }
+    if matching && review.ready() { part.empty(mut v, t"Couldn’t read this preview. Review the reply again.") }
+    if matching { part.sorry(mut v, answered_words(v.tongue, review.sorry)) }
+    part.bar(mut v) { v => part.button(mut v, if another { t"Review another reply" } else { t"Review reply" }, look, kind: .Main, sign: .Reply, off: look.is_nothing(), waits: waits) }
+}
+
+fn Team.letter(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, shuts: str) {
+    let .Some(r) = box.letters.by(id) else { return }
+    part.bar(mut v) { v =>
+        v.el("span", UPCOMING, []) { v => part.sign(mut v, .Mail); v.say(t"Check delivery") }
+        part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
+    }
+    v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(r.subject.clone()) }
+    part.facts(mut v) { v =>
+        part.fact(mut v, t"From", web.or_empty(r.sender))
+        part.fact(mut v, t"To", r.recipient)
+        if r.handed_at is .Some(stamp) && web.moment(stamp) is .Some(when) {
+            part.fact(mut v, t"Handed over", v.tongue.says(t"$when"))
+        }
+    }
+    if box.busy(at) { box.pending(mut v, at); return }
+    v.el("p", part.PROSE, []) { v => v.say(t"Check with the recipient first. If you send the letter again, they may get two copies.") }
+    decision(mut v, id, box.review, true)
+}
+
+fn decision(mut v: web.View, subject: scope.Id, review: web.Review, letter: bool, handed_at: Option<str> = .None) {
+    v.el("div", ACTIONS, []) { v =>
+        for arrived in [true, false] {
+            let matching = if letter { review.matches("letter.settle", scope.letters.SettleLetter { letter: subject, arrived }) }
+                else { review.matches("reply.settle", scope.mailbox.SettleReply { reply: subject, arrived, handed_at: handed_at.clone() }) }
+            let confirm = matching && review.ready()
+            let ask = if letter { team_action(.Letter { id: "", letter: subject, arrived }) } else { team_action(.Decide { id: "", reply: subject, arrived }) }
+            // Keep the first press in place. Holding Enter, or two taps at
+            // the same spot, must never reach the separate confirmation.
+            part.button(mut v, if arrived { t"It arrived" } else { t"It didn’t arrive" }, ask, off: confirm, waits: matching && !confirm && review.sorry.is_empty())
+            if confirm {
+                let id = review.id.clone()
+                let act = if letter { team_action(.Letter { id, letter: subject, arrived }) } else { team_action(.Decide { id, reply: subject, arrived }) }
+                v.el("div", web.PLAIN, [.Key("confirm ${review.id}")]) { v =>
+                    part.button(mut v, if arrived { t"Confirm it arrived" } else { t"Send again" }, act, kind: .Main)
+                }
+            }
+            if matching { part.sorry(mut v, review.sorry) }
+        }
+    }
+}
+
+fn Team.pending(box: Team, mut v: web.View, at: TodayAt) {
+    let .Some(pair) = box.sending.find({ one => one.open == box.subject(at) }) else { part.empty(mut v, t"Sending…"); return }
+    if pair.withdrawing { part.empty(mut v, t"Checking whether it went…"); return }
+    v.el("div", ACTIONS, []) { v =>
+        v.say(t"Not sent yet, trying")
+        part.button(mut v, t"Take it back", team_action(.Withdraw(pair.call.clone())))
+    }
+}

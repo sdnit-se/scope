@@ -75,3 +75,30 @@ test "the preview and the planned write survive a new version of the screens" {
     p.press("Import 1 deal")
     assert p.sent.any({ sent => sent.contains("Umeå") && sent.contains("3270") && sent.contains("\"through\":\"import\"") })
 }
+
+test "a missing name stops a new company but leaves an existing name untouched" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
+    let fields: Vec<str> = [field("id", "Id", "id"), field("name", "Name", "text"), field("city", "City", "text")]
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let p = web.trial(site, "/import/company", [("company", companies())], kinds: kinds)
+    p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
+    p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Id,Name,City,Quarter bonus\n$A,,Lund,Stock A\n,Björksund Verkstad,Kiruna,Stock B\n,,Piteå,Stock C")
+    p.settles()
+    assert p.shows("From Quarter bonus") && p.shows("Leave out")
+    assert in_order(p, ["To look at 1", "Fill in Name.", "Changes what is here 1", "Lund", "New 1", "Björksund Verkstad"])
+    p.press("Import 2 companies")
+    let write = p.sent[p.sent.len() - 1]
+    assert !write.contains("\"name\":\"\"")
+    assert write.contains(A) && write.contains("Lund") && write.contains("Kiruna") && !write.contains("Piteå") && !write.contains("Stock")
+}
+
+test "a spreadsheet opens from the list while staff settings keep their own controls" {
+    let list = a_list("/deal")
+    list.press("Files")
+    list.press("Import a spreadsheet")
+    assert list.app.address.contains("/import/deal")
+    let staff = staff_at("/colleagues")
+    assert !staff.has_attr("aria-label", "Files")
+    staff.drops_files(r#"[{"key":"file-1","name":"sales.csv","size":100}]"#)
+    assert staff.app.address == "/colleagues"
+}
