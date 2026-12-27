@@ -169,7 +169,7 @@ fn Writes.hears_saved(mut s: Writes, mut d: web.Data) {
 fn Writes.becomes(mut s: Writes, l: letter.Letter, key: str, mut d: web.Data) {
     let was = s.letter()
     // What only says something else takes no other room.
-    let words = ["text", "label", "subject", "preheader"].any({ one => key.ends_with(" $one") })
+    let words = ["text", "label"].any({ one => key.ends_with(" $one") })
     if !words && l.crowds(was) is .Some(no) {
         s.no = if no.phone { "On a phone there is no room for that. Make the column wider or the part smaller." } else { "There is no room for that. Make the column wider or the part smaller." }
         d.tell(s.no, true)
@@ -219,14 +219,17 @@ fn Writes.steps_on(mut s: Writes, mut d: web.Data) {
     s.saves(400, mut d)
 }
 
+/// What the letter is called and what the inbox shows of it, which takes no room in it.
+fn Writes.names(mut s: Writes, name: str, text: str, mut d: web.Data) {
+    if name == "name" { s.name = text.clone(); s.saves(400, mut d); return }
+    let l = s.letter()
+    if name == "subject" { l.subject = text.clone() } else { l.preheader = text.clone() }
+    s.stands(l.content(), name, mut d)
+}
 /// `name` of the thing with this id becomes `value`, as JSON.
 fn Writes.puts(mut s: Writes, id: str, name: str, value: str, mut d: web.Data) {
     let l = s.letter()
-    if id.is_empty() {
-        let text = std.json.decode<str>(value) ?? ""
-        if name == "name" { s.name = text.clone(); s.saves(400, mut d); return }
-        if name == "subject" { l.subject = text.clone() } else { l.preheader = text.clone() }
-    } else if id == "page" {
+    if id == "page" {
         l.page = l.page.with(name, value)
     } else if l.section(id) is .Some(one) {
         if name.starts_with("line ") { l.puts_section(one.lined(std.num.parse_u64(name[5..]) ?? 0, std.num.parse_u64(value) ?? 6)); s.becomes(l, "", mut d); return }
@@ -307,6 +310,7 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     let on = s.on.clone()
     match what {
         .Set { id, name, as_, text } if as_ is .File | .Cut => { if coming(l, id, name, as_, text, mut d) is .Some(one) { s.coming.push(one) }; return },
+        .Set { id, name, text, .. } if id.is_empty() => { s.names(name, text, mut d); return },
         .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { s.puts(id, name, json, mut d) }; return },
         .Put { what, to } => on = s.placed(mut l, what, to, mut ids),
         .Share { id, shares } => {
