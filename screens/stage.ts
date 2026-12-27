@@ -4,7 +4,7 @@ import { chromium, type BrowserContext, type Page } from '../front/node_modules/
 
 export type { Page }
 export const at = process.env.SCREENS_AT ?? 'http://localhost:18777', pictures = `${import.meta.dir}/../.look`
-/** Which engine: `BROWSER=webkit@1.54.2` is Safari 26.0, and `firefox@1.54.2` Firefox 140, the oldest that Scope has to work in. */
+/** Which engine: `BROWSER=webkit@1.60.0` is Safari 26.4, and `firefox@1.54.2` Firefox 140, the oldest that the screens have to work in. */
 export const engine = (process.env.BROWSER ?? 'chromium').split('@')[0]!
 /** `still` is without the beat of a display, for measuring. */
 export const starts = async ({ still = false } = {}) => engine !== 'chromium' ? await (await import('../front/browser.ts')).launch(process.env.BROWSER) : await chromium.launch({ args: ['--no-sandbox', '--font-render-hinting=none', ...(still ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] })

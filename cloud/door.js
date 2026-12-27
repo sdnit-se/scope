@@ -86,16 +86,18 @@ const met = async (request, env, ctx) => {
     const file = answer.headers.get("x-scope-next")
     if (answer.ok && file) {
       const asset = (name) => env.ASSETS.fetch(new URL(`/next/${name}`, url), { method: request.method })
-      const headers = dressed(answer, null).headers
-      if (request.headers.get("accept-encoding")?.split(",").some((one) => one.trim() === "br")) {
-        const packed = await asset(`${file}.br`)
-        if (packed.ok) {
+      const headers = dressed(answer, null).headers, br = request.headers.get("accept-encoding")?.split(",").some((one) => one.trim() === "br")
+      // Most pages have a first file of their own. It names their program, so that a browser fetches both at once.
+      for (const name of file === "index.html" ? [`${url.pathname.split("/")[2] || "index"}.first`, file] : [file]) {
+        const packed = br && (await asset(`${name}.br`))
+        if (packed?.ok) {
           headers.set("content-encoding", "br")
           return new Response(packed.body, { headers, encodeBody: "manual" })
         }
+        const plain = await asset(name === "index.html" ? "" : name)
+        if (plain.ok) return new Response(plain.body, { headers })
       }
-      const plain = await asset(file === "index.html" ? "" : file)
-      return plain.ok ? new Response(plain.body, { headers }) : missing(url, request, env)
+      return missing(url, request, env)
     }
     if (answer.status === 404) return url.pathname.split("/").pop().includes(".") ? missing(url, request, env) : env.ASSETS.fetch(new Request(new URL("/", url), request))
   }

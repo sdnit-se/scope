@@ -13,7 +13,10 @@ const opens = async (address: string, how: How = {}) => {
   const mine = await colleague(browser, how)
   const page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
-  page.on('pageerror', (one) => bad.push(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`))
+  // WebKit says the last of a request that was cut off because the page was loaded anew.
+  page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`) })
+  // Nothing that is written here is about something that is not there. An id that has been broken on its way is.
+  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404) bad.push(`404 for ${one.request().postData()?.slice(0, 300)}`) })
   await page.goto(at + address)
   await page.waitForSelector(address === '/parts' ? 'h2' : '[role=row][tabindex]')
   return page
@@ -323,13 +326,140 @@ const looks = async (dark: boolean) => {
   await Promise.all([list.context().close(), parts.context().close()])
 }
 
+const areas = async () => {
+  const page = await opens('/customers', { width: 950 })
+  await tells(page, 'changing areas', async () => {
+    const parts = page.getByRole('link', { name: 'Parts', exact: true })
+    const programs = () => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('parts.wasm')).length)
+    is('a list does without the program of another area', await programs() === 0)
+    await page.locator('[role=row] a').first().click()
+    const field = page.getByRole('textbox', { name: 'Write a note' })
+    await field.fill('Half written')
+    const here = page.url()
+    if (existsSync(`${import.meta.dir}/dist/parts.wasm.br`)) {
+      const asked = page.waitForResponse((r) => r.url().endsWith('/parts.wasm'))
+      await parts.focus()
+      is('the keyboard brings the area before entering it', (await asked).ok() && page.url() === here)
+    }
+    await parts.click()
+    await page.waitForSelector('h2')
+    await page.goBack()
+    await page.waitForSelector('aside textarea')
+    is('back from another area keeps the note', (await field.inputValue()) === 'Half written' && page.url() === here)
+    await page.goForward()
+    await page.waitForSelector('h2')
+    is('a second visit needs no second copy', await programs() <= 1)
+  })
+  await page.context().close()
+}
+
+/** A browser can compute wrongly once a program has run for a while, and say nothing (see the README). So some thousand notes are written in one start, to a server that says yes to everything, and each
+ * number is looked at. */
+const ids = async () => {
+  const page = await opens('/customers')
+  await tells(page, 'ids', async () => {
+    const said = await page.evaluate(async (file) => {
+      const { exports } = (await WebAssembly.instantiateStreaming(fetch(file), {})).instance, it = exports as any, about = '0a0b0c0d-1122-4334-a556-677889900112'
+      const lent = (what: object) => { const raw = new TextEncoder().encode(JSON.stringify(what)), at = it.blood_alloc(raw.length, 16) >>> 0; new Uint8Array(it.memory.buffer, at, raw.length).set(raw); return [at, raw.length] }
+      it.__wasm_call_ctors?.()
+      const app = it.screens_begin(...lent({ address: '/customers', dice: { one: 1234567, two: 7654321 } }), 1), seen = new Map<string, number>(), wrong: string[] = []
+      const tell = (what: object, body: object) => {
+        const size = it.screens_happened(app, ...lent({ now: 1, ...what }), ...lent(body)), out = it.blood_alloc(size, 16) >>> 0
+        it.screens_said(app, out, size); const text = new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size)); it.blood_free(out, size)
+        return (JSON.parse(text) as { then: { do: string; id: string; body: string }[] }).then.filter((one) => one.do === 'Fetch' && one.body.includes('"change"'))
+      }
+      for (let n = 0; n < 1_500; n++) for (const one of tell({ what: 'say', text: JSON.stringify({ Write: { about, text: `Note ${n}`, day: '' } }) }, {})) {
+        const [note, link] = (JSON.parse(one.body) as { steps: { with: { changes: { id: string; set: Record<string, string> }[] } }[] }).steps[0]!.with.changes
+        if (link!.set.target !== about || link!.set.item !== note!.id || note!.set.body !== `Note ${n}`) wrong.push(one.body.slice(0, 400))
+        for (const id of [one.id, note!.id, link!.id]) { seen.set(id, (seen.get(id) ?? 0) + 1); if (/0{8}$|^0{8}/.test(id)) wrong.push(id) }
+        tell({ what: 'came', text: one.id, status: 200 }, { answers: [{ touched: 1 }] })
+      }
+      return { ids: seen.size, wrong: [...wrong, ...[...seen].filter(([, n]) => n > 1).map(([id]) => `twice ${id}`)] }
+    }, `/next/${existsSync(`${import.meta.dir}/dist/customers.wasm`) ? 'customers' : 'screens'}.wasm`)
+    is(`4,500 ids are whole, and none is there twice (${said.ids}, ${said.wrong.length} wrong, such as ${said.wrong[0]})`, said.ids === 4_500 && !said.wrong.length)
+  })
+  await page.context().close()
+}
+
+/** The program's memory is ruined under it, so that it ends as it would by a mistake of ours or of the browser. Nobody is to notice. */
+const fallen = async () => {
+  const mine = await colleague(browser, { width: 950 }), page = await mine.newPage()
+  page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+  let fell = 0
+  page.on('pageerror', (one) => { if (/unreachable|out of bounds|memory|table|stack|indirect/i.test(one.message)) fell++; else bad.push(`error after a fall: ${one.message} ${one.stack?.split('\n')[1] ?? ''}`) })
+  await page.addInitScript(() => {
+    const ruin: Record<string, number> = ((globalThis as any).ruin = {}), { instantiate } = WebAssembly
+    WebAssembly.instantiate = (async (module: WebAssembly.Module, more: WebAssembly.Imports) => {
+      const { exports } = await instantiate(module, more), all: Record<string, any> = { ...exports }
+      for (const one of ['screens_begin', 'screens_happened']) all[one] = (...given: any[]) => {
+        const { buffer } = exports.memory as WebAssembly.Memory, what = one === 'screens_begin' ? 'begin' : (JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, given[1], given[2]))) as { what: string }).what
+        if (ruin[what]) { ruin[what]--; new Uint8Array(buffer).fill(255) }
+        return (exports as any)[one](...given)
+      }
+      return { exports: all }
+    }) as typeof instantiate
+  })
+  /** The next time that it begins, or hears of a press or a letter. */
+  const ruins = (what: 'begin' | 'press' | 'type', times = 1) => page.evaluate(([what, times]) => { (globalThis as any).ruin[what] = times }, [what, times] as const)
+  const text = page.getByRole('textbox', { name: 'Write a note' }), name = page.getByRole('textbox', { name: 'Name', exact: true }), parts = page.getByRole('link', { name: 'Parts', exact: true })
+  const caret = () => page.evaluate(() => { const at = document.activeElement as HTMLInputElement; return `${at.getAttribute('aria-label') ?? at.getAttribute('placeholder')} ${at.selectionStart}` })
+  await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')
+  await tells(page, 'a trap at a change of area', async () => {
+    await page.locator('[role=row] a').first().click(); await text.fill('Half written')
+    const here = page.url()
+    await ruins('begin'); await parts.click(); await page.waitForSelector('h2')
+    is('an area that falls as it begins is begun again', fell === 1 && page.url().endsWith('/parts'))
+    await page.goBack(); await text.waitFor()
+    is('and what was half written is there', (await text.inputValue()) === 'Half written' && page.url() === here)
+    await ruins('begin', 3); await parts.click(); await page.getByText('Scope cannot be reached.', { exact: false }).waitFor()
+    is('when it falls each time the old one goes on', page.url() === here && (await text.inputValue()) === 'Half written')
+    await text.fill('More'); is('and hears what is written', (await page.evaluate(() => JSON.stringify((globalThis as any).scope.state()))).includes('More')); await text.fill('')
+  })
+  await tells(page, 'a trap in a page that is open', async () => {
+    const line = `Written once ${Date.now()}`, was = await holds(page, 'Name'), calls: string[] = []
+    let lets = () => {}
+    const held = new Promise<void>((go) => { lets = go })
+    await page.route('**/do', async (route) => { const body = route.request().postData()!; if (body.includes(line)) { calls.push(body); if (calls.length === 1) await held } await route.continue().catch(() => {}) })
+    await text.fill(line); await page.getByRole('button', { name: 'Write', exact: true }).click(); await text.fill('The next one')
+    // It falls on a letter in the middle of a name, while a note is on its way.
+    await value(page, 'Name').click(); await page.keyboard.press('Home'); await page.keyboard.type('Old ')
+    const before = fell; await ruins('type'); await page.keyboard.type('a'); await page.waitForTimeout(400)
+    is(`what is being written stands there, with the caret where it was (${await name.inputValue()}, ${await caret()})`, fell === before + 1 && (await name.inputValue()) === `Old a${was}` && (await caret()).endsWith(' 5'))
+    await page.keyboard.type('nd '); is('and one goes on writing', (await name.inputValue()) === `Old and ${was}`)
+    is('and so does what stood in another field', (await text.inputValue()) === 'The next one')
+    lets(); await page.getByText('Note written.', { exact: true }).waitFor()
+    is(`what was on its way is written once (${calls.length})`, new Set(calls).size === 1 && (await page.locator('article', { hasText: line }).count()) === 1)
+    await name.focus(); await page.keyboard.press('Escape'); is('Escape takes the name back', (await holds(page, 'Name')) === was)
+    // It falls on the press that sends something.
+    const second = `Pressed once ${Date.now()}`
+    await text.fill(second); await ruins('press'); await page.getByRole('button', { name: 'Write', exact: true }).click()
+    await page.locator('article', { hasText: second }).waitFor()
+    is('a press that it falls on is done, once', (await page.locator('article', { hasText: second }).count()) === 1 && (await text.inputValue()) === '')
+    // A mistake of ours comes again each time that this is pressed.
+    await text.fill('Kept'); await ruins('press', 2); await page.getByRole('button', { name: 'Write', exact: true }).click(); await page.waitForTimeout(400)
+    is('a press that it falls on each time is left out, and the page goes on', (await text.inputValue()) === 'Kept' && !(await page.getByText('This page has stopped').count()))
+    await text.fill('')
+    const top = () => page.evaluate(() => document.querySelector('[role=grid]')!.scrollTop)
+    await page.keyboard.press('Escape'); await page.locator('aside').waitFor({ state: 'detached' })
+    await page.evaluate(() => { document.querySelector('[role=grid]')!.scrollTop = 400 }); await page.waitForTimeout(100); const there = await top()
+    await ruins('type'); await page.getByLabel('Filter').press('End'); await page.getByLabel('Filter').pressSequentially('a'); await page.waitForTimeout(400)
+    is(`a letter in the filter comes through (${there}, ${await top()})`, (await page.getByLabel('Filter').inputValue()) === 'a' && new URL(page.url()).searchParams.get('words') === 'a')
+  })
+  await tells(page, 'a program that falls each time', async () => {
+    await ruins('begin', 99); await ruins('type', 99); await page.getByLabel('Filter').pressSequentially('b')
+    await page.getByRole('alert').filter({ hasText: 'This page has stopped' }).waitFor()
+    is('says so, and is left as it stands', await page.getByLabel('Filter').inputValue() === 'ab')
+  })
+  await mine.close()
+}
+
 const first = await colleague(browser)
 await crowd(first)
 await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ desk, record, values, halves, narrow, light, dark, finger }), only = process.argv.slice(2)
+const named = Object.entries({ desk, record, values, halves, narrow, areas, ids, fallen, light, dark, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))

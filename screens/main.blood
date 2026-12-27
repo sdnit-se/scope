@@ -1,14 +1,14 @@
 /// What the browser starts. It holds one app, tells it what has happened, and does what comes back.
 namespace screens
 
-/// A new page is a line here.
+/// A new page is a line here. End it with `// area NAME` to send it with that area instead of the lists.
 priv fn site() -> web.Site {
     web.Site {
         around: part.site,
         pages: [
-            web.page<page.Customers, page.CustomersAt, page.CustomersSaid>("customers"),
+            web.page<page.Customers, page.CustomersAt, page.CustomersSaid>("customers"), // area customers
             web.page<page.People, page.PeopleAt, page.PeopleSaid>("people"),
-            web.page<page.Parts, page.PartsAt, str>("parts"),
+            web.page<page.Parts, page.PartsAt, str>("parts"), // area parts
         ],
     }
 }
@@ -16,10 +16,11 @@ priv fn site() -> web.Site {
 /// What was said last lies here until the browser has read it.
 struct Held { app: web.App, out: str = "" }
 
+/// Gives 0 when it cannot read what it is to begin from, as when that comes from another release.
 @export("screens_begin")
 pub fn begin(first: [u8], now: f64) -> u64 {
     let app = web.App {}
-    let out = app.begin(site(), std.json.decode_bytes<web.Begins>(first) catch { std.json.Bad { .. } => web.Begins {} }, now)
+    let out = app.begin(site(), std.json.decode_bytes<web.Begins>(first) catch { std.json.Bad { .. } => return 0 }, now)
     std.hot.box_new(Held { app, out })
 }
 
@@ -32,13 +33,18 @@ pub fn happened(at: u64, what: [u8], body: [u8]) -> u32 {
     }
 }
 
+/// All of it, or `light`.
 @export("screens_saves")
-pub fn saves(at: u64) -> u32 {
+pub fn saves(at: u64, light: u32) -> u32 {
     std.hot.with_box_mut<Held, u32>(at) { mut h =>
-        h.out = h.app.save(site())
+        h.out = h.app.save(site(), light != 0)
         h.out.len().to_u32()
     }
 }
+
+/// Which thing on the page that is, by a number that it has in every program.
+@export("screens_where")
+pub fn where_is(at: u64, dom: u32) -> u64 { std.hot.with_box<Held, u64>(at) { h => h.app.where_is(dom) } }
 
 @export("screens_said")
 pub fn said(at: u64, mut out: [u8]) -> u32 {

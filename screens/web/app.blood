@@ -57,7 +57,7 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json, M: std.Json>(n
 }
 
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
-pub struct Site { pub pages: Vec<PageOf>, pub around: fn(Around, mut View) -> () }
+pub struct Site { pub pages: Vec<PageOf>, pub elsewhere: Vec<str> = [], pub around: fn(Around, mut View) -> () }
 /// What stands around a page can show of the whole.
 pub struct Around { pub page: str, pub address: str, pub notices: Vec<Notice>, pub is_up: bool }
 
@@ -81,13 +81,19 @@ pub struct Happened {
 pub struct Begins {
     pub address: str = "/", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub touch: bool = false, pub narrow: bool = false,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
-    /// The state of the version before, when there was one.
-    pub was: Option<Saved> = .None,
+    /// The state of the program before, when there was one, and what had the keyboard there.
+    pub was: Option<Saved> = .None, pub returns: u64 = 0,
+    /// What the event was about that it fell on, which is to be told again.
+    pub again: u64 = 0,
+    /// How many times it has fallen of late. The third time only what was to be saved is taken along, since what it falls on may lie in what stood open.
+    pub fell: u64 = 0,
 }
 
 /// All that there is, but for what is worked out from it.
 @derive(std.Json)
-pub struct Saved { pub address: str, pub state: str, pub data: Data, pub slots: Vec<SlotOf>, pub tree: Tree, pub made: u32 }
+pub struct Saved { pub address: str, pub state: str, pub data: Data, pub slots: Vec<SlotOf>, pub tree: Tree, pub made: u32, pub open: str = "", pub open_text: str = "" }
+/// For how many drawings a part that is not there keeps what it had, in a program that is begun anew.
+const WAITS: u64 = 50
 @derive(std.Json)
 pub struct SlotOf { id: str, slot: Slot }
 
@@ -106,6 +112,8 @@ pub struct App {
     /// When something was opened, and the path that was drawn last, which is where that belongs.
     opened: u64 = 0, path: str = "",
     focus: str = "", has_focus: u32 = 0,
+    /// What had the keyboard before it was begun anew, until that is drawn or somebody does something else.
+    returns: u64 = 0, again: u64 = 0,
     /// Which answer the kinds are from.
     kinds_of: u64 = 0,
     out: Vec<Errand> = [],
@@ -123,22 +131,49 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64) -> str {
     if b.was is .Some(was) {
         a.d = was.data.clone()
         a.d.now = now.to_i64()
-        for one in was.slots { a.v.slots.insert(std.num.parse_u64(one.id) ?? 0, one.slot.clone()) }
+        // One that is not drawn at once stays until the rows are there that it stands in.
+        for one in was.slots { if b.fell < 3 || !one.slot.kept.is_empty() { a.v.slots.insert(std.num.parse_u64(one.id) ?? 0, Slot { turn: if one.slot.kept.is_empty() { WAITS } else { 0 }, ..one.slot.clone() }) } }
         a.drawn = was.tree.clone()
         a.made = was.made
-        a.opens(site, was.address, was.state)
+        a.returns = b.returns
+        a.again = b.again
+        if a.drawn.nodes.is_empty() { a.d.flights.retain({ f => f.asks.is_empty() }) }
+        // The answer may have come just as it fell. What is written goes again with the id that it had, and so it is done once.
+        if b.fell > 0 {
+            for f in mut a.d.flights { f.out = false }
+            a.d.line = Wire { heard: a.d.line.heard, day: a.d.line.day }
+        }
+        if b.address == was.address && b.fell < 3 {
+            a.v.open = was.open.clone()
+            a.v.open_text = was.open_text.clone()
+            a.opened = a.d.turn
+            a.opens(site, b.address, was.state)
+        } else { a.opens(site, b.address, "{}") }
     } else { a.opens(site, b.address, "{}") }
     a.d.ahead = b.ahead
     a.address = b.address.clone()
     a.draws(site)
 }
 
-/// For the version that comes after this one.
-pub fn App.save(a: App, site: Site) -> str {
+/// For the program that comes after this one. The next version gets all of it, and touches nothing on the page. Another area, or one that is begun anew, gets it `light`: without what the
+/// server says again and what is drawn again.
+pub fn App.save(mut a: App, site: Site, light: bool = false) -> str {
     let save = site.pages[a.page].save
-    let slots: Vec<SlotOf> = []
-    a.v.slots.for_each({ id, slot => slots.push(SlotOf { id: "$id", slot: slot.clone() }) })
-    std.json.encode(Saved { address: a.address.clone(), state: save(a.state), data: a.d.clone(), slots, tree: a.drawn.clone(), made: a.made })
+    let s = Saved { address: a.address.clone(), state: save(a.state), data: Data {}, slots: [], tree: Tree {}, made: a.made, open: a.v.open.clone(), open_text: a.v.open_text.clone() }
+    a.v.slots.for_each({ id, slot => s.slots.push(SlotOf { id: "$id", slot: slot.clone() }) })
+    // It is taken after everything that happens, so nothing large is copied.
+    let (known, kinds) = if light { (std.mem.take(mut a.d.known), std.mem.take(mut a.d.kinds)) } else { (Map<str, Known>.new(), Vec<scope.Kind>.new()) }
+    std.mem.swap(mut s.data, mut a.d)
+    if !light { std.mem.swap(mut s.tree, mut a.drawn) }
+    let text = std.json.encode(s)
+    std.mem.swap(mut s.data, mut a.d)
+    if light { a.d.known = move known; a.d.kinds = move kinds } else { std.mem.swap(mut s.tree, mut a.drawn) }
+    text
+}
+/// The number that a thing on the page has in every program that draws it.
+pub fn App.where_is(a: App, dom: u32) -> u64 {
+    for node in a.drawn.nodes { if node.dom == dom { return node.id } }
+    0
 }
 
 priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
@@ -146,6 +181,11 @@ priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
     let to: u64 = 0
     let found = false
     for i in 0..site.pages.len() { if site.pages[i].name == name { to = i; found = true } }
+    // Keep this page usable until the browser has the program for the next one.
+    if !found && a.state != 0 && (site.elsewhere.contains(name) || site.elsewhere.contains("*")) {
+        a.out.push(.Go { to: address.clone(), push: true })
+        return
+    }
     // A kind without a page of its own has the one that is called `*`.
     if !found && !name.is_empty() { for i in 0..site.pages.len() { if site.pages[i].name == "*" { to = i } } }
     a.at = at
@@ -164,6 +204,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
     a.v.has = ""
     if w.focus != 0 { for i in 0..a.drawn.nodes.len() { if a.drawn.nodes[i].dom == w.focus { a.v.has = a.drawn.nodes[i].name.clone() } } }
     if w.what is "press" | "type" | "go" | "back" { a.v.spare = SPARE }
+    if w.what is "press" | "type" | "go" | "back" | "keys" | "enter" { a.returns = 0; a.again = 0 }
     match w.what {
         "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "near" => a.meets(site, w, .Near), "keys" => a.meets(site, w, .Keys),
         "shut" => a.meets(site, w, .Shut), "drop" => a.meets(site, w, .Drop), "widened" => a.meets(site, w, .Widened),
@@ -175,11 +216,13 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "came" => a.d.came(w.text, w.status, body),
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
+        "hidden" => a.d.hidden = true,
+        "seen" => a.d.hidden = false,
+        "away" => a.d.tell(AWAY),
         "narrow" => {
             a.v.narrow = !w.text.is_empty()
             a.v.fits()
         },
-        "hidden" => a.d.hidden = true, "seen" => a.d.hidden = false,
         "words" => {
             a.v.tongue.other = lines_of(std.text.from_utf8_lossy(body))
             a.v.tongue.language = if w.key == "sv" { .Swedish } else { .English }
@@ -344,8 +387,14 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         let top = a.top_of(node.id)
         if top > 0.0 { a.out.push(.Scroll { node: node.dom, top }) }
     }
+    if a.returns != 0 || a.again != 0 {
+        for node in a.v.tree.nodes {
+            if node.id == a.returns { a.out.push(.Focus { node: node.dom, back: true }); a.returns = 0 }
+            if node.id == a.again { a.out.push(.Again { node: node.dom }); a.again = 0 }
+        }
+    }
     if !a.focus.is_empty() {
-        for node in a.v.tree.nodes { if node.name == a.focus { a.out.push(.Focus { node: node.dom }) } }
+        for node in a.v.tree.nodes { if node.name == a.focus { a.out.push(.Focus { node: node.dom, back: false }) } }
         a.focus = ""
     }
     std.mem.swap(mut a.drawn, mut a.v.tree)

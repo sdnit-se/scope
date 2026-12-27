@@ -75,10 +75,14 @@ priv layer Hands(front: str): http.WorkerHandler
             let root = std.path.OsPath.from_str(dir)
             let options = http.FileOptions { cache_control: .Some("private, no-store") }
             let found = http.Response.empty(404)
-            if req.header("range").is_none() && (req.header("accept-encoding") ?? "").split(",").any({ e => e.trim() == "br" }) {
-                found = http.serve_file(root, "/$file.br", req, options).with_added_header("content-encoding", "br")
+            let br = req.header("range").is_none() && (req.header("accept-encoding") ?? "").split(",").any({ e => e.trim() == "br" })
+            // Most pages have a first file of their own. It names their program, so that a browser fetches both at once.
+            let page = path.split("/")[2].clone()
+            let names: Vec<str> = if file == "index.html" { ["${if page.is_empty() { "index" } else { page }}.first", file.clone()] } else { [file.clone()] }
+            for name in names {
+                if found.status == 404 && br { found = http.serve_file(root, "/$name.br", req, options).with_added_header("content-encoding", "br") }
+                if found.status == 404 { found = http.serve_file(root, "/$name", req, options) }
             }
-            if found.status == 404 { found = http.serve_file(root, "/$file", req, options) }
             for (name, value) in told(answer) {
                 found = if name == "content-type" { found.with_content_type(value) } else { found.with_header(name, value) }
             }

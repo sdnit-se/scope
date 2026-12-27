@@ -2,6 +2,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createHmac } from "node:crypto"
 import { tmpdir } from "node:os"
+import { brotliCompressSync } from "node:zlib"
 import { laid } from "../config.ts"
 import { started } from "../local.ts"
 
@@ -12,7 +13,7 @@ const put = (file: string, text: string) => { mkdirSync(`${dir}/front/${file}`.r
 
 put("index.html", "<title>Scope</title>"); put("assets/index-one.js", "export {}".padEnd(5_000)); put("assets/index-one.js.br", "packed"); put("build-version.txt", "/assets/index-one.js\n")
 mkdirSync(`${dir}/next`)
-for (const name of ["host.js", "host.js.br"]) writeFileSync(`${dir}/next/${name}`, "for named colleagues")
+for (const name of ["host.js", "host.js.br", "index.html", "index.first", "people.first"]) writeFileSync(`${dir}/next/${name}`, name.endsWith("br") ? brotliCompressSync("for named colleagues") : name.endsWith("js") ? "for named colleagues" : name)
 const modules = { "main.js": `${here}/../main.js`, "door.js": `${here}/../door.js`, "paths.js": `${here}/../paths.js`, "near.js": `${here}/../near.js`, "run.js": `${here}/../run.js`, "rim.js": `${here}/company.js` }
 const begins = async (place = {}, secrets = {}, limit = 0) => {
   const one = laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", vars: { BLOOD: "blood 9.9.9" }, ...place }, "one", `${dir}/front`, modules, `${dir}/next`)
@@ -68,6 +69,8 @@ try {
     const denied = await fetch(`${at}/next/${name}`), unknown = await fetch(`${at}/absent/${name}`)
     is(`the Worker sees /next/${name} before the asset store`, denied.status === 404 && await denied.text() === await unknown.text() && (await heard()).at(-1)?.path === `/next/${name}`)
   }
+  const given = async (path: string) => (await fetch(`${at}/next/${path}`, { headers: { cookie: "twenty-session=named" } })).text(), pages = [await given(""), await given("people/one?sort=name"), await given("unknown"), await given("host.js")]
+  is("a page has its own first file, and one without has the common one", pages.join() === "index.first,people.first,index.html,for named colleagues", pages)
   for (const method of ["POST", "PUT"]) {
     const answer = await fetch(`${at}/next/customers`, { method, body: "hello" })
     is(`${method} at the new screens is like any other unknown address`, answer.status === 405 && answer.status === (await fetch(`${at}/absent`, { method, body: "hello" })).status, answer.status)
