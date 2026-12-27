@@ -182,6 +182,7 @@ test "letters do something with the row that the arrows came to" {
 test "many saved lists leave room for the rest, and the open one is always seen" {
     let views = ["{\"id\":\"00000000-0000-4000-8000-0000000001${10 + i}\",\"name\":\"List number ${i}.\",\"ask\":{\"kind\":\"company\"},\"columns\":null,\"groups\":null}" for i in 0..12u64]
     let p = a_list("/customers", "[${std.text.join(views, ",")}]")
+    p.happens(web.Happened { what: "wide", text: "750" })
     assert p.shows("Prospects") && !p.shows("List number")
     p.press("More lists")
     p.press("List number 7.")
@@ -346,4 +347,42 @@ test "nobody is an answer when one filters by whose they are" {
     p.press("Nobody")
     p.settles()
     assert p.sent.any({ one => one.contains("{\"field\":\"owner\",\"empty\":true}") }) && p.shows("Account owner: nothing")
+}
+
+// ── What the real company has, and the invented one had not ──
+
+fn with_note(title: str, body: str) -> web.Trial {
+    let p = a_list("/customers/$A")
+    p.becomes("note", "[{\"id\":\"$C\",\"title\":${std.json.encode(title)},\"body\":${std.json.encode(body)},\"at\":\"2026-12-24T10:00:00Z\"}]")
+    p
+}
+
+test "an old letter is read without the signs that it is kept with" {
+    let p = with_note("Sv: Two more sites", "**From:** Kim Lind \\\n<kim@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\n\n\nHej!\n\n\u{a0}\n\n\\[a picture\\] [Our page](https://example.test) and [another](javascript:x)\n\n- one\n- two")
+    assert in_order(p, ["Sv: Two more sites", "From:", "Kim Lind", "kim@example.test", "Subject:", "Hej!", "[a picture]", "Our page", "another", "one", "two"])
+    for sign in ["**", "---", "\\", "](", "- one"] { assert !p.shows(sign) }
+    assert p.has_attr("href", "https://example.test") && !p.has_attr("href", "javascript:x")
+    // The name of a note has no marks, so what looks like some is a part of it.
+    for name in ["[External]: Offer", "Panel 10*20*30", "<urgent>"] { assert with_note(name, "Hej!").shows(name) }
+    let table = with_note("Prices", "| Place | Number | Price |\n| --- | --- | --- |\n| Umeå |  | 900 |\n\n[offer.pdf](/file/$C) [old](/object/x)")
+    assert table.app.drawn.nodes.filter({ one => one.tag == "td" }).len() == 3 && table.has_attr("href", "/file/$C") && !table.has_attr("href", "/object/x")
+}
+
+fn times(p: web.Trial, words: str) -> u64 { p.reads().split(words).len() - 1 }
+
+test "a note does not say its first line twice, and a long one opens" {
+    assert times(with_note("Hej!", "Hej!\n\nWe start in **March**."), "Hej!") == 1
+    assert times(with_note("Called them", "Called them"), "Called them") == 1
+    let line = "They want two more consultants after New Year, both of whom know the network well enough to begin alone"
+    let p = with_note("${line[..79]}…", "$line\n\nAnd a price.")
+    assert times(p, "They want two more") == 1 && p.shows(line) && p.shows("And a price.") && !p.shows("All of it")
+    let long = with_note("Minutes", std.text.join(["Point number ${i} of many, with some words after it." for i in 0..60u64], "\n\n"))
+    assert long.shows("Point number 3 ") && !long.shows("Point number 59 ")
+    long.press("All of it")
+    assert long.shows("Point number 59 ")
+    // Of a hundred letters the latest are drawn.
+    long.becomes("note", "[${std.text.join(["{\"id\":\"00000000-0000-4000-8000-0000000001${10 + i}\",\"title\":\"Letter $i.\",\"body\":\"x\",\"at\":\"2026-12-24T10:00:00Z\"}" for i in 0..40u64], ",")}]")
+    assert long.shows("Letter 11.") && !long.shows("Letter 12.")
+    long.press("Show 28 earlier")
+    assert long.shows("Letter 35.") && long.shows("Show 4 earlier")
 }
