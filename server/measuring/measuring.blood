@@ -67,14 +67,17 @@ priv fn is_on() -> bool needs { scope.Records } fails { scope.Refusal } {
 
 /// Whether somebody with an address `a` is left alone whatever they have said: a candidate, or one that a colleague has
 /// marked or stopped.
-priv const LEFT_ALONE: str = """
-    EXISTS (SELECT 1 FROM person_email e JOIN person p ON p.id = e.person WHERE e.hash = lower(a.key)
+priv fn left_alone(keys: sql.Query) -> sql.Query {
+    sql"""
+    EXISTS (SELECT 1 FROM person_email e JOIN person p ON p.id = e.person WHERE e.hash IN $keys
       AND (p.not_measured
       OR p.blocked_at IS NOT NULL OR EXISTS (SELECT 1 FROM candidate c WHERE c.id = p.id)))
     """
+}
 
-/// Whether an address `a` may be measured in mailings, `measuring`, or in what a colleague writes to them, `personal`.
-priv fn may(about: str) -> str { "${scope.audience.latest(about, "a.id")} IS 'yes' AND NOT $LEFT_ALONE" }
+priv fn may(about: str) -> sql.Query {
+    sql"${sql.frag(scope.audience.latest(about, "a.id"))} IS 'yes' AND NOT ${left_alone(sql"(lower(a.key))")}"
+}
 
 /// How it stands with mail from a colleague to one address: `yes`, `no`, `ask` when nobody has said anything, or
 /// nothing when it is not to be spoken of. `asked_at` is when they were last asked, without having answered.
@@ -87,20 +90,34 @@ priv const TOLD: str = "Whoever writes to somebody is told whether they may be m
 pub fn standing(email: str, about: scope.Id) -> Standing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let recruits = sql"SELECT id FROM deal WHERE id = $about AND sort = 'recruitment'"
     if !is_on()? || !scope.known_unseen<scope.One>(TOLD, recruits)?.is_empty() { return Standing {} }
+    let keys = scope.listed(scope.address_keys(email))
+    let chosen = scope.audience.keys_for([email.clone()])?[0].clone()
     let last = sql.frag(scope.audience.latest("personal", "a.id"))
+    let left = left_alone(keys)
     let found: Vec<Standing> = scope.known_unseen(TOLD, sql"""
-        SELECT CASE WHEN EXISTS (SELECT 1 FROM person_email e JOIN person p ON p.id = e.person WHERE e.hash = a.key)
-            AND NOT ${sql.frag(LEFT_ALONE)} THEN coalesce($last, 'ask') END AS says, a.asked_at
-        FROM (SELECT k.key, x.id, x.asked_at FROM (SELECT ${scope.address_key(email)} AS key) k
-          LEFT JOIN address_all x ON lower(x.key) = k.key) a
+        SELECT CASE WHEN EXISTS (SELECT 1 FROM person_email e JOIN person p ON p.id = e.person WHERE e.hash IN $keys)
+          AND NOT $left THEN CASE WHEN EXISTS (SELECT 1 FROM address_all x WHERE lower(x.key) IN $keys
+            AND ${sql.frag(scope.audience.latest("personal", "x.id"))} IS 'no') THEN 'no' ELSE coalesce($last, 'ask') END
+          END AS says, a.asked_at
+        FROM (SELECT $chosen AS key) k LEFT JOIN address_all a ON lower(a.key) = k.key
         """)?
     found.get_cloned(0) ?? fail scope.Refusal.broken()
 }
 
 /// Those of these addresses that may be measured in what goes to many.
-pub fn agreed(addresses: Vec<scope.Id>) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+pub fn agreed(addresses: Vec<scope.Id>, keys: Vec<Vec<str>>) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
     if !is_on()? { return [] }
-    let asks = sql"SELECT id FROM address_all a WHERE id IN ${scope.these(addresses)} AND ${sql.frag(may("measuring"))}"
+    let no = sql.frag(scope.audience.latest("measuring", "x.id"))
+    let denied: Vec<scope.One> = if !keys.any({ both => both.len() > 1 }) { [] } else { scope.known(sql"""
+        SELECT a.id FROM json_each(${std.json.encode(keys)}) k
+          CROSS JOIN address_all a ON lower(a.key) IN (k.value ->> 0, k.value ->> 1)
+          WHERE EXISTS (SELECT 1 FROM address_all x WHERE lower(x.key) IN (k.value ->> 0, k.value ->> 1)
+            AND $no IS 'no')
+        """)? }
+    let asks = sql"""
+        SELECT id FROM address_all a WHERE id IN ${scope.these(addresses)}
+          AND id NOT IN ${scope.these([one.id for one in denied])} AND ${may("measuring")}
+        """
     [one.id for one in scope.known<scope.One>(asks)?]
 }
 
@@ -289,8 +306,8 @@ priv fn measured_as(id: scope.Id) -> Option<Counts> needs { scope.Records } fail
             UNION ALL SELECT m.id, NULL, m.address, m.opened_at, m.clicks, m.scanned_at, l.sent_at FROM letter_all l
               JOIN mailed_all c ON c.letter = l.id JOIN measured_all m ON m.mailed = c.id WHERE l.id = $id) x
           JOIN address_all a ON a.id = x.address
-        WHERE x.went < $before AND CASE WHEN x.note IS NULL THEN ${sql.frag(may("measuring"))}
-          ELSE ${sql.frag(may("personal"))} END
+        WHERE x.went < $before AND CASE WHEN x.note IS NULL THEN ${may("measuring")}
+          ELSE ${may("personal")} END
         """)?
 }
 
