@@ -358,3 +358,59 @@ test "nobody may send from here before the server has said so" {
     let older = trial(shops(), "/shops", [("company", two_shops())], says: [("screens.sends", "{\"touched\":1}")])
     assert !older.app.d.may_send()
 }
+
+@derive(std.Json)
+struct PadAt { open: str = "" }
+@derive(std.Json)
+struct Pad { text: str = "", call: str = "", says: str = "" }
+/// A page that saves what somebody writes by itself, a moment after they have stopped.
+impl Page<PadAt, str> for Pad {
+    fn asks(mut s: Self, at: PadAt, mut d: Data) {
+        if s.text.is_empty() { s.text = d.kept("pad ${at.open}") }
+        if s.call.is_empty() { return }
+        match d.fate(s.call) {
+            .Goes => s.says = "goes", .Late => s.says = "late",
+            .Done => { s.call = ""; s.says = "done"; d.keep("pad ${at.open}", "") },
+            .No { why, code } => { s.call = ""; s.says = "$code: $why" },
+        }
+    }
+    fn on(mut s: Self, mut at: PadAt, what: str, mut d: Data) {
+        s.text = what.clone()
+        d.keep("pad ${at.open}", what)
+        s.call = d.sends_own([scope.Step { name: "pad.save", input: std.json.encode(what) }], 400, s.call)
+    }
+    fn view(s: Self, _at: PadAt, mut v: View) {
+        v.leaf("input", PLAIN, [.Label(t"Pad"), .Value(s.text.clone()), .Type(say(TYPED))])
+        v.el("p", PLAIN, []) { v => v.text(s.says) }
+    }
+}
+fn pad(begins: Begins = Begins {}) -> Trial { trial(Site { pages: [page<Pad, PadAt, str>("pad")], around }, "/pad/a", [], begins: begins.clone()) }
+fn saves_of(p: Trial) -> u64 { p.sent.filter({ one => one.contains("pad.save") }).len() }
+
+test "what a page saves by itself goes once for letters that follow each other, and the page hears what became of it" {
+    let p = pad()
+    p.types("Pad", "a")
+    p.waits(200)
+    p.types("Pad", "ab")
+    assert saves_of(p) == 0 && (p.kept.lookup("unsaved pad a") ?? "") == "ab"
+    p.waits(500)
+    assert saves_of(p) == 1 && p.shows("goes")
+    p.settles()
+    assert p.shows("done") && (p.kept.lookup("unsaved pad a") ?? "").is_empty()
+    // It is no step for whoever takes back what they did last, and the page itself says why it was refused.
+    p.hits("Mod+z")
+    assert !p.sent.any({ one => one.contains("\"undo\"") })
+    p.types("Pad", "abc")
+    p.waits(500)
+    p.refuses("Somebody was first.", "moved")
+    p.settles()
+    assert p.shows("moved: Somebody was first.") && p.app.d.notices.is_empty()
+}
+
+test "what a page keeps is there when the tab is opened again" {
+    let all: Map<str, str> = Map.new()
+    all.insert("unsaved pad a", "from before")
+    all.insert("unsaved pad b", "another")
+    let p = pad(Begins { kept: all })
+    assert p.holds("Pad") == "from before"
+}
