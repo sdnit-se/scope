@@ -263,9 +263,9 @@ test "the same words find only what somebody wrote, until a log is given a sort 
                 for by in [seller.clone(), allowed.clone()] { assert at(tried(by, "search", Search { words: words.clone() })?, "hits.*.id") == "$note" }
                 assert found_by(limited, words)? == ""
             }
-            wrote(seller, [Change.to("note", log, [to("sort", "call")])])?
+            let sorted = called(seller, "change", these_changes([Change.to("note", log, [to("sort", "call")])]))?
             for words in ["Quayside", "harbour"] { assert finds_words(seller, words)?.contains("$log") && found_by(limited, words)? == "" }
-            wrote(seller, [Change.to("note", log, [to("sort", "")])])?
+            let _ = tried(seller, "undo", Undo { call: uuid(at(sorted, "id"))? })?
             for words in ["Quayside", "harbour"] { assert !finds_words(seller, words)?.contains("$log") }
             for field in ["body", "heading"] {
                 let edit = called(seller, "change", these_changes([Change.to("note", log, [to(field, "Breakwater")])]))?
@@ -283,9 +283,7 @@ test "a release clears both indexes in steps and goes on where it stopped" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (book, seller) = (whole_book()?, hired("Reader", ["seller"])?)
-            let before = book.clone()
-            for kind in mut before.shape.kinds { if kind.name == "note" { kind.found_when = "" } }
-            settled(before)?
+            let _ = before_notes_search(book)?
             let (first, last, kept) = (new_id(), new_id(), new_id())
             let text = "Anchorage ".repeat(45)
             let changes: Vec<Change> = [Change.make("note", first, [to("heading", "Quayside"), to("body", text), to("origin", "1")])]
@@ -299,7 +297,7 @@ test "a release clears both indexes in steps and goes on where it stopped" {
             }
             settled(book)?
             assert refusal(seller, "search.tidy", SearchFrom { kind: "note", after: 0 }) == "forbidden: Only Scope itself does search.tidy."
-            assert due_one(book)
+            assert due_one(book) && due_one(book)
             for table in ["search", "search_long"] {
                 assert Db.ask(sql"SELECT count(*) FROM ${sql.ident(table)} WHERE rowid IN ${these([first, last, kept])}")? == "2"
             }
@@ -312,6 +310,83 @@ test "a release clears both indexes in steps and goes on where it stopped" {
                 assert at(tried(seller, "search", Search { words: words.clone() })?, "hits.*.id") == "$kept"
             }
             assert Db.ask(sql"SELECT count(*) FROM note_all")? == "${SEARCH_BATCH + 2}"
+        }
+    }
+}
+
+priv fn before_notes_search(book: Book) -> Book needs { Db, Vault, std.Log } fails { Refusal } {
+    let before = book.clone()
+    for kind in mut before.shape.kinds { if kind.name == "note" { kind.found_when = "" } }
+    before.rules.retain({ rule => rule.name != "a-log-somebody-writes-in-becomes-a-note" })
+    before.onces.retain({ one => one.text != "notes.recover" })
+    let _ = Db.ask(sql"DELETE FROM once WHERE name = 'keep what somebody wrote in a log'")?
+    settled(before)?
+    before
+}
+
+test "a release keeps the words a colleague had already written in a log, before tidying the search" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (book, seller) = (whole_book()?, hired("Reader", ["seller"])?)
+            let before = before_notes_search(book)?
+            let (company, title, body, log) = (new_id(), new_id(), new_id(), new_id())
+            let others = [new_id() for _ in 0u64..4]
+            let _ = as_scope([Change.make("note", id, [to("origin", "$id"), to("body", "Before")]) for id in others])?
+            let _ = as_scope([
+                Change.make("company", company, [to("name", "Riverside")]),
+                Change.make("note", title, [to("origin", "1"), to("body", "First")]),
+                Change.make("note", body, [to("origin", "2"), to("heading", "Second"), to("happened", "2026-03-07T10:00:00Z")]),
+                about_it(body, company)?,
+                Change.make("note", log, [to("origin", "3"), to("body", "Third")]),
+            ])?
+            let edits = [Change.to("note", id, [to("body", "After")]) for id in others]
+            edits.push(Change.to("note", title, [to("heading", "Breakwater")]))
+            edits.push(Change.to("note", body, [to("body", "Anchorage")]))
+            edits.push(Change.to("note", log, [to("happened", "2026-03-06T10:00:00Z")]))
+            let _ = as_a_call({ => try done(before, Call { steps: [step("change", these_changes(edits))] }, seller) })?
+            let _ = as_scope([Change.to("note", log, [to("body", "Automatic")])])?
+            assert Db.ask(sql"SELECT count(*) FROM note_all WHERE sort IS NOT NULL")? == "0"
+            settled(book)?
+            assert Db.ask(sql"SELECT group_concat(does) FROM job WHERE every IS NULL")? == "notes.recover"
+            assert due_one(book)
+            assert Db.ask(sql"SELECT count(*) FROM note_all WHERE sort = 'note'")? == "5"
+            assert as_a_call({ => try due_taken(book) })? is .Some(job) && job.does == "notes.recover"
+            wakes()
+            settled(book)?
+            assert as_a_call({ => try nothing_in_hand() })? && due_one(book)
+            assert Db.ask(sql"SELECT count(*) FROM note_all WHERE sort = 'note' AND id IN ${these([title, body])}")? == "2"
+            assert Db.ask(sql"SELECT count(*) FROM change WHERE json_type(was, '$$.sort') IS NOT NULL")? == "6"
+            assert finds(seller, "company", r#"{"fields":["last_said"]}"#, "rows.0.last_said")?.starts_with("2026-03-07")
+            assert worked_off()? == 1 && states()? == ""
+            assert finds_words(seller, "Breakwater")?.contains("$title") && finds_words(seller, "Anchorage")?.contains("$body")
+            assert !finds_words(seller, "Automatic")?.contains("$log")
+            settled(before)?
+            settled(book)?
+            assert worked_off()? == 0
+        }
+    }
+}
+
+test "clearing an imported activity type keeps the note in search and last in touch, and undo restores its type" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Reader", ["seller"])?
+            let (company, call, log, local) = (new_id(), new_id(), new_id(), new_id())
+            let _ = as_scope([
+                Change.make("company", company, [to("name", "Riverside")]),
+                Change.make("note", call, [to("origin", "1"), to("sort", "call"), to("body", "Quayside"), to("happened", "2026-03-07T10:00:00Z")]),
+                about_it(call, company)?,
+                Change.make("note", log, [to("origin", "2"), to("body", "Log")]),
+                Change.make("note", local, [to("sort", "meeting"), to("body", "Local")]),
+            ])?
+            wrote(seller, [Change.to("note", log, [to("body", "Breakwater")])])?
+            let cleared = called(seller, "change", these_changes([Change.to("note", id, [to("sort", "")]) for id in [call, log, local]]))?
+            let sorts = sql"SELECT group_concat(coalesce(sort, '-')) FROM (SELECT sort FROM note_all ORDER BY id)"
+            assert Db.ask(sorts)? == "note,note,-"
+            assert finds_words(seller, "Quayside")?.contains("$call") && finds_words(seller, "Breakwater")?.contains("$log")
+            assert finds(seller, "company", r#"{"fields":["last_said"]}"#, "rows.0.last_said")?.starts_with("2026-03-07")
+            let _ = tried(seller, "undo", Undo { call: uuid(at(cleared, "id"))? })?
+            assert Db.ask(sorts)? == "call,note,meeting"
         }
     }
 }
