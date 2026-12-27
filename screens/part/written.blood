@@ -4,6 +4,10 @@ namespace part
 const TEXT: web.Look = web.look("text", [.Stack(.S4), .Shrink])
 const TEXT_LINE: web.Look = web.look("text-line", [.Lines, .Shrink, .Is("head", [.Weight(.Strong)]), .Is("code", [.Back(.Well), .Pad(.S3, .S4), .Round(.Small)])])
 const POINTS: web.Look = web.look("points", [.Points, .PadSide(.Left, .S6)])
+/// Something to do in a text: whether it is done, and the words beside that.
+const TASK: web.Look = web.look("text-task", [.Row(.S4), .Across(.Start)])
+const TASK_BOX: web.Look = web.look("text-task-box", [.Row(.None), .Centered, .Square(.SignPlace), .Keep, .Round(.Small), .Edge(.All, .EdgeSeen)])
+const TASK_TEXT: web.Look = web.look("text-task-text", [.Stack(.S4), .Grow, .Shrink])
 const QUOTE: web.Look = web.look("quote", [.Stack(.S4), .Apart(.All, .None), .PadSide(.Left, .S5), .Edge(.Left, .Edge), .Ink(.Soft)])
 const SEAM: web.Look = web.look("seam", [.Edge(.Top, .Line)])
 const TEXT_CELL: web.Look = web.look("text-cell", [.Pad(.S2, .S3), .Edge(.Bottom, .Line)])
@@ -93,11 +97,14 @@ fn puts_lines(mut v: web.View, lines: Vec<prose.Line>, from: u64, to: u64, depth
         i = end
         if lines[at].within.len() <= depth { puts_line(mut v, lines[at]); continue }
         let around = lines[at].within[depth].clone()
-        let look: web.Look = match around.is { "bulletList" | "orderedList" => POINTS.clone(), "blockquote" => QUOTE.clone(), "tableCell" | "tableHeader" => TEXT_CELL.clone(), "taskList" | "toggle" => TEXT.clone(), _ => web.PLAIN.clone() }
+        let look: web.Look = match around.is { "bulletList" | "orderedList" => POINTS.clone(), "blockquote" => QUOTE.clone(), "tableCell" | "tableHeader" => TEXT_CELL.clone(), "taskList" | "toggle" => TEXT.clone(), "taskItem" => TASK.clone(), _ => web.PLAIN.clone() }
         let tag: str = match around.is { "bulletList" | "taskList" => "ul", "orderedList" => "ol", "listItem" | "taskItem" => "li", "blockquote" => "blockquote", "table" => "table", "tableRow" => "tr", "tableCell" => "td", "tableHeader" => "th", _ => "div" }
         let into = v.goes_in(tag, look, [if around.is == "orderedList" { .Attr("start", around.has("start")) } else { .None }])
-        if around.is == "taskItem" { sign(mut v, if around.has("checked") == "true" { .Done } else { .None }) }
-        puts_lines(mut v, lines, at, end, depth + 1)
+        if around.is == "taskItem" {
+            let done = around.has("checked") == "true"
+            v.el("span", TASK_BOX, [.Role("img"), .Label(if done { t"Done" } else { t"To do" })]) { v => if done { sign(mut v, .Done) } }
+            v.el("div", TASK_TEXT, []) { v => puts_lines(mut v, lines, at, end, depth + 1) }
+        } else { puts_lines(mut v, lines, at, end, depth + 1) }
         v.goes_out(into)
     }
 }
@@ -128,5 +135,5 @@ fn goes_to(mut v: web.View, to: str) -> (u32, u64) {
 }
 
 fn written_text_shown(mut v: web.View) {
-    written_text(mut v, read_text("", "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\n\n\n# After New Year\n\nCould you be there at _weekends_ too?\n\n- Umeå\n- Luleå, ~~from May~~ from June\n\n1. A plan\n2. A price\n\n> We wrote this in March.\n\n[Our page](https://example.test) `ssh`\n\n```\nshow run\n```").lines)
+    written_text(mut v, read_text("", "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\n\n\n# After New Year\n\nCould you be there at _weekends_ too?\n\n- Umeå\n- Luleå, ~~from May~~ from June\n\n- [x] Send the profiles\n- [ ] Ask what a weekend is worth to them\n\n1. A plan\n2. A price\n\n> We wrote this in March.\n\n[Our page](https://example.test) `ssh`\n\n```\nshow run\n```").lines)
 }
