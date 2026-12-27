@@ -10,6 +10,8 @@ pub enum Stands {
     @std.Json(rename: "our_turn") OurTurn,
     /// Somebody's assignment there has not been invoiced lately.
     @std.Json(rename: "may_have_ended") MayHaveEnded,
+    /// The last day of somebody's assignment there is within two months.
+    @std.Json(rename: "ending") Ending,
     /// We wrote last, within two months.
     @std.Json(rename: "their_turn") TheirTurn,
     /// Somebody of ours works there, and nothing has been noted for two months.
@@ -40,7 +42,11 @@ pub struct Whom { pub kind: str, pub id: scope.Id, pub name: str }
 
 /// Somebody of ours who works there, or who may have ended.
 @derive(std.Json, scope.Ts)
-pub struct Placed { pub id: scope.Id, pub name: str, pub may_have_ended: bool }
+pub struct Placed {
+    pub id: scope.Id, pub name: str, pub may_have_ended: bool,
+    /// The last day there, when somebody has written it.
+    @std.Json(omit_empty) pub until: Option<str> = .None,
+}
 
 @derive(std.Json, scope.Ts)
 pub struct Customer {
@@ -65,7 +71,7 @@ priv struct NoteLine { id: scope.Id, title: Option<str>, at: Option<str>, sort: 
 @derive(std.Json)
 priv struct Writer { id: scope.Id, name: Option<str>, email: Option<str>, more_emails: Option<Vec<str>> }
 @derive(std.Json)
-priv struct PlacedLine { id: scope.Id, name: Option<str>, company: Option<Named_>, state: Option<str> }
+priv struct PlacedLine { id: scope.Id, name: Option<str>, company: Option<Named_>, state: Option<str>, until: Option<str>, last: Option<str> }
 @derive(std.Json)
 priv struct MonthLine { id: scope.Id, company: Option<Named_>, month: Option<str>, amount: Option<scope.Money> = .None }
 
@@ -111,7 +117,7 @@ priv fn standing(_ask: scope.Nothing) -> Standing needs { scope.Records } fails 
     let senders: Vec<str> = []
     for one in notes { if one.sender is .Some(from) { senders.push(from.clone()) } }
     let writers: Vec<Writer> = if senders.is_empty() { [] } else { every("person", ["name", "email", "more_emails"], scope.Where { any: .Some([among("email", senders), among("more_emails", senders)]) })? }
-    let placed: Vec<PlacedLine> = if seen_of("assignment")?.is_empty() { [] } else { every("assignment", ["name", "company", "state"], scope.Where { all: .Some([current.clone(), among("state", ["ongoing", "may_have_ended"])]) })? }
+    let placed: Vec<PlacedLine> = if seen_of("assignment")?.is_empty() { [] } else { every("assignment", ["name", "company", "state", "until", "last"], scope.Where { all: .Some([current.clone(), among("state", ["ongoing", "may_have_ended"])]) })? }
     let (of_month, today) = (seen_of("month")?, (scope.known_one<Today_>(sql"SELECT date(:today) AS day")? ?? Today_ { day: "" }).day)
     let first = months_back(today, 11)
     let months: Vec<MonthLine> = if of_month.is_empty() { [] } else { every("month", if of_month.contains("amount") { ["company", "month", "amount"] } else { ["company", "month"] }, scope.Where { all: .Some([current, scope.Where { field: .Some("month"), from: .Some(.Str { value: first.clone() }) }]) })? }
@@ -125,27 +131,33 @@ priv fn standing(_ask: scope.Nothing) -> Standing needs { scope.Records } fails 
             direction = text_of(line.direction)
             heard = .Some(Heard { id: line.id, at: text_of(line.at), line: text_of(line.title), sort: line.sort.clone(), who: said_by(line, writers) })
         }
-        let there = [Placed { id: one.id, name: text_of(one.name), may_have_ended: one.state == .Some("may_have_ended") } for one in placed if of(one.company, company.id)]
+        let there = [Placed { id: one.id, name: text_of(one.name), may_have_ended: one.state == .Some("may_have_ended"), until: one.until.clone() } for one in placed if of(one.company, company.id) && !has_left(one, today)]
         let (sums, this_year): (Vec<f64>, bool) = ([0.0 for _ in 0..12], false)
         for one in months { if of(one.company, company.id) && one.month is .Some(month) {
             if month[..4] == today[..4] { this_year = true }
             let at = months_between(first, month)
             if at < 12 && one.amount is .Some(sum) { sums[at] += std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0 }
         } }
-        let lately = heard is .Some(h) && h.at[..std.num.min(10, h.at.len())] >= two_months_before(today)
+        let lately = heard is .Some(h) && h.at[..std.num.min(10, h.at.len())] >= months_from(today, -2)
         out.push(Customer {
-            id: company.id, stands: where_it_stands(direction, lately, there, this_year, !months.is_empty()), heard, placed: there,
+            id: company.id, stands: where_it_stands(direction, lately, there, this_year, !months.is_empty(), today), heard, placed: there,
             months: if of_month.contains("amount") && sums.any({ one => one > 0.0 }) { .Some(sums) } else { .None },
         })
     }
     Standing { customers: out, rests: ["company", "person", "note", "about", "assignment", "month", "clock.*"] }
 }
+/// The last day that was written has been, and nothing was invoiced for a later month. When something was, that day is wrong, and they are still there.
+priv fn has_left(one: PlacedLine, today: str) -> bool {
+    let .Some(until) = one.until else { return false }
+    until < today && text_of(one.last)[..std.num.min(7, text_of(one.last).len())] <= until[..7]
+}
 priv fn of(company: Option<Named_>, id: scope.Id) -> bool { if company is .Some(it) { it.id == id } else { false } }
 
 /// `direction` is that of the latest that was noted, when it is a mail of which that is known. `knows` is whether anything is known of invoices at all.
-priv fn where_it_stands(direction: str, lately: bool, placed: Vec<Placed>, this_year: bool, knows: bool) -> Stands {
+priv fn where_it_stands(direction: str, lately: bool, placed: Vec<Placed>, this_year: bool, knows: bool, today: str) -> Stands {
     if direction == "received" { return .OurTurn }
     if placed.any({ one => one.may_have_ended }) { return .MayHaveEnded }
+    if placed.any({ one => one.until is .Some(day) && day <= months_from(today, 2) }) { return .Ending }
     if direction == "sent" && lately { return .TheirTurn }
     if !placed.is_empty() && !lately { return .OutOfTouch }
     if lately { return .InTouch }
@@ -169,9 +181,9 @@ priv fn months_back(today: str, many: i64) -> str {
     let day = std.time.parse_date("${today[..7]}-01") catch { std.Malformed { .. } => return today.clone() }
     std.time.format_date(std.time.add_months(day, 0 - many))
 }
-priv fn two_months_before(today: str) -> str {
+priv fn months_from(today: str, many: i64) -> str {
     let day = std.time.parse_date(today) catch { std.Malformed { .. } => return today.clone() }
-    std.time.format_date(std.time.add_months(day, -2))
+    std.time.format_date(std.time.add_months(day, many))
 }
 priv fn months_between(from: str, to: str) -> u64 {
     let far = month_number(to) - month_number(from)

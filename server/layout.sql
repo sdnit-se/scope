@@ -196,6 +196,8 @@ CREATE TABLE "assignment_all" (
   "via" TEXT,   -- Via
   "since" TEXT,   -- Since
   "last" TEXT,   -- Last invoiced
+  "until" TEXT,   -- Until
+  "runs_on" INTEGER CHECK ("runs_on" IN (0, 1)),   -- Runs on
   "state" TEXT,   -- Assignment state
   "key" TEXT   -- Kleer key
 ) STRICT;
@@ -681,6 +683,7 @@ CREATE TABLE "message_all" (
   "answer_to" TEXT,   -- A reply goes to
   "answer_name" TEXT,   -- Name of whom a reply goes to
   "left_out" TEXT CHECK (json_valid("left_out")),   -- Files that are not here
+  "machine" INTEGER CHECK ("machine" IN (0, 1)),   -- Sent by a program
   "others" TEXT CHECK (json_valid("others")),   -- Who else got it
   "body" TEXT,   -- Text
   "quoted" TEXT   -- What it quotes

@@ -1,0 +1,34 @@
+/// What is given in, as JSON, and the page that it becomes. How it looks is `scope.designer.drawn`'s, and nothing here changes that.
+namespace draw
+
+/// A letter in its design, or a design alone, which has words that say what goes where.
+@derive(std.Json)
+struct Ask {
+    design: scope.designer.Design, mail: Option<scope.designer.Mail> = .None, brand: scope.designer.Brand, values: scope.designer.Values = scope.designer.Values {},
+    /// Each section, column and part says which it is, for whoever lays something over them.
+    marks: bool = false,
+    /// As mail programs show it that turn the colours around where it is dark, and leave the pictures.
+    dark: bool = false,
+}
+const DARK: str = "<style>html{background:#fff;filter:invert(1) hue-rotate(180deg)}img{filter:invert(1) hue-rotate(180deg)}</style></head>"
+
+/// The page, or nothing when that is no letter.
+pub fn page(ask: str) -> str {
+    let a = std.json.decode<Ask>(ask) catch { std.json.Bad { .. } => return "" }
+    let made = if a.mail is .Some(mail) { scope.designer.drawn(a.design, mail, a.brand, a.values, .Shown, a.marks) } else { scope.designer.drawn(a.design, scope.designer.Mail {}, a.brand, a.values, .Sketch, a.marks) }
+    if a.dark { made.html.replace("</head>", DARK) } else { made.html }
+}
+
+struct Held { page: str }
+@export("letter_draws")
+pub fn letter_draws(ask: [u8]) -> u64 { std.hot.box_new(Held { page: page(std.text.from_utf8_lossy(ask)) }) }
+/// How long the page is, which stands in `out` when there is room for it.
+@export("letter_says")
+pub fn letter_says(at: u64, mut out: [u8]) -> u32 {
+    std.hot.with_box<Held, u32>(at) { h =>
+        if out.len() >= h.page.len() { for i in 0..h.page.len() { out[i] = h.page.byte(i) } }
+        h.page.len().to_u32()
+    }
+}
+@export("letter_goes")
+pub fn letter_goes(at: u64) { std.hot.box_drop<Held>(at) }

@@ -1,4 +1,4 @@
-/// Every word that a person reads is `t"..."` in the source, and `sv.txt` has each of them in Swedish.
+/// Every word that a person reads is `t"..."` in the source, and `sv.txt` with the files in `words` has each of them in Swedish.
 namespace page
 
 /// The words in a file, with `{}` where something is put into them.
@@ -31,12 +31,19 @@ fn sources(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError
     out
 }
 
+/// Each part adds its words in a file of its own. In one file, each two who added some at the end collided in GitHub's queue.
+fn swedish() -> Map<str, str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let all: Vec<str> = [std.sys.Fs.read_text("screens/sv.txt")?]
+    for one in std.sys.Fs.list("screens/words")? { if one.name.ends_with(".txt") { all.push(std.sys.Fs.read_text("screens/words/${one.name}")?) } }
+    web.lines_of(std.text.join(all, "\n"))
+}
+
 /// Those that are said in Blood without a `t` before them.
 const BESIDES: [str; 9] = ["Today", "Tomorrow", "Yesterday", "Scope cannot be reached. Try again.", "Undone.", "can be moved with Alt and an arrow", "Mon", "Jan", "January"]
 
 test "nothing that a person reads lacks a word in Swedish" {
     provide { std.sys.Host } {
-        let known = web.lines_of(std.sys.Fs.read_text("screens/sv.txt")?)
+        let known = swedish()?
         let used: Set<str> = Set.new()
         for folder in ["screens/part", "screens/page"] { for source in sources(folder)? { for one in words_in(source) { let _ = used.insert(one.clone()) } } }
         for one in BESIDES { let _ = used.insert(one.clone()) }
@@ -71,7 +78,7 @@ fn server_words(source: str) -> Vec<str> {
 
 test "nothing that the server calls something lacks a word in Swedish" {
     provide { std.sys.Host } {
-        let known = web.lines_of(std.sys.Fs.read_text("screens/sv.txt")?)
+        let known = swedish()?
         let (lacking, many): (Vec<str>, u64) = ([], 0)
         for area in std.sys.Fs.list("server")? { if area.kind == .Dir { for source in sources("server/${area.name}")? { for one in server_words(source) {
             many += 1

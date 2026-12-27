@@ -9,9 +9,11 @@ fn today_trial(items: Vec<str>, address: str = "/today") -> web.Trial {
     let task: Vec<str> = [field("body", "Body", "prose"), field("state", "Status", "choice"), field("about", "Relations", "links")]
     let company: Vec<str> = [field("customer", "Type of customer", "choice"), field("last_said", "Last in touch", "time")]
     let form: Vec<str> = [field("said", "What the visitor said", "data"), field("state", "Status", "choice")]
-    let kinds: Vec<str> = []
+    let application: Vec<str> = [field("name", "Name", "text"), field("person", "Person", "link", ",\"links\":\"person\""), field("review", "Next review", "time")]
+    let person: Vec<str> = [field("name", "Name", "text"), field("email", "E-mail", "email"), field("more_emails", "Other addresses", "emails")]
+    let kinds: Vec<str> = ["{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[${std.text.join(person, ",")}]}"]
     let reminders: Vec<str> = [field("what", "Item", "text"), field("until", "Set aside until", "time")]
-    for (name, fields) in [("mark", std.text.join(reminders, ",")), ("task", std.text.join(task, ",")), ("company", std.text.join(company, ",")), ("submission", std.text.join(form, ","))] {
+    for (name, fields) in [("application", std.text.join(application, ",")), ("mark", std.text.join(reminders, ",")), ("task", std.text.join(task, ",")), ("company", std.text.join(company, ",")), ("submission", std.text.join(form, ","))] {
         kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[$fields]}")
     }
     let tasks: Vec<str> = [
@@ -22,7 +24,7 @@ fn today_trial(items: Vec<str>, address: str = "/today") -> web.Trial {
     let companies = "[{\"id\":\"$A\",\"customer\":\"former\"},{\"id\":\"$B\",\"customer\":\"current\",\"last_said\":\"2026-12-10T00:00:00Z\"}]"
     let submissions = "[{\"id\":\"$C\",\"state\":\"open\",\"said\":{\"Question\":\"What time?\"},\"body\":\"Private receipt\"}]"
     let box = "{\"items\":[${std.text.join(items, ",")}],\"missing\":[],\"rests\":[\"mark\",\"task\"],\"unread\":1}"
-    web.trial(site, address, [("task", "[${std.text.join(tasks, ",")}]"), ("company", companies), ("submission", submissions)], kinds: "[${std.text.join(kinds, ",")}]", says: [("inbox", box)])
+    web.trial(site, address, [("application", "[{\"id\":\"$A\",\"review\":\"2026-12-27T09:00:00Z\"},{\"id\":\"$B\",\"review\":\"2026-12-27T09:00:00Z\"}]"), ("task", "[${std.text.join(tasks, ",")}]"), ("company", companies), ("submission", submissions)], kinds: "[${std.text.join(kinds, ",")}]", says: [("inbox", box)])
 }
 
 test "from a task to the website answer and back, without closing either first" {
@@ -55,12 +57,14 @@ test "set aside and dismissed items are separate and only the facts I saw are di
     p.press("Dismiss")
     p.settles()
     assert p.sent.any({ s => s.contains("\"dismissed_as\":\"as it was\"") && s.contains("task:$A") })
+    p.press("Filter")
     p.press("Later")
     p.press("Ida, Write")
     p.settles()
     p.press("Move to inbox")
     p.settles()
     assert p.sent.any({ s => s.contains("\"back\":true") && s.contains("task:$B") })
+    p.press("Filter")
     p.press("Dismissed")
     assert p.shows("Ask") && !p.shows("Write")
 }
@@ -157,4 +161,89 @@ test "Undo after dismissing or setting aside takes back that mark, not an earlie
         p.hits("Mod+z")
         assert p.sent.any({ s => s.contains("\"do\":\"undo\"") && s.contains("\"call\":\"$id\"") })
     }
+}
+
+test "the job follows the applicant and Done completes only the review that was open" {
+    let sofia = waiting("application", A, "Sofia Lund", ",\"along\":{\"what\":\"task:$B\",\"facts\":\"todo tomorrow\"}").replace("\"Ida\"", "\"\"")
+    let emil = waiting("application", B, "Emil Berg").replace("\"Ida\"", "\"Network engineer\"")
+    let p = today_trial([sofia, emil])
+    p.press("Sofia Lund, Open")
+    p.settles()
+    assert p.shows("Up next") && p.shows("Emil Berg") && p.shows("Network engineer")
+    p.press("Done")
+    assert p.address().contains(B)
+    p.settles()
+    // Emil's task has words of a colleague's in it, so it has a row and a Done of its own.
+    assert p.shows("Emil Berg") && !p.shows("Done")
+    assert p.sent.any({ q => q.contains("\"set\":{\"review\":null}") && q.contains("2026-12-27T09:00:00Z") && !q.contains("\"stage\"") })
+    provide { std.sys.Host } { p.with_server()? }
+}
+
+test "the address is searchable when an applicant gave no name" {
+    let entry = waiting("application", A, "kim@example.test").replace("\"Ida\"", "\"\"")
+    let p = today_trial([entry])
+    assert p.sent.any({ q => q.contains("\"together\":true") })
+    p.types("Find", "kim@")
+    p.press("kim@example.test, Open")
+    p.settles()
+    assert p.address().contains(A) && p.shows("kim@example.test")
+}
+
+test "the mark on a review belongs to both records in the same call, each with its own facts" {
+    let entry = waiting("application", A, "Kim", ",\"along\":{\"what\":\"task:$B\",\"facts\":\"todo tomorrow\"}").replace("\"Ida\"", "\"\"")
+    let p = today_trial([entry])
+    p.press("Kim, Open")
+    p.settles()
+    let read = std.json.decode<scope.Call>(p.sent.filter({ q => q.contains("\"read\":true") })[0])?
+    assert read.steps.len() == 2 && read.steps[1].input.contains("task:$B")
+    p.press("More")
+    p.press("Dismiss")
+    p.settles()
+    let away = std.json.decode<scope.Call>(p.sent.filter({ q => q.contains("dismissed_as") })[0])?
+    assert away.steps.len() == 2 && away.steps[0].input.contains("as it was") && away.steps[1].input.contains("todo tomorrow")
+    p.hits("Mod+z")
+    let back = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    assert back.steps.len() == 2 && back.steps.all({ one => one.name == "inbox.mark" && one.input.contains("\"back\":true") })
+    assert back.steps[0].input.contains(A) && back.steps[1].input.contains(B)
+}
+
+test "an unresolved application gives the address, the reason and a way to make a person" {
+    let p = today_trial([waiting("application", A, "Kim Lund")])
+    p.press("Kim Lund, Ida")
+    p.settles()
+    p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Kim Lund <kim@example.test> · 3 personer har adressen, välj en · Service engineer\"}]")
+    p.becomes("person", "[]")
+    assert p.shows("kim@example.test") && p.shows("Nobody in Scope has this address.")
+    p.press("Create person")
+    assert p.sent.any({ q => q.contains("\"kind\":\"person\"") && q.contains("\"family\":\"Lund\"") && q.contains("\"email\":\"kim@example.test\"") && q.contains("\"kind\":\"application\"") && q.contains(A) })
+    p.settles()
+    assert p.shows("Person created.") && !p.shows("Undo")
+}
+
+test "what somebody has written in the name of an application is found and read, also beside a person and a job" {
+    let p = today_trial([waiting("application", A, "Sofia Lund", ",\"written\":\"Sofia Lund · can start in March\"")])
+    p.types("Find", "march")
+    p.press("Sofia Lund, Ida")
+    p.settles()
+    p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Sofia Lund · can start in March\",\"person\":{\"id\":\"$B\",\"name\":\"Sofia Lund\"}}]")
+    assert p.shows("can start in March")
+    p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Sofia Lund <sofia@example.test> · nobody has that address · Service engineer · from May\",\"person\":{\"id\":\"$B\",\"name\":\"Sofia Lund\"}}]")
+    assert p.shows("Service engineer · from May") && !p.shows("nobody has that address")
+    p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Sofia Lund · Ida\",\"person\":{\"id\":\"$B\",\"name\":\"Sofia Lund\"}}]")
+    assert !p.shows("from May")
+}
+
+test "the address in Find and the people who have it now, regardless of what was written then" {
+    let p = today_trial([waiting("application", A, "Kim Lund", ",\"email\":\"kim@example.test\"")])
+    p.types("Find", "kim@")
+    p.press("Kim Lund, Ida")
+    p.settles()
+    p.becomes("application", "[{\"id\":\"$A\",\"name\":\"Kim Lund <kim@example.test> · nobody has that address · Support\"}]")
+    p.becomes("person", "[{\"id\":\"$B\",\"name\":\"Kim Lund\"},{\"id\":\"$C\",\"name\":\"Bo Holm\"}]")
+    assert p.shows("2 people have this address, choose one.") && p.shows("Bo Holm") && !p.shows("Create person")
+    p.becomes("person", "[{\"id\":\"$B\",\"name\":\"Kim Lund\"}]")
+    assert !p.shows("Bo Holm") && !p.shows("Create person")
+    p.press("Choose Kim Lund")
+    assert p.sent.any({ q => q.contains("\"person\":\"$B\"") && q.contains("\"id\":\"$A\"") && !q.contains("\"make\":true") })
+    provide { std.sys.Host } { p.with_server()? }
 }

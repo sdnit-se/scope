@@ -89,7 +89,7 @@ pub struct Begins {
     /// The call already answered by the time the program arrived.
     pub first: str = "", pub high: f64 = 900.0,
     /// Somebody writes the screens here.
-    pub builds: bool = false,
+    pub builds: bool = false, pub programs: Vec<str> = [],
     /// The state of the program before, when there was one, and what had the keyboard there.
     pub was: Option<Saved> = .None, pub returns: u64 = 0,
     /// What the event was about that it fell on, which is to be told again.
@@ -134,6 +134,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.wide = b.wide
     a.v.high = b.high
     a.v.builds = b.builds
+    a.v.programs = b.programs.clone()
     a.v.fits()
     a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
     a.d.dice = b.dice
@@ -153,6 +154,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
         // The answer may have come just as it fell. What is written goes again with the id that it had, and so it is done once.
         if b.fell > 0 {
             for f in mut a.d.flights { f.out = false }
+            for one in mut a.d.pictures { one.out = false }
             for one in mut a.d.files { if one.pours { one.out = false } }
             a.d.line = Wire { heard: a.d.line.heard, day: a.d.line.day }
         }
@@ -222,12 +224,13 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "back" => { a.opens(site, w.text, "{}"); a.address = w.text.clone() },
         // An agent, a test or the tools of a browser say what they want without a button.
         "say" => a.steps(site, Act { steps: [.Say(w.text.clone())] }),
-        "came" => a.d.came(w.text, w.status, body), "poured" => a.d.poured(w.text, w.status, body), "files" => a.meets(site, w, .Files),
+        "came" => a.d.came(w.text, w.status, body), "poured" => a.d.poured(w.text, w.status, body), "pictured" => a.d.pictured(w.text, w.status, body), "files" => a.meets(site, w, .Files),
         "do" => a.steps(site, Act { steps: [.Do(w.text.clone())] }),
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
         "hidden" => a.d.hidden = true,
         "seen" => { a.d.hidden = false; a.d.again = a.d.now },
+        "has" => { if !a.v.has(w.text) { a.v.programs.push(w.text.clone()) } },
         "newer" => a.d.newer = true,
         "kept" => a.kept_elsewhere(w.key, w.text),
         "wide" => {
@@ -375,14 +378,17 @@ priv fn App.hears_ends(mut a: App) {
 
 /// What everything rests on: which kinds and fields there are, and who sits here.
 priv fn App.knows(mut a: App) {
-    let (kinds, me) = (step("kinds", scope.Nothing {}), step("me", scope.Nothing {}))
+    let (kinds, me, sends) = (step("kinds", scope.Nothing {}), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}))
     uses(mut a.d.known, kinds, a.d.turn)
     uses(mut a.d.known, me, a.d.turn)
-    let now = answered(a.d.known, kinds) + answered(a.d.known, me)
+    uses(mut a.d.known, sends, a.d.turn)
+    let now = answered(a.d.known, kinds) + answered(a.d.known, me) + answered(a.d.known, sends)
     if now == a.kinds_of { return }
     a.kinds_of = now
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
+    a.d.mail_open = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1 is .Some(it) && it.sends
+    a.v.mail_open = a.d.mail_open
 }
 /// What is known stands with the data, and with the view while that is drawn.
 priv fn App.lends(mut a: App) {

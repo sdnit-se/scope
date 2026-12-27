@@ -43,7 +43,7 @@ await does(seller, 'change', { changes: notes.flatMap(({ note, about, body, happ
 const LOGGED = ['Deal history', 'Updated in Accounts after the first sync', 'Contact-create', 'Lifecycle stage history', 'Owner history'], logged = companies.flatMap((one, i) => Array.from({ length: i % 3 ? 4 + (i % 5) * 9 : 0 }, (_, n) => ({ note: crypto.randomUUID(), about: one.id, body: `${LOGGED[(i + n) % LOGGED.length]}\n\nstage: ${n} to ${n + 1}`, happened: ago(1 + n * 6 + (i % 7)) })))
 const letters = companies.filter((_, i) => i % 6 === 2).map((one) => ({ note: crypto.randomUUID(), about: one.id, heading: 'Email: Two more sites', sort: 'email', body: '**Subject:** Two more sites\\\n**From:** Nora Nykund \\<nora@example.test\\>\\\n**To:** seller@scope.example.test\n\nCould you be there in January? It is the same work as last time.', happened: ago(130) }))
 const imported = [...logged, ...letters]
-for (let n = 0; n < imported.length; n += 90) await does(seller, 'change', { changes: imported.slice(n, n + 90).flatMap(({ note, about, ...set }) => [{ kind: 'note', id: note, make: true, set }, { kind: 'about', id: crypto.randomUUID(), make: true, set: { item: note, target: about } }]) })
+for (let n = 0; n < imported.length; n += 90) await does(seller, 'change', { changes: imported.slice(n, n + 90).map(({ note, about, ...set }) => ({ kind: 'note', id: note, make: true, set })) })
 // Only the program that reads mail says who wrote to whom, and only an import where something came from, so here that is written where they keep it.
 const kept = new Database(process.env.SCOPE_DATABASE!)
 kept.run('PRAGMA busy_timeout = 5000')
@@ -55,5 +55,7 @@ for (const [i, { note, about }] of notes.entries()) {
 }
 kept.transaction(() => { for (const { note } of imported) kept.run(`UPDATE note_all SET origin = id WHERE id = (SELECT id FROM record WHERE uid = ?)`, [note]) })()
 kept.close()
+// Linked after that, so that the rule which keeps the last day in touch knows what they are.
+for (let n = 0; n < imported.length; n += 180) await does(seller, 'change', { changes: imported.slice(n, n + 180).map(({ note, about }) => ({ kind: 'about', id: crypto.randomUUID(), make: true, set: { item: note, target: about } })) })
 const stands = (await does(seller, 'customers.standing', {})).customers as { stands: string }[]
 console.log(Object.entries(Object.groupBy(stands, (one) => one.stands)).map(([name, all]) => `${name} ${all!.length}`).join(', '))
