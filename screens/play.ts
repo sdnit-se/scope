@@ -62,12 +62,17 @@ const today = async () => {
     const task = value(page, 'Assignee')
     await task.waitFor()
     const here = page.url()
-    for (const key of ['j', 'k']) {
-      await task.focus()
-      await page.keyboard.type(key)
-      is(`the assignee receives ${key}`, await page.getByRole('combobox').inputValue() === key && page.url() === here)
-      await page.keyboard.press('Escape')
-    }
+    await task.focus()
+    await page.keyboard.type('j')
+    const picker = page.getByRole('combobox')
+    is('the assignee receives j', await picker.inputValue() === 'j' && page.url() === here)
+    // The next key may already be waiting when Escape gives focus back.
+    await picker.evaluate((input) => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true }))
+    })
+    is('the assignee receives k even before the browser reports the close', await picker.inputValue() === 'k' && page.url() === here)
+    await page.keyboard.press('Escape')
   })
   await page.context().close()
 }
@@ -714,7 +719,7 @@ const ids = async () => {
       const { exports } = (await WebAssembly.instantiateStreaming(fetch(file), {})).instance, it = exports as any, about = '0a0b0c0d-1122-4334-a556-677889900112'
       const lent = (what: object) => { const raw = new TextEncoder().encode(JSON.stringify(what)), at = it.blood_alloc(raw.length, 16) >>> 0; new Uint8Array(it.memory.buffer, at, raw.length).set(raw); return [at, raw.length] }
       it.__wasm_call_ctors?.()
-      const app = it.screens_begin(...lent({ address: `/customers/${about}`, dice: { one: 1234567, two: 7654321 } }), 1), seen = new Map<string, number>(), wrong: string[] = []
+      const app = it.screens_begin(...lent({ address: `/customers/${about}`, dice: { one: 1234567, two: 7654321 } }), 1, 0, 0), seen = new Map<string, number>(), wrong: string[] = []
       const tell = (what: object, body: object) => {
         const size = it.screens_happened(app, ...lent({ now: 1, ...what }), ...lent(body)), out = it.blood_alloc(size, 16) >>> 0
         it.screens_said(app, out, size); const text = new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size)); it.blood_free(out, size)

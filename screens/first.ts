@@ -11,7 +11,7 @@ it.__wasm_call_ctors?.()
 const drawn = (address: string, wide: number) => {
   const head = text.encode(JSON.stringify({ address, wide })), at = it.blood_alloc(head.length, 16) >>> 0
   new Uint8Array(it.memory.buffer, at, head.length).set(head)
-  const app = it.screens_begin(at, head.length, 0), size = it.screens_said(app, 0, 0), out = it.blood_alloc(size, 16) >>> 0
+  const app = it.screens_begin(at, head.length, 0, 0, 0), size = it.screens_said(app, 0, 0), out = it.blood_alloc(size, 16) >>> 0
   it.screens_said(app, out, size)
   return JSON.parse(new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size))) as Drawing
 }
