@@ -6,11 +6,13 @@ const PAGE_OF_IT: str = r#"{"page":{"width":600},"footer":{"id":"f","cols":[{"id
 fn written_run(text: str) -> str { "{\"t\":\"text\",\"text\":\"$text\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":null}}" }
 fn body_of(more: str = "") -> str { "{\"subject\":\"On call\",\"preheader\":\"\",\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\",\"type\":\"heading\",\"level\":1,\"text\":[${written_run("On site")}]},{\"id\":\"b\",\"type\":\"button\",\"label\":\"Book a time\"}$more]}]}]}" }
 fn opened_as(revision: u64, content: str) -> str { "{\"id\":\"$DRAFT\",\"name\":\"January\",\"trashed\":false,\"revision\":$revision,\"content\":$content,\"look\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"draft\"]}" }
+/// What there is of mail to many, all of it open to whoever sits here.
+fn mail_kinds() -> str { "[${std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")}]}" for one in ["draft", "design", "brand", "mailing"]], ",")}]" }
 fn designer(kept: str = "", revision: u64 = 5, late: bool = false) -> web.Trial {
     let keeps: Map<str, str> = Map.new()
     if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT $ME", kept.clone()) }
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
-    web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")], begins: web.Begins { kept: keeps }, says_no: if late { "It is too late for that." } else { "" }, says_code: if late { "late" } else { "" })
+    web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")], begins: web.Begins { kept: keeps }, says_no: if late { "It is too late for that." } else { "" }, says_code: if late { "late" } else { "" })
 }
 /// What this browser keeps of a letter that nobody has saved since version 5. With a `call` it was on its way when the tab was closed.
 fn unsaved(name: str, content: str, call: str = "") -> str {
@@ -178,7 +180,7 @@ test "what was left from before is there until somebody has said what becomes of
     assert (p.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").contains("February")
     // Somebody comes back another day, with what this browser kept.
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer")] }
-    let q = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], says: [("draft.open", opened_as(9, body_of())), ("draft.draw", "{}"), ("draft.save", "{\"revision\":10}")], begins: web.Begins { kept: p.kept.clone() })
+    let q = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(9, body_of())), ("draft.draw", "{}"), ("draft.save", "{\"revision\":10}")], begins: web.Begins { kept: p.kept.clone() })
     q.press("Use it")
     q.waits(100)
     assert q.holds("Name") == "February" && last_save(q).contains("\"name\":\"February\"") && (q.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").is_empty()

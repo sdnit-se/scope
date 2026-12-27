@@ -32,7 +32,7 @@ fn is_point(row: str) -> bool { row == "-" || row.starts_with("- ") }
 /// As Markdown, where that reads the same again. A letter can have marks that Markdown has no signs for, such as on half a word beside a comma, and those are written as tags.
 fn said(runs: Vec<Run_>) -> str {
     let simple = written(runs, true)
-    if looks_as(runs_of(simple.replace("\n", "<br>"))) == looks_as(runs) { simple } else { written(runs, false) }
+    if looks_as(runs_of(simple)) == looks_as(runs) { simple } else { written(runs, false) }
 }
 fn written(runs: Vec<Run_>, simple: bool) -> str {
     let (out, i): (str, u64) = ("", 0)
@@ -90,13 +90,13 @@ const BOOKING: str = "https://booking.scope.invalid"
 
 /// The same back, as the server has it.
 pub fn from_words(text: str, lines: bool) -> str {
-    if !lines { return runs_raw(runs_of(text.replace("\n", "<br>"))) }
+    if !lines { return runs_raw(runs_of(text)) }
     if text.trim().is_empty() { return "[]" }
     let all: Vec<str> = []
     for piece in text.split("\n\n") {
         let (rows, now, list): (Vec<str>, str, bool) = (piece.split("\n"), "", false)
         for i in 0..rows.len() {
-            if i > 0 && is_point(rows[i]) { all.push(block_raw(list, now)); now = "" } else if i > 0 { now.push("<br>") }
+            if i > 0 && is_point(rows[i]) { all.push(block_raw(list, now)); now = "" } else if i > 0 { now.push("\n") }
             if is_point(rows[i]) { list = true; now = rows[i][1..].trim().clone() } else { now.push(rows[i].clone()) }
         }
         all.push(block_raw(list, now))
@@ -104,8 +104,16 @@ pub fn from_words(text: str, lines: bool) -> str {
     list_of(all)
 }
 fn block_raw(list: bool, line: str) -> str { "{\"list\":$list,\"inline\":${runs_raw(runs_of(line))}}" }
-fn runs_of(line: str) -> Vec<Run_> {
-    let out: Vec<Run_> = []
+/// Each line is read by itself, so that a sign in one never finds its end in another.
+fn runs_of(text: str) -> Vec<Run_> {
+    let (out, rows): (Vec<Run_>, Vec<str>) = ([], text.split("\n"))
+    for i in 0..rows.len() {
+        if i > 0 { out.push(Run_ { t: "break" }) }
+        runs_on(rows[i], mut out)
+    }
+    out
+}
+fn runs_on(line: str, mut out: Vec<Run_>) {
     for r in prose.runs_in(line.replace("({{bookingLink}})", "($BOOKING)")) {
         let link: Option<str> = .None
         for m in r.marks { if prose.mark_is(m, "link") { let to = prose.held_text(prose.held(m, "attrs"), "href"); if to == BOOKING { link = .Some("{{bookingLink}}") } else if link_of(to) is .Some(it) { link = .Some(it.clone()) } } }
@@ -122,7 +130,6 @@ fn runs_of(line: str) -> Vec<Run_> {
             }
         }
     }
-    out
 }
 /// What stands before the first field in it, that with what stands there for whoever has none, and the rest.
 fn first_field(text: str) -> (str, Option<(str, str)>, str) {
