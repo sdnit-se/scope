@@ -28,12 +28,12 @@ pub enum Set {
     Keys(str, Act),
     /// Shown over the page beside what stands before it, until somebody presses elsewhere or on Escape. Then this is done.
     Popup(Act),
-    /// Can be dragged among those of the same list, by pointer, finger (held a while) and Alt with an arrow. `TYPED` becomes the key of the one that it is put before, or nothing for last.
-    Drag { list: str, key: str, called: str, drop: Act },
+    /// Can be dragged. It is written `web.drags(list: ..)`.
+    Drag(Box<Drag>),
     /// Goes along when that one is dragged, as the cells of a column do.
     Rides { list: str, key: str },
-    /// Changes the width of what `Rides` with this key, by pointer, finger and arrow. `TYPED` becomes the new width.
-    Widen { list: str, key: str, now: u64, least: u64, most: u64, called: str, done: Act },
+    /// Changes a width. It is written `web.widens(list: ..)`.
+    Widen(Box<Widen>),
     /// A list that `Drag` and `Widen` happen in.
     List(str),
     /// Scrolls, and is asked how far it has by `v.many`.
@@ -46,6 +46,13 @@ pub enum Set {
     /// The keyboard goes there when it comes, and all its text is marked.
     First,
 }
+
+/// Among those of the same list, by pointer, finger (held a while) and Alt with an arrow. `TYPED` becomes the key of the one that it is put before, or nothing for last.
+pub struct Drag { pub list: str, pub key: str, pub called: str = "", pub drop: Act }
+pub fn drags(move how: Drag) -> Set { .Drag(Box.new(how)) }
+/// The width of what `.Rides` with this key, by pointer, finger and arrow. `TYPED` becomes the new width.
+pub struct Widen { pub list: str, pub key: str, pub now: u64, pub least: u64, pub most: u64, pub called: str, pub done: Act }
+pub fn widens(move how: Widen) -> Set { .Widen(Box.new(how)) }
 
 /// How wide a column is: so many pixels, as wide as what it holds, a share of what is left, or what `Widen` says of it.
 pub enum Track { Px(u64), Hug, Share(u64), Rides { key: str, px: u64 } }
@@ -63,6 +70,8 @@ pub struct Slot {
     @std.Json(omit_empty) pub heard: Vec<str> = [],
 }
 
+pub const SPARE: u64 = 2
+pub const SCROLLS: u64 = 12
 /// How far something has been scrolled and how high it is.
 @derive(Copy, Eq, std.Json)
 pub struct Scrolled { pub top: f64 = 0.0, pub high: f64 = 900.0 }
@@ -80,6 +89,8 @@ pub struct View {
     pub turn: u64 = 0,
     /// What is kept and has become something else while this was drawn, and what it was.
     pub changed: Vec<(u64, str)> = [],
+    /// How many rows are drawn beyond those that are seen: some while somebody scrolls, and hardly any otherwise, since each costs as much as one that is seen.
+    pub spare: u64 = SPARE,
     /// While parts are shown and not used, none of them takes the keyboard.
     pub still: bool = false,
     /// Where the page goes in what stands around it.
@@ -244,17 +255,16 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         .Rides { list, key } => {
             v.attr("data-rides", "$list $key")
         },
-        .Drag { list, key, called, drop } => {
-            v.attr("data-drag", "$list $key")
+        .Drag(how) => {
+            let d = how.take()
+            v.attr("data-drag", "${d.list} ${d.key}")
             v.attr("aria-roledescription", v.tongue.word("can be moved with Alt and an arrow"))
-            if !called.is_empty() { v.attr("data-called", called) }
-            v.hears(node, .Drop, drop, mut hears, "drop")
+            v.hears(node, .Drop, d.drop, mut hears, "drop")
         },
-        .Widen { list, key, now, least, most, called, done } => {
-            for (name, value) in [("role", "separator"), ("tabindex", "0"), ("aria-orientation", "vertical"), ("data-widen", "$list $key")] { v.attr(name, value) }
-            for (name, value) in [("aria-valuenow", now), ("aria-valuemin", least), ("aria-valuemax", most)] { v.attr(name, "$value") }
-            v.attr("aria-label", called)
-            v.hears(node, .Widened, done, mut hears, "widened")
+        .Widen(how) => {
+            let w = how.take()
+            for (name, value) in [("role", "separator"), ("tabindex", "0"), ("aria-orientation", "vertical"), ("data-widen", "${w.list} ${w.key}"), ("aria-valuenow", "${w.now}"), ("aria-valuemin", "${w.least}"), ("aria-valuemax", "${w.most}"), ("aria-label", w.called.clone())] { v.attr(name, value) }
+            v.hears(node, .Widened, w.done, mut hears, "widened")
         },
         .Scroll => {
             v.attr("tabindex", "-1")
@@ -266,7 +276,7 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
             for one in tracks {
                 match one {
                     .Px(n) => style.push("${n}px "), .Hug => style.push("max-content "), .Share(n) => style.push("minmax(0,${n}fr) "),
-                    .Rides { key, px } => style.push("var(--wide-${safe(key)},${px}px) "),
+                    .Rides { px, .. } => style.push("${px}px "),
                 }
             }
             style.push(";")
@@ -280,13 +290,6 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         },
         .First => { if !v.still { v.attr("autofocus", "") } },
     }
-}
-
-/// A key as it can stand in a name in CSS.
-priv fn safe(key: str) -> str {
-    let out: str = ""
-    for c in std.bytes.of_str(key) { if std.text.is_ascii_alnum(c) || c == '-' { out.push_byte(c) } else { out.push("_") } }
-    out
 }
 
 /// A state of its own for the part that is being drawn. It is asked for inside the element that the part is.
@@ -324,10 +327,10 @@ priv fn View.slot<T: std.Json>(mut v: View, slot: u64, kept: str, move first: T)
 }
 
 /// Which rows are to be drawn: those that can be seen, and some on either side so that whoever scrolls sees no hole.
-pub fn seen_rows(s: Scrolled, count: u64, row: u64) -> (u64, u64) {
+pub fn seen_rows(s: Scrolled, count: u64, row: u64, spare: u64) -> (u64, u64) {
     let (top, high) = ((s.top / row.to_f64()).to_u64(), (s.high / row.to_f64()).to_u64() + 1)
-    let from = (if top > 8 { top - 8 } else { 0 }) / 4 * 4
-    (std.num.min(from, if count > high { count - high } else { 0 }), std.num.min(count, from + high + 20))
+    let from = (if top > spare { top - spare } else { 0 }) / 4 * 4
+    (std.num.min(from, if count > high { count - high } else { 0 }), std.num.min(count, top + high + spare))
 }
 
 /// Many rows of one height in an element that has `.Scroll`. Only those that are seen are drawn, and `also`, such as where the keyboard is. Each sets `.At(i)` on itself.
@@ -337,7 +340,7 @@ pub fn View.many(mut v: View, count: u64, also: Option<u64>, row: (mut View, u64
     v.el("div", MANY, [.Attr("style", "height:${count * v.row}px"), .Role("presentation")]) { v => for i in rows { row(mut v, i) } }
 }
 priv fn View.seen(mut v: View, count: u64, also: Option<u64>) -> Vec<u64> {
-    let (from, to) = seen_rows(v.scrolled(), count, v.row)
+    let (from, to) = seen_rows(v.scrolled(), count, v.row, v.spare)
     let out: Vec<u64> = [i for i in from..to]
     if also is .Some(i) && i < count && !out.contains(i) { out.push(i) }
     out.sort()

@@ -1,18 +1,17 @@
 // Dragging, widening and pressing long, once for all that has it. Blood says what can be dragged among what (`.Drag`, `.Rides`, `.Widen`) and hears where it was put. While it is on its
-// way nothing but two properties of the list change, so it follows the hand whatever else there is to do.
+// way only what moves is touched, and Blood hears nothing, so it follows the hand whatever else there is to do.
 type Tell = (what: { what: string; node: number; text?: string }) => void
-type One = { key: string; from: number; to: number }
+type One = { key: string; from: number; to: number; riders: HTMLElement[]; by: number }
 type Held = { node: HTMLElement; list: HTMLElement; name: string; key: string; across: boolean; x: number; y: number; all: One[]; at: number; before: string | undefined }
 
 const MOVED = 4, LIFTED = 350
-const safe = (key: string) => key.replace(/[^A-Za-z0-9-]/g, '_')
 const named = (node: HTMLElement, what: 'drag' | 'widen') => { const [name = '', ...key] = (node.dataset[what] ?? '').split(' '); return { name, key: key.join(' '), list: node.closest<HTMLElement>(`[data-list="${CSS.escape(name)}"]`)! } }
 const riders = (list: HTMLElement, name: string, key: string) => list.querySelectorAll<HTMLElement>(`[data-rides="${CSS.escape(`${name} ${key}`)}"]`)
 
 export const hands = (root: HTMLElement, number: (node: Node) => number, tell: Tell) => {
-  let held: Held | undefined, widens: { node: HTMLElement; list: HTMLElement; key: string; x: number; from: number; now: number } | undefined
+  let held: Held | undefined, widens: { node: HTMLElement; tracks: string[]; at: number; list: HTMLElement; name: string; x: number; from: number; now: number } | undefined
   let down: { node: HTMLElement; x: number; y: number; touch: boolean; timer?: ReturnType<typeof setTimeout> } | undefined, dropped = 0
-  // How each of a list is moved while one of them is dragged.
+  // How wide the columns are while one of them is made wider.
   const sheet = document.head.appendChild(document.createElement('style'))
   const lets_go = () => { clearTimeout(down?.timer); down = undefined }
 
@@ -20,17 +19,16 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
   const placed = (list: HTMLElement, name: string) => {
     const all = [...list.querySelectorAll<HTMLElement>(`[data-drag^="${CSS.escape(name)} "]`)].map((one) => ({ key: named(one, 'drag').key, box: (one.closest(`[data-rides^="${CSS.escape(name)} "]`) ?? one).getBoundingClientRect() }))
     const across = all.length > 1 && all[0]!.box.top === all[1]!.box.top
-    return { across, all: all.map(({ key, box }): One => (across ? { key, from: box.left, to: box.right } : { key, from: box.top, to: box.bottom })) }
+    return { across, all: all.map(({ key, box }): One => ({ key, from: across ? box.left : box.top, to: across ? box.right : box.bottom, riders: [...riders(list, name, key)], by: 0 })) }
   }
   const lifts = (node: HTMLElement, x: number, y: number) => {
     const { name, key, list } = named(node, 'drag'), { across, all } = placed(list, name)
     held = { node, list, name, key, across, x, y, all, at: all.findIndex((one) => one.key === key), before: undefined }
-    for (const one of riders(list, name, key)) one.dataset.lifted = ''
-    sheet.textContent = all.map((one) => `[data-list="${CSS.escape(name)}"] [data-rides="${CSS.escape(`${name} ${one.key}`)}"]{translate:var(--by-${safe(one.key)},0)}`).join('')
+    for (const one of all[held.at]!.riders) one.dataset.lifted = ''
     list.dataset.parting = ''
   }
   const follows = (x: number, y: number) => {
-    const { list, all, at, across } = held!, by = across ? x - held!.x : y - held!.y, me = all[at]!, size = me.to - me.from
+    const { all, at, across } = held!, by = across ? x - held!.x : y - held!.y, me = all[at]!, size = me.to - me.from
     // It goes before the first whose middle it has not passed.
     const [front, back] = [me.from + by, me.to + by]
     let to = at
@@ -38,24 +36,24 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     for (let i = at - 1; i >= 0; i--) if (front < (all[i]!.from + all[i]!.to) / 2) to = i
     for (const [i, one] of all.entries()) {
       const px = i === at ? by : i > at && i <= to ? -size : i < at && i >= to ? size : 0
-      list.style.setProperty(`--by-${safe(one.key)}`, across ? `${px}px` : `0 ${px}px`)
+      if (one.by !== px) for (const rider of one.riders) rider.style.translate = across ? `${px}px` : `0 ${px}px`
+      one.by = px
     }
     held!.before = to === at ? undefined : (all[to > at ? to + 1 : to]?.key ?? '')
   }
   const ends = (drops: boolean) => {
     if (held) {
-      const { list, all, node, name, key, before } = held
-      for (const one of riders(list, name, key)) delete one.dataset.lifted
-      delete list.dataset.parting; sheet.textContent = ''
-      for (const one of all) list.style.removeProperty(`--by-${safe(one.key)}`)
+      const { list, all, node, before } = held
+      delete list.dataset.parting
+      for (const one of all) for (const rider of one.riders) { delete rider.dataset.lifted; rider.style.translate = '' }
       held = undefined; dropped = performance.now()
       if (drops && before !== undefined) tell({ what: 'drop', node: number(node), text: before })
     }
     if (widens) {
-      const { node, list, key, from, now } = widens
+      const { node, from, now } = widens
       widens = undefined; dropped = performance.now()
       if (drops && now !== from) tell({ what: 'widened', node: number(node), text: `${now}` })
-      list.style.removeProperty(`--wide-${safe(key)}`)
+      sheet.textContent = ''
     }
     lets_go()
   }
@@ -64,8 +62,8 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (event.button || held || widens) return
     const target = event.target as Element, edge = target.closest<HTMLElement>('[data-widen]')
     if (edge) {
-      const { key, list } = named(edge, 'widen'), from = Number(edge.getAttribute('aria-valuenow'))
-      widens = { node: edge, list, key, x: event.clientX, from, now: from }
+      const { name, list } = named(edge, 'widen'), from = Number(edge.getAttribute('aria-valuenow')), row = edge.closest('[role=row]')!
+      widens = { node: edge, list, name, tracks: getComputedStyle(row).gridTemplateColumns.split(' '), at: [...row.children].indexOf(edge.closest('[data-rides]')!), x: event.clientX, from, now: from }
       return
     }
     const node = target.closest<HTMLElement>('[data-drag]')
@@ -77,7 +75,8 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (widens) {
       const least = Number(widens.node.getAttribute('aria-valuemin')), most = Number(widens.node.getAttribute('aria-valuemax'))
       widens.now = Math.round(Math.min(most, Math.max(least, widens.from + event.clientX - widens.x)))
-      widens.list.style.setProperty(`--wide-${safe(widens.key)}`, `${widens.now}px`)
+      const tracks = widens.tracks.map((one, i) => (i === widens!.at ? `${widens!.now}px` : i === widens!.tracks.length - 1 ? 'minmax(0,1fr)' : one))
+      sheet.textContent = `[data-list="${CSS.escape(widens.name)}"] [role=row]{grid-template-columns:${tracks.join(' ')}!important}`
     } else if (held) follows(event.clientX, event.clientY)
     else if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > (down.touch ? 2 * MOVED : MOVED)) {
       // A finger that moves before it has been held still scrolls the page.

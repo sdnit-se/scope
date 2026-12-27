@@ -150,6 +150,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
     a.d.turn += 1
     a.d.now = w.now.to_i64()
     a.has_focus = w.focus
+    if w.what is "press" | "type" | "go" | "back" { a.v.spare = SPARE }
     let typed = w.what == "type"
     match w.what {
         "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "keys" => a.meets(site, w, .Keys),
@@ -189,7 +190,8 @@ priv fn App.scrolled(mut a: App, w: Happened) -> bool {
         let was = Scrolled { top: a.top_of(node.id), high: if a.v.slots.get_view(slot) is .Some(s) { (std.json.decode<Scrolled>(s.value) ?? Scrolled {}).high } else { 900.0 } }
         let now = Scrolled { top: w.top, high: w.high }
         a.v.slots.insert(slot, Slot { value: std.json.encode(now), turn: a.v.turn, stays: true })
-        return seen_rows(was, std.u32.MAX.to_u64(), a.v.row) != seen_rows(now, std.u32.MAX.to_u64(), a.v.row)
+        let spare = std.mem.replace(mut a.v.spare, SCROLLS)
+        return spare != SCROLLS || seen_rows(was, std.u32.MAX.to_u64(), a.v.row, SCROLLS) != seen_rows(now, std.u32.MAX.to_u64(), a.v.row, SCROLLS)
     }
     false
 }

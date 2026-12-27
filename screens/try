@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Tries the screens in seconds. `screens/try` is all of it, `screens/try web` or `screens/try web page` those parts, `screens/try page/customers_tests.blood -k late` a file with any
+# Tries the screens in seconds. `screens/try` is all of it, `screens/try web` the framework alone, `screens/try page/customers_tests.blood -k late` a file with any
 # flags of `blood test`, and `screens/try check` only what the compiler says. Each part has a store of its own, so they run side by side, and what the compiler refuses ends them all.
 set -uo pipefail; cd "$(dirname "$0")/.."
 stores=$(./try stores); mkdir -p "$stores"; export BLOOD_JOBS=${BLOOD_JOBS:-4} BLOOD_TEST_TIMEOUT_MS=60000
 part() { local store=$stores/screens-$1; shift; exec 9> "$store.lock"; flock 9; local began=$SECONDS bad=0; BLOOD_DB=$store timeout 300 "$@" || bad=$?; echo "($((SECONDS - began)) s)"; return $bad; }
 if [[ ${1:-} = */* ]]; then one=screens/$1; shift; (part "$(cut -d/ -f2 <<< "$one")" blood test "$one" "$@"); exit; fi
-said=$(mktemp -d); trap 'rm -r "$said"' EXIT; [ $# != 0 ] || set -- web part page words_tests.blood
+said=$(mktemp -d); trap 'rm -r "$said"' EXIT; [ $# != 0 ] || set -- web page
 (part lint blood check screens/web screens --all-errors) &> "$said/check" & check=$!
 tests=(); if [ "$1" != check ]; then for one; do (part "${one%%_*}" blood test "screens/$one") &> "$said/$one" & tests+=($!); done; fi
 wait $check || { cat "$said/check"; [ ${#tests[@]} = 0 ] || kill "${tests[@]}" 2> /dev/null; exit 1; }

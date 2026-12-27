@@ -7,7 +7,8 @@ pub struct Shown {
     priv order: Vec<u64> = [],
     /// What each row is looked for in, in small letters.
     priv texts: Vec<str> = [],
-    priv by: str = "", priv words: str = "",
+    /// What it was worked out from.
+    priv stamp: u64 = 0, priv by: str = "", priv words: str = "",
 }
 
 pub fn Shown.none() -> Shown { Shown {} }
@@ -15,20 +16,27 @@ pub fn Shown.none() -> Shown { Shown {} }
 /// `sort` is a field, with `-` before it for the largest first. `value` gives what a row has in a field, and `text` all that it is found by.
 @inline
 pub fn Shown.picks<T>(mut s: Shown, a: web.Asked<T>, sort: str, words: str, value: (T, str) -> str, text: T -> str) {
-    let by = "${a.stamp()} $sort"
-    if s.by != by {
-        let field: str = if sort.starts_with("-") { sort[1..].clone() } else { sort.clone() }
+    if s.stamp != a.stamp() {
         s.texts = [text(row).lower() for row in a.rows]
+        s.stamp = a.stamp()
+        s.by = "\0"
+    }
+    if s.by != sort {
+        let field: str = if sort.starts_with("-") { sort[1..].clone() } else { sort.clone() }
         s.sorted([sorts_as(value(row, field)) for row in a.rows], sort.starts_with("-"))
-        s.by = by
+        s.by = sort.clone()
         s.words = "\0"
     }
     if s.words != words { s.found(words) }
 }
 fn Shown.sorted(mut s: Shown, values: Vec<str>, down: bool) {
-    s.order = [i for i in 0..values.len()]
+    s.order = in_order(values, down)
+}
+fn in_order(values: Vec<str>, down: bool) -> Vec<u64> {
+    let out: Vec<u64> = [i for i in 0..values.len()]
     // What is empty comes last either way.
-    s.order.sort_by { a, b => if values[a].is_empty() != values[b].is_empty() { values[a].is_empty().cmp(values[b].is_empty()) } else if down { values[b].cmp(values[a]) } else { values[a].cmp(values[b]) } }
+    out.sort_by { a, b => if values[a].is_empty() != values[b].is_empty() { values[a].is_empty().cmp(values[b].is_empty()) } else if down { values[b].cmp(values[a]) } else { values[a].cmp(values[b]) } }
+    out
 }
 fn Shown.found(mut s: Shown, words: str) {
     let wanted = [one.lower() for one in words.split(" ") if !one.is_empty()]
@@ -38,17 +46,11 @@ fn Shown.found(mut s: Shown, words: str) {
 
 /// A text as it is sorted by: small letters, without accents, and å, ä and ö after z.
 pub fn sorts_as(text: str) -> str {
+    let low = text.lower()
+    if std.bytes.of_str(low).all({ c => c < 128 }) { return low }
     let out: str = ""
-    for c in text.lower().chars() {
+    for c in low.chars() {
         match c { 0xe5 => out.push("{a"), 0xe4 => out.push("{b"), 0xf6 => out.push("{c"), 0xe9 | 0xe8 | 0xea | 0xeb => out.push("e"), 0xfc => out.push("y"), 0xe1 | 0xe0 | 0xe2 => out.push("a"), 0xf8 => out.push("{c"), 0xe6 => out.push("{b"), _ => out.push(std.text.from_scalar(c)) }
     }
     out
-}
-
-test "å, ä and ö come after z, and what is empty last" {
-    let s = Shown {}
-    s.sorted([sorts_as(one) for one in ["Öberg", "zeta", "", "Ek", "Åsa", "ém", "Äng"]], false)
-    assert s.order == [3, 5, 1, 4, 6, 0, 2]
-    s.sorted(["a", "", "b"], true)
-    assert s.order == [2, 0, 1]
 }

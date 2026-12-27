@@ -168,7 +168,8 @@ root.addEventListener('click', (event) => {
 root.addEventListener('compositionstart', (event) => { composing = event.target as Node })
 root.addEventListener('compositionend', (event) => { composing = undefined; hears_it(event, 'type', { text: typed(event) }) })
 root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) }) })
-root.addEventListener('focusin', (event) => hears_it(event, 'enter'))
+// A press gives the keyboard to what is pressed, and then does something. What it does comes first, so that nothing is drawn between the press and that.
+root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
 root.addEventListener('focusout', (event) => { if ((event.target as Node).isConnected) hears_it(event, 'leave', { text: typed(event) }) })
 const menu = (event: Event, x: number, y: number) => { pointed = { x, y, at: performance.now() }; if (hears_it(event, 'menu')) event.preventDefault() }
 root.addEventListener('contextmenu', (event) => { if (!pointed || performance.now() - pointed.at > 1_000) menu(event, event.clientX, event.clientY); else event.preventDefault() })
