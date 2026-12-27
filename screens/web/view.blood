@@ -28,6 +28,8 @@ pub enum Set {
     Near(Act),
     /// A press on a row with Ctrl or Command, which picks one more, and with Shift, which picks all as far as there.
     Pick(Act), Reach(Act),
+    /// Files are dropped or pasted in it, or picked by a press on something in it that `.Chooses`: `TYPED` is what `d.sends_files` takes.
+    Files(Act), Chooses,
     /// Keys, such as `Enter Mod+Enter ArrowDown`. The browser does nothing of its own with them. `Letter` is any letter where nothing is written in, and what is pasted there: that is `TYPED`.
     Keys(str, Act),
     /// Shown over the page beside what stands before it, until somebody presses elsewhere or on Escape. Then this is done.
@@ -67,7 +69,7 @@ pub fn widens(move how: Widen) -> Set { .Widen(Box.new(how)) }
 pub enum Track { Px(u64), Hug, Share(u64), Least(u64) }
 
 @derive(Copy, Eq, std.Json)
-pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Near, Pick, Reach }
+pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Files, Near, Pick, Reach }
 
 pub struct Deed { pub node: u32, pub on: On_, pub keys: str = "", pub act: Act }
 
@@ -110,7 +112,7 @@ pub struct View {
     /// What is open on the page, and the text that it was opened with.
     pub open: str = "", pub open_text: str = "",
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
-    pub kinds: Vec<scope.Kind> = [], pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub hears_turn: u64 = 0,
+    pub kinds: Vec<scope.Kind> = [], pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub files: Vec<Sending> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
     /// The `.Name` of what has the keyboard, and of what Tab goes to from what is being drawn, where that is not the next thing on the page.
     pub has: str = "", pub next: str = "",
@@ -319,6 +321,8 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         .Near(act) => v.hears(node, .Near, act, mut hears, "near"),
         .Pick(act) => v.hears(node, .Pick, act, mut hears, "pick"),
         .Reach(act) => v.hears(node, .Reach, act, mut hears, "reach"),
+        .Files(act) => v.hears(node, .Files, act, mut hears, "files"),
+        .Chooses => word(mut hears, "choose"),
         .Keys(keys, act) => {
             // In a field the keys of writing are the field's, unless it is the field itself that asks for them. The browser takes back letters, and this never something that was saved.
             let writing: Vec<str> = []

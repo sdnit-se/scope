@@ -7,7 +7,7 @@ struct At { open: str = "", words: str = "", sort: str = "name" }
 @derive(std.Json)
 struct Shops { shops: Asked<Shop> = Asked.none(), more: Asked<Shop> = Asked.none(), notes: u64 = 0 }
 @derive(std.Json)
-enum Said_ { Words(str), Rename { id: scope.Id, name: str }, Add, Drop(scope.Id) }
+enum Said_ { Words(str), Rename { id: scope.Id, name: str }, Add, Drop(scope.Id), Restore(scope.Id), Files(str), Undo(scope.Id) }
 
 impl Page<At, Said_> for Shops {
     fn asks(mut s: Self, at: At, mut d: Data) {
@@ -20,6 +20,9 @@ impl Page<At, Said_> for Shops {
             .Rename { id, name } => { if s.shops.by(id) is .Some(was) { d.change([set("company", id, [put("name", name).from(was.name)])], t"Renamed.") } },
             .Add => { let id = d.fresh(); d.change([make("company", id, [put("name", "New")])], t"Added.") },
             .Drop(id) => d.change([trash("company", id)], t"Thrown away."),
+            .Restore(id) => { let name = "Alpha"; d.change([restore("company", id)], t"$name is back.") },
+            .Files(all) => d.sends_files(all, scope.Id.parse(A) ?? return),
+            .Undo(call) => d.undoes([call, d.fresh()]),
         }
     }
     fn view(s: Self, at: At, mut v: View) {
@@ -30,6 +33,7 @@ impl Page<At, Said_> for Shops {
             v.leaf("input", PLAIN, [.Called("Name of ${one.name}"), .Leave(say(Said_.Rename { id: one.id, name: TYPED }))])
             v.leaf("button", PLAIN, [.Called("Throw away ${one.name}"), .Press(say(Said_.Drop(one.id)))])
         } }
+        v.el("div", PLAIN, [.Files(say(Said_.Files(TYPED)))]) { v => for one in v.files.clone() { v.text("On its way: ${one.name}") } }
         v.el("button", PLAIN, [.Press(say(Said_.Add))]) { v => v.say(t"Add") }
         v.el("p", PLAIN, []) { v => v.text("${at.open} ${s.more.rows.len()} ${s.notes}") }
     }
@@ -37,7 +41,7 @@ impl Page<At, Said_> for Shops {
 
 fn around(a: Around, mut v: View) {
     v.el("main", PLAIN, [.Keys("Mod+z", Act { steps: [.Undo] }), .Label(t"All")]) { v => v.here() }
-    for one in a.notices { v.el("p", PLAIN, [.Key("${one.id}")]) { v => v.text(one.text) } }
+    for one in a.notices { v.el("p", PLAIN, [.Key("${one.id}")]) { v => v.text(v.tongue.word(one.text)) } }
 }
 fn shops() -> Site { Site { pages: [page<Shops, At, Said_>("shops")], around } }
 
@@ -266,4 +270,40 @@ test "what is taken back is what was done last, also while that waits" {
     // And the next step back is about the one before.
     p.keys("All", "Mod+z")
     assert p.sent[p.sent.len() - 1].contains("undo") && !p.sent[p.sent.len() - 1].contains(call)
+}
+
+test "a file is told of, sent and put on its record, in that order, and one that is not taken says why" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.drops_files("[{\"key\":\"k\",\"name\":\"Offer.pdf\",\"size\":2100000}]")
+    assert p.shows("On its way: Offer.pdf") && p.sent[1].contains("\"kind\":\"file\"") && p.sent[1].contains("\"set\":{\"name\":\"Offer.pdf\"}") && p.pours.is_empty()
+    // The browser sends what is in it once the server knows of it, and it is put there once all of it has come.
+    p.settles()
+    assert p.pours.len() == 1 && !p.sent.any({ one => one.contains("file.done") })
+    p.poured()
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"file.done\",\"with\":{\"id\":") && p.sent[p.sent.len() - 1].contains("\"on\":\"$A\",\"size\":2100000,\"picture\":false")
+    p.settles()
+    assert !p.shows("On its way") && p.shows("Offer.pdf is there now.")
+    p.drops_files("[{\"key\":\"k\",\"name\":\"Large.mov\",\"size\":5}]")
+    p.settles()
+    p.poured(400, "{\"code\":\"invalid\",\"sentence\":\"It is too large.\"}")
+    assert !p.shows("On its way") && p.shows("It is too large.")
+}
+
+test "a file goes on its way again when the program has fallen meanwhile" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.drops_files("[{\"key\":\"k\",\"name\":\"Offer.pdf\",\"size\":5}]")
+    p.settles()
+    p.pours = []
+    p.falls()?
+    assert p.pours.len() == 1 && p.shows("On its way: Offer.pdf")
+}
+
+test "what lies in the trash comes back, and several calls are taken back as one" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.happens(Happened { what: "say", text: std.json.encode(Said_.Restore(scope.Id.parse(A)?)) })
+    assert p.sent[1].contains("\"id\":\"$A\"") && p.sent[1].contains("\"trash\":false")
+    p.settles()
+    assert p.shows("Alpha is back.")
+    p.happens(Happened { what: "say", text: std.json.encode(Said_.Undo(scope.Id.parse(B)?)) })
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"$B\",\"also\":[\"")
 }

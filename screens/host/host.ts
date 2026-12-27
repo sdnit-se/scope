@@ -3,7 +3,7 @@ import { hands } from './hands.ts'
 import { href } from './link.ts'
 
 type Errand =
-  | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
+  | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
@@ -143,12 +143,40 @@ declare const FIRST: Record<string, string>
 const opening = FIRST[`/${location.pathname.slice(mount.length).split('/')[1]}`]
 let early = opening && asks(`{"id":"${crypto.randomUUID()}"${opening}`)
 
+/** What somebody has picked or dropped, by the key that the program knows it by, and how many are on their way. */
+const files = new Map<string, File>()
+let under = 0
+const PART = 1_048_576
+const pours = async (id: string, file: File) => {
+  let next = 0, status = 200, said = none
+  if (!under++) addEventListener('beforeunload', stays)
+  const part = async (n: number) => {
+    for (const wait of [300, 1_500, 0]) {
+      const answer = await fetch(`/file/${id}/${n}`, { method: 'POST', body: file.slice(n * PART, (n + 1) * PART) }).catch(() => undefined)
+      if (answer?.ok) return
+      if (!wait || (answer && answer.status < 500)) { status = answer?.status ?? 0; said = answer ? new Uint8Array(await answer.arrayBuffer()) : none; return }
+      await new Promise((go) => setTimeout(go, wait))
+    }
+  }
+  await Promise.all([0, 1, 2].map(async () => { while (status === 200 && next * PART < file.size) await part(next++) }))
+  if (!--under) removeEventListener('beforeunload', stays)
+  if (status === 200) for (const [key, one] of files) if (one === file) files.delete(key)
+  tell({ what: 'poured', text: id, status }, said)
+}
+/** The browser asks whoever leaves while something is on its way that would be lost with the page. */
+const stays = (event: Event) => event.preventDefault()
+const taken = (node: Node | undefined, all: Iterable<File>) => {
+  const some = [...all].map((file) => { const key = crypto.randomUUID(); files.set(key, file); return { key, name: file.name, size: file.size } })
+  if (node && some.length) tell({ what: 'files', node: numbers.get(node)!, text: JSON.stringify(some) })
+}
+
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
     early = undefined
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
-  } else if (one.do === 'Line') {
+  } else if (one.do === 'Pour') void pours(one.id, files.get(one.key)!)
+  else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
     it.onopen = () => { tell({ what: 'up' }); document.dispatchEvent(new Event('line')) }; it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
   } else if (one.do === 'Ping') line?.send('ping')
@@ -205,13 +233,22 @@ addEventListener('pointermove', (event) => {
   over = row; clearTimeout(rests)
   if (row) rests = setTimeout(() => { if (row.isConnected && !down) hears_it(event, 'near') }, 30)
 }, { capture: true, passive: true })
+root.addEventListener('dragover', (event) => {
+  const node = event.dataTransfer?.types.includes('Files') ? near(event.target, 'files') : undefined
+  for (const one of root.querySelectorAll('[data-drops]')) if (one !== node) one.removeAttribute('data-drops')
+  if (node) { event.preventDefault(); node.setAttribute('data-drops', '') }
+})
+for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
+root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); taken(near(event.target, 'files'), all) } })
 root.addEventListener('click', (event) => {
   // A press in a field is the field's: it moves the caret, or marks a word.
   if (in_field(event)) return
+  const chooses = near(event.target, 'choose')
+  if (chooses) { const field = Object.assign(document.createElement('input'), { type: 'file', multiple: true }); field.onchange = () => taken(near(chooses, 'files'), field.files!); field.click(); return }
   const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]'), press = near(event.target, 'press')
   // On a row it picks that one too, or all as far as there. A name in it is a link, and opens in a tab of its own as links do.
   if (!link && (event.metaKey || event.ctrlKey || event.shiftKey) && hears_it(event, event.shiftKey ? 'reach' : 'pick')) return event.preventDefault()
-  if (link && (event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/'))) return
+  if (link && (link.target === '_blank' || link.hasAttribute('download') || event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/'))) return
   if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
 root.addEventListener('compositionstart', (event) => { composing = { node: event.target as Node, was: typed(event) } })
@@ -249,7 +286,9 @@ root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { 
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
 const in_field = (event: Event) => (event.target as Element).matches('input,textarea,select')
-document.addEventListener('paste', (event) => { const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
+document.addEventListener('paste', (event) => {
+  if (event.clipboardData?.files.length && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
+  const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
 document.addEventListener('keydown', (event) => {
   if (event.isComposing) return
   const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
