@@ -546,6 +546,12 @@ const finger = async () => {
     const row = await middle(page, '[role=row][tabindex]')
     await touch('touchStart', row.x, row.y); await page.waitForTimeout(700); await touch('touchEnd')
     is('a row that is held opens its menu, and that is seen', /Move to trash$/.test((await page.locator('[role=menuitem]').allTextContents()).join()) && (await page.locator('[role=menuitem]').first().isVisible()))
+    // A card that is held a moment goes along with the finger. One that is only brushed scrolls its lane.
+    await page.goto(`${at}/deal?looks=board`); await page.waitForSelector('article')
+    const lane = (n: number) => page.locator('section[data-zone]').nth(n), card = await middle(page, 'section[data-zone] article'), id = await lane(0).locator('article').first().getAttribute('data-key'), to = (await lane(1).locator('article').first().boundingBox())!
+    await touch('touchStart', card.x, card.y); await page.waitForTimeout(420); for (let i = 1; i <= 6; i++) await touch('touchMove', card.x + (to.x + 40 - card.x) * (i / 6), card.y - 20 * (i / 6)); await touch('touchEnd')
+    await page.getByText('1 card moved to Meeting.', { exact: true }).waitFor(); is('a card is moved by finger', (await lane(1).locator('article').first().getAttribute('data-key')) === id)
+    await page.getByRole('button', { name: 'Undo' }).last().tap(); await page.waitForFunction((id) => document.querySelector('section[data-zone] article')!.getAttribute('data-key') === id, id)
   })
   await page.context().close()
 }
@@ -571,6 +577,35 @@ const firsts = async () => {
     await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); is('and the customers', await fits())
     await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
     is('beside a customer no column is cut', await fits())
+  })
+  await page.context().close()
+}
+
+/** A board, where cards are moved by mouse and with Alt and an arrow, and by finger in `finger`. Each is put back. */
+const board = async () => {
+  const page = await opens('/customers'), lane = (n: number) => page.locator('section[data-zone]').nth(n), count = async (n: number) => Number(await lane(n).locator('[data-count]').getAttribute('data-count')), cards = (n: number) => lane(n).locator('article')
+  await tells(page, 'a board', async () => {
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Board', exact: true }).click(); await page.waitForSelector('article')
+    is('a stage has a lane, and those that are over are closed', (await lane(0).locator('h2').innerText()) === 'Qualification' && (await page.locator('section[data-zone] > button').count()) === 2)
+    await reads(page, 'a board')
+    const id = (await cards(0).first().getAttribute('data-key'))!, card = page.locator(`article[data-key="${id}"]`), before = [await count(0), await count(1)]
+    const from = (await card.boundingBox())!, to = (await cards(1).nth(1).boundingBox())!
+    await page.mouse.move(from.x + 60, from.y + 12); await page.mouse.down(); await page.mouse.move(to.x + 60, to.y + 10, { steps: 6 })
+    is('what is held is lifted, and where it goes is seen', !!(await page.$('[data-lifted]')) && !!(await page.$('[data-insert]'))); await page.mouse.up()
+    await page.getByText('1 card moved to Meeting.', { exact: true }).waitFor()
+    is('a card that is dropped stands where it was put', (await cards(1).nth(1).getAttribute('data-key')) === id && (await count(0)) === before[0]! - 1 && (await count(1)) === before[1]! + 1 && !new URL(page.url()).pathname.includes(id))
+    await page.keyboard.press('Alt+ArrowLeft'); await page.getByText('1 card moved to Qualification.', { exact: true }).waitFor()
+    is('Alt and an arrow moves the one with the keyboard, which stays with it', (await count(0)) === before[0] && (await page.evaluate(() => (document.activeElement as HTMLElement).dataset.key)) === id)
+    await page.keyboard.press('Alt+ArrowUp'); await page.waitForFunction((id) => document.querySelector('section[data-zone] article')!.getAttribute('data-key') === id, id).catch(() => {})
+    is('and past another', (await cards(0).first().getAttribute('data-key')) === id)
+    await page.keyboard.press('ArrowRight'); is('an arrow alone goes to the next lane', await page.evaluate(() => document.activeElement!.closest('section') === document.querySelectorAll('section[data-zone]')[1]))
+    await card.focus(); await page.keyboard.press('Enter'); await page.waitForSelector('aside'); is('Enter opens it beside', new URL(page.url()).pathname.endsWith(id) && page.url().includes('looks=board'))
+    await page.keyboard.press('Escape'); await page.goto(`${at}/deal?looks=board`); await page.waitForSelector('article')
+    // One that is closed takes a card too, and gives it back.
+    const again = (await card.boundingBox())!, won = (await lane(4).boundingBox())!
+    await page.mouse.move(again.x + 60, again.y + 12); await page.mouse.down(); await page.mouse.move(won.x + 20, won.y + 200, { steps: 6 }); await page.mouse.up()
+    await page.getByText('1 card moved to Won.', { exact: true }).waitFor(); await card.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).last().click(); await card.waitFor()
+    is('and what was won too soon is taken back', (await count(0)) === before[0])
   })
   await page.context().close()
 }
@@ -1025,6 +1060,7 @@ const named = Object.entries({
   halves,
   rooms,
   firsts,
+  board,
   narrow,
   rollout,
   areas,
