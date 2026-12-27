@@ -12,6 +12,8 @@ interface Program {
   screens_saves(app: bigint): number; screens_said(app: bigint, at: number, size: number): number
 }
 
+const mount = location.pathname.startsWith('/next/') ? '/next' : ''
+const here = () => location.pathname.slice(mount.length) + location.search
 const root = document.getElementById('page')!, sheet = document.head.appendChild(document.createElement('style'))
 const nodes = new Map<number, Node>([[0, root]]), numbers = new WeakMap<Node, number>([[root, 0]]), hears = new WeakMap<Node, Map<string, string[]>>()
 const encoder = new TextEncoder(), decoder = new TextDecoder(), kept = 'scope.', svg = 'http://www.w3.org/2000/svg'
@@ -70,6 +72,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     if (at !== null) node.setSelectionRange(at, at)
     return
   }
+  if (name === 'href' && value?.startsWith('/') && !value.startsWith('//')) value = mount + value
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 const does = (text: string) => {
@@ -119,7 +122,7 @@ const asks = (body: string) => fetch('/do', { method: 'POST', headers: { 'conten
   .then(async (answer) => ({ status: answer.status, body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, body: none }))
 /** What this page asks first, which goes while the program is still on its way. Which that is stands here since the program was built. */
 declare const FIRST: Record<string, string>
-const opening = FIRST[`/${location.pathname.split('/')[1]}`]
+const opening = FIRST[`/${location.pathname.slice(mount.length).split('/')[1]}`]
 let early = opening && asks(`{"id":"${crypto.randomUUID()}"${opening}`)
 
 const errand = (one: Errand) => {
@@ -132,7 +135,7 @@ const errand = (one: Errand) => {
     it.onopen = () => tell({ what: 'up' }); it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
   } else if (one.do === 'Ping') line?.send('ping')
   else if (one.do === 'Hang') line?.close()
-  else if (one.do === 'Go') history[one.push ? 'pushState' : 'replaceState'](null, '', one.to)
+  else if (one.do === 'Go') history[one.push ? 'pushState' : 'replaceState'](null, '', mount + one.to)
   else if (one.do === 'Focus') (nodes.get(one.node) as HTMLElement | undefined)?.focus()
   else if (one.do === 'Scroll') (nodes.get(one.node) as HTMLElement).scrollTop = one.top
   else if (one.do === 'Keep') localStorage.setItem(kept + one.name, one.value)
@@ -168,7 +171,7 @@ addEventListener('pointermove', () => { moved = performance.now() }, { capture: 
 root.addEventListener('click', (event) => {
   const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]'), press = near(event.target, 'press')
   if (link && (event.metaKey || event.ctrlKey || event.shiftKey || link.origin !== location.origin)) return
-  if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')! }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
+  if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
 root.addEventListener('compositionstart', (event) => { composing = event.target as Node })
 root.addEventListener('compositionend', (event) => { composing = undefined; hears_it(event, 'type', { text: typed(event) }) })
@@ -213,19 +216,19 @@ root.addEventListener('scroll', (event) => {
   scrolls.add(node); requestAnimationFrame(() => { scrolls.delete(node); if (node.isConnected) measured(node) })
 }, { capture: true, passive: true })
 addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
-addEventListener('popstate', () => tell({ what: 'back', text: location.pathname + location.search }))
+addEventListener('popstate', () => tell({ what: 'back', text: here() }))
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
 
 // ── Beginning, and beginning again with a new version ──
 
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
-const words = async (language: string) => (language === 'sv' ? await (await fetch('/words/sv.txt')).text() : '')
+const words = async (language: string) => (language === 'sv' ? await (await fetch('words/sv.txt')).text() : '')
 const loaded = async (from: Response | Promise<Response>) => (await WebAssembly.instantiateStreaming(from, {})).instance.exports as unknown as Program
 const first_words = words(spoken)
 const begins = async (next: Program, was?: string) => {
   const language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
-  const first = JSON.stringify({ address: location.pathname + location.search, language, words: await (was ? words(language) : first_words), ahead: -new Date().getTimezoneOffset() * 60, row: matchMedia('(any-pointer:coarse)').matches ? 44 : 36, kept: all })
+  const first = JSON.stringify({ address: here(), language, words: await (was ? words(language) : first_words), ahead: -new Date().getTimezoneOffset() * 60, row: matchMedia('(any-pointer:coarse)').matches ? 44 : 36, kept: all })
   program = next
   // The new one brings its own looks.
   if (was) sheet.textContent = ''
