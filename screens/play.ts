@@ -152,6 +152,13 @@ const today = async () => {
     is('the assignee receives k even before the browser reports the close', await picker.inputValue() === 'k' && page.url() === here)
     await page.keyboard.press('Escape')
   })
+  await tells(page, 'finding something in Today', async () => {
+    await page.goto(at + '/today')
+    const list = await page.waitForSelector('.today-waiting'), find = page.getByRole('textbox', { name: 'Find', exact: true })
+    await find.fill('no such task'); await page.waitForURL(/words=no/)
+    await find.clear(); await page.waitForSelector('.today-row')
+    is('finding and clearing leave the same list in place', await list.evaluate((node) => node.isConnected))
+  })
   await close(page.context())
 }
 
