@@ -260,7 +260,9 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, does: Vec<part.Ite
     let nowhere = w.id_().is_none() || s.whole.at(w.id).is_none() && s.whole.state() is .Here && s.gone.at(w.id).is_none() && s.gone.state() is .Here
     let name = called(r, .Some(k))
     if w.alone {
-        v.el("section", ALONE, [.Key(w.id.clone()), .Called(name.clone()), takes_files(v, k), .Keys("Escape", web.go(w.shuts)), if w.before.is_empty() { .None } else { .Keys("Alt+ArrowUp", goes_to(w.before)) }, if w.after.is_empty() { .None } else { .Keys("Alt+ArrowDown", goes_to(w.after)) }]) { v =>
+        let keys: Vec<web.Set> = [.Key(w.id.clone()), .Called(name.clone()), takes_files(v, k), .Keys("Escape", web.go(w.shuts)), if w.before.is_empty() { .None } else { .Keys("Alt+ArrowUp", goes_to(w.before)) }, if w.after.is_empty() { .None } else { .Keys("Alt+ArrowDown", goes_to(w.after)) }]
+        keys.append_move(part.keys_of("record", behind(does)))
+        v.el("section", ALONE, keys) { v =>
             opened_last(mut v, w, name, trashed)
             head(mut v, w, k, r, name, does)
             if nowhere { part.empty(mut v, t"This is not there any more, or closed to you."); return }
@@ -272,12 +274,19 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, does: Vec<part.Ite
         }
         return
     }
-    part.panel(mut v, w.id, name, w.shuts) { v => v.el("div", DROPS, [takes_files(v, k)]) { v =>
+    part.panel(mut v, w.id, name, w.shuts) { v => v.el("div", DROPS, heard_beside(v, k, does)) { v =>
         opened_last(mut v, w, name, trashed)
         head(mut v, w, k, r, name, does)
         if nowhere { part.empty(mut v, t"This is not there any more, or closed to you."); return }
         in_turn(mut v, s, w, k, r, name, trashed)
     } }
+}
+/// What stands behind the dots, since it has no place of its own on the page. Its letters are heard on all of it.
+fn behind(does: Vec<part.Item>) -> Vec<part.Item> { [it.clone() for it in does if !it.quick] }
+fn heard_beside(v: web.View, k: scope.Kind, does: Vec<part.Item>) -> Vec<web.Set> {
+    let out: Vec<web.Set> = [takes_files(v, k)]
+    out.append_move(part.keys_of("record", behind(does)))
+    out
 }
 /// Ctrl K offers what was opened last.
 fn opened_last(mut v: web.View, w: Way, name: str, trashed: bool) { if !name.is_empty() && !trashed && w.id_() is .Some(id) { part.was_opened(mut v, w.kind, id) } }
@@ -327,7 +336,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
                 part.button(mut v, t"The next one", goes_to(w.after), kind: .Bare, sign: .Down, alone: true, off: w.after.is_empty())
             }
             if w.alone && !v.narrow { part.actions(mut v, "head", w.calls, true) }
-            let more: Vec<part.Item> = [it.clone() for it in does if !it.quick]
+            let more = behind(does)
             if !more.is_empty() { part.menu(mut v, "record", t"More", more) }
             if !v.narrow { part.button(mut v, if w.alone { t"Beside the list" } else { t"By itself" }, goes_to(w.turns), kind: .Bare, sign: .Beside, alone: true, on: false) }
             part.button(mut v, t"Close", web.go(w.shuts), kind: .Bare, sign: .Close, alone: true)

@@ -28,6 +28,7 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = []) -> web.Trial {
         a_kind("boat", "Boats", "Boat", [field("name", "Name", "text"), field("berth", "Berth", "choice", ",\"choices\":[{\"is\":\"a\",\"words\":\"By the bridge\"}]"), field("firm", "Company", "link", ",\"links\":\"company\""), field("long", "Length", "number")]),
     ]
     for one in has { if one.0 == "nine" { kinds[9] = kinds[9].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
+    if has.any({ one => one.0 == "stages" }) { kinds[2] = kinds[2].replace(field("amount", "Amount", "money"), "${field("amount", "Amount", "money")},${field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Signed\"}]")}") }
     if has.any({ one => one.0 == "sealed" }) { kinds.push(a_kind("application", "Applications", "Application", [field("name", "Name", "text")])); kinds.push(a_kind("sealed", "Confidential notes", "Confidential note", [field("written", "First written", "time")], "written")) }
     if has.any({ one => one.0 == "only seen" }) { kinds[0] = kinds[0].replace("\"may\":[\"see\",\"make\",\"change\",\"trash\"]", "\"may\":[\"see\"]") }
     let rows: Vec<(str, str)> = [("company", companies()), ("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"long\":12}]")]
@@ -523,3 +524,19 @@ test "a day that is set asks what is to be done, with a likely word, and a day i
         assert (if on is .Some(it) { std.time.format_date(it) } else { "" }) == day
     }
 }
+
+test "how far a deal has come is one key away on its own page and beside its list, and by its menu" {
+    let deal = "[{\"id\":\"$T1\",\"name\":\"Cameras\",\"company\":null,\"amount\":null,\"stage\":\"meeting\"}]"
+    for address in ["/deal/$T1?full=yes", "/deal/$T1"] {
+        let p = a_record(address, nothing_told(), [("deal", deal.clone()), ("stages", "")])
+        p.hits("s")
+        p.press("Signed")
+        assert last_changed(p).contains("\"set\":{\"stage\":\"won\"},\"from\":{\"stage\":\"meeting\"}")
+        p.settles()
+        // The menu opens the same, where a press did nothing before.
+        p.press("More")
+        p.press("Move to")
+        assert p.shows("Meeting") && p.shows("Signed")
+    }
+}
+fn last_changed(p: web.Trial) -> str { p.sent.fold("", { last, one => if one.contains("\"do\":\"change\"") { one.clone() } else { last } }) }
