@@ -1,0 +1,154 @@
+/// What one can change of each thing in a letter, as data. One function draws all of it (`page/letter_panel.blood`), and the server says the same bounds in `sheet.blood`.
+namespace letter
+
+pub struct Dial { pub name: str, pub words: web.Words, pub how: How }
+pub enum How {
+    /// Words, on one line or on several, with what may stand there as an example. `Prose` has bold, links and fields, and `lines` of them when it is more than a heading.
+    Line { hint: str }, Prose { lines: bool }, Link { books: bool },
+    Number { least: u64, most: u64, usual: u64, step: u64 }, Turn(bool),
+    /// One of some, each with how it is written, as JSON.
+    One { usual: str, all: Vec<(str, web.Words)> },
+    /// `none` is that there may be no colour.
+    Paint { usual: str, none: bool },
+    Picture,
+    /// Which of the brand's links are shown.
+    Nets,
+}
+pub struct Dials { pub words: web.Words, pub all: Vec<Dial>, pub folded: bool = false, pub says: Option<web.Words> = .None }
+
+fn line(name: str, words: web.Words, hint: str = "") -> Dial { Dial { name: name.clone(), words: words.clone(), how: .Line { hint: hint.clone() } } }
+fn number(name: str, words: web.Words, usual: u64, least: u64, most: u64, step: u64 = 1) -> Dial { Dial { name: name.clone(), words: words.clone(), how: .Number { least, most, usual, step } } }
+fn turn(name: str, words: web.Words, usual: bool) -> Dial { Dial { name: name.clone(), words: words.clone(), how: .Turn(usual) } }
+fn paint(name: str, words: web.Words, usual: str, none: bool = false) -> Dial { Dial { name: name.clone(), words: words.clone(), how: .Paint { usual: usual.clone(), none } } }
+fn one(name: str, words: web.Words, usual: str, all: Vec<(str, web.Words)>) -> Dial { Dial { name: name.clone(), words: words.clone(), how: .One { usual: usual.clone(), all: all.clone() } } }
+fn link() -> Dial { Dial { name: "link", words: t"Link", how: .Link { books: true } } }
+fn picture() -> Dial { Dial { name: "src", words: t"Picture", how: .Picture } }
+fn aligned(usual: str) -> Dial { one("align", t"Alignment", "\"$usual\"", [("\"left\"", t"Left"), ("\"center\"", t"Centre"), ("\"right\"", t"Right")]) }
+fn height(usual: str) -> Dial { one("lh", t"Line spacing", "\"$usual\"", [("\"tight\"", t"Tight"), ("\"normal\"", t"Normal"), ("\"airy\"", t"Airy")]) }
+fn button_shape(name: str, usual: str) -> Dial { one(name, t"Shape", "\"$usual\"", [("\"fill\"", t"Filled"), ("\"outline\"", t"Outline"), ("\"boxed\"", t"Box"), ("\"raised\"", t"Raised")]) }
+fn upper(name: str, usual: str) -> Dial { one(name, t"Letters", "\"$usual\"", [("\"none\"", t"As written"), ("\"upper\"", t"Capitals")]) }
+
+/// What a part, a section or anything else in it is called.
+pub fn called(sort: str) -> web.Words {
+    match sort {
+        "heading" => t"Heading", "text" => t"Text", "image" => t"Picture", "button" => t"Button", "divider" => t"Line", "spacer" => t"Space", "social" => t"Social links", "video" => t"Film", "consultant" => t"Consultant",
+        "event" => t"Event", "quote" => t"Quote", "logo" => t"Logo", "footer" => t"Sender and way out", "header" => t"Header", "bottom" => t"Footer", _ => t"Section",
+    }
+}
+/// Those that anybody can put in, in the order in which they are offered.
+pub const SORTS: Vec<str> = ["heading", "text", "image", "button", "divider", "spacer", "quote", "event", "consultant", "video", "social"]
+
+pub fn part_dials(p: Bag, l: Letter) -> Vec<Dials> {
+    let page = page_of(l)
+    let out: Vec<Dials> = []
+    let written: Vec<Dial> = match p.sort() {
+        "heading" => [Dial { name: "text", words: t"Heading", how: .Prose { lines: false } }],
+        "text" => [Dial { name: "text", words: t"Text", how: .Prose { lines: true } }],
+        "quote" => [Dial { name: "text", words: t"Quote", how: .Prose { lines: false } }, line("who", t"Who said it", "Name, title")],
+        "image" => [picture(), line("alt", t"What it shows", "For whoever cannot see it"), link()],
+        "video" => [picture(), link(), line("alt", t"What it shows", "For whoever cannot see it")],
+        "button" => [line("label", t"Text", "Book a time"), link()],
+        "consultant" => [line("role", t"Role", "Senior DevOps consultant"), line("skills", t"Skills", "Kubernetes, AWS"), line("when", t"Available", "From 1 December"), line("label", t"Text of the link", "Boka ett samtal"), link()],
+        "event" => [line("when", t"When", "Tuesday 3 December, 08.00"), line("where", t"Where", "Place"), line("seats", t"Seats", "40"), line("label", t"Text of the button", "Anmäl dig"), link()],
+        "social" => [Dial { name: "nets", words: t"Show", how: .Nets }],
+        _ => [],
+    }
+    if !l.is_design && !written.is_empty() || p.sort() == "social" { out.push(Dials { words: t"What it says", all: written }) }
+    let looks: Vec<Dial> = match p.sort() {
+        "heading" => {
+            let size = match p.number("level", 1) { 1 => page.h1, 2 => page.h2, _ => (page.h2 * 82 + 50) / 100 }
+            [one("level", t"Size", "1", [("1", t"Large"), ("2", t"Medium"), ("3", t"Small")]), aligned("left"), number("size", t"Letters, in pixels", size, 10, 56), paint("color", t"Colour", page.head_color), upper("case", page.head_case), number("spacing", t"Between the letters", 0, 0, 30)]
+        },
+        "text" => [aligned("left"), number("size", t"Letters, in pixels", page.text, 12, 24), height(page.lh), paint("color", t"Colour", page.text_color)],
+        "image" => [number("width", t"Width, in per cent", 100, 20, 100, 5), aligned("center"), number("radius", t"Round corners", 0, 0, 200, 2)],
+        "video" => [number("radius", t"Round corners", 0, 0, 40, 2)],
+        "button" => {
+            let look = if p.text("look").is_empty() { page.btn_look.clone() } else { p.text("look") }
+            let all: Vec<Dial> = [aligned("left"), one("size", t"Size", "\"m\"", [("\"s\"", t"Small"), ("\"m\"", t"Medium"), ("\"l\"", t"Large")]), turn("full", t"As wide as its column", false), button_shape("look", page.btn_look), paint("bg", t"Colour", page.btn_bg), paint("color", t"Letters", if look == "outline" { page.text_color.clone() } else { page.btn_color.clone() })]
+            if look is "fill" | "outline" { all.push(number("radius", t"Round corners", page.btn_radius, 0, 28)) }
+            all
+        },
+        "divider" => [paint("color", t"Colour", "@ink"), number("thick", t"Thickness", 1, 1, 8), number("width", t"Width, in per cent", 100, 10, 100, 5), aligned("center"), one("line", t"Line", "\"solid\"", [("\"solid\"", t"Whole"), ("\"dashed\"", t"Dashed"), ("\"dotted\"", t"Dotted")])],
+        "spacer" => [number("h", t"Height", 32, 4, 120, 4)],
+        "social" => [one("look", t"Colour", "\"dark\"", [("\"dark\"", t"Dark"), ("\"accent\"", t"Accent"), ("\"light\"", t"Light")]), one("badge", t"Shape", "\"round\"", [("\"round\"", t"Round"), ("\"plain\"", t"Name only")]), number("size", t"Size", 20, 20, 48, 2), aligned("center")],
+        "consultant" => [paint("hue", t"Circle", "@accent"), paint("bc", t"Frame", "@ink")],
+        "event" => [paint("bc", t"Frame", "@ink"), paint("btnBg", t"Button", page.btn_bg)],
+        "quote" => [paint("accent", t"The line beside it", "@accent2")],
+        "logo" => [number("size", t"Size", 22, 14, 40), aligned("left"), one("tone", t"Letters", "\"dark\"", [("\"dark\"", t"Dark"), ("\"light\"", t"Light")])],
+        "footer" => [aligned("center"), number("size", t"Letters, in pixels", 12, 10, 15), paint("color", t"Colour", page.text_color)],
+        _ => [],
+    }
+    if !looks.is_empty() { out.push(Dials { words: t"How it looks", all: looks }) }
+    if p.sort() == "spacer" { return out }
+    let y = if p.sort() is "image" | "video" | "logo" | "footer" { 0 } else { page.part_y }
+    let around: Vec<Dial> = [number("box.pt", t"Above", y, 0, 64, 2), number("box.pb", t"Below", y, 0, 64, 2), number("box.px", t"At the sides", 0, 0, 48, 2)]
+    if !(p.sort() is "button" | "divider" | "logo" | "footer") {
+        around.append_move([paint("box.bg", t"Background", "", true), number("box.bw", t"Frame", 0, 0, 6), number("box.br", t"Round corners", 0, 0, 32, 2)])
+        if Bag.read(p.at("box")).number("bw", 0) > 0 { around.push(paint("box.bc", t"Colour of the frame", "@ink")) }
+    }
+    out.push(Dials { words: t"Space and background", all: around, folded: true })
+    out
+}
+
+pub fn section_dials(s: Section, l: Letter) -> Vec<Dials> {
+    let page = page_of(l)
+    let space: Vec<Dial> = [number("pt", t"Above", page.section_y, 0, 80, 4), number("pb", t"Below", page.section_y, 0, 80, 4), number("px", t"At the sides", page.section_x, 0, 64, 4)]
+    if s.cols.len() > 1 { space.push(number("gap", t"Between the columns", page.gap, 0, 48, 4)) }
+    let phone: Vec<Dial> = [turn("hideMobile", t"Hide on a phone", false)]
+    if s.cols.len() > 1 { phone.push(turn("keepMobile", t"Columns side by side", false)) }
+    [
+        Dials { words: t"Background", all: [paint("bg", t"Colour", "", true), Dial { name: "img", words: t"Picture", how: .Picture }], says: if s.set.text("img").is_empty() { .None } else { .Some(t"Some mail programs show no picture there, so choose a colour too.") } },
+        Dials { words: t"Space", all: space }, Dials { words: t"On a phone", all: phone },
+    ]
+}
+
+fn faces(name: str, words: web.Words, of: str) -> Dial {
+    let all: Vec<(str, web.Words)> = [("\"@$of\"", t"The company's")]
+    all.append_cloned(typefaces())
+    one(name, words, "\"@$of\"", all)
+}
+pub fn typefaces() -> Vec<(str, web.Words)> { [("\"${f.0}\"", t"${f.1}") for f in [("helvetica", "Helvetica"), ("arial", "Arial"), ("verdana", "Verdana"), ("trebuchet", "Trebuchet"), ("georgia", "Georgia"), ("times", "Times"), ("courier", "Courier"), ("inter", "Inter")]] }
+
+pub fn page_dials(l: Letter) -> Vec<Dials> {
+    let page = page_of(l)
+    let sheet: Vec<Dial> = [one("width", t"Width", "600", [("560", t"Narrow"), ("600", t"Normal"), ("640", t"Wide")]), paint("outer", t"Around the letter", "@paper"), number("outerY", t"Space over and under it", 0, 0, 64, 4), paint("bg", t"Background", "#ffffff"), number("frameW", t"Frame", 0, 0, 4)]
+    if page.frame_w > 0 { sheet.push(paint("frameColor", t"Colour of the frame", "@ink")) }
+    let buttons: Vec<Dial> = [button_shape("btnLook", "fill"), paint("btnBg", t"Colour", "@button"), paint("btnColor", t"Letters", "@ink"), turn("btnBold", t"Bold", true)]
+    if page.btn_look is "fill" | "outline" { buttons.push(number("btnRadius", t"Round corners", 4, 0, 28)) }
+    [
+        Dials { words: t"Page", all: sheet },
+        Dials { words: t"Headings", all: [faces("headFont", t"Typeface", "head"), one("headWeight", t"Weight", "700", [("400", t"Thin"), ("600", t"Normal"), ("700", t"Bold"), ("800", t"Heavy")]), upper("headCase", "none"), number("h1", t"Large", 30, 20, 48), number("h2", t"Medium", 21, 16, 32), paint("headColor", t"Colour", "@ink")] },
+        Dials { words: t"Text", all: [faces("textFont", t"Typeface", "text"), number("text", t"Letters, in pixels", 16, 13, 20), height("normal"), paint("textColor", t"Colour", "@ink"), paint("linkColor", t"Links", "@ink"), turn("linkUnderline", t"A line under links", true)] },
+        Dials { words: t"Buttons", all: buttons },
+        Dials { words: t"Space that things begin with", folded: true, all: [number("sectionY", t"Over and under a section", 24, 0, 80, 4), number("sectionX", t"Beside a section", 32, 0, 64, 4), number("gap", t"Between the columns", 24, 0, 48, 4), number("partY", t"Over and under a part", 6, 0, 32, 2)] },
+    ]
+}
+
+/// What a company looks like in every letter, and who it says that it is.
+pub fn brand_dials() -> Vec<Dials> {
+    [
+        Dials { words: t"Colours", all: [paint("colors.ink", t"Text and frames", ""), paint("colors.paper", t"Paper", ""), paint("colors.accent", t"Accent", ""), paint("colors.button", t"Buttons", ""), paint("colors.accent2", t"Second accent", "")] },
+        Dials { words: t"Typefaces", all: [one("headFont", t"Headings", "\"helvetica\"", typefaces()), one("textFont", t"Text", "\"helvetica\"", typefaces())], says: .Some(t"Inter is seen by those who have it. Others see Arial.") },
+        Dials { words: t"Logo", all: [Dial { name: "logo", words: t"Logo", how: .Picture }, line("name", t"Name, where there is no picture")] },
+        Dials { words: t"At the foot of every letter", all: [line("sender", t"Who it is from", "Name and postal address"), line("why", t"Why somebody gets it"), line("unsub", t"Words of the link to unsubscribe"), line("prefs", t"Words of the link to choose")], says: .Some(t"The way out is in every letter, and nobody can take it away.") },
+        Dials { words: t"Social links", all: [Dial { name: "social.${net}", words: t"${scope.designer.net_name(net)}", how: .Link { books: false } } for net in ["linkedin", "youtube", "instagram", "facebook", "web"]], says: .Some(t"Those without an address are not shown.") },
+    ]
+}
+
+/// The page with all that it does not say itself.
+pub fn page_of(l: Letter) -> scope.designer.Page { std.json.decode<scope.designer.Page>(l.page.raw()) ?? scope.designer.Page {} }
+/// Whether something on a part is not as the letter has it.
+pub fn strays(p: Bag) -> Vec<str> { [name.clone() for name in follows(p.sort()) if p.at(name) != "null"] }
+fn follows(sort: str) -> Vec<str> {
+    match sort { "heading" => ["size", "color", "case", "spacing"], "text" => ["size", "color", "lh"], "button" => ["look", "bg", "color", "radius"], "consultant" => ["hue", "bc"], "event" => ["bc", "btnBg"], "quote" => ["accent"], _ => [] }
+}
+/// The first words in something, for whoever does not see it.
+pub fn first_words(p: Bag) -> str {
+    let text = match p.sort() { "heading" | "quote" => words(p.at("text"), false), "text" => words(p.at("text"), true).split("\n")[0].clone(), "button" => p.text("label"), "consultant" => p.text("role"), "event" => p.text("when"), "image" | "video" => p.text("alt"), _ => "" }
+    if text.char_count() <= 40 { return text }
+    let out: str = ""
+    for c in text.chars() { if out.char_count() >= 38 { break }; out.push_scalar(c) }
+    "$out…"
+}
+/// Whether somebody who gets it can press it, and nothing happens.
+pub fn leads_nowhere(p: Bag) -> bool { (p.sort() == "button" && !p.text("label").is_empty() || p.sort() == "video" && !p.text("src").is_empty()) && p.text("link").is_empty() }

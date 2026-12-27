@@ -1,5 +1,6 @@
 // What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
 import { hands } from './hands.ts'
+import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
 
 type Errand =
@@ -78,6 +79,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     for (const one of (value ?? '').split(' ')) { const [what = '', keys = ''] = one.split(':'); all.set(what, [...(all.get(what) ?? []), ...keys.split(',')]) }
     hears.set(node, all); return
   }
+  if (name === 'letter' || name === 'letter-page') { letter(node as HTMLIFrameElement, name, value ?? ''); return }
   // What stands in a field is left alone while somebody writes in it, unless the page has made it something else.
   if (name === 'value' && (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
     if (node === composing?.node) composing.now = value ?? ''
@@ -117,6 +119,7 @@ const changes = (text: string) => {
   }
   for (const one of opened) if (one.isConnected) shows(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
+  lays()
   if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
   for (const one of then) errand(one)
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
@@ -411,6 +414,7 @@ const words = async (language: string) => language === 'sv' ? swedish ??= fetch(
   return r.text()
 }).catch((e) => { swedish = undefined; throw e }) : ''
 let compiled: Promise<WebAssembly.Module> | undefined
+draws(() => fetch(file('letter.wasm')), () => tell({ what: 'has', text: 'letter' }))
 const prepare = () => compiled ??= WebAssembly.compileStreaming(fetch(file('screens.wasm'))).catch((e) => { compiled = undefined; throw e })
 /** Nothing waits between the copy of the old one and the new one, or a reply could get lost there. Until the new one has said how the page looks, the old one is the program. */
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
@@ -419,7 +423,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   it.__wasm_call_ctors?.()
   const body = lent(it, was ? none : answered)
   if (body[1]) early = undefined
-  const first = JSON.stringify({ address, language, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
+  const first = JSON.stringify({ address, language, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)
@@ -439,7 +443,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
 
 let falling: number[] = [], again: Happened | undefined, half: { value: string; from: number | null; to: number | null } | undefined
 /** What comes by itself and will come again. All else is somebody's doing. */
-const BY_ITSELF = ['came', 'up', 'down', 'said', 'tick', 'scroll', 'kept']
+const BY_ITSELF = ['came', 'has', 'up', 'down', 'said', 'tick', 'scroll', 'kept']
 /** The program has ended where it stood, by a mistake of ours or of the browser. It is begun anew from the last state that held, and hears once more what somebody did when it fell. When it
  * falls on that again it goes on without, so only what comes by itself can make it fall over and over. */
 const falls = async (why: unknown, what?: Happened, about = 0n) => {
