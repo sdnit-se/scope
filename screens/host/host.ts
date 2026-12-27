@@ -2,6 +2,7 @@
 import { hands } from './hands.ts'
 import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
+import { writes } from './writes.ts'
 import { pictured, type Cut } from './picture.ts'
 
 type Errand =
@@ -51,7 +52,7 @@ export const tell = (what: Happened, body = none) => {
   let about = 0n
   try {
     if (what.node) about = where(program, what.node)
-    const head = lent(program, encoder.encode(JSON.stringify({ ...what, focus: numbers.get(document.activeElement ?? root) ?? 0, now: Date.now() }))), rest = lent(program, body)
+    const head = lent(program, encoder.encode(JSON.stringify({ ...what, focus: numbers.get(document.activeElement ?? root) ?? 0, marked: written.marked(), now: Date.now() }))), rest = lent(program, body)
     const size = program.screens_happened(app, ...head, ...rest)
     back(program, head); back(program, rest)
     does(said(program, app, size))
@@ -87,6 +88,10 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     else if (node.value !== (value ?? '')) becomes(node, node.value, value ?? '')
     return
   }
+  if (name === 'letters') { written.letters(node as HTMLElement, value ?? '[]'); return }
+  if (name === 'marked') { written.marks(node as HTMLElement, value ?? ''); return }
+  if (name === 'copies') { written.copies(node as HTMLElement, value ?? '[]'); return }
+  if (name === 'contenteditable') written.opens(node as HTMLElement)
   // A sign leads to its drawing in the page, and all else to an address.
   if (name === 'href' && value !== undefined) {
     if (node.tagName === 'use') void drawings(firstSigns.has(value.slice(1)) ? 'signs.svg' : 'more.svg')
@@ -94,8 +99,10 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   }
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
+/** Texts of many lines that are written in where they stand. */
+const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to))
 let changing = false
-const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { changing = false } }
+const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); changing = false } }
 const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
@@ -311,7 +318,7 @@ root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposi
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
 // It has left when it is in none of what hears of that: a field and the buttons under it are one. A press on such a button leaves the keyboard in the field, which Safari would otherwise not.
 root.addEventListener('focusout', (event) => { if ((event.target as Node).isConnected && !near(event.target, 'leave')?.contains(event.relatedTarget as Node | null)) hears_it(event, 'leave', { text: typed(event) }) })
-root.addEventListener('mousedown', (event) => { if ((event.target as Element).closest('button') && near(event.target, 'leave')) event.preventDefault() })
+root.addEventListener('mousedown', (event) => { const button = (event.target as Element).closest('button'); if (button && (near(event.target, 'leave') || button.closest('[data-text]'))) event.preventDefault() })
 /** The menu of a thing where the pointer is, once that is up again: a browser shuts whatever has opened under a button that is let go. */
 const menu = (event: Event, x: number, y: number) => {
   // So is its menu, where one pastes.
@@ -334,14 +341,16 @@ root.addEventListener('touchstart', (event) => {
 root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
-const in_field = (event: Event) => (event.target as Element).matches('input,textarea,select')
+const writable = 'input,textarea,select,[contenteditable=true]', in_field = (event: Event) => (event.target as Element).matches?.(writable)
 document.addEventListener('paste', (event) => {
   // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.
   if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain') && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
   const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
 document.addEventListener('keydown', (event) => {
   if (event.isComposing) return
-  const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
+  // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
+  const mod = event.ctrlKey || event.metaKey, named = event.key === ' ' ? 'Space' : mod ? event.key.replace(/^.$/, (one) => one.toLowerCase()) : event.key
+  const key = `${mod ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && (mod || event.key.length > 1) ? 'Shift+' : ''}${named}`
   // The line takes the place of what is open. A value that is written there is saved first, as whenever one leaves it. A box says that it was shut only a moment later. A note keeps each letter
   // by itself, and is left as it is, or nobody would find the way back to where they were in it.
   const boxes = key === 'Mod+k' ? [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')] : []
@@ -399,7 +408,7 @@ root.addEventListener('scroll', (event) => {
 }, { capture: true, passive: true })
 addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
-addEventListener('popstate', () => { if (document.activeElement?.matches('input,textarea')) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
+addEventListener('popstate', () => { if (document.activeElement?.matches(writable)) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') lights()
   if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
