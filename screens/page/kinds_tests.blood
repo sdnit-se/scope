@@ -9,6 +9,7 @@ fn shapes_at(address: str) -> web.Trial {
     let stages = "[{\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true},{\"is\":\"offer\",\"color\":\"sky\",\"words\":\"Offer\"},{\"is\":\"won\",\"words\":\"Won\"}]"
     let fields = "[{\"id\":\"$A_STAGE\",\"kind\":\"deal\",\"name\":\"stage\",\"words\":\"Stage\",\"type\":\"choice\",\"choices\":$stages,\"needed\":true},{\"id\":\"$OWN\",\"kind\":\"deal\",\"name\":\"c_colour\",\"words\":\"Colour\",\"type\":\"text\",\"searched\":true}]"
     web.trial(site, address, [("kind", "[{\"id\":\"$KIND\",\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\"}]"), ("field", fields), ("rights", "[{\"id\":\"$OWN\",\"role\":\"seller\",\"kind\":\"company\",\"may\":[\"see\",\"make\"]}]")], kinds: kinds, says: [
+        ("choice.drop", "{\"records\":3000,\"changed\":[],\"private\":0}"),
         ("uses", "{\"records\":200,\"fields\":[{\"field\":\"stage\",\"filled\":200,\"used_in\":[\"My deals\"],\"private\":1,\"choices\":[{\"is\":\"offer\",\"records\":12}]},{\"field\":\"c_colour\",\"filled\":3,\"used_in\":[],\"private\":0,\"choices\":[]}],\"links\":[]}"),
     ])
 }
@@ -54,14 +55,22 @@ test "before a choice goes somebody says what the records that have it are to be
     let p = shapes_at("/kinds/$A_STAGE")
     p.press("More for Offer")
     // A colleague gave it to two more since this page was opened. The server is asked when the question comes, and nothing is offered before it has answered.
-    p.would = "[${std.text.join(["{\"kind\":\"deal\",\"id\":\"$n\"}" for n in 0..14], ",")},{\"kind\":\"field\",\"id\":\"$A_STAGE\"}]"
     p.press("Take it away")
     assert p.shows("Counting those that have it") && !p.shows("Make them Won") && last_of(p).contains("\"preview\":true")
     p.settles()
     // Nobody can leave a field empty that has to have something.
-    assert p.shows("14 records have it, with those in the trash. What are they to be instead?") && !p.shows("Leave it empty")
+    assert p.shows("3,000 records have it, with those in the trash. What are they to be instead?") && !p.shows("Leave it empty")
     p.press("Make them Won")
     assert last_of(p).contains("{\"do\":\"choice.drop\",\"with\":{\"kind\":\"deal\",\"field\":\"stage\",\"is\":\"offer\",\"becomes\":\"won\"}}")
+}
+
+test "a choice that Scope goes by says why it stays, and offers nothing" {
+    let p = shapes_at("/kinds/$A_STAGE")
+    p.press("More for Won")
+    p.refuses("Sales stage needs the choice Won. A deal that is won makes its company a customer.")
+    p.press("Take it away")
+    p.settles()
+    assert p.shows("Sales stage needs the choice Won.") && !p.shows("Counting") && !p.shows("Make them Offer")
 }
 
 test "a field of one's own is made, and a kind is there for whoever sees customers" {

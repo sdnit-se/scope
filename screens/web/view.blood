@@ -257,10 +257,14 @@ pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I, 
 /// the first one is `true`. An answer that is only asked for anew stands meanwhile, or what somebody is about to press would come and go.
 pub fn View.looks<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (bool, Option<T>) { v.looks_at(step(name, input)) }
 /// The same for what an operation would do, which does nothing. It is asked while it is drawn, such as in a question that is open. Whoever opens that begins with `d.forgets_before`.
-pub fn View.looks_before<I: std.Json>(mut v: View, name: str, input: I) -> Option<Before> { v.looks_at<Before>("$WOULD${step(name, input)}").1 }
-/// How many records would change, and how many of each kind.
+/// It gives what the operation itself would answer, or the sentence with which it would refuse. Until either is there, both are empty.
+pub fn View.looks_before<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (Option<T>, str) {
+    let ask = "$WOULD${step(name, input)}"
+    if v.looks_at<Before<T>>(ask).1 is .Some(it) { return (.Some(it.says), "") }
+    (.None, if v.answers.get_view(ask) is .Some(known) { known.sorry.clone() } else { "" })
+}
 @derive(std.Json)
-pub struct Before { pub records: u64 = 0, pub of: Map<str, u64> = Map.new() }
+struct Before<T> { says: T }
 priv fn View.looks_at<T: std.Json>(mut v: View, ask: str) -> (bool, Option<T>) {
     let before = v.own("asked", ask.clone())
     let now = looked<T>(mut v.answers, ask, v.hears_turn).1
