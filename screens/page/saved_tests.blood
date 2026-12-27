@@ -46,9 +46,41 @@ test "all that it is filtered by can be taken away, and what is put back is no o
 test "how wide its columns are and what stands below them stays, and their order is a part of it" {
     let p = with_saved("/deal?view=$MY_LIST")
     p.drops("Amount", "name")
-    assert p.address() == "/deal?view=$MY_LIST&columns=amount%2Cname%2Cstage"
+    assert p.address() == "/deal?view=$MY_LIST" && in_order(p, ["Save", "Name: s", "Amount", "Name", "Sales stage"])
     p.press("Save")
     assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"amount\",\"width\":120,\"total\":\"sum\"},{\"field\":\"name\",\"width\":240},{\"field\":\"stage\"}]}") && last_sent(p).contains("\"from\":{\"columns\":$ITS_COLUMNS}")
+    assert !p.reads().contains("Save ")
+}
+
+test "in a list that everybody sees each has the columns in an order of their own, until somebody saves it for all" {
+    let p = with_saved("/deal?view=$ALL_LIST")
+    p.drops("Amount", "name")
+    // It is theirs alone, so nothing asks them to save it, and it is there when they come back.
+    assert !p.reads().contains("Save ")
+    p.press("Won")
+    p.settles()
+    p.press("Säljmöte")
+    p.settles()
+    assert in_order(p, ["Name: s", "Amount", "Name", "Sales stage"])
+    p.press("Säljmöte 3")
+    p.press("Save for everybody")
+    assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"amount\"")
+    p.settles()
+    p.drops("Name", "")
+    p.press("Säljmöte 3")
+    p.press("As it was saved")
+    assert in_order(p, ["Name: s", "Amount", "Name", "Sales stage"])
+}
+
+test "a stretch of days in which one end is picked anew has two days, and stands still" {
+    let p = with_saved("/deal?view=all")
+    p.press("Filter by")
+    p.press("Closes")
+    p.press("Last 30 days")
+    p.press("Closes: Last 30 days")
+    p.types("Until", "2027-01-10")
+    p.keys("Until", "Enter")
+    assert p.shows("Closes: Sat 28 Nov to Sun 10 Jan") && p.address().contains(web.encoded("\"from\":\"2026-11-28\",\"to\":\"2027-01-10\""))
 }
 
 test "a calendar of today's screens stays one when its filter is saved here" {
