@@ -344,6 +344,34 @@ it('says who has answered already, and replies all the same for whoever says so 
   expect(sent.steps).toEqual(look.steps);
 });
 
+it('sends what stands there now, so the server can say that it is more than what was looked at', async () => {
+  left = [
+    {
+      id: 'r1',
+      body: 'On Friday',
+      recipient: 'kim@kund.test',
+      sender: 'hello@boats.test',
+      state: 'held',
+      held: 'It could not leave within an hour.',
+      made_at: '2026-12-24T11:00:00Z',
+    },
+  ];
+  const user = show();
+  await press(user, 'Reply');
+  await user.type(screen.getByLabelText('Message'), 'Bring boots');
+  await press(user, 'Review reply');
+  await screen.findByRole('region', { name: 'Review reply' });
+  await press(user, 'Send it now');
+  refuses = { code: 'moved', sentence: 'Something changed since you looked.' };
+  await press(user, 'Send reply');
+  expect(await screen.findByLabelText('Message')).toHaveValue(
+    'Bring boots\n\nOn Friday',
+  );
+  expect(did('reply.write')[1].steps[0].with.text).toBe(
+    'Bring boots\n\nOn Friday',
+  );
+});
+
 it('writes one more thing with no press more, and says in the look that they have answered', async () => {
   answered = 'You answered this at 10:32.';
   const user = show();

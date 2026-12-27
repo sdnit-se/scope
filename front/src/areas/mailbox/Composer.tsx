@@ -2,7 +2,6 @@ import { t } from '@lingui/core/macro';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import {
   type Id,
-  type Operations,
   Refused,
   scope,
   sentence,
@@ -95,7 +94,7 @@ export const Composer = ({
     id: Id;
     seen: string;
     shown: WrittenReply;
-    ask: Operations['reply.write']['with'];
+    isOnceMore: boolean;
   }>();
   const [working, setWorking] = useState(false);
   const [sorry, setSorry] = useState<string>();
@@ -155,13 +154,12 @@ export const Composer = ({
   const review = (isOnceMore = false) =>
     attempt(async () => {
       const id = crypto.randomUUID();
-      // What was looked at is what is sent, so whoever answers in between is still heard of.
-      const looked = isOnceMore ? { ...ask, once_more: true } : ask;
-      const { answer, seen } = await scope.act('reply.write', looked, {
-        id,
-        preview: true,
-      });
-      setLook({ id, seen: seen ?? '', shown: answer, ask: looked });
+      const { answer, seen } = await scope.act(
+        'reply.write',
+        isOnceMore ? { ...ask, once_more: true } : ask,
+        { id, preview: true },
+      );
+      setLook({ id, seen: seen ?? '', shown: answer, isOnceMore });
     });
   const send = () =>
     attempt(async () => {
@@ -171,10 +169,13 @@ export const Composer = ({
         sent: now,
         files: ask.files.join(' '),
       });
-      await scope.act('reply.write', look.ask, {
-        id: look.id,
-        expect: look.seen,
-      });
+      await scope.act(
+        'reply.write',
+        // Only for whoever has said so, so a colleague who answers after the look is still heard of. The rest is as it stands now, and is refused when that is
+        // more than was looked at, such as a file that came late.
+        look.isOnceMore ? { ...ask, once_more: true } : ask,
+        { id: look.id, expect: look.seen },
+      );
       setLook(undefined);
       letGo();
       setIsAnother(false);
