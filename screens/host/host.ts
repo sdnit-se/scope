@@ -297,17 +297,19 @@ document.addEventListener('visibilitychange', () => tell({ what: document.visibi
 
 // ── Beginning, and beginning again with a new version ──
 
+const files: Record<string, string> = JSON.parse(document.documentElement.dataset.files ?? '{}')
+const file = (name: string) => files[name] ?? name
 const narrow = matchMedia('(max-width:599px)')
 narrow.onchange = () => tell({ what: 'narrow', text: narrow.matches ? 'yes' : '' })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 let swedish: Promise<string> | undefined
-const words = async (language: string) => language === 'sv' ? swedish ??= fetch('words/sv.txt').then((r) => r.text()) : ''
+const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => r.text()) : ''
 declare const AREAS: Record<string, string>
 const areaOf = (to: string) => AREAS['/' + to.split(/[/?]/)[1]] ?? 'screens'
 const ready = new Map<string, Promise<WebAssembly.Module>>()
 let active = areaOf(here()), turn = 0
 const prepare = (area: string) => {
-  if (!ready.has(area)) ready.set(area, WebAssembly.compileStreaming(fetch(area + '.wasm')).catch((e) => { ready.delete(area); throw e }))
+  if (!ready.has(area)) ready.set(area, WebAssembly.compileStreaming(fetch(file(area + '.wasm'))).catch((e) => { ready.delete(area); throw e }))
   return ready.get(area)!
 }
 for (const what of ['pointerover', 'pointerdown', 'focusin']) root.addEventListener(what, (event) => {
@@ -403,7 +405,7 @@ export const renew = async (address: string) => {
 }
 export const start = async () => {
   // All signs stand in the page once. From a file beside it a browser reads all of them again whenever new ones are drawn, some 50 ms at each press with the processor at a quarter.
-  void fetch('signs.svg').then((it) => it.text()).then((all) => document.body.insertAdjacentHTML('beforeend', all))
+  void fetch(file('signs.svg')).then((it) => it.text()).then((all) => document.body.insertAdjacentHTML('beforeend', all))
   const text = words(spoken)
   try { begins(await WebAssembly.instantiate(await prepare(active), {}), await text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }

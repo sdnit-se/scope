@@ -85,17 +85,19 @@ const met = async (request, env, ctx) => {
   if (next) {
     const file = answer.headers.get("x-scope-next")
     if (answer.ok && file) {
-      const asset = (name) => env.ASSETS.fetch(new URL(`/next/${name}`, url), { method: request.method })
+      // Only after Scope has named the file may the store answer "unchanged".
+      const tag = request.headers.get("if-none-match")
+      const asset = (name) => env.ASSETS.fetch(new URL(`/next/${name}`, url), { method: request.method, headers: tag ? { "if-none-match": tag } : {} })
       const headers = dressed(answer, null).headers, br = request.headers.get("accept-encoding")?.split(",").some((one) => one.trim() === "br")
       // Most pages have a first file of their own. It names their program, so that a browser fetches both at once.
       for (const name of file === "index.html" ? [`${url.pathname.split("/")[2] || "index"}.first`, file] : [file]) {
         const packed = br && (await asset(`${name}.br`))
-        if (packed?.ok) {
-          headers.set("content-encoding", "br")
-          return new Response(packed.body, { headers, encodeBody: "manual" })
-        }
-        const plain = await asset(name === "index.html" ? "" : name)
-        if (plain.ok) return new Response(plain.body, { headers })
+        const small = packed && (packed.ok || packed.status === 304)
+        const found = small ? packed : await asset(name === "index.html" ? "" : name)
+        if (!found.ok && found.status !== 304) continue
+        if (found.headers.has("etag")) headers.set("etag", found.headers.get("etag"))
+        if (small) headers.set("content-encoding", "br")
+        return new Response(found.body, { status: found.status, headers, ...(small && { encodeBody: "manual" }) })
       }
       return missing(url, request, env)
     }

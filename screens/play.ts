@@ -387,8 +387,8 @@ const areas = async () => {
     const field = page.getByRole('textbox', { name: 'Write a note' })
     await field.fill('Half written')
     const here = page.url()
-    if (existsSync(`${import.meta.dir}/dist/parts.wasm.br`)) {
-      const asked = page.waitForResponse((r) => r.url().endsWith('/parts.wasm'))
+    if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
+      const asked = page.waitForResponse((r) => r.url().endsWith('.parts.wasm'))
       await parts.focus()
       is('the keyboard brings the area before entering it', (await asked).ok() && page.url() === here)
     }
@@ -419,7 +419,8 @@ const areas = async () => {
 const ids = async () => {
   const page = await opens('/customers')
   await tells(page, 'ids', async () => {
-    const said = await page.evaluate(async (file) => {
+    const said = await page.evaluate(async () => {
+      const file = document.querySelector<HTMLLinkElement>('link[type="application/wasm"]')?.href ?? '/next/screens.wasm'
       const { exports } = (await WebAssembly.instantiateStreaming(fetch(file), {})).instance, it = exports as any, about = '0a0b0c0d-1122-4334-a556-677889900112'
       const lent = (what: object) => { const raw = new TextEncoder().encode(JSON.stringify(what)), at = it.blood_alloc(raw.length, 16) >>> 0; new Uint8Array(it.memory.buffer, at, raw.length).set(raw); return [at, raw.length] }
       it.__wasm_call_ctors?.()
@@ -436,7 +437,7 @@ const ids = async () => {
         tell({ what: 'came', text: one.id, status: 200 }, { answers: [{ touched: 1 }] })
       }
       return { ids: seen.size, wrong: [...wrong, ...[...seen].filter(([, n]) => n > 1).map(([id]) => `twice ${id}`)] }
-    }, `/next/${existsSync(`${import.meta.dir}/dist/customers.wasm`) ? 'customers' : 'screens'}.wasm`)
+    })
     is(`4,500 ids are whole, and none is there twice (${said.ids}, ${said.wrong.length} wrong, such as ${said.wrong[0]})`, said.ids === 4_500 && !said.wrong.length)
   })
   await page.context().close()

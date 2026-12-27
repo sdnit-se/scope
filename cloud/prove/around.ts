@@ -13,7 +13,8 @@ const put = (file: string, text: string) => { mkdirSync(`${dir}/front/${file}`.r
 
 put("index.html", "<title>Scope</title>"); put("assets/index-one.js", "export {}".padEnd(5_000)); put("assets/index-one.js.br", "packed"); put("build-version.txt", "/assets/index-one.js\n")
 mkdirSync(`${dir}/next`)
-for (const name of ["host.js", "host.js.br", "index.html", "index.first", "people.first"]) writeFileSync(`${dir}/next/${name}`, name.endsWith("br") ? brotliCompressSync("for named colleagues") : name.endsWith("js") ? "for named colleagues" : name)
+const marked = "ff74017893b62243a803.host.js"
+for (const name of ["host.js", "host.js.br", "index.html", "index.first", "people.first", marked, marked + ".br"]) writeFileSync(`${dir}/next/${name}`, name.endsWith("br") ? brotliCompressSync("for named colleagues") : name.endsWith("js") ? "for named colleagues" : name)
 const modules = { "main.js": `${here}/../main.js`, "door.js": `${here}/../door.js`, "paths.js": `${here}/../paths.js`, "near.js": `${here}/../near.js`, "run.js": `${here}/../run.js`, "rim.js": `${here}/company.js` }
 const begins = async (place = {}, secrets = {}, limit = 0) => {
   const one = laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", vars: { BLOOD: "blood 9.9.9" }, ...place }, "one", `${dir}/front`, modules, `${dir}/next`)
@@ -65,12 +66,20 @@ try {
   const falls = await fetch(`${at}/do?falls`, { method: "POST", body: "{}" })
   is("a call is made again when the object goes away under it, by the same name", falls.status === 200 && (await falls.json() as any).times === 2, falls.status)
 
-  for (const name of ["host.js", "host.js.br"]) {
+  for (const name of ["host.js", "host.js.br", marked, marked + ".br"]) {
     const denied = await fetch(`${at}/next/${name}`), unknown = await fetch(`${at}/absent/${name}`)
     is(`the Worker sees /next/${name} before the asset store`, denied.status === 404 && await denied.text() === await unknown.text() && (await heard()).at(-1)?.path === `/next/${name}`)
   }
   const given = async (path: string) => (await fetch(`${at}/next/${path}`, { headers: { cookie: "twenty-session=named" } })).text(), pages = [await given(""), await given("people/one?sort=name"), await given("unknown"), await given("host.js")]
   is("a page has its own first file, and one without has the common one", pages.join() === "index.first,people.first,index.html,for named colleagues", pages)
+  for (const name of ["people", "unknown", marked]) {
+    const url = `${at}/next/${name}`, cookie = "twenty-session=named"
+    const tag = (await fetch(url, { headers: { cookie } })).headers.get("etag")
+    const headers = { cookie, "if-none-match": tag ?? "" }, same = await fetch(url, { headers })
+    is(`only a named colleague hears that ${name} is unchanged`, tag && same.status === 304 && same.headers.get("etag") === tag && !(await same.text()), [tag, same.status, ...same.headers])
+    const denied = await fetch(url, { headers: { ...headers, cookie: "twenty-session=former" } })
+    is("a validator cannot stand in for permission", denied.status !== 304 && denied.headers.get("etag") !== tag)
+  }
   for (const method of ["POST", "PUT"]) {
     const answer = await fetch(`${at}/next/customers`, { method, body: "hello" })
     is(`${method} at the new screens is like any other unknown address`, answer.status === 405 && answer.status === (await fetch(`${at}/absent`, { method, body: "hello" })).status, answer.status)
@@ -128,6 +137,10 @@ try {
   const comes = await link("kim@example.com", soon)
   is("a link lets in whom it was made for", comes.status === 303 && comes.headers.get("location") === "/" && /twenty-session=in kim@example.com; Path=\/; .*HttpOnly/.test(comes.headers.get("set-cookie") ?? ""), [...comes.headers])
   is("for as long as it says, and nobody else", (await link("kim@example.com", Date.now() - 1)).status === 403 && (await link("eve@example.com", soon, signed(`in kim@example.com ${soon} `))).status === 403 && (await link("kim@example.com", soon + 1, signed(`in kim@example.com ${soon} `))).status === 403)
+  await it.ends()
+  for (const name of [marked, marked + ".br"]) rmSync(`${dir}/next/${name}`)
+  it = await begins()
+  is("a tab from before still finds its file, which is still private", await given(marked) === "for named colleagues" && (await fetch(`${at}/next/${marked}`)).status === 404)
   await it.ends(); it = await begins({ held: true })
   is("while a company goes back in time nobody gets in", (await fetch(`${at}/do`, { method: "POST", body: "{}" })).status === 503 && (await hand(["key"])).status === 200)
 
