@@ -393,3 +393,65 @@ test "a field of the company's own beside ours is there once while both say the 
     p.becomes("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":null,\"long\":12,\"c_length\":14}]")
     assert p.reads().split("Length").len() == 3
 }
+
+test "a call says when it was and with whom by itself, and takes no more to save than a note" {
+    let p = much()
+    assert in_order(p, ["Note", "Call", "Meeting"]) && !p.shows("With Nora Nykund")
+    p.writes("Write a note", "She wants")
+    // What is written stays when it turns out to be a call.
+    p.press("Call")
+    assert p.address().ends_with("&write=call") && p.holds("Write a note") == "She wants" && p.shows("With Nora Nykund")
+    p.press("Write")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.contains("\"sort\":\"call\"") && sent.contains("\"target\":\"$B\"") && sent.contains("\"target\":\"$P1\"") && !sent.contains("happened")
+    assert in_order(p, ["Call", "With Nora Nykund", "She wants"]) && !p.address().contains("write")
+    p.settles()
+    assert p.shows("Call saved.")
+}
+
+test "a meeting began when the last hour did, unless somebody says otherwise, and with nobody when that is picked" {
+    let p = much()
+    p.press("Meeting")
+    p.writes("Write a note", "Met")
+    p.press("With Nora Nykund")
+    p.press("Nobody")
+    assert p.shows("With whom")
+    p.types("What time", "09:30")
+    p.press("Write")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.contains("\"sort\":\"meeting\"") && sent.contains("T08:30:00") && !sent.contains("\"target\":\"$P1\"")
+    // The next one is a note again. One that the server did not take comes back as what it was.
+    p.settles()
+    p.press("Meeting")
+    p.writes("Write a note", "Met again")
+    p.refuses("Not now.")
+    p.press("Write")
+    assert !p.address().contains("write")
+    p.settles()
+    assert p.holds("Write a note") == "Met again" && p.shows("What time") == p.shows("no such words") && p.has("write") && p.shows("With Nora Nykund")
+}
+
+test "the phone beside somebody has a note of the call ready before it rings, and keeps nothing by itself" {
+    let p = much()
+    let n = p.sent.len()
+    p.press("Call Nora Nykund")
+    assert p.left == "tel:+46701234567" && p.address().ends_with("&write=call.$P1") && p.shows("With Nora Nykund") && !p.sent.any({ one => one.contains("\"make\":true") })
+    let _ = n
+}
+
+test "a day that is set asks what is to be done, with a likely word, and a day in the words is the day" {
+    let p = much("?full=yes&view=all")
+    p.becomes("task", "[]")
+    p.press("Set a date")
+    p.press("Tomorrow")
+    assert p.holds("What is to be done") == "Follow up"
+    p.keys("What is to be done", "Enter")
+    assert p.sent.any({ one => one.contains("\"title\":\"Follow up\"") && one.contains("\"due\":\"2026-12-28T09:00\"") }) && in_order(p, ["Follow up", "Mon 28 Dec"])
+    p.settles()
+    assert p.shows("Follow up, Mon 28 Dec")
+    for (text, words, day) in [("ring Adam på tisdag", "ring Adam", "2026-12-29"), ("Send the price on fri 8", "Send the price", "2027-01-08"), ("Skicka priset imorgon", "Skicka priset", "2026-12-28"), ("Book the room 8 jan", "Book the room", "2027-01-08"), ("Ring Tor", "Ring Tor", ""), ("Order 8", "Order 8", ""), ("Go on", "Go on", "")] {
+        let (said, on) = part.parted(text, web.day("2026-12-27") ?? continue)
+        assert said == words
+        assert (if on is .Some(it) { std.time.format_date(it) } else { "" }) == day
+    }
+}

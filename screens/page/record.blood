@@ -323,7 +323,7 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
     if k.name is "note" | "task" | "message" | "reply" { if part.field_of(v, k.name, "body") is .Some(f) { v.el("div", WRITES, [.Key("body")]) { v => if r.field("body") == "null" { v.el("span", part.QUIET, []) { v => v.text(v.tongue.word(f.words)) } }; part.value(mut v, k.name, f, r) } } } else if !trashed && k.name != "file" {
         // Nothing is put on a record by somebody who may only see it.
         let may = k.may.contains("change")
-        next_step(mut v, s, w, name, may)
+        next_step(mut v, s, w, k, r, may)
         if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, r, !(takes_files(v, k) is .None)) } else if !w.alone || v.narrow { part.actions(mut v, "head", w.calls) }
     }
     confidential(mut v, s)
@@ -353,7 +353,7 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
         let (_, clock) = v.tongue.clock(web.Moment { ms: v.tongue.now })
         // A call was just now and a meeting began when the last hour did, until somebody says otherwise. Of another day it is only known that it was that day.
         let time: str = if !when.now.time.is_empty() { when.now.time.clone() } else if day != today || sort == "note" { "12:00" } else if sort == "meeting" { "${clock[..2]}:00" } else { clock }
-        let at: str = if day == today && when.now.time.is_empty() && sort != "meeting" { "" } else { v.tongue.at(day, part.time_said(time) ?? 720) }
+        let at: str = if sort == "note" { if day == today { "" } else { "${when.now.day}T12:00:00.000000Z" } } else if day == today && when.now.time.is_empty() && sort == "call" { "" } else { v.tongue.at(day, part.time_said(time) ?? 720) }
         let (likely, all) = whom_with(s, w, r, whom)
         let with: Vec<web.Link> = if sort == "note" { [] } else if likely is .Some(it) { [it.clone()] } else { [] }
         let sends = if draft.is_empty() { web.nothing() } else {
@@ -402,7 +402,7 @@ const TICK_BOX: web.Look = web.look("tick-box", [.Square(.SignPlace), .Keep, .Ro
 const NEXT_WORDS: web.Look = web.look("next-words", [.Grow, .Row(.S4), .AtLeast(.Name), .Wrap])
 const DUE: web.Look = web.look("due", [.Ink(.Soft), .Keep, .Is("late", [.Ink(.Late), .Weight(.Strong)])])
 /// What is to be done, the soonest first, each with the press that says that it is. Where nothing is, a day can be set.
-fn next_step(mut v: web.View, s: Open, w: Way, name: str, changes: bool) {
+fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, changes: bool) {
     let .Some(tasks) = v.kind("task") else { return }
     let (may, all): (bool, Vec<Step>) = (tasks.may.contains("make") && changes, [])
     for i in 0..s.tasks.len() { if s.tasks.row(i).state != .Some("done") { all.push(s.tasks.row(i).to_owned()) } }
@@ -422,7 +422,7 @@ fn next_step(mut v: web.View, s: Open, w: Way, name: str, changes: bool) {
                 v.el("span", part.STRONG, []) { v => v.text(asks) }
                 v.el("span", part.QUIET, []) { v => if since is .Some(when) { let (day, _) = v.tongue.clock(when); v.say(t"They work there. The last note is from $day.") } else { v.say(t"They work there. Nothing has been noted yet.") } }
             } } else { v.el("span", QUIET_, []) { v => v.say(t"Nothing is planned") } }
-            part.actions(mut v, "next", [part.Item { words: t"Set a date", act: web.nothing(), sign: .Date, body: .Days(web.does(part.Do.Plan { id: w.id.clone(), name: if !there.is_empty() && quiet { asks } else { name.clone() }, day: web.TYPED })) }])
+            part.actions(mut v, "next", [part.Item { words: t"Set a date", act: web.nothing(), sign: .Date, body: .Plan { id: w.id.clone(), likely: if !there.is_empty() && quiet { t"$asks" } else { part.likely_for(k, r) } } }])
         }
         return
     }
