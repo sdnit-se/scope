@@ -2,7 +2,7 @@ import { css } from '@linaria/core';
 import { i18n } from '@lingui/core';
 import { plural, t } from '@lingui/core/macro';
 import { useEffect, useState } from 'react';
-import { type Job, scope, sentence, useAnswer } from 'scope';
+import { type Job, Refused, scope, sentence, useAnswer } from 'scope';
 import { Section } from 'twenty-ui/components/layout';
 import { useToast } from 'twenty-ui/components/feedback';
 import { Status } from 'twenty-ui/primitives/data-display';
@@ -49,12 +49,24 @@ const Operations = () => {
       .catch(() => setRevision(''));
   }, []);
 
+  // What somebody has pressed that goes to some who may have it already, and what they were told of that.
+  const [asked, setAsked] = useState<{ job: string; why: string }>();
   const press = (does: 'job.again' | 'job.drop', job: string) => () =>
     void scope
-      .act(does, { job })
-      .then(() => setTurn((before) => before + 1))
+      .act(
+        does,
+        does === 'job.again' && asked?.job === job
+          ? { job, once_more: true }
+          : { job },
+      )
+      .then(() => {
+        setAsked(undefined);
+        setTurn((before) => before + 1);
+      })
       .catch((error) =>
-        enqueueToast({ status: 'error', children: sentence(error) }),
+        error instanceof Refused && error.refusal.field === 'once_more'
+          ? setAsked({ job, why: sentence(error) })
+          : enqueueToast({ status: 'error', children: sentence(error) }),
       );
 
   const now = standing.answer;
@@ -129,12 +141,17 @@ const Operations = () => {
                     {', '}
                     {moment(job.at)}
                   </p>
+                  {asked?.job === job.id && <p role="alert">{asked.why}</p>}
                 </div>
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={press('job.again', job.id)}
-                >{t`Try again`}</Button>
+                >
+                  {asked?.job === job.id
+                    ? t`Send it all the same`
+                    : t`Try again`}
+                </Button>
                 <Button
                   size="sm"
                   variant="ghost"

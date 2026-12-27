@@ -100,7 +100,7 @@ try {
 
   const broke = (await it.now().sql("SELECT uid FROM job WHERE does = 'mailing.send'"))[0] as { uid: string }[]
   is(`some broke off before Amazon had them and some after: ${open.length} lack it, and ${broke.length} jobs wait for somebody`, open.length >= 50 && broke.length >= 2)
-  for (const { uid } of broke) await does(owner, { do: "job.again", with: { job: uid } })
+  for (const { uid } of broke) await does(owner, { do: "job.again", with: { job: uid, once_more: true } })
   await until(async () => (await it.now().sql("SELECT count(*) AS n FROM job WHERE does = 'mailing.send'"))[0]![0]!.n === 0, 600, 1_000)
   const all = await once(), itself = await stands()
   is(`and after ${broke.length} presses each whom the page named has it, once, as it says itself: ${JSON.stringify(itself)}`, [...two.gets].every((email) => all.get(email) === 1) && itself.gone === all.size, [two.gets.size, all.size, (await it.now().sql("SELECT DISTINCT trouble FROM job WHERE does = 'mailing.send'"))[0]])
