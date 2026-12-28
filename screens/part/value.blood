@@ -332,6 +332,8 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false) {
             let at = (f.choices ?? []).find_index({ one => one.value == held }) ?? 0
             stage(mut v, if short { "" } else { word_for(v.tongue, f, held) }, at, stages(f), if held == "won" { .Won } else if held == "lost" { .Lost } else { .Open })
         },
+        .Choice => { if !choices_hued(mut v, f, [(try std.json.decode<str>(now)).ok() ?? ""]) { v.text(said(v.tongue, f, now)) } },
+        .Choices => { if !choices_hued(mut v, f, list(now)) { v.text(said(v.tongue, f, now)) } },
         // To the last öre in a tooltip, and so in a copy.
         .Money => { let (seen, exact) = (seen_sum(v.tongue, f, now), said(v.tongue, f, now)); v.el("span", web.PLAIN, [if seen == exact { .None } else { .Attr("title", exact) }]) { v => v.text(seen) } },
         _ => v.text(said(v.tongue, f, now)),
@@ -508,7 +510,7 @@ fn picks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
             let put = std.json.encode(next)
             c.writes.with_value(put, put)
         } else { let put = std.json.encode(one.value); c.puts(put, put) }
-        items.push(Item { words: web.Words { key: choice_called(one) }, act, on, marks: if several { .Any } else { .One } })
+        items.push(Item { words: web.Words { key: choice_called(one) }, act, on, marks: if several { .Any } else { .One }, hue: hue_of(one.color) })
     }
     if !several && !f.needed && c.now != "null" { items.push(Item { words: t"None", act: c.puts("null", "null"), apart: true }) }
     if items.len() <= 9 && v.open_text.is_empty() && c.sorry.is_empty() { popup(mut v, label, "menu", web.shuts()) { v => items_of(mut v, items, web.nothing()) }; return }
