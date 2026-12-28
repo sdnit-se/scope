@@ -2171,7 +2171,7 @@ const rollout = async () => {
       try {
         await tab.waitForSelector('#waiting nav:visible', { timeout: 4_000 })
         const asked = (await first).request().postData()!
-        const steps = await tab.locator('html').getAttribute('data-steps')
+        const steps = await tab.locator('script[data-steps]').getAttribute('data-steps')
         is('the question leaves before the script and the program arrive, with me first', steps?.startsWith(',"steps":[{"do":"me",') && asked.endsWith(steps))
         if (width === 1440) await tab.evaluate(() => history.replaceState(null, '', '/people'))
         is(`the menu, head and quiet rows precede the program at ${width}`, await tab.locator('#waiting header:visible').count() > 0 && await tab.locator('#waiting .many:visible').count() === 1 && !await tab.$('#page > *'))

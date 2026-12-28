@@ -1,7 +1,7 @@
 void (async () => {
   const script = document.querySelector('link[rel=modulepreload]')?.getAttribute('href') ?? 'host.js'
   const name = document.querySelector('link[as=fetch]')?.getAttribute('href')
-  const { page, steps } = document.documentElement.dataset
+  const { page, steps } = document.currentScript?.dataset ?? {}
   const address = location.href, mount = location.pathname.startsWith('/next/') ? '/next' : ''
   const call = page && steps && address === location.origin + mount + page ? `{"id":"${crypto.randomUUID()}"${steps}` : undefined
   const began = performance.now()

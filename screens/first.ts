@@ -67,7 +67,7 @@ if (release) {
   frames['/'] = frames[home]!
   for (const [name, html] of Object.entries(frames)) {
     const steps = first[name]
-    const head = steps ? page.replace('<html', () => `<html data-page="${name}" data-steps='${Bun.escapeHTML(steps)}'`) : page
+    const head = steps ? page.replace('<script>', () => `<script data-page="${name}" data-steps='${Bun.escapeHTML(steps)}'>`) : page
     await Bun.write(`dist/${name.slice(1) || 'index'}.first`, head.replace('<!-- frame -->', () => waiting + html))
   }
 }
