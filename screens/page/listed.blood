@@ -214,7 +214,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                 chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
                 leads: lay.to(ListAt { open: web.TYPED, write: "", full: opens_as(mut v, lay, at), ..at.clone() }), enters: lay.to(ListAt { open: web.TYPED, write: "", ..at.clone() }), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(mut v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
                 picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),
-                many: if s.picked.len() < 2 { [] } else { [it.clone() for it in part.can(k, s.together(at, lay)) if it.key.len() == 1] },
+                many: s.by_key(at, lay, k),
             }
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
                 let place: Option<u64> = match which { .Now { id, at: i } => .Some(s.place_of(id) ?? i), .Of(id) => s.place_of(id), .At(i) => .Some(i) }
@@ -693,6 +693,8 @@ fn tested(mut v: web.View, f: scope.Field, asked: scope.Where, index: u64, field
 }
 
 /// What is done with all that somebody has picked, over the foot of the list.
+/// What a key does with all that are picked. Only a favorite is: whatever else a letter does to one, it would do to several unasked, and not even the same.
+fn List.by_key(s: List, at: ListAt, lay: Lay, k: scope.Kind) -> Vec<part.Item> { if s.picked.len() > 1 && part.can_one("favorite", k, s.together(at, lay)) is .Some(it) { [it] } else { [] } }
 /// All that are picked, for what can be done with them at once.
 fn List.together(s: List, at: ListAt, lay: Lay) -> part.On {
     part.On { r: web.Record { id: s.picked[0].clone(), raw: "{}" }, ids: s.picked.clone(), rows: [s.row(i).to_owned() for i in 0..s.order.len() if s.picked.contains(s.row(i).id)], opens: "", leaves: if s.picked.contains(at.open) { closed(lay, at) } else { "" }, trashed: !at.trashed.is_empty() }

@@ -599,7 +599,9 @@ test "with a record open beside the list its keys are heard wherever the keyboar
 
 test "Ctrl Enter opens a row beside the list, and from there by itself, and Shift X picks as far as there" {
     let p = a_list("/deal?view=all")
-    p.happens(web.Happened { what: "keys", node: p.node_of("grid"), text: A, key: "Mod+Enter" })
+    // From a value of the row the browser tells what stands there, and it is the row that is opened all the same.
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1 $A" })
+    p.happens(web.Happened { what: "keys", node: p.node_of("grid"), text: "85 000 kr", key: "Mod+Enter" })
     p.settles()
     assert p.address() == "/deal/$A?view=all"
     p.hits("Mod+Enter")
@@ -608,7 +610,8 @@ test "Ctrl Enter opens a row beside the list, and from there by itself, and Shif
     // Cameras, Network, Switches.
     let q = a_list("/deal?view=all")
     q.happens(web.Happened { what: "pick", node: q.node_of("grid"), text: C })
-    q.happens(web.Happened { what: "keys", node: q.node_of("grid"), text: B, key: "X" })
+    q.happens(web.Happened { what: "enter", node: q.node_of("grid"), text: "2 $B" })
+    q.happens(web.Happened { what: "keys", node: q.node_of("grid"), text: "", key: "X" })
     assert q.shows("3 picked")
 }
 
@@ -740,10 +743,34 @@ test "F on one of those that are picked makes favorites of all of them" {
     assert p.shows("2 are favorites, at the side.")
 }
 
+test "and so it does on a board" {
+    let entry = "{\"name\":\"entry\",\"words\":\"Menu\",\"label\":\"id\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("sort", "Sort", "text")},${field("place", "Place", "number")},${field("target", "Leads to", "link")},${field("member", "Whose", "link", ",\"links\":\"member\"")}]}"
+    let deal = "{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},${field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"}]")}]}"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let p = web.trial(site, "/deal?view=all&looks=board", [("deal", "[{\"id\":\"$A\",\"name\":\"Network\",\"stage\":\"meeting\"},{\"id\":\"$B\",\"name\":\"Switches\",\"stage\":\"meeting\"},{\"id\":\"$C\",\"name\":\"Cameras\",\"stage\":\"won\"}]"), ("entry", "[]")], kinds: "[$entry,$deal]", says: [("total", "{\"groups\":[{\"key\":\"meeting\",\"count\":2},{\"key\":\"won\",\"count\":1}],\"rests\":[]}")])
+    p.settles()
+    for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("group"), text: id.clone() }) }
+    p.hits("ArrowDown")
+    p.hits("f")
+    let said = p.sent[p.sent.len() - 1].clone()
+    assert said.contains(A) && said.contains(B) && !said.contains(C)
+}
+
 test "a choice is found by its name in either language" {
     let p = a_list("/deal?view=all")
     p.types("Search", "vunnen")
     assert p.shows("Network")
     p.types("Search", "won")
     assert p.shows("Network")
+}
+
+test "of all letters only F means everybody that is picked, and every other one still means the row" {
+    let kind = "{\"name\":\"assignment\",\"words\":\"Assignments\",\"single\":\"Assignment\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},${field("until", "Until", "date")},${field("runs_on", "Runs on", "flag")}]}"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let p = web.trial(site, "/assignment?view=all", [("assignment", "[{\"id\":\"$A\",\"name\":\"Network\",\"until\":null,\"runs_on\":null},{\"id\":\"$B\",\"name\":\"Switches\",\"until\":\"2027-01-31\",\"runs_on\":null}]")], kinds: "[$kind]", says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
+    for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "0 $A" })
+    p.hits("r")
+    let said = p.sent[p.sent.len() - 1].clone()
+    assert said.contains("\"runs_on\":true") && said.contains(A) && !said.contains(B)
 }
