@@ -101,11 +101,16 @@ test "whoever has kept no list of people yet is told so where one would be picke
 
 test "nobody is offered to put more people on a mailing list than a mailing can go to" {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
-    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")},${field("title", "Title", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]},{\"name\":\"view\",\"words\":\"Views\",\"single\":\"View\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}]"
+    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")},${field("title", "Title", "text")},${field("since", "Since", "date")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]},{\"name\":\"view\",\"words\":\"Views\",\"single\":\"View\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     for (count, offers) in [(2_000u64, true), (2_001, false)] {
         let p = web.trial(site.clone(), "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"title\":\"Driver\"}]"), ("list", "[{\"id\":\"$K\",\"name\":\"Breakfast\"}]")], kinds: kinds.clone(), says: [("total", "{\"groups\":[{\"count\":$count}],\"rests\":[]}")])
         assert p.shows("Nora Nykund") && p.has_attr("aria-label", "Add all 1 to a mailing list") == offers
+    }
+    // And of a calendar not those whose day is not on it, whom nobody sees there.
+    for (address, offers) in [("/people?view=all", true), ("/people?view=all&by=since&looks=calendar", false)] {
+        let p = web.trial(site.clone(), address, [("person", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"since\":\"2026-12-20\"},{\"id\":\"$B\",\"name\":\"Olle Myr\",\"since\":\"2025-02-03\"}]"), ("list", "[]")], kinds: kinds.clone(), says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
+        assert p.shows("Nora Nykund") && p.shows("Olle Myr") == offers && p.has_attr("aria-label", "Add all 2 to a mailing list") == offers
     }
 }
 
@@ -121,4 +126,11 @@ test "each reason is said that somebody is left out for, and one is taken off a 
     assert full.shows("It is gone, or closed to you.") && !full.shows("A newsletter reaches")
     full.press("Take Nora Nykund off the list")
     assert full.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"$C\"") && one.contains("\"trash\":true") })
+    // Those who were picked before the list went by a view are not said to be on it.
+    for (view, follows) in [("null", "\"$K\""), ("{\"id\":\"$C\",\"name\":\"Umeå\"}", "\"$K\"")] {
+        let by_view = lists_trial("/lists/$K", view, follows, true)
+        by_view.closed.push("audience")
+        by_view.settles()
+        assert by_view.shows("It is gone, or closed to you.") && !by_view.shows("Nora Nykund")
+    }
 }
