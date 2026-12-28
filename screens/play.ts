@@ -767,6 +767,15 @@ const values = async () => {
 /** The list with a hand on it: the row that one points at, rows that are picked, letters for what one does, and what it is filtered by. */
 const lists = async () => {
   const page = await opens('/customers'), row = (n: number) => page.locator('[role=row][tabindex]').nth(n), picked = async () => ((await page.locator('[role=toolbar]').allInnerTexts())[0] ?? '').split('\n')[0]
+  await tells(page, 'the keys of the list from the menu', async () => {
+    const link = page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Companies', exact: true })
+    const before = page.url()
+    await link.press('m')
+    await page.waitForURL((url) => url.searchParams.get('only')?.includes('"owner","is":"me"') ?? false)
+    await link.press('m')
+    await page.waitForURL(before)
+    is('M brings Mine and M again returns to the same list', page.url() === before)
+  })
   await tells(page, 'the list by hand', async () => {
     is('customers stand under headings, each with how many they are and no more', /^Our turn\s*\d+\s*$/.test((await page.locator('[role=row] h2').first().locator('..').innerText()).replace(/\n/g, ' ')))
     // By what they are, since another part of this writes to the first one at the same time, which moves it.
