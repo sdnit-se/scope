@@ -32,8 +32,8 @@ impl web.Page<ListAt, ListSaid> for Shapes {
         let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
         d.find(mut s.off, scope.Find { trashed: true, ..ask.clone() })
         if s.field_at(at.open).is_none() {
-            d.find(mut s.one, scope.Find { kind: "kind", limit: .Some(1), fits: .Some(web.is("id", id)) })
-            if s.one.len() == 0 && s.one.state() is .Here { d.find(mut s.gone, scope.Find { kind: "kind", limit: .Some(1), trashed: true, fits: .Some(web.is("id", id)) }) }
+            d.find(mut s.one, web.only("kind", id))
+            if s.one.len() == 0 && s.one.state() is .Here { d.find(mut s.gone, scope.Find { trashed: true, ..web.only("kind", id) }) }
         }
         // How many records have something in it. One field is asked for its choices too. The server counts nothing in one that is off, which nobody sees.
         if s.field_at(at.open) is .Some((f, is_off)) { if is_off { s.uses = web.Learnt.none() } else if !f.is_scopes() { d.asks(mut s.uses, "uses", scope.shape.Uses { kind: web.or_empty(f.kind), field: f.name.clone() }) } } else if s.one.at(at.open) is .Some(k) { let name = text_in(k, "name"); d.asks(mut s.uses, "uses", scope.shape.Uses { kind: name }) }
@@ -263,10 +263,10 @@ fn listed_choices(mut v: web.View, id: str, all: Vec<scope.Choice>, was: std.jso
             if !it.let_go.is_empty() { let names = std.text.join(it.let_go, ", "); v.el("p", part.PROSE, []) { v => v.say(t"Hidden choices – $names") } }
             if !same && it.new.is_empty() && it.renamed.is_empty() && it.let_go.is_empty() { v.el("p", part.PROSE, []) { v => v.say(t"Order changed") } }
         }
-        part.bar(mut v) { v =>
-            part.button(mut v, t"Cancel", draft.set(.None).and(web.shuts()), kind: .Bare)
+        part.buttons(mut v) { v =>
             if moved { part.button(mut v, t"Apply to current choices", draft.set(.Some(Listing { text: mine.text.clone(), was: was.clone() }))) }
             part.button(mut v, t"Save", saves.clone(), kind: .Main, off: same || moved)
+            part.button(mut v, t"Cancel", draft.set(.None).and(web.shuts()), kind: .Bare)
         }
     } }
 }

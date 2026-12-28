@@ -22,7 +22,7 @@ The first line of each file says what is in it: `head -1 screens/page/*.blood`.
 
 ## Your first change
 
-1. `./start company -- screens/dev.ts` stands with an invented company behind it, and says where. What you change is there in two seconds, with the state as it was.
+1. `./start company -- screens/dev.ts` stands with an invented company behind it, and says where. What you change is there in four to ten seconds, the longer the more places use it, with the state as it was.
 2. Look at `/parts` before you make something. Each thing is made once.
 3. Write a test beside it, as in `page/customers_tests.blood`, and run it with `screens/try page/customers_tests.blood -k note`.
 4. `screens/try` is all tests, and `screens/hand/press` twenty seconds of the hand.
@@ -37,7 +37,9 @@ The first line of each file says what is in it: `head -1 screens/page/*.blood`.
 | what a list of a kind shows when nobody has said anything | `USUAL` in `page/list.blood` |
 | what a list asks for, its headings and its order | `page/list.blood` |
 | how a list looks and what it hears | `page/listed.blood`, and its rows `part/table.blood` |
-| filters, saved lists, figures below columns, a file of a list | `page/rules.blood`, `page/saved.blood`, `page/sums.blood`, `page/export.blood` |
+| the head of a list: tabs, whose, search, what is offered | `page/list_head.blood` |
+| what is picked, and how it is copied | `page/picked.blood` |
+| filters, saved lists, figures below columns, a file of a list | `page/filtered.blood` and `page/rules.blood`, `page/saved.blood`, `page/sums.blood`, `page/export.blood` |
 | a board, a calendar | `page/board.blood` and `part/board.blood`, `page/days.blood` |
 | the page of a record | `page/record.blood`. What has happened: `page/told.blood`. What stands at its side: `page/sides.blood`. How a company has laid it out: `page/arranged.blood` |
 | what somebody is asked for when they make something new | `part/newly.blood` |
@@ -66,8 +68,8 @@ The first line of each file says what is in it: `head -1 screens/page/*.blood`.
 |---|---|
 | `screens/try` | what the compiler says and all tests, in some 15 seconds. `screens/try web` is the framework alone, `screens/try page/customers_tests.blood -k note` one test |
 | `screens/hand/press` | twenty seconds of a hand that presses at random, from another number each time. `300` for so many seconds, `again 4711` for one that broke |
-| `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in two seconds, with the state as it was |
-| `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
+| `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in four to ten seconds, nearly all of them the compiler's, with the state as it was |
+| `screens/make` | what people get, in `dist/`, and with `quick` in some ten seconds after a change, and larger |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `screens/play` | builds the release, makes a fresh company with the books filled in, and plays through all the screens with axe. It takes its own ports and leaves an open company alone |
 

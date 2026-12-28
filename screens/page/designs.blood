@@ -47,7 +47,7 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
         match what {
             .Filter(words) => at.words = words.clone(),
             .New => {
-                d.change([web.make("design", new, [web.put("name", "New design"), web.put("content", std.json.decode<std.json.Value>(scope.designer.BLANK) ?? .Null)])], t"There is a new design.")
+                d.change([web.make("design", new, [web.put("name", "New design"), web.put("content", std.json.decode<std.json.Value>(scope.designer.BLANK) ?? .Null)])], t"Design created.")
                 d.go(web.to("designer", LetterAt { open: "$new", what: "design" }))
             },
             .Letter { design } => {
@@ -61,10 +61,10 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
                     puts.push(web.put("design", scope.Id.parse(one.id) ?? return))
                 }
                 puts.push(web.put("content", std.json.decode<std.json.Value>("{\"subject\":\"\",\"preheader\":\"\",\"sections\":$sections}") ?? .Null))
-                d.change([web.make("draft", new, puts)], t"There is a new letter.")
+                d.change([web.make("draft", new, puts)], t"Letter created.")
                 d.go(web.to("designer", LetterAt { open: "$new" }))
             },
-            .Copy { design } => { if s.designs.at(design) is .Some(one) { d.change([web.make("design", new, [web.put("name", "Copy of ${part.text_in(one, "name")}"), web.put("content", std.json.decode<std.json.Value>(one.field("content")) ?? .Null)])], t"This is a copy of ${part.text_in(one, "name")}.") } },
+            .Copy { design } => { if s.designs.at(design) is .Some(one) { d.change([web.make("design", new, [web.put("name", "Copy of ${part.text_in(one, "name")}"), web.put("content", std.json.decode<std.json.Value>(one.field("content")) ?? .Null)])], t"Copied ${part.text_in(one, "name")}.") } },
             .Theirs => { s.dirty = false; s.moved = false; s.sorry = ""; s.before = []; d.touched(["brand"]) },
             .Undo => { let was = s.before.pop() catch { NotFound => return }; s.key = ""; s.kit = was; s.saves(mut d) },
             .Brand(said) => {
@@ -180,7 +180,7 @@ fn Designs.cards(s: Designs, mut v: web.View, words: str) {
     let ready = follows.is_some() || !(v.answer<scope.Total, FormCounts>("total", count) is .Waits)
     let writes = v.kind("draft") is .Some(k) && k.may.contains("make")
     v.el("div", DESIGN_CARDS, [.Key("cards"), .Scroll { list: "designs", words: words.clone() }]) { v => v.el("div", DESIGN_CARDS_IN, [.Attr("style", "--tracks:repeat(auto-fill,minmax(min(100%,340px),1fr))")]) { v =>
-        part.stands(mut v, if ready { s.designs.state() } else { .Waits }, s.shown.rows.len(), if words.is_empty() { t"There is no design yet. Make one, or write a letter and make a design of it." } else { t"Nothing here fits." })
+        part.stands(mut v, if ready { s.designs.state() } else { .Waits }, s.shown.rows.len(), if words.is_empty() { t"No designs yet" } else { t"Nothing here fits." })
         // Those that are used most come first, and among those that are used alike the order is that of their names.
         let order: Vec<(u64, u64)> = []
         if ready { for i in s.shown.rows {
@@ -197,11 +197,11 @@ fn Designs.cards(s: Designs, mut v: web.View, words: str) {
                 v.el("div", DESIGN_FOOT, []) { v =>
                     v.el("div", DESIGN_NAMES, []) { v =>
                         v.el("h2", part.STRONG, []) { v => v.text(name) }
-                        v.el("span", part.QUIET, []) { v => if count == 0 { v.say(t"No letter follows it") } else { v.say(t"$count [letter follows|letters follow] it") } }
+                        v.el("span", part.QUIET, []) { v => if count == 0 { v.say(t"Not used") } else { v.say(t"Used by $count [letter|letters]") } }
                     }
                     if writes { part.button(mut v, t"Write a letter", web.say(DesignsSaid.Letter { design: id.clone() }), sign: .Note) }
                     part.menu(mut v, "design $id", t"More", [
-                        part.Item { words: t"Change the design", act: web.go(to), sign: .Right },
+                        part.Item { words: t"Edit design", act: web.go(to), sign: .Right },
                         part.Item { words: t"Make a copy", act: web.say(DesignsSaid.Copy { design: id.clone() }), sign: .Copy },
                         part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "design", ids: [id.clone()] }), sign: .Trash, bad: true, apart: true },
                     ])
@@ -212,8 +212,8 @@ fn Designs.cards(s: Designs, mut v: web.View, words: str) {
 }
 
 fn Designs.brand(s: Designs, at: DesignsAt, mut v: web.View) {
-    if s.moved { tells(mut v, t"Somebody has changed the brand since you opened it, so what you change here is not saved.") { v => part.button(mut v, t"Show theirs", web.say(DesignsSaid.Theirs), kind: .Main) } }
-    else if !s.sorry.is_empty() { tells(mut v, t"This was not saved: ${v.tongue.word(s.sorry)}") { v => part.button(mut v, t"Undo", web.say(DesignsSaid.Undo)) } }
+    if s.moved { tells(mut v, t"Somebody else changed the brand. Your changes aren't saved.") { v => part.button(mut v, t"Show theirs", web.say(DesignsSaid.Theirs), kind: .Main) } }
+    else if !s.sorry.is_empty() { tells(mut v, t"Couldn't save: ${v.tongue.word(s.sorry)}") { v => part.button(mut v, t"Undo", web.say(DesignsSaid.Undo)) } }
     v.el("div", BENCH, [.Key("brand")]) { v =>
         if s.kit.is_empty() { v.el("div", STAGE, []) { v => part.empty(mut v, t"Fetching ...") }; return }
         // On a phone the page is what one changes, and the look of it is one press away.
@@ -221,8 +221,8 @@ fn Designs.brand(s: Designs, at: DesignsAt, mut v: web.View) {
             let here = if s.designs.at(at.seen) is .Some(_) { at.seen.clone() } else if s.designs.len() > 0 { "${s.designs.row(0).id}" } else { "" }
             if s.designs.len() > 1 { v.el("div", web.PLAIN, []) { v => part.tabs(mut v, t"Seen in", [part.Tab { words: t"${part.text_in(s.designs.row(i), "name")}", to: web.to("designs", DesignsAt { seen: "${s.designs.row(i).id}", ..at.clone() }), on: "${s.designs.row(i).id}" == here } for i in 0..std.num.min(s.designs.len(), 4)]) } }
             let ask = if s.designs.at(here) is .Some(one) { drawn_design(one, s.kit) } else { letter.Letter.read(true, scope.designer.BLANK, "").shown().asked(s.kit, scope.designer.Values.sample(), false, false) }
-            sheet(mut v, ask, 640, t"How letters look with this")
+            sheet(mut v, ask, 640, t"Preview")
         } }
-        v.el("aside", part.PANEL, [.Label(t"Brand"), .IsIf("reading", v.narrow)]) { v => for group in letter.brand_dials() { group_of(mut v, group, "brand", "brand", letter.Bag.read(s.kit), [], brand_said) } }
+        v.el("aside", part.PANEL, [.Label(t"Brand"), .IsIf("reading", v.narrow)]) { v => for group in letter.brand_dials() { group_of(mut v, group, "brand", "brand", letter.Bag.read(s.kit), [], brand_said, .None) } }
     }
 }
