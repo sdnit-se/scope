@@ -3,12 +3,12 @@ namespace page
 
 @derive(std.Json)
 pub struct Ways_ {
-    me: web.Learnt<scope.signin.Profile> = web.Learnt.none(), all: web.Learnt<scope.signin.Ways> = web.Learnt.none(), domains: web.Asked<Domain_> = web.Asked.none(),
+    me: web.Learnt<scope.signin.Profile> = web.Learnt.none(), all: web.Learnt<scope.signin.Ways> = web.Learnt.none(), domains: web.Asked<Domain> = web.Asked.none(),
     /// The secret that a phone is being given, and why a code was not taken.
     new: Option<scope.signin.NewSecond> = .None, sorry: str = "",
 }
 @derive(std.Json, web.Row)
-pub struct Domain_ { pub id: scope.Id, pub name: Option<str>, pub proven_at: Option<str> }
+pub struct Domain { pub id: scope.Id, pub name: Option<str>, pub proven_at: Option<str> }
 fn opens_door(said: part.Entry) -> web.Act { web.does(part.Do.Entry { said: said.clone() }) }
 
 fn Ways_.asks(mut w: Ways_, at: SettingsAt, mut d: web.Data) {
@@ -140,13 +140,13 @@ fn lost_phone(mut v: web.View, s: Staff, r: web.Record, who: str) {
         let (code, made) = (v.own("code", ""), v.own("made", ""))
         if !made.now.is_empty() && s.recovered {
             v.says("p", part.PROSE, t"Read once to $who. Expires in one hour.")
-            to_copy(mut v, t"Copy code", part.recovery_of(made.now))
+            to_copy(mut v, t"Copy code", part.in_fours(made.now))
             return
         }
         v.says("p", part.PROSE, t"Verify ${who}’s identity. This code bypasses two-factor authentication and ends all sessions.")
         v.el("div", WHOS, []) { v =>
             part.field(mut v, t"Your authenticator code", code.now, code.set(web.TYPED), wrong: !s.sorry.is_empty())
-            part.button(mut v, t"Make a code", web.chance(made.set(web.TYPED).and(opens_door(.Recover { member: r.id.clone(), code: code.now.clone(), chance: web.TYPED }))).and(code.set("")), off: digits(code.now).len() != 6)
+            part.button(mut v, t"Make a code", web.code(web.digest(web.TYPED, made.set(web.TYPED).and(opens_door(.Recover { member: r.id.clone(), code: code.now.clone(), hash: web.HASHED })), code.set(code.now.clone()))).and(code.set("")), off: digits(code.now).len() != 6)
         }
         part.sorry(mut v, s.sorry)
     }

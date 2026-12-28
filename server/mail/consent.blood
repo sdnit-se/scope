@@ -1,0 +1,166 @@
+/// Company permission and a colleague's own choice are independent. Changing either
+/// invalidates an outstanding read, including a round already speaking to Google.
+namespace scope.mail
+
+priv const PASSIVE: str = "Only the caller's own connected account and the mail they may keep on a customer."
+priv const MY_MAIL: str = "Connect your own Gmail for reading first."
+priv const AUTOMATIC: str = "mail.automatic"
+
+priv fn automatic(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
+    b.setting(AUTOMATIC, "Allow colleagues to keep customer mail automatically", .Flag)
+    b.rule("owner-allows-mail", ["setting"], [], allowed, checks: true)?
+    b.rule("no-mail-after-disconnecting", ["connection"], ["ended_at", "over_at", "account"], disconnected)?
+    b.rule("no-mail-after-address-change", ["member"], ["email"], address_changed)?
+    b.rule("mail-edited-by-hand", ["note"], ["heading", "body", "blocks", "sort", "happened"], edited_mail)?
+    b.rule("mail-with-a-file", ["file"], ["on"], added_file)?
+    b.works_out("mail_reading", "choice TEXT NOT NULL, account TEXT NOT NULL, since TEXT, place TEXT, watched TEXT, busy TEXT, asked TEXT, failed INTEGER", "A colleague's consent and the position in their own Gmail")
+    b.works_out("mail_sources", "members TEXT NOT NULL, deliveries TEXT NOT NULL, related TEXT NOT NULL", "Who kept this note automatically, until it is kept by hand")
+    b.more("note")
+    b.field("automatic", "Kept by itself", .Flag, formula: "EXISTS(SELECT 1 FROM mail_sources s WHERE s.id = t.id)", reads: "message_id mail_sources.*")
+    b.reads("mail.keeping", "Whether customer mail can be kept and which conversations you kept.", list_kept, open: .Granted, knows: PASSIVE)?
+    b.asks("mail.automatic", "Start or stop keeping mail with customers from your own Gmail.", choose, position, chosen, keeps: true, open: .Granted, knows: PASSIVE, untried: MY_MAIL)?
+    b.writes("mail.remove", "Make one conversation private, or withdraw all your own automatic copies.", remove_auto, open: .Granted, knows: PASSIVE, untried: "Choose an automatically kept conversation or all contributions.")?
+    b.writes("mail.restore", "Undo an automatic mail removal while it waits.", restore_auto, open: .Granted, knows: PASSIVE, untried: "It needs a pending withdrawal.")?
+    b.writes("mail.withdraw", "Withdraw only the automatic copies that were asked for.", withdraw, open: .Inside)?
+    for does in ["mail.keeping", "mail.automatic", "mail.remove", "mail.restore", "mail.month", "mail.import"] {
+        b.right("seller", does, "do")
+    }
+}
+
+pub fn permitted() -> bool needs { scope.Records } fails { scope.Refusal } {
+    scope.setting_or(AUTOMATIC, false)?
+}
+
+priv fn allowed(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for line in lines {
+        if line.before("name").lower() != AUTOMATIC && line.value("name").lower() != AUTOMATIC {
+            let at: Vec<scope.One> = scope.known_unseen("Only the name of the switch.", sql"SELECT id FROM setting_all WHERE id = ${line.record} AND lower(name) = $AUTOMATIC")?
+            if at.is_empty() { continue }
+        }
+        if line.is_new() && line.value("value").is_empty() { continue }
+        let by = scope.Records.by()
+        if !by.roles.contains("owner") || by.narrow.is_some() {
+            fail scope.Refusal.new(.Forbidden, "Only an owner may allow automatic mail.")
+        }
+        if !permitted()? {
+            let all: Vec<ReadKey> = scope.known(sql"SELECT id AS nr FROM mail_reading")?
+            for one in all { stop_reading(one.nr)? }
+        }
+    }
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct ReadKey { nr: i64 }
+
+priv fn disconnected(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let ended = [line.record for line in lines if !line.value("ended_at").is_empty() || !line.value("over_at").is_empty()
+        || !line.is_new() && line.touched("account") && line.before("account") != line.value("account")]
+    if ended.is_empty() { return }
+    let all: Vec<ReadKey> = scope.known(sql"SELECT id AS nr FROM mail_reading WHERE id IN ${scope.these(ended)}")?
+    for one in all { stop_reading(one.nr)? }
+}
+
+priv fn address_changed(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let ids = [line.record for line in lines if !line.is_new() && line.touched("email") && line.before("email") != line.value("email")]
+    if ids.is_empty() { return }
+    let all: Vec<ReadKey> = scope.known(sql"""
+        SELECT r.id AS nr FROM mail_reading r JOIN connection c ON c.id = r.id WHERE c.member IN ${scope.these(ids)}
+        """)?
+    for one in all { stop_reading(one.nr)? }
+}
+
+pub fn stop_reading(nr: i64) needs { scope.Records } fails { scope.Refusal } {
+    scope.sorting.resume_sorting(nr)?
+    scope.Records.keep("mail_reading", ["id"], [[sql.int(nr)]])?
+    scope.Records.table_changed("mail_reading")?
+}
+
+@derive(std.Json, scope.Row)
+pub struct Reader {
+    pub id: scope.Id, pub nr: i64, pub choice: str, pub member: scope.Id, pub zone: str, pub account: str, pub since: str, pub place: str,
+    pub watched: str, pub busy: str, pub asked: str, pub failed: u64,
+}
+
+pub fn readers(which: sql.Query) -> Vec<Reader> needs { scope.Records } fails { scope.Refusal } {
+    scope.known_unseen(PASSIVE, sql"""
+        SELECT c.id, c.id AS nr, r.choice, c.member, ${sql.frag(scope.ZONE)} AS zone, c.account, r.since, r.place, r.watched, r.busy, r.asked, r.failed
+        FROM mail_reading r JOIN connection c ON c.id = r.id JOIN member m ON m.id = c.member
+        WHERE c.purpose = 'read' AND c.over_at IS NULL AND c.ended_at IS NULL AND c.account = m.email AND c.account = r.account
+          AND m.left_at IS NULL AND ($which)
+        """)?
+}
+
+/// Whether new mail is read there: from a known position, and not given up after too many failures.
+pub fn Reader.reads(r: Reader) -> bool { !r.place.is_empty() && r.failed < scope.sorting.MOST_FAILURES }
+
+pub fn Reader.save(r: Reader) needs { scope.Records } fails { scope.Refusal } {
+    scope.Records.keep("mail_reading", ["id", "choice", "account", "since", "place", "watched", "busy", "asked", "failed"], [[
+        sql.int(r.nr), sql.text(r.choice), sql.text(r.account), sql.text(r.since), sql.text(r.place), sql.text(r.watched), sql.text(r.busy), sql.text(r.asked), sql.int(r.failed.to_i64()),
+    ]])?
+}
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Automatic { pub on: bool, pub connection: scope.Id }
+
+@derive(std.Json)
+priv struct Starting { way: scope.gmail.Way, reader: Reader }
+
+@derive(std.Json)
+priv struct Here { @std.Json(rename: "historyId") place: str }
+
+/// Reserving this choice before asking Google lets a concurrent Stop win.
+/// There is no reading until we know the position where the colleague said yes.
+priv fn choose(ask: Automatic) -> Option<Starting> needs { scope.Records } fails { scope.Refusal } {
+    let member = scope.Records.by().member ?? fail scope.Refusal.new(.Forbidden, MY_MAIL)
+    let id = ask.connection
+    let mine: Vec<ReadKey> = scope.known_unseen(PASSIVE, sql"SELECT id AS nr FROM connection WHERE id = $id AND member = $member AND purpose = 'read'")?
+    let .Some(one) = mine.get_view(0) else { fail scope.Refusal.new(.Forbidden, MY_MAIL) }
+    if !ask.on { stop_reading(one.nr)?; return .None }
+    if !permitted()? || !scope.Records.may("mail.log") || !can_keep(member)? {
+        fail scope.Refusal.new(.Forbidden, "You cannot keep customer mail automatically.")
+    }
+    let way = scope.gmail.way("read")?
+    if way.connection != id { fail scope.Refusal.new(.Forbidden, MY_MAIL) }
+    if readers(sql"c.id = $id")?.any({ r => r.reads() }) { return .None }
+    let now = scope.moment()
+    let r = Reader { id, nr: one.nr, choice: "${scope.Records.fresh()?}", member, zone: scope.Records.by().zone.clone(), account: way.account.clone(), since: now.clone(), place: "", watched: "", busy: "", asked: "", failed: 0 }
+    r.save()?
+    scope.Records.table_changed("mail_reading")?
+    .Some(Starting { way, reader: r })
+}
+
+priv fn position(start: Option<Starting>) -> str needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let .Some(s) = start else { return "" }
+    scope.gmail.opened(s.way)?.get<Here>("profile")?.place
+}
+
+priv fn chosen(start: Option<Starting>, place: str) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let .Some(s) = start else { return scope.Nothing {} }
+    if place.is_empty() || !s.reader.current()? { fail scope.Refusal.new(.Invalid, "Automatic mail has not started.") }
+    let ready = Reader { place: place.clone(), busy: "", ..s.reader.clone() }
+    ready.save()?
+    scope.Records.table_changed("mail_reading")?
+    scope.sorting.look_later(ready.id)?
+    scope.Nothing {}
+}
+
+pub fn can_keep(member: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    if !scope.Records.may_for(member, "mail.log") || !scope.Records.may_for(member, "mail.automatic") { return false }
+    let roles: Vec<Named> = scope.known_unseen(PASSIVE, sql"SELECT role AS name FROM holds WHERE member = $member")?
+    let by = scope.Actor { member: .Some(member), roles: [r.name.clone() for r in roles], narrow: if scope.Records.by().member == .Some(member) { scope.Records.by().narrow.clone() } else { .None }, ..scope.Actor.nobody("keeping customer mail") }
+    let sights = scope.Records.sights(by)?
+    for (kind, fields) in [("person", "email more_emails company"), ("company", "name"), ("note", "body heading happened sort sender direction message_id mailed_at thread_id"), ("about", "item target")] {
+        let .Some(s) = sights.find({ one => one.kind == kind }) else { return false }
+        if !scope.words_of(fields).all({ f => s.sees.contains(f) }) { return false }
+        if kind is "note" | "about" && !s.may.contains("make") { return false }
+        if kind is "person" | "company" && !s.may.contains("change") { return false }
+    }
+    true
+}
+
+pub fn Reader.current(r: Reader) -> bool needs { scope.Records } fails { scope.Refusal } {
+    if !permitted()? { return false }
+    let now = readers(sql"c.id = ${r.id}")?
+    now.any({ one => one.choice == r.choice && one.account == r.account && one.busy == r.busy && one.place == r.place }) && can_keep(r.member)?
+}

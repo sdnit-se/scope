@@ -53,9 +53,9 @@ pub fn to_send(here: Vec<str>, there: Vec<Lies>, today: i64) -> Vec<str> {
     [one.clone() for one in here if today - (since.get(one) ?? 0) > AGAIN + (std.hash.fnv1a(one) % 7).to_i64()]
 }
 
-priv fn asked_there(it: Abroad, method: str, more: str, body: Vec<u8>) -> host.Response needs { host.Web } fails { host.Refused } {
+priv fn asked_there(it: Abroad, method: str, more: str, body: Vec<u8>) -> host.Response needs { host.Web, host.Crypto } fails { host.Refused } {
     let url = "${it.bucket}/$more"
-    let head = amazon.signed(method, url, [], body, it.zone, "s3", it.key) ?? fail host.Refused { why: .Wrong, said: "ABROAD is no address of a bucket" }
+    let head = amazon.signed(method, url, [], body, it.zone, "s3", it.key, { text => host.Crypto.digest(.Sha256, text) }, { word, text => host.Crypto.hmac(.Sha256, word, text) }) ?? fail host.Refused { why: .Wrong, said: "ABROAD is no address of a bucket" }
     asks(method, url, head, body)?
 }
 
@@ -80,7 +80,7 @@ priv fn sent_abroad(it: Abroad, copy: str, now: i64) -> u64 needs { host.Web, ho
     let files = to_send(["files/$one" for one in keys("r2://FILES/")?], there, now / DAY)
     for i in 0..std.num.min(files.len(), AT_ONCE) {
         let bytes = asks("GET", "r2://FILES/${files[i][6..]}", [], [])?.body
-        let _ = asked_there(it, "PUT", "$folder${files[i]}", sealed_bytes(files[i], bytes))?
+        let _ = asked_there(it, "PUT", "$folder${files[i]}", sealed_bytes(files[i], bytes)?)?
     }
     files.len() - std.num.min(files.len(), AT_ONCE)
 }

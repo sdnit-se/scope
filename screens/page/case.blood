@@ -5,7 +5,7 @@ const CASE_DOES: web.Look = web.look("case-does", [.Row(.S4), .Wrap, .Keep, .AtM
 /// What is asked of a case that is closed, in the place of the next step: to erase it or keep it for a reason, to say when it was closed, or nothing, and then until when it is kept.
 fn case_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     let (is, until, may) = (text_in(r, "keeping"), web.day(text_in(r, "kept_until")), k.may.contains("change"))
-    if is == "held" { v.el("div", web.PLAIN, [.Key("case")]) { v => held_by(mut v, s) } } else { v.el("div", CASE_STEP, [.Key("case"), .Role("group"), .Label(t"Retention")]) { v =>
+    if is == "held" { v.el("div", web.PLAIN, [.Key("case")]) { v => held(mut v, s, r) } } else { v.el("div", CASE_STEP, [.Key("case"), .Role("group"), .Label(t"Retention")]) { v =>
         part.sign(mut v, if is is "over" | "check" { .Warning } else { .Lock })
         v.el("div", NEXT_WORDS, []) { v => match is {
             "over" => { v.el("span", part.STRONG, []) { v => if until is .Some(day) { v.say(t"Retention ended $day") } else { v.say(t"Retention ended") } } },
@@ -25,6 +25,19 @@ fn case_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         }
     } }
     if r.field("stage") == "\"hired\"" { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Share only terms and first day with HR.") } }
+}
+/// When it is looked at again: a sign until there is a day, and the day after that.
+fn next_review(mut v: web.View, k: scope.Kind, r: web.Record) {
+    let .Some(f) = part.field_of(v, "application", "review") else { return }
+    if r.raw == "{}" || is_over(r) { return }
+    let when = web.moment(text_in(r, "review"))
+    // Whoever may not set the day still sees it.
+    if !f.sets || !k.may.contains("change") {
+        if when is .Some(at) { let (day, _) = v.tongue.clock(at); v.el("span", PLACED, [.Key("review"), .Attr("title", v.tongue.says(t"Next review"))]) { v => v.say(t"$day") } }
+        return
+    }
+    let words = if when is .Some(at) { let (day, _) = v.tongue.clock(at); t"$day" } else { t"Next review" }
+    part.actions(mut v, "review", [part.Item { words, act: web.nothing(), sign: .Date, body: .Value { field: f, now: r.field("review"), writes: web.writes("application", r.id, "review", r.field("review"), v.tongue.says(t"Next review saved.")) } }], when.is_none())
 }
 /// Where there is no room beside the sentence, what can be done stands below it.
 const CASE_STEP: web.Look = web.look("case-step", [.Row(.S4), .Keep, .LowAtLeast(.Button), .Wrap])
@@ -64,46 +77,73 @@ fn writes_there(mut v: web.View, w: Way) -> bool {
 }
 
 const SAID_THERE: web.Look = web.look("said-there", [.Stack(.S1), .Keep])
-/// What somebody filled in on the website. Only those who may read confidential notes are told.
-fn written_there(mut v: web.View, s: Open) {
+/// What somebody filled in on the website, the letter first, since that is what is read. What the page says already is not said again, and the rest is a line each. Only
+/// those who may read confidential notes are told.
+fn written_there(mut v: web.View, s: Open, r: web.Record) {
     let .Some(all) = s.answers.now else { return }
     let .Some(it) = all.answers else { return }
+    let form = web.or_empty(it.form)
+    let (letters, lines): (Vec<(str, str)>, Vec<(str, str)>) = ([], [])
+    let known = [part.applicant_name(r), form.clone(), if r.field("person") == "null" && part.unknown(text_in(r, "name")) is .Some(one) { one.email.clone() } else { "" }]
+    if it.said is .Object { keys, values } { for i in 0..keys.len() {
+        let (key, text) = (keys.get(i).clone(), (if values.get(i) is .Str { value } { value.clone() } else { std.json.encode(values.get(i)) }).trim().clone())
+        if text.is_empty() || text == "null" || known.any({ one => one.lower() == text.lower() }) || part_of_name(key, text, known[0]) { continue }
+        if key.lower() is "message" | "motivation" | "letter" || text.contains("\n") || text.char_count() > 80 { letters.push((key, text)) } else { lines.push((key, text)) }
+    } }
+    // The longest is the letter, whatever the website calls it.
+    letters.sort_by { a, b => b.1.len().cmp(a.1.len()) }
     v.el("section", SECTION, [.Key("answers"), .Is("over"), .Label(t"What they wrote")]) { v =>
         v.el("div", SECTION_TOP, []) { v =>
             part.sign(mut v, .Lock)
             v.el("h2", web.PLAIN, []) { v => v.say(t"What they wrote") }
-            let form = web.or_empty(it.form)
-            if web.moment(it.received) is .Some(when) { v.el("span", part.QUIET_LINES, []) { v => if form.is_empty() { v.say(t"On the website, $when") } else { v.say(t"On the website, $form, $when") } } }
+            if web.moment(it.received) is .Some(when) { v.el("span", part.QUIET_LINES, []) { v => if form.is_empty() { v.say(t"$when") } else { v.say(t"$form, $when") } } }
         }
-        if it.said is .Object { keys, values } { for i in 0..keys.len() {
-            let text = if values.get(i) is .Str { value } { value.clone() } else { std.json.encode(values.get(i)) }
-            if !text.is_empty() && text != "null" { v.el("div", SAID_THERE, [.Key(keys.get(i).clone())]) { v =>
-                v.el("span", part.QUIET_LINES, []) { v => v.text(keys.get(i)) }
-                v.el("p", part.PROSE, []) { v => v.text(text) }
-            } }
+        for i in 0..letters.len() { v.el("div", SAID_THERE, [.Key(letters[i].0.clone())]) { v =>
+            if i > 0 { v.el("span", part.QUIET_LINES, []) { v => v.text(as_label(letters[i].0)) } }
+            v.el("p", part.PROSE, []) { v => v.text(letters[i].1) }
         } }
-        v.el("p", part.QUIET_LINES, []) { v => v.say(t"The website sends no files.") }
+        for (key, text) in lines { v.el("div", part.FACT, [.Key(key.clone())]) { v =>
+            v.el("span", REACHES_KEY, []) { v => v.text(as_label(key)) }
+            let to = leads_out(key, text)
+            if to.is_empty() { v.el("span", part.PROSE, []) { v => v.text(text) } } else { v.el("a", part.PROSE, [.To(to)]) { v => v.text(text) } }
+        } }
     }
+}
+/// The first or the last name, of somebody whose whole name stands over the page.
+fn part_of_name(key: str, text: str, name: str) -> bool { key.lower() is "firstname" | "lastname" | "name" && " ${name.lower()} ".contains(" ${text.lower()} ") }
+/// The website names its fields in small letters.
+fn as_label(key: str) -> str { if key.is_empty() { return "" }; let one = std.text.decode_char(key, 0).len; "${key[..one].upper()}${key[one..]}" }
+fn leads_out(key: str, text: str) -> str {
+    let low = text.lower()
+    if low.starts_with("https://") { return text.clone() }
+    if key.lower() == "email" && text.contains("@") && !text.contains(" ") { return "mailto:$text" }
+    if key.lower() == "phone" && std.bytes.of_str(text).all({ c => std.text.is_ascii_digit(c) || c is '+' | ' ' | '-' | '(' | ')' }) { "tel:${text.replace(" ", "").replace("-", "").replace("(", "").replace(")", "")}" } else { "" }
 }
 
 /// A confidential note is written where the others stand. It lies in no browser while it is written, since whoever sits there next may not read it: it goes from the field once it is saved, and not before.
-fn writes_sealed(mut v: web.View, s: Open, about: str) {
+/// A confidential note while it is written. The browser never keeps it, so the page holds it for as long as the record is open there, whichever part of that is shown.
+struct Unsealed { text: web.Own<str>, day: web.Own<str>, sent: web.Own<str> }
+fn unsealed(mut v: web.View, about: str) -> Unsealed { Unsealed { text: v.own("sealed $about", ""), day: v.own("sealed day $about", ""), sent: v.own("sealed sent $about", "") } }
+fn writes_sealed(mut v: web.View, s: Open, about: str, note: Unsealed) {
     let .Some(k) = v.kind("sealed") else { return }
     if !k.may.contains("make") { return }
     // Once the note that was sent has come, what it was sent with is gone from here, and what somebody has written behind it meanwhile stays.
-    let (text, day, sent) = (v.own("sealed", ""), v.own("sealed day", ""), v.own("sealed sent", ""))
+    let (text, day, sent) = (note.text.clone(), note.day.clone(), note.sent.clone())
     let (waits, has_come) = (s.sealing.is_some(), !sent.now.is_empty() && s.sealed_it)
     let now: str = if !has_come { text.now.clone() } else if text.now.starts_with(sent.now) { text.now[sent.now.len()..].trim() } else { text.now.clone() }
     let on: str = if has_come { "" } else { day.now.clone() }
     let anew = if has_come { text.set(now.clone()).and(day.set("")).and(sent.set("")) } else { web.nothing() }
     let sends = if now.trim().is_empty() || waits { web.nothing() } else { anew.clone().and(sent.set(now.clone())).and(one(.Seal { text: now.trim(), day: on.clone() })) }
     v.el("div", WRITES, [.Key("seal $about")]) { v =>
-        v.el("p", part.QUIET_LINES, []) { v => v.say(t"Drafts aren't kept") }
-        v.leaf("textarea", part.WRITER, [.Label(t"Write a confidential note"), .Hint(t"Write a confidential note"), .Attr("rows", "2"), .Attr("autocomplete", "off"), .Value(now.clone()), .Type(anew.clone().and(text.set(web.TYPED))), .Keys("Mod+Enter", sends.clone()), .Name("seal")])
-        part.bar(mut v) { v =>
-            part.date(mut v, "sealed when", t"First written", web.day(on), anew.clone().and(day.set(web.TYPED)))
-            part.button(mut v, t"Save", sends, sign: .Lock, off: now.trim().is_empty(), waits: waits)
-        }
+        // At rest it is one line. What it was written and the press that saves it come with the first letter.
+        let begun = !now.trim().is_empty() || waits
+        v.leaf("textarea", part.WRITER, [.Label(t"Write a confidential note"), .Hint(t"Write a confidential note"), .Attr("rows", if begun { "3" } else { "1" }), .Attr("autocomplete", "off"), .Value(now.clone()), .Type(anew.clone().and(text.set(web.TYPED))), .Keys("Mod+Enter", sends.clone()), .Name("seal")])
+        if begun { part.bar(mut v) { v =>
+            part.date(mut v, "sealed when", t"First written", web.day(on), anew.clone().and(day.set(web.TYPED)), web.day(on).is_none())
+            v.el("span", part.QUIET, []) { v => v.say(t"Drafts aren't kept") }
+            v.leaf("span", part.GAP, [])
+            part.button(mut v, t"Save", sends, kind: .Main, sign: .Lock, waits: waits)
+        } }
     }
 }
 
@@ -165,7 +205,8 @@ fn in_the_books(mut v: web.View, r: web.Record) {
             v.el("span", web.PLAIN, []) { v => if web.day(text_in(r, "overdue_since")) is .Some(day) { v.say(t"$it overdue since $day, $n [invoice|invoices]") } else { v.say(t"$it overdue, $n [invoice|invoices]") } }
         } } else if unpaid is .Some(it) { v.el("div", OWES, []) { v => v.say(t"$it unpaid, none overdue") } }
         for name in ["invoiced_this_year", "invoiced_last_year", "brokered_this_year", "brokered_last_year", "brokered_for", "buys", "invoiced_via", "last_invoice", "pays_after"] {
-            let zero = name.starts_with("brokered_") && name != "brokered_for" && sum_in(r, name).is_none()
+            // A year of more credits than invoices is below nothing, and is said.
+            let zero = name == "invoiced_last_year" && (try std.json.decode<scope.Money>(r.field(name))).ok() is .Some(it) && (std.num.parse_f64(std.json.encode(it.amount)) ?? 1.0) == 0.0 || name.starts_with("brokered_") && name != "brokered_for" && sum_in(r, name).is_none()
             if r.field(name) != "null" && r.field(name) != "[]" && !zero { part.told(mut v, "company", name, r) }
         }
         if group is .Some(it) { v.el("p", part.PROSE, [.Key("group")]) { v => v.say(it) } }

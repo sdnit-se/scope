@@ -16,6 +16,20 @@ fn with_saved(address: str, may: str = "\"see\",\"make\",\"change\",\"trash\",\"
 }
 fn last_sent(p: web.Trial) -> str { p.sent[p.sent.len() - 1].clone() }
 
+test "a saved tab says its stage once and Display can bring the column back" {
+    let ask = r#"{"kind":"deal","where":{"all":[{"field":"stage","is":"meeting"},{"field":"name","has":"s"}]}}"#
+    let p = with_saved("/deal?view=$MY_LIST", "\"see\"", ask)
+    assert p.shows("Sales stage: Meeting") && !in_order(p, ["Name: s", "Name", "Sales stage", "Amount"])
+    p.press("Display")
+    p.press("Sales stage")
+    p.shuts()
+    assert p.address().contains("columns=") && in_order(p, ["Name: s", "Name", "Amount", "Sales stage"])
+    p.goes("/deal?view=$MY_LIST&only=%5B%5D")
+    assert in_order(p, ["Name", "Sales stage", "Amount"])
+    let several = with_saved("/deal?view=$MY_LIST", "\"see\"", r#"{"kind":"deal","where":{"field":"stage","is":["meeting","won"]}}"#)
+    assert in_order(several, ["Name", "Sales stage", "Amount"])
+}
+
 test "what a saved list is filtered by stands there, and is saved again only when it is another" {
     let p = with_saved("/deal?view=$MY_LIST")
     assert in_order(p, ["Mine 3", "Säljmöte", "Old ones", "Sales stage: not Won", "Name: s", "Switches"]) && !p.reads().contains("Save")
@@ -90,9 +104,11 @@ test "a stretch of days in which one end is picked anew has two days, and stands
 
 test "changing between Table and List leaves the rows in order" {
     let p = a_list("/deal?view=all&sort=-amount")
+    p.press("Display")
     p.press("List")
     p.settles()
     assert p.address() == "/deal?view=all&sort=-amount&looks=list" && in_order(p, ["Switches", "Network", "Cameras"])
+    p.press("Display")
     p.press("Table")
     p.settles()
     assert p.address() == "/deal?view=all&sort=-amount" && in_order(p, ["Switches", "Network", "Cameras"])
@@ -106,6 +122,7 @@ test "List names the sum beside its group and counts each heading once" {
 
 test "List shows one line, keeps the full columns, and can itself be kept" {
     let p = with_saved("/deal?view=$MY_LIST")
+    p.press("Display")
     p.press("List")
     p.settles()
     assert p.address() == "/deal?view=$MY_LIST&looks=list" && p.shows("Switches")
@@ -114,6 +131,7 @@ test "List shows one line, keeps the full columns, and can itself be kept" {
     assert last_sent(p).contains("\"set\":{\"looks\":\"list\"}") && p.address() == "/deal?view=$MY_LIST"
     p.settles()
     assert !p.has_attr("role", "columnheader") && p.shows("Switches")
+    p.press("Display")
     p.press("Table")
     p.settles()
     assert p.address() == "/deal?view=$MY_LIST&looks=table"
@@ -133,6 +151,7 @@ test "a calendar of today's screens stays one when its filter is saved here" {
     assert sent.contains("\"set\":{\"ask\"") && !sent.contains("\"looks\":") && !sent.contains("\"groups\":")
     p.settles()
     // And a table that is made a board is one, by what it is by.
+    p.press("Display")
     p.press("Board")
     p.press("Save")
     assert last_sent(p).contains("\"set\":{\"looks\":\"board\",\"groups\":{\"by\":\"stage\"}}")
@@ -258,6 +277,12 @@ test "a phone shows view buttons beside Search and keeps the list from Display" 
     assert last_sent(one).contains("\"order\":[\"name\"]")
 }
 
+test "a list beside something open still has its filter" {
+    let p = with_saved("/deal?view=$MY_LIST&open=$A")
+    p.happens(web.Happened { what: "wide", text: "768" })
+    assert p.has_attr("aria-label", "Filter by") && p.has_attr("aria-label", "Display")
+}
+
 test "one's own come first and say so, and in a list that everybody sees they are each one's own" {
     let p = a_list("/customers?view=all")
     p.becomes("company", companies().replace("\"name\":\"Stenvik Energi\",\"customer\":\"current\",\"owner\":{\"id\":\"$A\"", "\"name\":\"Stenvik Energi\",\"customer\":\"current\",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\""))
@@ -295,6 +320,23 @@ test "what is over by now stays so when its first day is picked" {
     p.types("From", "2026-12-01")
     p.keys("From", "Enter")
     assert p.address().contains(web.encoded("\"from\":\"2026-12-01\",\"before\":\"now\"")) && p.shows("Starts: since Tue 1 Dec")
+}
+
+test "adding a column keeps one hidden by the tab and its width and total" {
+    let p = with_saved("/deal?view=$MY_LIST")
+    let ask = r#"{"kind":"deal","where":{"field":"stage","is":"meeting"}}"#
+    let stage = r#"{"field":"stage","width":135,"total":"count"}"#
+    let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}", ask)
+    p.becomes("view", "[${one.replace(r#"{"field":"stage"}"#, stage)}]")
+    p.press("Display")
+    p.press("Closes")
+    p.shuts()
+    let address = p.address()
+    assert in_order(p, ["Name", "Amount", "Closes"]) && !in_order(p, ["Name", "Sales stage", "Amount"])
+    p.press("Save")
+    assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"name\",\"width\":240},$stage,{\"field\":\"amount\",\"width\":120,\"total\":\"sum\"},{\"field\":\"closes\"}]}")
+    p.goes("$address&only=%5B%5D")
+    assert in_order(p, ["Name", "Sales stage", "Amount", "Closes"])
 }
 
 test "a column that the list is grouped by stays in it when another is added" {

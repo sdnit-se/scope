@@ -1204,6 +1204,27 @@ CREATE TABLE mail_mark (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX mail_mark_id ON mail_mark (id);
 
+-- A colleague's consent and the position in their own Gmail.
+CREATE TABLE "mail_reading" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  choice TEXT NOT NULL,
+  account TEXT NOT NULL,
+  since TEXT,
+  place TEXT,
+  watched TEXT,
+  busy TEXT,
+  asked TEXT,
+  failed INTEGER
+) STRICT;
+
+-- Who kept this note automatically, until it is kept by hand.
+CREATE TABLE "mail_sources" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  members TEXT NOT NULL,
+  deliveries TEXT NOT NULL,
+  related TEXT NOT NULL
+) STRICT;
+
 -- When the last letter left, or is about to. One row, beside the setting `mail`.
 CREATE TABLE "mail_turn" (
   id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,

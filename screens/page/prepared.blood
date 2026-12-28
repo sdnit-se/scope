@@ -224,9 +224,9 @@ const SUGGESTED: web.Look = web.look("suggested", [.Stack(.S3), .Keep, .Back(.Po
 fn sign_of_source(c: scope.prepared.Citation) -> part.Sign { if c.kind == "note" { if c.sort == .Some("email") { .Mail } else { sign_of_sort(web.or_empty(c.sort)) } } else if c.kind == "task" { .Tasks } else { .Mail } }
 
 @derive(std.Json)
-struct Sources_ { rows: Vec<Source_> = [] }
+struct Sources { rows: Vec<Source> = [] }
 @derive(std.Json)
-struct Source_ { title: Option<str> = .None, subject: Option<str> = .None, body: Option<str> = .None, made_by: Option<web.Link> = .None, sender_name: Option<str> = .None }
+struct Source { title: Option<str> = .None, subject: Option<str> = .None, body: Option<str> = .None, made_by: Option<web.Link> = .None, sender_name: Option<str> = .None }
 /// Several long ones are more than a window has room for.
 const SOURCES: web.Look = web.look("comes-from-all", [.Stack(.None), .Scrolls, .LowAtMost(.Offers), .Focus([.Ring(.ActInk)])])
 const SOURCE: web.Look = web.look("comes-from", [.Stack(.S3), .Pad(.S5, .S5), .Wide(.Waits), .AtMost(.Whole)])
@@ -235,8 +235,8 @@ fn comes_from(mut v: web.View, s: Open, w: Way, c: scope.prepared.Citation) {
     v.el("div", SOURCE, [.Key("${c.id}")]) { v =>
         let wants: Vec<str> = if c.kind == "message" { ["subject", "body", "sender_name"] } else { ["title", "body", "made_by"] }
         let fields = [one.clone() for one in wants if part.field_of(v, c.kind, one).is_some()]
-        let (waits_, found) = v.looks<scope.Find, Sources_>("find", scope.Find { fields: .Some(fields), ..web.only(c.kind, c.id) })
-        let it: Source_ = if found is .Some(all) && !all.rows.is_empty() { all.rows[0].clone() } else { Source_ {} }
+        let (waits_, found) = v.looks<scope.Find, Sources>("find", scope.Find { fields: .Some(fields), ..web.only(c.kind, c.id) })
+        let it: Source = if found is .Some(all) && !all.rows.is_empty() { all.rows[0].clone() } else { Source {} }
         v.el("div", SHORT_TOP, []) { v =>
             let who = if it.sender_name is .Some(name) { name.clone() } else { web.name_of(it.made_by) }
             if !who.is_empty() { v.texts("span", part.STRONG, who) }
@@ -252,7 +252,7 @@ fn comes_from(mut v: web.View, s: Open, w: Way, c: scope.prepared.Citation) {
             if !waits_ { v.text(after) }
         }
         if c.kind == "note" && w.told.is_empty() && s.is_drawn(w.id, c.id) {
-            v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Show in history", web.shuts().and(web.focus("note ${c.id}")), kind: .Bare) }
+            v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Show in history", web.shuts().and(one(.LeadsTo(.Some(c.id)))).and(web.focus("note ${c.id}")), kind: .Bare) }
         } else { v.el("a", part.STRONG, [.To(part.address_of(c.kind, "${c.id}"))]) { v => v.say(t"Open") } }
     }
 }

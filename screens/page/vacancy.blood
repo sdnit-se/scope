@@ -25,11 +25,11 @@ fn Open.move_applicant(s: Open, id: scope.Id, was: str, drop: str, mut d: web.Da
 }
 
 const BY_STAGE: web.Look = web.look("by-stage", [.Stack(.None), .Keep])
-const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Row), .Keep])
-const EMPTY_STAGES: web.Look = web.look("empty-stages", [.Row(.S5), .Wrap, .Keep, .Pad(.S3, .None)])
-const EMPTY_STAGE: web.Look = web.look("empty-stage", [.Row(.None), .LowAtLeast(.Button), .Ink(.Faint), .Type(.Small), .Keep])
-const APPLICANT_ROW: web.Look = web.look("applicant-row", [.Row(.S2), .LowAtLeast(.Row), .Edge(.Bottom, .Line), .Hover([.Back(.Point)]), .Within([.Back(.Point)])])
-const APPLICANT: web.Look = web.look("applicant", [.Grow, .Row(.S4), .LowAtLeast(.Row)])
+const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Keep])
+const EMPTY_STAGES: web.Look = web.look("empty-stages", [.Row(.S5), .Scrolls, .Keep, .Pad(.S3, .None)])
+const EMPTY_STAGE: web.Look = web.look("empty-stage", [.Row(.None), .LowAtLeast(.Button), .Ink(.Faint), .Type(.Small), .Keep, .OnOneLine])
+const APPLICANT_ROW: web.Look = web.look("applicant-row", [.Row(.S2), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Edge(.Bottom, .Line), .Hover([.Back(.Point)]), .Within([.Back(.Point)])])
+const APPLICANT: web.Look = web.look("applicant", [.Grow, .Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)])])
 const APPLICANT_GRIP: web.Look = web.look("applicant-grip", [.Square(.Button), .Row(.None), .Centered, .Round(.Corner), .Hand, .StillUnderFinger, .NoMarking, .Ink(.Faint), .Hover([.Back(.Press)])])
 const WHEN_DUE: web.Look = web.look("when-due", [.Grid(.S4), .Keep, .Ink(.Soft), .Type(.Small)])
 const STAGE_WORDS: web.Look = web.look("stage-words", [.OneLine])
@@ -78,8 +78,8 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
             empty = []
             v.el("section", BY_STAGE, [.Key("stage $key"), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
                 v.el("div", STAGE_HEAD, []) { v =>
-                    v.el("h3", web.PLAIN, []) { v => v.text(label) }
-                    v.el("span", part.FAINT, []) { v => v.say(t"${rows.len()}") }
+                    v.el("h3", web.PLAIN, []) { v => if stage is .Some(f) && !key.is_empty() { part.shows(mut v, f, std.json.encode(key)) } else { v.text(label) } }
+                    v.says("span", part.FAINT, t"${rows.len()}")
                 }
                 for i in rows {
                     let r = side.rows.row(i)
@@ -91,7 +91,8 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
                         if drag { v.el("button", APPLICANT_GRIP, [.Attr("type", "button"), .Attr("data-grip", ""), .Name("move ${r.id}"), .Label(t"Move $name")]) { v => part.sign(mut v, .Grip, same: true) } }
                         v.el("a", APPLICANT, [.To(part.address_of("application", r.id))]) { v => part.applicant(mut v, r) }
                         applicant_dates(mut v, r, since, wide)
-                        take_off(mut v, side, k, r, name)
+                        let items = behind_it(v, side, k, r)
+                        if !items.is_empty() { part.menu(mut v, "side ${side.name} ${r.id}", t"More for $name", items) }
                     }
                 }
             }
@@ -101,15 +102,16 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
 }
 fn empty_stages(mut v: web.View, all: Vec<(str, str)>) {
     if all.is_empty() { return }
-    v.el("div", EMPTY_STAGES, []) { v => for one in all {
-        v.el("section", EMPTY_STAGE, [.Key("stage ${one.0}"), .Called(one.1.clone()), web.zone("applicants", one.0)]) { v => v.el("h3", web.PLAIN, []) { v => v.text(one.1) } }
+    // It scrolls sideways, by the keyboard too.
+    v.el("div", EMPTY_STAGES, [.Role("group"), .Label(t"Empty stages"), .Attr("tabindex", "0")]) { v => for one in all {
+        v.el("section", EMPTY_STAGE, [.Key("stage ${one.0}"), .Called(one.1.clone()), web.zone("applicants", one.0)]) { v => v.texts("h3", web.PLAIN, one.1) }
     } }
 }
 
 fn applicant_columns(mut v: web.View) {
     v.el("div", WHEN_DUE, [.Tracks([.Px(76), .Px(72), .Px(24)])]) { v =>
-        v.el("span", STAGE_WORDS, []) { v => v.say(t"In this stage") }
-        v.el("span", STAGE_WORDS, []) { v => v.say(t"Next review") }
+        v.says("span", STAGE_WORDS, t"In this stage")
+        v.says("span", STAGE_WORDS, t"Next review")
     }
 }
 

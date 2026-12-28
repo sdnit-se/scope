@@ -35,9 +35,9 @@ test "nobody is erased before each record that is about others too has been spok
     p.happens(web.Happened { what: "say", text: "\"Erase\"" })
     assert p.shows("1 record awaiting review") && !p.sent.any({ one => one.contains("person.erase") })
     p.happens(web.Happened { what: "say", text: "{\"Say\":{\"ids\":[\"$NOTE_2\"],\"goes\":true}}" })
-    assert p.shows("3 records and history of retained records will be erased.") && !p.shows("Erase for good")
+    assert p.shows("3 records and all traces, and the history of 1 that stays") && !p.shows("Erase for good")
     p.press("Erase")
-    assert p.shows("This can't be undone.") && !p.sent.any({ one => one.contains("person.erase") })
+    assert p.shows("Erase Nora <Nykund>, also what you may not see? This can't be undone.") && !p.sent.any({ one => one.contains("person.erase") })
     p.press("Erase for good")
     assert p.sent.any({ one => one.contains("{\"do\":\"person.erase\",\"with\":{\"person\":\"$A\",\"erase\":[\"$NOTE_2\"],\"keep\":[\"$NOTE_1\"]}}") })
 }
@@ -69,7 +69,7 @@ test "when erasing is refused all stands as it was, with why" {
 
 test "the file has all of it, and says nothing that a browser would run" {
     let p = about_nora(",{\"name\":\"sealed\",\"words\":\"Confidential notes\",\"label\":\"made_at\",\"may\":[\"see\"],\"fields\":[]}")
-    p.press("Download file")
+    p.press("Download what you may see")
     let (name, parts) = (p.packed.clone(), p.packs.clone())
     assert name == "Nora <Nykund>.zip" && parts.len() == 3 && parts[0].text.contains("Nora &lt;Nykund&gt;") && !parts[0].text.contains("<Nykund>") && parts[0].text.contains("Wants to leave")
     assert parts[1].text.contains("Wants to leave") && parts[2].from == "/file/$FILE_1" && parts[2].name == "files/$FILE_1/cv_nora.pdf"
@@ -106,11 +106,17 @@ test "after a refusal nothing that is missing later is taken for an erased perso
 
 test "the file says on which day everything was, with its year, and is in the language of whoever takes it" {
     let p = about_nora(",{\"name\":\"sealed\",\"words\":\"Confidential notes\",\"label\":\"made_at\",\"may\":[\"see\"],\"fields\":[]}")
-    p.press("Download file")
+    p.press("Download what you may see")
     let page = p.packs[0].text.clone()
     assert page.contains("<dd>2026-12-27 10:05</dd>") && page.contains("<dd>1984-05-03</dd>") && page.contains("2026-11-02 10:00\nWants to leave") && page.contains("lang=\"en\"") && page.contains("<h2>People</h2>")
-    let q = about_nora("", web.Begins { language: .Swedish, words: "People = Personer\nPhone = Telefon\nDownload file = Hämta fil" })
-    q.press("Hämta fil")
+    let q = about_nora("", web.Begins { language: .Swedish, words: "People = Personer\nPhone = Telefon\nDownload what you may see = Hämta det du får se" })
+    q.press("Hämta det du får se")
     let other = q.packs[0].text.clone()
     assert other.contains("lang=\"sv\"") && other.contains("<h2>Personer</h2>") && other.contains("<dt>Telefon</dt>")
+}
+
+test "also on a phone the way to download says that it is what one may see" {
+    let p = about_nora()
+    p.wide(390)
+    assert p.shows("Download what you may see")
 }

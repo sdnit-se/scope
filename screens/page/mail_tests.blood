@@ -13,7 +13,7 @@ fn starts_mail() -> web.Trial needs { std.test.Asserts } {
     let sender = "{\"address\":\"sara@example.test\",\"name\":\"Sara\",\"reply_to\":\"\",\"usual\":true,\"signature\":{\"text\":\"Sara\",\"picture\":false,\"stamp\":\"stamp\"}}"
     let person = "{\"name\":\"Nora\",\"address\":\"nora@example.test\"}"
     p.answers.insert("mail.begin", "{\"sends\":\"sara@example.test\",\"senders\":[$sender],\"to\":[\"nora@example.test\"],\"people\":[$person],\"contacts\":[{\"id\":\"$P1\",\"address\":\"nora@example.test\"}],\"threads\":[],\"unsure\":[],\"rests\":[\"person\",\"company\",\"deal\",\"note\",\"connection\"]}")
-    p.press("Mail")
+    writes_as(mut p, "Mail")
     p.settles()
     p
 }
@@ -27,7 +27,7 @@ test "mail and a note on one customer have their own drafts" {
     p.settles()
     assert p.holds("Write a note").is_empty()
     p.writes("Write a note", "They called.")
-    p.press("Mail")
+    writes_as(mut p, "Mail")
     p.settles()
     assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Tuesday at ten?"
     p.waits(450)
@@ -150,7 +150,7 @@ test "the owner says what became of uncertain mail only after looking in Sent, w
     for sent in [true, false] {
         let p = much()
         p.answers.insert("mail.begin", "{\"senders\":[],\"to\":[],\"people\":[],\"threads\":[],\"unsure\":[{\"note\":\"$N1\",\"subject\":\"An estimate\"}]}")
-        p.press("Mail")
+        writes_as(mut p, "Mail")
         p.settles()
         assert p.shows("An estimate")
         p.press(if sent { "It’s in Sent" } else { "It was not sent" })
@@ -178,7 +178,7 @@ test "the people offered follow corrections and a chosen To and the rest of the 
         p.types("Subject", "Visit")
         p.press("Note")
         p.settles()
-        p.press("Mail")
+        writes_as(mut p, "Mail")
         p.settles()
         assert p.holds("To") == expected && p.holds("Subject") == "Visit" && p.holds("Copies to") == "lee@example.test"
         p.types("Copies to", "")
@@ -259,11 +259,11 @@ test "the address of a second contact never replaces the recipient of an unfinis
     p.types("Subject", "First")
     p.types("Write mail", "Hi Nora")
     p.press("Note")
-    p.press("Mail")
+    writes_as(mut p, "Mail")
     p.settles()
     assert p.holds("To") == "nora@example.test" && p.holds("Write mail") == "Hi Nora"
     p.goes("/customers/$B?full=yes&write=call.$C")
-    p.press("Mail")
+    writes_as(mut p, "Mail")
     p.settles()
     assert p.shows("Continue to nora@example.test") && p.shows("Write to kim@example.test")
     p.hits_in("Write mail", "Mod+Enter")
@@ -313,7 +313,7 @@ test "the first words fix To and a vanished or reassigned address needs a review
         let different = (p.answers.lookup("mail.begin") ?? "").replace(P1, C)
         p.answers.insert("mail.begin", if reassigned { different.clone() } else { different.replace("nora@example.test", "kim@example.test") })
         p.becomes("person", "[]")
-        p.press("Mail")
+        writes_as(mut p, "Mail")
         p.settles()
         assert p.holds("To") == "nora@example.test"
         if reassigned { p.types("Write mail", "Hi Nora") } else { p.types("Subject", "Visit") }
@@ -490,7 +490,7 @@ test "the first drawing shows the signature, replies and tracking, and a differe
     let box = mail_offered("\"nora@example.test\"", owner).replace("\"reply_to\":\"\"", "\"reply_to\":\"team@example.test\"").replace("\"sends\":", "\"reads\":\"sara@example.test\",\"sends\":")
     p.answers.insert("mail.begin", box)
     p.answers.insert("mail.tracking", "{\"below\":\"You agreed to tracking.\",\"rests\":[\"consent\"]}")
-    p.press("Mail")
+    writes_as(mut p, "Mail")
     p.settles()
     assert p.shows("Answers go to team@example.test") && p.shows("Sara") && p.shows("You agreed to tracking.") && p.shows("Opens and clicks are counted.")
     p.types("Subject", "Visit")
@@ -505,7 +505,7 @@ test "the first drawing shows the signature, replies and tracking, and a differe
 test "a call with Nobody does not leave the mail writer waiting for a person" {
     let p = starts_mail()
     p.goes("/customers/$B?full=yes&write=call.nobody")
-    p.press("Mail")
+    writes_as(mut p, "Mail")
     p.settles()
     assert !p.address().contains("mail.nobody") && p.holds("To") == "nora@example.test"
     p.goes("/customers/$B?full=yes&write=mail.bad")
@@ -558,7 +558,7 @@ test "a suggested address follows the next named contact after Copies, From or K
         p.answers.insert("mail.begin", (p.answers.lookup("mail.begin") ?? "").replace("\"senders\":[", "\"senders\":[$alias,"))
         p.becomes("person", "[$nora,$kim]")
         p.goes("/customers/$B?full=yes&write=call.$P1")
-        p.press("Mail")
+        writes_as(mut p, "Mail")
         p.settles()
         assert p.holds("To") == "nora@example.test"
         match pressed {
@@ -572,7 +572,7 @@ test "a suggested address follows the next named contact after Copies, From or K
             },
         }
         p.goes("/customers/$B?full=yes&write=call.$C")
-        p.press("Mail")
+        writes_as(mut p, "Mail")
         p.settles()
         assert p.holds("To") == "kim@example.test" && !p.shows("Continue to nora@example.test")
         p.types("Subject", "Visit")
@@ -598,7 +598,7 @@ test "a copy alone keeps the original recipient, and an erased copy leaves the s
         let p = starts_mail()
         p.becomes("person", "[$nora,$kim]")
         p.goes("/customers/$B?full=yes&write=call.$P1")
-        p.press("Mail")
+        writes_as(mut p, "Mail")
         p.settles()
         p.press("Copies")
         p.types("Copies to", "lee@example.test")
@@ -608,7 +608,7 @@ test "a copy alone keeps the original recipient, and an erased copy leaves the s
             assert kept.show_copies && kept.copies.is_empty() && !kept.started()
         }
         p.goes("/customers/$B?full=yes&write=call.$C")
-        p.press("Mail")
+        writes_as(mut p, "Mail")
         p.settles()
         if clear { assert p.holds("To") == "kim@example.test" && !p.shows("Continue to nora@example.test") }
         else {
@@ -720,7 +720,7 @@ test "an outgoing letter cannot put the seller in To and an uncertain one cannot
 test "a saved text fills an empty subject and adds to words in the letter without replacing them" {
     let p = a_record("/customers/$B?full=yes", nothing_told(), [("phrase", "[{\"id\":\"$C\",\"name\":\"Our visit\",\"subject\":\"Visit\",\"text\":\"Tuesday at ten?\"}]")])
     p.answers.insert("mail.begin", mail_offered("\"nora@example.test\"", ""))
-    p.press("Mail")
+    writes_as(mut p, "Mail")
     p.settles()
     p.types("Write mail", "Hi Nora, ")
     p.press("Saved texts")
@@ -786,4 +786,10 @@ test "replying to our own letter takes a single addressee from its envelope and 
     for line in ["<nora@example.test>, <kim@example.test>", "—", "Nora <nora@example.test>", "Nora \\<<nora@example.test>\\>, Kim \\<<kim@example.test>\\>"] {
         assert one_in_envelope(line).is_none()
     }
+}
+
+/// What somebody writes: beside the line while it rests, and behind one sign once something is written there.
+fn writes_as(mut p: web.Trial, what: str) needs { std.test.Asserts } {
+    if !p.has_attr("aria-label", what) { p.press("Activity type") }
+    p.press(what)
 }

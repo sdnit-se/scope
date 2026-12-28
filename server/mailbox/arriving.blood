@@ -69,9 +69,9 @@ priv fn is_signed(visit: scope.Visit, id: str, body: Vec<u8>, word: str) -> bool
     if at > now + 300 || at < now - 300 { return false }
     let said = std.bytes.of_str("$id.$time.")
     said.append_copy(body)
-    let mark = std.bytes.of_str("v1,${std.enc.base64_str(scope.Vault.hmac(.Sha256, key, said), .Standard)}")
+    let mark = "v1,${std.enc.base64_str(scope.Vault.hmac(.Sha256, key, said), .Standard)}"
     let marks = (visit.header("svix-signature") ?? "").split(" ")
-    marks.any { one => std.crypto.ct_eq(mark, std.bytes.of_str(one)) }
+    marks.any { one => scope.Vault.same(mark, one) }
 }
 
 /// Of a mail it says only that there is one, and for whom.
@@ -296,15 +296,14 @@ priv fn Read.writers(r: Read) -> Vec<str> {
 }
 
 /// Whoever writes a mail may write as much as they like in its head, and nobody reads more of a line than this.
-priv fn short(text: str) -> str { text[..text.floor_char_boundary(std.num.min(1_000, text.len()))].clone() }
+priv fn short(text: str) -> str { scope.at_most(text, 1_000) }
 
 priv fn read(whole: scope.mail.Part) -> Read fails { scope.Refusal } {
     let none = scope.Refusal.new(.Invalid, "A mail came that is neither from anybody nor has an id.")
     let mail = scope.mail.message_of(whole) ?? fail none
     // A page that shows a list reads the texts of all in it, so none may be as long as somebody likes.
     let most = scope.mail.LONGEST_KEPT
-    let kept = mail.text.floor_char_boundary(std.num.min(most, mail.text.len()))
-    let (body, quoted) = cut(mail.text[..kept].clone(), mail.subject)
+    let (body, quoted) = cut(scope.at_most(mail.text, most), mail.subject)
     if mail.text.len() > most { body.push("\n\n[Cut after $most characters. All of it is in the original.]") }
     // Both lists together, and some more, since those who work here are left out of them later.
     let to = few(mail.to, MOST_OTHERS + 100)

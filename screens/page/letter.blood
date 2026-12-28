@@ -8,7 +8,7 @@ pub struct LetterAt { pub open: str = "", pub what: str = "draft", pub seen: str
 
 /// One change that can be taken back: these letters stood there, and those do now.
 @derive(std.Json)
-struct Back_ {
+struct LetterStep {
     at: u64, was: str, now: str, key: str, when: i64, on: str,
     /// What it was called on the other side of this step, and what it is called on this one, when the step gave it a name.
     @std.Json(omit_empty) name: str = "", @std.Json(omit_empty) named: str = "",
@@ -45,7 +45,7 @@ pub struct Writes {
     wonders: Option<Unsaved> = .None,
     /// A copy on its way, and why there is none.
     copy: Option<Copying> = .None, no_copy: str = "",
-    on: str = "", done: Vec<Back_> = [], undone: Vec<Back_> = [],
+    on: str = "", done: Vec<LetterStep> = [], undone: Vec<LetterStep> = [],
     /// What the writer says of the step that is being noted, and where the caret goes with a step back or on.
     worded: Option<Worded> = .None, caret: str = "",
     /// Pictures that the browser brings, each for something in the letter.
@@ -215,7 +215,7 @@ fn Writes.whole(mut s: Writes, name: str, text: str, mut d: web.Data) {
     s.name = name.clone()
     if plain_json(text) == plain_json(steps) {
         if name == before { return }
-        s.done.push(Back_ { on: s.on.clone(), name: before, named: name.clone(), when: d.now, ..difference("", "") })
+        s.done.push(LetterStep { on: s.on.clone(), name: before, named: name.clone(), when: d.now, ..difference("", "") })
         s.undone = []
         s.saves(0, mut d)
         return
@@ -227,7 +227,7 @@ fn Writes.whole(mut s: Writes, name: str, text: str, mut d: web.Data) {
 }
 /// The name goes to the other side of the step, too.
 /// A name that somebody has written since is theirs, and no step takes it.
-fn Writes.turns_name(mut s: Writes, mut one: Back_) {
+fn Writes.turns_name(mut s: Writes, mut one: LetterStep) {
     if one.name == one.named || s.name != one.named { return }
     s.name = one.name.clone()
     std.mem.swap(mut one.name, mut one.named)
@@ -302,9 +302,9 @@ fn Writes.stands(mut s: Writes, text: str, key: str, mut d: web.Data) -> Option<
         let one = s.done[last - 1].clone()
         let first = "${s.text[..one.at]}${one.was}${s.text[one.at + one.now.len()..]}"
         joins = true
-        s.done[last - 1] = Back_ { key: key.clone(), when: d.now, on: s.on.clone(), name: one.name.clone(), named: one.named.clone(), from: one.from.clone(), to, ..difference(first, text) }
+        s.done[last - 1] = LetterStep { key: key.clone(), when: d.now, on: s.on.clone(), name: one.name.clone(), named: one.named.clone(), from: one.from.clone(), to, ..difference(first, text) }
     } else {
-        s.done.push(Back_ { key: key.clone(), when: d.now, on: s.on.clone(), from, to, ..step })
+        s.done.push(LetterStep { key: key.clone(), when: d.now, on: s.on.clone(), from, to, ..step })
         if s.done.len() > 100 { let _ = s.done.try_remove(0) }
     }
     s.undone = []
@@ -313,14 +313,14 @@ fn Writes.stands(mut s: Writes, text: str, key: str, mut d: web.Data) -> Option<
     .Some(joins)
 }
 /// What of a text is others than before.
-fn difference(was: str, now: str) -> Back_ {
+fn difference(was: str, now: str) -> LetterStep {
     let (front, back): (u64, u64) = (0, 0)
     let least = std.num.min(was.len(), now.len())
     while front < least && was.byte(front) == now.byte(front) { front += 1 }
     while back < least - front && was.byte(was.len() - 1 - back) == now.byte(now.len() - 1 - back) { back += 1 }
     while front > 0 && !(was.is_char_boundary(front) && now.is_char_boundary(front)) { front -= 1 }
     while back > 0 && !(was.is_char_boundary(was.len() - back) && now.is_char_boundary(now.len() - back)) { back -= 1 }
-    Back_ { at: front, was: was[front..was.len() - back].clone(), now: now[front..now.len() - back].clone(), key: "", when: 0, on: "" }
+    LetterStep { at: front, was: was[front..was.len() - back].clone(), now: now[front..now.len() - back].clone(), key: "", when: 0, on: "" }
 }
 fn Writes.steps_back(mut s: Writes, mut d: web.Data) {
     let one = s.done.pop() catch { NotFound => return }
@@ -520,7 +520,7 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
             .Follow | .AsDesign => { s.follows(press, id, l, mut ids, mut d); return },
             .Keep => {
                 let .Some(one) = l.section(id) else { return }
-                d.change([web.make("section", d.fresh(), [web.put("name", section_words(one)), web.put("content", content_of(letter.fresh(one, mut ids).raw()))])], t"The section is kept, to put into any letter.")
+                d.change([web.make("section", d.fresh(), [web.put("name", section_words(one)), web.put("content", content_of(letter.fresh(one, mut ids).raw()))])], t"Section saved.")
                 return
             },
             .Mine => { s.moved = false; s.rebases = true; s.turns = ""; s.sorry = ""; d.touched([s.what.clone()]); return },

@@ -38,12 +38,17 @@ struct Sending { call: str, open: str, withdrawing: bool = false }
 @derive(std.Json, web.Row)
 struct SignatureBrand { id: scope.Id, name: Option<str> }
 
+/// What one has read oneself, by its name and when. In the shared inbox that is `shared:` and the id, since one who looks at a conversation there has not read it as their own.
+@derive(std.Json, web.Row)
+struct ReadMark { id: scope.Id, what: str, read_at: Option<str> }
+
 @derive(std.Json)
 struct Team {
     short: Short = Short {},
     brand: web.Asked<SignatureBrand> = web.Asked.none(),
     letters: web.Asked<Uncertain> = web.Asked.none(),
     waiting: web.Asked<Conversation> = web.Asked.none(),
+    marks: web.Asked<ReadMark> = web.Asked.none(),
     mailbox: web.Asked<ReplyAddress> = web.Asked.none(),
     opened: web.Asked<Conversation> = web.Asked.none(),
     held: web.Asked<HeldReply> = web.Asked.none(),
@@ -77,6 +82,7 @@ pub enum TeamSaid {
 
 fn team_tray(at: TodayAt) -> bool { at.tray is "team" | "team-later" | "archive" }
 fn conversation_key(id: scope.Id) -> str { "thread:$id" }
+fn shared_key(key: str) -> str { "shared:${key.strip_prefix("thread:") ?? key}" }
 fn Team.rows(box: Team, at: TodayAt) -> view web.Asked<Conversation> from { box } {
     if at.tray == "archive" { box.archive } else { box.waiting }
 }
@@ -100,6 +106,12 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
         d.find(mut box.letters, scope.Find { kind: "letter", fits: .Some(scope.Where { field: .Some("state"), equals: .Some(.Str { value: "unsure" }) }), order: .Some(["-handed_at"]), limit: .Some(2000) })
     }
     if d.kind("thread").is_some() { d.find(mut box.waiting, conversations(false)) }
+    // Only of those that wait here: what somebody has read in all their time is more than is given at once.
+    if at.tray == "team" && d.kind("mark").is_some() && box.waiting.len() > 0 {
+        let keys: Vec<str> = []
+        for n in 0..box.waiting.len() { let key = conversation_key(box.waiting.row(n).id); keys.push(shared_key(key)); keys.push(key) }
+        d.find(mut box.marks, scope.Find { kind: "mark", fields: .Some(["what", "read_at"]), fits: .Some(scope.Where { field: .Some("what"), equals: .Some(scope.to("what", keys).1) }), limit: .Some(std.num.min(keys.len(), 2000)) })
+    }
     if at.tray == "archive" && d.kind("thread").is_some() { d.find(mut box.archive, conversations(true)) }
     if !at.open.is_empty() && d.kind("brand").is_some() {
         d.find(mut box.brand, scope.Find { kind: "brand", fields: .Some(["name"]), limit: .Some(1) })
@@ -176,8 +188,25 @@ fn Team.count(box: Team, now: i64) -> u64 {
     count
 }
 
+/// Those of the shared inbox in which something has come since one read them. None while nobody knows.
+fn Team.news(box: Team, at: TodayAt) -> Vec<str> {
+    if at.tray != "team" || !(box.marks.state() is .Here) { return [] }
+    let read: Map<str, str> = Map.new()
+    for n in 0..box.marks.len() { let mark = box.marks.row(n); if mark.read_at is .Some(when) { read.insert(mark.what.clone(), when.clone()) } }
+    let out: Vec<str> = []
+    for n in 0..box.waiting.len() {
+        let c = box.waiting.row(n)
+        let (key, latest) = (conversation_key(c.id), web.or_empty(c.latest))
+        if !read_after(read, key, latest) && !read_after(read, shared_key(key), latest) { out.push(key) }
+    }
+    out
+}
+fn read_after(read: Map<str, str>, key: str, latest: str) -> bool { read.lookup(key) is .Some(when) && when >= latest }
+/// Whether that one opens it is news to the server. While nobody knows yet what has been read, it is.
+fn Team.is_unread(box: Team, at: TodayAt, key: str) -> bool { at.tray == "team" && key.starts_with("thread:") && (box.marks.state() is .Waits || box.news(at).contains(key)) }
+
 fn Team.queue(box: Team, at: TodayAt, now: i64) -> Vec<scope.inbox.Item> {
-    let rows = box.rows(at)
+    let (rows, news) = (box.rows(at), box.news(at))
     let out: Vec<scope.inbox.Item> = []
     if at.tray == "team" {
         for n in 0..box.letters.len() {
@@ -204,7 +233,7 @@ fn Team.queue(box: Team, at: TodayAt, now: i64) -> Vec<scope.inbox.Item> {
             what: conversation_key(c.id), kind: "thread", id: c.id, title: if subject.is_empty() { words.clone() } else { subject.clone() }, about: who.clone(),
             text: if words == subject || subject.is_empty() { .None } else { c.words.clone() },
             person: .None, at: c.latest.clone(), due: .None, state: c.state.clone(), facts: "", late: false,
-            read: true, dismissed: false, until: if at.tray == "team-later" { c.until.clone() } else { .None },
+            read: !news.contains(conversation_key(c.id)), dismissed: false, until: if at.tray == "team-later" { c.until.clone() } else { .None },
         })
     }
     out
@@ -349,9 +378,41 @@ fn mail_files(mut v: web.View, files: web.Asked<Filed>, by: Map<str, Vec<u64>>, 
     cards(mut v, [files.row(n).to_owned() for n in which if files.row(n).type != .Some("message/rfc822")])
 }
 
-fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Act, title: str, about: str) {
+fn conversation_actions(mut v: web.View, at: TodayAt, c: Conversation, next: web.Act) {
+    let id = c.id
+    if v.kind("thread") is .Some(k) && k.may.contains("change") {
+        let later_allowed = k.fields.any({ f => f.name == "until" && f.sets })
+        let record = web.Record { id: "$id", raw: std.json.encode(c) }
+        let assign = part.can_one("assign", k, part.On { r: record, opens: "" })
+        if c.state == "needs_reply" && later_allowed && (team_tray(at) || at.open.starts_with("reply:")) {
+            if c.later(v.tongue.now) {
+                part.button(mut v, t"Move to inbox", team_action(.Later { id, until: .None }).and(next.clone()), sign: .Inbox, kind: .Bare, alone: true)
+            } else {
+                let later: Vec<part.Item> = []
+                let today = v.tongue.today()
+                for (words, days) in [(t"Tomorrow", 1i64), (t"Next Monday", 7 - part.weekday(today))] {
+                    let until = v.tongue.at(std.time.add_days(today, days), 540)
+                    later.push(part.Item { words: words.clone(), act: team_action(.Later { id, until: .Some(until) }).and(next.clone()), sign: .Time })
+                }
+                part.menu(mut v, "conversation later", t"Later", later, .Time)
+            }
+        }
+        if c.state is "needs_reply" | "unsure" {
+            if assign is .Some(action) {
+                part.assign_face(mut v, "assign thread", action, c.owner)
+            }
+        }
+        if c.state is "needs_reply" | "done" {
+            part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: if c.state == "done" { .Undo } else { .Done }, kind: .Bare, alone: true)
+        }
+    }
+}
+
+fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Act, title: str, about: str, item: Option<scope.inbox.Item> = .None) {
     // The heading takes focus on the very first drawing, even when the mail is still on its way.
     let opened = box.opened.by(id)
+    let writing: Option<web.Own<LetterDraft>> = if opened.is_some() { .Some(letter_draft(mut v, "reply $id")) } else { .None }
+    let sending = box.busy(at) || writing is .Some(it) && v.sending(it)
     let subject = if opened is .Some(c) { (c.subject ?? c.who ?? c.address ?? title).clone() }
         else if box.rows(at).by(id) is .Some(row) { (row.subject ?? title).clone() } else { title.clone() }
     part.bar(mut v) { v =>
@@ -360,9 +421,15 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             if opened is .Some(c) {
                 part.named(mut v, web.name_of(c.mailbox))
                 if c.person is .Some(person) {
-                    part.button(mut v, t"Open contact", web.go(web.to("people", ListAt { open: "${person.id}" })), kind: .Bare, sign: .People)
+                    part.button(mut v, t"Open contact", web.go(web.to("people", ListAt { open: "${person.id}" })), kind: .Bare, sign: .People, alone: true)
                 }
             } else { v.text(about) }
+        }
+        v.el("div", HEAD_ACTIONS, []) { v =>
+            if opened is .Some(c) && box.messages.state() is .Here && box.replies.state() is .Here && !sending && c.state != "sending" && !v.awaiting_preview() {
+                conversation_actions(mut v, at, c, next)
+            }
+            if !team_tray(at) && item is .Some(i) { marks(mut v, i, next) }
         }
         part.button(mut v, t"Close", web.go(web.to("today", TodayAt { open: "", ..at.clone() })), kind: .Bare, sign: .Close, alone: true)
     }
@@ -371,8 +438,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
         part.stands(mut v, box.opened.state(), 0, t"This record is no longer available.")
         return
     }
-    let draft = letter_draft(mut v, "reply $id")
-    let sending = box.busy(at) || v.sending(draft)
+    let .Some(draft) = writing else { return }
     // Only the files picked in this field travel with the draft. The
     // conversation can also have files from other writers and messages.
     let picked = v.own("enclose $id", "")
@@ -552,9 +618,6 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
     let (send, quote) = (composed.send, composed.quote)
     if more.now && !quote.is_empty() { v.el("p", SIGNED, []) { v => v.text(quote.clone()) } }
     if v.kind("thread") is .Some(k) && k.may.contains("change") {
-        let later_allowed = k.fields.any({ f => f.name == "until" && f.sets })
-        let record = web.Record { id: "$id", raw: std.json.encode(c) }
-        let assign = part.can_one("assign", k, part.On { r: record, opens: "" })
         if at.open.starts_with("reply:") { v.el("span", part.STRONG, []) { v => v.say(t"Shared conversation") } }
         v.el("div", ACTIONS, []) { v =>
             if v.may_send() && !composed.open && (c.state == "needs_reply" || !send.is_nothing() || c.state == "replied" && !draft.now.text.is_empty()) {
@@ -566,29 +629,8 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                     part.button(mut v, t"Attach a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true)
                 }
             }
-            if c.state == "needs_reply" && later_allowed && (team_tray(at) || at.open.starts_with("reply:")) {
-                if c.later(v.tongue.now) {
-                    part.button(mut v, t"Move to inbox", team_action(.Later { id, until: .None }).and(next.clone()), sign: .Time, kind: .Bare)
-                } else {
-                    let later: Vec<part.Item> = []
-                    let today = v.tongue.today()
-                    for (words, days) in [(t"Tomorrow", 1i64), (t"Next Monday", 7 - part.weekday(today))] {
-                        let until = v.tongue.at(std.time.add_days(today, days), 540)
-                        later.push(part.Item { words: words.clone(), act: team_action(.Later { id, until: .Some(until) }).and(next.clone()), sign: .Time })
-                    }
-                    part.menu(mut v, "conversation later", t"Later", later, .Time)
-                }
-            }
-            if c.state is "needs_reply" | "unsure" {
-                if assign is .Some(action) {
-                    part.assign_face(mut v, "assign thread", action, c.owner)
-                }
-            }
             if !quote.is_empty() {
                 part.button(mut v, if more.now { t"Hide quoted reply" } else { t"Show quoted reply" }, more.set(!more.now), kind: .Bare, sign: .More, alone: true, on: more.now)
-            }
-            if c.state is "needs_reply" | "done" {
-                part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: .Done, kind: .Bare)
             }
         }
         if c.state == "needs_reply" && v.may_send() && !composed.open { suggested(mut v, box.short, draft, composed.begun, team_action(.IsWrong)) }
@@ -641,7 +683,7 @@ fn reply_field(mut v: web.View, draft: web.Own<LetterDraft>, look: web.Act, more
     let label = if more { t"Write one more thing" } else { t"Write a reply" }
     let hint = v.tongue.says(label)
     let typed = draft.set(LetterDraft { text: web.TYPED, ..draft.now.clone() })
-    let field: Vec<web.Set> = [.Key("reply text"), .Attr("title", "$hint (R)"), .Aria("keyshortcuts", "R"), .Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.text.clone()), .Name("write")]
+    let field: Vec<web.Set> = [.Key("reply text"), .Attr("title", hint), part.shortcut(v, "R"), .Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.text.clone()), .Name("write")]
     if v.waiting_to_send() { field.push(.Attr("readonly", "readonly")) }
     else { if !attach.is_nothing() { field.push(.Files(attach.clone())) }; field.push(.Type(typed)); field.push(.Keys("Mod+Enter", look.clone())) }
     v.leaf("textarea", part.WRITER, move field)
@@ -872,11 +914,11 @@ fn Team.letter(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, shuts: str
         part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
     }
     v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(r.subject.clone()) }
-    part.facts(mut v) { v =>
-        part.fact(mut v, t"From", web.or_empty(r.sender))
-        part.fact(mut v, t"To", r.recipient)
+    v.el("div", TODAY_FACTS, []) { v =>
+        part.fact(mut v, t"From", web.or_empty(r.sender), true)
+        part.fact(mut v, t"To", r.recipient, true)
         if r.handed_at is .Some(stamp) && web.moment(stamp) is .Some(when) {
-            part.fact(mut v, t"Handed over", v.tongue.says(t"$when"))
+            part.fact(mut v, t"Handed over", v.tongue.says(t"$when"), true)
         }
     }
     if box.busy(at) { box.pending(mut v, at); return }

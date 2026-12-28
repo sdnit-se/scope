@@ -56,13 +56,13 @@ fn calendar_label(v: web.View, f: scope.Field, original: scope.Where) -> Option<
 fn tests_shown(mut v: web.View, s: List, at: ListAt, tab: Tab, k: scope.Kind, lay: Lay) {
     let (rules, ids) = (rules_in(at, tab), s.chips.clone())
     if v.open.starts_with("only ") && (try v.open[5..].split_once(" ")).ok() is .Some(pair) && (try std.num.parse_u64(pair.before)).ok() is .Some(id) && !ids.contains(id) { let _ = rules.adds(mut ids, id, pair.after, s.parted) }
-    let grouped = named_in(k.fields, grouped_by(at, tab))
+    let grouped: Option<scope.Field> = if whole_by(at, tab) == tab.by && (at.per.is_empty() || per_of(at, tab) == per_of(ListAt {}, tab)) { .None } else { named_in(k.fields, grouped_by(at, tab)) }
     if rules.tests.is_empty() && grouped.is_none() { return }
     v.el("div", TESTS, [.Role("group"), .Label(t"Filter by"), .IsIf("under", v.narrow)]) { v =>
         if grouped is .Some(f) {
             let words = "${v.tongue.says(t"Group by")}: ${v.tongue.word(f.words)}"
             v.el("div", part.CHIP, [.Key("group")]) { v =>
-                v.el("span", CHIP_SAID, []) { v => v.text(words) }
+                v.texts("span", CHIP_SAID, words)
                 part.button(mut v, t"Remove $words", web.go(lay.to(ListAt { by: if tab.by.is_empty() { "" } else { "none" }, per: "", ..at.clone() })), kind: .Bare, sign: .Close, alone: true)
             }
         }
@@ -92,7 +92,7 @@ fn one_rule(mut v: web.View, s: List, k: scope.Kind, asked: scope.Where, id: u64
         if field is .Some(f) && editable_on(asked, name) {
             part.button(mut v, words, if open { web.nothing() } else { web.opens(what) }, kind: .Bare, opens: .Some(open))
             if open { tested(mut v, f, now ?? asked, id, name, asked) }
-        } else { v.el("span", CHIP_SAID, []) { v => v.say(words) } }
+        } else { v.says("span", CHIP_SAID, words) }
         part.button(mut v, t"Remove", web.say(ListSaid.DropTest { index: id }).and(web.shuts()), kind: .Bare, sign: .Close, alone: true)
     }
 }

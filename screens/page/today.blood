@@ -3,7 +3,9 @@
 namespace page
 
 @derive(std.Json)
-pub struct TodayAt { pub form: str = "", pub skip: str = "", pub open: str = "", pub tray: str = "", pub pile: str = "", pub only: str = "", pub words: str = "" }
+pub struct TodayAt { pub form: str = "", pub skip: str = "", pub open: str = "", pub tray: str = "", pub pile: str = "", pub only: str = "", pub words: str = "",
+    pub side: str = "", pub told: str = "", pub write: str = "", pub gmail: str = "",
+}
 
 @derive(std.Json)
 pub struct Today {
@@ -11,6 +13,7 @@ pub struct Today {
     contacts: web.Learnt<scope.inbox.Contents> = web.Learnt.none(),
     team: Team = Team {},
     day: Short = Short {},
+    one: Open = Open {},
     submissions: Submissions = Submissions {},
     older: part.Older = part.Older {},
     mine: web.Asked<web.Record> = web.Asked.none(),
@@ -20,6 +23,7 @@ pub struct Today {
 @derive(std.Json)
 pub enum TodaySaid {
     Open { what: str },
+    One { said: OpenSaid },
     Review { pile: str },
     Filter { words: str },
     Mark { mark: scope.inbox.Mark, along: Option<scope.inbox.Along> },
@@ -27,7 +31,7 @@ pub enum TodaySaid {
     Introduce { key: str, ask: scope.customers.Introduction },
     Applicant { application: scope.Id, name: str, person: Option<web.Link> },
     Contact(scope.inbox.AnswerContact),
-    Done { what: str },
+    Done { what: str }, Finish { id: scope.Id, state: str },
     Refresh, ReadDay,
     Team(TeamSaid),
     Submission(SubmissionSaid),
@@ -49,11 +53,26 @@ fn Today.queue(s: Today, at: TodayAt, box: scope.inbox.Contents, now: i64) -> Ve
     rows
 }
 
+priv fn TodayAt.closed(at: TodayAt) -> TodayAt { TodayAt { open: "", side: "", told: "", write: "", gmail: "", ..at.clone() } }
+
+priv fn Today.customer(s: Today, at: TodayAt) -> Option<(str, scope.Id)> {
+    let .Some(two) = (try at.open.split_once(":")).ok() else { return .None }
+    let .Some(r) = s.detail.at(two.after) else { return .None }
+    if two.before == "deal" && (try std.json.decode<web.Link>(r.field("company"))).ok() is .Some(company) { return .Some(("company", company.id)) }
+    if two.before == "task" && (try std.json.decode<With>(r.field("about"))).ok() is .Some(about) {
+        for kind in ["company", "person"] {
+            for link in about.first { if link.kind is .Some(of) && of == kind { return .Some((kind.clone(), link.id)) } }
+        }
+    }
+    .None
+}
+
 impl web.Page<TodayAt, TodaySaid> for Today {
     fn asks(mut s: Self, at: TodayAt, mut d: web.Data) {
         s.team.asks(at, mut d)
         s.submissions.asks(at, mut d)
         d.asks(mut s.inbox, "inbox", today_inbox())
+        if !(at.open.starts_with("task:") || at.open.starts_with("deal:")) { s.one.closes() }
         if team_tray(at) { return }
         s.day.asks_day(s.inbox.now.is_some(), mut d)
         if s.inbox.now.is_some() && at.tray.is_empty() && at.pile.is_empty() && (at.only.is_empty() || at.only == "contact") {
@@ -62,8 +81,11 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         if d.member is .Some(id) && d.kind("member") is .Some(k) && k.fields.any({ f => f.name == "name" }) {
             d.find(mut s.mine, scope.Find { fields: .Some(["name"]), ..web.only("member", id) })
         }
-        if at.tray.is_empty() && at.only.is_empty() && at.words.is_empty() && s.inbox.now is .Some(box) {
-            s.older.asks(mut d, box.items, at.pile, at.open == "older" || home(at))
+        if s.inbox.now is .Some(box) {
+            if at.tray != "forms" && at.only is "" | "task" { s.older.tasks_for(mut d, box.items) }
+            if at.tray.is_empty() && at.only.is_empty() && at.words.is_empty() {
+                s.older.asks(mut d, box.items, at.pile, at.open == "older" || home(at))
+            }
         }
         let .Some(two) = (try at.open.split_once(":")).ok() else { return }
         let id = scope.Id.parse(two.after) ?? return
@@ -71,11 +93,23 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         let .Some(k) = d.kind(kind) else { return }
         let fields = [name.clone() for name in today_fields(kind) if k.fields.any({ f => f.name == name })]
         if !fields.is_empty() { d.find(mut s.detail, scope.Find { fields: .Some(fields), ..web.only(kind, id) }) }
+        if s.customer(at) is .Some((of, who)) && d.kind(of).is_some() && s.inbox.now is .Some(box) && box.items.any({ i => i.what == at.open }) {
+            s.one.asks(of, "$who", mut d)
+            if !at.write.is_empty() || !at.gmail.is_empty() {
+                let back = web.to("today", TodayAt { gmail: "", ..at.clone() })
+                s.one.asks_mail(who, at.write, at.gmail, back, mut d)
+            }
+        }
     }
 
     fn on(mut s: Self, mut at: TodayAt, what: TodaySaid, mut d: web.Data) {
         match what {
-            .Filter(words) => { at.words = words.clone(); at.open = ""; at.skip = "" },
+            .Filter(words) => { at = at.closed(); at.words = words.clone(); at.skip = "" },
+            .One(said) => {
+                if s.customer(at) is .Some((kind, id)) && s.one.of == "$kind $id" && s.one.whole.by(id).is_some() {
+                    s.one.on(kind, "$id", said, mut d)
+                }
+            },
             .Submission(action) => s.submission(at, action, mut d),
             .Team(action) => {
                 s.team.on(at, action, mut d)
@@ -93,12 +127,13 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             .Refresh => d.touched(["*"]),
             .Review(pile) => at.pile = pile.clone(),
             .Open(key) => {
-                if key != at.open { s.team.review = web.Review.none() }
+                if key != at.open { s.team.review = web.Review.none(); at = at.closed() }
                 at.open = key.clone()
                 d.focus("today heading")
                 if s.inbox.now is .Some(box) && box.items.find({ i => i.what == key && !i.read }) is .Some(row) {
                     mark_inbox(mut d, scope.inbox.Mark { what: key.clone(), read: .Some(true) }, row.along, true)
                 }
+                if s.team.is_unread(at, key) { mark_inbox(mut d, scope.inbox.Mark { what: shared_key(key), read: .Some(true) }, .None, true) }
             },
             .Mark { mark, along } => { if at.open == mark.what { mark_inbox(mut d, mark, along) } },
             .Choose { submission, person } => {
@@ -152,6 +187,13 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                 }
                 if at.open == "contact:${answer.proposal}" { at.open = "" }
             },
+            .Finish { id, state } => {
+                let .Some(k) = d.kind("task") else { return }
+                if !k.may.contains("change") || !k.fields.any({ f => f.name == "state" && f.sets }) { return }
+                let .Some(box) = s.inbox.now else { return }
+                if !box.items.any({ i => i.id == id && i.kind == "task" }) || s.older.current(id) != .Some(state.clone()) { return }
+                d.change([web.set("task", id, [web.put("state", "done").from(state)])], t"Marked done.")
+            },
             .Done(key) => {
                 if key != at.open { return }
                 let .Some(two) = (try key.split_once(":")).ok() else { return }
@@ -185,9 +227,9 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         let ordinary = at.tray.is_empty() && at.words.is_empty() && at.only.is_empty()
         let old = [i.clone() for i in box.items if ordinary && s.older.includes(i, v.tongue.now)]
         let reviewing = !at.pile.is_empty()
-        let preview = !v.narrow && home(at) && !old.is_empty()
-        let overview = at.open == "older" || preview
         let rows = s.queue(at, box, v.tongue.now)
+        let preview = !v.narrow && home(at) && (!old.is_empty() || !rows.is_empty())
+        let overview = at.open == "older" || preview
         let here = rows.find_index({ i => i.what == at.open })
         let outside = if here.is_none() && s.team.thread(at) is .Some(id) {
             let draft = letter_draft(mut v, "reply $id")
@@ -200,11 +242,12 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             if next < rows.len() { keys.push(.Keys("j", open_waiting(rows[next]))) }
             if here is .Some(n) && n > 0 { keys.push(.Keys("k", open_waiting(rows[n - 1]))) }
         }
+        let may_finish = part.may(v, "task change") && part.field_of(v, "task", "state") is .Some(f) && f.sets
         v.el("section", TODAY, keys) { v =>
             v.says("h1", part.ONLY_SAID, t"Today")
             if !v.narrow || here.is_none() && !overview && !outside {
                 let alone = here.is_none() && !overview && !outside
-                v.el("div", QUEUE, [.IsIf("alone", alone)]) { v =>
+                v.el("div", QUEUE, []) { v =>
                     if reviewing {
                         v.el("header", part.TOP, []) { v =>
                             part.button(mut v, t"Older tasks", web.go("/today/older"), sign: .Left, kind: .Bare, alone: true)
@@ -214,7 +257,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     }
                     else { filters(mut v, at, box, s.team.count(v.tongue.now), !alone) }
                     v.el("div", QUEUED, []) { v =>
-                        if ordinary && !reviewing { the_day(mut v, s.day) }
+                        if ordinary && !reviewing && (v.narrow || !preview && home(at)) { the_day(mut v, s.day) }
                         if !reviewing && at.tray != "forms" { narrowed(mut v, at) }
                         if at.tray == "forms" { s.submissions.filters(mut v, at) }
                         if !box.missing.is_empty() { part.empty(mut v, t"Your role hides some items.") }
@@ -224,6 +267,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                         else if home(at) && rows.is_empty() && old.is_empty() && (v.first.no_customers || v.first.alone) { begin_today(mut v) }
                         else if rows.is_empty() && (old.is_empty() || reviewing) { part.empty(mut v, if at.words.is_empty() && at.only.is_empty() { t"Nothing waiting here." } else { t"Nothing here fits." }) }
                         let list: Vec<web.Set> = []
+                        list.push(.Attr("data-rows", "${rows.len()}"))
                         list.push(.Scroll { list: "today", words: at.words.clone() })
                         list.push(.Key("${at.form} ${at.skip} ${at.tray} ${at.only} ${at.pile}"))
                         let owners: Map<str, web.Link> = Map.new()
@@ -237,13 +281,17 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                         v.el("div", WAITING, list) { v =>
                             for i in rows {
                                 let owner: Option<web.Link> = if i.kind == "thread" { if owners.get_view("${i.id}") is .Some(who) { .Some(who.to_owned()) } else { .None } } else if i.kind is "task" | "deal" | "application" { mine.clone() } else { .None }
-                                let whose: part.Whose = if all_mine { .Mine } else if owner is .Some(who) { .Theirs(who) } else if i.kind == "thread" { .Nobody } else { .Mine }
-                                if i.kind == "contact" && here.is_none() && !overview && !outside {
+                                let whose: Option<web.Link> = if all_mine { .None } else { owner.clone() }
+                                if i.kind == "contact" && here.is_none() && (!overview || preview) && !outside {
                                     v.el("div", TODAY_CONTACT, [.Key(i.what.clone())]) { v =>
-                                        v.el("div", part.GAP, []) { v => part.waiting_row(mut v, i, false, open_waiting(i), whose) }
+                                        v.el("div", part.GAP, []) { v => part.waiting_row(mut v, i, false, open_waiting(i), whose, web.nothing(), false) }
                                         v.el("div", ACTIONS, []) { v => contact_choices(mut v, i) }
                                     }
-                                } else { part.waiting_row(mut v, i, i.what == at.open, open_waiting(i), whose) }
+                                } else {
+                                    let finish = finish_in(s, i.id, may_finish && i.kind == "task")
+                                    if !finish.is_nothing() && i.what == at.open && here is .Some(n) { finish = finish.and(after_waiting(at, rows, n)) }
+                                    part.waiting_row(mut v, i, i.what == at.open, open_waiting(i), whose, finish, at.tray == "team")
+                                }
                             }
                             if !reviewing && !old.is_empty() {
                                 part.older_row(mut v, old.len(), overview, web.say(TodaySaid.Open("older")))
@@ -252,15 +300,46 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     }
                 }
             }
-            if overview { s.older.show(mut v, old, preview, { move pile, move what => web.say(TodaySaid.Review(pile)).and(web.say(TodaySaid.Open(what))) }) }
+            if overview {
+                part.reading(mut v, "older", v.tongue.says(if old.is_empty() { t"Today" } else { t"Older tasks" }), "/today") { v =>
+                    if preview { the_day(mut v, s.day) }
+                    if preview && old.is_empty() { day_numbers(mut v, rows) }
+                    else { s.older.show(mut v, old, preview, { id => finish_in(s, id, may_finish) }, { move pile, move what => web.say(TodaySaid.Review(pile)).and(web.say(TodaySaid.Open(what))) }) }
+                }
+            }
             else if here is .Some(n) {
                 read_waiting(mut v, s, at, rows, n)
             } else if outside && s.team.thread(at) is .Some(id) {
-                let shuts = web.to("today", TodayAt { open: "", ..at.clone() })
+                let shuts = web.to("today", at.closed())
                 part.reading(mut v, at.open, v.tongue.says(t"Mail"), shuts) { v => s.team.read(mut v, at, id, web.go(shuts), v.tongue.says(t"Mail"), "") }
             }
         }
     }
+}
+
+const DAY_NUMBER: web.Look = web.look("today-number", [.Row(.S4), .High(.Row), .Edge(.Bottom, .Line), .Hand, .Hover([.Back(.Point)])])
+priv fn day_numbers(mut v: web.View, rows: Vec<scope.inbox.Item>) {
+    v.says("h2", part.TODAY_HEAD, t"Today")
+    let counts: Map<str, u64> = Map.new()
+    let kinds: Vec<str> = []
+    for i in rows {
+        let n = counts.lookup(i.kind) ?? 0
+        if n == 0 { kinds.push(i.kind.clone()) }
+        counts.insert(i.kind.clone(), n + 1)
+    }
+    v.el("div", web.PLAIN, []) { v => for kind in kinds {
+        let (words, icon) = part.today_kind(kind)
+        v.el("a", DAY_NUMBER, [.To(web.to("today", TodayAt { only: kind.clone() }))]) { v =>
+            part.sign(mut v, icon)
+            v.say(words)
+            v.leaf("span", part.GAP, [])
+            v.text("${counts.lookup(kind) ?? 0}")
+        }
+    } }
+}
+
+priv fn finish_in(s: Today, id: scope.Id, may: bool) -> web.Act {
+    if may && s.older.current(id) is .Some(state) { web.say(TodaySaid.Finish { id, state }) } else { web.nothing() }
 }
 
 fn today_inbox() -> scope.inbox.Inbox { scope.inbox.Inbox { together: .Some(true) } }
@@ -333,17 +412,20 @@ fn fits_today(i: scope.inbox.Item, at: TodayAt) -> bool {
 }
 
 const TODAY: web.Look = web.look("today", [.Grow, .Holds, .Row(.None), .Across(.Stretch)])
+const HEAD_ACTIONS: web.Look = web.look("today-head-actions", [.Row(.S2), .Keep])
 const ACTIONS: web.Look = web.look("today-actions", [.Row(.S4), .Keep, .Wrap])
-const QUEUE: web.Look = web.look("today-queue", [.Wide(.Waits), .Keep, .Is("alone", [.Grow]), .Narrow([.Wide(.Whole)]), .Stack(.None)])
+const QUEUE: web.Look = web.look("today-queue", [.Grow, .Stack(.None)])
 const QUEUED: web.Look = web.look("queued", [.Grow, .Stack(.S4), .Pad(.None, .Line), .PadSide(.Bottom, .S5), .Narrow([.PadSide(.Top, .S3)])])
 const TODAY_CONTACT: web.Look = web.look("today-contact", [.Row(.S4), .Under, .Narrow([.Stack(.S2), .Across(.Stretch), .PadSide(.Bottom, .S4)])])
-const WAITING: web.Look = web.look("today-waiting", [.Grow, .Scrolls, .Beyond(.S4)])
+const WAITING: web.Look = web.look("today-waiting", [.Grow, .Holds, .Scrolls, .Beyond(.S4)])
 const NEXT: web.Look = web.look("today-next", [.Row(.S4), .Keep, .Apart(.Top, .S5), .Edge(.Top, .Line), .PadSide(.Top, .S5)])
-const NEXT_NAME: web.Look = web.look("today-next-name", [.Weight(.Strong), .OneLine, .Keep, .Narrow([.Shrink])])
+const NEXT_NAME: web.Look = web.look("today-next-name", [.Weight(.Strong), .OneLine, .AtMost(.Name), .Narrow([.Shrink])])
+const ABOUT_TEXT: web.Look = web.look("today-context", [.Lines, .Weight(.Strong), .Shrink])
+const TODAY_ABOUT: web.Look = web.look("today-about", [.Grow, .Row(.S4)])
 const UPCOMING: web.Look = web.look("today-upcoming", [.Grow, .Row(.S4), .Narrow([.Stack(.S2), .Across(.Stretch)])])
 
 fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64, beside: bool) {
-    let all = TodayAt { open: "", only: "", ..at.clone() }
+    let all = TodayAt { only: "", ..at.closed() }
     if at.tray == "forms" { archive_filters(mut v, at, beside); return }
     let team = team_tray(at)
     let tabs: Vec<part.Tab> = [part.Tab { words: t"Mine", to: "/today", on: !team, count: .Some(box.unread) }]
@@ -368,7 +450,8 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64, 
         items.push(part.Item { words: t"All submissions", act: web.go("/today?tray=forms"), sign: .Web, apart: true })
     }
     items.push(part.Item { words: t"Refresh", apart: true, act: web.say(TodaySaid.Refresh) })
-    let room = room_of(v, if beside { part.WAITS_PX } else { part.list_wide(mut v, false) * 100 / v.tongue.likes.scale() }, beside, tabs)
+    let wide = part.list_wide(mut v, false) * 100 / v.tongue.likes.scale()
+    let room = room_of(v, if beside { wide / 2 } else { wide }, false, tabs)
     v.el("header", part.TOP, []) { v =>
         list_names(mut v, t"Today", tabs, room.lists)
         v.leaf("div", part.GAP, [])
@@ -379,7 +462,7 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64, 
 }
 
 fn narrowed(mut v: web.View, at: TodayAt) {
-    let all = TodayAt { open: "", only: "", ..at.clone() }
+    let all = TodayAt { only: "", ..at.closed() }
     let team = team_tray(at)
     if at.tray is "team-later" | "later" | "dismissed" {
         let name = if at.tray == "dismissed" { t"Dismissed" } else { t"Later" }
@@ -391,38 +474,48 @@ fn narrowed(mut v: web.View, at: TodayAt) {
 fn contact_choices(mut v: web.View, i: scope.inbox.Item) {
     for add in [true, false] {
         let act = web.say(TodaySaid.Contact(scope.inbox.AnswerContact { proposal: i.id, add }))
-        part.button(mut v, if add { t"Add" } else { t"Not this one" }, act, kind: if add { .Main } else { .Bare })
+        part.button(mut v, if add { t"Add" } else { t"Not this one" }, act, kind: .Bare, sign: if add { .New } else { .Close }, alone: true)
     }
 }
 
+priv fn after_waiting(at: TodayAt, rows: Vec<scope.inbox.Item>, n: u64) -> web.Act {
+    if n + 1 < rows.len() { open_waiting(rows[n + 1]) } else { web.go(if at.pile.is_empty() { web.to("today", at.closed()) } else { "/today/older" }) }
+}
+
 fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.Item>, n: u64) {
-    let (i, shuts) = (rows[n].clone(), web.to("today", TodayAt { open: "", ..at.clone() }))
+    let (i, shuts) = (rows[n].clone(), web.to("today", at.closed()))
     let label = part.today_kind(i.kind).0
     let title = part.waiting_name(v, i)
     let about = part.waiting_about(v, i)
     part.reading(mut v, i.what, title, shuts) { v =>
-        let next = if n + 1 < rows.len() { open_waiting(rows[n + 1]) } else { web.go(if at.pile.is_empty() { shuts.clone() } else { "/today/older" }) }
+        let next = after_waiting(at, rows, n)
         if i.kind == "letter" { s.team.letter(mut v, at, i.id, shuts) }
         else if i.kind is "thread" | "reply" && s.team.thread(at) is .Some(id) && (i.kind == "thread" || s.team.opened.by(id).is_some()) {
-            s.team.read(mut v, at, id, next, title, about)
-            if !team_tray(at) {
-                if i.kind == "reply" { v.says("span", part.STRONG, t"Your unsent reply") }
-                v.el("div", ACTIONS, []) { v => marks(mut v, i, next) }
-            }
+            s.team.read(mut v, at, id, next, title, about, .Some(i.clone()))
+            if !team_tray(at) && i.kind == "reply" { v.says("span", part.STRONG, t"Your unsent reply") }
         }
         else {
+            let state_first = i.kind is "job" | "submission"
             part.bar(mut v) { v =>
-                v.el("div", UPCOMING, []) { v =>
-                    if !about.is_empty() {
-                        if i.kind == "deal" || i.kind == "task" && i.person.is_none() { part.logo(mut v, i.about, part.face_of(i)) }
+                if i.kind == "deal" {
+                    v.el("h2", part.TODAY_HEAD, [.Is("deal"), .Name("today heading"), .Attr("tabindex", "-1"), .Attr("title", title.clone())]) { v => v.text(title) }
+                } else { v.el("div", TODAY_ABOUT, []) { v =>
+                    if state_first {
+                        part.sign(mut v, part.today_kind(i.kind).1)
+                        if i.state.is_empty() { v.say(label) } else { v.texts("span", part.PROSE, v.tongue.word(i.state)) }
+                    } else if !about.is_empty() {
+                        if i.kind == "task" && i.person.is_none() { part.logo(mut v, i.about, part.face_of(i)) }
                         else { part.sign(mut v, part.today_kind(i.kind).1) }
                         if i.kind == "reply" { v.texts("span", NOT_SENT, v.tongue.word(i.about)) }
-                        else { v.texts("span", part.STRONG, about) }
+                        else if s.customer(at) is .Some((kind, id)) && v.kind(kind).is_some() {
+                            v.el("a", CUSTOMER_NAME, [.To(part.address_of(kind, "$id")), .Attr("title", about.clone())]) { v => v.text(about) }
+                        } else { v.texts("span", ABOUT_TEXT, about) }
                     } else { v.say(label) }
-                }
+                } }
+                today_actions(mut v, s, at, i, next)
                 part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
             }
-            v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(title) }
+            if i.kind != "deal" { v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(title) } }
             // A conversation in the trash has no link to open. Its writer
             // can still read and dismiss what was held.
             if i.kind == "contact" && i.email is .Some(email) && email != title {
@@ -432,31 +525,23 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
                 v.texts("span", part.STRONG, subject.clone())
             }
             if i.kind == "reply" && i.text is .Some(text) { v.texts("p", part.PROSE, text.clone()) }
-            if i.kind is "job" | "connection" | "click" | "submission" && !i.state.is_empty() {
+            if state_first && !about.is_empty() { v.texts("span", ABOUT_TEXT, about) }
+            if i.kind is "connection" | "click" && !i.state.is_empty() {
                 v.texts("span", part.PROSE, v.tongue.word(i.state))
             }
             let kind = if i.kind == "click" { "note" } else { i.kind.clone() }
             if !today_fields(kind).is_empty() && v.kind(kind).is_some() {
                 part.stands(mut v, s.detail.state(), s.detail.len(), t"This record is no longer available.")
                 if s.detail.by(i.id) is .Some(r) {
-                    if kind == "submission" { submission_details(mut v, r, "$title · $about") }
-                    else { detail_of(mut v, kind, r, "$title · $about") }
-                }
-            }
-            v.el("div", ACTIONS, []) { v =>
-                if s.detail.by(i.id) is .Some(r) && v.kind(i.kind) is .Some(k) && k.may.contains("change") {
-                    // Done finishes the task that came with the review. Where somebody has written in it or given it away, it has a row and a Done of its own.
-                    let review = i.along.is_some() && r.field("review") != "null" && k.fields.any({ f => f.name == "review" && f.sets })
-                    if review || k.fields.any({ f => f.name == "state" && f.sets }) && can_finish(i.kind, r).is_some() {
-                        part.button(mut v, t"Done", web.say(TodaySaid.Done(i.what.clone())).and(next.clone()), kind: .Main, sign: .Done)
+                    if kind == "submission" {
+                        submission_details(mut v, r, "$title · $about")
+                        if s.submissions.colleagues.len() == 2000 && !(text_in(r, "state") is "spam" | "new") && part.may(v, "submission change") { part.empty(mut v, t"Showing the first 2,000 colleagues.") }
                     }
-                    if i.kind == "submission" { s.submissions.actions(mut v, r, i.id, next) }
+                    else { v.el("div", TODAY_FACTS, []) { v => detail_of(mut v, kind, r, "$title · $about") } }
                 }
-                if i.kind == "contact" { contact_choices(mut v, i) }
-                else if at.tray != "forms" { marks(mut v, i, next) }
             }
         }
-        if n + 1 < rows.len() {
+        if v.narrow && n + 1 < rows.len() {
             v.el("footer", NEXT, []) { v =>
                 v.says("span", part.QUIET, t"Up next")
                 v.el("span", UPCOMING, []) { v =>
@@ -471,9 +556,52 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
                         part.named(mut v, if following.title.is_empty() { following.about.clone() } else { following.title.clone() })
                     }
                 }
-                part.button(mut v, t"Next", next, key: "J")
+                part.button(mut v, t"Next", next, key: "J", kind: .Bare, sign: .Right, alone: true)
             }
         }
+        if i.kind is "task" | "deal" { customer_panel(mut v, s, at, shuts, i.kind == "task") }
+    }
+}
+
+const CUSTOMER_NAME: web.Look = web.look("today-customer", [.OneLine, .Weight(.Strong), .Hover([.Underlined])])
+const CUSTOMER_LINK: web.Look = web.look("today-company", [.Row(.S4), .Weight(.Strong), .Hover([.Underlined])])
+const CUSTOMER_PANEL: web.Look = web.look("today-panel", [.Stack(.S5), .Keep, .Edge(.Top, .Line), .PadSide(.Top, .S5)])
+
+priv fn customer_panel(mut v: web.View, s: Today, at: TodayAt, shuts: str, has_task: bool) {
+    let .Some((kind, id)) = s.customer(at) else { return }
+    let k = if v.kind(kind) is .Some(it) { it.to_owned() } else { return }
+    if s.one.of != "$kind $id" { return }
+    let .Some(r) = s.one.whole.by(id) else { return }
+    let w = Way {
+        kind: kind.clone(), id: "$id", alone: false, turns: part.address_of(kind, "$id"), shuts: shuts.clone(), has_task,
+        told: at.told.clone(), tells: web.to("today", TodayAt { told: web.TYPED, ..at.clone() }),
+        side: at.side.clone(), leads: web.to("today", TodayAt { side: web.TYPED, ..at.clone() }),
+        writing: at.write.clone(), writes: web.to("today", TodayAt { write: web.TYPED, side: "", ..at.clone() }),
+    }
+    let name = called(r, .Some(k))
+    v.el("section", CUSTOMER_PANEL, [.Key("record $id"), .Called(name.clone())]) { v =>
+        if !has_task {
+            let logo = (try std.json.decode<web.Link>(r.field("logo"))).ok()
+            v.el("a", CUSTOMER_LINK, [.To(w.turns.clone()), .Attr("title", name.clone())]) { v =>
+                part.logo(mut v, name, logo)
+                part.named(mut v, name)
+            }
+        }
+        in_turn(mut v, s.one, w, k, r, name, false)
+    }
+}
+
+priv fn today_actions(mut v: web.View, s: Today, at: TodayAt, i: scope.inbox.Item, next: web.Act) {
+    v.el("div", HEAD_ACTIONS, []) { v =>
+        if s.detail.by(i.id) is .Some(r) && v.kind(i.kind) is .Some(k) && k.may.contains("change") {
+            let review = i.along.is_some() && r.field("review") != "null" && k.fields.any({ f => f.name == "review" && f.sets })
+            if review || k.fields.any({ f => f.name == "state" && f.sets }) && can_finish(i.kind, r).is_some() {
+                part.button(mut v, t"Done", web.say(TodaySaid.Done(i.what.clone())).and(next.clone()), kind: .Bare, sign: .Done, alone: true)
+            }
+            if i.kind == "submission" { s.submissions.actions(mut v, r, i.id, next) }
+        }
+        if i.kind == "contact" { contact_choices(mut v, i) }
+        else if at.tray != "forms" { marks(mut v, i, next) }
     }
 }
 
@@ -515,6 +643,7 @@ fn choose_applicant(mut v: web.View, r: web.Record) {
     }
 }
 
+const TODAY_FACTS: web.Look = web.look("today-facts", [.Stack(.None), .Keep])
 fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
     if kind == "application" && r.field("person") == "null" { choose_applicant(mut v, r) }
     for name in today_fields(kind) {
@@ -534,8 +663,8 @@ fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
             if kind == "submission" && name == "person" && raw == "null" {
                 from_website(mut v, r)
             } else if kind == "submission" && name == "page" {
-                part.fact(mut v, t"Page", std.json.decode<str>(raw) ?? "")
-            } else { part.told(mut v, kind, name, r) }
+                part.fact(mut v, t"Page", std.json.decode<str>(raw) ?? "", true)
+            } else { part.told(mut v, kind, name, r, false, "", "", true, kind is "task" | "deal") }
         }
     }
 }
@@ -543,7 +672,7 @@ fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
 fn marks(mut v: web.View, i: scope.inbox.Item, next: web.Act) {
     let mark = scope.inbox.Mark { what: i.what.clone() }
     if i.dismissed || i.until.is_some() {
-        part.button(mut v, t"Move to inbox", web.say(TodaySaid.Mark { along: i.along.clone(), mark: scope.inbox.Mark { back: true, ..mark } }).and(next.clone()))
+        part.button(mut v, t"Move to inbox", web.say(TodaySaid.Mark { along: i.along.clone(), mark: scope.inbox.Mark { back: true, ..mark } }).and(next.clone()), kind: .Bare, sign: .Inbox, alone: true)
         return
     }
     let today = v.tongue.today()

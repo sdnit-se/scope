@@ -475,6 +475,9 @@ test "a picture that is taken away while it is on its way, and put back, is put 
 test "Text style offers all six headings and saves their level" {
     for level in 1..7 {
         let p = a_text("Plans")
+        // One reads it, and the tools come when somebody comes to write.
+        assert !p.has_attr("aria-label", "Bold")
+        p.comes_to("Text")
         p.press("Text style")
         p.press("Heading $level")
         p.rests("Text")
@@ -519,6 +522,7 @@ test "what somebody writes, pastes or names where a picture is marked comes into
 
 test "an address that somebody has begun for a link is there again until the link is set, and can be begun anew" {
     let p = a_text("Look")
+    p.comes_to("Text")
     p.press("Link")
     p.types("Link address", "boats.exa")
     p.shuts()
@@ -545,6 +549,40 @@ test "a picture that is cut comes back in one step, and the next one takes back 
     assert p.holds("Text") == before
     p.keys("Text", "Mod+z")
     assert p.holds("Text").ends_with("Look")
+}
+
+test "a picture that is marked is made small, moved and thrown away with a press each, and saved so" {
+    let p = a_text("Look\n\n![Boat](/file/$A)")
+    p.comes_to("Text")
+    p.press_at("Text", "$A")
+    assert !p.has_attr("aria-label", "Bold")
+    p.press("Size and place")
+    p.press("Small")
+    p.press("Move up")
+    p.rests("Text")
+    p.settles()
+    assert last_saved(p).contains("\\\"width\\\":160") && p.holds("Text") == "\nLook"
+    p.press("Delete")
+    assert p.holds("Text") == "Look"
+}
+
+test "a text that is saved comes in after a stroke, with what is set on it, and an empty one is not offered" {
+    let kinds = "${MAY[..MAY.len() - 1]},${a_kind("phrase", "Saved texts", "Saved text", [field("name", "Name", "text"), field("text", "Text", "prose")])}]"
+    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("")), ("phrase", "[{\"id\":\"$A\",\"name\":\"Our visit\",\"text\":\"We come on **Tuesday**\\n\\n- a map\\n- a key\"},{\"id\":\"$B\",\"name\":\"Ourselves\",\"text\":null}]")], kinds: kinds)
+    p.writes("Text", "/")
+    p.settles()
+    assert p.shows("Our visit")
+    // The answer to these letters is not there yet, and none is called so.
+    p.writes("Text", "path")
+    assert !p.shows("Our visit")
+    p.empties("Text")
+    p.writes("Text", "/our")
+    p.settles()
+    assert p.shows("Our visit") && !p.shows("Ourselves") && !p.shows("Heading 1")
+    p.keys("Text", "Enter")
+    p.rests("Text")
+    p.settles()
+    assert last_saved(p).contains("We come on **Tuesday**\\n\\n- a map\\n- a key") && !p.shows("Our visit")
 }
 
 test "Escape after a sign is for good, and what was found for other letters is not taken" {

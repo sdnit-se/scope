@@ -8,14 +8,14 @@ priv fn stamp_in(minutes: i64) -> str needs { std.sys.Clock } { std.time.format_
 
 priv const PLAIN: str = "From: crm@scope.example.test\nSubject: Hi\n\n.dot\nlast\n"
 
-priv fn over_the_web(stamp: str, password: str = "queue-secret", from: str = "crm@scope.example.test", message: str = PLAIN) -> str needs { Outside } {
+priv fn over_the_web(stamp: str, password: str = "queue-secret", from: str = "crm@scope.example.test", message: str = PLAIN) -> str needs { Outside, Vault } {
     let letter = RawLetter.begun(from, ["kim@kund.example.test", "copy@scope.example.test"], message.len())
     letter.push_str(message)
     hand_letter(BY_WEB, password, stamp, move letter) catch { e => said_no(e) }
 }
 
 test "a letter goes to Amazon over the web, and only what is wrong with it is a no for good" {
-    provide { Trying, Outside.Pretend } {
+    provide { Trying, Outside.Pretend, Vault.Live(WORD) } {
         let now = stamp_in(0)
         let said = over_the_web(now)
         assert said.starts_with("250 Ok 0110") && said.len() == 67
@@ -56,7 +56,7 @@ priv fn two_letters(second: str, place: str = "page") -> Vec<u8> {
     std.bytes.of_str("{\"FromEmailAddress\":\"CRM <crm@scope.example.test>\",$mould,\"BulkEmailEntries\":[$entries]}")
 }
 
-priv fn many_there(move body: Vec<u8>) -> str needs { Outside, std.sys.Clock } {
+priv fn many_there(move body: Vec<u8>) -> str needs { Outside, Vault, std.sys.Clock } {
     match (try hand_many(BY_WEB, "queue-secret", stamp_in(0), move body)) {
         .Ok(.Some(all)) => std.text.join(
             ["${one.status}${if one.message_id.is_empty() { "" } else { " with an id" }}" for one in all], ", "
@@ -67,7 +67,7 @@ priv fn many_there(move body: Vec<u8>) -> str needs { Outside, std.sys.Clock } {
 }
 
 test "many letters go to Amazon at once, each with its own, and a key that may not do that is told apart from a no" {
-    provide { Trying, Outside.Pretend } {
+    provide { Trying, Outside.Pretend, Vault.Live(WORD) } {
         assert many_there(two_letters("bo@kund.example.test")) == "SUCCESS with an id, SUCCESS with an id"
         let sent = Posted.told("GET /letters", "")?
         assert at(sent, "1.to.0") == "bo@kund.example.test"
@@ -83,5 +83,24 @@ test "many letters go to Amazon at once, each with its own, and a key that may n
         let _ = Posted.told("DELETE /ways", "")?
         let _ = Posted.told("POST /amazon/many", "{\"may\":false}")?
         assert many_there(two_letters("bo@kund.example.test")) == "no such door"
+    }
+}
+
+test "with the library that a server of one's own has it is the signature that Amazon's own pages give" {
+    provide { Trying } {
+        let key = amazon.Key { id: "AKIAIOSFODNN7EXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", stamp: "20130524T000000Z" }
+        let put: Vec<(str, str)> = [("Date", "Fri, 24 May 2013 00:00:00 GMT"), ("x-amz-storage-class", "REDUCED_REDUNDANCY")]
+        let (range, none): (Vec<(str, str)>, Vec<(str, str)>) = ([("Range", "bytes=0-9")], [])
+        for (method, path, head, body, mark) in [
+            ("GET", "test.txt", range, "", "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"),
+            ("PUT", "test%24file.text", put, "Welcome to Amazon S3.", "98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd"),
+            ("GET", "?max-keys=2&prefix=J", none, "", "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"),
+        ] {
+            let lines = amazon.signed(
+                method, "https://examplebucket.s3.amazonaws.com/$path", head, body, "us-east-1", "s3", key,
+                { text => host.Crypto.digest(.Sha256, text) }, { word, text => host.Crypto.hmac(.Sha256, word, text) },
+            ) ?? []
+            assert lines[lines.len() - 1].1.ends_with("Signature=$mark")
+        }
     }
 }

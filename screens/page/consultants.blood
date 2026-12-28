@@ -25,7 +25,7 @@ fn Consultants.lay(s: Consultants, at: ListAt) -> Lay {
 fn Consultants.lists(s: Consultants) -> Lay {
     let now = one_of("state", ["ongoing", "may_have_ended"])
     Lay {
-        page: "assignment", kind: "assignment", with: ["since", "last", "until", "runs_on"], fills: ["answers"],
+        page: "assignment", kind: "assignment", with: ["since", "last", "until", "runs_on"], fills: ["answers"], speaks: ["until"],
         extra: [
             part.Column { key: "answers", words: t"Last day", px: 440, grows: true, sorts: false, still: true, spot: .Below },
             // The books know months and no days.
@@ -40,16 +40,15 @@ fn Consultants.lists(s: Consultants) -> Lay {
         ],
     }
 }
-/// Where there is room each day stands once, over a column of its own, and a row has one small mark under it, close to the name: what is left of the width goes to the last of them. On a phone the days stand in the row, since nothing is over it there.
 fn Consultants.dated(s: Consultants, at: ListAt, v: view web.View) -> Lay {
     let lay = s.lay(at)
     if v.narrow || !s.is_asking(at) || !may_answer(v) { return lay }
     let days: Vec<str> = [RUNS]
-    lay.extra.push(part.Column { key: RUNS.clone(), words: t"Runs on", px: 56, sorts: false, still: true })
+    lay.extra.push(part.Column { key: RUNS.clone(), words: t"Runs on", px: 78, sorts: false, still: true })
     // They are known by their place and not by their day, or an order that somebody has dragged them into would be another one next month.
     for day in ends_ahead(v.tongue.today(), 6) {
         let (key, short) = ("$DAY${days.len()}", v.tongue.date(day))
-        lay.extra.push(part.Column { key: key.clone(), words: t"$short", px: 46, grows: days.len() == 6, sorts: false, still: true }); days.push(key)
+        lay.extra.push(part.Column { key: key.clone(), words: t"$short", px: 54, grows: days.len() == 6, sorts: false, still: true }); days.push(key)
     }
     for tab in mut lay.tabs { if tab.key == UNTIL_WHEN { tab.columns = ["name", "until"]; tab.columns.append_cloned(days) } }
     lay.fills.append_move(days)
@@ -108,12 +107,14 @@ fn answers(mut v: web.View, r: web.Record) {
     if !may_answer(v) { return }
     let who = (try std.json.decode<str>(r.field("name"))).ok() ?? ""
     let (now, runs) = ((try std.json.decode<str>(r.field("until"))).ok() ?? "", r.field("runs_on") == "true")
+    let choices: Vec<part.Item> = [part.Item { words: t"Runs on", on: runs, marks: .One, act: web.does(part.Do.Ends { ids: [r.id.clone()], day: "", runs_on: !runs, quiet: true }) }]
+    for day in ends_ahead(v.tongue.today(), 6) {
+        let (put, short) = (std.time.format_date(day), v.tongue.date(day))
+        choices.push(part.Item { words: t"$short", on: now == put, marks: .One, act: web.does(part.Do.Ends { ids: [r.id.clone()], day: if now == put { "" } else { put }, runs_on: false, quiet: true }) })
+    }
+    if v.narrow { part.menu(mut v, "ends ${r.id}", t"Last day of $who", choices, if runs { .Done } else { .Date }); return }
     v.el("div", ANSWERS, [.Role("group"), .Label(t"Last day of $who")]) { v =>
-        part.choice(mut v, t"Runs on", runs, web.does(part.Do.Ends { ids: [r.id.clone()], day: "", runs_on: !runs, quiet: true }))
-        for day in ends_ahead(v.tongue.today(), if v.narrow { 3 } else { 6 }) {
-            let (put, short) = (std.time.format_date(day), v.tongue.date(day))
-            part.choice(mut v, t"$short", now == put, web.does(part.Do.Ends { ids: [r.id.clone()], day: if now == put { "" } else { put }, runs_on: false, quiet: true }))
-        }
+        for one in choices { part.choice(mut v, one.words, one.on, one.act.clone()) }
     }
 }
 /// The ends of this month and the two after it, and then of quarters.
