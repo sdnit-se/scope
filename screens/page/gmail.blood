@@ -16,6 +16,7 @@ pub struct Mine {
     came: str = "", came_for: str = "",
     /// What sorting has done as it was answered last, which stands while more of it is on its way.
     seen: web.Learnt<scope.sorting.History> = web.Learnt.none(),
+    inbox: Inbox = Inbox {},
 }
 @derive(std.Json)
 struct Tried { sorted: str, call: str, why: str = "" }
@@ -36,6 +37,7 @@ fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
     // Whoever may not sort and never has is not asked about any. Those whose mail is still sorted see by what, and can change it, whatever has become of their role.
     if at.open != "sorted" && (d.named.contains("sort.on") || m.way("sort").is_some()) { d.find(mut m.labels, scope.Find { kind: "label", order: .Some(["id"]), limit: .Some(2_000) }) }
     if m.way("sort").is_some() { let many = m.many; d.asks(mut m.done, "sort.history", Look_ { limit: many }); if m.done.now.is_some() || !m.done.sorry.is_empty() { m.seen = m.done.clone() } } else { m.seen = web.Learnt.none() }
+    if at.open == "inbox" { if m.can_sort() && d.named.contains("sort.mail") { let by = m.judged_by(); m.inbox.asks(by, mut d) }; return }
     if at.open == "sorted" || !(m.ways.state() is .Here) { return }
     // Google may have ended one meanwhile, and nobody says so unasked. It is asked when somebody comes here, and again when something is done after ten minutes, and says nothing when it does not answer.
     if m.ways.len() > 0 && (m.checks.is_empty() || d.now - m.checked_at >= 600_000) { m.checked_at = d.now; m.checks = d.sends_own([scope.Step { name: "gmail.check", input: "{}" }], 0, "") }
@@ -107,8 +109,8 @@ fn sorting(mut v: web.View, m: Mine, at: SettingsAt) {
                 to_google(mut v, if it.ended_at.is_some() { t"Connect again" } else { t"Let it change labels" }, m.sort)
             } else {
                 v.el("span", part.PROSE, []) { v => if on && it.failures is .Some(n) && n > 0.0 { v.say(t"Gmail did not answer. It is tried again by itself.") } else if on && web.moment(web.or_empty(it.checked_at)) is .Some(when) { v.say(t"On, last looked $when") } else if on { v.say(t"On") } else if it.stopped.is_some() && it.stopped != .Some("") { v.say(t"It stopped after something went wrong.") } else { v.say(t"Off") } }
-                if !part.may(v, "sort.on do") { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Your role does not let you turn it on or off any more. Disconnect ends it.") } } else { v.el("div", WHOS, []) { v =>
-                    if on { part.button(mut v, t"Pause", sorts(.Off)); part.button(mut v, t"Look now", sorts(.Now), kind: .Bare) } else if m.labels.len() == 0 { part.button(mut v, t"Make the labels", sorts(.Begin { names: [v.tongue.says(it.1) for it in part.labels_given()] }), off: !(m.labels.state() is .Here)) } else { part.button(mut v, t"Turn it on", sorts(.On)) }
+                if !part.may(v, if on { "sort.off do" } else { "sort.on do" }) { v.el("p", part.QUIET_LINES, []) { v => v.say(if on { t"Your role does not let you pause it. Disconnect ends it." } else { t"Your role does not let you turn it on." }) } } else { v.el("div", WHOS, []) { v =>
+                    if on { part.button(mut v, t"Pause", sorts(.Off)); if part.may(v, "sort.now do") { part.button(mut v, t"Look now", sorts(.Now), kind: .Bare) } } else if m.labels.len() == 0 { part.button(mut v, t"Make the labels", sorts(.Begin { names: [v.tongue.says(it.1) for it in part.labels_given()] }), off: !(m.labels.state() is .Here)) } else { part.button(mut v, t"Turn it on", sorts(.On)) }
                 } }
             }
             part.surely(mut v, "leave sort", t"Disconnect", t"Sorting stops, and your labels here and what can be undone go. What is in Gmail stays as it is.", sorts(.Leave { connection: "${it.id}", sorting: true }), false, .Some(t"Disconnect it"))
@@ -117,6 +119,7 @@ fn sorting(mut v: web.View, m: Mine, at: SettingsAt) {
             if unsure > 0 { v.el("span", part.STRONG, []) { v => v.say(t"$unsure [needs|need] a look from you") } }
             part.button(mut v, t"Show it", web.go("/settings/sorted"))
         } }
+        if m.can_sort() && part.may(v, "sort.mail do") { part.setting(mut v, "inbox", t"Mail that is there already", .Some(t"See where it would go, and sort it when you like"), at.at == "inbox") { v => part.button(mut v, t"Show my inbox", web.go("/settings/inbox")) } }
     }
 }
 

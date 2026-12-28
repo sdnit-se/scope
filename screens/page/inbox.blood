@@ -1,0 +1,140 @@
+/// The mail that is in one's Gmail already: where each would go and why, before anything is changed there. Then it is sorted one by one, all that is shown at once, or by hand.
+namespace page
+
+/// A model takes a moment for each, and an answer has ten seconds. So few go together, and three such at a time.
+const FEW: u64 = 4
+const MORE_MAIL: u64 = 12
+
+@derive(std.Json, web.Row)
+struct Put_ { id: scope.Id, message: Option<str>, names: Option<Vec<str>> }
+/// Mail that somebody has asked to have sorted, from the press until it is seen what came of it.
+@derive(std.Json)
+struct Going { call: str, mails: Vec<str>, at: i64 }
+@derive(std.Json)
+pub struct Inbox {
+    there: web.Learnt<scope.sorting.Latest> = web.Learnt.none(), looks: Vec<web.Learnt<scope.sorting.Previewed>> = [], again: web.Learnt<scope.sorting.Previewed> = web.Learnt.none(),
+    /// The labels that what stands here was decided with.
+    by: Vec<scope.sorting.Label> = [],
+    put: web.Asked<Put_> = web.Asked.none(), going: Vec<Going> = [], why: str = "", shown: u64 = MORE_MAIL,
+}
+fn Inbox.asks(mut i: Inbox, labels: Vec<scope.sorting.Label>, mut d: web.Data) {
+    for one in mut i.going { if !one.call.is_empty() { match d.fate(one.call) { .Goes | .Late => (), .Done => one.call = "", .No { why, .. } => { one.call = ""; one.mails = []; i.why = why } } } }
+    // One that Gmail did not take, or that has left the inbox meanwhile, is offered again after a minute.
+    let now = d.now
+    i.going.retain({ one => !one.mails.is_empty() && (!one.call.is_empty() || now - one.at < 60_000) })
+    // What is answered is not asked again whatever is saved meanwhile: each costs a look into Gmail, and most of them a model.
+    if i.there.now.is_none() { d.apart(mut i.there, "sort.list", scope.Nothing {}) }
+    let .Some(there) = i.there.now.clone() else { return }
+    let ids = there.ids.slice(0, std.num.min(i.shown, there.ids.len()))
+    if ids.is_empty() { return }
+    if i.looks.all({ some => some.now.is_none() }) { i.by = labels.clone() }
+    for n in 0..(ids.len() + FEW - 1) / FEW {
+        if i.looks.len() <= n { i.looks.push(web.Learnt.none()) }
+        if i.looks[n].now.is_none() { d.apart(mut i.looks[n], "sort.preview", scope.sorting.Preview { ids: ids.slice(n * FEW, std.num.min((n + 1) * FEW, ids.len())), own: there.own.clone(), labels: i.by.clone() }) }
+    }
+    let these: Vec<std.json.Value> = [std.json.Value.Str { value: id.clone() } for id in ids]
+    let over: Vec<std.json.Value> = [.Str { value: "undone" }, .Str { value: "kept" }]
+    d.find(mut i.put, scope.Find { kind: "sorted", fields: .Some(["message", "names"]), limit: .Some(200), fits: .Some(scope.Where { all: .Some([scope.Where { field: .Some("message"), equals: .Some(.List { items: these }) }, scope.Where { field: .Some("state"), differs: .Some(.List { items: over }) }]) }) })
+    // Another rule decides once more over what the model has said already.
+    if std.json.encode(labels) == std.json.encode(i.by) || i.looks.any({ some => some.now.is_none() }) { return }
+    let (mails, unread): (Vec<scope.sorting.Evidence>, u64) = ([], 0)
+    for some in i.looks { if some.now is .Some(it) { unread += it.unread; for one in it.mails { mails.push(one.evidence.clone()) } } }
+    if mails.is_empty() { return }
+    d.apart(mut i.again, "sort.decide", scope.sorting.DecideAgain { mails, labels: labels.clone(), ask: true })
+    let .Some(all) = i.again.now.clone() else { return }
+    for some in mut i.looks { some.now = .Some(scope.sorting.Previewed { mails: [], unread: 0 }) }
+    i.looks[0].now = .Some(scope.sorting.Previewed { unread, ..all })
+    i.by = labels.clone()
+}
+fn Inbox.sorts(mut i: Inbox, mails: Vec<scope.sorting.Pick>, mut d: web.Data) {
+    let new = [one.clone() for one in mails if !i.goes(one.message)]
+    if new.is_empty() { return }
+    i.why = ""
+    i.going.push(Going { mails: [one.message.clone() for one in new], at: d.now, call: d.sends_own([scope.Step { name: "sort.mail", input: std.json.encode(scope.sorting.SortMail { mails: new }) }]) })
+}
+/// Looks into Gmail once more. What the model has said of a mail with these labels stands.
+fn Inbox.anew(mut i: Inbox, mut d: web.Data) { d.forget_apart("sort.list", scope.Nothing {}); i = Inbox { going: i.going.clone() } }
+fn Inbox.goes(i: Inbox, mail: str) -> bool { i.going.any({ one => one.mails.contains(mail) }) }
+fn Inbox.is_in(i: Inbox, mail: str) -> Option<Vec<str>> { for n in 0..i.put.len() { if i.put.row(n).message == .Some(mail.clone()) { return .Some(i.put.row(n).names.clone() ?? []) } }; .None }
+
+fn Mine.judged_by(m: Mine) -> Vec<scope.sorting.Label> {
+    [scope.sorting.Label { key: web.or_empty(one.key), name: web.or_empty(one.name), on: one.on == .Some(true), leaves: one.leaves == .Some(true), rules: part.rules_in(one.rules.clone() ?? .Null), asks: web.or_empty(one.asks) } for one in [m.labels.row(i).to_owned() for i in 0..m.labels.len()]]
+}
+/// Whether there is a mailbox that may be sorted, and something to sort it by.
+fn Mine.can_sort(m: Mine) -> bool { m.way("sort") is .Some(it) && it.ended_at.is_none() && it.changes == .Some(true) && it.stopped != .Some("disconnect") && m.labels.len() > 0 }
+fn as_shown(one: scope.sorting.Decided) -> scope.sorting.Pick { scope.sorting.Pick { message: one.evidence.mail.id.clone(), seen: .Some(one.evidence.seen.clone()), scores: one.evidence.scores.clone() } }
+/// What has left the inbox already is not sorted, so it is not shown either.
+fn in_it(some: scope.sorting.Previewed) -> Vec<scope.sorting.Decided> { [one.clone() for one in some.mails if one.evidence.mail.inbox] }
+fn picks(mails: Vec<scope.sorting.Pick>) -> web.Act { web.say(SettingsSaid.Sorts(mails.clone())) }
+
+fn set_inbox(mut v: web.View, m: Mine) {
+    part.settings_page(mut v, "/settings/mail", t"Your inbox") { v =>
+        if !m.can_sort() || !part.may(v, "sort.mail do") {
+            if !(m.ways.state() is .Here) || m.way("sort").is_some() && !(m.labels.state() is .Here) { part.stands(mut v, if m.ways.state() is .Here { m.labels.state() } else { m.ways.state() }, 0, t"Nothing yet."); return }
+            v.el("p", part.PROSE, []) { v => v.say(t"Connect Gmail and make the labels first.") }
+            part.bar(mut v) { v => part.button(mut v, t"Your Gmail", web.go("/settings/mail?at=sort")) }
+            return
+        }
+        let i = m.inbox
+        v.el("p", part.PROSE, []) { v => v.say(t"Where your latest mail would go. Nothing is changed in Gmail before you say so, and all of it can be undone.") }
+        let ready: Vec<scope.sorting.Pick> = []
+        let unread: u64 = 0
+        for some in i.looks { if some.now is .Some(it) { unread += it.unread; for one in in_it(it) { let id = one.evidence.mail.id; if one.verdict.outcome == "labelled" && !i.goes(id) && i.is_in(id).is_none() { ready.push(as_shown(one)) } } } }
+        let n = ready.len()
+        part.bar(mut v) { v =>
+            part.button(mut v, if n == 0 { t"Sort them" } else { t"Sort these $n" }, picks(ready), kind: .Main, off: n == 0)
+            part.button(mut v, t"Look again", web.say(SettingsSaid.Looks), kind: .Bare)
+        }
+        part.sorry(mut v, i.why)
+        part.sorry(mut v, i.there.sorry)
+        let waits = i.there.now.is_none() && i.there.sorry.is_empty()
+        v.el("div", web.PLAIN, [.Key("all")]) { v =>
+            let (said, some_there) = ("", false)
+            for some in i.looks {
+                if some.now is .Some(it) { for one in in_it(it) { some_there = true; mail_there(mut v, m, one) } } else if some.sorry.is_empty() { waits = true } else if some.sorry != said { said = some.sorry.clone(); part.sorry(mut v, said) }
+            }
+            if waits { part.waits(mut v) } else if !some_there && said.is_empty() && i.there.sorry.is_empty() { part.stands(mut v, .Here, 0, t"There is no mail in your inbox.") }
+        }
+        if unread > 0 { v.el("p", part.QUIET_LINES, []) { v => v.say(t"$unread could not be read.") } }
+        if i.there.now is .Some(all) && i.shown < all.ids.len() && !waits { part.bar(mut v) { v => part.button(mut v, t"Show more", web.say(SettingsSaid.MoreMail)) } }
+    }
+}
+fn mail_there(mut v: web.View, m: Mine, one: scope.sorting.Decided) {
+    let (mail, said) = (one.evidence.mail, one.verdict)
+    let (put, goes) = (m.inbox.is_in(mail.id), m.inbox.goes(mail.id))
+    let mine = [m.labels.row(i).to_owned() for i in 0..m.labels.len() if m.labels.row(i).on == .Some(true)]
+    v.el("article", STOPPED, [.Key(mail.id.clone())]) { v =>
+        v.el("div", JOB_WORDS, []) { v =>
+            v.el("span", part.STRONG, []) { v => if mail.subject.is_empty() { v.say(t"Without a subject") } else { v.text(mail.subject) } }
+            let who = if mail.from.name.is_empty() { mail.from.address.clone() } else { mail.from.name.clone() }
+            v.el("span", part.QUIET_LINES, []) { v => if web.moment(mail.at) is .Some(when) { v.say(t"$who, $when") } else { v.text(who) } }
+            v.el("span", part.QUIET_LINES, [.Role("status")]) { v =>
+                if put is .Some(all) { let names = std.text.join([v.tongue.word(name) for name in all], ", "); v.say(t"Is in $names"); return }
+                if goes { v.say(t"On its way"); return }
+                let its = [it.clone() for it in mine if said.labels.contains(web.or_empty(it.key))]
+                let names = std.text.join([v.tongue.word(web.or_empty(it.name)) for it in its], ", ")
+                if said.outcome == "undecided" { v.say(t"Nobody can tell where it belongs. It is left as it is."); return }
+                if names.is_empty() { v.say(t"Is better left as it is"); return }
+                if said.leaves { v.say(t"$names, out of the inbox"); return }
+                v.say(t"$names, still in the inbox")
+                // Why it stays is only a question where its label would take it away.
+                if its.all({ it => it.leaves == .Some(true) }) && held_since(web.or_empty(said.held)) is .Some(why) { v.text(". "); v.say(why) }
+            }
+        }
+        if put.is_some() || goes { return }
+        let (hand, always): (Vec<part.Item>, Vec<part.Item>) = ([], [])
+        for it in mine {
+            let name = v.tongue.word(web.or_empty(it.name))
+            hand.push(part.Item { words: t"$name", act: picks([scope.sorting.Pick { message: mail.id.clone(), labels: .Some([web.or_empty(it.key)]) }]).and(web.shuts()) })
+            always.push(part.Item { words: t"$name", act: sorts(.Rule { label: "${it.id}", field: "from", contains: mail.from.address.clone(), was: it.rules.clone() ?? .Null }).and(web.shuts()) })
+        }
+        if said.outcome == "labelled" { part.button(mut v, t"Sort it", picks([as_shown(one)])) }
+        let more: Vec<part.Item> = [part.Item { words: t"Another label", act: web.nothing(), sign: .Down, body: .Lines, lines: hand }]
+        if !mail.from.address.is_empty() { more.push(part.Item { words: t"Always from them", act: web.nothing(), sign: .Down, body: .Lines, lines: always }) }
+        part.actions(mut v, "mail ${mail.id}", more)
+    }
+}
+/// Why one stays in the inbox though its label may take it away.
+fn held_since(held: str) -> Option<web.Words> {
+    match held { "starred" => .Some(t"You have starred it."), "now" | "asked" => .Some(t"Somebody seems to wait for you."), "money" => .Some(t"It is about money."), "reply" => .Some(t"It is an answer to you."), "known" => .Some(t"You know who wrote it."), "internal" => .Some(t"A colleague wrote it."), "unproven" => .Some(t"It is not certain who wrote it."), _ => .None }
+}

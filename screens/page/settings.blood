@@ -15,9 +15,9 @@ pub struct Settings {
 }
 @derive(std.Json, web.Row)
 pub struct Colleague { pub id: scope.Id, pub name: Option<str> }
-/// Asked for more of what sorting has done.
+/// What somebody asks for on the pages about their mail.
 @derive(std.Json)
-pub enum SettingsSaid { Earlier, Undoes(str) }
+pub enum SettingsSaid { Earlier, Undoes(str), Sorts(Vec<scope.sorting.Pick>), Looks, MoreMail }
 impl web.Page<SettingsAt, SettingsSaid> for Settings {
     fn asks(mut s: Self, at: SettingsAt, mut d: web.Data) {
         match at.open {
@@ -25,7 +25,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
                 d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["name", "words", "type", "value", "secret"]), order: .Some(["name"]), limit: .Some(200) })
                 d.find(mut s.colleagues, scope.Find { kind: "member", order: .Some(["name"]), limit: .Some(200) })
             },
-            "mail" | "mail-sorting" | "app-preferences" | "sorted" => s.mine.asks(at, mut d),
+            "mail" | "mail-sorting" | "app-preferences" | "sorted" | "inbox" => s.mine.asks(at, mut d),
             "health" => {
                 d.find(mut s.told, scope.Find { kind: "wrong", order: .Some(["-made_at"]), limit: .Some(50), fits: .Some(empty_field("looked_at", true)) })
                 d.find(mut s.pauses, scope.Find { kind: "pause", order: .Some(["starts_at"]), limit: .Some(1), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: d.moment()[..10].clone() }) }) })
@@ -37,7 +37,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             _ => { if d.member is .Some(me) { d.find(mut s.me, scope.Find { kind: "member", limit: .Some(1), fits: .Some(web.is("id", me)) }) } },
         }
     }
-    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d) } }
+    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d), .Sorts(mails) => s.mine.inbox.sorts(mails, mut d), .Looks => s.mine.inbox.anew(mut d), .MoreMail => s.mine.inbox.shown += MORE_MAIL } }
     fn view(s: Self, at: SettingsAt, mut v: web.View) {
         if v.narrow && at.open.is_empty() { part.settings_places(mut v, "", true); return }
         match at.open {
@@ -49,6 +49,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             // Google brings people back to where the older screens have this.
             "mail" | "mail-sorting" | "app-preferences" => set_mail(mut v, s.mine, at),
             "sorted" => set_sorted(mut v, s.mine),
+            "inbox" => set_inbox(mut v, s.mine),
             _ => set_you(mut v, s, at),
         }
     }
