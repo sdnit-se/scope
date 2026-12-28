@@ -1,0 +1,47 @@
+/// What a list is filtered by, one rule after the other as they stand over it. All of them have to fit, but of those that are joined by "or" one is enough.
+namespace page
+
+struct Rules {
+    tests: Vec<scope.Where> = [],
+    /// Whether each is joined to the one before it.
+    ties: Vec<bool> = [],
+}
+/// One that says a single thing, and can stand beside others that do.
+fn is_plain(one: scope.Where) -> bool { one.field.is_some() && one.all.is_none() && one.any.is_none() && one.none.is_none() && one.words.is_none() }
+fn rules_in(at: ListAt, tab: Tab) -> Rules {
+    let out = Rules {}
+    for one in tests_in(at, tab) {
+        let some = one.any.clone() ?? []
+        if some.len() > 1 && some.all({ it => is_plain(it) }) && std.json.encode(scope.Where { any: one.any.clone() }) == std.json.encode(one) { for i in 0..some.len() { out.tests.push(some[i].clone()); out.ties.push(i > 0) } }
+        else { out.tests.push(one.clone()); out.ties.push(false) }
+    }
+    out
+}
+/// As the server is asked.
+fn Rules.all(r: Rules) -> Vec<scope.Where> {
+    let out: Vec<scope.Where> = []
+    for (from, to) in r.runs() { out.push(if to - from == 1 { r.tests[from].clone() } else { scope.Where { any: .Some(r.tests[from..to].to_vec()) } }) }
+    out
+}
+/// Where each begins and ends, with all that are joined to it.
+fn Rules.runs(r: Rules) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for i in 0..r.tests.len() { let last = out.len(); if i > 0 && r.ties[i] { out[last - 1].1 = i + 1 } else { out.push((i, i + 1)) } }
+    out
+}
+/// The one after it is joined to nothing then, unless this one stood between two that are.
+fn Rules.drops(mut r: Rules, i: u64) {
+    if i >= r.tests.len() { return }
+    if i + 1 < r.tests.len() && !r.ties[i] { r.ties[i + 1] = false }
+    let _ = (r.tests.try_remove(i), r.ties.try_remove(i))
+}
+/// An emptied rule stays in its box but out of the question. If it is filled again it goes back where it stood.
+fn Rules.adds(mut r: Rules, mut ids: Vec<u64>, id: u64, field: str) -> u64 {
+    let i = ids.find_index({ one => one > id }) ?? ids.len()
+    let between = i < r.ties.len() && r.ties[i]
+    ids.insert(i, id) catch { std.NotFound { .. } => ids.push(id) }
+    let new = scope.Where { field: .Some(field.clone()) }
+    r.tests.insert(i, new) catch { std.NotFound { .. } => () }
+    r.ties.insert(i, between) catch { std.NotFound { .. } => () }
+    i
+}

@@ -601,3 +601,27 @@ test "whoever filters one of the lists sees how many more there are in those bes
     // Of all, and of one that nobody has filtered, there are no others to speak of.
     assert !a_list("/customers").shows("more under") && !a_list("/customers?view=all&only=$only").shows("more under")
 }
+
+test "of two rules both have to fit, or one of them is enough, and that is a press between them" {
+    let two = "[{\"field\":\"stage\",\"is\":[\"won\"]},{\"field\":\"company\",\"empty\":true}]"
+    let p = a_list("/deal?view=all&only=${web.encoded(two)}")
+    assert in_order(p, ["Sales stage: Won", "and", "Company: nothing"])
+    p.press("and")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"where\":{\"any\":$two}") }) && in_order(p, ["Sales stage: Won", "or", "Company: nothing"])
+    // Whatever is changed in one of them, they stay joined. A third has to fit beside them.
+    p.press("Sales stage: Won")
+    p.press("Meeting")
+    p.settles()
+    assert p.sent.any({ one => one.contains("{\"any\":[{\"field\":\"stage\",\"is\":[\"won\",\"meeting\"]},{\"field\":\"company\",\"empty\":true}]}") })
+    p.press("Filter by")
+    p.press("Name")
+    p.types("Name", "Net")
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ one => one.contains("{\"all\":[{\"any\":[") && one.contains("]},{\"field\":\"name\",\"has\":\"Net\"}]}") }) && in_order(p, ["or", "Company: nothing", "and", "Name: Net"])
+    // Without the first of them the other stands by itself.
+    p.press("Take away")
+    p.settles()
+    assert p.sent.any({ one => one.contains("{\"all\":[{\"field\":\"company\",\"empty\":true},{\"field\":\"name\",\"has\":\"Net\"}]}") }) && !p.shows(" or ")
+}
