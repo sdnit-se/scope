@@ -271,9 +271,9 @@ const takes_all = (kinds: Kind[]) => {
 }
 /** The browser asks whoever leaves while something is on its way that would be lost with the page. */
 const stays = (event: Event) => event.preventDefault()
-let onClose: { name: string; value: string } | undefined
+let onClose: Extract<Errand, { do: 'OnClose' }> | undefined
 const warn = () => {
-  if (under || onClose) addEventListener('beforeunload', stays)
+  if (under || onClose?.warn) addEventListener('beforeunload', stays)
   else removeEventListener('beforeunload', stays)
 }
 addEventListener('pagehide', (event) => {
@@ -406,7 +406,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Aside') aside = one.sheet
-  else if (one.do === 'OnClose') { onClose = one.warn ? one : undefined; warn() }
+  else if (one.do === 'OnClose') { onClose = one; warn() }
   else if (one.do === 'Keep') {
     // Several windows write in a text by turns. One that has not heard what another has just written there hears that first, and nothing is written over.
     if (one.name.startsWith('text ')) { if (differs(one.name)) return }
