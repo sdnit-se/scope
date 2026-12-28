@@ -951,10 +951,20 @@ const keys = async () => {
   const comes = (path: string) => page.waitForURL((url) => url.pathname === path).then(() => true, () => false)
   const active = () => page.evaluate(() => document.activeElement!.getAttribute('aria-label') ?? document.activeElement!.getAttribute('placeholder') ?? document.activeElement!.tagName)
   await tells(page, 'the keys', async () => {
-    await row().waitFor(); await press('/'); is(`/ goes to the search of the list when nothing has the keyboard (${await active()})`, await page.waitForFunction(() => document.activeElement!.tagName === 'INPUT').then(() => true, () => false))
+    await row().waitFor()
+    await page.locator('main').focus()
+    await press('/'); is(`/ goes to the search of the list after skipping the menu (${await active()})`, await page.waitForFunction(() => document.activeElement!.tagName === 'INPUT').then(() => true, () => false))
     await page.keyboard.type('gp'); await page.waitForTimeout(450); is('in a field they are letters', at_().startsWith('/customers') && (await page.locator('input:focus').inputValue()) === 'gp'); await page.locator('input:focus').fill('')
     await row().focus(); await press('g'); await press('p'); is('G and P go to people from a row', await comes('/people'))
     for (const [letter, path] of [['o', '/deal'], ['c', '/customers'], ['n', '/note'], ['d', '/figures'], ['s', '/settings'], ['t', '/today']] as const) { await page.waitForTimeout(350); await press('g'); await page.waitForTimeout(80); await press(letter); is(`G and ${letter.toUpperCase()} go to ${path} (${at_()})`, await comes(path)) }
+    if (engine === 'chromium') {
+      const session = await page.context().newCDPSession(page)
+      const { entries } = await session.send('Page.getNavigationHistory')
+      await session.detach()
+      for (const [path, title] of [['/people', 'People'], ['/deal', 'Deals']] as const) {
+        is(`history keeps the title of ${path}`, entries.some(one => new URL(one.url).pathname === path && one.title === `${title} · Scope`))
+      }
+    }
     is('and T to the tasks', at_() === '/today?only=task')
     await press('/'); is('/ searches everything where there is no list', await page.locator('#offers').waitFor().then(() => true, () => false)); await press('Escape'); await gone(page, '#offers')
     await page.waitForTimeout(400); await page.keyboard.type('gods'); await page.waitForTimeout(450); await page.keyboard.type('ago'); await page.waitForTimeout(450); is(`a word that nothing takes leads nowhere (${at_()})`, at_() === '/today?only=task')
@@ -1717,6 +1727,30 @@ const interrupted = async () => {
     is('and is written once, though both had it', (await page.locator('article', { hasText: twice }).count()) === 1 && (await other.locator('article', { hasText: twice }).count()) === 1)
     // It leaves the company as it was: whose turn it is there hangs on what was noted last.
     await other.getByRole('button', { name: 'Undo' }).click(); await other.locator('article', { hasText: twice }).waitFor({ state: 'hidden' })
+  })
+  await tells(page, 'a browser that has no room left', async () => {
+    await page.evaluate(() => { let some = 'x'.repeat(1_000_000); for (let n = 0; some; n++) try { localStorage.setItem(`full ${n}`, some) } catch { some = some.slice(0, some.length >> 1) } })
+    const text = page.getByRole('textbox', { name: 'Write a note' })
+    await text.fill('Written without room'); await painted(page)
+    is('what is written stands in the tab all the same', (await wrote(text)) === 'Written without room' && !(await page.getByText('This page has stopped').count()))
+    await page.evaluate(() => { for (const one of Object.keys(localStorage)) if (one.startsWith('full ')) localStorage.removeItem(one) })
+    await text.fill('')
+  })
+  await tells(page, 'an import over which somebody else signs in', async () => {
+    let batches = 0, other = false
+    // Nothing of it comes into the company: the first five hundred are said to be saved, and then the session is another's, until the page is loaded anew.
+    await page.unroute('**/do'); await page.route('**/do', (route) => {
+      const said = JSON.parse(route.request().postData() ?? '{}')
+      if (said.through === 'import') { if (++batches === 1) return route.fulfill({ json: { id: said.id, answers: [{}], changes: [] } }); other = true; return route.fulfill({ status: 401, body: '' }) }
+      if (other && said.steps?.[0]?.do === 'me') { other = false; return route.fulfill({ json: { id: said.id, answers: [{ member: crypto.randomUUID(), via: null, roles: ['seller'], zone: 'Europe/Stockholm' }], changes: [] } }) }
+      return route.continue()
+    })
+    await page.goto(page.url().replace(/\/customers.*/, '/import/deal'))
+    const [picks] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Choose a file' }).click()])
+    await picks.setFiles({ name: 'sales.csv', mimeType: 'text/csv', buffer: Buffer.from(`Name\n${Array.from({ length: 501 }, (_, n) => `Deal ${n}`).join('\n')}`) })
+    await page.getByRole('button', { name: 'Import 501 deals' }).click()
+    await page.getByText('Scope last confirmed 500 of 501 rows saved.', { exact: false }).waitFor()
+    is('how far it had come is said once the page is there anew', batches === 2)
   })
   await close(page.context())
 }
