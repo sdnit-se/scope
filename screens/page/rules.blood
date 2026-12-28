@@ -6,13 +6,20 @@ struct Rules {
     /// Whether each is joined to the one before it.
     ties: Vec<bool> = [],
 }
-/// One that says a single thing, and can stand beside others that do.
-fn is_plain(one: scope.Where) -> bool { one.field.is_some() && one.all.is_none() && one.any.is_none() && one.none.is_none() && one.words.is_none() }
+/// One that somebody has emptied while they change it, and whether it was joined to those beside it.
+@derive(std.Json)
+pub struct Parted { id: u64, before: bool, after: bool }
+/// Whether a rule asks about this field, also as one of several of which one is enough.
+fn speaks_of(one: scope.Where, field: str) -> bool {
+    if is_on(one, field) { return true }
+    for some in [one.any.clone() ?? [], one.all.clone() ?? []] { for it in some { if speaks_of(it, field) { return true } } }
+    false
+}
 fn rules_in(at: ListAt, tab: Tab) -> Rules {
     let out = Rules {}
     for one in tests_in(at, tab) {
         let some = one.any.clone() ?? []
-        if some.len() > 1 && some.all({ it => is_plain(it) }) && std.json.encode(scope.Where { any: one.any.clone() }) == std.json.encode(one) { for i in 0..some.len() { out.tests.push(some[i].clone()); out.ties.push(i > 0) } }
+        if some.len() > 1 && std.json.encode(scope.Where { any: one.any.clone() }) == std.json.encode(one) { for i in 0..some.len() { out.tests.push(some[i].clone()); out.ties.push(i > 0) } }
         else { out.tests.push(one.clone()); out.ties.push(false) }
     }
     out
@@ -29,16 +36,23 @@ fn Rules.runs(r: Rules) -> Vec<(u64, u64)> {
     for i in 0..r.tests.len() { let last = out.len(); if i > 0 && r.ties[i] { out[last - 1].1 = i + 1 } else { out.push((i, i + 1)) } }
     out
 }
+/// The one about this field that has to fit whatever the others say, and can be changed here. Those that are joined to another are somebody's own words.
+fn Rules.alone(r: Rules, field: str) -> Option<u64> {
+    for (from, to) in r.runs() { if to - from == 1 && editable_on(r.tests[from], field) { return .Some(from) } }
+    .None
+}
+fn Rules.parts(r: Rules, i: u64, id: u64) -> Parted { Parted { id, before: r.ties[i], after: i + 1 < r.ties.len() && r.ties[i + 1] } }
 /// The one after it is joined to nothing then, unless this one stood between two that are.
 fn Rules.drops(mut r: Rules, i: u64) {
     if i >= r.tests.len() { return }
     if i + 1 < r.tests.len() && !r.ties[i] { r.ties[i + 1] = false }
     let _ = (r.tests.try_remove(i), r.ties.try_remove(i))
 }
-/// An emptied rule stays in its box but out of the question. If it is filled again it goes back where it stood.
-fn Rules.adds(mut r: Rules, mut ids: Vec<u64>, id: u64, field: str) -> u64 {
+/// An emptied rule stays in its box but out of the question. If it is filled again it goes back where it stood, joined as it was.
+fn Rules.adds(mut r: Rules, mut ids: Vec<u64>, id: u64, field: str, parted: Option<Parted>) -> u64 {
     let i = ids.find_index({ one => one > id }) ?? ids.len()
     let between = i < r.ties.len() && r.ties[i]
+    let (before, after) = if parted is .Some(was) && was.id == id { (was.before && i > 0, was.after) } else { (between, between) }
     let new = scope.Where { field: .Some(field.clone()) }
     let (all, tests, ties) = (ids.clone(), r.tests.clone(), r.ties.clone())
     ids = all[..i].to_vec()
@@ -48,7 +62,8 @@ fn Rules.adds(mut r: Rules, mut ids: Vec<u64>, id: u64, field: str) -> u64 {
     r.tests.push(new)
     r.tests.append_cloned(tests[i..].to_vec())
     r.ties = ties[..i].to_vec()
-    r.ties.push(between)
+    r.ties.push(before)
     r.ties.append_cloned(ties[i..].to_vec())
+    if i + 1 < r.ties.len() { r.ties[i + 1] = after }
     i
 }

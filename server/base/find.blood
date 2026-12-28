@@ -286,14 +286,14 @@ priv fn tested(hand: Actor, by: Actor, kind: Kind, fits: Where, mut rests: Vec<s
     if fits.differs is .Some(value) { parts.push(sql"(${among(by, field, value)?}) IS NOT TRUE") }
     if fits.has is .Some(text) {
         parts.push(match field.holds {
-            .Text | .Prose | .Email => stands_in(text, at),
+            .Text | .Prose => stands_in(text, at),
+            .Email | .Emails => sql.or_all([stands_in(one, at) for one in mail_spellings(text)]),
             .Web => stands_in(web_part(text), at),
             // Somebody may write it as it is dialled at home.
             .Phone | .Phones => if part_of_number(text, field.country ?? "") is .Some(part) { sql"instr($at, $part) > 0" } else { sql"false" },
             // Money is measured by its amount. Whoever tests it says the currency with `has`.
             .Money => sql"${field.currency()} = $text",
             .Choices => holds(at, text),
-            .Emails => sql"instr($at, ${text.trim().lower()}) > 0",
             _ => fail Refusal.on(path, "`has` looks in text and in lists of choices, and $path is neither."),
         })
     }
@@ -377,7 +377,7 @@ priv fn places_of(by: Actor, kind: Kind, text: str, mut rests: Vec<str>) -> Vec<
         let (at, sought, name) = (field.at(), text.trim().clone(), field.name.clone())
         match field.holds {
             .Choice | .Choices if field.choices.is_some() => {
-                let meant = [one.clone() for one in field.choices ?? [] if (one.words ?? one.value).lower().contains(sought.lower())]
+                let meant = [one.clone() for one in field.choices ?? [] if names_of(one.words ?? one.value).any({ name => name.lower().contains(sought.lower()) })]
                 if meant.is_empty() { continue }
                 let values = [one.value.clone() for one in meant]
                 out.push(Place { field: name, fits: if field.holds is .Choice { sql"$at IN ${listed(values)}" } else { holds_any(at, values) }, reads: if field.holds is .Choice { sql"json_array($at)" } else { at }, sought, choices: meant })
@@ -398,8 +398,11 @@ priv fn places_of(by: Actor, kind: Kind, text: str, mut rests: Vec<str>) -> Vec<
             },
             .Web => { let part = web_part(text); out.push(Place { field: name, fits: stands_in(part, at), reads: sql"json_array($at)", sought: part }) },
             .Prose => out.push(Place { field: name, fits: stands_in_long(field, text) ?? stands_in(text, at), reads: sql"json_array($at)", sought }),
-            .Text | .Email | .Choice => out.push(Place { field: name, fits: stands_in(text, at), reads: sql"json_array($at)", sought }),
-            .Choices | .Emails => out.push(Place { field: name, fits: stands_in(text, at), reads: at, sought }),
+            .Email | .Emails => for part in mail_spellings(text) {
+                out.push(Place { field: name.clone(), fits: stands_in(part, at), reads: if field.holds is .Email { sql"json_array($at)" } else { at.clone() }, sought: part.clone() })
+            },
+            .Text | .Choice => out.push(Place { field: name, fits: stands_in(text, at), reads: sql"json_array($at)", sought }),
+            .Choices => out.push(Place { field: name, fits: stands_in(text, at), reads: at, sought }),
             .Number => out.push(Place { field: name, fits: sql"instr($at, $sought) > 0", reads: sql"json_array(CAST($at AS TEXT))", sought }),
             .Money => out.push(Place { field: name, fits: sql"instr($at / 100.0, $sought) > 0", reads: sql"json_array(CAST(iif($at % 100 = 0, $at / 100, $at / 100.0) AS TEXT))", sought }),
             _ => (),
@@ -468,6 +471,10 @@ priv fn among(by: Actor, field: Field, value: std.json.Value) -> sql.Query fails
         // An amount without its currency is that many of any.
         if field.holds is .Money && one is .Number { .. } { sums.push(sql"${field.at()} = ${hundredths(std.json.encode(one))}"); continue }
         let .Some(text) = clean(by, held, one, true)? else { continue }
+        if held.holds is .Email {
+            for spelling in mail_spellings(decoded(text)?) { kept.push(std.json.encode(spelling)) }
+            continue
+        }
         if field.holds is .Money { let money: Money = decoded(text)?; sums.push(sql"(${field.at()} = ${hundredths(money.amount.text)} AND ${field.currency()} = ${money.currency})") } else { kept.push(text) }
     }
     if field.holds is .Money { return if sums.is_empty() { sql"false" } else { sql.or_all(sums) } }
