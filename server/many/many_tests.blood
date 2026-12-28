@@ -674,15 +674,19 @@ test "choosing a main e-mail address keeps all the others, even when the choice 
             let (sven, a, b, c) = (hired("Sven", ["seller"])?, new_id(), new_id(), new_id())
             let _ = tried(sven, "change", these_changes([
                 Change.make("person", a, [to("given", "Eva"), to("email", "a@example.test")]),
-                Change.make("person", b, [to("given", "Eva"), to("email", "b@example.test")]),
+                Change.make("person", b, [to("given", "Eva"), to("email", "b@example.test"), to("not_measured", true)]),
                 Change.make("person", c, [to("given", "Eva")]),
             ]))?
+            let override = scope.many.Merge { kind: "person", into: a, from: [b, c],
+                take: [scope.many.Source { field: "not_measured", record: a }] }
+            assert (try tried(sven, "merge", override)) is .Err(_)
             for source in [b, c] {
                 let ask = scope.many.Merge { kind: "person", into: a, from: [b, c],
                     take: [scope.many.Source { field: "email", record: source }] }
                 let done = called(sven, "merge", ask)?
                 let row = tried(sven, "find", asking("person", r#"{"fields":["email","more_emails"]}"#))?
                 let more = at(row, "rows.0.more_emails")
+                assert Db.ask(sql"SELECT count(*) FROM person WHERE not_measured")? == "1"
                 assert more.contains("a@example.test") && more.contains("b@example.test") == (source == c)
                 assert (at(row, "rows.0.email") == "b@example.test") == (source == b)
                 assert refusal(sven, "undo", Undo { call: uuid(at(done, "id"))? }) == "done"

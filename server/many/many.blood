@@ -61,11 +61,11 @@ pub struct Merge {
 @std.Json(deny_unknown_fields)
 pub struct Source { pub field: str, pub record: scope.Id }
 
-/// A list takes everything. The editor's copy of a text follows its text, and a block stays in force.
+/// A list takes everything. A text brings its editor's copy. Blocks and refusals of tracking stay in force.
 pub fn may_choose(f: scope.Field) -> bool {
     f.sets && !f.fixed && !f.common && f.reads.is_none()
         && !(f.holds is .Id | .Secret | .Data | .Links | .Emails | .Phones | .Choices)
-        && !(f.name is "blocks" | "blocked_at" | "blocked_why" | "merged_into")
+        && !(f.name is "blocks" | "blocked_at" | "blocked_why" | "not_measured" | "merged_into")
 }
 
 @derive(std.Json, scope.Row)
@@ -148,7 +148,7 @@ priv fn may_be_merged(ask: Merge, all: Vec<scope.Id>, open: Vec<scope.Kind>) -> 
         if !may_choose(f) { fail scope.Refusal.on("take", "You cannot choose a value for this field.") }
         if sources.lookup(f.name).is_some() { fail scope.Refusal.on("take", "Choose one value for each field.") }
         sources.insert(f.name.clone(), i)
-        if f.name == "body" && open[at].fields.any({ one => one.name == "blocks" }) {
+        if f.name == "body" && ask.kind is "note" | "task" {
             if !open[at].field("blocks")?.sets { fail scope.Refusal.on("take", "You cannot change this text.") }
             sources.insert("blocks", i)
         }
