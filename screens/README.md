@@ -24,6 +24,7 @@ pub fn sorry(mut v: web.View, english: str) {
 fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such as .se") }
 ```
 
+- **How Scope looks and speaks is in [BRAND.md](BRAND.md)**, and a page explains nothing.
 - **A look says only what is in `web/css.blood`**: its colours, sizes, spaces and corners have names, and another one does not compile. The signs are drawn in `part/signs.svg` and named in `part/sign.blood`.
 - **Theirs hangs to the left, ours to the right**: `part.contact` is somebody at a customer, `part.colleague` one of us, and you are solid. A main button has our corner too, since it is you who does it.
 - **A day is written in one way**, `Mon 28 Dec`, and what people type for one, for a time or for a sum is understood in `part/said.blood`.
