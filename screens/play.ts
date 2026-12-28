@@ -837,6 +837,22 @@ const keys = async () => {
   await close(page.context())
 }
 
+/** A fresh tab without a line, and one whose line comes back. */
+const offline = async () => {
+  for (const sv of [false, true]) {
+    const mine = await colleague(browser, { sv, worker: true }), page = seen(await mine.newPage())
+    await tells(page, `a fresh tab without a line${sv ? ', in Swedish' : ''}`, async () => {
+      await page.goto(`${at}/people`); await page.waitForSelector('[role=row][tabindex]'); await page.evaluate(() => navigator.serviceWorker.ready)
+      const fresh = seen(await mine.newPage()); await mine.setOffline(true)
+      await fresh.goto(`${at}/customers?view=all`).catch(() => {}); const words = sv ? 'Scope går inte att nå' : 'Scope cannot be reached'
+      is(`it says so in Scope's own words (${await fresh.locator('h1').innerText({ timeout: 3000 }).catch(() => 'nothing')})`, (await fresh.locator('h1').innerText()) === words); await reads(fresh, 'a page without a line'); if (!sv) await fresh.screenshot({ path: `${pictures}/no-line.png` })
+      await mine.setOffline(false); is('and is there by itself once the line is', await fresh.waitForSelector('[role=row][tabindex]', { timeout: 15_000 }).then(() => new URL(fresh.url()).search === '?view=all', () => false))
+      await fresh.reload(); await fresh.waitForSelector('[role=row][tabindex]'); is('with a line it comes as ever', true)
+    })
+    await close(mine)
+  }
+}
+
 /** What is half written stays with what it was written on, and nothing of it is lost. */
 const halves = async () => {
   const page = await opens('/customers?view=all&words=granlunda'), said: string[] = []
@@ -1726,6 +1742,7 @@ const named = Object.entries({
   line,
   trash,
   keys,
+  offline,
   record,
   whole,
   logged,

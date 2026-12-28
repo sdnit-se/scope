@@ -2,6 +2,8 @@ import { renew, start, tell } from './host.ts'
 
 export const begin = async () => {
   await start()
+  // From then on a fresh tab without a line says so in Scope's words, and comes back by itself.
+  void navigator.serviceWorker?.register('sw.js').catch(() => {})
   // Where somebody writes the screens, a new version comes in by itself, with the state as it was.
   if (document.documentElement.dataset.writes !== undefined) new EventSource('/changed').onmessage = ({ data }) => { if (data === 'program') void renew(`/screens.wasm?${Date.now()}`); else location.reload() }
   else {
