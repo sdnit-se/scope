@@ -8,7 +8,11 @@ pub struct LetterAt { pub open: str = "", pub what: str = "draft", pub seen: str
 
 /// One change that can be taken back: these letters stood there, and those do now.
 @derive(std.Json)
-struct Back_ { at: u64, was: str, now: str, key: str, when: i64, on: str }
+struct Back_ {
+    at: u64, was: str, now: str, key: str, when: i64, on: str,
+    /// What it was called on the other side of this step, when that is something else.
+    @std.Json(omit_empty) name: str = "",
+}
 /// What this browser keeps of a letter until the server has it.
 @derive(std.Json)
 struct Unsaved {
@@ -42,6 +46,8 @@ pub struct Writes {
     on: str = "", done: Vec<Back_> = [], undone: Vec<Back_> = [],
     /// Pictures that the browser brings, each for something in the letter.
     coming: Vec<Coming> = [],
+    /// Which shape those have that were cut here, by what they are.
+    shapes: Vec<Shape> = [],
     /// What could not be done, in words of ours, and with which part it was.
     no: str = "",
     sending: web.Asked<web.Record> = web.Asked.none(),
@@ -180,9 +186,25 @@ fn Writes.finds(mut s: Writes, was: Unsaved, mut d: web.Data) {
 /// Also when only the name is another.
 fn Writes.uses(mut s: Writes, was: Unsaved, mut d: web.Data) {
     s.keeps_left(mut d)
-    s.name = was.name.clone()
-    if plain_json(was.text()) == plain_json(s.text) { s.saves(0, mut d) } else { s.stands(was.text(), "", mut d) }
+    s.whole(was.name, was.text(), mut d)
 }
+/// All of it becomes this, with its name. One step takes both back.
+fn Writes.whole(mut s: Writes, name: str, text: str, mut d: web.Data) {
+    let (before, steps) = (s.name.clone(), s.text.clone())
+    s.name = name.clone()
+    if plain_json(text) == plain_json(steps) {
+        if name == before { return }
+        s.done.push(Back_ { on: s.on.clone(), name: before, when: d.now, ..difference("", "") })
+        s.undone = []
+        s.saves(0, mut d)
+        return
+    }
+    s.stands(text, "", mut d)
+    let last = s.done.len()
+    if last > 0 && name != before { s.done[last - 1].name = before }
+}
+/// The name goes to the other side of the step, too.
+fn Writes.turns_name(mut s: Writes, mut one: Back_) { if !one.name.is_empty() { std.mem.swap(mut s.name, mut one.name) } }
 fn Writes.keeps_left(s: Writes, mut d: web.Data) {
     let all = s.left.clone()
     if s.wonders is .Some(one) { all.push(one.clone()) }
@@ -270,6 +292,7 @@ fn Writes.steps_back(mut s: Writes, mut d: web.Data) {
     let one = s.done.pop() catch { NotFound => return }
     s.text = "${s.text[..one.at]}${one.was}${s.text[one.at + one.now.len()..]}"
     s.on = one.on.clone()
+    s.turns_name(mut one)
     s.undone.push(one)
     s.saves(400, mut d)
 }
@@ -277,6 +300,7 @@ fn Writes.steps_on(mut s: Writes, mut d: web.Data) {
     let one = s.undone.pop() catch { NotFound => return }
     s.text = "${s.text[..one.at]}${one.now}${s.text[one.at + one.was.len()..]}"
     s.on = one.on.clone()
+    s.turns_name(mut one)
     s.done.push(one)
     s.saves(400, mut d)
 }
@@ -306,17 +330,20 @@ fn Writes.puts(mut s: Writes, id: str, name: str, value: str, mut d: web.Data) {
 
 /// A picture on its way, and what it is for: `src` of a part, `img` of a section, the brand's `logo`, or a new part in the column with this id, when it has no name.
 @derive(std.Json)
-struct Coming { call: str, id: str, name: str }
+struct Coming { call: str, id: str, name: str, cut: Option<web.Cut> = .None }
+@derive(std.Json)
+struct Shape { src: str, wide: u64, high: u64 }
 @derive(std.Json)
 struct Brought { src: str, crop: Option<std.json.Value> = .None }
 fn coming(l: letter.Letter, id: str, name: str, as_: As, text: str, mut d: web.Data) -> Option<Coming> {
-    let call: str = ""
+    let (call, cut): (str, Option<web.Cut>) = ("", .None)
     if as_ is .Cut {
         let .Some(f) = l.find(id) else { return .None }
         let whole = if f.part.deep("crop.of") == "null" { f.part.text("src") } else { letter.Bag.read(f.part.at("crop")).text("of") }
-        call = d.brings("", whole, .Some(std.json.decode<web.Cut>(text) ?? return .None))
+        cut = .Some(std.json.decode<web.Cut>(text) ?? return .None)
+        call = d.brings("", whole, cut)
     } else { call = d.brings(text) }
-    if call.is_empty() { .None } else { .Some(Coming { call, id: id.clone(), name: name.clone() }) }
+    if call.is_empty() { .None } else { .Some(Coming { call, id: id.clone(), name: name.clone(), cut }) }
 }
 /// What was picked or cut last counts, whichever comes first. A new part in a column takes nobody's place.
 fn Writes.expects_none(mut s: Writes, id: str, name: str) { if !name.is_empty() { s.coming.retain({ one => one.id != id || one.name.is_empty() }) } }
@@ -333,6 +360,21 @@ fn arrived(mut all: Vec<Coming>, mut d: web.Data) -> Vec<(Coming, Brought)> {
     all = rest
     out
 }
+/// Where what stays lies between the two edges, from 0 to 100.
+fn stands_at(at: u64, size: u64) -> u64 { if size >= 1_000 { 50 } else { (at * 100 + (1_000 - size) / 2) / (1_000 - size) } }
+/// How a picture is cut: as was asked last, or by what stays of it.
+fn Writes.cut_of(s: Writes, id: str, p: letter.Bag) -> web.Cut {
+    if s.coming.find({ one => one.id == id && one.cut.is_some() }) is .Some(one) && one.cut is .Some(c) { return c }
+    if p.at("crop") == "null" { return web.Cut {} }
+    let crop = letter.Bag.read(p.at("crop"))
+    let (w, h) = (std.num.max(crop.number("w", 1_000), 1), std.num.max(crop.number("h", 1_000), 1))
+    let most = if w < h { w * 1_000 / h } else { 1_000 }
+    let c = web.Cut { wide: w, high: h, own: true, across: stands_at(crop.number("x", 0), w), down: stands_at(crop.number("y", 0), h), closer: std.num.max((most * 100 + w / 2) / w, 100) }
+    if w == h { return web.Cut { wide: 0, high: 0, own: false, ..c } }
+    let src = p.text("src")
+    if s.shapes.find({ one => one.src == src }) is .Some(it) { return web.Cut { wide: it.wide, high: it.high, own: false, ..c } }
+    c
+}
 fn Writes.arrives(mut s: Writes, one: Coming, what: Brought, mut d: web.Data) {
     let l = s.letter()
     let src = std.json.encode(what.src)
@@ -344,6 +386,7 @@ fn Writes.arrives(mut s: Writes, one: Coming, what: Brought, mut d: web.Data) {
         s.on = id.clone()
     }
     let .Some(f) = l.find(id) else { return }
+    if one.cut is .Some(c) && !c.own { s.shapes.push(Shape { src: what.src.clone(), wide: c.wide, high: c.high }) }
     // Where it was cut is kept beside it, so that the whole can come back.
     let crop = if what.crop is .Some(at) {
         let whole = if f.part.at("crop") == "null" { f.part.at("src") } else { letter.Bag.read(f.part.at("crop")).at("of") }
@@ -385,7 +428,7 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
             }
         },
         .Bring { name, content } => {
-            if !name.is_empty() { s.name = name.clone(); s.on = ""; s.stands(content, "", mut d); return }
+            if !name.is_empty() { s.on = ""; s.whole(name, content, mut d); return }
             let one = letter.fresh(letter.Section.read(content), mut ids)
             if l.is_design { one = letter.wordless(one, mut ids) }
             l.places_section(one, "")

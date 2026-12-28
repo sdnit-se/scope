@@ -284,3 +284,48 @@ test "a design that is refused leaves the letter as it was, and what is written 
     assert p.shows("Saved") && p.holds("Subject") == "Written meanwhile"
 }
 const OTHER_DESIGN: str = "22222222-2222-4222-8222-222222222222"
+
+test "a picture that was cut before keeps its shape when it is moved or brought closer, whoever cut it and when" {
+    let p = designer()
+    let picture = "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\",\"crop\":{\"of\":\"${"cd".repeat(32)}\",\"x\":219,\"y\":0,\"w\":563,\"h\":1000}},"
+    p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",", "$picture{\"id\":\"a\",")))
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "draft" })
+    p.settles()
+    p.press("Picture: Winter")
+    p.press("Cut the picture")
+    p.press("Bottom")
+    // The next press goes on from the one before it, though that has not come yet.
+    p.press("2×")
+    let asked = p.app.d.pictures[p.app.d.pictures.len() - 1].clone()
+    assert asked.of == "cd".repeat(32)
+    assert asked.cut is .Some(c) && c.own && c.wide == 563 && c.high == 1_000 && c.down == 100 && c.closer == 200
+}
+
+test "a number can be emptied and written anew" {
+    let p = designer()
+    p.press("Heading: On site")
+    p.types("Letters, in pixels", "")
+    assert p.holds("Letters, in pixels") == ""
+    p.types("Letters, in pixels", "18")
+    p.waits(500)
+    assert last_save(p).contains("\"size\":18")
+}
+
+test "a design comes back as it was with its name, and one step takes both back" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let p = web.trial(site, "/designer/$DRAFT?what=design", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]")], kinds: mail_kinds(), says: [
+        ("draft.open", "{\"id\":\"$DRAFT\",\"name\":\"Winter\",\"trashed\":false,\"revision\":5,\"content\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"design\"]}"), ("draft.save", "{\"revision\":6}"),
+        ("design.history", "{\"versions\":[{\"revision\":4,\"name\":\"Autumn\",\"content\":$PAGE_OF_IT,\"until\":\"2026-12-27T10:00:00Z\"}],\"rests\":[\"design\"]}"),
+    ])
+    p.press("More")
+    p.press("How it was before")
+    p.settles()
+    p.press("Bring it back")
+    p.waits(500)
+    assert p.holds("Name") == "Autumn" && last_save(p).contains("\"name\":\"Autumn\"")
+    p.settles()
+    p.hits("Mod+z")
+    p.waits(500)
+    assert p.holds("Name") == "Winter" && last_save(p).contains("\"name\":\"Winter\"")
+}
