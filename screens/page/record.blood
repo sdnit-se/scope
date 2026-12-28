@@ -657,7 +657,7 @@ fn box_of(id: scope.Id) -> str { "box $id" }
 fn Open.next_place(s: Open, done: u64 = 0, goes: bool = false) -> str {
     let all = s.steps()
     if goes && all.len() > 1 { return box_of(all[if done + 1 < all.len() { done + 1 } else { 0 }].id) }
-    if goes || all.is_empty() { "next does Set a date" } else { box_of(all[0].id) }
+    if goes || all.is_empty() { "next does New task" } else { box_of(all[0].id) }
 }
 /// Each has the press that says that it is done. Where nothing is to be done, a day can be set.
 fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, changes: bool) {
@@ -677,7 +677,7 @@ fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, cha
                 v.el("span", part.STRONG, []) { v => v.text(asks) }
                 v.el("span", part.QUIET, []) { v => if since is .Some(when) { let (day, _) = v.tongue.clock(when); v.say(t"They work there. The last note is from $day.") } else { v.say(t"They work there. Nothing has been noted yet.") } }
             } } else { v.el("span", QUIET_, []) { v => v.say(t"Nothing is planned") } }
-            sets_a_date(mut v, w, if !there.is_empty() && quiet { t"$asks" } else { part.likely_for(k, r) })
+            new_task(mut v, w, if !there.is_empty() && quiet { t"$asks" } else { part.likely_for(k, r) })
         }
         return
     }
@@ -693,15 +693,15 @@ fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, cha
                 if web.moment(web.or_empty(it.due)) is .Some(when) { let (day, _) = v.tongue.clock(when); v.el("span", DUE, [.IsIf("late", day < v.tongue.today())]) { v => v.say(t"$day") } }
                 if it.owner is .Some(who) && v.me.member != .Some(who.id) { part.colleague(mut v, who, named: false) }
             }
-            // One more is added beside the one that is next, as quietly as there is room for.
-            if may && i == 0 { sets_a_date(mut v, w, part.likely_for(k, r), true) }
+            // One more is added beside the one that is next.
+            if may && i == 0 { new_task(mut v, w, part.likely_for(k, r)) }
         }
     }
     if all.len() > 1 { let more = all.len() - 1; v.el("div", web.PLAIN, [.Key("more steps")]) { v => part.unfold(mut v, t"$more more to do", t"Only the next one", open) } }
 }
-/// What is to be done and when. Where something is already it is a sign alone.
-fn sets_a_date(mut v: web.View, w: Way, likely: web.Words, more: bool = false) {
-    part.actions(mut v, "next", [part.Item { words: t"Set a date", act: web.nothing(), sign: if more { .New } else { .Date }, body: .Plan { id: w.id.clone(), likely: likely.clone() } }], more)
+/// Keep the same button and its open calendar when the last task is done.
+fn new_task(mut v: web.View, w: Way, likely: web.Words) {
+    part.actions(mut v, "next", [part.Item { words: t"New task", act: web.nothing(), sign: .New, body: .Plan { id: w.id.clone(), likely: likely.clone() } }])
 }
 /// Those of ours who work there now, by their first names.
 fn who_works_there(s: Open) -> str {
