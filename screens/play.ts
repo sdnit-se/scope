@@ -380,7 +380,7 @@ const conversations = async () => {
 
 const desk = async () => {
   const page = await opens('/customers?view=all')
-  is('a file that is let go beside what takes it does not take the place of Scope', await page.evaluate(() => ['nav', 'header', 'body'].every((on) => {
+  is('a file that is let go beside what takes it does not take the place of Scope', await page.evaluate(() => ['nav', 'main', 'body'].every((on) => {
     const data = new DataTransfer(); data.items.add(new File(['x'], 'x.txt', { type: 'text/plain' }))
     return ['dragover', 'drop'].every((what) => !document.querySelector(on)!.dispatchEvent(new DragEvent(what, { dataTransfer: data, bubbles: true, cancelable: true })))
   })))
@@ -789,6 +789,27 @@ const line = async () => {
     await press(held.getByRole('button', { name: 'Close', exact: true })); await gone(held, '#offers'); is('and a way out', !(await held.$('#offers')))
   })
   await close(held.context())
+}
+
+/** Thrown away, put back, and erased for good, of a customer made for it. */
+const trash = async () => {
+  const page = await opens('/customers?view=all'), name = `Slängd ${Date.now()}`, row = page.locator('[role=row][tabindex]', { hasText: name })
+  const opens_menu = async () => { await row.waitFor(); await row.click({ button: 'right', position: { x: 300, y: 18 } }) }, does = async (what: string) => { await opens_menu(); await page.getByRole('menuitem', { name: what }).click() }
+  await tells(page, 'the trash', async () => {
+    const said = await page.context().request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'company', id: crypto.randomUUID(), make: true, set: { name } }] } }] } }); if (!said.ok()) throw new Error(await said.text())
+    await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await does('Move to trash'); await row.waitFor({ state: 'detached' }); await page.getByText('Moved to the trash.').waitFor()
+    await page.goto(`${at}/trash`); await page.locator('main').getByRole('link', { name: /^Companies/ }).waitFor(); await reads(page, 'the trash')
+    await page.locator('main').getByRole('link', { name: /^Companies/ }).click(); await row.waitFor(); is('what was thrown away lies there', true); await reads(page, 'a list of what lies there')
+    await does('Restore'); await row.waitFor({ state: 'detached' }); await page.getByText('It is back where it was.').waitFor()
+    await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await row.waitFor(); is('and is back in its list once it is restored', true)
+    await does('Move to trash'); await page.getByText('Moved to the trash.').waitFor(); await page.goto(`${at}/customers?view=all&trashed=yes&words=${encodeURIComponent(name)}`); await does('Erase for good')
+    const sure = page.getByRole('dialog', { name: 'Erase for good' }); await sure.waitFor(); await reads(page, 'the question before something is erased')
+    is('it is asked by name, with the keyboard on what does nothing', (await sure.innerText()).includes(name) && (await page.evaluate(() => document.activeElement?.textContent)) === 'Keep it')
+    await page.keyboard.press('Escape'); await page.waitForTimeout(100); is('Escape erases nothing', await row.count() === 1)
+    await does('Erase for good'); await sure.getByRole('button', { name: 'Erase for good' }).click(); await page.getByText('Erased for good.').waitFor()
+    is('no way back is offered', !(await page.getByRole('button', { name: 'Undo' }).count())); await page.reload(); await page.waitForTimeout(500); is('and it is gone', await row.count() === 0)
+  })
+  await page.context().close()
 }
 
 /** The keys that people had in their fingers before these screens: `G` and a letter, `/`, and those of a record that is open beside its list. */
@@ -1582,6 +1603,30 @@ const settings = async () => {
     await admin.getByText('It is erased for good.').waitFor()
     is('what is off can go for good', true)
   })
+  await tells(admin, 'keys, mailboxes and how Scope stands', async () => {
+    const beside = admin.locator('aside'), name = `Website ${Date.now() % 100_000}`
+    await admin.goto(`${at}/keys/new`); await admin.getByRole('textbox', { name: 'What it is for' }).fill(name); await beside.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('radio', { name: '30 days' }).click()
+    await reads(admin, 'a new key')
+    await admin.getByRole('button', { name: 'Make it' }).click()
+    const key = (await beside.getByText(/^scope_\w{43}$/).textContent())!
+    const opens_it = async () => { const said = await fetch(`${process.env.SCOPE_SERVER}/do`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) }); return said.ok ? JSON.stringify((await said.json()).answers[0]) : `${said.status}` }
+    const said = await opens_it()
+    is(`the key that is shown opens Scope with its role (${said})`, said.includes('"recruiter"') && said.includes(name))
+    await admin.reload(); await admin.getByRole('textbox', { name: 'What it is for' }).waitFor()
+    is('and it is not shown again', !(await admin.innerText('body')).includes(key))
+    await admin.getByRole('gridcell', { name }).click(); await beside.getByRole('button', { name: 'End the key' }).click(); await admin.getByRole('button', { name: 'End it for good' }).click()
+    await admin.getByText('The key has ended.').waitFor()
+    is('one that has ended opens nothing', (await opens_it()) === '401')
+    await admin.goto(`${at}/mailboxes/new`); await admin.getByRole('textbox', { name: 'Address that customers write to' }).fill(`post.${Date.now()}@scope.example.test`); await admin.getByRole('button', { name: 'Make it' }).click()
+    await admin.getByText('The mailbox is there now.').waitFor(); await admin.getByRole('gridcell', { name: /^post\./ }).first().click(); await beside.getByText(/^ch_\w{12}@/).waitFor()
+    await reads(admin, 'a shared mailbox')
+    await admin.goto(`${at}/settings/health`); await admin.getByText('How much there is').waitFor()
+    await reads(admin, 'how Scope stands')
+    await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send it' }).click(); await seller.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor()
+    await admin.getByText('The list is empty').first().waitFor(); const many = await admin.getByRole('button', { name: 'I have looked' }).count()
+    await admin.getByRole('button', { name: 'I have looked' }).first().click(); await admin.waitForFunction((many) => [...document.querySelectorAll('button')].filter((one) => one.textContent === 'I have looked').length === many - 1, many)
+    is('what a colleague says is wrong is there at once, and goes when somebody has looked', true)
+  })
   await Promise.all([close(seller.context()), close(admin.context())])
 }
 
@@ -1652,6 +1697,7 @@ const named = Object.entries({
   desk,
   lists,
   line,
+  trash,
   keys,
   record,
   whole,
