@@ -291,7 +291,7 @@ pub fn said(by: web.Tongue, f: scope.Field, now: str) -> str {
         .Phones => std.text.join([phone_said(one, f.country ?? "SE") for one in list(now)], ", "),
         .Number => {
             let share = shown_as(f, "percent")
-            let bare = if share { times(now, 100.0) } else { now.clone() }
+            let bare = if share { scaled(now, 100.0) } else { now.clone() }
             "${by.number(if decimals(f) is .Some(n) { to_digits(bare, n) } else { bare })}${if share { per_cent(by) } else { "" }}"
         },
         .Money => if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { by.sum(std.json.encode(sum.amount), sum.currency) } else { text },
@@ -317,7 +317,7 @@ fn shown_as(f: scope.Field, how: str) -> bool { f.shown is .Some(it) && std.json
 /// How many digits somebody wants behind the point. Without it a number is written as it is, and a sum in whole kronor.
 pub fn decimals(f: scope.Field) -> Option<u64> { if f.shown is .Some(it) && it.get_view("decimals") is .Some(n) && n.as_f64() is .Some(many) && many >= 0.0 && many <= 6.0 { .Some(many.to_u64()) } else { .None } }
 /// A share is kept as one, 0.35, and is read and written as 35 %, as in today's screens. What a computer adds far behind the point is no part of it.
-fn times(number: str, by: f64) -> str {
+fn scaled(number: str, by: f64) -> str {
     let much = std.num.parse_f64(number) ?? return number.clone()
     let out = std.json.encode(std.f64.round(much * by * 1_000_000_000.0) / 1_000_000_000.0)
     out.strip_suffix(".0") ?? out
@@ -387,7 +387,7 @@ fn written(by: web.Tongue, f: scope.Field, now: str) -> str {
     if now == "null" || f.holds is .Secret { return "" }
     match f.holds {
         .Money => if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { by.sum(std.json.encode(sum.amount), sum.currency).replace("\u{a0}", " ") } else { (try std.json.decode<str>(now)).ok() ?? now.clone() },
-        .Number => if (try std.json.decode<str>(now)).ok() is .Some(text) { text } else { by.number(if shown_as(f, "percent") { times(now, 100.0) } else { now.clone() }).replace("\u{a0}", " ") },
+        .Number => if (try std.json.decode<str>(now)).ok() is .Some(text) { text } else { by.number(if shown_as(f, "percent") { scaled(now, 100.0) } else { now.clone() }).replace("\u{a0}", " ") },
         .Emails | .Phones | .Choices => std.text.join(list(now), "\n"),
         .Phone | .Link | .Any | .Choice => said(by, f, now),
         _ => (try std.json.decode<str>(now)).ok() ?? now.clone(),
@@ -399,7 +399,7 @@ fn read(f: scope.Field, text: str, before: str) -> Read {
     let bare = text.trim()
     if bare.is_empty() { return if f.needed { .Not(t"This cannot be empty.") } else { .Is("null") } }
     match f.holds {
-        .Number if shown_as(f, "percent") => if number_said(bare) is .Some(n) { .Is(times(n, 0.01)) } else { .Not(t"This has to be a percentage, such as 35 or 12.5.") },
+        .Number if shown_as(f, "percent") => if number_said(bare) is .Some(n) { .Is(scaled(n, 0.01)) } else { .Not(t"This has to be a percentage, such as 35 or 12.5.") },
         .Number => if number_said(bare) is .Some(n) { .Is(n) } else { .Not(t"This has to be a number, such as 1 250 or 0.5.") },
         .Money => {
             let was = if (try std.json.decode<scope.Money>(before)).ok() is .Some(sum) { sum.currency.clone() } else { "SEK" }
