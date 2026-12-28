@@ -58,26 +58,38 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
     }
 }
 
+const SET_LOGO: web.Look = web.look("set-logo", [.Square(.Who), .Keep, .Is("drawn", [.Fits, .Round(.Tile)])])
+const FULL_NAME: web.Look = web.look("full-name", [.Row(.S2)])
 fn set_you(mut v: web.View, s: Settings, at: SettingsAt) {
     part.settings_page(mut v, "/settings/you", t"Your profile") { v =>
         if s.me.len() == 0 { part.stands(mut v, s.me.state(), 0, t"Your profile cannot be shown."); return }
         let r = s.me.row(0).to_owned()
-        part.settings_group(mut v, t"What colleagues see") { v =>
-            // Whoever may put no files here has the letters of their name.
-            if v.kind("file") is .Some(files) && files.may.contains("make") && v.me.member is .Some(me) { part.setting(mut v, "picture", t"Picture", .None, at.at == "picture") { v =>
-                let to = web.Link { id: me, name: .Some(text_in(r, "name")) }
-                part.picture(mut v, me, r.field("picture") != "null") { v => part.face(mut v, "member", to, (try std.json.decode<web.Link>(r.field("picture"))).ok(), true) }
-            } }
-            for name in ["given", "family", "title"] { set_own(mut v, r, name, at) }
-            if part.field_of(v, "member", "email") is .Some(f) { part.setting(mut v, "email", web.Words { key: f.words.clone() }, .None, at.at == "email") { v => v.text(part.said(v.tongue, f, r.field("email"))) } }
+        v.el("div", part.SET_GROUP, []) { v =>
+            part.setting(mut v, "name", t"Name", .None, at.at is "picture" | "given" | "family") { v =>
+                if v.me.member is .Some(me) {
+                    let to = web.Link { id: me, name: .Some(text_in(r, "name")) }
+                    let image = (try std.json.decode<web.Link>(r.field("picture"))).ok()
+                    if v.kind("file") is .Some(files) && files.may.contains("make") {
+                        part.picture(mut v, me, image.is_some()) { v => part.face(mut v, "member", to, image) }
+                    } else { part.face(mut v, "member", to, image) }
+                }
+                v.el("div", FULL_NAME, []) { v => for name in ["given", "family"] { own_value(mut v, r, name) } }
+            }
+            for name in ["title", "email", "zone"] {
+                let .Some(f) = part.field_of(v, "member", name) else { continue }
+                let opens = if name == "email" { "" } else { "${r.id} $name" }
+                part.setting_row(mut v, name, web.Words { key: f.words.clone() }, .None, at.at == name, opens) { v =>
+                    if name == "email" { v.el("span", part.TAB_NAME, []) { v => v.text(part.said(v.tongue, f, r.field(name))) } }
+                    else { own_value(mut v, r, name) }
+                }
+            }
         }
-        part.settings_group(mut v, t"Location") { v => set_own(mut v, r, "zone", at) }
     }
 }
-/// A field of one's own.
-fn set_own(mut v: web.View, r: web.Record, name: str, at: SettingsAt) {
+
+fn own_value(mut v: web.View, r: web.Record, name: str) {
     let .Some(f) = part.field_of(v, "member", name) else { return }
-    part.setting(mut v, name, web.Words { key: f.words.clone() }, .None, at.at == name) { v => part.value(mut v, "member", scope.Field { sets: true, ..f.clone() }, r, mine: true) }
+    part.value(mut v, "member", scope.Field { sets: true, ..f.clone() }, r, mine: true, setting: true)
 }
 
 fn set_looks(mut v: web.View, at: SettingsAt) {
@@ -85,12 +97,12 @@ fn set_looks(mut v: web.View, at: SettingsAt) {
     part.settings_group(mut v, t"In this browser") { v =>
         part.setting(mut v, "language", t"Language", .None, at.at == "language") { v =>
             let now = if v.tongue.language == .Swedish { "sv" } else { "en" }
-            part.either(mut v, t"Language", [part.Item { words: web.Words { key: one.1.clone() }, act: web.Act { steps: [.Speak(one.0.clone())] }.and(also(v, "language", if one.0 == "sv" { "sv-SE" } else { "en" })), on: now == one.0 } for one in [("en", "English"), ("sv", "Svenska")]])
+            part.preference(mut v, t"Language", [part.Item { words: web.Words { key: one.1.clone() }, act: web.Act { steps: [.Speak(one.0.clone())] }.and(also(v, "language", if one.0 == "sv" { "sv-SE" } else { "en" })), on: now == one.0 } for one in [("en", "English"), ("sv", "Svenska")]])
         }
         part.setting(mut v, "look", t"Light or dark", .None, at.at == "look") { v =>
             let look = v.kept("look", "")
             let all: [(str, web.Words); 3] = [("", t"As the computer"), ("light", t"Light"), ("dark", t"Dark")]
-            part.either(mut v, t"Light or dark", [part.Item { words: one.1.clone(), act: look.set(one.0.clone()).and(also(v, "look", one.0)), on: look.now == one.0 } for one in all])
+            part.preference(mut v, t"Light or dark", [part.Item { words: one.1.clone(), act: look.set(one.0.clone()).and(also(v, "look", one.0)), on: look.now == one.0 } for one in all])
         }
         part.setting(mut v, "shortcuts", t"Character shortcuts", .None, at.at == "shortcuts") { v =>
             part.character_switch(mut v)
@@ -98,7 +110,7 @@ fn set_looks(mut v: web.View, at: SettingsAt) {
         if !v.narrow { part.setting(mut v, "opens", t"Records open", .None, at.at == "opens") { v =>
             let (whole, opens) = (part.opens_whole(mut v), v.kept("opens", ""))
             let all: [(str, web.Words); 2] = [("beside", t"Beside the list"), ("page", t"On a separate page")]
-            part.either(mut v, t"Records open", [part.Item { words: one.1.clone(), act: opens.set(one.0.clone()), on: whole == (one.0 == "page") } for one in all])
+            part.preference(mut v, t"Records open", [part.Item { words: one.1.clone(), act: opens.set(one.0.clone()), on: whole == (one.0 == "page") } for one in all])
         } }
     }
     let likes = v.tongue.likes.clone()
@@ -115,7 +127,7 @@ fn set_looks(mut v: web.View, at: SettingsAt) {
 /// One of what a colleague likes, which is there only where the server has it.
 fn liked(mut v: web.View, at: SettingsAt, field: str, words: web.Words, now: str, all: Vec<(str, web.Words)>) {
     if part.field_of(v, "member", field).is_none() { return }
-    part.setting(mut v, field, words, .None, at.at == field) { v => part.either(mut v, words, [part.Item { words: one.1.clone(), act: also(v, field, one.0), on: now == one.0 } for one in all]) }
+    part.setting(mut v, field, words, .None, at.at == field) { v => part.preference(mut v, words, [part.Item { words: one.1.clone(), act: also(v, field, one.0), on: now == one.0 } for one in all]) }
 }
 
 /// This browser has it at once. The server is told too, since letters and the older screens go by that.
@@ -128,16 +140,17 @@ struct Filled {
     alone: bool = false,
 }
 fn set_company(mut v: web.View, s: Settings, at: SettingsAt) {
-    part.settings_page(mut v, "/settings/company", t"About the company") { v =>
-        set_filled(mut v, s, at, t"The company", [
+    part.settings_page(mut v, "/settings/company", t"Company") { v =>
+        v.el("div", part.SET_GROUP, []) { v => filled_rows(mut v, s, at, [
             Filled { name: "logo", words: t"Logo" }, Filled { name: "company", words: t"Name" }, Filled { name: "zone", words: t"Time zone" }, Filled { name: "country", words: t"Country" },
             Filled { name: "privacy", words: t"Privacy policy" },
         ])
-        if v.first.hiring || at.at == "recruitment.months" { set_filled(mut v, s, at, t"Recruitment", [Filled { name: "recruitment.months", words: t"Keep closed applications (1–120 months)" }]) }
+        if v.first.hiring || at.at == "recruitment.months" { filled_rows(mut v, s, at, [Filled { name: "recruitment.months", words: t"Closed applications" }]) }
+        }
     }
 }
 fn set_connections(mut v: web.View, s: Settings, at: SettingsAt) {
-    part.settings_page(mut v, "/settings/connections", t"Connections") { v =>
+    part.settings_page(mut v, "/settings/connections", t"Connections") { v => v.el("div", part.SET_GROUP, []) { v =>
         set_filled(mut v, s, at, t"Outgoing mail", [
             Filled { name: "mail", words: t"Mail server", secret: .Some(t"Secret key") }, Filled { name: "mail.from", words: t"Default sender" },
             Filled { name: "mail.senders", words: t"Other addresses or domains" }, Filled { name: "mail.pause", words: t"Send interval (seconds)" }, Filled { name: "mail.set", words: t"Amazon SES configuration set" },
@@ -154,19 +167,22 @@ fn set_connections(mut v: web.View, s: Settings, at: SettingsAt) {
             Filled { name: "gmail.client", words: t"Gmail client ID", secret: .Some(t"Client secret") }, Filled { name: "gmail.topic", words: t"Topic for new mail", secret: .Some(t"URL token") },
             Filled { name: "sorting", words: t"Cloudflare account ID for sorting", secret: .Some(t"Token") },
         ])
-        if v.kind("night").is_some() { part.settings_group(mut v, t"Bookkeeping") { v =>
-            part.bar(mut v) { v => part.button(mut v, t"Open Kleer settings", web.go("/bookkeeping")) }
+        if v.kind("night").is_some() { v.el("a", part.SET_FOLD, [.To("/bookkeeping")]) { v =>
+            v.el("span", part.SET_TOPIC, []) { v => v.say(t"Bookkeeping") }
+            let (state, value) = connection_state(s, of_kleer())
+            part.state_of_setting(mut v, state, value)
+            part.sign(mut v, .Right)
         } }
         form_keys(mut v, s, at)
         // Nothing says which of these is a secret before there is one, so each has a field for both.
         let others = [Filled { name: one.clone(), words: t"$one", secret: .Some(t"Secret value") } for one in s.unnamed()]
         if !others.is_empty() { set_filled(mut v, s, at, t"Others", others) }
-    }
+    } }
 }
 /// The page of the bookkeeping has these.
 fn of_kleer() -> Vec<Filled> {
     [
-            Filled { name: "kleer", words: t"Company number in Kleer", secret: .Some(t"Key") }, Filled { name: "kleer.sets_customer", words: t"Active if invoiced within a year" }, Filled { name: "kleer.makes_tasks", words: t"Create follow-up tasks" },
+            Filled { name: "kleer", words: t"Company number in Kleer", secret: .Some(t"Key") }, Filled { name: "kleer.sets_customer", words: t"Active 12 months after invoicing" }, Filled { name: "kleer.makes_tasks", words: t"Create follow-up tasks" },
             Filled { name: "kleer.member", words: t"Assignee for unowned companies" }, Filled { name: "kleer.ended", words: t"Possible end of assignment" }, Filled { name: "kleer.newcomer", words: t"New customer task" },
         ]
 }
@@ -183,36 +199,34 @@ fn Settings.unnamed(s: Settings) -> Vec<str> {
     }
     out
 }
-const FORM_KEY: web.Look = web.look("form-key", [.Stack(.S3), .AtMost(.Whole)])
 /// Each website signs what it sends with a word that only it and Scope have. Without one everything it sends is turned away.
 fn form_keys(mut v: web.View, s: Settings, at: SettingsAt) {
     let may = v.kind("setting") is .Some(k) && k.may.contains("make") && k.fields.any({ f => f.name == "secret" && f.sets })
     if !may { return }
-    part.settings_group(mut v, t"Website forms") { v =>
+    let any = (for i in 0..s.filled.len() { if text_in(s.filled.row(i), "name").starts_with("form.key.") && s.filled.row(i).field("secret") == "true" { break true } } else { false })
+    part.folded_settings(mut v, "forms", t"Website forms", if any { .Ready } else { .Empty }, if any { t"Configured" } else { t"Not set" }, at.at == "forms" || at.at.starts_with("form.key.")) { v =>
         let (name, secret) = (part.begun(mut v, "website"), v.own("secret", ""))
         for i in 0..s.filled.len() {
             let r = s.filled.row(i).to_owned()
             let full = text_in(r, "name")
             if !full.starts_with("form.key.") { continue }
             let key: str = full[9..].clone()
-            part.setting(mut v, full, t"$key", .None, at.at == full) { v => v.el("div", FORM_KEY, []) { v =>
-                // It is shown to whoever has just made it, and only while it is the one that Scope has.
-                if !secret.now.is_empty() && text_in(r, "words") == part.signs_with(secret.now) {
-                    shown_once(mut v, t"Copy key", secret.now)
-                } else { v.el("span", part.PROSE, []) { v => if r.field("secret") != "true" { v.say(t"No signing key") } else { v.say(t"Signing key set") } } }
-                part.bar(mut v) { v =>
-                    part.surely(mut v, "anew ${r.id}", t"Replace key", t"Replace the key for $key? Forms signed with the old key will be rejected.", web.chance(secret.set(web.TYPED).and(web.does(part.Do.Runs { said: part.Runs.FormKeyAnew { id: r.id.clone(), secret: web.TYPED } }))), false, .Some(t"Replace key"))
-                    part.button(mut v, t"Remove key", web.does(part.Do.Trash { kind: "setting", ids: [r.id.clone()] }), kind: .Bare)
-                }
-            } }
+            let made = !secret.now.is_empty() && text_in(r, "words") == part.signs_with(secret.now)
+            part.setting(mut v, full, t"$key", .None, at.at == full) { v =>
+                if made || r.field("secret") == "true" { part.state_of_setting(mut v, .Ready, t"Signing key set") } else { part.state_of_setting(mut v, .Check, t"No signing key") }
+                v.leaf("span", part.GAP, [])
+                part.surely(mut v, "anew ${r.id}", t"Replace key", t"Replace the key for $key? Forms signed with the old key will be rejected.", web.chance(secret.set(web.TYPED).and(web.does(part.Do.Runs { said: part.Runs.FormKeyAnew { id: r.id.clone(), secret: web.TYPED } }))), true, .Some(t"Replace key"), .Redo)
+                part.button(mut v, t"Remove key", web.does(part.Do.Trash { kind: "setting", ids: [r.id.clone()] }), kind: .Bare, sign: .Trash, alone: true)
+            }
+            if made { shown_once(mut v, t"Copy key", secret.now) }
         }
-        part.setting(mut v, "forms", t"New signing key", .None, at.at == "forms") { v => v.el("div", WHOS, []) { v =>
+        part.setting(mut v, "forms", t"New signing key", .None, at.at == "forms") { v =>
             let full = part.form_key(name.text)
             let there = full == "form.key." || (for i in 0..s.filled.len() { if text_in(s.filled.row(i), "name") == full { break true } } else { false })
             part.field(mut v, t"Website name", name.text, name.types())
-            part.sorry(mut v, name.sorry)
-            part.button(mut v, t"Create key", web.chance(secret.set(web.TYPED).and(name.goes(web.does(part.Do.Runs { said: part.Runs.FormKey { name: name.text.clone(), secret: web.TYPED } })))), off: there)
-        } }
+            part.button(mut v, t"Create key", web.chance(secret.set(web.TYPED).and(name.goes(web.does(part.Do.Runs { said: part.Runs.FormKey { name: name.text.clone(), secret: web.TYPED } })))), off: there, sign: .New, alone: v.narrow)
+        }
+        part.sorry(mut v, name.sorry)
     }
 }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
@@ -224,24 +238,66 @@ fn Settings.asks_filled(mut s: Settings, mut d: web.Data) {
 }
 
 fn set_filled(mut v: web.View, s: Settings, at: SettingsAt, name: web.Words, all: Vec<Filled>) {
-    part.settings_group(mut v, name) { v =>
-        // What there is to fill in is known before what somebody has filled in, so each has its row at once.
-        if s.filled.len() == 0 && s.filled.state() is .Waits { for one in all { part.setting(mut v, one.name, one.words, .None, false) { _v => () } }; return }
-        if s.filled.len() == 0 { part.stands(mut v, s.filled.state(), 0, t"No settings available"); return }
-        for one in all { for i in 0..s.filled.len() { if text_in(s.filled.row(i), "name") == one.name {
-            let r = s.filled.row(i).to_owned()
-            let fact: Option<web.Words> = if one.name == "recruitment.months" { .Some(if r.field("value") == "null" { t"No automatic deletion. Check legal requirements first." } else { t"Check legal requirements before changing retention." }) } else { .None }
-            part.setting(mut v, one.name, one.words, fact, at.at == one.name) { v =>
-                let holds: scope.Holds = (try std.json.decode<scope.Holds>(r.field("type"))).ok() ?? .Text
-                let field = scope.Field { links: if holds is .Link { .Some("member") } else { .None }, ..scope.Field.plain("value", one.words.key, holds) }
-                if one.name == "logo" { if (try scope.Id.parse(r.id)).ok() is .Some(of) { part.picture(mut v, of, r.field("value") != "null") { v => part.our_logo(mut v, part.OUR_LOGO) } } } else if !one.alone { part.value(mut v, "setting", field, s.named(r, holds)) }
-                if one.secret is .Some(it) { part.setting_more(mut v, it) { v =>
-                    part.value(mut v, "setting", scope.Field.plain("secret", it.key, .Secret), r)
-                    if r.field("secret") == "true" { part.surely(mut v, "take ${r.id}", t"Remove ${v.tongue.says(one.words)}", t"Remove the secret for ${v.tongue.says(one.words)}? This disables the connection.", web.writes("setting", r.id, "secret", "", v.tongue.says(t"The secret is removed.")).with_value("null", "null"), true) }
-                } }
-            }
-        } } }
+    if at.open != "connections" {
+        part.settings_group(mut v, name) { v => filled_rows(mut v, s, at, all) }
+        return
     }
+    let found = all.any({ item => item.name == at.at })
+    let (state, value) = connection_state(s, all)
+    part.folded_settings(mut v, all[0].name, name, state, value, found) { v => filled_rows(mut v, s, at, all) }
+}
+
+fn connection_state(s: Settings, all: Vec<Filled>) -> (part.Status, web.Words) {
+    let key = all[0].name.clone()
+    if s.filled.state() is .Sorry(_) { return (.Check, t"Unavailable") }
+    if s.filled.len() == 0 && s.filled.state() is .Waits { return (.Empty, t"Checking…") }
+    for i in 0..s.filled.len() {
+        let r = s.filled.row(i)
+        let name = text_in(r, "name")
+        if !all.any({ item => item.name == name }) { continue }
+        let secret = r.field("secret") == "true"
+        let value = !(r.field("value") is "null" | "\"\"" | "false" | "[]" | "0")
+        if !(key is "mail" | "resend" | "gmail.client" | "kleer") {
+            if secret || value { return (.Ready, t"Configured") }
+        } else if key == name {
+            if secret && (value || all[0].alone) { return (.Ready, t"Configured") }
+            if secret || value { return (.Check, t"Incomplete") }
+        }
+    }
+    (.Empty, t"Not set")
+}
+
+fn filled_rows(mut v: web.View, s: Settings, at: SettingsAt, all: Vec<Filled>) {
+    if s.filled.len() == 0 { part.stands(mut v, s.filled.state(), 0, t"No settings available"); return }
+    for one in all { for i in 0..s.filled.len() { if text_in(s.filled.row(i), "name") == one.name {
+        let r = s.filled.row(i).to_owned()
+        let holds: scope.Holds = (try std.json.decode<scope.Holds>(r.field("type"))).ok() ?? .Text
+        let field = scope.Field { links: if holds is .Link { .Some("member") } else { .None }, ..scope.Field.plain("value", one.words.key, holds) }
+        if !one.alone {
+            let opens = if one.name == "logo" || holds is .Flag || !part.may(v, "setting change") { "" } else { "${r.id} value" }
+            part.setting_row(mut v, one.name, one.words, .None, at.at == one.name, opens) { v =>
+                if one.name == "logo" { if (try scope.Id.parse(r.id)).ok() is .Some(of) { part.picture(mut v, of, r.field("value") != "null") { v => part.our_logo(mut v, SET_LOGO) } } }
+                else if holds is .Flag && part.may(v, "setting change") {
+                    let before = r.field("value")
+                    let after = "${before != "true"}"
+                    part.switch(mut v, one.words, before == "true", web.writes("setting", r.id, "value", before).with_value(after, after))
+                } else {
+                    part.value(mut v, "setting", field, s.named(r, holds), setting: true)
+                    if one.name == "recruitment.months" { v.el("span", part.TAB_NAME, []) { v => v.say(if opens == v.open { t"1–120 months" } else if r.field("value") == "null" { t"No automatic deletion" } else { t"months" }) } }
+                }
+            }
+        }
+        if one.name == "recruitment.months" && v.open == "${r.id} value" {
+            v.el("p", part.QUIET_LINES, []) { v => v.say(t"Check legal requirements first.") }
+        }
+        if one.secret is .Some(it) {
+            let words = if one.alone { one.words.clone() } else { it.clone() }
+            part.setting_row(mut v, "secret ${one.name}", words, .None, one.alone && at.at == one.name, if part.may(v, "setting change") { "${r.id} secret" } else { "" }) { v =>
+                part.value(mut v, "setting", scope.Field.plain("secret", words.key, .Secret), r, setting: true)
+                if r.field("secret") == "true" { part.surely(mut v, "take ${r.id}", t"Remove ${v.tongue.says(one.words)}", t"Remove the secret for ${v.tongue.says(one.words)}? This disables the connection.", web.writes("setting", r.id, "secret", "", v.tongue.says(t"The secret is removed.")).with_value("null", "null"), true) }
+            }
+        }
+    } } }
 }
 /// A colleague is kept by their id alone, and shown by their name.
 fn Settings.named(s: Settings, r: web.Record, holds: scope.Holds) -> web.Record {

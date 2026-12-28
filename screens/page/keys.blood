@@ -50,13 +50,27 @@ fn Doors.role_called(s: Doors, by: web.Tongue, name: str) -> str {
     name.clone()
 }
 
+const ROLE_SUMMARY: web.Look = web.look("role-summary", [.Row(.S3), .Pad(.None, .S4), .LowAtLeast(.Button), .Ink(.Soft), .Type(.Small), .OneLine, .Hand])
 /// What a key or whoever is invited may do: each role with what it comes to.
 fn roles_offered(mut v: web.View, all: Vec<scope.colleagues.RoleSums>, now: str, picks: web.Act) {
-    v.el("div", part.LINES_CLOSE, [.Role("radiogroup"), .Label(t"Role")]) { v => for one in all { if !(one.name is "confidential" | "newcomer") {
-        v.el("button", ROLE_LINE, [.Key(one.name.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "${now == one.name}"), .IsIf("on", now == one.name), .Press(picks.with(one.name))]) { v =>
-            v.el("span", part.STRONG, []) { v => v.text(role_said(v.tongue, one.words)) }
-            let can = std.text.join([v.tongue.says(it.0) for it in part.comes_to(one) if it.1], ". ")
-            v.el("span", part.QUIET_LINES, []) { v => if can.is_empty() { v.say(t"Sees nothing yet") } else { v.text(can) } }
+    v.el("div", part.SET_GROUP, [.Role("radiogroup"), .Label(t"Role")]) { v => for one in all { if !(one.name is "confidential" | "newcomer") {
+        let given = [it.clone() for it in part.comes_to(one) if it.2]
+        let said = if given.is_empty() { v.tongue.says(t"Sees nothing yet") } else { std.text.join([v.tongue.says(it.0) for it in given], ". ") }
+        v.el("button", ROLE_LINE, [.Key(one.name.clone()), .Attr("type", "button"), .Role("radio"), .Attr("title", said.clone()), .Aria("description", said.clone()), .Aria("checked", "${now == one.name}"), .IsIf("on", now == one.name), .Press(picks.with(one.name))]) { v =>
+            v.el("span", part.SET_TOPIC, []) { v => v.text(role_said(v.tongue, one.words)) }
+            if now == one.name { part.sign(mut v, .Done, same: true) }
+        }
+        if now == one.name {
+            let brief = if given.len() < 2 { said.clone() } else { std.text.join([v.tongue.says(it.1) for it in given], " · ") }
+            let open = v.own("rights $now", false)
+            if given.len() < 2 { v.el("span", ROLE_SUMMARY, [.Attr("title", said.clone())]) { v => v.text(brief) } }
+            else {
+                v.el("button", ROLE_SUMMARY, [.Attr("type", "button"), .Label(t"Permissions"), .Attr("title", said.clone()), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now))]) { v =>
+                    v.el("span", part.SET_TOPIC, []) { v => v.text(brief) }
+                    part.sign(mut v, if open.now { .Up } else { .Down })
+                }
+                if open.now { for it in given { v.el("span", part.TAB_NAME, []) { v => v.say(it.0) } } }
+            }
         }
     } } }
 }
@@ -112,10 +126,17 @@ fn agents(mut v: web.View, shuts: str) {
     part.panel(mut v, "agents", v.tongue.says(t"Connect an agent"), shuts) { v =>
         opened_top(mut v, v.tongue.says(t"Connect an agent"), shuts, .None)
         let at = "${v.home}/mcp"
-        v.el("div", SHOWN_ONCE, []) { v => to_copy(mut v, t"Copy the address", at) }
-        section_of(mut v, t"MCP configuration") { v => to_copy(mut v, t"Copy configuration", "{\n  \"mcpServers\": {\n    \"scope\": { \"type\": \"http\", \"url\": \"$at\" }\n  }\n}") }
-        section_of(mut v, t"TypeScript API") { v =>
-            part.bar(mut v) { v => v.el("a", part.BUTTON, [.Is("edged"), .To("${v.home}/scope.ts"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.text("scope.ts") } }
+        v.el("div", part.SET_GROUP, []) { v =>
+            v.el("div", part.FACT, []) { v =>
+                v.el("span", part.SET_TOPIC, [.Attr("title", at.clone())]) { v => v.text(at) }
+                part.button(mut v, t"Copy the address", web.copies(at), kind: .Bare, sign: .Copy, alone: true)
+            }
+            part.settings_section(mut v, "mcp", t"MCP configuration") { v => to_copy(mut v, t"Copy configuration", "{\n  \"mcpServers\": {\n    \"scope\": { \"type\": \"http\", \"url\": \"$at\" }\n  }\n}") }
+            v.el("a", part.SET_FOLD, [.To("${v.home}/scope.ts"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v =>
+                v.el("span", part.SET_TOPIC, []) { v => v.say(t"TypeScript API") }
+                v.text("scope.ts")
+                part.sign(mut v, .Download)
+            }
         }
     }
 }
