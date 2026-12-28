@@ -761,6 +761,27 @@ const logged = async () => {
   await page.context().close()
 }
 
+/** What is to be done, by the keyboard alone: from one to the next, back by Undo, and there by one key from far down the history. */
+const steps = async () => {
+  // A customer of its own, since others may play at the same time.
+  const page = await opens('/today', { width: 952 }), id = crypto.randomUUID(), mark = `${Date.now() % 100_000}`
+  const change = (one: object) => page.request.post(at + '/do', { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'company', id, ...one }] } }] } })
+  await tells(page, 'the keyboard goes to what is next', async () => {
+    is('a customer to try it on', (await change({ make: true, set: { name: `Steps ${mark}` } })).ok()); await page.goto(`${at}/customers/${id}?full=yes`); await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
+    const at_ = () => page.evaluate(() => { const it = document.activeElement!; return `${it.getAttribute('aria-label') ?? (it === document.body ? 'nothing' : it.textContent)}: ${it.closest('.next-step')?.querySelector('a')?.textContent ?? ''}` })
+    const adds = async (what: string) => { await page.locator('.next-step').first().getByRole('button', { name: 'Set a date' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap(); const field = page.getByRole('textbox', { name: 'What is to be done' }); await field.fill(what); await field.press('Enter'); await field.waitFor({ state: 'detached' }) }
+    await adds(`One ${mark}`); await adds(`Two ${mark}`); await page.getByText('1 more to do').waitFor()
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); await page.keyboard.press('w'); await page.waitForTimeout(200); const first = await at_()
+    is('one key leads to the first box', first.startsWith('Done: ')); await page.keyboard.press('Enter'); await page.waitForTimeout(400); const second = await at_()
+    is('done with Enter, the keyboard is at the next box', second.startsWith('Done: ') && second !== first); await page.keyboard.press('Enter'); await page.waitForTimeout(400)
+    is('and after the last one where one more is added', (await at_()).startsWith('Set a date'))
+    const back = async (what: string) => { await page.keyboard.press('ControlOrMeta+z'); await page.locator('.next-step').getByText(second.slice(6)).waitFor(); await page.waitForTimeout(100); is(what, (await at_()) === second) }
+    await back('taken back at once, it is at that box again when the task is there'); await page.waitForTimeout(1000); is('and still is a moment later', (await at_()) === second)
+    await page.keyboard.press('Enter'); await page.waitForTimeout(1500); await back('taken back later too')
+  })
+  await change({ trash: true }); await page.context().close()
+}
+
 /** What a model has prepared about a customer, with answers that are only pretended, so that no model is asked. */
 const short = async () => {
   const page = await opens('/today', { width: 952 }); let state = 'missing', from = ''
@@ -2026,7 +2047,7 @@ const named = Object.entries({
   keys,
   record,
   whole,
-  logged, short,
+  logged, short, steps,
   values,
   halves,
   rooms,
