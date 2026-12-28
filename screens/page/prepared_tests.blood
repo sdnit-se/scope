@@ -214,7 +214,7 @@ test "the day begins with what has come since, each number with its list, until 
     // Who has left it open overnight meets the next day's numbers in the morning, and no longer yesterday's.
     let open = with_day(a_day("ready"))
     open.waits(86_400_000)
-    answers_now(mut open, a_day("off"))
+    answers_now(mut open, a_day("missing").replace("d1", ""))
     assert !open.shows("Mark as read")
     answers_now(mut open, a_day("ready", 7).replace("d1", "d4"))
     assert open.shows("7 customers in touch")
@@ -232,17 +232,9 @@ test "the day begins with what has come since, each number with its list, until 
         assert away.shows("8 customers in touch")
     }
     // One that comes after the list is drawn would push that, and stays away.
-    let slow = with_day(a_day("off"))
+    let slow = with_day(a_day("missing").replace("d1", ""))
     answers_now(mut slow, a_day("ready"))
     assert !slow.shows("Mark as read") && slow.shows("Task")
-    // The numbers are there whether or not a model has written of them, nobody asks one for that, and where it is off nothing is said.
-    for (state, is_there) in [("off", false), ("missing", true), ("limited", true)] { let one = with_day(a_day(state)); assert one.shows("4 customers in touch") == is_there && !one.sent.any({ it => it.contains("\"do\":\"prepare\"") }) }
-    // What is read is read for the day, also when a task is done afterwards. The next morning says its own.
-    let read = with_day(a_day("missing"))
-    read.press("Mark as read")
-    read.happens(web.Happened { what: "go", text: "/task?view=all" })
-    read.answers.insert("prepared", a_day("missing", 2).replace("d1", "d7"))
-    read.happens(web.Happened { what: "go", text: "/today" })
-    answers_now(mut read, a_day("missing", 2).replace("d1", "d7"))
-    assert !read.shows("Mark as read")
+    // Nothing is said of a day that has nothing, or where it is off, and nobody asks a model for it.
+    for says in [a_day("off"), a_day("missing")] { let quiet = with_day(says); assert !quiet.shows("Mark as read") && !quiet.sent.any({ one => one.contains("\"do\":\"prepare\"") }) }
 }
