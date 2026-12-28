@@ -133,7 +133,10 @@ fn asks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
             let (sorry_, saves) = match read(f, text.now, now) { .Is(put) => ("", c.puts(put, put)), .Not(why) => (v.tongue.says(why), web.nothing()) }
             v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.now.clone()), .Type(text.set(web.TYPED)), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
             if !text.now.is_empty() { sorry(mut v, if sorry_.is_empty() { c.sorry.clone() } else { sorry_.clone() }) }
-            v.el("div", BAR, []) { v => button(mut v, t"Save", saves.clone(), kind: .Main, off: !sorry_.is_empty()) }
+            v.el("div", BAR, []) { v =>
+                button(mut v, t"Save", saves.clone(), kind: .Main, off: !sorry_.is_empty())
+                button(mut v, t"Cancel", web.shuts(), kind: .Bare)
+            }
         } },
     }
 }
@@ -454,6 +457,7 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
         }
         v.el("div", BAR, []) { v =>
             if c.wrong.is_some() { button(mut v, t"Let it be", let_be.clone().and(c.done.clone())) } else { v.el("span", QUIET, []) { v => if !(f.holds is .Prose) { v.say(t"One on each line") } } }
+            if c.wrong.is_none() { button(mut v, t"Cancel", web.shuts(), kind: .Bare) }
             button(mut v, t"Save", saves, kind: .Main)
         }
     } }
@@ -467,7 +471,7 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words, clear: Opt
     let text = (try std.json.decode<str>(c.now)).ok() ?? c.from
     let empties: Option<web.Act> = if f.needed || c.now == "null" { .None } else if clear.is_some() { clear.clone() } else { .Some(c.puts("null", "null")) }
     if f.holds is .Date {
-        popup(mut v, label, "dialog", web.shuts()) { v => sorry(mut v, c.sorry); calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties, lies_ahead(f), .None, .None, lies_behind(f)) }
+        popup(mut v, label, "dialog", web.shuts()) { v => sorry(mut v, c.sorry); calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties, lies_ahead(f), .None, .None, lies_behind(f), true) }
         return
     }
     // A day and a time, which are one value.
@@ -481,7 +485,7 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words, clear: Opt
     let shuts = if c.is_new { web.shuts() } else if typed.now.trim().is_empty() { saves.clone() } else { c.done.clone() }
     popup(mut v, label, "dialog", shuts) { v =>
         sorry(mut v, c.sorry)
-        calendar(mut v, on, day.set(web.TYPED), empties, lies_ahead(f), .None, .Some(typed.clone()))
+        calendar(mut v, on, day.set(web.TYPED), empties, lies_ahead(f), .None, .Some(typed.clone()), false, true)
         v.el("div", CLOCK, [if changed { .Keys("Enter", saves.clone()) } else { .None }]) { v =>
             field(mut v, t"Time, such as 14.30", clock.now, clock.set(web.TYPED), sign: .Time, wrong: minutes.is_none())
             button(mut v, t"Save", saves.clone(), kind: .Main, off: !changed)
