@@ -235,7 +235,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             top(mut v, s, at, lay, k, tab, columns, mine, press)
             let sums = sums_of(at, tab, k.fields)
             // One row says all of it already, unless somebody has asked for more. What the page fills in itself is in no row, so nothing is worked out from that.
-            if !s.sums.is_empty() && !sums.is_empty() && (s.order.len() > 1 || !at.sums.is_empty()) { for n in 0..columns.len() { for f in k.fields { if f.name == columns[n].key && !lay.fills.contains(f.name) {
+            if !s.sums.is_empty() && sums.any({ one => names.contains(one.0) }) && (s.order.len() > 1 || !at.sums.is_empty()) { for n in 0..columns.len() { for f in k.fields { if f.name == columns[n].key && !lay.fills.contains(f.name) {
                 if sums.find_index({ one => one.0 == f.name }) is .Some(i) { columns[n].sum = sum_said(v.tongue, f, sums[i].1, s.sums); columns[n].sort_of = figure_is(f, sums[i].1) }
                 columns[n].below = .Some(sums_offered(at, lay, sums, f))
             } } } }
@@ -610,10 +610,10 @@ fn columns_offered(at: ListAt, lay: Lay, s_tab: Tab, k: scope.Kind, names: Vec<s
     // All of the list's, also the one that it is grouped by, which is not drawn meanwhile, or it would be gone from the list when that is saved.
     let (out, now) = (Vec.new<part.Item>(), names.clone())
     // Whether anything stands below them. What that is, is chosen there.
-    let sums = sums_of(at, s_tab, k.fields)
+    let on = sums_of(at, s_tab, k.fields).any({ one => now.contains(one.0) })
     let money = [(f.name.clone(), "sum") for f in k.fields if f.holds is .Money && summable(f) && now.contains(f.name)]
     let first: str = if money.is_empty() { "${k.label}=count" } else if s_tab.saved { sums_kept(money) } else { "" }
-    out.push(part.Item { words: t"Sums below", act: web.go(lay.to(ListAt { sums: if sums.is_empty() { first } else { "none" }, ..at.clone() })), on: !sums.is_empty(), marks: .Any })
+    out.push(part.Item { words: t"Sums below", act: web.go(lay.to(ListAt { sums: if on { "none" } else { first }, ..at.clone() })), on, marks: .Any })
     for f in k.fields {
         if f.holds is .Data | .Id || f.name == k.label || is_inner(f) { continue }
         let on = now.contains(f.name)

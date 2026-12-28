@@ -54,6 +54,9 @@ test "only what adds up is added up, and what has nothing in it is empty, as the
     assert !sums_for(shared).any({ one => one.0 == "sum" }) && sums_for(scope.Field.plain("chance", "Chance", .Number)).any({ one => one.0 == "sum" })
     let people = scope.Field.plain("people", "People", .Links)
     assert is_hollow(people, "{\"count\":0,\"first\":[]}") && !is_hollow(people, "{\"count\":1,\"first\":[]}")
+    // A number can be smaller than a hundredth, and a choice stays there when nothing comes of it.
+    assert exactly(scope.Field.plain("share", "Share", .Number), 0.001) == "0.001" && exactly(shared, 33.333) == "33.33"
+    assert a_list("/deal?view=all&words=switches&sums=${web.encoded("closes=least")}").has_attr("aria-label", "Below Closes: First")
     // The day that the headings of customers go by is filled in by the page.
     let p = a_list("/customers?sums=${web.encoded("name=count")}")
     assert p.has_attr("aria-label", "Below Name: How many 3") && p.has_attr("aria-label", "Below Account owner") && !p.has_attr("aria-label", "Below Last in touch")
@@ -65,14 +68,11 @@ test "a list that is saved without anything below its columns stays so" {
     p.press("Columns")
     p.press("Sums below")
     p.press("Save")
-    assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\"}]}") && p.address() == "/deal?view=$K" && !p.shows("304,000")
+    assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\",\"total\":\"\"}]}") && p.address() == "/deal?view=$K" && !p.shows("304,000")
     p.press("Columns")
     p.press("Sums below")
     assert p.shows("304,000\u{a0}kr")
-    // One that is new has the sum that stands there.
-    let new = a_list("/deal?view=all&sort=-amount")
-    new.press("Keep this list")
-    new.types("Keep this list", "Large")
-    new.press("Save")
-    assert new.sent.any({ one => one.contains("{\"field\":\"amount\",\"total\":\"sum\"}") })
+    // One that says nothing of it has the sum, as those that were saved before one could choose.
+    let old = a_list("/deal?view=$K", "[{\"id\":\"$K\",\"name\":\"Large\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\"},\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\"}],\"groups\":null}]")
+    assert old.shows("304,000\u{a0}kr")
 }

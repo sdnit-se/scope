@@ -22,14 +22,17 @@ fn figure_is(f: scope.Field, how: str) -> Option<web.Words> {
         "least" => .Some(if is_day(f) { t"First" } else { t"Least" }), "most" => .Some(if is_day(f) { t"Last" } else { t"Most" }), _ => .None,
     }
 }
-/// Which stands below which, as the address has it, or the saved list, which has none where it says nothing. Any other has a sum below each column with money.
+/// Which stands below which, as the address has it, or as the list was saved. Money of which that says nothing has its sum, and has nothing where somebody took that away: `amount=`.
 fn sums_of(at: ListAt, tab: Tab, known: Vec<scope.Field>) -> Vec<(str, str)> {
-    let out: Vec<(str, str)> = []
-    let said: str = if at.sums.is_empty() { tab.sums.clone() } else { at.sums.clone() }
-    for one in said.split(",") { if (try one.split_once("=")).ok() is .Some(two) && known.any({ f => f.name == two.before }) { out.push((two.before.clone(), two.after.clone())) } }
-    if said.is_empty() { for f in known { if f.holds is .Money && summable(f) { out.push((f.name.clone(), "sum")) } } }
+    let (out, said): (Vec<(str, str)>, Vec<str>) = ([], [])
+    for one in (if at.sums.is_empty() { tab.sums.clone() } else { at.sums.clone() }).split(",") { if (try one.split_once("=")).ok() is .Some(two) && known.any({ f => f.name == two.before }) {
+        said.push(two.before.clone())
+        if !two.after.is_empty() { out.push((two.before.clone(), two.after.clone())) }
+    } }
+    if at.sums.is_empty() { for f in known { if f.holds is .Money && summable(f) && !said.contains(f.name) { out.push((f.name.clone(), "sum")) } } }
     out
 }
+fn same_sums(one: Vec<(str, str)>, other: Vec<(str, str)>) -> bool { one.len() == other.len() && one.all({ it => total_in(other, it.0) == it.1 }) }
 fn total_in(all: Vec<(str, str)>, name: str) -> str { if all.find_index({ one => one.0 == name }) is .Some(i) { all[i].1.clone() } else { "" } }
 fn sums_kept(all: Vec<(str, str)>) -> str { if all.is_empty() { "none" } else { std.text.join(["${one.0}=${one.1}" for one in all], ",") } }
 
@@ -44,6 +47,8 @@ fn asks_sums(ask: scope.Total, all: Vec<(str, str)>) -> scope.Total {
     scope.Total { sum: if sum.is_empty() { .None } else { .Some(sum) }, figures: if figures.is_empty() { .None } else { .Some(figures) }, ..ask.clone() }
 }
 
+/// Money goes to the hundredth. A number can be smaller than that.
+fn exactly(f: scope.Field, n: f64) -> str { without_noughts(std.text.fmt_f64_fixed(n, if f.holds is .Money { 2 } else { 6 })) }
 /// Nothing in it, by the same rule as the server has.
 fn is_hollow(f: scope.Field, raw: str) -> bool { raw is "null" | "\"\"" | "[]" || f.holds is .Links && prose.held_number(raw, "count") == 0 }
 struct Heap { currency: str, sum: f64 = 0.0, n: f64 = 0.0, least: f64 = 0.0, most: f64 = 0.0 }
@@ -74,7 +79,7 @@ fn List.sums_here(s: List, all: Vec<(str, str)>, known: Vec<scope.Field>) -> str
         if is_day(f) && one.1 is "least" | "most" { out.push(if first.is_empty() { "null" } else if one.1 == "least" { first } else { last }); continue }
         match one.1 {
             "sum" | "average" | "least" | "most" => {
-                let some = ["${if f.holds is .Money { "${std.json.encode(it.currency)}:" } else { "" }}${std.text.fmt_f64_fixed(match one.1 { "sum" => it.sum, "average" => it.sum / it.n, "least" => it.least, _ => it.most }, 2)}" for it in heaps]
+                let some = ["${if f.holds is .Money { "${std.json.encode(it.currency)}:" } else { "" }}${exactly(f, match one.1 { "sum" => it.sum, "average" => it.sum / it.n, "least" => it.least, _ => it.most })}" for it in heaps]
                 out.push(if f.holds is .Money { "{${std.text.join(some, ",")}}" } else if some.is_empty() { "null" } else { some[0].clone() })
             },
             "different" => out.push("${seen.len()}"),
@@ -99,7 +104,7 @@ fn sum_said(by: web.Tongue, f: scope.Field, how: str, answer: str) -> str {
     }
     if held == "null" { return "" }
     if f.holds is .Money { return std.text.join([if std.f64.abs(std.num.parse_f64(it.value) ?? 0.0) >= 100.0 { by.whole(it.value, it.name) } else { by.sum(it.value, it.name) } for it in by_currency(held)], " + ") }
-    if f.holds is .Number { return by.number(without_noughts(held)) }
+    if f.holds is .Number { return by.number(exactly(f, std.num.parse_f64(held) ?? 0.0)) }
     part.said(by, f, held)
 }
 fn without_noughts(number: str) -> str {
