@@ -124,9 +124,18 @@ const PAGE: web.Look = web.look("page", [.Grow, .Row(.None), .Across(.Stretch), 
 
 /// The pages at the side, the one that is open, and what is said in passing.
 pub fn site(a: web.Around, mut v: web.View) {
-    if a.signed_out is .Some(back) { v.el("div", SITE, [.Attr("data-title", "Scope")]) { v => signed_out(mut v, back) }; return }
-    // What they were on their way to is not drawn, and there is nowhere to go.
-    if v.waits() { v.el("div", SITE, [.Attr("data-title", "Scope")]) { v => waiting(mut v); notices(mut v, a.notices) }; return }
+    // Whoever is not in stands at the door, and so does whoever has no role yet. What they were on their way to is not drawn.
+    // An agent's question is for somebody, so whoever is out signs in first and comes back to it.
+    let is_out = a.signed_out.is_some()
+    let at_door = a.page == "welcome" || a.page == "authorize" && !is_out
+    let waits_ = v.waits() && !is_out
+    if at_door || waits_ || is_out {
+        v.el("div", SITE, [.Attr("data-title", "Scope")]) { v =>
+            if waits_ { waiting(mut v) } else if !at_door { signed_out(mut v, a.signed_out ?? "") } else { v.el("div", PAGE, []) { v => v.here() } }
+            if !is_out { notices(mut v, a.notices) }
+        }
+        return
+    }
     v.character_keys = v.kept("character keys", true).now
     // A list has a search of its own on this key.
     let keys: Vec<web.Set> = [.IsIf("report", a.page == "figures"), .Keys("Mod+z", web.Act { steps: [.Undo] }), .Keys("Mod+k", if v.open == "line" { web.shuts() } else { web.opens("line") }), .Keys("/", web.opens("line")), .Keys("?", web.opens("keys").and(web.focus("shuts keys")))]

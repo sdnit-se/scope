@@ -497,6 +497,19 @@ const desk = async () => {
     const mine = page.locator('[role=separator][aria-label="Width of Name"]'); await mine.dblclick(); await painted(page)
     const [snug, cut] = [await wide(), await page.$$eval('[role=row] a', (all) => all.some((one) => one.lastElementChild!.scrollWidth > one.lastElementChild!.clientWidth))]
     is(`two presses make a column as wide as what it holds (${snug}, ${cut})`, snug > 100 && snug < 300 && !cut)
+    const name = page.getByRole('columnheader').getByRole('button', { name: 'Name', exact: true })
+    const popup = page.locator('[popover=auto]:popover-open')
+    await name.click({ button: 'right' })
+    await popup.getByRole('button', { name: 'Move right' }).click()
+    is('a column moves by a press', (await heads(page))[1] === 'Name')
+    await name.click({ button: 'right' })
+    await popup.getByRole('button', { name: 'Move left' }).click()
+    await name.click({ button: 'right' })
+    const width = popup.getByRole('textbox')
+    is('it gives the measured width', Number(await width.inputValue()) === Math.round(snug))
+    await width.fill('209')
+    await popup.getByRole('button', { name: 'Save' }).click()
+    is('a width can be given without dragging', (await heads(page))[0] === 'Name' && Math.round(await wide()) === 209)
   })
   await tells(page, 'the rows after quick turns of the wheel', async () => {
     const covered = await page.locator('[role=grid]').evaluate(async (list) => {
@@ -1317,6 +1330,13 @@ const firsts = async () => {
     is('beside a customer no column is cut', await fits())
     await value(page, 'Name').click(); const field = (await page.getByRole('textbox', { name: 'Name', exact: true }).boundingBox())!, star = (await page.locator('aside').getByRole('button', { name: 'Favorite' }).boundingBox())!
     is(`the field for its name ends before the star (${Math.round(field.x + field.width)}, ${Math.round(star.x)})`, field.x + field.width <= star.x); await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 640, height: 512 })
+    await page.goto(at + '/application')
+    await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
+    const name = page.locator('header nav [aria-current=page] .tab-name')
+    is('Open still has room beside the applicant at double size', await name.evaluate(el => el.textContent === 'Open' && el.clientWidth >= el.scrollWidth))
+    await page.getByRole('button', { name: 'More lists' }).click()
+    await page.getByRole('menuitem', { name: /^Closed/ }).waitFor()
   })
   await close(page.context())
 }
@@ -1536,12 +1556,16 @@ const figures = async () => {
       await page.locator('.plot-mark').first().waitFor()
       is('the report stands without the side rail', !await page.locator('.side').isVisible())
       await page.emulateMedia({ media: 'screen' })
+      const handle = page.getByRole('separator', { name: 'Width of Deals by stage' })
+      is('the edge is at least 24 pixels across with a mouse too', (await handle.boundingBox())!.width >= 24)
       const tabs = page.getByRole('navigation', { name: 'Dashboard tabs' })
       await tabs.getByText('Later').click()
       await page.getByText('No blocks on this tab').waitFor()
       await tabs.getByText('Today').click()
       const table = page.getByRole('button', { name: 'Show table' })
-      await table.click()
+      const box = (await table.boundingBox())!
+      is('the grip leaves the whole table button clear', (await handle.boundingBox())!.x >= box.x + box.width)
+      await table.click({ position: { x: box.width - 2, y: box.height / 2 } })
       await page.getByRole('table', { name: 'Deals by stage' }).waitFor()
       await reads(page, 'a dashboard')
       await page.getByRole('button', { name: 'Show chart' }).click()
@@ -2120,6 +2144,45 @@ const settings = async () => {
   await Promise.all([close(seller.context()), close(admin.context())])
 }
 
+/** What an authenticator app shows for a secret at this moment (RFC 6238). */
+const shows = async (secret: string, later = 0) => {
+  const bits = [...secret].map((one) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(one).toString(2).padStart(5, '0')).join(''), key = Uint8Array.from({ length: bits.length >> 3 }, (_, i) => parseInt(bits.slice(i * 8, i * 8 + 8), 2))
+  const step = new DataView(new ArrayBuffer(8)); step.setBigUint64(0, BigInt(Math.floor(Date.now() / 30_000) + later))
+  const hash = new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']), step)), at = hash[19]! & 15
+  return `${(new DataView(hash.buffer).getUint32(at) & 0x7fffffff) % 1_000_000}`.padStart(6, '0')
+}
+/** Out, and in again through Google with a code from a phone. */
+const door = async () => {
+  // In by the door from the beginning, since whoever signs out ends the way in that they had, and the other plays need theirs.
+  const page = await opens('/settings/signing-in', { as: 'nobody', width: 950 })
+  await tells(page, 'the door', async () => {
+    await page.getByRole('link', { name: 'Continue with Google' }).click(); await page.getByText('Rut Rekryterare').click(); await page.waitForURL(/signing-in/); await page.goto(`${at}/settings/signing-in`)
+    await page.getByRole('button', { name: 'Connect an app' }).click()
+    const secret = (await page.getByText(/^([A-Z2-7]{4} ){7}[A-Z2-7]{4}$/).textContent())!.replaceAll(' ', '')
+    await reads(page, 'a new second factor')
+    await page.getByRole('textbox', { name: 'Six digits from the app' }).fill('000000'); await page.getByRole('button', { name: 'Continue' }).click(); await page.getByText(/That code is wrong/).first().waitFor()
+    is('after a wrong code the same secret stands there still', (await page.innerText('main')).replaceAll(' ', '').includes(secret))
+    await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, -1)); await page.getByRole('button', { name: 'Continue' }).click(); await page.getByText('Your phone is a second key now.').first().waitFor()
+    const me = await page.evaluate(async () => (await (await fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) })).json()).answers[0].member as string)
+    await page.evaluate((me) => { localStorage.setItem(`scope.note x ${me}`, '"Half written"'); localStorage.setItem('scope.note x another', '"A colleague\'s"') }, me); await page.reload(); await page.getByRole('button', { name: 'Sign out here' }).click()
+    await page.getByText(/It goes when you sign out/).waitFor(); await page.getByRole('button', { name: 'Sign out', exact: true }).last().click()
+    await page.waitForURL(/welcome/); await page.getByRole('link', { name: 'Continue with Google' }).waitFor()
+    is('nothing that they had begun is left for the next one', (await page.evaluate((me) => localStorage.getItem(`scope.note x ${me}`), me)) === null)
+    is('and what a colleague has begun in this browser stays', (await page.evaluate(() => localStorage.getItem('scope.note x another'))) !== null)
+    await reads(page, 'the page where one signs in')
+    await page.goto(`${at}/customers`); await page.getByRole('link', { name: 'Continue with Google' }).waitFor()
+    is('whoever is out sees no page of Scope', !(await page.innerText('body')).includes('Companies'))
+    await page.getByRole('link', { name: 'Continue with Google' }).click(); await page.getByText('Rut Rekryterare').click(); await page.waitForURL(/step=second/)
+    await page.goto(`${at}/welcome?step=second`); await page.getByRole('textbox', { name: 'Code' }).waitFor()
+    await reads(page, 'the page for the code')
+    // Each code counts once. That of the last half minute and that of the next are good as well.
+    await page.keyboard.type(await shows(secret)); await page.waitForURL(/customers/); await page.goto(`${at}/settings/signing-in`); await page.getByRole('button', { name: 'Take it away' }).waitFor()
+    is('the sixth digit leads in, to where they were on their way', true)
+    await page.getByText('This browser').waitFor()
+    await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, 1)); await page.getByRole('button', { name: 'Take it away' }).click(); await page.getByRole('button', { name: 'Connect an app' }).waitFor()
+  })
+}
+
 /** A letter to many: words, parts, columns, a picture and a design, each by a hand of its own kind, and what the server has of it in the end. */
 const letter = async () => {
   const part = current.getStore()!
@@ -2239,6 +2302,7 @@ const named = Object.entries({
   dark,
   places,
   settings,
+  door,
   letter,
   finger,
   saved,

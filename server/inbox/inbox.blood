@@ -31,7 +31,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
         answer_contact, open: .Granted, untried: "It takes a contact proposed to the account owner.")?
 
     b.reads("inbox", std.text.join([
-        "What waits for you: website forms, tasks, conversations assigned to you, deals that should have closed, applications,",
+        "What waits for you. Use kind thread for conversations assigned to you or contacts true for proposed contacts. Also forms, tasks, overdue deals, applications,",
         "somebody who clicked in a mail that you wrote, answers of yours that did not leave, mail that is not sorted any more, and what you left to be done",
         "and could not be. What is late comes first, then what is due soonest.",
     ], " "), waiting)?
@@ -292,6 +292,8 @@ priv struct MarkRow { what: str, read_at: Option<str>, until: Option<str>, dismi
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
 pub struct Inbox {
+    /// Only this kind, e.g. thread for conversations, reply for failed answers, task, deal, application or submission.
+    @std.Json(omit_empty) pub kind: Option<str> = .None,
     /// Group a review with its task, and use the applicant or visitor and the job or form as their names.
     @std.Json(omit_empty) pub together: Option<bool> = .None,
     /// Ask separately for just the people who might be contacts of yours.
@@ -302,6 +304,7 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
     let by = scope.Records.by()
     let together = ask.together ?? false
     if ask.contacts == .Some(true) {
+        if ask.kind.is_some() { fail scope.Refusal.on("kind", "For proposed contacts ask for contacts alone, without kind.") }
         let a = Asked { by, together, now: scope.moment(), open: scope.Records.kinds()?, marks: [], rests: [] }
         let items = contacts(mut a)?
         return Contents { items, unread: items.len(), missing: [], rests: scope.once_each(a.rests) }
@@ -312,10 +315,12 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
     )?
     let a = Asked { by, together, now: scope.moment(), open: scope.Records.kinds()?, marks }
     a.rests_on("mark")
+    // A task-only inbox has no forms or applications to stand for their tasks.
+    let tasks_only = ask.kind == .Some("task")
     // The task that came with a form is the same thing as the form.
     let came: Vec<scope.Id> = []
     let items = submissions(mut a, mut came)?
-    for one in tasks(mut a)? { if !came.contains(one.id) { items.push(one.clone()) } }
+    for one in tasks(mut a)? { if tasks_only || !came.contains(one.id) { items.push(one.clone()) } }
     for one in a.rows(DEALS)? {
         let state = a.worded("deal", "stage", one.state)
         items.push(Item { about: named(one.about), state, late: true, ..of("deal", one)? })
@@ -357,7 +362,13 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
         items[n].read = items[n].read && task.read
         came.push(id)
     }
-    if !pairs.is_empty() { items.retain({ one => one.kind != "task" || !came.contains(one.id) }) }
+    if !tasks_only && !pairs.is_empty() { items.retain({ one => one.kind != "task" || !came.contains(one.id) }) }
+    if ask.kind is .Some(kind) {
+        if !(kind is "thread" | "reply" | "task" | "deal" | "application" | "submission" | "click" | "job" | "connection") {
+            fail scope.Refusal.on("kind", "Choose thread, reply, task, deal, application, submission, click, job or connection, or omit kind for all.")
+        }
+        items.retain({ one => one.kind == kind })
+    }
     items.sort_by { one, other =>
         if one.late != other.late { return other.late.cmp(one.late) }
         if one.due != other.due { return (one.due ?? "~").cmp(other.due ?? "~") }
