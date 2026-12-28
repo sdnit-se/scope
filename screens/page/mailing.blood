@@ -94,12 +94,12 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
             if s.may("mailing.write") { mail_goes_when(mut v, when, "goes") }
             let send = web.say(MailingsSaid.Send { draft: id, from: address.clone(), at: s.when.clone(), seen: if look is .Some(it) { it.seen.clone() } else { "" } })
             // The question is about one thing. When that is another meanwhile, a yes to it is none any more.
-            let question = "send ${if look is .Some(it) { stands_for(it.seen) } else { "" }} $address"
+            let question = "send ${if look is .Some(it) { mail_seen_as(it.seen) } else { "" }} $address"
             if s.may("mailing.write") { v.el("div", AROUND_IT, []) { v =>
                 let words = if gets == 0 { t"Send" } else if s.when.is_empty() { t"Send to $gets" } else { t"Plan for $gets" }
                 part.button(mut v, words, if s.when.is_empty() { web.opens(question) } else { send.clone() }, kind: .Main, off: !ready, waits: !s.sends.is_empty() || ready && !fresh)
                 if v.open.starts_with("send ") && s.sends.is_empty() && !(ready && v.open == question) { part.popup(mut v, t"Something has changed", "alertdialog", web.shuts()) { v => v.el("div", SENDS, [.Key("changed")]) { v =>
-                    v.el("p", part.PROSE, []) { v => v.say(t"${what_changed(v.open, question)} since you pressed. Nothing was sent. What stands here now is how it is.") }
+                    v.el("p", part.PROSE, []) { v => v.say(t"${mail_changed(v.open, question)} since you pressed. Nothing was sent. What stands here now is how it is.") }
                     part.bar(mut v) { v => part.button(mut v, t"Look at it", web.shuts(), kind: .Main) }
                 } } }
                 if v.open == question && ready { part.popup(mut v, t"Send it now", "dialog", web.shuts()) { v => v.el("div", SENDS, []) { v =>
@@ -113,7 +113,7 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
             } }
         }
         if below { v.el("div", NAME_BELOW, []) { v => part.title(mut v, "draft", "name", r) } }
-        if !s.unsent.is_empty() { v.el("div", MAIL_SHORT, [.Key("unsent")]) { v => part.sorry(mut v, "${v.tongue.says(t"This was not sent.")} ${v.tongue.word(s.unsent)}") } }
+        if !s.unsent.is_empty() { v.el("div", MAIL_SHORT, [.Key("unsent")]) { v => { let (not, why) = (v.tongue.says(t"This was not sent."), v.tongue.word(s.unsent)); part.sorry(mut v, if why == not { not } else { "$not $why" }) } } }
         if s.late { v.el("div", MAIL_SHORT, [.Key("late"), .Role("status")]) { v => part.sign(mut v, .Warning); v.el("span", part.PROSE, []) { v => v.say(t"Scope does not answer. If it has not had this within a minute of the press, nothing is sent, and it says here which it was.") } } }
         // On a phone the rest of it stands far below.
         if v.narrow && !short.is_empty() { v.el("p", MAIL_SHORT, [.Role("status")]) { v => part.sign(mut v, .Warning); v.el("span", part.PROSE, []) { v => v.say(short[0]) } } }
@@ -198,9 +198,9 @@ fn mail_tests_it(mut v: web.View, look: Option<scope.mailings.Look>, draft: scop
 }
 
 /// What somebody has seen, without when that was: the parts between the seconds and what signs them all, or the one part of a server from before them.
-fn stands_for(seen: str) -> str { let parts = seen.split("."); if parts.len() < 3 { parts[parts.len() - 1].clone() } else { std.text.join([parts[i].clone() for i in 1..parts.len() - 1], ".") } }
+fn mail_seen_as(seen: str) -> str { let parts = seen.split("."); if parts.len() < 3 { parts[parts.len() - 1].clone() } else { std.text.join([parts[i].clone() for i in 1..parts.len() - 1], ".") } }
 /// Which of its parts is another now, in the order that the server has them.
-fn what_changed(asked: str, now: str) -> web.Words {
+fn mail_changed(asked: str, now: str) -> web.Words {
     let (old, new) = (asked.split(" "), now.split(" "))
     if old.len() < 3 || new.len() < 3 { return t"Something has changed" }
     if old[2] != new[2] { return t"The sender has changed" }
@@ -210,14 +210,14 @@ fn what_changed(asked: str, now: str) -> web.Words {
     t"Something has changed"
 }
 /// Whose clock it is, where the browser stands in another zone than the one that Scope has for them: `, Stockholm`.
-fn clock_of(v: web.View) -> str {
+fn mail_zone(v: web.View) -> str {
     if v.tongue.zone.is_empty() || v.tongue.ahead == v.tongue.ahead_at(v.tongue.now) { return "" }
     let parts = v.tongue.zone.split("/")
     ", ${parts[parts.len() - 1].replace("_", " ")}"
 }
 /// Now, or a day and a time: the two that one wants most with a press, and any other in a calendar.
 fn mail_goes_when(mut v: web.View, now: Option<web.Moment>, what: str) {
-    let words = if now is .Some(at) { let (day, clock) = v.tongue.clock(at); t"When: $day $clock${clock_of(v)}" } else { t"When: now" }
+    let words = if now is .Some(at) { let (day, clock) = v.tongue.clock(at); t"When: $day $clock${mail_zone(v)}" } else { t"When: now" }
     v.el("div", AROUND_IT, []) { v =>
         part.button(mut v, words, web.opens(what), sign: .Time, opens: .Some(v.open == what), wrong: now is .Some(at) && at.ms < v.tongue.now)
         if v.open == what { part.popup(mut v, t"When it goes", "dialog", web.shuts()) { v => mail_plans(mut v, web.shuts().and(web.say(MailingsSaid.At { when: web.TYPED })), now, .Some(web.shuts().and(web.say(MailingsSaid.At { when: "" })))) } }
@@ -235,7 +235,7 @@ fn mail_plans(mut v: web.View, picks: web.Act, from: Option<web.Moment>, now: Op
     let over = web.moment(text) is .Some(it) && it.ms <= v.tongue.now
     let saves = if text.is_empty() || over { web.nothing() } else { picks.with(text) }
     part.calendar(mut v, on, day.set(web.TYPED), .None, false, .None, .Some(typed.clone()))
-    let zone = clock_of(v)
+    let zone = mail_zone(v)
     if !zone.is_empty() { v.el("p", ZONE_SAID, []) { v => v.say(t"By the clock in ${zone[2..]}, and not that of this computer") } }
     v.el("div", part.CLOCK, [.Keys("Enter", saves.clone())]) { v =>
         part.field(mut v, t"Time, such as 14.30", clock.now, clock.set(web.TYPED), sign: .Time, wrong: minutes.is_none() || over)

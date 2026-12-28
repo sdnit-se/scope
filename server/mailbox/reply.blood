@@ -81,7 +81,7 @@ priv fn my_senders(_ask: scope.Nothing) -> Senders needs { scope.Records } fails
     let me: Vec<Colleague> = scope.known_unseen("Their own name and address.", asks)?
     let out: Vec<As> = []
     if me.get_cloned(0) is .Some(who) && who.name is .Some(name) && scope.letters.own_sender(who.email)? is .Some(own) {
-        if !shared.any({ one => one.address == own }) { out.push(As { address: own, name: name.clone(), own: true }) }
+        if !shared.any({ one => scope.same_mail(one.address, own) }) { out.push(As { address: own, name: name.clone(), own: true }) }
     }
     for one in shared { out.push(As { address: one.address.clone(), name: one.name.clone(), own: false }) }
     Senders { senders: out }
@@ -149,13 +149,13 @@ priv fn write_reply(ask: WriteReply) -> WrittenReply needs { scope.Records, scop
     if body.is_empty() { fail scope.Refusal.on("text", "Write a reply.") }
     if body.char_count() > LONGEST_REPLY { fail scope.Refusal.on("text", "A reply has 10,000 characters at most.") }
     let senders = my_senders(scope.Nothing {})?.senders
-    let from = senders.filter({ one => one.address == ask.from }).get_cloned(0)
+    let from = senders.filter({ one => scope.same_mail(one.address, ask.from) }).get_cloned(0)
         ?? fail scope.Refusal.on("from", "You cannot answer as ${ask.from}.")
     nobody_answers(ask.thread)?
     let last = answered_in(ask.thread)?
     let to = last.answer_to.clone()
         ?? fail scope.Refusal.new(.Invalid, "The message has no address outside the company to answer.")
-    let also = [among(last, address)? for address in scope.once_each(ask.also)]
+    let also = [among(last, address)? for address in scope.once_each([scope.mail_spellings(item)[0].clone() for item in ask.also])]
     let copies = [person.address.clone() for person in also]
     if unreachable(both([to.clone()], copies))? is .Some(why) { fail scope.Refusal.new(.Invalid, why) }
     let recipient = scope.mail.Person { address: to.clone(), name: (last.answer_name ?? "").clone() }
@@ -172,7 +172,7 @@ priv fn write_reply(ask: WriteReply) -> WrittenReply needs { scope.Records, scop
         }
     }
     // An answer to somebody's own address would come to them alone, and the others would never hear of it.
-    let back = if from.address == last.address { "" } else { last.address.clone() }
+    let back = if scope.same_mail(from.address, last.address) { "" } else { last.address.clone() }
     let subject = answered(if (last.subject ?? "").is_empty() { last.about ?? "" } else { last.subject ?? "" })
     let (reply, letter) = (scope.Records.fresh()?, scope.Records.fresh()?)
     scope.letters.write([scope.letters.Letter {
@@ -251,23 +251,28 @@ priv fn sent_just_now(thread: scope.Id, last: scope.Id, to: str, body: str) -> O
     let by = scope.Records.by()
     let found: Vec<JustNow> = scope.known_unseen(WITH_IT, sql"""
         SELECT l.sent_at AS at FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN record k ON k.id = r.id JOIN act a ON a.id = k.made
-        WHERE r.thread = $thread AND r.id > $last AND r.body = $body AND lower(l.recipient) = ${to.lower()} AND a.by = ${scope.it(by.member)}
+        WHERE r.thread = $thread AND r.id > $last AND r.body = $body AND lower(l.recipient) IN ${scope.listed(scope.mail_spellings(to))} AND a.by = ${scope.it(by.member)}
           AND l.sent_at > ${scope.moment_after(scope.moment(), "-10 minutes")} ORDER BY r.id DESC LIMIT 1
         """)?
     if found.is_empty() { .None } else { .Some(scope.clock_in(by.zone, found[0].at)[11..16].clone()) }
 }
 
 priv fn among(last: Answers, address: str) -> scope.mail.Person fails { scope.Refusal } {
-    for one in last.others ?? [] { if one.address == address { return one.clone() } }
+    for one in last.others ?? [] { if scope.same_mail(one.address, address) { return one.clone() } }
     fail scope.Refusal.on("also", "$address did not get the message, so a reply does not go there.")
 }
 
-/// The files that go with it, all of which are on the conversation, or on a reply there that did not leave and is written anew.
+/// Take the caller's own unlinked uploads, files on the conversation, or
+/// enclosures from an earlier reply there that could not leave.
 priv fn files_of(ask: WriteReply) -> Vec<File> needs { scope.Records } fails { scope.Refusal } {
+    let me = scope.it(scope.Records.by().member)
     let files: Vec<File> = scope.known_unseen(WITH_IT, sql"""
         SELECT id, name, type FROM file
-        WHERE id IN ${scope.these(ask.files)} AND type IS NOT NULL AND ("on" = ${ask.thread} OR "on" IN
-          (SELECT r.id FROM reply_all r JOIN letter_all l ON l.id = r.letter WHERE r.thread = ${ask.thread} AND l.held IS NOT NULL))
+        WHERE id IN ${scope.these(ask.files)} AND type IS NOT NULL AND (
+          ("on" IS NULL AND id IN (SELECT k.id FROM record k JOIN act a ON a.id = k.made WHERE k.id = file.id AND a.by = $me))
+          OR "on" = ${ask.thread} OR "on" IN
+          (SELECT r.id FROM reply_all r JOIN letter_all t ON t.id = r.letter WHERE r.thread = ${ask.thread}
+             AND (${sql.frag(scope.letters.STATE)}) IN ('held', 'stopped')))
         ORDER BY id
         """)?
     if files.len() == scope.once_each(["$one" for one in ask.files]).len() { return files }

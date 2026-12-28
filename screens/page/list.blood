@@ -9,19 +9,23 @@ pub struct ListAt {
     pub columns: str = "", pub by: str = "",
     /// Tests beside those of the view, as `find` takes them.
     pub only: str = "",
+    /// `yes` for what lies in the trash.
+    pub trashed: str = "",
     /// Whether the record that is open stands by itself, which part of what has happened with it is shown, and which part of it where there is one column.
     pub full: str = "", pub told: str = "", pub side: str = "",
     /// What is written there, when that is no note: `call`, `meeting` or `mail`, and with a dot after it whom it was with.
     pub write: str = "",
-    /// `board` or `table`, when that is another than the list has by itself.
-    pub looks: str = "",
+    /// `board`, `calendar` or `table`, when that is another than the list has by itself. How long a stretch of time is that it is grouped by or that a calendar shows, and a day in that.
+    pub looks: str = "", pub per: str = "", pub day: str = "",
+    /// A board can add a field of its own, even when it is not on the cards.
+    pub sum: str = "",
 }
 
 /// One of the lists of a kind: one that somebody has saved, or one that a page is made with.
 pub struct Tab {
     /// When it is a list of another kind than the page is of.
     pub kind: str = "",
-    pub key: str, pub words: web.Words, pub fits: Option<scope.Where> = .None, pub order: str = "", pub columns: Vec<str> = [], pub by: str = "", pub looks: str = "", pub saved: bool = false,
+    pub key: str, pub words: web.Words, pub fits: Option<scope.Where> = .None, pub order: str = "", pub columns: Vec<str> = [], pub by: str = "", pub per: str = "", pub looks: str = "", pub saved: bool = false,
     /// It has what lies in the trash, or is turned off.
     pub trashed: bool = false,
 }
@@ -39,7 +43,7 @@ pub struct Lay {
     /// What the button says that makes a new one, when that is another word than the server's.
     pub new: Option<web.Words> = .None,
     /// The page draws what is open itself, and this is what makes another one.
-    pub own: bool = false, pub makes: Option<part.Item> = .None,
+    pub own: bool = false, pub makes: Option<part.Item> = .None, pub also: Option<part.Item> = .None,
     /// How many the open list says that it has, when some that stand in it do not count, and what it says when there are none.
     pub count: Option<u64> = .None, pub nothing: Option<web.Words> = .None,
     /// What a new one is given besides, so that it stands in the list that it is made in.
@@ -84,11 +88,15 @@ pub struct List {
     pub closed: Vec<str> = [], pub closed_by: str = "",
     /// The lanes, when it is a board, what they were worked out from, and how many cards of each are drawn.
     pub lanes: Vec<Laned> = [], pub laned: str = "", pub cards: u64 = 20,
+    /// The card that was let go last. It is drawn wherever it lies, or the keyboard would be with another one.
+    pub held: str = "",
     /// How many there are, which may be more than a list holds. Then the server looks for the words and sorts.
     pub count: u64 = 0,
 }
 @derive(std.Json)
-pub struct Grouped { pub key: str, pub at: u64, pub count: u64 }
+pub struct Grouped { pub key: str, pub at: u64, pub count: u64, pub totals: Vec<GroupSum> = [] }
+@derive(std.Json)
+pub struct GroupSum { pub key: str, pub amounts: Vec<web.Pair> }
 
 /// The notes as they are read, worked out from them once and not kept with the state.
 pub struct Texts { pub all: Vec<part.Text> = [], pub stamp: u64 = 0 }
@@ -195,6 +203,8 @@ fn List.all_tabs(s: List, lay: Lay, whole: bool) -> Vec<Tab> {
     out
 }
 pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
+    // The trash is one list, whatever sort of customer lies there.
+    if !at.trashed.is_empty() { return Tab { key: "trash", words: t"Trash", order: "-trashed_at", columns: [], trashed: true } }
     let all = s.tabs(lay)
     let now = all[0].clone()
     for one in all { if one.key == at.view { now = one.clone() } }
@@ -215,6 +225,13 @@ fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<s
     // The first of these of which there is anything to see.
     for all in [if at.columns.is_empty() { [] } else { at.columns.split(",") }, tab.columns.clone(), lay.usual.clone(), if kind is .Some(k) { usual_of(k) } else { [] }] {
         let seen: Vec<str> = if kind is .Some(k) { [one.clone() for one in all if lay.fills.contains(one) && lay.extra.any({ x => x.key == one }) || k.fields.any({ f => f.name == one })] } else { all.clone() }
+        // Of what lies in the trash one asks first when it was thrown away.
+        if !seen.is_empty() && !at.trashed.is_empty() && at.columns.is_empty() && (kind is .None || kind is .Some(k) && k.fields.any({ f => f.name == "trashed_at" })) {
+            let first = seen[0].clone()
+            let rest: Vec<str> = [one.clone() for one in seen if one != first]
+            seen = [first, "trashed_at"]
+            seen.append_move(rest)
+        }
         if !seen.is_empty() { return seen }
     }
     []
@@ -257,9 +274,12 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let fields: Vec<str> = if kind is .Some(k) && named_in(k.fields, label).is_none() { [] } else { [label.clone()] }
     for one in lay.with { if !fields.contains(one) { fields.push(one.clone()) } }
     let board = as_board(at, tab, kind)
+    let calendar = as_calendar(at, tab, kind)
+    let amount: Option<str> = if board.is_some() && kind is .Some(k) { lane_amount(at, k, columns_of(at, tab, lay, kind)) } else { .None }
+    if amount is .Some(name) && !fields.contains(name) { fields.push(name.clone()) }
     let is_placed = board.is_some() && kind is .Some(k) && by_places(at, tab, k)
-    let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if !tab.order.is_empty() { tab.order.clone() } else { label.clone() }
-    let grouped: str = if board is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
+    let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if calendar is .Some(f) { f.name.clone() } else if !tab.order.is_empty() { tab.order.clone() } else { label.clone() }
+    let grouped: str = if board is .Some(f) { f.name.clone() } else if calendar is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
     let sorted = ordered_by(sort)
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "owner" | "picked" | "stage" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
     for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) && (kind.is_some() || !lay.extra.any({ x => x.key == one })) { fields.push(one.clone()) } } }
@@ -267,6 +287,9 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: tab.trashed })
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
     let is_large = s.count > MOST
+    // The days that a calendar shows. Of a list that has not come whole only these are asked for.
+    let (from, many): (std.time.Date, u64) = if calendar.is_some() { span_of(at, tab, clock_of(d).today()) } else { (std.time.Date { year: 1970, month: std.time.Month(1), day: std.time.Day(1) }, 0) }
+    if is_large && calendar is .Some(f) { tests.push(scope.Where { field: .Some(f.name.clone()), from: .Some(.Str { value: std.time.format_date(from) }), before: .Some(.Str { value: std.time.format_date(std.time.add_days(from, many.to_i64())) }) }) }
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
     d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(fields.clone()), fits: all_of(tests), limit: .Some(MOST), trashed: tab.trashed, order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })
     // Only what was asked for can be sorted by, found or added up.
@@ -276,10 +299,15 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     s.shown.picks(s.rows, if is_large { "" } else { "$sort ${lay.stamp}" }, if is_large { "" } else { at.words }, { r, _name =>
         if is_large { "" } else if sorted == "last_said" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else if !lay.whose.is_empty() && sorted == label { part.applicant_name(r) } else { sorts_by(by, r) }
     }, { r => found_by(known, r, fields) })
-    s.stands(grouped, "$sort ${at.words} ${lay.stamp}", lay, known, d.member)
+    let visible = columns_of(at, tab, lay, kind)
+    // A group must never give the sum of just the first page. The board
+    // has totals by lane from the server. Rows alone cannot say as much.
+    let partial = is_large || s.rows.len() == MOST && counted.is_none()
+    let totals: Vec<scope.Field> = if partial || board.is_some() || calendar.is_some() || grouped.is_empty() && lay.heads.is_empty() { [] } else { [f.clone() for f in known if summable(f) && visible.contains(f.name)] }
+    s.stands(grouped, if calendar.is_some() { .Day } else { per_of(at, tab) }, sort.starts_with("-"), "$sort ${at.words} ${lay.stamp}", lay, known, d, totals, at.trashed.is_empty())
+    if calendar.is_some() { s.lays_days(from, many) }
     if board is .Some(f) {
-        let money: Option<str> = if known.find_index({ one => one.holds is .Money }) is .Some(i) { .Some(known[i].name.clone()) } else { .None }
-        s.lays_lanes(lay, f, money, tests, mut d)
+        s.lays_lanes(lay, f, amount, tests, mut d)
     }
     if !lay.own && !at.open.is_empty() { s.one.asks(lay.kind, at.open, mut d) }
 }
@@ -320,33 +348,42 @@ fn found_by(known: Vec<scope.Field>, r: web.Record, fields: Vec<str>) -> str {
 }
 
 /// Puts the rows under their headings. It is worked out again only when something of that has become another.
-fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field>, me: Option<scope.Id>) {
-    let stamp = "${s.rows.stamp()} $by $more ${known.len()} ${me.is_some()}"
+fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay: Lay, known: Vec<scope.Field>, d: web.Data, totals: Vec<scope.Field>, headed: bool) {
+    let stamp = "${s.rows.stamp()} $by ${std.json.encode(per)} $more ${known.len()} ${d.zone} ${d.member.is_some()} ${std.text.join([f.name.clone() for f in totals], ",")} $headed"
     if s.stamp == stamp { return }
     s.stamp = stamp
     // What is picked is changed all at once, so nothing is that is not in the list any more.
     if !s.picked.is_empty() { let there = [s.rows.key(i) for i in s.shown.rows]; s.picked.retain({ one => there.contains(one) }) }
     s.groups = []
-    s.adds_up(known, me)
-    let own = by.is_empty() && !lay.heads.is_empty()
+    s.adds_up(known, d.member)
+    // What a page says of where somebody stands is not true of one that is thrown away.
+    let own = by.is_empty() && !lay.heads.is_empty() && headed
     if by.is_empty() && !own { s.order = s.shown.rows.clone(); return }
     // Under which each stands, and what says in which order these come.
     let (keys, field): (Vec<(str, str)>, Option<scope.Field>) = ([], named_in(known, by))
-    for i in s.shown.rows { let r = s.rows.row(i); keys.push(if own { let n = if lay.stands.get_view(r.id) is .Some(one) { one.head } else { lay.heads.len() }; ("${100 + n}", if n < lay.heads.len() { lay.heads[n].key.clone() } else { "" }) } else { (sorts_by(field, r), r.field(by)) }) }
+    let days = field is .Some(f) && is_day(f)
+    let clock = if days { clock_of(d) } else { web.Tongue {} }
+    for i in s.shown.rows { let r = s.rows.row(i); keys.push(if days && field is .Some(f) { let key = under_day(r.field(by), f, per, clock); (if key == "null" { "" } else { key.clone() }, key) } else if own { let n = if lay.stands.get_view(r.id) is .Some(one) { one.head } else { lay.heads.len() }; ("${100 + n}", if n < lay.heads.len() { lay.heads[n].key.clone() } else { "" }) } else { (sorts_by(field, r), r.field(by)) }) }
     let places: Vec<u64> = [i for i in 0..keys.len()]
     // What has nothing there comes last.
-    places.sort_by { a, b => if keys[a].0.is_empty() != keys[b].0.is_empty() { keys[a].0.is_empty().cmp(keys[b].0.is_empty()) } else if keys[a].0 != keys[b].0 { keys[a].0.cmp(keys[b].0) } else { a.cmp(b) } }
+    places.sort_by { a, b => if keys[a].0.is_empty() != keys[b].0.is_empty() { keys[a].0.is_empty().cmp(keys[b].0.is_empty()) } else if keys[a].0 != keys[b].0 { if days && down { keys[b].0.cmp(keys[a].0) } else { keys[a].0.cmp(keys[b].0) } } else { a.cmp(b) } }
     s.order = [s.shown.rows[i] for i in places]
     for n in 0..places.len() {
         let key = keys[places[n]].1.clone()
         let many = s.groups.len()
         if many > 0 && s.groups[many - 1].key == key { s.groups[many - 1].count += 1 } else { s.groups.push(Grouped { key, at: n, count: 1 }) }
     }
+    for i in 0..s.groups.len() {
+        for f in totals {
+            let amounts = s.subtotal(s.groups[i].at, s.groups[i].count, f.name)
+            if !amounts.is_empty() { s.groups[i].totals.push(GroupSum { key: f.name.clone(), amounts }) }
+        }
+    }
 }
 /// Sums in one currency each, since nobody adds two of them, and the five who own most of the rows, with whoever looks before the others.
 fn List.adds_up(mut s: List, known: Vec<scope.Field>, me: Option<scope.Id>) {
     let (sums, owners): (Vec<(str, str, f64)>, Vec<(web.Link, u64)>) = ([], [])
-    let money = [f.name.clone() for f in known if f.holds is .Money]
+    let money = [f.name.clone() for f in known if f.holds is .Money && summable(f)]
     let owned = known.any({ f => f.name == "owner" })
     if !owned && money.is_empty() { s.sums = []; s.owners = []; return }
     for i in s.shown.rows {

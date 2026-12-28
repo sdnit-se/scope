@@ -329,7 +329,7 @@ pub fn senders() -> Vec<Sender> needs { scope.Records } fails { scope.Refusal } 
     let usual = scope.mail_address(set_or<str>("mail.from", "")?) ?? return all
     let name = named([one.clone() for one in all if one.address.contains("@")], usual) ?? ""
     let out: Vec<Sender> = [Sender { address: usual.clone(), name }]
-    for one in all { if one.address != usual { out.push(one.clone()) } }
+    for one in all { if !scope.same_mail(one.address, usual) { out.push(one.clone()) } }
     out
 }
 
@@ -346,7 +346,7 @@ pub fn own_sender(email: str) -> Option<str> needs { scope.Records } fails { sco
     if !plain || !domains.any({ one => one.lower() == two.after }) { return .None }
     let home = domains[0].lower()
     let own = "${two.before}@$home"
-    let asks = sql"SELECT true AS there FROM member WHERE lower(email) = $own AND lower(email) <> ${email.lower()}"
+    let asks = sql"SELECT true AS there FROM member WHERE lower(email) IN ${scope.listed(scope.mail_spellings(own))} AND lower(email) <> ${email.lower()}"
     let another: Vec<Another> = scope.known_unseen("It says only that somebody else has it.", asks)?
     if another.is_empty() && senders()?.any({ one => one.address == home }) { .Some(own) } else { .None }
 }
@@ -361,8 +361,10 @@ priv fn sender_in(text: str) -> Sender {
 /// The name that an address goes by, which can be empty, or nothing when no letter may come from it.
 priv fn named(senders: Vec<Sender>, address: str) -> Option<str> {
     let whole = address.trim().lower()
-    for one in senders { if one.address == whole { return .Some(one.name.clone()) } }
-    let there = senders.any { one => !one.address.contains("@") && whole.ends_with("@${one.address}") }
+    for one in senders { if scope.same_mail(one.address, whole) { return .Some(one.name.clone()) } }
+    let there = scope.mail_spellings(whole).any { email =>
+        senders.any { one => !one.address.contains("@") && email.ends_with("@${one.address}") }
+    }
     if there { .Some("") } else { .None }
 }
 

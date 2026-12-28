@@ -13,7 +13,8 @@ pub fn before() -> Vec<Before> {
         (t"Forms from the website", "Formulär på webben", "/form"), (t"Who is on the list", "Vilka som är med på listan", "/list"), (t"Where the list gets its people", "Var listan får sina personer ifrån", "/list"), (t"Settings", "Inställningar", "/settings"),
         (t"Profile", "Profil", "/settings/you"), (t"Experience", "Upplevelse", "/settings/look"), (t"Change theme to light", "Ändra tema till ljust", "/settings/look?at=look"), (t"Change theme to dark", "Ändra tema till mörkt", "/settings/look?at=look"),
         (t"Change theme to system", "Ändra tema till system", "/settings/look?at=look"), (t"General", "Allmänt", "/settings/company"), (t"Members", "Medlemmar", "/colleagues"), (t"Kleer", "Kleer", "/settings/connections?at=kleer"),
-        (t"Communication", "Kommunikation", "/settings/connections?at=resend"),
+        (t"Communication", "Kommunikation", "/settings/connections?at=resend"), (t"Trash", "Papperskorgen", "/trash"), (t"Restore", "Återställ", "/trash"), (t"Permanently delete", "Ta bort för alltid", "/trash"), (t"See deleted records", "Visa borttagna poster", "/trash"),
+        (t"Hide deleted records", "Dölj borttagna poster", "/trash"),
     ] { out.push(Before { was: was.clone(), sv: sv.clone(), now: .Goes(to.clone()) }) }
     for (was, sv, deed) in [(t"Delete", "Ta bort", "trash"), (t"Log mail", "Logga mejl", "note"), (t"New note", "Ny anteckning", "note"), (t"Create note", "Skapa anteckning", "note")] { out.push(Before { was: was.clone(), sv: sv.clone(), now: .Does(deed.clone()) }) }
     out.push(Before { was: t"Create new record", sv: "Skapa ny post", now: .Makes("") })
@@ -24,8 +25,8 @@ pub fn before() -> Vec<Before> {
     ] { out.push(Before { was: was.clone(), sv: sv.clone(), now: .Not(says.clone()) }) }
     for (was, sv) in [
         (t"Edit layout", "Redigera layout"), (t"Stop automatic mailings", "Blockera automatiska utskick"), (t"Consent to mail", "Samtycken för mejl"), (t"Add to a mailing list", "Lägg till på en utskickslista"), (t"Add everybody here to a mailing list", "Lägg till alla här på en utskickslista"),
-        (t"Duplicate list", "Duplicera listan"), (t"Take everything with you", "Ta med dig allt"), (t"Export", "Exportera"), (t"Import", "Importera"), (t"Merge records", "Sammanfoga poster"), (t"Merge with another", "Slå samman med en annan"), (t"Restore", "Återställ"),
-        (t"Permanently delete", "Ta bort för alltid"), (t"See deleted records", "Visa borttagna poster"), (t"Hide deleted records", "Dölj borttagna poster"), (t"Trash", "Papperskorgen"), (t"Find doubles", "Hitta dubbletter"), (t"Everything about this person", "Allt om personen"),
+        (t"Duplicate list", "Duplicera listan"), (t"Take everything with you", "Ta med dig allt"), (t"Export", "Exportera"), (t"Import", "Importera"), (t"Merge records", "Sammanfoga poster"), (t"Merge with another", "Slå samman med en annan"),
+        (t"Find doubles", "Hitta dubbletter"), (t"Everything about this person", "Allt om personen"),
         (t"Apps preferences", "Appinställningar"), (t"Send mail", "Skicka mejl"), (t"Add to Favorites", "Lägg till i favoriter"), (t"Remove from Favorites", "Ta bort från favoriter"), (t"Set up", "Ställ in Scope"), (t"Running Scope", "Drift"), (t"Something is wrong", "Något är fel"),
         (t"Mail sorting", "Mailsortering"), (t"Data model", "Datamodell"), (t"Layout", "Layout"), (t"Developers", "Utvecklare"), (t"Source code", "Källkod"), (t"Logout", "Logga ut"), (t"Collapse sidebar", "Fäll ihop sidofältet"),
     ] { out.push(Before { was: was.clone(), sv: sv.clone(), now: .Not(t"Not here yet") }) }
@@ -64,6 +65,18 @@ pub const KINDS_BEFORE: Vec<KindBefore> = [
     KindBefore { kind: "unlike", many: "Pairs that are not the same", many_sv: "Par som inte är samma", one: "Pair that is not the same", one_sv: "Par som inte är samma", to: "/unlike" },
     KindBefore { kind: "wrong", many: "What is wrong", many_sv: "Vad som är fel", one: "Something wrong", one_sv: "Något är fel", to: "/wrong" },
 ]
+
+/// An old name can point inside a setting, such as the choice of theme.
+/// Only the settings in this colleague's menu have such places.
+pub fn settings_before(v: web.View, old: Vec<Before>) -> Vec<(str, web.Words, Sign)> {
+    let menu = theirs(v)
+    let out: Vec<(str, web.Words, Sign)> = []
+    for one in old { if one.now is .Goes(to) {
+        let path = to.split("?")[0].clone()
+        if menu.any({ group => group.all.any({ item => item.to == path }) }) { out.push((to.clone(), one.was.clone(), .Settings)) }
+    } }
+    out
+}
 
 /// What something was called. `whole` when that alone says which it is, and not only that the word is in it.
 pub struct Called { pub name: str, pub whole: bool = true }

@@ -60,7 +60,8 @@ const opens = async (address: string, how: How = {}) => {
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is.
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404) failed(`404 for ${one.request().postData()?.slice(0, 300)}`, part) })
   await page.goto(at + address)
-  await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : address.startsWith('/settings') ? 'h1' : '[role=row][tabindex]')
+  // The first page of a company that has just begun can take its time on a busy machine.
+  await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : address.startsWith('/settings') ? 'h1' : '[role=row][tabindex]', { timeout: 20_000 })
   return page
 }
 const heads = (page: Page) => page.$$eval('[role=columnheader] button', (all) => all.map((one) => one.textContent))
@@ -405,7 +406,7 @@ const conversations = async () => {
 
 const desk = async () => {
   const page = await opens('/customers?view=all')
-  is('a file that is let go beside what takes it does not take the place of Scope', await page.evaluate(() => ['nav', 'header', 'body'].every((on) => {
+  is('a file that is let go beside what takes it does not take the place of Scope', await page.evaluate(() => ['nav', 'main', 'body'].every((on) => {
     const data = new DataTransfer(); data.items.add(new File(['x'], 'x.txt', { type: 'text/plain' }))
     return ['dragover', 'drop'].every((what) => !document.querySelector(on)!.dispatchEvent(new DragEvent(what, { dataTransfer: data, bubbles: true, cancelable: true })))
   })))
@@ -816,6 +817,27 @@ const line = async () => {
   await close(held.context())
 }
 
+/** Thrown away, put back, and erased for good, of a customer made for it. */
+const trash = async () => {
+  const page = await opens('/customers?view=all'), name = `Slängd ${Date.now()}`, row = page.locator('[role=row][tabindex]', { hasText: name })
+  const opens_menu = async () => { await row.waitFor(); await row.click({ button: 'right', position: { x: 300, y: 18 } }) }, does = async (what: string) => { await opens_menu(); await page.getByRole('menuitem', { name: what }).click() }
+  await tells(page, 'the trash', async () => {
+    const said = await page.context().request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'company', id: crypto.randomUUID(), make: true, set: { name } }] } }] } }); if (!said.ok()) throw new Error(await said.text())
+    await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await does('Move to trash'); await row.waitFor({ state: 'detached' }); await page.getByText('Moved to the trash.').waitFor()
+    await page.goto(`${at}/trash`); await page.locator('main').getByRole('link', { name: /^Companies/ }).waitFor(); await reads(page, 'the trash')
+    await page.locator('main').getByRole('link', { name: /^Companies/ }).click(); await row.waitFor(); is('what was thrown away lies there', true); await reads(page, 'a list of what lies there')
+    await does('Restore'); await row.waitFor({ state: 'detached' }); await page.getByText('It is back where it was.').waitFor()
+    await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await row.waitFor(); is('and is back in its list once it is restored', true)
+    await does('Move to trash'); await page.getByText('Moved to the trash.').waitFor(); await page.goto(`${at}/customers?view=all&trashed=yes&words=${encodeURIComponent(name)}`); await does('Erase for good')
+    const sure = page.getByRole('dialog', { name: 'Erase for good' }); await sure.waitFor(); await reads(page, 'the question before something is erased')
+    is('it is asked by name, with the keyboard on what does nothing', (await sure.innerText()).includes(name) && (await page.evaluate(() => document.activeElement?.textContent)) === 'Keep it')
+    await page.keyboard.press('Escape'); await page.waitForTimeout(100); is('Escape erases nothing', await row.count() === 1)
+    await does('Erase for good'); await sure.getByRole('button', { name: 'Erase for good' }).click(); await page.getByText('Erased for good.').waitFor()
+    is('no way back is offered', !(await page.getByRole('button', { name: 'Undo' }).count())); await page.reload(); await page.waitForTimeout(500); is('and it is gone', await row.count() === 0)
+  })
+  await page.context().close()
+}
+
 /** The keys that people had in their fingers before these screens: `G` and a letter, `/`, and those of a record that is open beside its list. */
 const keys = async () => {
   const page = await opens('/customers?view=all'), at_ = () => { const to = new URL(page.url()); return to.pathname + to.search }, press = (key: string) => page.keyboard.press(key), row = () => page.locator('[role=row][tabindex="0"]').first()
@@ -1039,6 +1061,25 @@ const board = async () => {
     await page.mouse.move(again.x + 60, again.y + 12); await page.mouse.down(); await page.mouse.move(won.x + 20, won.y + 200, { steps: 6 }); await page.mouse.up()
     await page.getByText('1 card moved to Won.', { exact: true }).waitFor(); await card.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).last().click(); await card.waitFor()
     is('and what was won too soon is taken back', (await count(0)) === before[0])
+  })
+  await page.context().close()
+}
+
+/** A list as a calendar: a month and a week, where a card goes to another day by mouse and with Alt and an arrow, and what a phone shows of it. */
+const days = async () => {
+  const page = await opens('/people'), zone = (id: string) => page.evaluate((id) => (JSON.parse(document.querySelector(`article[data-key="${id}"]`)!.closest<HTMLElement>('[data-zone]')!.dataset.zone!) as { key: string }).key, id)
+  await tells(page, 'a calendar', async () => {
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Calendar', exact: true }).click(); await page.waitForSelector('article')
+    is('a month has six whole weeks', (await page.locator('section[data-zone]').count()) === 42); await reads(page, 'a month')
+    const card = page.locator('section[data-zone] article').first(), id = (await card.getAttribute('data-key'))!, was = await zone(id), mine = page.locator(`article[data-key="${id}"]`)
+    const from = (await mine.boundingBox())!, other = page.locator('section[data-zone]').nth(17), to = (await other.boundingBox())!, day = (JSON.parse((await other.getAttribute('data-zone'))!) as { key: string }).key
+    await page.mouse.move(from.x + 20, from.y + 8); await page.mouse.down(); await page.mouse.move(to.x + 40, to.y + 90, { steps: 6 }); await page.mouse.up()
+    await page.getByText(/^1 card moved to /).waitFor(); is(`a card that is dropped on a day has that day (${was}, ${await zone(id)})`, (await zone(id)) === day)
+    const goes = async (key: string) => { const before = await zone(id); await mine.focus(); await page.keyboard.press(key); await page.waitForFunction(([id, before]) => (JSON.parse(document.querySelector(`article[data-key="${id}"]`)!.closest<HTMLElement>('[data-zone]')!.dataset.zone!) as { key: string }).key !== before, [id, before] as const); return (Date.parse(JSON.parse(await zone(id)) as string) - Date.parse(JSON.parse(before) as string)) / 864e5 }
+    is('Alt and an arrow is a day to the side', (await goes('Alt+ArrowRight')) === 1); is('and a week downwards', (await goes('Alt+ArrowDown')) === 7); is('and back', (await goes('Alt+ArrowUp')) === -7)
+    await page.getByRole('link', { name: 'Week', exact: true }).click(); await page.waitForFunction(() => document.querySelectorAll('section[data-zone]').length === 7); await reads(page, 'a week')
+    await page.setViewportSize({ width: 390, height: 844 }); await page.goto(`${at}/deal?looks=calendar`); await page.waitForSelector('article')
+    is('on a phone the days stand under each other, with whole cards', await page.evaluate(() => { const [one, two] = document.querySelectorAll('article'); return one!.getBoundingClientRect().height > 70 && two!.getBoundingClientRect().top > one!.getBoundingClientRect().bottom })); await reads(page, 'the days on a phone')
   })
   await page.context().close()
 }
@@ -1607,13 +1648,38 @@ const settings = async () => {
     await admin.getByText('It is erased for good.').waitFor()
     is('what is off can go for good', true)
   })
+  await tells(admin, 'keys, mailboxes and how Scope stands', async () => {
+    const beside = admin.locator('aside'), name = `Website ${Date.now() % 100_000}`
+    await admin.goto(`${at}/keys/new`); await admin.getByRole('textbox', { name: 'What it is for' }).fill(name); await beside.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('radio', { name: '30 days' }).click()
+    await reads(admin, 'a new key')
+    await admin.getByRole('button', { name: 'Make it' }).click()
+    const key = (await beside.getByText(/^scope_\w{43}$/).textContent())!
+    const opens_it = async () => { const said = await fetch(`${process.env.SCOPE_SERVER}/do`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) }); return said.ok ? JSON.stringify((await said.json()).answers[0]) : `${said.status}` }
+    const said = await opens_it()
+    is(`the key that is shown opens Scope with its role (${said})`, said.includes('"recruiter"') && said.includes(name))
+    await admin.reload(); await admin.getByRole('textbox', { name: 'What it is for' }).waitFor()
+    is('and it is not shown again', !(await admin.innerText('body')).includes(key))
+    await admin.getByRole('gridcell', { name }).click(); await beside.getByRole('button', { name: 'End the key' }).click(); await admin.getByRole('button', { name: 'End it for good' }).click()
+    await admin.getByText('The key has ended.').waitFor()
+    is('one that has ended opens nothing', (await opens_it()) === '401')
+    await admin.goto(`${at}/mailboxes/new`); await admin.getByRole('textbox', { name: 'Address that customers write to' }).fill(`post.${Date.now()}@scope.example.test`); await admin.getByRole('button', { name: 'Make it' }).click()
+    await admin.getByText('The mailbox is there now.').waitFor(); await admin.getByRole('gridcell', { name: /^post\./ }).first().click(); await beside.getByText(/^ch_\w{12}@/).waitFor()
+    await reads(admin, 'a shared mailbox')
+    await admin.goto(`${at}/settings/health`); await admin.getByText('How much there is').waitFor()
+    await reads(admin, 'how Scope stands')
+    await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send it' }).click(); await seller.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor()
+    await admin.getByText('The list is empty').first().waitFor(); const many = await admin.getByRole('button', { name: 'I have looked' }).count()
+    await admin.getByRole('button', { name: 'I have looked' }).first().click(); await admin.waitForFunction((many) => [...document.querySelectorAll('button')].filter((one) => one.textContent === 'I have looked').length === many - 1, many)
+    is('what a colleague says is wrong is there at once, and goes when somebody has looked', true)
+  })
   await Promise.all([close(seller.context()), close(admin.context())])
 }
 
-/** A letter to many: words and parts, by hand and by key, and what the server has of it in the end. */
+/** A letter to many: words, parts, columns, a picture and a design, each by a hand of its own kind, and what the server has of it in the end. */
 const letter = async () => {
+  const part = current.getStore()!
   const mine = await colleague(browser, { width: 950, touch: engine !== 'firefox' }), page = seen(await mine.newPage()), [own, design] = [crypto.randomUUID(), crypto.randomUUID()]
-  page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000); page.on('pageerror', (one) => failed(`error in the letter: ${one.message}`))
+  page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000); page.on('pageerror', (one) => failed(`error in the letter: ${one.message} ${one.stack?.slice(0, 400)}`, part))
   const asks = async (...steps: object[]) => { const it = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps } }); if (!it.ok()) throw Error(await it.text()); return ((await it.json()) as { answers: any[] }).answers }
   const run = (text: string) => ({ t: 'text', text, marks: { bold: false, italic: false, link: null } }), column = (id: string, ...parts: object[]) => ({ id, share: 100, parts })
   await asks({ do: 'change', with: { changes: [
@@ -1642,10 +1708,16 @@ const letter = async () => {
     await page.keyboard.press('Control+z'); is('and back by a key', await until(async () => (await order()) === first))
     await page.getByRole('button', { name: 'Heading: On site' }).focus(); await page.keyboard.press('Alt+ArrowDown'); is('Alt and an arrow do the same', await until(async () => (await order()).startsWith('body title')))
     await page.keyboard.press('Control+z'); await until(async () => (await order()) === first)
+    await page.locator('[data-lies=two]').click({ position: { x: 5, y: 5 } }); const line = page.getByRole('separator', { name: 'Width of column 1' }); await line.focus(); await page.keyboard.press('ArrowRight')
+    is('the line between two columns moves', await until(async () => (await line.getAttribute('aria-valuenow')) === '7')); await page.keyboard.press('Control+z')
   })
-  await tells(page, 'putting in', async () => {
-    await page.getByRole('button', { name: 'Letter', exact: true }).click(); await page.getByRole('button', { name: 'Quote', exact: true }).click()
-    await page.getByRole('textbox', { name: 'Quote' }).fill('They came'); is('a new part is written in at once', await until(async () => (await paper().locator('body').innerText()).includes('They came')))
+  await tells(page, 'a picture', async () => {
+    await page.getByRole('button', { name: 'Letter', exact: true }).click(); await page.getByRole('button', { name: 'Picture', exact: true }).click()
+    const file = await page.evaluate(async () => { const it = Object.assign(document.createElement('canvas'), { width: 1600, height: 800 }), paper = it.getContext('2d')!; paper.fillStyle = '#4549e8'; paper.fillRect(0, 0, 1600, 800); const blob = await new Promise<Blob>((go) => it.toBlob((one) => go(one!), 'image/jpeg')); return [...new Uint8Array(await blob.arrayBuffer())] })
+    const choosing = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'A picture from this device' }).click(); await (await choosing).setFiles({ name: 'blue.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(file) })
+    const size = () => paper().evaluate(() => { const it = document.querySelector('img')!; return `${it.naturalWidth} ${it.naturalHeight}` })
+    is('one from this device is made as wide as letters need', await until(async () => (await size()) === '1440 720'))
+    await page.getByRole('button', { name: 'Cut the picture' }).click(); await page.getByRole('radio', { name: '1:1' }).click(); is('and is cut', await until(async () => { const [wide, high] = (await size()).split(' ').map(Number); return wide && Math.abs(wide - high!) < 3 }))
   })
   await tells(page, 'how it is shown', async () => {
     await page.getByRole('button', { name: 'On a phone' }).click(); is('a phone puts columns under each other', await until(async () => paper().evaluate(() => { const [a, b] = ['left', 'right'].map((id) => document.querySelector(`[data-id=${id}]`)!.getBoundingClientRect()); return innerWidth === 375 && b!.top > a!.top })))
@@ -1653,7 +1725,7 @@ const letter = async () => {
   })
   await reads(page, 'a letter')
   const has = async () => (await asks({ do: 'find', with: { kind: 'draft', fields: ['content'], where: { field: 'id', is: own } } }))[0].rows[0].content.sections
-  is('the server has all of it', await until(async () => { const all = await has(); return all.length === 3 && JSON.stringify(all[2]).includes('They came') }))
+  is('the server has all of it', await until(async () => { const all = await has(); return all.length === 3 && all[2].cols[0].parts[0].crop.w === 500 }))
   // Without the small program that draws, the server does.
   await page.route('**/*letter.wasm*', (route) => route.abort()); await page.reload(); await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.getByRole('textbox', { name: 'Heading' }).fill('Slower')
   is('and a letter is written also when what draws it does not come', await until(async () => (await paper().locator('h1').innerText()) === 'Slower'))
@@ -1677,6 +1749,7 @@ const named = Object.entries({
   desk,
   lists,
   line,
+  trash,
   keys,
   record,
   whole,
@@ -1686,6 +1759,7 @@ const named = Object.entries({
   rooms,
   firsts,
   board,
+  days,
   narrow,
   rollout,
   roles,

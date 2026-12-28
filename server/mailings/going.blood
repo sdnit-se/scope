@@ -12,7 +12,11 @@ pub struct Gets { @std.Json(omit_empty) pub person: Option<scope.Id> = .None, pu
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct SendMailing { pub mailing: scope.Id, pub to: Vec<Gets> }
+pub struct SendMailing {
+    pub mailing: scope.Id, pub to: Vec<Gets>,
+    /// The start of an earlier handover that a colleague asked to try again.
+    @std.Json(omit_empty) pub uncertain_since: Option<str> = .None,
+}
 
 /// Leaves a job for each part of those that a mailing goes to, one after another as fast as letters may leave.
 priv fn left(mailing: scope.Id, at: str, all: Vec<Gets>) needs { scope.Records } fails { scope.Refusal } {
@@ -96,7 +100,7 @@ priv fn take_some(ask: SendMailing) -> Leaving needs { scope.Records, scope.Vaul
         scope.Records.acting("mailing-held")?
         // It is stopped as if somebody had pressed that, so its mail can go once more.
         if !m.stopped { ended(ask.mailing)? }
-        kept_back(ask.mailing, ask.to, "ended")?
+        if ask.uncertain_since.is_none() { kept_back(ask.mailing, ask.to, "ended")? }
         return none
     }
     // What bounces would not be heard, and the next letter would go there all the same.
@@ -196,7 +200,7 @@ priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>) -> Option<Goes>
     let keys = [scope.address_keys(one.email) for one in known]
     let all_keys: Vec<str> = []
     for both in keys { all_keys.append_cloned(both) }
-    let (had, agreed) = (had_before(mailing, all_keys)?, scope.measuring.agreed(addresses)?)
+    let (had, agreed) = (had_before(mailing, all_keys)?, scope.measuring.agreed(addresses, keys)?)
     let (copies, made, taken): (Vec<Copy>, Vec<scope.Change>, Set<str>) = ([], [], Set.new())
     for i in 0..known.len() {
         let one: view Asked = known[i]

@@ -18,6 +18,8 @@ pub struct Trial {
     /// Every call that was sent, the last one last.
     pub sent: Vec<str> = [],
     pub kept: Map<str, str> = Map.new(),
+    /// Calls that the server has done already, so it answers as it did and does nothing more.
+    pub had: Vec<str> = [],
     pub warns: bool = false,
     aside: str = "",
     says_no: str = "", says_code: str = "", says_field: str = "",
@@ -67,11 +69,13 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
                 t.fetches.push((id.clone(), body.clone()))
                 t.sent.push(body.clone())
             },
+            .Chance => t.happens(Happened { what: "chance", text: "x".repeat(43) }),
             .Copy { text } => t.copied = text.clone(), .Leave { to } => t.left = to.clone(),
             .Download { body, .. } => t.downloaded = body.clone(),
             .Pour { id, .. } => t.pours.push(id.clone()),
             .Keep { name, value, .. } => t.kept.insert(name.clone(), value.clone()),
             .OnClose { name, warn, value } => { t.warns = warn; t.kept.insert(name.clone(), value.clone()) },
+            .Stays { on } => t.warns = on,
             .Aside { sheet } => t.aside = sheet.clone(),
             .Go { push, .. } => { if push { t.pushed += 1 } },
             .Focus { node, back } => { if back { t.back += 1 }; for one in t.app.drawn.nodes { if one.dom == node { t.focus = one.name.clone() } } },
@@ -190,24 +194,24 @@ priv fn Trial.keeps(mut t: Trial, c: OneChange) {
 }
 
 /// Lets the server answer all that was asked, and what is asked because of that.
-pub fn Trial.settles(mut t: Trial) {
-    while !t.fetches.is_empty() {
-        let all = std.mem.take(mut t.fetches)
-        for (id, body) in all {
-            let steps = (std.json.decode<Sent_>(body) ?? Sent_ { steps: [] }).steps
-            if !t.says_no.is_empty() && t.app.d.flights.any({ f => f.id == id && (f.asks.is_empty() || f.preview) }) {
-                let no = "{\"code\":\"${t.says_code}\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}${if t.says_field.is_empty() { "" } else { ",\"field\":\"${t.says_field}\"" }}}"
-                t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
-                continue
-            }
-            for one in steps { for c in one.input.changes { if !c.make { t.keeps(c) } } }
-            let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(if one.input.trashed { "${one.input.kind} trashed" } else { one.input.kind.clone() }) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
-            t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}")
+pub fn Trial.settles(mut t: Trial) { while !t.fetches.is_empty() { t.settles_once() } }
+/// Only what is on its way now is answered, and not what is asked because of that.
+pub fn Trial.settles_once(mut t: Trial) {
+    let all = std.mem.take(mut t.fetches)
+    for (id, body) in all {
+        let steps = (std.json.decode<Sent_>(body) ?? Sent_ { steps: [] }).steps
+        if !t.says_no.is_empty() && t.app.d.flights.any({ f => f.id == id && (f.asks.is_empty() || f.preview) }) {
+            let no = "{\"code\":\"${t.says_code}\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}${if t.says_field.is_empty() { "" } else { ",\"field\":\"${t.says_field}\"" }}}"
+            t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
+            continue
         }
+        if !t.had.contains(id) { for one in steps { for c in one.input.changes { if !c.make { t.keeps(c) } } } }
+        let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(if one.input.trashed { "${one.input.kind} trashed" } else { one.input.kind.clone() }) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
+        t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}")
     }
 }
-/// Somebody has dropped or picked files on what takes them there.
-pub fn Trial.drops_files(mut t: Trial, files: str) { for i in 0..t.app.drawn.nodes.len() { if (t.app.drawn.attr(i.to_u32(), "on") ?? "").split(" ").contains("files") { t.tells("files", i.to_u32(), files, ""); return } } }
+/// Somebody has dropped or picked files on what takes them there, or on what is called this.
+pub fn Trial.drops_files(mut t: Trial, files: str, on: str = "") { for i in 0..t.app.drawn.nodes.len() { if (on.is_empty() || t.called(i.to_u32()) == on) && (t.app.drawn.attr(i.to_u32(), "on") ?? "").split(" ").contains("files") { t.tells("files", i.to_u32(), files, ""); return } } }
 pub fn Trial.poured(mut t: Trial, status: u64 = 200, said: str = "{}") { for id in std.mem.take(mut t.pours) { t.happens(Happened { what: "poured", text: id.clone(), status }, said) } }
 /// The connection is away while these are sent.
 pub fn Trial.loses(mut t: Trial, status: u64 = 0) { for (id, _) in std.mem.take(mut t.fetches) { t.happens(Happened { what: "came", text: id.clone(), status }) } }
@@ -237,6 +241,8 @@ pub fn Trial.answers_no(mut t: Trial, name: str, sentence: str) {
 }
 /// The server closes a call whose time is over, and it is never done.
 pub fn Trial.answers_late(mut t: Trial, name: str) { for (id, body) in std.mem.take(mut t.fetches) { if body.contains("\"do\":\"$name\"") { t.happens(Happened { what: "came", text: id.clone(), status: 409 }, "{\"code\":\"late\",\"sentence\":\"Its time is over.\"}") } else { t.fetches.push((id.clone(), body.clone())) } } }
+/// The server has this now, and nobody here has heard of it.
+pub fn Trial.has_now(mut t: Trial, kind: str, rows: str) { t.has.insert(kind.clone(), rows.clone()) }
 /// Somebody presses beside what is open, or on Escape in it, and the browser has shut it.
 pub fn Trial.shuts(mut t: Trial) {
     let node: u32 = 0
@@ -355,6 +361,11 @@ pub fn Trial.writes(mut t: Trial, name: str, letters: str, composes: bool = fals
         t.happens(Happened { what: "writes", node: dom, focus: dom, marked: "${at[2]} $then ${at[2]} $then", text: said })
     }
 }
+/// Whoever writes there has not for a second, or has left it.
+pub fn Trial.rests(mut t: Trial, name: str) needs { std.test.Asserts } {
+    let node = t.the("rest", name)
+    t.tells("rest", node, "", "")
+}
 /// All of it is marked and taken away.
 pub fn Trial.empties(mut t: Trial, name: str) needs { std.test.Asserts } {
     let node = t.the("writes", name)
@@ -400,10 +411,10 @@ pub fn Trial.hits_in(mut t: Trial, name: str, key: str) {
 }
 fn Trial.is_written_in(t: Trial, at: u32) -> bool { t.app.drawn.nodes[at.to_u64()].tag is "input" | "textarea" || t.app.drawn.attr(at, "contenteditable") == .Some("true") }
 /// A key that is hit wherever the keyboard is, for whatever on the page hears it. What one writes in hears its own only from `hits_in`.
-pub fn Trial.hits(mut t: Trial, key: str) {
+pub fn Trial.hits(mut t: Trial, key: str, row: str = "") {
     let node: Option<u32> = .None
     for one in t.app.v.deeds { if one.on == .Keys && one.keys.split(" ").contains(key) && !t.is_written_in(one.node) { node = .Some(one.node) } }
-    if node is .Some(at) { t.tells("keys", at, "", key) }
+    if node is .Some(at) { t.tells("keys", at, row, key) }
 }
 pub fn Trial.menu(mut t: Trial, name: str) needs { std.test.Asserts } {
     let node = t.the("menu", name)

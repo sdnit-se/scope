@@ -85,7 +85,7 @@ priv fn mail_in(told: Told) -> Option<FetchMail> {
     let (all, to): (Vec<Option<str>>, Vec<str>) = ((of.received_for ?? []).clone(), [])
     all.append_cloned(of.to ?? [])
     all.append_cloned(of.cc ?? [])
-    for one in all { if one is .Some(address) && !address.is_empty() { to.push(address.lower()) } }
+    for one in all { if one is .Some(address) && !address.is_empty() { to.append_move(scope.mail_spellings(address)) } }
     .Some(FetchMail { mail, to: scope.once_each(to) })
 }
 
@@ -562,8 +562,9 @@ priv fn parties(mail: Read) -> Parties needs { scope.Records } fails { scope.Ref
 
 /// Everybody in it who does not work here.
 priv fn Parties.outsiders(p: Parties) -> Vec<str> {
-    let all = [one.address.clone() for one in p.others]
-    if !p.sent && p.to is .Some(writer) { all.push(writer.address.clone()) }
+    let all: Vec<str> = []
+    for one in p.others { all.append_move(scope.mail_spellings(one.address)) }
+    if !p.sent && p.to is .Some(writer) { all.append_move(scope.mail_spellings(writer.address)) }
     all
 }
 
@@ -596,7 +597,9 @@ priv fn home_of(mail: Read, id: str, who: Parties, mailbox: scope.Id) -> Option<
 priv struct Ours { addresses: Vec<str>, domains: Vec<str> }
 
 priv fn Ours.has(o: Ours, address: str) -> bool {
-    o.addresses.contains(address) || o.domains.any({ domain => address.ends_with("@$domain") })
+    scope.mail_spellings(address).any { one =>
+        o.addresses.contains(one) || o.domains.any({ domain => one.ends_with("@$domain") })
+    }
 }
 
 @derive(std.Json, scope.Row)

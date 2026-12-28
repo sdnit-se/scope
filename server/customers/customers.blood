@@ -28,7 +28,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.field("technologies", "Technologies", .Choices)
     b.field("interests", "Areas of interest", .Choices)
     b.field("talks", "Ongoing discussions", .Choices)
-    b.field("deals", "Number of deals", .Number, formula: DEALS, reads: "parent deal.company deal.trashed_at", says: "All deals of the account, with those of the companies below it. Empty on a company that belongs to another.")
+    b.field("deals", "Number of deals", .Number, shown: "measure=count", formula: DEALS, reads: "parent deal.company deal.trashed_at", says: "All deals of the account, with those of the companies below it. Empty on a company that belongs to another.")
     b.field("latest", "Latest activity", .Time, formula: kept_within("latest"), reads: LATEST_READS, shown: "as=relative", says: "The latest note, call, meeting, mail or finished task. What is planned counts when it has happened.")
     b.field("last_said", "Last in touch", .Time, formula: kept_within("last_said", ONLY_SAID), reads: LAST_SAID_READS, shown: "as=relative", says: "When somebody last wrote of them: a note, a call, a meeting or a mail. What a system logged by itself does not count, nor does a finished task.")
     b.field("people", "People", .Links, to: "person", formula: scope.linking("person", "company"), reads: "person.company")
@@ -80,7 +80,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.field("closes", "Closes", .Date)
     // Where it stands in its column on a board.
     b.field("place", "Place", .Number, given: "first")
-    b.field("weighted", "Weighted amount (SEK)", .Number, shown: "as=short", formula: WEIGHTED, reads: "amount stage chance", says: "The amount times the chance, or times what is usual for the stage. Only for kronor.")
+    b.field("weighted", "Weighted amount (SEK)", .Number, shown: "as=short measure=amount", formula: WEIGHTED, reads: "amount stage chance", says: "The amount times the chance, or times what is usual for the stage. Only for kronor.")
     b.field("latest", "Latest activity", .Time, formula: kept_in("latest"), reads: LATEST_READS, shown: "as=relative", says: "The latest note, call, meeting, mail or finished task. What is planned counts when it has happened.")
     b.field("last_said", "Last in touch", .Time, formula: kept_in("last_said", ONLY_SAID), reads: LAST_SAID_READS, shown: "as=relative", says: "When somebody last wrote of them: a note, a call, a meeting or a mail. What a system logged by itself does not count, nor does a finished task.")
     b.field("origin_owner", "HubSpot owner", .Text, program: true)
@@ -88,6 +88,9 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.rule("a-deal-is-with-the-company-of-its-contact", ["deal"], ["contact"], with_company)?
     b.reads("customers.standing", "Where we stand with each customer, from what is known and never from a guess: who wrote last, who works there, what was invoiced and what was noted last.", standing)?
     b.once("works out person_email", PERSON_EMAIL)
+    b.once("both spellings of old addresses", "customers.spellings", job: true)
+    b.writes("customers.spellings", "Completes the address index for people from before both spellings were kept.",
+        complete_addresses, open: .Inside)?
     b.rule("whose-an-address-is", ["person"], ["email", "more_emails"], addresses_kept, checks: true, keeps: true)?
     b.works_out("latest", "at TEXT, again TEXT, candidate INTEGER NOT NULL", "When something last happened with each contact, company and deal, and `again` when something that is still to come will be the latest. What happens with a `candidate` does not date their company")
     b.once("works out last_said", LAST_SAID)
@@ -106,12 +109,82 @@ priv const PERSON_EMAIL: str = """
 priv struct Reached { id: i64, email: Option<str>, more_emails: Vec<str> }
 
 priv fn addresses_kept(people: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    index_addresses(scope.these([line.record for line in people]))?
+}
+
+@derive(Copy, std.Json, scope.Ts)
+priv struct CheckAddresses { after: u64 = 0 }
+
+@derive(std.Json, scope.Row)
+priv struct Indexed { nr: u64, emails: Vec<str> }
+
+/// Advance in person order even if every address is already indexed. The next step and these rows commit together.
+priv fn complete_addresses(ask: CheckAddresses) -> scope.Nothing
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    scope.Records.acting("both spellings of old addresses")?
+    let some: Vec<Indexed> = scope.known(sql"""
+        SELECT person AS nr, json_group_array(email) AS emails FROM person_email
+        WHERE person > ${ask.after} GROUP BY person ORDER BY person LIMIT 40
+        """)?
+    let emails: Vec<str> = []
+    for one in some { emails.append_cloned(one.emails) }
+    recognise(emails)?
+    if some.len() == 40 {
+        let after = some[39].nr
+        scope.later("customers.spellings", CheckAddresses { after }, "customers.spellings $after")?
+    }
+    scope.Nothing {}
+}
+
+/// Earlier contacts may still have only one spelling in the index. Complete just the rows reached through either
+/// spelling by this letter or consent, without changing the person, the evidence or anybody's links.
+pub fn recognise(emails: Vec<str>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let pairs: Vec<Vec<str>> = []
+    for email in emails {
+        let both = scope.mail_spellings(email)
+        if both.len() == 2 { pairs.push(move both) }
+    }
+    if pairs.is_empty() { return }
+    index_addresses(sql"""
+        (SELECT e.person FROM json_each(${std.json.encode(pairs)}) pair CROSS JOIN person_email e
+          ON e.email IN (pair.value ->> 0, pair.value ->> 1)
+        WHERE NOT EXISTS (SELECT 1 FROM person_email o WHERE o.person = e.person
+          AND o.email IN (pair.value ->> 0, pair.value ->> 1) AND o.email <> e.email)
+        )
+        """)?
+}
+
+priv fn index_addresses(ids: sql.Query) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let rows: Vec<Vec<sql.Val>> = []
-    for one in scope.known<Reached>(sql"SELECT id, email, coalesce(more_emails, '[]') AS more_emails FROM person_all WHERE id IN ${scope.these([line.record for line in people])}")? {
-        let all = one.more_emails.clone()
+    let asks = sql"SELECT id, email, coalesce(more_emails, '[]') AS more_emails FROM person_all WHERE id IN $ids"
+    let people: Vec<Reached> = scope.known(asks)?
+    let emails: Vec<str> = []
+    let owners: Vec<i64> = []
+    for one in people {
+        let all: Vec<str> = []
         if one.email is .Some(first) { all.push(first.clone()) }
+        all.append_cloned(one.more_emails)
         rows.push([sql.int(one.id)])
-        for email in scope.once_each(all) { rows.push([sql.int(one.id), sql.text(email), sql.text(scope.address_key(email))]) }
+        let seen: Set<str> = Set.new()
+        for email in all {
+            if !seen.insert(scope.mail_spellings(email)[0].clone()) { continue }
+            emails.push(email.clone())
+            owners.push(one.id)
+        }
+    }
+    let chosen = scope.audience.keys_for(emails)?
+    for i in 0..emails.len() {
+        let email = emails[i].clone()
+        let key = chosen[i].clone()
+        // The row of the address as written leads to its record, including one kept under the older hash.
+        rows.push([sql.int(owners[i]), sql.text(email), sql.text(key)])
+        let both = scope.mail_spellings(email)
+        if both.len() != 2 { continue }
+        let keys = scope.address_keys(email)
+        let other = if email == both[0] { both[1].clone() } else { both[0].clone() }
+        let opposite = if key == keys[0] { keys[1].clone() } else { keys[0].clone() }
+        rows.push([sql.int(owners[i]), sql.text(other), sql.text(opposite)])
     }
     scope.Records.keep("person_email", ["person", "email", "hash"], rows)?
 }

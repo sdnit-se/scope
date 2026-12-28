@@ -36,8 +36,7 @@ const wants = () => {
 
 const shows = (frame: HTMLIFrameElement) => {
   const page = frame.contentDocument, it = letters.get(frame)
-  // Before its own page has come there is another one, which goes away again.
-  // And while its own is only beginning there is nothing in it to put the letter in the place of. It is told when that has loaded.
+  // Before its own page has come there is another one, which goes away again, and it is drawn once more when all of its own has.
   if (!it || page?.URL !== 'about:srcdoc' || !page.documentElement) return
   let html = it.page
   if (it.ask && program) try { html = program(it.ask) || html } catch (e) { reportError(e); program = undefined }
@@ -46,7 +45,8 @@ const shows = (frame: HTMLIFrameElement) => {
   const next = new DOMParser().parseFromString(html, 'text/html').documentElement
   for (const one of next.querySelectorAll('img')) one.decoding = 'sync'
   page.documentElement.replaceWith(page.adoptNode(next))
-  sizes ??= new ResizeObserver(() => lays())
+  // In the next frame, since this changes sizes itself.
+  sizes ??= new ResizeObserver(() => requestAnimationFrame(() => lays()))
   sizes.disconnect()
   for (const one of letters.keys()) { if (one.contentDocument?.body) sizes.observe(one.contentDocument.body); if (one.isConnected) sizes.observe(shell(one)) }
   lays()
@@ -62,7 +62,7 @@ const soon = (frame: HTMLIFrameElement, it: Letter) => {
 }
 export const letter = (frame: HTMLIFrameElement, name: string, value: string) => {
   let it = letters.get(frame)
-  if (!it) { letters.set(frame, (it = { ask: '', page: '', shown: '', at: -Infinity })); frame.addEventListener('load', () => shows(frame)) }
+  if (!it) { letters.set(frame, (it = { ask: '', page: '', shown: '', at: -Infinity })); const made = it; frame.addEventListener('load', () => { made.shown = ''; shows(frame) }) }
   if (name === 'letter') it.ask = value; else it.page = value
   if (it.ask) wants()
   soon(frame, it)
