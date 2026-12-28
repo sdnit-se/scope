@@ -4,15 +4,32 @@
 //     bun cloud/bill/office.ts scope.wasm [COUNTED.json]        then `bun cloud/bill/bill.ts COUNTED.json`
 //
 // What is asked is asked.jsonl: every question that the screens put in the day of `stand/day`, with how often. What is written is what a colleague writes, below. What an
-// area does not know yet that has not come over is passed over and named.
+// area does not know yet that has not come over is passed over and named. Every round of a night is run once too, in an object of its own.
 import { readFileSync } from "node:fs"
 import type { Counted } from "./bill.ts"
 import { filled } from "./filled.ts"
 import { office } from "./started.ts"
 
 const [program, out = ".look/counted.json"] = process.argv.slice(2), it = await office(program!)
+const AT_REST = "UPDATE job SET due = '2099-01-01T00:00:00.000000Z' WHERE every IS NOT NULL"
 const id = (code: string, n: number) => `0a0b0c0d-0000-4000-8${code}-${String(n).padStart(12, "0")}`
+/** What each round costs. Nothing leaves here, or that would hang on whoever answers outside: one that asks others shows only what it takes to begin. */
+const rounds = async () => {
+  const own = await office(program!, undefined, { settings: { SCOPE_OUTSIDE: "nowhere" } })
+  try {
+    await own.ask("/graphql"); const { cookie } = await filled(own)
+    const wakes = (city: string) => fetch(`${own.at}/do`, { method: "POST", headers: { cookie, origin: own.at, "content-type": "application/json" }, body: JSON.stringify({ steps: [{ do: "change", with: { changes: [{ kind: "company", id: id("00c", 8), set: { city } }] } }] }) }).then((got) => got.text())
+    await wakes("Kväll")
+    const names = async (more = "") => (await own.sql(`SELECT does FROM job WHERE every IS NOT NULL ${more}`))[0]!.map((one) => `job ${one.does}`), all = await names(), old = "AND due < '2026-01-02'"
+    await own.sql("UPDATE job SET due = '2026-01-01T00:00:00.000000Z' WHERE every IS NOT NULL"); await own.bill(); await wakes("Natt")
+    for (let n = 0; n < 600 && (await names(old)).length; n++) await Bun.sleep(100)
+    const late = await names(old), { bill: { change: _, ...ran } } = await own.bill(), missed = all.filter((one) => late.includes(one) || !ran[one])
+    if (!all.length || missed.length) { console.log(`NOT EVERY ROUND OF A NIGHT RAN: ${missed.join(", ") || "there is none"}`); process.exitCode = 1 }
+    return Object.fromEntries(Object.entries(ran).map(([what, one]) => [all.includes(what) ? what : `the rounds of a night (${what})`, one]))
+  } finally { await own.ends() }
+}
 try {
+  const ran = rounds()
   // The first question makes the database, and has to be one that is answered.
   await it.ask("/graphql")
   const begun = await it.bill(), { cookie, left } = await filled(it)
@@ -24,7 +41,9 @@ try {
   }
   const set = (kind: string, record: string, fields: object) => does({ do: "change", with: { changes: [{ kind, id: record, set: fields }] } })
   const make = (kind: string, fields: object, record = crypto.randomUUID()) => ({ kind, id: record, make: true, set: fields })
-  await does({ do: "me", with: {} }); await it.bill()
+  await does({ do: "me", with: {} })
+  // Each round has its minute of the night. A trial that crossed one had it on the meter with whatever stood there just then, and the copy of a night cost 17 rows in place of 7.
+  await it.sql(AT_REST); await it.bill()
 
   let asked = 0
   for (const line of readFileSync(`${import.meta.dir}/asked.jsonl`, "utf8").trim().split("\n")) {
@@ -59,6 +78,7 @@ try {
   day.bill["the copy of a night"] = night; day.back = back; day.files.a += files.a; day.files.b += files.b; day.requests += requests
   console.log(`The copy of a night: ${made.ended ? `${(made.bytes / 1e6).toFixed(1)} MB in ${made.pages} pages` : "never ended"}, and ${made.tried ? "it could be put back" : `IT COULD NOT BE PUT BACK: ${made.trouble}`}.`)
   if (!made.tried) process.exitCode = 1
+  Object.assign(day.bill, await ran)
   await Bun.write(out, JSON.stringify(day))
   await Bun.write(out.replace(".json", "-begun.json"), JSON.stringify(begun))
   console.log(`${asked} questions of the day asked.${left.length ? ` Not there yet: ${left.join(", ")}.` : ""}`)
