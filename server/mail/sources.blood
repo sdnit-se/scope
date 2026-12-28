@@ -111,7 +111,7 @@ pub struct KeptPage {
 
 @derive(std.Json, scope.Ts)
 pub struct Keeping {
-    pub allowed: bool, pub on: bool, pub stale: bool, pub notes: Vec<scope.Id>, pub more: bool, pub held: u64, pub former: Vec<scope.Id>, pub rests: Vec<str>,
+    pub allowed: bool, pub on: bool, pub stale: bool, pub notes: Vec<scope.Id>, pub more: bool, pub held: u64 = 0, pub former: Vec<scope.Id>, pub rests: Vec<str>,
 }
 
 /// Only ids of one's own contributions. The page asks for the notes by the
@@ -173,7 +173,12 @@ pub struct RemoveAuto {
 pub struct Removal {
     /// The returned ticket or the unique call id of the removal, for Undo.
     pub ticket: scope.Id,
-    pub held: u64 = 0,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Removing {
+    pub ticket: scope.Id, pub held: u64,
+    @std.Json(omit_empty) pub finishing: Option<str> = .None,
 }
 
 @derive(std.Json, scope.Ts)
@@ -207,7 +212,7 @@ priv fn held_mail(which: sql.Query) -> u64 needs { scope.Records } fails { scope
     held[0].count
 }
 
-priv fn remove_auto(ask: RemoveAuto) -> Removal needs { scope.Records } fails { scope.Refusal } {
+priv fn remove_auto(ask: RemoveAuto) -> Removing needs { scope.Records } fails { scope.Refusal } {
     let me = scope.Records.by().member ?? fail scope.Refusal.new(.Forbidden, MY_MAIL)
     let member = ask.member ?? me
     if ask.all == ask.note.is_some() { fail scope.Refusal.on("note", "Choose a conversation or all your mail.") }
@@ -225,7 +230,8 @@ priv fn remove_auto(ask: RemoveAuto) -> Removal needs { scope.Records } fails { 
     let held = held_mail(which)?
     let ticket = scope.Records.fresh()?
     scope.later("mail.withdraw", TakingBack { member, note: ask.note, ticket, keys }, "mail.withdraw:$ticket", .Some(scope.moment_after(scope.moment(), "15 seconds")))?
-    Removal { ticket, held }
+    let finishing: Option<str> = if held == 0 { .None } else { .Some("Mail on legal hold will stay. Other automatic copies will be removed in 15 seconds.") }
+    Removing { ticket, held, finishing }
 }
 
 priv fn may_withdraw(member: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
