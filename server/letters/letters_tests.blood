@@ -776,8 +776,9 @@ test "every letter leaves a pause after the one before it, whoever wrote it, whi
             fill_in("mail.pause", 3u64)?
             let (longer, late) = (a_letter("Longer"), a_letter("Late"))
             write_letters(sven, [longer.clone(), late.clone()])?
-            let wait = std.num.parse_u64(at(sent_by_area(longer.id)?, "goes.turn.wait")) ?? 0
-            std.test.assert_msg(wait > 2_000 && wait <= 3_000, "$wait")
+            // Start the next call at the last handover, however long the machine took to get here.
+            Turned.it_is(Db.ask(sql"SELECT at FROM mail_turn")?)
+            assert at(sent_by_area(longer.id)?, "goes.turn.wait") == "3000"
             let _ = Db.ask(sql"UPDATE mail_turn SET at = '2099-01-01T00:00:00.000000Z'")?
             assert at(sent_by_area(late.id)?, "goes.turn.wait") == "0"
         }
