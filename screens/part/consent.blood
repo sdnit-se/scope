@@ -109,11 +109,12 @@ fn what_they_say(mut v: web.View, person: scope.Id, email: str, holds: scope.aud
     told_before(mut v, told)
 }
 const HOLDS: web.Look = web.look("consent-says", [.Row(.S3), .Keep, .LowAtLeast(.Button), .Pad(.S2, .S3), .Beyond(.S3), .Round(.Corner), .Hand, .Catch, .Weight(.Firm), .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("open", [.Back(.Chosen)])])
+const WRITTEN_HERE: web.Look = web.look("consent-here", [.Stack(.S4), .Keep, .Pad(.S3, .None)])
 const HOWS: web.Look = web.look("consent-hows", [.Row(.S2), .Wrap])
 
 /// Written down with where it comes from and when it was said. Nobody can take that back once it is written, and a mistake is mended by writing down another.
 fn writes_down(mut v: web.View, person: scope.Id, email: str, details: web.Own<bool>) {
-    v.el("div", CONSENT_FORM, [.Key("form"), .Role("group"), .Label(t"Write down a yes or a no")]) { v =>
+    v.el("div", WRITTEN_HERE, [.Key("form"), .Role("group"), .Label(t"Write down a yes or a no")]) { v =>
         let asks = v.own("about", "newsletters")
         let about = asks.now.clone()
         // Nothing is chosen for them: a yes that nobody gave is the one mistake that this must not invite.
@@ -125,7 +126,7 @@ fn writes_down(mut v: web.View, person: scope.Id, email: str, details: web.Own<b
             button(mut v, t"They say yes", yes.set("yes"), on: yes.now == "yes")
             button(mut v, t"They say no", yes.set("no"), on: yes.now == "no")
         }
-        v.el("div", HOWS, [.Role("group"), .Label(t"How")]) { v => for one in [t"At a fair", t"By phone", t"On a form", t"On paper"] { let how = v.tongue.says(one); button(mut v, one, source.set(how.clone()), on: source.now == how) } }
+        v.el("div", HOWS, [.Role("group"), .Label(t"How")]) { v => for (short, whole) in [(t"Fair", t"At a fair"), (t"Phone", t"By phone"), (t"Form", t"On a form"), (t"Paper", t"On paper")] { let how = v.tongue.says(whole); button(mut v, short, source.set(how.clone()), on: source.now == how) } }
         text(mut v, t"Source", source, web.nothing(), name: "source")
         // Today, unless somebody says another day, and never one that is to come.
         let (typed, today) = (day.now.trim().clone(), v.tongue.today())
@@ -136,7 +137,7 @@ fn writes_down(mut v: web.View, person: scope.Id, email: str, details: web.Own<b
         let how = if source.now.trim().is_empty() { v.tongue.says(t"Told us") } else { source.now.trim().clone() }
         let said_ = web.does(Do.Consent { person, email: email.clone(), about: about.clone(), yes: yes.now == "yes", source: how, at: if when is .Some(it) && it != today { said_at(v.tongue, it, yes.now == "yes") } else { "" } })
         let writes = if ready { web.sends(source, "", said_).and(details.set(false)).and(web.focus("consent")) } else { web.nothing() }
-        button(mut v, t"Write it down", writes, kind: .Main, off: !ready)
+        v.el("div", HOWS, []) { v => button(mut v, t"Write it down", writes, kind: .Main, off: !ready) }
     }
 }
 
