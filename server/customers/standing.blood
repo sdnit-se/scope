@@ -22,6 +22,8 @@ pub enum Stands {
     @std.Json(rename: "nobody_there") NobodyThere,
     /// Nothing has been invoiced this year.
     @std.Json(rename: "not_invoiced") NotInvoiced,
+    /// Added within two months, with nothing else to go by.
+    @std.Json(rename: "new") New,
     /// Nothing has been noted for two months, and nothing is known of invoices, or not to whoever asks.
     @std.Json(rename: "quiet") Quiet,
 }
@@ -68,6 +70,8 @@ pub struct Standing { pub customers: Vec<Customer>, pub rests: Vec<str> }
 priv struct Latest_ { id: scope.Id, note: scope.Id }
 @derive(std.Json, scope.Row)
 priv struct Today_ { day: str }
+@derive(std.Json)
+priv struct Current { id: scope.Id, made_at: str }
 @derive(std.Json)
 priv struct Named_ { id: scope.Id, name: Option<str> = .None }
 @derive(std.Json)
@@ -139,7 +143,7 @@ pub fn late_tasks() -> Map<str, Late> needs { scope.Records } fails { scope.Refu
 
 priv fn standing(_ask: scope.Nothing) -> Standing needs { scope.Records } fails { scope.Refusal } {
     let current = is("company.customer", "current")
-    let companies: Vec<Named_> = every("company", [], is("customer", "current"))?
+    let companies: Vec<Current> = every("company", ["made_at"], is("customer", "current"))?
     // Only the company or contacts with the latest day can have the last note. A later one may have come due since
     // those days were kept. On a tie we still go by the note, and what it says is read with the caller's rights.
     let latest: Vec<Latest_> = scope.known_unseen("Only which note is the latest of each, whose day everybody sees on the company.", sql"""
@@ -185,9 +189,11 @@ priv fn standing(_ask: scope.Nothing) -> Standing needs { scope.Records } fails 
             if at < 12 && one.amount is .Some(sum) { sums[at] += std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0 }
         } }
         let lately = heard is .Some(h) && h.at[..std.num.min(10, h.at.len())] >= months_from(today, -2)
+        let stands = where_it_stands(direction, lately, there, this_year, !months.is_empty(), sees_work, today)
+        if (stands is .Quiet | .NotInvoiced) && company.made_at >= months_from(today, -2) { stands = .New }
         out.push(Customer {
             late: tasks.lookup("${company.id}"), no_contact: if sees_notes { .Some(heard.is_none()) } else { .None },
-            id: company.id, stands: if sees_notes { .Some(where_it_stands(direction, lately, there, this_year, !months.is_empty(), sees_work, today)) } else { .None }, heard, placed: there,
+            id: company.id, stands: if sees_notes { .Some(stands) } else { .None }, heard, placed: there,
             months: if of_month.contains("amount") && sums.any({ one => one > 0.0 }) { .Some(sums) } else { .None },
         })
     }

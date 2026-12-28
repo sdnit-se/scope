@@ -44,6 +44,8 @@ struct PersonalLetter {
     intended: Option<Vec<scope.mail.Addressee>> = .None,
     copied: Option<Vec<scope.mail.Addressee>> = .None,
     began_for: str = "", follows: bool = false, keeping: KeepMail = KeepMail {},
+    /// While another draft is open, keep this letter’s refusal with it.
+    @std.Json(omit_empty) refused: str = "",
 }
 
 /// An automatic To can follow the next contact until there is something to keep.
@@ -272,7 +274,7 @@ fn MailDesk.status(mail: MailDesk, mut v: web.View, box: scope.mail.Begun, lette
             part.empty(mut v, t"Not sent")
             part.sorry(mut v, web.or_empty(last.went_why))
             if queued.now is .Some(copy) && !letter.now.started() {
-                let edit = letter.set(copy.letter.clone()).and(queued.set(.None)).and(one(.Mail(.Edit)))
+                let edit = resume_letter(letter, copy.letter).and(queued.set(.None)).and(one(.Mail(.Edit)))
                 part.button(mut v, t"Edit", edit.and(web.focus("write")), kind: .Bare, name: "edit failed mail")
             }
         },
@@ -290,12 +292,6 @@ fn kept_on(mut v: web.View, links: Vec<scope.mail.Proposed>, kept: Vec<scope.Id>
             part.button(mut v, t"${it.name}", change(it.id), kind: .Bare, sign: if on { .Done } else { .New }, on: on)
         }
     }
-}
-
-fn mail_warning(tongue: web.Tongue, sentence: str) -> str {
-    let rest = sentence.strip_prefix("You already asked to send this mail at ") ?? return sentence.clone()
-    let when = rest.strip_suffix(". Check Sent in Gmail before sending it again.") ?? return sentence.clone()
-    tongue.says(t"You already asked to send this mail at $when. Check Sent in Gmail before sending it again.")
 }
 
 fn tracking_below(mut v: web.View, below: str, counts: bool) {
@@ -319,7 +315,7 @@ fn reviewed_mail(mut v: web.View, look: scope.mail.Review) {
     v.el("p", SIGNED, []) { v => v.text(m.said.clone()) }
     tracking_below(mut v, web.or_empty(look.below), m.measuring == "counts")
     if look.signed is "unread" | "unreadable" | "no_picture" { v.say(t"Gmail’s signature could not be read. The mail will go without it.") }
-    if !m.answered.is_empty() { v.text(answered_words(v.tongue, m.answered)) }
+    if !m.answered.is_empty() { v.text(part.mail_warning(v.tongue, m.answered)) }
     if !look.no_mailings.is_empty() {
         let who = std.text.join(look.no_mailings, ", ")
         v.say(t"$who declined mailings. Send only a personal message.")
@@ -327,25 +323,31 @@ fn reviewed_mail(mut v: web.View, look: scope.mail.Review) {
     if !look.just_sent.is_empty() { v.say(t"You sent mail with this subject in the last hour. Check that it’s a different message.") }
 }
 
+fn parked(letter: web.Own<PersonalLetter>) -> PersonalLetter {
+    PersonalLetter { refused: letter.sorry.clone(), ..letter.now.clone() }
+}
+fn resume_letter(letter: web.Own<PersonalLetter>, next: PersonalLetter) -> web.Act {
+    letter.swap(PersonalLetter { refused: "", ..next.clone() }, next.refused)
+}
+
 /// Switching to a colleague on this record must not readdress an existing
 /// letter. Park it with all its choices and let the writer return to it.
-fn another_letter(mut v: web.View, id: scope.Id, letter: web.Own<PersonalLetter>, whom: str, address: str, name: str) -> bool {
+fn another_letter(mut v: web.View, id: scope.Id, letter: web.Own<PersonalLetter>, whom: str, address: str, name: str, back_to_mail: str) -> bool {
     let saved = v.kept<Vec<PersonalLetter>>("other mail $id", [])
-    let accepted = v.own("continue mail $id", "")
     let to = web.or_empty(letter.now.to)
     let begun = letter.now.started()
-    let choose = begun && !whom.is_empty() && whom != letter.now.began_for && whom != accepted.now
+    let choose = begun && !whom.is_empty() && whom != letter.now.began_for
         && (address.is_empty() || !addresses_in(to).any({ a => a.lower() == address.lower() }))
     if !choose && saved.now.is_empty() { return false }
     let rest = saved.now.clone()
-    if begun { rest.push(letter.now.clone()) }
+    if begun { rest.push(parked(letter)) }
     v.el("div", MAIL_CHOICES, []) { v =>
         if choose {
-            part.button(mut v, if to.is_empty() { t"Continue this draft" } else { t"Continue to $to" }, accepted.set(whom.clone()))
+            part.button(mut v, if to.is_empty() { t"Continue this draft" } else { t"Continue to $to" }, web.go(back_to_mail))
             if !saved.now.any({ it => it.began_for == whom }) {
                 let fresh = PersonalLetter { began_for: whom.clone(), plain: true }
                 let person = if address.is_empty() { name.clone() } else { address.clone() }
-                part.button(mut v, t"Write to $person", saved.set(rest.clone()).and(letter.set(fresh)).and(accepted.set(whom.clone())))
+                part.button(mut v, t"Write to $person", saved.set(rest.clone()).and(resume_letter(letter, fresh)))
             }
         }
         for i in 0..saved.now.len() {
@@ -353,7 +355,7 @@ fn another_letter(mut v: web.View, id: scope.Id, letter: web.Own<PersonalLetter>
             let who = web.or_empty(other.to)
             let left = rest.clone()
             let _ = left.try_remove(i)
-            let back = saved.set(left).and(letter.set(other.clone())).and(accepted.set(whom.clone()))
+            let back = saved.set(left).and(resume_letter(letter, other)).and(web.go(back_to_mail))
             part.button(mut v, if who.is_empty() { t"Continue this draft" } else { t"Continue to $who" }, back)
         }
     }
@@ -367,7 +369,7 @@ fn changed_contacts(addresses: Vec<str>, bound: Option<Vec<scope.mail.Addressee>
         || contacts.any({ c => c.address == it.lower() && !was.any({ w => c.id == w.id && c.address == w.address }) })]
 }
 
-fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: str) {
+fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: str, back_to_mail: str) {
     let .Some(box) = mail.begun.now else {
         if mail.begun.sorry.is_empty() { part.empty(mut v, t"Fetching ...") } else {
             part.sorry(mut v, mail.begun.sorry)
@@ -403,7 +405,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
         letter.now.copied = .None
         v.becomes(letter, letter.now)
     }
-    if another_letter(mut v, id, letter, whom, address, name) { return }
+    if another_letter(mut v, id, letter, whom, address, name, back_to_mail) { return }
     // A contact selected beside this record is a choice. A suggested address
     // follows the page only until the first words go into the letter.
     if letter.now.to.is_none() {
@@ -559,7 +561,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
         if !replies.is_empty() && replies != from { v.el("p", SIGNED, []) { v => v.say(t"Answers go to $replies") } }
         tracking_below(mut v, below, !below.is_empty())
     }
-    let draft_warning = mail_warning(v.tongue, letter.sorry)
+    let draft_warning = part.mail_warning(v.tongue, letter.sorry)
     part.sorry(mut v, draft_warning)
     part.bar(mut v) { v =>
         if v.may_send() { part.button(mut v, t"Send", send, kind: .Main, off: send.is_nothing()) }
@@ -579,11 +581,11 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
             letter.set(PersonalLetter { keeping: choice.clone(), ..letter.now.clone() }).and(one(.Mail(.Keep(choice))))
         })
     }
-    if same && !mail.repeat.is_empty() { let warning = mail_warning(v.tongue, mail.repeat); part.sorry(mut v, warning) }
+    if same && !mail.repeat.is_empty() { let warning = part.mail_warning(v.tongue, mail.repeat); part.sorry(mut v, warning) }
     if same && (!mail.shown.sorry.is_empty() || !mail.checked.sorry.is_empty()) {
         part.sorry(mut v, mail.shown.sorry)
         if mail.shown.refused_field == .Some("gmail") { connect_gmail(mut v, mail.connect, true) }
-        let warning = mail_warning(v.tongue, mail.checked.sorry)
+        let warning = part.mail_warning(v.tongue, mail.checked.sorry)
         part.sorry(mut v, warning)
         if mail.checked.taken == .Some("once_more") { part.button(mut v, t"Review a second send", one(.Mail(.Repeat))) }
         part.button(mut v, t"Refresh", look)

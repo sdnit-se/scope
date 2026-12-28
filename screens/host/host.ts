@@ -13,6 +13,7 @@ type Errand =
   | { do: 'Stays'; on: boolean }
   | { do: 'Pack'; name: string; parts: Part[] }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
+  | { do: 'Insert'; node: number; text: string }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
@@ -140,6 +141,9 @@ const changes = (text: string) => {
   lays()
   if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
   for (const one of then) errand(one)
+  // Go must put the new page in history before it gets its name.
+  const title = root.firstElementChild?.getAttribute('data-title') ?? 'Scope'
+  if (document.title !== title) document.title = title
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // A new list fills the viewport. A list that returns may have stood in a smaller window.
   for (const one of lists) {
@@ -335,6 +339,19 @@ const errand = (one: Errand) => {
   else if (one.do === 'Hang') line?.close()
   else if (one.do === 'Go') history[one.push ? 'pushState' : 'replaceState'](null, '', mount + one.to)
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
+  else if (one.do === 'Insert') {
+    // Let the browser own the selection and undo. Input is heard once the patch has finished.
+    const field = nodes.get(one.node)
+    if (field instanceof HTMLTextAreaElement) queueMicrotask(() => {
+      if (!field.isConnected || field.disabled || field.readOnly) return
+      field.focus()
+      if (document.activeElement !== field) return
+      if (!document.execCommand('insertText', false, one.text)) {
+        field.setRangeText(one.text, field.selectionStart, field.selectionEnd, 'end')
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+    })
+  }
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Aside') aside = one.sheet
@@ -376,7 +393,7 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
   return undefined
 }
 // Losing focus when a file or a field changes must not send a key to the page underneath.
-const keyTarget = (event: Event) => event.target !== document.body ? event.target :
+const keyTarget = (event: Event) => event.target !== document.body && !(event.target instanceof HTMLElement && event.target.tagName === 'MAIN') ? event.target :
   [...root.querySelectorAll<HTMLElement>('[role="dialog"]')].reverse().find(el => !el.closest('[inert], [hidden], [popover]:not(:popover-open)') && el.getClientRects().length) ??
   root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
