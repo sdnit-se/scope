@@ -628,6 +628,75 @@ test "a private label added afterwards removes only the automatic copy, without 
     }
 }
 
+test "private labels cover whole conversations through hand-kept replies and preserve held mail" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "first@boats.test")
+            arrived_mail("b", "bridge@boats.test", "kim@boats.test", "Reply", "", "INBOX", "FIRST@boats.test")
+            arrived_mail("c", "third@boats.test", "kim@boats.test", "Reply", "", "INBOX", "bridge@boats.test")
+            arrived_mail("d", "fourth@boats.test", "kim@boats.test", "Reply", "", "INBOX", "third@boats.test")
+            arrived_mail("e", "another@boats.test")
+            let opened = tried(desk.sven, "mail.open", scope.mail.Open { about: desk.kim, message: .Some("b") })?
+            let _ = tried(desk.sven, "mail.log", kept_mail(opened, [desk.kim], [])?)?
+            next_messages(["a", "b", "c", "d", "e"], "101")?
+            let held = note_of("first@boats.test")?
+            let _ = as_scope([Change.make("hold", new_id(), [to("held", held), to("why", "A case")])])?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "4"
+            arrived_mail("later", "future@boats.test", "kim@boats.test", "Reply", "", "INBOX", "fourth@boats.test")
+            Posted.answers("messages?maxResults=", 200, r#"{"messages":[{"id":"later"}]}"#)
+            let page = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            assert at(page, "count") == "1"
+            let before = asked_out("format=full")
+            Posted.answers("/history?", 200, r#"{"historyId":"102","history":[{"id":"102","labelsAdded":[{"message":{"id":"a"},"labelIds":["label7"]},{"message":{"id":"e"},"labelIds":["label7"]}]}]}"#)
+            due_now()?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "2"
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "1"
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources WHERE id = $held")? == "1"
+            let _ = note_of("bridge@boats.test")?
+            let eva = hired("Eva", ["seller"])?
+            let connection = connected_to_gmail(eva, "read", "eva@example.test")?
+            let _ = tried(eva, "mail.automatic", scope.mail.Automatic { connection, on: true })?
+            let _ = worked_off()?
+            arrived_mail("f", "last@boats.test", "kim@boats.test", "Reply", "eva@example.test", "INBOX", "FOURTH@boats.test")
+            arrived_mail("g", "next@boats.test", "kim@boats.test", "Reply", "eva@example.test", "INBOX", "another@boats.test")
+            next_messages(["f", "g"], "103")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "2"
+            assert asked_out("format=full") == before
+            let take = scope.sorting.Approved { approval: at(page, "approval") }
+            assert at(tried(desk.sven, "mail.import", take)?, "kept") == "0"
+            assert at(tried(desk.sven, "mail.month", scope.sorting.Past {})?, "count") == "0"
+        }
+    }
+}
+
+test "a label and Make private both continue past the first withdrawal batch" {
+    for labelled in [true, false] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let desk = at_a_desk()?
+                prepared_box(desk)?
+                let ids = ["mx$i" for i in 0..28]
+                for id in ids { arrived_mail(id, "$id@boats.test", "kim@boats.test", "Reply", "", "INBOX", "root@boats.test") }
+                next_messages(ids, "101")?
+                assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "28"
+                if labelled {
+                    Posted.answers("/history?", 200, r#"{"historyId":"102","history":[{"id":"102","labelsAdded":[{"message":{"id":"mx0"},"labelIds":["label7"]}]}]}"#)
+                } else {
+                    let _ = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { note: .Some(note_of("mx0@boats.test")?) })?
+                }
+                due_now()?
+                let _ = worked_off()?
+                assert Db.ask(sql"SELECT count(*) FROM note_all")? == "0"
+                assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "1"
+                assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'mail.withdraw'")? == "0"
+            }
+        }
+    }
+}
+
 test "the domain of a colleague who left cannot excuse a stranger in copy" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
