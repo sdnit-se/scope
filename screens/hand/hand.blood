@@ -366,11 +366,40 @@ fn begins_at(server: Server, mut d: Dice_) -> str {
     let id = text_at(rows[d.of(rows.len())], "id")
     match kind { "draft" | "design" => "/designer/$id${if kind == "design" { "?what=design" } else { "" }}", "field" | "kind" => "/kinds/$id", "member" => "/colleagues/$id", _ => if d.of(2) == 0 { part.address_of(kind, id) } else { part.beside_of(kind, id) } }
 }
+fn late_signs(company: str, first: str) -> Vec<str> fails { std.json.Bad } {
+    let late: Vec<str> = []
+    for who in ["admin", "seller", "recruiter"] { for wide in [390u64, 950, 1_440] { for address in ["/customers", "/customers?view=all"] {
+        let server = Server.of(company, who)?
+        let companies = server.those("company", false, .None)
+        for one in each_in(at(std.json.decode<std.json.Value>(server.said.lookup("customers.standing {}") ?? "{}")?, "customers")) {
+            if at(one, "late") != .Null && !companies.any({ it => text_at(it, "id") == text_at(one, "id") }) { companies.push(with(companies[0], "id", at(one, "id"))) }
+        }
+        server.rows.insert("company", companies)
+        let (board, entries) = ("0a0b0c0d-0000-4000-9000-000000000999", ["{\"id\":\"0a0b0c0d-0000-4000-9000-000000000${100 + i}\",\"kind\":\"${server.kinds[i].name}\"}" for i in 0..server.kinds.len()])
+        entries.push("{\"id\":\"0a0b0c0d-0000-4000-9000-000000000998\",\"name\":\"Board\",\"target\":{\"id\":\"$board\",\"kind\":\"view\"}}")
+        server.rows.insert("entry", std.json.decode<Vec<std.json.Value>>("[${std.text.join(entries, ",")}]")?)
+        server.rows.insert("view", std.json.decode<Vec<std.json.Value>>("[{\"id\":\"$board\",\"kind\":\"deal\",\"looks\":\"board\"}]")?)
+        let w = World.opens(screens.site(), server, address, wide)
+        w.settles()
+        for i in 0..w.app.drawn.nodes.len() {
+            let to = w.attr(i.to_u32(), "href")
+            if to.starts_with("#") && !first.contains("id=\"${to[1..]}\"") { late.push("${to[1..]} comes too late for the first drawings: $who at $address, $wide wide") }
+        }
+        late.append_move(w.bad)
+    } } }
+    scope.once_each(late)
+}
 priv fn said(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$text\n") }
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         let company = std.sys.Fs.read_text(std.sys.Env.var("COMPANY") ?? "screens/hand/company.json") catch { std.sys.IoError { .. } | std.Malformed { .. } => { std.sys.Stdio.eprintln("company.json cannot be read."); return 2 } }
+        if (args.get(0) ?? "") == "first" {
+            let first = std.sys.Fs.read_text(args.get(1) ?? "") catch { std.sys.IoError { .. } | std.Malformed { .. } => { std.sys.Stdio.eprintln("The first signs cannot be read."); return 2 } }
+            let late = late_signs(company, first) catch { bad => { std.sys.Stdio.eprintln("company.json cannot be read: ${bad.format()}"); return 2 } }
+            for one in late { said(one) }
+            return if late.is_empty() { 0 } else { 3 }
+        }
         let (steps, d): (Vec<Step>, Dice_) = ([], Dice_ { now: std.num.parse_u64(args.get(0) ?? "") ?? 1 })
         let again = (args.get(0) ?? "") == "again"
         let start = Start { who: "", address: "", wide: 1_440 }

@@ -18,3 +18,4 @@ wait "$tests"
 # A hand that presses at random, by the same eight numbers each time, so that a change is stopped only for what it did itself. New numbers are for each hour (scope-hand.yaml).
 wait "$hand"
 bun screens/hand/hand.ts .look/hand known
+.look/hand first screens/dist/signs.svg
