@@ -78,7 +78,11 @@ pub struct Label {
 /// Only `subject` looks for part of the text.
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct Rule { pub field: str, pub contains: str }
+pub struct Rule {
+    pub field: str, pub contains: str,
+    /// Mail from a colleague, or from somebody the reader knows, stays in the inbox all the same.
+    @std.Json(omit_empty) pub careful: Option<bool> = .None,
+}
 
 /// Where a mail goes, and why.
 @derive(std.Json, scope.Ts)
@@ -90,7 +94,7 @@ pub struct Verdict {
     pub outcome: str,
     pub leaves: bool,
     /// Why it stays in the inbox: `outside` it already, `starred`, `now`, `asked`, `money`, `reply`, `known`,
-    /// `internal` or `unproven`.
+    /// `internal` or `unproven`. In what sorting has done also `changed`, when it was no longer as somebody had seen it.
     @std.Json(omit_empty) pub held: Option<str>,
     pub why: Why,
 }
@@ -169,6 +173,9 @@ pub fn decide(labels: Vec<Label>, one: Evidence) -> Verdict {
             if score.is_some() && sure >= 0.5 { "ask" } else { "" }
         } else { "" }
         if why.is_empty() { continue }
+        if why == "rule" && held.is_empty() && is_careful(label, mail) {
+            held = if one.sender != "unknown" { "known" } else if mail.says.from_own_domain { "internal" } else { "" }
+        }
         given.push(label.key.clone())
         by.push(Reason { key: label.key.clone(), by: why })
         all_leave = all_leave && label.leaves
@@ -222,14 +229,19 @@ priv fn kind_for(who: str, what: str) -> Option<str> {
     .None
 }
 
-pub fn fits(label: Label, mail: Envelope) -> bool {
-    label.rules.any { rule =>
-        let text = rule.contains.trim().lower()
-        !text.is_empty() && match rule.field {
-            "from" => address_matches(mail.from.address, text),
-            "to" => mail.recipients.any({ one => address_matches(one, text) }),
-            _ => mail.subject.lower().contains(text),
-        }
+pub fn fits(label: Label, mail: Envelope) -> bool { label.rules.any({ rule => rule_fits(rule, mail) }) }
+
+/// Whether nothing but careful rules bring this mail to the label. One that somebody has written without that counts.
+priv fn is_careful(label: Label, mail: Envelope) -> bool {
+    label.rules.all({ rule => rule.careful == .Some(true) || !rule_fits(rule, mail) })
+}
+
+priv fn rule_fits(rule: Rule, mail: Envelope) -> bool {
+    let text = rule.contains.trim().lower()
+    !text.is_empty() && match rule.field {
+        "from" => address_matches(mail.from.address, text),
+        "to" => mail.recipients.any({ one => address_matches(one, text) }),
+        _ => mail.subject.lower().contains(text),
     }
 }
 
