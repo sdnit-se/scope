@@ -84,3 +84,25 @@ test "what was written of the brand before the tab was closed goes when somebody
     q.waits(500)
     assert sent_last(q, "\"from\"").contains("cdcd")
 }
+
+test "a brand colour that is emptied waits for the next one, and a save whose answer was lost is asked for again and not taken for a colleague's" {
+    let p = designs_page("/designs?show=brand")
+    p.press("Accent: #555555")
+    let before = p.sent.len()
+    p.types("Code of a colour", "")
+    p.waits(500)
+    assert p.sent.len() == before && p.shows("Saved")
+    p.types("Code of a colour", "#1a5f7a")
+    p.waits(500)
+    let first = sent_last(p, "\"from\"")
+    p.loses()
+    p.types("Who it is from", "Aspvik AB")
+    p.waits(500)
+    // The same goes again before anything else does.
+    assert sent_last(p, "\"from\"") == first && p.sent.len() == before + 2
+    p.settles()
+    p.waits(500)
+    assert sent_last(p, "\"from\"").contains("Aspvik AB") && sent_last(p, "\"from\"").contains("\"accent\":\"#1a5f7a\"")
+    p.settles()
+    assert p.shows("Saved") && p.holds("Who it is from") == "Aspvik AB"
+}
