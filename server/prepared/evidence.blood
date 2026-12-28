@@ -12,12 +12,13 @@ priv fn equal<T: std.Json>(field: str, value: T) -> scope.Where {
 @derive(std.Json)
 priv struct Item {
     id: scope.Id, title: Option<str> = .None, subject: Option<str> = .None, body: Option<str> = .None,
-    due: Option<str> = .None, state: Option<str> = .None, at: Option<str> = .None, direction: Option<str> = .None,
+    changed_at: Option<str> = .None, due: Option<str> = .None, state: Option<str> = .None, at: Option<str> = .None, direction: Option<str> = .None,
 }
 
 @derive(std.Json)
 priv struct Source {
-    id: scope.Id, kind: str, text: str, at: str, state: str,
+    id: scope.Id, kind: str, text: str, at: str, state: str, due: str,
+    @std.Json(omit_empty) age_days: Option<i64> = .None,
 }
 
 @derive(std.Json)
@@ -29,25 +30,37 @@ priv fn clipped(text: str, limit: u64) -> str {
     if text.len() <= limit { text.clone() } else { text[..text.floor_char_boundary(limit)].clone() }
 }
 
+/// Ties go to the last record made. A closed time is never used to order what the caller sees.
+priv fn newest(sights: Vec<scope.Sight>, kind: str, time: str) -> Vec<str> {
+    let order: Vec<str> = []
+    if sees(sights, kind, time) { order.push("-$time") }
+    order.push("-made_at")
+    order
+}
+
 priv fn gather(mut evidence: Evidence, sights: Vec<scope.Sight>, kind: str, link: str, fits: scope.Where)
     needs { scope.Records } fails { scope.Refusal }
 {
     if !sees(sights, kind, link) { return }
+    let which = if kind == "note" {
+        if !sees(sights, "note", "said") { return }
+        scope.Where { all: .Some([fits.clone(), equal("said", true)]) }
+    } else { fits.clone() }
     let names: Vec<str> = match kind {
         "note" => ["title", "body", "at"],
         "message" => ["subject", "body", "at", "direction"],
-        _ => ["title", "body", "due", "state"],
+        _ => ["title", "body", "due", "state", "changed_at"],
     }
     let fields: Vec<str> = [name.clone() for name in names if sees(sights, kind, name)]
     let time = if kind == "task" { "changed_at" } else { "at" }
-    let order: Option<Vec<str>> = if sees(sights, kind, time) { .Some(["-$time"]) } else { Option<Vec<str>>.None }
-    let found = scope.Records.find(scope.Find { kind: kind.clone(), fields: .Some(fields), fits: .Some(fits.clone()), order, limit: .Some(8) })?
+    let order = newest(sights, kind, time)
+    let found = scope.Records.find(scope.Find { kind: kind.clone(), fields: .Some(fields), fits: .Some(which), order: .Some(order), limit: .Some(8) })?
     for row in found.each<Item>()? {
         let heading = row.title ?? row.subject ?? ""
         let text = "$heading\n${row.body ?? ""}"
         if text.trim().is_empty() { continue }
         evidence.sources.push(Source { id: row.id, kind: kind.clone(), text: clipped(text.trim(), 1_000),
-            at: (row.at ?? row.due ?? "").clone(), state: (row.state ?? row.direction ?? "").clone() })
+            at: (row.at ?? row.changed_at ?? "").clone(), due: (row.due ?? "").clone(), state: (row.state ?? row.direction ?? "").clone() })
     }
 }
 
@@ -59,7 +72,8 @@ priv fn evidence_for(target: Target) -> Evidence needs { scope.Records } fails {
     let about = equal("about", target.record)
     for kind in ["note", "task"] { gather(mut evidence, sights, kind, "about", about)? }
     if sees(sights, "thread", "about") {
-        let found = scope.Records.find(scope.Find { kind: "thread", fields: .Some([]), fits: .Some(about), limit: .Some(8) })?
+        let found = scope.Records.find(scope.Find { kind: "thread", fields: .Some([]), fits: .Some(about),
+            order: .Some(newest(sights, "thread", "latest")), limit: .Some(8) })?
         evidence.links = [one.id for one in found.each<scope.One>()?]
         if !evidence.links.is_empty() { gather(mut evidence, sights, "message", "thread", equal("thread", evidence.links))? }
     }

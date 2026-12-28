@@ -2,7 +2,7 @@
 namespace scope.prepared
 
 pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
-    b.setting("prepared", "Prepared for you", .Data)
+    b.setting("prepared", "Prepared for you, with the key as the secret value", .Data)
     b.rule("an-owner-chooses-what-leaves", ["setting"], [], chosen, checks: true)?
     b.works_out("proposals", "versions TEXT NOT NULL, expires TEXT NOT NULL", "Short-lived sealed proposals by visible evidence")
     b.rule("proposals-follow-their-sources", ["setting", "person", "company", "deal", "note", "task", "about", "message", "thread"], [], discarded)?
@@ -88,6 +88,12 @@ priv fn chosen(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
             }
         }
         if !choice.on { continue }
+        if line.touched("secret") && line.value("secret").is_empty() && (try scope.secret_of("prepared")).is_err() {
+            // Giving it another key later must not start sending data again.
+            let off = Setup { on: false, ..choice.clone() }
+            let _ = scope.Records.put([scope.Change.to("setting", line.record, [scope.to("value", off)])])?
+            continue
+        }
         if choice.account.is_empty() || choice.account.len() > 64 || !std.bytes.of_str(choice.account).all({ c => std.text.is_ascii_alnum(c) || c == '-' || c == '_' })
             || choice.model.trim().is_empty() || choice.model.len() > 200 || (try scope.secret_of("prepared")).is_err() {
             fail scope.Refusal.on("value", "Fill in the account, model and sealed key before turning proposals on.")

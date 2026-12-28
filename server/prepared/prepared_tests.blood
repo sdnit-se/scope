@@ -122,3 +122,83 @@ test "erasing a person drops even a sealed summary kept beside a different recor
         }
     }
 }
+
+test "the ninth conversation changes what is current and the newest mail in an old conversation comes first" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (owner, mailbox, company) = (olga()?, shared_mailbox()?, new_id())
+            let _ = tried(owner, "change", switched_on())?
+            let target = proposal_for("company", company)
+            let changes: Vec<Change> = [Change.make("company", company, [to("name", "Example")])]
+            let oldest = new_id()
+            for n in 0u64..8 {
+                let thread = if n == 0 { oldest } else { new_id() }
+                changes.push(Change.make("thread", thread, [to("mailbox", mailbox)]))
+                changes.push(about_it(thread, company)?)
+                changes.push(for_summary(thread, n, "Early $n"))
+            }
+            let _ = as_scope(changes)?
+            let _ = Posted.told("POST /cloudflare", r#"{"account":"trial","token":"pretend"}"#)?
+            let _ = tried(owner, "prepare", target)?
+            let _ = worked_off()?
+            assert at(tried(owner, "prepared", target)?, "lines.0.text") == "Early 7"
+            let last = new_id()
+            let _ = as_scope([Change.make("thread", last, [to("mailbox", mailbox)]), about_it(last, company)?, for_summary(last, 8, "Newest")])?
+            assert at(tried(owner, "prepared", target)?, "state") == "missing"
+            let _ = tried(owner, "prepare", target)?
+            let _ = worked_off()?
+            assert at(tried(owner, "prepared", target)?, "lines.0.text") == "Newest"
+            let _ = as_scope([for_summary(oldest, 9, "Back again")])?
+            let _ = tried(owner, "prepare", target)?
+            let _ = worked_off()?
+            assert at(tried(owner, "prepared", target)?, "lines.0.text") == "Back again"
+        }
+    }
+}
+
+priv fn for_summary(thread: Id, n: u64, text: str) -> Change needs { Vault } {
+    Change.make("message", new_id(), [
+        to("thread", thread), to("direction", "received"), to("message_id", "arrival$n@example.test"),
+        to("at", "2026-03-08T10:0$n:00.000000Z"), to("body", text),
+    ])
+}
+
+test "imported system changes take no places from notes people wrote" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (owner, company, note) = (olga()?, new_id(), new_id())
+            let _ = tried(owner, "change", switched_on())?
+            let changes: Vec<Change> = [
+                Change.make("company", company, [to("name", "Example")]),
+                Change.make("note", note, [to("body", "A promise"), to("happened", moment_after(Db.now(), "-20 days"))]),
+                about_it(note, company)?,
+            ]
+            for n in 0u64..9 {
+                let id = new_id()
+                changes.push(Change.make("note", id, [to("body", "Automatic log"), to("origin", "$n")]))
+                changes.push(about_it(id, company)?)
+            }
+            let _ = as_scope(changes)?
+            proposes("{\"lines\":[{\"text\":\"A promise\",\"sources\":[\"$note\"]}]}")
+            let target = proposal_for("company", company)
+            let _ = tried(owner, "prepare", target)?
+            let _ = worked_off()?
+            assert at(tried(owner, "prepared", target)?, "lines.0.text") == "A promise"
+            assert Posted.posted().any({ one => one.contains("age_days") && one.contains("20") && !one.contains("Automatic log") })
+        }
+    }
+}
+
+test "the setting advertises its secret and clearing it switches proposals off until the owner opts in again" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (owner, id) = (olga()?, id_of("setting:prepared"))
+            assert Db.ask(sql"SELECT lower(words) FROM setting WHERE id = $id")?.contains("secret")
+            let _ = tried(owner, "change", switched_on())?
+            let _ = tried(owner, "change", these_changes([Change.to("setting", id, [to("secret", std.json.Value.Null)])]))?
+            assert at(tried(owner, "prepared.status", Nothing {})?, "on") == "false"
+            let _ = tried(owner, "change", these_changes([Change.to("setting", id, [to("secret", "pretend")])]))?
+            assert at(tried(owner, "prepared.status", Nothing {})?, "on") == "false"
+        }
+    }
+}
