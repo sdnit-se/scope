@@ -16,6 +16,8 @@ pub struct Known {
     /// What to ask next when the caller can put a partial answer together with this one.
     @std.Json(omit_empty) pub next: str = "",
     pub old: bool = true, pub flies: bool = false, pub used: u64 = 0,
+    /// A page of an export is asked for even when the tab is hidden and the list already has an answer.
+    download: bool = false,
     /// Until when it has asked ahead of its turn.
     pub paid: i64 = 0,
 }
@@ -300,7 +302,7 @@ pub fn Data.fresh_page(mut d: Data, ask: scope.Find, start: bool) -> Answer<Vec<
     let key = step("find", ask)
     uses(mut d.known, key, d.turn)
     if start {
-        let _ = d.known.modify(key, { mut k => { k.old = true; k.paid = 0; k.sorry = "" } })
+        let _ = d.known.modify(key, { mut k => { k.download = true; k.old = true; k.paid = 0; k.sorry = "" } })
         return .Waits
     }
     let .Some(k) = d.known.get_view(key) else { return .Waits }
@@ -878,7 +880,7 @@ fn Data.after_write(d: Data) -> i64 {
 
 fn Known.ask_at(k: Known, after: i64) -> i64 { std.num.max(k.paid - 3 * TURN, if k.version > 0 { after } else { 0 }) }
 
-/// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
+/// Sends what is wanted by now. A question that nobody has open is not asked again, and refreshing an answer can wait while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     out.append_move(std.mem.take(mut d.now_here.local_files))
     let stays = d.flights.any({ f => !f.here.is_empty() })
@@ -891,22 +893,12 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         return
     }
     if d.wonders { d.wonders = false; out.push(d.asks_who()) }
-    // A read waiting for another try belongs with whatever else is needed on return.
-    // An answer already on its way still comes, as does anything that was written.
-    if d.hidden {
-        let later: Vec<str> = []
-        d.flights.retain({ one =>
-            let keep = one.out || one.asks.is_empty()
-            if !keep { later.append_cloned(one.asks) }
-            keep
-        })
-        for ask in later { let _ = d.known.modify(ask, { mut k => { k.flies = false; k.old = true; k.paid = 0 } }) }
-    }
     let after = d.after_write()
     let (turn, now, hidden, asks): (u64, i64, bool, Vec<str>) = (d.turn, d.now, d.hidden, [])
     d.known.for_each_mut({ ask, mut k =>
         for rest in k.rests { if rest == "clock" && now - k.came >= 60_000 || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms { k.old = true } }
-        if !hidden && k.used == turn && k.old && !k.flies && k.ask_at(after) <= now {
+        if k.used == turn && k.old && !k.flies && (!hidden || k.version == 0 || k.download) && k.ask_at(after) <= now {
+            k.download = false
             k.flies = true
             k.old = false
             k.asked = turn
@@ -922,7 +914,7 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         let looks = f.looks()
         if !looks && writes { continue }
         writes = writes || !looks
-        if f.out || f.wait > now || hidden && looks { continue }
+        if f.out || f.wait > now { continue }
         d.flights[i].out = true
         if f.began == 0 { d.flights[i].began = now }
         let extra = ""
@@ -973,12 +965,12 @@ pub fn Data.due(d: Data) -> i64 {
     if d.signed_out { return d.again }
     let after = d.after_write()
     let (at, turn): (i64, u64) = (std.i64.MAX, d.turn)
-    for f in d.flights { if !f.out && f.wait > d.now && !(d.hidden && f.looks()) { at = std.num.min(at, f.wait) } }
+    for f in d.flights { if !f.out && f.wait > d.now { at = std.num.min(at, f.wait) } }
     for f in d.flights { if !f.here.is_empty() && !f.withdrawing { at = std.num.min(at, f.pressed + COUNTS) } }
     for n in d.notices { at = std.num.min(at, n.until) }
     if !d.line.begun && d.line.next > 0 { at = std.num.min(at, d.line.next) }
     d.known.for_each({ _ask, k =>
-        if k.used == turn && k.old && !k.flies && !d.hidden { at = std.num.min(at, k.ask_at(after)) }
+        if k.used == turn && k.old && !k.flies && (!d.hidden || k.version == 0 || k.download) { at = std.num.min(at, k.ask_at(after)) }
         if k.used == turn && !k.old && !k.flies { for rest in k.rests { if rest == "clock" { at = std.num.min(at, k.came + 60_000) } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now { at = std.num.min(at, m.ms) } } }
     })
     std.num.max(at, d.now + 1)

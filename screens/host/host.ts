@@ -206,11 +206,9 @@ const asks = (body: string, began = performance.now()) => fetch('/do', { method:
 /** What this page asks first, which goes while the program is still on its way. Which that is stands here since the program was built. */
 declare const FIRST: Record<string, string>
 const opening = FIRST[`/${location.pathname.slice(mount.length).split('/')[1]}`]
-// A window on another desktop can still be visible to the browser.
-const unseen = () => document.hidden || !document.hasFocus()
-let hidden = unseen()
+let hidden = document.hidden
 let mail = false
-const call = hidden ? undefined : opening && `{"id":"${crypto.randomUUID()}"${opening}`
+const call = opening && `{"id":"${crypto.randomUUID()}"${opening}`
 let answered = none
 let early = call && asks(call).then((reply) => { if (!program && reply.status === 200) answered = reply.body; return reply })
 
@@ -351,7 +349,8 @@ const errand = (one: Errand) => {
     it.onopen = () => { tell({ what: 'up' }); if (disconnected) document.dispatchEvent(new Event('line')) }
     it.onclose = () => { disconnected = true; if (line === it) line = undefined; tell({ what: 'down' }) }
     it.onmessage = ({ data }) => {
-      if (unseen() !== hidden) attention()
+      // Some browsers miss the change when a link opens another tab.
+      if (document.hidden !== hidden) visibility()
       if (hidden && String(data).split(' ').includes('message')) mail = true
       tell({ what: 'said', text: String(data) })
     }
@@ -642,20 +641,18 @@ addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' |
   if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
   else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 addEventListener('pagehide', () => tell({ what: 'gone' }))
-// Keep the line open for news of mail. Coming back can also mean somebody signed in beside this window.
-const attention = () => {
-  const was = hidden
-  hidden = unseen()
-  if (hidden) { if (!was) tell({ what: 'hidden' }); return }
-  mail = false
-  tell({ what: 'seen' })
+// Keep following the list in a visible window, even while somebody works beside it.
+const visibility = () => {
+  hidden = document.hidden
+  if (!hidden) mail = false
+  tell({ what: hidden ? 'hidden' : 'seen' })
 }
-addEventListener('blur', attention)
-addEventListener('focus', attention)
+// Somebody who signs in in a window beside this one comes back to it, and nothing has hidden it.
+addEventListener('focus', () => { if (!document.hidden) tell({ what: 'seen' }) })
 // A page that has slept, or that one goes back to, may have been told nothing of what was kept meanwhile.
 const wakes = () => { for (const key of Object.keys(localStorage)) if (key.startsWith(kept + 'text ')) differs(key.slice(kept.length)) }
 addEventListener('pageshow', (event) => { if (event.persisted) wakes() })
-document.addEventListener('visibilitychange', () => { if (!document.hidden) wakes(); attention() })
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wakes(); visibility() })
 
 // ── Beginning, and beginning again with a new version ──
 

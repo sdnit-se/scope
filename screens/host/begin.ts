@@ -8,11 +8,7 @@ export const begin = async () => {
     // A new version drops every line, so it is looked for when that is back and when somebody returns. Nobody asks while nothing has happened, since that would wake the server for nothing.
     let first: string | undefined
     const check = async () => {
-      if (document.hidden || !document.hasFocus()) {
-        addEventListener('focus', check, { once: true })
-        return
-      }
-      removeEventListener('focus', check)
+      if (document.hidden) return
       const { revision } = await fetch('/version', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})) as { revision?: string }
       first ??= revision
       if (!revision || revision === first) return
