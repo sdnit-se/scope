@@ -103,10 +103,10 @@ fn is_made(new: Newly, k: scope.Kind, mut d: web.Data) {
     let (puts, more, writes): (Vec<web.Put>, Vec<web.Put>, Vec<web.Write>) = ([], [], [])
     for one in d.making.given.clone() {
         if one.field == new.whose {
-            let who: Option<web.Link> = (try std.json.decode<web.Link>(one.shown)).ok()
+            let who: Option<web.Link> = web.link_in(one.shown)
             if who.is_none() {
                 // Nobody was found who is called that, so they are new too.
-                let (words, there) = ((try std.json.decode<str>(one.shown)).ok() ?? "", d.fresh())
+                let (words, there) = (web.text_in(one.shown), d.fresh())
                 let to = web.or_empty(if k.fields.find_index({ f => f.name == new.whose }) is .Some(i) { k.fields[i].links.clone() } else { .None })
                 writes.push(web.make(to, there, web.named(to, if d.kind(to) is .Some(it) { it.label.clone() } else { "name" }, words)))
                 who = .Some(web.Link { id: there, name: .Some(words.trim().clone()) })
@@ -114,7 +114,7 @@ fn is_made(new: Newly, k: scope.Kind, mut d: web.Data) {
             if who is .Some(it) { name = web.or_empty(it.name); more.push(web.put_link(new.whose, it)) }
             puts.append_move(web.named(new.kind, k.label, name))
         } else if one.field == k.label && k.fields.any({ f => f.name == k.label && f.holds is .Text }) {
-            name = (try std.json.decode<str>(one.shown)).ok() ?? ""
+            name = web.text_in(one.shown)
             puts.append_move(web.named(new.kind, k.label, name))
         } else { more.push(one.clone()) }
     }
@@ -133,7 +133,7 @@ fn is_made(new: Newly, k: scope.Kind, mut d: web.Data) {
     if target is .Some(it) && back == "about" { writes.push(made.beside("about", it)); writes.push(web.make("about", d.fresh(), [web.put("item", id), web.put("target", it)])) } else { writes.push(made) }
     let called = name.trim()
     let leads: str = if new.leads == HERE { "" } else if new.leads.is_empty() { beside_of(new.kind, "$id") } else { new.leads.replace(web.encoded(web.TYPED), "$id") }
-    d.makes_by(writes, if called.is_empty() { t"It is there now." } else { t"$called is there now." }, leads)
+    d.makes_by(writes, if called.is_empty() { t"Added." } else { t"$called added." }, leads)
 }
 
 /// Only replace the built-in default. A company can change its choices and a list or spreadsheet can supply its own.

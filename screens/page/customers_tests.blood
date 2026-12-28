@@ -5,7 +5,7 @@ const B: str = "00000000-0000-4000-8000-00000000000b"
 const C: str = "00000000-0000-4000-8000-00000000000c"
 fn company(id: str, name: str, city: str, latest: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"customer\":\"current\",\"owner\":{\"id\":\"$A\",\"name\":\"Kim Lind\"},\"city\":\"$city\",\"domain\":null,\"last_said\":\"$latest\"}" }
 fn companies() -> str { "[${company(A, "Öberg Data", "Umeå", "2026-12-26T09:00:00.000000Z")},${company(B, "Stenvik Energi", "Luleå", "2026-12-27T08:15:00.000000Z")},${company(C, "Alnö Bygg", "Sundsvall", "2026-11-02T09:00:00.000000Z")}]" }
-fn customer_site() -> web.Site { web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] } }
+fn customer_site() -> web.Site { a_site([web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")]) }
 fn opens(address: str, kept: Vec<(str, str)> = []) -> web.Trial {
     let site = customer_site()
     let fields: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]")]
@@ -28,7 +28,7 @@ test "who waits for us comes first, then where something is late, and a row says
     // Its time has passed, and its day has not.
     let today = late.replace("2026-12-20T10", "2026-12-27T08")
     p.answers.insert("customers.standing", "{\"customers\":[{\"id\":\"$A\",\"stands\":\"in_touch\",$said,$late},{\"id\":\"$B\",\"stands\":\"our_turn\",$said,$late},{\"id\":\"$C\",\"stands\":\"quiet\",\"no_contact\":true,$today}],\"rests\":[\"company\"]}")
-    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.goes("/customers")
     p.settles()
     // The one that waits for us says so, with the day of what is late beside it, and the other one says the task.
     assert in_order(p, ["Our turn", "Stenvik Energi", "Two more sites?", "Sun 20 Dec", "Fri 25 Dec", "Something is late", "Öberg Data", "Send the price", "Sun 20 Dec", "Quiet", "Alnö Bygg"])
@@ -40,7 +40,7 @@ test "who waits for us comes first, then where something is late, and a row says
 test "a new customer with nothing written yet is not quiet" {
     let p = opens("/customers?view=former")
     p.answers.insert("customers.standing", "{\"customers\":[{\"id\":\"$A\",\"stands\":\"new\"}],\"rests\":[\"company\"]}")
-    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.goes("/customers")
     p.settles()
     assert p.shows("Recently added") && !p.shows("Quiet")
 }
@@ -48,7 +48,7 @@ test "a new customer with nothing written yet is not quiet" {
 test "the headings and last words come from the answer, even after a restart, without being saved with each letter" {
     let p = opens("/customers?view=former")
     p.answers.insert("customers.standing", "{\"customers\":[{\"id\":\"$B\",\"stands\":\"our_turn\",\"heard\":{\"at\":\"2026-12-27T08:15:00Z\",\"line\":\"Call the mill\"}}],\"rests\":[\"note\"]}")
-    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.goes("/customers")
     p.settles()
     p.types("Search", "energ")
     assert p.shows("Our turn") && p.shows("Call the mill") && !p.app.save(customer_site(), true).contains("Call the mill")
@@ -63,15 +63,15 @@ test "the headings and last words come from the answer, even after a restart, wi
 test "news of one customer changes just their heading and keeps the others through a restart" {
     let p = opens("/customers?view=former")
     p.answers.insert("customers.standing", "{\"revision\":10,\"customers\":[{\"id\":\"$A\",\"stands\":\"new\"},{\"id\":\"$B\",\"stands\":\"our_turn\"}],\"rests\":[\"note\"]}")
-    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.goes("/customers")
     p.settles()
     assert p.shows("Recently added") && p.shows("Our turn")
     p.answers.insert("customers.standing", "{\"after\":10,\"revision\":12,\"customers\":[{\"id\":\"$B\",\"stands\":\"their_turn\"}],\"rests\":[\"note\"]}")
     p.becomes("note", "[]")
     assert p.sent.any({ sent => sent.contains("\"after\":10") })
     assert p.shows("Recently added") && p.shows("Their turn") && !p.shows("Our turn")
-    p.happens(web.Happened { what: "go", text: "/people" })
-    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.goes("/people")
+    p.goes("/customers")
     assert p.shows("Recently added") && p.shows("Their turn")
     // A restart without its cache asks for everything again.
     p.answers.insert("customers.standing", "{\"revision\":12,\"customers\":[{\"id\":\"$A\",\"stands\":\"new\"},{\"id\":\"$B\",\"stands\":\"their_turn\"}],\"rests\":[\"note\"]}")
@@ -134,7 +134,7 @@ test "a name is changed where it stands, in the list too" {
     p.press("Name: Stenvik Energi")
     p.types("Name", "Stenvik Kraft")
     p.keys("Name", "Enter")
-    assert p.shows("Stenvik Kraft") && !p.shows("Stenvik Energi") && p.sent[p.sent.len() - 1].contains("\"set\":{\"name\":\"Stenvik Kraft\"},\"from\":{\"name\":\"Stenvik Energi\"}")
+    assert p.shows("Stenvik Kraft") && !p.shows("Stenvik Energi") && p.last().contains("\"set\":{\"name\":\"Stenvik Kraft\"},\"from\":{\"name\":\"Stenvik Energi\"}")
     p.refuses("Somebody has changed this meanwhile.", "moved")
     p.settles()
     // The list has what stands, and beside it what was written is still there.
@@ -151,8 +151,8 @@ test "a note is there as soon as it is written, on the day that was picked, and 
     p.press("When: Today")
     p.press("Tue 22 Dec")
     p.press("Save")
-    assert in_order(p, ["Called them", "Tue 22 Dec", "They want an offer"]) && p.holds("Write a note") == ""
-    let sent = p.sent[p.sent.len() - 1]
+    assert in_order(p, ["Called them", "They want an offer", "Tue"]) && p.holds("Write a note") == ""
+    let sent = p.last()
     assert sent.contains("\"happened\":\"2026-12-22T12:00:00.000000Z\"") && sent.contains("\"kind\":\"about\"") && sent.contains("\"target\":\"$B\"") && !sent.contains("\"title\"")
 }
 
@@ -173,12 +173,23 @@ test "what the pages ask for is there to be asked for" {
 }
 
 test "somebody opens beside the list" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
     let p = web.trial(site, "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\",\"title\":\"CEO\",\"company\":null,\"email\":\"kim@example.test\",\"phone\":null}]")], kinds: "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("title", "Job title", "text")},${field("email", "E-mail", "email")}]}]")
     p.press("Kim Lind")
     assert p.address() == "/people/$A" && in_order(p, ["CEO", "kim@example.test"])
     p.hits("Escape")
     assert p.address() == "/people"
+}
+
+fn breaks(p: web.Trial) -> bool { p.app.drawn.nodes.any({ one => one.tag == "wbr" }) }
+test "an address keeps to one line in a list, and may take two among the details" {
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
+    let rows = "[{\"id\":\"$A\",\"name\":\"Kim Lind\",\"title\":\"CEO\",\"email\":\"kim.lind@harbour.example.test\"}]"
+    let p = web.trial(site, "/people", [("person", rows)], kinds: "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},${field("title", "Job title", "text")},${field("email", "E-mail", "email")}]}]")
+    assert p.shows("kim.lind@harbour.example.test") && !breaks(p)
+    p.happens(web.Happened { what: "go", text: "/people/$A?side=details" })
+    p.settles()
+    assert breaks(p)
 }
 
 // ── What two readers found on 27 December 2026. Each of these lost what somebody had written, or saved it in the wrong place ──
@@ -189,7 +200,7 @@ test "what is half typed on one company is not there on another" {
     p.press("Name: Stenvik Energi")
     p.types("Name", "Stenv half")
     p.happens(web.Happened { what: "back", text: "/customers/$A" })
-    assert p.has("value $A name") && !p.shows("half") && !p.sent[p.sent.len() - 1].contains("half")
+    assert p.has("value $A name") && !p.shows("half") && !p.last().contains("half")
 }
 
 test "what was written is kept until the server has it, and stands there again when it has not" {
@@ -221,13 +232,15 @@ test "all that was written comes back together, and why it did is gone once it i
     p.refuses("Not now.")
     p.press("Save")
     // The day is today's again for the next one, and that of this one stands on the note itself.
+    assert p.focus == "record"
+    p.comes_to("Write a note")
     p.press("When: Today")
     p.happens(web.Happened { what: "tick" })
     p.settles()
     assert p.holds("Write a note") == "They called" && p.shows("Not now.") && p.shows("22 Dec")
     p.waits(20_000)
     p.press("Save")
-    assert p.sent[p.sent.len() - 1].contains("\"happened\":\"2026-12-22T12:00:00.000000Z\"") && !p.shows("Not now.")
+    assert p.last().contains("\"happened\":\"2026-12-22T12:00:00.000000Z\"") && !p.shows("Not now.")
     p.settles()
     assert !p.shows("Not now.")
 }
@@ -257,6 +270,7 @@ test "what was written comes back together also when it was left meanwhile, and 
 
 test "a day that was picked without a text is not there for the next one" {
     let p = opens("/customers/$B")
+    p.comes_to("Write a note")
     p.press("When: Today")
     p.press("Tue 22 Dec")
     // It can be picked before the text is written.
@@ -268,26 +282,58 @@ test "a day that was picked without a text is not there for the next one" {
     p.press("Stenvik Energi")
     p.writes("Write a note", "They wrote")
     p.press("Save")
-    assert !p.sent[p.sent.len() - 1].contains("happened") && p.kept.lookup("day $B $ME") == .Some("\"\"")
+    assert !p.last().contains("happened") && p.kept.lookup("day $B $ME") == .Some("\"\"")
+}
+
+fn is_one_line(p: web.Trial) -> bool { !p.shows("Save") && !p.has_attr("aria-label", "Bold") && p.has_attr("aria-label", "Call") && p.has_attr("aria-label", "Meeting") }
+test "the place to write is one line until somebody comes to it, and again once it is saved" {
+    let p = opens("/customers/$B")
+    assert is_one_line(p)
+    p.comes_to("Write a note")
+    assert p.shows("Save") && p.has_attr("aria-label", "Bold") && p.has_attr("aria-label", "When: Today")
+    p.writes("Write a note", "They wrote")
+    p.press("Save")
+    p.settles()
+    assert is_one_line(p) && p.holds("Write a note") == "" && p.focus == "record"
+    // Ctrl Enter saves as well, and one goes on with the next.
+    p.writes("Write a note", "One")
+    p.focus = ""
+    p.keys("Write a note", "Mod+Enter")
+    p.settles()
+    assert p.shows("Save") && p.holds("Write a note") == "" && p.focus == "" && p.sent.any({ one => one.contains("One") })
+    p.writes("Write a note", "Two")
+    p.press("Save")
+    p.settles()
+    // What is written opens it, however the keyboard came there.
+    p.writes("Write a note", "And")
+    assert p.shows("Save")
+    p.empties("Write a note")
+    assert is_one_line(p)
+    // One press leads to a call, as before.
+    p.press("Call")
+    assert p.has_attr("aria-label", "What time") && p.shows("Save") && p.address() == "/customers/$B?write=call"
 }
 
 test "what is open on one company is not open on the next" {
     let p = opens("/customers/$B")
+    p.comes_to("Write a note")
     p.press("When: Today")
     assert p.shows("Yesterday")
     p.press("Öberg Data")
-    assert p.address() == "/customers/$A" && p.shows("When: Today") && !p.shows("Yesterday")
+    assert p.address() == "/customers/$A" && !p.has_attr("aria-label", "When: Today") && !p.shows("Yesterday")
     // What only sorts or filters behind it lets it stand.
+    p.comes_to("Write a note")
     p.press("When: Today")
     p.types("Search", "ö")
     assert p.address() == "/customers/$A?words=%C3%B6" && p.shows("Yesterday")
     // Nor is it when the browser goes back or forward.
     p.happens(web.Happened { what: "back", text: "/customers/$B" })
-    assert p.shows("When: Today") && !p.shows("Yesterday")
+    assert !p.has_attr("aria-label", "When: Today") && !p.shows("Yesterday")
 }
 
 test "the arrows go on from a day that was typed" {
     let p = opens("/customers/$B")
+    p.comes_to("Write a note")
     p.press("When: Today")
     p.types("A day, such as fri 8 or +2w", "8 jan")
     assert p.shows("January 2027")
@@ -297,7 +343,7 @@ test "the arrows go on from a day that was typed" {
 
 test "on a phone a list is sorted from a menu" {
     let p = opens("/customers?view=former")
-    p.happens(web.Happened { what: "wide", text: "350" })
+    p.wide(350)
     p.press("Sort")
     p.press("Last in touch")
     assert p.address() == "/customers?view=former&sort=last_said" && in_order(p, ["Alnö Bygg", "Öberg Data", "Stenvik Energi"])
@@ -308,7 +354,7 @@ test "what was seen in a link is said by its id" {
     p.press("Owner: Kim Lind")
     p.settles()
     p.press("Nobody")
-    assert p.sent[p.sent.len() - 1].contains("\"set\":{\"owner\":null},\"from\":{\"owner\":\"$A\"}")
+    assert p.last().contains("\"set\":{\"owner\":null},\"from\":{\"owner\":\"$A\"}")
 }
 
 test "a key that takes back letters is the field's" {
@@ -320,7 +366,7 @@ test "a key that takes back letters is the field's" {
     p.hits_in("Search", "Mod+z")
     assert p.sent.len() == sent
     p.hits("Mod+z")
-    assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
+    assert p.last().contains("\"do\":\"undo\"")
 }
 
 test "a notice takes back what it speaks of, once" {
@@ -334,7 +380,7 @@ test "a notice takes back what it speaks of, once" {
     p.writes("Write a note", "x")
     p.press("Close")
     p.press("Undo")
-    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}") && !p.shows("Name is saved.")
+    assert p.last().contains("{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}") && !p.shows("Name is saved.")
     p.settles()
     let sent = p.sent.len()
     p.hits("Mod+z")
@@ -351,7 +397,7 @@ test "one company's notes never stand under another's name, and why there are no
         p.loses()
         p.waits(2_000)
     }
-    assert !p.shows("Called them") && p.shows("Scope cannot be reached. Try again.") && !p.shows("Nothing has been written here yet.")
+    assert !p.shows("Called them") && p.shows("Scope cannot be reached. Try again.") && !p.shows("Nothing here yet.")
 }
 
 test "what is being written is there when the program has fallen and begins anew" {
@@ -392,30 +438,32 @@ test "a note that waits is let go of when it is written in another tab" {
 
 test "a day that is picked before the first letter stays, though another tab opens the same company or the program falls" {
     let p = opens("/customers/$B")
+    p.comes_to("Write a note")
     p.press("When: Today")
     p.press("Tue 22 Dec")
     let picked = p.kept.lookup("day $B $ME") ?? ""
     assert picked.contains("2026-12-22")
     // The other tab begins with today, and says nothing of it before something is written there.
     let other = opens("/customers/$B", [("day $B $ME", picked)])
-    assert other.shows("When: Today") && !other.kept.contains("day $B $ME")
+    other.comes_to("Write a note")
+    assert other.has_attr("aria-label", "When: Today") && !other.kept.contains("day $B $ME")
     other.writes("Write a note", "T")
     assert other.kept.lookup("day $B $ME") == .Some("\"\"")
     p.falls(1, "Write a note")?
     p.settles()
     p.writes("Write a note", "They want")
     p.press("Save")
-    assert p.sent[p.sent.len() - 1].contains("\"happened\":\"2026-12-22T12:00:00.000000Z\"")
+    assert p.last().contains("\"happened\":\"2026-12-22T12:00:00.000000Z\"")
 }
 
 test "only whoever writes the screens is shown what they are made of" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
+    let site = a_site([web.page<Customers, ListAt, ListSaid>("customers")])
     assert !opens("/customers").shows("Parts") && web.trial(site, "/customers", [], begins: web.Begins { builds: true }).shows("Parts")
 }
 
 test "signing in never gives a colleague a draft with no owner" {
     let p = opens("/customers/$B", [("note $B", "\"An unfinished offer\""), ("day $B", "\"2026-12-22\"")])
-    assert p.holds("Write a note").is_empty() && p.shows("When: Today")
+    assert p.holds("Write a note").is_empty() && !p.has_attr("aria-label", "When: Today")
     assert !p.kept.contains("note $B $ME") && !p.kept.contains("day $B $ME")
     let current = opens("/customers/$B", [("note $B $ME", "\"Already mine\""), ("note $B", "\"Older\"")])
     assert current.holds("Write a note") == "Already mine"
@@ -423,7 +471,7 @@ test "signing in never gives a colleague a draft with no owner" {
 
 test "whoever may see no notes has the customers by name, and nothing that says where we stand" {
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("city", "City", "text")},${field("owner", "Owner", "link", ",\"links\":\"member\"")},${field("customer", "Type of customer", "choice")}]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
+    let site = a_site([web.page<Customers, ListAt, ListSaid>("customers")])
     let there = "{\"id\":\"$A\",\"placed\":[{\"id\":\"$C\",\"name\":\"Test Consultant\",\"may_have_ended\":false}],\"months\":[1,0,0,0,0,0,0,0,0,0,0,0]}"
     let p = web.trial(site, "/customers", [("company", companies())], kinds: kinds, says: [("customers.standing", "{\"customers\":[$there,{\"id\":\"$B\",\"placed\":[]}],\"rests\":[]}")])
     p.settles()
@@ -433,7 +481,7 @@ test "whoever may see no notes has the customers by name, and nothing that says 
     for one in ["Latest", "When", "Last in touch"] { assert !p.shows(one) }
     // Nor is it asked for, once it is known what they may see.
     p.becomes("company", companies())
-    assert !p.sent[p.sent.len() - 1].contains("last_said")
+    assert !p.last().contains("last_said")
 }
 
 test "on a phone a customer of whom nothing was heard says who works there, or where it is" {
@@ -441,7 +489,7 @@ test "on a phone a customer of whom nothing was heard says who works there, or w
     p.answers.insert("customers.standing", "{\"customers\":[{\"id\":\"$B\",\"stands\":\"out_of_touch\",\"placed\":[{\"id\":\"$C\",\"name\":\"Dan Lund\",\"may_have_ended\":false}]},{\"id\":\"$A\",\"stands\":\"quiet\"}],\"rests\":[\"note\"]}")
     p.app.v.wide = 390
     p.app.v.fits()
-    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.goes("/customers")
     p.settles()
     assert in_order(p, ["Stenvik Energi", "Dan Lund", "Öberg Data", "Umeå"])
 }

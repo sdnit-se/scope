@@ -5,19 +5,19 @@ fn lists_trial(address: str, view: str = "null", follows: str = "", waits: bool 
     let list = std.text.join([field("name", "Name", "text"), field("description", "Description", "text"), field("view", "Follows a view of people", "link", ",\"links\":\"view\"")], ",")
     let kinds = "[${std.text.join(["{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[$list]}", "{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}", "{\"name\":\"draft\",\"words\":\"Mails\",\"label\":\"name\",$may,\"fields\":[]}", "{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}"], ",")}]"
     let people = "{\"name\":\"Customers\",\"people\":[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\"},{\"id\":\"$B\",\"name\":\"Olle Myr\",\"newsletter\":\"no_consent\"},{\"newsletter\":\"closed\",\"business\":\"closed\"}],\"rests\":[\"listed\"]}"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Lists, ListsAt, ListsSaid>("lists"), web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Lists, ListsAt, ListsSaid>("lists"), web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")])
     let lists = "[{\"id\":\"$K\",\"name\":\"Customers\",\"description\":\"All of them\",\"view\":$view,\"people\":{\"count\":3,\"first\":[]},\"changed_at\":\"2026-12-20T09:00:00Z\"}]"
     web.trial(site, address, [("list", lists), ("listed", "[{\"id\":\"$C\",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"}}]"), ("view", "[{\"id\":\"$C\",\"name\":\"Umeå\",\"owner\":null}]"), ("person", "[{\"id\":\"$B\",\"name\":\"Olle Myr\"}]")], kinds: kinds, says: [("audience", people), ("list.follows", "{\"lists\":[$follows],\"rests\":[\"list\"]}")], waits: waits)
 }
 
 test "a list says who is on it, how many are reached and why the others are not, and lets a hand add and take off" {
     let p = lists_trial("/lists/$K")
-    assert in_order(p, ["Mailings", "Lists 1", "Customers", "Picked by hand", "3 people are on the list", "A newsletter reaches 1 of them now and leaves out 2. A mailing to business contacts reaches 2 and leaves out 1.", "Nora Nykund", "Olle Myr", "Has not said yes to newsletters", "Somebody whom you may not see", "Closed to you"])
+    assert in_order(p, ["Mailings", "Lists 1", "Customers", "3", "Picked by hand", "Newsletter", "1", "2", "Business", "2", "1", "Nora Nykund", "Olle Myr", "Somebody closed to you", "Closed to you"]) && !p.shows("No consent to newsletters")
     let all = lists_trial("/lists")
     assert in_order(all, ["Follows", "Changed", "Customers", "3", "20 Dec"])
     // Only what a hand put there is taken off by one.
-    assert !p.shows("Take Olle Myr off the list")
-    p.press("Take Nora Nykund off the list")
+    assert !p.shows("Remove Olle Myr")
+    p.press("Remove Nora Nykund")
     assert p.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"$C\"") && one.contains("\"trash\":true") })
     p.types("Search the list", "olle")
     assert p.shows("Olle Myr") && !p.shows("Nora Nykund")
@@ -33,11 +33,11 @@ test "a list takes its people from a view, and is not taken for one that is pick
     p.press("Umeå")
     assert p.sent.any({ one => one.contains("\"set\":{\"view\":\"$C\"},\"from\":{\"view\":null}") })
     let follows = lists_trial("/lists/$K", "{\"id\":\"$C\",\"name\":\"Umeå\"}")
-    assert follows.shows("Those whom Umeå shows") && !follows.shows("Take Nora Nykund off the list") && !follows.shows("Add somebody")
+    assert follows.shows("From Umeå") && !follows.shows("Remove Nora Nykund") && !follows.shows("Add somebody")
     let closed = lists_trial("/lists/$K", "null", "\"$K\"")
-    assert closed.shows("A view that you cannot see") && !closed.shows("Take Nora Nykund off the list") && !closed.shows("Add somebody") && !closed.shows("Picked by hand 3")
+    assert closed.shows("A view closed to you") && !closed.shows("Remove Nora Nykund") && !closed.shows("Add somebody") && !closed.shows("Picked by hand 3")
     // It may lie in the trash, and then nobody could mail to the list before somebody gave it other people.
-    closed.press("A view that you cannot see")
+    closed.press("A view closed to you")
     closed.press("Picked by hand")
     assert closed.sent.any({ one => one.contains("\"set\":{\"view\":null},\"from\":{\"view\":null}") })
     // A copy of it would have nobody on it, and so none is offered.
@@ -45,7 +45,7 @@ test "a list takes its people from a view, and is not taken for one that is pick
     copies.press("More")
     assert !copies.shows("Make a copy")
     let other = lists_trial("/lists/$K", "null", "\"$K\"")
-    other.press("A view that you cannot see")
+    other.press("A view closed to you")
     other.press("Umeå")
     assert other.sent.any({ one => one.contains("\"set\":{\"view\":\"$C\"},\"from\":{\"view\":null}") })
 }
@@ -63,7 +63,7 @@ test "a copy has the same people in one call, and one can write to a list with o
 test "everybody that a list of people shows is put on a mailing list, and nobody that it does not show" {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
     let p = web.trial(site, "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\"},{\"id\":\"$B\",\"name\":\"Olle Myr\"},{\"id\":\"$C\",\"name\":\"Nora Ek\"}]"), ("list", "[{\"id\":\"$K\",\"name\":\"Breakfast\"}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
     p.types("Search", "nora")
     p.press("Add all 2 to a mailing list")
@@ -76,7 +76,7 @@ test "everybody that a list of people shows is put on a mailing list, and nobody
 test "those who are picked are put on a new list where one is picked, in one call" {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
     let p = web.trial(site, "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\"},{\"id\":\"$B\",\"name\":\"Olle Myr\"}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
     p.press("Add all 2 to a mailing list")
     p.types("Add all 2 to a mailing list", "Breakfast")
@@ -89,20 +89,20 @@ test "those who are picked are put on a new list where one is picked, in one cal
 test "whoever has kept no list of people yet is told so where one would be picked, and led there" {
     let p = lists_trial("/lists/$K")
     p.press("Picked by hand")
-    assert p.shows("Umeå") && p.shows("Make another one from People")
+    assert p.shows("Umeå") && p.shows("Create another view")
     let none = lists_trial("/lists/$K")
     none.becomes("view", "[]")
     none.settles()
     none.press("Picked by hand")
-    assert none.shows("No list of people is kept yet. Make one")
-    none.press("No list of people is kept yet. Make one")
-    assert none.address() == "/people" && none.shows("Search or filter, and then press Keep this list.")
+    assert none.shows("Create a view")
+    none.press("Create a view")
+    assert none.address() == "/people" && none.shows("Search or filter, and then press Save list.")
 }
 
 test "nobody is offered to put more people on a mailing list than a mailing can go to" {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")},${field("title", "Title", "text")},${field("since", "Since", "date")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]},{\"name\":\"view\",\"words\":\"Views\",\"single\":\"View\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
     for (count, offers) in [(2_000u64, true), (2_001, false)] {
         let p = web.trial(site.clone(), "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"title\":\"Driver\"}]"), ("list", "[{\"id\":\"$K\",\"name\":\"Breakfast\"}]")], kinds: kinds.clone(), says: [("total", "{\"groups\":[{\"count\":$count}],\"rests\":[]}")])
         assert p.shows("Nora Nykund") && p.has_attr("aria-label", "Add all 1 to a mailing list") == offers
@@ -118,13 +118,14 @@ test "each reason is said that somebody is left out for, and one is taken off a 
     let p = lists_trial("/lists/$K")
     p.answers.insert("audience", "{\"name\":\"Customers\",\"people\":[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"business\":\"private\"},{\"id\":\"$B\",\"name\":\"Olle Myr\",\"newsletter\":\"blocked\",\"business\":\"blocked\"}],\"rests\":[\"listed\"]}")
     p.becomes("listed", "[{\"id\":\"$C\",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"}}]")
-    assert in_order(p, ["Nora Nykund", "No mailing to business contacts: a private address", "Olle Myr", "Stopped by a colleague"]) && p.reads().split("No mailing to business contacts").len() == 2
+    // Whoever is reached by one of the two has no reason beside them: the bars say how many, and the mailing who.
+    assert in_order(p, ["Newsletter", "1", "1", "Business", "0", "2", "Nora Nykund", "Olle Myr", "Stopped by a colleague"]) && !p.shows("Private address")
     let full = lists_trial("/lists/$K", "null", "", true)
     // The server says no to the whole question, as it does for more than 2,000.
     full.closed.push("audience")
     full.settles()
-    assert full.shows("It is gone, or closed to you.") && !full.shows("A newsletter reaches")
-    full.press("Take Nora Nykund off the list")
+    assert full.shows("It is gone, or closed to you.") && !full.shows("Business")
+    full.press("Remove Nora Nykund")
     assert full.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"$C\"") && one.contains("\"trash\":true") })
     // Those who were picked before the list went by a view are not said to be on it.
     for (view, follows) in [("null", "\"$K\""), ("{\"id\":\"$C\",\"name\":\"Umeå\"}", "\"$K\"")] {
@@ -132,5 +133,36 @@ test "each reason is said that somebody is left out for, and one is taken off a 
         by_view.closed.push("audience")
         by_view.settles()
         assert by_view.shows("It is gone, or closed to you.") && !by_view.shows("Nora Nykund")
+    }
+}
+
+test "mailings are stopped to those who are picked, people and companies alike, and one press takes it back" {
+    for (kind, address, said) in [("person", "/people?view=all", "2 people get no more mailings."), ("company", "/company?view=all", "2 companies get no more mailings.")] {
+        let kinds = "[{\"name\":\"$kind\",\"words\":\"All\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("blocked_at", "Mailings blocked", "time")},${field("blocked_why", "Reason", "text")},${field("address", "What the address has said", "link", ",\"links\":\"address\"")}]}]"
+        let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
+        let p = web.trial(site, address, [("$kind", "[{\"id\":\"$A\",\"name\":\"North\",\"blocked_at\":null},{\"id\":\"$B\",\"name\":\"South\",\"blocked_at\":null},{\"id\":\"$C\",\"name\":\"West\",\"blocked_at\":\"2026-11-02T09:00:00Z\",\"blocked_why\":\"Never again\"}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}"), ("company.beneath", "{\"count\":3,\"rests\":[\"company\"]}")])
+        p.hits("Mod+a")
+        p.press("Stop mailings")
+        p.settles()
+        // For companies it is said how many below them go along.
+        if kind == "company" {
+            assert p.shows("Stop mailings to 2 companies and 3 below them?")
+            p.types("Reason", "Asked by phone")
+            press_last(mut p, "Stop mailings")
+        } else {
+            p.types("Stop mailings", "Asked by phone")
+            p.press("Save")
+        }
+        let sent = p.last()
+        p.settles()
+        assert p.shows(said) && p.shows("Undo")
+        assert sent.contains("\"kind\":\"$kind\",\"id\":\"$A\"") && sent.contains(B) && sent.contains("\"blocked_at\":\"2026-12-27T") && sent.contains("Asked by phone")
+        // One that is stopped already keeps its day and its reason, also when a colleague was first a moment ago.
+        assert !sent.contains(C) && sent.contains("\"from\":{\"blocked_at\":null}")
+        // The number by which the server knows an address says nothing to anybody.
+        assert !p.shows("What the address has said")
+        p.becomes(kind, "[{\"id\":\"$C\",\"name\":\"West\",\"blocked_at\":\"2026-11-02T09:00:00Z\"}]")
+        p.hits("Mod+a")
+        assert p.shows("1 picked") && !p.shows("Stop mailings")
     }
 }

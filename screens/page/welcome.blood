@@ -18,6 +18,8 @@ struct Entered_ { back: str = "/" }
 @derive(std.Json)
 struct Refused_ { sentence: str = "Scope cannot be reached. Try again." }
 fn why_of(text: str) -> str { (std.json.decode<Refused_>(text) catch { std.json.Bad { .. } => Refused_ {} }).sentence }
+/// The same for an answer that can also be a no by itself, and "" when it is a yes.
+fn why_not(status: u64, text: str) -> str { if status != 200 { why_of(text) } else { (std.json.decode<scope.signin.Checked>(text) catch { std.json.Bad { .. } => scope.signin.Checked { sorry: .None } }).sorry ?? "" } }
 
 impl web.Page<WelcomeAt, WelcomeSaid> for Welcome {
     fn asks(mut s: Self, at: WelcomeAt, mut d: web.Data) {
@@ -96,7 +98,7 @@ fn asks_code(mut v: web.View, s: Welcome) {
     code_field(mut v, s)
     v.el("div", part.DOOR_MORE, []) { v =>
         if s.lost { part.button(mut v, t"I have my phone", web.say(WelcomeSaid.Phone), kind: .Bare) } else { part.button(mut v, t"Lost your phone?", web.say(WelcomeSaid.Lost), kind: .Bare) }
-        v.el("a", part.BUTTON, [.Is("bare"), .To("/auth/google")]) { v => v.say(t"Choose another account") }
+        v.el("a", part.BUTTON, [.Is("bare"), .To("/auth/google")]) { v => v.say(t"Switch account") }
     }
 }
 fn code_field(mut v: web.View, s: Welcome) {
@@ -112,7 +114,7 @@ fn code_field(mut v: web.View, s: Welcome) {
     if s.lost || s.waits { part.button(mut v, t"Continue", web.say(WelcomeSaid.Send), kind: .Main, waits: s.waits, off: s.code.trim().is_empty()) }
 }
 fn enrols(mut v: web.View, s: Welcome) {
-    v.el("h1", part.DOOR_NAME, []) { v => v.say(t"Set up two-factor authentication") }
+    v.el("h1", part.DOOR_NAME, []) { v => v.say(t"Set up 2FA") }
     if s.new is .Some(it) { part.for_phone(mut v, it.link, it.secret); code_field(mut v, s) } else if s.sorry.is_empty() { part.waits(mut v) } else { part.sorry(mut v, s.sorry) }
     // The square holds for a quarter of an hour, and it can take longer to get an app.
     if !s.sorry.is_empty() {

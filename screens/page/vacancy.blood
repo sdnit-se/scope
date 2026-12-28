@@ -1,3 +1,4 @@
+/// The page of a job: who has applied, by how far they have come.
 /// When a job is opened, the applications that already belong to it are the first thing to read.
 namespace page
 
@@ -24,9 +25,11 @@ fn Open.move_applicant(s: Open, id: scope.Id, was: str, drop: str, mut d: web.Da
 }
 
 const BY_STAGE: web.Look = web.look("by-stage", [.Stack(.None), .Keep])
-const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Row), .Keep, .Is("empty", [.Ink(.Faint), .Type(.Small), .LowAtLeast(.Button)])])
-const APPLICANT_ROW: web.Look = web.look("applicant-row", [.Row(.S2), .LowAtLeast(.Row), .Edge(.Bottom, .Line), .Hover([.Back(.Point)]), .Within([.Back(.Point)])])
-const APPLICANT: web.Look = web.look("applicant", [.Grow, .Row(.S4), .LowAtLeast(.Row)])
+const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Keep])
+const EMPTY_STAGES: web.Look = web.look("empty-stages", [.Row(.S5), .Scrolls, .Keep, .Pad(.S3, .None)])
+const EMPTY_STAGE: web.Look = web.look("empty-stage", [.Row(.None), .LowAtLeast(.Button), .Ink(.Faint), .Type(.Small), .Keep, .OnOneLine])
+const APPLICANT_ROW: web.Look = web.look("applicant-row", [.Row(.S2), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Edge(.Bottom, .Line), .Hover([.Back(.Point)]), .Within([.Back(.Point)])])
+const APPLICANT: web.Look = web.look("applicant", [.Grow, .Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)])])
 const APPLICANT_GRIP: web.Look = web.look("applicant-grip", [.Square(.Button), .Row(.None), .Centered, .Round(.Corner), .Hand, .StillUnderFinger, .NoMarking, .Ink(.Faint), .Hover([.Back(.Press)])])
 const WHEN_DUE: web.Look = web.look("when-due", [.Grid(.S4), .Keep, .Ink(.Soft), .Type(.Small)])
 const STAGE_WORDS: web.Look = web.look("stage-words", [.OneLine])
@@ -41,7 +44,7 @@ fn closed_here(side: Side) -> u64 {
 fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
     if side.rows.state() is .Waits { part.waits(mut v); return }
     if side.rows.state() is .Sorry(why) { part.sorry(mut v, why); return }
-    if side.rows.len() == 0 { part.empty(mut v, t"Nobody has applied yet."); return }
+    if side.rows.len() == 0 { part.empty(mut v, t"No applications yet"); return }
     let closed = w.side == "closed"
     if closed && closed_here(side) == 0 { part.empty(mut v, t"No closed applications."); return }
     let k = if v.kind("application") is .Some(it) { it.to_owned() } else { return }
@@ -62,15 +65,20 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
     }
     let wide = room_in(mut v, w) >= 450
     v.el("div", BY_STAGE, [.List("applicants")]) { v =>
+        // Stages with nobody in them that follow each other stand on one line. Somebody can be put into each of them there.
+        let empty: Vec<(str, str)> = []
         for key in keys {
             if closed && !ended(key) { continue }
             let rows = groups.lookup(key) ?? []
             let accepts = moves && stages.any({ c => c.value == key && c.retired != .Some(true) })
             if rows.is_empty() && !accepts { continue }
             let label = if stage is .Some(f) && !key.is_empty() { part.said(v.tongue, f, std.json.encode(key)) } else { v.tongue.says(t"Without a stage") }
+            if rows.is_empty() { empty.push((key.clone(), label)); continue }
+            empty_stages(mut v, empty)
+            empty = []
             v.el("section", BY_STAGE, [.Key("stage $key"), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
-                v.el("div", STAGE_HEAD, [.IsIf("empty", rows.is_empty())]) { v =>
-                    v.el("h3", web.PLAIN, []) { v => v.text(label) }
+                v.el("div", STAGE_HEAD, []) { v =>
+                    v.el("h3", web.PLAIN, []) { v => if stage is .Some(f) && !key.is_empty() { part.shows(mut v, f, std.json.encode(key)) } else { v.text(label) } }
                     v.el("span", part.FAINT, []) { v => v.say(t"${rows.len()}") }
                 }
                 for i in rows {
@@ -88,7 +96,15 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
                 }
             }
         }
+        empty_stages(mut v, empty)
     }
+}
+fn empty_stages(mut v: web.View, all: Vec<(str, str)>) {
+    if all.is_empty() { return }
+    // It scrolls sideways, by the keyboard too.
+    v.el("div", EMPTY_STAGES, [.Role("group"), .Label(t"Empty stages"), .Attr("tabindex", "0")]) { v => for one in all {
+        v.el("section", EMPTY_STAGE, [.Key("stage ${one.0}"), .Called(one.1.clone()), web.zone("applicants", one.0)]) { v => v.el("h3", web.PLAIN, []) { v => v.text(one.1) } }
+    } }
 }
 
 fn applicant_columns(mut v: web.View) {

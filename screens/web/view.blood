@@ -51,8 +51,6 @@ pub enum Set {
     /// The row with this number among `v.many`, and its key. Its look has `.Over(.Top)` and `.High(.Row)`. What the list around it hears of a press or a menu in it has the key for `TYPED`, and of
     /// the keyboard coming to it the number and the key.
     At(u64, str),
-    /// It stands so many pixels lower than its number says.
-    Lower(u64),
     /// The keyboard goes there when it comes, and all its text is marked, or with `Last` the caret stands after it.
     First, Last,
     /// A text of many lines that is written in where it stands. The browser puts letters in and asks before anything else, and either is said as JSON where `TYPED` stands. What is marked is
@@ -84,7 +82,7 @@ pub enum Track { Px(u64), Hug, Share(u64), Least(u64),
 }
 
 @derive(Copy, Eq, std.Json)
-pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Files, Near, Pick, Reach, Writes, Rest }
+pub enum Hears { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Files, Near, Pick, Reach, Writes, Rest }
 
 /// What somebody is at: records of a kind, where one of them opens on the page as it stands, with `TYPED` for its id, and where one goes when what is open is thrown away with them.
 pub struct About {
@@ -95,83 +93,10 @@ pub struct About {
     pub foot: bool = false,
 }
 
-pub struct Deed { pub node: u32, pub on: On_, pub keys: str = "", pub act: Act }
-
-/// What parts have for themselves. One that is not drawn any more loses it, unless it is `kept`, which has a name and stays in this browser.
-@derive(std.Json)
-pub struct Slot {
-    pub value: str, pub kept: str = "", pub turn: u64 = 0, pub stays: bool = false,
-    /// What a part has been told since it was drawn.
-    @std.Json(omit_empty) pub heard: Vec<str> = [],
-    /// What has been sent from it and are not known to have arrived, and why the last one came back.
-    @std.Json(omit_empty) pub sent: Vec<Sent> = [], @std.Json(omit_empty) pub sorry: str = "",
-    /// It goes along with a text and has begun anew, and this browser has not been told.
-    pub anew: bool = false,
-    @std.Json(omit_empty) pub elsewhere: Option<InTransit> = .None,
-    /// The name that it is kept by once Scope has said who is here, and what stood there first.
-    @std.Json(omit_empty) early: str = "", @std.Json(omit_empty) nothing: str = "",
-}
+pub struct Deed { pub node: u32, pub on: Hears, pub keys: str = "", pub act: Act }
 
 pub const SPARE: u64 = 2
 pub const SCROLLS: u64 = 14
-@derive(std.Json)
-pub struct Sent { pub check_after: i64 = 0, @std.Json(omit_empty) pub checked: Option<scope.Step> = .None, pub call: str, pub value: str, pub empty: str, pub along: bool = false }
-/// Other tabs must not offer a second Send while one is in progress.
-/// The text remains recoverable even if the tab that sent it goes away.
-@derive(std.Json)
-pub struct InTransit { pub check_after: i64 = 0, pub checking: str, pub step: scope.Step, draft: str }
-
-fn Slot.stored(s: Slot) -> str {
-    if s.elsewhere is .Some(it) { return std.json.encode(it) }
-    for one in s.sent { if one.checked is .Some(step) { return std.json.encode(InTransit { check_after: one.check_after, checking: one.call.clone(), step: step.clone(), draft: s.all() }) } }
-    s.all()
-}
-
-fn Slot.read(name: str, value: str) -> Slot {
-    if (name.starts_with("reply ") || name.starts_with("mail ")) && value.starts_with("{") && (try std.json.decode<InTransit>(value)).ok() is .Some(it) {
-        return Slot { kept: name.clone(), value: it.draft.clone(), elsewhere: .Some(it) }
-    }
-    Slot { kept: name.clone(), value: value.clone() }
-}
-
-pub fn View.sending<T>(v: View, draft: Own<T>) -> bool {
-    v.slots.get_view(draft.slot) is .Some(s) && (s.elsewhere.is_some() || s.sent.any({ sent => sent.checked.is_some() }))
-}
-
-pub fn View.elsewhere<T>(v: View, draft: Own<T>) -> Option<InTransit> {
-    let .Some(s) = v.slots.get_view(draft.slot) else { return .None }
-    s.elsewhere.clone()
-}
-
-/// Look up a committed write from a different tab, or one whose deadline
-/// has passed. An expired request can only retrieve or close that call.
-pub fn View.check_receipt(mut v: View, other: InTransit, committed: bool) {
-    if committed || other.check_after > 0 && v.tongue.now >= other.check_after { v.receipts.push(other.checking.clone()) }
-}
-
-/// All that lies in it, as it is kept in the browser: what was sent and may not have arrived comes before what is written now. Two texts stand under each other. Of what went along with one,
-/// such as a day, there is one, and what somebody has picked since goes first.
-pub fn Slot.all(s: Slot) -> str {
-    if s.sent.is_empty() { return s.value.clone() }
-    let last = s.sent[s.sent.len() - 1]
-    if last.along { return if s.value == last.empty { last.value.clone() } else { s.value.clone() } }
-    if last.value.starts_with("{") {
-        // A draft sent as a note may have another answer started in its
-        // place. Keep both texts, using the envelope of the new one.
-        if s.value == last.empty && s.sent.len() == 1 { return last.value.clone() }
-        let texts = [(std.json.decode<NoteText>(one.value) ?? NoteText {}).text.clone() for one in s.sent]
-        let current = std.json.decode<NoteText>(s.value) ?? NoteText {}
-        texts.push(current.text.clone())
-        let text = std.text.join([one.clone() for one in texts if !one.is_empty()], "\n\n")
-        return merged(std.json.encode(NoteText { text }), if s.value == last.empty { last.value } else { s.value })
-    }
-    let texts = [std.json.decode<str>(one.value) ?? "" for one in s.sent]
-    texts.push(std.json.decode<str>(s.value) ?? "")
-    std.json.encode(std.text.join([one.clone() for one in texts if !one.is_empty()], "\n\n"))
-}
-
-@derive(std.Json)
-struct NoteText { text: str = "" }
 
 /// How far something has been scrolled and how high it is.
 @derive(std.Json)
@@ -190,7 +115,7 @@ pub struct View {
     pub slots: Map<u64, Slot> = Map.new(),
     pub tongue: Tongue = Tongue {},
     /// What is open on the page, and the text that it was opened with.
-    pub open: str = "", pub open_text: str = "",
+    pub open: str = "", pub open_text: str = "", open_new: bool = false,
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
     pub offline: bool = false,
     pub first: scope.menu.First = scope.menu.First {},
@@ -214,7 +139,6 @@ pub struct View {
     /// Where it stands among the attributes whether there is a bar at the foot, until the page has said so.
     foot: Option<u64> = .None,
     pub gallery: Vec<str> = [],
-    /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600. With another size of everything it is that, to a whole pixel, as in the CSS.
     pub row: u64 = 36, pub touch: bool = false, pub pdf: bool = false, pub narrow: bool = false,
     /// What opens now comes from below on a phone, where a thumb is.
     pub sheet: bool = false,
@@ -247,8 +171,7 @@ pub struct View {
     /// The keyboard of a phone is up, which the browser says.
     pub typed_on: bool = false,
     pub spare: u64 = SPARE,
-    /// How much air there is in all between the rows that `many` draws next, such as over headings. Those below it say so with `.Lower`.
-    pub air: u64 = 0,
+    pub row_offsets: Vec<(u64, i64)> = [],
     /// In a test: whatever `.Is` says has to be in the look.
     pub strict: bool = false,
     /// While parts are shown and not used, none of them takes the keyboard.
@@ -265,65 +188,11 @@ fn nobody() -> scope.Me { scope.Me { member: .None, via: .None, roles: [], zone:
 /// Somebody writes on a phone, and its keyboard has taken half of the window.
 pub fn View.is_low(v: View) -> bool { v.narrow && v.typed_on }
 /// After `touch` or `wide` has become another.
-pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = ((if v.narrow { 60 } else if v.touch { 40 } else { 36i64 }) * v.tongue.likes.scale() + 50).to_u64() / 100 }
+pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = ((if v.narrow || v.touch { 40 } else { 36i64 }) * v.tongue.likes.scale() + 50).to_u64() / 100 }
 /// Whether they are in and nobody has given them a role that sees anything. Then no page asks for what is closed to them, and `site` says it.
 pub fn View.waits(v: View) -> bool { v.me.member.is_some() && v.me.roles.all({ one => one == "newcomer" }) }
 pub fn View.has(v: View, program: str) -> bool { v.programs.contains(program) }
 pub fn View.may_send(v: View) -> bool { v.mail_open }
-/// What becomes of something that this browser keeps when whoever is here signs out.
-pub enum Keeping {
-    /// Somebody has written it, and it is not sent. It goes with them, and that is said before.
-    Draft,
-    /// It belongs to a draft, such as the day of a note, and is nothing without it. It goes with them too.
-    Along,
-    /// How things look to one of them, or what they have seen. It stays.
-    Look,
-    /// The same for whoever sits here. It stays.
-    Everybodys,
-}
-/// All that is kept, by how its name begins. The longest that fits is meant. A test in which a page keeps something else falls, whether it does so by a slot or by `d.keep`.
-pub const KEPT: [(str, Keeping); 47] = [
-    ("form", .Draft), ("form given", .Draft),
-    ("note", .Draft), ("reply", .Draft), ("mail", .Draft), ("mailing", .Draft), ("arrange", .Draft), ("other mail", .Draft), ("text", .Draft), ("brand", .Draft), ("letter", .Draft), ("letters left", .Draft), ("visitor", .Draft), ("sender", .Draft), ("wrong", .Draft), ("invites", .Draft),
-    ("new kind", .Draft), ("new field", .Draft), ("new label", .Draft), ("choices", .Draft), ("dashboard", .Draft), ("chart", .Draft), ("block", .Draft),
-    ("day", .Along), ("how", .Along), ("invites role", .Along), ("new kind one", .Along), ("new label says", .Along), ("before chart", .Along), ("queued mail", .Along), ("source", .Along), ("type", .Along),
-    ("places", .Look), ("opens", .Look), ("folder", .Look), ("pause", .Look), ("import", .Look), ("read day", .Look), ("character keys", .Look),
-    ("look", .Everybodys), ("lately", .Everybodys), ("folded", .Everybodys), ("columns", .Everybodys), ("drafts claimed", .Everybodys), ("language", .Everybodys), ("panel", .Everybodys), ("likes", .Everybodys),
-]
-pub fn keeping(name: str) -> Option<Keeping> {
-    if name.ends_with(".columns") { return .Some(.Everybodys) }
-    let (bare, found, longest): (str, Option<Keeping>, u64) = (if name.starts_with(UNSAVED) { name[UNSAVED.len()..].clone() } else { name.clone() }, .None, 0)
-    for one in KEPT { if (bare == one.0 || bare.starts_with("${one.0} ")) && one.0.len() > longest { found = .Some(one.1); longest = one.0.len() } }
-    found
-}
-/// Whether whoever is here has begun something in this browser that is not sent, or a sheet is on its way. What others have begun here is theirs, and stays when this one goes.
-pub fn View.has_begun(v: View) -> bool {
-    let .Some(me) = v.me.member else { return false }
-    let found = v.imports
-    v.slots.for_each({ _id, s => if s.kept.ends_with(" $me") && keeping(s.kept) is .Some(.Draft) && !says_nothing((try std.json.decode<std.json.Value>(s.all())).ok() ?? .Null) { found = true } })
-    found
-}
-/// The names of what goes with them: all of their own but how things look. What no page knows any more goes too.
-pub fn View.goes_with(v: View, me: str) -> Vec<str> {
-    let out: Vec<str> = []
-    v.slots.for_each({ _id, s => if s.kept.ends_with(" $me") && !(keeping(s.kept) is .Some(.Look | .Everybodys)) { out.push(s.kept.clone()) } })
-    out
-}
-/// A form where nothing is filled in is no draft, whatever fields it has. Whom a letter goes to is filled in for them for as long as it `follows` the page, so that alone is none either. Whoever has
-/// changed that by hand, or added somebody who gets a copy, has begun.
-fn says_nothing(it: std.json.Value) -> bool {
-    if it.get_view("text").is_some() {
-        if it.get_view("follows") is .Some(.Bool { value }) && !value && it.get_view("to") is .Some(.Str { .. }) { return false }
-        for name in ["text", "subject", "files", "picked", "copies", "answers"] { if it.get_view(name) is .Some(one) && !says_nothing(one) { return false } }
-        return true
-    }
-    match it {
-        .Str { value } => value.trim().is_empty(),
-        .List { items } | .Object { values: items, .. } => { for i in 0..items.len() { if !says_nothing(items.get(i)) { return false } }; true },
-        .Bool { value } => !value,
-        _ => true,
-    }
-}
 pub fn View.kind(v: View, name: str) -> Option<view scope.Kind> { kind_of(v.kinds, name) }
 /// See `Data.bars`.
 pub fn View.bars(v: View, kind: str) -> bool { !kind.is_empty() && v.knows && v.kind(kind).is_none() }
@@ -332,72 +201,6 @@ pub fn View.why(v: View, id: str, field: str) -> Option<view Wrong> {
     for i in 0..v.wrong.len() { if v.wrong[i].id == id && v.wrong[i].field == field { return v.wrong.get_view(i) } }
     .None
 }
-/// A figure that would be wrong on the strength of the answer before it, even for
-/// a moment. A refusal or an unreadable answer is distinct from waiting for one.
-pub enum Answer<T> { Waits, Sorry(str), Here(T) }
-
-pub fn View.answer<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> Answer<T> {
-    let age = Age {}
-    match move v.refresh<I, T>(name, input, mut age) {
-        .Waits => .Waits, .Sorry(why) => .Sorry(why), .Here(value) => if age.updating || age.since > 0 { .Waits } else { .Here(value) },
-    }
-}
-
-/// Keep choices while the same question is asked again. Hide the old values
-/// while updating, or give their time if disconnected. When several answers
-/// make one figure they share an age and take the earliest time.
-/// Rows that a part asks for by itself, with what somebody has just changed in them, or nothing until they are there. A page has an `Asked` for that.
-pub fn View.rows<T: Row + std.Json>(mut v: View, ask: scope.Find) -> Option<Vec<T>> {
-    let text = step("find", ask)
-    uses(mut v.answers, text, v.hears_turn)
-    let .Some(k) = v.answers.get_view(text) else { return .None }
-    if k.version == 0 { return .None }
-    rows_now(k, v.pending, ask)
-}
-
-@derive(Copy)
-pub struct Age { pub updating: bool = false, pub since: i64 = 0 }
-pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I, mut age: Age) -> Answer<T> {
-    let ask = step(name, input)
-    uses(mut v.answers, ask, v.hears_turn)
-    let .Some(k) = v.answers.get_view(ask) else { return .Waits }
-    if !k.sorry.is_empty() && !(v.offline && k.sorry == AWAY) { return .Sorry(k.sorry.clone()) }
-    if k.version == 0 { return .Waits }
-    let reply = std.json.decode<T>(k.text) catch { bad => return .Sorry("The answer cannot be read: ${bad.format()}") }
-    if v.offline {
-        if age.since == 0 || age.since > k.came { age.since = k.came }
-    } else if k.old || k.flies { age.updating = true }
-    .Here(reply)
-}
-
-/// When what `looks` gives was asked for, by the count of what has happened here, so that who knows something newer can tell. And that count now.
-pub fn View.asked_at<I: std.Json>(v: View, name: str, input: I) -> u64 { if v.answers.get_view(step(name, input)) is .Some(k) { k.knows } else { 0 } }
-pub fn View.now_at(v: View) -> u64 { v.hears_turn }
-
-/// A part asks for itself, as a picker does for those that one can pick, and is drawn again when the answer comes. Until then it has the answer to what it asked before, and
-/// the first one is `true`. An answer that is only asked for anew stands meanwhile, or what somebody is about to press would come and go.
-pub fn View.looks<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (bool, Option<T>) { v.looks_at(step(name, input)) }
-/// The same for what an operation would do, which does nothing. It is asked while it is drawn, such as in a question that is open. Whoever opens that begins with `d.forgets_before`.
-/// It gives what the operation itself would answer, or the sentence with which it would refuse and what for. Until either is there, all are empty.
-pub fn View.looks_before<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (Option<T>, str, str) {
-    let ask = "$WOULD${step(name, input)}"
-    if v.looks_at<Before<T>>(ask).1 is .Some(it) { return (.Some(it.says), "", "") }
-    if v.answers.get_view(ask) is .Some(known) { (.None, known.sorry.clone(), known.sorry_for.clone()) } else { (.None, "", "") }
-}
-@derive(std.Json)
-struct Before<T> { says: T }
-priv fn View.looks_at<T: std.Json>(mut v: View, ask: str) -> (bool, Option<T>) {
-    let before = v.own("asked", ask.clone())
-    let now = looked<T>(mut v.answers, ask, v.hears_turn).1
-    if now is .Some(_) {
-        v.slots.insert(before.slot, Slot { value: std.json.encode(ask), turn: v.turn })
-        return (false, now)
-    }
-    (true, if before.now == ask { .None } else { looked<T>(mut v.answers, before.now, v.hears_turn).1 })
-}
-
-/// Whether nothing newer than this answer is asked for or known to be there. What one is about to say yes to is that, and not what stood there a moment ago.
-pub fn View.is_fresh<I: std.Json>(v: View, name: str, input: I) -> bool { v.answers.get_view(step(name, input)) is .Some(k) && k.version > 0 && !k.old && !k.flies }
 
 @overflow(wrap)
 priv fn mixed(seed: u64, text: str) -> u64 {
@@ -407,7 +210,7 @@ priv fn mixed(seed: u64, text: str) -> u64 {
 }
 
 /// The how manieth of its sort this is in what is being drawn.
-priv fn View.count(mut v: View, sort: u64) -> u64 {
+fn View.count(mut v: View, sort: u64) -> u64 {
     for i in 0..v.counts.len() {
         let k = v.counts.len() - 1 - i
         if v.counts[k].0 == 0 { break }
@@ -416,32 +219,6 @@ priv fn View.count(mut v: View, sort: u64) -> u64 {
     v.counts.push((sort, 0))
     0
 }
-
-/// Ask for a preview once the question has stood unchanged for a moment.
-/// Leaving the field's page drops the request. A write still needs a press.
-pub fn View.when_still(mut v: View, ask: Act) {
-    if ask.steps.len() == 1 && ask.steps[0] is .Say(what) { v.question = what.clone() }
-}
-
-/// Only a freshly drawn, identical letter can finish a press. If its
-/// review needs attention, leave the checked action for a second press.
-pub fn View.send_after(mut v: View, key: str, ask: Act, checked: Act, pending: bool, caution: bool, focus_on_warning: str = "") -> Act {
-    if !v.may_send() { return nothing() }
-    if v.offline { return tells(not_sent().key) }
-    if !v.pressed_for.is_empty() {
-        if v.pressed_for == key {
-            v.waiting_here = pending
-            if !pending && !caution { v.approved = checked.clone() }
-            if !pending && caution && !focus_on_warning.is_empty() { v.approved = focus(focus_on_warning).and(tells(not_sent().key)) }
-        }
-        return nothing()
-    }
-    if !pending { return checked.clone() }
-    Act { steps: [.AwaitPreview(key.clone())] }.and(ask.clone())
-}
-
-pub fn View.waiting_to_send(v: View) -> bool { v.waiting_here }
-fn not_sent() -> Words { t"Not sent. Your draft is still here." }
 
 pub fn View.begin(mut v: View) {
     v.waiting_here = false
@@ -461,7 +238,7 @@ pub fn View.begin(mut v: View) {
 }
 
 /// Has a style sheet with this look in it, once.
-priv fn View.dressed(mut v: View, look: Look) {
+pub fn View.dressed(mut v: View, look: Look) {
     if v.known.get_view(look.name) is .Some(size) {
         // Two looks have the same name.
         assert !v.strict || size == look.css.len()
@@ -521,9 +298,15 @@ fn View.into_over(mut v: View) -> bool {
 
 /// One with nothing in it, such as a field.
 pub fn View.leaf(mut v: View, tag: str, look: Look, move set: Vec<Set>) { let _ = v.opened(tag, look, set) }
+/// An element that only says something, and one that only holds a text as it is.
+pub fn View.says(mut v: View, tag: str, look: Look, words: Words) { v.el(tag, look, []) { v => v.say(words) } }
+pub fn View.texts(mut v: View, tag: str, look: Look, text: str) { v.el(tag, look, []) { v => v.text(text) } }
 
 /// Words of ours.
 pub fn View.say(mut v: View, words: Words) { v.text(v.tongue.says(words)) }
+
+/// What a field begins with. The letters that it was opened with count once: where it is drawn anew elsewhere, as when its record gets a page of its own, it has what was typed since.
+pub fn View.begins_with(mut v: View, text: str) -> str { if v.open_text.is_empty() || !text.ends_with(v.open_text) || std.mem.replace(mut v.open_new, false) { text.clone() } else { "" } }
 
 /// What stands in the database, as it is.
 pub fn View.text(mut v: View, text: str) {
@@ -581,7 +364,7 @@ priv fn word(mut words: str, one: str) {
     if !words.is_empty() { words.push(" ") }
     words.push(one)
 }
-priv fn View.hears(mut v: View, node: u32, on: On_, move act: Act, mut hears: str, said: str, keys: str = "") {
+priv fn View.hears(mut v: View, node: u32, on: Hears, move act: Act, mut hears: str, said: str, keys: str = "") {
     if act.is_nothing() && on != .Scroll { return }
     word(mut hears, said)
     v.deeds.push(Deed { node, on, keys: keys.clone(), act })
@@ -666,15 +449,14 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
                 match one {
                     .Px(n) => style.push("${n}px "), .Hug => style.push("max-content "), .Share(n) => style.push("minmax(0,${n}fr) "),
                     .Least(n) => style.push("minmax(${n}px,1fr) "),
-                    .Gains(n) => style.push("minmax(${n}px,.4fr) "),
+                    .Gains(n) => style.push("minmax(${n}px,.8fr) "),
                 }
             }
             style.push(";")
         },
-        .Lower(px) => { if px > 0 { style.push("margin-top:${px}px;") } },
         .Least(px) => style.push("min-width:${px}px;"),
         .At(i, key) => {
-            style.push("top:${i * v.row}px;height:${v.row}px;contain:strict;")
+            style.push("top:${v.row_top(i)}px;height:${v.row}px;contain:strict;")
             v.attr("data-at", "$i")
             v.attr("data-key", key)
             v.tree.nodes[node].reuses = true
@@ -705,159 +487,10 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
 
 fn is_of_writing(key: str) -> bool { key is "Mod+z" | "Mod+Shift+z" | "Mod+y" | "Mod+a" | "Mod+c" | "Mod+x" | "Mod+v" | "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Alt+ArrowUp" | "Alt+ArrowDown" | "Home" | "End" | "Delete" | "Backspace" | "Space" | "Letter" }
 
-/// A state of its own for the part that is being drawn. It is asked for inside the element that the part is.
-pub fn View.own<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
-    let sort = mixed(5, name) | 1
-    let nth = v.count(sort)
-    v.slot(both(v.tree.nodes[v.at].id, both(sort, nth)), "", first)
-}
-
-/// A draft belongs to whoever wrote it, across all of their tabs. Until
-/// Scope says who is here, no private slot can be read or written.
-priv fn View.storage(v: View, name: str) -> str {
-    let sort = keeping(name)
-    assert !v.strict || sort.is_some()
-    // Recent records have had their own member key since before drafts did.
-    if sort is .Some(.Everybodys) { return name.clone() }
-    let .Some(me) = v.me.member else { return "" }
-    "$name $me"
-}
-
-/// Check before reading the slot, since reading marks it drawn this turn.
-pub fn View.returning(v: View, name: str) -> bool {
-    let slot = mixed(7, v.storage(name))
-    let .Some(was) = v.slots.get_view(slot) else { return true }
-    was.turn == 0 || was.turn + 1 < v.turn
-}
-
-/// Whether the menu at the side is folded away here, so that only its signs show.
-pub fn View.is_folded(v: View) -> bool { if v.slots.get_view(mixed(7, "folded")) is .Some(s) { s.value == "true" } else { false } }
-
-pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
-    let key = v.storage(name)
-    if key.is_empty() {
-        let nothing = std.json.encode(first)
-        let own = v.slot(mixed(11, name), "", first)
-        if v.slots.lookup(own.slot) is .Some(s) && s.early.is_empty() { s.early = name.clone(); s.nothing = nothing; v.slots.insert(own.slot, s) }
-        return own
-    }
-    v.slot(mixed(7, key), key, first)
-}
-/// Who is here is known now. What they wrote before that is theirs, also when they have gone on to another page since.
-fn View.claims(mut v: View) {
-    let all: Vec<u64> = []
-    v.slots.for_each({ id, s => if !s.early.is_empty() { all.push(id) } })
-    for id in all {
-        let .Some(was) = v.slots.remove(id) else { continue }
-        let key = v.storage(was.early)
-        if was.value == was.nothing && was.sent.is_empty() || key.is_empty() { continue }
-        let slot = mixed(7, key)
-        // Of two texts none is lost: the one that was kept stands first.
-        let value = was.value.clone()
-        if v.slots.get_view(slot) is .Some(there) && there.value != was.nothing && there.value != was.value {
-            if (try std.json.decode<str>(there.value)).ok() is .Some(a) && (try std.json.decode<str>(was.value)).ok() is .Some(b) { if !a.is_empty() { value = std.json.encode("$a\n\n$b") } } else { continue }
-        }
-        v.slots.insert(slot, Slot { value, kept: key.clone(), early: "", ..was })
-        v.changed.push(slot)
-    }
-}
-
-/// Whether this part is drawn for the first time, and not again. What is written then is written once: two tabs that write the same thing whenever they are drawn would wake each other for ever.
-pub fn View.is_new(mut v: View, name: str) -> bool {
-    let own = v.own(name, false)
-    if own.now { return false }
-    v.slots.insert(own.slot, Slot { value: "true", turn: v.turn })
-    true
-}
-/// Puts something in what is kept by this name, while the page is drawn. Say it once, with `is_new`.
-pub fn View.keeps<T: std.Json>(mut v: View, name: str, value: T) {
-    let key = v.storage(name)
-    if key.is_empty() { return }
-    let slot = mixed(7, key)
-    let was = v.slots.lookup(slot) ?? Slot { value: "", kept: key.clone() }
-    v.slots.insert(slot, Slot { value: std.json.encode(value), turn: v.turn, ..was })
-    v.changed.push(slot)
-}
-
-/// One that goes along with a text that somebody writes, such as the day of a note: `v.along("day ..", draft, "")`. It stays for as long as there is a text, and begins anew when somebody comes to
-/// where none is.
-pub fn View.along<T: std.Json>(mut v: View, name: str, draft: Own<str>, move first: T) -> Own<T> {
-    let (slot, empty) = (mixed(7, v.storage(name)), draft.now.trim().is_empty())
-    if v.slots.lookup(slot) is .Some(was) {
-        if empty && (was.turn == 0 || was.turn + 1 < v.turn) {
-            // It is kept from the first letter on. Before that somebody may have picked another in another tab, which is theirs.
-            was.value = std.json.encode(first)
-            was.anew = true
-            v.slots.insert(slot, was)
-        } else if !empty && was.anew {
-            was.anew = false
-            v.slots.insert(slot, was)
-            v.changed.push(slot)
-        }
-    }
-    v.kept(name, first)
-}
-
-/// The state of a part that has an `on`. What it was told since it was drawn last happens now.
-pub fn View.part<T: On<M> + std.Json, M: std.Json>(mut v: View, name: str, kept: bool, move first: T) -> Own<T> {
-    let own = if kept { v.kept(name, first) } else { v.own(name, first) }
-    v.heard<T, M>(own)
-}
-/// A part that is the same wherever it is asked for by this name, and goes on while it is not drawn, such as a text that is on its way to the server. It lasts as long as the page is open, and is
-/// another one for each who signs in here.
-pub fn View.stays<T: On<M> + std.Json, M: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
-    let own = v.slot(mixed(8, v.storage(name)), "", first)
-    if v.slots.lookup(own.slot) is .Some(s) { v.slots.insert(own.slot, Slot { stays: true, ..s }) }
-    v.heard<T, M>(own)
-}
-/// What that has for itself, if it has been asked for, and whether the page has it: it is drawn now, or was when the page was drawn last.
-pub fn View.stayed<T: std.Json>(v: View, name: str) -> Option<(T, bool)> {
-    let s = v.slots.lookup(mixed(8, v.storage(name)))?
-    .Some(((try std.json.decode<T>(s.value)).ok()?, s.turn + 1 >= v.turn))
-}
-/// The names of what this browser keeps for whoever is signed in that begin so, but for those with nothing in them.
-pub fn View.all_kept(v: View, begins: str) -> Vec<str> {
-    let .Some(me) = v.me.member else { return [] }
-    let (out, mine): (Vec<str>, str) = ([], " $me")
-    v.slots.for_each({ _id, s => if s.kept.starts_with(begins) && s.kept.ends_with(mine) && !(s.value is "" | "\"\"") { out.push(s.kept[..s.kept.len() - mine.len()].clone()) } })
-    out
-}
-/// An id for something that a part sends itself, such as a call.
-pub fn View.fresh(mut v: View) -> str { "${v.dice.throws()}" }
-priv fn View.heard<T: On<M> + std.Json, M: std.Json>(mut v: View, move own: Own<T>) -> Own<T> {
-    let .Some(slot) = v.slots.lookup(own.slot) else { return own }
-    if slot.heard.is_empty() { return own }
-    for what in slot.heard { if (try std.json.decode<M>(what)).ok() is .Some(said) { own.now.on(said) } }
-    let value = std.json.encode(own.now)
-    v.slots.insert(own.slot, Slot { value, heard: [], ..slot.clone() })
-    if !slot.kept.is_empty() { v.changed.push(own.slot) }
-    own
-}
-
 /// Draws all of it again then, if nothing else does before, since something of a part hangs on the time.
 pub fn View.wakes(mut v: View, at: i64) { v.wake = std.num.min(v.wake, at) }
 /// What a part wants done because of what it has heard, such as a text that is to be saved now. It is done once all is drawn.
 pub fn View.then(mut v: View, act: Act) { v.wants.push(act.clone()) }
-/// What a part has for itself becomes this while it is drawn, as when it goes by something that has come meanwhile.
-pub fn View.becomes<T: std.Json>(mut v: View, own: Own<T>, value: T) {
-    let .Some(s) = v.slots.lookup(own.slot) else { return }
-    s.value = std.json.encode(value)
-    let kept = !s.kept.is_empty()
-    v.slots.insert(own.slot, s)
-    if kept { v.changed.push(own.slot) }
-}
-
-priv fn View.slot<T: std.Json>(mut v: View, slot: u64, kept: str, move first: T) -> Own<T> {
-    let turn = v.turn
-    if v.slots.get_view(slot) is .Some(known) {
-        let (now, sorry) = ((try std.json.decode<T>(known.value)).ok(), known.sorry.clone())
-        let same = Slot { kept: kept.clone(), turn, ..known.to_owned() }
-        v.slots.insert(slot, same)
-        return Own { now: now ?? first, slot, sorry }
-    }
-    v.slots.insert(slot, Slot { value: std.json.encode(first), kept: kept.clone(), turn })
-    Own { now: first, slot }
-}
 
 /// Which rows are to be drawn: those that can be seen, and some on either side so that whoever scrolls sees no hole.
 pub fn seen_rows(s: Scrolled, count: u64, row: u64, spare: u64) -> (u64, u64) {
@@ -866,17 +499,42 @@ pub fn seen_rows(s: Scrolled, count: u64, row: u64, spare: u64) -> (u64, u64) {
     (std.num.min(from, if count > high { count - high } else { 0 }), std.num.min(count, top + high + spare))
 }
 
-/// Many rows of one height in an element that has `.Scroll`. Only those that are seen are drawn, and `also`, such as where the keyboard is. Each sets `.At(i)` on itself.
+pub fn View.row_top(v: View, i: u64) -> u64 {
+    let (lo, hi) = (0u64, v.row_offsets.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if v.row_offsets[mid].0 <= i { lo = mid + 1 } else { hi = mid }
+    }
+    let shift = if lo == 0 { 0i64 } else { v.row_offsets[lo - 1].1 }
+    ((i * v.row).to_i64() + shift).to_u64()
+}
+
+fn View.row_at(v: View, count: u64, px: f64) -> u64 {
+    let (lo, hi) = (0u64, count)
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if v.row_top(mid).to_f64() <= px { lo = mid } else { hi = mid - 1 }
+    }
+    lo
+}
+
+fn View.window(v: View, s: Scrolled, count: u64) -> (u64, u64) {
+    if v.row_offsets.is_empty() { return seen_rows(s, count, v.row, v.spare) }
+    let top = std.num.min(s.top, std.num.max(0.0, v.row_top(count).to_f64() - s.high))
+    let first = v.row_at(count, top)
+    let last = v.row_at(count, top + s.high)
+    (if first > v.spare { first - v.spare } else { 0 }, std.num.min(count, last + 1 + v.spare))
+}
+
 @inline
 pub fn View.many(mut v: View, count: u64, also: Option<u64>, row: (mut View, u64) -> ()) {
-    // With air between them, a row stands up to that much lower than its number says, so some more are drawn before the first.
-    let air = std.mem.take(mut v.air)
-    let (from, to) = seen_rows(v.scrolled(), count, v.row, v.spare + (air + v.row - 1) / v.row)
+    let (from, to) = v.window(v.scrolled(), count)
     let rows: Vec<u64> = []
     if also is .Some(i) && i < from { rows.push(i) }
     for i in from..to { rows.push(i) }
     if also is .Some(i) && i >= to && i < count { rows.push(i) }
-    v.el("div", MANY, [.Attr("style", "height:${count * v.row + air}px"), .Attr("data-window", "${if from == 0 { 0 } else { from * v.row + air }} ${to * v.row}"), .Role("presentation")]) { v => for i in rows { row(mut v, i) } }
+    v.el("div", MANY, [.Attr("data-rows", "$count"), .Attr("style", "height:${v.row_top(count)}px"), .Attr("data-window", "${v.row_top(from)} ${v.row_top(to)}"), .Role("presentation")]) { v => for i in rows { row(mut v, i) } }
+    v.row_offsets.clear()
 }
 const MANY: Look = look("many", [.Holds])
 
