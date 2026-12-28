@@ -343,6 +343,8 @@ test "what is picked in a list is made a favorite from the line too, by its old 
         for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
         looks_for(mut p, words)
         assert in_order(p, ["2 picked", "Favorite"])
+        // Whole records, since other things that are done with several look at more than the name.
+        assert p.sent.any({ one => one.contains("\"do\":\"find\",\"with\":{\"kind\":\"company\",\"where\":{\"field\":\"id\",\"is\":[\"$A\",\"$B\"]}") })
     }
 }
 
@@ -493,4 +495,51 @@ test "to write a note on what is open leads to where one writes, whatever part o
     p.keys("Search Scope", "Enter")
     p.settles()
     assert p.address() == "/customers/$B?view=all&full=yes"
+}
+
+test "on the page of keys I can turn off both single characters and sequences and use search to turn them on again" {
+    let p = a_line()
+    p.hits("?")
+    p.press("Character shortcuts")
+    p.press("Close")
+    let before = p.address()
+    p.hits("g>c")
+    p.hits("?")
+    p.hits("m")
+    assert p.app.v.open.is_empty() && p.address() == before
+    looks_for(mut p, "Keys")
+    p.keys("Search Scope", "Enter")
+    assert p.app.v.open == "keys"
+    p.press("Character shortcuts")
+    p.press("Close")
+    p.hits("g>p")
+    assert p.address() == "/people"
+}
+
+test "without single characters J and K lead nowhere, and Alt with an arrow leads on as before" {
+    for (kept, moves) in [("true", true), ("false", false)] {
+        let p = a_line("/customers?view=all", kept: [("character keys", kept)])
+        p.hits("j")
+        assert p.focus.starts_with("row ") == moves
+        let q = a_line("/customers/$A?view=all", kept: [("character keys", kept)])
+        q.settles()
+        let before = q.address()
+        for key in ["j", "k"] {
+            q.hits(key)
+            q.settles()
+            if !moves { assert q.address() == before }
+        }
+        q.hits("Alt+ArrowDown")
+        if q.address() == before { q.hits("Alt+ArrowUp") }
+        q.settles()
+        assert q.address() != before
+    }
+}
+
+test "a setting is found by the beginning of its name, also after the words that led to settings before" {
+    for words in ["Go to settings: prof", "Gå till inställningar: prof"] {
+        let p = a_line()
+        looks_for(mut p, words)
+        assert p.shows("Your profile")
+    }
 }

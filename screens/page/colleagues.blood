@@ -7,6 +7,8 @@ pub struct Staff {
     rights: web.Asked<RightHere> = web.Asked.none(), closed: web.Asked<ClosedField> = web.Asked.none(),
     /// Whether whoever sits here may see who has which role, and when somebody was here last.
     sees: bool = false, sees_ways: bool = false,
+    /// Whether the recovery code that was asked for last was made, or why not, and for whom that is.
+    recovered: bool = false, sorry: str = "", asks_for: str = "",
 }
 @derive(std.Json, web.Row)
 pub struct Holding { pub id: scope.Id, pub member: Option<web.Link>, pub role: Option<str> }
@@ -23,6 +25,8 @@ fn access(said: part.Access) -> web.Act { web.does(part.Do.Access { said: said.c
 /// Given by name beside the role that somebody has, and the one of whoever waits for a role.
 const BY_NAME: str = "confidential"
 const NEWCOMER: str = "newcomer"
+/// Whether one of these roles was given what has a name of its own, such as `second.recover`.
+fn Staff.may_do(s: Staff, roles: Vec<str>, what: str) -> bool { s.roles.now is .Some(all) && all.roles.any({ one => roles.contains(one.name) && (one.all || one.does.contains(what)) }) }
 fn Staff.role_of(s: Staff, member: str) -> str {
     for i in 0..s.holds.len() { let one = s.holds.row(i); if one.member is .Some(who) && "${who.id}" == member && !(web.or_empty(one.role) is "confidential" | "newcomer") { return web.or_empty(one.role) } }
     ""
@@ -63,7 +67,7 @@ fn staff_lay(s: Staff, at: ListAt) -> Lay {
     }
     let (extra, usual, stands, heads): (Vec<part.Column>, Vec<str>, Map<str, Stand>, Vec<Head>) = ([], ["name"], Map.new(), [])
     if s.sees {
-        extra.push(part.Column { key: "role", words: t"Role", px: 120, sorts: false, still: true, spot: .Foot })
+        extra.push(part.Column { key: "role", words: t"Role", px: 120, sorts: false, still: true, spot: .Below })
         usual.push("role")
         if !(at.view == "left") {
             let waits: u64 = 0
@@ -89,6 +93,12 @@ impl web.Page<ListAt, ListSaid> for Staff {
             d.asks(mut s.roles, "roles", scope.Nothing {})
         }
         if at.kind != "roles" && s.sees_ways { d.find(mut s.used, scope.Find { kind: "pass", order: .Some(["-used_at"]), limit: .Some(1_000) }) }
+        // One colleague's code says nothing of the next one's.
+        if s.asks_for != at.open { s.asks_for = at.open.clone(); s.recovered = false; s.sorry = "" }
+        if d.hears("recovers ${at.open}") is .Some(it) {
+            s.sorry = if it.status != 200 { why_of(it.text) } else { (std.json.decode<scope.signin.Checked>(it.text) catch { std.json.Bad { .. } => scope.signin.Checked { sorry: .None } }).sorry ?? "" }
+            s.recovered = s.sorry.is_empty()
+        }
         let lay = staff_lay(s, at)
         s.list.asks(at, lay.clone(), mut d)
         // Who waits is known once the rows are there.
@@ -171,7 +181,7 @@ fn staffed(mut v: web.View, s: Staff, at: ListAt, lay: Lay) {
                 let may = r.raw != "{}" && (v.me.member == .Some(id) || part.may(v, "member change")) && part.may(v, "file make")
                 if may { part.picture(mut v, id, mark.is_some()) { v => part.face(mut v, "member", to, mark, true) } } else { part.face(mut v, "member", to, mark, true) }
             }
-            v.el("h1", part.STRONG, []) { v => v.text(if lay.kind == "role" { role_said(v.tongue, name) } else { name }) }
+            v.el("h1", part.TOP_NAME, []) { v => v.text(if lay.kind == "role" { role_said(v.tongue, name) } else { name }) }
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
@@ -198,6 +208,7 @@ fn colleague_open(mut v: web.View, s: Staff, r: web.Record, name: str) {
         }
         return
     }
+    lost_phone(mut v, s, r, who)
     section_of(mut v, t"If $who leaves") { v =>
         let (companies, deals, tasks) = (owned(mut v, "company", r.id), owned(mut v, "deal", r.id), owned(mut v, "task", r.id))
         v.el("p", part.PROSE, []) { v => v.say(t"Somebody takes over $companies [customer|customers], $deals [deal|deals], $tasks [task|tasks] and all else that is theirs. $who is signed out for good, and history keeps the name.") }
@@ -272,7 +283,7 @@ fn invitation_open(mut v: web.View, s: Staff, r: web.Record) {
 fn invites(mut v: web.View, s: Staff, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"Invite colleagues"), shuts) { v =>
         part.bar(mut v) { v =>
-            v.el("h1", part.STRONG, []) { v => v.say(t"Invite colleagues") }
+            v.el("h1", part.TOP_NAME, []) { v => v.say(t"Invite colleagues") }
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
         let draft = v.kept("invites", "")
@@ -318,7 +329,8 @@ fn role_open(mut v: web.View, s: Staff, r: web.Record, k: scope.Kind) {
     if role == BY_NAME { v.el("p", part.PROSE, []) { v => v.say(t"It is given to people by name, beside the role that they have.") } }
     let mine = [s.rights.row(i).to_owned() for i in 0..s.rights.len() if web.or_empty(s.rights.row(i).role) == role]
     if mine.any({ one => one.kind == .Some("*") }) { section_of(mut v, t"May see and do") { v => v.el("p", part.PROSE, []) { v => v.say(t"Everything. That cannot be changed, so that somebody always can.") } }; return }
-    part.stands(mut v, s.rights.state(), std.num.max(mine.len(), 1), t"Nothing yet.")
+    // Until it is known, nothing is said of what the role may.
+    if mine.is_empty() && !(s.rights.state() is .Here) { part.stands(mut v, s.rights.state(), 0, t"Nothing yet."); return }
     // What people work with comes first, and then what Scope needs besides.
     let kinds: Vec<(str, str)> = []
     for name in WORKED_WITH { if v.kind(name) is .Some(one) { kinds.push((name.clone(), one.words.clone())) } }
@@ -357,7 +369,7 @@ fn role_open(mut v: web.View, s: Staff, r: web.Record, k: scope.Kind) {
                 }
             }
         }
-        if !mine.is_empty() { part.button(mut v, if all { t"Only what it sees" } else { t"All kinds" }, open.set(!all), kind: .Bare, sign: if all { .Up } else { .Down }) }
+        if !mine.is_empty() { part.unfold(mut v, t"All kinds", t"Only what it sees", open) }
     }
     section_of(mut v, t"May have done") { v => for (words, names) in part.works() {
         let rows = [(one.clone(), right_for(mine, one)) for one in names.split(" ")]
@@ -369,10 +381,10 @@ fn role_open(mut v: web.View, s: Staff, r: web.Record, k: scope.Kind) {
             part.switch(mut v, words, on, access(.Rights { role: role.clone(), to: to.clone() }))
         }
     } }
-    section_of(mut v, t"Take the role away") { v =>
+    section_of(mut v, t"Remove the role") { v =>
         let n = who.len()
         v.el("p", part.PROSE, []) { v => if n == 0 { v.say(t"Nobody has it.") } else { v.say(t"$n [colleague has|colleagues have] it and see nothing until they are given another.") } }
-        if k.may.contains("trash") { part.bar(mut v) { v => part.button(mut v, t"Take it away", web.does(part.Do.Trash { kind: "role", ids: [r.id.clone()] }).and(web.go("/roles")), sign: .Trash, wrong: true) } }
+        if k.may.contains("trash") { part.bar(mut v) { v => part.button(mut v, t"Remove it", web.does(part.Do.Trash { kind: "role", ids: [r.id.clone()] }).and(web.go("/roles")), sign: .Trash, wrong: true) } }
     }
 }
 const WHOS_ALL: web.Look = web.look("whos-all", [.Row(.S5), .Wrap, .Keep])

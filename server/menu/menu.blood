@@ -40,3 +40,31 @@ priv const SORT: str = """
     CASE WHEN t.takes_away IS NOT NULL THEN 'hides' WHEN t.kind IS NOT NULL THEN 'kind'
       WHEN t.address IS NOT NULL THEN 'address' WHEN t.target IS NOT NULL THEN 'record' ELSE 'folder' END
     """
+
+/// Only the first menu and the usual columns depend on these. Saved choices and the list of all places stay available.
+@derive(Copy, std.Json, scope.Ts)
+pub struct First {
+    pub consulting: bool = true, pub hiring: bool = true,
+    pub alone: bool = false, pub no_customers: bool = false, pub classified: bool = false,
+}
+
+priv fn any_of(kind: str, skip: u64 = 0, trash: bool = false, fits: Option<scope.Where> = .None) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let found = scope.Records.find(scope.Find { kind: kind.clone(), fields: .Some([]), limit: .Some(1), skip: .Some(skip), trashed: trash, fits: fits.clone() })?
+    found.rows != "[]"
+}
+
+pub fn first(kinds: Vec<scope.Kind>, books: bool) -> First needs { scope.Records } fails { scope.Refusal } {
+    let has = [k.name.clone() for k in kinds]
+    // A recruiter can see how customers are classified even when assignments are closed.
+    let types = !has.contains("assignment") && kinds.any({ k => k.name == "company" && k.fields.any({ f => f.name == "customer" }) })
+    First {
+        classified: types && any_of("company", 0, false, .Some(scope.Where { field: .Some("customer"), empty: .Some(false) }))?,
+        consulting: has.contains("assignment") && (books || any_of("assignment")?),
+        hiring: has.contains("opening") && any_of("opening")? || has.contains("application") && any_of("application")?,
+        no_customers: has.contains("company") && !any_of("company")?,
+        // The invitation on Today does not come back when a colleague leaves.
+        alone: has.contains("holds") && has.contains("member") && !any_of("member", 1)? && !any_of("member", 0, true)?,
+    }
+}
+
+pub fn First.groups(f: First) -> bool { f.consulting || f.classified }

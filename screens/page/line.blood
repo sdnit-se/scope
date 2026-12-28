@@ -244,9 +244,9 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str,
         let (k, ids, leaves) = (it.to_owned(), v.about.ids.clone(), v.about.leaves.clone())
         let n = ids.len()
         let some = Section { head: t"$n picked" }
-        // The list knows them by their names, and here there are only their ids. A favorite wants the name as well.
+        // The list knows them, and here there are only their ids. All of each is asked for, since what may be done with them goes by what stands on them: nobody who is hired is turned down.
         let these = (try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() ?? .Null
-        let (_, got) = v.looks<scope.Find, Rows_>("find", scope.Find { kind: k.name.clone(), fields: .Some([k.label.clone()]), limit: .Some(ids.len()), fits: .Some(scope.Where { field: .Some("id"), equals: .Some(these) }) })
+        let (_, got) = v.looks<scope.Find, Rows_>("find", scope.Find { kind: k.name.clone(), limit: .Some(ids.len()), fits: .Some(scope.Where { field: .Some("id"), equals: .Some(these) }) })
         let rows: Vec<web.Record> = if got is .Some(all) { [r.clone() for r in all.rows if ids.contains(r.id)] } else { [] }
         for one in part.can(k, part.On { r: web.Record { id: ids[0].clone(), raw: "{}" }, ids, rows, opens: "", leaves }) { if fits_it(v, one.words, words, part.was_done(old, one.words)) is .Some(rank) { some.all.push(Offer { item: one.clone(), rank }) } }
         sections.push(some)
@@ -260,7 +260,7 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str,
     }
     let places = goes(mut v, words, old, address)
     // Whoever writes the whole name of a page of settings means that, as with any other place. All else that is set stands below what the server finds.
-    let set = settings_in(v, words, places, old)
+    let set = settings_in(v, part.gone_to(words), places, old)
     for one in set.all { if one.rank == 0 && one.about.is_empty() { places.all.push(one.clone()) } }
     set.all.retain({ one => one.rank != 0 || !one.about.is_empty() })
     // A company can itself be called Shared inbox. Its record stands after the place.
@@ -449,7 +449,7 @@ fn offer_drawn(mut v: web.View, one: Offer, sought: Vec<str>) {
     if one.item.to is .Some(to) && kind is "company" | "person" | "member" { part.face(mut v, kind, to, one.mark) } else { v.el("span", part.LEVEL, []) { v => part.sign(mut v, one.item.sign, same: one.item.bad) } }
     v.el("span", NAME, []) { v => marked(mut v, v.tongue.says(one.item.words), if one.item.to.is_some() { sought } else { [] }) }
     if !one.about.is_empty() { v.el("span", BESIDE, []) { v => marked(mut v, one.about, sought) } } else if one.item.says is .Some(why) && !v.narrow { v.el("span", BESIDE, []) { v => v.say(why) } }
-    if one.sort is .Some(sort) { v.el("span", SORT, []) { v => v.say(sort) } } else if !one.item.key.is_empty() && !v.touch { v.el("kbd", SORT, [.Aria("hidden", "true")]) { v => v.text(one.item.key) } }
+    if one.sort is .Some(sort) { v.el("span", SORT, []) { v => v.say(sort) } } else if !one.item.key.is_empty() && !v.touch && (v.character_keys || one.item.key.len() > 1) { v.el("kbd", SORT, [.Aria("hidden", "true")]) { v => v.text(one.item.key) } }
 }
 /// A text with the first place marked where one of the words stands. The two have as many letters, whatever these weigh.
 fn marked(mut v: web.View, text: str, sought: Vec<str>) {
@@ -482,6 +482,12 @@ fn keys(mut v: web.View) {
             part.button(mut v, t"Close", web.shuts(), kind: .Bare, sign: .Close, alone: true, name: "shuts keys")
         }
         v.el("div", KEYS, [.Attr("tabindex", "0"), .Role("group"), .Label(t"Keys")]) { v =>
+            v.el("div", KEY, []) { v =>
+                v.el("span", part.STRONG, []) { v => v.say(t"Character shortcuts") }
+                v.leaf("div", part.GAP, [])
+                part.character_switch(mut v)
+            }
+            if !v.character_keys { v.el("p", part.STRONG, []) { v => v.say(t"To come back, press Ctrl K and search for Keys.") } }
             v.el("h3", KEYS_HEAD, []) { v => v.say(t"Everywhere") }
             for (key, words) in part.keys_everywhere() { key_of(mut v, key, words, .None) }
             v.el("h3", KEYS_HEAD, []) { v => v.say(t"Go to") }

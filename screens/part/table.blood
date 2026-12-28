@@ -7,6 +7,8 @@ pub struct Column {
     pub leads: bool = false,
     /// It takes what the others leave, until somebody makes it as wide as they want. Numbers stand at the end.
     pub grows: bool = false, pub end: bool = false,
+    /// It gets some of that too, since a name in it would be cut beside one that has more than it needs.
+    pub gains: bool = false,
     /// Nothing in it can be come to, so the arrows pass it by.
     pub still: bool = false,
     /// What all of it comes to, below it.
@@ -50,12 +52,14 @@ pub fn arranged(columns: Vec<Column>, own: Columns, scale: i64 = 100) -> Vec<Col
     let out: Vec<Column> = []
     for name in own.order { for one in columns { if one.key == name { out.push(one.clone()) } } }
     for one in columns { if !own.order.contains(one.key) { out.push(one.clone()) } }
-    for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false } else { one.px = one.px * scale.to_u64() / 100 } }
+    for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false; one.gains = false } else { one.px = one.px * scale.to_u64() / 100 } }
     out
 }
 
 /// A heading over the row with this number, how many stand under it, and what puts somebody there.
 pub struct Group { pub sums: Vec<web.Pair> = [], pub at: u64, pub words: web.Words, pub count: u64, pub why: Option<web.Words> = .None,
+    /// How many of them are late.
+    pub late: u64 = 0,
     /// What is done with all that stand under it at once.
     pub does: Option<Item> = .None,
 }
@@ -70,7 +74,7 @@ pub struct Table {
     pub words: str,
     pub columns: Vec<Column>, pub count: u64, pub groups: Vec<Group> = [],
     /// How it stands with the answer that the rows are from, and what is said when there are none.
-    pub state: web.State, pub nothing: web.Words,
+    pub state: web.State, pub nothing: web.Words, pub start: Vec<Item> = [],
     /// `name` or `-name`, and where to go for another, with `TYPED` for that.
     pub sort: str, pub sorts: web.Act,
     pub chosen: Option<u64> = .None,
@@ -82,6 +86,8 @@ pub struct Table {
     pub room: Option<i64> = .None,
     /// Whether anything can be done with a row besides.
     pub menu: bool = false,
+    /// Each begins with a mark or a face, so that a second line on a phone stands under the name and not under that.
+    pub marked: bool = false,
     /// The keys of the rows that somebody has picked, what picks one more or lets it go, what picks all as far as there, and what lets go of all.
     pub picked: Vec<str> = [], pub picks: web.Act = web.Act {}, pub reaches: web.Act = web.Act {}, pub lets_go: web.Act = web.Act {},
 }
@@ -99,12 +105,13 @@ const LINE: web.Look = web.look("line", [
     // A name with a text below it, and two small things at the end.
     .Narrow([.Tall(.Half), .Pad(.S3, .S4)]),
 ])
-const CELL: web.Look = web.look("cell", [.Cell, .Is("end", [.AtEnd]), .Is("below", [.Spot(1, 2), .Ink(.Soft), .PadSide(.Left, .S7)]), .Is("corner", [.Spot(2, 1), .AtEnd, .Ink(.Soft), .Type(.Small)]), .Is("foot", [.Spot(2, 2), .AtEnd])])
+const CELL: web.Look = web.look("cell", [.Cell, .Is("end", [.AtEnd]), .Is("below", [.Spot(1, 2), .Ink(.Soft), .Roomy(.S1)]), .Is("under", [.PadSide(.Left, .S7)]), .Is("corner", [.Spot(2, 1), .AtEnd, .Ink(.Soft), .Type(.Small)]), .Is("foot", [.Spot(2, 2), .AtEnd])])
 const LEADS: web.Look = web.look("leads", [.Row(.S4), .Shrink, .Weight(.Firm)])
 const GROUP: web.Look = web.look("group", [.Over(.Top), .Grid(.S6), .High(.Row), .Pad(.None, .S4), .Is("labels", [.Row(.S5)]), .Is("phone", [.Stack(.None), .Along(.Middle), .Across(.Stretch)])])
 const GROUP_TITLE: web.Look = web.look("group-title", [.Row(.S4), .OneLine])
 const GROUP_NAME: web.Look = web.look("group-name", [.Weight(.Strong), .OneLine])
 const GROUP_SUM: web.Look = web.look("group-sum", [.OneLine])
+const GROUP_LATE: web.Look = web.look("group-late", [.Ink(.Late), .Weight(.Strong), .Type(.Small), .OneLine, .Keep])
 const GROUP_WHY: web.Look = web.look("group-why", [.Ink(.Soft), .Type(.Small), .OneLine])
 /// What one does most with a row, over its end. It is drawn for the row that is pointed at and for the one that has the keyboard, and not for all of them.
 /// Over the face of a row that somebody has picked.
@@ -145,8 +152,9 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
     for c in 0..columns.len() { let key: str = ""; for n in c + 1..columns.len() { if key.is_empty() && !columns[n].still { key = columns[n].key.clone() } }; next.push(key) }
     v.el("div", LIST, listens(v, of, hands, columns, ends, does)) { v =>
         v.el("div", BODY, [.Role("presentation"), .Tracks(tracks(v, columns)), .Least(if v.narrow { 0 } else { wide(columns) })]) { v =>
-            if v.narrow { sorted(mut v, of) } else if !columns.is_empty() { heads(mut v, of, own, columns) }
-            if of.count == 0 { v.el("div", web.PLAIN, [.Role("row")]) { v => v.el("div", web.PLAIN, [.Role("gridcell")]) { v => stands(mut v, of.state, 0, of.nothing) } } }
+            // The row of the headings is there before anybody knows which they are, so that nothing under it moves.
+            if v.narrow { sorted(mut v, of) } else { heads(mut v, of, own, columns) }
+            if of.count == 0 { v.el("div", web.PLAIN, [.Role("row")]) { v => v.el("div", web.PLAIN, [.Role("gridcell")]) { v => if of.state is .Here && !of.start.is_empty() { begin(mut v, of.nothing, of.start) } else { stands(mut v, of.state, 0, of.nothing) } } } }
             v.air = of.air() * (if of.groups.is_empty() { 0 } else { of.groups.len() - 1 })
             v.many(of.count + of.groups.len(), .Some(hands.now)) { v, at =>
                 match of.stands_at(at) {
@@ -249,7 +257,7 @@ fn line(of: Table, h: Hands, i: u64, at: u64, key: str) -> Vec<web.Set> {
     [.At(at, key.clone()), .Lower(of.lower(at)), .Role("row"), .Name("row $key"), .Aria("rowindex", "${at + 2}"), .Aria("selected", "${is_picked || is_chosen && of.picked.is_empty()}"), .IsIf("chosen", is_chosen), .IsIf("picked", is_picked), .Attr("tabindex", if at == h.now { "0" } else { "-1" })]
 }
 fn stands_in(of: Table, one: Column, narrow: bool, writes: bool) -> Vec<web.Set> {
-    [.Key(one.key.clone()), .Role("gridcell"), .IsIf("writes", writes), .IsIf("end", one.end && !narrow), if narrow { .IsIf(match one.spot { .Below => "below", .Corner => "corner", .Foot => "foot", _ => "end" }, one.spot is .Below | .Corner | .Foot) } else { .Rides { list: of.name.clone(), key: one.key.clone() } }]
+    [.Key(one.key.clone()), .Role("gridcell"), .IsIf("writes", writes), .IsIf("under", narrow && of.marked && one.spot == .Below), .IsIf("end", one.end && !narrow), if narrow { .IsIf(match one.spot { .Below => "below", .Corner => "corner", .Foot => "foot", _ => "end" }, one.spot is .Below | .Corner | .Foot) } else { .Rides { list: of.name.clone(), key: one.key.clone() } }]
 }
 /// The heading has the space up to the first sum. Where the columns are
 /// folded away, say what each sum is of instead.
@@ -261,6 +269,7 @@ fn group(mut v: web.View, g: Group, at: u64, lower: u64, columns: Vec<Column>, a
         v.el("div", GROUP_TITLE, [.Role("gridcell"), if labels { .None } else { .Attr("style", "grid-column:span $first") }]) { v =>
             v.el("h2", GROUP_NAME, []) { v => v.say(g.words) }
             v.el("span", FAINT, []) { v => v.say(t"${g.count}") }
+            if g.late > 0 { v.el("span", GROUP_LATE, []) { v => v.say(t"${g.late} late") } }
             if !below && g.why is .Some(why) { v.el("span", GROUP_WHY, []) { v => v.say(why) } }
             if g.does is .Some(it) { actions(mut v, "under ${g.words.key}", [it.clone()]) }
         }
@@ -268,7 +277,8 @@ fn group(mut v: web.View, g: Group, at: u64, lower: u64, columns: Vec<Column>, a
         if labels {
             // The phone has room for one more line. Give it to the first column with a sum.
             for c in all { for sum in g.sums { if c.key == sum.name && !sum.value.is_empty() {
-                v.el("span", GROUP_SUM, [.Role("gridcell")]) { v => v.text("${v.tongue.says(c.words)} ${sum.value}") }
+                let said = "${v.tongue.says(c.words)} ${sum.value}"
+                v.el("span", GROUP_SUM, [.Role("gridcell"), .Attr("title", said.clone())]) { v => v.text(said) }
                 if v.narrow { return }
             } } }
         } else {
@@ -298,7 +308,7 @@ fn dots(mut v: web.View, menu: web.Own<str>, id: str, items: Vec<Item>, quick: b
 
 fn tracks(v: web.View, columns: Vec<Column>) -> Vec<web.Track> {
     if v.narrow { return [.Share(1), .Hug] }
-    let out: Vec<web.Track> = [if one.grows { .Least(one.px) } else { .Px(one.px) } for one in columns]
+    let out: Vec<web.Track> = [if one.grows { .Least(one.px) } else if one.gains { .Gains(one.px) } else { .Px(one.px) } for one in columns]
     if !columns.any({ one => one.grows }) { out.push(.Share(1)) }
     out
 }

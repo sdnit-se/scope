@@ -214,6 +214,16 @@ test "a letter to business contacts says in its foot why they get it, as the one
     assert p.app.drawn.attrs.any({ one => one.name == "letter" && one.value.contains("\"business\":true") })
 }
 
+test "a letter counts as begun from the first change until Scope has it" {
+    let p = designer()
+    assert !p.app.v.has_begun()
+    p.types("Subject", "Something else")
+    assert p.app.v.has_begun()
+    p.waits(2_500)
+    p.settles()
+    assert !p.app.v.has_begun()
+}
+
 test "of what was on its way when the tab was closed the server is asked whether it arrived" {
     let kept = unsaved("January", body_of().replace("On call", "Written on the train"), "33333333-3333-4333-8333-333333333333")
     // It did, and somebody has changed the letter since.
@@ -382,4 +392,22 @@ test "a picture that comes while somebody writes takes nothing from under their 
     q.settles()
     q.waits(500)
     assert last_save(q).contains("cdcd") && (q.kept.lookup("unsaved letter pictures $DRAFT $ME") ?? "").is_empty()
+}
+
+test "a name that a colleague gives the letter while its design is changed is not written over without a word" {
+    for theirs in [false, true] {
+        let p = designer()
+        p.has.insert("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")
+        p.press("None")
+        p.settles()
+        let now = opened_as(7, body_of())
+        p.answers.insert("draft.open", if theirs { now.replace("January", "February") } else { now })
+        p.press("Winter")
+        p.types("Subject", "Mine")
+        p.waits(500)
+        p.settles()
+        p.waits(500)
+        assert p.shows("Somebody has saved this since you opened it") == theirs && last_save(p).is_empty() == theirs
+        assert p.holds("Subject") == "Mine"
+    }
 }

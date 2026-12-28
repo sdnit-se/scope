@@ -214,6 +214,20 @@ test "a value is written from where it stands, shows at once, and what was not t
     assert p.shows("\"Beta\" in \"Kiruna\"") && !p.shows("not \"Luleå\"")
 }
 
+test "a tab away hears every change, asks once on return and marks the old answer until the new one comes" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    let sent = p.sent.len()
+    p.happens(Happened { what: "hidden" })
+    for _ in 0..3u64 { p.happens(Happened { what: "said", text: "company" }) }
+    assert p.sent.len() == sent
+    p.happens(Happened { what: "seen" })
+    assert p.sent.len() == sent + 1 && p.shows("out of date")
+    p.happens(Happened { what: "seen" })
+    assert p.sent.len() == sent + 1 && p.shows("out of date")
+    p.settles()
+    assert p.sent.len() == sent + 1 && !p.shows("out of date")
+}
+
 test "a change waits for the same colleague to come back, and is not sent for another" {
     let p = trial(shops(), "/shops", [("company", two_shops())])
     p.leaves("Name of Alpha", "Changed")
@@ -428,17 +442,17 @@ struct Pad { text: str = "", call: str = "", says: str = "" }
 /// A page that saves what somebody writes by itself, a moment after they have stopped.
 impl Page<PadAt, str> for Pad {
     fn asks(mut s: Self, at: PadAt, mut d: Data) {
-        if s.text.is_empty() { s.text = d.kept("pad ${at.open}") }
+        if s.text.is_empty() { s.text = d.kept("letter ${at.open}") }
         if s.call.is_empty() { return }
         match d.fate(s.call) {
             .Goes => s.says = "goes", .Late => s.says = "late",
-            .Done => { s.call = ""; s.says = "done"; d.keep("pad ${at.open}", "") },
+            .Done => { s.call = ""; s.says = "done"; d.keep("letter ${at.open}", "") },
             .No { why, code } => { s.call = ""; s.says = "$code: $why" },
         }
     }
     fn on(mut s: Self, mut at: PadAt, what: str, mut d: Data) {
         s.text = what.clone()
-        d.keep("pad ${at.open}", what)
+        d.keep("letter ${at.open}", what)
         s.call = d.sends_own([scope.Step { name: "pad.save", input: std.json.encode(what) }], 400, s.call)
     }
     fn view(s: Self, _at: PadAt, mut v: View) {
@@ -454,11 +468,11 @@ test "what a page saves by itself goes once for letters that follow each other, 
     p.types("Pad", "a")
     p.waits(200)
     p.types("Pad", "ab")
-    assert saves_of(p) == 0 && (p.kept.lookup("unsaved pad a 00000000-0000-4000-8000-0000000000ff") ?? "") == "ab"
+    assert saves_of(p) == 0 && (p.kept.lookup("unsaved letter a 00000000-0000-4000-8000-0000000000ff") ?? "") == "ab"
     p.waits(500)
     assert saves_of(p) == 1 && p.shows("goes")
     p.settles()
-    assert p.shows("done") && (p.kept.lookup("unsaved pad a 00000000-0000-4000-8000-0000000000ff") ?? "").is_empty()
+    assert p.shows("done") && (p.kept.lookup("unsaved letter a 00000000-0000-4000-8000-0000000000ff") ?? "").is_empty()
     // It is no step for whoever takes back what they did last, and the page itself says why it was refused.
     p.hits("Mod+z")
     assert !p.sent.any({ one => one.contains("\"undo\"") })
@@ -471,8 +485,8 @@ test "what a page saves by itself goes once for letters that follow each other, 
 
 test "what a page keeps is there when the tab is opened again" {
     let all: Map<str, str> = Map.new()
-    all.insert("unsaved pad a 00000000-0000-4000-8000-0000000000ff", "from before")
-    all.insert("unsaved pad b 00000000-0000-4000-8000-0000000000ff", "another")
+    all.insert("unsaved letter a 00000000-0000-4000-8000-0000000000ff", "from before")
+    all.insert("unsaved letter b 00000000-0000-4000-8000-0000000000ff", "another")
     let p = pad(Begins { kept: all })
     assert p.holds("Pad") == "from before"
 }
@@ -501,17 +515,48 @@ impl Page<PadAt, str> for Drafts {
     fn asks(mut _s: Self, _at: PadAt, mut _d: Data) {}
     fn on(mut _s: Self, mut _at: PadAt, _what: str, mut _d: Data) {}
     fn view(_s: Self, _at: PadAt, mut v: View) {
-        let draft = v.kept("draft", "")
+        let draft = v.kept("wrong", "")
         v.leaf("input", PLAIN, [.Label(t"Draft"), .Value(draft.now.clone()), .Type(draft.set(TYPED))])
     }
 }
 fn drafts(kept: Map<str, str>) -> Trial { trial(Site { pages: [page<Drafts, PadAt, str>("drafts")], around }, "/drafts", [], begins: Begins { kept: kept.clone() }, waits: true) }
 
+test "each thing that this browser keeps is a draft that is warned of, goes along with one, or stays when somebody signs out" {
+    let me = "00000000-0000-4000-8000-0000000000ff"
+    for (name, sort) in KEPT { for key in ["$name x $me", "unsaved $name x $me"] {
+        let all: Map<str, str> = Map.new()
+        all.insert(key.clone(), "{\"text\":\"Half written\",\"to\":null}")
+        all.insert("$name x another", "\"A colleague's\"")
+        // Or what looks like a draft from before each had its owner would get one now.
+        all.insert("drafts claimed", "true")
+        let p = drafts(all)
+        p.settles()
+        assert p.app.v.has_begun() == (sort is .Draft)
+        let goes = p.app.v.goes_with(me)
+        assert goes.contains(key) == (sort is .Draft | .Along) && !goes.contains("$name x another")
+    } }
+    // A form where nothing has been written is nobody's draft.
+    let empty: Map<str, str> = Map.new()
+    empty.insert("reply x $me", "{\"text\":\"\",\"from\":null,\"files\":[],\"all\":false}")
+    empty.insert("mail x $me", "{\"text\":\"\",\"to\":\"kim@example.test\",\"began_for\":\"Kim\",\"plain\":true,\"follows\":true}")
+    let p = drafts(empty)
+    p.settles()
+    assert !p.app.v.has_begun()
+    // Whom it goes to was changed by hand, somebody gets a copy, or a file is with it.
+    for by_hand in ["\"to\":\"bo@example.test\",\"follows\":false", "\"to\":null,\"follows\":true,\"copies\":[\"bo@example.test\"]", "\"files\":[],\"picked\":[{\"id\":\"a\",\"name\":\"offer.pdf\",\"size\":3}]"] {
+        let one: Map<str, str> = Map.new()
+        one.insert("mail x $me", "{\"text\":\"\",\"subject\":\"\",$by_hand}")
+        let q = drafts(one)
+        q.settles()
+        assert q.app.v.has_begun()
+    }
+}
+
 test "what somebody writes before the server has said who they are is theirs, and takes nothing from what they wrote before" {
-    let whose = "draft 00000000-0000-4000-8000-0000000000ff"
+    let whose = "wrong 00000000-0000-4000-8000-0000000000ff"
     let p = drafts(Map.new())
     p.types("Draft", "Contracts")
-    assert !p.kept.contains("draft")
+    assert !p.kept.contains("wrong")
     p.settles()
     assert p.holds("Draft") == "Contracts" && (p.kept.lookup(whose) ?? "") == "\"Contracts\""
     let before: Map<str, str> = Map.new()
@@ -520,4 +565,21 @@ test "what somebody writes before the server has said who they are is theirs, an
     q.types("Draft", "C")
     q.settles()
     assert q.holds("Draft") == "A long one from yesterday"
+}
+
+test "whoever comes back to a tab that has signed out is asked for until there is an answer" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Changed")
+    let body = p.sent[p.sent.len() - 1].clone()
+    p.loses(401)
+    p.loses(401)
+    assert !p.shows("Beta")
+    p.happens(Happened { what: "seen" })
+    let asked = p.sent.len()
+    // The line is not there yet.
+    p.loses()
+    p.waits(5_000)
+    assert p.sent.len() == asked + 1
+    p.settles()
+    assert p.shows("Beta") && p.sent.any({ one => one == body })
 }

@@ -13,7 +13,11 @@ pub struct Known {
     /// When it was asked last, by the count of what has happened, and when the answer that stands here was, which knows of nothing that was done later. `came` is by the clock.
     pub asked: u64 = 0, pub knows: u64 = 0, pub came: i64 = 0,
     pub rests: Vec<str> = [],
+    /// What to ask next when the caller can put a partial answer together with this one.
+    @std.Json(omit_empty) pub next: str = "",
     pub old: bool = true, pub flies: bool = false, pub used: u64 = 0,
+    /// A page of an export is asked for even when the tab is hidden and the list already has an answer.
+    download: bool = false,
     /// Until when it has asked ahead of its turn.
     pub paid: i64 = 0,
 }
@@ -39,6 +43,8 @@ pub struct Flight {
     pub own: bool = false, pub slot: u64 = 0,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
+    /// What it answers is kept under this name, for `d.hears`.
+    pub name: str = "",
     /// The page that it was pressed on, when it counts only for as long as somebody is there, and for a minute at most.
     @std.Json(omit_empty) here: str = "", pressed: i64 = 0,
     /// It makes what the form of this name asks about, and leads there once it is made. See `Making`.
@@ -119,6 +125,12 @@ struct PreviewSeen { seen: str = "" }
 /// How a call of a page's own stands: on its way, not heard from for a while, done, or refused.
 pub enum Fate { Goes, Late, Done, No { why: str, code: str } }
 
+/// Something said to a door of the server that is not `/do`, where one need not be signed in, and what came back: a status of 0 is that nobody answered.
+@derive(std.Json)
+pub struct Knock { pub name: str, pub to: str, pub body: str }
+@derive(std.Json)
+pub struct Heard { pub name: str, pub status: u64, pub text: str }
+
 /// A value that was not taken, and why. It stands beside what the field holds until somebody has said what is to become of it.
 @derive(std.Json)
 pub struct Wrong { pub id: str, pub field: str, pub shown: str, pub sentence: str, pub moved: bool }
@@ -132,6 +144,8 @@ pub struct Exchange {
     pub returned: bool = false,
     pub other: Map<str, str> = Map.new(), pub local_files: Vec<Errand> = [],
     pub read: Option<Read> = .None, pub receipt: Option<Receipt> = .None,
+    /// What is said once the browser has copied what it was given.
+    copying: Option<Words> = .None,
 }
 impl std.Json for Exchange {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
@@ -147,6 +161,8 @@ pub struct Data {
     /// How whoever sits here wants dates and the like, for what is worked out before anything is drawn.
     pub likes: Likes = Likes {},
     asks_to_stay: bool = false,
+    /// How far Scope's clock is ahead of this browser's, in milliseconds, once an answer has said it.
+    pub scope_ahead: Option<i64> = .None,
     /// Where this program stands on the company’s site, for links that leave and come back.
     @std.Json(omit_empty) pub mount: str = "",
     pub now_here: Exchange = Exchange {},
@@ -159,6 +175,8 @@ pub struct Data {
     /// Whether they may send mail from here, which the server says.
     pub mail_open: bool = false,
     pub letters: Vec<str> = [],
+    /// Operations that they may have done, of those that a page asks about before it offers them, such as `sort.on`.
+    pub named: Vec<str> = [],
     /// `signed_out` is that the server has once said so, and `ended` that it said it again when it was asked who is here, or that somebody else is. Then nothing of what was here is shown any more.
     pub signed_out: bool = false, pub ended: bool = false, anew: bool = false, pub again: i64 = 0, pub newer: bool = false, pub away: bool = false, wonders: bool = false,
     pub notices: Vec<Notice> = [],
@@ -172,15 +190,21 @@ pub struct Data {
     @std.Json(omit_empty) pub pictures: Vec<Picturing> = [],
     /// What pages keep in this browser until the server has it, by name, and what of it has just become something else.
     @std.Json(omit_empty) pub unsaved: Vec<Pair> = [], @std.Json(omit_empty) pub keeps: Vec<Pair> = [],
+    @std.Json(omit_empty) pub knocks: Vec<Knock> = [], @std.Json(omit_empty) pub heard: Vec<Heard> = [],
+    /// Where the browser is to go outside of the screens, and the names of what it forgets there.
+    @std.Json(omit_empty) pub leaves: str = "", pub forgets: Option<Vec<str>> = .None,
     pub wrong: Vec<Wrong> = [], pub making: Making = Making {},
     /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
     @std.Json(omit_empty) pub kinds: Vec<scope.Kind> = [],
     /// Whether they have come. There may be none for somebody who has no role yet.
+    pub first: scope.menu.First = scope.menu.First {},
     pub knows: bool = false,
     pub turn: u64 = 0, pub now: i64 = 0, pub ahead: i64 = 0, pub zone: str = "",
     /// When something was refused, so that what showed it goes back.
     pub refused: u64 = 0,
     pub hidden: bool = false,
+    /// Old rows can still be on screen when the tab comes back.
+    checking_changes: bool = false,
     pub dice: Dice = Dice {},
     pub versions: u64 = 0,
     @std.Json(omit_empty) pub files: Vec<Sending> = [],
@@ -210,7 +234,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     let text = step("find", ask)
     if into.ask != text {
         let about = things(ask.fits)
-        if into.about != about { into.rows = [] }
+        if into.about != about { into.empties() }
         into.about = about
         into.ask = text.clone()
         into.version = 0
@@ -222,7 +246,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     into.sorry = k.sorry.clone()
     if k.version == 0 {
         // Nothing stands there that does not answer this.
-        if !k.sorry.is_empty() { into.rows = [] }
+        if !k.sorry.is_empty() { into.empties() }
         return
     }
     let since = into.turn
@@ -232,12 +256,12 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
             return
         } }
         into.rows = found.rows
-        into.touched = 0
+        into.stands = k.version * 1_000_000
         since = 0
     }
     for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.knows) {
         shows(p, mut into, ask)
-        into.touched = p.turn
+        into.stands = k.version * 1_000_000 + p.turn
     } }
     into.version = k.version
     into.turn = turn
@@ -292,7 +316,7 @@ pub fn Data.fresh_page(mut d: Data, ask: scope.Find, start: bool) -> Answer<Vec<
     let key = step("find", ask)
     uses(mut d.known, key, d.turn)
     if start {
-        let _ = d.known.modify(key, { mut k => { k.old = true; k.paid = 0; k.sorry = "" } })
+        let _ = d.known.modify(key, { mut k => { k.download = true; k.old = true; k.paid = 0; k.sorry = "" } })
         return .Waits
     }
     let .Some(k) = d.known.get_view(key) else { return .Waits }
@@ -344,6 +368,31 @@ pub fn Data.asks_before<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<
 pub fn Data.forgets_before<I: std.Json>(mut d: Data, name: str, input: I) { let _ = d.known.remove("$WOULD${step(name, input)}") }
 /// Asks an operation, and puts what it answers there when it comes.
 pub fn Data.asks<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, step(name, input)) }
+
+/// Keep a single question open. A page may ask for changes since a revision it has. Cache the whole answer again
+/// so that a page opened later can read it too. If the page lost its earlier answer, start over.
+pub fn Data.updates<T: std.Json + std.Storable>(mut d: Data, mut into: Learnt<T>, name: str, join: (Option<T>, T) -> Option<T>, revision: (T) -> u64) {
+    let ask = step(name, scope.Nothing {})
+    let version = answered(d.known, ask)
+    if version == 0 || version == into.version { d.learns(mut into, ask); return }
+    let before = std.mem.take(mut into.now)
+    d.learns(mut into, ask)
+    let .Some(reply) = std.mem.take(mut into.now) else { return }
+    let .Some(whole) = join(before, reply) else {
+        d.known.insert(ask, Known { used: d.turn })
+        into.version = 0
+        return
+    }
+    let n = revision(whole)
+    let _ = d.known.modify(ask, { mut k =>
+        if !k.next.is_empty() || k.old { k.text = std.json.encode(whole) }
+        k.next = if n > 0 && !k.old { step(name, After { after: n }) } else { "" }
+    })
+    into.now = .Some(whole)
+}
+@derive(std.Json)
+priv struct After { after: u64 }
+
 priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     if into.ask != ask { into.now = .None; into.ask = ask.clone(); into.version = 0 }
     uses(mut d.known, ask, d.turn)
@@ -355,6 +404,8 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     into.now = (try std.json.decode<T>(k.text)).ok()
 }
 
+/// Whether the answer that stands is still so, as far as is known. One that something has been done to since is asked for anew, and stands until that comes.
+pub fn Data.is_so<T>(d: Data, answer: Learnt<T>) -> bool { if d.known.get_view(answer.ask) is .Some(k) { k.version > 0 && !k.old && !k.flies } else { false } }
 /// A list that groups or sorts by this answer has to do so again when the answer changes.
 pub fn Learnt.stamp<T>(answer: Learnt<T>) -> u64 { answer.version }
 
@@ -521,8 +572,16 @@ const COUNTS: i64 = 60_000
 pub fn Data.sends_here(mut d: Data, steps: Vec<scope.Step>, says: Words, own: bool = false) -> str {
     let id = d.fresh()
     d.past.push("")
-    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone() }, "$id", d.turn, "") })
+    // The call says so itself from the beginning: one that is held up on its way may come after the one that takes it back. By Scope's clock, since a browser's may be wrong by anything.
+    let until: Option<str> = if d.scope_ahead is .Some(ahead) { .Some(std.time.format_rfc3339(std.time.Timestamp { ns: (d.now + ahead + COUNTS) * 1_000_000 })) } else { .None }
+    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until }, "$id", d.turn, "") })
     "$id"
+}
+/// Each answer says how far Scope's clock was from this one when it was given. That is too little by at most what the answer took and the part of a second that nobody says, so what is known already
+/// stands while it lies within that, and a slow answer does not move it.
+pub fn Data.hears_clock(mut d: Data, least: i64, took: i64) {
+    if d.scope_ahead is .Some(known) && known >= least && known <= least + took + 1_000 { return }
+    d.scope_ahead = .Some(least)
 }
 /// Where it was pressed is known when that page is drawn next.
 const HERE: str = "?"
@@ -661,10 +720,12 @@ priv fn Data.files_go(mut d: Data, call: str, refused: bool) {
 const FILE: str = "file "
 
 /// An operation that does something, by its name. What it did is taken back like any other change, unless it is for good.
-pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for_good: bool = false) {
+/// One that has a way back of its own is given that as `undoes`.
+pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for_good: bool = false, undoes: Option<I> = .None) {
     // Whoever wants this one back is not given the one before it.
     if for_good { d.past.push("") }
     let id = "${d.fresh()}"
+    if undoes is .Some(back) { d.other_ways.push(Pair { name: id.clone(), value: "[${step(name, back)}]" }) }
     d.flights.push(Flight { id, steps: "[${step(name, input)}]", says: std.json.encode(says), turn: d.turn, back: for_good })
 }
 /// A full name in a list or a spreadsheet. The first word is the given name.
@@ -698,13 +759,37 @@ pub fn Data.packs(mut d: Data, name: str, parts: Vec<Packs>) { d.steps.push(.Pac
 pub fn Data.may_send(d: Data) -> bool { d.mail_open }
 pub fn not_open() -> Words { t"Sending from here is not open yet." }
 
+/// Says something to a door. What it answers is there under this name from then on, until something else is said there.
+pub fn Data.knock(mut d: Data, name: str, to: str, body: str) {
+    d.heard.retain({ one => one.name != name })
+    d.knocks.push(Knock { name: name.clone(), to: to.clone(), body: body.clone() })
+}
+/// An operation whose answer is wanted once, such as a new secret, which must not become another while somebody looks at it.
+pub fn Data.wants<I: std.Json>(mut d: Data, name: str, operation: str, input: I) {
+    d.heard.retain({ one => one.name != name })
+    let id = "${d.fresh()}"
+    d.flights.push(Flight { id, steps: "[${step(operation, input)}]", says: std.json.encode(""), turn: d.turn, back: true, name: name.clone() })
+}
+/// What was answered, once.
+pub fn Data.hears(mut d: Data, name: str) -> Option<Heard> {
+    let at = d.heard.find_index({ one => one.name == name })?
+    let one = d.heard[at].clone()
+    let _ = d.heard.try_remove(at)
+    .Some(one)
+}
+/// Out of the screens, to a page of the server or elsewhere.
+pub fn Data.leave(mut d: Data, to: str, forgets: Option<Vec<str>> = .None) { d.leaves = to.clone(); d.forgets = forgets.clone() }
+
+/// Whether what a call did stands, or is on its way to. It does not when it was refused, or has been taken back.
+pub fn Data.stands(d: Data, call: str) -> bool { d.past.contains(call) || d.flights.any({ f => f.id == call }) }
 /// This moment as the server writes one.
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
 pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Into the clipboard.
-pub fn Data.copies(mut d: Data, text: str) { d.steps.push(.Copy(text.clone())) }
+/// The browser says whether it did, and then `says` is said.
+pub fn Data.copies(mut d: Data, text: str, says: Option<Words> = .None) { d.now_here.copying = says.clone(); d.steps.push(.Copy(text.clone())) }
 pub fn Data.tells(mut d: Data, says: Words) { d.tell(says.key, false, "", says.holds) }
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
 pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "", sheet: str = "") {
@@ -819,6 +904,9 @@ pub enum Errand {
     Language { is: str }, Copy { text: str, is_place: bool = false }, CopyLink, Leave { to: str }, Chance,
     /// Loads the page anew, for whoever is signed in by now.
     Anew,
+    Knock { name: str, to: str, body: str },
+    /// Where the server sends the browser. It stands as it is, also when it leads to a program on the same computer.
+    Sent { to: str, forgets: Option<Vec<str>> },
 }
 
 /// The line often tells us of our own change just before its answer. The answer refreshes what is open, so give it
@@ -830,16 +918,18 @@ fn Data.after_write(d: Data) -> i64 {
 
 fn Known.ask_at(k: Known, after: i64) -> i64 { std.num.max(k.paid - 3 * TURN, if k.version > 0 { after } else { 0 }) }
 
-/// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
+/// Sends what is wanted by now. A question that nobody has open is not asked again, and refreshing an answer can wait while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     out.append_move(std.mem.take(mut d.now_here.local_files))
     let stays = d.flights.any({ f => !f.here.is_empty() })
     if stays != d.asks_to_stay { d.asks_to_stay = stays; out.push(.Stays { on: stays }) }
     d.reviewed = .None
+    for one in std.mem.take(mut d.knocks) { out.push(.Knock { name: one.name.clone(), to: one.to.clone(), body: one.body.clone() }) }
+    if !d.leaves.is_empty() { out.push(.Sent { to: std.mem.take(mut d.leaves), forgets: std.mem.take(mut d.forgets) }) }
     if d.signed_out {
         if d.anew { d.anew = false; out.push(.Anew); return }
-        // Once it is certain nobody is asked until somebody looks at the page again.
-        if d.now >= d.again { d.again = if d.ended { std.i64.MAX } else { d.now + 5_000 }; out.push(d.asks_who()) }
+        // Once it is certain nobody is asked until somebody looks at the page again, and then until there is an answer.
+        if d.now >= d.again { d.again = d.now + 5_000; out.push(d.asks_who()) }
         return
     }
     if d.wonders { d.wonders = false; out.push(d.asks_who()) }
@@ -847,7 +937,8 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     let (turn, now, hidden, asks): (u64, i64, bool, Vec<str>) = (d.turn, d.now, d.hidden, [])
     d.known.for_each_mut({ ask, mut k =>
         for rest in k.rests { if rest == "clock" && now - k.came >= 60_000 || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms { k.old = true } }
-        if k.used == turn && k.old && !k.flies && !(hidden && k.version > 0) && k.ask_at(after) <= now {
+        if k.used == turn && k.old && !k.flies && (!hidden || k.version == 0 || k.download) && k.ask_at(after) <= now {
+            k.download = false
             k.flies = true
             k.old = false
             k.asked = turn
@@ -873,7 +964,7 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     }
     for one in mut d.pictures { if !one.out { one.out = true; out.push(.Picture { call: one.call.clone(), key: one.key.clone(), of: one.of.clone(), name: one.name.clone(), cut: one.cut }) } }
     for one in mut d.files { if one.pours && !one.out { one.out = true; out.push(.Pour { id: "${one.id}", key: one.key.clone() }) } }
-    if !d.line.up && !d.line.begun && d.line.next <= now && !d.known.is_empty() {
+    if !d.line.up && !d.line.begun && d.line.next <= now && d.member.is_some() {
         d.line.begun = true
         if d.line.heard == 0 { d.line.heard = now }
         out.push(.Line { to: "/live?ago=${std.num.max(0, now - d.line.heard)}" })
@@ -898,7 +989,8 @@ priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
     asks.retain({ one => !one.starts_with(WOULD) && !one.starts_with(APART) })
     if asks.is_empty() { return }
     let id = "${d.fresh()}"
-    d.flights.push(Flight { id, steps: "[${std.text.join(asks, ",")}]", asks, turn: d.turn })
+    let steps = [if d.known.get_view(one) is .Some(k) && !k.next.is_empty() { k.next.clone() } else { one.clone() } for one in asks]
+    d.flights.push(Flight { id, steps: "[${std.text.join(steps, ",")}]", asks, turn: d.turn })
 }
 
 fn Data.asks_who(mut d: Data) -> Errand {
@@ -918,7 +1010,7 @@ pub fn Data.due(d: Data) -> i64 {
     for n in d.notices { at = std.num.min(at, n.until) }
     if !d.line.begun && d.line.next > 0 { at = std.num.min(at, d.line.next) }
     d.known.for_each({ _ask, k =>
-        if k.used == turn && k.old && !k.flies && !d.hidden { at = std.num.min(at, k.ask_at(after)) }
+        if k.used == turn && k.old && !k.flies && (!d.hidden || k.version == 0 || k.download) { at = std.num.min(at, k.ask_at(after)) }
         if k.used == turn && !k.old && !k.flies { for rest in k.rests { if rest == "clock" { at = std.num.min(at, k.came + 60_000) } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now { at = std.num.min(at, m.ms) } } }
     })
     std.num.max(at, d.now + 1)
@@ -927,7 +1019,11 @@ pub fn Data.due(d: Data) -> i64 {
 /// Kinds that somebody has touched. `*` is all of them.
 pub fn Data.touched(mut d: Data, kinds: Vec<str>) {
     let all = kinds.contains("*")
-    d.known.for_each_mut({ _ask, mut k => { if all || k.rests.any({ one => one == "*" || kinds.contains(one) }) { k.old = true } } })
+    d.known.for_each_mut({ _ask, mut k =>
+        if all || k.rests.any({ one => one == "*" || kinds.contains(one) }) { k.old = true }
+        // A new day, a new session or different rights call for a whole answer.
+        if all || kinds.contains("holds") { k.next = "" }
+    })
 }
 
 @derive(std.Json)
@@ -962,7 +1058,8 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     }
     if status == 401 {
         d.flights[at].out = false
-        if !d.signed_out { d.signed_out = true; d.again = d.now }
+        // Where nobody was in there is nothing to forget, so it need not be asked twice.
+        if !d.signed_out { d.signed_out = true; d.ended = d.member.is_none(); d.again = if d.ended { std.i64.MAX } else { d.now } }
         return
     }
     // What is written waits for as long as Scope is away. When it is there and fails each time, that is said after half a minute, since all that was written later waits behind it.
@@ -994,7 +1091,8 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         if !f.part_of.is_empty() && !refusal.is_empty() { return }
     }
     if f.asks.is_empty() {
-        d.written(f, refusal, why.code, or_empty(why.field))
+        if !f.name.is_empty() { d.heard.push(Heard { name: f.name.clone(), status: if whole { 200 } else { status }, text: if whole { answers[0].clone() } else { std.text.from_utf8_lossy(body) } }) }
+        d.written(f, refusal, why.code, or_empty(why.field), if answers.is_empty() { "" } else { (std.json.decode<Finishing>(answers[0]) catch { std.json.Bad { .. } => Finishing {} }).finishing })
         return
     }
     if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
@@ -1061,7 +1159,11 @@ priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bo
     } catch { std.json.Bad { .. } => false }
 }
 
-fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "") {
+/// Something that was stopped while one change of it was still on its way. The server says so, and that is told and not what was asked for.
+@derive(std.Json)
+struct Finishing { @std.Json(omit_empty) finishing: str = "" }
+
+fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "", finishing: str = "") {
     let (turn, moved) = (d.turn, code == "moved")
     d.files_go(f.id, !refusal.is_empty())
     if f.own {
@@ -1084,7 +1186,7 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
             d.past.push(sheet)
         }
         // One that was written before this version said its sentence alone.
-        let says = std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" }
+        let says = if finishing.is_empty() { std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" } } else { Words { key: finishing.clone() } }
         if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds, f.here) }
     } else {
         for p in d.pending { if p.call == f.id && !p.make && !p.trash {
@@ -1099,7 +1201,8 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
         d.other_ways.retain({ one => one.name != f.id })
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
         // Whoever has shut the form since, or has begun another in it, is told as of anything else.
-        if f.form.is_empty() || d.making.call != f.id { d.tell(refusal, true) }
+        // What a page hears by a name it says itself, where it was asked for.
+        if f.name.is_empty() && (f.form.is_empty() || d.making.call != f.id) { d.tell(refusal, true) }
     }
     // The form that waits for this one, and no other that has the same name.
     if !f.form.is_empty() && d.making.call == f.id {
@@ -1222,10 +1325,19 @@ pub fn Data.line_said(mut d: Data, text: str) -> bool {
     false
 }
 
+/// Leave the warning up until every answer that still stands on this page is current.
+fn Data.caught_up(mut d: Data, drawn: u64) {
+    if !d.checking_changes { return }
+    let (turn, waiting) = (d.turn, false)
+    d.known.for_each({ _ask, k => if (k.used == turn || k.used == drawn) && k.version > 0 && (k.old || k.flies || !k.sorry.is_empty()) { waiting = true } })
+    d.checking_changes = waiting
+}
+
 /// Only one line, for as long as it is true. Its stable key keeps it quiet while the page changes underneath.
 pub fn Data.message(d: Data) -> Option<Words> {
     if d.signed_out { return .None }
     if d.away || d.flights.any({ f => f.asks.is_empty() && f.tries >= 2 }) { return .Some(t"Reconnecting to Scope. Keep this tab open.") }
+    if d.checking_changes { return .Some(t"This page may be out of date.") }
     if d.newer { return .Some(t"A new version is ready. Finish writing here, then reload.") }
     .None
 }

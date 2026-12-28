@@ -640,3 +640,75 @@ test "whoever has not come in yet can read how the company treats what it knows 
         }
     }
 }
+
+test "a domain with letters of its own is the company's in both of its spellings" {
+    for typed in ["xn--lvsj-koa6i.example", "Älvsjö.example"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let olga = olga()?
+                with_google()?
+                let hers = session_from(through_google("olga@example.test", "g-2")?)
+                assert refusal(olga, "domain.ask", the_domain(typed, "admin@else.example")).starts_with("invalid")
+                assert refusal(olga, "domain.ask", the_domain(typed, "admin@$typed")) == "done"
+                assert Db.ask(sql"SELECT name FROM domain")? == "älvsjö.example"
+                let written = Db.ask(sql"SELECT recipient FROM letter")?
+                let link = "proof=${letter_to(written)?.split("proof=")[1].split("\n")[0]}"
+                assert sent_on(browsed("GET", "/auth/domain", link, hers)?) == "/settings/members#invite"
+                assert sent_on(through_google("kim@else.example", "g-6")?).contains("sorry")
+                assert !sent_on(through_google("kim@xn--lvsj-koa6i.example", "g-5")?).contains("sorry")
+                assert refusal(olga, "domain.ask", the_domain(typed, "admin@$typed")).starts_with("taken")
+            }
+        }
+    }
+}
+
+test "of two records of one domain the one that is proven and not thrown away counts" {
+    for proven_first in [true, false] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                // Until 28 December 2026 each spelling could have a record of its own.
+                let (olga, wire, local) = (olga()?, "xn--lvsj-koa6i.example", "älvsjö.example")
+                let proven = Change.make("domain", new_id(), [to("name", wire), to("proven_at", "2026-12-01T00:00:00Z")])
+                let not_yet = Change.make("domain", new_id(), [to("name", local)])
+                for one in (if proven_first { [proven.clone(), not_yet.clone()] } else { [not_yet.clone(), proven.clone()] }) {
+                    let _ = as_scope([one.clone()])?
+                }
+                for typed in [wire.clone(), local.clone()] { assert refusal(olga, "domain.ask", the_domain(typed, "admin@$typed")).starts_with("taken") }
+                // Once the proven one is thrown away the other is asked about, and that one is what the letter proves.
+                let _ = as_scope([Change { kind: "domain", id: proven.id, trash: .Some(true) }])?
+                assert refusal(olga, "domain.ask", the_domain(wire, "admin@$wire")) == "done"
+                with_google()?
+                let hers = session_from(through_google("olga@example.test", "g-2")?)
+                let link = "proof=${letter_to(Db.ask(sql"SELECT recipient FROM letter")?)?.split("proof=")[1].split("\n")[0]}"
+                assert sent_on(browsed("GET", "/auth/domain", link, hers)?) == "/settings/members#invite"
+                assert Db.ask(sql"SELECT group_concat(name) FROM domain WHERE proven_at IS NOT NULL")? == local
+            }
+        }
+    }
+}
+
+test "whoever was invited or is here already comes in with either spelling of their address" {
+    let (wire, local) = ("xn--lvsj-koa6i.example", "älvsjö.example")
+    for (kept, says) in [(local.clone(), wire.clone()), (wire.clone(), local.clone())] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                with_google()?
+                // The same person has worked here once before, by the other spelling, and that does not shut them out.
+                let gone = hired("Gone", ["seller"])?
+                let kim = hired("Kim", ["seller"])?
+                let _ = Db.ask(sql"UPDATE member_all SET email = ${"kim@$says"}, left_at = '2026-01-01T00:00:00Z' WHERE id = ${it(gone.member)}")?
+                let _ = as_scope([Change.make("invitation", new_id(), [
+                    to("email", "nils@$local"), to("role", "recruiter"), to("ends_at", moment_after(Db.now(), "+7 days")),
+                ])])?
+                // As an older database has them.
+                let _ = Db.ask(sql"UPDATE invitation_all SET email = ${"nils@$kept"}")?
+                let _ = Db.ask(sql"UPDATE member_all SET email = ${"kim@$kept"} WHERE id = ${it(kim.member)}")?
+                assert who_is(session_from(through_google("kim@$says", "g-7")?)) == whose(kim)
+                let nils = uuid(who_is(session_from(through_google("nils@$says", "g-8")?)))?
+                assert Db.ask(sql"SELECT group_concat(role) FROM holds WHERE member = $nils")? == "recruiter"
+                assert count(sql"SELECT 1 FROM invitation WHERE came = $nils")? == "1"
+                assert sent_on(through_google("bo@$says", "g-9")?).contains("sorry")
+            }
+        }
+    }
+}

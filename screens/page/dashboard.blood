@@ -1,7 +1,7 @@
 namespace page
 
 const ON_PAPER: web.Look = web.look("dash-paper", [.Gone, .Print([.Seen, .Weight(.Strong)])])
-const DASH: web.Look = web.look("dash", [.Grow, .Stack(.S3), .Scrolls, .Pad(.S5, .Line), .Narrow([.Pad(.S4, .S4)]), .Print([.Seen, .Flow])])
+const DASH: web.Look = web.look("dash", [.Grow, .Stack(.S3), .Scrolls, .Pad(.S5, .Line), .Narrow([.Pad(.S4, .Line)]), .Print([.Seen, .Flow])])
 const DASH_HEAD: web.Look = web.look("dash-head", [.Row(.S3), .Wrap, .Keep])
 const DASH_NAME: web.Look = web.look("dash-name", [.Type(.Read), .Weight(.Strong), .Grow, .Lines])
 const ROW_OF_TABS: web.Look = web.look("dash-tabs", [.Row(.S3), .Scrolls, .Keep, .Pad(.S2, .S2), .Print([.Gone])])
@@ -50,7 +50,7 @@ fn Figures.draw(s: Figures, at: FiguresAt, mut v: web.View) {
                 part.button(mut v, t"Previous dashboard", next[(i + n - 1) % n].act.clone(), sign: .Left, kind: .Bare, alone: true)
                 part.button(mut v, t"Next dashboard", next[(i + 1) % n].act.clone(), sign: .Right, kind: .Bare, alone: true)
             }
-            if may.contains("make") && next.is_empty() { part.button(mut v, t"New dashboard", menu.set("make"), kind: .Bare, sign: .New, alone: v.narrow) }
+            if may.contains("make") && next.is_empty() { part.button(mut v, t"New dashboard", menu.set("make"), kind: .Main, sign: .New, alone: v.narrow) }
             if s.which(at).is_some() && changes {
                 let items: Vec<part.Item> = [part.Item { words: t"Rename dashboard", act: menu.set("rename") }, part.Item { words: t"Add tab", sign: .New, act: menu.set("tab") }]
                 if may.contains("make") {
@@ -62,7 +62,7 @@ fn Figures.draw(s: Figures, at: FiguresAt, mut v: web.View) {
             }
         }
         if menu.now == "make" { named(mut v, "new dashboard", t"New dashboard", "", web.say(FiguresSaid.Make { name: web.TYPED }), menu.set("")) }
-        part.stands(mut v, s.pages.state(), s.pages.len(), t"No dashboards")
+        part.stands(mut v, s.pages.state(), s.pages.len(), if v.first.no_customers { t"A dashboard shows your figures in charts and tables." } else { t"No dashboards" })
         let .Some(here) = s.which(at) else { if !next.is_empty() { part.empty(mut v, t"Dashboard not found") }; return }
         let .Some(l) = here.read() else { part.empty(mut v, t"The dashboard could not be read."); return }
         let current = FiguresAt { open: "${here.id}", ..at.clone() }
@@ -162,7 +162,7 @@ fn Layout.draw(l: Layout, at: FiguresAt, changes: bool, saved: std.json.Value, m
     if blocks.is_empty() { part.empty(mut v, t"No blocks on this tab"); return }
     let tracks: Vec<web.Track> = [.Share(1) for _ in 0..12]
     v.el("div", ARRANGED, [.Key(current.id.clone()), .List("blocks"), web.zone("blocks", current.id, if v.narrow { 1 } else { 12 }), .Tracks(tracks)]) { v =>
-        for p in blocks { p.draw(changes, FiguresAt { tab: current.id.clone(), ..at.clone() }, saved, mut v) }
+        for i in 0..blocks.len() { blocks[i].draw(blocks, i, changes, FiguresAt { tab: current.id.clone(), ..at.clone() }, saved, mut v) }
     }
 }
 
@@ -174,7 +174,10 @@ fn icons() -> Vec<(str, part.Sign, web.Words)> {
 fn update(p: Piece, name: str, value: std.json.Value) -> web.Act {
     web.say(FiguresSaid.Set { id: p.id.clone(), name: name.clone(), value: value.clone() })
 }
-fn Piece.draw(p: Piece, changes: bool, at: FiguresAt, saved: std.json.Value, mut v: web.View) {
+fn move_block(id: str, tab: str, before: str) -> web.Act {
+    web.say(FiguresSaid.Move { id: id.clone(), drop: std.json.encode(web.Dropped { zone: tab.clone(), before: before.clone() }) })
+}
+fn Piece.draw(p: Piece, blocks: Vec<Piece>, i: u64, changes: bool, at: FiguresAt, saved: std.json.Value, mut v: web.View) {
     let title = if !p.title.trim().is_empty() { p.title.clone() } else { v.tongue.says(match p.text("type") { "text" => t"Text", "table" => t"List", "web" => t"Web page", _ => t"Chart" }) }
     let id = p.id.clone()
     let handles = v.own("handles $id", false)
@@ -188,12 +191,22 @@ fn Piece.draw(p: Piece, changes: bool, at: FiguresAt, saved: std.json.Value, mut
             v.el("div", TOOLS, [.IsIf("quiet", quiet)]) { v =>
                 v.el("div", TOOL, []) { v =>
                 v.el("button", GRIP, [.Label(t"Move $title"), .Attr("type", "button"), web.drags(list: "blocks", key: id.clone(), drop: web.say(FiguresSaid.Move { id: id.clone(), drop: web.TYPED }))]) { v => part.sign(mut v, .Grip) }
-                part.menu(mut v, "block $id", t"Settings for $title", [
+                let items: Vec<part.Item> = [
                     if what == "chart" { part.Item { words: t"Edit chart", act: edit.set("chart") } } else { part.Item { words: t"Rename block", act: edit.set("rename") } },
                     if what != "chart" { part.Item { words: t"Edit block", act: edit.set("other") } } else { part.Item { words: t"Rename block", act: edit.set("rename") } },
                     part.Item { words: t"Duplicate block", act: web.say(FiguresSaid.Duplicate { id: id.clone() }) },
-                    part.Item { words: t"Remove block", act: web.say(FiguresSaid.Remove { id: id.clone() }), bad: true, apart: true, sign: .Trash },
-                ]) }
+                ]
+                if i > 0 { items.push(part.Item { words: t"Move earlier", act: move_block(id, at.tab, blocks[i - 1].id) }) }
+                if i + 1 < blocks.len() {
+                    let before = if i + 2 < blocks.len() { blocks[i + 2].id.clone() } else { "" }
+                    items.push(part.Item { words: t"Move later", act: move_block(id, at.tab, before) })
+                }
+                if !v.narrow {
+                    if p.at.columns > 1 { items.push(part.Item { words: t"Make narrower", act: web.say(FiguresSaid.Widen { id: id.clone(), columns: "${p.at.columns - 1}" }) }) }
+                    if p.at.columns < 12 { items.push(part.Item { words: t"Make wider", act: web.say(FiguresSaid.Widen { id: id.clone(), columns: "${p.at.columns + 1}" }) }) }
+                }
+                items.push(part.Item { words: t"Remove block", act: web.say(FiguresSaid.Remove { id: id.clone() }), bad: true, apart: true, sign: .Trash })
+                part.menu(mut v, "block $id", t"Settings for $title", items) }
             }
             if !v.narrow {
                 v.el("div", WIDTH, [.IsIf("quiet", quiet), web.widens(list: "blocks", key: id.clone(), now: p.at.columns, least: 1, most: 12, called: v.tongue.says(t"Width of $title"), done: web.say(FiguresSaid.Widen { id: id.clone(), columns: web.TYPED }))]) { v => v.leaf("div", WIDTH_LINE, []) }

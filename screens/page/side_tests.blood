@@ -17,12 +17,12 @@ fn side_entries() -> str {
 }
 /// What the server has of somebody's own order from now on.
 fn has_places(mut p: web.Trial, places: str) { p.settles(); p.becomes("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$places}]") }
-fn with_side(address: str, wide: u64 = 1_440, entries: str = "", may: str = "\"see\",\"make\",\"change\",\"trash\"", places: str = "null") -> web.Trial {
+fn with_side(address: str, wide: u64 = 1_440, entries: str = "", may: str = "\"see\",\"make\",\"change\",\"trash\"", places: str = "null", own: str = "places") -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     let others = std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}," for one in ["company", "assignment", "application", "mailing", "dashboard"]], "")
     others.push("{\"name\":\"view\",\"words\":\"Views\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("kind", "Kind", "text")},${field("looks", "Looks", "text")},${field("ask", "Ask", "data")}]},")
-    let kinds = "[$others{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("stage", "Stage", "text")}]},{\"name\":\"entry\",\"words\":\"Menu\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join([field(one, one, "text") for one in ["name", "address", "kind", "sort", "place", "target", "folder", "member", "takes_away"]], ",")}]},{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("places", "Places", "choices")}]}]"
-    web.trial(site, address, [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"}]"), ("deal", "[]"), ("entry", if entries.is_empty() { side_entries() } else { entries.clone() }), ("view", side_views()), ("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$places}]")], kinds: kinds, begins: web.Begins { wide })
+    let kinds = "[$others{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("stage", "Stage", "text")}]},{\"name\":\"entry\",\"words\":\"Menu\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join([field(one, one, "text") for one in ["name", "address", "kind", "sort", "place", "target", "folder", "member", "takes_away"]], ",")}]},{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field(own, "Own", "choices")}]}]"
+    web.trial(site, address, [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"}]"), ("deal", "[]"), ("entry", if entries.is_empty() { side_entries() } else { entries.clone() }), ("view", side_views()), ("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"$own\":$places}]")], kinds: kinds, begins: web.Begins { wide })
 }
 
 test "the places stand in one's own order, which the server has, and what is never used is hidden until it is wanted" {
@@ -74,7 +74,7 @@ test "whoever arranges it for all gives a favorite to everybody, and others hide
     assert last_sent(p).contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"member\":null,\"folder\":null,\"place\":2") && in_order(p, ["For everybody", "Won lately"])
     let q = with_side("/people")
     q.menu("Tasks")
-    assert !q.shows("Take it away for everybody")
+    assert !q.shows("Remove it for everybody")
     q.press("Hide it for me")
     assert last_sent(q).contains("\"takes_away\":[\"$SHARED\"]") && last_sent(q).contains("\"member\":\"$SIDE_ME\"") && !q.shows("Tasks")
 }
@@ -143,6 +143,15 @@ test "two tabs of which one is behind do not write over each other for ever" {
     p.kept.insert(key.clone(), others.clone())
     p.happens(web.Happened { what: "kept", key: key.clone(), text: others.clone() })
     assert p.kept.lookup(key) == .Some(others) && in_order(p, ["Deals", "Today"])
+}
+
+test "whoever cannot read how their places stand on the server keeps what this browser has" {
+    let p = with_side("/people", 1_440, "", "\"see\"", "\"page\"", "opens")
+    let key = "places $SIDE_ME"
+    p.kept.insert(key.clone(), "[\"deal\"]")
+    p.happens(web.Happened { what: "kept", key: key.clone(), text: "[\"deal\"]" })
+    p.settles()
+    assert in_order(p, ["Deals", "Today"]) && p.kept.lookup(key) == .Some("[\"deal\"]")
 }
 
 test "the menu is put in order where it stands, by a grip and an eye on each line, until one is done" {
@@ -241,6 +250,26 @@ test "the eye keeps the keyboard when a place is hidden, and shows it again" {
     assert eye != 0 && dom_called(p, "Show Mailings") == eye
 }
 
+test "on the rail what one had open lately is a press away, also for whoever keeps nothing" {
+    let p = with_side("/people", 950, "[]")
+    p.happens(web.Happened { what: "go", text: "/people/$A?full=yes" })
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.settles()
+    p.press("All")
+    p.settles()
+    assert p.shows("Recent") && p.shows("Kim Lind")
+}
+
+test "the first press can pass the whole menu and the browser has the name of the page" {
+    for wide in [390u64, 950, 1_440] {
+        let p = with_side("/people", wide, "[]")
+        assert p.has_attr("data-title", "People · Scope")
+        p.press("Skip to content")
+        assert p.focus == "main" && p.address() == "/people"
+    }
+}
+
 fn first_side(names: Vec<str>, sends: bool = false, own: str = "null", role: str = "custom", wide: u64 = 950) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     let kinds = ["{\"name\":\"$one\",\"words\":\"$name\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}" for (one, name) in [("person", "People"), ("company", "Companies"), ("application", "Applications"), ("opening", "Jobs"), ("list", "Mailing lists"), ("mailing", "Mailings"), ("note", "Notes"), ("deal", "Deals")] if names.contains(one) || one == "person"]
@@ -279,5 +308,15 @@ test "the report is reachable by its name on the side, in All and in More" {
         if wide < 1_200 { p.press(if wide == 390 { "More" } else { "All" }) }
         p.press("Something is wrong")
         assert p.address() == "/settings/wrong"
+    }
+}
+
+test "a day, the designs and an open letter each have a first heading" {
+    let labels = ["Today", "Designs", "January"]
+    let pages = [today_trial([]), designs_page(), designer()]
+    for i in 0..pages.len() {
+        let p = pages[i]
+        let names = [p.reads_in(j.to_u32()) for j in 0..p.app.drawn.nodes.len() if p.app.drawn.nodes[j].tag == "h1"]
+        assert names == [labels[i].clone()]
     }
 }

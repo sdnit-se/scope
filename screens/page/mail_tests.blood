@@ -117,6 +117,8 @@ test "a personal letter pressed before either review sends only once unless a wa
         let mail = "{\"note\":\"$N1\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Tuesday at ten? Signed by Sara\",\"signature\":\"stamp\"}"
         let links = "[{\"id\":\"$B\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false},{\"id\":\"$P1\",\"kind\":\"person\",\"name\":\"Nora\",\"why\":\"in_mail\",\"usual\":false,\"recruiting\":false}]"
         let review = "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":$links,\"just_sent\":[],\"no_mailings\":[]}"
+        // A hidden tab must finish both the preview and the send that was pressed.
+        if !outside { p.happens(web.Happened { what: "hidden" }) }
         p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
         let key = looked_at(mut p, "{}")?
         let writes = p.sent.filter({ call => call.contains("\"expect\":") })
@@ -188,10 +190,10 @@ test "the people offered follow corrections and a chosen To and the rest of the 
     }
 }
 
-fn envelope_link(p: web.Trial) -> str {
+fn envelope_link(p: web.Trial, address: str = "nora@example.test") -> str {
     for i in 0..p.app.drawn.nodes.len() {
         let node = i.to_u32()
-        if p.called(node) == "Write to nora@example.test" { return p.app.drawn.attr(node, "href") ?? "" }
+        if p.called(node) == "Write to $address" { return p.app.drawn.attr(node, "href") ?? "" }
     }
     ""
 }
@@ -669,6 +671,15 @@ test "a letter that Gmail refuses after queuing can be edited without replacing 
         }
         assert p.sent.filter({ q => q.contains("\"expect\":") }).len() == 1
     }
+}
+
+test "the envelope beside another address of somebody leads to that one, and not to a letter to their first" {
+    let person = ("person", "[{\"id\":\"$P1\",\"name\":\"Nora\",\"email\":\"nora@example.test\",\"berth\":\"nora.home@example.test\"}]")
+    let p = a_record("/people/$P1?full=yes", nothing_told(), [person, ("home", "")])
+    p.becomes("connection", "[{\"id\":\"$N1\",\"purpose\":\"send\",\"ended_at\":null,\"over_at\":null}]")
+    assert envelope_link(p) == part.mail_at(part.address_of("person", P1))
+    p.press("All fields")
+    assert envelope_link(p, "nora.home@example.test") == "mailto:nora.home@example.test"
 }
 
 test "Reply keeps the thread, addresses its sender and parks the unfinished letter" {

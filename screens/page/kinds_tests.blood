@@ -4,7 +4,7 @@ const KIND: str = "00000000-0000-4000-8000-000000000501"
 const A_STAGE: str = "00000000-0000-4000-8000-000000000502"
 const OWN: str = "00000000-0000-4000-8000-000000000503"
 fn shapes_at(address: str) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Shapes, ListAt, ListSaid>("kinds"), web.page<Settings, SettingsAt, str>("settings")] }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Shapes, ListAt, ListSaid>("kinds"), web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
     let kinds = "[${staff_kind("kind", "Kinds", "name", [field("name", "Permanent name", "text"), field("words", "Name", "text"), field("single", "Name of one", "text")])},${staff_kind("field", "Fields", "name", [field("words", "Name", "text"), field("description", "Description", "text")])}]"
     let stages = "[{\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true},{\"is\":\"offer\",\"color\":\"sky\",\"words\":\"Offer\"},{\"is\":\"won\",\"words\":\"Won\"}]"
     let fields = "[{\"id\":\"$A_STAGE\",\"kind\":\"deal\",\"name\":\"stage\",\"words\":\"Stage\",\"type\":\"choice\",\"choices\":$stages,\"needed\":true},{\"id\":\"$OWN\",\"kind\":\"deal\",\"name\":\"c_colour\",\"words\":\"Colour\",\"type\":\"text\",\"searched\":true}]"
@@ -61,7 +61,7 @@ test "before a choice goes somebody says what the records that have it are to be
     let p = shapes_at("/kinds/$A_STAGE")
     p.press("More for Offer")
     // A colleague gave it to two more since this page was opened. The server is asked when the question comes, and nothing is offered before it has answered.
-    p.press("Take it away")
+    p.press("Remove it")
     assert p.shows("Counting those that have it") && !p.shows("Make them Won") && last_of(p).contains("\"preview\":true")
     p.settles()
     // Nobody can leave a field empty that has to have something.
@@ -74,7 +74,7 @@ test "a choice that Scope goes by says why it stays, and offers nothing" {
     let p = shapes_at("/kinds/$A_STAGE")
     p.press("More for Won")
     p.refuses("Sales stage needs the choice Won. A deal that is won makes its company a customer.")
-    p.press("Take it away")
+    p.press("Remove it")
     p.settles()
     assert p.shows("Sales stage needs the choice Won.") && !p.shows("Counting") && !p.shows("Make them Offer")
 }
@@ -132,4 +132,86 @@ test "nothing is counted in a field that is off" {
     p.becomes("field", "[]")
     p.becomes("view", "[]")
     assert p.shows("Turn it on") && p.sent.filter({ one => one.contains("\"do\":\"uses\"") }).len() == asked
+}
+
+test "a choice has a colour, which stands beside its words wherever it is shown" {
+    let p = shapes_at("/kinds/$A_STAGE")
+    p.press("More for Offer")
+    p.press("Colour")
+    p.press("Green")
+    assert last_of(p).contains("{\"is\":\"offer\",\"color\":\"green\",\"words\":\"Offer\"}") || last_of(p).contains("\"is\":\"offer\",\"words\":\"Offer\",\"color\":\"green\"")
+    // Today's screens have more colours, and each has its nearest here.
+    assert part.hue_of(.Some("sky")) == "blue" && part.hue_of(.Some("turquoise")) == "blue" && part.hue_of(.Some("mint")) == "green" && part.hue_of(.Some("url(x)")) == "" && part.hue_of(.None) == ""
+}
+
+test "a list that is pasted is known by its words in either language, and nothing is taken from any record" {
+    let by = web.Tongue {}
+    let all = [scope.Choice.of(one) for one in ["a=Meeting", "b=Offer", "c=Won"]]
+    let same = part.choices_from(by, all, " Meeting \n\nOffer\nWon\nwon")
+    assert same.new.is_empty() && same.renamed.is_empty() && same.let_go.is_empty() && same.now.len() == 3
+    // Only the capitals are another, and it is said.
+    let capitals = part.choices_from(by, all, "Meeting\nOFFER\nWon")
+    assert capitals.renamed.len() == 1 && capitals.now[1].value == "b" && capitals.now[1].words == .Some("OFFER") && capitals.new.is_empty()
+    let more = part.choices_from(by, all, "Won\nMeeting\nOffer\nSigned\nPaid")
+    assert more.new == ["Signed", "Paid"] && more.let_go.is_empty() && [one.value.clone() for one in more.now] == ["c", "a", "b", "signed", "paid"]
+    // Somebody mended a word where it stands: it is the same choice, called something else.
+    let mended = part.choices_from(by, all, "Meeting\nProposal\nWon")
+    assert mended.renamed.len() == 1 && mended.renamed[0].0 == "Offer" && mended.new.is_empty() && mended.now[1].value == "b" && mended.now[1].words == .Some("Proposal")
+    // One that is taken out and another at the end are two things, though they are as many as before. Or all that was the one would become the other.
+    let swapped = part.choices_from(by, all, "Meeting\nWon\nSigned")
+    assert swapped.renamed.is_empty() && swapped.new == ["Signed"] && swapped.let_go == ["Offer"] && swapped.now[2].value == "signed"
+    let fewer = part.choices_from(by, all, "Meeting\nWon")
+    assert fewer.let_go == ["Offer"] && fewer.now[2].value == "b" && fewer.now[2].retired == .Some(true)
+    // One that was let go is offered again when it is written there.
+    assert part.choices_from(by, fewer.now, "Offer\nMeeting").now[0].retired == .None
+    // Two that are called alike are two.
+    let twins = [scope.Choice.of(one) for one in ["a=Offer", "a_2=Offer", "c=Won"]]
+    let still = part.choices_from(by, twins, part.choices_listed(by, twins))
+    assert still.let_go.is_empty() && [one.value.clone() for one in still.now] == ["a", "a_2", "c"]
+    // Kept in Swedish and read in English, and the other way.
+    let swedish = [scope.Choice.of(one) for one in ["k=Kund", "m=Belopp"]]
+    assert part.choices_listed(by, swedish) == "Customer\nAmount"
+    let read = part.choices_from(by, swedish, "Customer\nBelopp\nPartner")
+    assert read.new == ["Partner"] && read.now[0].words == .Some("Kund") && read.let_go.is_empty()
+}
+
+test "a list that is written is there until the server has it, and over nobody else's" {
+    let p = shapes_at("/kinds/$A_STAGE")
+    p.press("Write them as a list")
+    p.types("One on each line", "Meeting\nOffer\nWon\nSigned")
+    assert p.shows("New: Signed") && !p.shows("Not offered any more")
+    // Escape shuts it, and nothing is lost.
+    p.shuts()
+    p.press("Go on with your list")
+    assert p.holds("One on each line") == "Meeting\nOffer\nWon\nSigned"
+    p.refuses("Scope goes by Won.")
+    p.press("Save")
+    assert last_of(p).contains("{\"is\":\"signed\",\"words\":\"Signed\"}") && last_of(p).contains("\"from\":{\"choices\":[{\"is\":\"meeting\"")
+    p.settles()
+    assert p.shows("Scope goes by Won.")
+    p.press("Go on with your list")
+    // The caret stands at its end. Were it all marked, the first letter would take its place.
+    assert p.holds("One on each line") == "Meeting\nOffer\nWon\nSigned" && p.has_attr("autofocus", "end")
+    p.press("Cancel")
+    p.waits(60_000)
+    p.waits(1_000)
+    // Neither in the list nor under it: the notice in passing is over by now.
+    assert p.shows("Write them as a list") && !p.shows("Scope goes by Won.")
+    p.press("Write them as a list")
+    p.types("One on each line", "Meeting\nOffer\nWon\nSigned")
+    p.press("Save")
+    p.settles()
+    assert p.shows("Write them as a list") && !p.shows("Go on with your list")
+}
+
+test "a field that is off says nothing of the one that was open before it" {
+    let p = shapes_at("/kinds/$A_STAGE")
+    p.settles()
+    let said = p.reads()
+    assert said.contains("12")
+    let off = "00000000-0000-4000-8000-000000000504"
+    p.becomes("field trashed", "[{\"id\":\"$off\",\"kind\":\"company\",\"name\":\"stage\",\"words\":\"Stage before\",\"type\":\"choice\",\"choices\":[{\"is\":\"offer\",\"words\":\"Offer\"}]}]")
+    p.happens(web.Happened { what: "go", text: "/kinds/$off" })
+    p.settles()
+    assert p.shows("Stage before") && !p.shows("12") && !p.shows("My deals")
 }

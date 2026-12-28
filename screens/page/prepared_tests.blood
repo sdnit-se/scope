@@ -1,0 +1,130 @@
+/// What a model has prepared about a customer, with one that is only pretended.
+namespace page
+
+const PREPARED_RESTS: str = "\"rests\":[\"setting\",\"proposals\"]"
+fn short_line(text: str, quote: str) -> str { "{\"text\":\"$text\",\"sources\":[{\"kind\":\"note\",\"id\":\"$N1\",\"at\":\"2026-12-24T10:00:00.000000Z\",\"quote\":\"$quote\",\"sort\":\"call\"}]}" }
+fn ready() -> str { "{\"state\":\"ready\",\"revision\":\"r1\",\"lines\":[${short_line("They asked about the harbor.", "The harbor is not connected")},${short_line("A second thing.", "ring")},${short_line("A third thing.", "ring")},${short_line("A fourth thing.", "ring")}],\"customers\":[],\"draft\":\"\",\"flagged\":false,$PREPARED_RESTS}" }
+fn stands_as(state: str, flagged: str = "false") -> str { "{\"state\":\"$state\",\"revision\":\"r1\",\"lines\":[],\"customers\":[],\"draft\":\"\",\"flagged\":$flagged,$PREPARED_RESTS}" }
+fn with_short(says: str, more: str = "?full=yes&view=all", told: str = "") -> web.Trial {
+    a_record("/customers/$B$more", if told.is_empty() { all_told() } else { told.clone() }, [("prepared", says.clone()),
+        ("note", "[{\"id\":\"$N1\",\"title\":\"Went through the ring\",\"body\":\"Went through the **ring**\\nThe harbor is not connected\\nCall in January\",\"at\":\"2026-12-24T10:00:00.000000Z\",\"sort\":\"call\",\"made_by\":{\"id\":\"$A\",\"name\":\"Kim Lind\"}}]"),
+        ("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]"),
+    ])
+}
+fn answers_now(mut p: web.Trial, says: str) { p.answers.insert("prepared", says.clone()); p.becomes("proposals", "[]") }
+
+test "nothing of it is there while it is off, or when there is nothing to say" {
+    for state in ["off", "empty", "limited", "unavailable"] {
+        let p = with_short(stands_as(state))
+        assert !p.shows("In short") && !p.shows("Machine-written") && !p.sent.any({ one => one.contains("\"do\":\"prepare\"") })
+    }
+}
+test "three lines stand over what is next, two where there is little room, and the others one press away" {
+    let p = with_short(ready())
+    assert in_order(p, ["In short", "Machine-written", "They asked about the harbor.", "Thu 24 Dec", "A third thing.", "1 more", "Send the price", "Note", "Call"]) && !p.shows("A fourth thing.")
+    p.press("1 more")
+    assert p.shows("A fourth thing.")
+    let beside = with_short(ready(), "?view=all")
+    assert in_order(beside, ["A second thing.", "2 more", "Send the price"]) && !beside.shows("A third thing.")
+}
+test "a line shows what somebody said where one is, with its words marked" {
+    let p = with_short(ready())
+    p.press("They asked about the harbor. Thu 24 Dec")
+    p.settles()
+    assert in_order(p, ["Kim Lind", "Call", "Went through the ring", "The harbor is not connected", "Call in January", "Show it in the history"]) && p.address().starts_with("/customers/$B")
+    let (before, quote, after) = said_around("One **two** three", "two")
+    assert "$before|$quote|$after" == "One |two| three"
+    // A quote that has gone from the text meanwhile is still said.
+    assert said_around("Something else", "two").1 == "two"
+}
+test "lines that are written while somebody reads push nothing" {
+    let p = with_short(stands_as("missing"))
+    assert in_order(p, ["In short", "Being written ...", "Send the price"]) && p.sent.any({ one => one.contains("\"do\":\"prepare\"") && one.contains("$B") })
+    answers_now(mut p, ready())
+    assert p.shows("Show 4 lines") && !p.shows("They asked about the harbor.")
+    p.press("Show 4 lines")
+    assert in_order(p, ["They asked about the harbor.", "1 more", "Send the price"])
+    // It is asked for once, and what is made anew later leaves the lines as they are.
+    answers_now(mut p, stands_as("missing"))
+    assert p.shows("They asked about the harbor.") && p.sent.fold(0u64, { n, one => if one.contains("\"do\":\"prepare\"") { n + 1 } else { n } }) == 1
+}
+test "one press says that it is wrong, and another takes that back" {
+    let p = with_short(ready())
+    p.press("This is wrong")
+    assert !p.shows("In short") && p.sent.any({ one => one.contains("prepared.wrong") && one.contains("\"revision\":\"r1\"") && one.contains("\"undo\":false") })
+    answers_now(mut p, stands_as("empty", "true"))
+    assert !p.shows("In short") && p.shows("Thank you. It is gone.")
+    p.press("Undo")
+    assert p.sent.any({ one => one.contains("prepared.wrong") && one.contains("\"undo\":true") })
+    answers_now(mut p, ready())
+    assert p.shows("They asked about the harbor.")
+}
+/// The same customer when something more has been said, and the lines have been written anew.
+fn ready_anew() -> str { "{\"state\":\"ready\",\"revision\":\"r2\",\"lines\":[${short_line("The price has been sent.", "ring")}],\"flagged\":false,$PREPARED_RESTS}" }
+test "whoever opens a customer again reads what is so now" {
+    let p = with_short(ready(), "?view=all")
+    assert p.shows("They asked about the harbor.")
+    p.press("Close")
+    answers_now(mut p, ready_anew())
+    p.press("Stenvik Energi")
+    // Whatever else is heard while the new answer is on its way, the old one is not taken for it.
+    p.happens(web.Happened { what: "tick" })
+    p.settles()
+    assert p.shows("The price has been sent.") && !p.shows("They asked about the harbor.")
+}
+test "lines that something has been said after stand still, say so, and are not called wrong" {
+    let p = with_short(ready())
+    answers_now(mut p, stands_as("missing").replace("r1", ""))
+    assert in_order(p, ["Something has been said since", "They asked about the harbor."]) && !p.shows("This is wrong")
+    answers_now(mut p, ready_anew())
+    assert p.shows("They asked about the harbor.") && !p.shows("The price has been sent.")
+    p.press("Show newer lines")
+    assert in_order(p, ["This is wrong", "The price has been sent."]) && !p.shows("They asked about the harbor.")
+    // One that has become older while somebody pressed is refused, and then the lines are there again.
+    let refused = with_short(ready())
+    refused.refuses("Read the current proposal before marking it wrong.")
+    refused.press("This is wrong")
+    assert !refused.shows("In short")
+    refused.settles()
+    assert refused.shows("Read the current proposal before marking it wrong.") && refused.shows("They asked about the harbor.")
+    // Nothing else comes in the place of what somebody has called wrong.
+    let gone = with_short(ready())
+    gone.press("This is wrong")
+    answers_now(mut gone, ready_anew())
+    assert !gone.shows("In short")
+}
+test "a kind that nothing is prepared for keeps no place for it" {
+    let p = a_record("/customers/$B?full=yes", all_told(), [("prepared", ready())])
+    assert p.shows("In short")
+    p.happens(web.Happened { what: "go", text: "/boat/$A?full=yes" })
+    p.settles()
+    assert p.shows("Saltkråkan") && !p.shows("In short")
+    for i in 0..p.app.drawn.nodes.len() { assert !(p.app.drawn.attr(i.to_u32(), "class") ?? "").contains("in-short") }
+}
+test "whoever signs in again sees nothing of what stood there before" {
+    let p = with_short(ready())
+    asks_again(mut p)
+    p.loses(401)
+    p.loses(401)
+    assert shows_nothing(p) && !p.app.save(p.site).contains("They asked about the harbor.")
+    // Some of what the lines were made from is no longer theirs to see.
+    p.answers.insert("prepared", stands_as("missing").replace("r1", ""))
+    p.happens(web.Happened { what: "seen" })
+    p.settles()
+    assert p.shows("Stenvik Energi") && !p.shows("They asked about the harbor.")
+}
+fn in_two(i: u64) -> str { if i < 10 { "0$i" } else { "$i" } }
+test "what lies further down the history than is shown is opened by itself" {
+    let call = entry("2026-12-24T10:00:00Z", "linked", "note", N1, "Went through the ring", "Kim Lind", "", "", "\"call\"")
+    let set = "{\"name\":\"city\",\"was\":\"Umeå\",\"now\":\"Luleå\"}"
+    // Many changes are one line, and the call stands right below it.
+    let changes: Vec<str> = [entry("2026-12-26T10:${in_two(i)}:00Z", "changed", "company", B, "Stenvik Energi", "Kim Lind", "\"$CALL\"", set) for i in 0u64..40]
+    // Files are something that each stands by itself.
+    let files: Vec<str> = [entry("2026-12-26T10:${in_two(i)}:00Z", "linked", "file", "00000000-0000-4000-8000-0000000009${in_two(i)}", "Drawing $i") for i in 0u64..40]
+    for (above, is_there) in [(changes, true), (files, false)] {
+        let p = with_short(ready(), "?full=yes&view=all", "{\"entries\":[${std.text.join(above, ",")},$call],\"more\":null,\"rests\":[\"note\",\"company\"]}")
+        p.press("They asked about the harbor. Thu 24 Dec")
+        p.settles()
+        assert p.shows("Show it in the history") == is_there
+    }
+}

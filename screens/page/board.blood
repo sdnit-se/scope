@@ -73,7 +73,9 @@ fn lane_options(v: web.View, at: ListAt, lay: Lay, k: scope.Kind, columns: Vec<s
 /// Asks what there is in each lane, and says which lanes there are. Those that the list leaves out are closed, and those that somebody has hidden are not there: `shown` are the others, or none when all are.
 fn List.lays_lanes(mut s: List, lay: Lay, f: scope.Field, shown: Vec<str>, amount: Option<str>, tests: Vec<scope.Where>, mut d: web.Data) {
     // Which of the lanes show is no part of the question, or their counts would go away whenever one is hidden.
-    let others = [one.clone() for one in part.each_of(tests) if !is_on(one, f.name) && !(one.any is .Some(all) && all.all({ it => is_on(it, f.name) }))]
+    // What somebody has filtered by themselves is asked all the same, or the lanes would count what is not in the list.
+    let hides = if shown.is_empty() { "" } else { std.json.encode(one_of_shown(f.name, shown)) }
+    let others = [one.clone() for one in part.each_of(tests) if !is_on(one, f.name) && std.json.encode(one) != hides]
     let ask = scope.Total { kind: lay.kind.clone(), by: .Some(f.name.clone()), sum: if amount is .Some(name) { .Some([name.clone()]) } else { .None }, fits: all_of(others) }
     let told: Vec<str> = if d.look<scope.Total, Tallied>("total", ask).1 is .Some(all) { [std.json.encode(one) for one in all.groups] } else { [] }
     let stamp = "${s.stamp} ${amount ?? ""} ${std.text.join(told, ",")} ${std.json.encode(tests)} ${std.text.join(shown, ",")} ${d.member.is_some()}"
@@ -272,8 +274,8 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
         if s.rows.at(id) is .Some(it) {
             let r = it.to_owned()
             // On a sheet there is room for a line: when, and what it is called.
-            if shape == .Month && by.holds is .Time && web.moment((try std.json.decode<str>(r.field(by.name))).ok() ?? "") is .Some(moment) { v.el("span", part.QUIET, []) { v => v.text(v.tongue.clock(moment).1) } }
-            v.el("a", if shape != .Month { CARD_NAME } else if roomy.contains(id) { CARD_LINES } else { CARD_LINE }, [if s.picked.is_empty() { .To(lay.to(ListAt { open: id.clone(), full: opens_as(mut v, lay, at), write: "", ..at.clone() })) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v => let name = called(r, .Some(k)); if name.is_empty() { v.say(t"Without a name") } else { v.text(name) } }
+            if shape == .Month && by.holds is .Time && web.moment((try std.json.decode<str>(r.field(by.name))).ok() ?? "") is .Some(moment) { v.el("span", part.QUIET, []) { v => v.text(v.tongue.day_and_time(moment).1) } }
+            v.el("a", if shape != .Month { CARD_NAME } else if roomy.contains(id) { CARD_LINES } else { CARD_LINE }, [if s.picked.is_empty() { .To(lay.to(ListAt { open: id.clone(), full: opens_as(mut v, lay, at), write: "", ..at.clone() })) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v => let name = called(r, .Some(k)); if name.is_empty() { v.say(t"Without a name") } else { v.text(if shape == .Month && roomy.contains(id) { web.soft(name) } else { name }) } }
             if shape != .Month {
                 if has.below is .Some(f) && r.field(f.name) != "null" { v.el("div", CARD_BELOW, []) { v => part.value(mut v, k.name, f, r, place: .Card, now: now) } }
                 v.el("div", CARD_FOOT, []) { v =>
