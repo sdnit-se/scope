@@ -172,11 +172,34 @@ test "what was changed on many at once goes back on all of them, or on none when
             let hers = at(
                 called(tove, "change", these_changes([Change.to("task", ids[7], [to("state", "todo")])]))?, "id"
             )
+            assert (try called(sven, "undo", Undo { call: uuid(at(went, "id"))?, skip_moved: .Some(true) })) is .Err(e) && e.code is .Moved
             assert undone(sven, at(went, "id"))?.starts_with("moved: Somebody has changed")
                 && Db.ask(states)? == "299 done 1 todo"
             // Nor when she takes that back, since it is hers then too.
             assert undone(tove, hers)? == "done" && undone(tove, at(went, "id"))? == "done"
                 && Db.ask(states)? == "100 doing 200 todo" && same_as(before, all_values()?)
+        }
+    }
+}
+
+test "picked records skip just the field another seller wrote, both on change and on Undo" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            let (a, b, c) = (new_id(), new_id(), new_id())
+            wrote(sven, [Change.make("task", id, [to("title", "Was")]) for id in [a, b, c]])?
+            wrote(tove, [Change.to("task", b, [to("title", "Hers")])])?
+            let changes = [Change { from: .Some(objected([to("title", "Was")])), ..Change.to("task", id, [to("title", "Now")]) } for id in [a, b, c]]
+            let all = sql"SELECT group_concat(title, ' ' ORDER BY title) FROM task"
+            assert (try called(sven, "change", these_changes(changes))).is_err() && Db.ask(all)? == "Hers Was Was"
+            let sent = called(sven, "change", Changes { changes, skip_moved: .Some(true) })?
+            assert at(sent, "answers.0.touched") == "2" && at(sent, "answers.0.skipped.0") == "$b" && Db.ask(all)? == "Hers Now Now"
+            wrote(tove, [Change.to("task", c, [to("title", "Theirs")])])?
+            wrote(tove, [Change.to("task", c, [to("title", "Now")])])?
+            let call = at(sent, "id")
+            assert undone(sven, call)?.starts_with("moved: Somebody has changed") && Db.ask(all)? == "Hers Now Now"
+            let back = called(sven, "undo", Undo { call: uuid(call)?, skip_moved: .Some(true) })?
+            assert at(back, "answers.0.touched") == "1" && at(back, "answers.0.skipped.0") == "$c" && Db.ask(all)? == "Hers Now Was"
         }
     }
 }
