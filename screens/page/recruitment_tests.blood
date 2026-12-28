@@ -2,7 +2,7 @@
 namespace page
 
 fn applied_for(id: str, name: str, stage: str, more: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"stage\":\"$stage\",\"opening\":{\"id\":\"$B\",\"name\":\"Network engineer\"},\"made_at\":\"2026-12-20T09:00:00Z\"$more}" }
-fn recruits(address: str, wide: u64 = 1440, may_change: bool = true, settings: bool = false) -> web.Trial {
+fn recruits(address: str, wide: u64 = 1440, may_change: bool = true, settings: bool = false, rows: str = "") -> web.Trial {
     let stages = ",\"choices\":[{\"is\":\"application\",\"words\":\"Application\"},{\"is\":\"interview\",\"words\":\"Interview 1\"},{\"is\":\"hired\",\"words\":\"Hired\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"
     let keeping = ",\"sets\":false,\"choices\":[{\"is\":\"kept\",\"words\":\"Kept as evidence\"},{\"is\":\"over\",\"words\":\"Its time is over: erase it\"}]"
     let why = ",\"choices\":[{\"is\":\"not_a_fit\",\"words\":\"Not a fit\"},{\"is\":\"declined\",\"words\":\"Declined\"}]"
@@ -18,7 +18,7 @@ fn recruits(address: str, wide: u64 = 1440, may_change: bool = true, settings: b
     let people = "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"pool\":\"in\",\"pool_consent\":\"2026-12-01\",\"pool_until\":\"2027-12-01\"},{\"id\":\"$C\",\"name\":\"Bo Alm\",\"pool\":\"expired\",\"pool_consent\":\"2025-11-01\",\"pool_until\":\"2026-11-01\"}]"
     let site = a_site([web.page<Recruitment, ListAt, ListSaid>("application"), web.page<Any, ListAt, ListSaid>("*")])
     let moved = "{\"moves\":[{\"n\":1,\"at\":\"2026-12-24T11:00:00Z\",\"application\":\"$A\",\"name\":null,\"was\":null,\"now\":\"application\",\"who\":null}],\"rests\":[\"application\"]}"
-    web.trial(site, address, [("application", "[$kim,$nora]"), ("person", people), ("opening", "[{\"id\":\"$B\",\"name\":\"Network engineer\",\"state\":\"open\",\"applications\":{\"count\":2,\"first\":[]}}]")], kinds: "[${std.text.join(kinds, ",")}]", begins: web.Begins { wide }, says: [("application.moves", moved), ("timeline", "{\"entries\":[],\"more\":null,\"rests\":[\"note\"]}"), ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
+    web.trial(site, address, [("application", if rows.is_empty() { "[$kim,$nora]" } else { rows.clone() }), ("person", people), ("opening", "[{\"id\":\"$B\",\"name\":\"Network engineer\",\"state\":\"open\",\"applications\":{\"count\":2,\"first\":[]}}]")], kinds: "[${std.text.join(kinds, ",")}]", begins: web.Begins { wide }, says: [("application.moves", moved), ("timeline", "{\"entries\":[],\"more\":null,\"rests\":[\"note\"]}"), ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
 }
 
 test "applications stand under their stages, by who has applied and for what, and never by what a machine called them" {
@@ -201,6 +201,55 @@ test "a lane asks who applies too, and whoever is new is made with it, at that s
     q.settles()
     q.press("New: Ada Ny")
     assert q.sent.any({ one => one.contains("\"given\":\"Ada\",\"family\":\"Ny\"") && one.contains("\"stage\":\"interview\"") && one.contains("\"person\":") })
+}
+
+fn column_heads(p: web.Trial) -> str { std.text.join([p.reads_in(i.to_u32()).trim() for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "role") == .Some("columnheader")], "|") }
+fn no_job(n: u64, last: str = "null") -> str {
+    let (row, all): (str, str) = ("\"stage\":\"application\",\"person\":null,\"review\":null,\"made_at\":\"2026-12-20T09:00:00Z\",\"owner\":null", "")
+    for i in 0..n - 1 { all.push("{\"id\":\"00000000-0000-4000-8000-0000000001${10 + i}\",\"name\":\"Applicant $i\",\"opening\":null,$row},") }
+    "[$all{\"id\":\"00000000-0000-4000-8000-000000000199\",\"name\":\"The last one\",\"opening\":$last,$row}]"
+}
+
+test "a column that nothing stands in is left out, and the columns stay as they are for as long as the list is open" {
+    let p = recruits("/application?view=all", 1440, true, false, no_job(7))
+    assert column_heads(p).contains("Applicant") && column_heads(p).contains("Stage") && !column_heads(p).contains("Job") && !column_heads(p).contains("Next review")
+    // Somebody fills one in meanwhile. Nothing moves under whoever reads.
+    let before = column_heads(p)
+    p.becomes("application", no_job(7, "{\"id\":\"$B\",\"name\":\"Network engineer\"}"))
+    p.settles()
+    assert column_heads(p) == before
+    // It is there the next time, and from the first when any row has it.
+    assert column_heads(recruits("/application?view=all", 1440, true, false, no_job(7, "{\"id\":\"$B\",\"name\":\"Network engineer\"}"))).contains("Job")
+    // What somebody has asked for themselves stands, and so does all of a list that has only just begun.
+    assert column_heads(recruits("/application?view=all&columns=name,opening,stage", 1440, true, false, no_job(7))).contains("Job")
+    assert column_heads(recruits("/application?view=all&sort=opening", 1440, true, false, no_job(7))).contains("Job")
+    assert column_heads(recruits("/application?view=all", 1440, true, false, no_job(3))).contains("Job")
+    // And it is offered where the columns are chosen, after what the list can be grouped by, as one that does not show.
+    p.press("Display")
+    p.settles()
+    let offered = [i.to_u32() for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "on").is_some() && p.called(i.to_u32()).trim() == "Job"]
+    std.test.assert_msg(offered.len() == 2, "${offered.len()} are called Job")
+    let job = offered[offered.len() - 1]
+    assert !["aria-checked", "aria-pressed", "aria-selected"].any({ name => p.app.drawn.attr(job, name) == .Some("true") })
+}
+
+test "which columns are empty is found in the rows of the list itself, not in those of the one before" {
+    let p = recruits("/application?view=open", 1440, true, false, no_job(7))
+    p.happens(web.Happened { what: "go", text: "/application?view=closed" })
+    // The answer has not come, and the rows of the other list stand there still.
+    p.has_now("application", no_job(7).replace("\"stage\":\"application\"", "\"stage\":\"lost\",\"closed_at\":\"2026-12-21T09:00:00Z\""))
+    p.settles()
+    // That there is no reason is said too.
+    assert column_heads(p).contains("Closed on") && column_heads(p).contains("How it ended") && !column_heads(p).contains("Job")
+}
+
+test "a list that is kept has the columns too that nothing stands in just now" {
+    let p = recruits("/application?view=all&by=stage", 1440, true, false, no_job(7))
+    assert !column_heads(p).contains("Job")
+    p.press("Save list")
+    p.types("Save list", "Mine")
+    p.keys("Save list", "Enter")
+    assert p.sent.any({ q => q.contains("\"kind\":\"view\"") && q.contains("opening") && q.contains("review") })
 }
 
 test "opening a job shows all its applicants by stage, the time in that stage and a way to its history" {

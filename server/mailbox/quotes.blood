@@ -20,6 +20,27 @@ pub fn cut(text: str, subject: str = "") -> (str, str) {
     (new, std.text.join(lines.slice(at, lines.len()), "\n").trim().clone())
 }
 
+/// Automatic copies may contain only the writer's opening words. A forwarded
+/// message is never an automatic copy, even if the subject was changed.
+pub fn opening(text: str, subject: str) -> Option<str> {
+    let parts = subject.split(":")
+    if parts.len() > 1 && parts.slice(0, parts.len() - 1).any({ tag =>
+        tag.trim().lower() is "fwd" | "fw" | "vb" | "wg" | "tr" | "vs" | "rv" | "i" | "vidarebefordrat"
+    }) { return .None }
+    let lines = text.replace("\r", "").split("\n")
+    for line in lines {
+        let low = scope.plain(line)
+        if low.contains(" forwarded message ") || low.contains(" vidarebefordrat meddelande ") { return .None }
+        if ["forwarded mail", "begin forwarded",
+            "vidarebefordrat mejl", "weitergeleitete nachricht", "message transfere", "message reexpedie",
+            "videresendt melding", "videresendt meddelelse"].any({ word => low.starts_with(" $word ") }) { return .None }
+    }
+    if heads(lines, 0) { return .None }
+    let until = quote_begins(lines) ?? lines.len()
+    let said = std.text.join(lines.slice(0, until), "\n").trim().clone()
+    if said.is_empty() && !text.trim().is_empty() { .None } else { .Some(said) }
+}
+
 priv fn quote_begins(lines: Vec<str>) -> Option<u64> {
     for i in 0..lines.len() {
         let line = lines[i].trim()
