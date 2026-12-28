@@ -35,7 +35,9 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
     let looks = if beside.is_some() || !words.is_empty() { led.set(typed.now.clone()) } else { typed.set("") }
     let day = if !led.now.is_empty() && led.now == typed.now { web.day(at.now) ?? today } else { said ?? web.day(at.now) ?? today }
     let first = std.time.Date { day: std.time.Day(1), ..day }
-    let begins = after(first, 0 - weekday(first))
+    // Where in the week somebody begins it, and how far from there a day is.
+    let from = v.tongue.likes.week_begins()
+    let begins = after(first, 0 - into_week(first, from))
     v.el("div", CALENDAR, []) { v =>
         v.el("label", FIELD, [.IsIf("wrong", !typed.now.is_empty() && said.is_none() && words.is_empty())]) { v =>
             v.leaf("input", INNER, [.Label(t"A day, such as fri 8 or +2w"), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", picks.with(iso(d))) } else if what is .Some(it) && !words.is_empty() { .Keys("Enter", it.puts(words).and(typed.set(""))) } else { .None }, .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, .Attr("autocomplete", "off")])
@@ -49,15 +51,15 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
         }
         v.el("div", web.PLAIN, [
             .Role("grid"), .Label(t"Days"), .Keys("ArrowLeft", day_goes(at, looks, after(day, -1))), .Keys("ArrowRight", day_goes(at, looks, after(day, 1))), .Keys("ArrowUp", day_goes(at, looks, after(day, -7))), .Keys("ArrowDown", day_goes(at, looks, after(day, 7))),
-            .Keys("PageUp", day_goes(at, looks, std.time.add_months(day, -1))), .Keys("PageDown", day_goes(at, looks, std.time.add_months(day, 1))), .Keys("Home", day_goes(at, looks, after(day, 0 - weekday(day)))), .Keys("End", day_goes(at, looks, after(day, 6 - weekday(day)))),
+            .Keys("PageUp", day_goes(at, looks, std.time.add_months(day, -1))), .Keys("PageDown", day_goes(at, looks, std.time.add_months(day, 1))), .Keys("Home", day_goes(at, looks, after(day, 0 - into_week(day, from)))), .Keys("End", day_goes(at, looks, after(day, 6 - into_week(day, from)))),
         ]) { v =>
             v.el("div", WEEK, [.Role("row")]) { v =>
                 v.leaf("span", WEEKDAY, [.Role("columnheader"), .Label(t"Week")])
-                for name in web.WEEKDAYS { v.el("span", WEEKDAY, [.Role("columnheader")]) { v => v.text(v.tongue.word(name)) } }
+                for i in 0..7i64 { v.el("span", WEEKDAY, [.Role("columnheader")]) { v => v.text(v.tongue.word(web.WEEKDAYS[((from + i) % 7).to_u64()])) } }
             }
             // Always six weeks, so that nothing moves from month to month.
             for week in 0..6i64 { v.el("div", WEEK, [.Role("row"), .Key("$week")]) { v =>
-                v.el("span", WEEKDAY, [.Role("rowheader")]) { v => v.text("${number_of_week(after(begins, week * 7))}") }
+                v.el("span", WEEKDAY, [.Role("rowheader")]) { v => v.text("${number_of_week(after(begins, week * 7 + (7 - from) % 7))}") }
                 for i in 0..7i64 {
                     let one = after(begins, week * 7 + i)
                     let (is_picked, is_today) = (value is .Some(it) && it == one, one == today)
@@ -91,6 +93,8 @@ pub const FAINT: web.Look = web.look("faint", [.Ink(.Faint), .OneLine, .Keep])
 pub const GAP: web.Look = web.look("gap", [.Grow])
 /// From there the arrows go, and what was typed is behind them.
 fn day_goes(at: web.Own<str>, looks: web.Act, to: std.time.Date) -> web.Act { at.set(iso(to)).and(looks.clone()).and(web.focus("day ${iso(to)}")) }
+/// How far into its week a day is, when that begins so many days after Monday.
+fn into_week(one: std.time.Date, from: i64) -> i64 { std.i64.rem_floor(weekday(one) - from, 7) }
 /// The week that has the Thursday, as the calendars here count them.
 pub fn number_of_week(monday: std.time.Date) -> i64 {
     let thursday = after(monday, 3)

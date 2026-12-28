@@ -62,6 +62,12 @@ fn apart(a: std.time.Date, b: std.time.Date) -> i64 { let days = std.time.days_f
 
 /// `8`, `8.30`, `08:30` and `830`, as minutes from midnight.
 pub fn time_said(text: str) -> Option<i64> {
+    // `2.30 pm` as well.
+    let low = text.lower().replace("\u{a0}", "").replace(" ", "")
+    for (half, more) in [("am", 0i64), ("pm", 720)] { if low.ends_with(half) {
+        let n = time_said(low[..low.len() - 2]) ?? return .None
+        return if n < 60 || n >= 780 { .None } else { .Some(n % 720 + more) }
+    } }
     let digits = text.trim().replace(":", "").replace(".", "")
     if digits.is_empty() || digits.len() > 4 { return .None }
     let .Some(n) = (try std.num.parse_i64(digits)).ok() else { return .None }
@@ -71,7 +77,7 @@ pub fn time_said(text: str) -> Option<i64> {
 
 /// A number with spaces between the thousands, and a comma or a point before what is less than one: `12 500,50`. One like `1.250` could be either, and is none.
 pub fn number_said(text: str) -> Option<str> {
-    let bare = text.trim().replace(" ", "").replace("\u{a0}", "").replace("\u{202f}", "").replace("−", "-").replace("%", "")
+    let bare = text.trim().replace(" ", "").replace("\u{a0}", "").replace("\u{202f}", "").replace("−", "-").replace("%", "").replace("'", "").replace("’", "")
     let (points, commas) = (bare.split(".").len() - 1, bare.split(",").len() - 1)
     if points + commas > 1 && (points == 0 || commas == 0) {
         // `1,250,000`: the same sign more than once stands between thousands.
@@ -90,11 +96,13 @@ pub fn number_said(text: str) -> Option<str> {
     if bare.is_empty() || bare.ends_with(".") || !(try std.num.parse_f64(bare)).is_ok() || std.bytes.of_str(bare).any({ c => !(std.text.is_ascii_digit(c) || c == '.' || c == '-') }) { .None } else { .Some(bare) }
 }
 
+/// What is taken for a currency. Any other three letters are none: `250 tkr` is a quarter of a million kronor, and never 250 of something called TKR.
+const CURRENCIES: Vec<str> = ["SEK", "EUR", "USD", "NOK", "DKK", "GBP", "ISK", "CHF", "PLN", "CZK", "HUF", "RON", "TRY", "CAD", "AUD", "NZD", "JPY", "CNY", "HKD", "SGD", "INR", "KRW", "AED", "ZAR", "BRL", "MXN"]
 /// A sum and its currency: `12 500`, `12 500 kr`, `EUR 40`, `€40`. Without one it has the currency that was there before.
 pub fn sum_said(text: str, before: str) -> Option<(str, str)> {
     let (number, letters): (str, str) = ("", "")
     for c in text.trim().chars() { if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == 0x20ac || c == 0xa3 || c == '$' { letters.push(std.text.from_scalar(c)) } else { number.push(std.text.from_scalar(c)) } }
-    let currency = match letters.upper() { "" => before.clone(), "KR" | "SEK" => "SEK", "€" => "EUR", "$$" => "USD", "£" => "GBP", other if other.len() == 3 => other.clone(), _ => return .None }
+    let currency = match letters.upper() { "" => before.clone(), "KR" | "SEK" => "SEK", "€" => "EUR", "$$" => "USD", "£" => "GBP", other if other == before || CURRENCIES.contains(other) => other.clone(), _ => return .None }
     .Some((number_said(number) ?? return .None, currency))
 }
 
