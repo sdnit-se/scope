@@ -23,7 +23,7 @@ const question = (drawing: Drawing) => {
 const first: Record<string, string> = {}, frames: Record<string, string> = {}
 const signs = await Bun.file('part/signs.svg').text()
 const firstSigns = new Set('find filter columns words new down up call date more time'.split(' '))
-for (const [file, begins] of [['deed', 'pub fn sign_of('], ['side', 'fn side_of(']] as const) {
+for (const [file, begins] of [['deed', 'pub fn sign_of('], ['deed', 'pub fn signs_named('], ['side', 'fn side_of(']] as const) {
   const text = await Bun.file(`part/${file}.blood`).text(), from = text.indexOf(begins)
   if (from < 0) throw Error(`The signs of the menu are read from "${begins}" in part/${file}.blood, which is gone.`)
   for (const [, sign] of text.slice(from, text.indexOf('\n}', from)).matchAll(/(?<!\w)\.([A-Z]\w*)/g)) for (const id of [sign!.toLowerCase(), `${sign!.toLowerCase()}-20`]) if (signs.includes(`id="${id}"`)) firstSigns.add(id)
