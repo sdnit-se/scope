@@ -297,9 +297,10 @@ const today = async () => {
   const page = await opens('/today')
   await tells(page, 'J when nothing has the keyboard', async () => {
     await page.keyboard.press('j')
-    const next = page.locator('aside footer').getByText('Up next', { exact: true })
+    const next = page.locator('aside .today-heading')
     await next.waitFor()
     const first = page.url()
+    is('the list already shows what comes next', await page.locator('.today-next').count() === 0)
     await next.click()
     const queue = page.locator('.today-waiting')
     await queue.evaluate(list => { list.scrollTop = list.scrollHeight })
@@ -313,7 +314,7 @@ const today = async () => {
   })
   await tells(page, 'the first letter in a value', async () => {
     await page.goto(at + '/today')
-    await page.locator('.today-task').first().click()
+    await page.locator('.today-task .today-task-name').first().click()
     const task = value(page, 'Assignee')
     await task.waitFor()
     const here = page.url()
@@ -341,7 +342,7 @@ const twice = async () => {
   for (const touch of engine === 'chromium' ? [false, true] : [false]) {
     const page = await opens('/today', { touch })
     await tells(page, touch ? 'two taps on Done' : 'a double click on Done', async () => {
-      await page.locator('.today-task').first().click()
+      await page.locator('.today-task .today-task-name').first().click()
       const done = page.getByRole('button', { name: 'Done', exact: true })
       await done.waitFor()
       // The DOM can already show the next task while Playwright still reports the old URL.
@@ -1712,7 +1713,10 @@ const board = async () => {
       const { duration, visible } = await seen.jsonValue()
       is('Won stays for a fifth of a second unless less motion is wanted', visible === !less && duration === (less ? 0 : 200))
       await won.waitFor({ state: 'hidden' })
-      await page.getByText('1 card moved to Won.', { exact: true }).waitFor(); await card.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).last().click(); await card.waitFor()
+      const notice = page.locator('.notice').filter({ hasText: '1 card moved to Won.' })
+      await notice.waitFor(); await card.waitFor({ state: 'detached' })
+      is('the way back leaves Won in sight', there.y + there.height <= (await notice.boundingBox())!.y)
+      await notice.getByRole('button', { name: 'Undo' }).click(); await card.waitFor()
       is('and what was won too soon is taken back', (await count(0)) === before[0])
     }
   })
@@ -1839,7 +1843,7 @@ const daily = async () => {
     const page = await opens('/today', { width, touch: engine !== 'firefox', apple: true }), device = width < 500 ? 'an iPhone' : 'an iPad', press = (one: Locator) => engine === 'firefox' ? one.click() : one.tap()
     const keyboard = (high: number) => page.evaluate((high) => { (globalThis as any).keyboard(high); return new Promise((done) => setTimeout(done, 150)) }, high), fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
     await tells(page, `Today on ${device}`, async () => {
-      const row = page.locator('.today-row', { hasText: 'Task' }).first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
+      const row = page.locator('.today-row[data-kind="task"] .today-task-name').first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
       await press(row); await page.waitForURL(/today\/task/); await press(page.getByRole('button', { name: 'Done', exact: true }).first()); await page.getByText(/done/i).first().waitFor()
       is(`Today fits ${device} with something open (${words})`, await fits())
       await page.goto(`${at}/today`); await all.first().waitFor(); await page.waitForFunction((n) => document.querySelectorAll('.today-row').length < n, before); good++
