@@ -200,7 +200,7 @@ test "a lane is hidden on any board, and with all of them there is nothing to ke
     p.press("Group by")
     picks_there(mut p, "Lost")
     // Those without any stage are still there, though nobody has said so.
-    assert p.address() == "/deal?by=${web.encoded("stage:qualification,meeting,won,null")}&looks=board" && !p.shows("Lost 61") && p.shows("Won 64")
+    assert p.address() == "/deal?by=${web.encoded("stage:qualification,meeting,won,old,null")}&looks=board" && !p.shows("Lost 61") && p.shows("Won 64")
     picks_there(mut p, "Lost")
     assert p.address() == "/deal?looks=board" && p.shows("Lost 61")
 }
@@ -229,4 +229,29 @@ test "the measure decides whether a number can be added" {
         f.holds = .Money
         assert summable(f) == (measure is "amount" | "count" | "")
     }
+}
+
+test "a card goes to a lane that is hidden, by its menu and by S" {
+    let p = a_board("/deal?looks=board&view=all&by=${web.encoded("stage:qualification,meeting,null")}")
+    assert !p.shows("Won 64")
+    p.happens(web.Happened { what: "menu", node: p.node_of("group"), text: A })
+    p.press("Move to Alt ← →")
+    picks_there(mut p, "Won")
+    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$A\",\"make\":false,\"set\":{\"stage\":\"won\"}")
+    p.settles()
+    assert p.shows("1 card moved to Won. Undo")
+}
+
+test "what has a stage that is not offered any more stays when another one is hidden, and can be hidden itself" {
+    let p = a_board("/deal?looks=board&view=all")
+    p.becomes("deal", "[${deal(A, "Network", "\"meeting\"", "1")},${deal(B, "Relic", "\"old\"", "2")},${deal(C, "Loose", "null", "3")}]")
+    p.press("Group by")
+    picks_there(mut p, "Lost")
+    p.settles()
+    assert p.shows("Relic") && p.shows("Loose") && p.sent.any({ one => one.contains("\"is\":[\"meeting\",\"old\",\"qualification\",\"won\"]") || one.contains("\"is\":[\"qualification\",\"meeting\",\"won\",\"old\"]") })
+    picks_there(mut p, "Old")
+    assert p.address().contains(web.encoded("stage:qualification,meeting,won,null"))
+    // It is offered again for as long as it is hidden.
+    picks_there(mut p, "Old")
+    assert p.address().contains(web.encoded("stage:qualification,meeting,won,null,old"))
 }

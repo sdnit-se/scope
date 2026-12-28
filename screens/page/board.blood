@@ -140,6 +140,11 @@ fn amount_said(t: web.Tongue, sums: Vec<web.Pair>) -> str {
     std.text.join([if it.name.is_empty() { t.number(it.value) } else { t.sum(it.value, it.name) } for it in sums], " + ")
 }
 
+/// The lanes that there would be, but that somebody has hidden here. A card goes there all the same, or nobody could mark a deal as won where that is hidden.
+fn List.hidden_lanes(s: List, f: scope.Field) -> Vec<str> {
+    let every: Vec<str> = if f.holds is .Flag { ["true", "false"] } else { [std.json.encode(one.value) for one in f.choices ?? [] if one.retired != .Some(true)] }
+    [key.clone() for key in every if !s.lanes.any({ one => one.key == key })]
+}
 /// A card is let go in a lane, before another one or last. All that are picked go with one of them. What they are changes with the lane, and where they stand is kept when the board is by places.
 fn List.lands(mut s: List, at: ListAt, lay: Lay, id: str, drop: str, mut d: web.Data) {
     let put = (try std.json.decode<web.Dropped>(drop)).ok() ?? return
@@ -147,8 +152,8 @@ fn List.lands(mut s: List, at: ListAt, lay: Lay, id: str, drop: str, mut d: web.
     let tab = s.tab(at, lay)
     let days = as_calendar(at, tab, .Some(k.clone()))
     let f = days ?? as_board(at, tab, .Some(k.clone())) ?? return
-    // A day need not be one of those that show.
-    let lane = if s.lanes.find_index({ one => one.key == put.zone }) is .Some(n) { s.lanes[n].clone() } else if days.is_some() { Laned { key: put.zone.clone(), shut: true } } else { return }
+    // A day need not be one of those that show, and neither a lane.
+    let lane = if s.lanes.find_index({ one => one.key == put.zone }) is .Some(n) { s.lanes[n].clone() } else if days.is_some() || s.hidden_lanes(f).contains(put.zone) { Laned { key: put.zone.clone(), shut: true } } else { return }
     let ids: Vec<str> = if s.picked.contains(id) { [s.row(i).id.clone() for i in 0..s.order.len() if s.picked.contains(s.row(i).id)] } else { [id.clone()] }
     let there = [s.row(i).id.clone() for i in lane.at..lane.at + lane.came]
     let rest = [one.clone() for one in there if !ids.contains(one)]
@@ -283,7 +288,7 @@ fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, 
     if !by.sets || !k.may.contains("change") { return all }
     let out: Vec<part.Item> = [one.clone() for one in all if one.quick]
     if is_day(by) {
-        out.push(part.Item { words: t"Move to", says: .Some(t"Puts it on another day. Alt and an arrow does the same."), act: web.nothing(), sign: .Date, key: "M", more: hint.clone(), body: .Days(web.say(ListSaid.OnDay { id: r.id.clone(), day: web.TYPED }).and(web.focus("card ${r.id}"))) })
+        out.push(part.Item { words: t"Move to", says: .Some(t"Puts it on another day. Alt and an arrow does the same."), act: web.nothing(), sign: .Date, key: "B", more: hint.clone(), body: .Days(web.say(ListSaid.OnDay { id: r.id.clone(), day: web.TYPED }).and(web.focus("card ${r.id}"))) })
         for one in all { if !one.quick { out.push(one.clone()) } }
         return out
     }
@@ -292,6 +297,10 @@ fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, 
         let name = names[n].clone()
         let before: str = if one.shut || one.came == 0 { "" } else { s.rows.key(s.order[one.at]) }
         lines.push(part.Item { words: if name.is_empty() { t"None" } else { t"$name" }, act: web.shuts().and(web.say(ListSaid.Land { id: r.id.clone(), drop: std.json.encode(web.Dropped { zone: one.key.clone(), before }) })).and(web.focus("card ${r.id}")) })
+    } }
+    for key in s.hidden_lanes(by) { if key != r.field(by.name) {
+        let name = part.said(web.Tongue {}, by, key)
+        lines.push(part.Item { words: web.Words { key: name }, act: web.shuts().and(web.say(ListSaid.Land { id: r.id.clone(), drop: std.json.encode(web.Dropped { zone: key.clone(), before: "" }) })) })
     } }
     // Where the lanes are the stages this is how one is changed, by the key that does it everywhere.
     let is_stage = by.name == "stage"
