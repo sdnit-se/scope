@@ -23,7 +23,7 @@ priv fn next_screen(book: Book, head: str, path: str) -> host.Answer needs { Db,
     let kind = match name {
         "index.html" => "text/html; charset=utf-8",
         "sv.txt" | "words/sv.txt" => "text/plain; charset=utf-8",
-        "host.js" => "text/javascript; charset=utf-8",
+        "host.js" | "sw.js" => "text/javascript; charset=utf-8",
         _ => {
             if !std.bytes.of_str(file).all({ c => std.text.is_ascii_alnum(c) || c == '-' || c == '.' }) || file.contains("..") || file.starts_with(".") { fail no }
             if file.ends_with(".wasm") { "application/wasm" } else if file.ends_with(".woff2") { "font/woff2" } else if file.ends_with(".svg") { "image/svg+xml" } else { fail no }
@@ -33,8 +33,11 @@ priv fn next_screen(book: Book, head: str, path: str) -> host.Answer needs { Db,
     let cache = if marked { "private, max-age=31536000, immutable" } else if file == "index.html" { "private, no-cache" } else { "private, no-store" }
     // The same name gives the same bytes across sign-ins. The page itself still belongs to this visit.
     let vary = if marked { "accept-encoding" } else { "cookie, accept-encoding" }
-    host.Answer { head: [
+    let head: Vec<(str, str)> = [
         ("x-scope-next", file), ("content-type", kind), ("cache-control", cache), ("vary", vary),
         ("x-content-type-options", "nosniff"), ("content-security-policy", "script-src 'self' 'wasm-unsafe-eval' 'sha256-4HKFsXZiRUe0A+35SGLY0050+e3QqD2GUp1+DBiDKRI='; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"),
-    ] }
+    ]
+    // It lies beside the other files, and looks after the pages wherever they stand.
+    if name == "sw.js" { head.push(("service-worker-allowed", "/")) }
+    host.Answer { head }
 }
