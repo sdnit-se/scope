@@ -26,7 +26,7 @@ const TEXT: web.Look = web.look("writer-text", [.Spaced(.S4), .LowAtLeast(.Bar),
 const ASKS: web.Look = web.look("writer-asks", [.Over(.Top), .Pad(.S5, .S5), .Ink(.Faint), .Through, .NoMarking])
 /// Something to write in. `sends` is done with Ctrl and Enter.
 pub fn writer(mut v: web.View, label: web.Words, d: Draft, sends: web.Act, about: Option<scope.Id> = .None, more: Field = Field {}) {
-    written_in(mut v, label, web.Own { now: true, slot: d.own.slot }, d.own.now, sends, more, .None, 0, [], about, true)
+    written_in(mut v, label, web.Own { now: true, slot: d.own.slot }, d.own.now, sends, more, .None, 0, [], about)
     sorry(mut v, d.text.sorry)
 }
 
@@ -91,13 +91,13 @@ fn fields_of(k: prose.Kept) -> Vec<web.Pair> { [web.Pair { name: "body", value: 
 
 /// The text, and the row of tools under it, for whoever holds the text themselves: `let own = v.part<prose.Writing, prose.Did>("text", false, ..)`, and `h` is `web.Own { now: true, slot: own.slot }`.
 /// Only what `w` may hold has a tool. One that saves itself `says` how far it is, and `unsaved` counts what is not saved. `puts` is what a page of its own lets one put in, with `prose.Did.Puts`.
-pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None, draft: bool = false) {
+pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None) {
     let name = if more.name.is_empty() { "writer" } else { more.name.clone() }
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
     let has_tab = in_list && !w.lets_go
     // A press on a button in here leaves the keyboard in the text.
     let takes = v.kind("file") is .Some(files) && files.may.contains("make") && w.may("file") && on.is_some()
-    v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), if on is .Some(id) && takes { .Files(web.encloses(h.slot, id, draft)) } else { .None }]) { v =>
+    v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), if on is .Some(id) && takes { .Files(web.encloses(h.slot, id)) } else { .None }]) { v =>
         let lines = lines_for(h, web.focus(name), w)
         let (found, waits__) = sought(mut v, h, w, lines, web.focus(name))
         let at = v.own("found", 0u64)
@@ -210,7 +210,9 @@ fn sought(mut v: web.View, h: web.Own<bool>, w: prose.Writing, lines: Vec<Item>,
         let kinds: Vec<str> = [one.clone() for one in NAMED_KINDS]
         let (waits_2, answer) = v.looks<scope.Search, scope.Hits>("search", scope.Search { words: it.words.trim(), kinds: .Some(kinds), limit: .Some(8), whole: .Some(it.words.trim().contains(" ")) })
         waits_ = waits_ || waits_2 && answer.is_none()
+        // The answer to the letters before these stands until the next one comes. Of that only what still has all that stands there now is offered, since Enter takes it.
         if answer is .Some(hits) { for one in hits.hits {
+            if waits_2 && words.split(" ").any({ word => !sorts_as(one.name).contains(word) }) { continue }
             let sort: str = if v.kind(one.kind) is .Some(k) { one_called(k) } else { "" }
             if out.len() < 9 { out.push(named_item(h, back, web.Link { id: one.id, name: .Some(one.name.clone()), kind: .Some(one.kind.clone()) }, v.tongue.word(sort))) }
         } }

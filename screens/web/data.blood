@@ -466,6 +466,8 @@ pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pai
     let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in from])
     let change = scope.Change { from: scope.Change.to(kind, at, was).set, ..scope.Change.to(kind, at, now) }
     let changes: Vec<scope.Change> = [change]
+    // One that is still on its way is put nowhere when it comes.
+    for f in mut d.files { if gone.contains("${f.id}") { f.draft = true } }
     // A file goes into the trash with the place where it stood, and comes back with that. One that is on another record stays there.
     for (ids, trash) in [(gone.clone(), true), (back.clone(), false)] { if !ids.is_empty() {
         let these = scope.Where { all: .Some([scope.Where { field: .Some("id"), equals: .Some(std.json.decode(std.json.encode(ids)) ?? .Null) }, is("on", at)]) }
@@ -608,16 +610,16 @@ pub fn Data.discard_files(mut d: Data, ids: Vec<scope.Id>) {
 }
 
 /// What the browser says of one when all of it is sent, or why it was not.
-/// Files that come to stand in a text: on this record, or as a `draft` that nobody else sees in one that is still being written about it, until `puts_on` puts them on that.
-pub fn Data.encloses(mut d: Data, picked: str, on: scope.Id, draft: bool, slot: u64) -> Vec<Enclosed> {
+/// Files that come to stand in a text on this record or about it. They are drafts that nobody else sees until the text is saved with them, and `puts_on` puts them there.
+pub fn Data.encloses(mut d: Data, picked: str, on: scope.Id, slot: u64) -> Vec<Enclosed> {
     let (out, before): (Vec<Enclosed>, u64) = ([], d.files.len())
-    d.sends_files(picked, on, false, draft)
+    d.sends_files(picked, on, false, true)
     let all = (try std.json.decode<Vec<Picked>>(picked)).ok() ?? []
     for i in before..d.files.len() {
         d.files[i].quiet = true
         d.files[i].slot = slot
         let one = all[i - before].clone()
-        out.push(Enclosed { id: "${d.files[i].id}", name: one.name, size: if draft { std.num.max(1, one.size) } else { 0 }, picture: one.type is "image/png" | "image/jpeg" | "image/gif" | "image/webp" })
+        out.push(Enclosed { id: "${d.files[i].id}", name: one.name, size: std.num.max(1, one.size), picture: one.type is "image/png" | "image/jpeg" | "image/gif" | "image/webp" })
     }
     out
 }
