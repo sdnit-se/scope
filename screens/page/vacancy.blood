@@ -64,9 +64,6 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
         groups.push_entry(key, i)
     }
     let wide = room_in(mut v, w) >= 450
-    // Whose they are is said only where they are not all the same colleague's.
-    let owners = [side.rows.row(i).field("owner") for i in 0..side.rows.len()]
-    let alike = owners.all({ one => one == owners[0] })
     v.el("div", BY_STAGE, [.List("applicants")]) { v =>
         // Stages with nobody in them that follow each other stand on one line. Somebody can be put into each of them there.
         let empty: Vec<(str, str)> = []
@@ -93,7 +90,7 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
                     ]) { v =>
                         if drag { v.el("button", APPLICANT_GRIP, [.Attr("type", "button"), .Attr("data-grip", ""), .Name("move ${r.id}"), .Label(t"Move $name")]) { v => part.sign(mut v, .Grip, same: true) } }
                         v.el("a", APPLICANT, [.To(part.address_of("application", r.id))]) { v => part.applicant(mut v, r) }
-                        applicant_dates(mut v, r, since, wide, !alike)
+                        applicant_dates(mut v, r, since, wide)
                         take_off(mut v, side, k, r, name)
                     }
                 }
@@ -116,7 +113,7 @@ fn applicant_columns(mut v: web.View) {
     }
 }
 
-fn applicant_dates(mut v: web.View, r: web.Record, since: Map<str, scope.recruitment.Move>, wide: bool, owned: bool) {
+fn applicant_dates(mut v: web.View, r: web.Record, since: Map<str, scope.recruitment.Move>, wide: bool) {
     v.el("div", WHEN_DUE, [.Tracks(if wide { [.Px(76), .Px(72), .Px(24)] } else { [.Px(72), .Px(24)] })]) { v =>
         if wide { v.el("span", STAGE_WORDS, [.Attr("title", v.tongue.says(t"In this stage"))]) { v =>
             if since.get_view(r.id) is .Some(step) && step.now == .Some(text_in(r, "stage")) && web.moment(step.at) is .Some(when) {
@@ -127,6 +124,6 @@ fn applicant_dates(mut v: web.View, r: web.Record, since: Map<str, scope.recruit
         v.el("span", STAGE_WORDS, [.Attr("title", v.tongue.says(t"Next review"))]) { v =>
             if web.moment(text_in(r, "review")) is .Some(when) { v.say(t"$when") }
         }
-        if owned && (try std.json.decode<web.Link>(r.field("owner"))).ok() is .Some(who) { part.colleague(mut v, who, named: false) }
+        if (try std.json.decode<web.Link>(r.field("owner"))).ok() is .Some(who) { part.colleague(mut v, who, named: false) }
     }
 }
