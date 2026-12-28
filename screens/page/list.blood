@@ -103,6 +103,8 @@ pub struct List {
     pub held: str = "",
     /// How many there are, which may be more than a list holds. Then the server looks for the words and sorts.
     pub count: u64 = 0,
+    /// The columns that nothing stands in, and of which list that was found out. It is once for each, so that none comes or goes while somebody reads.
+    pub empties: Vec<str> = [], pub emptied: str = "",
 }
 @derive(std.Json)
 pub struct Grouped { pub key: str, pub at: u64, pub count: u64, pub late: u64 = 0, pub totals: Vec<GroupSum> = [] }
@@ -270,6 +272,29 @@ fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<s
     }
     []
 }
+/// A list with fewer rows than this may only just have begun, and shows what there is to fill in.
+const ENOUGH: u64 = 6
+fn which_list(at: ListAt, tab: Tab, lay: Lay) -> str { "${lay.kind} ${tab.key} ${at.trashed} ${at.only}" }
+/// Which columns say nothing in any row, once all of them are there. One that somebody has asked for stands, and so does what the list goes by.
+fn List.finds_empty(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, sorted: str, grouped: str, is_large: bool) {
+    let list = which_list(at, tab, lay)
+    if s.emptied == list || !(s.rows.state() is .Here) { return }
+    s.emptied = list
+    s.empties = []
+    // What has not come whole may have something further down.
+    if is_large || s.rows.len() >= MOST || s.rows.len() < ENOUGH { return }
+    let tests = tests_in(at, tab)
+    for name in columns_of(at, tab, lay, .Some(k.clone())) {
+        if name == k.label || name == sorted || name == grouped || lay.fills.contains(name) || lay.extra.any({ x => x.key == name && x.leads }) || named_in(k.fields, name).is_none() || tests.any({ one => speaks_of(one, name) }) { continue }
+        if (for i in 0..s.rows.len() { if !(s.rows.row(i).field(name) is "null" | "\"\"" | "[]") { break false } } else { true }) { s.empties.push(name.clone()) }
+    }
+}
+/// The columns as they show: without those that nothing stands in, unless somebody has said themselves which there are.
+fn List.columns_shown(s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<str> {
+    let names = columns_of(at, tab, lay, .Some(k.clone()))
+    if at.columns.is_empty() && !tab.saved && s.emptied == which_list(at, tab, lay) { names.retain({ name => !s.empties.contains(name) }) }
+    names
+}
 fn tests_of(at: ListAt) -> Vec<scope.Where> { if at.only.is_empty() { [] } else { (try std.json.decode<Vec<scope.Where>>(at.only)).ok() ?? [] } }
 fn all_of(tests: Vec<scope.Where>) -> Option<scope.Where> { if tests.is_empty() { .None } else if tests.len() == 1 { .Some(tests[0].clone()) } else { .Some(scope.Where { all: .Some(tests.clone()) }) } }
 
@@ -372,6 +397,7 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
     if is_large && calendar is .Some(f) { tests.push(scope.Where { field: .Some(f.name.clone()), from: .Some(.Str { value: std.time.format_date(from) }), before: .Some(.Str { value: std.time.format_date(std.time.add_days(from, many.to_i64())) }) }) }
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
     d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(wanted), fits: all_of(tests), limit: .Some(MOST), faces: .Some(true), trashed: tab.trashed, order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })
+    if kind is .Some(k) { s.finds_empty(at, tab, lay, k, sorted, grouped, is_large) }
     // Only what was asked for can be sorted by, found or added up.
     let known: Vec<scope.Field> = if kind is .Some(k) { [f.clone() for f in k.fields if fields.contains(f.name)] } else { [] }
     let by = named_in(known, sorted)
