@@ -20,9 +20,10 @@ fn by_places(at: ListAt, tab: Tab, k: scope.Kind) -> bool { at.sort.is_empty() &
 /// A value by itself: a link by its id alone, as the tests have it.
 fn bare(key: str) -> str { if (try std.json.decode<web.Link>(key)).ok() is .Some(to) { std.json.encode(to.id) } else { key.clone() } }
 /// Whether these tests let something with this value through.
-fn lets(tests: Vec<scope.Where>, field: str, key: str) -> bool {
+fn lets(tests: Vec<scope.Where>, field: str, key: str, me: Option<scope.Id>) -> bool {
+    let mine = me is .Some(id) && bare(key) == "\"$id\""
     for one in part.each_of(tests) { if is_on(one, field) {
-        if one.equals is .Some(value) && !web.is_one_of(value, bare(key)) { return false }
+        if one.equals is .Some(value) && !web.is_one_of(value, bare(key)) && !(mine && web.is_one_of(value, "\"me\"")) { return false }
         if one.differs is .Some(value) && web.is_one_of(value, bare(key)) { return false }
         if one.empty is .Some(yes) && yes != (key == "null") { return false }
     } }
@@ -34,7 +35,7 @@ fn List.lays_lanes(mut s: List, lay: Lay, f: scope.Field, money: Option<str>, te
     let others = [one.clone() for one in part.each_of(tests) if !is_on(one, f.name)]
     let ask = scope.Total { kind: lay.kind.clone(), by: .Some(f.name.clone()), sum: if money is .Some(name) { .Some([name.clone()]) } else { .None }, fits: all_of(others) }
     let told: Vec<str> = if d.look<scope.Total, Tallied>("total", ask).1 is .Some(all) { [std.json.encode(one) for one in all.groups] } else { [] }
-    let stamp = "${s.stamp} ${std.text.join(told, ",")} ${std.json.encode(tests)}"
+    let stamp = "${s.stamp} ${std.text.join(told, ",")} ${std.json.encode(tests)} ${d.member.is_some()}"
     if s.laned == stamp { return }
     s.laned = stamp
     let out: Vec<Laned> = []
@@ -43,7 +44,7 @@ fn List.lays_lanes(mut s: List, lay: Lay, f: scope.Field, money: Option<str>, te
     for g in s.groups { if !out.any({ one => one.key == g.key }) { out.push(Laned { key: g.key.clone() }) } }
     for n in 0..out.len() {
         let one = out[n].clone()
-        one.shut = !lets(tests, f.name, one.key)
+        one.shut = !lets(tests, f.name, one.key, d.member)
         if s.groups.find_index({ g => g.key == one.key }) is .Some(i) { one.at = s.groups[i].at; one.came = s.groups[i].count }
         let there: Option<str> = .None
         for text in told { if bare(prose.held(text, "key")) == bare(one.key) { there = .Some(text.clone()) } }
@@ -181,14 +182,17 @@ fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, 
         lines.push(part.Item { words: if name.is_empty() { t"None" } else { t"$name" }, act: web.shuts().and(web.say(ListSaid.Land { id: r.id.clone(), drop: std.json.encode(web.Dropped { zone: one.key.clone(), before }) })).and(web.focus("card ${r.id}")) })
     } }
     let out: Vec<part.Item> = [one.clone() for one in all if one.quick]
-    out.push(part.Item { words: t"Move to", says: .Some(t"Puts it in another lane. Alt and an arrow does the same."), act: web.nothing(), sign: .Board, key: "M", more: hint.clone(), body: .Lines, lines })
-    for one in all { if !one.quick { out.push(one.clone()) } }
+    // Where the lanes are the stages this is how one is changed, by the key that does it everywhere.
+    let is_stage = by.name == "stage"
+    out.push(part.Item { words: t"Move to", says: .Some(t"Puts it in another lane. Alt and an arrow does the same."), act: web.nothing(), sign: .Board, key: if is_stage { "S" } else { "M" }, more: hint.clone(), body: .Lines, lines })
+    for one in all { if !one.quick && !(is_stage && one.key == "S") { out.push(one.clone()) } }
     out
 }
 /// The list of just those that a closed lane has counted: the tab that is made of them, or all with that test, and whatever else the board is filtered by.
 fn leads_to(s: List, at: ListAt, lay: Lay, by: scope.Field, key: str) -> ListAt {
-    let mine = [one.clone() for one in part.each_of(tests_of(at)) if !is_on(one, by.name)]
-    let of_tab: Vec<scope.Where> = if s.tab(at, lay).fits is .Some(fits) { [one.clone() for one in part.each_of([fits.clone()]) if !is_on(one, by.name)] } else { [] }
+    let tab = s.tab(at, lay)
+    let mine = [one.clone() for one in part.each_of(tests_in(at, tab)) if !is_on(one, by.name)]
+    let of_tab: Vec<scope.Where> = if !tab.saved && tab.fits is .Some(fits) { [one.clone() for one in part.each_of([fits.clone()]) if !is_on(one, by.name)] } else { [] }
     let words: str = if s.count > MOST { at.words.clone() } else { "" }
     if of_tab.is_empty() { for one in lay.tabs { if one.fits is .Some(fits) && is_on(fits, by.name) && fits.equals is .Some(it) && std.json.encode(it) == "[${bare(key)}]" { return ListAt { kind: at.kind.clone(), view: one.key.clone(), only: kept_as(mine), words } } } }
     mine.append_move(of_tab)
