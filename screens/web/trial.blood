@@ -18,6 +18,8 @@ pub struct Trial {
     /// Every call that was sent, the last one last.
     pub sent: Vec<str> = [],
     pub kept: Map<str, str> = Map.new(),
+    pub warns: bool = false,
+    aside: str = "",
     says_no: str = "", says_code: str = "", says_field: str = "",
     pub now: f64 = 1_798_372_800_000.0,
     /// How often the keyboard has been given back, or an event told again, since it fell.
@@ -33,7 +35,10 @@ pub struct Trial {
 struct ToDo { then: Vec<Errand> }
 
 /// What a server has besides rows: its kinds, who asks, and what other operations answer, by their names.
-pub struct Tried { pub kinds: str = "[]", pub me: str = "{\"member\":\"00000000-0000-4000-8000-0000000000ff\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}", pub says: Vec<(str, str)> = [], pub begins: Begins = Begins {}, pub says_no: str = "", pub says_code: str = "" }
+pub struct Tried { pub kinds: str = "[]", pub me: str = "{\"member\":\"00000000-0000-4000-8000-0000000000ff\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}", pub says: Vec<(str, str)> = [], pub begins: Begins = Begins {}, pub says_no: str = "", pub says_code: str = "",
+    /// The server has not answered yet, until `t.settles()`.
+    pub waits: bool = false,
+}
 
 /// Opens a page at an address. `has` is what the server has: `[("company", "[{...}]")]`, and under `company trashed` what lies in the trash.
 pub fn trial(move site: Site, address: str, has: Vec<(str, str)>, more: Tried = Tried {}) -> Trial {
@@ -49,7 +54,7 @@ pub fn trial(move site: Site, address: str, has: Vec<(str, str)>, more: Tried = 
     for one in has { t.has.insert(one.0.clone(), one.1.clone()) }
     let first = t.app.begin(t.site, Begins { address: address.clone(), ..more.begins.clone() }, t.now)
     t.takes(first)
-    t.settles()
+    if !more.waits { t.settles() }
     t
 }
 
@@ -66,6 +71,8 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
             .Download { body, .. } => t.downloaded = body.clone(),
             .Pour { id, .. } => t.pours.push(id.clone()),
             .Keep { name, value, .. } => t.kept.insert(name.clone(), value.clone()),
+            .OnClose { name, warn, value } => { t.warns = warn; t.kept.insert(name.clone(), value.clone()) },
+            .Aside { sheet } => t.aside = sheet.clone(),
             .Go { push, .. } => { if push { t.pushed += 1 } },
             .Focus { node, back } => { if back { t.back += 1 }; for one in t.app.drawn.nodes { if one.dom == node { t.focus = one.name.clone() } } },
             .Again { .. } => t.back += 1,
@@ -209,6 +216,7 @@ pub fn Trial.falls(mut t: Trial, fell: u64 = 1, at: str = "") fails { std.json.B
     let returns: u64 = 0
     for i in 0..t.app.drawn.nodes.len() { if !at.is_empty() && t.called(i.to_u32()) == at { returns = t.app.drawn.nodes[i].id; break } }
     let (address, was) = (t.app.address.clone(), std.json.decode<Saved>(t.app.save(t.site, true))?)
+    was.sheet = t.aside.clone()
     t.app = App {}
     t.app.v.strict = true
     t.fetches = []
