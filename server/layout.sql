@@ -692,6 +692,7 @@ CREATE TABLE "message_all" (
   "quoted" TEXT   -- What it quotes
 ) STRICT;
 CREATE VIEW "message" AS SELECT * FROM "message_all" WHERE NOT trashed;
+CREATE INDEX "message.at" ON "message_all" ("at") WHERE direction = 'received';   -- recent incoming shared mail
 CREATE UNIQUE INDEX "message.message_id: Message id is the same as on another record." ON "message_all" (lower("message_id"));
 CREATE INDEX "message.thread" ON "message_all" ("thread") WHERE "thread" IS NOT NULL;
 
@@ -771,6 +772,7 @@ CREATE TABLE "note_mail" (
   "same_mail" TEXT,   -- Fingerprint of a personal mail
   "went_why" TEXT   -- Why it was not sent
 ) STRICT;
+CREATE INDEX "note.mailed_at" ON "note_mail" ("mailed_at") WHERE direction = 'received';   -- recent incoming personal mail
 CREATE UNIQUE INDEX "note.message_id: Email message ID is the same as on another record." ON "note_mail" (lower("message_id"));
 CREATE INDEX "note.same_mail" ON "note_mail" ("same_mail") WHERE same_mail IS NOT NULL;   -- identical personal mails
 CREATE INDEX "note.thread_id mailed_at" ON "note_mail" ("thread_id", "mailed_at") WHERE thread_id IS NOT NULL;   -- answers to a colleague’s mail
@@ -1212,6 +1214,15 @@ CREATE TABLE "mailing_result" (
   links TEXT
 ) STRICT;
 
+-- Mail from a possible contact.
+CREATE TABLE new_writer (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  at TEXT NOT NULL
+) STRICT;
+CREATE INDEX new_writer_domain ON new_writer (source, domain, at);
+
 -- When a way in was last used.
 CREATE TABLE "pass_used" (
   id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
@@ -1233,6 +1244,19 @@ CREATE TABLE person_email (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX person_email_hash ON person_email (hash);
 CREATE INDEX person_email_person ON person_email (person);
+
+-- Dismissed revisions without their contents.
+CREATE TABLE "proposal_marks" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  revisions TEXT NOT NULL
+) STRICT;
+
+-- Short-lived sealed proposals by visible evidence.
+CREATE TABLE "proposals" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  versions TEXT NOT NULL,
+  expires TEXT NOT NULL
+) STRICT;
 
 -- How much has come of a file that somebody is sending.
 CREATE TABLE "sent" (

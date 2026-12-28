@@ -14,13 +14,22 @@ test "only the account owner can add a writer, and a refusal is remembered acros
             let _ = arrives(plain_mail("Mira Lake <mira@oak.test>", "first@oak.test", "", "Hello"))?
             assert proposed(by)?.is_empty()
             let _ = arrives(plain_mail("Mira Lake <mira@oak.test>", "second@oak.test", "", "Again", 1))?
+            let box: scope.inbox.Contents = decoded(std.json.encode(tried(by, "inbox", Nothing {})?))?
+            assert !box.rests.contains("address.brief") && !box.items.any({ i => i.kind == "contact" })
             let here = proposed(by)?
             assert here.len() == 1 && here[0].title == "Mira Lake" && here[0].about == "Oak"
             assert here[0].email == .Some("mira@oak.test") && here[0].company == .Some(company)
             assert proposed(other)?.is_empty() && count(sql"SELECT 1 FROM person")? == "0"
             let no = scope.inbox.AnswerContact { proposal: here[0].id, add: false }
             assert refusal(other, "person.answer", no).contains("no longer proposed")
+            let call = new_id()
+            let _ = calls(by, Call { id: .Some(call), steps: [step("person.answer", no)] })?
+            let undo = scope.inbox.AnswerContact { undo: .Some(call), ..no }
+            assert proposed(by)?.is_empty() && refusal(other, "person.answer", undo).contains("no longer proposed")
+            let _ = tried(by, "person.answer", undo)?
+            assert proposed(by)?.len() == 1
             let _ = tried(by, "person.answer", no)?
+            assert refusal(by, "person.answer", undo).contains("no longer proposed")
             wrote(by, [Change.to("company", company, [to("owner", other.member)])])?
             let _ = arrives(plain_mail("Mira Lake <mira@oak.test>", "third@oak.test", "", "Hello", 2))?
             assert proposed(other)?.is_empty()
@@ -56,8 +65,24 @@ test "one reply on a customer's mail is enough, and a private address never is" 
                     to("body", body), to("sender", email), to("direction", "received"), to("thread_id", "abc"), to("mailed_at", hours(-1)),
                 ])])?
             }
+            let _ = as_scope([Change.make("note", new_id(), [
+                to("heading", "Another conversation"), to("sender", "writer$n@else.test"), to("direction", "received"), to("mailed_at", hours(-1)),
+            ]) for n in 0u64..40])?
+            let _ = Db.ask(sql"DELETE FROM new_writer")?
+            let _ = Db.ask(sql"DELETE FROM once WHERE name = 'look for recent writers'")?
+            let book = whole_book()?
+            let before = book.clone()
+            before.onces.retain({ one => one.text != "writers.recover" })
+            settled(before)?
+            assert proposed(by)?.is_empty()
+            settled(book)?
+            let _ = worked_off()?
+            assert count(sql"SELECT 1 FROM new_writer")? == "41"
             let here = proposed(by)?
             assert here.len() == 1 && here[0].title == "Mira Lake" && here[0].email == .Some("mira@oak.test")
+            let _ = Db.ask(sql"UPDATE new_writer SET at = ${hours(-2200)}")?
+            assert proposed(by)?.is_empty()
+            let _ = Db.ask(sql"UPDATE new_writer SET at = ${hours(-1)}")?
             let _ = as_scope([Change { kind: "note", id: .Some(mail), trash: .Some(true) }])?
             assert proposed(by)?.is_empty()
         }
