@@ -1159,16 +1159,24 @@ test "what is to be done and when are said in one line, and whichever way the da
         p.keys("What, and when", "Enter")
         assert planned_for(p, words, day)
     }
-    // Words without a day have an Enter too, and then the day is asked for, with the words in sight.
-    for (answer, day) in [("on Tuesday", "2026-12-29"), ("på tisdag", "2026-12-29"), ("den 8", "2027-01-08"), ("fri 8", "2027-01-08"), ("next Tuesday", "")] {
+    // Words without a day have an Enter too. Then the day is asked for, and the words stay in the field.
+    for (more, day) in [("on Tuesday", "2026-12-29"), ("på tisdag", "2026-12-29"), ("den 8", "2027-01-08"), ("fri 8", "2027-01-08")] {
         let p = planning("call Adam")
         p.keys("What, and when", "Enter")
-        assert p.shows("call Adam: on which day?") && p.holds("A day, such as fri 8 or +2w") == ""
-        p.types("A day, such as fri 8 or +2w", answer)
-        // One that is not understood is no day, and never what is to be done.
-        if day.is_empty() { p.press("Tomorrow") } else { p.keys("A day, such as fri 8 or +2w", "Enter") }
-        assert planned_for(p, "call Adam", if day.is_empty() { "2026-12-28" } else { day })
+        assert p.shows("call Adam: on which day?") && p.holds("What, and when") == "call Adam"
+        p.types("What, and when", "call Adam $more")
+        p.keys("What, and when", "Enter")
+        assert planned_for(p, "call Adam", day)
     }
+    // Whoever has left with a wrong word finds it there the next time, and writes it otherwise.
+    let p = planning("call Adma")
+    p.keys("What, and when", "Enter")
+    p.press("New task")
+    if !p.has_attr("aria-label", "What, and when") { p.press("New task") }
+    assert p.holds("What, and when") == "call Adma"
+    p.types("What, and when", "call Eve on Tuesday")
+    p.keys("What, and when", "Enter")
+    assert planned_for(p, "call Eve", "2026-12-29") && !p.sent.any({ one => one.contains("Adma") })
 }
 
 test "after a day alone it is asked what is to be done, and half a day is nothing to do" {
@@ -1182,8 +1190,7 @@ test "after a day alone it is asked what is to be done, and half a day is nothin
         // Whoever goes back for another day keeps what they have written since.
         p.types("What is to be done", "Send the price")
         p.press("Mon 28 Dec")
-        assert p.shows("Send the price: on which day?")
-        p.types("A day, such as fri 8 or +2w", "call Eve")
+        assert p.holds("What, and when") == "Send the price"
         p.press("Next Monday")
         assert planned_for(p, "Send the price", "2026-12-28")
     }
@@ -1196,6 +1203,10 @@ test "a record hears the letters that a row does" {
         p.hits(key)
         assert if key == "n" { p.focus == "write" } else { p.has_attr("aria-label", "What, and when") }
     } }
+    // Also where something else of it is open, since there is no place to write there.
+    let people = much("?view=all&side=people")
+    people.hits("n")
+    assert people.focus == "write" && people.address().contains("write=note")
     // Where something is to be done already W goes to its box, and D still makes another.
     let p = much("?full=yes&view=all")
     p.hits("w")
@@ -1212,6 +1223,8 @@ test "somebody new comes with their phone number and address in one line" {
     p.waits(250)
     p.settles()
     assert p.shows("New: Ebba Lind") && p.shows("070-123 45 67 · ebba@lind.example")
+    // Whoever is there already is looked for by the name alone.
+    assert p.sent.any({ one => one.contains("\"words\":\"Ebba Lind\"") })
     p.press("New: Ebba Lind 070-123 45 67 · ebba@lind.example")
     assert last_made(p).contains("\"given\":\"Ebba\"") && last_made(p).contains("\"family\":\"Lind\"") && last_made(p).contains("\"phone\":\"070-123 45 67\"") && last_made(p).contains("\"email\":\"ebba@lind.example\"")
     p.settles()
