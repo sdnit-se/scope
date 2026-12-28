@@ -9,6 +9,29 @@ pub fn latest(about: str, address: str = "t.id") -> str {
     "(SELECT c.said FROM consent_all c WHERE $of ORDER BY c.happened DESC, c.said LIMIT 1)"
 }
 
+/// What a mailbox said last about something, in SQL: across its records, since an older one may stand under the other
+/// spelling of its domain. A later yes counts as much as a later no. `keys` is `(…)` with what `address_keys` gives.
+/// Whoever asks whether something may be sent or counted asks this, and never only one record.
+pub fn last_word(keys: sql.Query, about: str) -> sql.Query {
+    sql"""
+    (SELECT c.said FROM address_all x JOIN consent_all c ON c.address = x.id WHERE lower(x.key) IN $keys
+      AND c.about = $about ORDER BY c.happened DESC, c.said LIMIT 1)
+    """
+}
+
+/// The keys of the mailbox that a record belongs to. Nobody knows the other spelling when only the hash is left.
+pub fn keys_of(address: scope.Id) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let found: Vec<Its> = scope.known_unseen("Only what the mailbox has said comes of it.", sql"""
+        SELECT lower(a.key) AS key, (SELECT e.email FROM person_email e WHERE e.hash = lower(a.key) LIMIT 1) AS email
+        FROM address_all a WHERE a.id = $address
+        """)?
+    if found.is_empty() { return [] }
+    if found[0].email is .Some(email) { scope.address_keys(email) } else { [found[0].key.clone()] }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Its { key: str, email: Option<str> }
+
 priv const YES_OR_NO: str = "no=No, yes=Yes"
 priv const SAID: str = "consent.address consent.said consent.about consent.happened"
 priv const STAYS: str =
