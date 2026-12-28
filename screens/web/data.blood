@@ -570,14 +570,17 @@ const UNSAVED: str = "unsaved "
 
 /// Files that somebody has picked or dropped, as `.Files` gives them, on a record, or as its picture. Nobody else sees one before all of it is there.
 pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = false, draft: bool = false) {
-    for one in (try std.json.decode<Vec<Picked>>(picked)).ok() ?? [] {
+    let all = (try std.json.decode<Vec<Picked>>(picked)).ok() ?? []
+    for one in all {
         // It has one picture: the first that was picked, in the place of one that is still on its way.
         if picture { for f in d.files.clone() { if f.picture && f.on == on { d.stops_file(f.id) } } }
         let (id, call) = (d.fresh(), "${d.fresh()}")
         d.files.push(Sending { id, key: one.key.clone(), name: one.name.clone(), size: one.size, on, picture, draft, call: call.clone() })
         d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [scope.Change.make("file", id, [scope.to("name", one.name)])] })}}]", turn: d.turn, back: true })
-        if picture { return }
+        if picture { break }
     }
+    // The browser lets go of the others that were picked with it.
+    if picture { for one in all { if !d.files.any({ f => f.key == one.key }) { d.now_here.local_files.push(.StopPour { id: "", key: one.key.clone() }) } } }
 }
 /// What a hand has picked: the browser knows it by its `key`.
 @derive(std.Json)
