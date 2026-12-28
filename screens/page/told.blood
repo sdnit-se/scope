@@ -144,10 +144,10 @@ fn left_unanswered(all: Vec<ToldLine>) -> Option<scope.Id> {
     .None
 }
 
-/// One line, which is pressed. Its signs come in the place of when it was, for a pointer and the keyboard.
-fn row_told(mut v: web.View, press: web.Act, open: Option<bool>, keeps: bool, says: (mut web.View) -> (), signs: (mut web.View) -> ()) {
+/// One line, which is pressed. `what` says to whoever hears it what its sign says to others. Its signs come in the place of when it was, for a pointer and the keyboard.
+fn row_told(mut v: web.View, press: web.Act, open: Option<bool>, keeps: bool, what: web.Words, says: (mut web.View) -> (), signs: (mut web.View) -> ()) {
     v.el("div", TOLD_LINE, [.IsIf("may", !press.is_nothing())]) { v =>
-        v.el(if press.is_nothing() { "div" } else { "button" }, TOLD_PRESS, if press.is_nothing() { [] } else { [.Attr("type", "button"), .Press(press.clone()), if open is .Some(is) { .Aria("expanded", "$is") } else { .None }] }, says)
+        v.el(if press.is_nothing() { "div" } else { "button" }, TOLD_PRESS, if press.is_nothing() { [] } else { [.Attr("type", "button"), .Press(press.clone()), if open is .Some(is) { .Aria("expanded", "$is") } else { .None }, if what.key.is_empty() { .None } else { .Aria("description", v.tongue.says(what)) }] }, says)
         if open != .Some(true) { v.el("div", TOLD_SIGNS, [.IsIf("open", keeps)], signs) }
     }
 }
@@ -164,7 +164,7 @@ fn when_told(mut v: web.View, at: str, is_day: bool = false) {
 fn key_of_told(line: ToldLine) -> str { if line.fact is .Some(fact) { "${line.part} ${line.at} ${std.text.join([match one { .Text(it) => it.clone(), _ => "" } for one in fact.holds], "")}" } else if line.entry is .Some(e) { "${e.id} ${std.json.encode(e.did)} ${e.at}" } else if line.note is .Some(n) { "${n.id} Linked" } else { line.at.clone() } }
 
 fn told(mut v: web.View, s: Open, w: Way, k: scope.Kind, line: ToldLine, unanswered: Option<scope.Id>) {
-    if line.fact is .Some(fact) { v.el("div", web.PLAIN, [.Key(key_of_told(line))]) { v => row_told(mut v, web.nothing(), .None, false, { v =>
+    if line.fact is .Some(fact) { v.el("div", web.PLAIN, [.Key(key_of_told(line))]) { v => row_told(mut v, web.nothing(), .None, false, t"", { v =>
         v.el("span", part.LEVEL, []) { v => part.sign(mut v, line.sign) }
         v.el("span", TOLD_NAME, [.Is("quiet")]) { v => v.say(fact) }
         if line.whom is .Some(one) { part.colleague(mut v, one, named: false) }
@@ -182,7 +182,7 @@ const FACES: u64 = 4
 fn folded(mut v: web.View, s: Open, w: Way, k: scope.Kind, all: Vec<ToldLine>) {
     v.el("div", FOLD, [.Key("fold ${key_of_told(all[all.len() - 1])}")]) { v =>
         let (open, n, what) = (v.own("open", false), all.len(), all[0].part.clone())
-        row_told(mut v, open.set(!open.now), .Some(open.now), false, { v =>
+        row_told(mut v, open.set(!open.now), .Some(open.now), false, t"", { v =>
             v.el("span", part.LEVEL, []) { v => part.sign(mut v, if what == "changes" { .Time } else { all[0].sign }) }
             v.el("span", TOLD_NAME, [.Is("quiet")]) { v => match what { "invoiced" => v.say(t"$n more months"), "began" => v.say(t"$n started"), _ => v.say(t"$n changes") } }
             for i in 0..std.num.min(FACES, n) { if all[i].whom is .Some(one) { part.colleague(mut v, one, named: false) } }
@@ -220,11 +220,12 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
         let open = v.own("open", open_first)
         let read = if open.now { n.read(true) } else { s.text_of(n) }
         let (first, below) = if read.title.is_empty() { part.first_row(read.lines) } else { (read.title.clone(), read.lines.clone()) }
-        let called = if first.is_empty() { v.tongue.says(if mail { t"Email" } else { match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" } }) } else { first }
+        let kind = if mail { t"Email" } else { match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" } }
+        let called = if first.is_empty() { v.tongue.says(kind) } else { first }
         let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
         let stuck = went is "unsure" | "not_sent"
         let what = "note ${n.id}"
-        row_told(mut v, open.set(!open.now), .Some(open.now), v.open == what, { v =>
+        row_told(mut v, open.set(!open.now), .Some(open.now), v.open == what, kind, { v =>
             v.el("span", part.LEVEL, []) { v => part.sign(mut v, if mail { .Mail } else { sign_of_sort(sort) }) }
             v.el("span", TOLD_NAME, [.IsIf("open", open.now), .IsIf("new", unanswered)]) { v => v.text(called) }
             // You are nobody to be told of, and once it is open who it was stands below by name.
