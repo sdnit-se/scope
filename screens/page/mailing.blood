@@ -12,13 +12,13 @@ const ENVELOPES: web.Look = web.look("envelopes", [.Stack(.None), .Keep, .Pad(.N
 const MAIL_PAPER: web.Look = web.look("mailing-paper", [.Grow, .Scrolls, .Stack(.S3), .Pad(.S6, .S5), .Back(.Well), .Narrow([.Keep])])
 /// A press anywhere on the letter opens it where it is written.
 const MAIL_OPENS: web.Look = web.look("mailing-opens", [.Over(.All), .Hover([.Ring(.ActInk)])])
-const ENVELOPE: web.Look = web.look("envelope", [.Row(.S4), .Keep, .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Is("wraps", [.Narrow([.Wrap])])])
+const ENVELOPE: web.Look = web.look("envelope", [.Row(.S4), .Keep, .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)])])
 const MAIL_CHOICE: web.Look = web.look("mail-choice", [.Shrink, .Row(.S2)])
 const ENVELOPE_KEY: web.Look = web.look("envelope-key", [.Ink(.Soft), .Keep, .AtLeast(.Bar)])
 const MAIL_KINDS: web.Look = web.look("mail-kinds", [.Row(.S2), .Keep])
 const MAIL_KIND: web.Look = web.look("mail-kind", [.Row(.S3), .High(.Button), .Pad(.None, .S5), .Round(.Full), .Hand, .Catch, .OneLine, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Weight(.Strong)])])
 /// Who gets it, as much of a bar as they are of the list, and the others after them, a piece for each reason.
-const REACH: web.Look = web.look("reach", [.Away, .Wide(.Column), .Keep, .Narrow([.Wide(.Whole)]), .Row(.S4), .LowAtLeast(.Field), .Round(.Corner), .Is("opens", [.Hand, .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])])
+const REACH: web.Look = web.look("reach", [.Away, .Wide(.Column), .Keep, .Row(.S4), .Narrow([.Grow]), .LowAtLeast(.Field), .Round(.Corner), .Is("opens", [.Hand, .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])])
 const REACH_BAR: web.Look = web.look("reach-bar", [.Grow, .Grid(.S1), .Tall(.Dot)])
 const REACH_PART: web.Look = web.look("reach-part", [.High(.Whole), .Round(.Full), .Back(.Edge), .Is("gets", [.Back(.Them)])])
 const REACH_N: web.Look = web.look("reach-n", [.Keep, .Weight(.Strong), .Is("out", [.Ink(.Soft), .Weight(.Plain)])])
@@ -140,28 +140,28 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
         v.el("div", MAIL_TWO, []) { v =>
             let others = v.own("others", false)
             v.el("div", ENVELOPES, []) { v =>
-                mail_line(mut v, t"To", true) { v =>
-                    v.el("div", MAIL_CHOICE, []) { v =>
-                        mail_picks_list(mut v, s, r)
-                        if list is .Some(to) { v.el("a", part.WAY_THERE, [.To(part.address_of("list", "${to.id}")), .Label(t"Who is on ${web.or_empty(to.name)}")]) { v => part.sign(mut v, .Beside) } }
-                    }
-                    if look is .Some(it) && list.is_some() && it.refused.is_none() { mail_grounds(mut v, r, it, ground); if !v.narrow { mail_reach(mut v, it, ground, gets, out, others) } } else if look.is_none() && list.is_some() && s.look.sorry.is_empty() { part.waits(mut v) }
+                let kinds = look is .Some(it) && list.is_some() && it.refused.is_none()
+                mail_line(mut v, t"To") { v =>
+                    v.el("div", MAIL_CHOICE, []) { v => mail_picks_list(mut v, s, r) }
+                    if list is .Some(to) { v.el("a", part.WAY_THERE, [.To(part.address_of("list", "${to.id}")), .Label(t"Who is on ${web.or_empty(to.name)}")]) { v => part.sign(mut v, .Beside) } }
+                    if kinds && !v.narrow { if look is .Some(it) { mail_grounds(mut v, r, it, ground); mail_reach(mut v, it, ground, gets, out, others) } } else if look.is_none() && list.is_some() && s.look.sorry.is_empty() { part.waits(mut v) }
                 }
+                // On a phone a long name has the line, and the two kinds stand below it with the bar.
+                if kinds && v.narrow { if look is .Some(it) { v.el("div", ENVELOPE, [.Key("kinds")]) { v => mail_grounds(mut v, r, it, ground); mail_reach(mut v, it, ground, gets, out, others) } } }
                 if look is .Some(it) {
                     if it.refused is .Some(no) { part.sorry(mut v, no.sentence) } else if list.is_some() && !ground.is_empty() {
-                        if v.narrow { v.el("div", ENVELOPE, [.Key("reach")]) { v => mail_reach(mut v, it, ground, gets, out, others) } }
                         if others.now && !out.is_empty() { v.el("div", NOT_THESE, [.Key("out"), .Role("group"), .Label(t"Left out")]) { v => for one in out { mail_left_out(mut v, it, one.0, one.1) } } }
                     }
                 } else if list.is_some() && !s.look.sorry.is_empty() { part.empty(mut v, web.Words { key: s.look.sorry.clone() }) }
                 let subject = if s.letter.now is .Some(it) { it.subject.clone() } else { "" }
-                mail_line(mut v, t"Subject", false) { v =>
+                mail_line(mut v, t"Subject") { v =>
                     if subject.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"No subject") } } else { v.el("span", part.STRONG, []) { v => v.text(subject) } }
                     if may_write {
                         // It is read as somebody gets it, and changed as it is written, with its fields.
                         part.actions(mut v, "subject", [part.Item { words: t"Edit subject", act: web.nothing(), sign: .Words, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("subject", "Subject", .Text) }, now: web.Record { id: "", raw: r.field("content") }.field("subject"), writes: web.say(MailingsSaid.Subject { draft: id, text: web.TYPED }) } }], true)
                     }
                 }
-                mail_line(mut v, t"From", false) { v =>
+                mail_line(mut v, t"From") { v =>
                     // One that is chosen and gone is never another one without a word.
                     if !senders.is_empty() { v.el("div", MAIL_CHOICE, []) { v =>
                         let words = if sender is .Some(one) { if v.narrow && !one.name.is_empty() { t"${one.name}" } else if one.name.is_empty() { t"${one.address}" } else { t"${one.name}, ${one.address}" } } else { t"Choose sender" }
@@ -183,8 +183,8 @@ const AROUND_IT: web.Look = web.look("around-it", [.Holds, .Keep, .Row(.None)])
 const ZONE_SAID: web.Look = web.look("zone-said", [.Ink(.Soft), .Type(.Small), .Pad(.None, .S5)])
 const SENDS: web.Look = web.look("mailing-sends", [.Stack(.S4), .Pad(.S5, .S5), .Wide(.Beside)])
 @inline
-fn mail_line(mut v: web.View, words: web.Words, wraps: bool, body: (mut web.View) -> ()) {
-    v.el("div", ENVELOPE, [.Key(words.key.clone()), .IsIf("wraps", wraps)]) { v =>
+fn mail_line(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
+    v.el("div", ENVELOPE, [.Key(words.key.clone())]) { v =>
         v.el("span", ENVELOPE_KEY, []) { v => v.say(words) }
         body(mut v)
     }

@@ -177,7 +177,7 @@ const people_lists = async () => {
   const page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   await tells(page, 'a list of people', async () => {
-    await page.goto(`${at}/lists/${list}`); await page.getByText('1 person', { exact: true }).waitFor()
+    await page.goto(`${at}/lists/${list}`); await page.getByRole('group', { name: /^Newsletter: \d+ of 1$/ }).waitFor()
     await page.getByRole('button', { name: 'Add from another list' }).click(); await page.getByRole('combobox').fill(`Other ${mark}`); await page.getByRole('option', { name: `Other ${mark}` }).click()
     await page.getByRole('group', { name: /^Newsletter: \d+ of 3$/ }).waitFor(); good++
     await page.getByRole('button', { name: `Remove Some0 ${mark}` }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor(); good++

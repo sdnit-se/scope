@@ -88,7 +88,7 @@ const meanwhile = async () => {
 const alone = async () => {
   await page.goto(`${at}/mailings/${draft}`)
   await page.getByRole('button', { name: 'Send to 3' }).waitFor()
-  is('three of four get it, and the page says why the fourth does not', (await page.innerText('aside')).includes('No consent to newsletters'))
+  await page.getByRole('button', { name: '3 get it, 1 do not' }).click(); is('three of four get it, and the page says why the fourth does not', (await page.getByRole('group', { name: 'Left out' }).innerText()).includes('No consent to newsletters'))
   // The main switch: off at once, and on again with a second press.
   await page.goto(`${at}/mailings`); await page.getByRole('button', { name: 'Mailings are on' }).click(); await page.getByRole('radio', { name: /^Off/ }).click(); await page.getByRole('button', { name: 'Mailings: Off' }).waitFor()
   await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Send', exact: true }).click(); await page.getByText('Mailings are off.').waitFor()
