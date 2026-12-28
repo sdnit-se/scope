@@ -3,6 +3,9 @@
 namespace page
 
 @derive(std.Json, web.Row)
+struct ReplyAddress { id: scope.Id, address: str }
+
+@derive(std.Json, web.Row)
 struct Conversation {
     id: scope.Id, who: Option<str>, address: Option<str>, subject: Option<str>, words: Option<str>,
     owner: Option<web.Link>, until: Option<str>,
@@ -40,6 +43,7 @@ struct Team {
     brand: web.Asked<SignatureBrand> = web.Asked.none(),
     letters: web.Asked<Uncertain> = web.Asked.none(),
     waiting: web.Asked<Conversation> = web.Asked.none(),
+    mailbox: web.Asked<ReplyAddress> = web.Asked.none(),
     opened: web.Asked<Conversation> = web.Asked.none(),
     held: web.Asked<HeldReply> = web.Asked.none(),
     files: web.Asked<Filed> = web.Asked.none(),
@@ -112,6 +116,9 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
     }
     let id = box.thread(at) ?? return
     d.find(mut box.opened, scope.Find { kind: "thread", fits: .Some(web.is("id", id)) })
+    if box.opened.by(id) is .Some(c) && c.mailbox is .Some(m) && d.kind("mailbox").is_some() {
+        d.find(mut box.mailbox, scope.Find { kind: "mailbox", fields: .Some(["address"]), fits: .Some(web.is("id", m.id)) })
+    }
     let fits = web.is("thread", id)
     d.find(mut box.messages, scope.Find { kind: "message", fits: .Some(fits.clone()), order: .Some(["-at"]), limit: .Some(2000) })
     d.find(mut box.replies, scope.Find { kind: "reply", fits: .Some(fits), order: .Some(["-made_at"]), limit: .Some(2000) })
@@ -593,8 +600,9 @@ fn Team.held_draft(box: Team, r: Reply, subject: Option<str>) -> LetterDraft {
 
 fn reply_field(mut v: web.View, draft: web.Own<LetterDraft>, look: web.Act, more: bool = false) {
     let label = if more { t"Write one more thing" } else { t"Write a reply" }
+    let hint = v.tongue.says(label)
     let typed = draft.set(LetterDraft { text: web.TYPED, ..draft.now.clone() })
-    let field: Vec<web.Set> = [.Key("reply text"), .Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.text.clone()), .Name("write")]
+    let field: Vec<web.Set> = [.Key("reply text"), .Attr("title", "$hint (R)"), .Aria("keyshortcuts", "R"), .Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.text.clone()), .Name("write")]
     if v.waiting_to_send() { field.push(.Attr("readonly", "readonly")) }
     else { field.push(.Type(typed)); field.push(.Keys("Mod+Enter", look.clone())) }
     v.leaf("textarea", part.WRITER, move field)
@@ -617,7 +625,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     let latest = box.latest_for(c.id)
     if draft.now.began_on.is_none() { draft.now.began_on = latest }
     let (waiting, choices) = v.looks<scope.Nothing, scope.mailbox.Senders>("reply.senders", scope.Nothing {})
-    if c.state == "replied" && source.is_empty() && (draft.now.text.is_empty() || choices.is_none()) {
+    if c.state == "replied" && source.is_empty() && choices.is_none() {
         follow_up(mut v, draft, web.nothing())
         return ReplyControls {}
     }
@@ -629,6 +637,8 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     let from = (draft.now.from ?? senders.senders[0].address).clone()
     draft.now.from = .Some(from.clone())
     if draft.now.subject.is_empty() { draft.now.subject = web.or_empty(c.subject) }
+    // A customer answers the shared mailbox, even when a colleague sends from their own address.
+    let back = if c.mailbox is .Some(m) && box.mailbox.by(m.id) is .Some(address) { address.address.clone() } else { "" }
     let recipient = web.or_empty(c.address)
     let files = draft.now.files.clone()
     let others: Vec<str> = []
@@ -662,6 +672,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     let changed = if letter is .Some(it) {
         !complete || required || (!source.is_empty() || !also.is_empty()) && !others.is_empty() && !all || reply.once_more || it.answered.is_some() || !draft.sorry.is_empty()
             || it.from.address != from || it.to.address.lower() != draft.now.to.lower()
+            || !it.answers_go_to.is_empty() && it.answers_go_to != from && it.answers_go_to != back
             || it.also.any({ person => !others.contains(person.address) || !also.contains(person.address) }) || it.also.len() != also.len()
             || !(it.text == reply.text.trim() || it.text.starts_with("${reply.text.trim()}\n\n"))
     } else { false }
@@ -688,11 +699,14 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
         return ReplyControls { review: required }
     }
     v.el("div", MAIL_TO, []) { v =>
+        let address = if letter is .Some(it) && !it.answers_go_to.is_empty() { it.answers_go_to.clone() } else { back.clone() }
+        let different = !address.is_empty() && address != from
+        if senders.senders.len() > 1 || different { v.say(t"From $from") }
         if senders.senders.len() > 1 {
-            v.say(t"From $from")
             let items = [part.Item { words: t"${s.address}", act: draft.set(LetterDraft { from: .Some(s.address.clone()), ..draft.now.clone() }), marks: .One, on: from == s.address } for s in senders.senders]
             part.menu(mut v, "from", t"From", items, .Down)
         }
+        if different { v.el("span", part.QUIET, []) { v => v.say(t"Answers go to $address") } }
         if !others.is_empty() || !also.is_empty() || draft.now.all {
             let on = all
             let switch = draft.set(LetterDraft { all: !on, copies: [], ..draft.now.clone() })
