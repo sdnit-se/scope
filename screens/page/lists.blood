@@ -98,7 +98,7 @@ fn Lists.is_closed(s: Lists, list: scope.Id) -> bool { s.follows.now is .Some(al
 fn lists_of(mut v: web.View, s: Lists, at: ListsAt) {
     v.el("section", part.PANE, [.Label(t"Mailing lists")]) { v =>
         v.el("header", part.TOP, []) { v =>
-            v.el("h1", HIDDEN, []) { v => v.say(t"Mailing lists") }
+            v.el("h1", part.ONLY_SAID, []) { v => v.say(t"Mailing lists") }
             mail_tabs(mut v, "lists", .Some(s.shown.rows.len()))
             v.leaf("div", part.GAP, [])
             if !v.narrow { v.el("div", part.FINDS, []) { v => part.field(mut v, t"Search", at.words, web.say(ListsSaid.Filter { words: web.TYPED }), sign: .Find, name: "words") } }
@@ -116,7 +116,7 @@ fn lists_of(mut v: web.View, s: Lists, at: ListsAt) {
         }
         part.table(mut v, list, { i => s.lists.key(s.shown.rows[i]) }, { which =>
             let place: Option<u64> = match which { .Now { id, at: i } => .Some(s.shown.place_of(s.lists, id) ?? i), .Of(id) => s.shown.place_of(s.lists, id), .At(i) => .Some(i) }
-            if place is .Some(i) && i < s.shown.rows.len() { let r = s.lists.row(s.shown.rows[i]); (place, r.id.clone(), if which is .At(_) { [] } else { can_with_list(tongue, kind, r, at) }) } else { (place, "", []) }
+            if place is .Some(i) && i < s.shown.rows.len() { let r = s.lists.row(s.shown.rows[i]); (place, r.id.clone(), if which is .At(_) { [] } else { can_with_list(tongue, kind, r, at, is_closed(s, r)) }) } else { (place, "", []) }
         }) { v, i, key =>
             let r = s.lists.row(s.shown.rows[i])
             match key {
@@ -128,13 +128,15 @@ fn lists_of(mut v: web.View, s: Lists, at: ListsAt) {
         }
     }
 }
-fn can_with_list(by: web.Tongue, kind: Option<scope.Kind>, r: web.Record, at: ListsAt) -> Vec<part.Item> {
+/// Of one whose people come from a view that is out of sight a copy would have nobody on it.
+fn is_closed(s: Lists, r: web.Record) -> bool { if (try scope.Id.parse(r.id)).ok() is .Some(id) { s.is_closed(id) } else { false } }
+fn can_with_list(by: web.Tongue, kind: Option<scope.Kind>, r: web.Record, at: ListsAt, closed: bool) -> Vec<part.Item> {
     let .Some(k) = kind.clone() else { return [] }
     let id = scope.Id.parse(r.id) catch { std.Malformed { .. } => return [] }
     let on = part.On { r: r.clone(), opens: web.to("lists", ListsAt { open: r.id.clone(), ..at.clone() }), leaves: if at.open == r.id { web.to("lists", ListsAt { open: "", ..at.clone() }) } else { "" } }
     let out: Vec<part.Item> = []
     if part.can_one("open", k, on) is .Some(it) { out.push(it) }
-    if k.may.contains("make") { out.push(part.Item { words: t"Make a copy", act: web.say(ListsSaid.Copy { list: id, name: by.says(t"Copy of ${read_in(r, "name")}") }), sign: .List }) }
+    if k.may.contains("make") && !closed { out.push(part.Item { words: t"Make a copy", act: web.say(ListsSaid.Copy { list: id, name: by.says(t"Copy of ${read_in(r, "name")}") }), sign: .List }) }
     if part.can_one("trash", k, on) is .Some(it) { out.push(it) }
     out
 }
@@ -151,14 +153,19 @@ fn on_the_list(mut v: web.View, s: Lists, at: ListsAt) {
         let kind: Option<scope.Kind> = if v.kind("list") is .Some(k) { .Some(k.to_owned()) } else { .None }
         part.bar(mut v) { v =>
             if r.raw != "{}" { part.title(mut v, "list", "name", r) }
-            part.menu(mut v, "record", t"More", [one.clone() for one in can_with_list(v.tongue, kind, r, at) if one.sign != .Beside])
+            part.menu(mut v, "record", t"More", [one.clone() for one in can_with_list(v.tongue, kind, r, at, is_closed(s, r)) if one.sign != .Beside])
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
         if r.raw == "{}" { part.stands(mut v, s.whole.state(), s.whole.len(), t"This is not there any more, or closed to you."); return }
         let id = scope.Id.parse(r.id) catch { std.Malformed { .. } => return }
         v.el("div", web.PLAIN, [.Key("facts")]) { v => part.told(mut v, "list", "description", r) }
         list_comes_from(mut v, s, id, r)
-        let .Some(all) = s.people.now else { part.empty(mut v, if s.people.sorry.is_empty() { t"Reading who is on the list ..." } else { web.Words { key: s.people.sorry.clone() } }); return }
+        let .Some(all) = s.people.now else {
+            part.empty(mut v, if s.people.sorry.is_empty() { t"Reading who is on the list ..." } else { web.Words { key: s.people.sorry.clone() } })
+            // Also of one with too many for a mailing somebody can be taken off, or it would never be smaller.
+            if !s.people.sorry.is_empty() && s.placed.len() > 0 { members(mut v, s, id, r, scope.audience.Audience { name: name.clone(), people: [scope.audience.Reached { id: .Some(to.id), name: to.name.clone() } for i in 0..s.placed.len() if s.placed.row(i).person is .Some(to)], rests: [] }) }
+            return
+        }
         let (n, news, firms) = (all.people.len(), all.people.fold(0u64, { sum, one => if one.newsletter.is_none() { sum + 1 } else { sum } }), all.people.fold(0u64, { sum, one => if one.business.is_none() { sum + 1 } else { sum } }))
         v.el("section", SOME, [.Key("reach")]) { v =>
             v.el("p", part.STRONG, []) { v => v.say(t"$n [person is|people are] on the list") }
@@ -214,6 +221,7 @@ fn members(mut v: web.View, s: Lists, list: scope.Id, r: web.Record, all: scope.
                 v.el("div", MEMBER_NAME, []) { v =>
                     if one.id is .Some(id) { v.el("a", web.PLAIN, [.To(part.beside_of("person", "$id"))]) { v => part.contact(mut v, name) } } else { v.text(name) }
                     if one.newsletter is .Some(why) { v.el("span", MEMBER_WHY, []) { v => v.say(mail_why_not(why)) } }
+                    if one.business is .Some(why) && one.newsletter != one.business { v.el("span", MEMBER_WHY, []) { v => v.say(t"No mailing to business contacts: ${v.tongue.says(mail_why_not(why)).lower()}") } }
                 }
                 // Only what a hand has put there can be taken away by one.
                 if may && one.id is .Some(id) && s.puts_there(id) is .Some(placed) { part.button(mut v, t"Take $name off the list", web.say(ListsSaid.TakeOff { placed }), kind: .Bare, sign: .Close, alone: true) }
