@@ -18,7 +18,7 @@ fn Ways_.asks(mut w: Ways_, at: SettingsAt, mut d: web.Data) {
     if d.hears("phone") is .Some(it) && it.status == 200 { w.new = (try std.json.decode<scope.signin.NewSecond>(it.text)).ok(); w.sorry = "" }
     if d.hears("proved") is .Some(it) { if it.status == 200 { w.new = .None; w.sorry = ""; d.tell("Your phone is a second key now.") } else { w.sorry = why_of(it.text) } }
     if d.hears("dropped") is .Some(it) {
-        w.sorry = if it.status != 200 { why_of(it.text) } else { (std.json.decode<scope.signin.Checked>(it.text) catch { std.json.Bad { .. } => scope.signin.Checked { sorry: .None } }).sorry ?? "" }
+        w.sorry = why_not(it.status, it.text)
         if w.sorry.is_empty() { d.tell("Your phone is not asked for any more.") }
     }
 }
@@ -51,26 +51,26 @@ fn another_address(mut v: web.View, now: str) {
     let _ = now
     part.actions(mut v, "email", [part.Item { words: t"Change address", act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("email", "Email", .Email) }, now: "null", writes: opens_door(.Address { email: web.TYPED }) } }])
 }
+/// The code that the app on one's phone says now, and what is done with it.
+fn six_digits(mut v: web.View, w: Ways_, code: web.Own<str>, words: web.Words, said: part.Entry, kind: part.Kind = .Edged) {
+    v.el("div", WHOS, []) { v =>
+        part.field(mut v, t"Six digits from the app", code.now, code.set(web.TYPED), wrong: !w.sorry.is_empty())
+        part.button(mut v, words, opens_door(said).and(code.set("")), kind: kind, off: digits(code.now).len() != 6)
+    }
+    part.sorry(mut v, w.sorry)
+}
 fn second(mut v: web.View, w: Ways_, me: scope.signin.Profile) {
     let code = v.own("code", "")
     if me.second {
-        v.el("span", part.PROSE, []) { v => v.say(t"On") }
-        if me.second_needed { v.el("span", part.QUIET_LINES, []) { v => v.say(t"Required") } } else {
-            v.el("div", WHOS, []) { v =>
-                part.field(mut v, t"Six digits from the app", code.now, code.set(web.TYPED), wrong: !w.sorry.is_empty())
-                part.button(mut v, t"Remove authenticator", opens_door(.DropPhone { code: code.now.clone() }).and(code.set("")), off: digits(code.now).len() != 6)
-            }
-            part.sorry(mut v, w.sorry)
+        v.says("span", part.PROSE, t"On")
+        if me.second_needed { v.says("span", part.QUIET_LINES, t"Required") } else {
+            six_digits(mut v, w, code, t"Remove authenticator", .DropPhone { code: code.now.clone() })
         }
         return
     }
     if w.new is .Some(it) {
         part.for_phone(mut v, it.link, it.secret)
-        v.el("div", WHOS, []) { v =>
-            part.field(mut v, t"Six digits from the app", code.now, code.set(web.TYPED), wrong: !w.sorry.is_empty())
-            part.button(mut v, t"Continue", opens_door(.ProvePhone { kept: it.kept.clone(), code: code.now.clone() }).and(code.set("")), kind: .Main, off: digits(code.now).len() != 6)
-        }
-        part.sorry(mut v, w.sorry)
+        six_digits(mut v, w, code, t"Continue", .ProvePhone { kept: it.kept.clone(), code: code.now.clone() }, .Main)
         // The square holds for a quarter of an hour, and it can take longer to get an app.
         if !w.sorry.is_empty() { part.bar(mut v) { v => part.button(mut v, t"Begin again", opens_door(.NewPhone), kind: .Bare) } }
     } else { part.button(mut v, t"Connect an app", opens_door(.NewPhone), sign: .Phone) }
@@ -79,14 +79,14 @@ fn way_in(mut v: web.View, one: scope.signin.WayIn, called: str) {
     v.el("article", STOPPED, [.Key("${one.id}")]) { v =>
         part.sign(mut v, if one.name.is_some() { .Agent } else if web.or_empty(one.browser).contains("Mobile") { .Phone } else { .Computer })
         v.el("div", JOB_WORDS, []) { v =>
-            v.el("span", part.STRONG, []) { v => v.text(called) }
+            v.texts("span", part.STRONG, called)
             v.el("span", part.QUIET_LINES, []) { v =>
                 if one.name.is_some() { v.say(if one.role == .Some("looks") { t"Only looks" } else { t"Your permissions" }) } else { v.text(web.or_empty(one.address).replace("::ffff:", "")) }
                 v.text(" ")
                 if web.moment(web.or_empty(one.used_at)) is .Some(when) { v.say(t"Last used $when") }
             }
         }
-        if one.this { v.el("span", part.QUIET_LINES, []) { v => v.say(t"This browser") } } else { part.button(mut v, if one.name.is_some() { t"Revoke access" } else { t"Sign out" }, opens_door(.End { ways: ["${one.id}"] })) }
+        if one.this { v.says("span", part.QUIET_LINES, t"This browser") } else { part.button(mut v, if one.name.is_some() { t"Revoke access" } else { t"Sign out" }, opens_door(.End { ways: ["${one.id}"] })) }
     }
 }
 /// `Safari, iOS`. Edge and Opera say Chrome too, and Chrome says Safari, so the order counts.
@@ -106,7 +106,7 @@ fn set_entry(mut v: web.View, s: Settings, at: SettingsAt) {
         if v.kind("domain").is_none() { return }
         part.settings_group(mut v, t"Domains allowed without an invitation") { v =>
             for i in 0..s.ways.domains.len() { let one = s.ways.domains.row(i).to_owned(); let name = web.or_empty(one.name); part.setting(mut v, "domain ${one.id}", t"$name", .None, false) { v => v.el("div", WHOS, []) { v =>
-                v.el("span", part.PROSE, []) { v => v.say(if one.proven_at.is_some() { t"Verified" } else { t"Awaiting verification" }) }
+                v.says("span", part.PROSE, if one.proven_at.is_some() { t"Verified" } else { t"Awaiting verification" })
                 part.button(mut v, t"Remove domain", web.does(part.Do.Trash { kind: "domain", ids: ["${one.id}"] }), kind: .Bare)
             } } }
             let (name, email) = (part.begun(mut v, "domain"), part.begun(mut v, "domain email"))
@@ -129,11 +129,11 @@ fn lost_phone(mut v: web.View, s: Staff, r: web.Record, who: str) {
     section_of(mut v, t"Lost the phone?") { v =>
         let (code, made) = (v.own("code", ""), v.own("made", ""))
         if !made.now.is_empty() && s.recovered {
-            v.el("p", part.PROSE, []) { v => v.say(t"Read once to $who. Expires in one hour.") }
+            v.says("p", part.PROSE, t"Read once to $who. Expires in one hour.")
             to_copy(mut v, t"Copy code", part.recovery_of(made.now))
             return
         }
-        v.el("p", part.PROSE, []) { v => v.say(t"Verify ${who}’s identity. This code bypasses two-factor authentication and ends all sessions.") }
+        v.says("p", part.PROSE, t"Verify ${who}’s identity. This code bypasses two-factor authentication and ends all sessions.")
         v.el("div", WHOS, []) { v =>
             part.field(mut v, t"Your authenticator code", code.now, code.set(web.TYPED), wrong: !s.sorry.is_empty())
             part.button(mut v, t"Make a code", web.chance(made.set(web.TYPED).and(opens_door(.Recover { member: r.id.clone(), code: code.now.clone(), chance: web.TYPED }))).and(code.set("")), off: digits(code.now).len() != 6)
@@ -162,20 +162,20 @@ impl web.Page<AuthorizeAt, str> for Authorize {
                 return
             }
             let (name, host, looks) = (one.name.clone(), one.host.clone(), v.own("looks", false))
-            v.el("h1", part.DOOR_NAME, []) { v => v.say(t"Let $name in?") }
+            v.says("h1", part.DOOR_NAME, t"Let $name in?")
             // Any program on the computer can ask in the name of another.
-            if ["localhost", "127.0.0.1", "[::1]"].any({ it => host == it || host.starts_with("$it:") }) { v.el("p", part.PROSE, []) { v => v.say(t"Another local app could impersonate this agent. Continue only if you started this request.") } }
+            if ["localhost", "127.0.0.1", "[::1]"].any({ it => host == it || host.starts_with("$it:") }) { v.says("p", part.PROSE, t"Another local app could impersonate this agent. Continue only if you started this request.") }
             for (is, words, why) in [(false, t"My permissions", t"Read, edit and send as you. History identifies the agent."), (true, t"Read only", t"Read everything you can see.")] {
                 v.el("button", ROLE_LINE, [.Key("$is"), .Attr("type", "button"), .Role("radio"), .Aria("checked", "${looks.now == is}"), .IsIf("on", looks.now == is), .Press(looks.set(is))]) { v =>
-                    v.el("span", part.STRONG, []) { v => v.say(words) }
-                    v.el("span", part.QUIET_LINES, []) { v => v.say(why) }
+                    v.says("span", part.STRONG, words)
+                    v.says("span", part.QUIET_LINES, why)
                 }
             }
-            v.el("p", part.QUIET_LINES, []) { v => v.say(t"Redirect to $host. Revoke access anytime in Settings.") }
+            v.says("p", part.QUIET_LINES, t"Redirect to $host. Revoke access anytime in Settings.")
             part.sorry(mut v, s.sorry)
-            part.bar(mut v) { v =>
-                part.button(mut v, t"No", web.go("/"))
+            part.buttons(mut v) { v =>
                 part.button(mut v, t"Allow access", opens_door(.LetIn { ask: scope.agents.AgentLet { client_id: one.client_id.clone(), redirect_uri: at.redirect_uri.clone(), code_challenge: at.code_challenge.clone(), code_challenge_method: at.code_challenge_method.clone(), state: if at.state.is_empty() { .None } else { .Some(at.state.clone()) }, looks: looks.now } }), kind: .Main)
+                part.button(mut v, t"No", web.go("/"))
             }
         }
     }

@@ -2,7 +2,7 @@
 namespace page
 
 @derive(std.Json)
-pub struct Customers { list: List = List {}, standing: web.Learnt<Standing_> = web.Learnt.none() }
+pub struct Customers { list: List = List {}, standing: web.Learnt<Standing> = web.Learnt.none() }
 /// What the server knows of one, as `customers.standing` gives it.
 @derive(std.Json)
 pub struct Stood { id: str, stands: str = "", heard: Option<Heard> = .None, placed: Vec<Placed> = [], months: Option<Vec<f64>> = .None,
@@ -24,10 +24,10 @@ pub struct Heard { at: str, line: str, sort: Option<str> = .None, who: Option<we
 @derive(std.Json)
 pub struct Placed { id: scope.Id, name: str, may_have_ended: bool, until: Option<str> = .None }
 @derive(std.Json)
-struct Standing_ { customers: Vec<Stood> = [], revision: u64 = 0, after: Option<u64> = .None }
+struct Standing { customers: Vec<Stood> = [], revision: u64 = 0, after: Option<u64> = .None }
 
 /// Only notes can give a partial answer. The companies in the list are still the same.
-fn updated_standings(before: Option<Standing_>, change: Standing_) -> Option<Standing_> {
+fn updated_standings(before: Option<Standing>, change: Standing) -> Option<Standing> {
     let .Some(n) = change.after else { return .Some(change.clone()) }
     let .Some(all) = before else { return .None }
     if all.revision != n { return .None }
@@ -36,7 +36,7 @@ fn updated_standings(before: Option<Standing_>, change: Standing_) -> Option<Sta
         let .Some(i) = rows.find_index({ row => row.id == one.id }) else { return .None }
         rows[i] = one.clone()
     }
-    .Some(Standing_ { customers: rows, revision: change.revision })
+    .Some(Standing { customers: rows, revision: change.revision })
 }
 
 fn headings() -> Vec<Head> {
@@ -143,7 +143,7 @@ const WHOS: web.Look = web.look("whos", [.Row(.S1)])
 /// On a phone a row has a second line in any case. Of one that nothing was heard of it says who works there, or where it is.
 fn unheard(mut v: web.View, it: view Stood, r: web.Record) {
     if it.placed.is_empty() {
-        let city = text_in(r, "city")
+        let city = r.text("city")
         if city.is_empty() { v.say(t"Nothing noted yet") } else { v.text(city) }
         return
     }
@@ -151,7 +151,7 @@ fn unheard(mut v: web.View, it: view Stood, r: web.Record) {
     let seen: u64 = if it.placed.len() > 6 { 5 } else { it.placed.len() }
     v.el("div", WHOS, []) { v =>
         for i in 0..seen { placed(mut v, it.placed[i]) }
-        if it.placed.len() > seen { v.el("span", part.QUIET, []) { v => v.text("+${it.placed.len() - seen}") } }
+        if it.placed.len() > seen { v.texts("span", part.QUIET, "+${it.placed.len() - seen}") }
     }
 }
 
@@ -160,7 +160,7 @@ fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
     match key {
         "last_said" => {
             // When that was which stands beside it, and nothing where nothing stands. Where nobody stands under headings it is when anything was.
-            let when: str = if one is .Some(it) { it.says(v.tongue).1 } else { (try std.json.decode<str>(r.field("last_said"))).ok() ?? "" }
+            let when: str = if one is .Some(it) { it.says(v.tongue).1 } else { r.text("last_said") }
             if web.moment(when) is .Some(moment) { v.el("span", OLD, [.IsIf("late", one is .Some(it) && it.under(v.tongue) == "late")]) { v => v.say(t"$moment") } }
         },
         "heard" => { if one is .Some(it) && it.under(v.tongue) == "late" { v.el("div", HEARD, []) { v =>

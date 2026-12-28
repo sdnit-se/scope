@@ -18,7 +18,7 @@ fn own_choices(mut v: web.View) -> Option<Placing> {
     let me = v.me.member?
     let fields = [name.clone() for name in web.Row.names<Placing>() if field_of(v, "member", name).is_some()]
     if fields.is_empty() { return .None }
-    let rows = v.rows<Placing>(scope.Find { kind: "member", fields: .Some(fields), fits: .Some(web.is("id", me)), limit: .Some(1) })?
+    let rows = v.rows<Placing>(scope.Find { fields: .Some(fields), ..web.only("member", me) })?
     if rows.is_empty() { .None } else { .Some(rows[0].clone()) }
 }
 /// Whether a press on a name in a list opens it on a page of its own. This browser knows it and not the server: there `opens` stands as "page" for nearly
@@ -65,9 +65,9 @@ fn open_to(kinds: Vec<scope.Kind>, kind: str, names: Vec<str>) -> Vec<str> { [on
 @derive(std.Json)
 struct Lists { rows: Vec<AList> = [] }
 @derive(std.Json)
-struct AList { id: scope.Id, kind: Option<str> = .None, looks: Option<str> = .None, ask: Option<Asked_> = .None }
+struct AList { id: scope.Id, kind: Option<str> = .None, looks: Option<str> = .None, ask: Option<ListAsk> = .None }
 @derive(std.Json)
-struct Asked_ { @std.Json(rename: "where") fits: Option<std.json.Value> = .None }
+struct ListAsk { @std.Json(rename: "where") fits: Option<std.json.Value> = .None }
 
 /// With the columns and grouping, the list can ask for its rows as soon as somebody presses it.
 fn lists_ask(kinds: Vec<scope.Kind>, rows: Vec<Kept>) -> Option<scope.Find> {
@@ -261,23 +261,24 @@ const SIDE_HEAD: web.Look = web.look("side-head", [.Row(.S2), .Holds, .Keep, .Hi
 const SIDE_ZONE: web.Look = web.look("side-zone", [.Stack(.None), .Keep, .LowAtLeast(.Dot)])
 const SIDE_ROW: web.Look = web.look("side-row", [.Row(.None), .Holds])
 const SIDE_ONE: web.Look = web.look("side-one", [
-    .Grow, .Row(.S4), .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Press), .Ink(.Ink)]), .Pressed([.Back(.Press)]),
+    .Grow, .Row(.S4), .High(.Field), .Pad(.None, .S4), .Round(.Full), .Ink(.Soft), .Weight(.Firm), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Press), .Ink(.Ink)]), .Pressed([.Back(.Press)]),
     .Is("alone", [.Keep]),
-    .Is("here", [.Back(.Near), .Ink(.Ink), .Lift, .Hover([.Back(.Near)])]), .Is("chosen", [.Back(.Chosen), .Ink(.Ink), .Hover([.Back(.Chosen)])]), .Is("in", [.PadSide(.Left, .S6)]), .Touch([.High(.Catch)]),
+    .Is("here", [.Back(.Chosen), .Ink(.ActInk), .Hover([.Back(.Chosen), .Ink(.ActInk)])]), .Is("chosen", [.Back(.Chosen), .Ink(.Ink), .Hover([.Back(.Chosen)])]), .Is("in", [.PadSide(.Left, .S6)]), .Touch([.High(.Catch)]),
 ])
 const SIDE_DOTS: web.Look = web.look("side-dots", [.Over(.Right), .Row(.None), .PadSide(.Right, .S1), .Is("near", [.WhenNear])])
-const TILE: web.Look = web.look("tile", [.Row(.None), .Centered, .Square(.Who), .Round(.Corner), .Back(.Sheet), .Edge(.All, .Edge), .Ink(.Soft)])
+const TILE: web.Look = web.look("tile", [.Row(.None), .Centered, .Square(.Who), .Round(.Corner), .Back(.Sheet), .Edge(.All, .Edge), .Ink(.Soft), .Type(.Tiny), .Weight(.Strong)])
 const RAIL_LINE: web.Look = web.look("rail-line", [.Keep, .Edge(.Top, .Edge), .Apart(.All, .S4), .Apart(.Top, .S3), .Apart(.Bottom, .S3)])
 const RAIL_ONE: web.Look = web.look("rail-one", [
-    .Stack(.S1), .Across(.Middle), .Keep, .Pad(.S2, .S1), .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .Close, .Centered, .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Near), .Ink(.Ink), .Lift, .Hover([.Back(.Near)])]),
+    .Stack(.S1), .Across(.Middle), .Keep, .Pad(.S2, .S1), .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .Close, .Centered, .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Chosen), .Ink(.ActInk), .Hover([.Back(.Chosen), .Ink(.ActInk)])]),
 ])
 const PHONE_PLACES: web.Look = web.look("phone-places", [.Grid(.S1), .Keep, .Pad(.S2, .S2), .Edge(.Bottom, .Line)])
 const PHONE_IN: web.Look = web.look("phone-in", [.Stack(.S2), .Pad(.S2, .S3), .PadSide(.Bottom, .S4)])
 
 /// A mark, a face, or the sign of a kind on a tile, so that nobody takes it for a place.
-fn tile(mut v: web.View, one: Leading) {
+/// Where no name stands beside it, a kept list has its first letters, since all lists of one kind have the same sign.
+fn tile(mut v: web.View, one: Leading, alone: bool = false) {
     let kind = web.or_empty(one.face.kind)
-    if kind is "company" | "person" | "member" { face(mut v, kind, one.face) } else { v.el("span", TILE, [.Aria("hidden", "true")]) { v => sign(mut v, one.sign, same: true) } }
+    if kind is "company" | "person" | "member" { face(mut v, kind, one.face) } else { v.el("span", TILE, [.Aria("hidden", "true")]) { v => if alone { v.text(letters(one.name).upper()) } else { sign(mut v, one.sign, same: true) } } }
 }
 /// All of it under its headings, where names have room. `shuts` is what a press does besides, where it lies over the page.
 fn side_lists(mut v: web.View, s: Side, address: str, here: str, shuts: web.Act) {
@@ -302,7 +303,7 @@ fn side_lists(mut v: web.View, s: Side, address: str, here: str, shuts: web.Act)
 fn new_folder(everybody: bool) -> Item { Item { words: t"New folder", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: keeps(.Folder { name: web.TYPED, everybody }) } } }
 fn side_head(mut v: web.View, what: str, words: web.Words, items: Vec<Item>) {
     v.el("div", SIDE_HEAD, [.Key("head $what")]) { v =>
-        v.el("h2", web.PLAIN, []) { v => v.say(words) }
+        v.says("h2", web.PLAIN, words)
         if items.is_empty() { return }
         v.el("div", SIDE_DOTS, [.IsIf("near", !v.touch), .IsIf("open", v.open.starts_with("side $what"))]) { v => { let said = v.tongue.says(words); menu(mut v, "side $what", t"More for $said", items) } }
     }
@@ -375,22 +376,20 @@ fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, shown: Vec<(st
         let is_here = here == one.id
         let next: str = if n < own.len() { own[n].id.clone() } else { "" }
         v.el("div", web.PLAIN, [.Key(one.id.clone()), .Rides { list: "kept", key: one.id.clone() }]) { v =>
-            v.el("a", RAIL_ONE, [.To(one.to.clone()), .Attr("title", one.name.clone()), .IsIf("here", is_here), if is_here { .Aria("current", "page") } else { .None }, .Attr("draggable", "false"), .Menu(web.opens("kept ${one.id}")), web.drags(list: "kept", key: one.id.clone(), called: one.name.clone(), drop: keeps(.Move { id: one.id.clone(), to: web.TYPED, next }))]) { v =>
-                tile(mut v, one)
-                v.el("span", TWO_WORDS, []) { v => v.text(web.soft(one.name)) }
+            v.el("a", RAIL_ONE, [.To(one.to.clone()), .Called(one.name.clone()), .Attr("title", one.name.clone()), .IsIf("here", is_here), if is_here { .Aria("current", "page") } else { .None }, .Attr("draggable", "false"), .Menu(web.opens("kept ${one.id}")), web.drags(list: "kept", key: one.id.clone(), called: one.name.clone(), drop: keeps(.Move { id: one.id.clone(), to: web.TYPED, next }))]) { v =>
+                tile(mut v, one, true)
             }
             if !open.now { menu_of(mut v, "kept ${one.id}", t"More for ${one.name}", one.items(true, does)) }
         }
     } }
     v.el("div", SIDE_ROW_ALL, [.Key("side all")]) { v =>
-        v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "${open.now || arranging}"), .Aria("haspopup", "dialog"), .Press(open.set(!open.now))]) { v => { sign(mut v, .More, place: true); v.say(t"All") } }
+        v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "${open.now || arranging}"), .Aria("haspopup", "dialog"), .Label(t"All"), .Attr("title", v.tongue.says(t"All")), .Press(open.set(!open.now))]) { v => { sign(mut v, .More, place: true); v.el("span", PLACE_NAME, []) { v => v.say(t"All") } } }
         if open.now || arranging { v.el("div", SIDE_PANEL, [.Popup(open.set(false).and(done.clone())), .Attr("data-beside", ""), .Role("dialog"), .Label(t"Menu")]) { v =>
             if arranging { in_order_all(mut v, shown, all, places, done) } else { report_problem(mut v, open.set(false)); side_lists(mut v, s, address, here, open.set(false)); to_arrange(mut v, open.set(true).and(arranges.clone())) }
         } }
     }
 }
 const SIDE_ROW_ALL: web.Look = web.look("side-all", [.Holds, .Keep, .Stack(.None)])
-const TWO_WORDS: web.Look = web.look("two-words", [.TwoLines, .AtMost(.Rail)])
 const SIDE_PANEL: web.Look = web.look("side-panel", [.Back(.Near), .Round(.Large), .Float, .Ink(.Ink), .Type(.Text), .Wide(.Beside), .Pad(.S1, .S3), .PadSide(.Bottom, .S3), .Scrolls, .LowAtMost(.Paper)])
 
 /// Whether somebody keeps this.
@@ -402,7 +401,7 @@ pub fn is_kept(mut v: web.View, id: str) -> bool {
 /// All of these, as records of one kind called by this field.
 pub fn keeps_all(kind: str, label: str, rows: Vec<web.Record>) -> web.Act {
     let all: Vec<web.Link> = []
-    for r in rows { if (try scope.Id.parse(r.id)).ok() is .Some(id) { all.push(web.Link { id, name: .Some((try std.json.decode<str>(r.field(label))).ok() ?? ""), kind: .Some(kind.clone()) }) } }
+    for r in rows { if (try scope.Id.parse(r.id)).ok() is .Some(id) { all.push(web.Link { id, name: .Some(r.text(label)), kind: .Some(kind.clone()) }) } }
     keeps(.TurnAll { all })
 }
 pub fn keeps_it(kind: str, id: str, name: str) -> web.Act { keeps(.Turn { id: id.clone(), kind: kind.clone(), name: name.clone() }) }
@@ -450,7 +449,7 @@ fn to_arrange(mut v: web.View, arranges: web.Act) {
 fn arranged_done(mut v: web.View, done: web.Act) { button(mut v, t"Done", done, kind: .Main, name: "arranged") }
 /// All that can stand there, also what somebody has hidden, each with a grip that it is dragged by and an eye that hides it or shows it again. Nothing leads anywhere until that is done.
 fn in_order_all(mut v: web.View, shown: Vec<(str, web.Words, Sign)>, all: Vec<(str, web.Words, Sign)>, own: Vec<str>, done: web.Act) {
-    v.el("div", ARRANGE_HEAD, [.Key("arrange head")]) { v => { v.el("h2", STRONG, []) { v => v.say(t"Arrange the menu") }; v.leaf("div", GAP, []); arranged_done(mut v, done) } }
+    v.el("div", ARRANGE_HEAD, [.Key("arrange head")]) { v => { v.says("h2", STRONG, t"Arrange the menu"); v.leaf("div", GAP, []); arranged_done(mut v, done) } }
     arranged_lines(mut v, shown, all, own)
 }
 fn arranged_lines(mut v: web.View, shown: Vec<(str, web.Words, Sign)>, all: Vec<(str, web.Words, Sign)>, own: Vec<str>) {
@@ -539,7 +538,7 @@ fn arranged_one(mut v: web.View, a: Arranged, zone: str, order: Vec<str>, places
             }
         }
         if a.one is .Some(one) { tile(mut v, one) } else { sign(mut v, a.sign) }
-        v.el("span", ARRANGE_NAME, []) { v => v.text(name) }
+        v.texts("span", ARRANGE_NAME, name)
         if a.turns is .Some(act) { button(mut v, if a.own { t"Remove $name from favorites" } else if a.gone { t"Show $name" } else { t"Hide $name" }, act, kind: .Bare, sign: if a.own { .Favorite } else if a.gone { .Unseen } else { .Seen }, alone: true, on: a.own) }
     }
 }
