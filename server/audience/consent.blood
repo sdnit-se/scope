@@ -311,35 +311,21 @@ priv fn company_block(lines: Vec<scope.Done>) needs { scope.Records } fails { sc
     for line in lines {
         if line.rule.is_some() || !line.touched("blocked_at") || line.touched("blocked_by") { continue }
         let stopped = !line.value("blocked_at").is_empty()
-        if !stopped && !line.is_new() && line.value("blocked_why").trim().is_empty() && !reason_since(line)? {
-            let no = scope.Refusal.on("blocked_why", "Write why in “Mailings: reason” first, then clear “Mailings blocked”.")
-            fail scope.Refusal { record: .Some(line.record), ..no }
-        }
+        if !stopped && !line.is_new() { why_again(line)? }
         let who: Option<scope.Id> = if stopped { scope.Records.by().member } else { .None }
         changes.push(scope.Change.to("company", line.record, [scope.to("blocked_by", who)]))
     }
     let _ = scope.Records.put(changes)?
 }
 
-@derive(std.Json, scope.Row)
-priv struct WrittenReason { reason: Option<str> }
-
-/// The table saves one field at a time. A reason saved with the block explains the block itself.
-priv fn reason_since(line: scope.Done) -> bool needs { scope.Records } fails { scope.Refusal } {
-    if line.touched("blocked_why") { return false }
-    let previous: Vec<WrittenReason> = scope.known_unseen("Only whether the last edit was a reason for lifting this block.", sql"""
-        SELECT CASE WHEN json_type(h.was, '$$.blocked_at') IS NULL THEN c.blocked_why END AS reason
-        FROM change h JOIN company c ON c.id = h.record
-        WHERE h.record = ${line.record} AND h.id < ${line.n}
-          AND (json_type(h.was, '$$.blocked_at') IS NOT NULL OR json_type(h.was, '$$.blocked_why') IS NOT NULL)
-        ORDER BY h.id DESC LIMIT 1
-        """)?
-    !previous.is_empty() && previous[0].reason is .Some(text) && !text.trim().is_empty()
-}
-
+/// A reason saved on its own can be the reason for stopping mail, even if it came after the date.
 priv fn why_again(one: scope.Done) fails { scope.Refusal } {
     if one.rule.is_none() && one.value("blocked_why").trim().is_empty() {
-        let no = scope.Refusal.on("blocked_why", "Say why they get mailings again.")
+        let no = if one.kind == "company" {
+            scope.Refusal.on("blocked_why", "Say why they get mailings again: press Stop mailings on the company's page.")
+        } else {
+            scope.Refusal.on("blocked_why", "Say why they get mailings again: press Stop mailings on the person's page.")
+        }
         fail scope.Refusal { record: .Some(one.record), ..no }
     }
 }

@@ -224,7 +224,7 @@ test "a colleague's block stands on every address, is lifted with a reason, and 
             assert refusal(
                 sven, "change",
                 these_changes([Change.to("person", people[0], [to("blocked_at", std.json.Value.Null)])])
-            ) == "invalid: Say why they get mailings again."
+            ) == "invalid: Say why they get mailings again: press Stop mailings on the person's page."
             // A yes lifts nothing.
             assert says(sven, people[2], "cia@acme.example", true, "2026-07-01T08:00:00Z") == "done"
                 && left_out(sven, list, "newsletter")? == "anna:blocked bo:blocked cia:blocked"
@@ -745,14 +745,16 @@ test "a company keeps its people and those below out of mailings, including new 
             assert at(found, "rows.0.blocked_by.id") == "${seller.member ?? top}"
             let clear = to("blocked_at", std.json.Value.Null)
             assert refusal(seller, "change", these_changes([Change.to("company", middle, [clear.clone()])]))
-                == "invalid: Write why in “Mailings: reason” first, then clear “Mailings blocked”."
-            wrote(seller, [Change.to("company", middle, [to("blocked_why", "They asked again")])])?
-            wrote(seller, [Change.to("company", middle, [to("city", "Port")])])?
-            wrote(seller, [Change.to("company", middle, [clear.clone()])])?
-            assert fields_of(seller, "company", middle, "blocked_why")? == "They asked again"
+                == "invalid: Say why they get mailings again: press Stop mailings on the company's page."
+            wrote(seller, [Change.to("company", middle, [clear.clone(), to("blocked_why", "They asked again")])])?
+            // The table writes the date and the reason for the stop in two changes.
             wrote(seller, [Change.to("company", middle, [to("blocked_at", Db.now())])])?
-            assert refusal(seller, "change", these_changes([Change.to("company", middle, [clear.clone()])])).starts_with("invalid:")
+            wrote(seller, [Change.to("company", middle, [to("blocked_why", "No more mail")])])?
+            assert refusal(seller, "change", these_changes([Change.to("company", middle, [clear.clone()])]))
+                == "invalid: Say why they get mailings again: press Stop mailings on the company's page."
+            assert left_out(seller, list, "business")? == "a:company b:blocked c:gets it d:company"
             wrote(seller, [Change.to("company", middle, [clear, to("blocked_why", "Confirmed by phone")])])?
+            assert fields_of(seller, "company", middle, "blocked_why")? == "Confirmed by phone"
             assert left_out(seller, list, "business")? == "a:gets it b:blocked c:gets it d:gets it"
             assert fields_of(seller, "person", people[1], "blocked_why")? == "Asked in person"
         }
