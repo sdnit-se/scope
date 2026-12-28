@@ -1167,19 +1167,17 @@ const waiting = async () => {
   await does('change', { changes: [{ kind: 'member', id, make: true, set: { given: 'Sara', family: 'Lnd', email } }] })
   await mine.request.get(`${process.env.CONTROL}/in?pass=${await by_hand('in', email)}&to=/`, { maxRedirects: 0 })
   const page = seen(await mine.newPage()), refused: string[] = []
-  let known = false
   page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000)
-  // The first question goes out with the page, before it is known who sits there.
-  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && known) refused.push((await one.text().catch(() => '')).slice(0, 160)) })
+  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() >= 400) refused.push((await one.text().catch(() => '')).slice(0, 160)) })
   await tells(page, 'whoever waits for a role', async () => {
     for (const address of ['/people', '/settings/you', '/customers']) {
-      known = false; await page.goto(at + address); await page.getByRole('heading', { name: 'You are in, and wait for a role' }).waitFor(); await page.getByText(email).waitFor(); known = true
+      await page.goto(at + address); await page.getByRole('heading', { name: 'You are in, and wait for a role' }).waitFor(); await page.getByText(email).waitFor()
       is(`nothing else is offered at ${address}`, !(await page.locator('nav[aria-label=Pages]').count()) && !(await page.getByRole('button', { name: 'Search Scope' }).count()))
     }
     await reads(page, 'the page of whoever waits for a role')
     await page.screenshot({ path: `${pictures}/waits-390.png` })
     await page.getByRole('textbox', { name: 'Last name' }).fill('Lund'); await page.getByRole('button', { name: 'Save' }).click(); await page.getByText('Your name is saved.').waitFor()
-    known = false; await page.reload(); await page.getByText(email).waitFor(); known = true; is('their name is theirs to put right', await page.getByRole('textbox', { name: 'Last name' }).inputValue() === 'Lund')
+    await page.reload(); await page.getByText(email).waitFor(); is('their name is theirs to put right', await page.getByRole('textbox', { name: 'Last name' }).inputValue() === 'Lund')
     await does('change', { changes: [{ kind: 'holds', id: crypto.randomUUID(), make: true, set: { member: id, role: 'seller' } }] })
     await page.locator('[role=row][tabindex]').first().waitFor()
     is('the page that they came for opens by itself once they have a role', new URL(page.url()).pathname.endsWith('/customers') && await page.locator('nav[aria-label=Pages]').count() === 1)
