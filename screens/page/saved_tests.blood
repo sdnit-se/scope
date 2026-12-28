@@ -288,3 +288,64 @@ test "which lanes show is saved with the list, and what else today's screens kee
     p.press("Save")
     assert last_sent(p).contains("\"set\":{\"groups\":{\"by\":\"stage\",\"width\":200,\"shown\":[\"won\",\"meeting\"]}}")
 }
+
+test "Mine starts with all my companies even when none in the first view are mine, and a status narrows them" {
+    let owner = web.encoded("[{\"field\":\"owner\",\"is\":\"me\"}]")
+    for wide in [950u64, 1_440] {
+        let p = a_list("/customers")
+        p.happens(web.Happened { what: "wide", text: "$wide" })
+        if wide == 950 { p.press("Mine") } else { p.hits("m") }
+        p.settles()
+        assert p.address() == "/customers?view=all&only=$owner"
+        p.press("Prospects")
+        p.settles()
+        assert p.address() == "/customers?view=prospects&only=$owner" && p.sent.any({ one => one.contains("\"field\":\"customer\",\"is\":\"desired\"") && one.contains("\"field\":\"owner\",\"is\":\"me\"") })
+        p.hits("m")
+        assert p.address() == "/customers?view=prospects"
+    }
+}
+
+test "on a phone Mine leads from one's own in one status to all of one's own, and only then to everybody's" {
+    let owner = web.encoded("[{\"field\":\"owner\",\"is\":\"me\"}]")
+    let p = a_list("/customers?view=prospects&only=$owner")
+    p.happens(web.Happened { what: "wide", text: "390" })
+    // Only the one that is open and the first have room there.
+    p.press("More lists")
+    p.press("Mine")
+    p.settles()
+    assert p.address() == "/customers?view=all&only=$owner" && p.shows("Account owner: me")
+    p.press("Mine 3")
+    p.settles()
+    assert !p.address().contains("only=")
+}
+
+test "All leaves Mine for everybody, on a phone too" {
+    for wide in [390u64, 1_440] {
+        let p = a_list("/customers")
+        p.happens(web.Happened { what: "wide", text: "$wide" })
+        p.press("Mine")
+        p.settles()
+        assert p.shows("Account owner: me") && !p.shows("All 3")
+        if !p.shows("All") { p.press("More lists") }
+        p.press("All")
+        p.settles()
+        assert p.address() == "/customers?view=all" && p.shows("All 3") && !p.shows("Account owner: me")
+    }
+}
+
+test "Mine and M keep the open company, search, columns, order and other filters, and a second press restores the previous list" {
+    let city = "{\"field\":\"city\",\"has\":\"vi\"}"
+    let mine = web.encoded("[$city,{\"field\":\"owner\",\"is\":\"me\"}]")
+    for use_key in [false, true] {
+        let tests = if use_key { "[$city,{\"field\":\"owner\",\"is\":\"$B\"}]" } else { "[$city]" }
+        let state = "words=sten&sort=-name&columns=name%2Ccity"
+        let before = "/customers/$A?view=active&$state&only=${web.encoded(tests)}"
+        let p = a_list(before)
+        if use_key { p.hits("m") } else { p.press("Mine") }
+        p.settles()
+        assert p.address() == "/customers/$A?view=all&$state&only=$mine"
+        if use_key { p.hits("m") } else { p.press("Mine") }
+        p.settles()
+        assert p.address() == before
+    }
+}

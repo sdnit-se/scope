@@ -5,6 +5,10 @@ on:
   push:
     branches-ignore: [main, 'gh-readonly-queue/**', 'try/**']
   workflow_call:
+    inputs:
+      refresh:
+        type: boolean
+        default: false
     outputs:
       checks:
         value: ${{ jobs.holds.outputs.checks }}
@@ -36,10 +40,26 @@ jobs:
       - id: plan
         env:
           BASE: ${{ github.event.merge_group.base_sha }}
+          REFRESH: ${{ inputs.refresh || false }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 -B -m doctest scripts/checks.py
-          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+          if [[ $GITHUB_EVENT_NAME == schedule && $REFRESH == true ]]; then
+            # The cloud job leaves this count on main after building and trying the release.
+            runs="repos/$GITHUB_REPOSITORY/actions"
+            last=$(gh api "$runs/caches?key=screens-first-&ref=refs/heads/main&sort=created_at&direction=desc&per_page=1" --jq '.actions_caches[0] | select(. != null) | [.key,.created_at] | @tsv')
+            if [[ -n $last ]]; then
+              read -r key made <<< "$last"
+              if [[ $key == screens-first-"$GITHUB_SHA" ]] || (( $(date +%s) - $(date -d "$made" +%s) < 1200 )); then
+                echo "Main still has the caches from $made."
+                exit 0
+              fi
+            fi
+            if gh api "$runs/workflows/scope-ci.yaml/runs?event=merge_group&per_page=50" --jq '.workflow_runs[].status' | grep -qvx completed; then
+              echo "The queue has the runners this time."
+              exit 0
+            fi
+          elif [[ $GITHUB_EVENT_NAME == schedule ]]; then
             runs="repos/$GITHUB_REPOSITORY/actions/workflows/scope-ci.yaml/runs?event=schedule&status=success&per_page=1"
             if last=$(gh api "$runs" --jq '.workflow_runs[0].head_sha') && [[ $last == "$GITHUB_SHA" ]]; then
               echo "The last hourly run already checked $last."

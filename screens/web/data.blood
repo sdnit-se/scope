@@ -353,6 +353,8 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     into.now = (try std.json.decode<T>(k.text)).ok()
 }
 
+/// Whether the answer that stands is still so, as far as is known. One that something has been done to since is asked for anew, and stands until that comes.
+pub fn Data.is_so<T>(d: Data, answer: Learnt<T>) -> bool { if d.known.get_view(answer.ask) is .Some(k) { k.version > 0 && !k.old && !k.flies } else { false } }
 /// A list that groups or sorts by this answer has to do so again when the answer changes.
 pub fn Learnt.stamp<T>(answer: Learnt<T>) -> u64 { answer.version }
 
@@ -659,10 +661,12 @@ priv fn Data.files_go(mut d: Data, call: str, refused: bool) {
 const FILE: str = "file "
 
 /// An operation that does something, by its name. What it did is taken back like any other change, unless it is for good.
-pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for_good: bool = false) {
+/// One that has a way back of its own is given that as `undoes`.
+pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for_good: bool = false, undoes: Option<I> = .None) {
     // Whoever wants this one back is not given the one before it.
     if for_good { d.past.push("") }
     let id = "${d.fresh()}"
+    if undoes is .Some(back) { d.other_ways.push(Pair { name: id.clone(), value: "[${step(name, back)}]" }) }
     d.flights.push(Flight { id, steps: "[${step(name, input)}]", says: std.json.encode(says), turn: d.turn, back: for_good })
 }
 /// A full name in a list or a spreadsheet. The first word is the given name.
@@ -696,6 +700,8 @@ pub fn Data.packs(mut d: Data, name: str, parts: Vec<Packs>) { d.steps.push(.Pac
 pub fn Data.may_send(d: Data) -> bool { d.mail_open }
 pub fn not_open() -> Words { t"Sending from here is not open yet." }
 
+/// Whether what a call did stands, or is on its way to. It does not when it was refused, or has been taken back.
+pub fn Data.stands(d: Data, call: str) -> bool { d.past.contains(call) || d.flights.any({ f => f.id == call }) }
 /// This moment as the server writes one.
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
 pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
@@ -803,6 +809,7 @@ pub enum Errand {
     Picture { call: str, key: str, of: str, name: str, cut: Option<Cut> },
     Line { to: str }, Ping, Hang,
     Go { to: str, push: bool },
+    Insert { node: u32, text: str },
     /// `back` is to what had the keyboard when the program was begun anew.
     Focus { node: u32, back: bool }, Scroll { node: u32, top: f64 },
     /// What it fell on is told again, about this.
