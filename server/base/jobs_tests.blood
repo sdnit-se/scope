@@ -244,3 +244,44 @@ test "whoever watches over it hears what waits for somebody, by the names of ope
         }
     }
 }
+
+test "the company's new clock moves the next night but never repeats one that has run" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            Turned.it_is("2026-12-28T15:00:00Z")
+            let reads = sql"SELECT due FROM job WHERE every = 'kleer.night'"
+            let tidy = sql"SELECT due FROM job WHERE every = 'calls.tidy'"
+            let interval = sql"SELECT due FROM job WHERE every = 'prepared.inbox'"
+            let before = Db.ask(interval)?
+            let _ = as_scope([Change.to("setting", id_of("setting:zone"), [to("value", "Europe/Stockholm")])])?
+            assert Db.ask(reads)? == "2026-12-29T03:30:00.000000Z"
+            assert Db.ask(tidy)? == "2026-12-29T02:40:00.000000Z"
+            assert !before.is_empty() && Db.ask(interval)? == before
+            let _ = Db.ask(sql"UPDATE job SET due = '2099-01-01' WHERE every <> 'calls.tidy'")?
+            Turned.it_is("2026-12-29T02:41:00Z")
+            assert worked_off()? == 1
+            let _ = as_scope([Change.to("setting", id_of("setting:zone"), [to("value", "UTC")])])?
+            assert Db.ask(tidy)? == "2026-12-30T03:40:00.000000Z"
+            assert Db.ask(reads)? == "2026-12-29T04:30:00.000000Z"
+            assert Db.ask(sql"SELECT count(*) FROM job WHERE every = 'calls.tidy'")? == "1"
+        }
+    }
+}
+
+test "changing zone leaves a night in hand, a retry and an overdue round alone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            Turned.it_is("2026-12-28T15:00:00Z")
+            let _ = Db.ask(sql"UPDATE job SET due = :now WHERE every = 'kleer.night'")?
+            let job = due_taken(working_book()?)? ?? fail Refusal.broken()
+            let _ = Db.ask(sql"UPDATE job SET tries = 1, trouble = 'Try later' WHERE every = 'calls.tidy'")?
+            let _ = Db.ask(sql"UPDATE job SET due = :now WHERE every = 'values.tidy'")?
+            let held = sql"SELECT group_concat(uid || due || tries || coalesce(trouble, '')) FROM job WHERE every IN ('kleer.night', 'calls.tidy', 'values.tidy')"
+            let before = Db.ask(held)?
+            let _ = as_scope([Change.to("setting", id_of("setting:zone"), [to("value", "Europe/Stockholm")])])?
+            assert Db.ask(held)? == before
+            job_over(working_book()?, job, .None)?
+            assert Db.ask(sql"SELECT due FROM job WHERE every = 'kleer.night'")? == "2026-12-29T03:30:00.000000Z"
+        }
+    }
+}

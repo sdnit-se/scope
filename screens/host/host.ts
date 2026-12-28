@@ -233,14 +233,14 @@ lights()
 const clocks = (date: string | null, began: number) => { const it = Date.parse(date ?? ''); return it ? { clock: it - Date.now(), took: Math.ceil(performance.now() - began) + 1 } : { clock: 0, took: 0 } }
 const asks = (body: string, began = performance.now()) => fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: document.visibilityState === 'hidden' && body.length < 30_000 })
   .then(async (answer) => ({ status: answer.status, ...clocks(answer.headers.get('date'), began), body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, clock: 0, took: 0, body: none }))
-/** What this page asks first, which goes while the program is still on its way. Which that is stands here since the program was built. */
-declare const FIRST: Record<string, string>
-const opening = FIRST[`/${location.pathname.slice(mount.length).split('/')[1]}`]
+export type First = {
+  name: string; address: string; steps: string; call: string; began: number
+  answer: Promise<{ date: string | null; body: Uint8Array<ArrayBuffer> } | undefined>
+  received?: Uint8Array<ArrayBuffer>
+}
+let early: First | undefined
 let hidden = document.hidden
 let mail = false
-const call = opening && `{"id":"${crypto.randomUUID()}"${opening}`
-let answered = none
-let early = call && asks(call).then((reply) => { if (!program && reply.status === 200) answered = reply.body; return reply })
 
 /** Letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', READ_ALOUD = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
@@ -352,7 +352,11 @@ const copies = async (text: string) => {
 }
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
-    const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
+    const first = early, address = location.href
+    const mine = first && one.body.endsWith(first.steps) ? first.answer.then((reply) => {
+      if (!reply || location.href !== address) return asks(one.body)
+      return { status: 200, ...clocks(reply.date, first.began), body: reply.body }
+    }) : asks(one.body)
     early = undefined; asking++
     mine.then(({ status, clock, took, body }) => { asking--; free(() => tell({ what: 'came', text: one.id, status, clock, took }, body)) })
   } else if (one.do === 'StopPour') {
@@ -827,17 +831,19 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
   for (const [name, value] of Object.entries(all)) if (name.startsWith('text ')) had.set(name, value!)
   it.__wasm_call_ctors?.()
-  const body = lent(it, was ? none : answered)
+  if (was || early?.address !== location.href) early = undefined
+  const question = early?.call
+  const body = lent(it, early?.received ?? none)
   if (body[1]) early = undefined
   // What somebody opened in the screens before these, by its id alone.
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, mount, language: document.documentElement.lang, hidden, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language: document.documentElement.lang, hidden, checking, first: body[1] ? question : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)
-  back(it, head); back(it, body); answered = none
+  back(it, head); back(it, body)
   // A program from another release may not read this one's state.
   if (!mine) throw Error('The saved state is unreadable.')
   const page = said(it, mine, it.screens_said(mine, 0, 0)), copy = said(it, mine, it.screens_saves(mine, 1))
@@ -910,7 +916,12 @@ const drawings = async (name: string) => {
     document.body.insertAdjacentHTML('beforeend', await response.text())
   } catch { drawn.delete(name) }
 }
-export const start = async () => {
+export const start = async (first?: First) => {
+  early = undefined
+  if (first && first.name === file('screens.wasm') && first.address === location.href) {
+    early = first
+    void first.answer.then((reply) => { first.received = reply?.body })
+  }
   void drawings('signs.svg')
   const [module, text] = await Promise.all([prepare(), words(document.documentElement.lang)])
   try { begins(await WebAssembly.instantiate(module, {}), text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }

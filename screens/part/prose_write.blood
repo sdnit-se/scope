@@ -58,12 +58,18 @@ pub enum Did {
     Deeper, Out,
     /// A line across the text, where the caret is.
     Rule,
+    /// What the caret stands in, as a whole: `up`, `down`, `copy` or `gone`. See `Writing.block_at`.
+    Block { how: str },
+    /// The picture that is marked has this for its `width` or its `align`, as JSON.
+    Shapes { name: str, value: str },
     /// What is marked as a whole, such as a picture, goes. And the line before it or after it is where one goes on.
     Remove, Before, After,
     /// Somebody goes on writing where a picture is marked, which gets an empty line under it for that.
     Below,
     /// `@` or `/` comes in where the caret is, what was looked for after one goes, and one looks no further. And what was found after `@` takes its place.
     Seeks { sign: str }, Sought, NotNow, Names { kind: str, id: str, name: str },
+    /// A text that was saved for this comes in the place of what was looked for, with all that is set on it.
+    Phrase { text: str },
     /// Files come to stand where the caret is, a picture as one and any other by its name.
     Files { all: Vec<NewFile> },
     /// One of them did not come, which the page says, so its place goes.
@@ -166,6 +172,8 @@ pub fn Writing.marked_whole(w: Writing) -> u64 {
     let (a, _, b, _) = w.span()
     if a == b && !has_letters(w.lines[a].is) { w.lines[a].id } else { 0 }
 }
+/// What is set on the picture that is marked.
+pub fn Writing.picture(w: Writing) -> Option<str> { let (a, _, b, _) = w.span(); if a == b && w.lines[a].is == "image" { .Some(w.lines[a].set.clone()) } else { .None } }
 pub fn Writing.places(w: Writing) -> str { "${w.marked.from.line} ${w.marked.from.at} ${w.marked.to.line} ${w.marked.to.at}" }
 
 pub fn Writing.at(w: Writing, id: u64) -> Option<u64> { w.lines.find_index({ l => l.id == id }) }
@@ -254,6 +262,8 @@ fn Writing.is_done(mut w: Writing, what: Did) {
         .Mark(name) => { if w.may(name) { w.mark(name) } },
         .Turn(into) => { if w.may(into.split(" ")[0]) { w.turn(into) } },
         .Deeper => w.deeper(),
+        .Block(how) => w.does_block(how),
+        .Shapes { name, value } => { let (i, _, _, _) = w.span(); if w.lines[i].is == "image" { w.lines[i].set = set_with("image", w.lines[i].set, name, value) } },
         .Out => w.out(),
         .Tick(point) => { for l in mut w.lines { for a in mut l.within { if a.id == point { a.set = if a.has("checked") == "true" { "" } else { "{\"checked\":true}" } } } } },
         .Link(to) => { if w.may("link") { w.links(to) } },
@@ -264,6 +274,7 @@ fn Writing.is_done(mut w: Writing, what: Did) {
             w.adds_letters(if before.is_empty() || before.ends_with(" ") || before.ends_with("\n") { sign.clone() } else { " $sign" })
         },
         .Sought => { let _ = w.gives_up() },
+        .Phrase(text) => { let _ = w.gives_up(); w.adds_all(w.fitting(read(Kept { body: text.clone() }).lines)) },
         .Names { kind, id, name } => { let _ = w.gives_up(); w.adds_thing(mention(kind, id, name)); w.adds_letters(" ") },
         .Puts(thing) => { let (a, from, b, to) = w.span(); w.cuts(a, from, b, to); w.adds_thing(thing) },
         .Rule if w.may("divider") => {
@@ -753,6 +764,78 @@ fn Writing.deeper(mut w: Writing) {
             w.lines[k].within = kept
         }
         i = end
+    }
+}
+
+/// What a line stands in that is moved, copied and thrown away as one: a point with all that is under it, a table, a quote, a part that folds when the line is its name, or the line alone, as a picture always is.
+/// From which line to before which, and how deep it stands.
+fn Writing.block_at(w: Writing, i: u64) -> (u64, u64, u64) {
+    let deep = w.lines[i].within.len()
+    if !has_letters(w.lines[i].is) { return (i, i + 1, deep) }
+    for d in 0..deep {
+        let at = deep - 1 - d
+        let is = w.lines[i].within[at].is.clone()
+        if is is "listItem" | "taskItem" | "table" | "blockquote" || is == "toggle" && w.is_title(i) {
+            let from = i
+            while !w.is_first(from, at) { from -= 1 }
+            return (from, block_end(w.lines, i, at), at)
+        }
+    }
+    (i, i + 1, deep)
+}
+fn is_in(l: Line, around: Vec<Around>) -> bool { l.within.len() >= around.len() && [a.id for a in l.within.slice(0, around.len())] == [a.id for a in around] }
+/// The marked blocks change places with the one before or after them in what they stand in, come once more after themselves, or go.
+fn Writing.does_block(mut w: Writing, how: str) {
+    let (a, _, b, end_at) = w.span()
+    // A line of which not a letter is marked is not meant.
+    if b > a && end_at == 0 && has_letters(w.lines[b].is) { b -= 1 }
+    let (from, to, deep) = w.block_at(a)
+    // When more is marked, what goes or comes twice is that and no more. To another place it takes along all that both ends stand in, such as the list after a heading. No table is taken apart by either.
+    let (first_of, last_of) = (from, std.num.max(to, w.block_at(b).1))
+    if to <= b {
+        let (one, two, shared): (Vec<Around>, Vec<Around>, u64) = (w.lines[a].within.clone(), w.lines[b].within.clone(), 0)
+        while shared < one.len() && shared < two.len() && one[shared].id == two[shared].id { shared += 1 }
+        while shared > 0 && one[shared - 1].is is "table" | "tableRow" { shared -= 1 }
+        deep = std.num.min(deep, shared)
+        from = a
+        while one.len() > deep && !w.is_first(from, deep) { from -= 1 }
+        to = if two.len() > deep { block_end(w.lines, b, deep) } else { b + 1 }
+    }
+    let its: Vec<Line> = w.lines.slice(from, to)
+    let around = its[0].within.slice(0, deep)
+    match how {
+        "up" => if from > 0 && is_in(w.lines[from - 1], around) {
+            let first = if w.lines[from - 1].within.len() > deep { let k = from - 1; while !w.is_first(k, deep) { k -= 1 }; k } else { from - 1 }
+            // A point begins with its words and a part that folds with its name, whatever comes after those.
+            if deep > 0 && around[deep - 1].is is "listItem" | "taskItem" | "toggle" && w.is_first(first, deep - 1) { return }
+            let over = w.lines.slice(first, from)
+            its.append_move(over)
+            w.puts(first, to - first, its)
+        },
+        "down" => if to < w.lines.len() && is_in(w.lines[to], around) {
+            let end = if w.lines[to].within.len() > deep { block_end(w.lines, to, deep) } else { to + 1 }
+            let under = w.lines.slice(to, end)
+            under.append_move(its)
+            w.puts(from, end - from, under)
+        },
+        "copy" => {
+            let ids: Map<u64, u64> = Map.new()
+            let copies = w.lines.slice(first_of, last_of)
+            for l in mut copies {
+                l.id = w.fresh()
+                for d in deep..l.within.len() { let old = l.within[d].id; if !ids.contains(old) { ids.insert(old, w.fresh()) }; l.within[d].id = ids.lookup(old) ?? old }
+            }
+            w.puts(to, 0, copies)
+            w.stands(to, 0)
+        },
+        _ => {
+            let l = w.lines[first_of].clone()
+            // A cell stays when all that stood in it goes, and a text has a line.
+            let cell = around_at(Line { within: l.within.slice(0, deep), ..l.clone() }, "tableCell", "tableHeader")
+            let left: Vec<Line> = if cell is .Some(c) && w.is_first(first_of, c) && block_end(w.lines, first_of, c) == last_of { [Line { id: w.fresh(), within: l.within.slice(0, c + 1) }] } else if last_of - first_of == w.lines.len() { [Line { id: w.fresh() }] } else { [] }
+            w.puts(first_of, last_of - first_of, left)
+            if first_of < w.lines.len() { w.stands(first_of, 0) } else { w.stands(first_of - 1, size(w.lines[first_of - 1].runs)) }
+        },
     }
 }
 
