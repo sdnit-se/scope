@@ -123,3 +123,19 @@ test "a file that lies open over a page goes with the rest, and is there when th
     p.settles()
     assert p.address() == "/files/$B?full=yes" && !p.shows("Sign in to Scope")
 }
+
+test "a value that is half written outlives whatever is written in the tab where they sign in, which is another one" {
+    let p = in_settings("/settings")
+    p.press("Job title")
+    p.types("Job title", "Head of n")
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "member" })
+    p.loses(401)
+    p.loses(401)
+    assert p.shows("Sign in to Scope") && !p.shows("sara@aspvik.example") && p.has_attr("target", "_blank") && p.shows("What you were doing is here when you come back")
+    // Each letter of a note there is kept in this browser, and told here.
+    for i in 0..80 { p.happens(web.Happened { what: "kept", key: "note $B $SARA", text: "\"${"x".repeat(i + 1)}\"" }) }
+    p.happens(web.Happened { what: "seen" })
+    p.settles()
+    assert p.shows("sara@aspvik.example") && p.holds("Job title") == "Head of n"
+}
