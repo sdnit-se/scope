@@ -118,18 +118,22 @@ pub fn Trial.lacks(mut t: Trial, all: Vec<Served>, after: u64 = 0) -> str {
     out
 }
 /// A field of the server, as an area says it: `b.field("owner", "Account owner", .Link, to: "member")`. `label` is what its kind is called by.
-pub struct Served { pub kind: str, pub label: str, pub name: str, pub holds: str, pub links: str }
+pub struct Served { pub kind: str, pub label: str, pub name: str, pub holds: str, pub links: str, pub program: bool }
 pub fn served() -> Vec<Served> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let (out, labels): (Vec<Served>, Map<str, str>) = ([], Map.new())
     for area in std.sys.Fs.list("server")? {
         if area.kind != .Dir { continue }
         for file in std.sys.Fs.list("server/${area.name}")? {
             if !file.name.ends_with(".blood") || file.name.ends_with("_tests.blood") { continue }
-            let kind: str = ""
+            let (names, group): (Vec<str>, Vec<str>) = ([], [])
             // One that has much to say has its name on the next line.
             for line in std.sys.Fs.read_text("server/${area.name}/${file.name}")?.replace("b.field(\n", "b.field(").replace("b.field(        \"", "b.field(\"").replace("b.kind(\n", "b.kind(").replace("b.kind(        \"", "b.kind(\"").lines() {
-                if first_word(line, "b.kind(\"") is .Some(name) { kind = name; labels.insert(kind.clone(), said_as(line, "label: \"", "name")) } else if first_word(line, "b.more(\"") is .Some(name) { kind = name } else if first_word(line, "b.field(\"") is .Some(name) {
-                    out.push(Served { kind: kind.clone(), label: "", name, holds: said_as(line, "\", .", "text").split(",")[0].split(")")[0].lower(), links: said_as(line, " to: \"", "") })
+                if first_word(line, "b.kind(\"") is .Some(name) { names = [name.clone()]; labels.insert(name.clone(), said_as(line, "label: \"", "name")) }
+                else if first_word(line, "b.more(\"") is .Some(name) { names = [name.clone()] }
+                else if line.trim().starts_with("for kind in [") { group = std.json.decode<Vec<str>>(line.trim().replace("for kind in ", "").replace(" {", "")) ?? [] }
+                else if line.trim() == "b.more(kind)" { names = group.clone() }
+                else if first_word(line, "b.field(\"") is .Some(name) {
+                    for kind in names { out.push(Served { kind: kind.clone(), label: "", name: name.clone(), program: line.contains("program: true"), holds: said_as(line, "\", .", "text").split(",")[0].split(")")[0].lower(), links: said_as(line, " to: \"", "") }) }
                 }
             }
         }
@@ -208,7 +212,17 @@ struct SentCall { steps: Vec<OneStep> }
 @derive(std.Json)
 struct OneStep { @std.Json(rename: "do") name: str, @std.Json(rename: "with") input: OneInput }
 @derive(std.Json)
-struct OneInput { trashed: bool = false, kind: str = "", fields: Vec<str> = [], order: Vec<str> = [], by: Option<str> = .None, @std.Json(rename: "where") fits: scope.Where = scope.Where {}, changes: std.json.Value = .Null }
+struct OneInput { faces: bool = false, trashed: bool = false, kind: str = "", fields: Vec<str> = [], order: Vec<str> = [], by: Option<str> = .None, @std.Json(rename: "where") fits: scope.Where = scope.Where {}, changes: std.json.Value = .Null }
+pub fn Trial.first_list(t: Trial, kind: str) -> bool {
+    let calls: Vec<u64> = []
+    for i in 0..t.sent.len() {
+        for step in (std.json.decode<SentCall>(t.sent[i]) ?? SentCall { steps: [] }).steps {
+            if step.name == "find" && step.input.kind == kind && step.input.faces { calls.push(i) }
+        }
+    }
+    calls == [0]
+}
+
 @derive(std.Json)
 struct OneChange { kind: str, id: str = "", make: bool = false, set: std.json.Value = .Null }
 

@@ -4,7 +4,7 @@ namespace page
 const CASE_DOES: web.Look = web.look("case-does", [.Row(.S4), .Wrap, .Keep, .AtMost(.Whole)])
 /// What is asked of a case that is closed, in the place of the next step: to erase it or keep it for a reason, to say when it was closed, or nothing, and then until when it is kept.
 fn case_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
-    let (is, until, may) = (text_in(r, "keeping"), web.day(text_in(r, "kept_until")), k.may.contains("change"))
+    let (is, until, may) = (r.text("keeping"), web.day(r.text("kept_until")), k.may.contains("change"))
     if is == "held" { v.el("div", web.PLAIN, [.Key("case")]) { v => held(mut v, s, r) } } else { v.el("div", CASE_STEP, [.Key("case"), .Role("group"), .Label(t"Retention")]) { v =>
         part.sign(mut v, if is is "over" | "check" { .Warning } else { .Lock })
         v.el("div", NEXT_WORDS, []) { v => match is {
@@ -30,7 +30,7 @@ fn case_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
 fn next_review(mut v: web.View, k: scope.Kind, r: web.Record) {
     let .Some(f) = part.field_of(v, "application", "review") else { return }
     if r.raw == "{}" || is_over(r) { return }
-    let when = web.moment(text_in(r, "review"))
+    let when = web.moment(r.text("review"))
     // Whoever may not set the day still sees it.
     if !f.sets || !k.may.contains("change") {
         if when is .Some(at) { let (day, _) = v.tongue.clock(at); v.el("span", PLACED, [.Key("review"), .Attr("title", v.tongue.says(t"Next review"))]) { v => v.say(t"$day") } }
@@ -84,7 +84,7 @@ fn written_there(mut v: web.View, s: Open, r: web.Record) {
     let .Some(it) = all.answers else { return }
     let form = web.or_empty(it.form)
     let (letters, lines): (Vec<(str, str)>, Vec<(str, str)>) = ([], [])
-    let known = [part.applicant_name(r), form.clone(), if r.field("person") == "null" && part.unknown(text_in(r, "name")) is .Some(one) { one.email.clone() } else { "" }]
+    let known = [part.applicant_name(r), form.clone(), if r.field("person") == "null" && part.unknown(r.text("name")) is .Some(one) { one.email.clone() } else { "" }]
     if it.said is .Object { keys, values } { for i in 0..keys.len() {
         let (key, text) = (keys.get(i).clone(), (if values.get(i) is .Str { value } { value.clone() } else { std.json.encode(values.get(i)) }).trim().clone())
         if text.is_empty() || text == "null" || known.any({ one => one.lower() == text.lower() }) || part_of_name(key, text, known[0]) { continue }
@@ -203,7 +203,7 @@ fn in_the_books(mut v: web.View, r: web.Record) {
         if overdue is .Some(it) { v.el("div", OWES, [.Is("late")]) { v =>
             part.sign(mut v, .Warning, same: true)
             let n = (std.num.parse_f64(r.field("overdue_count")) ?? 0.0).to_u64()
-            v.el("span", web.PLAIN, []) { v => if web.day(text_in(r, "overdue_since")) is .Some(day) { v.say(t"$it overdue since $day, $n [invoice|invoices]") } else { v.say(t"$it overdue, $n [invoice|invoices]") } }
+            v.el("span", web.PLAIN, []) { v => if web.day(r.text("overdue_since")) is .Some(day) { v.say(t"$it overdue since $day, $n [invoice|invoices]") } else { v.say(t"$it overdue, $n [invoice|invoices]") } }
         } } else if unpaid is .Some(it) { v.el("div", OWES, []) { v => v.say(t"$it unpaid, none overdue") } }
         for name in ["invoiced_this_year", "invoiced_last_year", "brokered_this_year", "brokered_last_year", "brokered_for", "buys", "invoiced_via", "last_invoice", "pays_after"] {
             // A year of more credits than invoices is below nothing, and is said.
