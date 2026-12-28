@@ -71,7 +71,7 @@ const opened = async (place: Place, how: How = {}) => {
   const waits = new Promise<void>((done) => { exchange = done })
   exchanges.set(page, exchange)
   await page.route('**/changed', async (route) => { await waits; await route.fulfill({ contentType: 'text/event-stream', body: 'retry: 100000\ndata: program\n\n' }).catch(() => {}) })
-  if (place.name === 'a letter') {
+  if (place.at?.startsWith('/designer/')) {
     const run = (text: string) => ({ t: 'text', text, marks: { bold: false, italic: false, link: null } })
     await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [
       { kind: 'design', id: design, make: true, set: { name: 'Played', content: { page: { outer: '@paper' }, footer: { id: 'f', cols: [{ id: 'fc', share: 100, parts: [{ id: 'out', type: 'footer', align: 'center', size: 12 }] }] }, starter: [] } } },
@@ -162,6 +162,14 @@ each('falls beside a letter', async (page) => {
   said.push(`falls beside a letter: ${before === after && before.includes('On site') ? 'it is as it was' : `${after.slice(0, 300)} and not ${before.slice(0, 300)}`}, and the name says ${name}`)
   if (before === after && before.includes('On site') && name === `${called} again`) good++; else bad.push('falls beside a letter')
 }, [{ name: 'a letter', at: `/designer/${own}`, opens: async (page) => { await text(page, 'Name').click(); await page.keyboard.press('End') } }])
+// The words of a letter are written where they stand in it.
+const WORDS: Place[] = [{ name: 'the words of a letter', at: `/designer/${own}`, opens: async (page) => {
+  await page.locator('[data-lies=title]').first().click(); await page.locator('[data-writes] [role=textbox]').waitFor(); await page.locator('[data-writes] [role=textbox]').focus(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace')
+} }]
+each('words: falls in a letter', async (page, place) => {
+  await types(page, () => ruins(page, { any: 1, slow: 200 })); await settled(page)
+  await judge(page, `words: falls in a letter, ${place.name}`, LETTERS, await stands(page))
+}, WORDS)
 each('exchanged for a new program', async (page, place) => {
   await types(page, async () => { exchanges.get(page)!() }); await page.waitForFunction(() => (globalThis as any).ruin.renewed, undefined, { timeout: 30_000 }); await settled(page)
   await judge(page, `exchanged for a new program, ${place.name}`, LETTERS, await stands(page))

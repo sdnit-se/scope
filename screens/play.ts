@@ -1661,7 +1661,8 @@ const drawings = (page: Page) => page.waitForFunction(() => [...document.querySe
 const moreDrawings = (page: Page) => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('more.svg')).length)
 const firstDrawings = async (page: Page) => {
   await drawings(page)
-  is('a list needs only the first drawings', await moreDrawings(page) === 0)
+  const others = await page.evaluate(() => { const first = document.getElementById('find')?.closest('svg'); return [...new Set([...document.querySelectorAll('use')].map((one) => one.getAttribute('href')!.slice(1)))].filter((id) => document.getElementById(id)?.closest('svg') !== first) })
+  is(`a list needs only the first drawings (${others.join(', ')})`, await moreDrawings(page) === 0)
 }
 
 /** Nothing makes the page itself wider than the screen. */
@@ -2838,24 +2839,34 @@ const letter = async () => {
   await tells(page, 'words', async () => {
     await page.getByRole('button', { name: 'Heading: On site' }).click()
     await page.getByRole('textbox', { name: 'Heading', exact: true }).click(); await page.keyboard.press('End'); await page.keyboard.type(' '); await page.keyboard.press('Control+b'); await page.keyboard.type('soon')
-    is('what is typed stands in the letter', await until(async () => (await paper().locator('h1 b').innerText()) === 'soon'))
+    is('what is typed stands in the letter', await until(async () => ((await paper().locator('h1 b').textContent()) ?? '') === 'soon'))
+    await page.keyboard.press('Backspace'); await page.keyboard.press('Delete'); is('a key that takes a letter away takes that alone', await until(async () => ((await paper().locator('h1 b').textContent()) ?? '') === 'soo') && await order() === first); await page.keyboard.type('n')
     await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
-    await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); is('and is taken back', await until(async () => (await paper().locator('h1').innerText()) === 'On site'))
+    for (let n = 0; n < 6 && await page.getByRole('button', { name: 'Undo', exact: true }).first().getAttribute('aria-disabled') !== 'true'; n++) { await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); await page.waitForTimeout(150) } is('and is taken back', await until(async () => ((await paper().locator('h1').textContent()) ?? '') === 'On site'))
+    const adds = async (name: string) => { await page.getByRole('button', { name: 'Add a block' }).click(); await page.getByRole('dialog', { name: 'Add a block' }).getByRole('button', { name, exact: true }).click() }
     // What is put in by mistake goes by the key that takes back, from the field that the keyboard is in, and its words do not come again.
-    const tile = async (name: string) => { await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.locator('aside').getByRole('button', { name, exact: true }).last().click(); await until(async () => (await order()) !== first) }
+    const tile = async (name: string) => { await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'Heading: On site' }).focus(); await page.keyboard.press('Enter'); await adds(name); await until(async () => (await order()) !== first) }
     const again = async () => (await until(async () => (await order()) === first)) && (await until(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Heading: On site')))
     await tile('Button'); await page.waitForFunction(() => document.activeElement?.matches('aside input')); await page.keyboard.press('Control+z'); is('a new button goes by a key from its field', await again())
-    await tile('Text'); await page.waitForFunction(() => document.activeElement?.matches('aside [role=textbox]')); await page.keyboard.type('By mistake'); await until(async () => (await paper().locator('body').innerText()).includes('By mistake')); await page.waitForTimeout(1_100)
-    const reads_ = async () => paper().locator('body').innerText()
+    await tile('Text'); await page.waitForFunction(() => document.activeElement?.matches('[data-writes] [role=textbox]')); await page.keyboard.type('By mistake'); await until(async () => ((await paper().locator('body').textContent()) ?? '').includes('By mistake')); await page.waitForTimeout(1_100)
+    const reads_ = async () => (await paper().locator('body').textContent()) ?? ''
     // In the middle of the words, back and on again, and the next letter goes where those were.
     for (let i = 0; i < 7; i++) await page.keyboard.press('ArrowLeft'); await page.keyboard.type('great '); await until(async () => (await reads_()).includes('By great mistake')); await page.waitForTimeout(1_100)
     await page.keyboard.press('Control+z'); await until(async () => !(await reads_()).includes('great')); await page.keyboard.press('Control+Shift+z'); await until(async () => (await reads_()).includes('By great mistake')); await page.keyboard.type('big '); is('a step on is taken by a key, and the caret stands where the words went on', await until(async () => (await reads_()).includes('By great big mistake')))
     // The browser's own way to take back, as a shake of a phone, is the same.
     const own = (how: string) => page.evaluate((inputType) => document.activeElement!.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })), how)
     await page.keyboard.press('Control+z'); await until(async () => !(await reads_()).includes('big')); await own('historyRedo'); is('what a key took back comes again by the browser', await until(async () => (await reads_()).includes('great big'))); await own('historyUndo'); is('and goes by it', await until(async () => !(await reads_()).includes('big')))
-    for (let i = 0; i < 12 && await page.evaluate(() => !!document.activeElement?.matches('aside [role=textbox]')); i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(150) } is('and a new text goes with what was written in it', await again())
+    for (let i = 0; i < 12 && await page.evaluate(() => !!document.activeElement?.matches('[data-writes] [role=textbox]')); i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(150) } is('and a new text goes with what was written in it', await again())
   })
   await tells(page, 'dragging', async () => {
+    // The press that chooses words puts the caret where it was made, though the letter gets smaller for the side.
+    for (let n = 0; n < 4 && await page.getByRole('button', { name: 'Close', exact: true }).count(); n++) await page.getByRole('button', { name: 'Close', exact: true }).click()
+    const wide = await box(/^Text: Within/); await page.mouse.click(wide.x + 40, wide.y + wide.height / 2); await page.waitForFunction(() => document.activeElement?.matches('[data-writes] [role=textbox]')); await page.waitForTimeout(150)
+    const stood = await page.evaluate(() => getSelection()!.anchorOffset); is(`the caret is where one pressed (${stood})`, stood > 1 && stood < 9)
+    // Words are marked by dragging also when that is let go below them, and what is under the pointer there is not chosen.
+    const words = (await page.locator('[data-writes] [data-line]').first().boundingBox())!; await page.mouse.move(words.x + 2, words.y + words.height / 2); await page.mouse.down(); await page.mouse.move(words.x + 40, words.y + words.height / 2, { steps: 4 }); await page.mouse.move(words.x + 60, words.y + words.height + 14, { steps: 4 }); await page.mouse.up(); await painted(page)
+    is('words are marked by a drag that ends beside them', await page.evaluate(() => !!document.querySelector('[data-writes]') && !getSelection()!.isCollapsed && getSelection()!.toString().length > 2))
+    await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'Close', exact: true }).click()
     const a = await box(/^Heading: On site/), b = await box(/^Text: Within/)
     await page.mouse.move(a.x + 60, a.y + 12); await page.mouse.down(); await page.mouse.move(a.x + 66, a.y + 30, { steps: 3 }); await page.mouse.move(b.x + 70, b.y + b.height - 3, { steps: 5 }); await painted(page); await page.mouse.up()
     is('a part is dragged under another', await until(async () => (await order()).startsWith('body title')))
@@ -2871,7 +2882,7 @@ const letter = async () => {
     is('a section is dragged over another', await until(async () => (await order()).startsWith('left right'))); await page.keyboard.press('Control+z'); await until(async () => (await order()) === first)
   })
   await tells(page, 'a picture', async () => {
-    await page.getByRole('button', { name: 'Letter', exact: true }).click(); await page.getByRole('button', { name: 'Picture', exact: true }).click()
+    await page.getByRole('button', { name: 'Letter', exact: true }).click(); await page.getByRole('button', { name: 'Add a block' }).click(); await page.getByRole('dialog', { name: 'Add a block' }).getByRole('button', { name: 'Picture', exact: true }).click()
     const file = await page.evaluate(async () => { const it = Object.assign(document.createElement('canvas'), { width: 1600, height: 800 }), paper = it.getContext('2d')!; paper.fillStyle = '#4549e8'; paper.fillRect(0, 0, 1600, 800); const blob = await new Promise<Blob>((go) => it.toBlob((one) => go(one!), 'image/jpeg')); return [...new Uint8Array(await blob.arrayBuffer())] })
     const choosing = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'Upload a picture' }).click(); await (await choosing).setFiles({ name: 'blue.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(file) })
     const size = () => paper().evaluate(() => { const it = document.querySelector('img')!; return `${it.naturalWidth} ${it.naturalHeight}` })
@@ -2880,10 +2891,10 @@ const letter = async () => {
   })
   await tells(page, 'how it is shown', async () => {
     await page.getByRole('button', { name: 'On a phone' }).click(); is('a phone puts columns under each other', await until(async () => paper().evaluate(() => { const [a, b] = ['left', 'right'].map((id) => document.querySelector(`[data-id=${id}]`)!.getBoundingClientRect()); return innerWidth === 375 && b!.top > a!.top })))
-    await page.getByRole('button', { name: 'On a computer' }).click()
-    await page.getByRole('button', { name: 'See it as somebody gets it' }).click(); await page.getByRole('menuitemradio', { name: 'Plain text' }).click()
+    await page.getByRole('button', { name: 'On a phone' }).click()
+    await page.getByRole('button', { name: 'Preview', exact: true }).click(); await page.getByRole('menuitemradio', { name: 'Plain text' }).click()
     is('the letter is read as text alone', await until(async () => (await page.locator('pre').innerText()).includes('Within two hours.')))
-    await page.getByRole('button', { name: 'See it as somebody gets it' }).click(); await page.getByRole('menuitemradio', { name: 'Edit' }).click(); await page.getByRole('button', { name: 'Heading: On site' }).waitFor()
+    await page.getByRole('button', { name: 'Preview', exact: true }).click(); await page.getByRole('menuitemradio', { name: 'Edit' }).click(); await page.getByRole('button', { name: 'Heading: On site' }).waitFor()
   })
   await reads(page, 'a letter')
   const has = async () => (await asks({ do: 'find', with: { kind: 'draft', fields: ['content'], where: { field: 'id', is: own } } }))[0].rows[0].content.sections
@@ -2892,8 +2903,8 @@ const letter = async () => {
     await page.goto(`${at}/designs`); const card = page.getByRole('article').filter({ hasText: 'Played' }).first(); await card.waitFor()
     await reads(page, 'the designs')
     await card.getByRole('button', { name: 'Write a letter' }).click(); is('a letter in a design opens to be written', await until(async () => /\/designer\/[-0-9a-f]{36}$/.test(page.url().split('?')[0]!) && (await page.getByRole('textbox', { name: 'Name' }).inputValue()) === 'New letter'))
-    await page.goto(`${at}/designs?show=brand`); const why = page.getByRole('textbox', { name: 'Reason for sending' }), before = await why.inputValue(); await why.press('End'); await why.pressSequentially('!', { delay: 20 })
-    is('the foot of a letter says what the brand says', await until(async () => (await paper().locator('body').innerText()).includes(`${before}!`))); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
+    await page.goto(`${at}/designs?show=brand`); const why = page.getByRole('textbox', { name: 'Reason', exact: true }), before = await why.inputValue(); await why.press('End'); await why.pressSequentially('!', { delay: 20 })
+    is('the foot of a letter says what the brand says', await until(async () => ((await paper().locator('body').textContent()) ?? '').includes(`${before}!`))); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
     await reads(page, 'the brand')
     await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); await page.waitForTimeout(500); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
     is('and is taken back', (await asks({ do: 'find', with: { kind: 'brand', fields: ['kit'], limit: 1 } }))[0].rows[0].kit.why === before)
@@ -2901,8 +2912,8 @@ const letter = async () => {
   })
   await tells(page, 'a list and a name', async () => {
     await page.getByRole('button', { name: 'Text: Within two hours.' }).click(); const text = page.getByRole('textbox', { name: 'Text', exact: true }); await text.click(); await page.keyboard.press('End'); await page.keyboard.press('Enter')
-    await page.keyboard.type('- Ask for '); await page.getByRole('button', { name: 'Insert' }).click(); await page.getByRole('menuitem', { name: 'Account owner' }).click(); await page.keyboard.type(' first')
-    is('a point with somebody in it stands in the letter', await until(async () => /^Ask for \S.* first$/.test((await paper().locator('[data-id=body] li').innerText()).trim())))
+    await page.keyboard.type('- Ask for '); await page.getByRole('button', { name: 'Insert a field' }).click(); await page.getByRole('menuitem', { name: 'Account owner' }).click(); await page.keyboard.type(' first')
+    is('a point with somebody in it stands in the letter', await until(async () => /^Ask for \S.* first$/.test(((await paper().locator('[data-id=body] li').textContent()) ?? '').trim())))
     const kept = async () => JSON.stringify((await has())[0].cols[0].parts.find((one: { id: string }) => one.id === 'body')!.text)
     is('and is kept as the letter has it', await until(async () => (await kept()).includes('"list":true') && (await kept()).includes('"field":"ownerName"')))
   })
@@ -2917,7 +2928,13 @@ const letter = async () => {
   is('on a phone the line that is written is seen in the letter over the words', await until(sees)); await close(phone)
   // Without the small program that draws, the server does.
   await page.route('**/*letter.wasm*', (route) => route.abort()); await page.reload(); await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.getByRole('textbox', { name: 'Heading', exact: true }).click(); await page.keyboard.press('End'); await page.keyboard.type(' slower')
-  is('and a letter is written also when what draws it does not come', await until(async () => (await paper().locator('h1').innerText()) === 'On site slower'))
+  is('and a letter is written also when what draws it does not come', await until(async () => ((await paper().locator('h1').textContent()) ?? '') === 'On site slower'))
+  // One that comes while somebody writes beside the letter takes no field from under their hands. The next press leads into the letter.
+  await page.unroute('**/*letter.wasm*'); let comes = () => {}; const waits = new Promise<void>((go) => { comes = go }); await page.route('**/*letter.wasm*', async (route) => { await waits; await route.continue() }); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor(); await page.reload()
+  await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.waitForFunction(() => document.activeElement?.matches('aside [role=textbox]')); await page.keyboard.press('End'); await page.keyboard.type(' one'); comes(); await page.waitForTimeout(2_000); await page.keyboard.type(' two')
+  const went = await until(async () => ((await paper().locator('h1').textContent()) ?? '') === 'On site slower one two'), at_ = await page.evaluate(() => `${document.activeElement?.getAttribute('role')} in ${document.activeElement?.closest('aside') ? 'the side' : 'the letter'}`)
+  is(`what draws the letter comes and takes no field away (${at_}, ${await paper().locator('h1').textContent()})`, went && at_ === 'textbox in the side')
+  await page.getByRole('button', { name: 'Close', exact: true }).first().click(); await page.getByRole('button', { name: 'Heading: On site' }).click(); is('and then the words are written in it', await until(() => page.evaluate(() => !!document.activeElement?.matches('[data-writes] [role=textbox]'))))
   await close(mine)
 }
 

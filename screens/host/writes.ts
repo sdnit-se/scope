@@ -455,9 +455,9 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     /** Nobody will hear of it on this page any more. It stands there, and comes back when the page is loaded anew. */
     ends: (here: HTMLElement) => { here.contentEditable = 'false' },
     /** What is dropped in a text comes to stand where it was let go. */
-    points: ({ target, clientX: x, clientY: y }: DragEvent) => {
+    points: ({ target, clientX: x, clientY: y }: Pick<DragEvent, 'target' | 'clientX' | 'clientY'>) => {
       const here = text_of(target as Node), at = here && (document.caretPositionFromPoint?.(x, y) ?? document.caretRangeFromPoint?.(x, y))
-      if (!here || !at) return
+      if (!here || !at || !here.contains('offsetNode' in at ? at.offsetNode : at.startContainer)) return
       here.focus({ preventScroll: true })
       if ('offsetNode' in at) getSelection()!.collapse(at.offsetNode, at.offset); else { getSelection()!.removeAllRanges(); getSelection()!.addRange(at) }
       tell({ what: 'marked' })
