@@ -12,6 +12,7 @@ const MAIL_PAPER: web.Look = web.look("mailing-paper", [.Grow, .Scrolls, .Stack(
 const MAIL_OPENS: web.Look = web.look("mailing-opens", [.Over(.All), .Hover([.Ring(.ActInk)])])
 const MAIL_RIGHT: web.Look = web.look("mailing-right", [.Wide(.Waits), .Keep, .Scrolls, .Stack(.None), .Edge(.Left, .Line), .Pad(.None, .S6), .Narrow([.Wide(.Whole), .Edge(.Left, .None)])])
 const ENVELOPE: web.Look = web.look("envelope", [.Row(.S4), .Keep, .LowAtLeast(.Who)])
+const MAIL_CHOICE: web.Look = web.look("mail-choice", [.Grow, .Row(.None)])
 const ENVELOPE_KEY: web.Look = web.look("envelope-key", [.Ink(.Soft), .Keep])
 const REASON: web.Look = web.look("reason", [.Row(.S4), .Wide(.Whole), .LowAtLeast(.Field), .Round(.Corner), .Pad(.S2, .S4), .Beyond(.S4), .Hand, .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen)])])
 const REASON_OF: web.Look = web.look("reason-of", [.Grow, .Stack(.None)])
@@ -133,9 +134,9 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
                 }
                 mail_line(mut v, t"From") { v =>
                     // One that is chosen and gone is never another one without a word.
-                    if !senders.is_empty() { {
+                    if !senders.is_empty() { v.el("div", MAIL_CHOICE, []) { v =>
                         let words = if sender is .Some(one) { if one.name.is_empty() { t"${one.address}" } else { t"${one.name}, ${one.address}" } } else { t"Choose from whom" }
-                        if senders.len() == 1 && sender.is_some() { v.say(words) } else { part.actions(mut v, "from", [part.Item { words, act: web.nothing(), sign: .Mail, gives: true, body: .Lines, lines: [part.Item { words: t"${it.name}", more: it.address.clone(), act: web.shuts().and(web.say(MailingsSaid.From { address: it.address.clone() })), on: it.address == address, marks: .One } for it in senders] }]) }
+                        if senders.len() == 1 && sender.is_some() { part.named(mut v, v.tongue.says(words)) } else { part.actions(mut v, "from", [part.Item { words, act: web.nothing(), sign: .Mail, body: .Lines, lines: [part.Item { words: t"${it.name}", more: it.address.clone(), act: web.shuts().and(web.say(MailingsSaid.From { address: it.address.clone() })), on: it.address == address, marks: .One } for it in senders] }]) }
                     } } else if look.is_some() { v.say(mail_stop_words("no_sender")) }
                 }
                 if look is .Some(it) && it.first is .Some(first) { mail_line(mut v, t"As read by") { v =>
@@ -158,7 +159,7 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
                 v.el("section", SOME, [.Key("to")]) { v =>
                     v.el("h2", web.PLAIN, []) { v => v.say(t"To") }
                     v.el("div", ENVELOPE, []) { v =>
-                        mail_picks_list(mut v, s, r)
+                        v.el("div", MAIL_CHOICE, []) { v => mail_picks_list(mut v, s, r) }
                         if list is .Some(to) { v.el("a", part.WAY_THERE, [.To(part.address_of("list", "${to.id}")), .Label(t"Who is on ${web.or_empty(to.name)}")]) { v => part.sign(mut v, .Beside) } }
                     }
                     if look is .Some(it) { if it.refused is .Some(no) { part.sorry(mut v, no.sentence) } else if list.is_some() { mail_grounds(mut v, r, it, ground) } } else if list.is_some() { part.empty(mut v, if s.look.sorry.is_empty() { t"Reading who is on the list ..." } else { web.Words { key: s.look.sorry.clone() } }) }
@@ -222,7 +223,7 @@ fn mail_zone(v: web.View) -> str {
 }
 /// Now, or a day and a time: the two that one wants most with a press, and any other in a calendar.
 fn mail_goes_when(mut v: web.View, now: Option<web.Moment>, what: str) {
-    let words = if now is .Some(at) { let (day, clock) = v.tongue.clock(at); t"When: $day $clock${mail_zone(v)}" } else { t"When: now" }
+    let words = if now is .Some(at) { let (day, clock) = v.tongue.day_and_time(at); t"When: $day $clock${mail_zone(v)}" } else { t"When: now" }
     v.el("div", AROUND_IT, []) { v =>
         part.button(mut v, words, web.opens(what), sign: .Time, opens: .Some(v.open == what), wrong: now is .Some(at) && at.ms < v.tongue.now)
         if v.open == what { part.popup(mut v, t"When it goes", "dialog", web.shuts()) { v => mail_plans(mut v, web.shuts().and(web.say(MailingsSaid.At { when: web.TYPED })), now, .Some(web.shuts().and(web.say(MailingsSaid.At { when: "" })))) } }
@@ -262,7 +263,7 @@ fn mail_picks_list(mut v: web.View, s: Mailings, r: web.Record) {
         let link = web.Link { id, name: .Some(name.clone()) }
         lines.push(part.Item { words: t"$name", more: if follows { v.tongue.says(t"follows a view") } else { v.tongue.says(t"${many.count}") }, act: web.shuts().and(writes.with_value(std.json.encode(id), std.json.encode(link))), on: now is .Some(to) && to.id == id, marks: .One })
     } }
-    part.actions(mut v, "list", [part.Item { words: if now is .Some(to) { t"${web.or_empty(to.name)}" } else { t"Choose a list" }, act: web.nothing(), sign: .List, gives: now.is_some(), body: .Lines, lines }], false, now.is_none())
+    part.actions(mut v, "list", [part.Item { words: if now is .Some(to) { t"${web.or_empty(to.name)}" } else { t"Choose a list" }, act: web.nothing(), sign: .List, body: .Lines, lines }], false, now.is_none())
 }
 @derive(std.Json)
 struct HowMany { count: u64 = 0 }

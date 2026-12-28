@@ -61,6 +61,14 @@ test "what somebody has made of a list is kept as a view" {
     assert p.sent.any({ one => one.contains("\"kind\":\"view\"") && one.contains("\"name\":\"By stage\"") && one.contains("\"ask\":{\"kind\":\"deal\",\"order\":[\"-amount\"]}") && one.contains("\"groups\":{\"by\":\"stage\"}") }) && p.address().starts_with("/deal?view=")
 }
 
+test "it is not filtered by what leads to records whose names are kept from whoever asks" {
+    let fields: Vec<str> = [field("name", "Name", "text"), field("mail", "What the address has said", "link", ",\"links\":\"address\""), field("firm", "Company", "link", ",\"links\":\"company\"")]
+    let p = a_list("/consent?view=all", "[]", "2026-12-25", ",{\"name\":\"address\",\"words\":\"Addresses\",\"single\":\"Address\",\"label\":\"key\",\"may\":[\"see\"],\"fields\":[${field("blocked", "Blocked", "flag")}]},{\"name\":\"consent\",\"words\":\"Consents\",\"single\":\"Consent\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${std.text.join(fields, ",")}]}")
+    p.press("Filter by")
+    // It stands over its column, and not among what the list can be filtered by.
+    assert p.reads().contains("Consents 0 Name Company Cancel") && p.reads().contains("What the address has said")
+}
+
 test "it is filtered by any field, and that stands in the address" {
     let p = a_list("/customers?view=all")
     p.press("Filter by")
@@ -97,10 +105,12 @@ test "several are picked, and one press changes them all" {
     let sent = p.sent[p.sent.len() - 1]
     assert sent.split("\"set\":{\"owner\":\"$B\"}").len() == 4 && p.shows("ÅE")
     p.settles()
+    // What is said in passing stands over the bar, and leaves that to be pressed.
+    assert p.has_attr("data-is", "foot")
     p.press("Undo")
     assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
     p.press("Let go")
-    assert !p.shows("picked")
+    assert !p.shows("picked") && !p.has_attr("data-is", "foot")
 }
 
 test "what one does most with a row is a letter away, and the same by its menu" {
@@ -297,6 +307,20 @@ test "the keyboard stays with the record that somebody has written in, wherever 
     p.keys("Amount", "Tab")
     p.settles()
     assert in_order(p, ["Network", "Switches", "Cameras"]) && p.focus == "cell $A closes"
+}
+
+test "going on along the row saves nothing of what was half written the last time" {
+    let p = a_list("/deal?view=all&sort=-amount")
+    p.press("85,000\u{a0}kr")
+    p.types("Amount", "900")
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/deal?view=all&sort=-amount" })
+    p.settles()
+    p.press("85,000\u{a0}kr")
+    assert p.holds("Amount") == "900" && p.shows("Begin again")
+    p.keys("Amount", "Tab")
+    assert !p.sent.any({ one => one.contains("\"do\":\"change\"") }) && p.focus == "cell $A closes"
 }
 
 test "what cannot be read keeps the keyboard, and says why" {
@@ -613,6 +637,30 @@ test "Ctrl Enter opens a row beside the list, and from there by itself, and Shif
     q.happens(web.Happened { what: "enter", node: q.node_of("grid"), text: "2 $B" })
     q.happens(web.Happened { what: "keys", node: q.node_of("grid"), text: "", key: "X" })
     assert q.shows("3 picked")
+}
+
+/// The same list for a colleague who likes things in their own way.
+fn a_list_liked(address: str, likes: str) -> web.Trial {
+    let member = "{\"name\":\"member\",\"words\":\"Colleagues\",\"single\":\"Colleague\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("opens", "Records open", "choice")},${field("week", "A week begins on", "choice")},${field("numbers", "Numbers", "choice")},${field("size", "Text size", "choice")}]}"
+    let deal: Vec<str> = [field("name", "Name", "text"), field("amount", "Amount", "money"), field("closes", "Closes", "date")]
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    web.trial(site, address, [("deal", "[{\"id\":\"$A\",\"name\":\"Network\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\"},{\"id\":\"$B\",\"name\":\"Switches\",\"amount\":null,\"closes\":null}]"), ("member", "[{\"id\":\"00000000-0000-4000-8000-0000000000ff\",\"name\":\"Kim Lind\",$likes}]")],
+        kinds: "[$member,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(deal, ",")}]}]", says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
+}
+
+test "numbers and calendars are as whoever sits here wants them, and this browser keeps it for the first drawing" {
+    let p = a_list_liked("/deal?view=all", "\"numbers\":\"dot_comma\",\"week\":\"sunday\",\"size\":\"large\"")
+    assert p.shows("85.000\u{a0}kr") && (p.kept.lookup("likes") ?? "").contains("\"size\":\"large\"")
+}
+
+test "what is open is made wider, and the list knows it" {
+    let p = a_list("/deal/$A?view=all")
+    p.settles()
+    p.widens("Width of what is open", 610)
+    assert p.app.drawn.nodes.any({ one => one.tag == "aside" }) && p.has_attr("style", "width:610px")
+    // Pressed twice it is as wide as usual.
+    p.widens("Width of what is open", 0)
+    assert !p.has_attr("style", "width:610px")
 }
 
 test "whoever filters one of the lists sees how many more there are in those beside it" {
