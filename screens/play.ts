@@ -181,21 +181,21 @@ const people_lists = async () => {
   const page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   await tells(page, 'a list of people', async () => {
-    await page.goto(`${at}/lists/${list}`); await page.getByText('1 person', { exact: true }).waitFor()
+    await page.goto(`${at}/lists/${list}`); await page.getByRole('group', { name: /^Newsletter: \d+ of 1$/ }).waitFor()
     await page.getByRole('button', { name: 'Add from another list' }).click(); await page.getByRole('combobox').fill(`Other ${mark}`); await page.getByRole('option', { name: `Other ${mark}` }).click()
-    await page.getByText('3 people', { exact: true }).waitFor(); good++
-    await page.getByRole('button', { name: `Remove Some0 ${mark}` }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
+    await page.getByRole('group', { name: /^Newsletter: \d+ of 3$/ }).waitFor(); good++
+    await page.getByRole('button', { name: `Remove Some0 ${mark}` }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor(); good++
     await reads(page, 'a list of people')
     // From a view, and by hand again, with those who were picked still there.
     await does('change', { changes: [{ kind: 'view', id: view, make: true, set: { name: `View ${mark}`, looks: 'table', ask: { kind: 'person', where: { field: 'family', is: mark } } } }] })
-    await page.reload(); await page.getByText('2 people', { exact: true }).waitFor()
-    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people', { exact: true }).waitFor()
+    await page.reload(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor()
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 3$/ }).waitFor()
     is('nobody is taken off by hand from a list that follows a view', !(await page.getByRole('button', { name: /^Remove Some/ }).count()))
-    await page.getByRole('button', { name: `From View ${mark}` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
+    await page.getByRole('button', { name: `From View ${mark}` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor(); good++
     // Somebody throws the view away that it goes by, and it is given other people here.
-    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 3$/ }).waitFor()
     await does('change', { changes: [{ kind: 'view', id: view, trash: true }] }); await page.reload()
-    await page.getByRole('button', { name: 'A view closed to you' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
+    await page.getByRole('button', { name: 'A view closed to you' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor(); good++
   })
   await tells(page, 'what somebody has said', async () => {
     await page.goto(`${at}/people/${person.id}?full=yes`); const said = page.getByRole('region', { name: 'Mailings to them' }); await said.waitFor()
@@ -261,8 +261,8 @@ const mailings = async () => {
     await reads(page, 'the list of mailings')
     await page.getByRole('link', { name, exact: true }).click(); await page.getByRole('radio', { name: /Newsletter/ }).waitFor()
     is('a mail says how many each kind of mailing reaches', (await page.getByRole('radio').count()) === 2 && (await page.getByRole('radio', { checked: true }).innerText()).includes('Newsletter'))
-    await page.getByRole('button', { name: /No consent/ }).click()
-    is('and names those who are left out', (await page.locator('aside a[href^="/people/"]').count()) === 1)
+    await page.getByRole('button', { name: /get it, \d+ do not$/ }).click(); await page.getByRole('button', { name: /No consent/ }).click()
+    is('and names those who are left out', (await page.getByRole('group', { name: 'Left out' }).locator('a[href^="/people/"]').count()) === 1)
     await page.setViewportSize({ width: 320, height: 256 })
     const recipient = page.getByRole('button', { name: audience, exact: true })
     await recipient.waitFor()
