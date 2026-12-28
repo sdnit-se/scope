@@ -110,6 +110,18 @@ test "what ran out at one address is connected again in one trip, and what goes 
     assert p.shows("Access expired") && p.shows("Connect again") && asked_with(p, "read send") > 0 && asked_with(p, "sort") == 0 && !p.shows("Allow label changes")
 }
 
+test "what ran out is connected again as it was, and changing labels is asked for by itself" {
+    let over = "\"ended_at\":\"2026-12-27T10:00:00.000000Z\""
+    let (gone, reads) = (way_for("read", READ_WAY).replace("\"ended_at\":null", over), way_for("sort", WAY).replace("\"changes\":true", "\"changes\":false"))
+    let p = mail_at("/settings/mail", "[$gone,$reads]")
+    p.settles()
+    assert p.shows("Connect again") && p.shows("Allow label changes") && asked_with(p, "read") > 0 && asked_with(p, "read sort") == 0
+    assert p.sent.any({ one => one.contains("\"purpose\":\"sort\"") && one.contains("\"changes\":true") })
+    let q = mail_at("/settings/mail", "[$gone,${reads.replace("\"ended_at\":null", over)}]")
+    q.settles()
+    assert q.sent.any({ one => one.contains("\"purpose\":\"read sort\"") && !one.contains("\"changes\":true") }) && !q.shows("Allow label changes")
+}
+
 test "the first press on sorting makes the labels, called what whoever presses reads, since Gmail shows them so" {
     let p = mail_at("/settings/mail-sorting?gmail=wrong", sorting_way("\"sorts\":false"))
     assert p.shows("Choose the Google account you use for Scope.")

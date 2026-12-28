@@ -204,3 +204,26 @@ test "the brand in another language has the words of that in its foot, and those
     let now = sent_last(p, "\"kit\"")
     assert now.contains("You asked for it.") && now.contains("\"lang\":\"en\"") && now.contains("Choose what you get")
 }
+
+test "what somebody has written in the foot is kept for its language, and Scope's own words are not" {
+    let p = designs_page("/designs?show=brand")
+    p.press("English")
+    p.press("Swedish")
+    p.waits(500)
+    p.settles()
+    assert p.holds("Reason") == "" && p.holds("Unsubscribe") == "Avregistrera dig"
+    p.types("Reason", "Du har bett om det.")
+    p.press("English")
+    p.waits(500)
+    assert p.holds("Reason").starts_with("You get this email because") && p.holds("Unsubscribe") == "Unsubscribe"
+    p.types("Reason", "You asked for it.")
+    p.types("Unsubscribe", "Stop these")
+    p.press("Swedish")
+    assert p.holds("Reason") == "Du har bett om det." && p.holds("Unsubscribe") == "Avregistrera dig"
+    p.press("English")
+    assert p.holds("Reason") == "You asked for it." && p.holds("Unsubscribe") == "Stop these"
+    p.settles()
+    p.waits(500)
+    let now = sent_last(p, "\"kit\"")
+    assert now.contains("You asked for it.") && now.contains("\"other\":{\"why\":\"Du har bett om det.\"")
+}
