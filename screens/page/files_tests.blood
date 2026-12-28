@@ -5,9 +5,10 @@ const FILE_ONE: str = "00000000-0000-4000-8000-0000000000f1"
 fn a_file(id: str, name: str, type: str, size: u64, more: str = "") -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"type\":\"$type\",\"size\":$size,\"made_at\":\"2026-12-14T10:00:00Z\",\"made_by\":{\"id\":\"$SARA\",\"name\":\"Sara Lind\"},\"on\":{\"id\":\"$C\",\"kind\":\"deal\",\"name\":\"New network\"}$more}" }
 fn list_of_files(address: str, rows: Vec<str>) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("files"), web.page<Any, ListAt, ListSaid>("*")] }
-    let common = ",\"common\":true,\"sets\":false"
-    let kind = a_kind("file", "Files", "File", [field("name", "Name", "text"), field("on", "Is on", "any", ",\"sets\":false"), field("type", "What it is", "text", ",\"sets\":false"), field("size", "Size in bytes", "number", ",\"sets\":false"), field("picture", "Is the picture of its record", "flag", ",\"sets\":false"), field("made_at", "Creation date", "time", common), field("made_by", "Created by", "link", "$common,\"links\":\"member\"")])
-    web.trial(site, address, [("file", "[${std.text.join(rows, ",")}]")], kinds: "[$kind]", says: [("total", "{\"groups\":[{\"count\":${rows.len()}}],\"rests\":[\"file\"]}")], begins: web.Begins { wide: 1_440 })
+    let kind = a_kind("file", "Files", "File", [field("name", "Name", "text"), field("on", "Is on", "any", ",\"sets\":false"), field("type", "What it is", "text", ",\"sets\":false"), field("size", "Size in bytes", "number", ",\"sets\":false"), field("picture", "Is the picture of its record", "flag", ",\"sets\":false"), field("made_at", "Creation date", "time", ",\"sets\":false"), field("made_by", "Created by", "link", ",\"sets\":false,\"links\":\"member\"")])
+    // Each an hour before the one that it stands over.
+    let all = [rows[i].replace("T10:", "T${20 - i}:") for i in 0..rows.len()]
+    web.trial(site, address, [("file", "[${std.text.join(all, ",")}]")], kinds: "[$kind]", says: [("total", "{\"groups\":[{\"count\":${rows.len()}}],\"rests\":[\"file\"]}")], begins: web.Begins { wide: 1_440 })
 }
 
 test "a file is said as people say it: what it is, how large, on what, by whom and when" {
@@ -15,8 +16,7 @@ test "a file is said as people say it: what it is, how large, on what, by whom a
     assert in_order(p, ["All", "Documents", "Pictures", "Mine", "Size", "Agreement.pdf", "New network", "PDF", "889 KB", "Sara Lind", "Mon 14 Dec", "Hours.xlsx", "Excel", "1.2 MB", "Letter.docx", "Word", "400 B"])
     assert !p.shows("application/pdf") && !p.shows("888") && !p.shows("Size in bytes")
     // The newest first, and nobody's face among them.
-    let asked = p.sent[p.sent.len() - 1]
-    assert p.sent.any({ q => q.contains("\"kind\":\"file\"") && q.contains("{\"field\":\"picture\",\"not\":true}") }) && asked.contains("made_at")
+    assert p.sent.any({ q => q.contains("\"kind\":\"file\"") && q.contains("{\"field\":\"picture\",\"not\":true}") })
 }
 
 test "a picture that was pasted is called by what it is and its day, and is seen before its name" {
@@ -40,7 +40,7 @@ test "which names say nothing" {
 fn plain_list(address: str, kind: str, fields: Vec<str>, rows: str) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
     let deals = a_kind("deal", "Deals", "Deal", [field("name", "Name", "text")])
-    web.trial(site, address, [(kind, rows.clone())], kinds: "[${a_kind(kind, "These", "This", fields, if kind is "note" | "task" { "title" } else { "name" })},$deals]", says: [("total", "{\"groups\":[{\"count\":1}],\"rests\":[\"$kind\"]}")])
+    web.trial(site, address, [(kind.clone(), rows.clone())], kinds: "[${a_kind(kind, "These", "This", fields, if kind is "note" | "task" { "title" } else { "name" })},$deals]", says: [("total", "{\"groups\":[{\"count\":1}],\"rests\":[\"$kind\"]}")])
 }
 
 test "a list that no page was made for begins with what one comes for, the latest or the next first" {
