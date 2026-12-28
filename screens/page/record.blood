@@ -6,6 +6,8 @@ namespace page
 pub struct Open {
     mail: MailDesk = MailDesk {},
     log: LogDesk = LogDesk {},
+    /// What a model has prepared about it.
+    short: Short = Short {},
     pub whole: web.Asked<web.Record> = web.Asked.none(),
     /// The same, when it lies in the trash.
     pub gone: web.Asked<web.Record> = web.Asked.none(),
@@ -76,6 +78,8 @@ fn Way.id_(w: Way) -> Option<scope.Id> { (try scope.Id.parse(w.id)).ok() }
 @derive(std.Json)
 pub enum OpenSaid {
     Mail(MailAction), Log(LogAction),
+    /// What a model wrote of it is not so.
+    IsWrong, Newer,
     InStage { application: scope.Id, was: str, drop: str },
     /// `at` is when it was, as the server takes it, or nothing for now, and `with` whom it was with.
     Write { text: str, sort: str, at: str, with: Vec<web.Link> },
@@ -102,10 +106,11 @@ const FIRST: u64 = 24
 pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     let .Some(id) = (try scope.Id.parse(open)).ok() else { return }
     // Another record begins with nothing of the one before: what is confidential there, or lies on its notes, is never seen here.
-    if s.of != "$kind $open" { s = Open { of: "$kind $open", many: FIRST } }
+    if s.of != "$kind $open" { s = Open { of: "$kind $open", many: FIRST, short: Short { is_on: s.short.is_on } } }
     d.find(mut s.whole, scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
     if s.whole.at(open).is_none() && s.whole.state() is .Here { d.find(mut s.gone, scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)), trashed: true }) }
     d.asks(mut s.told, "timeline", scope.activity.Timeline { record: id })
+    s.short.asks(kind, id, mut d)
     if s.back.is_empty() { s.goes_back = web.Learnt.none() } else {
         d.asks_before(mut s.goes_back, "undo", undoing(s.back))
         let refused = s.goes_back.sorry.clone()
@@ -156,6 +161,8 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         .InStage { application, was, drop } => s.move_applicant(application, was, drop, mut d),
         .Mail(it) => s.mail.on(id, it, mut d),
         .Log(it) => s.log.on(id, it, mut d),
+        .IsWrong => s.short.is_wrong(kind, id, mut d),
+        .Newer => s.short.newer(),
         .Write { text, sort, at, with } => writes_down(mut d, id, text, sort, at, with),
         .Met { note, person, off } => d.change([if off is .Some(link) { web.trash("about", link) } else { web.make("about", d.fresh(), [web.put("item", note), web.put("target", person)]) }], t"Saved."),
         .Tick { id: task, done } => d.change([web.set("task", task, [web.put("state", if done { "done" } else { "todo" })])], if done { t"Done." } else { t"It is to be done again." }),
@@ -454,6 +461,7 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         // Nothing is put on a record by somebody who may only see it.
         let may = k.may.contains("change")
         let closed_ = k.name == "application" && is_over(r)
+        in_short(mut v, s, w)
         if closed_ { case_step(mut v, s, w, k, r) } else { next_step(mut v, s, w, k, r, may) }
         if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, r, !(takes_files(v, k) is .None)) } else if !has_two(v, w) { part.actions(mut v, "head", w.calls) }
     }
