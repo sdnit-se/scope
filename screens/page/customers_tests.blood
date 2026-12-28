@@ -499,8 +499,11 @@ test "where nobody owns it a ring waits for the pointer, also on a machine with 
     let kind = "{\"name\":\"boat\",\"words\":\"Boats\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},${field("owner", "Owner", "link", ",\"links\":\"member\"")}]}"
     for touch in [false, true] {
         let p = web.trial(a_site([web.page<Any, ListAt, ListSaid>("*")]), "/boat?columns=name,owner", [("boat", "[{\"id\":\"$A\",\"name\":\"Gamla ekan\",\"owner\":null}]"), ("member", "[{\"id\":\"$B\",\"name\":\"Kim Lind\"}]")], kinds: "[$kind]", begins: web.Begins { touch })
-        assert p.app.drawn.attrs.any({ one => one.name == "data-is" && one.value.split(" ").contains("unowned") })
-        p.press("Nobody")
+        // It has no name of its own while nobody is on it.
+        let ring: u32 = 0
+        for i in 0..p.app.drawn.nodes.len() { if (p.app.drawn.attr(i.to_u32(), "data-is") ?? "").split(" ").contains("unowned") { ring = p.app.drawn.nodes[i].dom } }
+        assert ring != 0
+        p.happens(web.Happened { what: "press", node: ring })
         p.settles()
         assert p.address() == "/boat?columns=name,owner" && p.shows("Kim Lind")
     }
