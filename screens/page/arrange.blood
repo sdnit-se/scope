@@ -171,7 +171,7 @@ const GROUP_HEAD: web.Look = web.look("group-head", [.Weight(.Firm), .Ink(.Soft)
 fn own_block(mut v: web.View, p: Piece) {
     let (what, title) = (p.text("type"), p.title.clone())
     if what == "chart" { if (try std.json.decode<part.Question>(std.json.encode(p.whole))).ok() is .Some(q) { part.question(mut v, q) } else { part.empty(mut v, t"This chart is not available.") }; return }
-    if !title.trim().is_empty() { v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.text(title) } } }
+    if !title.trim().is_empty() { v.el("div", SECTION_TOP, []) { v => v.texts("h2", web.PLAIN, title) } }
     match what {
         "text" => part.block_text(mut v, p.value("body")), "web" => part.block_page(mut v, title, p.text("address")),
         _ => part.block_list(mut v, p.id, if title.trim().is_empty() { v.tongue.says(t"List") } else { title }, p.text("view"), std.num.parse_u64(p.value("limit").encode()) ?? 5, .Some(300)),
@@ -209,7 +209,7 @@ fn arranging(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
             v.el("section", STANDS, [.Key(name.clone()), .Called(words.clone()), .Rides { list: "arranged", key: name.clone() }]) { v =>
                 v.el("div", STANDS_LINE, []) { v =>
                     grips(mut v, t"Move $words", web.drags(list: "arranged", key: name.clone(), called: words.clone(), drop: arranges(.Move { name: name.clone(), before: web.TYPED })), name)
-                    v.el("span", part.STRONG, []) { v => v.text(words) }
+                    v.texts("span", part.STRONG, words)
                     v.leaf("span", part.GAP, [])
                     takes_off(mut v, t"Remove $words from the page", arranges(.Drop { name: name.clone(), words: words.clone() }).and(web.focus("gone")))
                 }
@@ -237,7 +237,7 @@ fn was_there(mut v: web.View, s: Open, before: str) {
 fn holds_here(mut v: web.View, side: Side) {
     if side.kind == "month" { v.say(t"Invoiced by month"); return }
     let (n, names): (u64, Vec<str>) = (side.rows.len(), [])
-    for i in 0..std.num.min(n, 2) { let r = side.rows.row(i); let name = if side.other.is_empty() { called(r, v.kind(side.kind)) } else { web.name_of((try std.json.decode<web.Link>(r.field(side.other))).ok()) }; if !name.is_empty() { names.push(name) } }
+    for i in 0..std.num.min(n, 2) { let r = side.rows.row(i); let name = if side.other.is_empty() { called(r, v.kind(side.kind)) } else { web.name_of(r.link(side.other)) }; if !name.is_empty() { names.push(name) } }
     if n == 0 { v.say(t"Nothing here") } else { let (first, more) = (std.text.join(names, ", "), n - names.len()); if more == 0 { v.text(first) } else { v.say(t"$first and $more more") } }
 }
 /// What somebody types lies in the browser from the first letter, and is a step once they are done with it. `saves` makes it one, and is nothing while there is nothing to save.
@@ -265,7 +265,7 @@ fn typed_still(mut v: web.View, s: Open, k: scope.Kind) -> web.Act {
 /// What is written in a text or an address is written where it stands. A chart and a list are what they are in Figures and among the lists.
 fn own_said(mut v: web.View, k: scope.Kind, name: str, p: Piece) {
     let what = p.text("type")
-    if what is "chart" | "table" { v.el("div", STANDS_SAYS, []) { v => v.say(if what == "chart" { t"Chart" } else { t"Shared list" }) }; return }
+    if what is "chart" | "table" { v.says("div", STANDS_SAYS, if what == "chart" { t"Chart" } else { t"Shared list" }); return }
     if what == "text" && !is_plain(p) { v.el("div", STANDS_OWN, []) { v => part.block_text(mut v, p.value("body")) }; return }
     let it = typed_in(mut v, k, name, p)
     // Escape is out of the text, with what was written in it, and only the next one ends the arranging.
@@ -284,7 +284,7 @@ fn fields_arranged(mut v: web.View, groups: Vec<FieldsOf>, k: scope.Kind, r: web
     v.el("section", STANDS, [.Key(DETAILS.clone()), .Label(t"Details"), .Rides { list: "arranged", key: DETAILS.clone() }]) { v =>
         v.el("div", STANDS_LINE, []) { v =>
             grips(mut v, t"Move the details", web.drags(list: "arranged", key: DETAILS.clone(), called: v.tongue.says(t"Details"), drop: arranges(.Move { name: DETAILS.clone(), before: web.TYPED })), DETAILS)
-            v.el("span", part.STRONG, []) { v => v.say(t"Details") }
+            v.says("span", part.STRONG, t"Details")
         }
         let n = [g.key.clone() for g in groups if g.key.contains(" ") || g.key.is_empty()].len()
         v.el("div", web.PLAIN, [.List("fields")]) { v => v.el("div", web.PLAIN, [.List("groups")]) { v => for g in groups {
@@ -296,7 +296,7 @@ fn fields_arranged(mut v: web.View, groups: Vec<FieldsOf>, k: scope.Kind, r: web
                     v.el("div", STANDS_LINE, [.Key("field $name"), .Rides { list: "fields", key: name.clone() }]) { v =>
                         grips(mut v, t"Move $words", web.drags(list: "fields", key: name.clone(), called: words.clone(), drop: arranges(.Field { name: name.clone(), drop: web.TYPED })), "field $name")
                         v.el("span", STANDS_FIELD, [.Attr("title", words.clone())]) { v => v.text(words) }
-                        v.el("span", STANDS_VALUE, []) { v => v.text(part.said(v.tongue, f, r.field(f.name))) }
+                        v.texts("span", STANDS_VALUE, part.said(v.tongue, f, r.field(f.name)))
                         takes_off(mut v, t"Remove $words from the page", arranges(.Fold { name: name.clone(), words: words.clone() }).and(web.focus("gone")))
                     }
                 } } }
@@ -354,7 +354,7 @@ fn arrange_bar(mut v: web.View, s: Open, k: scope.Kind, short: bool, apart: bool
     v.about.foot = true
     v.el("div", ARRANGE_BAR, [.Key("arrange bar"), .Role("toolbar"), .Label(t"Arranging the page"), .IsIf("apart", apart), .IsIf("small", small), .Name("arrange bar"), .Attr("tabindex", "-1")]) { v =>
         v.el("div", ARRANGE_SAYS, [.IsIf("small", small)]) { v => if short { v.el("span", part.STRONG, []) { v => if moved { v.say(t"Changed by somebody else") } else { v.say(t"Only you see it") } } } else {
-            v.el("span", part.STRONG, []) { v => v.say(t"Page for all $words") }
+            v.says("span", part.STRONG, t"Page for all $words")
             v.el("span", part.QUIET_LINES, []) { v => if moved { v.say(t"Changed by somebody else. Yours will replace it.") } else { v.say(t"Only you see it") } }
         } }
         v.el("div", ARRANGE_DOES, [.IsIf("small", small)]) { v =>

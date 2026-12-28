@@ -35,7 +35,7 @@ pub fn writer(mut v: web.View, label: web.Words, d: Draft, sends: web.Act, about
 /// The text of a note or a task where it stands. `r` has its `body` and its `blocks`. One that is `closed`, as in the trash, is only read. It is written in there and saves itself, whatever becomes of the line, and what somebody else writes
 /// meanwhile comes in beside.
 pub fn text_of(mut v: web.View, kind: str, r: web.Record, label: web.Words, closed: bool = false, more: Field = Field {}) {
-    let there = prose.Kept { body: (try std.json.decode<str>(r.field("body"))).ok() ?? "", blocks: (try std.json.decode<str>(r.field("blocks"))).ok() ?? "" }
+    let there = prose.Kept { body: r.text("body"), blocks: r.text("blocks") }
     let may = if v.kind(kind) is .Some(k) { k.may.contains("change") && !closed && v.me.member.is_some() } else { false }
     if !may || prose.read(there).strange { written_text(mut v, prose.read(there).lines); return }
     let id = scope.Id.parse(r.id) catch { std.Malformed { .. } => return }
@@ -96,8 +96,9 @@ fn left_texts(mut v: web.View) {
 fn fields_of(k: prose.Kept) -> Vec<web.Pair> { [web.Pair { name: "body", value: if k.body.is_empty() { "null" } else { std.json.encode(k.body) } }, web.Pair { name: "blocks", value: if k.blocks.is_empty() { "null" } else { std.json.encode(k.blocks) } }] }
 
 /// The text, and the row of tools under it, for whoever holds the text themselves: `let own = v.part<prose.Writing, prose.Did>("text", false, ..)`, and `h` is `web.Own { now: true, slot: own.slot }`.
-/// Only what `w` may hold has a tool. One that saves itself `says` how far it is, and `unsaved` counts what is not saved. `puts` is what a page of its own lets one put in, with `prose.Did.Puts`.
-pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None, foot: Foot = .None) {
+/// Only what `w` may hold has a tool. One that saves itself `says` how far it is, and `unsaved` counts what is not saved. `puts` is what a page of its own lets one put in, with `prose.Did.Puts`. `steps` is of a page
+/// that takes back what is written here together with all else on it, so that there is one order in which things were done.
+pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None, foot: Foot = .None, steps: Option<Steps> = .None) {
     let rests = foot is .Rests(_)
     let name = if more.name.is_empty() { "writer" } else { more.name.clone() }
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
@@ -113,7 +114,7 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
         v.el("div", TEXT, [
             .IsIf("rests", rests), if foot is .Rests(opens) { .Enter(opens.clone()) } else { .None }, if foot is .Rests(opens) { .Press(opens.clone()) } else { .None },
             .Name(name.clone()), .Role("textbox"), .Aria("multiline", "true"), .Label(label.clone()), .Attr("spellcheck", "true"), .Writes(h.hears()), if says.is_some() { .Rest(h.tell(prose.Did.Rests)) } else { .None }, if unsaved > 0 { .Attr("data-unsaved", "$unsaved") } else { .None }, .Marked(w.places()), if w.copied() is .Some(it) { .Copies { text: it.0, own: it.1 } } else { .None }, if more.first { .Last } else { .None },
-            .Keys("Mod+Enter", sends.clone()), .Keys("Mod+z", h.tell(prose.Did.Undo)), .Keys("Mod+Shift+z Mod+y", h.tell(prose.Did.Redo)),
+            .Keys("Mod+Enter", sends.clone()), .Keys("Mod+z", if steps is .Some(it) { it.back.clone() } else { h.tell(prose.Did.Undo) }), .Keys("Mod+Shift+z Mod+y", if steps is .Some(it) { it.on.clone() } else { h.tell(prose.Did.Redo) }),
             .Keys("Mod+b", marks(h, "bold")), .Keys("Mod+i", marks(h, "italic")), .Keys("Mod+u", marks(h, "underline")), .Keys("Mod+e", marks(h, "code")), .Keys("Mod+Shift+x", marks(h, "strike")),
             .Keys("Mod+Alt+0", turns(h, "paragraph")), .Keys("Mod+Alt+1", turns(h, "heading 1")), .Keys("Mod+Alt+2", turns(h, "heading 2")), .Keys("Mod+Alt+3", turns(h, "heading 3")),
             .Keys("Mod+Alt+4", turns(h, "heading 4")), .Keys("Mod+Alt+5", turns(h, "heading 5")), .Keys("Mod+Alt+6", turns(h, "heading 6")),

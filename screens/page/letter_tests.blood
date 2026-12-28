@@ -133,7 +133,7 @@ test "a colleague who was first is not written over without a word" {
 test "a letter that has gone is only read" {
     let p = designer()
     p.becomes("draft", "[{\"id\":\"$DRAFT\",\"state\":\"sent\"}]")
-    assert p.shows("Already sent or planned") && !p.shows("Put in")
+    assert p.shows("Already sent or planned") && !p.shows("Insert")
     p.types("Subject", "Other")
     p.waits(500)
     assert last_save(p).is_empty()
@@ -453,4 +453,164 @@ test "a name that a colleague gives the letter while its design is changed is no
         assert p.shows("Somebody else saved this") == theirs && last_save(p).is_empty() == theirs
         assert p.holds("Subject") == "Mine"
     }
+}
+
+test "a letter that is only begun has the keyboard in its subject, is called by that, and one step takes back both" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let empty = body_of().replace("On call", "")
+    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, empty).replace("January", "New mailing")), ("draft.save", "{\"revision\":6}")])
+    assert p.focus == "subject"
+    p.types("Subject", "Three things")
+    p.types("Subject", "Three things from January")
+    p.waits(500)
+    assert p.holds("Name") == "Three things from January" && last_save(p).contains("\"name\":\"Three things from January\"")
+    p.settles()
+    p.press("Undo")
+    assert p.holds("Name") == "New mailing" && p.holds("Subject") == ""
+    p.types("Name", "February news")
+    p.types("Subject", "Three things")
+    assert p.holds("Name") == "February news"
+}
+
+test "a press on words leads into them, a new part is written in at once, and Escape leads back to the part" {
+    let p = designer()
+    p.press("Heading: On site")
+    assert p.focus == "panel first"
+    p.hits_in("Heading", "Escape")
+    assert p.focus == "box a"
+    // Under what is chosen the next is one press away, and says what it waits for.
+    p.press("Quote")
+    assert p.focus == "panel first" && p.shows("Write the quote")
+    p.press("Line")
+    assert p.focus.starts_with("box ")
+}
+
+test "a name that somebody has given stays when the subject is taken back, and as many steps as there are change no name wrongly" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, body_of().replace("On call", "")).replace("January", "New mailing")), ("draft.save", "{\"revision\":6}")])
+    p.types("Subject", "Three things")
+    p.types("Name", "February news")
+    p.waits(1_500)
+    p.press("Undo")
+    assert p.holds("Subject") == "" && p.holds("Name") == "February news"
+    p.types("Name", "")
+    for i in 0..103 { p.types("Subject", "Subject $i"); p.waits(1_500) }
+    p.press("Undo")
+    assert p.holds("Subject") == "Subject 101" && p.holds("Name") == "Subject 101"
+}
+
+test "a step back or on by a key in the words is the letter's, in the order in which things were done" {
+    for sort in ["Text", "Heading"] {
+        let p = designer()
+        p.press("Heading: On site")
+        p.press(sort)
+        assert p.focus == "panel first"
+        p.writes(sort, "New")
+        p.waits(1_500)
+        p.writes(sort, " words")
+        p.waits(1_500)
+        p.settles()
+        p.press("Centre")
+        p.waits(500)
+        assert last_save(p).contains("center")
+        p.settles()
+        p.hits_in(sort, "Mod+z")
+        p.waits(500)
+        assert p.shows("New words") && !last_save(p).contains("center")
+        p.settles()
+        p.hits_in(sort, "Mod+z")
+        assert p.shows("New") && !p.shows("New words")
+        // On again, from the same field, and what is written then stands where the words went on.
+        p.hits_in(sort, "Mod+Shift+z")
+        p.hits_in(sort, "Mod+y")
+        p.waits(500)
+        assert p.shows("New words") && last_save(p).contains("center")
+        p.settles()
+        p.writes(sort, "!")
+        assert p.shows("New words!")
+        for _ in 0..5 { if p.focus == "panel first" { p.hits_in(sort, "Mod+z") } }
+        // It is gone, and what was chosen before has the keyboard.
+        assert p.focus == "box a" && !p.shows("New")
+    }
+}
+
+test "what is deleted by hand comes back with a step back, and a line of a button goes back and on by keys" {
+    let p = designer()
+    p.press("Heading: On site")
+    p.writes("Heading", "!")
+    p.waits(1_500)
+    p.asks("Heading", "deleteContentBackward")
+    p.waits(1_500)
+    p.press("Undo")
+    p.waits(500)
+    assert last_save(p).contains("On site!")
+    p.settles()
+    p.press("Button: Book a time")
+    p.types("Text", "Book now")
+    p.waits(1_500)
+    p.hits_in("Text", "Mod+z")
+    assert p.holds("Text") == "Book a time"
+    p.hits_in("Text", "Mod+Shift+z")
+    assert p.holds("Text") == "Book now"
+}
+
+test "one step back is one thing that was done, however soon after another, and the caret stands where it stood" {
+    let p = designer()
+    p.press("Text")
+    p.writes("Text", "One sentence.")
+    p.asks("Text", "insertFromPaste", " The wrong thing")
+    assert p.shows("The wrong thing")
+    p.hits_in("Text", "Mod+z")
+    assert p.shows("One sentence.") && !p.shows("The wrong thing")
+    p.hits_in("Text", "Mod+Shift+z")
+    assert p.shows("One sentence. The wrong thing")
+    p.hits_in("Text", "Mod+z")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "Last")
+    // Signs that become a list are two steps: what was typed, and what it became.
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "- ")
+    p.hits_in("Text", "Mod+z")
+    p.waits(500)
+    assert last_save(p).contains("\"text\":\"- \"")
+    p.settles()
+    p.hits_in("Text", "Mod+z")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "!")
+    assert p.shows("Last!")
+}
+
+/// Somebody presses in the words that they write, in this line of them.
+fn caret_at(mut p: web.Trial, line: u64, at: u64) {
+    let (dom, lines): (u32, Vec<str>) = (0, [])
+    for i in 0..p.app.drawn.nodes.len() {
+        if p.app.drawn.attr(i.to_u32(), "marked").is_some() { dom = p.app.drawn.nodes[i].dom }
+        if p.app.drawn.attr(i.to_u32(), "data-line") is .Some(id) { lines.push(id.clone()) }
+    }
+    p.happens(web.Happened { what: "tick", focus: dom, marked: "${lines[line]} $at ${lines[line]} $at" })
+}
+
+test "after a step back one goes on in the line and the place where one was" {
+    let p = designer()
+    p.press("Text")
+    p.writes("Text", "First")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "Second")
+    // The first line becomes a list by mistake.
+    caret_at(mut p, 0, 2)
+    p.press("Bulleted list")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "x")
+    assert p.shows("Fixrst") && p.shows("Second")
+    // And an Enter in the middle of a line.
+    p.asks("Text", "insertParagraph")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "y")
+    assert p.shows("Fixyrst")
+}
+
+test "nothing is asked for where a field or a later line stands" {
+    let field = "{\"t\":\"field\",\"field\":\"month\",\"fallback\":\"\",\"marks\":{\"bold\":false,\"italic\":false}}"
+    assert !letter.is_unwritten("[$field]") && !letter.is_unwritten("[{\"list\":false,\"inline\":[]},{\"list\":false,\"inline\":[$field]}]")
+    assert letter.is_unwritten("[]") && letter.is_unwritten("null") && letter.is_unwritten("[{\"list\":false,\"inline\":[]}]")
 }

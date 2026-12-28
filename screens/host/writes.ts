@@ -3,7 +3,7 @@
 type Letters = [text: string, looks: string, to: string, thing: string]
 type Place = { line: number; at: number }
 type Asked = { how: string; text: string; own: string; was: string; from: Place; to: Place; when: number }
-type Tell = (what: { what: string; node?: number; text?: string }) => void
+type Tell = (what: { what: string; node?: number; text?: string; key?: string }) => void
 
 const THING = '\ufffc'
 const element = (node: Node | null | undefined) => (node instanceof HTMLElement ? node : node?.parentElement) ?? undefined
@@ -212,7 +212,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     // What is marked over several lines is meant as it is marked, though Safari takes less when a picture is at its end.
     const how = event.inputType, it = ends(), range = it && it[0].line !== it[1].line ? undefined : event.getTargetRanges()[0]
     const from = (range && place(range.startContainer, range.startOffset)) ?? it?.[0], to = (range && place(range.endContainer, range.endOffset)) ?? it?.[1]
-    if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); tell({ what: 'writes', node: number(here), text: how === 'historyUndo' ? '"Undo"' : '"Redo"' }); return }
+    if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); tell({ what: 'keys', node: number(here), key: how === 'historyUndo' ? 'Mod+z' : 'Mod+Shift+z' }); return } // As the keys do, so that there is one way back.
     if (!from || !to || !it) return
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? '', own = /data-scope="([^"]*)"/.exec(event.dataTransfer?.getData('text/html') ?? '')?.[1], mine: Asked = { how, text, own: own ? decodeURIComponent(own) : '', was: marked(), from, to, when: Date.now() }
     asked = mine
