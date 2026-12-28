@@ -80,13 +80,15 @@ pub struct List {
     /// What the sums in it come to, by their fields, and whose most of it is.
     pub sums: Vec<web.Pair> = [], pub owners: Vec<web.Link> = [],
     /// A popup stays with the condition it opened, even when another condition on the same field moves into its place.
-    pub chips: Vec<u64> = [], pub next_chip: u64 = 0,
+    pub chips: Vec<u64> = [], pub next_chip: u64 = 0, pub parted: Option<Parted> = .None,
     pub picked: Vec<str> = [], pub last: str = "",
     /// The kinds that whoever sits here may make something new of.
     pub makes: Vec<str> = [],
     /// Of the fields that the page, its lists and the address name, those that whoever sits here may not see. Nothing is asked with them, and a list that is made by one is not there.
     /// Each stands with its kind, such as `company.latest`, and a kind that is closed itself as `company.`.
     pub closed: Vec<str> = [], pub closed_by: str = "",
+    /// How many more fit what somebody has filtered by and stand in another list of the page, by the name of that.
+    pub outside: Vec<web.Pair> = [],
     /// The lanes, when it is a board, what they were worked out from, and how many cards of each are drawn.
     pub lanes: Vec<Laned> = [], pub laned: str = "", pub cards: u64 = 20,
     /// The card that was let go last. It is drawn wherever it lies, or the keyboard would be with another one.
@@ -212,7 +214,7 @@ pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
     // One that somebody has saved is read when it is the one that is open.
     if now.saved { return if s.closed.is_empty() { s.filled(now) } else { now } }
     // Whoever filters by the very field that a list of the page is made by, asks all of that kind.
-    if lay.tabs.any({ one => one.key == now.key }) && now.fits is .Some(fits) && part.each_of([fits.clone()]).any({ one => tests_of(at).any({ it => is_on(it, web.or_empty(one.field)) }) }) {
+    if lay.tabs.any({ one => one.key == now.key }) && now.fits is .Some(fits) && part.each_of([fits.clone()]).any({ one => tests_of(at).any({ it => speaks_of(it, web.or_empty(one.field)) }) }) {
         let kind = lay.kind_of(now)
         for one in all { if one.key == "all" && lay.kind_of(one) == kind { return one.clone() } }
         now.fits = .None
@@ -266,6 +268,21 @@ struct Counts { groups: Vec<Count> = [] }
 @derive(std.Json)
 struct Count { count: u64 = 0 }
 
+/// Whoever filters one of the lists that a page is made with, such as by themselves, means all that are theirs, and some can stand in the lists beside it.
+fn List.looks_outside(mut s: List, at: ListAt, lay: Lay, tab: Tab, mut d: web.Data) {
+    s.outside = []
+    let .Some(here) = tab.fits else { return }
+    if tab.saved || at.only.is_empty() || !at.words.is_empty() { return }
+    for one in s.tabs(lay) {
+        let .Some(there) = one.fits else { continue }
+        if one.saved || one.key == tab.key || lay.kind_of(one) != lay.kind { continue }
+        let tests = tests_of(at)
+        tests.push(there.clone())
+        let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: .Some(scope.Where { all: .Some(tests), none: .Some([here.clone()]) }) })
+        if counted is .Some(all) && !all.groups.is_empty() && all.groups[0].count > 0 { s.outside.push(web.Pair { name: one.key.clone(), value: "${all.groups[0].count}" }) }
+    }
+}
+
 /// Asks for all that it shows, and for what is done with a row or sorted by where that is no column.
 pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     if lay.kind.is_empty() || d.bars(lay.kind) { return }
@@ -277,7 +294,7 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     s.opens_up(mut at, mut lay)
     s.makes = part.may_make(d.kinds)
     s.outgoing.next(lay.kind, mut d)
-    let n = tests_in(at, s.tab(at, lay)).len()
+    let n = rules_in(at, s.tab(at, lay)).tests.len()
     if s.chips.len() != n {
         s.chips = [s.next_chip + i for i in 0..n]
         s.next_chip += n
@@ -315,6 +332,7 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let tests = asked_by(at, tab, kind)
     let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: tab.trashed })
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
+    s.looks_outside(at, lay, tab, mut d)
     let is_large = s.count > MOST
     // The days that a calendar shows. Of a list that has not come whole only these are asked for.
     let (from, many): (std.time.Date, u64) = if calendar.is_some() { span_of(at, tab, clock_of(d).today()) } else { (std.time.Date { year: 1970, month: std.time.Month(1), day: std.time.Day(1) }, 0) }
