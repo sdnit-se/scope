@@ -3,7 +3,7 @@ namespace page
 
 const NIGHT_ONE: str = "00000000-0000-4000-8000-0000000000e1"
 const NIGHT_TWO: str = "00000000-0000-4000-8000-0000000000e2"
-struct BooksTried { numbers: str = "null", names: str = "{\"products\":{\"Hours\":\"consulting\"},\"endings\":[\"ab\"]}" }
+struct BooksTried { waits: bool = false, numbers: str = "null", names: str = "{\"products\":{\"Hours\":\"consulting\"},\"endings\":[\"ab\"]}" }
 fn books_trial(nights: str, more: BooksTried = BooksTried {}) -> web.Trial {
     let may = "\"see\",\"change\",\"make\""
     let company: Vec<str> = [field("name", "Name", "text"), field("kleer_numbers", "Kleer customer ID", "choices"), field("buys", "Buys", "choices", ",\"choices\":[{\"is\":\"nets\",\"words\":\"Nets\"}]"), field("invoiced_this_year", "Invoiced this year", "money", ",\"sets\":false")]
@@ -14,7 +14,7 @@ fn books_trial(nights: str, more: BooksTried = BooksTried {}) -> web.Trial {
     let companies = "[{\"id\":\"$A\",\"name\":\"Stenvik Energi\",\"kleer_numbers\":[\"7\"]},{\"id\":\"$B\",\"name\":\"Kvast Sverige\",\"kleer_numbers\":${more.numbers}}]"
     let settings = "[{\"id\":\"$C\",\"name\":\"kleer.names\",\"words\":\"Names\",\"type\":\"data\",\"value\":${more.names},\"secret\":null},{\"id\":\"$NIGHT_TWO\",\"name\":\"kleer\",\"words\":\"Number\",\"type\":\"text\",\"value\":\"4711\",\"secret\":null},{\"id\":\"$K\",\"name\":\"kleer.member\",\"words\":\"Who\",\"type\":\"link\",\"value\":\"$A\",\"secret\":null}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Bookkeeping, BooksAt, BooksSaid>("bookkeeping")] }
-    web.trial(site, "/bookkeeping", [("night", nights.clone()), ("company", companies), ("setting", settings), ("member", "[{\"id\":\"$A\",\"name\":\"Sara Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]")
+    web.trial(site, "/bookkeeping", [("night", nights.clone()), ("company", companies), ("setting", settings), ("member", "[{\"id\":\"$A\",\"name\":\"Sara Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]", waits: more.waits)
 }
 fn a_night(id: str, trial: bool, held: str = "[]", at: str = "2026-12-27T03:30:00Z") -> str {
     "{\"id\":\"$id\",\"made_at\":\"$at\",\"trial\":$trial,\"invoices\":1200,\"customers\":46,\"paired\":45,\"unpaired\":[{\"number\":12,\"name\":\"Kvast AB\",\"last\":\"2026-11-30\",\"fits\":[]}],\"unmatched\":2,\"unknown\":[\"Licence\"],\"changed\":3,\"held\":$held}"
@@ -32,6 +32,14 @@ test "it says when it was last read and what that came to, and reads it again at
     let late = books_trial("[${a_night(NIGHT_ONE, false, "[]", "2026-12-25T03:30:00Z")}]")
     assert late.shows("It should have been read since then")
     assert books_trial("[]").shows("Kleer has not been read yet")
+}
+
+test "what stands under the last night waits for it, so that nothing has to move" {
+    let p = books_trial("[${a_night(NIGHT_ONE, false)}]", waits: true)
+    p.settles_once()
+    assert p.shows("Fetching ...") && !p.shows("The connection")
+    p.settles()
+    assert in_order(p, ["Last read: Today 04:30", "The connection"]) && !p.shows("Fetching ...")
 }
 
 test "a customer that is no company here is one with a press, and is not again with another" {
@@ -99,10 +107,10 @@ test "the arrows go among the answers of one product, and what was filled in can
     assert p.focus == "What Licence is 1" && p.sent[p.sent.len() - 1].contains("\"Hours\":\"consulting\",\"Travel\":\"cost\",\"Licence\":\"software\"")
     p.settles()
     p.press("Tags and names in Kleer")
-    p.press("Take Resold away")
+    p.press("Remove Resold")
     assert p.sent[p.sent.len() - 1].contains("\"resold\":\"\"")
     p.settles()
-    p.press("Take ab away")
+    p.press("Remove ab")
     assert p.sent.any({ one => one.contains("\"endings\":[]") })
 }
 
