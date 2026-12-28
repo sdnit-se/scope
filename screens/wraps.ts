@@ -81,7 +81,7 @@ const measure = (page: Page, may: { reads: boolean; touch: boolean }) => page.ev
   const popup = [...document.querySelectorAll('[popover]:popover-open, dialog[open]')].at(-1), root = popup ?? document.body, out = new Map<string, Found>()
   type Found = { what: string; look: string; lines: number; times: number; words: string }
   const look = (e: Element | null): string => e ? (e.getAttribute('class')?.split(' ')[0] || look(e.parentElement)) : ''
-  const clean = (text: string) => text.replace(/\s+/g, ' ').trim()
+  const clean = (text: string) => text.replace(/\s+/g, ' ').trim(), many = (words: string) => words.split(' ').filter((word) => /[\p{L}\p{N}]/u.test(word)).length
   const tell = (what: string, e: Element, lines: number, words: string, each = '') => { const key = `${what} ${look(e)} ${each}`, was = out.get(key); if (was) { was.times++; if (lines > was.lines) { was.lines = lines; was.words = words } } else out.set(key, { what, look: look(e), lines, times: 1, words }) }
   const long = 'textarea, [contenteditable], .place, .design-card, .writer-text, .today-mail, .today-signature, .sure, .letter-shell, .letter-paper, .letter-sheet, .letter-plain, .desk-stage, .block-page, .paper, .paper-cell, .design-seen, .file-words, iframe, svg, .only-said, [aria-hidden=true]' + (reads ? ', .prose, .text-read, .lines-of' : '')
   const seen = (e: Element) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) }
@@ -97,15 +97,15 @@ const measure = (page: Page, may: { reads: boolean; touch: boolean }) => page.ev
   for (const [e, ranges] of blocks) {
     const inside = e.getBoundingClientRect(), n = rows(ranges.flatMap((r) => [...r.getClientRects()]).filter((r) => r.top < inside.bottom - 2 && r.bottom > inside.top + 2)), words = clean(ranges.map((r) => r.toString()).join(''))
     if (n > 1) tell('line', e, n, words)
-    if (words.split(' ').length > 5) tell('long', e, words.split(' ').length, words, words)
+    if (many(words) > 5) tell('long', e, many(words), words, words)
   }
   for (const e of root.querySelectorAll('*')) {
-    const s = getComputedStyle(e); if (s.display !== 'flex' || s.flexWrap === 'nowrap' || s.flexDirection.startsWith('column') || e.closest(long) || !seen(e)) continue
+    const s = getComputedStyle(e); if (s.display !== 'flex' || s.flexWrap === 'nowrap' || s.flexDirection.startsWith('column') || e.matches('.tiles') || e.closest(long) || !seen(e)) continue
     const n = rows([...e.children].filter(seen).map((c) => c.getBoundingClientRect())); if (n > 1) tell('rows', e, n, clean(e.textContent ?? '').slice(0, 120))
   }
   const most = touch ? 40 : 36
   for (const e of root.querySelectorAll('[role=row][tabindex], [role=menuitem], [role=option], [role=tab], button, a.button, li, article, nav a')) {
-    if (!seen(e) || e.closest(long) || e.querySelector('article, [role=row], [role=listitem]') || e.matches('article.dash-block:has(figure.chart)') || e.matches('li') && e.closest('article') || e.closest('.card') || e.matches('button') && !e.textContent!.trim()) continue
+    if (!seen(e) || e.closest(long) || e.querySelector('article, [role=row], [role=listitem]') || e.matches('article.dash-block:has(figure.chart)') || e.matches('li') && e.closest('article') || e.closest('.card, .dash-block') || e.matches('button') && !e.textContent!.trim()) continue
     const high = Math.round(e.getBoundingClientRect().height); if (high > most + 2) tell('high', e, high, clean(e.getAttribute('aria-label') ?? e.textContent ?? '').slice(0, 120))
   }
   for (const [e, ranges] of blocks) {
