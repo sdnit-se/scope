@@ -67,9 +67,8 @@ pub fn waiting_about(v: web.View, i: scope.inbox.Item) -> str {
 pub enum Whose { Mine, Theirs(web.Link), Nobody }
 pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, whose: Whose, finish: web.Act) {
     let (label, icon) = today_kind(i.kind)
-    let pieces = i.about.split(" · ")
     let who = if i.kind is "reply" | "submission" | "application" | "contact" { waiting_name(v, i) }
-        else if i.kind == "task" && pieces.len() > 1 { pieces[1].clone() } else { pieces[0].clone() }
+        else if i.kind == "task" { i.about.clone() } else { i.about.split(" · ")[0].clone() }
     let name = if who.is_empty() { v.tongue.says(label) } else { who }
     let state = v.tongue.word(i.state)
     let subject = if i.kind == "contact" {
@@ -95,8 +94,14 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
 const RING_SPACE: web.Look = web.look("today-ring-space", [.Keep, .Row(.None), .Centered])
 const COMPLETE: web.Look = web.look("today-ring", [.Square(.Sign), .Round(.Full), .Edge(.All, .EdgeSeen), .Hand, .Catch, .Row(.None), .Centered,
     .Hover([.Ink(.ActInk), .Edge(.All, .ActInk)]), .Focus([.Ink(.ActInk)]), .Pressed([.Back(.Act), .Ink(.OnAct)])])
+priv fn task_label(i: scope.inbox.Item) -> str {
+    let name = i.about.strip_suffix(" AB") ?? i.about.clone()
+    if name.is_empty() || i.title == i.about || i.title == name || i.title.ends_with(" $name") || i.title.ends_with(" ${i.about}") { return i.title.clone() }
+    "${i.about} · ${i.title}"
+}
 priv fn tick_today(mut v: web.View, i: scope.inbox.Item, act: web.Act) {
-    let label = t"Mark ${i.title} done"
+    let task = task_label(i)
+    let label = t"Mark $task done"
     v.el("span", RING_SPACE, [.Attr("style", "color:transparent")]) { v =>
         v.el("button", COMPLETE, [.Key(i.what.clone()), .Attr("type", "button"), .Label(label.clone()), .Attr("title", v.tongue.says(label)), .Press(act.clone())]) { v => sign(mut v, .Done, same: true) }
     }
@@ -255,7 +260,8 @@ pub fn Older.show(o: Older, mut v: web.View, old: Vec<scope.inbox.Item>, preview
             let finish = done(i.id)
             if !finish.is_nothing() { tick_today(mut v, i, finish) } else { sign(mut v, .Tasks) }
             v.el("button", TASK_NAME, [.Attr("type", "button"), .Press(review(o.which(i), i.what.clone())), .Called("${i.title} ${i.about}")]) { v =>
-                named(mut v, i.title)
+                let task = task_label(i)
+                v.el("span", NAMED, [.Attr("title", task.clone())]) { v => v.text(task) }
                 when_waiting(mut v, i)
             }
         }
