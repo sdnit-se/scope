@@ -132,8 +132,7 @@ impl web.Page<ListAt, ListSaid> for Customers {
 }
 
 const HEARD: web.Look = web.look("heard", [.Row(.S4), .Shrink])
-const OLD: web.Look = web.look("heard-line", [.OneLine, .Ink(.Soft), .Is("theirs", [.Ink(.Ink)])])
-const LATE_TASK: web.Look = web.look("late-task", [.OneLine, .Ink(.Late)])
+const OLD: web.Look = web.look("heard-line", [.OneLine, .Ink(.Soft), .Is("theirs", [.Ink(.Ink)]), .Is("late", [.Ink(.Late)])])
 /// Beside what they said, where what is late is the lesser of the two.
 const LATE_DAY: web.Look = web.look("late-day", [.Row(.S1), .Keep, .Ink(.Late), .Type(.Small)])
 const UNTIL: web.Look = web.look("until", [.Row(.S2), .Is("apart", [.PadSide(.Left, .S4)])])
@@ -148,11 +147,11 @@ fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
         "last_said" => {
             // When that was which stands beside it, and nothing where nothing stands. Where nobody stands under headings it is when anything was.
             let when: str = if one is .Some(it) { it.says().1 } else { (try std.json.decode<str>(r.field("last_said"))).ok() ?? "" }
-            if web.moment(when) is .Some(moment) { v.el("span", OLD, []) { v => v.say(t"$moment") } }
+            if web.moment(when) is .Some(moment) { v.el("span", OLD, [.IsIf("late", one is .Some(it) && it.under() == "late")]) { v => v.say(t"$moment") } }
         },
         "heard" => { if one is .Some(it) && it.under() == "late" { v.el("div", HEARD, []) { v =>
             v.el("span", part.LEVEL, []) { v => part.sign(mut v, .Tasks) }
-            v.el("span", LATE_TASK, []) { v => v.text(it.says().0) }
+            v.el("span", OLD, [.Is("theirs")]) { v => v.text(it.says().0) }
         } } else if one is .Some(it) && it.heard is .Some(heard) { v.el("div", HEARD, []) { v =>
             // A bubble says that somebody is known to have said it. An old letter of which nobody knows has an envelope.
             if heard.who is .Some(who) { if web.or_empty(who.kind) == "person" { part.contact(mut v, web.or_empty(who.name), named: false) } else { part.colleague(mut v, who, named: false) } } else { v.el("span", part.LEVEL, []) { v => part.sign(mut v, if heard.sort == .Some("email") { .Mail } else { .Note }) } }
