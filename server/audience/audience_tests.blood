@@ -718,6 +718,10 @@ test "a company keeps its people and those below out of mailings, including new 
             assert left_out(seller, list, "business")? == "a:company b:blocked c:gets it d:company"
             let seen = tried(seller, "audience", scope.audience.AskAudience { list })?
             assert at(seen, "people.3.blocked_at_company") == "East" && at(seen, "people.3.newsletter") == "company"
+            wrote(seller, [Change.to("company", top, [to("blocked_at", Db.now()), to("blocked_why", "No news")])])?
+            let both = tried(seller, "audience", scope.audience.AskAudience { list })?
+            assert at(both, "people.2.blocked_at_company") == "North" && at(both, "people.3.blocked_at_company") == "East"
+            wrote(seller, [Change.to("company", top, [to("blocked_at", std.json.Value.Null), to("blocked_why", "All but East")])])?
             let found = tried(seller, "find", asking("company", r#"{"fields":["blocked_by"],"where":{"field":"name","is":"East"}}"#))?
             assert at(found, "rows.0.blocked_by.id") == "${seller.member ?? top}"
             let clear = to("blocked_at", std.json.Value.Null)

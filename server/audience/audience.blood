@@ -66,9 +66,11 @@ priv fn stands(to: Vec<To>) -> Vec<Stands> needs { scope.Records, scope.Vault } 
           a.blocked IS 1 OR old.blocked IS 1 OR EXISTS (SELECT 1 FROM person_all p WHERE p.id = r.id AND p.blocked_at IS NOT NULL)
             OR EXISTS (SELECT 1 FROM person_email e JOIN person_all p ON p.id = e.person
               WHERE e.hash IN (o.value ->> 0, o.value ->> 2) AND p.blocked_at IS NOT NULL) AS blocked,
-          EXISTS (SELECT 1 FROM person_all p WHERE (p.id = r.id OR p.id IN (
-              SELECT e.person FROM person_email e WHERE e.hash IN (o.value ->> 0, o.value ->> 2)))
-            AND ${sql.frag(blocking_company("p.company"))} IS NOT NULL) AS company,
+          CASE WHEN EXISTS (SELECT 1 FROM blocked_company) THEN EXISTS (
+            SELECT 1 FROM person_all p WHERE (p.id = r.id OR p.id IN (
+                SELECT e.person FROM person_email e WHERE e.hash IN (o.value ->> 0, o.value ->> 2)))
+              AND p.company IN (SELECT id FROM blocked_company)
+          ) ELSE false END AS company,
           (SELECT c.said FROM consent_all c WHERE c.address IN (a.id, old.id) AND c.about = 'newsletters'
             ORDER BY c.happened DESC, c.said LIMIT 1) AS last,
           EXISTS (SELECT 1 FROM consent_all c WHERE c.address IN (a.id, old.id)

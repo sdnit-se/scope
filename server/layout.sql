@@ -242,6 +242,7 @@ CREATE TABLE "company_all" (
   "merged_into" INTEGER REFERENCES "company_all"   -- Merged into
 ) STRICT;
 CREATE VIEW "company" AS SELECT * FROM "company_all" WHERE NOT trashed;
+CREATE INDEX "company.blocked_at" ON "company_all" ("blocked_at") WHERE blocked_at IS NOT NULL;   -- companies that have stopped mailings
 CREATE INDEX "company.blocked_by" ON "company_all" ("blocked_by") WHERE "blocked_by" IS NOT NULL;
 CREATE UNIQUE INDEX "company.domain: Domain name is the same as on another record." ON "company_all" (lower("domain"));
 CREATE INDEX "company.logo" ON "company_all" ("logo") WHERE "logo" IS NOT NULL;
@@ -1285,6 +1286,12 @@ CREATE TABLE way_out (
 CREATE VIEW "apart" AS SELECT a.item FROM about a JOIN record r ON r.id = a.target WHERE CASE r.kind WHEN 'company' THEN false
   WHEN 'person' THEN EXISTS (SELECT 1 FROM candidate c WHERE c.id = r.id)
   WHEN 'deal' THEN EXISTS (SELECT 1 FROM deal d WHERE d.id = r.id AND d.sort = 'recruitment') ELSE true END;
+
+-- Each company that gets no mailings, and which company stopped them.
+CREATE VIEW "blocked_company" AS WITH RECURSIVE down(id, stopped) AS (
+    SELECT id, id FROM company_all WHERE blocked_at IS NOT NULL
+    UNION SELECT c.id, down.stopped FROM down JOIN company_all c ON c.parent = down.id WHERE c.blocked_at IS NULL
+) SELECT id, stopped FROM down;
 
 -- Who is a candidate, for everybody who has to know.
 CREATE VIEW "candidate" AS SELECT id FROM person WHERE candidate IS NOT NULL OR instr(known_as, '"recruitment"') > 0

@@ -59,10 +59,13 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     }
     b.more("company")
     b.field("blocked_by", "Mailings blocked by", .Link, to: "member", program: true)
+    b.index("company", "blocked_at", "companies that have stopped mailings", only: "blocked_at IS NOT NULL")
+    b.view("blocked_company", BLOCKED_COMPANY, "Each company that gets no mailings, and which company stopped them.")
     b.rule("who-stopped-mailings", ["company"], ["blocked_at"], company_block)?
 
     b.more("person")
-    b.field("blocked_at_company", "Mailings blocked at", .Link, to: "company", formula: blocking_company("t.company"),
+    b.field("blocked_at_company", "Mailings blocked at", .Link, to: "company", formula:
+        "CASE WHEN t.company IN (SELECT id FROM blocked_company) THEN (SELECT stopped FROM blocked_company WHERE id = t.company) END",
         reads: "company company.parent company.blocked_at")
     b.field("not_measured", "Declined email tracking", .Flag)
     b.field("address", "What the address has said", .Link, to: "address", formula: ITS_ADDRESS,
@@ -248,16 +251,13 @@ priv fn record_consent(ask: RecordConsent) -> scope.Nothing
 
 // ── What a colleague has stopped ──
 
-/// The nearest block applies, including one on an intermediate company. UNION ends even a circular chain.
-priv fn blocking_company(company: str) -> str {
+/// Start only at companies with a block. A block lower down takes over there and UNION ends a circular chain.
+priv const BLOCKED_COMPANY: str = """
+    WITH RECURSIVE down(id, stopped) AS (
+        SELECT id, id FROM company_all WHERE blocked_at IS NOT NULL
+        UNION SELECT c.id, down.stopped FROM down JOIN company_all c ON c.parent = down.id WHERE c.blocked_at IS NULL
+    ) SELECT id, stopped FROM down
     """
-    (WITH RECURSIVE up(id, parent, blocked_at) AS (
-        SELECT id, parent, blocked_at FROM company_all WHERE id = $company
-        UNION SELECT c.id, c.parent, c.blocked_at FROM up JOIN company_all c ON c.id = up.parent
-          WHERE up.blocked_at IS NULL
-    ) SELECT id FROM up WHERE blocked_at IS NOT NULL LIMIT 1)
-    """
-}
 
 priv fn company_block(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     let changes: Vec<scope.Change> = []
