@@ -18,6 +18,7 @@ pub struct Today {
 
 @derive(std.Json)
 pub enum TodaySaid {
+    Thanks(str),
     Open { what: str },
     Review { pile: str },
     Filter { words: str },
@@ -87,6 +88,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     d.after(pending.call, web.to("today", at), TodaySaid.Open(next.what.clone()))
                 }
             },
+            .Thanks(what) => mark_inbox(mut d, scope.inbox.Mark { what: what.clone(), read: .Some(true) }, .None, true),
             .Refresh => d.touched(["*"]),
             .Review(pile) => at.pile = pile.clone(),
             .Open(key) => {
@@ -201,6 +203,13 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             v.el("h1", part.ONLY_SAID, []) { v => v.say(t"Today") }
             if !v.narrow || here.is_none() && !overview && !outside {
                 v.el("div", QUEUE, [.IsIf("alone", here.is_none() && !overview && !outside)]) { v =>
+                    if home(at) { for one in box.fixed {
+                        v.el("div", part.PROSE, [.Key(one.what.clone())]) { v =>
+                            v.el("strong", web.PLAIN, []) { v => v.say(t"What was fixed") }
+                            v.el("p", web.PLAIN, []) { v => v.text(one.answer) }
+                            part.button(mut v, t"Got it", web.say(TodaySaid.Thanks(one.what.clone())), sign: .Done)
+                        }
+                    } }
                     if reviewing {
                         v.el("header", ACTIONS, []) { v =>
                             part.button(mut v, t"Older tasks", web.go("/today/older"), sign: .Left, kind: .Bare, alone: true)

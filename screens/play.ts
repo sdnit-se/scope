@@ -1341,6 +1341,14 @@ const side = async () => {
     await press(rail.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Something is wrong' }))
     await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
     is('the same report is under More on a phone', rail.url().endsWith('/settings/wrong'))
+    await rail.context().setOffline(true)
+    await rail.getByRole('textbox', { name: 'What happened?' }).fill('My report from a phone')
+    const sent = rail.waitForRequest(request => request.url().endsWith('/do') && !!request.postData()?.includes('"do":"wrong.tell"'))
+    await press(rail.getByRole('button', { name: 'Send it' }))
+    const report = (await sent).postDataJSON().steps[0].with
+    is('the phone waits for a receipt, with context and no search text', report.page !== '/settings/wrong' && report.browser.includes('390') && !!report.version && !(await rail.getByText('Whoever runs Scope sees it now.', { exact: false }).count()))
+    await rail.context().setOffline(false)
+    await rail.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor({ timeout: 15_000 })
   })
   await close(rail.context())
 }
@@ -1859,6 +1867,10 @@ const fallen = async () => {
   const mine = await colleague(browser, { width: 950, builds: true }), page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const part = current.getStore()!
+  const reports: string[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/do') && request.postData()?.includes('"do":"wrong.tell"')) reports.push(request.postData()!)
+  })
   let fell = 0
   page.on('pageerror', (one) => { if (/unreachable|out of bounds|memory|table|stack|indirect/i.test(one.message)) fell++; else failed(`error after a fall: ${one.message} ${one.stack?.split('\n')[1] ?? ''}`, part) })
   await page.addInitScript(() => {
@@ -1900,6 +1912,7 @@ const fallen = async () => {
     const second = `Pressed once ${Date.now()}`
     await text.fill(second); await ruins('press'); await page.getByRole('button', { name: 'Save', exact: true }).click()
     await page.locator('article', { hasText: second }).waitFor()
+    is('a restart reports once without typed words, record ids or the stack message', reports.length === 1 && reports[0]!.includes('Restarted') && reports[0]!.includes('Save') && !reports[0]!.includes(second) && !reports[0]!.includes('The next one') && !reports[0]!.includes(was))
     is('a press that it falls on is done, once', (await page.locator('article', { hasText: second }).count()) === 1 && (await wrote(text)) === '')
     await undone(second)
     // A mistake of ours comes again each time that this is pressed.
@@ -1916,6 +1929,12 @@ const fallen = async () => {
   await tells(page, 'a program that falls each time', async () => {
     await ruins('begin', 99); await ruins('type', 99); await page.getByRole('textbox', { name: 'Search' }).pressSequentially('b')
     await page.getByRole('alert').filter({ hasText: 'This page has stopped' }).waitFor()
+    await page.getByText('Report received.').waitFor()
+    is('a terminal stop is reported once, including all failed restarts', reports.filter(one => one.includes('Stopped ·')).length === 1)
+    await page.getByRole('textbox', { name: 'What happened?' }).fill('Stopped after typing')
+    await page.getByRole('button', { name: 'Send more details' }).click()
+    await page.getByText('Report received.').nth(1).waitFor()
+    is('the seller can add their own words even after a stop', reports.at(-1)?.includes('Stopped after typing') === true)
     is('says so, and is left as it stands', await page.getByRole('textbox', { name: 'Search' }).inputValue() === 'ab')
   })
   await close(mine)
@@ -2196,7 +2215,17 @@ const settings = async () => {
     await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send it' }).click(); await seller.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor()
     await admin.getByText('The list is empty').first().waitFor(); const many = await admin.getByRole('button', { name: 'I have looked' }).count()
     await admin.getByRole('button', { name: 'I have looked' }).first().click(); await admin.waitForFunction((many) => [...document.querySelectorAll('button')].filter((one) => one.textContent === 'I have looked').length === many - 1, many)
-    is('what a colleague says is wrong is there at once, and goes when somebody has looked', true)
+    const report = admin.locator('article', { hasText: 'The list is empty' }).first()
+    await report.getByRole('textbox', { name: 'What was fixed' }).fill('The missing rows are back.')
+    await report.getByRole('button', { name: 'Reply and close' }).click()
+    await admin.getByText('Your reply is in Today.').waitFor()
+    await seller.goto(`${at}/today`)
+    await seller.getByText('The missing rows are back.').waitFor()
+    await seller.getByRole('button', { name: 'Got it' }).first().click()
+    await seller.getByText('The missing rows are back.').waitFor({ state: 'detached' })
+    await seller.reload()
+    await seller.getByRole('heading', { name: 'Today' }).first().waitFor({ state: 'attached' })
+    is('the seller gets the reply once', !(await seller.getByText('The missing rows are back.').count()))
   })
   await Promise.all([close(seller.context()), close(admin.context())])
 }

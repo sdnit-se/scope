@@ -2,7 +2,7 @@
 namespace page
 
 @derive(std.Json, web.Row)
-pub struct Told_ { pub id: scope.Id, pub page: Option<str>, pub words: Option<str>, pub version: Option<str>, pub browser: Option<str>, pub made_at: Option<str>, pub made_by: Option<web.Link>, pub looked_at: Option<str> }
+pub struct Told_ { pub id: scope.Id, pub page: Option<str>, pub presses: Option<str>, pub stopped: Option<str>, pub words: Option<str>, pub version: Option<str>, pub browser: Option<str>, pub made_at: Option<str>, pub made_by: Option<web.Link>, pub looked_at: Option<str> }
 @derive(std.Json, web.Row)
 pub struct Pause_ { pub id: scope.Id, pub starts_at: Option<str>, pub ends_at: Option<str>, pub link: Option<str> }
 
@@ -15,10 +15,16 @@ fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
         if s.told.len() > 0 { part.settings_group(mut v, t"What colleagues say is wrong", .None) { v => for i in 0..s.told.len() { let one = s.told.row(i).to_owned(); v.el("article", STOPPED, [.Key("${one.id}")]) { v =>
             v.el("div", JOB_WORDS, []) { v =>
                 v.el("span", part.STRONG, []) { v => if one.words is .Some(it) && !it.is_empty() { v.text(it) } else { v.text(web.or_empty(one.page)) } }
+                let context = [web.or_empty(one.page), web.or_empty(one.presses), web.or_empty(one.stopped), web.or_empty(one.version), web.or_empty(one.browser)]
+                for line in context { if !line.is_empty() && (one.words.is_some() || line != web.or_empty(one.page)) { v.el("span", part.QUIET_LINES, []) { v => v.text(line) } } }
                 let who = web.name_of(one.made_by)
                 v.el("span", part.QUIET_LINES, []) { v => if web.moment(web.or_empty(one.made_at)) is .Some(when) { v.say(t"$who, $when") } }
             }
-            part.button(mut v, t"I have looked", runs(.Looked { wrong: "${one.id}" }), sign: .Done)
+            if one.looked_at.is_none() { part.button(mut v, t"I have looked", runs(.Looked { wrong: "${one.id}" }), sign: .Done) }
+            let answer = v.own("fix ${one.id}", "")
+            let send = runs(.Fixed { wrong: "${one.id}", answer: answer.now.clone() })
+            part.field(mut v, t"What was fixed", answer.now, answer.set(web.TYPED))
+            part.button(mut v, t"Reply and close", send, off: answer.now.trim().is_empty(), sign: .Done)
         } } } }
         part.settings_group(mut v, t"Work that needs somebody", .Some(t"What Scope does by itself and could not finish. What nobody knows the end of may have been done already, so look first.")) { v =>
             let all: Vec<scope.Job> = if s.jobs.now is .Some(it) { it.jobs.clone() } else { [] }
@@ -97,7 +103,7 @@ fn pause(mut v: web.View, s: Settings, at: SettingsAt) {
 
 /// Somebody says that something is wrong here, in their own words.
 fn set_wrong(mut v: web.View) {
-    part.settings_page(mut v, "/settings/wrong", t"Something is wrong") { v => part.settings_group(mut v, t"What happened?", .Some(t"Where you were, what you did, and what came of it. Whoever runs Scope reads it.")) { v =>
+    part.settings_page(mut v, "/settings/wrong", t"Something is wrong") { v => part.settings_group(mut v, t"What happened?", .Some(t"Say what went wrong. The page, recent buttons and browser details go along. You’ll get a reply in Today.")) { v =>
         let draft = v.kept("wrong", "")
         let sends = if draft.now.trim().is_empty() { web.nothing() } else { web.sends(draft, "", runs(.Wrong { words: draft.now.clone() })) }
         part.text(mut v, t"What happened?", draft, sends, first: true)

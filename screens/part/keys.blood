@@ -12,7 +12,7 @@ pub enum Runs {
     /// Another word for one that is there already, whose old one is no good from then on.
     FormKeyAnew { id: str, secret: str },
     /// `once_more` is that it goes though some may have it already. `Asking` has the server count anew, for the question that comes first.
-    Again { job: str, once_more: bool = false }, Asking { job: str }, Leave { job: str }, Looked { wrong: str }, Pause { starts: str, ends: str, link: str }, Wrong { words: str },
+    Again { job: str, once_more: bool = false }, Asking { job: str }, Leave { job: str }, Looked { wrong: str }, Fixed { wrong: str, answer: str }, Pause { starts: str, ends: str, link: str }, Wrong { words: str },
 }
 
 /// The key as a program sends it, what the server is given of it, and the id that it has there, which is made from that.
@@ -41,12 +41,18 @@ pub fn does_runs(said: Runs, mut d: web.Data) {
         .Again { job, once_more } => { if (try scope.Id.parse(job)).ok() is .Some(id) { d.does("job.again", scope.TryAgain { job: id, once_more }, t"It is tried again.", true) } },
         .Asking(job) => { if (try scope.Id.parse(job)).ok() is .Some(id) { d.forgets_before("job.again", scope.TryAgain { job: id }) } },
         .Leave(job) => { if (try scope.Id.parse(job)).ok() is .Some(id) { d.does("job.drop", scope.ThisJob { job: id }, t"It stays as it is.", true) } },
+        .Fixed { wrong, answer } => { if (try scope.Id.parse(wrong)).ok() is .Some(id) && !answer.trim().is_empty() {
+            d.change([web.set("wrong", id, [web.put("answer", answer.trim()).from(Option<str>.None), web.put("looked_at", d.moment())])], t"Your reply is in Today.")
+        } },
         .Looked(wrong) => { if (try scope.Id.parse(wrong)).ok() is .Some(id) { d.change([web.set("wrong", id, [web.put("looked_at", d.moment())])], t"Thank you for looking.") } },
         .Pause { starts, ends, link } => {
             let puts: Vec<web.Put> = [web.put("starts_at", starts), web.put("ends_at", ends)]
             if !link.trim().is_empty() { puts.push(web.put("link", link.trim())) }
             d.change([web.make("pause", d.fresh(), puts)], t"Everybody is told.")
         },
-        .Wrong(words) => d.does("wrong.tell", scope.production.Tells { page: "/", words: words.trim() }, t"Thank you. Whoever runs Scope sees it now.", true),
+        .Wrong(words) => {
+            let report = d.now_here.report.clone() ?? scope.production.Tells { page: "/settings/wrong" }
+            d.does("wrong.tell", scope.production.Tells { words: words.trim(), ..report }, t"Thank you. Whoever runs Scope sees it now.", true)
+        },
     }
 }
