@@ -39,6 +39,8 @@ pub struct Flight {
     pub own: bool = false, pub slot: u64 = 0,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
+    /// What it answers is kept under this name, for `d.hears`.
+    pub name: str = "",
     /// It makes what the form of this name asks about, and leads there once it is made. See `Making`.
     @std.Json(omit_empty) pub form: str = "", @std.Json(omit_empty) pub leads: str = "",
 }
@@ -117,6 +119,12 @@ struct PreviewSeen { seen: str = "" }
 /// How a call of a page's own stands: on its way, not heard from for a while, done, or refused.
 pub enum Fate { Goes, Late, Done, No { why: str, code: str } }
 
+/// Something said to a door of the server that is not `/do`, where one need not be signed in, and what came back: a status of 0 is that nobody answered.
+@derive(std.Json)
+pub struct Knock { pub name: str, pub to: str, pub body: str }
+@derive(std.Json)
+pub struct Heard { pub name: str, pub status: u64, pub text: str }
+
 /// A value that was not taken, and why. It stands beside what the field holds until somebody has said what is to become of it.
 @derive(std.Json)
 pub struct Wrong { pub id: str, pub field: str, pub shown: str, pub sentence: str, pub moved: bool }
@@ -166,6 +174,9 @@ pub struct Data {
     @std.Json(omit_empty) pub pictures: Vec<Picturing> = [],
     /// What pages keep in this browser until the server has it, by name, and what of it has just become something else.
     @std.Json(omit_empty) pub unsaved: Vec<Pair> = [], @std.Json(omit_empty) pub keeps: Vec<Pair> = [],
+    @std.Json(omit_empty) pub knocks: Vec<Knock> = [], @std.Json(omit_empty) pub heard: Vec<Heard> = [],
+    /// Where the browser is to go outside of the screens, and the names of what it forgets there.
+    @std.Json(omit_empty) pub leaves: str = "", pub forgets: Option<Vec<str>> = .None,
     pub wrong: Vec<Wrong> = [], pub making: Making = Making {},
     /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
     @std.Json(omit_empty) pub kinds: Vec<scope.Kind> = [],
@@ -639,6 +650,27 @@ pub fn Data.packs(mut d: Data, name: str, parts: Vec<Packs>) { d.steps.push(.Pac
 pub fn Data.may_send(d: Data) -> bool { d.mail_open }
 pub fn not_open() -> Words { t"Sending from here is not open yet." }
 
+/// Says something to a door. What it answers is there under this name from then on, until something else is said there.
+pub fn Data.knock(mut d: Data, name: str, to: str, body: str) {
+    d.heard.retain({ one => one.name != name })
+    d.knocks.push(Knock { name: name.clone(), to: to.clone(), body: body.clone() })
+}
+/// An operation whose answer is wanted once, such as a new secret, which must not become another while somebody looks at it.
+pub fn Data.wants<I: std.Json>(mut d: Data, name: str, operation: str, input: I) {
+    d.heard.retain({ one => one.name != name })
+    let id = "${d.fresh()}"
+    d.flights.push(Flight { id, steps: "[${step(operation, input)}]", says: std.json.encode(""), turn: d.turn, back: true, name: name.clone() })
+}
+/// What was answered, once.
+pub fn Data.hears(mut d: Data, name: str) -> Option<Heard> {
+    let at = d.heard.find_index({ one => one.name == name })?
+    let one = d.heard[at].clone()
+    let _ = d.heard.try_remove(at)
+    .Some(one)
+}
+/// Out of the screens, to a page of the server or elsewhere.
+pub fn Data.leave(mut d: Data, to: str, forgets: Option<Vec<str>> = .None) { d.leaves = to.clone(); d.forgets = forgets.clone() }
+
 /// This moment as the server writes one.
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
 pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
@@ -754,12 +786,17 @@ pub enum Errand {
     Language { is: str }, Copy { text: str }, Leave { to: str }, Chance,
     /// Loads the page anew, for whoever is signed in by now.
     Anew,
+    Knock { name: str, to: str, body: str },
+    /// Where the server sends the browser. It stands as it is, also when it leads to a program on the same computer.
+    Sent { to: str, forgets: Option<Vec<str>> },
 }
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     out.append_move(std.mem.take(mut d.now_here.local_files))
     d.reviewed = .None
+    for one in std.mem.take(mut d.knocks) { out.push(.Knock { name: one.name.clone(), to: one.to.clone(), body: one.body.clone() }) }
+    if !d.leaves.is_empty() { out.push(.Sent { to: std.mem.take(mut d.leaves), forgets: std.mem.take(mut d.forgets) }) }
     if d.signed_out {
         if d.anew { d.anew = false; out.push(.Anew); return }
         // Once it is certain nobody is asked until somebody looks at the page again.
@@ -796,7 +833,7 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     }
     for one in mut d.pictures { if !one.out { one.out = true; out.push(.Picture { call: one.call.clone(), key: one.key.clone(), of: one.of.clone(), name: one.name.clone(), cut: one.cut }) } }
     for one in mut d.files { if one.pours && !one.out { one.out = true; out.push(.Pour { id: "${one.id}", key: one.key.clone() }) } }
-    if !d.line.up && !d.line.begun && d.line.next <= now && !d.known.is_empty() {
+    if !d.line.up && !d.line.begun && d.line.next <= now && d.member.is_some() {
         d.line.begun = true
         if d.line.heard == 0 { d.line.heard = now }
         out.push(.Line { to: "/live?ago=${std.num.max(0, now - d.line.heard)}" })
@@ -882,7 +919,8 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     }
     if status == 401 {
         d.flights[at].out = false
-        if !d.signed_out { d.signed_out = true; d.again = d.now }
+        // Where nobody was in there is nothing to forget, so it need not be asked twice.
+        if !d.signed_out { d.signed_out = true; d.ended = d.member.is_none(); d.again = if d.ended { std.i64.MAX } else { d.now } }
         return
     }
     // What is written waits for as long as Scope is away. When it is there and fails each time, that is said after half a minute, since all that was written later waits behind it.
@@ -914,6 +952,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         if !f.part_of.is_empty() && !refusal.is_empty() { return }
     }
     if f.asks.is_empty() {
+        if !f.name.is_empty() { d.heard.push(Heard { name: f.name.clone(), status: if whole { 200 } else { status }, text: if whole { answers[0].clone() } else { std.text.from_utf8_lossy(body) } }) }
         d.written(f, refusal, why.code, or_empty(why.field))
         return
     }

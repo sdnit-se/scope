@@ -1718,6 +1718,45 @@ const settings = async () => {
   await Promise.all([close(seller.context()), close(admin.context())])
 }
 
+/** What an authenticator app shows for a secret at this moment (RFC 6238). */
+const shows = async (secret: string, later = 0) => {
+  const bits = [...secret].map((one) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(one).toString(2).padStart(5, '0')).join(''), key = Uint8Array.from({ length: bits.length >> 3 }, (_, i) => parseInt(bits.slice(i * 8, i * 8 + 8), 2))
+  const step = new DataView(new ArrayBuffer(8)); step.setBigUint64(0, BigInt(Math.floor(Date.now() / 30_000) + later))
+  const hash = new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']), step)), at = hash[19]! & 15
+  return `${(new DataView(hash.buffer).getUint32(at) & 0x7fffffff) % 1_000_000}`.padStart(6, '0')
+}
+/** Out, and in again through Google with a code from a phone. */
+const door = async () => {
+  // In by the door from the beginning, since whoever signs out ends the way in that they had, and the other plays need theirs.
+  const page = await opens('/settings/signing-in', { as: 'nobody', width: 950 })
+  await tells(page, 'the door', async () => {
+    await page.getByRole('link', { name: 'Continue with Google' }).click(); await page.getByText('Rut Rekryterare').click(); await page.waitForURL(/signing-in/); await page.goto(`${at}/settings/signing-in`)
+    await page.getByRole('button', { name: 'Connect an app' }).click()
+    const secret = (await page.getByText(/^([A-Z2-7]{4} ){7}[A-Z2-7]{4}$/).textContent())!.replaceAll(' ', '')
+    await reads(page, 'a new second factor')
+    await page.getByRole('textbox', { name: 'Six digits from the app' }).fill('000000'); await page.getByRole('button', { name: 'Continue' }).click(); await page.getByText(/That code is wrong/).first().waitFor()
+    is('after a wrong code the same secret stands there still', (await page.innerText('main')).replaceAll(' ', '').includes(secret))
+    await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, -1)); await page.getByRole('button', { name: 'Continue' }).click(); await page.getByText('Your phone is a second key now.').first().waitFor()
+    const me = await page.evaluate(async () => (await (await fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) })).json()).answers[0].member as string)
+    await page.evaluate((me) => { localStorage.setItem(`scope.note x ${me}`, '"Half written"'); localStorage.setItem('scope.note x another', '"A colleague\'s"') }, me); await page.reload(); await page.getByRole('button', { name: 'Sign out here' }).click()
+    await page.getByText(/It goes when you sign out/).waitFor(); await page.getByRole('button', { name: 'Sign out', exact: true }).last().click()
+    await page.waitForURL(/welcome/); await page.getByRole('link', { name: 'Continue with Google' }).waitFor()
+    is('nothing that they had begun is left for the next one', (await page.evaluate((me) => localStorage.getItem(`scope.note x ${me}`), me)) === null)
+    is('and what a colleague has begun in this browser stays', (await page.evaluate(() => localStorage.getItem('scope.note x another'))) !== null)
+    await reads(page, 'the page where one signs in')
+    await page.goto(`${at}/customers`); await page.getByRole('link', { name: 'Continue with Google' }).waitFor()
+    is('whoever is out sees no page of Scope', !(await page.innerText('body')).includes('Companies'))
+    await page.getByRole('link', { name: 'Continue with Google' }).click(); await page.getByText('Rut Rekryterare').click(); await page.waitForURL(/step=second/)
+    await page.goto(`${at}/welcome?step=second`); await page.getByRole('textbox', { name: 'Code' }).waitFor()
+    await reads(page, 'the page for the code')
+    // Each code counts once. That of the last half minute and that of the next are good as well.
+    await page.keyboard.type(await shows(secret)); await page.waitForURL(/customers/); await page.goto(`${at}/settings/signing-in`); await page.getByRole('button', { name: 'Take it away' }).waitFor()
+    is('the sixth digit leads in, to where they were on their way', true)
+    await page.getByText('This browser').waitFor()
+    await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, 1)); await page.getByRole('button', { name: 'Take it away' }).click(); await page.getByRole('button', { name: 'Connect an app' }).waitFor()
+  })
+}
+
 /** A letter to many: words, parts, columns, a picture and a design, each by a hand of its own kind, and what the server has of it in the end. */
 const letter = async () => {
   const part = current.getStore()!
@@ -1828,6 +1867,7 @@ const named = Object.entries({
   dark,
   places,
   settings,
+  door,
   letter,
   finger,
   saved,

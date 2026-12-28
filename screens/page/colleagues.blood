@@ -7,6 +7,8 @@ pub struct Staff {
     rights: web.Asked<RightHere> = web.Asked.none(), closed: web.Asked<ClosedField> = web.Asked.none(),
     /// Whether whoever sits here may see who has which role, and when somebody was here last.
     sees: bool = false, sees_ways: bool = false,
+    /// Whether the recovery code that was asked for last was made, or why not, and for whom that is.
+    recovered: bool = false, sorry: str = "", asks_for: str = "",
 }
 @derive(std.Json, web.Row)
 pub struct Holding { pub id: scope.Id, pub member: Option<web.Link>, pub role: Option<str> }
@@ -23,6 +25,8 @@ fn access(said: part.Access) -> web.Act { web.does(part.Do.Access { said: said.c
 /// Given by name beside the role that somebody has, and the one of whoever waits for a role.
 const BY_NAME: str = "confidential"
 const NEWCOMER: str = "newcomer"
+/// Whether one of these roles was given what has a name of its own, such as `second.recover`.
+fn Staff.may_do(s: Staff, roles: Vec<str>, what: str) -> bool { s.roles.now is .Some(all) && all.roles.any({ one => roles.contains(one.name) && (one.all || one.does.contains(what)) }) }
 fn Staff.role_of(s: Staff, member: str) -> str {
     for i in 0..s.holds.len() { let one = s.holds.row(i); if one.member is .Some(who) && "${who.id}" == member && !(web.or_empty(one.role) is "confidential" | "newcomer") { return web.or_empty(one.role) } }
     ""
@@ -89,6 +93,12 @@ impl web.Page<ListAt, ListSaid> for Staff {
             d.asks(mut s.roles, "roles", scope.Nothing {})
         }
         if at.kind != "roles" && s.sees_ways { d.find(mut s.used, scope.Find { kind: "pass", order: .Some(["-used_at"]), limit: .Some(1_000) }) }
+        // One colleague's code says nothing of the next one's.
+        if s.asks_for != at.open { s.asks_for = at.open.clone(); s.recovered = false; s.sorry = "" }
+        if d.hears("recovers ${at.open}") is .Some(it) {
+            s.sorry = if it.status != 200 { why_of(it.text) } else { (std.json.decode<scope.signin.Checked>(it.text) catch { std.json.Bad { .. } => scope.signin.Checked { sorry: .None } }).sorry ?? "" }
+            s.recovered = s.sorry.is_empty()
+        }
         let lay = staff_lay(s, at)
         s.list.asks(at, lay.clone(), mut d)
         // Who waits is known once the rows are there.
@@ -192,6 +202,7 @@ fn colleague_open(mut v: web.View, s: Staff, r: web.Record, name: str) {
         }
         return
     }
+    lost_phone(mut v, s, r, who)
     section_of(mut v, t"If $who leaves") { v =>
         let (companies, deals, tasks) = (owned(mut v, "company", r.id), owned(mut v, "deal", r.id), owned(mut v, "task", r.id))
         v.el("p", part.PROSE, []) { v => v.say(t"Somebody takes over $companies [customer|customers], $deals [deal|deals], $tasks [task|tasks] and all else that is theirs. $who is signed out for good, and history keeps the name.") }

@@ -154,10 +154,14 @@ test "a key that was refused is not shown, though a colleague made one with that
 
 test "whoever likes a page of its own better has names in lists lead there" {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, str>("settings"), web.page<Any, ListAt, ListSaid>("people")] }
-    let p = web.trial(site, "/settings/look", [("person", "[{\"id\":\"$SARA\",\"name\":\"Kim Lind\"}]")], kinds: "[${staff_kind("person", "People", "name", [field("name", "Name", "text")])}]")
+    let own = staff_kind("member", "Colleagues", "name", [field("name", "Name", "text"), field("places", "Places", "choices"), field("opens", "Records open", "choice")])
+    let p = web.trial(site, "/settings/look", [("person", "[{\"id\":\"$SARA\",\"name\":\"Kim Lind\"}]"), ("member", "[{\"id\":\"$SARA\",\"places\":null,\"opens\":null}]")], kinds: "[${staff_kind("person", "People", "name", [field("name", "Name", "text")])},$own]")
     p.press("On a page of their own")
     assert last_of(p).contains("{\"do\":\"profile.change\",\"with\":{\"opens\":\"page\"}}")
+    // The server has it, so it is the same in another browser, and nothing of it stays in this one.
+    p.becomes("member", "[{\"id\":\"$SARA\",\"places\":null,\"opens\":\"page\"}]")
     p.settles()
+    assert !p.kept.contains("opens $SARA")
     p.happens(web.Happened { what: "go", text: "/people" })
     p.settles()
     assert p.has_attr("href", "/people/$SARA?full=yes")
