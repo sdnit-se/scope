@@ -4,12 +4,14 @@ namespace page
 fn sends(id: str, name: str, type: str, at: str = "2026-12-20T09:00:00Z") -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"type\":\"$type\",\"size\":210000,\"made_at\":\"$at\"}" }
 const ALONE_AT: str = "/application/$A?full=yes"
 fn sent_by_nora(files: str, address: str = ALONE_AT, said: str = "{\"message\":\"I like networks\"}") -> web.Trial {
-    a_case(address, application: applying("open", "application"), person: "{\"id\":\"$B\",\"name\":\"Nora Nykund\",\"phone\":\"+46701234567\",\"email\":\"nora@example.test\"}", files: files.clone(), said: said.clone())
+    a_case(address, application: applying("open", "application"), person: "{\"id\":\"$B\",\"name\":\"Nora Nykund\",\"phone\":\"+46701234567\",\"email\":\"nora@example.test\"}", files: files.clone(), said: said.clone(), mails: true)
 }
 const CV_AT: str = "/file/$P1#toolbar=0&navpanes=0&view=FitH"
 
 test "the CV is shown beside the history, then what they wrote, and how one reaches them is first in the details" {
     let p = sent_by_nora("[${sends(P1, "Nora CV.pdf", "application/pdf")}]")
+    // The place to write has the same signs as on a customer.
+    for sign in ["Call", "Meeting", "Mail"] { std.test.assert_msg(p.has_attr("aria-label", sign), sign) }
     assert p.has_attr("src", CV_AT) && p.has_attr("href", "/file/$P1?save=1") && p.has_attr("href", "/files/$P1?full=yes")
     assert in_order(p, ["Nora Nykund", "Nora CV.pdf", "What they wrote", "I like networks", "Details", "nora@example.test"])
     assert p.has_attr("aria-label", "Call +46701234567") || p.has_attr("href", "tel:+46701234567")
@@ -52,7 +54,7 @@ test "beside the list it stands behind a tab, and whoever goes on to the next st
     assert in_order(p, ["History", "CV", "Details"]) && !p.has_attr("src", CV_AT)
     p.press("CV")
     p.settles()
-    assert p.has_attr("src", CV_AT) && p.address().contains("side=cv") && !p.has_attr("aria-label", "Write a note")
+    assert p.has_attr("src", CV_AT) && p.address().contains("side=cv") && !p.has_attr("placeholder", "Write a confidential note")
     let lay = Lay { page: "application", kind: "application" }
     assert to_another(lay, ListAt { open: A, side: "cv.$P1" }, B, "").contains("side=cv") && !to_another(lay, ListAt { open: A, side: "cv.$P1" }, B, "").contains(P1)
     assert !to_another(lay, ListAt { open: A, side: "details" }, B, "").contains("side=")
@@ -92,6 +94,18 @@ test "the first file of the next one in the list is fetched ahead, and that of n
 }
 
 fn halves(p: web.Trial) -> bool { [i for i in 0..p.app.drawn.nodes.len()].any({ i => p.app.drawn.nodes[i].tag == "aside" && (p.app.drawn.attr(i.to_u32(), "data-is") ?? "").contains("half") }) }
+test "whoever writes about one of the files has it there still" {
+    let p = sent_by_nora("[${sends(P1, "CV.pdf", "application/pdf")},${sends(P2, "Letter.pdf", "application/pdf")}]", "$ALONE_AT&side=cv.$P2")
+    p.press("Call")
+    p.settles()
+    assert p.address().contains("write=call") && p.has_attr("src", CV_AT.replace(P1, P2))
+    // With one column the place to write is in the history.
+    let beside = sent_by_nora("[${sends(P1, "CV.pdf", "application/pdf")}]", "/application/$A?side=cv")
+    beside.hits("n")
+    beside.settles()
+    assert !beside.address().contains("side=cv")
+}
+
 test "a CV has half of the page, and where nothing is sent the details are no wider than on any other record" {
     let p = a_case(ALONE_AT, application: applying("open", "application"), files: "[${sends(P1, "CV.pdf", "application/pdf")}]", sealed: false)
     let none = a_case(ALONE_AT, application: applying("open", "application"), files: "[]", sealed: false)
@@ -105,7 +119,8 @@ test "mail that is looked for from an application is opened for the person who h
     let what = scope.mail.Open { about: scope.Id.parse(B)?, message: .Some("m1") }
     p.happens(web.Happened { what: "say", text: std.json.encode(Carries.One { said: .Log(.Open(what)) }) })
     p.settles()
-    assert p.sent.any({ one => one.contains("\"do\":\"mail.begin\"") && one.contains(B) }) && p.sent.any({ one => one.contains("\"do\":\"mail.open\"") && one.contains("\"about\":\"$B\"") })
+    assert p.sent.any({ one => one.contains("\"do\":\"mail.begin\"") && one.contains(B) })
+    assert p.sent.any({ one => one.contains("\"do\":\"mail.open\"") && one.contains("\"about\":\"$B\"") })
 }
 
 test "a document whose answer was missed is asked for once more, and one answer is for all who wait for it" {
