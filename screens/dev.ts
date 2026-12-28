@@ -24,10 +24,10 @@ const file = async (name: string, take: string) => {
   return new Response(it, { headers: { 'content-type': type } })
 }
 
-type Line = { to: WebSocket; waits: string[] }
-const serving = Bun.serve<Line, never>({
+type Line = { data: { to: WebSocket; waits: string[] }; send: (text: string) => void; close: () => void }
+const serving = Bun.serve({
   port: play ? 0 : Number(process.env.SCREENS_PORT ?? 0), hostname: '127.0.0.1', idleTimeout: 0,
-  async fetch(request, self) {
+  async fetch(request: Request, self: { upgrade: (request: Request, how: Pick<Line, 'data'>) => boolean }) {
     const { pathname, search } = new URL(request.url)
     if (pathname === '/version') return fetch(`${server}/version`)
     if (pathname.startsWith('/next/')) {
@@ -43,14 +43,14 @@ const serving = Bun.serve<Line, never>({
     if (pathname.startsWith('/file/') || pathname.startsWith('/platform/') || pathname === '/logo' || pathname.startsWith('/images/')) return fetch(`${server}${pathname}${search}`, { method: request.method, ...(request.method === 'POST' && { body: await request.arrayBuffer() }), headers: { cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } })
     // Signing in and out is the server's, and leads back here.
     if (pathname.startsWith('/auth/') || pathname === '/privacy') return fetch(`${server}${pathname}${search}`, { method: request.method, redirect: 'manual', ...(request.method === 'POST' && { body: await request.text() }), headers: { 'content-type': 'application/json', cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } })
-    if (pathname === '/do') return fetch(`${server}/do`, { method: 'POST', body: await request.text(), decompress: false, headers: { 'content-type': 'application/json', 'accept-encoding': request.headers.get('accept-encoding') ?? 'identity', cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } })
+    if (pathname === '/do') return fetch(`${server}/do`, { method: 'POST', body: await request.text(), decompress: false, headers: { 'content-type': 'application/json', 'accept-encoding': request.headers.get('accept-encoding') ?? 'identity', cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } } as RequestInit)
     const own = `${pathname.split('/')[1] || 'index'}.first`
     return file(/\.\w+$/.test(pathname) ? pathname.slice(1) : still && existsSync(`${here}/dist/${own}`) ? own : 'index.html', request.headers.get('accept-encoding') ?? '')
   },
   websocket: {
-    open(line) { line.data.to.onmessage = ({ data }) => { line.send(String(data)) }; line.data.to.onclose = () => { line.close() } },
-    message(line, text) { line.data.to.send(String(text)) },
-    close(line) { line.data.to.close() },
+    open(line: Line) { line.data.to.onmessage = ({ data }) => { line.send(String(data)) }; line.data.to.onclose = () => { line.close() } },
+    message(line: Line, text: unknown) { line.data.to.send(String(text)) },
+    close(line: Line) { line.data.to.close() },
   },
 })
 
@@ -70,5 +70,6 @@ if (play) {
   process.argv.splice(2, 1)
   await import('./books.ts')
   if (process.argv[2] === '--keys') await import('./measure.ts')
+  else if (process.argv[2] === '--heads') await import('./heads.ts')
   else await import('./play.ts')
 }

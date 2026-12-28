@@ -108,3 +108,39 @@ it('has a table of linked records as wide as its columns, whatever stands in the
   for (const head of screen.getAllByRole('columnheader'))
     expect(head.querySelector('svg')).not.toBeNull();
 });
+
+it("shows each person's interests beside the company's own, with the person's wording", async () => {
+  const company = kind('company', [field('name'), field('interests', { type: 'choices' })]);
+  const person = kind('person', [
+    field('name'),
+    field('company', { type: 'link', links: 'company' }),
+    field('interests', { type: 'choices', choices: [{ is: 'sea', words: 'Sailing' }] }),
+  ]);
+  const rows = [
+    { id: 'p1', name: 'Alex', company: { id: 'c1' }, interests: ['sea'] },
+    { id: 'p2', name: 'Sam', company: { id: 'c2' }, interests: ['sea'] },
+  ];
+  jest.spyOn(scope, 'watch').mockImplementation(((
+    ask: () => Promise<unknown>,
+    hear: (answer: unknown) => void,
+  ) => {
+    void ask().then(hear);
+    return () => {};
+  }) as unknown as typeof scope.watch);
+  jest.spyOn(scope, 'act').mockResolvedValue({ answer: { rows, rests: [] } } as never);
+  const { World } = around([company, person]);
+  render(
+    <World>
+      <Block
+        block={{ id: 'details', type: 'fields', title: 'Fields' }}
+        kind={company}
+        row={{ id: 'c1', interests: ['Walking'] }}
+        isAlone={false}
+      />
+    </World>,
+  );
+  expect(await screen.findByText('Sailing')).toBeVisible();
+  expect(screen.getByText('Alex')).toBeVisible();
+  expect(screen.getByText('Walking')).toBeVisible();
+  expect(screen.queryByText('Sam')).toBeNull();
+});

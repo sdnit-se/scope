@@ -5,8 +5,7 @@ namespace prose
 
 /// `base` is what both began from. Lines of mine keep their numbers.
 pub fn merged(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> {
-    let most: u64 = 0
-    for l in mine { most = std.num.max(most, l.id); for a in l.within { most = std.num.max(most, a.id) } }
+    let most = last_id(mine)
     let others = theirs.clone()
     for l in mut others { l.id += most; for a in mut l.within { a.id += most } }
     let (in_mine, in_theirs) = (lines_paired(base, mine), lines_paired(base, others))
@@ -62,11 +61,12 @@ pub fn merged(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> 
         y = end + 1
         if n == mine.len() { break }
         out.push(if (if was_mine[n].is_some() { was_mine[n] } else { was_theirs[end] }) is .Some(at) { line_of_both(base[at], mine[n], others[end]) } else { Line { runs: words_of_both([], mine[n].runs, others[end].runs), ..mine[n].clone() } })
+        // Where one of them has a file that is there, it is there for both.
+        if held_number(others[end].set, "sent") == 0 { let last = out.len() - 1; let _ = sent_with(mut out[last]) }
     }
     // What the server asks of a text holds for this one too, and each may have thrown away what the other left.
-    let w = Writing { lines: out, next: 1 }
-    for l in w.lines { w.next = std.num.max(w.next, l.id + 1); for a in l.within { w.next = std.num.max(w.next, a.id + 1) } }
-    w.next = std.num.max(w.next, most + 1)
+    let next = std.num.max(last_id(out), most) + 1
+    let w = Writing { lines: out, next }
     w.parts_what_is_apart()
     if w.lines.is_empty() { w.lines.push(Line { id: if mine.is_empty() { w.fresh() } else { mine[0].id } }) }
     w.mends_lines()
@@ -76,8 +76,7 @@ pub fn merged(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> 
 pub fn merged_alike(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> { if document(mine) <= document(theirs) { merged(base, mine, theirs) } else { as_mine(merged(base, theirs, mine), mine) } }
 /// Another text by the numbers of mine, so that a caret in one of its lines stays there, and by new ones that follow those where mine has none.
 pub fn as_mine(lines: Vec<Line>, mine: Vec<Line>) -> Vec<Line> {
-    let (now, next, there): (Vec<Line>, u64, Vec<Option<u64>>) = (lines.clone(), 0, lines_paired(mine, lines))
-    for l in mine { next = std.num.max(next, l.id); for a in l.within { next = std.num.max(next, a.id) } }
+    let (now, next, there) = (lines.clone(), last_id(mine), lines_paired(mine, lines))
     let (known, ids) = (was_paired(there, now.len()), named_after(mine, now, there))
     for k in 0..now.len() {
         if known[k] is .Some(i) { now[k].id = mine[i].id } else { next += 1; now[k].id = next }
@@ -100,13 +99,10 @@ fn all_said(lines: Vec<Line>) -> str { std.text.join([text_of(l.runs) for l in l
 
 /// Which line of `now` each of `old` has become, in their order: the same, or else one that has much of it.
 fn lines_paired(old: Vec<Line>, now: Vec<Line>) -> Vec<Option<u64>> {
-    let out: Vec<Option<u64>> = [Option<u64>.None for _ in old]
     let (a, b) = ([line_said(l) for l in old], [line_said(l) for l in now])
-    let (front, back): (u64, u64) = (0, 0)
-    while front < a.len() && front < b.len() && a[front] == b[front] { out[front] = .Some(front); front += 1 }
-    while back < a.len() - front && back < b.len() - front && a[a.len() - 1 - back] == b[b.len() - 1 - back] { back += 1; out[a.len() - back] = .Some(b.len() - back) }
+    let (out, front, back) = from_both_ends(a, b)
     let (rows, others) = (a.len() - front - back, b.len() - front - back)
-    if rows * others > MOST { let same = alike(a, b); for i in 0..same.len() { if same[i] is .Some(at) { out[at] = .Some(i) } }; return out }
+    if rows * others > MOST { return was_paired(alike(a, b), a.len()) }
     // All between is weighed as a whole: an empty line far down is not the one far up when there is more that belongs together.
     let some: Vec<Option<u64>> = [Option<u64>.None for _ in 0..rows]
     pairs(mut some, rows, others, { i, k => if a[front + i] == b[front + k] && !old[front + i].runs.is_empty() { 120 } else { nearness(old[front + i], now[front + k]) } })
@@ -135,7 +131,7 @@ fn pairs(mut out: Vec<Option<u64>>, rows: u64, others: u64, near: (u64, u64) -> 
 /// How much of one line is in another, from 1 to 100, or 0 when they are two lines.
 fn nearness(a: Line, b: Line) -> u64 {
     if has_letters(a.is) != has_letters(b.is) { return 0 }
-    if !has_letters(a.is) { return if a.is == b.is && a.set == b.set { 100 } else { 0 } }
+    if !has_letters(a.is) { return if is_same_thing(a, b) { 100 } else { 0 } }
     let (one, two) = (text_of(a.runs), text_of(b.runs))
     if one == two { return if one.is_empty() { 1 } else { 100 } }
     if one.is_empty() || two.is_empty() { return 0 }
@@ -147,6 +143,8 @@ fn nearness(a: Line, b: Line) -> u64 {
     let much = std.num.min(100, std.num.max(kept, words))
     if much >= 50 { much } else { 0 }
 }
+/// Whether two lines without letters show the same. A picture is itself, however wide it is and whether or not one of them still notes that it is on its way.
+fn is_same_thing(a: Line, b: Line) -> bool { let of = if a.is == "image" { "src" } else { "url" }; a.is == b.is && (a.set == b.set || a.is is "image" | "file" && held_text(a.set, of) == held_text(b.set, of)) }
 /// A line that both still have.
 fn line_of_both(b: Line, m: Line, t: Line) -> Line {
     let out = m.clone()
@@ -180,7 +178,7 @@ fn shares(a: Line, b: Line) -> u64 {
 /// Whether two new lines are one: one has all the words of the other in their order, or half of both has left the same line, as when both have parted that.
 fn is_one_line(moved: Vec<str>, a: Line, b: Line) -> bool {
     let (one, two) = (text_of(a.runs), text_of(b.runs))
-    if !has_letters(a.is) || !has_letters(b.is) { return a.is == b.is && a.set == b.set }
+    if !has_letters(a.is) || !has_letters(b.is) { return is_same_thing(a, b) }
     if one.is_empty() || two.is_empty() { return one == two }
     if one.contains(two) || two.contains(one) { return true }
     let (these, those) = (word_pieces(a.runs), word_pieces(b.runs))
@@ -218,18 +216,11 @@ fn words_in(runs: Vec<Run>) -> Vec<str> { [p.run.text.clone() for p in word_piec
 fn piece_said(p: Piece) -> str { if p.run.thing.is_empty() { p.run.text.clone() } else { p.run.thing.clone() } }
 /// Which of `now` each of `old` is, for as many as can be in their order.
 fn words_paired(old: Vec<Piece>, now: Vec<Piece>) -> Vec<Option<u64>> {
-    let out: Vec<Option<u64>> = [Option<u64>.None for _ in old]
     let (a, b) = ([piece_said(r) for r in old], [piece_said(r) for r in now])
-    let (front, back): (u64, u64) = (0, 0)
-    while front < a.len() && front < b.len() && a[front] == b[front] { out[front] = .Some(front); front += 1 }
-    while back < a.len() - front && back < b.len() - front && a[a.len() - 1 - back] == b[b.len() - 1 - back] { back += 1; out[a.len() - back] = .Some(b.len() - back) }
+    let (out, front, back) = from_both_ends(a, b)
     let (rows, wide) = (a.len() - front - back, b.len() - front - back + 1)
     if rows == 0 || wide == 1 { return out }
-    if rows * wide > 250_000 {
-        let same = alike(a, b)
-        for i in 0..same.len() { if same[i] is .Some(at) { out[at] = .Some(i) } }
-        return out
-    }
+    if rows * wide > 250_000 { return was_paired(alike(a, b), a.len()) }
     // As many as can be, from the end of both.
     let best: Vec<u32> = [0u32 for _ in 0..(rows + 1) * wide]
     for i in 0..rows { let r = rows - 1 - i; for j in 0..wide - 1 {
@@ -317,7 +308,7 @@ fn turned(was: str, now: str) -> Turned {
 /// The text becomes this, and the caret stays where it was, by the letters around it, also when somebody has written before it.
 pub fn Writing.takes(mut w: Writing, now: Vec<Line>) {
     let (from, to) = (carried(w.lines, now, w.marked.from), carried(w.lines, now, w.marked.to))
-    for l in now { w.next = std.num.max(w.next, l.id + 1); for a in l.within { w.next = std.num.max(w.next, a.id + 1) } }
+    w.next = std.num.max(w.next, last_id(now) + 1)
     w.lines = now.clone()
     w.marked = Marked { from, to }
     w.edits += 1

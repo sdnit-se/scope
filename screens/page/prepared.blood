@@ -2,11 +2,16 @@
 /// drawn, and nobody is told that there is such a thing.
 namespace page
 
+/// As the server gives it: lines about a record, each with its sources, the draft of an answer, or what a day begins with, which is counted and not written.
+@derive(std.Json)
+struct Prepared { state: str, revision: str = "", lines: Vec<scope.prepared.Line> = [], draft: str = "", facts: Option<scope.prepared.Facts> = .None, flagged: bool = false }
 /// It is never kept with the state of the page, like the answers themselves: whoever signs in again, or is given a new version, begins with what they may see now.
 pub struct Short {
-    said: web.Learnt<scope.prepared.Proposal> = web.Learnt.none(),
+    said: web.Learnt<Prepared> = web.Learnt.none(),
+    /// What it is about. Another one begins with nothing of the one before.
+    about: str = "",
     /// What stands there for as long as the record is open. What is written anew meanwhile changes nothing under somebody's hands.
-    shown: Option<scope.prepared.Proposal> = .None,
+    shown: Option<Prepared> = .None,
     /// It is asked to be written once each time that the record is opened. What was not there from the beginning takes one row, until somebody wants to see it.
     asked: bool = false, late: bool = false,
     /// Whether there is any of this, which the record before this one knew already.
@@ -14,29 +19,28 @@ pub struct Short {
     /// Whether an answer has come that is of now, since the record was opened.
     knows: bool = false,
     /// The call that said that it is wrong, and what stood there. For as long as that stands nothing else comes in its place, and it comes back when that was refused or is undone.
-    wrong: str = "", was: Option<scope.prepared.Proposal> = .None,
+    wrong: str = "", was: Option<Prepared> = .None,
+    /// The day that it was shown for or not, by its number, when it is what a day begins with.
+    on_day: i64 = 0,
 }
 impl std.Json for Short {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) {
-        let _ = x
-        std.Json.to_json(false, mut out, mut at)
-    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
-        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
-        Short {}
-    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Short {} }
     fn absent() -> Self fails { std.json.Bad } { Short {} }
 }
 /// What is prepared, by what it is about, and what is said of it.
 @derive(std.Json)
-struct Prepares { kind: str, record: scope.Id }
+struct Prepares { kind: str, @std.Json(omit_empty) record: Option<scope.Id> = .None }
+@derive(std.Json)
+struct HasRead { kind: str, revision: str }
 @derive(std.Json)
 struct CalledWrong { kind: str, record: scope.Id, revision: str, undo: bool = false }
 
 pub fn Short.asks(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
-    if !(kind is "company" | "person" | "deal") { s.knows = true; return }
-    let ask = Prepares { kind: kind.clone(), record: id }
+    if !(kind is "company" | "person" | "deal" | "thread") { s.knows = true; return }
+    if s.about != "$id" { s = Short { about: "$id", is_on: s.is_on } }
+    let ask = Prepares { kind: kind.clone(), record: .Some(id) }
     d.asks(mut s.said, "prepared", ask)
     if !s.wrong.is_empty() {
         s.shown = .None
@@ -50,6 +54,8 @@ pub fn Short.asks(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
     let .Some(now) = s.said.now else { return }
     s.knows = true
     s.is_on = now.state != "off"
+    // Nobody answers an earlier message than the last one, and nothing moves by it where an answer lies.
+    if kind == "thread" && s.is_old() { s.shown = .None }
     // Of one that was called wrong the server says that it is empty.
     if now.flagged || now.state is "off" | "empty" { s.shown = .None; return }
     if now.state == "ready" && s.shown.is_none() { s.shown = .Some(now.clone()) }
@@ -69,7 +75,7 @@ pub fn Short.is_wrong(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
     let wrong = CalledWrong { kind: kind.clone(), record: id, revision: it.revision.clone() }
     s.was = .Some(it.clone())
     s.shown = .None
-    d.does("prepared.wrong", wrong, t"Thank you. It is gone.", false, .Some(CalledWrong { undo: true, ..wrong.clone() }))
+    d.does("prepared.wrong", wrong, t"Removed.", false, .Some(CalledWrong { undo: true, ..wrong.clone() }))
     s.wrong = d.flights[d.flights.len() - 1].id.clone()
 }
 
@@ -77,8 +83,10 @@ const SHORT: web.Look = web.look("in-short", [.Stack(.None), .Keep])
 /// As high as three lines, so that little moves when they come with all else.
 const SHORT_PLACE: web.Look = web.look("in-short-place", [.Keep, .LowAtLeast(.DaySheet)])
 const SHORT_TOP: web.Look = web.look("in-short-top", [.Row(.S4), .Keep, .LowAtLeast(.Button)])
+/// At the end of its row, where nothing may reach past.
+const CALLS_WRONG: web.Look = web.look("calls-wrong", [.Hand, .Keep, .LowAtLeast(.Button), .Round(.Small), .Type(.Small), .Ink(.Soft), .Hover([.Ink(.Ink)])])
 const SHORT_ROW: web.Look = web.look("in-short-row", [.Holds, .Row(.None), .Keep])
-const SHORT_LINE: web.Look = web.look("in-short-line", [.Grow, .Row(.S5), .Across(.Start), .LowAtLeast(.Button), .Pad(.S2, .S4), .Beyond(.S4), .Round(.Corner), .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("last", [.LowAtLeast(.Bar)])])
+const SHORT_LINE: web.Look = web.look("in-short-line", [.Grow, .Row(.S5), .Across(.Start), .LowAtLeast(.Button), .Pad(.S2, .None), .Round(.Small), .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("last", [.LowAtLeast(.Bar)])])
 /// How many more there are stands below the day of the last one, where its words never come.
 const SHORT_MORE: web.Look = web.look("in-short-more", [.Over(.Right), .Row(.None), .Across(.End)])
 const SHORT_SAYS: web.Look = web.look("in-short-says", [.Grow, .Shrink, .Lines])
@@ -97,14 +105,14 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
         let lines: Vec<scope.prepared.Line> = if it.shown is .Some(has) { [one.clone() for one in has.lines if !part.plain(one.text).is_empty()] } else { [] }
         let shut = it.late && !opened.now
         v.el("div", SHORT_TOP, []) { v =>
-            v.el("h2", web.PLAIN, []) { v => v.say(t"In short") }
-            v.el("span", part.QUIET, []) { v => v.say(t"Machine-written") }
+            v.says("h2", web.PLAIN, t"In short")
+            v.says("span", part.QUIET, t"Machine-written")
             v.leaf("span", part.GAP, [])
-            if lines.is_empty() { v.el("span", part.QUIET, [.Role("status")]) { v => if state == "missing" { v.say(t"Being written ...") } else { v.say(t"Nothing was written") } } }
+            if lines.is_empty() { v.el("span", part.QUIET, [.Role("status")]) { v => if state == "missing" { v.say(t"Being written ...") } else { v.say(t"No summary") } } }
             else if shut { let n = lines.len(); part.button(mut v, t"Show $n [line|lines]", opened.set(true), kind: .Bare) }
             // What the server no longer has cannot be called wrong there.
-            else if it.is_old() { if state == "ready" { part.button(mut v, t"Show newer lines", one(.Newer), kind: .Bare) } else { v.el("span", part.QUIET, []) { v => v.say(t"Something has been said since") } } }
-            else { v.el("button", MET, [.Attr("type", "button"), .Press(one(.IsWrong))]) { v => v.say(t"This is wrong") } }
+            else if it.is_old() { if state == "ready" { part.button(mut v, t"Show newer lines", one(.Newer), kind: .Bare) } else { v.says("span", part.QUIET, t"Out of date") } }
+            else { v.el("button", CALLS_WRONG, [.Attr("type", "button"), .Press(one(.IsWrong))]) { v => v.say(t"This is wrong") } }
         }
         if shut { return }
         // Where there is little room the writer would come too far down.
@@ -115,7 +123,7 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
                 let what = "short $i"
                 let open = v.open == what
                 v.el("button", SHORT_LINE, [.Attr("type", "button"), .IsIf("on", open), .IsIf("last", i == few - 1 && few < lines.len()), .Aria("haspopup", "dialog"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(what) })]) { v =>
-                    v.el("span", SHORT_SAYS, []) { v => v.text(without_signs(part.plain(line.text))) }
+                    v.texts("span", SHORT_SAYS, without_signs(part.plain(line.text)))
                     if line.sources.len() > 0 { v.el("span", SHORT_FROM, []) { v =>
                         part.sign(mut v, sign_of_source(line.sources[0]))
                         if web.moment(line.sources[0].at) is .Some(when) { let (day, _) = v.tongue.clock(when); v.say(t"$day") }
@@ -128,6 +136,91 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
         }
     }
 }
+/// What has come since somebody was here last, over what waits: how many, each with the list that it was counted from. Only what is there from the beginning is shown, and it is gone when it was read.
+fn the_day(mut v: web.View, it: Short) {
+    let .Some(has) = it.shown else { return }
+    let .Some(f) = has.facts else { return }
+    let lists = f.lists ?? scope.prepared.Lists {}
+    v.el("section", SUGGESTED, [.Key("day"), .Label(t"Since you were here")]) { v =>
+        v.el("div", SHORT_TOP, []) { v =>
+            v.el("h2", part.STRONG, []) { v => if web.moment(f.since) is .Some(when) { v.say(t"Since $when") } else { v.say(t"Since you were here") } }
+            v.leaf("span", part.GAP, [])
+            part.button(mut v, t"Mark as read", web.say(TodaySaid.ReadDay), kind: .Bare)
+        }
+        v.el("div", COUNTS, []) { v =>
+            day_count(mut v, f.changed, t"${f.changed} [customer|customers] in touch", lists.changed)
+            day_count(mut v, f.waiting, t"${f.waiting} to answer", lists.waiting)
+            day_count(mut v, f.late, t"${f.late} late", lists.late)
+        }
+    }
+}
+const COUNTS: web.Look = web.look("day-counts", [.Row(.S4), .Wrap, .LowAtLeast(.Button)])
+fn day_count(mut v: web.View, n: u64, says: web.Words, list: Option<scope.Find>) {
+    if n == 0 { return }
+    if list is .Some(it) && it.fits is .Some(fits) {
+        let tests: Vec<scope.Where> = if fits.all is .Some(all) { all.clone() } else { [fits.clone()] }
+        v.el("a", part.BUTTON, [.Is("edged"), .To("${part.list_of(it.kind)}&only=${web.encoded(std.json.encode(tests))}")]) { v => v.say(says) }
+    } else { v.says("span", part.QUIET, says) }
+}
+/// The numbers come with every answer, and nothing here waits for words of a model. It stands over what somebody works with, so it is there when that is first drawn, by an answer that is known then, or not at all.
+/// From then on it keeps its place until it is read, also when the last number is gone.
+pub fn Short.asks_day(mut s: Short, is_drawn: bool, mut d: web.Data) {
+    d.asks(mut s.said, "prepared", Prepares { kind: "day" })
+    let today = (d.now / 1_000 + d.ahead) / 86_400
+    // Whoever is back here before the server has heard that it was read does not meet it again.
+    let is_open = s.said.now is .Some(now) && !(now.state is "off" | "empty") && now.facts.is_some() && d.kept("read day") != "$today"
+    let is_ready = is_open && s.said.now is .Some(now) && now.facts is .Some(f) && f.changed + f.waiting + f.late > 0
+    // What came on an earlier day says nothing of this one. The list is of then too, and is drawn anew with what comes now.
+    let is_of_today = (d.came_at(s.said) / 1_000 + d.ahead) / 86_400 == today
+    if s.on_day == 0 && s.said.now.is_some() && !is_of_today { s.on_day = 1 }
+    if s.on_day == 0 {
+        if s.said.now.is_none() && !is_drawn { return }
+        s.on_day = today
+        if is_ready { s.shown = s.said.now.clone() }
+        return
+    }
+    // Whoever has left the page open overnight begins the next day with that one.
+    if s.on_day != today {
+        s.shown = .None
+        // The first answer of the day settles it, also one of nothing: what comes later pushes nothing down.
+        if is_of_today && d.is_so(s.said) && s.said.now.is_some() { s.on_day = today; if is_ready { s.shown = s.said.now.clone() } }
+    } else if s.shown.is_some() && s.said.now is .Some(now) && d.is_so(s.said) {
+        // It may have begun with what was known a while ago. The numbers are those of now, in the same place.
+        if is_open { s.shown = s.said.now.clone() } else if now.state is "off" | "empty" { s.shown = .None }
+    }
+}
+/// It was read for the day, and is gone on every device.
+fn Short.reads(mut s: Short, mut d: web.Data) {
+    let revision: str = if s.shown is .Some(it) { it.revision.clone() } else { return }
+    s.shown = .None
+    d.keep("read day", "${(d.now / 1_000 + d.ahead) / 86_400}")
+    let _ = d.sends_own([scope.Step { name: "prepared.read", input: std.json.encode(HasRead { kind: "day", revision }) }])
+}
+
+/// An answer to a conversation, below the place where one is written, so that it never moves that. It becomes somebody's own by a press, and is read and sent like all that they write.
+fn suggested(mut v: web.View, it: Short, draft: web.Own<LetterDraft>, begins: Option<LetterDraft>, wrong: web.Act) {
+    let .Some(has) = it.shown else { return }
+    let .Some(as_typed) = begins else { return }
+    let (used, seen) = (v.own("used ${has.revision}", false), v.own("seen ${has.revision}", false))
+    if has.draft.is_empty() || used.now { return }
+    let begun = !draft.now.text.is_empty()
+    let text = if begun { "${draft.now.text}\n\n${has.draft}" } else { has.draft.clone() }
+    let takes = draft.set(LetterDraft { text, ..as_typed.clone() }).and(used.set(true)).and(web.focus("write"))
+    v.el("section", SUGGESTED, [.Key("suggested"), .Label(t"Suggested answer")]) { v =>
+        v.el("div", SHORT_TOP, []) { v =>
+            v.says("h3", part.STRONG, t"Suggested answer")
+            v.says("span", part.QUIET, t"Machine-written")
+            v.leaf("span", part.GAP, [])
+            // Beside what somebody has begun it is only there to be looked at.
+            if begun && !seen.now { part.button(mut v, t"Show it", seen.set(true), kind: .Bare) } else { v.el("button", MET, [.Attr("type", "button"), .Press(wrong.clone())]) { v => v.say(t"This is wrong") } }
+        }
+        if begun && !seen.now { return }
+        v.texts("p", part.PROSE, has.draft)
+        v.el("div", web.PLAIN, []) { v => part.button(mut v, if begun { t"Add below mine" } else { t"Use this" }, takes) }
+    }
+}
+const SUGGESTED: web.Look = web.look("suggested", [.Stack(.S3), .Keep, .Back(.Point), .Round(.Large), .Pad(.S4, .S5)])
+
 fn sign_of_source(c: scope.prepared.Citation) -> part.Sign { if c.kind == "note" { if c.sort == .Some("email") { .Mail } else { sign_of_sort(web.or_empty(c.sort)) } } else if c.kind == "task" { .Tasks } else { .Mail } }
 
 @derive(std.Json)
@@ -142,24 +235,24 @@ fn comes_from(mut v: web.View, s: Open, w: Way, c: scope.prepared.Citation) {
     v.el("div", SOURCE, [.Key("${c.id}")]) { v =>
         let wants: Vec<str> = if c.kind == "message" { ["subject", "body", "sender_name"] } else { ["title", "body", "made_by"] }
         let fields = [one.clone() for one in wants if part.field_of(v, c.kind, one).is_some()]
-        let (waits_, found) = v.looks<scope.Find, Sources_>("find", scope.Find { kind: c.kind.clone(), fields: .Some(fields), limit: .Some(1), fits: .Some(web.is("id", c.id)) })
+        let (waits_, found) = v.looks<scope.Find, Sources_>("find", scope.Find { fields: .Some(fields), ..web.only(c.kind, c.id) })
         let it: Source_ = if found is .Some(all) && !all.rows.is_empty() { all.rows[0].clone() } else { Source_ {} }
         v.el("div", SHORT_TOP, []) { v =>
             let who = if it.sender_name is .Some(name) { name.clone() } else { web.name_of(it.made_by) }
-            if !who.is_empty() { v.el("span", part.STRONG, []) { v => v.text(who) } }
+            if !who.is_empty() { v.texts("span", part.STRONG, who) }
             part.sign(mut v, sign_of_source(c))
-            v.el("span", part.QUIET, []) { v => v.say(if c.kind == "task" { t"Task" } else if c.kind == "message" || c.sort == .Some("email") { t"Email" } else if c.sort == .Some("call") { t"Call" } else if c.sort == .Some("meeting") { t"Meeting" } else { t"Note" }) }
+            v.says("span", part.QUIET, if c.kind == "task" { t"Task" } else if c.kind == "message" || c.sort == .Some("email") { t"Email" } else if c.sort == .Some("call") { t"Call" } else if c.sort == .Some("meeting") { t"Meeting" } else { t"Note" })
             v.leaf("span", part.GAP, [])
-            if web.moment(c.at) is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
+            if web.moment(c.at) is .Some(when) { v.says("time", part.QUIET, t"$when") }
         }
         let (before, quote, after) = said_around(web.or_empty(it.body), c.quote)
         v.el("p", part.PROSE, []) { v =>
             if !waits_ { v.text(before) }
-            v.el("mark", web.PLAIN, []) { v => v.text(quote) }
+            v.texts("mark", web.PLAIN, quote)
             if !waits_ { v.text(after) }
         }
         if c.kind == "note" && w.told.is_empty() && s.is_drawn(w.id, c.id) {
-            v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Show it in the history", web.shuts().and(web.focus("note ${c.id}")), kind: .Bare) }
+            v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Show in history", web.shuts().and(web.focus("note ${c.id}")), kind: .Bare) }
         } else { v.el("a", part.STRONG, [.To(part.address_of(c.kind, "${c.id}"))]) { v => v.say(t"Open") } }
     }
 }

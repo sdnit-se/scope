@@ -4,10 +4,10 @@ namespace web
 
 /// What is written and drawn: `Soft` and `Faint` say less, `ActInk` is what one can do, `Late` is late or wrong, and `Same` is as it is around it.
 @derive(Copy, Eq)
-pub enum Ink { Ink, Soft, Faint, ActInk, OnAct, Late, ThemInk, UsInk, MessageInk, MessageAct, White, Same }
-/// What lies behind, from the furthest back to the nearest, and what happens to a thing: pointed at, pressed, chosen. `Them` and `Us` are the two that meet, and `Act` is where they do.
+pub enum Ink { Ink, Soft, Faint, ActInk, OnAct, Late, ThemInk, UsInk, MessageInk, MessageAct, OnTile, Same }
+/// What lies behind, from the furthest back, which is `Outside` the page, to the nearest, and what happens to a thing: pointed at, pressed, chosen. `Them` and `Us` are the two that meet, and `Act` is where they do.
 @derive(Copy, Eq)
-pub enum Back { None, Ground, Well, Sheet, Near, Point, Press, Chosen, Edge, EdgeSeen, Them, ThemGround, Us, UsGround, Act, ActPoint, ActPress, White, Message, Mark, Tile1, Tile2, Tile3, Tile4, Tile5 }
+pub enum Back { None, Outside, Ground, Well, Sheet, Near, Point, Press, Chosen, Edge, EdgeSeen, Them, ThemGround, Us, UsGround, Act, ActPoint, ActPress, White, Message, Mark, Tile1, Tile2, Tile3, Tile4, Tile5 }
 @derive(Copy, Eq)
 pub enum Line { None, Line, Edge, EdgeSeen, ActInk, Late, Us }
 /// 2, 4, 6, 8, 12, 20 and 32 pixels: from hair's breadth to a pause. `Line` is where the words of a list begin, so that what stands over one begins there too.
@@ -17,12 +17,12 @@ pub enum Space { None, S1, S2, S3, S4, S5, S6, S7, Line }
 @derive(Copy, Eq)
 pub enum Type { Tiny, Small, Text, Read, Large }
 @derive(Copy, Eq)
-pub enum Weight { Plain, Firm, Strong }
+pub enum Weight { Plain, Firm, Strong, Loud }
 @derive(Copy, Eq)
-pub enum Round { None, Small, Corner, Large, Full, TopLeft }
+pub enum Round { None, Small, Corner, Large, Full, TopLeft, Tile }
 /// Heights, things that are square, and widths.
 @derive(Copy, Eq)
-pub enum Size { DaySheet, Tab, Button, Field, Row, Catch, Bar, Place, Bars, Chart, Dot, Sign, SignPlace, Who, WhoLarge, LogoLarge, MonthSide, Rail, Side, Settings, Waits, Panel, Beside, Menu, Offers, Dialog, Reading, Paper, InScreen, Name, Column, Half, Whole, Hug, Fit, Screen }
+pub enum Size { DaySheet, Tab, Button, Field, Row, Catch, Bar, Place, Bars, Chart, Dot, Sign, SignPlace, Who, WhoLarge, LogoLarge, MonthSide, Rail, Side, Settings, SettingLabel, Waits, Panel, Beside, Menu, Offers, Dialog, Reading, Paper, InScreen, Name, Column, Half, Whole, Hug, Fit, Screen }
 @derive(Copy, Eq)
 pub enum Side { Top, Right, Bottom, Left, All }
 @derive(Copy, Eq)
@@ -43,7 +43,7 @@ pub enum Rule {
     /// Where the children stand along the way they go, and across it.
     Along(Along), Across(Along),
     /// Takes what is left, may get smaller than its words, keeps its size, is as wide as its words where there is room and else narrower, goes on in a new line, or stands at the far end.
-    Grow, Shrink, Keep, GivesWay, Wrap, Away,
+    Grow, Shrink, Keep, Wrap, Away,
     /// Goes on in a line above, as what one does with a thing stands over its name where there is no room beside it.
     WrapUp,
     /// Above and below, and to the sides.
@@ -70,6 +70,12 @@ pub enum Rule {
     Ring(Line),
     /// Lies on what is behind it, floats over it, has a line around it, or nothing of these.
     Lift, Float, Rim, Flat,
+    /// Has light on its upper edge, as what is filled and pressed has. And gives a little when it is.
+    Shine, Gives,
+    /// Stands on the burgundy that is around the page, by day as by night. And what lies over that, and is as the page is.
+    Night, AsPage,
+    /// A small mark in the middle of its left side, where a hand takes hold.
+    Grip,
     Round(Round),
     /// The tight foot of a bubble: ours to the right, theirs to the left.
     Tail(Side),
@@ -152,7 +158,7 @@ priv fn written(mut out: str, whose: str, rules: [Rule]) {
 
 priv fn shadow(rule: Rule) -> str {
     match rule {
-        .Edge(.All, line) => "inset 0 0 0 1px ${line.css()}", .Ring(line) => "inset 0 0 0 2px ${line.css()}", .Lift => "var(--lift)", .Float => "var(--float)", .Rim => "0 0 0 1px var(--line)", .Flat => "0 0 #0000",
+        .Edge(.All, line) => "inset 0 0 0 1px ${line.css()}", .Ring(line) => "inset 0 0 0 2px ${line.css()}", .Lift => "var(--lift)", .Shine => "var(--shine)", .Float => "var(--float)", .Rim => "0 0 0 1px var(--line)", .Flat => "0 0 #0000",
         _ => "",
     }
 }
@@ -190,6 +196,7 @@ priv fn nested(mut out: str, whose: str, rule: Rule) {
         .Cell => out.push("$whose[data-is~=writes]{overflow:visible;z-index:1}\n"),
         .Catch => out.push(":where($whose){position:relative}@media(any-pointer:coarse){$whose::after{content:\"\";position:absolute;inset:min(0px,calc((100% - var(--catch))/2)) calc(var(--space-1)*-1)}}\n"),
         .WhenNear => out.push("$whose{opacity:0}@media(hover:none) and (any-pointer:coarse){$whose{visibility:hidden}}:is(:hover,:focus-within)>$whose,$whose:is(:focus-within,[data-is~=open],[data-as~=hover] *,[data-as~=focus] *){opacity:1}\n"),
+        .Gives => out.push("@media(prefers-reduced-motion:no-preference){$whose{transition:scale .09s ease-out,background-color .09s ease-out}$whose:active{scale:.97}}\n"),
         .BehindPanel => out.push("$whose:has(>aside)>:not(aside){visibility:hidden}\n"),
         _ => (),
     }
@@ -209,7 +216,6 @@ priv fn said(rule: Rule) -> str {
         .Grow => "flex:1 1 0;min-width:0;min-height:0;",
         .Shrink => "min-width:0;",
         .Keep => "flex:none;",
-        .GivesWay => "flex:0 1 auto;min-width:0;",
         .Wrap => "flex-wrap:wrap;",
         .WrapUp => "flex-wrap:wrap-reverse;",
         .Away => "margin-inline-start:auto;",
@@ -236,10 +242,10 @@ priv fn said(rule: Rule) -> str {
         .Edge(side, line) => if side == .All { "" } else { "border${side.css()}:1px solid ${line.css()};" },
         .Under => "background:linear-gradient(var(--line),var(--line)) var(--space-4) 100%/calc(100% - 2*var(--space-4)) 1px no-repeat;",
         .Ring(_) => "outline:0;",
-        .Round(round) => "border-radius:${round.css()};",
+        .Round(round) => "border-radius:${round.css()};corner-shape:${if round == .Full { "round" } else { "squircle" }};",
         .Tail(side) => if side == .Left { "border-bottom-left-radius:var(--tail);" } else { "border-bottom-right-radius:var(--tail);" },
         .Type(size) => { let name = match size { .Tiny => "tiny", .Small => "small", .Text => "text", .Read => "read", .Large => "large" }; "font-size:var(--$name);line-height:var(--$name-line);" },
-        .Weight(much) => "font-weight:${match much { .Plain => "var(--plain)", .Firm => "var(--firm)", .Strong => "var(--strong)" }};",
+        .Weight(much) => "font-weight:${match much { .Plain => "var(--plain)", .Firm => "var(--firm)", .Strong => "var(--strong)", .Loud => "var(--loud)" }};",
         .Close => "letter-spacing:var(--closer);",
         // Clipped, which is quicker than hidden: that would make something that can be scrolled of each.
         .OneLine => "white-space:nowrap;overflow:clip;text-overflow:ellipsis;min-width:0;",
@@ -277,6 +283,9 @@ priv fn said(rule: Rule) -> str {
         .NoMarking => "user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;",
         .Through => "pointer-events:none;",
         .Solid => "pointer-events:auto;",
+        .Night => "color-scheme:dark;",
+        .AsPage => "color-scheme:var(--scheme);",
+        .Grip => "background:linear-gradient(var(--edge-seen),var(--edge-seen)) 3px 50%/3px 28px no-repeat;",
         .Faded => "opacity:.5;",
         .Fits => "object-fit:contain;background:#fff;",
         .Covers => "object-fit:cover;",
@@ -293,54 +302,53 @@ pub fn Space.css(s: Space) -> str { match s { .None => "0", .S1 => "var(--space-
 pub fn Size.css(s: Size) -> str {
     match s {
         .DaySheet => "var(--day-sheet)", .Tab => "var(--tab)", .Button => "var(--button)", .Field => "var(--field)", .Row => "var(--row)", .Catch => "var(--catch)", .Bar => "var(--bar)", .Place => "var(--place)", .Bars => "var(--bars)", .Chart => "var(--chart)", .Dot => "var(--dot)", .Sign => "var(--sign)",
-        .SignPlace => "var(--sign-place)", .Who => "var(--who)", .WhoLarge => "var(--who-large)", .LogoLarge => "var(--logo-large)", .MonthSide => "var(--month-side)", .Rail => "var(--rail)", .Side => "var(--side)", .Settings => "var(--settings)", .Waits => "var(--waits)", .Panel => "var(--panel)", .Half => "var(--half)", .Screen => "100dvh", .Beside => "var(--beside)", .Menu => "var(--menu)",
-        .Offers => "min(460px,60dvh)", .Dialog => "var(--dialog)", .Reading => "var(--reading)", .Paper => "calc(100dvh - 160px)", .InScreen => "calc(100dvh - 8px)", .Name => "var(--name)", .Column => "var(--column)", .Whole => "100%", .Hug => "max-content", .Fit => "fit-content",
+        .SignPlace => "var(--sign-place)", .Who => "var(--who)", .WhoLarge => "var(--who-large)", .LogoLarge => "var(--logo-large)", .MonthSide => "var(--month-side)", .Rail => "var(--rail)", .Side => "var(--side)", .Settings => "var(--settings)", .SettingLabel => "calc(200px*var(--scale))", .Waits => "var(--waits)", .Panel => "var(--panel)", .Half => "var(--half)", .Screen => "var(--high)", .Beside => "var(--beside)", .Menu => "var(--menu)",
+        .Offers => "min(460px,calc(var(--high)*.6))", .Dialog => "var(--dialog)", .Reading => "var(--reading)", .Paper => "calc(var(--high) - 160px)", .InScreen => "calc(var(--high) - 8px)", .Name => "var(--name)", .Column => "var(--column)", .Whole => "100%", .Hug => "max-content", .Fit => "fit-content",
     }
 }
-priv fn Round.css(r: Round) -> str { match r { .None => "0", .Small => "var(--corner-small)", .Corner => "var(--corner)", .Large => "var(--corner-large)", .Full => "999px", .TopLeft => "var(--corner-large) 0 0 0" } }
+priv fn Round.css(r: Round) -> str { match r { .None => "0", .Small => "var(--corner-small)", .Corner => "var(--corner)", .Large => "var(--corner-large)", .Full => "999px", .Tile => "var(--corner-tile)", .TopLeft => "var(--corner-large) 0 0 0" } }
 priv fn Side.css(s: Side) -> str { match s { .Top => "-top", .Right => "-right", .Bottom => "-bottom", .Left => "-left", .All => "" } }
 priv fn Along.css(a: Along) -> str { match a { .Start => "flex-start", .Middle => "center", .End => "flex-end", .Between => "space-between", .Stretch => "stretch", .Baseline => "baseline" } }
 priv fn Ink.css(i: Ink) -> str {
-    match i { .Ink => "var(--ink)", .Soft => "var(--soft)", .Faint => "var(--faint)", .ActInk => "var(--act-ink)", .OnAct => "var(--on-act)", .Late => "var(--late)", .ThemInk => "var(--them-ink)", .UsInk => "var(--us-ink)", .MessageInk => "var(--message-ink)", .MessageAct => "var(--message-act)", .White => "var(--on-act)", .Same => "inherit" }
+    match i { .Ink => "var(--ink)", .Soft => "var(--soft)", .Faint => "var(--faint)", .ActInk => "var(--act-ink)", .OnAct => "var(--on-act)", .Late => "var(--late)", .ThemInk => "var(--them-ink)", .UsInk => "var(--us-ink)", .MessageInk => "var(--message-ink)", .MessageAct => "var(--message-act)", .OnTile => "var(--on-tile)", .Same => "inherit" }
 }
 priv fn Line.css(l: Line) -> str { match l { .None => "transparent", .Line => "var(--line)", .Edge => "var(--edge)", .EdgeSeen => "var(--edge-seen)", .ActInk => "var(--act-ink)", .Late => "var(--late)", .Us => "var(--us)" } }
 priv fn Back.css(b: Back) -> str {
     match b {
-        .None => "none", .Ground => "var(--ground)", .Well => "var(--well)", .Sheet => "var(--sheet)", .Near => "var(--near)", .Point => "var(--point)", .Press => "var(--press)", .Chosen => "var(--chosen)", .Edge => "var(--edge)", .EdgeSeen => "var(--edge-seen)", .Them => "var(--them)",
+        .None => "none", .Outside => "var(--outside)", .Ground => "var(--ground)", .Well => "var(--well)", .Sheet => "var(--sheet)", .Near => "var(--near)", .Point => "var(--point)", .Press => "var(--press)", .Chosen => "var(--chosen)", .Edge => "var(--edge)", .EdgeSeen => "var(--edge-seen)", .Them => "var(--them)",
         .ThemGround => "var(--them-ground)", .Us => "var(--us)", .UsGround => "var(--us-ground)", .Act => "var(--act)", .ActPoint => "var(--act-point)", .ActPress => "var(--act-press)", .White => "var(--on-act)", .Message => "var(--message)", .Mark => "var(--mark-ground)",
-        .Tile1 => "#2f6178", .Tile2 => "#7e3f5b", .Tile3 => "#28604f", .Tile4 => "#50527e", .Tile5 => "#6e5533",
+        .Tile1 => "var(--tile-1)", .Tile2 => "var(--tile-2)", .Tile3 => "var(--tile-3)", .Tile4 => "var(--tile-4)", .Tile5 => "var(--tile-5)",
     }
 }
 
 /// What the names above stand for, by day and by night, and the little that a browser has to unlearn. It is given out once.
 pub const GROUND: str = """
-    :root{color-scheme:light dark;--scale:1;--tiny:calc(10px*var(--scale));--tiny-line:calc(12px*var(--scale));--small:calc(12px*var(--scale));--small-line:calc(16px*var(--scale));--text:calc(14px*var(--scale));--text-line:calc(20px*var(--scale));--read:calc(16px*var(--scale));--read-line:calc(24px*var(--scale));--large:calc(21px*var(--scale));--large-line:calc(28px*var(--scale));--plain:430;--firm:540;--strong:620;--closer:-.012em;
+    :root{--scheme:light dark;color-scheme:var(--scheme);--high:100dvh;--scale:1;--tiny:calc(11px*var(--scale));--tiny-line:calc(12px*var(--scale));--small:calc(12px*var(--scale));--small-line:calc(16px*var(--scale));--text:calc(14px*var(--scale));--text-line:calc(20px*var(--scale));--read:calc(16px*var(--scale));--read-line:calc(24px*var(--scale));--large:calc(20px*var(--scale));--large-line:calc(26px*var(--scale));--plain:400;--firm:500;--strong:600;--loud:700;--closer:0em;
     --space-1:calc(2px*var(--scale));--space-2:calc(4px*var(--scale));--space-3:calc(6px*var(--scale));--space-4:calc(8px*var(--scale));--space-5:calc(12px*var(--scale));--space-6:calc(20px*var(--scale));--space-7:calc(32px*var(--scale));
     --tab:calc(26px*var(--scale));--button:calc(28px*var(--scale));--field:calc(32px*var(--scale));--row:round(36px*var(--scale),1px);--catch:calc(40px*var(--scale));--bar:calc(52px*var(--scale));--place:calc(46px*var(--scale));--bars:calc(16px*var(--scale));--chart:calc(64px*var(--scale));--day-sheet:calc(112px*var(--scale));--dot:calc(6px*var(--scale));--sign:calc(16px*var(--scale));--sign-place:calc(20px*var(--scale));--who:calc(24px*var(--scale));--who-large:calc(36px*var(--scale));--logo-large:calc(44px*var(--scale));--month-side:calc(32px*var(--scale));
-    --rail:calc(76px*var(--scale));--side:calc(224px*var(--scale));--settings:calc(184px*var(--scale));--waits:calc(340px*var(--scale));--panel:calc(420px*var(--scale));--half:calc(24px*var(--scale));--beside:calc(296px*var(--scale));--menu:calc(232px*var(--scale));--dialog:calc(640px*var(--scale));--reading:calc(720px*var(--scale));--name:calc(150px*var(--scale));--column:calc(112px*var(--scale));--corner-small:calc(4px*var(--scale));--corner:calc(8px*var(--scale));--corner-large:calc(14px*var(--scale));--tail:calc(2px*var(--scale));
-    --ground:light-dark(#eff1f8,#0e1013);--well:light-dark(#eef0f7,#0f1114);--sheet:light-dark(#fff,#18191d);--near:light-dark(#fff,#25272d);--point:light-dark(#f2f4fa,#22242a);--press:light-dark(#e1e5f0,#30333b);--chosen:light-dark(#e9ebff,#282a52);
-    --line:light-dark(#e6e8f0,#2a2c32);--edge:light-dark(#d0d4e1,#3d4049);--edge-seen:light-dark(#7b8092,#7a7f8d);--ink:light-dark(#18191d,#f3f4f6);--soft:light-dark(#4b4f56,#b6b8be);--faint:light-dark(#5f636c,#999da6);
-    --them:light-dark(#1a8bd0,#65c8ff);--them-ground:light-dark(#93d2fb,#1f6187);--them-ink:light-dark(#052b42,#edf8ff);--us:light-dark(#6f66f1,#8f88ff);--us-ground:light-dark(#efedff,#2f2c5c);--us-ink:light-dark(#3f38a3,#d3d0ff);
-    --act:light-dark(#4549e8,#565af2);--act-point:light-dark(#383cd6,#6064f3);--act-press:light-dark(#2c30b8,#484ce0);--act-ink:light-dark(#4045dd,#b2b5ff);--on-act:#fff;--late:light-dark(#a24400,#ffa569);
-    --message:light-dark(#23252a,#f3f4f6);--message-ink:light-dark(#fff,#18191d);--message-act:light-dark(#b9bcff,#4045dd);--mark-ground:light-dark(#d5efff,#17455f);
-    --lift:0 1px 2px light-dark(#1a1f4d14,#00000066);--float:0 0 0 1px light-dark(#1a1f4d1a,#3d4049),0 12px 32px light-dark(#1a1f4d2b,#000000aa)}
+    --rail:calc(56px*var(--scale));--side:calc(224px*var(--scale));--settings:calc(184px*var(--scale));--waits:calc(344px*var(--scale));--panel:calc(424px*var(--scale));--half:calc(24px*var(--scale));--beside:calc(296px*var(--scale));--menu:calc(232px*var(--scale));--dialog:calc(640px*var(--scale));--reading:calc(720px*var(--scale));--name:calc(150px*var(--scale));--column:calc(112px*var(--scale));--corner-small:calc(4px*var(--scale));--corner:calc(8px*var(--scale));--corner-large:calc(14px*var(--scale));--tail:calc(2px*var(--scale));
+    --outside:light-dark(#f6f8fa,#02050a);--ground:light-dark(#f6f8fa,#02050a);--well:light-dark(#f6f8fa,#141a22);--sheet:light-dark(#ffffff,#0d1117);--near:light-dark(#ffffff,#1b222b);--point:light-dark(#eef1f4,#262d36);--press:light-dark(#d5dbe1,#323a44);--chosen:light-dark(#efe9ff,#35207a);--line:light-dark(#d5dbe1,#323a44);--edge:light-dark(#bcc4cd,#414a55);--edge-seen:#7d8793;--ink:light-dark(#0d1117,#f0f6fc);--soft:light-dark(#48515c,#b8c1cb);--faint:light-dark(#535c67,#a1abb6);--them:light-dark(#337cec,#589bfd);--them-ground:light-dark(#cde4ff,#0b41a3);--them-ink:light-dark(#0b2c73,#ffffff);--us:light-dark(#7a4ff0,#8f6bfa);--us-ground:light-dark(#ddd1ff,#4b27a6);--us-ink:light-dark(#35207a,#ffffff);--act:#7a4ff0;--act-point:light-dark(#6236d1,#8155f2);--act-press:light-dark(#4b27a6,#6236d1);--act-ink:light-dark(#6236d1,#c8b5ff);--on-act:#ffffff;--late:light-dark(#b3141f,#ff8f88);--message:light-dark(#0d1117,#f0f6fc);--message-ink:light-dark(#f0f6fc,#0d1117);--message-act:light-dark(#c8b5ff,#6236d1);--mark-ground:light-dark(#fee171,#895900);--on-tile:#ffffff;--focus:light-dark(#7a4ff0,#ab8fff);--tile-1:#145cd0;--tile-2:#007471;--tile-3:#a24400;--tile-4:#ab2a62;--tile-5:#00793b;--chart-1:light-dark(#337cec,#589bfd);--chart-2:light-dark(#895900,#a97500);--chart-3:light-dark(#00948e,#00b3a9);--chart-4:light-dark(#ca5b00,#f0720a);--chart-5:light-dark(#ab2a62,#d24081);--chart-6:light-dark(#8365e4,#9f86f5);--chart-7:light-dark(#009a49,#33b75f);
+    --lift:inset 0 1px light-dark(#ffffff,#ffffff0f),0 1px 1px light-dark(#0d11170f,#00000066);--shine:inset 0 1px #ffffff33,inset 0 0 0 1px #00000026;--float:0 0 0 1px var(--edge),0 16px 40px -12px light-dark(#0d11174d,#000000cc);--corner-tile:28%}
+    @supports(corner-shape:squircle){:root{--corner-small:calc(7px*var(--scale));--corner:calc(13px*var(--scale));--corner-large:calc(22px*var(--scale));--corner-tile:44%}}
     :root[data-size=smaller]{--scale:.9}:root[data-size=large]{--scale:1.12}:root[data-size=larger]{--scale:1.25}
     @media(any-pointer:coarse){:root{--row:round(40px*var(--scale),1px)}}@media(max-width:599px){:root{--row:round(60px*var(--scale),1px)}}
-    :root[data-theme=light],[data-theme=light]{color-scheme:light}:root[data-theme=dark],[data-theme=dark]{color-scheme:dark}
-    :root{--hue-gray:light-dark(#5f636c,#a9adb6);--hue-brown:light-dark(#7d5233,#d9ae88);--hue-red:light-dark(#b3261e,#ff9d93);--hue-orange:light-dark(#a24400,#ffa569);--hue-yellow:light-dark(#775900,#e9c853);--hue-green:light-dark(#1b683a,#82d9a0);--hue-blue:light-dark(#1d5bb8,#94bfff);--hue-purple:light-dark(#683cbb,#c7acff);--hue-pink:light-dark(#ac286b,#ffa1cc);
-    --wash-gray:light-dark(#eceef2,#3a3d45);--wash-brown:light-dark(#f3e7dd,#4a3829);--wash-red:light-dark(#fde5e2,#55292a);--wash-orange:light-dark(#ffe9d6,#533317);--wash-yellow:light-dark(#fbf1c8,#4a3e12);--wash-green:light-dark(#dff4e6,#1e4530);--wash-blue:light-dark(#e1edff,#233f68);--wash-purple:light-dark(#eee6ff,#3f2f66);--wash-pink:light-dark(#fde4f0,#552a42)}
+    :root[data-theme=light],[data-theme=light]{--scheme:light;color-scheme:light}:root[data-theme=dark],[data-theme=dark]{--scheme:dark;color-scheme:dark}
+    :root{--hue-gray:light-dark(#48515c,#d5dbe1);--hue-brown:light-dark(#3d3730,#e9e6e2);--hue-red:light-dark(#89181a,#ffd6d4);--hue-orange:light-dark(#7b3000,#ffd9be);--hue-yellow:light-dark(#694000,#fee171);--hue-green:light-dark(#005a2c,#c0f0ca);--hue-blue:light-dark(#0b41a3,#cde4ff);--hue-purple:light-dark(#4b27a6,#ddd1ff);--hue-pink:light-dark(#821c46,#ffd4e4);
+    --wash-gray:light-dark(#eef1f4,#323a44);--wash-brown:light-dark(#e9e6e2,#3d3730);--wash-red:light-dark(#ffe9e8,#610d0e);--wash-orange:light-dark(#ffebdb,#581e00);--wash-yellow:light-dark(#fef0af,#4c2900);--wash-green:light-dark(#dcf7e1,#003e1d);--wash-blue:light-dark(#e3f1ff,#0b2c73);--wash-purple:light-dark(#efe9ff,#35207a);--wash-pink:light-dark(#ffe8f0,#5c102e)}
     blockquote,pre{margin:0}hr{border:0;margin:0}table{border-collapse:collapse}th{text-align:start;font-weight:inherit}td>*,th>*{min-width:0}img{height:auto}
     *,::before,::after{box-sizing:border-box}html{background:var(--ground);-webkit-tap-highlight-color:transparent}
     body,h1,h2,h3,h4,h5,h6,p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
-    body{font:var(--plain) var(--text)/var(--text-line) Hanken,system-ui,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+    body{font:var(--plain) var(--text)/var(--text-line) "Mona Sans",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
     h1,h2,h3,h4,h5,h6{font-size:inherit;line-height:inherit;font-weight:var(--strong)}
     a,button,input,textarea,select,kbd{font:inherit;letter-spacing:inherit;color:inherit;text-decoration:none}
+    [data-apple]{--read:max(16px,calc(16px*var(--scale)))}:where([data-apple]) :is(input,textarea,select),:where([data-apple] [contenteditable=true],[data-apple] [data-typed]){font-size:max(16px,var(--text))}
     button,input,textarea{border:0;margin:0;padding:0;background:none;text-align:start;border-radius:0}textarea{display:block;width:100%;resize:none;field-sizing:content}input{min-width:0}
-    :focus-visible,[data-as~=focus] :is(a[href],button,input,textarea,[tabindex="0"]){outline:2px solid var(--act-ink);outline-offset:2px;z-index:1}[role=grid]:focus,:is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus{outline:0}
+    :focus-visible,[data-as~=focus] :is(a[href],button,input,textarea,[tabindex="0"]){outline:2px solid var(--focus);outline-offset:2px;z-index:1}[role=grid]:focus,:is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus{outline:0}
     ::placeholder{color:var(--faint);opacity:1}mark{background:var(--mark-ground);color:inherit;border-radius:var(--corner-small)}
     dialog,[popover]{visibility:visible;white-space:normal;border:0;margin:0;padding:0;color:inherit;background:none;overflow:visible;inset:auto}
-    [data-middle]{left:50%;top:min(108px,12dvh);translate:-50%}[data-middle]::backdrop{background:light-dark(#1a1f4d2b,#00000080)}@media(max-width:599px){[data-middle]{top:0}}
-    [data-sheet]{inset:auto var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));width:auto;overflow:auto}[popover][data-sheet]{max-height:80dvh}[data-sheet]>[class]{width:100%}[data-sheet]::backdrop{background:light-dark(#1a1f4d2b,#00000080)}
+    [data-middle]{left:50%;top:min(108px,12dvh);translate:-50%}[data-middle]::backdrop{background:light-dark(#0d11174d,#000000b3)}@media(max-width:599px){[data-middle]{top:0}}
+    [data-sheet]{inset:auto var(--space-4) calc(100dvh - var(--high) + var(--space-4) + env(safe-area-inset-bottom));width:auto;overflow:auto}[popover][data-sheet]{max-height:calc(var(--high)*.8)}[data-sheet]>[class]{width:100%}[data-sheet]::backdrop{background:light-dark(#0d11174d,#000000b3)}
+    ::selection{background:light-dark(#c8b5ff,#4b27a6);color:light-dark(#0d1117,#fff)}:root{caret-color:var(--act-ink);accent-color:var(--act);scrollbar-color:var(--edge) transparent;scrollbar-width:thin}
     svg,img{display:block;flex:none}iframe{border:0}
     [data-origin]{opacity:.35}[data-insert]{outline:2px solid var(--act-ink);outline-offset:-2px}
     [data-insert=top]{outline:0;box-shadow:0 -3px var(--act-ink)!important}[data-insert=bottom]{outline:0;box-shadow:0 3px var(--act-ink)!important}

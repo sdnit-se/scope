@@ -11,8 +11,8 @@ pub struct Column {
     pub gains: bool = false,
     /// Nothing in it can be come to, so the arrows pass it by.
     pub still: bool = false,
-    /// What all of it comes to, below it.
-    pub sum: str = "",
+    /// What all of it comes to, below it, what sort of figure that is where it is no sum, and what else could stand there.
+    pub sum: str = "", pub sort_of: Option<web.Words> = .None, pub below: Option<Item> = .None,
     /// Where it stands on a phone, where a row has two lines.
     pub spot: Spot = .Nowhere,
 }
@@ -56,10 +56,12 @@ pub fn arranged(columns: Vec<Column>, own: Columns, scale: i64 = 100) -> Vec<Col
     out
 }
 
-/// A heading over the row with this number, how many stand under it, and what puts somebody there.
-pub struct Group { pub sums: Vec<web.Pair> = [], pub at: u64, pub words: web.Words, pub count: u64, pub why: Option<web.Words> = .None,
+/// A heading over the row with this number, and how many stand under it.
+pub struct Group { pub sums: Vec<web.Pair> = [], pub at: u64, pub words: web.Words, pub count: u64,
     /// How many of them are late.
     pub late: u64 = 0,
+    /// What tells it from another that is called the same, such as the id of a colleague.
+    pub key: str = "",
     /// What is done with all that stand under it at once.
     pub does: Option<Item> = .None,
 }
@@ -78,18 +80,14 @@ pub struct Table {
     /// `name` or `-name`, and where to go for another, with `TYPED` for that.
     pub sort: str, pub sorts: web.Act,
     pub chosen: Option<u64> = .None,
-    /// Where a row leads, with `TYPED` for its key, and where Enter does, when that is somewhere else.
-    pub leads: str, pub enters: str = "",
-    /// What can be done with all that are picked by a key. On one of them the key means them all.
-    pub many: Vec<Item> = [],
+    pub presses: Presses,
+    pub compact: bool = false,
     /// How wide it is, when only the columns that have room there are to show. Else it scrolls to the others.
     pub room: Option<i64> = .None,
     /// Whether anything can be done with a row besides.
     pub menu: bool = false,
     /// Each begins with a mark or a face, so that a second line on a phone stands under the name and not under that.
     pub marked: bool = false,
-    /// The keys of the rows that somebody has picked, what picks one more or lets it go, what picks all as far as there, and what lets go of all.
-    pub picked: Vec<str> = [], pub picks: web.Act = web.Act {}, pub reaches: web.Act = web.Act {}, pub lets_go: web.Act = web.Act {},
 }
 
 const LIST: web.Look = web.look("list", [.Grow, .Scrolls, .Holds])
@@ -98,12 +96,14 @@ const HEADS: web.Look = web.look("heads", [.Grid(.S6), .Sticks(.Top), .High(.Fie
 const HEAD: web.Look = web.look("head", [.Holds, .Row(.None), .Shrink, .High(.Whole), .Is("end", [.Along(.End)])])
 const SORT: web.Look = web.look("sort", [.Row(.S1), .High(.Tab), .Apart(.Right, .S3), .Is("last", [.Apart(.Right, .S5)]), .Round(.Corner), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)]), .Is("by", [.Ink(.Ink)])])
 /// Leave the five pixels inside the column (nine at the end) clear of the sort button.
-const EDGE: web.Look = web.look("edge", [.Over(.Right), .Beyond(.S6), .Pad(.S4, .S5), .Above, .Widens, .StillUnderFinger, .NoMarking, .Is("last", [.Beyond(.Line)])])
+const EDGE: web.Look = web.look("edge", [.Over(.Right), .Beyond(.S6), .Pad(.S5, .S5), .Above, .Widens, .StillUnderFinger, .NoMarking, .Is("last", [.Beyond(.Line)])])
 const EDGE_LINE: web.Look = web.look("edge-line", [.High(.Whole), .Edge(.Left, .Edge)])
 const LINE: web.Look = web.look("line", [
     .Over(.Top), .Grid(.S6), .Tall(.Row), .Pad(.None, .S4), .Round(.Corner), .Under, .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Focus([.Ring(.ActInk)]), .Is("chosen", [.Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("picked", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
     // A name with a text below it, and two small things at the end.
-    .Narrow([.Tall(.Half), .Pad(.S3, .S4)]),
+    .Is("two", [.Tall(.Half), .Pad(.S3, .S4)]),
+    // A finger that is held on it asks for its menu, and would mark its words besides.
+    .Touch([.NoMarking]),
 ])
 const CELL: web.Look = web.look("cell", [.Cell, .Is("end", [.AtEnd]), .Is("below", [.Spot(1, 2), .Ink(.Soft), .Roomy(.S1)]), .Is("under", [.PadSide(.Left, .S7)]), .Is("corner", [.Spot(2, 1), .AtEnd, .Ink(.Soft), .Type(.Small)]), .Is("foot", [.Spot(2, 2), .AtEnd])])
 const LEADS: web.Look = web.look("leads", [.Row(.S4), .Shrink, .Weight(.Firm)])
@@ -112,13 +112,16 @@ const GROUP_TITLE: web.Look = web.look("group-title", [.Row(.S4), .OneLine])
 const GROUP_NAME: web.Look = web.look("group-name", [.Weight(.Strong), .OneLine])
 const GROUP_SUM: web.Look = web.look("group-sum", [.OneLine])
 const GROUP_LATE: web.Look = web.look("group-late", [.Ink(.Late), .Weight(.Strong), .Type(.Small), .OneLine, .Keep])
-const GROUP_WHY: web.Look = web.look("group-why", [.Ink(.Soft), .Type(.Small), .OneLine])
 /// What one does most with a row, over its end. It is drawn for the row that is pointed at and for the one that has the keyboard, and not for all of them.
 /// Over the face of a row that somebody has picked.
 const DONE: web.Look = web.look("picked-mark", [.Over(.Left), .Row(.None), .Centered, .Apart(.All, .S4), .Square(.Who), .Round(.Small), .Back(.Act), .Ink(.OnAct)])
-const FOOT: web.Look = web.look("foot-row", [.Grid(.S6), .Sticks(.Bottom), .High(.Field), .Back(.Sheet), .Pad(.None, .S4), .Edge(.Top, .Line), .Weight(.Firm)])
+const FOOT: web.Look = web.look("foot-row", [.Grid(.S6), .Sticks(.Bottom), .High(.Field), .Back(.Sheet), .Pad(.None, .S4), .Edge(.Top, .Line), .Weight(.Firm), .Is("told", [.High(.Row)])])
 /// Sums in several currencies are wider than their column, and go on over the empty ones before it.
-const SUM: web.Look = web.look("sum", [.Row(.None), .Along(.End), .OnOneLine])
+const SUM: web.Look = web.look("sum", [.Row(.None), .Along(.End), .OnOneLine, .Holds, .High(.Whole), .Is("begins", [.Along(.Start)])])
+const SUM_PRESS: web.Look = web.look("sum-press", [.Row(.S2), .Along(.End), .Wide(.Whole), .High(.Whole), .Hand, .OnOneLine, .Round(.Corner), .Hover([.Back(.Point)]), .Is("begins", [.Along(.Start)])])
+/// The word stands over its figure, since a column is seldom wide enough for both beside each other.
+const FIGURE: web.Look = web.look("figure", [.Stack(.None), .Keep, .Across(.End), .Is("begins", [.Across(.Start)])])
+const SORT_OF: web.Look = web.look("sort-of", [.Ink(.Soft), .Weight(.Plain), .Type(.Tiny)])
 const QUICK: web.Look = web.look("quick", [.Over(.Right), .Apart(.All, .S1), .Row(.S1), .PadSide(.Right, .S2), .PadSide(.Left, .S7), .Round(.Corner), .Fades, .WhenNear])
 
 /// `key` says which record a row is, `items` where the one that is asked for stands, its key and what can be done with it, and `cell` draws one of its columns by the key of that. What can be done is behind the dots at its end, and under a right
@@ -146,39 +149,55 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
         if of.menu && !does.any({ it => it.0 == id }) { does.push((id, all)) }
     }
     let own = v.part<Columns, Shift>("${of.name}.columns", true, Columns {})
-    let columns = if v.narrow { on_a_phone(of.columns) } else if of.room is .Some(px) { within(arranged(of.columns, own.now, v.tongue.likes.scale()), px) } else { arranged(of.columns, own.now, v.tongue.likes.scale()) }
+    let short = v.narrow || of.compact
+    let columns = if of.compact { one_line(of.columns) } else if v.narrow { on_a_phone(of.columns) } else if of.room is .Some(px) { within(arranged(of.columns, own.now, v.tongue.likes.scale()), px) } else { arranged(of.columns, own.now, v.tongue.likes.scale()) }
     // Tab goes to the next that something can be written in.
     let next: Vec<str> = []
     for c in 0..columns.len() { let key: str = ""; for n in c + 1..columns.len() { if key.is_empty() && !columns[n].still { key = columns[n].key.clone() } }; next.push(key) }
     v.el("div", LIST, listens(v, of, hands, columns, ends, does)) { v =>
-        v.el("div", BODY, [.Role("presentation"), .Tracks(tracks(v, columns)), .Least(if v.narrow { 0 } else { wide(columns) })]) { v =>
+        v.el("div", BODY, [.Role("presentation"), .Tracks(tracks(short, columns)), .Least(if short { 0 } else { wide(columns) })]) { v =>
             // The row of the headings is there before anybody knows which they are, so that nothing under it moves.
-            if v.narrow { sorted(mut v, of) } else { heads(mut v, of, own, columns) }
+            if !of.compact { if v.narrow { sorted(mut v, of) } else { heads(mut v, of, own, columns) } }
             if of.count == 0 { v.el("div", web.PLAIN, [.Role("row")]) { v => v.el("div", web.PLAIN, [.Role("gridcell")]) { v => if of.state is .Here && !of.start.is_empty() { begin(mut v, of.nothing, of.start) } else { stands(mut v, of.state, 0, of.nothing) } } } }
-            v.air = of.air() * (if of.groups.is_empty() { 0 } else { of.groups.len() - 1 })
+            v.row_offsets = of.offsets(v.narrow, v.row)
             v.many(of.count + of.groups.len(), .Some(hands.now)) { v, at =>
                 match of.stands_at(at) {
-                    .Heading(g) => group(mut v, of.groups[g], at, of.lower(at), columns, of.columns),
+                    .Heading(g) => group(mut v, of, of.groups[g], at, columns),
                     .Row(i) => {
                         let id = key(i)
-                        v.el("div", LINE, line(of, hands, i, at, id)) { v =>
-                            for c in 0..columns.len() { let one = columns[c]; v.el("div", CELL, stands_in(of, one, v.narrow, v.open == "$id ${one.key} cell")) { v =>
+                        v.el("div", LINE, line(of, hands, i, at, id, v.narrow && !of.compact)) { v =>
+                            for c in 0..columns.len() { let one = columns[c]; v.el("div", CELL, stands_in(of, one, short, v.open == "$id ${one.key} cell")) { v =>
                                 v.cell = "cell $id ${one.key}"
                                 v.next = if next[c].is_empty() { "" } else { "cell $id ${next[c]}" }
                                 // While some are picked a press anywhere on a row picks it too, or lets it go, also on its name.
-                                let link: Option<(u32, u64)> = if one.leads { .Some(v.goes_in("a", LEADS, [.Name(v.cell.clone()), if of.picked.is_empty() { .To(of.leads.replace(web.encoded(web.TYPED), id)) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")])) } else { .None }
+                                let link: Option<(u32, u64)> = if one.leads { .Some(v.goes_in("a", LEADS, [.Name(v.cell.clone()), if of.presses.picked.is_empty() { .To(of.presses.leads.replace(web.encoded(web.TYPED), id)) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")])) } else { .None }
                                 cell(mut v, i, one.key)
                                 if link is .Some(around) { v.goes_out(around) }
                                 v.cell = ""
                                 v.next = ""
                             } }
-                            if of.picked.contains(id) { v.el("div", DONE, [.Aria("hidden", "true")]) { v => sign(mut v, .Done, same: true) } }
+                            if of.presses.picked.contains(id) { v.el("div", DONE, [.Aria("hidden", "true")]) { v => sign(mut v, .Done, same: true) } }
                             for one in does { if one.0 == id { quick(mut v, hands, id, one.1) } }
                         }
                     },
                 }
             }
-            if !v.narrow && columns.any({ one => !one.sum.is_empty() }) { v.el("div", FOOT, [.Role("row")]) { v => for one in columns { v.el("div", SUM, [.Key(one.key.clone()), .Role("gridcell"), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v => v.text(one.sum) } } } }
+            if !short && columns.any({ one => !one.sum.is_empty() || one.below.is_some() }) { v.el("div", FOOT, [.Role("row"), .IsIf("told", columns.any({ one => one.sort_of.is_some() }))]) { v => for one in columns { v.el("div", SUM, [.Key(one.key.clone()), .Role("gridcell"), .IsIf("begins", !one.end), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v =>
+                if one.below is .Some(offers) {
+                    let sort: str = if one.sort_of is .Some(words) { v.tongue.says(words) } else { "" }
+                    let said = if sort.is_empty() || one.sum.is_empty() { "$sort${one.sum}" } else { "$sort ${one.sum}" }
+                    v.el("button", SUM_PRESS, [.Attr("type", "button"), .IsIf("begins", !one.end), .Called("${v.tongue.says(offers.words)}${if said.is_empty() { "" } else { ": $said" }}"), .Attr("title", said.clone()), .Press(offers.does("sum ${one.key}")), .Aria("haspopup", "true")]) { v =>
+                        // Figures that stand at the end of their column do so here as well.
+                        if one.end && !said.is_empty() { sign(mut v, .Down) }
+                        v.el("span", FIGURE, [.IsIf("begins", !one.end)]) { v =>
+                            if !sort.is_empty() { v.texts("span", SORT_OF, sort) }
+                            v.texts("span", web.PLAIN, one.sum)
+                        }
+                        if !one.end && !said.is_empty() { sign(mut v, .Down) }
+                    }
+                    bodied(mut v, "sum ${one.key}", offers)
+                } else { v.text(one.sum) }
+            } } } }
         }
     }
 }
@@ -195,18 +214,36 @@ fn Table.stands_at(t: Table, at: u64) -> Stands {
     }
     .Row(at - before)
 }
-/// The air over each heading but the first. With many of them it would be more air than rows, and there is none.
-fn Table.air(t: Table) -> u64 { if t.groups.len() > 12 { 0 } else { 14 } }
-fn Table.lower(t: Table, at: u64) -> u64 {
-    let n: u64 = 0
-    for i in 0..t.groups.len() { if t.groups[i].at + i <= at { n = i } }
-    n * t.air()
+fn Table.headers(t: Table) -> u64 { if t.compact { 0 } else { 1 } }
+fn Group.high(g: Group, narrow: bool, row: u64) -> u64 {
+    if narrow && !g.sums.any({ s => !s.value.is_empty() }) { row - row / 2 } else { row }
+}
+
+fn Table.offsets(t: Table, narrow: bool, row: u64) -> Vec<(u64, i64)> {
+    let out: Vec<(u64, i64)> = []
+    let shift = 0i64
+    for i in 0..t.groups.len() {
+        let g = t.groups[i]
+        let at = g.at + i
+        if !narrow && i > 0 && t.groups.len() <= 12 {
+            shift += 14
+            out.push((at, shift))
+        }
+        let high = g.high(narrow, row)
+        if high < row {
+            shift -= (row - high).to_i64()
+            out.push((at + 1, shift))
+        }
+    }
+    out
 }
 /// Where a row stands among the headings.
 fn Table.place(t: Table, row: u64) -> u64 { row + t.groups.fold(0u64, { n, one => if one.at <= row { n + 1 } else { n } }) }
 
 /// A row by its key or its place, or the one that has the keyboard: the one with this key, and the one at that place when there is none. Of `.At` only the key is asked.
 pub enum Which { Now { id: str, at: u64 }, Of(str), At(u64) }
+/// Where that is, when `place_of` says where the one with a key stands.
+pub fn Which.place(w: Which, place_of: str -> Option<u64>) -> Option<u64> { match w { .Now { id, at } => .Some(place_of(id) ?? at), .Of(id) => place_of(id), .At(at) => .Some(at) } }
 /// Where the keyboard is in a list and on which record, the row that is pointed at, and the one whose menu is open.
 struct Hands { at: web.Own<str>, now: u64, id: str, near: web.Own<str>, menu: web.Own<str> }
 fn hands_of(mut v: web.View, of: Table) -> Hands {
@@ -228,53 +265,41 @@ fn listens(v: web.View, of: Table, h: Hands, columns: Vec<Column>, ends: Vec<(u6
     // Where the arrows go from here: to the next column that has something to come to, and from the first of them back to the row.
     let stops = [one.key.clone() for one in columns if !one.still]
     let c = if stops.find_index({ one => one == column }) is .Some(i) { i + 1 } else { 0 }
-    let picks = !of.picks.is_nothing()
     let out: Vec<web.Set> = [
-        .Scroll { list: of.name.clone(), words: of.words.clone() }, .List(of.name.clone()), .Role("grid"), .Label(of.label.clone()), .Aria("rowcount", "${of.count + of.groups.len() + 1}"), .Aria("multiselectable", "$picks"),
-        // Once some are picked, a press picks too, since that is what a finger has.
-        .Press(if of.picked.is_empty() { web.go(of.leads) } else { of.picks.clone() }), .Pick(of.picks.clone()), .Reach(of.reaches.clone()),
+        .Scroll { list: of.name.clone(), words: of.words.clone() }, .List(of.name.clone()), .Role("grid"), .Label(of.label.clone()), .Aria("rowcount", "${of.count + of.groups.len() + of.headers()}"), .Aria("multiselectable", "${!of.presses.picks.is_nothing()}"),
         if of.menu { .Menu(h.menu.set(web.TYPED)) } else { .None }, if of.menu { .Near(h.near.set(web.TYPED)) } else { .None }, .Enter(h.at.set(web.TYPED)),
-        .Keys("Enter", web.go(if of.enters.is_empty() { of.leads } else { of.enters })),
-        // These are the row's, also when the keyboard stands on a value in it.
-        if h.id.is_empty() { .None } else { .Keys("Mod+Enter", web.go(if of.enters.is_empty() { of.leads } else { of.enters }).with(h.id)) }, if picks && !h.id.is_empty() { .Keys("X", of.reaches.with(h.id)) } else { .None },
         .Keys("ArrowRight", if c < stops.len() { web.focus("cell ${h.id} ${stops[c]}") } else { web.nothing() }), .Keys("ArrowLeft", web.focus(if c > 1 { "cell ${h.id} ${stops[c - 2]}" } else { "row ${h.id}" })),
     ]
     if ends.len() == 4 { for i in 0..4 { out.push(.Keys(["ArrowUp", "ArrowDown", "Home", "End"][i].clone(), h.goes(of, ends[i], column))) } }
-    // On the row itself letters are what one does with it.
-    let together = of.picked.contains(h.id)
-    if column.is_empty() && !does.is_empty() { for item in does[0].1 { if !item.hears().is_empty() {
-        let act = if together && of.many.find_index({ one => one.key == item.key }) is .Some(n) { of.many[n].does("picked") } else { item.does(does[0].0) }
-        out.push(.Keys(item.hears(), act))
-    } } }
-    if !of.picked.is_empty() { out.push(.Keys("Escape", of.lets_go.clone())) }
+    // With one open beside the list J and K go to the next one and the one before, and else they go along the rows.
+    if ends.len() == 4 && column.is_empty() && of.chosen.is_none() { out.push(.Keys("j", h.goes(of, ends[1], ""))); out.push(.Keys("k", h.goes(of, ends[0], ""))) }
+    // On the row itself letters are what one does with it. All else is the row's, also when the keyboard stands on a value in it.
+    out.append_move(of.presses.hears(h.id, if column.is_empty() && !does.is_empty() { does[0].1.clone() } else { [] }))
     out
 }
 /// One row is in the way of the Tab key, and the arrows go from there.
-fn line(of: Table, h: Hands, i: u64, at: u64, key: str) -> Vec<web.Set> {
-    let (is_chosen, is_picked) = (of.chosen is .Some(c) && c == i, of.picked.contains(key))
-    [.At(at, key.clone()), .Lower(of.lower(at)), .Role("row"), .Name("row $key"), .Aria("rowindex", "${at + 2}"), .Aria("selected", "${is_picked || is_chosen && of.picked.is_empty()}"), .IsIf("chosen", is_chosen), .IsIf("picked", is_picked), .Attr("tabindex", if at == h.now { "0" } else { "-1" })]
+fn line(of: Table, h: Hands, i: u64, at: u64, key: str, two: bool) -> Vec<web.Set> {
+    let (is_chosen, is_picked) = (of.chosen is .Some(c) && c == i, of.presses.picked.contains(key))
+    [.At(at, key.clone()), .IsIf("two", two), .Role("row"), .Name("row $key"), .Aria("rowindex", "${at + 1 + of.headers()}"), .Aria("selected", "${is_picked || is_chosen && of.presses.picked.is_empty()}"), .IsIf("chosen", is_chosen), .IsIf("picked", is_picked), .Attr("tabindex", if at == h.now { "0" } else { "-1" }), .Flag("data-now", at == h.now)]
 }
 fn stands_in(of: Table, one: Column, narrow: bool, writes: bool) -> Vec<web.Set> {
     [.Key(one.key.clone()), .Role("gridcell"), .IsIf("writes", writes), .IsIf("under", narrow && of.marked && one.spot == .Below), .IsIf("end", one.end && !narrow), if narrow { .IsIf(match one.spot { .Below => "below", .Corner => "corner", .Foot => "foot", _ => "end" }, one.spot is .Below | .Corner | .Foot) } else { .Rides { list: of.name.clone(), key: one.key.clone() } }]
 }
 /// The heading has the space up to the first sum. Where the columns are
 /// folded away, say what each sum is of instead.
-fn group(mut v: web.View, g: Group, at: u64, lower: u64, columns: Vec<Column>, all: Vec<Column>) {
+fn group(mut v: web.View, of: Table, g: Group, at: u64, columns: Vec<Column>) {
     let first = columns.find_index({ c => g.sums.any({ s => s.name == c.key }) }) ?? columns.len()
-    let labels = v.narrow || columns.len() != all.len() || first == 0
-    let below = v.narrow && g.sums.is_empty()
-    v.el("div", GROUP, [.Key("group ${v.tongue.says(g.words)}"), .IsIf("labels", labels && !v.narrow), .IsIf("phone", v.narrow), .Attr("style", "top:${at * v.row + lower}px"), .Role("row"), .Aria("rowindex", "${at + 2}")]) { v =>
+    let labels = v.narrow || of.compact || columns.len() != of.columns.len() || first == 0
+    v.el("div", GROUP, [.Key("group ${if g.key.is_empty() { v.tongue.says(g.words) } else { g.key.clone() }}"), .IsIf("labels", labels && !v.narrow), .IsIf("phone", v.narrow), .Attr("style", "top:${v.row_top(at)}px;height:${g.high(v.narrow, v.row)}px"), .Role("row"), .Aria("rowindex", "${at + 1 + of.headers()}")]) { v =>
         v.el("div", GROUP_TITLE, [.Role("gridcell"), if labels { .None } else { .Attr("style", "grid-column:span $first") }]) { v =>
-            v.el("h2", GROUP_NAME, []) { v => v.say(g.words) }
-            v.el("span", FAINT, []) { v => v.say(t"${g.count}") }
-            if g.late > 0 { v.el("span", GROUP_LATE, []) { v => v.say(t"${g.late} late") } }
-            if !below && g.why is .Some(why) { v.el("span", GROUP_WHY, []) { v => v.say(why) } }
+            v.says("h2", GROUP_NAME, g.words)
+            v.says("span", FAINT, t"${g.count}")
+            if g.late > 0 { v.says("span", GROUP_LATE, t"${g.late} late") }
             if g.does is .Some(it) { actions(mut v, "under ${g.words.key}", [it.clone()]) }
         }
-        if below && g.why is .Some(why) { v.el("span", GROUP_WHY, [.Role("gridcell")]) { v => v.say(why) } }
         if labels {
             // The phone has room for one more line. Give it to the first column with a sum.
-            for c in all { for sum in g.sums { if c.key == sum.name && !sum.value.is_empty() {
+            for c in of.columns { for sum in g.sums { if c.key == sum.name && !sum.value.is_empty() {
                 let said = "${v.tongue.says(c.words)} ${sum.value}"
                 v.el("span", GROUP_SUM, [.Role("gridcell"), .Attr("title", said.clone())]) { v => v.text(said) }
                 if v.narrow { return }
@@ -304,8 +329,8 @@ fn dots(mut v: web.View, menu: web.Own<str>, id: str, items: Vec<Item>, quick: b
     for one in items { if !quick || !one.quick { bodied(mut v, id, one) } }
 }
 
-fn tracks(v: web.View, columns: Vec<Column>) -> Vec<web.Track> {
-    if v.narrow { return [.Share(1), .Hug] }
+fn tracks(short: bool, columns: Vec<Column>) -> Vec<web.Track> {
+    if short { return [.Share(1), .Hug] }
     let out: Vec<web.Track> = [if one.grows { .Least(one.px) } else if one.gains { .Gains(one.px) } else { .Px(one.px) } for one in columns]
     if !columns.any({ one => one.grows }) { out.push(.Share(1)) }
     out
@@ -321,16 +346,24 @@ fn within(columns: Vec<Column>, px: i64) -> Vec<Column> {
     }
     out
 }
+fn one_line(columns: Vec<Column>) -> Vec<Column> {
+    if columns.is_empty() { return [] }
+    let name = columns.find_index({ one => one.leads || one.spot == .Name }) ?? 0
+    let out = [Column { spot: .Name, ..columns[name].clone() }]
+    for spot in [Spot.Corner, .Foot] {
+        if columns.find({ one => one.spot == spot && one.key != columns[name].key }) is .Some(it) {
+            out.push(Column { spot: .Corner, ..it.clone() })
+            break
+        }
+    }
+    out
+}
 fn on_a_phone(columns: Vec<Column>) -> Vec<Column> { [one.clone() for one in columns if one.spot != .Nowhere] }
 
 /// A right click or a long press on the name gives the same choices as a drag.
 fn column_place(mut v: web.View, one: Column, own: web.Own<Columns>, now: Vec<str>) {
     let .Some(i) = now.find_index({ key => key == one.key }) else { return }
     popup(mut v, one.words, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, []) { v =>
-        let width = v.own("width", v.open_text.clone())
-        let px = std.num.parse_u64(width.now) ?? 0
-        let valid = 36 <= px && px <= 1_200
-        let save = own.tell(Shift.Widen { column: one.key.clone(), px: width.now.clone() }).and(web.shuts())
         v.el("div", BAR, []) { v =>
             if i > 0 { button(mut v, t"Move left", own.tell(Shift.Move { column: one.key.clone(), before: now[i - 1].clone(), now: now.clone() }).and(web.shuts()), sign: .Left) }
             if i + 1 < now.len() {
@@ -338,16 +371,25 @@ fn column_place(mut v: web.View, one: Column, own: web.Own<Columns>, now: Vec<st
                 button(mut v, t"Move right", own.tell(Shift.Move { column: one.key.clone(), before, now: now.clone() }).and(web.shuts()), sign: .Right, sign_last: true)
             }
         }
-        let label = t"Width in pixels, 36 to 1200"
-        v.el("p", QUIET, []) { v => v.say(label) }
-        v.el("div", web.PLAIN, [if valid { .Keys("Enter", save.clone()) } else { .None }]) { v =>
-            field(mut v, label, width.now, width.set(web.TYPED), first: true, wrong: !valid)
-        }
-        v.el("div", BAR, []) { v =>
-            button(mut v, t"Cancel", web.shuts(), kind: .Bare)
-            button(mut v, t"Save", save, kind: .Main, off: !valid)
-        }
+        width_field(mut v, 36, 1_200, own.tell(Shift.Widen { column: one.key.clone(), px: web.TYPED }))
     } }
+}
+
+fn width_field(mut v: web.View, least: u64, most: u64, resized: web.Act) {
+    let width = v.own("width", v.open_text.clone())
+    let px = std.num.parse_u64(width.now) ?? 0
+    let valid = least <= px && px <= most
+    let save = resized.with(width.now).and(web.shuts())
+    let (from, to) = ("$least", "$most")
+    let label = t"Width in pixels, $from to $to"
+    v.says("p", QUIET, label)
+    v.el("div", web.PLAIN, [if valid { .Keys("Enter", save.clone()) } else { .None }]) { v =>
+        field(mut v, label, width.now, width.set(web.TYPED), first: true, wrong: !valid)
+    }
+    v.el("div", BAR, []) { v =>
+        button(mut v, t"Cancel", web.shuts(), kind: .Bare)
+        button(mut v, t"Save", save, kind: .Main, off: !valid)
+    }
 }
 
 fn heads(mut v: web.View, of: Table, own: web.Own<Columns>, columns: Vec<Column>) {
@@ -359,7 +401,7 @@ fn heads(mut v: web.View, of: Table, own: web.Own<Columns>, columns: Vec<Column>
         let what = "column ${of.name} ${one.key}"
         v.el("div", HEAD, [.Key(one.key.clone()), .Role("columnheader"), .IsIf("end", one.end), .Aria("sort", if up { "ascending" } else if down { "descending" } else { "none" }), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v =>
             v.el("button", SORT, [.IsIf("last", last), .Attr("type", "button"), .Menu(web.opens(what, web.TYPED)), .IsIf("by", up || down), .Press(if one.sorts { of.sorts.with(if up { "-${one.key}" } else { one.key.clone() }) } else { web.nothing() }), web.drags(list: of.name.clone(), key: one.key.clone(), called: said.clone(), drop: own.tell(Shift.Move { column: one.key.clone(), before: web.TYPED, now: now.clone() }))]) { v =>
-                v.el("span", NAMED, []) { v => v.say(one.words) }
+                v.says("span", NAMED, one.words)
                 sign(mut v, if up { .Up } else if down { .Down } else { .None }, same: true)
             }
             if v.open == what { column_place(mut v, one, own, now) }
@@ -390,9 +432,9 @@ fn sorted(mut v: web.View, of: Table) {
 const TABLE_SHOWN: web.Look = web.look("table-shown", [.Wide(.Dialog), .High(.Menu), .Row(.None), .Across(.Stretch), .Clips])
 fn table_shown(mut v: web.View) {
     let list = Table {
-        name: "shown", words: "", label: t"Companies", leads: "/parts", menu: true, count: 4, state: .Here, nothing: t"Nothing here fits.", sort: "name", sorts: web.nothing(), chosen: .Some(1),
+        name: "shown", words: "", label: t"Companies", presses: Presses { leads: "/parts" }, menu: true, count: 4, state: .Here, nothing: t"Nothing here fits.", sort: "name", sorts: web.nothing(), chosen: .Some(1),
         columns: [Column { key: "name", words: t"Name", px: 160, leads: true, spot: .Name }, Column { key: "city", words: t"City", grows: true, spot: .Below }, Column { key: "sum", words: t"Invoiced", px: 80, end: true, spot: .Corner }],
-        groups: [Group { at: 0, words: t"Our turn", count: 1, why: .Some(t"They wrote last") }, Group { at: 1, words: t"In touch", count: 3 }],
+        groups: [Group { at: 0, words: t"Our turn", count: 1 }, Group { at: 1, words: t"In touch", count: 3 }],
     }
     v.el("div", TABLE_SHOWN, []) { v => table(mut v, list, { i => "$i" }, { which => (.None, match which { .Now { at, .. } | .At(at) => "$at", .Of(id) => id.clone() }, [Item { words: t"Write a note", act: web.nothing(), sign: .Note, quick: true }]) }) { v, i, key =>
         match key { "name" => { logo(mut v, ["Stenvik Energi", "Torsö Vård", "Alsjö Papper", "Kustfrys"][i], .None); named(mut v, ["Stenvik Energi", "Torsö Vård", "Alsjö Papper", "Kustfrys"][i]) }, "city" => v.text("Umeå"), _ => v.text("${(i + 1) * 100} 400") }

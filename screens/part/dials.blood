@@ -11,12 +11,11 @@ pub fn dial(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
     }
 }
 const DIALS: web.Look = web.look("dials", [.Stack(.S1), .Keep, .PadSide(.Top, .S5), .Edge(.Top, .Line)])
-const DIALS_NAME: web.Look = web.look("dials-name", [.Weight(.Strong), .PadSide(.Bottom, .S2)])
 /// Some of them that belong together, under a name.
 @inline
 pub fn dials(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
     v.el("section", DIALS, [.Key("dials ${words.key}"), .Label(words.clone())]) { v =>
-        v.el("h3", DIALS_NAME, []) { v => v.say(words) }
+        v.el("h3", TOGETHER, []) { v => v.say(words) }
         body(mut v)
     }
 }
@@ -48,8 +47,8 @@ pub fn number(mut v: web.View, words: web.Words, now: u64, least: u64, most: u64
     } }
 }
 
-const TURN: web.Look = web.look("turn", [.Row(.None), .Wide(.Catch), .High(.Who), .Pad(.S1, .S1), .Round(.Full), .Back(.EdgeSeen), .Hand, .Keep, .Catch, .Is("on", [.Back(.Act), .Along(.End)])])
-const TURN_DOT: web.Look = web.look("turn-dot", [.Square(.SignPlace), .Round(.Full), .Back(.Near), .Lift])
+const TURN: web.Look = web.look("turn", [.Row(.None), .Wide(.Catch), .High(.Who), .Pad(.S1, .S1), .Round(.Full), .Back(.EdgeSeen), .Hand, .Keep, .Catch, .Is("on", [.Back(.Us), .Along(.End)])])
+const TURN_DOT: web.Look = web.look("turn-dot", [.Square(.SignPlace), .Round(.Full), .Back(.Near)])
 /// On or off.
 pub fn turn(mut v: web.View, words: web.Words, on: bool, act: web.Act) {
     let to = if on { "false" } else { "true" }
@@ -97,7 +96,7 @@ pub fn paint(mut v: web.View, words: web.Words, now: str, paints: Vec<Paint>, ac
             } } }
             let text = v.own("text", if known.is_some() { "" } else { now.clone() })
             v.el("div", FIELD, []) { v =>
-                v.leaf("input", INNER, [.Label(t"Code of a colour"), .Hint(t"Such as #1a5f7a"), .Value(text.now.clone()), .Type(text.set(web.TYPED).and(act.clone())), .Keys("Enter", web.shuts()), .Attr("autocomplete", "off"), .Attr("spellcheck", "false")])
+                v.leaf("input", INNER, [.Label(t"Code of a colour"), .Hint(web.Words { key: "#1a5f7a" }), .Value(text.now.clone()), .Type(text.set(web.TYPED).and(act.clone())), .Keys("Enter", web.shuts()), .Attr("autocomplete", "off"), .Attr("spellcheck", "false")])
                 v.leaf("input", SWATCH, [.Attr("type", "color"), .Label(t"Pick any colour"), .Value(if hex.is_empty() { "#ffffff" } else { hex.clone() }), .Type(text.set(web.TYPED).and(act.clone()))])
             }
             if none && !now.is_empty() { v.el("div", web.PLAIN, []) { v => button(mut v, t"No colour", act.with("").and(web.shuts()), kind: .Bare, sign: .Close) } }
@@ -113,12 +112,14 @@ pub fn paint_said(text: str) -> Option<str> {
 }
 
 const LINED: web.Look = web.look("lined", [.Stack(.S1), .Keep])
-const LINED_NAME: web.Look = web.look("lined-name", [.Ink(.Soft), .Type(.Small)])
+/// What Ctrl Z and Ctrl Shift Z do in a field whose page takes back what is typed in it.
+/// `at` is where the caret stood in the words that the last of them brought back.
+pub struct Steps { pub back: web.Act, pub on: web.Act, pub at: str = "" }
 /// Something to write in with its name over it, which stays there while it is full.
-pub fn lined(mut v: web.View, label: web.Words, value: str, typed: web.Act, hint: str = "", name: str = "") {
+pub fn lined(mut v: web.View, label: web.Words, value: str, typed: web.Act, hint: str = "", name: str = "", steps: Option<Steps> = .None) {
     v.el("label", LINED, [.Key("lined ${label.key}")]) { v =>
-        v.el("span", LINED_NAME, []) { v => v.say(label) }
-        v.el("div", FIELD, []) { v => v.leaf("input", INNER, [.Label(label.clone()), .Attr("placeholder", v.tongue.word(hint)), .Value(value.clone()), .Type(typed.clone()), .Attr("autocomplete", "off"), .Name(name.clone())]) }
+        v.el("span", QUIET_LINES, []) { v => v.say(label) }
+        v.el("div", FIELD, []) { v => v.leaf("input", INNER, [.Label(label.clone()), .Attr("placeholder", v.tongue.word(hint)), .Value(value.clone()), .Type(typed.clone()), .Attr("autocomplete", "off"), .Name(name.clone()), if steps is .Some(it) { .Keys("Mod+z", it.back.clone()) } else { .None }, if steps is .Some(it) { .Keys("Mod+Shift+z Mod+y", it.on.clone()) } else { .None }]) }
     }
 }
 

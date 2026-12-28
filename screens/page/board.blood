@@ -67,7 +67,7 @@ fn lane_options(v: web.View, at: ListAt, lay: Lay, k: scope.Kind, columns: Vec<s
         items.push(part.Item { words: pair.1.clone(), marks: .One, on: now.is_none() && (at.sum == "none") == (pair.0 == "none"), act: web.shuts().and(web.go(lay.to(ListAt { sum: pair.0.clone(), ..at.clone() }))) })
     }
     let choice = v.tongue.says(label)
-    part.LaneTotals { items, hint: t"$choice. Choose what to show in all lanes", hidden: at.sum == "none", sums: now.is_some() }
+    part.LaneTotals { items, hint: t"Shown in lanes: $choice", hidden: at.sum == "none", sums: now.is_some() }
 }
 
 /// Asks what there is in each lane, and says which lanes there are. Those that the list leaves out are closed, and those that somebody has hidden are not there: `shown` are the others, or none when all are.
@@ -209,11 +209,11 @@ fn places_for(ids: Vec<str>, at: u64, rows: Vec<(str, Option<f64>)>) -> Vec<(str
     out
 }
 
-const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .TwoLines])
-const CARD_LINE: web.Look = web.look("card-line", [.OneLine])
-const CARD_LINES: web.Look = web.look("card-lines", [.TwoLines])
+const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .TwoLines, .Is("late", [.Ink(.Late)])])
+const CARD_LINE: web.Look = web.look("card-line", [.OneLine, .Is("late", [.Ink(.Late)])])
+const CARD_LINES: web.Look = web.look("card-lines", [.TwoLines, .Is("late", [.Ink(.Late)])])
 const CARD_BELOW: web.Look = web.look("card-below", [.Type(.Small), .Ink(.Soft), .Shrink])
-const CARD_WHO: web.Look = web.look("card-who", [.Away, .Keep])
+const CARD_WHO: web.Look = web.look("card-who", [.Away, .Keep, .Is("empty", [.WhenNear])])
 const CARD_FOOT: web.Look = web.look("card-foot", [.Row(.S4), .LowAtLeast(.Who)])
 
 /// What stands on a card: what it is called, the first that says more, a sum or else a day, and whose it is.
@@ -266,8 +266,7 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
     for one in lanes { if one.cards.len() <= 2 { roomy.append_cloned(one.cards) } }
     let of = part.Board {
         totals: if shape == .Lanes { .Some(lane_options(v, at, lay, k, columns)) } else { .None },
-        name: "${k.name}-board", label: web.Words { key: k.words.clone() }, by: by.clone(), shape, lanes: lanes.clone(), moves: k.may.contains("change") && by.sets, leads: lay.to(ListAt { open: web.TYPED, full: opens_as(mut v, lay, at), write: "", ..at.clone() }), enters: lay.to(ListAt { open: web.TYPED, write: "", ..at.clone() }), many: s.by_key(at, lay, k), open: at.open.clone(), shows_more: web.say(ListSaid.More),
-        picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),
+        name: "${k.name}-board", label: web.Words { key: k.words.clone() }, by: by.clone(), shape, lanes: lanes.clone(), moves: k.may.contains("change") && by.sets, presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), open: at.open.clone(), shows_more: web.say(ListSaid.More),
     }
     let letters = v.letters.clone()
     part.board(mut v, of, { id => web.say(ListSaid.Land { id: id.clone(), drop: web.TYPED }) }, { id => if s.rows.at(id) is .Some(r) { s.with_copy(s.can_with(at, lay, k, by, r.to_owned(), names, hint, letters), columns, id) } else { [] } }) { v, id, now =>
@@ -275,12 +274,13 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
             let r = it.to_owned()
             // On a sheet there is room for a line: when, and what it is called.
             if shape == .Month && by.holds is .Time && web.moment((try std.json.decode<str>(r.field(by.name))).ok() ?? "") is .Some(moment) { v.el("span", part.QUIET, []) { v => v.text(v.tongue.day_and_time(moment).1) } }
-            v.el("a", if shape != .Month { CARD_NAME } else if roomy.contains(id) { CARD_LINES } else { CARD_LINE }, [if s.picked.is_empty() { .To(lay.to(ListAt { open: id.clone(), full: opens_as(mut v, lay, at), write: "", ..at.clone() })) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v => let name = called(r, .Some(k)); if name.is_empty() { v.say(t"Without a name") } else { v.text(if shape == .Month && roomy.contains(id) { web.soft(name) } else { name }) } }
+            let late = shape != .Lanes && part.due_in(k.name) is .Some(due) && due.day == by.name && due.late(v.tongue, r)
+            v.el("a", if shape != .Month { CARD_NAME } else if roomy.contains(id) { CARD_LINES } else { CARD_LINE }, [.IsIf("late", late), if s.picked.is_empty() { .To(lay.to(ListAt { open: id.clone(), full: opens_as(mut v, lay, at), write: "", ..at.clone() })) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v => let name = called(r, .Some(k)); if name.is_empty() { v.say(t"Without a name") } else { v.text(if shape == .Month && roomy.contains(id) { web.soft(name) } else { name }) }; if late { v.el("span", part.ONLY_SAID, []) { v => v.say(t"late") } } }
             if shape != .Month {
                 if has.below is .Some(f) && r.field(f.name) != "null" { v.el("div", CARD_BELOW, []) { v => part.value(mut v, k.name, f, r, place: .Card, now: now) } }
                 v.el("div", CARD_FOOT, []) { v =>
                     if has.much is .Some(f) { part.value(mut v, k.name, f, r, place: .Card, now: now) }
-                    if has.who is .Some(f) { v.el("div", CARD_WHO, []) { v => part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) } }
+                    if has.who is .Some(f) { v.el("div", CARD_WHO, [.IsIf("empty", !v.touch && !now && r.field(f.name) == "null")]) { v => part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) } }
                 }
             }
         }
@@ -292,7 +292,7 @@ fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, 
     if !by.sets || !k.may.contains("change") { return all }
     let out: Vec<part.Item> = [one.clone() for one in all if one.quick]
     if is_day(by) {
-        out.push(part.Item { words: t"Move to", says: .Some(t"Puts it on another day. Alt and an arrow does the same."), act: web.nothing(), sign: .Date, key: "B", more: hint.clone(), body: .Days(web.say(ListSaid.OnDay { id: r.id.clone(), day: web.TYPED }).and(web.focus("card ${r.id}"))) })
+        out.push(part.Item { words: t"Move to", act: web.nothing(), sign: .Date, key: "B", more: hint.clone(), body: .Days(web.say(ListSaid.OnDay { id: r.id.clone(), day: web.TYPED }).and(web.focus("card ${r.id}"))) })
         for one in all { if !one.quick { out.push(one.clone()) } }
         return out
     }
@@ -311,7 +311,7 @@ fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, 
     } }
     // Where the lanes are the stages this is how one is changed, by the key that does it everywhere.
     let is_stage = by.name == "stage"
-    out.push(part.Item { words: t"Move to", says: .Some(t"Puts it in another lane. Alt and an arrow does the same."), act: web.nothing(), sign: .Board, key: if is_stage { "S" } else { "B" }, more: hint.clone(), body: .Lines, lines })
+    out.push(part.Item { words: t"Move to", act: web.nothing(), sign: .Board, key: if is_stage { "S" } else { "B" }, more: hint.clone(), body: .Lines, lines })
     for one in all { if !one.quick && !(is_stage && one.key == "S") { out.push(one.clone()) } }
     out
 }

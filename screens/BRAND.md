@@ -1,0 +1,49 @@
+# How Scope looks and speaks
+
+Scope is a calm tool for people who talk to people. White or near-black, one colour, one typeface, and as few words as it takes. It stands on the system of `shebang-brand` and has a voice of its own.
+
+## The logo
+
+Two speech bubbles, theirs to the left and ours to the right, and what comes of it where they meet. It stays as it is drawn in `part/signs.svg`, never smaller than 20 pixels, with half a bubble of room around it.
+
+## Colours
+
+A page asks for a role and never for a colour. The roles stand in `web/css.blood`, once by day and once by night, and no other file names a colour.
+
+| Role | Day | Night | For |
+|---|---|---|---|
+| `outside` | `#f6f8fa` | `#02050a` | The side, and what is around a page |
+| `sheet` | `#ffffff` | `#0d1117` | The page |
+| `near` | `#ffffff` | `#1b222b` | Cards, fields, menus |
+| `line`, `edge` | `#d5dbe1`, `#bcc4cd` | `#323a44`, `#414a55` | Between things, and around them |
+| `ink`, `soft`, `faint` | `#0d1117`, `#48515c`, `#535c67` | `#f0f6fc`, `#b8c1cb`, `#a1abb6` | What one reads, what says less, what is there if one looks |
+| `act` | `#7a4ff0` | `#7a4ff0` | Violet, the key: what to press, where one is, and us |
+| `them` | `#337cec` | `#589bfd` | Blue: a customer |
+| `late` | `#b3141f` | `#ff8f88` | Red: late or wrong, and nothing else |
+
+By night things get lighter the nearer they are, and each has an edge that is seen. Green, yellow and red say how something stands. Nine hues are there for what people choose colours for themselves, and seven for charts, always in the same order: a colour follows the thing and not its rank.
+
+`web/css_tests.blood` holds what one reads to 7 : 1 on every ground, everything else that is written to 4.5 : 1, and what is only a shape to 3 : 1.
+
+## Letters
+
+Mona Sans, in 12, 14, 16 and 20 pixels, 400 for text, 500 for what is pressed and 600 for names and headings. 11 is for initials alone. Never capitals for effect.
+
+## Shape and room
+
+Squares are squircles where the browser can draw them, and rounded where it cannot: companies, cards, fields, menus, dialogs, a chosen row. People are circles. What is pressed and stands by itself is round at its ends. Lines separate, and a shadow lies only under what floats. What is filled has a little light on its upper edge and gives when it is pressed.
+
+Room comes in 2, 4, 6, 8, 12, 20 and 32. What belongs together stands 8 apart, groups 20. A row is 36, and 40 for a finger.
+
+## Less
+
+Nobody reads all that.
+
+1. **One thing, one line.** Nothing wraps but a text that somebody reads. It is cut with "…" and whole when it is opened.
+2. **What is done to a row is a sign**, and comes in the place of the date when it is wanted. By finger it stands in the row that is opened. Every sign has its name for whoever does not see it, and for a pointer that rests.
+3. **Words on a button** where there is one such button on the page, or where a sign would be a riddle.
+4. **Seen, not said.** A state is a dot, how far something has come is a bar, who is a face, when is short, late is red.
+5. **No sentence that explains.** What stays: what went wrong and what to do, the question before something final or something that goes to people, what one has to do and is told nowhere else. One short sentence each.
+6. **No box around one line**, no frame in a frame, no second toolbar. At most four things in a row.
+
+The words that are left are plain English in sentence case. A button is a verb and what it does it to. The same thing has the same name everywhere, and what gets a new name is still found by its old one (`part/before.blood`). Swedish is just as short.

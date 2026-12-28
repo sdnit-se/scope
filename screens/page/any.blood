@@ -1,18 +1,34 @@
-/// The lists that need nothing but what the server says of a kind: people, deals, and whatever a company makes for itself.
+/// The lists that need little but what the server says of a kind: people, deals, files, and whatever a company makes for itself.
 namespace page
 
 @derive(std.Json)
 pub struct Any { list: List = List {} }
-fn lay_of(at: ListAt) -> Lay { if at.kind is "" | "people" { Lay { page: "people", kind: "person" } } else if at.kind == "files" { Lay { page: "files", kind: "file" } } else { Lay { page: "*", kind: at.kind.clone(), tabs: tabs_of(at.kind), with: if at.kind == "view" { ["kind"] } else { [] } } } }
+fn lay_of(at: ListAt) -> Lay { if at.kind is "" | "people" { Lay { page: "people", kind: "person" } } else if at.kind == "files" { files_lay() } else { Lay { page: "*", kind: at.kind.clone(), tabs: tabs_of(at.kind), with: if at.kind == "view" { ["kind"] } else { [] }, extra: match at.kind { "view" => [part.Column { key: "kind", words: t"Of", px: 130 }], "list" => [part.Column { key: "people", words: t"Members", px: 80, end: true, sorts: false }], _ => [] } } } }
 /// What one comes for stands first: what is open and the next that is to happen, those who work now, the latest mailing. All of them are always the last.
 fn tabs_of(kind: str) -> Vec<Tab> {
     let all = Tab { key: "all", words: t"All" }
     match kind {
         "deal" => [Tab { key: "open", words: t"Open", fits: other_than("stage", ["won", "lost"]), order: "closes" }, Tab { key: "won", words: t"Won", fits: one_of("stage", ["won"]), order: "-closes" }, Tab { key: "lost", words: t"Lost", fits: one_of("stage", ["lost"]), order: "-closes" }, all],
-        "mailing" => [Tab { order: "-goes_at", ..all }],
-        _ => [],
+        // About whom it is says more than the state, which the list says already.
+        "task" => [
+            Tab { key: "open", words: t"To do", fits: other_than("state", ["done"]), order: "due", columns: ["title", "about", "due", "owner", "state"] },
+            Tab { key: "done", words: t"Done", fits: one_of("state", ["done"]), order: "-finished_at", columns: ["title", "about", "finished_at", "owner"], ends: true }, Tab { order: "-due", ..all },
+        ],
+        // What the system before this one logged of itself was kept as notes, and nobody wrote it. That is only among all of them.
+        "note" => {
+            let said = scope.Where { field: .Some("said"), equals: .Some(.Bool { value: true }) }
+            let plain = scope.Where { any: .Some([scope.Where { field: .Some("sort"), empty: .Some(true) }, scope.Where { field: .Some("sort"), equals: .Some(.Str { value: "note" }) }]) }
+            let out: Vec<Tab> = [Tab { key: "notes", words: t"Notes", fits: all_of([said, plain]), order: "-at", columns: ["title", "about", "at", "made_by"] }]
+            for (sort, words) in [("call", t"Calls"), ("meeting", t"Meetings"), ("email", t"Emails")] { out.push(Tab { key: sort.clone(), words: words.clone(), fits: one_of("sort", [sort.clone()]), order: "-at", columns: ["title", "about", "at", "made_by"] }) }
+            out.push(Tab { order: "-at", ..all })
+            out
+        },
+        "opening" => [Tab { key: "open", words: t"Open", fits: other_than("state", ["closed"]) }, Tab { key: "closed", words: t"Closed", fits: one_of("state", ["closed"]), ends: true }, all],
+        _ => { let order = usual_order(kind); if order.is_empty() { [] } else { [Tab { order, ..all }] } },
     }
 }
+/// A kind by the word that people have for it.
+fn kind_said(v: web.View, kind: str) -> str { if v.kind(kind) is .Some(k) { v.tongue.word(k.words) } else { kind.clone() } }
 fn some_of(values: Vec<str>) -> Option<std.json.Value> { (try std.json.decode<std.json.Value>(std.json.encode(values))).ok() }
 fn one_of(field: str, values: Vec<str>) -> Option<scope.Where> { .Some(scope.Where { field: .Some(field.clone()), equals: some_of(values) }) }
 fn other_than(field: str, values: Vec<str>) -> Option<scope.Where> { .Some(scope.Where { field: .Some(field.clone()), differs: some_of(values) }) }
@@ -20,5 +36,10 @@ fn other_than(field: str, values: Vec<str>) -> Option<scope.Where> { .Some(scope
 impl web.Page<ListAt, ListSaid> for Any {
     fn asks(mut s: Self, at: ListAt, mut d: web.Data) { s.list.asks(at, lay_of(at), mut d) }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { s.list.on(mut at, lay_of(at), what, mut d) }
-    fn view(s: Self, at: ListAt, mut v: web.View) { s.list.draws(at, lay_of(at), mut v) { _v, _r, _key => () } }
+    fn view(s: Self, at: ListAt, mut v: web.View) { s.list.draws(at, lay_of(at), mut v) { v, r, key => match key {
+        "kind" => v.text(kind_said(v, r.text("kind"))),
+        // How many they are says more than the first two of them.
+        "people" => { if (try std.json.decode<HowMany>(r.field("people"))).ok() is .Some(all) { v.text(v.tongue.number("${all.count}")) } },
+        _ => file_cell(mut v, r, key),
+    } } }
 }

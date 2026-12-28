@@ -1306,6 +1306,12 @@ CREATE TABLE "thread_now" (
   letter_words TEXT
 ) STRICT;
 
+-- When the last visits of a colleague ended.
+CREATE TABLE "visit_ends" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  ends TEXT NOT NULL
+) STRICT;
+
 -- The last two visits of a colleague while proposals are on.
 CREATE TABLE "visits" (
   id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,

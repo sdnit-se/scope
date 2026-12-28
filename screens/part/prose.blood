@@ -57,7 +57,7 @@ pub fn held(set: str, name: str) -> str {
     let .Some(one) = (c.get_field(name) catch { std.json.Bad { .. } => .None }) else { return "null" }
     raw_of(one) catch { std.json.Bad { .. } => "null" }
 }
-pub fn held_text(set: str, name: str) -> str { (try std.json.decode<str>(held(set, name))).ok() ?? "" }
+pub fn held_text(set: str, name: str) -> str { web.text_in(held(set, name)) }
 pub fn held_number(set: str, name: str) -> u64 { (try std.json.decode<u64>(held(set, name))).ok() ?? 0 }
 /// The same with something else there, and the others in their places.
 pub fn held_with(set: str, name: str, value: str) -> str {
@@ -77,6 +77,22 @@ pub fn held_with(set: str, name: str, value: str) -> str {
 pub fn Line.has(l: Line, name: str) -> str { held(if l.set.is_empty() { usual(l.is) } else { l.set.clone() }, name) }
 pub fn Around.has(a: Around, name: str) -> str { held(if a.set.is_empty() { usual(a.is) } else { a.set.clone() }, name) }
 /// What it is once `name` is this, or nothing when it is a new one's again.
+/// The files that stand in a text that is kept, by their ids.
+pub fn files_in(k: Kept) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = "${k.body} ${k.blocks}".split("/file/")
+    for i in 1..parts.len() { let one = parts[i].clone(); if one.len() >= 36 && (try scope.Id.parse(one[..one.floor_char_boundary(36)])).is_ok() && !out.contains(one[..36]) { out.push(one[..36].clone()) } }
+    out
+}
+/// The file that stands in a line and on no record yet, and how large it is. What that is noted by goes from the line, since nobody else knows it.
+pub fn sent_with(mut l: Line) -> Option<(scope.Id, u64)> {
+    let size = if l.is is "image" | "file" { held_number(l.set, "sent") } else { 0 }
+    if size == 0 { return .None }
+    let at = held_text(l.set, if l.is == "image" { "src" } else { "url" })
+    l.set = l.set.replace(",\"sent\":$size", "")
+    if !at.starts_with("/file/") { return .None }
+    .Some(((try scope.Id.parse(at[6..])).ok()?, size))
+}
 pub fn set_with(is: str, set: str, name: str, value: str) -> str {
     let now = held_with(if set.is_empty() { usual(is) } else { set.clone() }, name, value)
     if now == usual(is) { "" } else { now }
@@ -264,16 +280,22 @@ pub fn kept(lines: Vec<Line>, was: Kept) -> Kept {
     body = trimmed(body)
     Kept { blocks: if is_all_said(lines, now, body) { "" } else { "$HEAD${std.text.join(now, ",")}$FOOT" }, body }
 }
+/// Which of `b` each of `a` is, for as many as are the same from the front, and then from the back. How many these are comes with it.
+fn from_both_ends(a: Vec<str>, b: Vec<str>) -> (Vec<Option<u64>>, u64, u64) {
+    let (out, front, back): (Vec<Option<u64>>, u64, u64) = ([Option<u64>.None for _ in a], 0, 0)
+    while front < a.len() && front < b.len() && a[front] == b[front] { out[front] = .Some(front); front += 1 }
+    while back < a.len() - front && back < b.len() - front && a[a.len() - 1 - back] == b[b.len() - 1 - back] { back += 1; out[a.len() - back] = .Some(b.len() - back) }
+    (out, front, back)
+}
 /// Which of the old blocks each of the new ones is: from the front, from the back, and between those in order.
 priv fn alike(old: Vec<str>, now: Vec<str>) -> Vec<Option<u64>> {
-    let out: Vec<Option<u64>> = [Option<u64>.None for _ in now]
-    let (front, back): (u64, u64) = (0, 0)
-    while front < old.len() && front < now.len() && old[front] == now[front] { out[front] = .Some(front); front += 1 }
-    while back < old.len() - front && back < now.len() - front && old[old.len() - 1 - back] == now[now.len() - 1 - back] { back += 1; out[now.len() - back] = .Some(old.len() - back) }
+    let (out, front, back) = from_both_ends(now, old)
     let next = front
     for i in front..now.len() - back { for at in next..old.len() - back { if old[at] == now[i] { out[i] = .Some(at); next = at + 1; break } } }
     out
 }
+/// The largest number that a line has, or anything that one stands in. The next one is new.
+fn last_id(lines: Vec<Line>) -> u64 { lines.fold(0u64, { most, l => l.within.fold(std.num.max(most, l.id), { most, a => std.num.max(most, a.id) }) }) }
 pub fn is_empty(lines: Vec<Line>) -> bool { lines.all({ l => l.runs.is_empty() && l.within.is_empty() && l.is == "paragraph" && l.set.is_empty() }) }
 
 pub fn stands_in(l: Line, id: u64) -> bool { l.within.any({ a => a.id == id }) }

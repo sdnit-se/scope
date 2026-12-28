@@ -2,7 +2,7 @@ namespace page
 
 /// `is_live`: the same ones are among those that are not in the trash.
 fn trash_at(address: str, is_live: bool = true) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Trash, TrashAt, str>("trash"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Customers, ListAt, ListSaid>("customers"), web.page<Trash, TrashAt, str>("trash"), web.page<Any, ListAt, ListSaid>("*")])
     let fields: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("latest", "Latest activity", "time", ",\"sets\":false"), field("trashed_at", "Thrown away", "time", ",\"sets\":false")]
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\",\"erase\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     web.trial(site, address, [("company", if is_live { companies() } else { "[]" }), ("company trashed", companies())], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3,\"least_trashed_at\":\"2026-11-02T09:00:00.000000Z\"}],\"rests\":[]}")])
@@ -18,6 +18,8 @@ fn press_last(mut p: web.Trial, name: str) { let node = last_called(p, name); p.
 
 test "the trash says what lies there, and leads to a list of it" {
     let p = trash_at("/trash")
+    // Other programs empty theirs after a month.
+    assert p.shows("Nothing leaves the trash by itself.")
     assert p.shows("Companies 3 the oldest since Mon 2 Nov")
     p.press("Companies 3 the oldest since Mon 2 Nov")
     p.settles()
@@ -29,23 +31,23 @@ test "what lies there is put back, and that can be taken back" {
     p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
     assert !p.shows("Move to trash") && !p.shows("Write a note") && in_order(p, ["Name", "Thrown away", "City"])
     press_last(mut p, "Restore")
-    assert p.sent[p.sent.len() - 1].contains("{\"kind\":\"company\",\"id\":\"$B\",\"make\":false,\"trash\":false}") && !p.shows("Stenvik Energi")
+    assert p.last().contains("{\"kind\":\"company\",\"id\":\"$B\",\"make\":false,\"trash\":false}") && !p.shows("Stenvik Energi")
     p.settles()
-    assert p.shows("It is back where it was. Undo")
+    assert p.shows("Restored. Undo")
 }
 
 test "erasing says that nobody can bring it back before it is done, and offers no way back after" {
     let p = trash_at("/customers?view=all&trashed=yes")
     for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
     p.press("Erase for good")
-    assert p.shows("2 records will be gone for good") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+    assert p.shows("Erase 2 records for good?") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
     p.press("Keep it")
     assert !p.shows("gone for good") && p.shows("2 picked")
     p.press("Erase for good")
     press_last(mut p, "Erase for good")
-    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"erase\",\"with\":{\"id\":\"$A\",\"also\":[\"$B\"]}}") && !p.shows("Stenvik Energi")
+    assert p.last().contains("{\"do\":\"erase\",\"with\":{\"id\":\"$A\",\"also\":[\"$B\"]}}") && !p.shows("Stenvik Energi")
     p.settles()
-    assert p.shows("Erased for good.") && !p.shows("Undo")
+    assert p.shows("Erased.") && !p.shows("Undo")
     // Ctrl+Z after it does not try either.
     let sent = p.sent.len()
     p.hits("Mod+z")
@@ -56,7 +58,7 @@ test "one that is erased is called by its name" {
     let p = trash_at("/customers?view=all&trashed=yes")
     p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
     press_last(mut p, "Erase for good")
-    assert p.shows("Stenvik Energi will be gone for good") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+    assert p.shows("Erase Stenvik Energi for good?") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
 }
 
 test "what is not in the trash is never offered to be erased" {
@@ -82,7 +84,7 @@ test "Ctrl+Z after something is erased takes back nothing that was done before i
 test "a list of what lies in the trash cannot be kept, since a kept list has what does not" {
     let p = trash_at("/customers?view=all&trashed=yes&sort=name")
     let kept = trash_at("/customers?view=all&sort=name")
-    assert kept.has_attr("aria-label", "Keep this list") && !p.has_attr("aria-label", "Keep this list")
+    assert kept.has_attr("aria-label", "Save list") && !p.has_attr("aria-label", "Save list")
 }
 
 test "what the menu of an open record promises it does, also when it has to ask first" {
@@ -91,7 +93,7 @@ test "what the menu of an open record promises it does, also when it has to ask 
     // The menu of the record, and not of its row.
     press_last(mut p, "More")
     press_last(mut p, "Erase for good")
-    assert p.shows("Stenvik Energi will be gone for good") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+    assert p.shows("Erase Stenvik Energi for good?") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
     press_last(mut p, "Erase for good")
     assert p.sent.any({ one => one.contains("{\"do\":\"erase\",\"with\":{\"id\":\"$B\"") }) && p.address() == "/customers?view=all&trashed=yes"
 }
@@ -122,7 +124,7 @@ test "each kind in the trash leads to its own rows and a way to restore them" {
             assert p.shows("Old $kind")
             p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
             press_last(mut p, "Restore")
-            assert p.sent[p.sent.len() - 1].contains("{\"kind\":\"$kind\",\"id\":\"$B\",\"make\":false,\"trash\":false}")
+            assert p.last().contains("{\"kind\":\"$kind\",\"id\":\"$B\",\"make\":false,\"trash\":false}")
         }
     }
 }

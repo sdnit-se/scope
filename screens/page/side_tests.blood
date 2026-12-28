@@ -42,8 +42,52 @@ test "the places stand in one's own order, which the server has, and what is nev
 
 test "what somebody keeps leads to where it is, and what is everybody's stands below, but for what is a place already" {
     let p = with_side("/people")
-    assert p.has_attr("href", "/customers/$STEN?view=all") && p.has_attr("href", "/deal?view=$VIEW") && p.has_attr("href", "/task?view=all")
+    assert p.has_attr("href", "/customers/$STEN?view=all") && p.has_attr("href", "/deal?view=$VIEW") && p.has_attr("href", "/task")
     assert in_order(p, ["Favorites", "Stenvik Energi", "Won lately", "This spring", "For everybody", "Tasks"]) && !p.shows("Alla affärer")
+}
+
+test "a saved list at the side asks for its rows in the same trip as its tabs" {
+    let p = with_side("/people")
+    let sent = p.sent.len()
+    p.press("Won lately")
+    let first = last_sent(p)
+    assert first.contains("\"kind\":\"view\"") && first.contains("\"kind\":\"deal\"") && first.contains("\"field\":\"stage\",\"is\":\"won\"")
+    p.settles()
+    assert p.sent.len() == sent + 1
+}
+
+test "a changed or removed list at the side never shows the rows of the earlier question" {
+    for changed in [true, false] {
+        let p = with_side("/people")
+        p.has_now("deal", "[{\"id\":\"$A\",\"name\":\"Earlier result\",\"stage\":\"won\"}]")
+        p.has_now("view", if changed { side_views().replace("\"won\"", "\"lost\"") } else { "[]" })
+        p.press("Won lately")
+        assert last_sent(p).contains("\"field\":\"stage\",\"is\":\"won\"")
+        p.settles_once()
+        assert !p.shows("Earlier result") && last_sent(p).contains("\"kind\":\"deal\"")
+        assert last_sent(p).contains("\"field\":\"stage\",\"is\":\"lost\"") == changed && !last_sent(p).contains("\"is\":\"won\"")
+        p.has_now("deal", "[{\"id\":\"$B\",\"name\":\"Current result\",\"stage\":\"lost\"}]")
+        p.settles()
+        assert p.shows("Current result") && !p.shows("Earlier result")
+    }
+}
+
+test "a saved list that is not at the side waits for its own question" {
+    let p = with_side("/people", 1_440, "[]")
+    p.happens(web.Happened { what: "go", text: "/deal?view=$VIEW" })
+    assert last_sent(p).contains("\"kind\":\"view\"") && !last_sent(p).contains("\"do\":\"find\",\"with\":{\"kind\":\"deal\"")
+    p.settles()
+    assert last_sent(p).contains("\"field\":\"stage\",\"is\":\"won\"")
+}
+
+test "a filter at the side cannot ask about a field that is closed to this person" {
+    let p = with_side("/people")
+    p.becomes("view", side_views().replace("\"stage\"", "\"private_stage\""))
+    p.press("Won lately")
+    let first = last_sent(p)
+    assert first.contains("\"kind\":\"view\"") && !first.contains("\"kind\":\"deal\"")
+    p.settles()
+    assert !p.sent.any({ body => body.contains("private_stage") })
 }
 
 test "a favorite is put in a folder by dragging, and before another one, and nobody else's menu changes" {
@@ -70,12 +114,12 @@ test "a record is a favorite by its key and by the star where it is open, and by
 test "whoever arranges it for all gives a favorite to everybody, and others hide for themselves what they do not use" {
     let p = with_side("/people", 1_440, "", "\"see\",\"make\",\"change\",\"trash\",\"do\"")
     p.menu("Won lately")
-    p.press("Put it there for everybody")
+    p.press("Add for everybody")
     assert last_sent(p).contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"member\":null,\"folder\":null,\"place\":2") && in_order(p, ["For everybody", "Won lately"])
     let q = with_side("/people")
     q.menu("Tasks")
-    assert !q.shows("Remove it for everybody")
-    q.press("Hide it for me")
+    assert !q.shows("Remove for everybody")
+    q.press("Hide for me")
     assert last_sent(q).contains("\"takes_away\":[\"$SHARED\"]") && last_sent(q).contains("\"member\":\"$SIDE_ME\"") && !q.shows("Tasks")
 }
 
@@ -88,7 +132,7 @@ test "what one is at is chosen once: the list that is kept, and of the place onl
 
 test "on the rail the first of one's own are signs, and all of it is a press away" {
     let p = with_side("/people", 950)
-    assert in_order(p, ["Mailings", "Stenvik Energi", "Won lately", "All", "Settings"]) && !p.shows("This spring") && !p.shows("Tasks")
+    assert in_order(p, ["Mailings", "All", "Settings"]) && p.has_attr("title", "Stenvik Energi") && p.has_attr("title", "Won lately") && !p.has_attr("title", "This spring") && !p.shows("Tasks")
     p.press("All")
     assert p.shows("This spring") && p.shows("Tasks")
     // The report stays reachable even when nothing is kept.
@@ -112,7 +156,7 @@ test "a dashboard that is kept leads to its charts, and what is in a folder that
     let p = with_side("/people", 1_440, "[{\"id\":\"$FAV\",\"place\":0,\"sort\":\"record\",\"target\":{\"id\":\"$STEN\",\"name\":\"The week\",\"kind\":\"dashboard\"},$of_mine},{\"id\":\"$A_FOLDER\",\"place\":1,\"name\":\"Hiring\",\"sort\":\"folder\",\"member\":null},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"folder\":{\"id\":\"$A_FOLDER\"},\"member\":null},{\"id\":\"$FAV2\",\"place\":2,\"sort\":\"kind\",\"kind\":\"dashboard\",\"member\":null}]")
     assert p.has_attr("href", "/figures/$STEN?view=all") && in_order(p, ["For everybody", "Hiring", "Tasks"]) && !p.shows("dashboard")
     p.menu("Hiring")
-    p.press("Hide it for me")
+    p.press("Hide for me")
     assert !p.shows("Hiring") && !p.shows("Tasks")
 }
 
@@ -179,7 +223,7 @@ test "the menu is put in order where it stands, by a grip and an eye on each lin
     assert last_sent(p).contains("\"trash\":true") && p.shows("Tasks")
     p.settles()
     // One's own is a favorite or it is none.
-    p.press("Stenvik Energi is no favorite")
+    p.press("Remove Stenvik Energi from favorites")
     assert last_sent(p).contains("\"id\":\"$FAV\"") && !p.shows("Stenvik Energi")
     p.settles()
     p.press("Done")
@@ -261,6 +305,22 @@ test "on the rail what one had open lately is a press away, also for whoever kee
     assert p.shows("Recent") && p.shows("Kim Lind")
 }
 
+test "what one had open lately of a kind of one's own stands with the sign that is chosen for it" {
+    let p = with_side("/people", 1_440, "[]")
+    let own = staff_kind("c_contracts", "Contracts", "name", [field("name", "Name", "text")]).replace("\"label\":", "\"icon\":\"IconReceipt\",\"label\":")
+    p.answers.insert("kinds", (p.answers.lookup("kinds") ?? "").replace("{\"kinds\":[", "{\"kinds\":[$own,"))
+    p.has_now("c_contracts", "[{\"id\":\"$A\",\"name\":\"Cleaning\"}]")
+    p.happens(web.Happened { what: "said", text: "bye" })
+    p.settles()
+    let its = "#${part.Sign.Invoice.name()}"
+    assert !p.has_attr("href", its)
+    p.happens(web.Happened { what: "go", text: "/c_contracts/$A?full=yes" })
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.settles()
+    assert p.shows("Cleaning") && p.has_attr("href", its)
+}
+
 test "the first press can pass the whole menu and the browser has the name of the page" {
     for wide in [390u64, 950, 1_440] {
         let p = with_side("/people", wide, "[]")
@@ -286,7 +346,7 @@ test "first places follow the work and rights, and the links open the usual list
     let sends = first_side(["mailing", "list", "application"], true)
     assert in_order(sends, ["Today", "Mailings", "Mailing lists", "People"])
     sends.press("Mailing lists")
-    assert sends.address() == "/list"
+    assert sends.address() == "/lists"
     let seller = first_side(["company", "deal", "note", "mailing", "list"], true)
     assert in_order(seller, ["Today", "Companies", "People", "Deals", "Notes"]) && !seller.shows("Mailing lists")
     assert !first_side(["application"]).shows("Jobs") && !first_side(["mailing"], true).shows("Mailing lists")
@@ -335,7 +395,12 @@ test "a press on a grip can put a place earlier or a favorite in a folder" {
     assert last_sent(p).contains("\"places\":[\"deal\",\"-mailings\"")
     has_places(mut p, "[\"deal\",\"-mailings\"]")
     p.press("Move Stenvik Energi")
-    assert !p.shows("Put it there for everybody")
+    assert !p.shows("Add for everybody")
     p.press("Move to This spring")
     assert last_sent(p).contains("\"folder\":\"$A_FOLDER\"") && in_order(p, ["Won lately", "This spring", "Stenvik Energi"])
+}
+
+test "a list that is kept is shown where it can be, also of a kind whose own page shows only all of them" {
+    assert part.kept_list_of("list", VIEW) == "/list?view=$VIEW" && part.kept_list_of("dashboard", VIEW) == "/dashboard?view=$VIEW"
+    assert part.kept_list_of("person", VIEW) == "/people?view=$VIEW" && part.kept_list_of("deal", VIEW) == "/deal?view=$VIEW"
 }

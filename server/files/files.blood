@@ -65,7 +65,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
         open: .Inside
     )?
     b.writes(
-        "files.tidy", "Erases incomplete uploads after a day, unsent reply files after 30 days, and old logos.", tidy,
+        "files.tidy", "Erases incomplete uploads after a day, files of an unsent reply or an unsaved note after 30 days, and old logos.", tidy,
         open: .Inside, every: "03:50"
     )?
     b.sends(
@@ -184,16 +184,25 @@ pub struct Finish {
     pub size: u64,
     /// Whether it becomes the picture of that record, or the logo when that is the setting `logo`.
     pub picture: bool = false,
-    /// For a reply, validate the conversation now but keep the file private until reply.write.
+    /// For a reply or a note that is still being written about that record: the file is kept, and nobody else sees it
+    /// until `reply.write` takes it, or until this is said once more with the note that it stands in.
     pub draft: bool = false,
 }
 
 priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    if !ask.draft && !ask.picture && is_kept(ask.id, false)? {
+        let _ = on_record(ask.on)?
+        // One that stands somewhere stays there, as when a half-written note was copied into another.
+        if !is_kept(ask.id, true)? { return scope.Nothing {} }
+        scope.Records.acting("file")?
+        let _ = scope.Records.put([scope.Change.to("file", ask.id, [scope.to("on", ask.on)])])?
+        return scope.Nothing {}
+    }
     let file = begun(ask.id)?
     available(ask.id, .None)?
     let kind = on_record(ask.on)?
-    if ask.draft && (kind != "thread" || ask.picture || scope.Records.by().member.is_none()) {
-        fail scope.Refusal.on("draft", "Only a reply can keep a file for later.")
+    if ask.draft && (ask.picture || scope.Records.by().member.is_none()) {
+        fail scope.Refusal.on("draft", "Only somebody who writes can keep a file for later.")
     }
     let parts = file.parts ?? []
     if parts.is_empty() { fail scope.Refusal.new(.Invalid, "${file.name} is empty.") }
@@ -221,6 +230,16 @@ priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { sco
     scope.Records.keep("sent", ["id"], [[sql.int(file.nr)]])?
     if ask.picture { shows(kind, ask.on, .Some(ask.id))? }
     scope.Nothing {}
+}
+
+/// Whether the caller has sent all of this one, and, if that is asked, whether it stands on nothing yet.
+priv fn is_kept(id: scope.Id, free: bool) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let me = scope.it(scope.Records.by().member)
+    let mine: Vec<Row> = scope.known_unseen("Only my unlinked uploads.", sql"""
+        SELECT f.id FROM file f JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made
+        WHERE f.id = $id AND (f."on" IS NULL OR NOT $free) AND f.type IS NOT NULL AND m.by = $me
+        """)?
+    !mine.is_empty()
 }
 
 @derive(std.Json, scope.Row)

@@ -4,7 +4,7 @@ namespace page
 fn closes(id: str, name: str, day: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"closes\":$day,\"amount\":null}" }
 fn work(address: str, views: str = "[]", begins: web.Begins = web.Begins {}) -> web.Trial {
     let deal: Vec<str> = [field("name", "Name", "text"), field("closes", "Closes", "date"), field("amount", "Amount", "money")]
-    let task: Vec<str> = [field("title", "Title", "text"), field("due", "Due date", "time")]
+    let task: Vec<str> = [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice")]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[$A_VIEW,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"single\":\"Task\",\"label\":\"title\",$may,\"fields\":[${std.text.join(task, ",")}]}]"
     let deals = "[${closes(A, "Network", "\"2026-12-28\"")},${closes(B, "Switches", "\"2026-12-30\"")},${closes(C, "Cameras", "\"2027-02-03\"")},${closes(K, "Phones", "null")}]"
@@ -17,7 +17,7 @@ fn work(address: str, views: str = "[]", begins: web.Begins = web.Begins {}) -> 
 test "a list stands under days, weeks, months, quarters or years, as somebody likes" {
     let p = work("/deal?view=all&by=closes")
     assert in_order(p, ["December 2026 2", "Network", "Switches", "February 2027 1", "Cameras", "None 1", "Phones"])
-    p.press("Group by")
+    p.press("Display")
     p.press("By week")
     assert p.address() == "/deal?view=all&by=closes&per=week" && in_order(p, ["Mon 28 Dec – Sun 3 Jan 2", "Network", "Switches", "Cameras"])
     assert in_order(work("/deal?view=all&by=closes&per=quarter"), ["Q4 2026 2", "Q1 2027 1"]) && in_order(work("/deal?view=all&by=closes&per=year"), ["2026 2", "2027 1"])
@@ -108,4 +108,18 @@ test "in a calendar all are those of the days that stand there" {
     let list = work("/deal?view=all")
     list.hits("Mod+a")
     assert list.shows("4 picked")
+}
+
+test "J leads from nowhere into a calendar, as into a list" {
+    let p = work("/deal?view=all&looks=calendar")
+    p.hits_from_nowhere("j")
+    assert p.focus.starts_with("card ")
+}
+
+test "the calendar says late on an overdue task until it is done" {
+    let p = work("/task?looks=calendar")
+    p.becomes("task", "[{\"id\":\"$A\",\"title\":\"Follow up\",\"due\":\"2026-12-24T08:30:00Z\",\"state\":\"todo\"}]")
+    assert p.shows("Follow up") && p.shows("late")
+    p.becomes("task", "[{\"id\":\"$A\",\"title\":\"Follow up\",\"due\":\"2026-12-24T08:30:00Z\",\"state\":\"done\"}]")
+    assert p.shows("Follow up") && !p.shows("late")
 }

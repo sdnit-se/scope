@@ -43,14 +43,14 @@ const says_state = async () => (await mailings()).map((one) => one.state).join()
 
 const meanwhile = async () => {
   await lets(['marketer@scope.example.test'])
-  await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Send to 3' }).click(); await page.getByText('It leaves in a minute').waitFor()
+  await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Send to 3' }).click(); await page.getByText('Send to 3 people?').waitFor()
   // An agent, a colleague or a form writes in it while the question stands open.
   const { rows } = await does('find', { kind: 'draft', fields: ['content'], where: { field: 'id', is: draft } })
   await does('change', { changes: [{ kind: 'draft', id: draft, set: { content: { ...rows[0].content, subject: 'Not to be sent' } } }] })
-  await page.getByText('The subject has changed since you pressed').waitFor()
-  is('a question that is open is no yes to what has come since', !(await page.getByText('It leaves in a minute').count()) && !(await mailings()).length)
+  await page.getByText('The subject has changed. Nothing was sent.').waitFor()
+  is('a question that is open is no yes to what has come since', !(await page.getByText('Send to 3 people?').count()) && !(await mailings()).length)
   await page.screenshot({ path: `${pictures}/changed.png` })
-  await page.getByRole('button', { name: 'Look at it' }).click()
+  await page.getByRole('button', { name: 'Review' }).click()
   await does('change', { changes: [{ kind: 'draft', id: draft, set: { content: rows[0].content } }] })
 
   // The line is lost under the press, and somebody goes elsewhere.
@@ -65,10 +65,10 @@ const meanwhile = async () => {
   // Planned, and then sending from here is closed again.
   // The time that was chosen has stayed with the mail, though somebody was elsewhere.
   await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Plan for 3' }).waitFor(); is('from whom and when stays with the mail while one is elsewhere', (await page.getByRole('button', { name: /^When: / }).innerText()) !== 'When: now')
-  await page.getByRole('button', { name: 'Plan for 3' }).click(); await page.getByText('It goes').waitFor()
+  await page.getByRole('button', { name: 'Plan for 3' }).click(); await page.getByText(/^Sends /).waitFor()
   await lets(null); await Bun.sleep(3_500)
   const was = (await mailings())[0]!.goes_at
-  await page.getByRole('button', { name: 'Another time' }).click(); await page.getByRole('textbox', { name: /^A day/ }).fill('+3w'); await page.getByRole('button', { name: 'Use this time' }).click(); await page.getByText('Sending from here is not open yet.').waitFor()
+  await page.getByRole('button', { name: 'Change time' }).click(); await page.getByRole('textbox', { name: /^A day/ }).fill('+3w'); await page.getByRole('button', { name: 'Use this time' }).click(); await page.getByText('You can’t send mail here yet. Use your usual Scope tab.').waitFor()
   is('no other time is given while sending from here is not open', (await mailings())[0]!.goes_at === was)
   await page.getByRole('button', { name: 'Stop it' }).click(); await page.getByRole('button', { name: 'Plan for 3' }).or(page.getByRole('button', { name: 'Send to 3' })).waitFor()
 
@@ -81,48 +81,48 @@ const meanwhile = async () => {
   await page.screenshot({ path: `${pictures}/stopping.png` })
   await page.goto(`${at}/mailings`); await page.getByText('Stopping').first().waitFor(); is('and stands in the list', true)
   await page.goto(`${at}/mailings/${draft}`)
-  await page.getByText('It was stopped. 3 got it before that').waitFor({ timeout: 20_000 }).catch(async (no) => { console.log('Scope says', JSON.stringify(await does('find', { kind: 'mailing', fields: ['state', 'gone', 'leaving', 'unsure'], where: { field: 'draft', is: draft } })), 'letters', (await came()).length); throw no })
+  await page.getByText('Stopped. 3 got it').waitFor({ timeout: 20_000 }).catch(async (no) => { console.log('Scope says', JSON.stringify(await does('find', { kind: 'mailing', fields: ['state', 'gone', 'leaving', 'unsure'], where: { field: 'draft', is: draft } })), 'letters', (await came()).length); throw no })
   is(`those that were on their way got it once (${(await came()).length})`, (await came()).length === 3 && new Set((await came()).map((one) => one.to[0])).size === 3)
 }
 
 const alone = async () => {
   await page.goto(`${at}/mailings/${draft}`)
   await page.getByRole('button', { name: 'Send to 3' }).waitFor()
-  is('three of four get it, and the page says why the fourth does not', (await page.innerText('aside')).includes('Has not said yes to newsletters'))
+  is('three of four get it, and the page says why the fourth does not', (await page.innerText('aside')).includes('No consent to newsletters'))
   // The main switch: off at once, and on again with a second press.
   await page.goto(`${at}/mailings`); await page.getByRole('button', { name: 'Mailings are on' }).click(); await page.getByRole('radio', { name: /^Off/ }).click(); await page.getByRole('button', { name: 'Mailings: Off' }).waitFor()
-  await page.goto(`${at}/mailings/${draft}`); await page.getByText('Mail to many is turned off.').waitFor()
+  await page.goto(`${at}/mailings/${draft}`); await page.getByText('Mailings are off.').waitFor()
   is('while it is off nothing can be sent, and no test', (await page.getByRole('button', { name: /^Send to/ }).getAttribute('aria-disabled')) === 'true' && !(await page.getByRole('button', { name: 'Test to me' }).count()))
-  await page.goto(`${at}/mailings`); await page.getByRole('button', { name: 'Mailings: Off' }).click(); await page.getByRole('radio', { name: /^On To/ }).click(); await page.getByRole('button', { name: 'Turn it on for customers' }).click(); await page.getByText('Sending from here is not open yet.').waitFor()
+  await page.goto(`${at}/mailings`); await page.getByRole('button', { name: 'Mailings: Off' }).click(); await page.getByRole('radio', { name: /^On$/ }).click(); await page.getByRole('button', { name: 'Turn on for customers' }).click(); await page.getByText('You can’t send mail here yet. Use your usual Scope tab.').waitFor()
   is('nor can it be turned on before sending from here is open', (await does('mailings.standing', {})).mode === 'off')
   await lets(['marketer@scope.example.test']); await Bun.sleep(3_500)
-  await page.goto(`${at}/mailings`); await page.getByRole('button', { name: 'Mailings: Off' }).click(); await page.getByRole('radio', { name: /^On To/ }).click(); await page.getByRole('button', { name: 'Turn it on for customers' }).click(); await page.getByRole('button', { name: 'Mailings are on' }).waitFor(); good++
+  await page.goto(`${at}/mailings`); await page.getByRole('button', { name: 'Mailings: Off' }).click(); await page.getByRole('radio', { name: /^On$/ }).click(); await page.getByRole('button', { name: 'Turn on for customers' }).click(); await page.getByRole('button', { name: 'Mailings are on' }).waitFor(); good++
   const counts = async () => (await does('find', { kind: 'setting', fields: ['value'], where: { field: 'name', is: 'measuring' } })).rows[0]?.value
   // The window stands open still.
-  const count = page.getByRole('switch', { name: /^Count opens and clicks/ }); await count.click(); await page.getByText('Opens and clicks are not counted any more.').waitFor()
+  const count = page.getByRole('switch', { name: /^Count opens and clicks/ }); await count.click(); await page.getByText('Counting turned off.').waitFor()
   is(`counting is turned off for all of us (${await counts()})`, (await counts()) === false)
-  await count.click(); await page.getByText('Opens and clicks are counted.').waitFor(); is('and on again', (await counts()) === true)
+  await count.click(); await page.getByText('Counting turned on.').waitFor(); is('and on again', (await counts()) === true)
   await lets(null); await Bun.sleep(3_500)
   await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Send to 3' }).waitFor()
-  await page.getByRole('button', { name: 'Test to me' }).click(); await page.getByText('Sending from here is not open yet.').waitFor()
+  await page.getByRole('button', { name: 'Test to me' }).click(); await page.getByText('You can’t send mail here yet. Use your usual Scope tab.').waitFor()
   await page.getByRole('button', { name: 'Send to 3' }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Send to 3' }).click(); await Bun.sleep(1_500)
   is('nothing leaves before sending is opened', (await came()).length === 0 && (await mailings()).length === 0)
   await lets(['marketer@scope.example.test']); await Bun.sleep(3_500)
   await page.getByRole('button', { name: 'Test to me' }).click()
-  await page.getByText('The test is on its way').waitFor()
+  await page.getByText('Sending a test').waitFor()
   is(`one press sends one test, to oneself (${await until(1, 15)})`, (await came()).length === 1 && (await came())[0]!.to[0] === 'marketer@scope.example.test')
-  await page.getByText('The latest test went').waitFor(); good++
+  await page.getByText('Test sent').waitFor(); good++
 
   await page.getByRole('button', { name: 'When: now' }).click()
   await page.getByRole('textbox', { name: /^A day/ }).fill('+2w'); await page.keyboard.press('Enter'); await page.getByRole('button', { name: 'Use this time' }).click()
   await page.getByRole('button', { name: 'Plan for 3' }).click()
-  await page.getByText('It goes').waitFor()
+  await page.getByText(/^Sends /).waitFor()
   await page.screenshot({ path: `${pictures}/planned.png` })
   is('a planned one waits, and no letter leaves', (await mailings()).at(-1)!.state === 'scheduled' && (await came()).length === 1)
   const was = (await mailings()).at(-1)!.goes_at
-  await page.getByRole('button', { name: 'Another time' }).click()
+  await page.getByRole('button', { name: 'Change time' }).click()
   await page.getByRole('textbox', { name: /^A day/ }).fill('+3w'); await page.keyboard.press('Enter'); await page.getByRole('button', { name: 'Use this time' }).click()
-  await page.getByText('It has another time now.').waitFor()
+  await page.getByText('Time changed.').waitFor()
   is('it gets another time', (Date.parse((await mailings()).at(-1)!.goes_at) - Date.parse(was)) / 86_400_000 === 7)
   await page.getByRole('button', { name: 'Stop it' }).click()
   // The time that was chosen stays with it.
@@ -130,14 +130,14 @@ const alone = async () => {
   await page.getByRole('button', { name: /^When/ }).click(); await page.getByRole('button', { name: 'Now', exact: true }).click(); await page.getByRole('button', { name: 'Send to 3' }).waitFor()
   is('one that is stopped before anybody had it is a mail to write again', (await mailings()).at(-1)!.state === 'stopped' && (await came()).length === 1)
 
-  const sends = async () => { await page.getByRole('button', { name: 'Send to 3' }).first().click(); await page.getByText('It leaves in a minute').waitFor(); await page.getByRole('dialog').getByRole('button', { name: 'Send to 3' }).dblclick() }
+  const sends = async () => { await page.getByRole('button', { name: 'Send to 3' }).first().click(); await page.getByText('Send to 3 people?').waitFor(); await page.getByRole('dialog').getByRole('button', { name: 'Send to 3' }).dblclick() }
   await sends()
-  await page.getByText('It leaves in less than two minutes').waitFor()
+  await page.getByText('within two minutes').waitFor()
   is('two presses in a row make one mailing', (await mailings()).filter((one) => one.state === 'scheduled').length === 1)
   await page.screenshot({ path: `${pictures}/leaves.png` })
   await page.getByRole('button', { name: 'Stop it' }).click(); await page.getByRole('button', { name: 'Send to 3' }).waitFor()
   await sends()
-  await page.getByText('It leaves in less than two minutes').waitFor()
+  await page.getByText('within two minutes').waitFor()
   is(`all three have it after its minute (${await until(4, 90)})`, (await came()).length === 4)
   await page.getByText(/^Sent to 3 on/).waitFor({ timeout: 15_000 })
   await page.screenshot({ path: `${pictures}/went.png` })

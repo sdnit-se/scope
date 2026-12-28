@@ -3,9 +3,8 @@ namespace part
 
 const DOOR: web.Look = web.look("door", [.Grow, .Scrolls, .Stack(.S6), .Across(.Middle), .Along(.Middle), .Pad(.S6, .S5), .Back(.Ground)])
 const DOOR_SHEET: web.Look = web.look("door-sheet", [.Stack(.S5), .Keep, .Wide(.Waits), .AtMost(.Whole), .Pad(.S7, .S6), .Back(.Sheet), .Round(.Large), .Rim, .Lift])
-const DOOR_SIGN: web.Look = web.look("door-sign", [.Square(.LogoLarge), .Keep, .Is("drawn", [.Fits, .Round(.Corner)])])
-pub const DOOR_NAME: web.Look = web.look("door-name", [.Type(.Large), .Weight(.Strong)])
-pub const DOOR_MORE: web.Look = web.look("door-more", [.Row(.S4), .Wrap, .Beyond(.S4)])
+pub const DOOR_NAME: web.Look = web.look("door-name", [.Type(.Large), .Weight(.Strong), .OneLine])
+pub const DOOR_MORE: web.Look = web.look("door-more", [.Row(.S4), .Wrap, .Beyond(.S4), .Narrow([.Stack(.None)])])
 const DOOR_FOOT: web.Look = web.look("door-foot", [.Row(.S5), .Keep, .Ink(.Soft), .Type(.Small)])
 pub const DOOR_CODE: web.Look = web.look("code", [.High(.Place), .Wide(.Whole), .Pad(.None, .S5), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Type(.Large), .Focus([.Ring(.ActInk)]), .Is("wrong", [.Ring(.Late)])])
 
@@ -13,7 +12,7 @@ pub const DOOR_CODE: web.Look = web.look("code", [.High(.Place), .Wide(.Whole), 
 pub fn door(mut v: web.View, policy: bool, body: (mut web.View) -> ()) {
     v.el("main", DOOR, []) { v =>
         // Nobody has said who they are yet, or what the company is called, and anybody is given its logo, or the mark of Scope where it has none.
-        if v.house.logo.is_empty() { v.leaf("img", DOOR_SIGN, [.Attr("src", "/logo"), .Attr("alt", "Scope"), .Attr("style", "object-fit:contain")]) } else { our_logo(mut v, DOOR_SIGN) }
+        if v.house.logo.is_empty() { v.leaf("img", OUR_LOGO, [.Attr("src", "/logo"), .Attr("alt", "Scope"), .Attr("style", "object-fit:contain")]) } else { our_logo(mut v, OUR_LOGO) }
         v.el("div", DOOR_SHEET, []) { v => body(mut v) }
         v.el("footer", DOOR_FOOT, []) { v =>
             if policy { v.el("a", web.PLAIN, [.To("/privacy"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Privacy policy") } }
@@ -29,8 +28,9 @@ pub fn with_google(mut v: web.View, back: str, why: str, beside: bool = false) {
 }
 /// A new second factor: a square for the camera, and the same in letters for whoever sits at the phone itself.
 pub fn for_phone(mut v: web.View, link: str, secret: str) {
-    square(mut v, t"A square for the camera of a phone", link)
-    v.el("p", QUIET_LINES, []) { v => v.say(t"Or write this in the app:") }
+    v.el("p", PROSE, []) { v => v.say(t"Scan with an authenticator app, then enter its six-digit code.") }
+    square(mut v, t"Authenticator QR code", link)
+    v.el("p", QUIET_LINES, []) { v => v.say(t"Setup key") }
     v.el("p", PROSE, []) { v =>
         // In fours, since somebody reads it from here and writes it there.
         let at: u64 = 0
@@ -38,7 +38,7 @@ pub fn for_phone(mut v: web.View, link: str, secret: str) {
         while at < secret.len() { let to = std.num.min(at + 4, secret.len()); if at > 0 { out.push(" ") }; out.push(secret[at..to]); at = to }
         v.text(out)
     }
-    bar(mut v) { v => button(mut v, t"Copy it", web.copies(secret), sign: .Files) }
+    bar(mut v) { v => button(mut v, t"Copy key", web.copies(secret), sign: .Files) }
 }
 
 /// What stands where the page was for whoever is not in, or not any more. Nothing of theirs is drawn. `back` is where they were.
@@ -47,7 +47,7 @@ fn signed_out(mut v: web.View, back: str) {
     let was_in = v.me.member.is_some()
     door(mut v, false) { v =>
         with_google(mut v, back, "", was_in)
-        if was_in { v.el("p", PROSE, []) { v => v.say(t"It opens in a new tab. What you were doing is here when you come back to this one.") } }
+        if was_in { v.el("p", PROSE, []) { v => v.say(t"After signing in, return to this tab for your unsaved work.") } }
     }
 }
 
@@ -55,27 +55,25 @@ fn signed_out(mut v: web.View, back: str) {
 /// even themselves.
 fn waiting(mut v: web.View) {
     door(mut v, false) { v =>
-        v.el("h1", DOOR_NAME, []) { v => v.say(t"You are in, and wait for a role") }
+        v.el("h1", DOOR_NAME, []) { v => v.say(t"Waiting for a role") }
         let .Some(me) = v.looks<scope.Nothing, scope.signin.Profile>("profile", scope.Nothing {}).1 else { waits(mut v); return }
         let email = me.email.clone()
-        v.el("p", PROSE, []) { v => v.say(t"You are signed in as $email.") }
-        v.el("p", PROSE, []) { v => if web.moment(web.or_empty(me.told)) is .Some(when) { v.say(t"Those who give access were told $when. This page opens by itself when one of them has chosen what you can do.") } else { v.say(t"Somebody who gives access chooses what you can do. This page opens by itself when they have.") } }
-        v.el("p", PROSE, []) { v => v.say(t"In a hurry? Ask one of them, for example your manager.") }
+        v.el("p", PROSE, []) { v => v.say(t"Signed in as $email") }
+        if web.moment(web.or_empty(me.told)) is .Some(when) { v.el("p", PROSE, []) { v => v.say(t"Admins notified $when") } }
         let (given, family) = (v.own("given", web.or_empty(me.given)), v.own("family", web.or_empty(me.family)))
         let is_same = given.now.trim() == web.or_empty(me.given) && family.now.trim() == web.or_empty(me.family)
         let saves = if is_same || given.now.trim().is_empty() { web.nothing() } else { web.does(Do.Called { given: given.now.trim(), family: family.now.trim() }) }
         v.el("form", DOOR_SHEET_PART, [.Role("group"), .Label(t"Your name"), .Keys("Enter", saves.clone())]) { v =>
-            v.el("p", QUIET_LINES, []) { v => v.say(t"Colleagues see you by this name. Is it right?") }
-            a_name(mut v, t"First name", given)
-            a_name(mut v, t"Last name", family)
+            a_name(mut v, t"First name", given, "given-name")
+            a_name(mut v, t"Last name", family, "family-name")
             if !is_same { bar(mut v) { v => button(mut v, t"Save", saves.clone(), kind: .Main, off: given.now.trim().is_empty()) } }
         }
         bar(mut v) { v => button(mut v, t"Sign out", web.does(Do.Entry { said: Entry.Out }), kind: .Bare) }
     }
 }
-fn a_name(mut v: web.View, words: web.Words, own: web.Own<str>) { v.el("div", NAME_PART, []) { v =>
+fn a_name(mut v: web.View, words: web.Words, own: web.Own<str>, purpose: str) { v.el("div", NAME_PART, []) { v =>
     v.el("span", QUIET_LINES, [.Aria("hidden", "true")]) { v => v.say(words) }
-    field(mut v, words, own.now, own.set(web.TYPED))
+    field(mut v, words, own.now, own.set(web.TYPED), autocomplete: purpose.clone())
 } }
 const DOOR_SHEET_PART: web.Look = web.look("door-sheet-part", [.Stack(.S4)])
 const NAME_PART: web.Look = web.look("name-part", [.Stack(.S2)])
