@@ -7,8 +7,9 @@ const HEAD_OF_IT: web.Look = web.look("mailing-head", [.Holds, .Row(.S4), .LowAt
 const NAME_BELOW: web.Look = web.look("mailing-name", [.Row(.None), .Keep, .Pad(.None, .Line), .PadSide(.Bottom, .S3)])
 const MAIL_SHORT: web.Look = web.look("mailing-short", [.Row(.S4), .Keep, .Pad(.S2, .Line), .Edge(.Top, .Line)])
 const MAIL_TWO: web.Look = web.look("mailing-two", [.Grow, .Row(.None), .Across(.Stretch), .Narrow([.Stack(.None), .Scrolls])])
-const MAIL_PAPER: web.Look = web.look("mailing-paper", [.Grow, .Stack(.S3), .Pad(.S4, .S5), .Back(.Well), .Narrow([.Keep, .High(.Panel)])])
-const MAIL_SHEET: web.Look = web.look("mailing-sheet", [.Grow, .Wide(.Whole), .Back(.Near), .Round(.Corner), .Lift])
+const MAIL_PAPER: web.Look = web.look("mailing-paper", [.Grow, .Scrolls, .Stack(.S3), .Pad(.S4, .S5), .Back(.Well), .Narrow([.Keep])])
+/// A press anywhere on the letter opens it where it is written.
+const MAIL_OPENS: web.Look = web.look("mailing-opens", [.Over(.All), .Hover([.Ring(.ActInk)])])
 const MAIL_RIGHT: web.Look = web.look("mailing-right", [.Wide(.Waits), .Keep, .Scrolls, .Stack(.None), .Edge(.Left, .Line), .Pad(.None, .S6), .Narrow([.Wide(.Whole), .Edge(.Left, .None)])])
 const ENVELOPE: web.Look = web.look("envelope", [.Row(.S4), .Keep, .LowAtLeast(.Who)])
 const ENVELOPE_KEY: web.Look = web.look("envelope-key", [.Ink(.Soft), .Keep])
@@ -73,10 +74,19 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
         if passed { short.push(t"The time that was chosen has passed.") }
         // Beside all that is pressed there a name would be a column of single letters.
         let below = v.wide < 900
+        let (writes, may_write) = ("/designer/${r.id}", v.kind("draft") is .Some(k) && k.may.contains("change"))
+        let is_empty = web.Record { id: "", raw: r.field("content") }.field("sections") == "[]"
+        if is_empty { short.insert(0, t"Nothing is written in it yet.") }
         v.el("header", HEAD_OF_IT, []) { v =>
             part.button(mut v, t"Mailings", web.go(shuts), kind: .Bare, sign: .Left, alone: true)
             if !below { part.title(mut v, "draft", "name", r) }
             v.leaf("div", part.GAP, [])
+            // There is nothing to send, test or plan before anything is written.
+            if is_empty && may_write {
+                part.menu(mut v, "record", t"More", mail_more(v, if s.whole.now.is_some() { .Some(id) } else { .None }, read_in(r, "name"), "draft", r.id))
+                part.button(mut v, t"Write", web.go(writes), kind: .Main, sign: .Note)
+                return
+            }
             // There is no room for all of it on a phone.
             let more = mail_more(v, if s.whole.now.is_some() { .Some(id) } else { .None }, read_in(r, "name"), "draft", r.id)
             if v.narrow { let tests = mail_tests(look, id, address); for one in tests { more.push(one.clone()) } } else { mail_tests_it(mut v, look, id, address) }
@@ -110,7 +120,15 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
         v.el("div", MAIL_TWO, []) { v =>
             v.el("div", MAIL_PAPER, []) { v =>
                 let subject = if s.letter.now is .Some(it) { it.subject.clone() } else { "" }
-                mail_line(mut v, t"Subject") { v => if subject.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"No subject yet") } } else { v.el("span", part.STRONG, []) { v => v.text(subject) } } }
+                mail_line(mut v, t"Subject") { v =>
+                    let words = if subject.is_empty() { t"No subject yet" } else { t"$subject" }
+                    if !may_write { v.el("span", part.STRONG, []) { v => v.say(words) } } else {
+                        // It is read as somebody gets it, and changed as it is written, with its fields.
+                        part.actions(mut v, "subject", [part.Item { words, act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("subject", "Subject", .Text) }, now: web.Record { id: "", raw: r.field("content") }.field("subject"), writes: web.say(MailingsSaid.Subject { draft: id, text: web.TYPED }) } }])
+                        v.leaf("div", part.GAP, [])
+                        if !is_empty { part.button(mut v, t"Write", web.go(writes), sign: .Note) }
+                    }
+                }
                 mail_line(mut v, t"From") { v =>
                     if sender is .Some(one) { {
                         let words = if one.name.is_empty() { t"${one.address}" } else { t"${one.name}, ${one.address}" }
@@ -128,7 +146,10 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
                         part.button(mut v, t"The next one", web.say(MailingsSaid.Reads { by: (now + 1) % all.len() }), kind: .Bare, sign: .Right, alone: true)
                     }
                 } }
-                if s.letter.now is .Some(it) { let html = it.html.clone(); v.leaf("iframe", MAIL_SHEET, [.Attr("srcdoc", html), .Attr("sandbox", ""), .Attr("frameborder", "0"), .Label(t"The letter")]) } else { part.empty(mut v, if s.letter.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.letter.sorry.clone() } }) }
+                if s.letter.now is .Some(it) { v.el("div", SHELL, [.Key("shell")]) { v => v.el("div", LETTER_PAPER, []) { v =>
+                    page_of_it(mut v, "", if s.whole.now is .Some(all) && all.look is .Some(look) { look.page.width } else { 600 }, t"The letter", it.html)
+                    if may_write { v.el("a", MAIL_OPENS, [.To(writes), .Label(t"Write in the letter"), .Attr("title", v.tongue.says(t"Write in the letter"))]) { _v => () } }
+                } } } else { part.empty(mut v, if s.letter.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.letter.sorry.clone() } }) }
             }
             v.el("aside", MAIL_RIGHT, [.Label(t"Who gets it")]) { v =>
                 v.el("section", SOME, [.Key("to")]) { v =>

@@ -35,7 +35,7 @@ test "what is written, waits and went stands in one list, and each says what mat
 test "a mail says who gets it and why the others do not, and what either kind of mailing would reach" {
     let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look())
     assert in_order(p, ["Send to 2", "On site within two hours", "Sara Lind, sara@aspvik.example", "Nora Nykund", "2 Newsletter", "3 To business contacts", "2 do not get it", "1 Has not said yes to newsletters", "1 No mail address", "Ready to go", "Nobody has seen a test yet"])
-    assert p.has_attr("srcdoc", "<p>Hi Nora</p>") && p.has_attr("sandbox", "")
+    assert p.has_attr("letter-page", "<p>Hi Nora</p>") && p.has_attr("sandbox", "allow-same-origin")
     p.press("1 Has not said yes to newsletters")
     assert p.shows("Tore Lind") && !p.shows("Ida Ek")
     p.press("3 To business contacts At companies, and never said no")
@@ -413,4 +413,55 @@ test "whose clock it is stands beside a time, where the browser has another" {
     p.waits(1_000)
     p.press("Another time")
     assert p.shows("at 09:00, Stockholm, to 29 people") && p.shows("By the clock in Stockholm, and not that of this computer")
+}
+
+test "a new mail is written in the designer, and its subject where it stands" {
+    let empty = "\"content\":{\"subject\":\"\",\"preheader\":\"Soon\",\"sections\":[]}"
+    let p = mail_trial("/mailings/$A", "[${a_draft(",$empty")}]", "[]", a_look())
+    assert p.shows("Write") && !p.shows("Send to 2") && !p.shows("When: now") && !p.shows("Test to me")
+    p.press("On site within two hours")
+    p.types("Subject", "Two new {{firstName}}")
+    p.press("Save")
+    let said = [one.clone() for one in p.sent if one.contains("\"subject\":\"Two new {{firstName}}\"")]
+    assert said.len() == 1 && said[0].contains("\"preheader\":\"Soon\"") && said[0].contains("\"from\":{\"content\":{\"subject\":\"\"")
+    p.press("Write")
+    assert p.address() == "/designer/$A"
+    let written = mail_trial("/mailings/$A", "[${a_draft(",\"content\":{\"subject\":\"Hi\",\"sections\":[{\"id\":\"a\"}]}")}]", "[]", a_look())
+    assert written.shows("Send to 2") && written.shows("Write")
+    written.press("Write in the letter")
+    assert written.address() == "/designer/$A"
+}
+
+test "whatever the server says of a mailing, it stands in the list once, and there is something to read when it is opened" {
+    // The mail that it was made of is a draft again only when the server says so.
+    for (state, again) in [("scheduled", false), ("going", false), ("unsure", false), ("sent", false), ("stopped", true), ("stopped", false), ("never", false), ("something later", false)] {
+        for counts in ["", ",\"leaving\":0,\"unsure\":0,\"unsent\":29", ",\"leaving\":29,\"unsure\":0,\"unsent\":0"] {
+            let one = "[${a_mailing(state, ",\"draft\":{\"id\":\"$A\",\"name\":\"October news\"},\"stopped_at\":\"2026-12-28T08:00:03Z\"$counts").replace("\"gone\":29", "\"gone\":0")}]"
+            let mail = a_draft(",\"state\":\"${if again { "draft" } else { state }}\"").replace("On call", "October news")
+            // The list of those that are written has it only while the server calls it a draft.
+            let list = mail_trial("/mailings", if again { "[$mail]" } else { "[]" }, one, a_look())
+            let rows = [i for i in 0..list.app.drawn.nodes.len() if list.app.drawn.attr(i.to_u32(), "role") == .Some("row") && list.reads_in(i.to_u32()).contains("October news")].len()
+            // One that never went is under its heading, which is folded until somebody presses it.
+            if state == "never" { assert rows == 0 && in_order(list, ["Reached nobody 1", "Show them"]); list.press("Show them"); assert list.shows("October news"); list.press("Fold them"); assert !list.shows("October news") } else { assert rows == 1 }
+            for address in ["/mailings/$A", "/mailings/$C"] {
+                let open = mail_trial(address, "[$mail]", one, a_look())
+                assert open.shows("October news") && !open.shows("This is not there any more") && (open.shows("Send to 2") || open.shows("29") || open.shows("stopped"))
+            }
+        }
+    }
+}
+
+test "what reached nobody stands last and folded, and what nobody has counted says so and shows no 0" {
+    let none = "\"gone\":0,\"delivered\":0"
+    let nobody = a_mailing("sent", ",\"counted\":true").replace("\"gone\":29,\"delivered\":27", none).replace("October news", "New e-mail")
+    let unknown = a_mailing("sent", ",\"counted\":false").replace("\"gone\":29,\"delivered\":27", none).replace("October news", "Autumn").replace(C, B)
+    let p = mail_trial("/mailings", "[]", "[$nobody,$unknown]", a_look())
+    assert in_order(p, ["Mailings 2", "Sent 1", "Autumn", "Reached nobody 1"]) && !p.shows("New e-mail") && !p.shows("0 of")
+    p.types("Search", "new e")
+    assert p.shows("New e-mail") && !p.shows("Autumn")
+    // Whoever has it open sees where it stands.
+    let open = mail_trial("/mailings/$C", "[]", "[$nobody]", a_look())
+    assert in_order(open, ["Reached nobody 1", "New e-mail", "It reached nobody"]) && !open.shows("Said no after")
+    let one = mail_trial("/mailings/$B", "[]", "[$unknown]", a_look())
+    assert one.shows("Sent, and nobody has kept how many got it") && !one.shows("Sent to 0") && !one.shows("Said no after")
 }

@@ -10,6 +10,8 @@ priv fn figures(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal
     b.works_out("mailing_result", "state TEXT, $columns, links TEXT", "What each mailing came to")
     b.more("mailing")
     figure(mut b, "gone", "Sent", "letter.*")
+    // Of some that an older program sent nobody has kept how many got them, and a 0 for these would say that nobody did.
+    b.field("counted", "Known how many got it", .Flag, formula: COUNTED, reads: "mailed.* letter.*")
     b.field("leaving", "On their way", .Number, formula: leaving(true), reads: "$STATE_READS address.*")
     b.field("unsure", "May have gone", .Number, formula: leaving(false), reads: "$STATE_READS address.*")
     b.field("unsent", "Did not go", .Number, formula: UNSENT, reads: "people $STATE_READS")
@@ -19,6 +21,8 @@ priv fn figures(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal
     figure(mut b, "left", "Said no afterwards", "consent.*")
     b.rule("a-mailing-is-counted", ["letter", "report", "consent"], ["sent_at", "what", "said"], counted)?
 }
+
+priv const COUNTED: str = "((SELECT x.gone FROM mailing_result x WHERE x.id = t.id) IS NOT NULL OR json_type(t.content, '$$.mail') IS NOT NULL)"
 
 /// Only the batch in hand has letters leaving. After a restart its job says unsure immediately. An individual
 /// unknown answer can also outlive its job. A known refusal waiting to be tried again is neither.
