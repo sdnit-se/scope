@@ -105,10 +105,23 @@ def matrix(event, paths, *, refresh=False):
     return selected
 
 
+def plan(event, paths, refresh=False):
+    """
+    >>> [job["part"] for job in plan("merge_group", ["screens/page/list.blood", "package.lock"]) if job.get("measure")]
+    ['cloud']
+    >>> any(job.get("measure") for job in plan("merge_group", ["server/layout.sql"]))
+    False
+    """
+    jobs = matrix(event, paths, refresh=refresh)
+    if event == "merge_group" and any(path.startswith("screens/") for path in paths):
+        return [dict(job, measure=True) if job["part"] == "cloud" else job for job in jobs]
+    return jobs
+
+
 if __name__ == "__main__":
     event, base = os.environ["GITHUB_EVENT_NAME"], os.environ.get("BASE")
     changed = []
     if event == "merge_group" and base:
         names = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"])
         changed = os.fsdecode(names).split("\0")[:-1]
-    print(json.dumps({"include": matrix(event, changed, refresh=os.environ.get("REFRESH") == "true")}))
+    print(json.dumps({"include": plan(event, changed, refresh=os.environ.get("REFRESH") == "true")}))

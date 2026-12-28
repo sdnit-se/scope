@@ -41,6 +41,9 @@ jobs:
 
   check:
     needs: rules
+    permissions:
+      contents: read
+      actions: read
     if: needs.rules.outputs.checks != ''
     name: check (${{ matrix.part }}${{ matrix.own && ' + own' || '' }}${{ matrix.of && format(' {0}', matrix.of) }})
     runs-on: ubuntu-latest
@@ -114,6 +117,21 @@ jobs:
           BLOOD_NO_VERDICT_CACHE: 1
           FIRST_KEY: ${{ steps.first.outputs.cache-matched-key }}
           PROVED: ${{ steps.proof.outputs.cache-hit }}
+      - if: matrix.part == 'cloud' && github.event_name == 'merge_group'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: screens
+          path: .look/now.bytes
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 14
+      - name: What the screens cost on a first visit
+        if: matrix.measure
+        env:
+          FIRST_KEY: ${{ steps.first.outputs.cache-matched-key }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/size.py --queue
       # The two use the same Blood stores in turn. Either failure stops the job before the cache can be saved.
       - if: matrix.own
         run: own/check.sh
