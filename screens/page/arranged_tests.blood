@@ -311,4 +311,27 @@ test "what somebody does while it is being given is kept, and is still theirs al
     assert in_order(p, ["Deals", "People is off the page.", "Details", "Only you see it like this"]) && written_pages(p) == 1
     p.press("Give it to everybody")
     assert written_pages(p) == 2
+    // The second is refused while the first is still among what was done lately, and nothing of it is lost.
+    p.refuses("A colleague was first.", "moved")
+    p.settles()
+    assert in_order(p, ["Deals", "Details"]) && !p.shows("People 3") && p.shows("Add block") && p.shows("Give it to everybody")
+}
+
+test "a field that today's page has folded stays folded when another is moved" {
+    let s = sheet_of(std.json.decode<std.json.Value>("{\"tabs\":[{\"id\":\"h\",\"blocks\":[{\"id\":\"f\",\"type\":\"fields\",\"more\":[\"city\"]}]}]}")?) ?? fail std.NotFound {}
+    assert grouped(s) == ": name"
+    s.has_groups(["name", "city"], ["name", "city", "zone"], three())
+    assert grouped(s) == ": name" && s.layout().encode().contains("\"fields\":[\"name\",\"zone\"]") && s.layout().encode().contains("\"more\":[\"city\"]")
+}
+
+test "beside a list Ctrl Z is the arranging's too, wherever the keyboard is" {
+    let p = a_page("", "?view=all")
+    // The row of the list has a More of its own, before that of the record.
+    p.app.d.keep("arrange company", std.json.encode(Arranging { on: true, steps: [usual_page(p.app.v.kinds[0], p.app.v.kinds)] }))
+    p.waits(1)
+    p.press("Take Deals off the page")
+    let many = p.sent.len()
+    assert p.shows("Deals is off the page.")
+    p.hits("Mod+z")
+    assert !p.shows("is off the page") && p.sent.len() == many
 }

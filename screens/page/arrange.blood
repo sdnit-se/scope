@@ -6,8 +6,8 @@ namespace page
 pub struct Arranging {
     /// It is being arranged now. Each step is the whole layout, the last one as it stands.
     pub on: bool = false, pub steps: Vec<std.json.Value> = [],
-    /// What everybody had when it was begun, and the record that is changed or made when it is given.
-    pub saw: std.json.Value = .Null, pub given: Option<scope.Id> = .None,
+    /// What everybody had when it was begun, and the call that has given it.
+    pub saw: std.json.Value = .Null, pub given: str = "",
     /// What was given, since somebody can go on while it is on its way.
     pub sent: std.json.Value = .Null,
     /// What was taken away last, and what it stood before.
@@ -49,11 +49,11 @@ fn Open.arranges_on(mut s: Open, kind: str, mut d: web.Data) {
     s.arranging = if kept.is_empty() { Arranging {} } else { (try std.json.decode<Arranging>(kept)).ok() ?? Arranging {} }
     if s.arranging.steps.is_empty() || !s.laid.answers() { return }
     let there = s.everybodys()
-    if s.arranging.given is .Some(id) {
+    if !s.arranging.given.is_empty() {
         // It is on its way while it is among what waits, taken once it is done there, and refused when it is there no more. One that was refused stays as it is arranged, and can be given again.
-        let its = [p.done for p in d.pending if p.id == "$id"]
+        let its = [p.done for p in d.pending if p.call == s.arranging.given]
         if its.contains(0) { return }
-        s.arranging.given = .None
+        s.arranging.given = ""
         if !its.is_empty() {
             let last = s.arranging.steps[s.arranging.steps.len() - 1].clone()
             // Whatever was done since is still only theirs who did it, and goes on from what everybody has now.
@@ -96,11 +96,11 @@ fn Open.arrange(mut s: Open, kind: str, what: Arranges, mut d: web.Data) {
                 let id = s.laid.row(0).id
                 // One that is as nobody has arranged it needs no record, in today's Scope either.
                 d.change([if now.encode() == usual.encode() { web.trash("page", id) } else { web.set("page", id, [web.put("layout", now).from(was)]) }], says)
-                s.arranging.given = .Some(id)
+                s.arranging.given = d.pending[d.pending.len() - 1].call.clone()
             } else if now.encode() == usual.encode() { s.arranging = Arranging {} } else {
                 let id = d.fresh()
                 d.change([web.make("page", id, [web.put("sort", "record"), web.put("kind", kind), web.put("layout", now)])], says)
-                s.arranging.given = .Some(id)
+                s.arranging.given = d.pending[d.pending.len() - 1].call.clone()
             }
         },
         _ => {
@@ -316,7 +316,7 @@ const ARRANGE_BAR: web.Look = web.look("arrange-bar", [.Row(.S4), .Keep, .Over(.
 const ARRANGE_SAYS: web.Look = web.look("arrange-says", [.Grow, .Stack(.None)])
 /// Who sees it, and what becomes of it. Where there is little room it is one line.
 fn arrange_bar(mut v: web.View, s: Open, k: scope.Kind, short: bool) {
-    let (changed, waits) = (s.layout().encode() != (if s.arranging.saw is .Null { s.arranging.steps[0].encode() } else { s.arranging.saw.encode() }), s.arranging.given.is_some())
+    let (changed, waits) = (s.layout().encode() != (if s.arranging.saw is .Null { s.arranging.steps[0].encode() } else { s.arranging.saw.encode() }), !s.arranging.given.is_empty())
     let moved = s.laid.answers() && s.everybodys().encode() != s.arranging.saw.encode() && !waits
     let words = v.tongue.word(k.words).lower()
     v.el("div", ARRANGE_BAR, [.Key("arrange bar"), .Role("toolbar"), .Label(t"Arranging the page"), .Name("arrange bar"), .Attr("tabindex", "-1")]) { v =>

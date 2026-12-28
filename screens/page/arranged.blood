@@ -168,7 +168,7 @@ fn Sheet.groups(s: Sheet, usual: Vec<str>, lists: Vec<Listed>) -> Vec<FieldsOf> 
     let out: Vec<FieldsOf> = []
     for tab in s.tabs { for p in tab {
         if p.text("type") == "fields" {
-            if p.groups() is .Some(all) { for n in 0..all.len() { out.push(FieldsOf { key: "${p.id} $n", title: (all[n].lookup("title") ?? .Null).as_str() ?? "", fields: [name.clone() for name in names_in(all[n].lookup("fields") ?? .Null) if !s.beside.folded.contains(name)] }) } } else { out.push(FieldsOf { key: "${p.id} 0", title: "", fields: usual.clone() }) }
+            if p.groups() is .Some(all) { for n in 0..all.len() { out.push(FieldsOf { key: "${p.id} $n", title: (all[n].lookup("title") ?? .Null).as_str() ?? "", fields: [name.clone() for name in names_in(all[n].lookup("fields") ?? .Null) if !s.beside.folded.contains(name)] }) } } else { let more = names_in(p.value("more")); out.push(FieldsOf { key: "${p.id} 0", title: "", fields: [name.clone() for name in usual if !more.contains(name)] }) }
         } else if p.text("type") == "field" && stands_for(p, lists).is_empty() && !p.text("field").is_empty() { out.push(FieldsOf { key: p.id.clone(), title: "", fields: [p.text("field")] }) }
     } }
     if out.is_empty() { out.push(FieldsOf { key: "", title: "", fields: usual.clone() }) }
@@ -180,7 +180,9 @@ fn Sheet.has_groups(mut s: Sheet, usual: Vec<str>, every: Vec<str>, lists: Vec<L
     s.names()
     if s.spot(DETAILS, lists).is_none() { let p = s.takes(DETAILS, lists); s.puts(p, "", true, lists) }
     for tab in mut s.tabs { for p in mut tab { if p.text("type") == "fields" && p.groups().is_none() { 
-        let (all, more): (Vec<str>, Vec<str>) = (usual.clone(), names_in(p.value("more")))
+        // What somebody has folded in today's page stays folded.
+        let more = names_in(p.value("more"))
+        let all: Vec<str> = [name.clone() for name in usual if !more.contains(name)]
         for name in every { if !all.contains(name) && !more.contains(name) { all.push(name.clone()); s.beside.folded.push(name.clone()) } }
         let one: Vec<LaidGroup> = [LaidGroup { fields: .Some(all) }]
         p.set("groups", one)
