@@ -107,9 +107,10 @@ export const lays = () => {
     for (const one of paper.querySelectorAll<HTMLElement>('[data-lies]')) {
       const part = page.querySelector(`[data-id="${CSS.escape(one.dataset.lies!)}"]`), box = part?.getBoundingClientRect(), over = one.querySelector<HTMLElement>(':scope > * > [data-writes]'), outer = at.get(one.parentElement!.closest('[data-lies]')!)
       // What a phone does not show has no place there.
-      one.style.display = box?.height || over ? '' : 'none'
-      // One that was put in just now is drawn in a moment, and has the keyboard already.
-      if (over) { one.style.opacity = box ? '' : '0'; writes_over(over, part, box) }
+      // One that was put in just now is drawn in a moment, and has the keyboard already, as has the section that came with it.
+      const holds = !!one.querySelector('[data-writes]')
+      one.style.display = box?.height || holds ? '' : 'none'; one.style.opacity = box || !holds ? '' : '0'
+      if (over) writes_over(over, part, box)
       if (!box) continue
       at.set(one, box)
       // The line around a part stands a little beside its words, and not on the first letter of each line.

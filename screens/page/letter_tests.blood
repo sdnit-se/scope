@@ -770,6 +770,22 @@ test "the button that leads on asks for the list first, and goes there with it" 
     p.happens(web.Happened { what: "wide", text: "1440", high: 900.0 })
     p.press("Choose recipients")
     p.settles()
-    p.press("Spring list")
+    p.press("Spring list 12")
     assert p.address() == "/mailings/$DRAFT" && p.sent.any({ one => one.contains("\"list\":\"$OTHER_DESIGN\"") })
+}
+
+test "a letter with nothing in it takes the language of the design that it is given, and one that is written keeps its own" {
+    for begun in [false, true] {
+        let empty = "{\"subject\":\"Hi\",\"preheader\":\"\",\"sections\":[]}"
+        let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
+        let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]"), ("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, if begun { body_of() } else { empty })), ("draft.save", "{\"revision\":7}")])
+        opens_design(mut p)
+        p.press("No design")
+        p.settles()
+        p.answers.insert("draft.open", opened_as(6, if begun { body_of() } else { empty }).replace("\"look\":{", "\"design\":\"$OTHER_DESIGN\",\"design_name\":\"Winter\",\"look\":{\"lang\":\"en\","))
+        p.press("Winter")
+        p.settles()
+        p.waits(500)
+        assert last_save(p).contains("\"lang\":\"en\"") != begun
+    }
 }

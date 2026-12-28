@@ -1661,7 +1661,8 @@ const drawings = (page: Page) => page.waitForFunction(() => [...document.querySe
 const moreDrawings = (page: Page) => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('more.svg')).length)
 const firstDrawings = async (page: Page) => {
   await drawings(page)
-  is('a list needs only the first drawings', await moreDrawings(page) === 0)
+  const others = await page.evaluate(() => { const first = document.getElementById('find')?.closest('svg'); return [...new Set([...document.querySelectorAll('use')].map((one) => one.getAttribute('href')!.slice(1)))].filter((id) => document.getElementById(id)?.closest('svg') !== first) })
+  is(`a list needs only the first drawings (${others.join(', ')})`, await moreDrawings(page) === 0)
 }
 
 /** Nothing makes the page itself wider than the screen. */
@@ -2856,6 +2857,7 @@ const letter = async () => {
     for (let i = 0; i < 12 && await page.evaluate(() => !!document.activeElement?.matches('[data-writes] [role=textbox]')); i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(150) } is('and a new text goes with what was written in it', await again())
   })
   await tells(page, 'dragging', async () => {
+    for (let n = 0; n < 4 && await page.getByRole('button', { name: 'Close', exact: true }).count(); n++) await page.getByRole('button', { name: 'Close', exact: true }).click()
     // One writes on with Enter, and signs begin a heading. All of it goes back in as many steps.
     await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.waitForFunction(() => document.activeElement?.matches('[data-writes] [role=textbox]')); await page.keyboard.press('End'); await page.keyboard.press('Enter'); await until(async () => (await order()) !== first); await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Text'); await page.keyboard.type('Written on'); await page.keyboard.press('Enter'); await page.keyboard.type('## '); await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Heading'); await page.keyboard.type('And a heading')
     is('one writes on under a heading, and signs make the next one', await until(async () => /On site\s*Written on\s*And a heading\s*Within two hours/.test((await paper().locator('body').textContent()) ?? '')))
@@ -2926,6 +2928,13 @@ const letter = async () => {
     is('a point with somebody in it stands in the letter', await until(async () => /^Ask for \S.* first$/.test(((await paper().locator('[data-id=body] li').textContent()) ?? '').trim())))
     const kept = async () => JSON.stringify((await has())[0].cols[0].parts.find((one: { id: string }) => one.id === 'body')!.text)
     is('and is kept as the letter has it', await until(async () => (await kept()).includes('"list":true') && (await kept()).includes('"field":"ownerName"')))
+  })
+  await tells(page, 'the first block of an empty letter', async () => {
+    const blank = crypto.randomUUID(); await asks({ do: 'change', with: { changes: [{ kind: 'draft', id: blank, make: true, set: { name: 'Blank', content: { subject: 'Blank', preheader: '', sections: [] } } }] } })
+    await page.goto(`${at}/designer/${blank}`); await until(async () => await paper().locator('body').count() === 1); await page.waitForTimeout(600); await page.getByRole('button', { name: 'Add a block' }).click(); await page.getByRole('dialog', { name: 'Add a block' }).getByRole('button', { name: 'Text', exact: true }).click()
+    is('has the keyboard at once', await until(() => page.evaluate(() => !!document.activeElement?.matches('[data-writes] [role=textbox]')))); await page.keyboard.type('Hi @'); await page.getByRole('option', { name: 'First name' }).or(page.getByText('First name', { exact: true })).first().waitFor(); await page.keyboard.press('Enter'); await page.keyboard.type(', and on')
+    is('a field comes after its sign', await until(async () => /Hi Anna\s?, and on/.test((await paper().locator('body').textContent()) ?? '')))
+    await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor(); await asks({ do: 'change', with: { changes: [{ kind: 'draft', id: blank, trash: true }] } }); await page.goto(`${at}/designer/${own}`)
   })
   // Half of the window is the keyboard's, as on a phone that makes the page lower for it.
   const phone = await colleague(browser, { width: 390, touch: engine !== 'firefox' }), small = seen(await phone.newPage()); small.setDefaultTimeout(20_000); small.on('pageerror', (one) => failed(`error on a phone: ${one.message}`, part))

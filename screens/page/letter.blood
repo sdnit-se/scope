@@ -144,6 +144,7 @@ const BRAND: scope.Find = scope.Find { kind: "brand", fields: .Some(["kit"]), li
 fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
     let content = std.json.encode(it.content)
     s.trashed = it.trashed
+    let (followed, empty) = (s.design.clone(), s.here && s.what == "draft" && s.letter().body.is_empty())
     s.design = if it.design is .Some(id) { "$id" } else { "" }
     s.design_name = web.or_empty(it.design_name)
     s.ground = web.or_empty(it.ground)
@@ -171,6 +172,11 @@ fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
         // One that is only begun is begun with its subject.
         if !s.here && s.what == "draft" && s.letter().subject.is_empty() && !s.trashed { d.focus("subject") }
         s.here = true
+    }
+    // One with nothing in it yet takes the language of the design that it is given.
+    if empty && !s.trashed && !s.design.is_empty() && s.design != followed {
+        let l = s.letter()
+        if l.lang != letter.lang_of(s.look) { l.lang = letter.lang_of(s.look); let _ = s.stands(l.content(), "lang", mut d) }
     }
 }
 /// What was written here before and may never have arrived. It is kept by whom it is from, so this waits until that is known.
