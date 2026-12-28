@@ -291,3 +291,15 @@ test "something of a page's own counts as one letter, and one step back takes it
     w.does(.Undo)
     assert w.shown() == "Hej |, tack"
 }
+
+test "a line is made under a picture only where that alone is marked, and what is written over more takes the place of all of it" {
+    for body in ["Look\n\n![Boat](/file/1)", "![Boat](/file/1)\n\nLook"] {
+        let w = writing(read(Kept { body: body.clone() }).lines)
+        let (a, b) = (Place { line: w.lines[0].id, at: 0 }, Place { line: w.lines[1].id, at: size(w.lines[1].runs) })
+        w.marked = Marked { from: a, to: b }
+        w.does(.Below)
+        assert w.lines.len() == 2 && w.marked == Marked { from: a, to: b }
+        w.does(.Said(Said { how: "insertText", text: "new", was: "${a.line} ${a.at} ${b.line} ${b.at}", from: a, to: b }))
+        std.test.assert_eq_str(body, words(w.lines), "new")
+    }
+}
