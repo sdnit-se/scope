@@ -276,7 +276,7 @@ pub fn direction(mail: Message, ours: Ours) -> str {
 priv const ONLY_SEEN: str = "Of what is found only what the caller may see is shown."
 
 @derive(std.Json)
-priv struct Called { id: scope.Id, name: Option<str> = .None, email: Option<str> = .None }
+priv struct Called { id: scope.Id, name: Option<str> = .None, email: Option<str> = .None, more_emails: Option<Vec<str>> = .None }
 
 /// The records of a kind that fit a test, as far as the caller may see them. To whom the kind is closed there are none.
 priv fn found(kind: str, fields: Vec<str>, which: scope.Where, order: Vec<str> = []) -> Vec<Called>
@@ -379,24 +379,39 @@ priv fn candidates_among(people: Vec<scope.Id>) -> Vec<scope.Id> needs { scope.R
 
 /// Who a mail from a record goes to. Of a company with several contacts they are given to choose from. Somebody who has
 /// applied for a job here is never among those.
-priv fn recipients(about: scope.Id) -> (Vec<str>, Vec<Person>) needs { scope.Records } fails { scope.Refusal } {
+priv fn recipients(about: scope.Id, more: bool) -> Vec<Called> needs { scope.Records } fails { scope.Refusal } {
     // Seen by whoever asks, or refused.
     let _ = proposed(about, [], [])?
     let contact: Vec<scope.One> = scope.known_unseen(ONLY_SEEN, sql"""
         SELECT contact AS id FROM deal WHERE id = $about AND contact IS NOT NULL
         """)?
-    let one = with_address(is_one_of("id", if contact.is_empty() { [about] } else { [contact[0].id] }))
-    if !one.is_empty() { return ([(one[0].email ?? "").clone()], []) }
-    let there = with_address(is_one_of("company", [about]))
+    let one = with_address(is_one_of("id", if contact.is_empty() { [about] } else { [contact[0].id] }), more)
+    if !one.is_empty() || !contact.is_empty() { return one }
+    let company: Vec<scope.One> = if more { scope.known_unseen(ONLY_SEEN, sql"""
+        SELECT company AS id FROM deal WHERE id = $about AND company IS NOT NULL AND contact IS NULL
+        """)? } else { [] }
+    let there = with_address(is_one_of("company", if company.is_empty() { [about] } else { [company[0].id] }), more)
     let candidates = candidates_among([who.id for who in there])?
     there.retain { who => !candidates.contains(who.id) }
-    if there.len() == 1 { return ([(there[0].email ?? "").clone()], []) }
     there.truncate(100)
-    ([], [named_person(who) for who in there])
+    there
 }
 
 /// People who have an address, by name.
-priv fn with_address(which: scope.Where) -> Vec<Called> needs { scope.Records } {
+priv fn with_address(which: scope.Where, more: bool) -> Vec<Called> needs { scope.Records } {
+    if more {
+        let any = [scope.Where { field: .Some(field.clone()), empty: .Some(false) } for field in ["email", "more_emails"]]
+        let all = found("person", ["name", "email", "more_emails"], scope.Where { all: .Some([which.clone(), scope.Where { any: .Some(any) }]) }, ["name", "email"])
+        let out: Vec<Called> = []
+        for one in all {
+            let addresses: Vec<str> = if one.email is .Some(first) { [first.clone()] } else { [] }
+            if one.more_emails is .Some(others) { addresses.append_cloned(others) }
+            for address in scope.once_each(addresses) {
+                if !address.is_empty() { out.push(Called { id: one.id, name: one.name.clone(), email: .Some(address.clone()) }) }
+            }
+        }
+        if !out.is_empty() { return out }
+    }
     let has = scope.Where { field: .Some("email"), empty: .Some(false) }
     found("person", ["name", "email"], scope.Where { all: .Some([which.clone(), has]) }, ["name", "email"])
 }
@@ -620,13 +635,15 @@ priv fn kept_now(mail: Message, found_in: str, links: Vec<scope.Id>) -> scope.Id
 }
 
 /// A mail as a note says it: who, whom and when, and then the text.
-priv fn kept_text(mail: Message, found_in: str) -> str needs { scope.Records } {
+priv fn kept_text(mail: Message, found_in: str, writing: bool = false) -> str needs { scope.Records } {
     let lines: Vec<str> = [
         "**From:** ${if mail.from is .Some(from) { called(from) } else { "Unknown" }}",
         "**To:** ${all_called(mail.to)}",
     ]
     if !mail.cc.is_empty() { lines.push("**Cc:** ${all_called(mail.cc)}") }
-    lines.push("**Sent:** ${shown_there(mail.at)}")
+    // A letter composed here already has its time on the note. Putting a
+    // formatted clock in its body would change the review every minute.
+    if !writing { lines.push("**Sent:** ${shown_there(mail.at)}") }
     if !mail.files.is_empty() {
         let files = [plain("${one.name} (${size(one.bytes)})") for one in mail.files]
         lines.push("**Attachments (not stored):** ${std.text.join(files, ", ")}")

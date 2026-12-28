@@ -50,7 +50,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     )?
     let settles = "Says what is to be done about a change that nobody knows the end of: undo it, or leave it as it is."
     b.writes("sort.settle", settles, settle, open: .Granted, untried: TAKES, knows: OWN)?
-    b.reads("sort.history", "What sorting has done to your mail, the latest first.", history)?
+    b.reads("sort.history", "What sorting has done to your mail, uncertain changes first and then the latest.", history)?
     for role in ["seller", "recruiter"] {
         b.right(role, "label", "see make change trash")
         b.right(role, "sorted", "see")
@@ -69,9 +69,9 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
         begin, read, sift, sifted, as_sifted, open: .Inside, harmless: true,
     )?
     // What was begun and never came to its end is found by the next one that begins, so it may simply be done again.
-    b.sends(
+    b.sends_twice(
         "sort.apply", "Changes labels in Gmail, as was written down.",
-        take, apply, applied, open: .Inside, harmless: true,
+        take, inspect_mail, checked, apply, applied, open: .Inside, harmless: true,
     )?
     b.sends(
         "sort.names", "Calls labels in Gmail what they are called here.",
@@ -96,6 +96,7 @@ priv const TOPIC: str = whole([
 ])
 
 priv const STOPPED: Vec<str> = [
+    "disconnect=Waiting for the last change before disconnecting",
     "access=Google does not let Scope in", "unsure=Nobody knows whether a change was made",
     "forgotten=Gmail had forgotten the position", "failing=It failed again and again",
 ]
@@ -112,6 +113,7 @@ priv const PLACE: str = "FROM sorting_place x WHERE x.id = t.id"
 priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.more("connection")
     b.field("sorts", "Sorts new mail", .Flag, program: true)
+    b.field("sort_run", "Which requests to sort still stand", .Text, program: true)
     b.field("tried_at", "Tried", .Time, program: true)
     b.field("failures", "Failures in a row", .Number, program: true)
     b.field("stopped", "Why sorting stopped", .Choice, choices: std.text.join(STOPPED, ", "), program: true)
@@ -133,7 +135,7 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
     b.field("name", "Name", .Text, needed: true)
     b.field("on", "In use", .Flag)
     b.field("leaves", "Mail with it may leave the inbox", .Flag)
-    b.field("rules", "Exact rules", .Data)
+    b.field("rules", "Exact rules", .Data, says: "From and To (including Cc) match a whole address, domain and subdomains, or the whole part before @. Subject matches part of the text.")
     b.field("asks", "What belongs there", .Prose)
     b.field("gmail", "Id in Gmail", .Text, program: true)
     b.field("called", "Name in Gmail", .Text, program: true)
@@ -152,6 +154,7 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
     b.field("leaves", "To leave the inbox", .Flag, program: true)
     // What was put on it that was not there before, by the ids in Gmail, and whether it was taken from the inbox.
     // Undoing takes back that.
+    b.field("pending", "Change sent to Gmail", .Choice, choices: "apply=Sort, undo=Undo, reverse=Undo when sorted", program: true)
     b.field("added", "Labels that were put on it", .Choices, program: true)
     b.field("left", "Left the inbox", .Flag, program: true)
     b.field("held", "Why it stayed", .Text, program: true)
@@ -171,7 +174,7 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
 @derive(std.Json, scope.Row)
 priv struct Box {
     id: scope.Id, nr: i64, member: scope.Id, sorts: bool, changes: bool, place: str, until: str, failures: u64,
-    recent: bool,
+    recent: bool, run: str, ending: bool,
 }
 
 /// Those of which this is true, `c` being the connection.
@@ -180,6 +183,7 @@ priv fn boxes(which: sql.Query) -> sql.Query needs { scope.Records } {
     let (just_now, soon_over) = (scope.moment_after(now, "-15 seconds"), scope.moment_after(now, "3 days"))
     sql"""
         SELECT c.id, c.id AS nr, c.member, coalesce(c.sorts, false) AS sorts, coalesce(c.changes, false) AS changes,
+          coalesce(c.sort_run, '') AS run, c.stopped IS 'disconnect' AS ending,
           coalesce(p.place, '') AS place, iif(p.watched_until > $soon_over, p.watched_until, '') AS until,
           coalesce(c.failures, 0) AS failures,
           max(coalesce(p.checked_at, ''), coalesce(c.tried_at, '')) > $just_now AS recent
@@ -190,7 +194,9 @@ priv fn boxes(which: sql.Query) -> sql.Query needs { scope.Records } {
 
 priv fn box_of(member: Option<scope.Id>) -> Box needs { scope.Records } fails { scope.Refusal } {
     let found: Option<Box> = scope.known_one(boxes(sql"c.member = ${scope.it(member)}"))?
-    found ?? fail about_gmail("Your Gmail is not connected for sorting.")
+    let box = found ?? fail about_gmail("Your Gmail is not connected for sorting.")
+    if box.ending { fail about_gmail("Gmail is disconnecting. One change is still finishing.") }
+    box
 }
 
 priv fn about_gmail(sentence: str) -> scope.Refusal {
@@ -200,6 +206,7 @@ priv fn about_gmail(sentence: str) -> scope.Refusal {
 /// The caller's own, when it may change anything.
 priv fn box_to_change() -> Box needs { scope.Records } fails { scope.Refusal } {
     let box = box_of(scope.Records.by().member)?
+    let _ = scope.gmail.way("sort")?
     if !box.changes { fail about_gmail("Google has only let Scope read your mail. Let it change labels too.") }
     box
 }
@@ -279,7 +286,6 @@ priv fn holds(one: Kept) fails { scope.Refusal } {
 
 priv fn turn_on(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     let box = box_to_change()?
-    let _ = scope.gmail.way("sort")?
     if labels_of(box.member)?.is_empty() { fail scope.Refusal.new(.Invalid, "Save your labels first.") }
     if box.sorts { return scope.Nothing {} }
     scope.Records.acting("sorting-on")?
@@ -293,15 +299,29 @@ priv fn turn_on(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fa
     scope.Nothing {}
 }
 
-priv fn turn_off(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+priv fn turn_off(_ask: scope.Nothing) -> scope.gmail.Finishing needs { scope.Records } fails { scope.Refusal } {
     let box = box_of(scope.Records.by().member)?
     scope.Records.acting("sorting-off")?
-    stop(box.id, "")?
-    scope.Nothing {}
+    stop(box, "")?
+    if on_its_way(box.member, "going")?.is_empty() { return scope.gmail.Finishing {} }
+    scope.gmail.Finishing { finishing: .Some("Sorting is paused. One change in Gmail is still finishing.") }
 }
 
-priv fn stop(connection: scope.Id, why: str) needs { scope.Records } fails { scope.Refusal } {
-    said_of(connection, [scope.to("sorts", false), scope.to("stopped", why)])?
+/// A stop also cancels a preview that is still being read. A new request by hand can start while paused.
+priv fn stop(box: Box, why: str) needs { scope.Records } fails { scope.Refusal } {
+    let meant = on_its_way(box.member, "meant")?
+    scope.Records.erase_all([one.id for one in meant])?
+    said_of(box.id, [
+        scope.to("sorts", false), scope.to("stopped", why), scope.to("sort_run", "${scope.Records.fresh()?}"),
+    ])?
+}
+
+/// Keep the connection until the answer to the one change already sent. No other change can start in between.
+pub fn disconnecting(id: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let .Some(box) = scope.known_one<Box>(boxes(sql"c.id = $id"))? else { return false }
+    if on_its_way(box.member, "going")?.is_empty() { return false }
+    stop(box, "disconnect")?
+    true
 }
 
 /// Writes something down about a connection.
@@ -360,7 +380,7 @@ priv fn sort_these(ask: SortMail) -> scope.Nothing needs { scope.Records } fails
     // Few at a time, so that the first show at once and new mail does not wait for all.
     for picks in in_parts(ask.mails, TURNS) {
         let cause = "sort.read:${box.id}:${scope.moment()}:${picks[0].message}"
-        scope.later("sort.read", Look { connection: box.id, picks: picks.clone() }, cause)?
+        scope.later("sort.read", Look { connection: box.id, picks: picks.clone(), run: box.run.clone() }, cause)?
     }
     scope.Nothing {}
 }
@@ -452,7 +472,7 @@ priv fn write_down(one: Reading, found: Found, mails: Vec<Evidence>) -> scope.No
     let .Some(box) = now else { return scope.Nothing {} }
     let incoming = one.picks.is_empty()
     // Somebody has turned it off meanwhile, or off and on again.
-    if incoming && (!box.sorts || number(box.place) < number(before.place)) { return scope.Nothing {} }
+    if box.run != before.run || box.ending || incoming && (!box.sorts || number(box.place) < number(before.place)) { return scope.Nothing {} }
     if found.outcome == "shut" { scope.gmail.ended(box.id)? }
     scope.Records.acting("sorting")?
     if found.outcome != "read" {
@@ -475,7 +495,7 @@ priv fn went_wrong(box: Box, how: str) needs { scope.Records } fails { scope.Ref
         _ => if box.failures + 1 >= MOST_FAILURES { "failing" } else { "" },
     }
     if why.is_empty() { look_later(box.id, "5 minutes")? } else {
-        set.append_move([scope.to("sorts", false), scope.to("stopped", why)])
+        stop(box, why)?
     }
     said_of(box.id, set)?
 }
