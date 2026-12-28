@@ -629,3 +629,27 @@ test "the domain of a colleague who left cannot excuse a stranger in copy" {
         }
     }
 }
+
+test "a hand-kept message can connect two parts of a private conversation without being erased" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "m1@boats.test")
+            arrived_mail("b", "m2@boats.test", "kim@boats.test", "Reply", "", "INBOX", "m1@boats.test")
+            arrived_mail("c", "m3@boats.test", "kim@boats.test", "Reply", "", "INBOX", "m2@boats.test")
+            let opened = tried(desk.sven, "mail.open", scope.mail.Open { about: desk.kim, message: .Some("b") })?
+            let _ = tried(desk.sven, "mail.log", kept_mail(opened, [desk.kim], [])?)?
+            next_messages(["a", "b", "c"], "101")?
+            let note = note_of("m1@boats.test")?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "2"
+            let _ = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { note: .Some(note) })?
+            due_now()?
+            let _ = worked_off()?
+            arrived_mail("d", "m4@boats.test", "kim@boats.test", "Reply", "", "INBOX", "m2@boats.test")
+            next_messages(["d"], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "1"
+            assert Db.ask(sql"SELECT message_id FROM note_mail")? == "m2@boats.test"
+        }
+    }
+}
