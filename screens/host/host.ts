@@ -339,8 +339,9 @@ const errand = (one: Errand) => {
   else if (one.do === 'OnClose') { onClose = one.warn ? one : undefined; warn() }
   else if (one.do === 'Keep') {
     // Several windows write in a text by turns. One that has not heard what another has just written there hears that first, and nothing is written over.
-    if (one.name.startsWith('text ')) { if (differs(one.name)) return; had.set(one.name, one.value) }
-    localStorage.setItem(kept + one.name, one.value)
+    if (one.name.startsWith('text ')) { if (differs(one.name)) return }
+    // A browser has some megabytes for this. What finds no room, such as the source of a mail with its files, stands in this tab alone, and what was kept before stays.
+    try { localStorage.setItem(kept + one.name, one.value); if (one.name.startsWith('text ')) had.set(one.name, one.value) } catch (e) { console.warn(e) }
     // Only the tab which handed this over may check it on reload. Another tab opening must not withdraw a send.
     const receipt = 'checking.' + one.name
     if (one.checking) sessionStorage.setItem(receipt, one.checking)
@@ -348,7 +349,8 @@ const errand = (one: Errand) => {
     if (one.name === 'look') lights()
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
-  else if (one.do === 'Anew') { onClose = undefined; warn(); location.reload() }
+  // Nobody is asked whether to leave, and what is kept as a page closes is kept.
+  else if (one.do === 'Anew') { removeEventListener('beforeunload', stays); location.reload() }
   else if (one.do === 'CopyLink') void copies(location.href).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
   else if (one.do === 'Copy') void copies(one.text).then((status) => tell({ what: 'copied', status }))

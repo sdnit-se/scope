@@ -20,12 +20,27 @@ pub fn merged(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> 
     }
     // Mine and theirs are laid against each other, and what both began from only says what of the rest somebody took away.
     let both: Vec<Option<u64>> = [Option<u64>.None for _ in mine]
-    pairs(mut both, mine.len(), others.len(), { i, k =>
-        let (a, b) = (was_mine[i], was_theirs[k])
-        // An empty line is like any other, so many of those weigh less than one that is known.
-        let weighs: u64 = if has_letters(mine[i].is) && mine[i].runs.is_empty() { 1 } else { 100 }
-        if a is .Some(x) && b is .Some(y) { if x == y { weighs * 100 } else { 0 } } else if is_one_line(moved, mine[i], others[k]) { weighs } else { 0 }
-    })
+    // In a long text the lines that both have kept part it into pieces, and what is between two of them is laid against each other by itself.
+    let (parts, i0, k0): (Vec<(u64, u64, u64, u64)>, u64, u64) = ([], 0, 0)
+    if mine.len() * others.len() > MOST { for at in 0..base.len() { if in_mine[at] is .Some(i) && in_theirs[at] is .Some(k) && i >= i0 && k >= k0 {
+        both[i] = .Some(k)
+        parts.push((i0, i, k0, k))
+        i0 = i + 1
+        k0 = k + 1
+    } } }
+    parts.push((i0, mine.len(), k0, others.len()))
+    for (i1, i2, k1, k2) in parts {
+        if i1 == i2 || k1 == k2 { continue }
+        let some: Vec<Option<u64>> = [Option<u64>.None for _ in i1..i2]
+        pairs(mut some, i2 - i1, k2 - k1, { r, c =>
+            let (i, k) = (i1 + r, k1 + c)
+            let (a, b) = (was_mine[i], was_theirs[k])
+            // An empty line is like any other, so many of those weigh less than one that is known.
+            let weighs: u64 = if has_letters(mine[i].is) && mine[i].runs.is_empty() { 1 } else { 100 }
+            if a is .Some(x) && b is .Some(y) { if x == y { weighs * 100 } else { 0 } } else if is_one_line(moved, mine[i], others[k]) { weighs } else { 0 }
+        })
+        for r in 0..some.len() { if some[r] is .Some(c) { both[i1 + r] = .Some(k1 + c) } }
+    }
     // Whoever put a line in put it in what the others know by the numbers of mine.
     let ids = named_after(mine, others, [if both[i].is_some() { both[i] } else if was_mine[i] is .Some(at) { in_theirs[at] } else { .None } for i in 0..mine.len()])
     for l in mut others { for a in mut l.within { if ids.lookup(a.id) is .Some(id) { a.id = id } } }
@@ -238,12 +253,13 @@ fn words_of_both(base: Vec<Run>, mine: Vec<Run>, theirs: Vec<Run>) -> Vec<Run> {
     let (b, m, t) = (word_pieces(base), word_pieces(mine), word_pieces(theirs))
     let (in_mine, in_theirs, both) = (words_paired(b, m), words_paired(b, t), words_paired(m, t))
     let (was_mine, was_theirs) = (was_paired(in_mine, m.len()), was_paired(in_theirs, t.len()))
-    let (out, x, y): (Vec<Piece>, u64, u64) = ([], 0, 0)
+    // Where each of them stood in mine and in theirs, so that what was one word there stays one.
+    let (out, stood, x, y): (Vec<Piece>, Vec<(Option<u64>, Option<u64>)>, u64, u64) = ([], [], 0, 0)
     for n in 0..=m.len() {
         let to: Option<u64> = if n == m.len() { .Some(t.len()) } else { both[n] }
         let .Some(end) = to else { continue }
-        for k in y..end { if was_theirs[k] is .Some(at) { if in_mine[at].is_some() { out.push(t[k].clone()) } } else { out.push(t[k].clone()) } }
-        for i in x..n { if was_mine[i].is_none() { out.push(m[i].clone()) } }
+        for k in y..end { if was_theirs[k] is .Some(at) && in_mine[at].is_none() { continue }; out.push(t[k].clone()); stood.push((.None, .Some(k))) }
+        for i in x..n { if was_mine[i].is_none() { out.push(m[i].clone()); stood.push((.Some(i), .None)) } }
         x = n + 1
         y = end + 1
         if n == m.len() { break }
@@ -254,19 +270,21 @@ fn words_of_both(base: Vec<Run>, mine: Vec<Run>, theirs: Vec<Run>) -> Vec<Run> {
             if one.lead == b[at].lead && one.lead_marks == b[at].lead_marks { one.lead = t[end].lead.clone(); one.lead_marks = t[end].lead_marks.clone() }
         }
         out.push(one)
+        stood.push((.Some(n), .Some(end)))
     }
     let all: Vec<Run> = []
     for i in 0..out.len() {
         let p = out[i]
         if p.run.text.is_empty() && i + 1 < out.len() { continue }
-        // Two words that come from two people are two, and none begins a line with the blank that parted it from another.
+        // Two words that come from two people are two, and one that is written in several ways is one. None begins a line with the blank that parted it from another.
         let is_first = all.is_empty() && !(!m.is_empty() && m[0].lead == p.lead || !t.is_empty() && t[0].lead == p.lead)
-        let lead: str = if is_first { "" } else if p.lead.is_empty() && i > 0 && is_word(out[i - 1]) && is_word(p) { " " } else { p.lead.clone() }
+        let lead: str = if is_first { "" } else if p.lead.is_empty() && i > 0 && is_word(out[i - 1]) && is_word(p) && !follows(stood[i - 1].0, stood[i].0) && !follows(stood[i - 1].1, stood[i].1) { " " } else { p.lead.clone() }
         if !lead.is_empty() { all = joined(all, [Run { text: lead, marks: p.lead_marks.clone() }]) }
         if !p.run.text.is_empty() { all = joined(all, [p.run.clone()]) }
     }
     all
 }
+fn follows(one: Option<u64>, next: Option<u64>) -> bool { if one is .Some(a) && next is .Some(b) { a + 1 == b } else { false } }
 /// What stood in one thing and has something else between it now is two things.
 fn Writing.parts_what_is_apart(mut w: Writing) {
     let (ended, now): (Vec<u64>, Vec<Around>) = ([], [])
