@@ -37,7 +37,8 @@ const wants = () => {
 const shows = (frame: HTMLIFrameElement) => {
   const page = frame.contentDocument, it = letters.get(frame)
   // Before its own page has come there is another one, which goes away again.
-  if (!it || page?.URL !== 'about:srcdoc') return
+  // And while its own is only beginning there is nothing in it to put the letter in the place of. It is told when that has loaded.
+  if (!it || page?.URL !== 'about:srcdoc' || !page.documentElement) return
   let html = it.page
   if (it.ask && program) try { html = program(it.ask) || html } catch (e) { reportError(e); program = undefined }
   if (!html || html === it.shown) return
