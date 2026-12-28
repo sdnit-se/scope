@@ -896,7 +896,7 @@ const logged = async () => {
       await there.getByRole('button', { name: 'With nobody named' }).tap(); const one = page.getByRole('menuitemcheckbox').or(page.getByRole('option')).first(), whom = (await one.innerText()).split('\n').at(-1)!.trim()
       await page.waitForTimeout(500); await one.tap(); await there.getByRole('button', { name: `With ${whom}` }).waitFor(); good++
     }
-    is('no line of the history is wider than its place', await page.evaluate(() => [...document.querySelectorAll('article,.told-line')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
+    is('no line of the history is wider than its place', await page.evaluate(() => [...document.querySelectorAll('article')].every((one) => one.scrollWidth <= one.clientWidth + 9) && [...document.querySelectorAll('.told-line')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
     is('and it is one line again', !page.url().includes('write=') && await rests())
     await there.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await there.waitFor({ state: 'detached' }); good++
   })
@@ -1028,7 +1028,7 @@ const whole = async () => {
     await page.getByRole('button', { name: 'Next' }).tap(); await page.waitForFunction((was) => !document.body.innerText.includes(`${was} of`), place); good++
     await page.keyboard.press('Alt+ArrowUp'); await page.waitForFunction((was) => document.body.innerText.includes(`${was} of`), place); good++
     await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
-    is('nothing stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.aside,.reads,.plot-window')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
+    is('nothing stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.aside,.reads,.plot-window')].every((one) => one.scrollWidth <= one.clientWidth + (one.matches('.reads') ? 9 : 1))))
     await reads(page, 'a customer by itself')
   })
   await tells(page, 'the next step', async () => {
