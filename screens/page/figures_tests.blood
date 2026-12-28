@@ -342,15 +342,15 @@ test "on a phone the chosen tab keeps its title and the others open by name" {
     let p = dashboard(["see", "change"])
     p.becomes("dashboard", r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"Summary"},{"title":"People"},{"title":"By week"},{"title":"Invoicing"}]}}]"#)
     p.happens(web.Happened { what: "wide", text: "390" })
-    assert p.shows("Summary") && p.shows("+3") && !p.shows("Invoicing")
-    p.press("+3")
+    assert p.shows("Summary") && !p.shows("+3") && !p.shows("Invoicing")
+    p.press("More parts")
     p.press("Invoicing")
     p.settles()
     assert p.address().contains("tab=tab-3")
     assert p.shows("Invoicing")
     assert !p.shows("Summary")
     p.happens(web.Happened { what: "wide", text: "1400" })
-    assert p.shows("Summary") && p.shows("By week") && !p.shows("+3")
+    assert p.shows("Summary") && p.shows("By week") && !p.shows("More parts")
 }
 
 test "the menu moves in both directions and a copy keeps the tab icon and all the blocks" {
@@ -490,4 +490,23 @@ test "moving a tab keeps its blocks and selection" {
     p.settles()
     p.press("Tab settings")
     assert p.shows("Move tab right") && !p.shows("Move tab left")
+}
+
+test "a press in the block menu moves and resizes it without dragging" {
+    let p = dashboard(["see", "change"])
+    p.press("Settings for Pipeline")
+    assert !p.shows("Move earlier")
+    p.press("Move later")
+    p.settles()
+    p.press("Settings for Pipeline")
+    assert !p.shows("Move later")
+    p.press("Move earlier")
+    p.settles()
+    for (action, width) in [("Make wider", "7"), ("Make narrower", "6")] {
+        p.press("Settings for Pipeline")
+        p.press(action)
+        p.settles()
+        let shown = [p.app.drawn.attr(i.to_u32(), "aria-valuenow") ?? "" for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "aria-label") == .Some("Width of Pipeline")]
+        assert shown == [width.clone()]
+    }
 }

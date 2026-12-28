@@ -198,6 +198,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             if here is .Some(n) && n > 0 { keys.push(.Keys("k", open_waiting(rows[n - 1]))) }
         }
         v.el("section", TODAY, keys) { v =>
+            v.el("h1", part.ONLY_SAID, []) { v => v.say(t"Today") }
             if !v.narrow || here.is_none() && !overview && !outside {
                 v.el("div", QUEUE, [.IsIf("alone", here.is_none() && !overview && !outside)]) { v =>
                     if reviewing {
@@ -213,6 +214,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     if at.tray == "forms" { part.stands(mut v, s.submissions.answers.state(), rows.len(), t"Nothing here fits.") }
                     else if team_tray(at) { let state = s.team.state(at, v); part.stands(mut v, state, rows.len(), t"Nothing waiting here.") }
                     else if reviewing && s.older.waits() { part.empty(mut v, t"Fetching ...") }
+                    else if home(at) && rows.is_empty() && old.is_empty() && (v.first.no_customers || v.first.alone) { begin_today(mut v) }
                     else if rows.is_empty() && (old.is_empty() || reviewing) { part.empty(mut v, if at.words.is_empty() && at.only.is_empty() { t"Nothing waiting here." } else { t"Nothing here fits." }) }
                     let list: Vec<web.Set> = []
                     list.push(.Scroll { list: "today", words: at.words.clone() })
@@ -252,6 +254,19 @@ impl web.Page<TodayAt, TodaySaid> for Today {
 }
 
 fn today_inbox() -> scope.inbox.Inbox { scope.inbox.Inbox { together: .Some(true) } }
+
+fn begin_today(mut v: web.View) {
+    let ways: Vec<part.Item> = []
+    if v.first.no_customers && v.kind("company") is .Some(k) && k.may.contains("make") {
+        if part.new_one(k, t"New company", part.Newly { kind: "company" }) is .Some(add) { ways.push(add) }
+        ways.push(part.Item { words: t"Import a spreadsheet", act: web.go("/import/company"), sign: .Files })
+    }
+    if v.first.alone && v.kind("holds").is_some() && v.kind("invitation").is_some() {
+        ways.push(part.Item { words: t"Invite", act: web.go("/colleagues/new"), sign: .New })
+    }
+    if ways.is_empty() { part.empty(mut v, t"Nothing waiting here."); return }
+    part.begin(mut v, t"Tasks, replies and deals that need your attention appear here.", ways)
+}
 
 fn home(at: TodayAt) -> bool {
     at.open.is_empty() && at.tray.is_empty() && at.words.is_empty() && at.only.is_empty() && at.pile.is_empty()

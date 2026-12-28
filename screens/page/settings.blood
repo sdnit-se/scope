@@ -11,7 +11,7 @@ pub struct SettingsAt {
 @derive(std.Json)
 pub struct Settings {
     me: web.Asked<web.Record> = web.Asked.none(), filled: web.Asked<web.Record> = web.Asked.none(), colleagues: web.Asked<Colleague> = web.Asked.none(),
-    told: web.Asked<Told_> = web.Asked.none(), pauses: web.Asked<Pause_> = web.Asked.none(), mine: Mine = Mine {}, jobs: web.Learnt<scope.Jobs> = web.Learnt.none(), stands: web.Learnt<scope.production.Standing> = web.Learnt.none(),
+    told: web.Asked<Told_> = web.Asked.none(), pauses: web.Asked<Pause_> = web.Asked.none(), mine: Mine = Mine {}, ways: Ways_ = Ways_ {}, jobs: web.Learnt<scope.Jobs> = web.Learnt.none(), stands: web.Learnt<scope.production.Standing> = web.Learnt.none(),
 }
 @derive(std.Json, web.Row)
 pub struct Colleague { pub id: scope.Id, pub name: Option<str> }
@@ -21,7 +21,9 @@ pub enum SettingsSaid { Earlier, Undoes(str) }
 impl web.Page<SettingsAt, SettingsSaid> for Settings {
     fn asks(mut s: Self, at: SettingsAt, mut d: web.Data) {
         match at.open {
-            "company" | "connections" => {
+            "signing-in" => s.ways.asks(at, mut d),
+            "company" | "connections" | "entry" => {
+                if at.open == "entry" { s.ways.asks(at, mut d) }
                 d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["name", "words", "type", "value", "secret"]), order: .Some(["name"]), limit: .Some(200) })
                 d.find(mut s.colleagues, scope.Find { kind: "member", order: .Some(["name"]), limit: .Some(200) })
             },
@@ -45,6 +47,8 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             "company" => set_company(mut v, s, at),
             "connections" => set_connections(mut v, s, at),
             "health" => set_health(mut v, s, at),
+            "signing-in" => set_ways(mut v, s.ways, at),
+            "entry" => set_entry(mut v, s, at),
             "wrong" => set_wrong(mut v),
             // Google brings people back to where the older screens have this.
             "mail" | "mail-sorting" | "app-preferences" => set_mail(mut v, s.mine, at),
@@ -88,10 +92,13 @@ fn set_looks(mut v: web.View, at: SettingsAt) {
             let all: [(str, web.Words); 3] = [("", t"As the computer"), ("light", t"Light"), ("dark", t"Dark")]
             part.either(mut v, t"Light or dark", [part.Item { words: one.1.clone(), act: look.set(one.0.clone()).and(also(v, "look", one.0)), on: look.now == one.0 } for one in all])
         }
+        part.setting(mut v, "shortcuts", t"Character shortcuts", .Some(t"Use M for Mine or G then C for Companies. Ctrl K always opens search."), at.at == "shortcuts") { v =>
+            part.character_switch(mut v)
+        }
         if !v.narrow { part.setting(mut v, "opens", t"Records open", .Some(t"When you press a name in a list. Enter opens it beside the list either way"), at.at == "opens") { v =>
-            let opens = v.kept("opens", "")
-            let all: [(str, str, web.Words); 2] = [("", "beside", t"Beside the list"), ("page", "page", t"On a page of their own")]
-            part.either(mut v, t"Records open", [part.Item { words: one.2.clone(), act: opens.set(one.0.clone()).and(also(v, "opens", one.1)), on: opens.now == one.0 } for one in all])
+            let (whole, opens) = (part.opens_whole(mut v), v.kept("opens", ""))
+            let all: [(str, web.Words); 2] = [("beside", t"Beside the list"), ("page", t"On a page of their own")]
+            part.either(mut v, t"Records open", [part.Item { words: one.1.clone(), act: opens.set(one.0.clone()).and(also(v, "opens", one.0)), on: whole == (one.0 == "page") } for one in all])
         } }
     } }
 }
@@ -111,7 +118,7 @@ fn set_company(mut v: web.View, s: Settings, at: SettingsAt) {
             Filled { name: "logo", words: t"Logo", why: .Some(t"It stands where one signs in") }, Filled { name: "company", words: t"Name" }, Filled { name: "zone", words: t"Time zone", why: .Some(t"Decides when a night begins, such as Europe/Stockholm") }, Filled { name: "country", words: t"Country", why: .Some(t"Two letters, such as SE. A phone number without a country is one of its own") },
             Filled { name: "privacy", words: t"Privacy policy", why: .Some(t"The page that says how the company treats what it knows about people. It is linked where one signs in") },
         ])
-        set_filled(mut v, s, at, t"Recruitment", .None, [Filled { name: "recruitment.months", words: t"Months that a closed application is kept", why: .Some(t"From 1 to 120, once somebody who knows the law has said so. Without it nothing is erased") }])
+        if v.first.hiring || at.at == "recruitment.months" { set_filled(mut v, s, at, t"Recruitment", .None, [Filled { name: "recruitment.months", words: t"Months that a closed application is kept", why: .Some(t"From 1 to 120, once somebody who knows the law has said so. Without it nothing is erased") }]) }
     }
 }
 fn set_connections(mut v: web.View, s: Settings, at: SettingsAt) {

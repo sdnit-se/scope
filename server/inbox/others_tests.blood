@@ -10,6 +10,8 @@ test "a website form and its task are one thing, and one that nobody answers for
             let _ = worked_off()?
             assert whats(sven)? == "Åsa" && whats(olga)? == "site:unknown"
                 && inbox_item(sven, "Åsa")?.about == "Kontakt" && inbox_item(sven, "Åsa")?.due.is_some()
+            let tasks = tried(sven, "inbox", scope.inbox.Inbox { kind: .Some("task") })?
+            assert at(tasks, "items.*.kind") == "task" && at(tasks, "unread") == "1"
             // Here the form is known, and nobody answers for it.
             let _ = tried(
                 olga,
@@ -308,11 +310,15 @@ test "a review and task in different trays stay there until marked together" {
             let _ = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(1))])?
             let old = inbox_of(rut)?
             let (task, app) = (old.items[0].clone(), old.items[1].clone())
+            let tasks = tried(rut, "inbox", scope.inbox.Inbox { together: .Some(true), kind: .Some("task") })?
+            assert at(tasks, "items.*.what") == task.what && at(tasks, "unread") == "1"
             let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: task.what.clone(), until: .Some(hours(8)) })?
             let split = folded(rut)?
             assert split.items.len() == 2 && split.items[0].until.is_some() && split.items[1].until.is_none()
             let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: task.what.clone(), back: true })?
             assert folded(rut)?.items.len() == 1 && folded(rut)?.unread == 1
+            let back = tried(rut, "inbox", scope.inbox.Inbox { together: .Some(true), kind: .Some("task") })?
+            assert at(back, "items.*.what") == task.what && at(back, "unread") == "0"
             // Opening the folded row marks both as read before the user dismisses it.
             let row = folded_item(rut, "Kim")?
             let .Some(along) = row.along else { assert false; return }

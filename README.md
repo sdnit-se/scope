@@ -33,6 +33,9 @@ The last line gives a link that holds for an hour, and whoever opens it first ow
 `caddy reverse-proxy --from crm.example.com --to 127.0.0.1:8791`. To see it on this machine alone, take `http://localhost:8791` for the address, and nothing
 stands before it.
 
+To try the [new screens](screens/README.md), sign in first, add your own sign-in address to the `screens.for` setting and open `/next/`.
+Until you add an address, that page is closed.
+
 - **Keep `scope.word`** somewhere else too. What is secret in the database is sealed with it, and nobody can open that without it.
 - Everything lies in the volume `scope`: the database, the files, and a copy of both each night in `copies`. `docker exec scope scope copy` makes one now,
   while people work, and says its name. Keep that folder on another machine too.

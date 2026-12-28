@@ -4,9 +4,13 @@ namespace page
 @derive(std.Json)
 pub struct Staff {
     list: List = List {}, one: web.Asked<web.Record> = web.Asked.none(), holds: web.Asked<Holding> = web.Asked.none(), roles: web.Learnt<scope.colleagues.Roles> = web.Learnt.none(), used: web.Asked<WayUsed> = web.Asked.none(),
+    /// The invitations of whoever is open that nobody has come in by yet.
+    asked: web.Asked<web.Record> = web.Asked.none(),
     rights: web.Asked<RightHere> = web.Asked.none(), closed: web.Asked<ClosedField> = web.Asked.none(),
     /// Whether whoever sits here may see who has which role, and when somebody was here last.
     sees: bool = false, sees_ways: bool = false,
+    /// Whether the recovery code that was asked for last was made, or why not, and for whom that is.
+    recovered: bool = false, sorry: str = "", asks_for: str = "",
 }
 @derive(std.Json, web.Row)
 pub struct Holding { pub id: scope.Id, pub member: Option<web.Link>, pub role: Option<str> }
@@ -23,6 +27,8 @@ fn access(said: part.Access) -> web.Act { web.does(part.Do.Access { said: said.c
 /// Given by name beside the role that somebody has, and the one of whoever waits for a role.
 const BY_NAME: str = "confidential"
 const NEWCOMER: str = "newcomer"
+/// Whether one of these roles was given what has a name of its own, such as `second.recover`.
+fn Staff.may_do(s: Staff, roles: Vec<str>, what: str) -> bool { s.roles.now is .Some(all) && all.roles.any({ one => roles.contains(one.name) && (one.all || one.does.contains(what)) }) }
 fn Staff.role_of(s: Staff, member: str) -> str {
     for i in 0..s.holds.len() { let one = s.holds.row(i); if one.member is .Some(who) && "${who.id}" == member && !(web.or_empty(one.role) is "confidential" | "newcomer") { return web.or_empty(one.role) } }
     ""
@@ -89,6 +95,12 @@ impl web.Page<ListAt, ListSaid> for Staff {
             d.asks(mut s.roles, "roles", scope.Nothing {})
         }
         if at.kind != "roles" && s.sees_ways { d.find(mut s.used, scope.Find { kind: "pass", order: .Some(["-used_at"]), limit: .Some(1_000) }) }
+        // One colleague's code says nothing of the next one's.
+        if s.asks_for != at.open { s.asks_for = at.open.clone(); s.recovered = false; s.sorry = "" }
+        if d.hears("recovers ${at.open}") is .Some(it) {
+            s.sorry = if it.status != 200 { why_of(it.text) } else { (std.json.decode<scope.signin.Checked>(it.text) catch { std.json.Bad { .. } => scope.signin.Checked { sorry: .None } }).sorry ?? "" }
+            s.recovered = s.sorry.is_empty()
+        }
         let lay = staff_lay(s, at)
         s.list.asks(at, lay.clone(), mut d)
         // Who waits is known once the rows are there.
@@ -96,6 +108,7 @@ impl web.Page<ListAt, ListSaid> for Staff {
         if after.stamp != lay.stamp { s.list.asks(at, after, mut d) }
         if (try scope.Id.parse(at.open)).ok() is .Some(id) {
             d.find(mut s.one, scope.Find { kind: lay.kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
+            if lay.kind == "member" && d.kind("invitation").is_some() { d.find(mut s.asked, scope.Find { kind: "invitation", fields: .Some(["email", "role", "ends_at"]), order: .Some(["-made_at"]), limit: .Some(1_000), fits: .Some(scope.Where { all: .Some([web.is("made_by", id), empty_field("came", true)]) }) }) }
             if at.kind == "roles" {
                 d.find(mut s.rights, scope.Find { kind: "rights", limit: .Some(2_000) })
                 d.find(mut s.closed, scope.Find { kind: "field", limit: .Some(2_000), order: .Some(["words"]), fits: .Some(scope.Where { field: .Some("closed"), equals: .Some(.Bool { value: true }) }) })
@@ -184,6 +197,7 @@ fn colleague_open(mut v: web.View, s: Staff, r: web.Record, name: str) {
         if s.holds.state() is .Here && s.roles.now.is_some() { may_do(mut v, s, r, who, me) } else { part.stands(mut v, s.holds.state(), 1, t"Nothing yet.") }
     } }
     keys_of(mut v, s, r, who)
+    invitations_from(mut v, s, who)
     if me || !(v.kind("member") is .Some(k) && k.may.contains("change")) || r.raw == "{}" { return }
     if left {
         section_of(mut v, t"$who has left") { v =>
@@ -192,6 +206,7 @@ fn colleague_open(mut v: web.View, s: Staff, r: web.Record, name: str) {
         }
         return
     }
+    lost_phone(mut v, s, r, who)
     section_of(mut v, t"If $who leaves") { v =>
         let (companies, deals, tasks) = (owned(mut v, "company", r.id), owned(mut v, "deal", r.id), owned(mut v, "task", r.id))
         v.el("p", part.PROSE, []) { v => v.say(t"Somebody takes over $companies [customer|customers], $deals [deal|deals], $tasks [task|tasks] and all else that is theirs. $who is signed out for good, and history keeps the name.") }
@@ -247,8 +262,22 @@ fn keys_of(mut v: web.View, s: Staff, r: web.Record, who: str) {
         for one in keys { line_of(mut v, "${one.id}") { v =>
             part.named(mut v, web.or_empty(one.name))
             v.el("span", part.LOW, []) { v => if web.moment(web.or_empty(one.used_at)) is .Some(when) { v.say(t"Last used $when") } else { v.say(t"Never used") } }
+            if part.may(v, "key.end do") { let name = web.or_empty(one.name); part.surely(mut v, "end ${one.id}", t"End the key", t"$name opens nothing from then on, and nobody can bring it back. The program needs a new key.", runs(.KeyEnd { key: "${one.id}" }), false, .Some(t"End it for good")) }
         } }
     }
+}
+/// The invitations that somebody has sent and nobody has come in by. They let somebody in also when the one who sent them has left.
+fn invitations_from(mut v: web.View, s: Staff, who: str) {
+    if s.asked.len() == 0 { return }
+    section_of(mut v, t"Invitations from $who") { v => for i in 0..s.asked.len() {
+        let one = s.asked.row(i).to_owned()
+        let over = web.moment(text_in(one, "ends_at")) is .Some(end) && end.ms <= v.tongue.now
+        line_of(mut v, one.id) { v =>
+            part.named(mut v, text_in(one, "email"))
+            v.el("span", part.LOW, []) { v => if over { v.say(t"Too old") } else { v.text(s.role_words(v.tongue, text_in(one, "role"))) } }
+            if part.may(v, "invitation trash") { part.button(mut v, t"Withdraw", access(.Withdraw { invitation: one.id.clone() }), kind: .Bare) }
+        }
+    } }
 }
 
 fn invitation_open(mut v: web.View, s: Staff, r: web.Record) {
