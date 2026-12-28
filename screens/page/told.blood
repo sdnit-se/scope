@@ -196,14 +196,19 @@ const TOLD: web.Look = web.look("told", [.Stack(.None), .Keep, .Is("open", [.Pad
 const TOLD_TEXT: web.Look = web.look("told-text", [.Stack(.S4), .PadSide(.Left, .S7)])
 const TOLD_DOES: web.Look = web.look("told-does", [.Row(.S4), .LowAtLeast(.Button)])
 /// Whom a letter came from or went to. All who had it, and their addresses, are said to whoever rests on that.
-fn mail_with(mut v: web.View, n: Note, read: part.Text) {
+fn mail_with(mut v: web.View, s: Open, n: Note, read: part.Text) {
     let is_theirs = n.direction != .Some("sent")
-    let who = if is_theirs || read.to.is_empty() { sent_by(n, read) } else { read.to.split(" <")[0].clone() }
+    let who = if is_theirs || read.to.is_empty() { sent_by(s, n, read) } else { read.to.split(" <")[0].clone() }
     let all = std.text.join([one.clone() for one in [if read.from.is_empty() { web.or_empty(n.sender) } else { read.from.clone() }, read.to.clone(), read.copy.clone()] if !one.is_empty()], "\n")
     if !who.is_empty() { v.el("span", MAIL_WITH, [.Attr("title", all)]) { v => part.contact(mut v, who) } }
 }
-/// By name where the letter says it, and else by the address.
-fn sent_by(n: Note, read: part.Text) -> str { if read.from.is_empty() { web.or_empty(n.sender) } else { read.from.split(" <")[0].clone() } }
+/// By name where the letter says it or somebody there has that address, and else by the address.
+fn sent_by(s: Open, n: Note, read: part.Text) -> str {
+    if !read.from.is_empty() { return read.from.split(" <")[0].clone() }
+    let address = scope.mail_address(web.or_empty(n.sender)) ?? web.or_empty(n.sender)
+    for side in s.sides { if side.kind == "person" { for i in 0..side.rows.len() { let one = side.rows.row(i); if !address.is_empty() && text_in(one, "email").lower() == address.lower() { return text_in(one, "name") } } } }
+    address
+}
 const MAIL_WITH: web.Look = web.look("mail-with", [.Shrink])
 /// What somebody wrote or said.
 fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: bool) {
@@ -220,8 +225,8 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
         row_told(mut v, open.set(!open.now), .Some(open.now), v.open == what, { v =>
             v.el("span", part.LEVEL, []) { v => part.sign(mut v, if mail { .Mail } else { sign_of_sort(sort) }) }
             v.el("span", TOLD_NAME, [.IsIf("open", open.now), .IsIf("new", unanswered)]) { v => v.text(called) }
-            // You are nobody to be told of.
-            if mail { if n.direction == .Some("received") { part.contact(mut v, sent_by(n, read), named: false) } }
+            // You are nobody to be told of, and once it is open who it was stands below by name.
+            if open.now { () } else if mail { if n.direction == .Some("received") { part.contact(mut v, sent_by(s, n, read), named: false) } }
             else if n.made_by is .Some(it) && v.me.member != .Some(it.id) { part.colleague(mut v, it, named: false) }
             if went is "sending" | "unsure" | "not_sent" { v.el("span", UNSENT_, [.IsIf("stuck", stuck)]) { v => v.say(match went { "sending" => t"Sending", "unsure" => t"May not have been sent", _ => t"Not sent" }) } }
             else { when_told(mut v, line.at) }
@@ -232,7 +237,7 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
             cards(mut v, [s.enclosed.row(i).to_owned() for i in 0..s.enclosed.len() if s.enclosed.row(i).on is .Some(on) && on.id == n.id && !web.or_empty(n.body).contains("/file/${s.enclosed.row(i).id}")])
             // Who it was, and what one can do with it. What it was and when stand on the row, and are put right where it is open by itself.
             v.el("div", TOLD_DOES, []) { v =>
-                if mail { mail_with(mut v, n, read) } else {
+                if mail { mail_with(mut v, s, n, read) } else {
                     if n.made_by is .Some(it) && v.me.member != .Some(it.id) { part.colleague(mut v, it) }
                     met(mut v, s, w, n, sort)
                 }
