@@ -43,8 +43,8 @@ priv const HELLO: str = r#""capabilities":{"tools":{}},"serverInfo":{"name":"sco
 
 priv const TOOLS: str = r#""tools":[
 {"name":"scope_types","description":"What there is to do here and which kinds of record there are, a line each. With words, only the lines that have them. With names, the TypeScript of those operations and kinds.","inputSchema":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"}},"words":{"type":"string"}}},"annotations":{"readOnlyHint":true,"openWorldHint":false}},
-{"name":"scope_do","description":"Has one or more operations done together, all or none. The argument is a Call from scope_types and the result is an Answer.","inputSchema":{"type":"object","required":["steps"],"properties":{
-"id":{"type":"string","description":"A UUID you choose, the same when you try again"},"preview":{"type":"boolean"},"expect":{"type":"string"},"until":{"type":"string","description":"The moment after which it is not begun any more"},"part_of":{"type":"string"},"whole":{"type":"boolean","description":"Long texts in full"},
+{"name":"scope_do","description":"Has one or more operations done together, all or none. Ask scope_types for Call (input) and Answer (result).","inputSchema":{"type":"object","required":["steps"],"properties":{
+"id":{"type":"string","description":"A UUID you choose, the same when you try again"},"preview":{"type":"boolean"},"expect":{"type":"string"},"until":{"type":"string","description":"The moment after which it is not begun any more"},"part_of":{"type":"string"},"whole":{"type":"boolean","description":"Full texts and change history (up to 1,000 lines)"},
 "steps":{"type":"array","items":{"type":"object","required":["do"],"properties":{"do":{"type":"string"},"with":{"type":"object"}}}}}},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":true}}],"ttlMs":3600000,"cacheScope":"public""#
 
 /// The third tool, where there is a place to run a program. What an agent has to read to write one is this and no more.
@@ -162,11 +162,11 @@ priv fn briefly(answer: str) -> str {
     if answer.len() <= BEGINS + 100 { return answer.clone() }
     let .Some(value) = (try std.json.Value.parse(answer)).ok() else { return answer.clone() }
     let out = ""
-    brief_into(value, mut out)
+    brief_into(value, mut out, value.get_view("answers").is_some() && value.get_view("at").is_none())
     out
 }
 
-priv fn brief_into(v: std.json.Value, mut out: str) {
+priv fn brief_into(v: std.json.Value, mut out: str, completed: bool = false) {
     match v {
         .Str { value } if value.len() > BEGINS + 100 => out.push(std.json.encode("${value[..value.floor_char_boundary(BEGINS)]}… [${value.char_count()} characters. $CUT")),
         .List { items } => {
@@ -184,6 +184,13 @@ priv fn brief_into(v: std.json.Value, mut out: str) {
             out.push("{")
             for i in 0..keys.len() {
                 out.push("${if i > 0 { "," } else { "" }}${std.json.encode(keys.get(i))}:")
+                // Only the history of the completed call. A preview, an operation's own changes and a review that must come back stay intact.
+                if completed && keys.get(i) == "changes" && values.get(i) is .List { items } && items.len() > 5 {
+                    out.push("[")
+                    brief_into(items.get(0), mut out)
+                    out.push("],\"more_changes\":\"${items.len() - 1} more history lines. Send the same id with whole true to read them.\"")
+                    continue
+                }
                 if sealed && values.get(i) is .Object { .. } { out.push(values.get(i).encode()) } else { brief_into(values.get(i), mut out) }
             }
             out.push("}")

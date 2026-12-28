@@ -120,7 +120,7 @@ pub fn deeds() -> Vec<Deed> {
             .Some(How { act: web.does(Do.Ends { ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() }, day: "", runs_on: !runs, quiet: false }), words: if runs { .Some(t"Does not run on") } else { .None } })
         } },
         Deed { name: "open", words: t"Open beside", says: t"Shows all of it beside the list.", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
-        Deed { name: "link", words: t"Copy link", says: t"The address of it, for a colleague.", sign: .Link, how: { k, on => if on.many() { .None } else { .Some(How { act: web.copies_place(address_of(k.name, on.r.id)) }) } } },
+        Deed { name: "link", words: t"Copy link", says: t"The address of it, for a colleague.", sign: .Link, how: { k, on => if on.many() || SETTLED.contains(k.name) { .None } else { .Some(How { act: web.copies_place(address_of(k.name, on.r.id)) }) } } },
         Deed { name: "list", words: t"Open the list", says: t"Shows what is in it.", sign: .List, quick: true, how: { k, on =>
             let kind = text_in(on.r, "kind")
             if on.many() || k.name != "view" || kind.is_empty() { .None } else { .Some(How { act: web.go(list_of(kind).replace("view=all", "view=${on.r.id}")) }) }
@@ -195,7 +195,7 @@ pub enum Do {
     /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
     Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
     Access { said: Access }, Shape { said: Shape }, Runs { said: Runs }, Sorts { said: Sorts }, Entry { said: Entry },
-    Unmute { id: str, why: str, was: str },
+    Unmute { kind: str, id: str, why: str, was: str },
     /// One's own name, also for whoever may see no colleague yet.
     Called { given: str, family: str },
     /// The picture of a person, a colleague or a company, or our own logo: another, none, or not the one that is on its way.
@@ -212,11 +212,11 @@ pub fn does(what: str, mut d: web.Data) {
         .Runs(it) => does_runs(it, mut d),
         .Sorts(it) => does_sorts(it, mut d),
         .Entry(it) => does_entry(it, mut d),
-        .Unmute { id, why, was } => {
+        .Unmute { kind, id, why, was } => {
             let at = (try scope.Id.parse(id)).ok() ?? return
             let before = std.json.decode<std.json.Value>(was) ?? return
             for name in ["blocked_at", "blocked_why"] { d.stands_wrong(id, name, "", "") }
-            let change = web.set("person", at, [web.put<Option<str>>("blocked_at", .None), web.put("blocked_why", why)])
+            let change = web.set(kind, at, [web.put<Option<str>>("blocked_at", .None), web.put("blocked_why", why)])
             d.change([change.only_if("blocked_at", before)], t"The block on mailings is lifted.")
         },
         .Called { given, family } => d.does("profile.change", scope.signin.ProfileChange { given: .Some(given.clone()), family: .Some(family.clone()) }, t"Your name is saved.", true),
