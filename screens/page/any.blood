@@ -3,7 +3,7 @@ namespace page
 
 @derive(std.Json)
 pub struct Any { list: List = List {} }
-fn lay_of(at: ListAt) -> Lay { if at.kind is "" | "people" { Lay { page: "people", kind: "person" } } else if at.kind == "files" { files_lay() } else { Lay { page: "*", kind: at.kind.clone(), tabs: tabs_of(at.kind), with: if at.kind == "view" { ["kind"] } else { [] }, extra: if at.kind == "view" { [part.Column { key: "kind", words: t"Of", px: 130 }] } else { [] } } } }
+fn lay_of(at: ListAt) -> Lay { if at.kind is "" | "people" { Lay { page: "people", kind: "person" } } else if at.kind == "files" { files_lay() } else { Lay { page: "*", kind: at.kind.clone(), tabs: tabs_of(at.kind), with: if at.kind == "view" { ["kind"] } else { [] }, extra: match at.kind { "view" => [part.Column { key: "kind", words: t"Of", px: 130 }], "list" => [part.Column { key: "people", words: t"Members", px: 80, end: true, sorts: false }], _ => [] } } } }
 /// What one comes for stands first: what is open and the next that is to happen, those who work now, the latest mailing. All of them are always the last.
 fn tabs_of(kind: str) -> Vec<Tab> {
     let all = Tab { key: "all", words: t"All" }
@@ -14,7 +14,7 @@ fn tabs_of(kind: str) -> Vec<Tab> {
         "note" => {
             let said = scope.Where { field: .Some("said"), equals: .Some(.Bool { value: true }) }
             let plain = scope.Where { any: .Some([scope.Where { field: .Some("sort"), empty: .Some(true) }, scope.Where { field: .Some("sort"), equals: .Some(.Str { value: "note" }) }]) }
-            let out: Vec<Tab> = [Tab { key: "notes", words: t"Notes", fits: all_of([said, plain]), order: "-at" }]
+            let out: Vec<Tab> = [Tab { key: "notes", words: t"Notes", fits: all_of([said, plain]), order: "-at", columns: ["title", "about", "at", "made_by"] }]
             for (sort, words) in [("call", t"Calls"), ("meeting", t"Meetings"), ("email", t"Emails")] { out.push(Tab { key: sort.clone(), words: words.clone(), fits: one_of("sort", [sort.clone()]), order: "-at", columns: ["title", "about", "at", "made_by"] }) }
             out.push(Tab { order: "-at", ..all })
             out
@@ -23,6 +23,8 @@ fn tabs_of(kind: str) -> Vec<Tab> {
         _ => { let order = usual_order(kind); if order.is_empty() { [] } else { [Tab { order, ..all }] } },
     }
 }
+@derive(std.Json)
+struct HowMany { count: u64 = 0 }
 /// A kind by the word that people have for it.
 fn kind_said(v: web.View, kind: str) -> str { if v.kind(kind) is .Some(k) { v.tongue.word(k.words) } else { kind.clone() } }
 fn some_of(values: Vec<str>) -> Option<std.json.Value> { (try std.json.decode<std.json.Value>(std.json.encode(values))).ok() }
@@ -32,5 +34,10 @@ fn other_than(field: str, values: Vec<str>) -> Option<scope.Where> { .Some(scope
 impl web.Page<ListAt, ListSaid> for Any {
     fn asks(mut s: Self, at: ListAt, mut d: web.Data) { s.list.asks(at, lay_of(at), mut d) }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { s.list.on(mut at, lay_of(at), what, mut d) }
-    fn view(s: Self, at: ListAt, mut v: web.View) { s.list.draws(at, lay_of(at), mut v) { v, r, key => if key == "kind" { v.text(kind_said(v, text_in(r, "kind"))) } else { file_cell(mut v, r, key) } } }
+    fn view(s: Self, at: ListAt, mut v: web.View) { s.list.draws(at, lay_of(at), mut v) { v, r, key => match key {
+        "kind" => v.text(kind_said(v, text_in(r, "kind"))),
+        // How many they are says more than the first two of them.
+        "people" => { if (try std.json.decode<HowMany>(r.field("people"))).ok() is .Some(all) { v.text(v.tongue.number("${all.count}")) } },
+        _ => file_cell(mut v, r, key),
+    } } }
 }
