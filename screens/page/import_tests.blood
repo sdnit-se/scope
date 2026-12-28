@@ -143,13 +143,32 @@ test "the import goes on under another page and the same sheet can be taken back
     assert p.shows("Import 1 deal") && p.shows("next.csv")
 }
 
+fn back_at_import(p: web.Trial) -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
+    web.trial(site, "/import/deal", [], begins: web.Begins { kept: p.kept.clone() })
+}
+
+test "Stop keeps the final count once on return, without a warning on the way out" {
+    let p = two_batches()
+    p.happens(web.Happened { what: "go", text: "/import/deal" })
+    p.press("Stop")
+    p.settles()
+    assert p.shows("500 of 501 rows saved") && p.shows("Download unsaved rows") && !p.warns
+    let next = back_at_import(p)
+    assert next.shows("Import stopped. Scope last confirmed 500 of 501 rows saved.") && next.app.d.kept("import").is_empty()
+    assert !next.sent.any({ sent => sent.contains("Deal 500") })
+    p.press("Take all of it back")
+    p.settles()
+    assert p.shows("Taken back") && !p.warns
+    assert !back_at_import(p).shows("Import stopped.")
+}
+
 test "the last confirmed count survives closing the tab and a running import survives a new version" {
     let p = two_batches()
     let call = [f.id.clone() for f in p.app.d.flights if !f.part_of.is_empty()][0].clone()
     p.happens(web.Happened { what: "came", text: call.clone(), status: 200 }, "{\"id\":\"$call\",\"answers\":[{}],\"changes\":[]}")
     assert p.shows("500 of 501 rows saved")
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
-    let next = web.trial(site, "/import/deal", [], begins: web.Begins { kept: p.kept.clone() })
+    let next = back_at_import(p)
     assert next.shows("Scope last confirmed 500 of 501 rows saved.") && next.app.d.kept("import").is_empty()
     assert !next.sent.any({ sent => sent.contains("Deal 500") })
     p.falls()?

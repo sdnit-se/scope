@@ -89,8 +89,8 @@ test "what is next is done with one press, and the one after it stands there" {
 
 test "of whom little is known there is no box that is empty" {
     let p = a_record("/customers/$B?full=yes&view=all", nothing_told())
-    assert in_order(p, ["Nothing is planned", "Set a date", "Nothing has been written here yet.", "Add", "Person", "Deal"]) && !p.shows("People 0") && !p.shows("Invoiced")
-    p.press("Set a date")
+    assert in_order(p, ["Nothing is planned", "New task", "Nothing has been written here yet.", "Add", "Person", "Deal"]) && !p.shows("People 0") && !p.shows("Invoiced")
+    p.press("New task")
     p.press("Tue 29 Dec")
     p.press("Save")
     let sent = p.sent[p.sent.len() - 1]
@@ -477,7 +477,7 @@ test "confidential notes stand apart for those who may read them, and are not as
 
 test "whoever may only see a record is offered nothing that the server would refuse" {
     let p = a_record("/customers/$B?full=yes&view=all", all_told(), [("only seen", ""), ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":null,\"email\":null}]")])
-    assert p.shows("Nora Nykund") && !p.shows("Nothing is planned") && !p.shows("Set a date") && p.holds("Write a note") == "there is no Write a note"
+    assert p.shows("Nora Nykund") && !p.shows("Nothing is planned") && !p.shows("New task") && p.holds("Write a note") == "there is no Write a note"
 }
 
 test "nothing of one record stands on the next: no confidential note, and no file of its notes" {
@@ -515,7 +515,7 @@ test "of a quiet customer the consultants and the invoices tell the history, and
     let months = "[{\"id\":\"$A\",\"name\":\"2026-12\",\"month\":\"2026-12-01\",\"amount\":{\"amount\":100000,\"currency\":\"SEK\"}},{\"id\":\"$B\",\"name\":\"2026-12\",\"month\":\"2026-12-01\",\"amount\":{\"amount\":38400,\"currency\":\"SEK\"}},{\"id\":\"$C\",\"name\":\"2026-11\",\"month\":\"2026-11-01\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"}},{\"id\":\"$P1\",\"name\":\"2026-10\",\"month\":\"2026-10-01\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"}}]"
     let p = a_record("/customers/$B?full=yes&view=all", nothing_told(), [("month", months), ("assignment", "[${assigned("Disa Lund", "ongoing", A)},${assigned("Petra Rask", "ongoing", B)},${assigned("Olle Dahl", "may_have_ended", C)}]")])
     assert in_order(p, ["Ask Disa & Petra how it is going", "They work there. Nothing has been noted yet.", "Invoiced 138,400\u{a0}kr", "December 2026", "2 more months", "Disa Lund started here", "2 Mar 2026"])
-    p.press("Set a date")
+    p.press("New task")
     p.press("Tue 29 Dec")
     p.press("Save")
     assert p.sent[p.sent.len() - 1].contains("\"title\":\"Ask Disa & Petra how it is going\"")
@@ -800,7 +800,7 @@ test "the keyboard goes on to what is next when something is done, and back to i
     p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
     // The last one leads to where one more is added.
     p.press("Done")
-    assert p.focus == "next does Set a date" && p.shows("Nothing is planned")
+    assert p.focus == "next does New task" && p.shows("Nothing is planned")
     p.becomes("task", "[]")
     p.press("Undo")
     p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
@@ -854,15 +854,15 @@ test "the keyboard goes on to what is next when something is done, and back to i
 fn box_of_first(p: web.Trial) -> str { for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == "Done" { return "${p.app.drawn.nodes[i].id}" } }; "" }
 test "where something is to be done one more is a press away, the same as where nothing is" {
     let p = much()
-    assert in_order(p, ["Send the price", "1 more to do"])
-    p.press("Set a date")
+    assert in_order(p, ["Send the price", "New task", "1 more to do"])
+    p.press("New task")
     p.press("Thu 31 Dec")
     p.types("What is to be done", "Book a visit")
     p.press("Save")
     assert last_made(p).contains("Book a visit") && last_made(p).contains("\"target\":\"$B\"")
     // What somebody writes there stays when a colleague does the first of them meanwhile, or all.
     let slow = much()
-    slow.press("Set a date")
+    slow.press("New task")
     slow.press("Thu 31 Dec")
     slow.types("What is to be done", "Book a visit")
     slow.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
@@ -875,20 +875,20 @@ test "where something is to be done one more is a press away, the same as where 
     assert last_made(slow).contains("Book a visit")
     // Nobody adds to what they may only see.
     let seen = a_record("/customers/$B?full=yes", all_told(), [("only seen", ""), ("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")])
-    assert seen.shows("Send the price") && !seen.has_attr("aria-label", "Set a date")
+    assert seen.shows("Send the price") && !seen.shows("New task")
 }
 
 test "a day that was picked stands whatever the words say, and where the day is asked the words can say both" {
     let p = much()
     p.becomes("task", "[]")
-    p.press("Set a date")
+    p.press("New task")
     p.press("Thu 31 Dec")
     p.types("What is to be done", "Send agenda for Monday")
     p.press("Save")
     assert last_made(p).contains("\"title\":\"Send agenda for Monday\"") && last_made(p).contains("2026-12-31T09:00")
     let both = much()
     both.becomes("task", "[]")
-    both.press("Set a date")
+    both.press("New task")
     both.types("A day, such as fri 8 or +2w", "ring Nora på tisdag")
     both.keys("A day, such as fri 8 or +2w", "Enter")
     assert both.holds("What is to be done") == "ring Nora" && both.shows("Tue 29 Dec")
@@ -897,7 +897,7 @@ test "a day that was picked stands whatever the words say, and where the day is 
 test "a day that is set asks what is to be done, with a likely word, and a day in the words is the day" {
     let p = much("?full=yes&view=all")
     p.becomes("task", "[]")
-    p.press("Set a date")
+    p.press("New task")
     p.press("Tomorrow")
     assert p.holds("What is to be done") == "Follow up"
     p.keys("What is to be done", "Enter")
@@ -992,7 +992,7 @@ test "what is typed where a day is asked goes along, whichever way the day is ta
         for (ways, day) in [("Tomorrow", "2026-12-28"), ("Next Monday", "2026-12-28"), ("Thu 31 Dec", "2026-12-31"), ("Month after, Tomorrow", "2026-12-28"), ("Month after, Month before, Thu 31 Dec", "2026-12-31")] {
             let p = much("?full=yes&view=all")
             p.becomes("task", "[]")
-            p.press("Set a date")
+            p.press("New task")
             p.types("A day, such as fri 8 or +2w", typed)
             for way in ways.split(", ") { p.press(way) }
             assert p.holds("What is to be done") == words
@@ -1001,7 +1001,7 @@ test "what is typed where a day is asked goes along, whichever way the day is ta
         }
         let p = much("?full=yes&view=all")
         p.becomes("task", "[]")
-        p.press("Set a date")
+        p.press("New task")
         p.types("A day, such as fri 8 or +2w", typed)
         p.hits_in("Days", "ArrowRight")
         assert p.holds("A day, such as fri 8 or +2w") == typed
@@ -1011,7 +1011,7 @@ test "what is typed where a day is asked goes along, whichever way the day is ta
     // Words without a day have an Enter too, and then the day is asked for, with the words in sight.
     let p = much("?full=yes&view=all")
     p.becomes("task", "[]")
-    p.press("Set a date")
+    p.press("New task")
     p.types("A day, such as fri 8 or +2w", "call Adam")
     p.keys("A day, such as fri 8 or +2w", "Enter")
     assert p.shows("call Adam: on which day?") && p.holds("A day, such as fri 8 or +2w") == ""
@@ -1024,7 +1024,7 @@ test "what somebody has said is to be done stays while the day is asked for, and
     for (answer, day) in [("on Tuesday", "Tue 29 Dec"), ("på tisdag", "Tue 29 Dec"), ("den 8", "Fri 8 Jan"), ("next Tuesday", "")] {
         let p = much("?full=yes&view=all")
         p.becomes("task", "[]")
-        p.press("Set a date")
+        p.press("New task")
         p.types("A day, such as fri 8 or +2w", "call Adam")
         p.keys("A day, such as fri 8 or +2w", "Enter")
         p.types("A day, such as fri 8 or +2w", answer)
@@ -1036,7 +1036,7 @@ test "what somebody has said is to be done stays while the day is asked for, and
     for (typed, words) in [("1:1 on Tuesday", "1:1"), ("Jan på tisdag", "Jan"), ("April on Friday", "April"), ("next Tuesday", "Follow up")] {
         let p = much("?full=yes&view=all")
         p.becomes("task", "[]")
-        p.press("Set a date")
+        p.press("New task")
         p.types("A day, such as fri 8 or +2w", typed)
         p.keys("A day, such as fri 8 or +2w", "Enter")
         assert p.holds("What is to be done") == words
@@ -1044,7 +1044,7 @@ test "what somebody has said is to be done stays while the day is asked for, and
     for half in ["next week", "30 feb", "8 j", "nästa vecka"] {
         let p = much("?full=yes&view=all")
         p.becomes("task", "[]")
-        p.press("Set a date")
+        p.press("New task")
         p.types("A day, such as fri 8 or +2w", half)
         p.press("Tomorrow")
         assert p.holds("What is to be done") == "Follow up"
