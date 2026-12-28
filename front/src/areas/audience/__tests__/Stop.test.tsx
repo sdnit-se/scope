@@ -18,13 +18,8 @@ const show = (
     name: 'Bay',
     blocked_at: stopped ? '2026-03-01T10:00:00Z' : null,
     blocked_why: null,
-    blocked_at_company: company
-      ? 'North'
-      : access === 'company'
-        ? { id: 'two', name: 'North' }
-        : null,
-    blocked_for_address:
-      access === 'shared' ? { id: 'two', name: 'North' } : null,
+    blocked_at_company: access === 'company' ? 'North' : null,
+    blocked_for_address: access === 'shared' ? 'North' : null,
   };
   jest
     .spyOn(scope, 'find')
