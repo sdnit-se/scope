@@ -242,7 +242,11 @@ pub struct Connect {
 }
 
 @derive(std.Json, scope.Ts)
-pub struct There { pub url: str }
+pub struct There {
+    pub url: str,
+    /// It holds for half an hour, so a page that stays open asks for another before that.
+    pub rests: Vec<str>,
+}
 
 priv const SCOPE: str = "https://www.googleapis.com/auth/gmail."
 priv const HALF_AN_HOUR: i64 = 1_800
@@ -278,7 +282,8 @@ priv fn connect(ask: Connect) -> There needs { scope.Records, scope.Vault } fail
         ("code_challenge_method", "S256"),
         ("code_challenge", std.enc.base64_str(scope.Vault.hash(proof(state)), .UrlNoPad)),
     ])
-    There { url: "${scope.outside("accounts.google.com/o/oauth2/v2/auth")?}?$asked" }
+    let until = scope.moment_after(scope.moment(), "20 minutes")
+    There { url: "${scope.outside("accounts.google.com/o/oauth2/v2/auth")?}?$asked", rests: ["clock:$until"] }
 }
 
 /// The account whose mail is sorted, which need not be the one that somebody signs in with.
