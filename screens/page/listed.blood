@@ -91,6 +91,7 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
         },
         .LetGo => s.picked = [],
         .Put { field, value, shown } => {
+            if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
             let writes: Vec<web.Write> = []
             for one in s.picked { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set(lay.kind, id, [web.put_shown(field, value, shown)])) } }
             let n = writes.len()
@@ -169,8 +170,8 @@ fn columns_drawn(names: Vec<str>, lay: Lay, k: scope.Kind) -> Vec<part.Column> {
 }
 
 /// What a row is to the things that can be done with it. It opens where one writes, whatever part of another was open. When it is thrown away while it is open, that closes.
-fn on(s: List, at: ListAt, lay: Lay, r: web.Record) -> part.On {
-    part.On { r: r.clone(), opens: to_another(lay, at, r.id, ""), writes: if at.open == r.id { to_another(lay, at, r.id, at.full) } else { "" }, leaves: if at.open == r.id { closed(lay, at) } else { "" }, picks: web.say(ListSaid.Pick { id: r.id.clone() }), picked: s.picked.contains(r.id), makes: s.makes.clone(), trashed: !at.trashed.is_empty() }
+fn on(s: List, at: ListAt, lay: Lay, r: web.Record, letters: Vec<str>) -> part.On {
+    part.On { letters: letters.clone(), r: r.clone(), opens: to_another(lay, at, r.id, ""), writes: if at.open == r.id { to_another(lay, at, r.id, at.full) } else { "" }, leaves: if at.open == r.id { closed(lay, at) } else { "" }, picks: web.say(ListSaid.Pick { id: r.id.clone() }), picked: s.picked.contains(r.id), makes: s.makes.clone(), trashed: !at.trashed.is_empty() }
 }
 
 /// All of it: the lists beside each other, what it is filtered by, the rows, and what is open. `cell` draws the columns that the page has added.
@@ -190,6 +191,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let by = if at.columns.is_empty() && !(named_in(k.fields, grouped_by(at, tab)) is .Some(f) && is_day(f)) { grouped_by(at, tab) } else { "" }
     let columns = columns_drawn([one.clone() for one in columns_of(at, tab, lay, .Some(k.clone())) if one != by], lay, k)
     let fields = k.fields.clone()
+    let letters = v.letters.clone()
     let (before, after) = around(s, at, lay)
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
     if has_owners(v, lay, k) { keys.push(.Keys("m", mine(is_mine(v, at, tab)))) }
@@ -208,7 +210,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             }
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
                 let place: Option<u64> = match which { .Now { id, at: i } => .Some(s.place_of(id) ?? i), .Of(id) => s.place_of(id), .At(i) => .Some(i) }
-                if place is .Some(i) && i < s.order.len() { let r = s.row(i).to_owned(); (place, r.id.clone(), if which is .At(_) { [] } else { part.can(k, on(s, at, lay, r)) }) } else { (place, "", []) }
+                if place is .Some(i) && i < s.order.len() { let r = s.row(i).to_owned(); (place, r.id.clone(), if which is .At(_) { [] } else { part.can(k, on(s, at, lay, r, letters)) }) } else { (place, "", []) }
             }) { v, i, key =>
                 let r = s.row(i)
                 if lay.extra.any({ x => x.key == key }) { cell(mut v, r, key) } else { for f in fields { if f.name == key { stands_there(mut v, lay.kind, f, r, f.name == k.label) } } }
@@ -241,7 +243,7 @@ fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
     // One that is open may stand in another list than this.
     // Whether it lies in the trash is asked of the record and not of the list: once it is taken back it is one like any other, and is never offered to be erased.
     let (whole, trashed): (Option<web.Record>, bool) = if s.one.whole.at(at.open) is .Some(it) { (.Some(it.to_owned()), false) } else if s.one.gone.at(at.open) is .Some(it) { (.Some(it.to_owned()), true) } else { (first.clone(), !at.trashed.is_empty()) }
-    let does = if whole is .Some(r) { part.can(k, part.On { trashed, ..on(s, at, lay, r) }) } else { [] }
+    let does = if whole is .Some(r) { part.can(k, part.On { trashed, ..on(s, at, lay, r, v.letters) }) } else { [] }
     if s.one.whole.at(at.open).is_some() && at.trashed.is_empty() { does.push(list_csv(mut v, lay, s.tab(at, lay), own_columns(k), "one")) }
     w.calls = [it.clone() for it in does if it.sign == .Call]
     s.one.draws(w, first, [it.clone() for it in does if it.key != "Enter" && it.key != "X" && it.key != "N"], mut v)

@@ -50,12 +50,12 @@ priv fn an_hour_ago() needs { Db } fails { Refusal } {
     let _ = Db.ask(sql"UPDATE letter_all SET sent_at = $then WHERE sent_at IS NOT NULL")?
 }
 
-/// Has a mail written to Kim, and gives the note and the source of what was handed to Gmail.
+/// Has a mail written to Kim, also when the same went to them a moment ago, and gives the note and the source of what was handed to Gmail.
 priv fn mail_to_kim(desk: Desk, draft: scope.mail.Draft) -> (Id, str)
     needs { Db, Vault, Outside, Posted, std.Log } fails { Refusal }
 {
     let review = reviewed_mail(desk.sven, draft)?
-    let note = uuid(at(tried(desk.sven, "mail.write", written_mail(review, [desk.kim]))?, "id"))?
+    let note = uuid(at(tried(desk.sven, "mail.write", written_mail(review, [desk.kim], true))?, "id"))?
     let _ = all_done()?
     an_hour_ago()?
     (note, handed_over())
@@ -292,4 +292,38 @@ test "the links of the program before this one lead on by its key, and only to t
 priv fn old_mark(id: str, url: str, key: str, text: str) -> str needs { Vault } {
     let mark = std.enc.base64_str(Vault.hmac(.Sha256, std.bytes.of_str(key), text), .UrlNoPad)[..32].clone()
     "https://crm.example.test/marketing/e/c/$id/${std.enc.base64_str(url, .UrlNoPad)}/$mark"
+}
+
+test "a refusal under the old spelling is respected in personal mail and clears measurement of previous copies" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (by, desk) = (olga()?, at_a_desk()?)
+            let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+            let old = new_id()
+            let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+            let _ = as_scope([Change.make("consent", new_id(), [
+                to("address", old), to("about", "personal"), to("said", "no"), to("source", "Asked"),
+                to("happened", "2026-03-01T10:00:00Z"),
+            ])])?
+            let (_, people) = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+            let id = people[0]
+            assert count(sql"SELECT 1 FROM measured WHERE address = $old")? == "1"
+            let _ = Db.ask(sql"DELETE FROM person_email WHERE email = $wire")?
+            let _ = Db.ask(sql"UPDATE person_email SET hash = ${address_key(local)} WHERE person = $id")?
+            assert at(reviewed_mail(desk.sven, a_draft(id, local.clone()))?, "counted") == "no"
+            wrote(by, [Change.to("person", id, [to("not_measured", true)])])?
+            assert count(sql"SELECT 1 FROM measured WHERE address = $old")? == "0"
+            // The same person could already have declined before the upgrade reached them.
+            let _ = Db.ask(sql"DELETE FROM person_email WHERE email = $wire")?
+            let _ = Db.ask(sql"UPDATE person_email SET hash = ${address_key(local)} WHERE person = $id")?
+            let before = mail_out()?.len()
+            let list = the_only("list")?
+            assert pressed(by, mail_to(by, list, "business")?).len() == 36
+            let _ = all_done()?
+            let sent = mail_out()?
+            let copies = sent.slice(before, sent.len()).filter { copy => at(copy, "to.0") == wire }
+            assert copies.len() == 1 && !page_in(at(copies[0], "raw")).contains("/marketing/e/o/")
+            assert count(sql"SELECT 1 FROM measured WHERE address = $old")? == "0"
+        }
+    }
 }
