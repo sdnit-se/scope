@@ -144,6 +144,15 @@ pub fn deeds() -> Vec<Deed> {
             if k.name != "person" || !k.may.contains("change") { return .None }
             .Some(How { body: .Value { field: scope.Field { links: .Some("list"), needed: true, ..scope.Field.plain("list", "List", .Link) }, now: "null", writes: web.does(Do.Enlist { ids: on.which(), list: web.TYPED, name: "" }), makes: .Some(web.does(Do.Enlist { ids: on.which(), list: "", name: web.TYPED })) } })
         } },
+        Deed { name: "mute", words: t"Stop mailings", sign: .Lock, undo: .Back, how: { k, on =>
+            if !(k.name is "person" | "company") || !k.fields.any({ f => f.name == "blocked_at" && f.sets }) || !k.may.contains("change") { return .None }
+            // One that is stopped already keeps its day, its reason and who did it.
+            let rows = on.all()
+            let ids = if rows.is_empty() { on.which() } else { [r.id.clone() for r in rows if text_in(r, "blocked_at").is_empty()] }
+            if ids.is_empty() { return .None }
+            if k.name == "company" { return .Some(How { body: .Stops { ids, name: if ids.len() > 1 || rows.is_empty() { "" } else if rows.find({ r => r.id == ids[0] }) is .Some(r) { text_in(r, k.label) } else { "" } } }) }
+            .Some(How { body: .Value { field: scope.Field.plain("why", "Reason", .Text), now: "null", writes: web.does(Do.Mute { kind: k.name.clone(), ids, why: .Some(web.TYPED) }) } })
+        } },
         Deed { name: "merge", words: t"Merge", sign: .Merge, undo: .Back, how: { k, on =>
             if !may_merge(k) || on.ids.len() > 9 || !on.many() && on.leaves.is_empty() { return .None }
             let ids = if on.ids.is_empty() { on.r.id.clone() } else { std.text.join(on.ids, ",") }
@@ -188,7 +197,7 @@ pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
 pub enum Do {
-    Enlist { ids: Vec<str>, list: str, name: str },
+    Enlist { ids: Vec<str>, list: str, name: str }, Mute { kind: str, ids: Vec<str>, why: Option<str> }, Consent { person: scope.Id, email: str, about: str, yes: bool, source: str, at: str },
     Keeps { said: Keeps }, Trash { kind: str, ids: Vec<str> }, Restore { kind: str, ids: Vec<str> }, EraseTrashed { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str },
     /// What somebody has answered of something new, in the form that is open by this name.
     Give { form: str, new: Newly, field: str, value: std.json.Value, shown: std.json.Value },
@@ -273,8 +282,18 @@ pub fn does(what: str, mut d: web.Data) {
             if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
             d.change([web.make("task", task, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], if web.day(day) is .Some(on) { t"$name, $on" } else { t"$name" })
         },
+        // It is evidence, so nobody can take it back.
+        .Consent { person, email, about, yes, source, at } => {
+            d.does("consent.record", scope.audience.RecordConsent { person, email, about, yes, source, happened: if at.is_empty() { d.moment() } else { at.clone() } }, t"It is written down.", true)
+        },
         // The server adds those who are not on it yet, in one call.
         .Enlist { ids, list, name } => enlists(mut d, list, name, scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }, ids.len()),
+        .Mute { kind, ids, why } => {
+            let (writes, now): (Vec<web.Write>, str) = ([], d.moment())
+            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set(kind, id, [web.put("blocked_at", now), web.put("blocked_why", why)]).only_if("blocked_at", std.json.Value.Null)) } }
+            let n = writes.len()
+            if n > 0 { d.change(writes, if n == 1 { t"They get no more mailings." } else if kind == "company" { t"$n companies get no more mailings." } else { t"$n people get no more mailings." }) }
+        },
         .Give { form, new, field, value, shown } => is_given(form, new, field, value, shown, mut d),
         .Anew { form } => is_begun_again(form, mut d),
     }

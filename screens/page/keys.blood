@@ -24,7 +24,7 @@ impl web.Page<ListAt, ListSaid> for Doors {
         s.list.asks(at, lay.clone(), mut d)
         d.asks(mut s.roles, "roles", scope.Nothing {})
         if at.kind == "mailboxes" { if d.kind("setting").is_some() { d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["name", "value"]), limit: .Some(1), fits: .Some(is_named("resend.domain")) }) } }
-        if (try scope.Id.parse(at.open)).ok() is .Some(id) { d.find(mut s.one, scope.Find { kind: lay.kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) }) }
+        if (try scope.Id.parse(at.open)).ok() is .Some(id) { d.find(mut s.one, web.only(lay.kind, id)) }
     }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { s.list.on(mut at, doors_lay(at), what, mut d) }
     fn view(s: Self, at: ListAt, mut v: web.View) {
@@ -36,7 +36,7 @@ impl web.Page<ListAt, ListSaid> for Doors {
                 let r = s.list.opened(s.one, at.open)
                 let name = text_in(r, if lay.kind == "pass" { "name" } else { "address" })
                 part.panel(mut v, r.id, name, shuts) { v =>
-                    shape_top(mut v, name, shuts, .None)
+                    opened_top(mut v, name, shuts, .None)
                     if r.raw == "{}" { if s.one.state() is .Here { part.gone(mut v, shuts) } else { part.stands(mut v, s.one.state(), 0, t"Fetching ...") }; return }
                     if lay.kind == "pass" { key_open(mut v, s, r, name) } else { mailbox_open(mut v, s, r, name) }
                 }
@@ -81,15 +81,18 @@ fn to_copy(mut v: web.View, words: web.Words, text: str) {
     v.el("p", TO_COPY, []) { v => v.text(text) }
     part.bar(mut v) { v => part.button(mut v, words, web.copies(text), sign: .Copy) }
 }
+fn shown_once(mut v: web.View, words: web.Words, secret: str) {
+    v.el("div", SHOWN_ONCE, [.Key("made"), .Role("status")]) { v =>
+        v.el("p", web.PLAIN, []) { v => v.say(t"Copy it now. It is not shown again.") }
+        to_copy(mut v, words, secret)
+    }
+}
 fn new_key(mut v: web.View, s: Doors, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"New key"), shuts) { v =>
-        shape_top(mut v, v.tongue.says(t"New key"), shuts, .None)
+        opened_top(mut v, v.tongue.says(t"New key"), shuts, .None)
         let (secret, name, role, lasts, asked) = (v.own("secret", ""), part.begun(mut v, "key"), v.own("role", "seller"), v.own("lasts", 365i64), v.own("asked", ""))
         if !secret.now.is_empty() && s.list.rows.at(part.key_id(secret.now)).is_some() {
-            v.el("div", SHOWN_ONCE, [.Key("made"), .Role("status")]) { v =>
-                v.el("p", web.PLAIN, []) { v => v.say(t"Copy it now. It is not shown again.") }
-                to_copy(mut v, t"Copy the key", part.key_of(secret.now))
-            }
+            shown_once(mut v, t"Copy the key", part.key_of(secret.now))
             return
         }
         v.el("div", ASKED, []) { v => part.field(mut v, t"Key name", name.text, name.types(), first: true); part.sorry(mut v, name.sorry) }
@@ -107,7 +110,7 @@ fn new_key(mut v: web.View, s: Doors, shuts: str) {
 
 fn agents(mut v: web.View, shuts: str) {
     part.panel(mut v, "agents", v.tongue.says(t"Connect an agent"), shuts) { v =>
-        shape_top(mut v, v.tongue.says(t"Connect an agent"), shuts, .None)
+        opened_top(mut v, v.tongue.says(t"Connect an agent"), shuts, .None)
         let at = "${v.home}/mcp"
         v.el("div", SHOWN_ONCE, []) { v => to_copy(mut v, t"Copy the address", at) }
         section_of(mut v, t"MCP configuration") { v => to_copy(mut v, t"Copy configuration", "{\n  \"mcpServers\": {\n    \"scope\": { \"type\": \"http\", \"url\": \"$at\" }\n  }\n}") }
@@ -134,7 +137,7 @@ fn mailbox_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
 }
 fn new_mailbox(mut v: web.View, s: Doors, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"New mailbox"), shuts) { v =>
-        shape_top(mut v, v.tongue.says(t"New mailbox"), shuts, .None)
+        opened_top(mut v, v.tongue.says(t"New mailbox"), shuts, .None)
         let domain = if s.filled.len() > 0 { text_in(s.filled.row(0), "value") } else { "" }
         if domain.is_empty() {
             if s.filled.state() is .Waits { part.empty(mut v, t"Fetching ..."); return }

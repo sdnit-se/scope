@@ -60,7 +60,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             d.apart(mut s.contacts, "inbox", scope.inbox.Inbox { contacts: .Some(true) })
         }
         if d.member is .Some(id) && d.kind("member") is .Some(k) && k.fields.any({ f => f.name == "name" }) {
-            d.find(mut s.mine, scope.Find { kind: "member", fields: .Some(["name"]), fits: .Some(web.is("id", id)) })
+            d.find(mut s.mine, scope.Find { fields: .Some(["name"]), ..web.only("member", id) })
         }
         if at.tray.is_empty() && at.only.is_empty() && at.words.is_empty() && s.inbox.now is .Some(box) {
             s.older.asks(mut d, box.items, at.pile, at.open == "older" || home(at))
@@ -70,7 +70,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         let kind = if two.before == "click" { "note" } else { two.before.clone() }
         let .Some(k) = d.kind(kind) else { return }
         let fields = [name.clone() for name in today_fields(kind) if k.fields.any({ f => f.name == name })]
-        if !fields.is_empty() { d.find(mut s.detail, scope.Find { kind, fields: .Some(fields), fits: .Some(web.is("id", id)) }) }
+        if !fields.is_empty() { d.find(mut s.detail, scope.Find { fields: .Some(fields), ..web.only(kind, id) }) }
     }
 
     fn on(mut s: Self, mut at: TodayAt, what: TodaySaid, mut d: web.Data) {
@@ -233,15 +233,17 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                         for n in 0..threads.len() {
                             if threads.row(n).owner is .Some(owner) { owners.insert(threads.key(n), owner.clone()) }
                         }
+                        let all_mine = rows.all({ i => i.kind != "thread" || mine is .Some(me) && owners.get_view("${i.id}") is .Some(who) && who.id == me.id })
                         v.el("div", WAITING, list) { v =>
                             for i in rows {
-                                let owner: Option<web.Link> = if i.kind == "thread" { if owners.get_view("${i.id}") is .Some(who) { .Some(who.to_owned()) } else { .None } } else { mine.clone() }
+                                let owner: Option<web.Link> = if i.kind == "thread" { if owners.get_view("${i.id}") is .Some(who) { .Some(who.to_owned()) } else { .None } } else if i.kind is "task" | "deal" | "application" { mine.clone() } else { .None }
+                                let whose: part.Whose = if all_mine { .Mine } else if owner is .Some(who) { .Theirs(who) } else if i.kind == "thread" { .Nobody } else { .Mine }
                                 if i.kind == "contact" && here.is_none() && !overview && !outside {
                                     v.el("div", TODAY_CONTACT, [.Key(i.what.clone())]) { v =>
-                                        v.el("div", part.GAP, []) { v => part.waiting_row(mut v, i, false, open_waiting(i), owner) }
+                                        v.el("div", part.GAP, []) { v => part.waiting_row(mut v, i, false, open_waiting(i), whose) }
                                         v.el("div", ACTIONS, []) { v => contact_choices(mut v, i) }
                                     }
-                                } else { part.waiting_row(mut v, i, i.what == at.open, open_waiting(i), owner) }
+                                } else { part.waiting_row(mut v, i, i.what == at.open, open_waiting(i), whose) }
                             }
                             if !reviewing && !old.is_empty() {
                                 part.older_row(mut v, old.len(), overview, web.say(TodaySaid.Open("older")))
@@ -250,7 +252,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     }
                 }
             }
-            if overview { s.older.show(mut v, old, mine, preview, { move pile, move what => web.say(TodaySaid.Review(pile)).and(web.say(TodaySaid.Open(what))) }) }
+            if overview { s.older.show(mut v, old, preview, { move pile, move what => web.say(TodaySaid.Review(pile)).and(web.say(TodaySaid.Open(what))) }) }
             else if here is .Some(n) {
                 read_waiting(mut v, s, at, rows, n)
             } else if outside && s.team.thread(at) is .Some(id) {
@@ -490,8 +492,7 @@ fn choose_applicant(mut v: web.View, r: web.Record) {
     let make = k.may.contains("make")
     let change = v.kind("application") is .Some(app) && app.may.contains("change") && app.fields.any({ f => f.name == "person" && f.sets })
     let matches = v.answer<scope.Find, PeopleHere>("find", scope.customers.with_address(who.email))
-    if matches is .Sorry(why) { part.sorry(mut v, why); return }
-    let .Here(found) = matches else { part.empty(mut v, t"Fetching ..."); return }
+    let .Some(found) = come(mut v, matches) else { return }
     let n = found.rows.len()
     if n == 0 {
         v.el("span", part.QUIET, []) { v => v.say(t"Nobody in Scope has this address.") }

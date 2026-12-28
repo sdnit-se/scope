@@ -3,7 +3,7 @@
 type Letters = [text: string, looks: string, to: string, thing: string]
 type Place = { line: number; at: number }
 export type Asked = { how: string; text: string; own: string; was: string; from: Place; to: Place; when: number }
-type Tell = (what: { what: string; node?: number; text?: string }) => void
+type Tell = (what: { what: string; node?: number; text?: string; key?: string }) => void
 
 const THING = '\ufffc'
 const element = (node: Node | null | undefined) => (node instanceof HTMLElement ? node : node?.parentElement) ?? undefined
@@ -145,19 +145,21 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: { text, was, to: { line: id, at: it?.[1].line === id ? it[1].at : text.length }, composes: !!composing, when: Date.now() } } }) })
   }
   const asks = (here: HTMLElement, what: Asked) => { if (gone()) waits_too(here, what); else tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: what } }) }) }
+  /** As the keys do, so that there is one way back. */
+  const goes_back = (here: HTMLElement, how: string) => tell({ what: 'keys', node: number(here), key: how === 'historyUndo' ? 'Mod+z' : 'Mod+Shift+z' })
   const lines_of = (here: HTMLElement) => [...here.querySelectorAll<HTMLElement>('[data-line]')]
   /** What a line is to say now, as if the browser had put it there. */
   const says_so = (here: HTMLElement, line: HTMLElement, text: string, at: number) => tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: { text, was: marked(), to: { line: Number(line.dataset.line), at }, composes: false, when: Date.now() } } }) })
   /** One of those that have waited is done where the caret is now. */
   const does = (here: HTMLElement, what: Asked) => {
-    if (what.how === 'historyUndo' || what.how === 'historyRedo') { tell({ what: 'writes', node: number(here), text: what.how === 'historyUndo' ? '"Undo"' : '"Redo"' }); return }
+    if (what.how === 'historyUndo' || what.how === 'historyRedo') { goes_back(here, what.how); return }
     const it = ends(), all = lines_of(here), place_in = (one: Place) => all.findIndex((line) => line.dataset.line === String(one.line))
     if (!it) return
     const [from, to] = place_in(it[0]) < place_in(it[1]) || it[0].line === it[1].line && it[0].at <= it[1].at ? it : [it[1], it[0]], line = all[place_in(from)]
     if (line && from.line === to.line) {
       const whole = says(line), caret = from.at === to.at, letters = LETTERS.test(what.how) && !what.text.includes('\n'), takes = what.how.startsWith('delete') && what.how !== 'deleteByCut' && what.how !== 'deleteByDrag'
       const [a, b] = takes && caret ? taken(whole, from.at, what.how) : [from.at, to.at]
-      if ((letters || takes && a < b) && !whole.slice(a, b).includes(THING)) { const text = letters ? what.text : ''; says_so(here, line, whole.slice(0, a) + text + whole.slice(b), a + text.length); return }
+      if ((letters || takes && a < b) && !shut(here, from) && !whole.slice(a, b).includes(THING)) { const text = letters ? what.text : ''; says_so(here, line, whole.slice(0, a) + text + whole.slice(b), a + text.length); return }
     }
     asks(here, { ...what, was: marked(), from, to })
   }
@@ -195,6 +197,16 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   addEventListener('pagehide', all_rest)
   const watching = new MutationObserver((all) => heard(all))
 
+  /** Nobody can write in a picture, and a browser that finds the caret there lets go of the letter. So the text makes a line under it first, and the browser goes on in that. */
+  const makes_room = (here?: HTMLElement) => { const it = here && ends(); if (it && it[0].line === it[1].line && shut(here, it[1])) tell({ what: 'writes', node: number(here), text: '"Below"' }) }
+  const shut = (here: HTMLElement, at: Place) => here.querySelector<HTMLElement>(`[data-line="${at.line}"]`)?.contentEditable === 'false'
+  root.addEventListener('keydown', (event) => {
+    // The keyboard of an Android phone does not say which key it was, and that can be the one that takes the picture away. There it is the word that begins.
+    // Safari pastes nothing where nobody can write, and says nothing of it either.
+    const writes = event.key === 'Process' || event.key === 'Dead' || [...event.key].length === 1 && (event.getModifierState('AltGraph') || !event.ctrlKey && !event.metaKey || !event.altKey && event.key.toLowerCase() === 'v')
+    if (writes && !event.isComposing) makes_room(text_of(event.target as Node))
+  }, true)
+  root.addEventListener('paste', (event) => makes_room(text_of(event.target as Node)), true)
   root.addEventListener('beforeinput', (event) => {
     const here = text_of(event.target as Node)
     if (!here) return
@@ -203,7 +215,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     const how = event.inputType, it = ends(), range = event.getTargetRanges()[0]
     const from = (range && place(range.startContainer, range.startOffset)) ?? it?.[0], to = (range && place(range.endContainer, range.endOffset)) ?? it?.[1]
     if (gone() && (how === 'historyUndo' || how === 'historyRedo')) { event.preventDefault(); waits_too(here, { ...unasked(''), how }); return }
-    if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); tell({ what: 'writes', node: number(here), text: how === 'historyUndo' ? '"Undo"' : '"Redo"' }); return }
+    if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); goes_back(here, how); return }
     if (!from || !to || !it) return
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? '', own = /data-scope="([^"]*)"/.exec(event.dataTransfer?.getData('text/html') ?? '')?.[1], mine: Asked = { how, text, own: own ? decodeURIComponent(own) : '', was: marked(), from, to, when: Date.now() }
     asked = mine
@@ -211,7 +223,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     const caret = it[0].line === it[1].line && it[0].at === it[1].at, edge = takes && caret && (how.endsWith('Forward') ? it[0].at >= whole.length : it[0].at === 0)
     if (gone() && waits_for.get(here)?.length && event.cancelable && !event.isComposing) { event.preventDefault(); asked = undefined; waits_too(here, mine); return }
     const letters = LETTERS.test(how) || takes && how !== 'deleteByCut' && how !== 'deleteByDrag'
-    if (letters && from.line === to.line && !edge && !text.includes('\n') && !whole.slice(Math.min(from.at, to.at), Math.max(from.at, to.at)).includes(THING)) return
+    if (letters && from.line === to.line && !edge && !shut(here, from) && !text.includes('\n') && !whole.slice(Math.min(from.at, to.at), Math.max(from.at, to.at)).includes(THING)) return
     // Nobody can stop what comes from an IME. What becomes of it is heard afterwards.
     if (!event.cancelable || letters && !takes && event.isComposing) return
     event.preventDefault(); asked = undefined
@@ -231,7 +243,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     const here = event.keyCode === 229 && !event.isComposing ? text_of(event.target as Node) : undefined, it = here && ends()
     if (here && it && it[0].line !== it[1].line) asks(here, { how: 'deleteContentBackward', text: '', own: '', was: marked(), from: it[0], to: it[1], when: Date.now() })
   }, true)
-  root.addEventListener('compositionstart', (event) => { if (text_of(event.target as Node)) composing = line_of(getSelection()?.focusNode) })
+  root.addEventListener('compositionstart', (event) => { makes_room(text_of(event.target as Node)); if (text_of(event.target as Node)) composing = line_of(getSelection()?.focusNode) })
   root.addEventListener('compositionend', (event) => {
     const here = text_of(event.target as Node), line = composing
     if (!here) return

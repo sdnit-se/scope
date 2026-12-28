@@ -76,7 +76,7 @@ impl web.Page<web.Over, str> for Line {
         for list in s.lists { for i in 0..list.rows.len() {
             let r = list.rows.row(i)
             let (name, beside) = ((try std.json.decode<str>(r.field("name"))).ok() ?? "", r.field(list.about))
-            let about = if (try std.json.decode<web.Link>(beside)).ok() is .Some(to) { web.or_empty(to.name) } else { (try std.json.decode<str>(beside)).ok() ?? "" }
+            let about = beside_said(beside)
             let id = scope.Id.parse(r.id) catch { std.Malformed { .. } => continue }
             if !name.is_empty() { s.things.push(Findable { to: web.Link { id, name: .Some(name.clone()), kind: .Some(list.kind.clone()) }, name: " ${plainly(name)}", beside: " ${plainly(about)}", about, mark: (try std.json.decode<web.Link>(r.field("logo"))).ok() }) }
         } }
@@ -103,10 +103,10 @@ struct Offer {
 }
 
 @derive(std.Json)
-struct Hits_ { hits: Vec<Hit_> = [] }
+struct FoundHere { hits: Vec<FoundOne> = [] }
 @derive(std.Json)
-struct Hit_ { id: scope.Id, kind: str, name: str, begins: Option<str> = .None }
-fn Hit_.link(hit: Hit_) -> web.Link { web.Link { id: hit.id, name: .Some(part.called_link(web.Link { id: hit.id, name: .Some(hit.name.clone()), begins: hit.begins.clone() })), kind: .Some(hit.kind.clone()) } }
+struct FoundOne { id: scope.Id, kind: str, name: str, begins: Option<str> = .None }
+fn FoundOne.link(hit: FoundOne) -> web.Link { web.Link { id: hit.id, name: .Some(part.called_link(web.Link { id: hit.id, name: .Some(hit.name.clone()), begins: hit.begins.clone() })), kind: .Some(hit.kind.clone()) } }
 @derive(std.Json)
 struct Rows_ { rows: Vec<web.Record> = [] }
 
@@ -114,7 +114,7 @@ struct Rows_ { rows: Vec<web.Record> = [] }
 struct Looking { words: str = "", after: i64 = 0, asked: Option<scope.Search> = .None }
 
 /// The names we have answer every letter. Ask for the rest once the person pauses.
-fn Line.further(s: Line, mut v: web.View, ask: scope.Search) -> (bool, Option<Hits_>) {
+fn Line.further(s: Line, mut v: web.View, ask: scope.Search) -> (bool, Option<FoundHere>) {
     let last = v.own("more matches", Looking {})
     let after = if last.now.words == ask.words { last.now.after } else { v.tongue.now + 220 }
     if v.tongue.now < after { v.wakes(after) }
@@ -123,15 +123,15 @@ fn Line.further(s: Line, mut v: web.View, ask: scope.Search) -> (bool, Option<Hi
     if v.tongue.now < after || s.waiting && ask.kinds.is_none() {
         if last.now.words != ask.words { v.becomes(last, Looking { words: ask.words.clone(), after, asked: last.now.asked.clone() }) }
         let .Some(before) = last.now.asked else { return (true, .None) }
-        return (true, v.looks<scope.Search, Hits_>("search", before).1)
+        return (true, v.looks<scope.Search, FoundHere>("search", before).1)
     }
     v.becomes(last, Looking { words: ask.words.clone(), after, asked: .Some(ask.clone()) })
-    v.looks<scope.Search, Hits_>("search", ask)
+    v.looks<scope.Search, FoundHere>("search", ask)
 }
 
 /// All of a record, as it is needed to know what can be done with it.
 fn whole(mut v: web.View, to: web.Link) -> Option<web.Record> {
-    let (_, got) = v.looks<scope.Find, Rows_>("find", scope.Find { kind: web.or_empty(to.kind), limit: .Some(1), fits: .Some(web.is("id", to.id)) })
+    let (_, got) = v.looks<scope.Find, Rows_>("find", web.only(web.or_empty(to.kind), to.id))
     if got is .Some(all) { for r in all.rows { if r.id == "${to.id}" { return .Some(r.clone()) } } }
     .None
 }
@@ -166,11 +166,13 @@ fn Line.recent(s: Line, mut v: web.View) -> Vec<Offer> {
     }
     out
 }
+/// What stands beside a name: the company of a person as a link, or plain words.
+fn beside_said(raw: str) -> str { if (try std.json.decode<web.Link>(raw)).ok() is .Some(to) { web.or_empty(to.name) } else { (try std.json.decode<str>(raw)).ok() ?? "" } }
 fn offers_row(v: web.View, kind: str, r: web.Record, head: Option<web.Words>) -> Option<Offer> {
     let (label, beside): (str, str) = (if v.kind(kind) is .Some(k) { k.label.clone() } else { "name" }, if part.HELD.find_index({ one => one.0 == kind }) is .Some(i) { r.field(part.HELD[i].1) } else { "null" })
     let name = (try std.json.decode<str>(r.field(label))).ok() ?? ""
     if name.is_empty() { return .None }
-    let about = if (try std.json.decode<web.Link>(beside)).ok() is .Some(to) { web.or_empty(to.name) } else { (try std.json.decode<str>(beside)).ok() ?? "" }
+    let about = beside_said(beside)
     .Some(thing_of(v, web.Link { id: scope.Id.parse(r.id) catch { std.Malformed { .. } => return .None }, name: .Some(name), kind: .Some(kind.clone()) }, about, (try std.json.decode<web.Link>(r.field("logo"))).ok(), head))
 }
 /// Whether it is called so now.

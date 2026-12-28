@@ -97,7 +97,7 @@ impl web.Page<ListAt, ListSaid> for Staff {
         // One colleague's code says nothing of the next one's.
         if s.asks_for != at.open { s.asks_for = at.open.clone(); s.recovered = false; s.sorry = "" }
         if d.hears("recovers ${at.open}") is .Some(it) {
-            s.sorry = if it.status != 200 { why_of(it.text) } else { (std.json.decode<scope.signin.Checked>(it.text) catch { std.json.Bad { .. } => scope.signin.Checked { sorry: .None } }).sorry ?? "" }
+            s.sorry = why_not(it.status, it.text)
             s.recovered = s.sorry.is_empty()
         }
         let lay = staff_lay(s, at)
@@ -106,7 +106,7 @@ impl web.Page<ListAt, ListSaid> for Staff {
         let after = staff_lay(s, at)
         if after.stamp != lay.stamp { s.list.asks(at, after, mut d) }
         if (try scope.Id.parse(at.open)).ok() is .Some(id) {
-            d.find(mut s.one, scope.Find { kind: lay.kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
+            d.find(mut s.one, web.only(lay.kind, id))
             if lay.kind == "member" && d.kind("invitation").is_some() { d.find(mut s.asked, scope.Find { kind: "invitation", fields: .Some(["email", "role", "ends_at"]), order: .Some(["-made_at"]), limit: .Some(1_000), fits: .Some(scope.Where { all: .Some([web.is("made_by", id), empty_field("came", true)]) }) }) }
             if at.kind == "roles" {
                 d.find(mut s.rights, scope.Find { kind: "rights", limit: .Some(2_000) })
@@ -280,7 +280,7 @@ fn invitation_open(mut v: web.View, s: Staff, r: web.Record) {
         let role = s.role_words(v.tongue, text_in(r, "role"))
         if web.moment(text_in(r, "ends_at")) is .Some(until) { if until.ms > v.tongue.now { v.say(t"$role · Expires $until") } else { v.say(t"$role · Invitation expired") } } else { v.say(t"Invited as $role") }
     }
-    part.bar(mut v) { v =>
+    part.buttons(mut v) { v =>
         part.button(mut v, t"Send again", access(.Again { invitation: r.id.clone() }), sign: .Mail)
         part.button(mut v, t"Withdraw", access(.Withdraw { invitation: r.id.clone() }), kind: .Bare)
     }
@@ -289,7 +289,7 @@ fn invitation_open(mut v: web.View, s: Staff, r: web.Record) {
 /// One letter goes to each address, and whoever comes has the role at once.
 fn invites(mut v: web.View, s: Staff, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"Invite colleagues"), shuts) { v =>
-        shape_top(mut v, v.tongue.says(t"Invite colleagues"), shuts, .None)
+        opened_top(mut v, v.tongue.says(t"Invite colleagues"), shuts, .None)
         let draft = v.kept("invites", "")
         // Whoever leaves the addresses for a while comes back to the role that was picked for them.
         let role = v.along("invites role", draft, "seller")

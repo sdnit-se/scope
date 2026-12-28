@@ -161,7 +161,7 @@ priv fn Trial.fits(t: Trial, body: str) { if !t.kinds.is_empty() { assert t.lack
 /// What is asked for and is not there, which is nothing.
 priv fn Trial.lacking(t: Trial, body: str) -> str {
     let lacking: str = ""
-    for step in (std.json.decode<Sent_>(body) ?? Sent_ { steps: [] }).steps {
+    for step in (std.json.decode<SentCall>(body) ?? SentCall { steps: [] }).steps {
         if !(step.name is "find" | "total") { continue }
         let known = t.kinds.lookup(step.input.kind) ?? []
         // These every kind has.
@@ -192,8 +192,17 @@ pub fn Trial.happens(mut t: Trial, move w: Happened, body: str = "") {
     t.takes(said)
 }
 
+/// Goes to an address, as a link does.
+pub fn Trial.goes(mut t: Trial, address: str) { t.happens(Happened { what: "go", text: address.clone() }) }
+/// The server tells that somebody has changed something of this kind.
+pub fn Trial.hears(mut t: Trial, kind: str) { t.happens(Happened { what: "said", text: kind.clone() }) }
+/// The window is so many pixels wide now.
+pub fn Trial.wide(mut t: Trial, pixels: u64) { t.happens(Happened { what: "wide", text: "$pixels" }) }
+/// The call that was sent last.
+pub fn Trial.last(t: Trial) -> str { t.sent[t.sent.len() - 1].clone() }
+
 @derive(std.Json)
-struct Sent_ { steps: Vec<OneStep> }
+struct SentCall { steps: Vec<OneStep> }
 @derive(std.Json)
 struct OneStep { @std.Json(rename: "do") name: str, @std.Json(rename: "with") input: OneInput }
 @derive(std.Json)
@@ -222,7 +231,7 @@ pub fn Trial.settles(mut t: Trial) { while !t.fetches.is_empty() { t.settles_onc
 pub fn Trial.settles_once(mut t: Trial) {
     let all = std.mem.take(mut t.fetches)
     for (id, body) in all {
-        let steps = (std.json.decode<Sent_>(body) ?? Sent_ { steps: [] }).steps
+        let steps = (std.json.decode<SentCall>(body) ?? SentCall { steps: [] }).steps
         if !t.says_no.is_empty() && t.app.d.flights.any({ f => f.id == id && (f.asks.is_empty() || f.preview) }) {
             let no = "{\"code\":\"${t.says_code}\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}${if t.says_field.is_empty() { "" } else { ",\"field\":\"${t.says_field}\"" }}}"
             t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
@@ -313,10 +322,12 @@ pub fn Trial.reads_in(t: Trial, node: u32) -> str {
     if t.app.drawn.attr(node, "aria-hidden") is .Some(_) { return "" }
     let n = t.app.drawn.nodes[node]
     let out = "${n.text}${t.letters_in(node)}"
-    let child = n.first
+    let (child, joined) = (n.first, false)
     while child != NONE {
         let more = t.reads_in(child)
-        if !out.is_empty() && !more.is_empty() { out.push(" ") }
+        if !out.is_empty() && !more.is_empty() && !joined { out.push(" ") }
+        // Where a word may go on in the next line it is still one word.
+        joined = t.app.drawn.nodes[child].tag == "wbr"
         out.push(more)
         child = t.app.drawn.nodes[child].next
     }
@@ -362,6 +373,8 @@ pub fn Trial.press(mut t: Trial, name: str) needs { std.test.Asserts } {
     // A link that hears a press itself does what it was given, as in the browser.
     if t.app.drawn.attr(node, "href") is .Some(to) && !(t.app.drawn.attr(node, "on") ?? "").split(" ").contains("press") { t.happens(Happened { what: "go", text: to }) } else { t.tells("press", node, "", "") }
 }
+/// The keyboard comes to what is called this, by a press in it or by a key.
+pub fn Trial.comes_to(mut t: Trial, name: str) needs { std.test.Asserts } { let node = t.the("enter", name); t.tells("enter", node, "", "") }
 /// Somebody scrolls what is called this so that `top` pixels of it are above.
 pub fn Trial.scrolls(mut t: Trial, name: str, top: f64) needs { std.test.Asserts } {
     let node = t.the("scroll", name)
@@ -482,8 +495,8 @@ pub fn Trial.widens(mut t: Trial, name: str, to: u64) needs { std.test.Asserts }
     t.tells("widened", node, "$to", "")
 }
 /// The number in the browser of the first that has this role.
-pub fn Trial.node_of(t: Trial, role: str) -> u32 {
-    for i in 0..t.app.drawn.nodes.len() { if (t.app.drawn.attr(i.to_u32(), "role") ?? "") == role { return t.app.drawn.nodes[i].dom } }
+pub fn Trial.node_of(t: Trial, role: str, label: str = "") -> u32 {
+    for i in 0..t.app.drawn.nodes.len() { if (t.app.drawn.attr(i.to_u32(), "role") ?? "") == role && (label.is_empty() || t.called(i.to_u32()) == label) { return t.app.drawn.nodes[i].dom } }
     0
 }
 /// The same of the first of this tag that has this text in it.
