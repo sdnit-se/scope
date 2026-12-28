@@ -110,11 +110,50 @@ test "an agent that is refused is told what to do next, and a name that is not t
     }
 }
 
+test "a seller can discover the job, see what is read only and recover a missing connection" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = Actor { via: .Some("Trial"), ..hired("Sven", ["seller"])? }
+            let book = whole_book()?
+            for pair in [("summary", "prepared"), ("reply draft", "prepared"), ("vacancy", "opening"), ("delivery", "report"), ("duplicate", "person")] {
+                let found = index(book, by, pair.0)?
+                std.test.assert_msg(found.contains("${pair.1}:"), found)
+            }
+            let types = types_of(book, by, ["page", "view"])?
+            assert types.contains("Pages. You may see */") && types.contains("Keep other tabs") && types.contains("Set kind here.")
+            let (why, refused) = tool_gives(by, "scope_do", r#"{"steps":[{"do":"sort.list"}]}"#)?
+            std.test.assert_msg(refused && why.contains("gmail.connect with purpose sort"), why)
+        }
+    }
+}
+
+test "a long undo gives the count once, with the full history on preview or request" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = Actor { via: .Some("Trial"), ..hired("Sven", ["seller"])? }
+            let changes = [Change.make("note", new_id(), [to("body", "A note $i")]) for i in 0..25]
+            let made = called(by, "change", these_changes(changes))?
+            let call = Call { id: .Some(new_id()), steps: [step("undo", Undo { call: uuid(at(made, "id"))? })] }
+            let (preview, _) = tool_gives(by, "scope_do", std.json.encode(Call { preview: true, ..call.clone() }))?
+            let (short, _) = tool_gives(by, "scope_do", std.json.encode(call))?
+            let (all, _) = tool_gives(by, "scope_do", std.json.encode(Call { whole: true, ..call.clone() }))?
+            for full in [preview, all] { std.test.assert_msg(at(decoded(full)?, "changes.24.kind") == "note", full) }
+            std.test.assert_msg(at(decoded(short)?, "answers.0.touched") == "25" && short.contains("whole true") && short.len() < 2000, short)
+        }
+    }
+}
+
 test "an agent looks for what there is by words, and reads the beginning of a long text unless it asks for all of it" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, note) = (hired("Sven", ["seller"])?, new_id())
             let claude = Actor { via: .Some("Claude"), ..sven.clone() }
+            let (me, _) = tool_gives(claude, "scope_types", r#"{"words":"Me"}"#)?
+            std.test.assert_msg(me.contains("me: Who you are") && me.len() < 200, me)
+            let (small, _) = tool_gives(claude, "scope_types", r#"{"names":["me"]}"#)?
+            assert small.contains("interface Me ") && !small.contains("interface Call ") && !small.contains("interface Told ")
+            let (both, _) = tool_gives(claude, "scope_types", r#"{"names":["Call","Answer"]}"#)?
+            assert both.contains("interface Step ") && both.contains("interface Told ") && !both.contains("nothing called")
             let (back, _) = tool_gives(claude, "scope_types", r#"{"words":"takes back"}"#)?
             assert back.contains("undo: Takes back") && !back.contains("erase:") && !back.contains("deal:")
             let (amount, _) = tool_gives(claude, "scope_types", r#"{"words":"Weighted"}"#)?

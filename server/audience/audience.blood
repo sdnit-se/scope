@@ -50,7 +50,7 @@ pub struct To { pub email: str, pub person: Option<scope.Id> = .None }
 
 /// How it stands with one of them.
 @derive(std.Json, scope.Row)
-priv struct Stands { stopped: bool, bounced: bool, blocked: bool, last: Option<str>, ever_no: bool, candidate: bool }
+priv struct Stands { stopped: bool, bounced: bool, blocked: bool, company: bool, last: Option<str>, ever_no: bool, candidate: bool }
 
 /// What is known of these, in their order. A block holds for each address of whoever is blocked, also when they lie in
 /// the trash.
@@ -60,14 +60,17 @@ priv fn stands(to: Vec<To>) -> Vec<Stands> needs { scope.Records, scope.Vault } 
         let keys = scope.address_keys(one.email)
         all.push([keys[0].clone(), if one.person is .Some(id) { "$id" } else { "" }, keys.get_cloned(1) ?? ""])
     }
-    scope.known_unseen("One word comes of it, and `closed` for whoever may not know a candidate as one.", sql"""
+    scope.known_unseen("One word comes of it. Reasons are hidden with the fields they come from.", sql"""
         SELECT a.stopped_at IS NOT NULL OR old.stopped_at IS NOT NULL AS stopped,
           coalesce(a.stopped_why, 'bounced') = 'bounced' AND coalesce(old.stopped_why, 'bounced') = 'bounced' AS bounced,
           a.blocked IS 1 OR old.blocked IS 1 OR EXISTS (SELECT 1 FROM person_all p WHERE p.id = r.id AND p.blocked_at IS NOT NULL)
             OR EXISTS (SELECT 1 FROM person_email e JOIN person_all p ON p.id = e.person
               WHERE e.hash IN (o.value ->> 0, o.value ->> 2) AND p.blocked_at IS NOT NULL) AS blocked,
-          (SELECT c.said FROM consent_all c WHERE c.address IN (a.id, old.id) AND c.about = 'newsletters'
-            ORDER BY c.happened DESC, c.said LIMIT 1) AS last,
+          CASE WHEN EXISTS (SELECT 1 FROM blocked_company) THEN
+            EXISTS (SELECT 1 FROM person p WHERE p.id = r.id AND p.company IN (SELECT id FROM blocked_company))
+            OR EXISTS (SELECT 1 FROM blocked_address WHERE hash IN (o.value ->> 0, o.value ->> 2))
+          ELSE false END AS company,
+          ${last_word(sql"(o.value ->> 0, o.value ->> 2)", "newsletters")} AS last,
           EXISTS (SELECT 1 FROM consent_all c WHERE c.address IN (a.id, old.id)
             AND c.about = 'newsletters' AND c.said = 'no') AS ever_no,
           EXISTS (SELECT 1 FROM candidate c WHERE c.id = r.id)
@@ -85,6 +88,7 @@ priv fn stands(to: Vec<To>) -> Vec<Stands> needs { scope.Records, scope.Vault } 
 priv fn why(ground: str, email: str, one: Stands) -> Option<str> fails { scope.Refusal } {
     if one.stopped { return .Some("stopped") }
     if one.blocked { return .Some("blocked") }
+    if one.company { return .Some("company") }
     match ground {
         "newsletter" => if one.last == .Some("yes") { .None } else { .Some("no_consent") },
         "business" if one.ever_no => .Some("said_no"),
@@ -155,7 +159,7 @@ pub struct AskAudience { pub list: scope.Id }
 @derive(std.Json, scope.Ts)
 pub struct Audience { pub name: str, pub people: Vec<Reached>, pub rests: Vec<str> }
 
-/// Somebody on a list. Each reason is one of `no_address`, `bad_address`, `twice`, `stopped`, `blocked`, `no_consent`,
+/// Somebody on a list. Each reason is one of `no_address`, `bad_address`, `twice`, `stopped`, `blocked`, `company`, `no_consent`,
 /// `said_no`, `private`, `candidate`, `trashed` and `closed`, which is all that is said of somebody whom you may not
 /// see, or not see that about.
 @derive(std.Json, scope.Ts)
@@ -164,6 +168,8 @@ pub struct Reached {
     @std.Json(omit_empty) pub name: Option<str> = .None,
     @std.Json(omit_empty) pub email: Option<str> = .None,
     @std.Json(omit_empty) pub company: Option<str> = .None,
+    @std.Json(omit_empty) pub blocked_at_company: Option<str> = .None,
+    @std.Json(omit_empty) pub blocked_for_address: Option<str> = .None,
     /// Why a newsletter does not go to them. Nothing means that it does.
     @std.Json(omit_empty) pub newsletter: Option<str> = .None,
     /// Why a mailing to business contacts does not go to them.
@@ -193,6 +199,8 @@ pub struct Somebody {
     pub email: Option<str> = .None,
     pub title: Option<str> = .None,
     priv company: Option<Link> = .None,
+    priv blocked_at_company: Option<str> = .None,
+    priv blocked_for_address: Option<str> = .None,
     priv responsible: Option<Link> = .None,
 }
 
@@ -316,7 +324,7 @@ priv fn people_in(fits: scope.Where, order: Vec<str>, trashed: bool = false) -> 
 {
     let kinds = scope.Records.kinds()?.filter { kind => kind.name == "person" }
     if kinds.is_empty() { fail scope.Refusal.new(.Forbidden, "Your role may not see people.") }
-    let wanted: Vec<str> = ["name", "given", "email", "title", "company", "responsible"]
+    let wanted: Vec<str> = ["name", "given", "email", "title", "company", "responsible", "blocked_at_company", "blocked_for_address"]
     let fields = wanted.filter { name => kinds[0].fields.any({ field => field.name == name }) }
     scope.Records.find(scope.Find {
         kind: "person", fields: .Some(fields), fits: .Some(fits.clone()), limit: .Some(MOST), trashed,
@@ -352,7 +360,9 @@ priv fn reasons(grounds: Vec<str>, people: Vec<Somebody>) -> Vec<Vec<Option<str>
             else if !seen.insert(scope.mail_spellings(email)[0].clone()) { .Some("twice") } else { .None }
         for g in 0..grounds.len() {
             let said = if unfit.is_some() { unfit.clone() } else { why(grounds[g], email, all[i])? }
-            out[g].push(if said == .Some("candidate") && !tells { .Some("closed") } else { said })
+            let hidden = said == .Some("candidate") && !tells || said == .Some("company")
+                && people[i].blocked_at_company.is_none() && people[i].blocked_for_address.is_none()
+            out[g].push(if hidden { .Some("closed") } else { said })
         }
     }
     out
@@ -366,6 +376,7 @@ pub fn reached(listed: Listed) -> Vec<Reached> needs { scope.Records, scope.Vaul
         let one: view Somebody = listed.people[i]
         people.push(Reached {
             id: .Some(one.id), name: one.name.clone(), email: one.email.clone(), company: one.company_name(),
+            blocked_at_company: one.blocked_at_company.clone(), blocked_for_address: one.blocked_for_address.clone(),
             newsletter: why[0][i].clone(), business: why[1][i].clone(),
         })
     }

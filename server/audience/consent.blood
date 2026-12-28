@@ -9,12 +9,38 @@ pub fn latest(about: str, address: str = "t.id") -> str {
     "(SELECT c.said FROM consent_all c WHERE $of ORDER BY c.happened DESC, c.said LIMIT 1)"
 }
 
+/// What a mailbox said last about something, in SQL: across its records, since an older one may stand under the other
+/// spelling of its domain. A later yes counts as much as a later no. `keys` is `(…)` with what `address_keys` gives.
+/// Whoever asks whether something may be sent or counted asks this, and never only one record.
+pub fn last_word(keys: sql.Query, about: str) -> sql.Query {
+    sql"""
+    (SELECT c.said FROM address_all x JOIN consent_all c ON c.address = x.id WHERE lower(x.key) IN $keys
+      AND c.about = $about ORDER BY c.happened DESC, c.said LIMIT 1)
+    """
+}
+
+/// The keys of the mailbox that a record belongs to. Nobody knows the other spelling when only the hash is left.
+pub fn keys_of(address: scope.Id) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let found: Vec<Its> = scope.known_unseen("Only what the mailbox has said comes of it.", sql"""
+        SELECT lower(a.key) AS key, (SELECT e.email FROM person_email e WHERE e.hash = lower(a.key) LIMIT 1) AS email
+        FROM address_all a WHERE a.id = $address
+        """)?
+    if found.is_empty() { return [] }
+    if found[0].email is .Some(email) { scope.address_keys(email) } else { [found[0].key.clone()] }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Its { key: str, email: Option<str> }
+
 priv const YES_OR_NO: str = "no=No, yes=Yes"
 priv const SAID: str = "consent.address consent.said consent.about consent.happened"
 priv const STAYS: str =
     "A yes can have to be proven and a no has to be respected. All that is left of the address is its hash."
 priv const ABOUT: str =
     "newsletters=Mailings, measuring=Opens and clicks in mailings, personal=Opens and clicks in personal mail"
+
+/// A company without a name still has an address. Only a missing or hidden block gives null.
+priv const BLOCKED_NAME: str = "coalesce(nullif(trim(c.name), ''), (SELECT uid FROM record WHERE id = c.id))"
 
 priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     for role in ["seller", "recruiter"] { for kind in ["address", "consent"] { b.right(role, kind, "see") } }
@@ -52,10 +78,42 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     b.index("consent", "address about happened said", "what an address last said of something")
     b.rule("evidence-stays", ["consent", "address"], [], evidence_stays, checks: true)?
 
+    for kind in ["company", "person"] {
+        b.more(kind)
+        b.field("blocked_at", "Mailings blocked", .Time)
+        b.field("blocked_why", "Mailings: reason", .Text)
+    }
+    b.more("company")
+    b.field("blocked_by", "Mailings blocked by", .Link, to: "member", program: true)
+    b.index("company", "blocked_at", "companies that have stopped mailings", only: "blocked_at IS NOT NULL")
+    b.view("blocked_company", BLOCKED_COMPANY, "Each company that gets no mailings, and which company stopped them.")
+    b.view("blocked_address", BLOCKED_ADDRESS, "Each spelling of a living contact’s address at a company that gets no mailings.")
+    b.field("blocked_at_company", "Mailings blocked at", .Text, formula:
+        "CASE WHEN t.parent IN (SELECT id FROM blocked_company) THEN (SELECT $BLOCKED_NAME FROM company c WHERE c.id = (SELECT stopped FROM blocked_company WHERE id = t.parent)) END",
+        reads: "parent name blocked_at trashed_at")
+    b.rule("mailings-blocked-since", ["person", "company"], ["blocked_at"], { lines =>
+        let now = scope.Records.now()
+        let changes: Vec<scope.Change> = []
+        for line in lines {
+            let when = line.value("blocked_at")
+            if when <= now { continue }
+            // The browser puts its own time on a stop. Its clock can be a little ahead.
+            if when > scope.moment_after(now, "+2 minutes") {
+                fail scope.Refusal.on("blocked_at", "A mailing block starts at once. Choose a time that has passed.")
+            }
+            changes.push(scope.Change.to(line.kind, line.record, [scope.to("blocked_at", now)]))
+        }
+        if !changes.is_empty() { let _ = scope.Records.put(changes)? }
+    })?
+    b.rule("who-stopped-mailings", ["company"], ["blocked_at"], company_block)?
+
     b.more("person")
-    // No mailing while there is a time here. The reason stays when somebody is let in again, and who did it is history.
-    b.field("blocked_at", "Mailings blocked", .Time)
-    b.field("blocked_why", "Mailings: reason", .Text)
+    b.field("blocked_at_company", "Mailings blocked at", .Text, formula:
+        "CASE WHEN t.company IN (SELECT id FROM blocked_company) THEN (SELECT $BLOCKED_NAME FROM company c WHERE c.id = (SELECT stopped FROM blocked_company WHERE id = t.company)) END",
+        reads: "company company.parent company.name company.blocked_at company.trashed_at")
+    b.field("blocked_for_address", "Same address on another record with mailings blocked at", .Text, formula:
+        "CASE WHEN EXISTS (SELECT 1 FROM blocked_company) AND (t.company IS NULL OR t.company NOT IN (SELECT id FROM blocked_company)) THEN (SELECT $BLOCKED_NAME FROM company c WHERE c.id = (SELECT min(stopped) FROM blocked_address WHERE email = t.email AND person <> t.id)) END",
+        reads: "company email more_emails trashed_at company.parent company.name company.blocked_at company.trashed_at")
     b.field("not_measured", "Declined email tracking", .Flag)
     b.field("address", "What the address has said", .Link, to: "address", formula: ITS_ADDRESS,
         reads: "email address.*")
@@ -261,6 +319,43 @@ priv fn record_consent(ask: RecordConsent) -> scope.Nothing
 
 // ── What a colleague has stopped ──
 
+/// Start only at companies with a block. A block lower down takes over there and UNION ends a circular chain.
+priv const BLOCKED_COMPANY: str = """
+    WITH RECURSIVE down(id, stopped) AS (
+        SELECT id, id FROM company WHERE blocked_at IS NOT NULL
+        UNION SELECT c.id, down.stopped FROM down JOIN company c ON c.parent = down.id WHERE c.blocked_at IS NULL
+    ) SELECT id, stopped FROM down
+    """
+
+priv const BLOCKED_ADDRESS: str = """
+    SELECT e.email, e.hash, p.id AS person, b.stopped
+    FROM person_email e JOIN person p ON p.id = e.person JOIN blocked_company b ON b.id = p.company
+    """
+
+priv fn company_block(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let changes: Vec<scope.Change> = []
+    for line in lines {
+        if line.rule.is_some() || !line.touched("blocked_at") || line.touched("blocked_by") { continue }
+        let stopped = !line.value("blocked_at").is_empty()
+        if !stopped && !line.is_new() { why_again(line)? }
+        let who: Option<scope.Id> = if stopped { scope.Records.by().member } else { .None }
+        changes.push(scope.Change.to("company", line.record, [scope.to("blocked_by", who)]))
+    }
+    let _ = scope.Records.put(changes)?
+}
+
+/// A reason saved on its own can be the reason for stopping mail, even if it came after the date.
+priv fn why_again(one: scope.Done) fails { scope.Refusal } {
+    if one.rule.is_none() && one.value("blocked_why").trim().is_empty() {
+        let no = if one.kind == "company" {
+            scope.Refusal.on("blocked_why", "Say why they get mailings again: press Stop mailings on the company's page.")
+        } else {
+            scope.Refusal.on("blocked_why", "Say why they get mailings again: press Stop mailings on the person's page.")
+        }
+        fail scope.Refusal { record: .Some(one.record), ..no }
+    }
+}
+
 @derive(std.Json, scope.Row)
 priv struct Address { email: str }
 
@@ -271,10 +366,7 @@ priv fn blocks_follow(people: Vec<scope.Done>) needs { scope.Records, scope.Vaul
     for one in people {
         if one.is_new() && one.value("blocked_at").is_empty() { continue }
         if !one.touched("blocked_at") || !one.value("blocked_at").is_empty() { blocked.push(one.record); continue }
-        if one.rule.is_none() && one.value("blocked_why").trim().is_empty() {
-            let no = scope.Refusal.on("blocked_why", "Say why they get mailings again.")
-            fail scope.Refusal { record: .Some(one.record), ..no }
-        }
+        why_again(one)?
         let_in.push(one.record)
     }
     let changes: Vec<scope.Change> = []
