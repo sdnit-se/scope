@@ -124,6 +124,9 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     b.writes("consent.record",
         "Writes down that a person has said yes or no to mailings, or to being measured, with where that comes from.",
         record_consent, open: .Granted, untried: "It takes the address that the person has.")?
+    b.reads("consent.holds",
+        "What a person said last to mailings and to being measured, which holds for their mail address under either spelling of its domain.",
+        what_holds)?
 }
 
 priv const ITS_ADDRESS: str = """
@@ -315,6 +318,47 @@ priv fn record_consent(ask: RecordConsent) -> scope.Nothing
         email: ask.email.clone(), about: ask.about.clone(), yes: ask.yes, source, happened: ask.happened.clone(),
     })?
     scope.Nothing {}
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AskHolds { pub person: scope.Id }
+
+/// `yes`, `no` or nothing for each, and the records that it was said to. Each of these alone may say something older.
+@derive(std.Json, scope.Ts)
+pub struct Holding {
+    pub newsletters: Option<str> = .None, pub measuring: Option<str> = .None, pub personal: Option<str> = .None,
+    pub addresses: Vec<scope.Id> = [], pub rests: Vec<str>,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Words { newsletters: Option<str>, measuring: Option<str>, personal: Option<str> }
+
+priv const FINDS: str = "The hash of an address that they see only finds its records, and does not come out."
+
+priv fn what_holds(ask: AskHolds) -> Holding needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let found: Vec<Mailed> = scope.Records.find(scope.Find {
+        kind: "person", fields: .Some(["email"]), fits: .Some(by_id([ask.person])),
+    })?.each()?
+    if found.is_empty() { fail scope.Refusal.new(.Unknown, "That person is gone, or closed to you.") }
+    for name in ["consent", "address"] {
+        if !scope.Records.kinds()?.any({ kind => kind.name == name }) {
+            fail scope.Refusal.new(.Forbidden, "Your role may not see what people have said to mail.")
+        }
+    }
+    let rests: Vec<str> = ["person", "address", "consent"]
+    let .Some(email) = scope.mail_address(found[0].email ?? "") else { return Holding { rests } }
+    let keys = scope.listed(scope.address_keys(email))
+    let words: Vec<Words> = scope.known_unseen(FINDS, sql"""
+        SELECT ${last_word(keys, "newsletters")} AS newsletters, ${last_word(keys, "measuring")} AS measuring,
+          ${last_word(keys, "personal")} AS personal
+        """)?
+    let ids: Vec<scope.One> = scope.known_unseen(FINDS, sql"SELECT id FROM address_all WHERE lower(key) IN $keys ORDER BY id")?
+    let said: view Words = words[0]
+    Holding {
+        newsletters: said.newsletters.clone(), measuring: said.measuring.clone(), personal: said.personal.clone(),
+        addresses: [one.id for one in ids], rests,
+    }
 }
 
 // ── What a colleague has stopped ──

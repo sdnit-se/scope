@@ -698,6 +698,36 @@ test "a link to one old spelling stops measurement and mail agreed to under the 
     }
 }
 
+test "whoever may see a person is told the word that holds, and from which records it comes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+            let (old, now) = (new_id(), new_id())
+            let _ = as_scope([
+                Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))]),
+                Change.make("address", now, [to("key", address_key(local))]),
+            ])?
+            let (_, people) = listed_people(by, [local.clone(), "two@acme.example"])?
+            for (address, said, day) in [(now, "no", "01"), (old, "yes", "02")] {
+                let _ = as_scope([Change.make("consent", new_id(), [
+                    to("address", address), to("about", "newsletters"), to("said", said), to("source", "Asked"),
+                    to("happened", "2026-04-${day}T10:00:00Z"),
+                ])])?
+            }
+            let ask = scope.audience.AskHolds { person: people[0] }
+            let sven = hired("Sven", ["seller"])?
+            let told = tried(sven, "consent.holds", ask)?
+            assert at(told, "newsletters") == "yes" && at(told, "measuring") == "null"
+            assert at(told, "addresses").contains("$old") && at(told, "addresses").contains("$now")
+            // Somebody who has said nothing, and somebody who may not see people.
+            let other = tried(sven, "consent.holds", scope.audience.AskHolds { person: people[1] })?
+            assert at(other, "newsletters") == "null"
+            assert refusal(hired("Nils", ["newcomer"])?, "consent.holds", ask) != "done"
+        }
+    }
+}
+
 test "a company keeps its people and those below out of mailings, including new ones, until a fresh reason" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
