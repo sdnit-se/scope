@@ -52,6 +52,23 @@ priv fn goes_to(by: Actor, id: Id, stages: str) needs { Db, Vault, Outside } fai
     for stage in stages.split(" ") { case_set(by, id, "stage", .Str { value: stage.clone() })? }
 }
 
+test "a job gets the last change of stage for each of its applicants only" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (rut, job) = (hired("Rut", ["recruiter"])?, new_id())
+            wrote(rut, [Change.make("opening", job, [to("name", "Engineer")])])?
+            let one = applied(rut, [to("opening", job), to("stage", "application")])?
+            let two = applied(rut, [to("opening", job), to("stage", "interview")])?
+            goes_to(rut, one, "interview offer")?
+            let _ = applied(rut, [to("stage", "hired")])?
+            let ask = scope.recruitment.ChangesOfStage { opening: .Some(job) }
+            let got = tried(rut, "application.moves", ask)?
+            assert at(got, "moves.*.application") == "$one|$two" && at(got, "moves.*.now") == "offer|interview"
+            assert at(tried(hired("Nils", ["newcomer"])?, "application.moves", ask)?, "moves") == "[]"
+        }
+    }
+}
+
 priv fn on_day(day: str) -> std.json.Value { .Str { value: "2027-${day}T09:00:00Z" } }
 
 /// What a field of a record says to `by`.
