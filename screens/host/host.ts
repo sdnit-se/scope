@@ -901,6 +901,7 @@ const swaps = () => {
     // They may have gone on to another field while nobody heard of it.
     const to = writing ? [...owed.fields(root)].find((one) => owed.whose.get(one) === on) : undefined
     if (to && to !== document.activeElement) to.focus({ preventScroll: true })
+    misses = writing && !to ? on : undefined
   } finally { written.settles(); bars(); changing = false }
   for (const one of nodes.values()) if (hears.get(one)?.has('scroll')) queueMicrotask(() => { if ((one as HTMLElement).isConnected) measured(one as HTMLElement) })
   queueMicrotask(pays)
@@ -908,7 +909,16 @@ const swaps = () => {
 /** The tab has what nobody has heard yet, for when the page goes before anybody does. */
 const writes_down = () => { if (gone() && !stopped) { owed.takes(root); owed.keeps() } }
 /** What was written while nobody heard of it is told as if it had just been typed. */
-const pays = () => { if (!gone()) owed.pays(root, () => !gone()) }
+const pays = () => {
+  if (gone()) return
+  // The field comes later than the page where its record was long on its way. The keyboard is still theirs then, unless they have gone elsewhere meanwhile.
+  const to = misses === undefined ? undefined : [...owed.fields(root)].find((one) => owed.whose.get(one) === misses)
+  if (document.activeElement !== document.body) misses = undefined
+  else if (to) { misses = undefined; to.focus({ preventScroll: true }) }
+  if (!gone()) owed.pays(root, () => !gone())
+}
+/** The field that somebody wrote in, when the page that came has it not yet. */
+let misses: string | undefined
 
 let falling: number[] = [], again: Happened | undefined, stopped = false
 /** What comes by itself and will come again. All else is somebody's doing. */

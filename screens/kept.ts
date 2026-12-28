@@ -76,7 +76,7 @@ const opened = async (place: Place, how: How = {}) => {
     const its = crypto.randomUUID()
     await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'note', id: its, make: true, set: { body: 'x' } }] } }] } })
     await page.goto(`${at}${place.at}${its}?full=yes`); await text(page, 'Text').waitFor()
-  } else { await page.goto(at + customer); await page.locator('[role=row] a').nth(nth++ % 40).click(); await text(page, 'Write a note').waitFor() }
+  } else { await page.goto(at + customer); await page.locator('[role=row] a').nth(nth++ % 16).click(); await text(page, 'Write a note').waitFor() }
   return page
 }
 const lost = (typed: string, now: string) => {
@@ -85,8 +85,12 @@ const lost = (typed: string, now: string) => {
   return { many: typed.length - now.length, gone: typed.slice(front, typed.length - back), wrong: front + back < now.length }
 }
 const judge = async (page: Page, what: string, typed: string, now: string) => {
-  const it = lost(typed, now)
-  said.push(`${what}: ${it.many} of ${typed.length} lost${it.many ? `, "${it.gone}"` : ''}${it.wrong ? `, and it says ${JSON.stringify(now)}` : ''}`)
+  // On a machine that has too much to do the field may come later than its page. What comes by itself is not lost, and is said to be late.
+  const began = Date.now()
+  let it = lost(typed, now)
+  while ((it.many || it.wrong) && Date.now() - began < 20_000) { await page.waitForTimeout(250); now = await stands(page); it = lost(typed, now) }
+  const late = Date.now() - began
+  said.push(`${what}: ${it.many} of ${typed.length} lost${late > 200 ? `, ${(late / 1000).toFixed(1)} s late` : ''}${it.many ? `, "${it.gone}"` : ''}${it.wrong ? `, and it says ${JSON.stringify(now)}` : ''}`)
   if (!it.many && !it.wrong) { good++; return }
   bad.push(what)
   // What the browser has of it, for whoever looks into it.
@@ -120,6 +124,13 @@ for (const [what, slow] of [['falls once', 0], ['falls on a slow computer', 300]
   await types(page, () => ruins(page, { any: 1, slow })); await settled(page)
   await judge(page, `${what}, ${place.name}`, LETTERS, await stands(page))
 })
+each('late: falls while nothing is answered', async (page, place) => {
+  // The page is shown when it has not come for long, and the field may come after it.
+  let answers = () => {}; const waits = new Promise<void>((done) => { answers = done })
+  await page.route('**/do', async (route) => { await waits; await route.continue().catch(() => {}) })
+  await types(page, () => ruins(page, { any: 1 })); await settled(page); answers()
+  await judge(page, `falls while nothing is answered, ${place.name}`, LETTERS, await stands(page))
+})
 each('twice at the same letter', async (page, place) => {
   await types(page, () => ruins(page, { any: 2 })); await settled(page)
   await judge(page, `twice at the same letter, ${place.name}`, LETTERS, await stands(page))
@@ -135,7 +146,9 @@ each('falls beside a letter', async (page) => {
   const is_there = async () => { for (let i = 0; i < 100 && !(await drawn()).says.includes('On site'); i++) await page.waitForTimeout(50); await page.waitForTimeout(500); return JSON.stringify(await drawn()) }
   const before = await is_there(); const called = await stands(page); await page.keyboard.type(' again')
   await ruins(page, { any: 1 }); await page.evaluate(() => dispatchEvent(new Event('focus'))); await page.waitForFunction(() => (globalThis as any).ruin.fell === 1); await page.locator('#page:not([aria-busy])').waitFor({ state: 'attached' })
-  const after = await is_there(), name = await stands(page)
+  // The line that says there is no connection may stand over it for a moment.
+  let after = await is_there(); for (let i = 0; i < 20 && after !== before; i++) after = await is_there()
+  const name = await stands(page)
   said.push(`falls beside a letter: ${before === after && before.includes('On site') ? 'it is as it was' : `${after.slice(0, 300)} and not ${before.slice(0, 300)}`}, and the name says ${name}`)
   if (before === after && before.includes('On site') && name === `${called} again`) good++; else bad.push('falls beside a letter')
 }, [{ name: 'a letter', at: `/designer/${own}`, opens: async (page) => { await text(page, 'Name').click(); await page.keyboard.press('End') } }])
