@@ -2136,6 +2136,19 @@ const rollout = async () => {
   if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
     const old = await page.request.get(at + '/next/today.wasm')
     is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
+    const home = await colleague(browser), today = seen(await home.newPage()), answer = Promise.withResolvers<void>()
+    let visits = 0
+    await today.route('**/do', async (route) => {
+      if (route.request().postData()?.includes('"do":"house"')) { visits++; await answer.promise }
+      await route.continue().catch(() => {})
+    })
+    try {
+      await today.goto(at + '/next/', { waitUntil: 'commit' })
+      await today.waitForURL(at + '/next/today', { waitUntil: 'commit' })
+    } finally { answer.resolve() }
+    await today.waitForSelector('.today-row')
+    is('Today keeps the pending answer when the home address takes its name', visits === 1)
+    await close(home)
     const slow = await colleague(browser, { width: 390 }), list = seen(await slow.newPage()), font = Promise.withResolvers<void>()
     await list.route('**/*.scope.woff2', async (route) => { await font.promise; await route.continue().catch(() => {}) })
     await tells(list, 'the letters come after the first rows', async () => {
@@ -2155,14 +2168,31 @@ const rollout = async () => {
       const mine = await colleague(browser, { width }), tab = seen(await mine.newPage())
       const release = Promise.withResolvers<void>()
       let requests = 0
+      const questions: string[] = []
+      await tab.route('**/*.host.js', async (route) => { await release.promise; await route.continue().catch(() => {}) })
+      await tab.route('**/do', (route) => {
+        const body = route.request().postData() ?? ''
+        if (body.includes('"customers.standing"') && body.includes('"me"')) {
+          questions.push(body.slice(body.indexOf(',"steps":')))
+          if (width === 950 && questions.length === 1) return route.fulfill({ status: 403 })
+        }
+        return route.continue()
+      })
+      const first = tab.waitForResponse((response) => response.url().endsWith('/do'))
       await tab.route('**/*.screens.wasm', async (route) => { requests++; await release.promise; await route.continue().catch(() => {}) })
       await tab.goto(at + '/customers', { waitUntil: 'commit' })
       try {
         await tab.waitForSelector('#waiting nav:visible', { timeout: 4_000 })
+        const asked = (await first).request().postData()!
+        const steps = await tab.locator('script[data-steps]').getAttribute('data-steps')
+        is('the question leaves before the script and the program arrive, with me first', steps?.startsWith(',"steps":[{"do":"me",') && asked.endsWith(steps))
+        if (width === 1440) await tab.evaluate(() => history.replaceState(null, '', '/people'))
         is(`the menu, head and quiet rows precede the program at ${width}`, await tab.locator('#waiting header:visible').count() > 0 && await tab.locator('#waiting .many:visible').count() === 1 && !await tab.$('#page > *'))
       } finally { release.resolve() }
       await tab.waitForSelector('[role=row][tabindex]')
       is('the host uses the copy already on its way', requests === 1)
+      if (width === 1440) is('a change of address discards the first answer', await tab.locator('[role=row] a[href*="/people/"]').count() > 0)
+      is('the first question is asked again only after a refusal', questions.length === (width === 950 ? 2 : 1) && new Set(questions).size === 1)
       is('the frame leaves when the page is ready', !await tab.$('#waiting'))
       await close(mine)
     }

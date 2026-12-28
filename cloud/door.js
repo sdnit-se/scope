@@ -145,7 +145,7 @@ const same = (given, ours) => {
 }
 
 /** What only somebody can know who has the word that Scope was put here with. The word itself never travels. */
-const signs = (env, what, given) => !!given && same(given, marked(env, what))
+const signs = (env, what, given) => !!env.SCOPE_SECRET && !!given && same(given, marked(env, what))
 const marked = (env, what) => createHmac("sha256", env.SCOPE_SECRET).update(`scope: ${what}`).digest("hex")
 
 /**
