@@ -388,21 +388,24 @@ pub struct House {
     pub name: Option<str>, pub logo: Option<scope.Id>,
     /// Of colleagues, by their ids.
     pub faces: Vec<Picture>,
+    pub first: scope.menu.First = scope.menu.First {},
     pub rests: Vec<str>,
 }
 
 @derive(std.Json, scope.Row)
-priv struct Outside_ { name: Option<str>, logo: Option<scope.Id> }
+priv struct Outside_ { name: Option<str>, logo: Option<scope.Id>, books: bool }
 
 priv fn house(_ask: scope.Nothing) -> House needs { scope.Records } fails { scope.Refusal } {
-    let seen: Vec<Outside_> = scope.known_unseen("The name and the logo stand on the page where one signs in too.", sql"""
+    let seen: Vec<Outside_> = scope.known_unseen("The name and logo are public. The menu needs only whether the books are connected, never the number or key.", sql"""
         SELECT (SELECT value ->> '$$' FROM setting WHERE lower(name) = 'company') AS name,
           (SELECT f.id FROM setting s JOIN record r ON r.uid = s.value ->> '$$' JOIN file f ON f.id = r.id
-            WHERE lower(s.name) = 'logo' AND f.type IS NOT NULL) AS logo
+            WHERE lower(s.name) = 'logo' AND f.type IS NOT NULL) AS logo,
+          EXISTS (SELECT 1 FROM setting WHERE lower(name) = 'kleer' AND value IS NOT NULL AND secret IS NOT NULL) AS books
         """)?
     let faces: Vec<Picture> = []
-    for kind in scope.Records.kinds()? { if kind.name == "member" { faces = pictured(kind, [])? ?? [] } }
-    House { name: seen[0].name.clone(), logo: seen[0].logo, faces, rests: ["setting", "member"] }
+    let kinds = scope.Records.kinds()?
+    for kind in kinds { if kind.name == "member" { faces = pictured(kind, [])? ?? [] } }
+    House { name: seen[0].name.clone(), logo: seen[0].logo, faces, first: scope.menu.first(kinds, seen[0].books)?, rests: ["setting", "member", "company", "opening", "application", "assignment"] }
 }
 
 // ── Out ──
