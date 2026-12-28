@@ -13,12 +13,13 @@ pub struct Colleague { pub id: scope.Id, pub name: Option<str> }
 impl web.Page<SettingsAt, str> for Settings {
     fn asks(mut s: Self, at: SettingsAt, mut d: web.Data) {
         match at.open {
-            "" | "you" => { if d.member is .Some(me) { d.find(mut s.me, scope.Find { kind: "member", limit: .Some(1), fits: .Some(web.is("id", me)) }) } },
             "company" | "connections" => {
                 d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["name", "words", "type", "value", "secret"]), order: .Some(["name"]), limit: .Some(200) })
                 d.find(mut s.colleagues, scope.Find { kind: "member", order: .Some(["name"]), limit: .Some(200) })
             },
-            _ => (),
+            "look" => (),
+            // An address that nobody knows shows the profile.
+            _ => { if d.member is .Some(me) { d.find(mut s.me, scope.Find { kind: "member", limit: .Some(1), fits: .Some(web.is("id", me)) }) } },
         }
     }
     fn on(mut _s: Self, mut _at: SettingsAt, _what: str, mut _d: web.Data) {}
@@ -102,6 +103,9 @@ fn set_connections(mut v: web.View, s: Settings, at: SettingsAt) {
             Filled { name: "gmail.client", words: t"Client that reads and sends", why: .Some(t"Its id at Google"), secret: .Some(t"Secret of that client") }, Filled { name: "gmail.topic", words: t"Topic for new mail", why: .Some(t"Such as projects/NAME/topics/NAME"), secret: .Some(t"Last word of the address that it calls") },
             Filled { name: "sorting", words: t"Model that sorts", why: .Some(t"The account at Cloudflare"), secret: .Some(t"Token") },
         ])
+        if v.kind("night").is_some() { part.settings_group(mut v, t"Bookkeeping", .Some(t"Kleer has a page of its own, with its number and key, and what came of the last reading.")) { v =>
+            part.bar(mut v) { v => part.button(mut v, t"Go to the bookkeeping", web.go("/bookkeeping")) }
+        } }
         // Nothing says which of these is a secret before there is one, so each has a field for both.
         let others = [Filled { name: one.clone(), words: t"$one", secret: .Some(t"Secret value") } for one in s.unnamed()]
         if !others.is_empty() { set_filled(mut v, s, at, t"Others", .None, others) }
