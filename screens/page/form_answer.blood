@@ -1,0 +1,112 @@
+/// The short answer that whoever writes through a form on the website gets at once: whether it goes, what it says, and how it looks when it comes. It stands on
+/// the page of each form, since each has words of its own.
+namespace page
+
+@derive(std.Json)
+pub enum AnswerSaid {
+    /// Words to begin with, in the language of the form.
+    Words { swedish: bool },
+    Turn { on: bool },
+    /// To whoever presses, with the words that stand there.
+    Try,
+}
+
+const ANSWER_HEAD: web.Look = web.look("answer-head", [.Row(.S4), .Keep])
+const ANSWER_SAYS: web.Look = web.look("answer-says", [.Grow, .Stack(.S1), .AtLeast(.Name)])
+const ANSWER_LETTER: web.Look = web.look("answer-letter", [.Stack(.S4), .Keep, .Round(.Large), .Back(.Well), .Pad(.S5, .S5)])
+const ANSWER_LINES: web.Look = web.look("answer-lines", [.Stack(.S1), .Keep, .Type(.Small)])
+/// What the letter is drawn at. Smaller where there is less room.
+const ANSWER_WIDE: u64 = 560
+/// These stand in the block, and not once more among the other fields of the form.
+const ANSWER_FIELDS: Vec<str> = ["answers", "answer_from", "answer_subject", "answer_text"]
+
+/// What it is drawn and tried with: what is saved, which is what goes.
+fn letter_of(r: web.Record, name: str) -> scope.forms.FormLetter {
+    let from: Option<scope.Id> = if (try std.json.decode<web.Link>(r.field("answer_from"))).ok() is .Some(it) { .Some(it.id) } else { .None }
+    scope.forms.FormLetter { from, subject: text_in(r, "answer_subject"), text: text_in(r, "answer_text"), name: name.clone() }
+}
+
+fn Open.answers_form(s: Open, id: scope.Id, what: AnswerSaid, mut d: web.Data) {
+    let .Some(r) = s.whole.at("$id") else { return }
+    match what {
+        .Words { swedish } => {
+            // In the language of the form, whichever the screens are in.
+            let (subject, text) = if swedish { ("Tack, vi har fått ditt meddelande", "Hej {{firstName|och tack för att du skrev}}!\n\nVi har fått ditt meddelande och svarar så snart vi kan.") } else { ("Thank you, we have your message", "Hi {{firstName|there}},\n\nWe have your message and will answer as soon as we can.") }
+            d.change([web.set("form", id, [web.put("answer_subject", subject), web.put("answer_text", text)])], t"Saved.")
+        },
+        .Turn { on } => {
+            // Down is always open. Up sends letters to people outside.
+            if on && !d.may_send() { d.tell(web.not_open().key, true); return }
+            d.change([web.set("form", id, [web.put("answers", on)])], if on { t"The form answers at once from now on." } else { t"The form does not answer any more." })
+        },
+        .Try => {
+            if !d.may_send() { d.tell(web.not_open().key, true); return }
+            let _ = d.sends_here([scope.Step { name: "form.try", input: std.json.encode(letter_of(r.to_owned(), "")) }], t"It is on its way to you.")
+        },
+    }
+}
+
+fn form_answer(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
+    if !s.has_come(r.id) || !ANSWER_FIELDS.all({ name => k.fields.any({ f => f.name == name }) }) { return }
+    let (on, may) = (r.field("answers") == "true", k.may.contains("change"))
+    let (ask, application) = (letter_of(r, ""), r.field("sort") == "\"application\"")
+    let (empty, whole) = (ask.subject.trim().is_empty() && ask.text.trim().is_empty(), ask.from.is_some() && !ask.subject.trim().is_empty() && !ask.text.trim().is_empty())
+    v.el("section", SECTION, [.Key("answer"), .Label(t"An answer at once")]) { v =>
+        v.el("div", ANSWER_HEAD, []) { v =>
+            v.el("div", ANSWER_SAYS, []) { v =>
+                v.el("h2", web.PLAIN, []) { v => v.say(t"An answer at once") }
+                v.el("p", part.QUIET, []) { v => v.say(if on { t"Whoever writes through this form gets this letter at once, once a day at most." } else if whole { t"It is off. Nobody gets a letter until you turn it on." } else { t"Whoever writes through this form can get a short letter at once. It needs an address and words first." }) }
+            }
+            if may { part.switch(mut v, t"Answer at once", on, one(.Answer(.Turn { on: !on })), !on && !whole) }
+        }
+        for name in ["answer_from", "answer_subject", "answer_text"] { part.told(mut v, k.name, name, r) }
+        if empty && may { part.bar(mut v) { v =>
+            v.el("span", part.QUIET, []) { v => v.say(t"Words to begin with") }
+            part.button(mut v, t"In Swedish", one(.Answer(.Words { swedish: true })))
+            part.button(mut v, t"In English", one(.Answer(.Words { swedish: false })))
+        } }
+        if application { v.el("p", part.QUIET, []) { v => v.say(t"What it says to an applicant is seen by those who recruit alone, and does not stand in the shared inbox.") } }
+        if whole { answer_as_it_looks(mut v, ask, may) }
+    }
+}
+
+/// As somebody with a name gets it, or one who gave none.
+fn answer_as_it_looks(mut v: web.View, ask: scope.forms.FormLetter, may: bool) {
+    let nameless = v.own("nameless", false)
+    let to = if nameless.now { "" } else { "Anna" }
+    v.el("div", ANSWER_LETTER, [.Key("letter")]) { v =>
+        part.either(mut v, t"How it looks", [
+            part.Item { words: t"To Anna", act: nameless.set(false), on: !nameless.now }, part.Item { words: t"To somebody without a name", act: nameless.set(true), on: nameless.now },
+        ])
+        match v.answer<scope.forms.FormLetter, scope.forms.FormLetterLooks>("form.letter", scope.forms.FormLetter { name: to, ..ask.clone() }) {
+            .Waits => part.empty(mut v, t"Fetching ..."),
+            .Sorry(why) => v.el("p", part.PROSE, [.Role("alert")]) { v => v.text(v.tongue.word(why)) },
+            .Here(it) => {
+                v.el("div", ANSWER_LINES, []) { v =>
+                    v.el("span", part.QUIET, []) { v => v.text("${it.from.name} <${it.from.address}>") }
+                    v.el("span", part.STRONG, []) { v => v.text(it.subject) }
+                }
+                v.el("div", SHELL, [.Key("shell")]) { v => v.el("div", LETTER_PAPER, []) { v =>
+                    page_of_it(mut v, "", ANSWER_WIDE, t"The answer as it looks", it.html)
+                    v.leaf("div", OVER, [])
+                } }
+            },
+        }
+        if may { part.bar(mut v) { v => part.button(mut v, t"Send it to me", one(.Answer(.Try)), sign: .Mail) } }
+    }
+}
+
+/// On what somebody sent: that they have been answered at once, or why not, and the conversation that it began.
+fn answered_at_once(mut v: web.View, r: web.Record) {
+    let (state, why) = (text_in(r, "answer_state"), text_in(r, "unanswered"))
+    let words: str = if !why.is_empty() { v.tongue.word(why) } else {
+        match state {
+            "" => "", "sent" => v.tongue.says(t"It has gone"), "waiting" | "sending" => v.tongue.says(t"On its way"), "unsure" => v.tongue.says(t"Nobody knows whether it has gone"),
+            _ => v.tongue.says(t"It did not leave"),
+        }
+    }
+    part.fact(mut v, t"Answer at once", words)
+    if (try std.json.decode<web.Link>(r.field("thread"))).ok() is .Some(it) {
+        part.bar(mut v) { v => part.button(mut v, t"Open the conversation", web.go("/today?tray=team&open=thread%3A${it.id}"), sign: .Mail) }
+    }
+}

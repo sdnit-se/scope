@@ -7,11 +7,11 @@
 /// wrote is `recruitment`'s to show.
 namespace scope.forms
 
-pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
     b.right("seller", "form", "see make change trash erase")
     b.right("recruiter", "form", "see")
     b.right("recruiter", "submission", "see")
-    for does in ["form.assign", "form.deal"] { b.right("seller", does, "do") }
+    for does in ["form.assign", "form.deal", "form.letter", "form.try"] { b.right("seller", does, "do") }
 
     b.kind("form", "Website forms", single: "Website form", whose: "nobody")
     b.field("name", "Name", .Text, searched: true)
@@ -32,6 +32,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.field("measured_field", "Box that is a yes to opens and clicks being counted", .Text)
     b.field("measured_words", "Words beside the box about opens and clicks", .Text)
     b.field("made_in", "Definition source", .Choice)
+    answering_form(mut b)?
 
     b.more("opening")
     b.field("forms", "Website forms", .Links, to: "form", formula: scope.linking("form", "opening"),
@@ -45,6 +46,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.field("application", "Job application", .Link, to: "application", program: true)
     b.field("agreed", "Said yes to the newsletter", .Flag, program: true)
     b.field("why", "Why it needs review", .Text, program: true)
+    answered_submission(mut b)
     b.works_out("submission_shown", "caught INTEGER NOT NULL, page TEXT, said TEXT", "What of a submission may be read")
     b.field("sender", "Sender", .Text, formula: scope.CALLED, reads: SHOWN)
     b.field("email", "E-mail", .Text, formula: written("email"), reads: SHOWN)
@@ -239,7 +241,13 @@ priv fn task_goes_along(submissions: Vec<scope.Done>) needs { scope.Records } fa
             WHERE s.id = ${one.record} AND (k.state IS 'done') <> $done
             """)?
         let state = scope.to("state", if done { "done" } else { "todo" })
-        let _ = scope.Records.put([scope.Change.to("task", task.id, [state.clone()]) for task in tasks])?
+        let changes = [scope.Change.to("task", task.id, [state.clone()]) for task in tasks]
+        // And with the conversation that it began in the shared inbox.
+        let threads: Vec<scope.One> = scope.known(sql"""
+            SELECT h.id FROM submission s JOIN thread h ON h.id = s.thread WHERE s.id = ${one.record} AND (h.done_at IS NOT NULL) <> $done
+            """)?
+        for thread in threads { changes.push(scope.Change.to("thread", thread.id, [scope.to("done_at", if done { scope.moment() } else { "" })])) }
+        let _ = scope.Records.put(changes)?
     }
 }
 
@@ -265,7 +273,7 @@ priv struct Link { id: scope.Id, name: Option<str> }
 @derive(std.Json)
 priv struct Sorted {
     id: scope.Id, state: str, sender: Option<str>, company: Option<str>, form: Option<Link>, person: Option<Link>,
-    task: Option<Link>, deal: Option<Link>,
+    task: Option<Link>, deal: Option<Link>, thread: Option<Link>,
 }
 
 priv fn name_in(link: Option<Link>) -> str { if link is .Some(one) { (one.name ?? "").clone() } else { "" } }
@@ -281,7 +289,7 @@ priv fn seen<T: std.Json>(kind: str, id: scope.Id, fields: str) -> Vec<T>
 
 /// A submission that the caller may see and that something can be done with.
 priv fn ready(id: scope.Id) -> Sorted needs { scope.Records } fails { scope.Refusal } {
-    let found: Vec<Sorted> = seen("submission", id, "state sender company form person task deal")?
+    let found: Vec<Sorted> = seen("submission", id, "state sender company form person task deal thread")?
     let .Some(one) = found.get_cloned(0) else {
         fail scope.Refusal.new(.Unknown, "That submission is gone, or closed to you.")
     }
@@ -306,6 +314,7 @@ priv fn assign_form(ask: AssignForm) -> scope.Touched needs { scope.Records } fa
     let changes: Vec<scope.Change> = []
     if one.task is .Some(task) { changes.push(scope.Change.to("task", task.id, [scope.to("owner", ask.to)])) }
     if one.state == "done" { changes.push(scope.Change.to("submission", one.id, [scope.to("state", "open")])) }
+    if one.thread is .Some(thread) { changes.push(scope.Change.to("thread", thread.id, [scope.to("owner", ask.to)])) }
     if one.task.is_some() { return scope.Touched { touched: scope.Records.put(changes)? } }
     let task = scope.Records.fresh()?
     changes.push(scope.Change.make("task", task, [

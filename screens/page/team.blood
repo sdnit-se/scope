@@ -21,7 +21,7 @@ struct Message {
 @derive(std.Json, web.Row)
 struct Reply {
     copies: Option<Vec<str>>, sender_name: Option<str>,
-    id: scope.Id, thread: web.Link, held: Option<str>, handed_at: Option<str>, body: str, state: str, recipient: Option<str>, sender: Option<str>, made_at: str, made_by: Option<web.Link>,
+    id: scope.Id, thread: web.Link, held: Option<str>, handed_at: Option<str>, body: str, state: str, recipient: Option<str>, sender: Option<str>, made_at: str, made_by: Option<web.Link>, automatic: Option<bool>,
 }
 
 @derive(std.Json, web.Row)
@@ -470,10 +470,12 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             let r = box.replies.row(n)
             if r.thread.id != id { continue }
             let resumed = source == "${r.id}" && !draft.now.text.is_empty()
+            // What a form answers by itself is nobody's reply, and is not sent again by hand.
+            let at_once = r.automatic == .Some(true)
             v.el("div", part.SAID, [.Key("${r.id}")]) { v =>
                 part.bar(mut v) { v =>
                     let who = web.name_of(r.made_by)
-                    v.el("span", part.STRONG, []) { v => v.text(if who.is_empty() { web.or_empty(r.sender) } else { who.clone() }) }
+                    v.el("span", part.STRONG, []) { v => if at_once { v.say(t"Scope, at once") } else { v.text(if who.is_empty() { web.or_empty(r.sender) } else { who.clone() }) } }
                     if web.moment(r.made_at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
                 }
                 if r.sender.is_some() && r.made_by.is_some() {
@@ -500,7 +502,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                         if !why.is_empty() { v.text(" · $why") }
                         else if r.state == "stopped" { v.text(" · "); v.say(t"Delivery stopped.") }
                     }
-                    if ready && !sending && c.state == "needs_reply" && draft.now.text.is_empty() {
+                    if ready && !sending && !at_once && c.state == "needs_reply" && draft.now.text.is_empty() {
                         part.bar(mut v) { v =>
                             let restore = draft.set(box.held_draft(r, c.subject, draft.now.picked))
                             part.button(mut v, t"Send again", restore.and(team_action(.Edit)).and(web.focus("write")), sign: .Mail)

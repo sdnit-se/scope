@@ -434,11 +434,12 @@ priv struct WaitingMail {
     id: str, subject: Option<str>, who: Option<str>, state: str, latest: str, until: Option<str>,
 }
 
+/// One that began with a form waits as that form until somebody is done with it.
 /// An unassigned conversation waits in the shared mailbox. When its owner
 /// has left, bring it to everyone who can give it to somebody else.
 priv fn conversations(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
     let .Some(kind) = a.shows("thread", "owner until state latest who subject") else { return [] }
-    a.rests_on("member message reply letter")
+    a.rests_on("member message reply letter submission")
     let mine = scope.it(a.by.member)
     let orphan = if kind.may.contains("change") { sql.frag(nobodys("t")) } else { sql"0" }
     let rows: Vec<WaitingMail> = scope.known_unseen(SEEN, sql"""
@@ -447,6 +448,7 @@ priv fn conversations(mut a: Asked) -> Vec<Item> needs { scope.Records } fails {
         FROM ${kind.rows()}
         WHERE t.owner IS NOT NULL AND (t.owner = $mine OR $orphan) AND NOT t.trashed AND ${kind.guard()}
           AND state IN ('needs_reply', 'unsure')
+          AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.thread = t.id AND s.state = 'open')
         ORDER BY coalesce(t.until > :now, 0), latest DESC LIMIT 500
         """)?
     let out: Vec<Item> = []

@@ -1,0 +1,63 @@
+/// The short answer that whoever writes through a form on the website gets at once. It leaves by the same way as an answer from the shared inbox, and stands
+/// there with what they wrote. It is nobody's answer: the conversation waits for one as before, and anybody can write it.
+namespace scope.mailbox
+
+/// From where it goes, and what it says to somebody.
+pub struct AtOnce { pub from: scope.mail.Person, pub subject: str, pub html: str, pub text: str }
+
+@derive(std.Json, scope.Row)
+priv struct From { address: str }
+
+/// How it looks when it leaves. It carries no measuring and no way out of a list, since it is no mail to many.
+pub fn at_once(mailbox: Option<scope.Id>, subject: str, text: str) -> AtOnce needs { scope.Records } fails { scope.Refusal } {
+    let none = scope.Refusal.on("answer_from", "Choose which shared address it goes from.")
+    let of = mailbox ?? fail none
+    let found: Option<From> = scope.known_one(sql"SELECT address FROM mailbox WHERE id = $of")?
+    let from = found ?? fail scope.Refusal.on("answer_from", "The shared address that it goes from is gone.")
+    let brand = scope.designer.brand()?
+    let name = scope.letters.named(scope.letters.senders()?, from.address)
+        ?? fail scope.Refusal.on("answer_from", "Letters do not come from ${from.address} here. The setting mail.senders says what they may come from.")
+    let who = scope.mail.Person { address: from.address.clone(), name: if name.is_empty() { brand.name.clone() } else { name } }
+    let (html, words) = drawn(text.trim().clone(), As { address: who.address.clone(), name: who.name.clone(), own: false }, brand, .None, "")
+    AtOnce { from: who, subject: subject.trim().clone(), html, text: words }
+}
+
+/// Tells other programs that a program wrote it, so that none of them answers.
+pub fn by_itself() -> Vec<scope.Header> {
+    [scope.Header { name: "Auto-Submitted", value: "auto-replied" }, scope.Header { name: "X-Auto-Response-Suppress", value: "All" }]
+}
+
+/// What somebody wrote through a form, and the ids that all that comes of it gets.
+pub struct ByForm {
+    pub mailbox: scope.Id, pub thread: scope.Id, pub message: scope.Id, pub reply: scope.Id, pub letter: scope.Id,
+    pub by: scope.mail.Person, pub form: str, pub said: str, pub received: str, pub id: str, pub owner: Option<scope.Id>,
+}
+
+/// Begins the conversation in the shared inbox with what they wrote, and answers it.
+pub fn answers_form(came: ByForm, goes: AtOnce) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let marks: Vec<scope.Header> = [scope.Header { name: "X-Scope-Reply", value: "${came.reply}" }]
+    marks.append_move(by_itself())
+    scope.letters.write([scope.letters.Letter {
+        id: came.letter, goes_by: "reply.send", to: came.by.address.clone(), hidden_copy: goes.from.address.clone(), subject: goes.subject.clone(),
+        text: goes.text.clone(), html: goes.html.clone(), from: goes.from.address.clone(), from_name: goes.from.name.clone(), headers: marks,
+    }])?
+    let _ = scope.Records.put([
+        scope.Change.make("thread", came.thread, [scope.to("mailbox", came.mailbox), scope.to("subject", came.form), scope.to("owner", came.owner)]),
+        // Its subject is that of the answer, so that what a colleague writes stands with it in their mail program.
+        scope.Change.make("message", came.message, [
+            scope.to("thread", came.thread), scope.to("subject", goes.subject), scope.to("message_id", "${scope.mail.BY_FORM}${came.id}"),
+            scope.to("direction", "received"), scope.to("at", came.received), scope.to("sender", came.by.address), scope.to("sender_name", came.by.name),
+            scope.to("answer_to", came.by.address), scope.to("answer_name", came.by.name), scope.to("body", came.said), scope.to("machine", false),
+        ]),
+        scope.Change.make("reply", came.reply, [
+            scope.to("thread", came.thread), scope.to("answers", came.message), scope.to("body", goes.text), scope.to("letter", came.letter),
+            scope.to("after", came.received), scope.to("automatic", true),
+        ]),
+    ])?
+}
+
+/// Whether mail to it comes to a shared mailbox, which nobody answers from there.
+pub fn is_shared(address: str) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let all = scope.listed(scope.mail_spellings(address))
+    !scope.known<scope.One>(sql"SELECT id FROM mailbox_all WHERE lower(address) IN $all OR lower(forwards_to) IN $all")?.is_empty()
+}
