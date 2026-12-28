@@ -585,6 +585,8 @@ priv fn App.knows(mut a: App) {
 /// Whoever was here has been signed out. What the server has told goes, and what they have written stays as it does for a program that begins anew: here until they are back, and what is kept in this
 /// browser also after that.
 priv fn App.forgets(mut a: App, site: Site) {
+    if a.forgot { return }
+    a.forgot = true
     let (save, open, close) = (site.pages[a.page].save, site.pages[a.page].open, site.pages[a.page].close)
     let written = save(a.state)
     close(a.state)
@@ -599,6 +601,13 @@ priv fn App.forgets(mut a: App, site: Site) {
     a.v.knows = false
     a.d.knows = false
     a.kinds_of = 0
+}
+/// Whoever was signed out is back. What was half written stays until the rows are there again that it stands in, as in a program that begins anew.
+priv fn App.comes_back(mut a: App) {
+    if !a.forgot { return }
+    a.forgot = false
+    let stays = a.v.turn + WAITS
+    a.v.slots.for_each_mut({ _id, mut s => if s.kept.is_empty() { s.turn = stays } })
 }
 /// What is known stands with the data, and with the view while that is drawn.
 priv fn App.lends(mut a: App) {
@@ -615,14 +624,8 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.v.offline = a.d.away
     a.v.tongue.now = a.d.now
     if !a.focus.is_empty() { a.v.has = a.focus.clone() }
-    // They are back. What was half written stays until the rows are there again that it stands in, as in a program that begins anew.
-    if !a.d.ended && a.forgot {
-        a.forgot = false
-        let stays = a.v.turn + WAITS
-        a.v.slots.for_each_mut({ _id, mut s => if s.kept.is_empty() { s.turn = stays } })
-    }
-    if !a.d.ended { a.knows() }
-    if a.d.ended && !a.forgot { a.forgot = true; a.forgets(site) }
+    if !a.d.ended { a.comes_back(); a.knows() }
+    if a.d.ended { a.forgets(site) }
     if a.d.member is .Some(me) && !a.d.ended {
         a.claim_drafts(me)
         if !a.checking.is_empty() { a.check_receipts(me) }
