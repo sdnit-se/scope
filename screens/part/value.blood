@@ -363,9 +363,8 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lin
         .Flag => { if now == "true" { sign(mut v, .Done) } else { v.text(said(v.tongue, f, now)) } },
         .Choice => {
             let held = (try std.json.decode<str>(now)).ok() ?? ""
-            if steps_of(f) is .Some(all) {
-                let at = all.find_index({ one => one == held })
-                steps(mut v, word_for(v.tongue, f, held), if at is .Some(n) { n + 1 } else { 0 }, all.len(), if held is "hired" | "won" { .Won } else if at.is_none() { .Lost } else { .Open }, !short)
+            if stage_of(f, held) is .Some(stage) {
+                steps(mut v, word_for(v.tongue, f, held), stage.passed, stage.of, stage.how, !short)
             } else if !choices_hued(mut v, f, [held]) { v.text(said(v.tongue, f, now)) }
         },
         .Choices => { if !choices_hued(mut v, f, list(now)) { v.text(said(v.tongue, f, now)) } },
@@ -383,12 +382,15 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lin
 }
 /// A sum as it is read: whole kronor, but for one so small that they would say something else.
 fn seen_sum(by: web.Tongue, f: scope.Field, now: str) -> str { if decimals(f) is .Some(n) && n > 0 && (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { by.sum(to_digits(std.json.encode(sum.amount), n), sum.currency) } else if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) && std.f64.abs(std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0) >= 100.0 { by.whole(std.json.encode(sum.amount), sum.currency) } else { said(by, f, now) } }
-/// How many steps there are to where something is won or lost, for a choice that has these two.
-fn steps_of(f: scope.Field) -> Option<Vec<str>> {
-    let all = f.choices ?? []
+pub struct Stage { pub passed: u64, pub of: u64, pub how: End }
+fn stage_of(f: scope.Field, held: str) -> Option<Stage> {
+    let all = f.choices ?? return .None
     if !all.any({ one => one.value is "hired" | "won" }) || !all.any({ one => one.value == "lost" }) { return .None }
     let open = [one.value.clone() for one in all if !(one.value is "hired" | "won" | "lost" | "on_hold") && one.retired != .Some(true)]
-    if open.is_empty() { .None } else { .Some(open) }
+    if open.is_empty() { return .None }
+    let how: End = match held { "won" | "hired" => .Won, "lost" | "on_hold" => .Lost, _ => .Open }
+    let passed = if how == .Open { open.find_index({ one => one == held })? + 1 } else if how == .Won { open.len() } else { 0 }
+    .Some(Stage { passed, of: open.len(), how })
 }
 fn linked(mut v: web.View, kind: str, to: web.Link, short: bool, any: bool = false, lines: bool = false) {
     match kind {

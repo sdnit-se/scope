@@ -106,12 +106,14 @@ test "a measure links only to contributing records and a distinct count has no s
 
 test "a choice keeps its place in the palette when the pie sorts by count and the bars by stage" {
     let by = web.Tongue {}
-    let field = scope.Field { choices: .Some([scope.Choice { value: "first" }, scope.Choice { value: "second" }]), ..scope.Field.plain("stage", "Stage", .Choice) }
+    let field = scope.Field { choices: .Some([scope.Choice { value: "first" }, scope.Choice { value: "second" }, scope.Choice { value: "won" }, scope.Choice { value: "lost" }]), ..scope.Field.plain("stage", "Stage", .Choice) }
     let q = std.json.decode<Question>(r#"{"title":"Stage","looks":"pie","ask":{"kind":"deal","by":"stage"}}"#)?
     let result = std.json.decode<Groups>(r#"{"groups":[{"key":"first","count":1,"amount":{"SEK":1200}},{"key":"second","count":8,"amount":{"EUR":900,"SEK":2600}}]}"#)?
     let parts = pieces(by, q, result, .Some(field.clone()), .None)
     let pie = one_series(by, q, parts[0], .Some(field.clone()))
-    let bars = one_series(by, Question { looks: .Bars, ..q }, parts[0], .Some(field))
+    let bars = one_series(by, Question { looks: .Bars, lying: true, ..q }, parts[0], .Some(field))
+    assert bars[0].stage is .Some(start) && start.passed == 1 && start.of == 2
+    assert bars[1].stage is .Some(end) && end.passed == 2 && end.of == 2
     assert pie[0].colour == .Some(1) && bars[0].colour == .Some(0) && bars[1].colour == pie[0].colour
     assert pie[0].shown == "8, ${by.whole("900", "EUR")} + ${by.whole("2600", "SEK")}"
     assert bars[0].press.steps[0] is .Go(address) && address.contains("first") && !address.contains("SEK")
