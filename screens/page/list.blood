@@ -42,6 +42,7 @@ pub struct Lay {
     pub fills: Vec<str> = [],
     /// Those that say something also where the field itself is empty, such as that there is no reason, or that it runs on.
     pub speaks: Vec<str> = [],
+    pub first: Vec<str> = [],
     /// The rows of which the page knows more: under which heading each stands, by its number, and when it was that `last_said` says there.
     pub stands: Map<str, Stand> = Map.new(),
     pub for_file: Map<str, ExtraCells> = Map.new(),
@@ -374,9 +375,11 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
     let grouped: str = if board is .Some(f) { f.name.clone() } else if calendar is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
     let sorted = ordered_by(sort)
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "picture" | "owner" | "picked" | "stage" || f.name == "about" && lay.kind == "task" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
-    for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) && (kind.is_some() || !lay.extra.any({ x => x.key == one })) { fields.push(one.clone()) } } }
+    for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) { fields.push(one.clone()) } } }
     // What only a rule goes by is fetched as well, and no search sees it: whether something is late, and where a note came from, since its type can be changed on picked rows.
-    let wanted = fields.clone()
+    let wanted: Vec<str> = []
+    for name in lay.first { if kind is .None || kind is .Some(k) && named_in(k.fields, name).is_some() { wanted.push(name.clone()) } }
+    for name in fields { if !wanted.contains(name) { wanted.push(name.clone()) } }
     if kind is .Some(k) {
         let rules: Vec<str> = if part.due_in(lay.kind) is .Some(due) { due.fields() } else if lay.kind == "note" && k.may.contains("change") && named_in(k.fields, "sort").is_some() { ["origin"] } else { [] }
         // Whether mailings are stopped already, so that nobody stops them once more over the reason that is there.

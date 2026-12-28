@@ -1,0 +1,70 @@
+/// What somebody has kept by itself, for the settings and for the page of a customer: their own, and how much of colleagues who have left is still here.
+namespace scope.mail
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct KeptPage {
+    pub after: Option<scope.Id> = .None,
+    /// For an open customer, ask only about the notes already on the page.
+    pub only: Vec<scope.Id> = [],
+    /// In settings, include colleagues whose copies may be withdrawn after they leave.
+    pub former: bool = false,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Keeping {
+    pub allowed: bool, pub on: bool, pub stale: bool, pub notes: Vec<scope.Id>, pub more: bool, pub held: u64 = 0, pub former: Vec<scope.Id>, pub rests: Vec<str>,
+    @std.Json(omit_empty) pub former_mail: Vec<FormerMail> = [],
+}
+
+@derive(std.Json, scope.Row)
+priv struct Contributions { id: scope.Id, held: u64, total: u64, trashed: bool }
+
+@derive(std.Json, scope.Ts)
+pub struct FormerMail { pub id: scope.Id, pub name: str, pub held: u64, pub removable: bool }
+
+/// Only ids of one's own contributions. The page asks for the notes by the
+/// ordinary route, with the same rights that the timeline has.
+priv fn list_kept(ask: KeptPage) -> Keeping needs { scope.Records } fails { scope.Refusal } {
+    let member = scope.Records.by().member ?? fail scope.Refusal.new(.Forbidden, MY_MAIL)
+    let allowed = permitted()?
+    let mine = readers(sql"c.member = $member")?
+    let stale = mine.any({ r => r.failed >= scope.sorting.MOST_FAILURES })
+    let start = if ask.after is .Some(after) { sql"s.id < $after" } else { sql"true" }
+    if ask.only.len() > 200 { fail scope.Refusal.on("only", "Choose at most 200 messages.") }
+    let which = if ask.only.is_empty() { start.clone() } else { sql"s.id IN ${scope.these(ask.only)}" }
+    let limit = if ask.only.is_empty() { 50u64 } else { 200u64 }
+    let kinds = scope.Records.kinds()?
+    let all: Vec<scope.One> = if kinds.find({ k => k.name == "note" }) is .Some(note) {
+        scope.known_unseen(PASSIVE, sql"""
+            SELECT s.id FROM mail_sources s JOIN note t ON t.id = s.id
+            WHERE $which AND ${note.guard()} AND EXISTS (SELECT 1 FROM json_each(s.members) WHERE value = ${"$member"})
+            ORDER BY s.id DESC LIMIT ${limit + 1}
+            """)?
+    } else { [] }
+    let more = all.len() > limit
+    let notes = [row.id for row in all.slice(0, std.num.min(limit, all.len()))]
+    let former_mail: Vec<FormerMail> = []
+    if ask.former && scope.Records.may("person.erase") {
+        let gone: Vec<Contributions> = scope.known_unseen("Only contributions from visible, disconnected colleagues.", sql"""
+            SELECT m.id, m.trashed <> 0 AS trashed, count(*) AS total,
+              sum(json_array_length(s.members) = 1 AND ${held_copy()}) AS held
+            FROM mail_sources s CROSS JOIN json_each(s.members) j
+            JOIN record r ON r.uid = j.value JOIN member_all m ON r.id = m.id
+            WHERE m.id <> $member AND ${former_member()}
+            GROUP BY m.id
+            """)?
+        for trashed in [false, true] {
+            let ids = [g.id for g in gone if g.trashed == trashed]
+            if ids.is_empty() { continue }
+            for one in found("member", ["name"], is_one_of("id", ids), ["name"], trashed) {
+                let i = gone.find_index({ g => g.id == one.id }) ?? continue
+                let counts = gone[i]
+                former_mail.push(FormerMail { id: one.id, name: one.name.clone() ?? "", held: counts.held, removable: counts.total > counts.held })
+            }
+        }
+    }
+    let held = if ask.only.is_empty() { held_mail(sql"s.members = json_array(${"$member"})")? } else { 0 }
+    Keeping { allowed, held, on: allowed && mine.any({ r => !r.place.is_empty() }), stale, notes, more, former: [one.id for one in former_mail], former_mail,
+        rests: ["connection", "setting", "mail_reading", "note", "mail_sources", "member", "hold"] }
+}
