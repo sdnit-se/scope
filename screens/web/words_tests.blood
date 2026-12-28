@@ -71,3 +71,17 @@ test "a long name breaks where Swedish does, and a short one nowhere" {
     assert breaks("Björkudden Data AB") == "Björ|kud|den Data AB" && breaks("Säkerhetsgranskning Älvsjö") == "Säker|hets|gransk|ning Älvsjö"
     assert breaks("Kvarnholmen") == "Kvarn|hol|men" && breaks("Stenvik") == "Stenvik" && breaks("") == "" && soft("Björkudden").replace("\u{ad}", "") == "Björkudden"
 }
+
+test "a sentence that the server has put a name into is said by the line that fits it, and the one that says most itself goes first" {
+    let by = Tongue { language: .Swedish, other: lines_of("{} is gone. = {} finns inte längre.\n{} is gone, or closed to {}. = {} är borta, eller stängt för {}.\nPrice = Pris\n{} is {} on {} records. = {} är {} på {} poster.\n") }
+    assert by.word("eva@example.test is gone.") == "eva@example.test finns inte längre." && by.word("Price is gone.") == "Pris finns inte längre."
+    assert by.word("Kim is gone, or closed to you.") == "Kim är borta, eller stängt för you." && by.word("Offer is 3 on 12 records.") == "Offer är 3 på 12 poster."
+    // What is put in is never looked through for more places.
+    assert by.word("Cost {} is 5 on 12 records.") == "Cost {} är 5 på 12 poster."
+    // A label with places is no sentence, and would fit nearly all of them.
+    let labels = Tongue { language: .Swedish, other: lines_of("{} of {} = {} av {}\n{} {} = {} {}\n") }
+    assert labels.word("With the code of its country.") == "With the code of its country."
+    // What fits no line, and what is no sentence, stays as it is.
+    for same in ["Nothing fits this.", " is gone.", "Kim is gone"] { assert by.word(same) == same }
+    assert Tongue {}.word("Kim is gone.") == "Kim is gone."
+}
