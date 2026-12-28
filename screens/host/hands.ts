@@ -87,7 +87,9 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (!node || node.contains(target.closest('input,textarea,[popover]'))) return
     down = { node, x: event.clientX, y: event.clientY, touch: event.pointerType !== 'mouse' }
     stirred = false
-    if (down.touch) down.timer = setTimeout(() => { if (down) { lifts(down.node, down.x, down.y); navigator.vibrate?.(10) } }, target.closest('[data-grip]') ? 0 : LIFTED)
+    // A grip is held at the touch. After even the shortest wait a finger that moves at once would scroll the page.
+    if (down.touch && target.closest('[data-grip]')) lifts(node, down.x, down.y)
+    else if (down.touch) down.timer = setTimeout(() => { if (down) { lifts(down.node, down.x, down.y); navigator.vibrate?.(10) } }, LIFTED)
   })
   addEventListener('pointermove', (event) => {
     if (widens) {
