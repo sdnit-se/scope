@@ -26,7 +26,7 @@ pub struct Open {
     pub texts: Texts = Texts {},
 }
 @derive(std.Json, web.Row)
-pub struct Note { pub id: scope.Id, pub went: Option<str> = .None, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub happened: Option<str>, pub made_by: Option<web.Link>, pub about: Option<With> }
+pub struct Note { pub id: scope.Id, pub sender: Option<str> = .None, pub direction: Option<str> = .None, pub went: Option<str> = .None, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub happened: Option<str>, pub made_by: Option<web.Link>, pub about: Option<With> }
 /// What is written in it, as the server keeps it.
 fn Note.kept(n: Note) -> prose.Kept {
     let body = web.or_empty(n.body)
@@ -76,6 +76,7 @@ fn Way.id_(w: Way) -> Option<scope.Id> { (try scope.Id.parse(w.id)).ok() }
 @derive(std.Json)
 pub enum OpenSaid {
     Mail(MailAction), Log(LogAction),
+    InStage { application: scope.Id, was: str, drop: str },
     /// `at` is when it was, as the server takes it, or nothing for now, and `with` whom it was with.
     Write { text: str, sort: str, at: str, with: Vec<web.Link> },
     /// Somebody whom a call or a meeting was with. `off` is what joins the two, when they are taken off it.
@@ -152,6 +153,7 @@ fn Open.laid_out(s: Open) -> Vec<str> {
 pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Data) {
     let .Some(id) = (try scope.Id.parse(open)).ok() else { return }
     match what {
+        .InStage { application, was, drop } => s.move_applicant(application, was, drop, mut d),
         .Mail(it) => s.mail.on(id, it, mut d),
         .Log(it) => s.log.on(id, it, mut d),
         .Write { text, sort, at, with } => writes_down(mut d, id, text, sort, at, with),
@@ -285,7 +287,7 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, does: Vec<part.Ite
             head(mut v, w, k, r, name, does)
             if !has_two(v, w) { v.el("div", MIDDLE, [.Key("one")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }; return }
             v.el("div", COLUMNS, []) { v =>
-                v.el("div", MIDDLE, [.Key("said")]) { v => v.el("div", READS, []) { v => happened(mut v, s, w, k, r, name, trashed) } }
+                v.el("div", MIDDLE, [.Key("said")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }
                 v.el("aside", ASIDE, [.Label(t"What belongs to it")]) { v => belongs(mut v, s, w, k, r) }
             }
         }
@@ -324,11 +326,39 @@ fn keys_between(before: str, after: str) -> Vec<web.Set> {
 
 /// One column: what has happened, or one of the things that belong to it.
 fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool) {
-    let tabs: Vec<part.Tab> = [part.Tab { words: t"History", to: w.leads.replace(web.encoded(web.TYPED), ""), on: w.side.is_empty() }]
-    tabs.push(part.Tab { words: t"Details", to: w.leads.replace(web.encoded(web.TYPED), "details"), on: w.side == "details" })
-    for side in s.sides { if side.rows.len() > 0 && side.kind != "month" { tabs.push(part.Tab { words: side_words(k, side), to: w.leads.replace(web.encoded(web.TYPED), side.name), count: .Some(side.rows.len()), on: w.side == side.name }) } }
-    part.tabs(mut v, t"Parts of it", tabs, false, room_in(v, w))
-    if w.side.is_empty() { happened(mut v, s, w, k, r, name, trashed); return }
+    let two = has_two(v, w)
+    let applicants: Option<view Side> = if !trashed { s.applicants(k) } else { .None }
+    if two && applicants.is_none() { happened(mut v, s, w, k, r, name, trashed); return }
+    let slot = web.encoded(web.TYPED)
+    let first = applicants.is_some()
+    let history = w.side == "history" || w.side.is_empty() && (!first || !w.writing.is_empty() || !w.told.is_empty())
+    let tabs: Vec<part.Tab> = []
+    let closed = w.side == "closed"
+    let show = first && !history && (two || w.side.is_empty() || w.side == "applications" || closed)
+    if applicants is .Some(side) {
+        tabs.push(part.Tab { words: side_words(k, side), to: w.leads.replace(slot, side.name), on: show && !closed, count: if side.rows.state() is .Here { .Some(side.rows.len()) } else { .None } })
+        if side.fields.contains("stage") {
+            let count = closed_here(side)
+            tabs.push(part.Tab { words: t"Closed", to: w.leads.replace(slot, "closed"), on: closed, count: if side.rows.state() is .Here { .Some(count) } else { .None } })
+        }
+    }
+    tabs.push(part.Tab { words: t"History", to: w.leads.replace(slot, if first { "history" } else { "" }), on: history })
+    if !two {
+        tabs.push(part.Tab { words: t"Details", to: w.leads.replace(slot, "details"), on: w.side == "details" })
+        for side in s.sides { if side.rows.len() > 0 && side.kind != "month" && !(first && side.name == "applications") { tabs.push(part.Tab { words: side_words(k, side), to: w.leads.replace(slot, side.name), count: .Some(side.rows.len()), on: w.side == side.name }) } }
+    }
+    if show && applicants is .Some(side) {
+        part.bar(mut v) { v =>
+            part.tabs(mut v, t"Parts of it", tabs, !two, room_in(v, w) - 24)
+            v.leaf("span", part.GAP, [])
+            if room_in(v, w) >= 450 { applicant_columns(mut v) }
+            part.actions(mut v, "add ${side.name}", joins_here(v, side), true)
+        }
+        applicants_by_stage(mut v, w, side)
+        return
+    }
+    part.tabs(mut v, t"Parts of it", tabs, first && !two, room_in(v, w))
+    if history { happened(mut v, s, w, k, r, name, trashed); return }
     if w.side == "details" { money(mut v, s, w, k, r); details(mut v, s, w, k, r); adds(mut v, s, k, r); return }
     for side in s.sides { if side.name == w.side { listed(mut v, w, k, side) } }
 }
@@ -579,23 +609,31 @@ fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, cha
                 v.el("span", part.STRONG, []) { v => v.text(asks) }
                 v.el("span", part.QUIET, []) { v => if since is .Some(when) { let (day, _) = v.tongue.clock(when); v.say(t"They work there. The last note is from $day.") } else { v.say(t"They work there. Nothing has been noted yet.") } }
             } } else { v.el("span", QUIET_, []) { v => v.say(t"Nothing is planned") } }
-            part.actions(mut v, "next", [part.Item { words: t"Set a date", act: web.nothing(), sign: .Date, body: .Plan { id: w.id.clone(), likely: if !there.is_empty() && quiet { t"$asks" } else { part.likely_for(k, r) } } }])
+            sets_a_date(mut v, w, if !there.is_empty() && quiet { t"$asks" } else { part.likely_for(k, r) })
         }
         return
     }
     let open = v.own("steps", false)
     for i in 0..(if open.now { all.len() } else { 1 }) {
         let it = all[i]
-        v.el("div", NEXT_STEP, [.Key("${it.id}")]) { v =>
-            if may { v.leaf("button", TICK_BOX, [.Attr("type", "button"), .Label(t"Done"), .Attr("title", v.tongue.says(t"Done")), .Press(one(.Tick { id: it.id, done: true }))]) } else { part.sign(mut v, .Date) }
+        // The first has one place, whichever it is, so that what somebody writes there stays when another one becomes the first.
+        // Its box is its own, or the second of two quick presses would do the next one too.
+        v.el("div", NEXT_STEP, [.Key(if i == 0 { "next" } else { "${it.id}" })]) { v =>
+            if may { v.leaf("button", TICK_BOX, [.Key("done ${it.id}"), .Attr("type", "button"), .Label(t"Done"), .Attr("title", v.tongue.says(t"Done")), .Press(one(.Tick { id: it.id, done: true }))]) } else { part.sign(mut v, .Date) }
             v.el("div", NEXT_WORDS, []) { v =>
                 v.el("a", part.STRONG, [.To(part.address_of("task", "${it.id}"))]) { v => if web.or_empty(it.title).is_empty() { v.say(t"Without a name") } else { v.text(web.or_empty(it.title)) } }
                 if web.moment(web.or_empty(it.due)) is .Some(when) { let (day, _) = v.tongue.clock(when); v.el("span", DUE, [.IsIf("late", day < v.tongue.today())]) { v => v.say(t"$day") } }
                 if it.owner is .Some(who) && v.me.member != .Some(who.id) { part.colleague(mut v, who, named: false) }
             }
+            // One more is added beside the one that is next, as quietly as there is room for.
+            if may && i == 0 { sets_a_date(mut v, w, part.likely_for(k, r), true) }
         }
     }
     if all.len() > 1 { let more = all.len() - 1; v.el("div", web.PLAIN, [.Key("more steps")]) { v => part.button(mut v, if open.now { t"Only the next one" } else { t"$more more to do" }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down }) } }
+}
+/// What is to be done and when. Where something is already it is a sign alone.
+fn sets_a_date(mut v: web.View, w: Way, likely: web.Words, more: bool = false) {
+    part.actions(mut v, "next", [part.Item { words: t"Set a date", act: web.nothing(), sign: if more { .New } else { .Date }, body: .Plan { id: w.id.clone(), likely: likely.clone() } }], more)
 }
 /// Those of ours who work there now, by their first names.
 fn who_works_there(s: Open) -> str {
