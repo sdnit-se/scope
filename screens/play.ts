@@ -1629,6 +1629,7 @@ const waiting = async () => {
     }
     await reads(page, 'the page of whoever waits for a role')
     await page.screenshot({ path: `${pictures}/waits-390.png` })
+    is('a browser can offer both parts of your own name', await page.getByRole('textbox', { name: 'First name' }).getAttribute('autocomplete') === 'given-name' && await page.getByRole('textbox', { name: 'Last name' }).getAttribute('autocomplete') === 'family-name')
     await page.getByRole('textbox', { name: 'Last name' }).fill('Lund'); await page.getByRole('button', { name: 'Save' }).click(); await page.getByText('Your name is saved.').waitFor()
     known = false; await page.reload(); await page.getByText(email).waitFor(); known = true; is('their name is theirs to put right', await page.getByRole('textbox', { name: 'Last name' }).inputValue() === 'Lund')
     await does('change', { changes: [{ kind: 'holds', id: crypto.randomUUID(), make: true, set: { member: id, role: 'seller' } }] })
