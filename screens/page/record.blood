@@ -269,6 +269,9 @@ const NAMES: web.Look = web.look("names", [.Grow, .Stack(.None), .AtLeast(.Name)
 /// It has its height from the first drawing on, and so has the name over it.
 const UNDER: web.Look = web.look("under", [.Row(.S5), .Ink(.Soft), .Wrap, .LowAtLeast(.Who), .Grow, .Shrink])
 /// Of somebody whom nobody knows there is more to say, which has a line of its own.
+/// Of a job and of an application it is one line, where the name of what it leads to gives way.
+const UNDER_ONE: web.Look = web.look("under-one", [.Row(.S5), .Ink(.Soft), .LowAtLeast(.Who), .Grow, .Shrink])
+const GIVES_WAY: web.Look = web.look("gives-way", [.Shrink, .OneLine])
 const UNKNOWN: web.Look = web.look("unknown", [.Row(.S5), .Wrap, .LowAtLeast(.Who), .AtMost(.Whole)])
 const UNDER_IT: web.Look = web.look("under-it", [.Row(.S4), .Across(.Start)])
 const CALLS: web.Look = web.look("calls", [.Row(.S2), .Keep])
@@ -461,10 +464,12 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does:
     }
 }
 fn said_under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
-    v.el("div", UNDER, []) { v =>
-                if !has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", AS_WIDE, [.Key("owner")]) { v => part.value(mut v, k.name, f, r) } } }
+    // One that nobody has said who it is asks for that and has an address to show, which is more than a line.
+    let on_a_line = k.name == "opening" || k.name == "application" && r.field("person") != "null"
+    v.el("div", if on_a_line { UNDER_ONE } else { UNDER }, []) { v =>
+                if !has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", AS_WIDE, [.Key("owner")]) { v => part.value(mut v, k.name, f, r, short: on_a_line) } } }
                 if k.name == "application" && r.raw != "{}" && r.field("person") == "null" { if part.field_of(v, k.name, "person") is .Some(f) { v.el("div", AS_WIDE, [.Key("person")]) { v => part.value(mut v, k.name, f, r, place: .Among, instead: .Some(t"Who is it?")) } } }
-                for name in under_name(k) { if part.field_of(v, k.name, name) is .Some(f) && r.field(name) != "null" { v.el("div", AS_WIDE, [.Key(name.clone())]) { v =>
+                for name in under_name(k) { if part.field_of(v, k.name, name) is .Some(f) && r.field(name) != "null" { v.el("div", if on_a_line && leads_on(f) { GIVES_WAY } else { AS_WIDE }, [.Key(name.clone())]) { v =>
                 // What it leads to is opened from here, and changed among the details.
                 if leads_on(f) && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(to) { v.el("a", web.PLAIN, [.To(part.address_of(web.or_empty(f.links), "${to.id}"))]) { v => part.shows(mut v, f, r.field(name)) } } else { part.value(mut v, k.name, f, r, place: .Among) }
             } } }
