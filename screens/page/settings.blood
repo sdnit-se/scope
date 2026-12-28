@@ -17,7 +17,7 @@ pub struct Settings {
 pub struct Colleague { pub id: scope.Id, pub name: Option<str> }
 /// Asked for more of what sorting has done.
 @derive(std.Json)
-pub enum SettingsSaid { Earlier, Undoes(str) }
+pub enum SettingsSaid { Earlier, Undoes(str), Keep(KeepSaid) }
 impl web.Page<SettingsAt, SettingsSaid> for Settings {
     fn asks(mut s: Self, at: SettingsAt, mut d: web.Data) {
         match at.open {
@@ -39,7 +39,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             _ => { if d.member is .Some(me) { d.find(mut s.me, scope.Find { kind: "member", limit: .Some(1), fits: .Some(web.is("id", me)) }) } },
         }
     }
-    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d) } }
+    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Keep(it) => s.mine.keeping.on(it, mut d), .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d) } }
     fn view(s: Self, at: SettingsAt, mut v: web.View) {
         if v.narrow && at.open.is_empty() { part.settings_places(mut v, "", true); return }
         match at.open {
@@ -137,6 +137,11 @@ fn set_connections(mut v: web.View, s: Settings, at: SettingsAt) {
         set_filled(mut v, s, at, t"Shared mailboxes", .None, [
             Filled { name: "resend", words: t"Resend", why: .Some(t"Fetches what comes to the shared addresses"), secret: .Some(t"Key"), alone: true }, Filled { name: "resend.domain", words: t"Domain at Resend", why: .Some(t"Where the shared addresses forward to") }, Filled { name: "delivery.key", words: t"Signature of deliveries", why: .Some(t"What the mail service signs them with"), secret: .Some(t"Key"), alone: true },
         ])
+        if v.me.roles.contains("owner") {
+            set_filled(mut v, s, at, t"Mail with customers", .Some(t"Each colleague chooses for their own Gmail. Turning this off stops it for everybody. Mail already kept stays on the customer."), [
+                Filled { name: "mail.automatic", words: t"Allow colleagues to keep customer mail automatically" },
+            ])
+        }
         set_filled(mut v, s, at, t"Gmail", .None, [
             Filled { name: "gmail.client", words: t"Client that reads and sends", why: .Some(t"Its id at Google"), secret: .Some(t"Secret of that client") }, Filled { name: "gmail.topic", words: t"Topic for new mail", why: .Some(t"Such as projects/NAME/topics/NAME"), secret: .Some(t"Last word of the address that it calls") },
             Filled { name: "sorting", words: t"Model that sorts", why: .Some(t"The account at Cloudflare"), secret: .Some(t"Token") },

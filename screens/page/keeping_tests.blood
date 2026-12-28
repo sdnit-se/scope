@@ -1,0 +1,83 @@
+namespace page
+
+fn automatic_mail(allowed: bool, on: bool, notes: str = "[]") -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
+    let kinds = "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email")])},${a_kind("person", "People", "Person", [field("name", "Name", "text")])},${a_kind("note", "Notes", "Note", [field("title", "Title", "text")], "title")}]"
+    let queries: Vec<(str, str)> = [
+        ("screens.sends", r#"{"sends":true,"letters":["mail.log"],"may":["mail.keeping","mail.automatic","mail.remove","mail.restore","mail.month","mail.import"],"rests":["setting"]}"#),
+        ("gmail.connect", "{\"url\":\"https://accounts.google.com/x\"}"),
+        ("mail.keeping", "{\"allowed\":$allowed,\"on\":$on,\"notes\":$notes,\"stale\":false,\"more\":false,\"former\":[],\"rests\":[\"note\"]}"),
+        ("mail.month", "{\"count\":2,\"people\":[\"$P1\"],\"next\":\"\",\"approval\":\"reviewed only\"}"),
+        ("mail.import", "{\"kept\":1}"),
+    ]
+    let rows: Vec<(str, str)> = [
+        ("connection", "[{\"id\":\"$WAY\",\"account\":\"sara@aspvik.example\",\"purpose\":\"read\"}]"),
+        ("note", "[{\"id\":\"$N1\",\"title\":\"Our appointment\",\"sender\":\"kim@example.test\",\"at\":\"2026-12-24T10:00:00Z\"}]"),
+        ("person", "[{\"id\":\"$P1\",\"name\":\"Kim Lund\"}]"),
+    ]
+    web.trial(site, "/settings/mail", rows, kinds: kinds, says: queries)
+}
+
+test "only when the owner has allowed it does a colleague get to say yes" {
+    let closed = automatic_mail(false, false)
+    assert !closed.shows("Keep customer mail automatically") && !closed.shows("Last 30 days")
+    let p = automatic_mail(true, false)
+    assert p.shows("Whoever reads the customer's notes can read it.") && !p.shows("Last 30 days")
+    p.press("Keep customer mail automatically")
+    assert last_of(p).contains("\"do\":\"mail.automatic\"") && last_of(p).contains("\"connection\":\"$WAY\"") && last_of(p).contains("\"on\":true")
+}
+
+test "the names and the count come before the last thirty days can be kept" {
+    let p = automatic_mail(true, true)
+    assert !p.shows("Keep these messages") && !std.text.join(p.sent, "").contains("\"do\":\"mail.month\"")
+    p.press("Look first")
+    p.settles()
+    assert p.shows("2 messages") && p.shows("Kim Lund") && !std.text.join(p.sent, "").contains("\"do\":\"mail.import\"")
+    p.press("Keep these messages")
+    assert last_of(p).contains("\"do\":\"mail.import\"") && last_of(p).contains("\"approval\":\"reviewed only\"")
+    p.settles()
+    assert p.shows("One message kept.")
+}
+
+test "what was kept can be made private and undone even after automatic mail stops" {
+    let p = automatic_mail(false, false, "[\"$N1\"]")
+    assert p.shows("Our appointment") && !p.shows("Keep customer mail automatically")
+    p.press("Make private")
+    assert last_of(p).contains("\"do\":\"mail.remove\"") && last_of(p).contains("\"note\":\"$N1\"")
+    p.settles()
+    p.press("Undo")
+    assert last_of(p).contains("\"do\":\"mail.restore\"")
+}
+
+test "a hand logged message and one kept from Gmail are a single conversation on the customer" {
+    let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[],\"more\":null,\"rests\":[\"note\"]}", [
+        ("note", "[{\"id\":\"$N1\",\"title\":\"Re: The mill\",\"body\":\"Monday works\",\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"email\",\"thread_id\":\"first@mill.test\",\"automatic\":true},{\"id\":\"$T2\",\"title\":\"The mill\",\"body\":\"When can we come?\",\"at\":\"2026-12-23T10:00:00Z\",\"sort\":\"email\",\"thread_id\":\"first@mill.test\"}]"),
+    ])
+    assert p.shows("Monday works") && p.shows("Kept by itself") && !p.shows("When can we come?")
+    p.press("One earlier message")
+    assert p.shows("When can we come?") && !p.shows("Make private")
+}
+
+test "the colleague can stop without removing anything, or confirm and undo taking everything back" {
+    let stop = automatic_mail(true, true, "[\"$N1\"]")
+    stop.press("Keep customer mail automatically")
+    assert last_of(stop).contains("\"on\":false") && !std.text.join(stop.sent, "").contains("\"do\":\"mail.remove\"")
+    let remove = automatic_mail(true, true, "[\"$N1\"]")
+    remove.press("Remove all mine")
+    assert remove.shows("Mail kept by hand or by other colleagues stays.") && !std.text.join(remove.sent, "").contains("\"do\":\"mail.remove\"")
+    remove.press("Stop and remove my copies")
+    assert last_of(remove).contains("\"do\":\"mail.remove\"") && last_of(remove).contains("\"all\":true")
+    remove.settles()
+    remove.press("Undo")
+    assert last_of(remove).contains("\"do\":\"mail.restore\"")
+}
+
+test "leaving the preview alone never imports a page" {
+    let p = automatic_mail(true, true)
+    p.press("Look first")
+    p.settles()
+    p.press("Cancel")
+    p.settles()
+    assert p.shows("Look first") && !p.shows("Keep these messages")
+    assert !std.text.join(p.sent, "").contains("\"do\":\"mail.import\"")
+}

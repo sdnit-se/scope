@@ -13,6 +13,7 @@ fn part_of(e: scope.activity.Entry, record: str) -> str {
 
 /// One line of it: something that the server tells, or a note that it has not heard of yet.
 struct ToldLine {
+    earlier: Vec<(Note, str, Option<scope.activity.Entry>)> = [],
     at: str, part: str, entry: Option<scope.activity.Entry> = .None, note: Option<Note> = .None,
     /// What the consultants and the invoices tell by themselves.
     fact: Option<web.Words> = .None, sign: part.Sign = .None,
@@ -36,7 +37,20 @@ fn lines_told(s: Open, record: str) -> Vec<ToldLine> {
     }
     facts_told(s, mut out)
     out.sort_by { a, b => b.at.cmp(a.at) }
-    out
+    // A letter logged by hand and one kept from Gmail share their References
+    // root. A missing root never puts unrelated mail in the same conversation.
+    let (shown, roots): (Vec<ToldLine>, Map<str, u64>) = ([], Map.new())
+    for line in move out {
+        if line.part == "mail" && line.note is .Some(n) && n.thread_id is .Some(root) && !root.is_empty() {
+            if roots.get_view(root) is .Some(i) {
+                shown[i].earlier.push((n.clone(), line.at.clone(), line.entry.clone()))
+                continue
+            }
+            roots.insert(root.clone(), shown.len())
+        }
+        shown.push(line)
+    }
+    shown
 }
 /// Whether a note stands in the history as far as that is shown now.
 fn Open.is_drawn(s: Open, record: str, note: scope.Id) -> bool {
@@ -135,7 +149,7 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
         }
     }
     let more = s.told.now is .Some(it) && it.more.is_some()
-    if i < shown.len() { part.button(mut v, t"Show older", one(.Older), sign: .Down) } else if more { v.el("p", part.QUIET, []) { v => v.say(t"What is older than this is not shown here.") } }
+    if i < shown.len() || s.notes.len() >= s.many && (w.told.is_empty() || w.told is "mail" | "notes") { part.button(mut v, t"Show older", one(.Older), sign: .Down) } else if more { v.el("p", part.QUIET, []) { v => v.say(t"What is older than this is not shown here.") } }
 }
 
 /// The year over the first thing in it, when that is another than the one before.
@@ -154,7 +168,19 @@ fn told(mut v: web.View, s: Open, w: Way, k: scope.Kind, line: ToldLine) {
         // A month is known, and not a day in it.
         if web.day(line.at[..10]) is .Some(day) { v.el("time", part.QUIET, []) { v => if line.part == "invoiced" { v.text(v.tongue.month(day)) } else { v.say(t"$day") } } }
     }; return }
-    if line.note is .Some(n) { note(mut v, s, w, line, n); return }
+    if line.note is .Some(n) {
+        note(mut v, s, w, line, n)
+        if !line.earlier.is_empty() {
+            v.el("div", FOLD, [.Key("conversation ${n.id}")]) { v =>
+                let (open, count) = (v.own("open", false), line.earlier.len())
+                part.button(mut v, if open.now { t"Less" } else if count == 1 { t"One earlier message" } else { t"$count earlier messages" }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down })
+                if open.now { for (older, when, entry) in line.earlier {
+                    note(mut v, s, w, ToldLine { at: when.clone(), part: "mail", entry: entry.clone() }, older)
+                } }
+            }
+        }
+        return
+    }
     if line.entry is .Some(e) && e.kind == "file" && e.did is .Linked && s.files.by(e.id) is .Some(it) { let one = it.to_owned(); filed(mut v, e, one); return }
     if line.entry is .Some(e) { quiet(mut v, s, w, k, e) }
 }
@@ -216,6 +242,12 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
                 part.menu(mut v, "note ${n.id}", t"More for $called", items)
             }
             if mail {
+                if n.automatic == .Some(true) {
+                    part.bar(mut v) { v =>
+                        v.el("span", part.QUIET, []) { v => v.say(t"Kept by itself") }
+                        if s.own_mail.now is .Some(info) && info.notes.contains(n.id) { make_private(mut v, one(.Private(n.id))) }
+                    }
+                }
                 let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
                 if went is "sending" | "unsure" | "not_sent" {
                     v.el("p", part.STRONG, []) { v => v.say(match went {
