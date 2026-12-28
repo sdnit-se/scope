@@ -47,8 +47,10 @@ const SHORT: web.Look = web.look("in-short", [.Stack(.None), .Keep])
 /// As high as three lines, so that little moves when they come with all else.
 const SHORT_PLACE: web.Look = web.look("in-short-place", [.Keep, .LowAtLeast(.DaySheet)])
 const SHORT_TOP: web.Look = web.look("in-short-top", [.Row(.S4), .Keep, .LowAtLeast(.Button)])
-const SHORT_ROW: web.Look = web.look("in-short-row", [.Row(.S2), .Across(.Start), .Keep])
-const SHORT_LINE: web.Look = web.look("in-short-line", [.Grow, .Row(.S5), .Across(.Start), .LowAtLeast(.Button), .Pad(.S2, .S4), .Beyond(.S4), .Round(.Corner), .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Hover([.Back(.Chosen)])])])
+const SHORT_ROW: web.Look = web.look("in-short-row", [.Holds, .Row(.None), .Keep])
+const SHORT_LINE: web.Look = web.look("in-short-line", [.Grow, .Row(.S5), .Across(.Start), .LowAtLeast(.Button), .Pad(.S2, .S4), .Beyond(.S4), .Round(.Corner), .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("last", [.LowAtLeast(.Bar)])])
+/// How many more there are stands below the day of the last one, where its words never come.
+const SHORT_MORE: web.Look = web.look("in-short-more", [.Over(.Right), .Row(.None), .Across(.End)])
 const SHORT_SAYS: web.Look = web.look("in-short-says", [.Grow, .Shrink, .Lines])
 const SHORT_FROM: web.Look = web.look("in-short-from", [.Row(.S2), .Keep, .Ink(.Soft), .Type(.Small), .LowAtLeast(.SignPlace)])
 
@@ -62,7 +64,7 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
     if it.shown.is_none() && !(it.late && it.hid.is_empty() && state is "missing" | "limited" | "unavailable" | "empty") { return }
     v.el("section", SHORT, [.Key("short ${w.id}"), .Label(t"In short")]) { v =>
         let (opened, all) = (v.own("opened", false), v.own("all", false))
-        let lines: Vec<scope.prepared.Line> = if it.shown is .Some(has) { has.lines.clone() } else { [] }
+        let lines: Vec<scope.prepared.Line> = if it.shown is .Some(has) { [one.clone() for one in has.lines if !part.plain(one.text).is_empty()] } else { [] }
         let shut = it.late && !opened.now
         v.el("div", SHORT_TOP, []) { v =>
             v.el("h2", web.PLAIN, []) { v => v.say(t"In short") }
@@ -80,8 +82,8 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
             v.el("div", SHORT_ROW, [.Key("$i")]) { v =>
                 let what = "short $i"
                 let open = v.open == what
-                v.el("button", SHORT_LINE, [.Attr("type", "button"), .IsIf("on", open), .Aria("haspopup", "dialog"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(what) })]) { v =>
-                    v.el("span", SHORT_SAYS, []) { v => v.text(line.text) }
+                v.el("button", SHORT_LINE, [.Attr("type", "button"), .IsIf("on", open), .IsIf("last", i == few - 1 && few < lines.len()), .Aria("haspopup", "dialog"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(what) })]) { v =>
+                    v.el("span", SHORT_SAYS, []) { v => v.text(without_signs(part.plain(line.text))) }
                     if line.sources.len() > 0 { v.el("span", SHORT_FROM, []) { v =>
                         part.sign(mut v, sign_of_source(line.sources[0]))
                         if web.moment(line.sources[0].at) is .Some(when) { let (day, _) = v.tongue.clock(when); v.say(t"$day") }
@@ -89,7 +91,7 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
                     } }
                 }
                 if open { part.popup(mut v, t"Where it comes from", "dialog", web.shuts()) { v => for one in line.sources { comes_from(mut v, s, w, one) } } }
-                if i == few - 1 && few < lines.len() { let more = lines.len() - few; part.button(mut v, t"$more more", all.set(true), kind: .Bare) }
+                if i == few - 1 && few < lines.len() { v.el("div", SHORT_MORE, []) { v => let more = lines.len() - few; part.button(mut v, t"$more more", all.set(true), kind: .Bare) } }
             }
         }
     }
@@ -108,13 +110,12 @@ fn comes_from(mut v: web.View, s: Open, w: Way, c: scope.prepared.Citation) {
         let fields = [one.clone() for one in wants if part.field_of(v, c.kind, one).is_some()]
         let (waits_, found) = v.looks<scope.Find, Sources_>("find", scope.Find { kind: c.kind.clone(), fields: .Some(fields), limit: .Some(1), fits: .Some(web.is("id", c.id)) })
         let it: Source_ = if found is .Some(all) && !all.rows.is_empty() { all.rows[0].clone() } else { Source_ {} }
-        v.el("div", BY, []) { v =>
-            v.el("div", BY_WHAT, []) { v =>
-                let who = if it.sender_name is .Some(name) { name.clone() } else { web.name_of(it.made_by) }
-                if !who.is_empty() { v.el("span", part.STRONG, []) { v => v.text(who) } }
-                part.sign(mut v, sign_of_source(c))
-                v.el("span", part.QUIET, []) { v => v.say(if c.kind == "task" { t"Task" } else if c.kind == "message" || c.sort == .Some("email") { t"Email" } else if c.sort == .Some("call") { t"Call" } else if c.sort == .Some("meeting") { t"Meeting" } else { t"Note" }) }
-            }
+        v.el("div", SHORT_TOP, []) { v =>
+            let who = if it.sender_name is .Some(name) { name.clone() } else { web.name_of(it.made_by) }
+            if !who.is_empty() { v.el("span", part.STRONG, []) { v => v.text(who) } }
+            part.sign(mut v, sign_of_source(c))
+            v.el("span", part.QUIET, []) { v => v.say(if c.kind == "task" { t"Task" } else if c.kind == "message" || c.sort == .Some("email") { t"Email" } else if c.sort == .Some("call") { t"Call" } else if c.sort == .Some("meeting") { t"Meeting" } else { t"Note" }) }
+            v.leaf("span", part.GAP, [])
             if web.moment(c.at) is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
         }
         let (before, quote, after) = said_around(web.or_empty(it.body), c.quote)
