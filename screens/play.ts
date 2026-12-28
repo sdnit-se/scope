@@ -57,8 +57,8 @@ const opens = async (address: string, how: How = {}) => {
   const part = current.getStore()!
   // WebKit says the last of a request that was cut off because the page was loaded anew.
   page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
-  // Nothing that is written here is about something that is not there. An id that has been broken on its way is.
-  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404) failed(`404 for ${one.request().postData()?.slice(0, 300)}`, part) })
+  // Nothing that is written here is about something that is not there. An id that has been broken on its way is. Only of somebody who has been erased it is the answer that says so.
+  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && !one.request().postData()?.includes('"person.all"')) failed(`404 for ${one.request().postData()?.slice(0, 300)}`, part) })
   await page.goto(at + address)
   // The first page of a company that has just begun can take its time on a busy machine.
   await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : address.startsWith('/settings') ? 'h1' : '[role=row][tabindex]', { timeout: 20_000 })
@@ -816,6 +816,29 @@ const trash = async () => {
     await page.keyboard.press('Escape'); await page.waitForTimeout(100); is('Escape erases nothing', await row.count() === 1)
     await does('Erase for good'); await sure.getByRole('button', { name: 'Erase for good' }).click(); await page.getByText('Erased for good.').waitFor()
     is('no way back is offered', !(await page.getByRole('button', { name: 'Undo' }).count())); await page.reload(); await page.waitForTimeout(500); is('and it is gone', await row.count() === 0)
+  })
+  await page.context().close()
+}
+
+/** Everything about somebody who was made for it: what has to be decided on, the file that they are given, and that they are gone for good while what others share stays. */
+const forgotten = async () => {
+  const page = await opens('/people', { width: 950 }), id = () => crypto.randomUUID(), [nora, bo, shared, named] = [id(), id(), id(), id()], stamp = Date.now() % 1_000_000
+  const does = async (name: string, input: object) => { const said = await page.context().request.post(`${at}/do`, { data: { id: id(), steps: [{ do: name, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
+  await tells(page, 'everything about somebody', async () => {
+    const about = (item: string, target: string) => ({ kind: 'about', id: id(), make: true, set: { item, target } })
+    await does('change', { changes: [
+      { kind: 'person', id: nora, make: true, set: { given: 'Nora', family: `Borta${stamp}`, email: `nora${stamp}@example.test` } }, { kind: 'person', id: bo, make: true, set: { given: 'Bo', family: `Kvar${stamp}` } },
+      { kind: 'note', id: shared, make: true, set: { body: 'Lunch with the two of them' } }, about(shared, nora), about(shared, bo), { kind: 'note', id: named, make: true, set: { body: `Ask nora${stamp}@example.test` } }, about(named, bo),
+    ] })
+    await page.keyboard.press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type(`borta${stamp}`); await page.locator('#offers [role=row][id]', { hasText: 'Nora' }).waitFor(); await page.keyboard.press('Tab')
+    await page.getByText('Everything about this person').first().click(); await page.waitForURL(/everything/); await page.getByText('Say first of 2 more records').waitFor(); await reads(page, 'everything about somebody')
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Take it as a file' }).click()])
+    is('all of it is one file', file.suggestedFilename() === `Nora Borta${stamp}.zip` && !(await file.failure()))
+    is('nobody is erased before all is said', !(await page.getByRole('button', { name: 'Erase', exact: true }).count()))
+    await page.getByRole('group', { name: 'Lunch with the two of them' }).getByRole('button', { name: 'Stays' }).click(); await page.getByRole('group', { name: `Ask nora${stamp}@example.test` }).getByRole('button', { name: 'Goes with them' }).click()
+    await page.getByRole('button', { name: 'Erase', exact: true }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Erase for good' }).click(); await page.getByText('This person is erased for good').waitFor()
+    const left = async (kind: string, ids: string[]) => (await does('find', { kind, fields: [], where: { field: 'id', is: ids } })).rows.map((one: { id: string }) => one.id)
+    is('they are gone, and what only named them', JSON.stringify([await left('person', [nora, bo]), await left('note', [shared, named])]) === JSON.stringify([[bo], [shared]]))
   })
   await page.context().close()
 }
@@ -1757,6 +1780,7 @@ const named = Object.entries({
   lists,
   line,
   trash,
+  forgotten,
   keys,
   record,
   whole,
