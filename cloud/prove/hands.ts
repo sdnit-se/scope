@@ -11,7 +11,7 @@ let failed = 0, said = ""
 const is = (what: string, holds: unknown, more: unknown = "") => { if (!holds) failed++; console.log(holds ? "ok  " : "FAIL", what, holds ? "" : JSON.stringify(more)) }
 mkdirSync(`${dir}/front`); writeFileSync(`${dir}/front/index.html`, "<title>Scope</title>")
 laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company" }, "one", `${dir}/front`, Object.fromEntries(["main.js", "door.js", "paths.js", "near.js", "run.js", "rim.js"].map((one) => [one, one === "rim.js" ? `${here}/company.js` : `${here}/../${one}`])))
-const begins = () => started(dir, { port, keeps: `${dir}/kept`, secrets: { SCOPE_SECRET: WORD }, says: (line) => (said += line) })
+const begins = (word = WORD) => started(dir, { port, keeps: `${dir}/kept`, secrets: { SCOPE_SECRET: word }, says: (line) => (said += line) })
 let it = await begins()
 try {
   const said_by_hand = (words: string[]) => JSON.stringify({ words }), with_mark = (path: string, mark: string, ask: RequestInit = {}) => fetch(`${at}/hands${path}`, { ...ask, headers: { "x-hands": mark } })
@@ -53,5 +53,8 @@ try {
   await fetch(`${at}/healthz`); await it.ends()
   const lie = (readdirSync(`${dir}/kept`, { recursive: true }) as string[]).filter((one) => /[0-9a-f]{64}\.sqlite$/.test(one)), company = database_with("heard", `${dir}/kept`)?.at
   is("the company's database is told from that of the object that remembers", lie.length > 1 && company && new Database(company).query("SELECT count(*) AS n FROM part").get() && !database_with("nowhere", `${dir}/kept`), lie)
+  it = await begins("")
+  const later = `${clock() + 9_000}`, by_nothing = createHmac("sha256", "").update(`scope: in a ${later} `).digest("hex")
+  is("a door that was given no word lets nobody in by an empty one", (await hand(["key"], hands("", "POST", place, said_by_hand(["key"])))).status === 403 && (await fetch(`${at}/in?${new URLSearchParams({ who: "a", until: later, proof: by_nothing })}`)).status === 403)
 } finally { await it.ends().catch(() => {}); rmSync(dir, { recursive: true, force: true }) }
 if (failed) { console.log(said.slice(-2_000)); process.exit(1) }
