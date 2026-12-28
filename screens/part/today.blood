@@ -20,6 +20,7 @@ const IS_NEW: web.Look = web.look("today-new", [.Round(.Full), .Is("new", [.Back
 const TOPIC: web.Look = web.look("today-topic", [.Grid(.S4)])
 const TOPIC_NAME: web.Look = web.look("today-name", [.OneLine, .Is("new", [.Weight(.Strong)])])
 const SUBJECT: web.Look = web.look("today-subject", [.Row(.S4), .Shrink, .Is("new", [.Weight(.Strong)]), .Is("unsent", [.Ink(.Late)])])
+const AT_STAGE: web.Look = web.look("today-stage", [.Keep])
 const TODAY_LABEL: web.Look = web.look("today-label", [.Row(.S4), .Grow])
 const TODAY_DATE: web.Look = web.look("today-date", [.AtEnd, .Ink(.Soft), .Type(.Small), .OneLine, .Is("late", [.Ink(.Late)])])
 pub const TODAY_HEAD: web.Look = web.look("today-heading", [.Type(.Large), .Lines, .Shrink])
@@ -63,18 +64,18 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
     let tracks: Vec<web.Track> = [.Px(8), .Px(24), .Share(1)]
     if faces { tracks.push(.Px(24)) }
     tracks.push(.Px(60))
-    v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen), .Tracks(tracks),
+    v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen), .Tracks(tracks), .Attr("title", name.clone()),
         .Called("$name, $subject"), .Flag("data-reveal", chosen), .Aria("description", "${v.tongue.says(label)}$is_new$is_late"),
         if chosen { .Aria("current", "true") } else { .None }]) { v =>
         v.leaf("span", IS_NEW, [.IsIf("new", new), .Attr("style", "width:8px;height:8px")])
         if i.kind == "deal" || i.kind == "task" && i.person.is_none() { logo(mut v, name, face_of(i)) }
         else { contact(mut v, name, named: false) }
-        // A title that has the name in it says both.
-        let both = subject.lower().contains(name.lower())
+        // A title that has the name in it says both, and beside a deal the logo stands for the company.
+        let both = i.kind == "deal" || subject.lower().contains((name.strip_suffix(" AB") ?? name).lower())
         v.el("span", TOPIC, [.Tracks(if both { [.Share(1)] } else { [.Share(2), .Share(3)] })]) { v =>
             if !both { v.el("span", TOPIC_NAME, [.IsIf("new", new)]) { v => v.text(name) } }
             v.el("span", SUBJECT, [.IsIf("new", new && both), .IsIf("unsent", i.kind == "reply")]) { v =>
-                if i.kind == "deal" && field_of(v, "deal", "stage") is .Some(f) { shows(mut v, f, std.json.encode(i.facts.split(" ")[0]), true) } else if signs { sign(mut v, icon) }
+                if i.kind == "deal" && field_of(v, "deal", "stage") is .Some(f) { v.el("span", AT_STAGE, []) { v => shows(mut v, f, std.json.encode(i.facts.split(" ")[0]), true) } } else if signs { sign(mut v, icon) }
                 named(mut v, subject)
             }
         }
