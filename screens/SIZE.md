@@ -47,6 +47,8 @@ With Figures on the branch at 8efec20, the release program was 528,716 bytes pac
 
 ## The check on every change
 
-`cloud/check.sh` counts the release files for a first visit to Customers in Swedish. These are the page, script, program, first drawings, words and typeface. At 8efec20 they took 591,748 bytes. The browser measures the replies to `/do` and `/version` and the time separately in `screens/measure.ts visits`.
+`cloud/check.sh` counts the release files for a first visit to Companies in Swedish. These are the page, script, program, first drawings and words packed with Brotli, plus the WOFF2 typeface. The browser measures the replies to `/do` and `/version` and the time separately in `screens/measure.ts visits`.
 
-Each run on main keeps its count under the commit that was measured. When the base of the queue has one, the check reports the change and warns if it exceeds the threshold in `cloud/check.sh`. A warning leaves the build running. Measure the time until the names appear on both a cold and a warm visit before deciding what to change. With no earlier count it reports this release’s size alone. Nothing needs to open the earlier page under a later release’s policy.
+The cloud check in the merge queue shows how many bytes the program and the whole first visit gained or lost. For changes to `screens/` it compares with the exact preceding commit. It uses that commit’s count from main or from its release in the queue. A later entry can read the count while the earlier checks finish. Neither program is built a second time.
+
+If either grows by more than the limit in `scripts/size.py`, cut the cost or explain it in the pull request body before putting it back in the queue. Start a line with “Screens grow because” and give the reason, for example “Screens grow because a spreadsheet can now be checked before importing any rows.” The queue checks the text that will go into the commit.
