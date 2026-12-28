@@ -38,12 +38,17 @@ struct Sending { call: str, open: str, withdrawing: bool = false }
 @derive(std.Json, web.Row)
 struct SignatureBrand { id: scope.Id, name: Option<str> }
 
+/// What somebody has read, by its name such as `thread:` and the id. Each colleague has their own.
+@derive(std.Json, web.Row)
+struct ReadMark { id: scope.Id, what: str, read_at: Option<str> }
+
 @derive(std.Json)
 struct Team {
     short: Short = Short {},
     brand: web.Asked<SignatureBrand> = web.Asked.none(),
     letters: web.Asked<Uncertain> = web.Asked.none(),
     waiting: web.Asked<Conversation> = web.Asked.none(),
+    marks: web.Asked<ReadMark> = web.Asked.none(),
     mailbox: web.Asked<ReplyAddress> = web.Asked.none(),
     opened: web.Asked<Conversation> = web.Asked.none(),
     held: web.Asked<HeldReply> = web.Asked.none(),
@@ -100,6 +105,9 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
         d.find(mut box.letters, scope.Find { kind: "letter", fits: .Some(scope.Where { field: .Some("state"), equals: .Some(.Str { value: "unsure" }) }), order: .Some(["-handed_at"]), limit: .Some(2000) })
     }
     if d.kind("thread").is_some() { d.find(mut box.waiting, conversations(false)) }
+    if at.tray == "team" && d.kind("mark").is_some() {
+        d.find(mut box.marks, scope.Find { kind: "mark", fields: .Some(["what", "read_at"]), fits: .Some(scope.Where { field: .Some("what"), has: .Some("thread:") }), order: .Some(["-read_at"]), limit: .Some(2000) })
+    }
     if at.tray == "archive" && d.kind("thread").is_some() { d.find(mut box.archive, conversations(true)) }
     if !at.open.is_empty() && d.kind("brand").is_some() {
         d.find(mut box.brand, scope.Find { kind: "brand", fields: .Some(["name"]), limit: .Some(1) })
@@ -176,8 +184,22 @@ fn Team.count(box: Team, now: i64) -> u64 {
     count
 }
 
+/// Those of the shared inbox in which something has come since they were read here. None while nobody knows.
+fn Team.news(box: Team, at: TodayAt) -> Vec<str> {
+    if at.tray != "team" || !(box.marks.state() is .Here) { return [] }
+    let read: Map<str, str> = Map.new()
+    for n in 0..box.marks.len() { let mark = box.marks.row(n); if mark.read_at is .Some(when) { read.insert(mark.what.clone(), when.clone()) } }
+    let out: Vec<str> = []
+    for n in 0..box.waiting.len() {
+        let c = box.waiting.row(n)
+        let key = conversation_key(c.id)
+        if !(read.get_view(key) is .Some(when) && c.latest is .Some(latest) && when >= latest) { out.push(key) }
+    }
+    out
+}
+
 fn Team.queue(box: Team, at: TodayAt, now: i64) -> Vec<scope.inbox.Item> {
-    let rows = box.rows(at)
+    let (rows, news) = (box.rows(at), box.news(at))
     let out: Vec<scope.inbox.Item> = []
     if at.tray == "team" {
         for n in 0..box.letters.len() {
@@ -204,7 +226,7 @@ fn Team.queue(box: Team, at: TodayAt, now: i64) -> Vec<scope.inbox.Item> {
             what: conversation_key(c.id), kind: "thread", id: c.id, title: if subject.is_empty() { words.clone() } else { subject.clone() }, about: who.clone(),
             text: if words == subject || subject.is_empty() { .None } else { c.words.clone() },
             person: .None, at: c.latest.clone(), due: .None, state: c.state.clone(), facts: "", late: false,
-            read: true, dismissed: false, until: if at.tray == "team-later" { c.until.clone() } else { .None },
+            read: !news.contains(conversation_key(c.id)), dismissed: false, until: if at.tray == "team-later" { c.until.clone() } else { .None },
         })
     }
     out

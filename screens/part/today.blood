@@ -11,29 +11,24 @@ pub fn today_kind(kind: str) -> (web.Words, Sign) {
     }
 }
 
+/// Whether it is new, whose face, who and what about, whose it is, and when: one line, and the same edges in every row.
 const WAITING_ROW: web.Look = web.look("today-row", [
-    .Row(.S5), .Wide(.Whole), .Pad(.S4, .S4), .Round(.Corner), .Hand, .Under,
+    .Grid(.S4), .High(.Row), .Wide(.Whole), .Pad(.None, .S4), .Round(.Corner), .Hand, .Under, .Narrow([.High(.Catch)]),
     .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("chosen", [.Back(.Chosen)]),
 ])
-const TOPIC: web.Look = web.look("today-topic", [.Grow, .Stack(.None)])
-const TOPIC_NAME: web.Look = web.look("today-name", [.OneLine, .Weight(.Strong)])
-const TOPIC_KIND: web.Look = web.look("today-kind", [.OneLine, .Type(.Small), .Ink(.Soft)])
-const SUBJECT: web.Look = web.look("today-subject", [.Row(.S4), .Shrink])
-const UNSENT: web.Look = web.look("today-unsent", [.Grow, .Lines, .Ink(.Late)])
+const IS_NEW: web.Look = web.look("today-new", [.Round(.Full), .Is("new", [.Back(.Act)])])
+const TOPIC: web.Look = web.look("today-topic", [.Grid(.S4)])
+const TOPIC_NAME: web.Look = web.look("today-name", [.OneLine, .Is("new", [.Weight(.Strong)])])
+const SUBJECT: web.Look = web.look("today-subject", [.Row(.S4), .Shrink, .Is("new", [.Weight(.Strong)]), .Is("unsent", [.Ink(.Late)])])
 const TODAY_LABEL: web.Look = web.look("today-label", [.Row(.S4), .Grow])
-const TODAY_DATE: web.Look = web.look("today-date", [.Away, .Ink(.Soft), .Type(.Small), .Keep])
-const WHENEVER: web.Look = web.look("whenever", [.Weight(.Strong), .Pad(.S4, .S4), .Apart(.Top, .S5)])
+const TODAY_DATE: web.Look = web.look("today-date", [.AtEnd, .Ink(.Soft), .Type(.Small), .OneLine, .Is("late", [.Ink(.Late)])])
 pub const TODAY_HEAD: web.Look = web.look("today-heading", [.Type(.Large), .Lines, .Shrink])
 
 pub fn older_row(mut v: web.View, count: u64, chosen: bool, act: web.Act) {
-    v.el("h2", WHENEVER, []) { v => v.say(t"Whenever you like") }
-    v.el("button", WAITING_ROW, [.Key("older"), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen),
-        .Label(t"$count older [task|tasks]"), if chosen { .Aria("current", "true") } else { .None }]) { v =>
+    v.el("button", WAITING_ROW, [.Key("older"), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen), .Tracks([.Px(8), .Px(24), .Share(1)]), if chosen { .Aria("current", "true") } else { .None }]) { v =>
+        v.leaf("span", web.PLAIN, [])
         sign(mut v, .Tasks)
-        v.el("span", TOPIC, []) { v =>
-            v.el("span", STRONG, []) { v => v.say(t"$count older [task|tasks]") }
-            v.el("span", SUBJECT, []) { v => sign(mut v, .Time); v.say(t"Review in small groups") }
-        }
+        v.el("span", TOPIC_NAME, []) { v => v.say(t"$count older [task|tasks]") }
     }
 }
 
@@ -52,49 +47,48 @@ pub fn waiting_about(v: web.View, i: scope.inbox.Item) -> str {
 
 /// Whose a row is. Where all of them are one's own that says nothing.
 pub enum Whose { Mine, Theirs(web.Link), Nobody }
-pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, whose: Whose) {
+/// `signs` where not all of them are of one kind, and `faces` where not all are one's own.
+pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, whose: Whose, signs: bool, faces: bool) {
     let (label, icon) = today_kind(i.kind)
-    let pieces = i.about.split(" · ")
-    let who = if i.kind is "reply" | "submission" | "application" | "contact" { waiting_name(v, i) } else { pieces[0].clone() }
+    let who = if i.kind is "reply" | "submission" | "application" | "contact" { waiting_name(v, i) } else { i.about.split(" · ")[0].clone() }
     let name = if who.is_empty() { v.tongue.says(label) } else { who }
-    let what = if pieces.len() > 1 && !(i.kind is "reply" | "submission" | "application" | "contact") { pieces[1].clone() } else { match i.kind {
-        "reply" => v.tongue.says(t"Not sent"), "letter" => v.tongue.says(t"Check delivery"), "task" => v.tongue.says(t"Task"), "deal" => v.tongue.says(t"Deal"),
-        "contact" => v.tongue.says(t"New contact"),
-        "application" => v.tongue.says(t"Application"), "submission" => v.tongue.says(t"Website"),
-        _ => "",
-    } }
-    let state = v.tongue.word(i.state)
     let subject = if i.kind == "contact" {
         if i.email is .Some(email) && email != name { "$email · ${i.about}" } else { i.about.clone() }
-    } else if i.kind == "reply" { v.tongue.word(i.about) } else if i.kind == "deal" {
-        v.tongue.says(t"Still in $state")
-    } else if i.kind == "application" || i.kind == "submission" && !i.about.is_empty() { waiting_about(v, i) }
+    } else if i.kind == "reply" { v.tongue.word(i.about) }
+    else if i.kind == "application" || i.kind == "submission" && !i.about.is_empty() { waiting_about(v, i) }
     else if i.kind == "thread" && i.state == "unsure" { v.tongue.says(t"Check before replying") }
-    else if i.kind == "submission" || i.title.is_empty() { state } else { i.title.clone() }
-    v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen),
-        .Called("$name, $subject"), .Flag("data-reveal", chosen), if i.kind == "application" { .Aria("description", what.clone()) } else { .None },
+    else if i.kind == "submission" || i.title.is_empty() { v.tongue.word(i.state) } else { i.title.clone() }
+    let (new, late) = (!i.read && i.kind != "contact", i.late || i.kind == "thread" && i.state == "needs_reply" && i.until.is_none() && has_waited(v.tongue, i.at))
+    let (is_new, is_late) = (if new { ", ${v.tongue.says(t"Unread")}" } else { "" }, if late { ", ${v.tongue.says(t"late")}" } else { "" })
+    let tracks: Vec<web.Track> = [.Px(8), .Px(24), .Share(1)]
+    if faces { tracks.push(.Px(24)) }
+    tracks.push(.Px(60))
+    v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen), .Tracks(tracks),
+        .Called("$name, $subject"), .Flag("data-reveal", chosen), .Aria("description", "${v.tongue.says(label)}$is_new$is_late"),
         if chosen { .Aria("current", "true") } else { .None }]) { v =>
+        v.leaf("span", IS_NEW, [.IsIf("new", new), .Attr("style", "width:8px;height:8px")])
         if i.kind == "deal" || i.kind == "task" && i.person.is_none() { logo(mut v, name, face_of(i)) }
         else { contact(mut v, name, named: false) }
-        v.el("span", TOPIC, []) { v =>
-            v.el("span", SUBJECT, []) { v =>
-                v.el("span", TOPIC_NAME, []) { v => v.text(name) }
-                if !what.is_empty() && i.kind != "application" { v.el("span", TOPIC_KIND, []) { v => v.text(what) } }
-                let stamp = i.until ?? i.due ?? i.at ?? ""
-                if web.moment(stamp) is .Some(when) { v.el("time", TODAY_DATE, []) { v => v.say(t"$when") } }
-                else if web.day(stamp) is .Some(day) { v.el("time", TODAY_DATE, []) { v => v.say(if i.kind == "deal" { t"Closes $day" } else { t"$day" }) } }
-            }
-            v.el("span", SUBJECT, []) { v =>
-                sign(mut v, icon)
-                if i.kind == "reply" { v.el("span", UNSENT, []) { v => v.text(subject) } }
-                else { v.el("span", TODAY_LABEL, []) { v => named(mut v, subject) } }
-                match whose { .Theirs(who) => { colleague(mut v, who, named: false) }, .Nobody => { nobody(mut v) }, .Mine => () }
-            }
-            if i.kind == "thread" && i.text is .Some(words) && !words.is_empty() && words != subject {
-                v.el("span", TOPIC_KIND, []) { v => v.text(words.clone()) }
+        // A title that has the name in it says both.
+        let both = subject.lower().contains(name.lower())
+        v.el("span", TOPIC, [.Tracks(if both { [.Share(1)] } else { [.Share(2), .Share(3)] })]) { v =>
+            if !both { v.el("span", TOPIC_NAME, [.IsIf("new", new)]) { v => v.text(name) } }
+            v.el("span", SUBJECT, [.IsIf("new", new && both), .IsIf("unsent", i.kind == "reply")]) { v =>
+                if i.kind == "deal" && field_of(v, "deal", "stage") is .Some(f) { shows(mut v, f, std.json.encode(i.facts.split(" ")[0]), true) } else if signs { sign(mut v, icon) }
+                named(mut v, subject)
             }
         }
+        if faces { v.el("span", web.PLAIN, []) { v => match whose { .Theirs(who) => { colleague(mut v, who, named: false) }, .Nobody => { nobody(mut v) }, .Mine => () } } }
+        let stamp = i.until ?? i.due ?? i.at ?? ""
+        v.el("time", TODAY_DATE, [.IsIf("late", late)]) { v => v.text(if web.moment(stamp) is .Some(when) { v.tongue.short(when) } else if web.day(stamp) is .Some(day) { v.tongue.short_day(day) } else { "" }) }
     }
+}
+/// Nobody has answered by the end of the next working day. What came on a Friday is not late on Monday.
+fn has_waited(by: web.Tongue, came: Option<str>) -> bool {
+    let .Some(when) = web.moment(came ?? "") else { return false }
+    let today = by.today()
+    let back: i64 = match weekday(today) { 0 => 3, 6 => 2, _ => 1 }
+    std.time.days_from_civil(by.clock(when).0) < std.time.days_from_civil(today) - back
 }
 
 /// Activity since the due date is a reason to look at tasks together,
