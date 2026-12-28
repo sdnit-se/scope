@@ -11,14 +11,20 @@ pub fn merged(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> 
     for l in mut others { l.id += most; for a in mut l.within { a.id += most } }
     let (in_mine, in_theirs) = (lines_paired(base, mine), lines_paired(base, others))
     let (was_mine, was_theirs) = (was_paired(in_mine, mine.len()), was_paired(in_theirs, others.len()))
-    let (all_mine, all_others, had) = (all_said(mine), all_said(others), all_said(base))
+    let (all_mine, all_others) = (all_said(mine), all_said(others))
+    // What has left its line in both, as when both have parted that.
+    let moved: Vec<str> = []
+    for at in 0..base.len() {
+        let (one, two): (Vec<str>, Vec<str>) = (if in_mine[at] is .Some(i) { words_in(mine[i].runs) } else { [] }, if in_theirs[at] is .Some(k) { words_in(others[k].runs) } else { [] })
+        for word in words_in(base[at].runs) { if !one.contains(word) && !two.contains(word) { moved.push(word.clone()) } }
+    }
     // Mine and theirs are laid against each other, and what both began from only says what of the rest somebody took away.
     let both: Vec<Option<u64>> = [Option<u64>.None for _ in mine]
     pairs(mut both, mine.len(), others.len(), { i, k =>
         let (a, b) = (was_mine[i], was_theirs[k])
         // An empty line is like any other, so many of those weigh less than one that is known.
         let weighs: u64 = if has_letters(mine[i].is) && mine[i].runs.is_empty() { 1 } else { 100 }
-        if a is .Some(x) && b is .Some(y) { if x == y { weighs * 100 } else { 0 } } else if is_one_line(had, mine[i], others[k]) { weighs } else { 0 }
+        if a is .Some(x) && b is .Some(y) { if x == y { weighs * 100 } else { 0 } } else if is_one_line(moved, mine[i], others[k]) { weighs } else { 0 }
     })
     // Whoever put a line in put it in what the others know by the numbers of mine.
     let ids = named_after(mine, others, [if both[i].is_some() { both[i] } else if was_mine[i] is .Some(at) { in_theirs[at] } else { .None } for i in 0..mine.len()])
@@ -126,7 +132,7 @@ fn nearness(a: Line, b: Line) -> u64 {
     if one.is_empty() || two.is_empty() { return 0 }
     let half = turned(one, two)
     let kept = (units(one) - (half.to - half.from)) * 100 / std.num.max(units(one), units(two))
-    let (these, those) = ([p.run.text.clone() for p in word_pieces(a.runs) if is_word(p)], [p.run.text.clone() for p in word_pieces(b.runs) if is_word(p)])
+    let (these, those) = (words_in(a.runs), words_in(b.runs))
     let many = [at for at in alike(those, these) if at.is_some()].len()
     let words = if these.is_empty() || those.is_empty() { 0 } else { many * 100 / std.num.min(these.len(), those.len()) }
     let much = std.num.min(100, std.num.max(kept, words))
@@ -162,8 +168,8 @@ fn shares(a: Line, b: Line) -> u64 {
     while d < a.within.len() && d < b.within.len() && a.within[d].id == b.within[d].id { d += 1 }
     d
 }
-/// Whether two new lines are one: one has all the words of the other in their order, or both are of words that stood there before, as when both have parted the same line.
-fn is_one_line(had: str, a: Line, b: Line) -> bool {
+/// Whether two new lines are one: one has all the words of the other in their order, or half of both has left the same line, as when both have parted that.
+fn is_one_line(moved: Vec<str>, a: Line, b: Line) -> bool {
     let (one, two) = (text_of(a.runs), text_of(b.runs))
     if !has_letters(a.is) || !has_letters(b.is) { return a.is == b.is && a.set == b.set }
     if one.is_empty() || two.is_empty() { return one == two }
@@ -171,8 +177,9 @@ fn is_one_line(had: str, a: Line, b: Line) -> bool {
     let (these, those) = (word_pieces(a.runs), word_pieces(b.runs))
     let there = words_paired(these, those)
     let (many, old): (u64, bool) = (0, false)
-    for i in 0..there.len() { if there[i].is_some() && is_word(these[i]) { many += 1; old = old || had.contains(these[i].run.text) } }
-    old || many > 0 && many == std.num.min(these.fold(0u64, { n, p => if is_word(p) { n + 1 } else { n } }), those.fold(0u64, { n, p => if is_word(p) { n + 1 } else { n } }))
+    for i in 0..there.len() { if there[i].is_some() && is_word(these[i]) { many += 1; old = old || moved.contains(these[i].run.text) } }
+    let least = std.num.min(words_in(a.runs).len(), words_in(b.runs).len())
+    many > 0 && (many == least || old && many * 2 >= least)
 }
 
 // ── Words ──
@@ -198,6 +205,7 @@ fn word_pieces(runs: Vec<Run>) -> Vec<Piece> {
 }
 fn is_letter(c: u8) -> bool { std.text.is_ascii_alnum(c) || c >= 128 || c == '_' }
 fn is_word(p: Piece) -> bool { !p.run.thing.is_empty() || !p.run.text.is_empty() && is_letter(p.run.text.byte(0)) }
+fn words_in(runs: Vec<Run>) -> Vec<str> { [p.run.text.clone() for p in word_pieces(runs) if is_word(p)] }
 fn piece_said(p: Piece) -> str { if p.run.thing.is_empty() { p.run.text.clone() } else { p.run.thing.clone() } }
 /// Which of `now` each of `old` is, for as many as can be in their order.
 fn words_paired(old: Vec<Piece>, now: Vec<Piece>) -> Vec<Option<u64>> {
@@ -235,15 +243,13 @@ fn words_of_both(base: Vec<Run>, mine: Vec<Run>, theirs: Vec<Run>) -> Vec<Run> {
     if theirs == base { return mine.clone() }
     let (b, m, t) = (word_pieces(base), word_pieces(mine), word_pieces(theirs))
     let (in_mine, in_theirs, both) = (words_paired(b, m), words_paired(b, t), words_paired(m, t))
-    let (was_mine, was_theirs, all_both) = (was_paired(in_mine, m.len()), was_paired(in_theirs, t.len()), was_paired(both, t.len()))
-    // What both put in, but not in the same order, stands where they have it.
-    let new_there = [t[k].run.text.clone() for k in 0..t.len() if all_both[k].is_none() && was_theirs[k].is_none()]
+    let (was_mine, was_theirs) = (was_paired(in_mine, m.len()), was_paired(in_theirs, t.len()))
     let (out, x, y): (Vec<Piece>, u64, u64) = ([], 0, 0)
     for n in 0..=m.len() {
         let to: Option<u64> = if n == m.len() { .Some(t.len()) } else { both[n] }
         let .Some(end) = to else { continue }
         for k in y..end { if was_theirs[k] is .Some(at) { if in_mine[at].is_some() { out.push(t[k].clone()) } } else { out.push(t[k].clone()) } }
-        for i in x..n { if was_mine[i].is_none() && !(m[i].run.text.len() > 3 && new_there.contains(m[i].run.text)) { out.push(m[i].clone()) } }
+        for i in x..n { if was_mine[i].is_none() { out.push(m[i].clone()) } }
         x = n + 1
         y = end + 1
         if n == m.len() { break }
