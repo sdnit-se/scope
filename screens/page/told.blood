@@ -238,16 +238,13 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
                 if web.moment(line.at) is .Some(when) { if !mail && part.field_of(v, "note", "happened") is .Some(f) { v.el("div", BY_IT, [.Key("when")]) { v => part.value(mut v, "note", scope.Field { needed: true, ..f }, has, place: .Among, instead: .Some(t"$when"), from: line.at.clone()) } } else { v.el("time", part.QUIET, []) { v => v.say(t"$when") } } }
                 let called = if read.title.is_empty() { v.tongue.says(t"Note") } else { read.title.clone() }
                 let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }]
+                if mail && n.automatic == .Some(true) && part.may(v, "mail.remove do") && s.own_mail.now is .Some(info) && info.notes.contains(n.id) {
+                    items.push(part.Item { words: t"Make private", act: one(.Private(n.id)), sign: .Lock })
+                }
                 if part.may(v, "note trash") { items.push(part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }) }
                 part.menu(mut v, "note ${n.id}", t"More for $called", items)
             }
             if mail {
-                if n.automatic == .Some(true) {
-                    part.bar(mut v) { v =>
-                        v.el("span", part.QUIET, []) { v => v.say(t"Kept by itself") }
-                        if s.own_mail.now is .Some(info) && info.notes.contains(n.id) { make_private(mut v, one(.Private(n.id))) }
-                    }
-                }
                 let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
                 if went is "sending" | "unsure" | "not_sent" {
                     v.el("p", part.STRONG, []) { v => v.say(match went {
@@ -257,7 +254,19 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
             }
             // A short name over more words is their heading, and one alone is all that was said.
             if !mail && !read.title.is_empty() { v.el("p", if read.title.char_count() < 80 && !read.lines.is_empty() { HEADING_OF } else { part.PROSE }, []) { v => v.text(read.title) } }
-            if !read.from.is_empty() || !read.to.is_empty() { v.el("p", WHO_TO, []) { v => if read.to.is_empty() { v.say(t"From ${read.from}") } else if read.from.is_empty() { v.say(t"To ${read.to}") } else if !read.copy.is_empty() { v.say(t"${read.from} to ${read.to}, copy to ${read.copy}") } else { v.say(t"${read.from} to ${read.to}") } } }
+            let kept = mail && n.automatic == .Some(true)
+            let addressed = !read.from.is_empty() || !read.to.is_empty()
+            if addressed || kept {
+                v.el("p", WHO_TO, []) { v =>
+                    if addressed {
+                        if read.to.is_empty() { v.say(t"From ${read.from}") }
+                        else if read.from.is_empty() { v.say(t"To ${read.to}") }
+                        else if !read.copy.is_empty() { v.say(t"${read.from} to ${read.to}, copy to ${read.copy}") }
+                        else { v.say(t"${read.from} to ${read.to}") }
+                    }
+                    if kept { if addressed { v.text(" · "); v.say(t"kept by itself") } else { v.say(t"Kept by itself") } }
+                }
+            }
             part.written_text(mut v, read.lines)
             if !read.files.is_empty() { v.el("p", part.QUIET, []) { v => if read.box.contains("@") { v.say(t"Came with ${read.files}, which is still in ${read.box}") } else { v.say(t"Came with ${read.files}, which was not kept") } } }
             if first.is_cut { part.unfold(mut v, t"All of it", t"Less", whole) }

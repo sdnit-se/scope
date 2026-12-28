@@ -1,6 +1,6 @@
 namespace page
 
-fn automatic_mail(allowed: bool, on: bool, notes: str = "[]") -> web.Trial {
+fn automatic_mail(allowed: bool, on: bool, notes: str = "[]", letters: str = "") -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
     let kinds = "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email")])},${a_kind("person", "People", "Person", [field("name", "Name", "text")])},${a_kind("note", "Notes", "Note", [field("title", "Title", "text")], "title")}]"
     let queries: Vec<(str, str)> = [
@@ -12,7 +12,7 @@ fn automatic_mail(allowed: bool, on: bool, notes: str = "[]") -> web.Trial {
     ]
     let rows: Vec<(str, str)> = [
         ("connection", "[{\"id\":\"$WAY\",\"account\":\"sara@aspvik.example\",\"purpose\":\"read\"}]"),
-        ("note", "[{\"id\":\"$N1\",\"title\":\"Our appointment\",\"sender\":\"kim@example.test\",\"at\":\"2026-12-24T10:00:00Z\"}]"),
+        ("note", if letters.is_empty() { "[{\"id\":\"$N1\",\"title\":\"Our appointment\",\"sender\":\"kim@example.test\",\"at\":\"2026-12-24T10:00:00Z\"}]" } else { letters.clone() }),
         ("person", "[{\"id\":\"$P1\",\"name\":\"Kim Lund\"}]"),
     ]
     web.trial(site, "/settings/mail", rows, kinds: kinds, says: queries)
@@ -80,4 +80,13 @@ test "leaving the preview alone never imports a page" {
     p.settles()
     assert p.shows("Look first") && !p.shows("Keep these messages")
     assert !std.text.join(p.sent, "").contains("\"do\":\"mail.import\"")
+}
+
+test "the first ten conversations have a subject each, and Show more reaches the next one" {
+    let ids = ["00000000-0000-4000-8000-0000000000$n" for n in 10..22]
+    let notes = ["{\"id\":\"${ids[i]}\",\"title\":\"Appointment $i\",\"thread_id\":\"root-${if i == 1 { 0u64 } else { i }}\",\"sender\":\"kim@example.test\"}" for i in 0..ids.len()]
+    let p = automatic_mail(true, true, std.json.encode(ids), "[${std.text.join(notes, ",")}]")
+    assert p.shows("Appointment 0") && p.shows("Appointment 10") && !p.shows("Appointment 11")
+    p.press("Show more")
+    assert p.shows("Appointment 11") && !p.shows("Show more")
 }
