@@ -764,6 +764,29 @@ test "the pictures of late are one press away where a block is put in" {
     assert sorts_of(p) == "heading image button" && last_save(p).contains("\"src\":\"${"ab".repeat(32)}\"")
 }
 
+fn a_picture(i: u64) -> str { "{\"id\":\"0000000$i-0000-4000-8000-000000000000\",\"sha\":\"${"a$i".repeat(32)}\",\"name\":\"Picture $i\"}" }
+/// How many places between two blocks take a press.
+fn strips_in(p: web.Trial) -> u64 { let n = 0u64; for one in p.app.v.deeds { if one.on == .Press && p.app.drawn.attr(one.node, "aria-hidden") == .Some("true") && (p.app.drawn.attr(one.node, "class") ?? "").contains("letter-gap") { n += 1 } }; n }
+test "one of many pictures is found where a new one stands, and a line has nothing over it that takes its press" {
+    let p = designer()
+    p.has_now("picture", "[${std.text.join([a_picture(i) for i in 1u64..=6], ",")}]")
+    p.press("Heading: On site")
+    p.press("Add a block")
+    p.settles()
+    assert !p.shows("Picture 6")
+    p.press("All pictures")
+    p.settles()
+    p.press("Picture 6")
+    p.waits(500)
+    assert sorts_of(p) == "heading image button" && last_save(p).contains("a6a6a6")
+    p.settles()
+    let before = strips_in(p)
+    p.press("Heading: On site")
+    p.press("Add a block")
+    p.press("Line")
+    assert before == 3 && strips_in(p) == 2
+}
+
 test "the button that leads on asks for the list first, and goes there with it" {
     let p = designer()
     p.has_now("list", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Spring list\",\"view\":null,\"people\":{\"count\":12}}]")

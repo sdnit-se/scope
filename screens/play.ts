@@ -2944,6 +2944,7 @@ const letter = async () => {
     const there = () => its.evaluate(() => [...document.querySelector('iframe')!.contentDocument!.querySelectorAll('tr[data-id]')].map((one) => (one as HTMLElement).dataset.id).join(' ')), was = await there(), over = (await above.boundingBox())!
     await its.mouse.click(over.x + over.width / 2, over.y + over.height); await its.getByRole('dialog', { name: 'Add a block' }).getByRole('button', { name: 'Line', exact: true }).click()
     is('one press opens the choice, and what is chosen stands there', await until(async () => { const [first, new_, next] = (await there()).split(' '); return first === was.split(' ')[0] && next === was.split(' ')[1] && new_ !== next }))
+    await its.getByRole('button', { name: 'Close', exact: true }).first().click(); await its.waitForTimeout(300); await its.getByRole('button', { name: 'Line', exact: true }).click(); is('and is chosen by a press on it, low as it is', await until(() => its.evaluate(() => document.querySelector('.letter-box[aria-pressed=true]')?.getAttribute('aria-label') === 'Line')))
     await its.keyboard.press('Control+z'); is('and goes again', await until(async () => await there() === was)); await its.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor(); await close(desk); await page.reload(); await page.getByRole('button', { name: 'Heading: On site' }).waitFor()
   })
   await tells(page, 'the first block of an empty letter', async () => {
