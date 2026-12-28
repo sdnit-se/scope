@@ -628,3 +628,66 @@ test "whoever can change and trash companies still needs the grant to merge" {
         }
     }
 }
+
+test "the name of one, the city of another and an empty domain are previewed and undone as one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            let (a, b, c, deal) = (new_id(), new_id(), new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("company", a, [to("name", "Acme"), to("domain", "acme.test"), to("city", "Malmö")]),
+                Change.make("company", b, [to("name", "Acme AB"), to("city", "Umeå")]),
+                Change.make("company", c, [to("name", "Acme & Co"), to("city", "Lund")]),
+                Change.make("deal", deal, [to("name", "One"), to("company", c)]),
+            ]))?
+            let ask = scope.many.Merge { kind: "company", into: a, from: [b, c], take: [
+                scope.many.Source { field: "name", record: b }, scope.many.Source { field: "city", record: c },
+                scope.many.Source { field: "domain", record: b },
+            ] }
+            for bad in [
+                scope.many.Source { field: "name", record: deal }, scope.many.Source { field: "address", record: b },
+                scope.many.Source { field: "merged_into", record: a }, scope.many.Source { field: "revenue", record: b },
+            ] {
+                assert (try tried(sven, "merge", scope.many.Merge { take: [bad.clone()], ..ask.clone() })) is .Err(_)
+            }
+            let check = asking("company", r#"{"fields":["name","domain","city"]}"#)
+            let call = Call { id: .Some(new_id()), steps: [step("merge", ask), step("find", check)] }
+            let look = calls(sven, Call { preview: true, ..call.clone() })?
+            assert at(look, "answers.1.rows.0.name") == "Acme AB" && at(look, "answers.1.rows.0.city") == "Lund"
+            assert Db.ask(sql"SELECT count(*) FROM company")? == "3"
+            let _ = tried(tove, "change", these_changes([Change.to("company", c, [to("city", "Kiruna")])]))?
+            assert (try calls(sven, Call { expect: .Some(at(look, "seen")), ..call.clone() })) is .Err(e) && e.code is .Moved
+            let again = calls(sven, Call { preview: true, ..call.clone() })?
+            let done = calls(sven, Call { expect: .Some(at(again, "seen")), ..call })?
+            assert Db.ask(sql"SELECT count(*) FROM company WHERE city = 'Kiruna' AND domain IS NULL AND name = 'Acme AB'")? == "1"
+            assert at(tried(sven, "find", asking("deal", r#"{"fields":["company"]}"#))?, "rows.0.company.id") == "$a"
+            assert refusal(sven, "undo", Undo { call: uuid(at(done, "id"))? }) == "done"
+            assert Db.ask(sql"SELECT count(*) FROM company WHERE city = 'Malmö' AND domain = 'acme.test' AND name = 'Acme'")? == "1"
+            assert at(tried(sven, "find", asking("deal", r#"{"fields":["company"]}"#))?, "rows.0.company.id") == "$c"
+        }
+    }
+}
+
+test "choosing a main e-mail address keeps all the others, even when the choice is Empty" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, a, b, c) = (hired("Sven", ["seller"])?, new_id(), new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("person", a, [to("given", "Eva"), to("email", "a@example.test")]),
+                Change.make("person", b, [to("given", "Eva"), to("email", "b@example.test")]),
+                Change.make("person", c, [to("given", "Eva")]),
+            ]))?
+            for source in [b, c] {
+                let ask = scope.many.Merge { kind: "person", into: a, from: [b, c],
+                    take: [scope.many.Source { field: "email", record: source }] }
+                let done = called(sven, "merge", ask)?
+                let row = tried(sven, "find", asking("person", r#"{"fields":["email","more_emails"]}"#))?
+                let more = at(row, "rows.0.more_emails")
+                assert more.contains("a@example.test") && more.contains("b@example.test") == (source == c)
+                assert (at(row, "rows.0.email") == "b@example.test") == (source == b)
+                assert refusal(sven, "undo", Undo { call: uuid(at(done, "id"))? }) == "done"
+                assert Db.ask(sql"SELECT count(*) FROM person WHERE email IS NOT NULL")? == "2"
+            }
+        }
+    }
+}
