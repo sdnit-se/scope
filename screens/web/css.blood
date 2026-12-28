@@ -56,8 +56,10 @@ pub enum Rule {
     AtMostBeyond(Space),
     /// Just as wide as that.
     WideBeyond(Space),
-    /// Goes along to the side under a finger or a wheel when there is more of it than room.
-    Slides,
+    /// Turn a label when its own share of a row is too small for it.
+    Slants,
+    /// Fade the leading edge of what is still off to the right.
+    MoreAcross,
     Wide(Size), High(Size), AtLeast(Size), AtMost(Size), LowAtLeast(Size), LowAtMost(Size), Square(Size),
     Ink(Ink), Back(Back), Edge(Side, Line),
     /// A line below that stands in from the sides, and is gone where there is another ground.
@@ -102,6 +104,8 @@ pub enum Rule {
     OnlySaid,
     /// Comes out of what lies behind it, over what it covers.
     Fades,
+    /// What scrolls in it goes out of sight at its foot, and is not cut there.
+    FadesBelow,
     /// Its signs are drawn as the two that meet.
     Meets,
     /// When a pointer is on it, a finger or a button down, or the keyboard there.
@@ -162,6 +166,9 @@ priv fn nested(mut out: str, whose: str, rule: Rule) {
         },
         .Pressed(rules) => written(mut out, "$whose:is(:active,[data-as~=pressed] *)", rules),
         .Focus(rules) => written(mut out, "$whose:is(:focus-visible,[data-as~=focus] *)", rules),
+        // A little room after the last mark lets it come clear of the fade. On paper everything fits the page.
+        .MoreAcross => out.push("@media screen{$whose{--fade:clamp(0px,calc((var(--across) - 100%) * 100),var(--space-6));mask-image:linear-gradient(to right,black calc(100% - var(--fade)),transparent)}$whose>*{min-width:var(--across);padding-right:var(--space-6)}}\n"),
+        .Slants => out.push("$whose{container-type:inline-size;display:grid;grid-template-columns:minmax(0,1fr);place-items:center}@container(max-width:72px){$whose>span{width:min(6em,170cqi);margin-block:2.5em;transform:rotate(-65deg)}}\n"),
         .Spaced(much) => out.push("$whose>*+*{margin-top:${much.css()}}\n"),
         .Dropped(rules) => written(mut out, "$whose[data-drops]", rules),
         .Within(rules) => written(mut out, "$whose:focus-within", rules),
@@ -173,7 +180,7 @@ priv fn nested(mut out: str, whose: str, rule: Rule) {
         // What is written in there needs its room, and lies over what is beside it. (No `:has(input)`: a browser would ask that of each cell at every change.)
         .Cell => out.push("$whose[data-is~=writes]{overflow:visible;z-index:1}\n"),
         .Catch => out.push(":where($whose){position:relative}@media(any-pointer:coarse){$whose::after{content:\"\";position:absolute;inset:min(0px,calc((100% - var(--catch))/2)) calc(var(--space-1)*-1)}}\n"),
-        .WhenNear => out.push("$whose{opacity:0}@media(hover:none){$whose{visibility:hidden}}:is(:hover,:focus-within)>$whose,$whose:is(:focus-within,[data-is~=open],[data-as~=hover] *,[data-as~=focus] *){opacity:1}\n"),
+        .WhenNear => out.push("$whose{opacity:0}@media(hover:none) and (any-pointer:coarse){$whose{visibility:hidden}}:is(:hover,:focus-within)>$whose,$whose:is(:focus-within,[data-is~=open],[data-as~=hover] *,[data-as~=focus] *){opacity:1}\n"),
         _ => (),
     }
 }
@@ -201,7 +208,6 @@ priv fn said(rule: Rule) -> str {
         .Beyond(much) => if much == .None { "margin-inline:0;" } else { "margin-inline:calc(${much.css()}*-1);" },
         .AtMostBeyond(much) => "max-width:calc(100% + 2*${much.css()});",
         .WideBeyond(much) => "width:calc(100% + 2*${much.css()});",
-        .Slides => "overflow:auto hidden;scrollbar-width:none;overscroll-behavior-x:contain;",
         .Wide(size) => "width:${size.css()};",
         .High(size) => "height:${size.css()};",
         .AtLeast(size) => "min-width:${size.css()};",
@@ -213,6 +219,7 @@ priv fn said(rule: Rule) -> str {
         // It is there for what fades out of it, too.
         .Back(back) => "background:${back.css()};${if back == .None { "" } else { "--back:${back.css()};" }}",
         .Fades => "background:linear-gradient(90deg,transparent,var(--back) var(--space-6));",
+        .FadesBelow => "mask-image:linear-gradient(#000 calc(100% - var(--space-6)),transparent);",
         .Edge(side, line) => if side == .All { "" } else { "border${side.css()}:1px solid ${line.css()};" },
         .Under => "background:linear-gradient(var(--line),var(--line)) var(--space-4) 100%/calc(100% - 2*var(--space-4)) 1px no-repeat;",
         .Ring(_) => "outline:0;",
