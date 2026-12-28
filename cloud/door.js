@@ -44,6 +44,8 @@ const met = async (request, env, ctx) => {
   // A company has one address that is its own. Any other leads there, but for what `./deploy` asks. A browser would keep that for good if it were not told otherwise.
   const own = new URL(env.SCOPE_ADDRESS), leads = env.OBJECT && url.hostname !== own.hostname && !/^\/(version|hands|readyz)(\/|$)/.test(url.pathname)
   if (leads || (url.protocol === "http:" && own.protocol === "https:")) return new Response(null, { status: 308, headers: { location: `${own.origin}${url.pathname}${url.search}`, "cache-control": "no-store" } })
+  // Somebody writes it without the slash, and the page finds its files from there.
+  if (url.pathname === "/next") return new Response(null, { status: 302, headers: { location: `/next/${url.search}`, "cache-control": "no-store" } })
   if (url.pathname === "/in") return comes_in(url, env, ctx)
   // A phone asks for the name and the sign on its home screen without saying who it is, and where the world is open, so do Amazon and a website, each with a word of its own.
   if (env.GATE && !opened(request, env) && !(env.SCOPE_OUTSIDE !== "nowhere" && /^\/(webhooks|marketing)\//.test(url.pathname)) && !/^\/(manifest\.json|images\/scope\/[\w-]+\.(png|svg))$/.test(url.pathname)) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
