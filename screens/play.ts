@@ -1082,7 +1082,7 @@ const firstDrawings = async (page: Page) => {
 const firsts = async () => {
   const page = await opens('/people', { width: 950 })
   await tells(page, 'what each place shows first', async () => {
-    for (const [kind, tab] of [['deal', 'Open'], ['assignment', 'Ongoing'], ['application', 'Open'], ['mailing', 'All']]) {
+    for (const [kind, tab] of [['deal', 'Open'], ['assignment', 'Ongoing'], ['application', 'Open'], ['mailing', 'Mailings']]) {
       await page.goto(`${at}/${kind}`); const on = page.locator('header nav [aria-current=page]'); await on.waitFor()
       is(`${kind} begins with ${tab} (${await on.innerText()})`, (await on.innerText()).startsWith(tab!)); await reads(page, `the first view of ${kind}`)
     }
