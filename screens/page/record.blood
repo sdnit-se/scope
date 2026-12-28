@@ -267,8 +267,11 @@ const APPLIED: web.Look = web.look("applied", [.Pad(.S1, .None), .Type(.Large), 
 /// Beside a list a name goes on below rather than push the cross out of the window.
 const NAMES: web.Look = web.look("names", [.Grow, .Stack(.None), .AtLeast(.Name), .Is("beside", [.AtLeast(.Bar)])])
 /// It has its height from the first drawing on, and so has the name over it.
-const UNDER: web.Look = web.look("under", [.Row(.S6), .Ink(.Soft), .Wrap, .LowAtLeast(.Who)])
-const CALLS: web.Look = web.look("calls", [.Row(.S2), .Away])
+const UNDER: web.Look = web.look("under", [.Row(.S5), .Ink(.Soft), .Wrap, .LowAtLeast(.Who), .Grow, .Shrink])
+/// Of somebody whom nobody knows there is more to say, which has a line of its own.
+const UNKNOWN: web.Look = web.look("unknown", [.Row(.S5), .Wrap, .LowAtLeast(.Who), .AtMost(.Whole)])
+const UNDER_IT: web.Look = web.look("under-it", [.Row(.S4), .Across(.Start)])
+const CALLS: web.Look = web.look("calls", [.Row(.S2), .Keep])
 const CALLED: web.Look = web.look("called", [.LowAtLeast(.Field), .Is("beside", [.LowAtLeast(.Button)])])
 const AS_WIDE: web.Look = web.look("as-wide", [.Keep, .AtMost(.Whole)])
 const HEAD_DOES: web.Look = web.look("head-does", [.Row(.S2), .Keep, .Away])
@@ -448,16 +451,21 @@ fn star(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
 }
 /// What it is, and whose. Beside a list it has a line of its own, so that the name has the room to the left of the signs.
 fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>, trashed: bool) {
+    v.el("div", UNDER_IT, []) { v =>
+        said_under(mut v, w, k, r)
+        if !has_two(v, w) { v.el("div", CALLS, [.Key("calls")]) { v => does_with(mut v, w, k, trashed) } }
+    }
+}
+fn said_under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
     v.el("div", UNDER, []) { v =>
-                if !has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", AS_WIDE, [.Key("owner")]) { v => part.value(mut v, k.name, f, r, short: true) } } }
+                if !has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", AS_WIDE, [.Key("owner")]) { v => part.value(mut v, k.name, f, r) } } }
                 if k.name == "application" && r.raw != "{}" && r.field("person") == "null" { if part.field_of(v, k.name, "person") is .Some(f) { v.el("div", AS_WIDE, [.Key("person")]) { v => part.value(mut v, k.name, f, r, place: .Among, instead: .Some(t"Who is it?")) } } }
                 for name in under_name(k) { if part.field_of(v, k.name, name) is .Some(f) && r.field(name) != "null" { v.el("div", AS_WIDE, [.Key(name.clone())]) { v =>
                 // What it leads to is opened from here, and changed among the details.
                 if leads_on(f) && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(to) { v.el("a", web.PLAIN, [.To(part.address_of(web.or_empty(f.links), "${to.id}"))]) { v => part.shows(mut v, f, r.field(name)) } } else { part.value(mut v, k.name, f, r, place: .Among) }
             } } }
-                if !has_two(v, w) { v.el("div", CALLS, [.Key("calls")]) { v => does_with(mut v, w, k, trashed) } }
                 // The address that they gave, and why nobody was chosen by it.
-                if k.name == "application" && r.field("person") == "null" && part.unknown(text_in(r, "name")) is .Some(it) { v.el("div", UNDER, [.Key("unknown")]) { v =>
+                if k.name == "application" && r.field("person") == "null" && part.unknown(text_in(r, "name")) is .Some(it) { v.el("div", UNKNOWN, [.Key("unknown")]) { v =>
                     v.el("a", part.QUIET, [.To("mailto:${it.email}")]) { v => v.text(it.email) }
                     v.el("span", part.QUIET, []) { v => v.text(it.why) }
                     if it.is_new && k.may.contains("change") && part.may(v, "person make") { part.button(mut v, t"Create person", one(.IsNew { name: part.applicant_name(r), email: it.email.clone() }), sign: .New) }
@@ -632,7 +640,10 @@ fn with_them(w: Way, how: web.Own<How_>, sort: str, slot: str, whom: str) -> web
 /// The numbers of those who stand there, for wherever the keyboard is but in the text.
 fn whom_by_number(w: Way, how: web.Own<How_>, sort: str, slot: str, of: Whoms) -> Vec<web.Set> { [.Keys("${i + 1}", with_them(w, how, sort, slot, "${of.near[i].id}")) for i in 0..of.near.len()] }
 
-const NEXT_STEP: web.Look = web.look("next-step", [.Row(.S4), .Keep, .LowAtLeast(.Bar), .Back(.Point), .Round(.Large), .Pad(.S4, .S5), .Wrap])
+const NEXT_STEPS: web.Look = web.look("next-steps", [.Stack(.S2), .Keep])
+const NEXT_STEP: web.Look = web.look("next-step", [.Row(.S4), .Keep, .LowAtLeast(.Button)])
+/// A long name goes on below itself, and its day stays beside it.
+const STEP_WORDS: web.Look = web.look("step-words", [.Grow, .Shrink, .Row(.S4)])
 /// Empty until it is done.
 const TICK_BOX: web.Look = web.look("tick-box", [.Square(.SignPlace), .Keep, .Round(.Small), .Back(.Near), .Edge(.All, .EdgeSeen), .Hand, .Catch, .Hover([.Back(.Chosen), .Ring(.ActInk)]), .Pressed([.Back(.Act)])])
 const NEXT_WORDS: web.Look = web.look("next-words", [.Grow, .Row(.S4), .AtLeast(.Name), .Wrap])
@@ -662,45 +673,43 @@ fn Open.next_place(s: Open, done: u64 = 0, goes: bool = false) -> str {
 fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, changes: bool) {
     let .Some(tasks) = v.kind("task") else { return }
     let (may, all) = (tasks.may.contains("make") && changes, s.steps())
-    if all.is_empty() {
-        // Its place is there from the beginning, so that nothing moves when it comes.
-        if s.tasks.state() is .Waits || s.sides.any({ side => side.rows.state() is .Waits }) { v.leaf("div", NEXT_STEP, [.Key("next")]); return }
-        if !may { return }
-        let there = who_works_there(s)
-        let since: Option<web.Moment> = if s.notes.len() > 0 { web.moment(web.or_empty(s.notes.row(0).at)) } else { .None }
-        let quiet = if since is .Some(when) { v.tongue.now - when.ms > 60 * 86_400_000 } else { true }
-        let asks = v.tongue.says(t"Ask $there how it is going")
-        v.el("div", NEXT_STEP, [.Key("next")]) { v =>
-            // Nothing is guessed: they work there, and nobody has noted anything for two months.
-            if !there.is_empty() && quiet { v.el("div", ASKS_THEM, []) { v =>
-                v.el("span", part.STRONG, []) { v => v.text(asks) }
-                v.el("span", part.QUIET, []) { v => if since is .Some(when) { let (day, _) = v.tongue.clock(when); v.say(t"Last note $day") } else { v.say(t"Nothing noted yet") } }
-            } } else { v.el("span", QUIET_, []) { v => v.say(t"Nothing is planned") } }
-            new_task(mut v, w, if !there.is_empty() && quiet { t"$asks" } else { part.likely_for(k, r) })
-        }
-        return
-    }
-    let open = v.own("steps", false)
-    for i in 0..(if open.now { all.len() } else { 1 }) {
-        let it = all[i]
-        // The first has one place, whichever it is, so that what somebody writes there stays when another one becomes the first.
-        // Its box is its own, or the second of two quick presses would do the next one too.
-        v.el("div", NEXT_STEP, [.Key(if i == 0 { "next" } else { "${it.id}" })]) { v =>
-            if may { v.leaf("button", TICK_BOX, [.Key("done ${it.id}"), .Attr("type", "button"), .Label(t"Done"), .Aria("describedby", "step-${it.id}"), .Attr("title", v.tongue.says(t"Done")), .Name(box_of(it.id)), .Press(one(.Tick { id: it.id, done: true }).and(web.focus(s.next_place(i, true))))]) } else { part.sign(mut v, .Date) }
-            v.el("div", NEXT_WORDS, []) { v =>
-                v.el("a", part.STRONG, [.Attr("id", "step-${it.id}"), .To(part.address_of("task", "${it.id}"))]) { v => if web.or_empty(it.title).is_empty() { v.say(t"Without a name") } else { v.text(web.or_empty(it.title)) } }
-                if web.moment(web.or_empty(it.due)) is .Some(when) { let (day, _) = v.tongue.clock(when); v.el("span", DUE, [.IsIf("late", day < v.tongue.today())]) { v => v.say(t"$day") } }
-                if it.owner is .Some(who) && v.me.member != .Some(who.id) { part.colleague(mut v, who, named: false) }
+    // Its place is there from the beginning, so that nothing moves when it comes.
+    let waits = all.is_empty() && (s.tasks.state() is .Waits || s.sides.any({ side => side.rows.state() is .Waits }))
+    if all.is_empty() && !waits && !may { return }
+    v.el("div", NEXT_STEPS, [.Key("steps")]) { v =>
+        if waits { v.leaf("div", NEXT_STEP, [.Key("next")]); return }
+        if all.is_empty() { v.el("div", NEXT_STEP, [.Key("next")]) { v => nothing_next(mut v, s, w, k, r) }; return }
+        let open = v.own("steps", false)
+        for i in 0..(if open.now { all.len() } else { 1 }) {
+            let it = all[i]
+            // The first has one place, whichever it is, so that what somebody writes there stays when another one becomes the first.
+            // Its box is its own, or the second of two quick presses would do the next one too.
+            v.el("div", NEXT_STEP, [.Key(if i == 0 { "next" } else { "${it.id}" })]) { v =>
+                if may { v.leaf("button", TICK_BOX, [.Key("done ${it.id}"), .Attr("type", "button"), .Label(t"Done"), .Aria("describedby", "step-${it.id}"), .Attr("title", v.tongue.says(t"Done")), .Name(box_of(it.id)), .Press(one(.Tick { id: it.id, done: true }).and(web.focus(s.next_place(i, true))))]) } else { part.sign(mut v, .Date) }
+                v.el("div", STEP_WORDS, []) { v =>
+                    v.el("a", part.STRONG, [.Attr("id", "step-${it.id}"), .To(part.address_of("task", "${it.id}"))]) { v => if web.or_empty(it.title).is_empty() { v.say(t"Without a name") } else { v.text(web.or_empty(it.title)) } }
+                    if web.moment(web.or_empty(it.due)) is .Some(when) { let (day, _) = v.tongue.clock(when); v.el("span", DUE, [.IsIf("late", day < v.tongue.today())]) { v => v.say(t"$day") } }
+                    if it.owner is .Some(who) && v.me.member != .Some(who.id) { part.colleague(mut v, who, named: false) }
+                }
+                // One more is added beside the one that is next, as quietly as there is room for.
+                if may && i == 0 { new_task(mut v, w, part.likely_for(k, r), true) }
             }
-            // One more is added beside the one that is next.
-            if may && i == 0 { new_task(mut v, w, part.likely_for(k, r)) }
         }
+        if all.len() > 1 { let more = all.len() - 1; v.el("div", web.PLAIN, [.Key("more steps")]) { v => part.unfold(mut v, t"$more more to do", t"Show less", open) } }
     }
-    if all.len() > 1 { let more = all.len() - 1; v.el("div", web.PLAIN, [.Key("more steps")]) { v => part.unfold(mut v, t"$more more to do", t"Show less", open) } }
 }
-/// Keep the same button and its open calendar when the last task is done.
-fn new_task(mut v: web.View, w: Way, likely: web.Words) {
-    part.actions(mut v, "next", [part.Item { words: t"New task", act: web.nothing(), sign: .New, body: .Plan { id: w.id.clone(), likely: likely.clone() } }])
+/// Whom one asks is not guessed: they work there, and nobody has noted anything for two months.
+fn nothing_next(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
+    let there = who_works_there(s)
+    let since: Option<web.Moment> = if s.notes.len() > 0 { web.moment(web.or_empty(s.notes.row(0).at)) } else { .None }
+    let quiet = !there.is_empty() && (if since is .Some(when) { v.tongue.now - when.ms > 60 * 86_400_000 } else { true })
+    let asks = v.tongue.says(t"Ask $there how it is going")
+    if quiet { v.el("span", part.GAP, []) { v => v.text(asks) } }
+    new_task(mut v, w, if quiet { t"$asks" } else { part.likely_for(k, r) })
+}
+/// Keep the same button and its open calendar when the last task is done. Beside a task it is the sign alone where the task needs the room.
+fn new_task(mut v: web.View, w: Way, likely: web.Words, beside: bool = false) {
+    part.actions(mut v, "next", [part.Item { words: t"New task", act: web.nothing(), sign: .New, body: .Plan { id: w.id.clone(), likely: likely.clone() } }], beside && room_in(mut v, w) < 450)
 }
 /// Those of ours who work there now, by their first names.
 fn who_works_there(s: Open) -> str {
@@ -708,6 +717,3 @@ fn who_works_there(s: Open) -> str {
     for side in s.sides { if side.kind == "assignment" { for i in 0..side.rows.len() { let r = side.rows.row(i); if r.field("state") == "\"ongoing\"" { names.push(((try std.json.decode<str>(r.field("name"))).ok() ?? "").split(" ")[0].clone()) } } } }
     if names.len() > 2 { std.text.join([names[i].clone() for i in 0..3], ", ") } else { std.text.join(names, " & ") }
 }
-/// Where there is no room for a press beside it, that stands below.
-const ASKS_THEM: web.Look = web.look("asks-them", [.Grow, .Stack(.None), .AtLeast(.Menu)])
-const QUIET_: web.Look = web.look("nothing-planned", [.Grow, .Ink(.Soft)])
