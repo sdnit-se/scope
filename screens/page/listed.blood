@@ -236,6 +236,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let by = if at.columns.is_empty() && !(named_in(k.fields, grouped_by(at, tab)) is .Some(f) && is_day(f)) { grouped_by(at, tab) } else { "" }
     let whole = visible_columns(v, s, at, tab, lay, k)
     let columns = columns_drawn([one.clone() for one in whole if one != by], lay, k, v.tongue)
+    for one in mut columns { one.faces = named_in(k.fields, one.key) is .Some(f) && is_face(k.name, f) }
     for one in mut columns { if s.needs.lookup(one.key) is .Some(its) {
         one.needs = its.most
         one.fair = its.fair
@@ -383,9 +384,11 @@ fn nothing_yet(lay: Lay) -> scope.Kind { scope.Kind { name: lay.kind.clone(), wo
 
 const FINISHED: web.Look = web.look("task-finished", [.Keep, .Row(.None), .Ink(.Good)])
 const TASK_COMPANY: web.Look = web.look("task-company", [.OneLine, .Weight(.Plain), .Ink(.Soft)])
+/// Whose a row is, and who wrote a note, says the face alone.
+fn is_face(kind: str, f: scope.Field) -> bool { f.name == "owner" || kind == "note" && f.name == "made_by" && f.links == .Some("member") }
 fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads: bool) {
     // Whose it is says the face alone, and on a phone so does everybody of ours.
-    if !leads { part.value(mut v, kind, f, r, place: .Cell, short: f.name == "owner" || (v.narrow || kind == "note" && f.name == "made_by") && f.links == .Some("member")); return }
+    if !leads { part.value(mut v, kind, f, r, place: .Cell, short: is_face(kind, f) || v.narrow && f.links == .Some("member")); return }
     let name = if kind == "file" { file_called(v.tongue, r.text("name"), r.text("type"), r.text("made_at")) } else { part.said(v.tongue, f, r.field(f.name)) }
     let begins = begun(r)
     if !begins.is_empty() { name = begins }

@@ -327,8 +327,8 @@ fn List.measures(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, by:
         if !shown.contains(f.name) { continue }
         let may = match f.holds { .Time | .Link | .Any => true, .Text | .Email | .Web | .Phone | .Money | .Date => !lay.extra.any({ x => x.key == f.name }), _ => false }
         if !may || f.name == "owner" { continue }
-        // Who wrote a note is a face, and its heading is wider than that.
-        if k.name == "note" && f.name == "made_by" { s.needs.insert(f.name.clone(), Needs { fair: 30, most: 30, widest: 30 }); continue }
+        // The heading over a face is wider than that.
+        if is_face(k.name, f) { s.needs.insert(f.name.clone(), Needs { fair: 30, most: 30, widest: 30 }); continue }
         // With a face before it, and as much behind it as what one points at has around it.
         let around: i64 = if f.holds is .Link | .Any || f.name == k.label && k.name is "company" | "person" | "member" | "assignment" | "application" | "file" { 34 } else { 6 }
         let (all, calls): (Vec<i64>, bool) = ([], f.name == k.label)
@@ -337,14 +337,16 @@ fn List.measures(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, by:
             if said.is_empty() { continue }
             // A task has its company after its name, on the same line.
             if k.name == "task" && f.name == k.label { let company = task_subject(s.rows.row(i)); if !part.task_mentions(said, company) { said.push("  $company") } }
-            // What a row is called is whole up to some thirty letters. Where that is only an address, it does not take the room of the names.
+            // Where what a row is called is only an address, it does not take the room of the names.
             if calls && said.contains("@") { continue }
             all.push(std.num.min(part.letters_wide(said) + around, if calls { 250 + around } else { 300 }))
         }
         if all.is_empty() { continue }
         all.sort_by { a, b => a.cmp(b) }
         let was = s.needs.lookup(f.name) ?? Needs {}
-        s.needs.insert(f.name.clone(), Needs { most: std.num.max(was.most, all[if calls { all.len() - 1 } else { all.len() * 9 / 10 }].to_u64()), fair: std.num.max(was.fair, all[all.len() * 2 / 3].to_u64()), widest: std.num.max(was.widest, all[all.len() - 1].to_u64()) })
+        // What a row is called counts as whole up to 24 letters.
+        let most = if calls { std.num.min(all[all.len() - 1], 200 + around) } else { all[all.len() * 9 / 10] }
+        s.needs.insert(f.name.clone(), Needs { most: std.num.max(was.most, most.to_u64()), fair: std.num.max(was.fair, all[all.len() * 2 / 3].to_u64()), widest: std.num.max(was.widest, all[all.len() - 1].to_u64()) })
     }
 }
 /// How wide what stands in a column is in two rows of three, in nine of ten, or in all where it is what a row is called, and the widest.
