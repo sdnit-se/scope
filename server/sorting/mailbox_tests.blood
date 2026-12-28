@@ -1038,12 +1038,20 @@ test "a change that Gmail has no time for is tried later and later, and in the e
             }
             let _ = worked_off()?
             assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'sort.apply'")? == "0" && asked_out("/modify") == scope.sorting.MOST_FAILURES
-            assert stands()?.starts_with("1000 undoing") && mailbox()?.starts_with("off failing") && Db.ask(sql"SELECT count(*) FROM connection WHERE ended_at IS NOT NULL")? == "0"
-            // Once somebody turns it on again it goes on where it was.
+            // Nothing is left on its way, and it can be asked for again, also while sorting is off.
+            assert stands()?.starts_with("1000 done") && mailbox()?.starts_with("off failing") && Db.ask(sql"SELECT waited FROM connection WHERE ended_at IS NULL")? == "0"
+            let again = scope.sorting.UndoSorting { sorted: .Some(the_sorted("state", "done")?) }
+            let _ = tried(box.sven, "sort.undo", again)?
+            assert worked_off()? > 0 && Db.ask(sql"${sql.frag(waits)}")? == "1"
             Posted.answers("/modify", 200, r#"{"id":"it"}"#)
-            let _ = tried(box.sven, "sort.on", Nothing {})?
+            due_now()?
             let _ = worked_off()?
             assert stands()?.starts_with("1000 undone") && Db.ask(sql"SELECT waited FROM connection")? == "0"
+            // So can a mail be sorted by hand.
+            in_gmail("a1")
+            let _ = tried(box.sven, "sort.mail", put_under("a1"))?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT state FROM sorted WHERE message = 'a1'")? == "done" && mailbox()?.starts_with("off failing")
         }
     }
 }
