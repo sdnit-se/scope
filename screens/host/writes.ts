@@ -199,10 +199,11 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   /** The arrows up and down go to the cell above or below, and out of the table at its first and last row. Chromium and Safari take the next cell in the row for that. While something is looked for they go through what is found. */
   const goes_by_rows = (event: KeyboardEvent) => {
     const it = getSelection(), down = event.key === 'ArrowDown', here = text_of(event.target as Node)
-    if (!down && event.key !== 'ArrowUp' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || !here || !it?.isCollapsed || here.hasAttribute('aria-controls')) return
+    if (!down && event.key !== 'ArrowUp' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !here || !it?.isCollapsed || here.hasAttribute('aria-controls')) return
     const line = line_of(it.focusNode), cell = line?.closest<HTMLTableCellElement>('td,th'), row = cell?.closest('tr')
     // From a picture they lead to the line beside it, which the text does itself.
-    if (!line || !cell || !row || line.contentEditable === 'false') return
+    // Which cell is above or below another nobody can say by its number where some are joined, so there the browser goes as it does.
+    if (!line || !cell || !row || line.contentEditable === 'false' || [...row.closest('table')!.querySelectorAll<HTMLTableCellElement>('td,th')].some((one) => one.colSpan > 1 || one.rowSpan > 1)) return
     // Within a cell of several lines they go from line to line as anywhere.
     const caret = it.getRangeAt(0).getClientRects()[0] ?? line.getBoundingClientRect(), its = [...cell.querySelectorAll<HTMLElement>('[data-line]')], end = its.at(down ? -1 : 0)!.getBoundingClientRect()
     if (down ? end.bottom - caret.bottom > caret.height / 2 : caret.top - end.top > caret.height / 2) return
