@@ -196,7 +196,23 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     asks(here, { how, text: how === 'insertText' ? event.key : '', own: '', was: marked(), from: it[0], to: it[1], when: Date.now() })
     if (!begins) event.preventDefault()
   }
+  /** The arrows up and down go to the cell above or below, and out of the table at its first and last row. Chromium and Safari take the next cell in the row for that. While something is looked for they go through what is found. */
+  const goes_by_rows = (event: KeyboardEvent) => {
+    const it = getSelection(), down = event.key === 'ArrowDown', here = text_of(event.target as Node)
+    if (!down && event.key !== 'ArrowUp' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || !here || !it?.isCollapsed || here.hasAttribute('aria-controls')) return
+    const line = line_of(it.focusNode), cell = line?.closest<HTMLTableCellElement>('td,th'), row = cell?.closest('tr')
+    if (!line || !cell || !row) return
+    // Within a cell of several lines they go from line to line as anywhere.
+    const caret = it.getRangeAt(0).getClientRects()[0] ?? line.getBoundingClientRect(), its = [...cell.querySelectorAll<HTMLElement>('[data-line]')], end = its.at(down ? -1 : 0)!.getBoundingClientRect()
+    if (down ? end.bottom - caret.bottom > caret.height / 2 : caret.top - end.top > caret.height / 2) return
+    const next = (down ? row.nextElementSibling : row.previousElementSibling)?.children[cell.cellIndex], all = [...here.querySelectorAll<HTMLElement>('[data-line]')], table = all.filter((one) => row.closest('table')!.contains(one))
+    const to = next ? [...next.querySelectorAll<HTMLElement>('[data-line]')].at(down ? 0 : -1) : all[all.indexOf(table.at(down ? -1 : 0)!) + (down ? 1 : -1)]
+    if (!to) return
+    event.preventDefault(); getSelection()!.collapse(...spot(to, Math.min(says(to).length, marked_at(it))))
+  }
+  const marked_at = (it: Selection) => place(it.focusNode!, it.focusOffset)?.at ?? 0
   root.addEventListener('keydown', (event) => {
+    goes_by_rows(event)
     // The keyboard of an Android phone does not say which key it was, and that can be the one that takes the picture away. There it is the word that begins.
     // With Alt a letter is one on a Mac alone, and elsewhere it opens the browser's own menus.
     const mod = event.ctrlKey || event.metaKey, letter = !event.isComposing && (event.key === 'Process' || event.key === 'Dead' || [...event.key].length === 1 && (event.getModifierState('AltGraph') || !mod && (!event.altKey || MAC)))
