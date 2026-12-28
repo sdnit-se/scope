@@ -135,6 +135,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                 if s.inbox.now is .Some(box) && box.items.find({ i => i.what == key && !i.read && i.kind != "wrong" }) is .Some(row) {
                     mark_inbox(mut d, scope.inbox.Mark { what: key.clone(), read: .Some(true) }, row.along, true)
                 }
+                if s.team.is_unread(at, key) { mark_inbox(mut d, scope.inbox.Mark { what: shared_key(key), read: .Some(true) }, .None, true) }
             },
             .Mark { mark, along } => { if at.open == mark.what { mark_inbox(mut d, mark, along) } },
             .Choose { submission, person } => {
@@ -285,13 +286,13 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                                 let whose: part.Whose = if all_mine { .Mine } else if owner is .Some(who) { .Theirs(who) } else if i.kind == "thread" { .Nobody } else { .Mine }
                                 if i.kind == "contact" && here.is_none() && (!overview || preview) && !outside {
                                     v.el("div", TODAY_CONTACT, [.Key(i.what.clone())]) { v =>
-                                        v.el("div", part.GAP, []) { v => part.waiting_row(mut v, i, false, open_waiting(i), whose, web.nothing()) }
+                                        v.el("div", part.GAP, []) { v => part.waiting_row(mut v, i, false, open_waiting(i), whose, web.nothing(), false) }
                                         v.el("div", ACTIONS, []) { v => contact_choices(mut v, i) }
                                     }
                                 } else {
                                     let finish = finish_in(s, i.id, may_finish && i.kind == "task")
                                     if !finish.is_nothing() && i.what == at.open && here is .Some(n) { finish = finish.and(after_waiting(at, rows, n)) }
-                                    part.waiting_row(mut v, i, i.what == at.open, open_waiting(i), whose, finish)
+                                    part.waiting_row(mut v, i, i.what == at.open, open_waiting(i), whose, finish, at.tray == "team")
                                 }
                             }
                             if !reviewing && !old.is_empty() {
