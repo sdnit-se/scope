@@ -55,8 +55,8 @@ const opens = async (address: string, how: How = {}) => {
   const page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const part = current.getStore()!
-  // WebKit says the last of a request that was cut off because the page was loaded anew, and that what became larger is measured in the next frame.
-  page.on('pageerror', (one) => { if (!/due to access control checks|ResizeObserver loop completed/.test(one.message)) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
+  // WebKit says the last of a request that was cut off because the page was loaded anew.
+  page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is. Only of somebody who has been erased it is the answer that says so.
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && !one.request().postData()?.includes('"person.all"')) failed(`404 for ${one.request().postData()?.slice(0, 300)}`, part) })
   await page.goto(at + address)
@@ -878,7 +878,8 @@ const logged = async () => {
     const rests = async () => { const box = await page.locator('.to-write').boundingBox(); return !!box && box.height <= 44 && !(await page.getByRole('button', { name: 'Save', exact: true }).count()) }
     await text.waitFor(); is('the place to write is one line until somebody comes to it', await rests()); await reads(page, 'that line')
     await text.tap(); await page.getByRole('button', { name: 'Bold' }).waitFor(); is('it opens with a press, and one writes there', await text.evaluate((one) => document.activeElement === one)); is('its tools and Save are one row', await page.locator('.writer-does').evaluate((one) => one.clientHeight <= 44))
-    await page.keyboard.type(line); await what.getByRole('button', { name: 'Call' }).tap(); await page.getByLabel('What time').waitFor()
+    // Call comes up where the finger was a moment ago, and two presses at once on one place are one.
+    await page.keyboard.type(line); await page.waitForTimeout(460); await what.getByRole('button', { name: 'Call' }).tap(); await page.getByLabel('What time').waitFor()
     is('what is written stays when it turns out to be a call', (await text.innerText()).includes(line)); await reads(page, 'a call that is written')
     is('nothing of it stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.writes,.about-when')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
     await page.getByRole('button', { name: 'Save', exact: true }).tap(); await page.waitForSelector('text=Call saved.')
@@ -1688,8 +1689,8 @@ const apple = async () => {
       await page.goto(`${at}/deal?view=all`); await press(page.locator('[role=row] a').nth(2)); await press(value(page, 'Amount').first()); const amount = page.getByRole('textbox', { name: 'Amount', exact: true }); await amount.fill('1250000 kr')
       is(`all that is typed in a line is seen on ${device}`, await amount.evaluate((one) => one.scrollWidth <= one.clientWidth + 1)); await page.keyboard.press('Escape')
       if (width > 500) return
-      await page.goto(`${at}/task?view=all&sort=title`); await page.waitForSelector('[role=row][tabindex]'); await press(page.getByRole('button', { name: 'How it is shown' })); await page.waitForTimeout(460); await press(page.getByRole('menuitem', { name: 'Keep this list' }))
-      const name = page.getByRole('textbox', { name: 'Keep this list' }); await press(name); await keyboard(336); is('what comes from below stands on the keyboard and not under it', await above(name, 336) && await above(page.locator('[data-sheet]'), 336))
+      await page.goto(`${at}/task?view=all&sort=title`); await page.waitForSelector('[role=row][tabindex]'); await press(page.getByRole('button', { name: 'Display' })); await page.waitForTimeout(460); await press(page.getByRole('menuitem', { name: 'Save list' }))
+      const name = page.getByRole('textbox', { name: 'Save list' }); await press(name); await keyboard(336); is('what comes from below stands on the keyboard and not under it', await above(name, 336) && await above(page.locator('[data-sheet]'), 336))
     })
     await close(page.context())
   }
@@ -1707,7 +1708,7 @@ const daily = async () => {
     })
     await tells(page, `a call on ${device}`, async () => {
       const line = `Trial call on ${device} ${Date.now() % 100_000}`
-      await page.goto(`${at}/customers?view=all`); await press(page.locator('[role=row] a').nth(4)); const note = page.getByRole('textbox', { name: 'Write a note' }); await press(note); await press(page.getByRole('navigation', { name: 'Activity type' }).getByRole('button', { name: 'Call' })); await page.getByLabel('What time').waitFor()
+      await page.goto(`${at}/customers?view=all`); await press(page.locator('[role=row] a').nth(4)); const note = page.getByRole('textbox', { name: 'Write a note' }); await press(note); await page.waitForTimeout(460); await press(page.getByRole('navigation', { name: 'Activity type' }).getByRole('button', { name: 'Call' })); await page.getByLabel('What time').waitFor()
       const save = page.getByRole('button', { name: 'Save', exact: true }); await press(note); await keyboard(336); await page.keyboard.type(line)
       await save.scrollIntoViewIfNeeded(); const box = (await save.boundingBox())!; is(`a call is saved over the keyboard of ${device} (${Math.round(box.y + box.height)})`, box.y + box.height <= page.viewportSize()!.height - 336 + 1)
       await press(save); await page.getByText('Call saved.').waitFor(); await page.evaluate(() => (document.activeElement as HTMLElement).blur()); await keyboard(0)
@@ -1784,6 +1785,8 @@ const narrow = async () => {
     await page.screenshot({ path: `${pictures}/open-390.png` })
     // The keyboard of a phone makes the window lower, and what opened upwards stays where it was.
     await page.setViewportSize({ width: 390, height: 600 })
+    // The day of a note is there once somebody writes one.
+    await page.locator('aside').getByRole('textbox', { name: 'Write a note' }).tap(); await page.waitForTimeout(460); await page.locator('.to-write').evaluate((one) => { one.style.marginTop = '260px' })
     const when = page.locator('aside').getByRole('button', { name: /^When/ }), days = page.locator('[popover]:popover-open'); await when.tap(); await days.waitFor()
     const [pressed, before] = [(await when.boundingBox())!, (await days.boundingBox())!]; is(`a calendar in the lower half opens upwards (${Math.round(before.y)} to ${Math.round(before.y + before.height)}, over ${Math.round(pressed.y)})`, before.y >= 0 && before.y + before.height <= pressed.y)
     await page.setViewportSize({ width: 390, height: 370 }); await page.waitForTimeout(150); is('and stays in sight when the keyboard comes', (await days.boundingBox())!.y >= 0)
