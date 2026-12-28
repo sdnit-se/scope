@@ -16,7 +16,7 @@ pub struct Known {
     /// What to ask next when the caller can put a partial answer together with this one.
     @std.Json(omit_empty) pub next: str = "",
     pub old: bool = true, pub flies: bool = false, pub used: u64 = 0,
-    /// A page of an export is asked for even when the tab is hidden and the list already has an answer.
+    /// An export needs this page on this turn, even when the tab is hidden.
     download: bool = false,
     /// Until when it has asked ahead of its turn.
     pub paid: i64 = 0,
@@ -300,9 +300,12 @@ fn ids_in(w: scope.Where, mut out: str) {
 }
 
 /// Has a question stay open for as long as somebody asks it.
-fn uses(mut known: Map<str, Known>, ask: str, turn: u64) {
+fn uses(mut known: Map<str, Known>, ask: str, turn: u64, download: bool = false) {
     if !known.contains(ask) { known.insert(ask.clone(), Known {}) }
-    let _ = known.modify(ask, { mut k => k.used = turn })
+    let _ = known.modify(ask, { mut k =>
+        k.download = download || k.used == turn && k.download
+        k.used = turn
+    })
 }
 /// Share the encoder for a find across every row type.
 @inline(never)
@@ -312,9 +315,9 @@ fn step<I: std.Json>(name: str, input: I) -> str { "{\"do\":${std.json.encode(na
 /// When a previous question is still away, mark it old so that its return starts the new one.
 pub fn Data.fresh_page(mut d: Data, ask: scope.Find, start: bool) -> Answer<Vec<Record>> {
     let key = step("find", ask)
-    uses(mut d.known, key, d.turn)
+    uses(mut d.known, key, d.turn, true)
     if start {
-        let _ = d.known.modify(key, { mut k => { k.download = true; k.old = true; k.paid = 0; k.sorry = "" } })
+        let _ = d.known.modify(key, { mut k => { k.old = true; k.paid = 0; k.sorry = "" } })
         return .Waits
     }
     let .Some(k) = d.known.get_view(key) else { return .Waits }
@@ -946,7 +949,6 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     d.known.for_each_mut({ ask, mut k =>
         for rest in k.rests { if rest == "clock" && now - k.came >= 60_000 || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms { k.old = true } }
         if k.used == turn && k.old && !k.flies && (!hidden || k.version == 0 || k.download) && k.ask_at(after) <= now {
-            k.download = false
             k.flies = true
             k.old = false
             k.asked = turn

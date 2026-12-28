@@ -1,0 +1,55 @@
+/// A file starts as the caller's own record. Only file.done may attach it.
+namespace scope.files
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Put {
+    pub id: scope.Id,
+    @std.Json(omit_empty) pub text: Option<str> = .None,
+    /// For code, base64 instead of text. Use file.upload for larger parts.
+    @std.Json(omit_empty) pub bytes: Option<str> = .None,
+    pub part: u64 = 0,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Stored { pub id: scope.Id, pub size: u64 }
+
+@derive(std.Json)
+priv struct Saved { size: u64, head: str }
+
+@derive(std.Json)
+priv struct Putting { ask: Put, ticket: Ticket }
+
+priv fn take(ask: Put) -> Putting needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    may_upload(ask.id, ask.part)?
+    if ask.text.is_some() == ask.bytes.is_some() { fail scope.Refusal.on("text", "Send either text or bytes, once for this part.") }
+    let ticket = Ticket { id: ask.id, part: .Some(ask.part), pass: "", until: scope.moment_after(scope.Records.now(), "+10 minutes"), nonce: std.enc.hex_str(scope.Vault.random(16)) }
+    let _ = unpack(ask)?
+    transfer(ticket, false)?
+    Putting { ask: ask.clone(), ticket }
+}
+
+priv fn unpack(ask: Put) -> Vec<u8> fails { scope.Refusal } {
+    let bytes = if ask.text is .Some(text) { std.bytes.of_str(text) } else {
+        std.enc.base64_decode_vec(ask.bytes ?? "", .Standard) catch { _ => fail scope.Refusal.on("bytes", "Send bytes as base64 or use file.upload.") }
+    }
+    if bytes.is_empty() || bytes.len() > scope.PART_OF_FILE {
+        fail scope.Refusal.on("text", "Send 1 to 1,048,576 bytes or use file.upload in parts.")
+    }
+    bytes
+}
+
+priv fn store(one: Putting) -> Saved needs { scope.Outside } fails { scope.Refusal } {
+    let bytes = unpack(one.ask)?
+    let answer = Saved { size: bytes.len(), head: std.enc.base64_str(bytes.view_of()[..std.num.min(bytes.len(), 1024)], .Standard) }
+    scope.Outside.keep_part(one.ask.id, one.ask.part, bytes)?
+    answer
+}
+
+priv fn accept(one: Putting, saved: Saved) -> Stored needs { scope.Records } fails { scope.Refusal } {
+    transfer(one.ticket, true)?
+    let ask = one.ask.clone()
+    let file = begun(ask.id)?
+    received(file, ask.part, saved.size, std.enc.base64_decode_vec(saved.head, .Standard) ?? [])?
+    Stored { id: ask.id, size: saved.size }
+}

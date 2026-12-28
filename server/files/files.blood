@@ -6,7 +6,7 @@
 /// pours them.
 namespace scope.files
 
-pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside } fails { scope.Refusal } {
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
     for role in ["seller", "recruiter"] { b.right(role, "file", "see make change trash") }
     // Whoever has just come in gives themselves a face.
     b.right("newcomer", "file", "see make change")
@@ -36,6 +36,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside } fails { sc
     b.setting("logo", "The company's logo", .Text)
     b.rule("a-logo-is-on-its-setting", ["setting"], ["value"], logo_fits, checks: true)?
 
+    transfers(mut b)?
     b.door("POST", "/file/{file}/{part}", "file.part")
     b.writes("file.part", "Takes a part of a file that somebody is sending.", take_part, open: .Inside)?
     b.writes(
@@ -95,11 +96,17 @@ priv struct Row { id: scope.Id }
 priv fn begun(id: scope.Id) -> Begun needs { scope.Records } fails { scope.Refusal } {
     let gone = scope.Refusal.new(.Unknown, "That file is gone, or closed to you.")
     if !is_seen(id, false)? { fail gone.clone() }
-    let one: Option<Begun> = scope.known_one(sql"""
+    unfinished(id)?
+}
+
+/// After checking visibility, either directly or through a link.
+priv fn unfinished(id: scope.Id) -> Begun needs { scope.Records } fails { scope.Refusal } {
+    let rows: Vec<Begun> = scope.known_unseen("The caller or the issuer of the upload link sees this file.", sql"""
         SELECT f.id AS nr, f.name, f.type, s.parts, s.type AS holds FROM file f LEFT JOIN sent s ON s.id = f.id
           WHERE f.id = $id
         """)?
-    let file = one ?? fail gone
+    if rows.is_empty() { fail missing() }
+    let file = rows[0].clone()
     if file.type.is_some() { fail scope.Refusal.new(.Taken, "All of that file is here already.") }
     file
 }
@@ -124,7 +131,7 @@ priv fn these(ids: Vec<scope.Id>) -> std.json.Value { std.json.decode(std.json.e
 
 /// The door asks first, without the bytes, and is told where to put them. When they lie there it says so, with how the
 /// first part begins, since that shows what a file is. These lines of the head are its own: nobody else can send them.
-priv fn take_part(visit: scope.Visit) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
+priv fn take_part(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let nowhere = scope.Refusal.new(.Unknown, "There is nothing at this address.")
     let id = scope.Id.parse(visit.names[0]) catch { _ => fail nowhere.clone() }
     let part = std.num.parse_u64(visit.names[1]) catch { _ => fail nowhere.clone() }
@@ -133,17 +140,30 @@ priv fn take_part(visit: scope.Visit) -> scope.Page needs { scope.Records } fail
         let parts = "A file is sent in parts of ${scope.PART_OF_FILE} bytes"
         fail scope.Refusal.new(.Invalid, "$parts, the last one maybe less, and may be a gigabyte.")
     }
-    let (file, place) = (begun(id)?, "$id/$part")
-    if visit.header("x-scope-takes") != .Some(place.clone()) {
+    let place = "$id/$part"
+    let storing = visit.header("x-scope-takes") == .Some(place.clone())
+    let file = if visit.asked("once") is .Some(token) {
+        redeem(token, id, .Some(part), storing)?
+        unfinished(id)?
+    } else {
+        let own = begun(id)?
+        available(id, .Some(part))?
+        own
+    }
+    if !storing {
         return scope.Page { head: [one_line("x-scope-takes", place)], ..scope.Page.json(200, scope.Nothing {}) }
     }
+    received(file, part, size, visit.bytes())?
+    scope.Page.json(200, scope.Nothing {})
+}
+
+priv fn received(file: Begun, part: u64, size: u64, head: Vec<u8>) needs { scope.Records } fails { scope.Refusal } {
     let parts: Vec<u64> = file.parts ?? []
     while parts.len() <= part { parts.push(0) }
     parts[part] = size
-    let holds = if part == 0 { what_it_is(file.name, visit.bytes()) } else { file.holds.clone() }
+    let holds = if part == 0 { what_it_is(file.name, head) } else { file.holds.clone() }
     let type = if holds is .Some(it) { sql.text(it) } else { sql.null() }
     scope.Records.keep("sent", ["id", "parts", "type"], [[sql.int(file.nr), sql.text(std.json.encode(parts)), type]])?
-    scope.Page.json(200, scope.Nothing {})
 }
 
 @derive(Copy, std.Json, scope.Ts)
@@ -162,6 +182,7 @@ pub struct Finish {
 
 priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     let file = begun(ask.id)?
+    available(ask.id, .None)?
     let kind = on_record(ask.on)?
     if ask.draft && (kind != "thread" || ask.picture || scope.Records.by().member.is_none()) {
         fail scope.Refusal.on("draft", "Only a reply can keep a file for later.")
@@ -428,10 +449,7 @@ priv fn give(visit: scope.Visit) -> scope.Page needs { scope.Records } fails { s
         _ => fail scope.Refusal.new(.Unknown, "There is nothing at this address."),
     }
     if !is_seen(id, false)? && !is_seen(id, true)? { fail gone.clone() }
-    let found: Option<Whole> = scope.known_one(sql"""
-        SELECT name, type, size, coalesce(picture, false) AS picture FROM file_all WHERE id = $id AND type IS NOT NULL
-        """)?
-    let file = found ?? fail gone
+    let file = complete(id)?
     let head: Vec<scope.Header> = [
         one_line("content-disposition", "${way_of(file, visit)}; filename*=UTF-8''${scope.file_name(file.name)}"),
         one_line("etag", "\"$id\""), one_line("cache-control", kept_for(file)),

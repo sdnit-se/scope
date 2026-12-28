@@ -235,11 +235,16 @@ CREATE TABLE "company_all" (
   "interests" TEXT CHECK (json_valid("interests")),   -- Areas of interest
   "talks" TEXT CHECK (json_valid("talks")),   -- Ongoing discussions
   "origin_owner" TEXT,   -- HubSpot owner
+  "blocked_at" TEXT,   -- Mailings blocked
+  "blocked_why" TEXT,   -- Mailings: reason
+  "blocked_by" INTEGER REFERENCES "member_all",   -- Mailings blocked by
   "logo" INTEGER REFERENCES "file_all",   -- Logo
   "logo_of" TEXT,   -- Web address that the logo was asked from
   "merged_into" INTEGER REFERENCES "company_all"   -- Merged into
 ) STRICT;
 CREATE VIEW "company" AS SELECT * FROM "company_all" WHERE NOT trashed;
+CREATE INDEX "company.blocked_at" ON "company_all" ("blocked_at") WHERE blocked_at IS NOT NULL;   -- companies that have stopped mailings
+CREATE INDEX "company.blocked_by" ON "company_all" ("blocked_by") WHERE "blocked_by" IS NOT NULL;
 CREATE UNIQUE INDEX "company.domain: Domain name is the same as on another record." ON "company_all" (lower("domain"));
 CREATE INDEX "company.logo" ON "company_all" ("logo") WHERE "logo" IS NOT NULL;
 CREATE INDEX "company.merged_into" ON "company_all" ("merged_into") WHERE "merged_into" IS NOT NULL;
@@ -1161,6 +1166,12 @@ CREATE TABLE "deal_books" (
   invoiced_since_won_in TEXT AS (iif(invoiced_since_won IS NULL, NULL, 'SEK'))
 ) STRICT;
 
+-- Recent single-use transfers of this file.
+CREATE TABLE "file_used" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  uses TEXT NOT NULL
+) STRICT;
+
 -- When somebody last said something about each contact, company and deal, as `latest` but without finished tasks and
 -- without what a system logged by itself.
 CREATE TABLE "last_said" (
@@ -1314,6 +1325,16 @@ CREATE TABLE way_out (
 CREATE VIEW "apart" AS SELECT a.item FROM about a JOIN record r ON r.id = a.target WHERE CASE r.kind WHEN 'company' THEN false
   WHEN 'person' THEN EXISTS (SELECT 1 FROM candidate c WHERE c.id = r.id)
   WHEN 'deal' THEN EXISTS (SELECT 1 FROM deal d WHERE d.id = r.id AND d.sort = 'recruitment') ELSE true END;
+
+-- Each spelling of a living contact’s address at a company that gets no mailings.
+CREATE VIEW "blocked_address" AS SELECT e.email, e.hash, p.id AS person, b.stopped
+FROM person_email e JOIN person p ON p.id = e.person JOIN blocked_company b ON b.id = p.company;
+
+-- Each company that gets no mailings, and which company stopped them.
+CREATE VIEW "blocked_company" AS WITH RECURSIVE down(id, stopped) AS (
+    SELECT id, id FROM company WHERE blocked_at IS NOT NULL
+    UNION SELECT c.id, down.stopped FROM down JOIN company c ON c.parent = down.id WHERE c.blocked_at IS NULL
+) SELECT id, stopped FROM down;
 
 -- Who is a candidate, for everybody who has to know.
 CREATE VIEW "candidate" AS SELECT id FROM person WHERE candidate IS NOT NULL OR instr(known_as, '"recruitment"') > 0
