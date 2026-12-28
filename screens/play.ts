@@ -1004,7 +1004,7 @@ const short = async () => {
   })
   const there = page.getByRole('region', { name: 'In short' }), text = page.getByRole('textbox', { name: 'Write a note' }), top = async () => Math.round((await text.boundingBox())!.y), at_ = '/customers/0a0b0c0d-0000-4000-800c-000000000003?full=yes'
   await tells(page, 'what is prepared', async () => {
-    await page.goto(at + at_); await there.getByText('Being written ...').waitFor(); await page.waitForFunction(() => !document.body.innerText.includes('Fetching')); const before = await top()
+    await page.goto(at + at_); await text.waitFor(); await page.waitForFunction(() => !document.body.innerText.includes('Fetching')); const before = await top()
     // Something new has been said, so all that rests on it is asked for again.
     state = 'ready'; await text.click(); const line = `Trial short ${Date.now() % 100_000}`; await page.keyboard.type(line); await page.getByRole('button', { name: 'Save', exact: true }).tap(); await there.getByRole('button', { name: 'Show 5 lines' }).waitFor()
     is('what is written meanwhile does not move the place where one writes', Math.abs((await top()) - before) <= 1)
