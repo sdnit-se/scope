@@ -118,6 +118,32 @@ test "what was said last includes a contact, breaks ties by the note and takes i
     }
 }
 
+test "only new notes can give just the customers they reach, and only through links the caller sees" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?)
+            let (one, two, other) = (a_customer("Boats"), a_customer("Cars"), a_customer("Planes"))
+            let kim = Change.make("person", new_id(), [to("given", "Kim"), to("company", two.id)])
+            wrote(sven, [one.clone(), two.clone(), other.clone(), kim.clone()])?
+            let all = tried(sven, "customers.standing", Nothing {})?
+            let after = customers.Standings { after: .Some(std.num.parse_u64(at(all, "revision")) ?? 0) }
+            let note = noted_on(one.id, "Talking", day_before("-1 day")?)
+            wrote(sven, note)?
+            let some = tried(sven, "customers.standing", after)?
+            assert at(some, "after") == at(all, "revision") && at(some, "customers.*.id") == "${one.id ?? new_id()}"
+            assert at(some, "customers.0.heard.line") == "Talking"
+            wrote(sven, noted_on(kim.id, "Visiting", day_before("-1 day")?))?
+            let both = tried(sven, "customers.standing", after)?
+            assert at(both, "after") == at(all, "revision") && at(both, "customers.*.id").split("|").len() == 2
+            assert std.json.encode(both).contains("Visiting") && !std.json.encode(both).contains("${other.id ?? new_id()}")
+            let hidden = tried(rut, "customers.standing", after)?
+            assert at(hidden, "after").is_empty() && !std.json.encode(hidden).contains("Talking")
+            wrote(sven, [Change.to("note", note[0].id ?? new_id(), [to("body", "Corrected")])])?
+            assert tried(sven, "customers.standing", after)? == tried(sven, "customers.standing", Nothing {})?
+        }
+    }
+}
+
 test "a company that is there already begins with the same days that the rule keeps from then on" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
