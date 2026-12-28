@@ -83,11 +83,12 @@ pub fn Saving.is_ours(s: Saving) -> bool { s.has && (s.w.edits != s.saved || s.s
 fn Saving.is_more(s: Saving) -> bool { kept(s.w.lines, s.from) != s.from }
 
 /// So long a window that has a text may say nothing, in milliseconds, before another one takes it for gone.
-const SILENT: i64 = 10_000
-/// Whether what was kept there is from before that.
-pub fn is_left(kept: str, now: i64) -> bool { (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) && now - it.when > SILENT }
+const SILENT: i64 = 5_000
+/// When what was kept there is from so long ago that nobody has it any more.
+pub fn is_left_at(kept: str) -> i64 { if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) { it.when + SILENT + 1 } else { std.i64.MAX } }
 /// When the window that had it is gone this one saves it.
-pub fn Saving.takes_over(mut s: Saving, now: i64) { if s.shows && now - s.heard > SILENT { s.takes_it(); s.wants = true } }
+pub fn Saving.takes_over(mut s: Saving, now: i64) { if s.shows && now >= s.takes_over_at() { s.takes_it(); s.wants = true } }
+pub fn Saving.takes_over_at(s: Saving) -> i64 { if s.shows { s.heard + SILENT + 1 } else { std.i64.MAX } }
 
 /// Since the thing that happens now, whichever that is.
 const NOW: u64 = 0xffff_ffff_ffff_ffff
