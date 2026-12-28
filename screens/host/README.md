@@ -12,7 +12,7 @@ Scope checks the colleague’s email against the company setting `screens.for` o
 
 During a rollout the page can try both its script and program again. Its small opener in `host/open.ts` runs as written, so use only TypeScript that a browser reads as is. The build checks its exact hash against the script policy in `server/base/screens.blood`.
 
-One program serves every page. A new page gets a line in `main.blood`, the home page first. Only `screens/make quick` includes the examples at `/parts`. For a release, `make` asks the program for its first draw at each address. The browser shows that frame straight from the page while it fetches the program and the first answer. Going to another page needs no other program.
+One program serves every page. A new page gets a line in `main.blood`, the home page first. Only `screens/make quick` includes the examples at `/parts`. For a release, `make` asks the program for its first draw at each address. The browser shows that frame straight from the page while it fetches the program and the first answer. At a plain address, the page also has the exact first question that the program asked at both widths. It goes from the head with a new id and asks who is signed in first. The host can use the answer once, at that address and with that program. A refusal or a failed request leaves the program to ask for itself. Going to another page needs no other program.
 
 See [what comes with a page](../SIZE.md) for the sizes of the programs and how to find the functions that cost most.
 
