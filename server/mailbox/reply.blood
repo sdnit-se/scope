@@ -262,12 +262,17 @@ priv fn among(last: Answers, address: str) -> scope.mail.Person fails { scope.Re
     fail scope.Refusal.on("also", "$address did not get the message, so a reply does not go there.")
 }
 
-/// The files that go with it, all of which are on the conversation, or on a reply there that did not leave and is written anew.
+/// Take the caller's own unlinked uploads, files on the conversation, or
+/// enclosures from an earlier reply there that could not leave.
 priv fn files_of(ask: WriteReply) -> Vec<File> needs { scope.Records } fails { scope.Refusal } {
+    let me = scope.it(scope.Records.by().member)
     let files: Vec<File> = scope.known_unseen(WITH_IT, sql"""
         SELECT id, name, type FROM file
-        WHERE id IN ${scope.these(ask.files)} AND type IS NOT NULL AND ("on" = ${ask.thread} OR "on" IN
-          (SELECT r.id FROM reply_all r JOIN letter_all l ON l.id = r.letter WHERE r.thread = ${ask.thread} AND l.held IS NOT NULL))
+        WHERE id IN ${scope.these(ask.files)} AND type IS NOT NULL AND (
+          ("on" IS NULL AND id IN (SELECT k.id FROM record k JOIN act a ON a.id = k.made WHERE k.id = file.id AND a.by = $me))
+          OR "on" = ${ask.thread} OR "on" IN
+          (SELECT r.id FROM reply_all r JOIN letter_all t ON t.id = r.letter WHERE r.thread = ${ask.thread}
+             AND (${sql.frag(scope.letters.STATE)}) IN ('held', 'stopped')))
         ORDER BY id
         """)?
     if files.len() == scope.once_each(["$one" for one in ask.files]).len() { return files }
