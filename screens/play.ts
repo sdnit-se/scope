@@ -788,6 +788,13 @@ const whole = async () => {
     await page.locator(`a.card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
     is('what is in a file is shown on its page', (await page.frameLocator('iframe').locator('body').innerText()).includes('network network'))
     await page.goBack(); await page.waitForSelector(`a.card:has-text("${name}")`)
+    // Opened and closed twice it leaves one step ahead, and none that whoever goes back has to go through.
+    const steps = () => page.evaluate(() => history.length), before = await steps(), there = page.url()
+    for (const _ of [1, 2]) {
+      await page.locator(`a.card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
+      await page.keyboard.press('Escape'); await page.waitForSelector('iframe', { state: 'detached' }); await page.waitForURL(there)
+    }
+    is(`a file that is closed leaves nothing to go back through (${before}, ${await steps()})`, (await steps()) <= before + 1)
     await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.card:has-text("${name}")`, { state: 'detached' }); good++
   })
   await tells(page, 'cells out of a sheet', async () => {
