@@ -21,18 +21,35 @@ fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, be
     web.trial(site, "/today", [("thread", "[$one,$two]"), ("message", "[$message]"), ("reply", replies), ("file", "[]"), ("member", "[{\"id\":\"$C\",\"name\":\"Sara\"}]")], kinds: kinds, says: says, begins: begins.clone(), me: "{\"member\":\"$member\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}")
 }
 
-test "a finished conversation opens straight from Mine and the waiting conversations are one press away" {
+test "a finished conversation opens straight from Mine and keeps its list when the others go behind More lists" {
     let p = team_trial("done")
     p.press("Answered and done")
     p.settles()
     p.press("Kim, A quote")
     p.settles()
-    assert p.shows("Reopen")
+    assert p.shows("Reopen") && p.shows("Answered and done") && !p.shows("Shared inbox 1")
+    p.press("More lists")
     p.press("Shared inbox 1")
     p.settles()
     p.press("Bo, Meeting")
     p.settles()
     assert p.shows("Done")
+}
+
+test "on a phone Today keeps the chosen list and a way to the others" {
+    let p = team_trial()
+    p.happens(web.Happened { what: "wide", text: "390" })
+    assert p.shows("Mine 0") && !p.shows("Answered and done")
+    p.press("More lists")
+    p.press("Answered and done")
+    p.settles()
+    assert p.shows("Answered and done") && p.address().contains("tray=archive")
+    p.press("More lists")
+    p.press("Shared inbox 2")
+    p.settles()
+    p.types("Search", "Kim")
+    p.settles()
+    assert p.shows("Kim") && !p.shows("Bo, Meeting")
 }
 
 fn looked_at(mut p: web.Trial, answer: str) -> str fails { std.json.Bad } {

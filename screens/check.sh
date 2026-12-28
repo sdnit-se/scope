@@ -8,9 +8,13 @@ git diff --exit-code -- screens/page/every.blood || { echo "There is another par
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 ./try screens & tests=$!
 screens/make quick & build=$!
+screens/hand/press build & hand=$!
 bun test screens/link.test.ts screens/picture.test.ts screens/pack.test.ts screens/taken.test.ts
 (cd front && bun install --silent --frozen-lockfile --ignore-scripts)
 front/node_modules/.bin/tsc -p screens/tsconfig.json
 wait "$build"
 bun test screens/letter/letter.test.ts
 wait "$tests"
+# A hand that presses at random, by the same eight numbers each time, so that a change is stopped only for what it did itself. New numbers are for each hour (scope-hand.yaml).
+wait "$hand"
+bun screens/hand/hand.ts .look/hand known

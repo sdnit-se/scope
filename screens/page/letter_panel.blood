@@ -11,6 +11,7 @@ fn step_to(mut v: web.View, words: web.Words, to: str) {
     part.sign(mut v, .Right, same: true)
 }
 fn section_called(l: letter.Letter, id: str) -> web.Words { letter.called(if l.is_header(id) { "header" } else if l.footer.id == id { "bottom" } else { "" }) }
+const DESK_UNDER: web.Look = web.look("desk-under", [.Keep, .Wide(.Whole), .Stack(.S4), .Pad(.S3, .S5), .Scrolls, .Edge(.Top, .Edge), .Back(.Sheet), .Float])
 const TILES: web.Look = web.look("tiles", [.Row(.S3), .Wrap])
 const TILE: web.Look = web.look("panel-tile", [.Row(.S3), .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Back(.Near), .Edge(.All, .Edge), .Lift, .Hand, .NoMarking, .Catch, .Hover([.Back(.Point)])])
 const BARS: web.Look = web.look("bars-of", [.Row(.S1), .Wide(.Panel), .High(.Who)])
@@ -20,14 +21,15 @@ const PICTURED: web.Look = web.look("pictured", [.Row(.S3), .Wrap, .Keep])
 const PICTURE_THUMB: web.Look = web.look("picture-thumb", [.High(.LogoLarge), .Wide(.Rail), .Round(.Corner), .Fits, .Edge(.All, .Edge)])
 const PICKS: web.Look = web.look("picture-picks", [.Row(.S4), .Wrap, .Pad(.S5, .S5), .Wide(.Beside), .LowAtMost(.Waits), .Scrolls])
 const PICK: web.Look = web.look("picture-pick", [.Stack(.S1), .Wide(.Column), .Hand, .Round(.Corner), .Hover([.Back(.Point)])])
-const WRITES_IN: web.Look = web.look("letter-writes", [.Pad(.S4, .S4), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Focus([.Ring(.ActInk)])])
 
 fn Writes.paints(s: Writes) -> Vec<part.Paint> { paints_of(letter.Bag.read(letter.Bag.read(s.brand).at("colors"))) }
 fn paints_of(c: letter.Bag) -> Vec<part.Paint> { [part.Paint { is: "@${one.0}", hex: c.text(one.0), words: one.1.clone() } for one in [("ink", t"Text and frames"), ("paper", t"Paper"), ("accent", t"Accent"), ("button", t"Buttons"), ("accent2", t"Second accent")]] }
 
 fn Writes.panel(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
     let whole = if l.is_design { t"Design" } else { t"Letter" }
-    v.el("aside", part.PANEL, [.Key("panel $on"), .Label(t"What is chosen")]) { v =>
+    // On a phone the letter stays over it, so that one sees what one writes, also in the little that the keyboard leaves.
+    let under = v.narrow && !(on.is_empty() || on is "page" | "history")
+    v.el("aside", if under { DESK_UNDER } else { part.PANEL }, [.Key("panel $on"), .Label(t"What is chosen"), if under { .Attr("style", "max-height:${if v.is_low() { "calc(100% - 92px)" } else { "62%" }}") } else { .None }]) { v =>
         part.bar(mut v) { v =>
             v.el("nav", CRUMBS, [.Label(t"Where this stands")]) { v =>
                 let here = whole.clone()
@@ -195,7 +197,7 @@ fn change(mut v: web.View, first: bool, d: letter.Dial, whose: str, id: str, bag
     let text = (try std.json.decode<str>(now)).ok() ?? ""
     match d.how {
         .Line { hint } => part.lined(mut v, d.words, text, sets(says, id, d.name, .Text), hint, if first { "panel first" } else { "" }),
-        .Prose { lines } => prose_of(mut v, d.words, now, lines, sets(says, id, d.name, if lines { .Lines } else { .Words })),
+        .Prose { lines } => prose_of(mut v, d.words, id, now, lines, says),
         .Link { books } => link_of(mut v, d.words, whose, name, text, sets(says, id, d.name, .Link), books),
         .Number { least, most, usual, step } => part.number(mut v, d.words, std.num.parse_u64(now) ?? usual, least, most, sets(says, id, d.name, .Number { least, most }), step),
         .Turn(usual) => part.turn(mut v, d.words, if now == "null" { usual } else { now == "true" }, sets(says, id, d.name, .Json)),
@@ -210,23 +212,42 @@ fn change(mut v: web.View, first: bool, d: letter.Dial, whose: str, id: str, bag
     }
 }
 
-/// Words with what is bold, links and fields in them.
-fn prose_of(mut v: web.View, label: web.Words, now: str, lines: bool, puts: web.Act) {
+/// What the writer and the letter agreed on last, how many times the text had become another then, and whether a link was taken off that no letter can have.
+@derive(std.Json)
+struct Agreed { text: str, edits: u64 = 0, astray: bool = false }
+/// Words with what is bold, links and fields in them, in the writer that notes have. What is written there is the letter's at once, and what the letter becomes otherwise, as when a step is taken back, is the writer's.
+fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, says: fn(LetterSaid) -> web.Act) {
     v.el("div", part.LINED, [.Key("prose")]) { v =>
-        // What is typed stands as it was typed for as long as it says what the letter has.
-        let typed = v.own("typed", part.UNTYPED.clone())
-        let text = if typed.now != part.UNTYPED && letter.from_words(typed.now, lines) == now || now == "null" && typed.now.is_empty() { typed.now.clone() } else { letter.words(now, lines) }
-        let act = typed.set(web.TYPED).and(puts.clone())
-        part.bar(mut v) { v =>
-            v.el("span", part.QUIET_LINES, []) { v => v.say(label) }
-            let items = [part.Item { words: it.1.clone(), act: act.with("$text${if text.is_empty() || text.ends_with(" ") || text.ends_with("\n") { "" } else { " " }}{{${it.0}}}") } for it in fields()]
-            part.menu(mut v, "fields", t"Put in something about whoever gets it", items, .Mention)
+        let called: Vec<(str, str)> = [(one.0.clone(), v.tongue.says(one.2)) for one in fields()]
+        let own = v.part<prose.Writing, prose.Did>("writing", false, letter.written(now, lines, called))
+        let agreed = v.own("agreed", Agreed { text: now.clone() })
+        let w = own.now.clone()
+        if now != agreed.now.text {
+            if now != letter.text_of(w.lines, lines) { w = letter.written(now, lines, called); v.becomes(own, w) }
+            v.becomes(agreed, Agreed { text: now.clone(), edits: w.edits })
+        } else if w.edits != agreed.now.edits {
+            let (text, astray) = (letter.text_of(w.lines, lines), letter.leads_astray(w.lines))
+            if astray {
+                // They stay where they were, in lines that have other numbers now.
+                let (line, at) = (w.at(w.marked.to.line) ?? 0, w.marked.to.at)
+                w = letter.written(text, lines, called)
+                if line < w.lines.len() { let here = prose.Place { line: w.lines[line].id, at }; w.marked = prose.Marked { from: here, to: here } }
+                v.becomes(own, w)
+            }
+            v.becomes(agreed, Agreed { text: text.clone(), edits: w.edits, astray })
+            if text != now { v.then(sets(says, id, "text", .Json).with(text)) }
         }
-        v.leaf("textarea", WRITES_IN, [.Name("panel first"), .Label(label.clone()), .Attr("rows", if lines { "8" } else { "2" }), .Value(text), .Type(act), .Hint(if lines { t"Write your text" } else { label.clone() })])
-        v.el("p", part.QUIET, []) { v => if lines { v.say(t"**bold**, _slanted_, - before a point. An empty line begins a paragraph.") } else { v.say(t"**bold**, _slanted_") } }
+        let back = web.focus("panel first")
+        let items = [part.Item { words: one.2.clone(), act: own.tell(prose.Did.Puts { thing: letter.field(one.0, one.1, called) }).and(back.clone()), sign: .Mention } for one in fields()]
+        // Only words that are there lead somewhere.
+        if w.copied().is_some() || w.link().is_some() { items.push(part.Item { words: t"Leads to where one books a time", act: own.tell(prose.Did.Link { to: letter.BOOKING }).and(back.clone()), sign: .Date, apart: true }) }
+        part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, items)
+        if agreed.now.astray { part.sorry(mut v, "A letter leads to a page on the web or to a mail address, and nowhere else.") }
+        for (name, fallback) in letter.fields_in(now) { if called.find({ one => one.0 == name }) is .Some(it) { part.lined(mut v, t"${it.1}, for whoever has none", fallback, sets(says, id, "fallback $name", .Text)) } }
     }
 }
-fn fields() -> Vec<(str, web.Words)> { [("firstName|du", t"First name"), ("company|ert företag", t"Company"), ("title", t"Title"), ("ownerName", t"Who of us they know"), ("month", t"Month")] }
+/// What is known of whoever gets the letter: its name, what stands there for whoever has none, and what it is called.
+fn fields() -> Vec<(str, str, web.Words)> { [("firstName", "du", t"First name"), ("company", "ert företag", t"Company"), ("title", "", t"Title"), ("ownerName", "", t"Who of us they know"), ("month", "", t"Month")] }
 
 fn link_of(mut v: web.View, label: web.Words, whose: str, name: str, now: str, puts: web.Act, books: bool) {
     v.el("div", part.LINED, [.Key(name.clone())]) { v =>
