@@ -89,17 +89,20 @@ struct Reached { rows: Vec<Callee> = [] }
 @derive(std.Json)
 struct Callee { id: scope.Id, name: Option<str>, phone: Option<str>, title: Option<str> }
 const WHICH_DAY: web.Look = web.look("which-day", [.Weight(.Firm), .Pad(.S4, .S5), .PadSide(.Bottom, .None)])
-/// Something to do on a day: the day first, and then what it is, which has a likely word that Enter takes and that goes when somebody types. Where the day is asked, `call Adam on Tuesday` says both. A day that has been picked stands, whatever the words say.
+/// Something to do on a day. `call Adam on Tuesday` says both, and so do some words and a press on a day. After a day alone it is asked what it is, which has a likely word that Enter takes and that goes when somebody types.
+/// What is to be done on a record: its id, what somebody has said already, and where that is kept.
+struct Planning { on: str, said: str, words: Begun }
+fn planned(what: Begun, id: str, words: str) -> web.Act { web.shuts().and(what.goes(web.does(Do.Plan { id: id.clone(), name: words.trim().clone(), day: web.TYPED }))) }
 fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
     popup(mut v, label, "dialog", web.shuts()) { v =>
         let day = v.own("on", "")
         let what = begun(mut v, "plan $id", v.tongue.says(likely))
         let .Some(picked) = web.day(day.now) else {
-            // Once somebody has said what it is, only the day is asked for, and that stays what it is.
+            // Once somebody has said what it is, the day is asked for, and the words stay in the field where they can be written otherwise.
             let is_said = !what.text.trim().is_empty() && what.text != v.tongue.says(likely)
             if is_said { v.el("p", WHICH_DAY, [.Role("status")]) { v => v.say(t"${what.text}: on which day?") } }
             sorry(mut v, what.sorry)
-            calendar(mut v, .None, day.set(web.TYPED), .None, true, if is_said { .None } else { .Some(what) })
+            calendar(mut v, .None, day.set(web.TYPED), .None, true, .Some(Planning { on: id.clone(), said: if is_said { what.text.clone() } else { "" }, words: what }))
             return
         }
         let words = what.text.trim().clone()
@@ -227,13 +230,13 @@ pub const LEVEL: web.Look = web.look("level", [.Row(.None), .Centered, .Square(.
 const MORE: web.Look = web.look("more", [.Away, .Type(.Small), .Ink(.Faint), .OneLine])
 const FINDER: web.Look = web.look("finder", [.Stack(.S2), .Wide(.Beside), .Pad(.S2, .S2)])
 const FOUND: web.Look = web.look("found", [.Stack(.None), .Scrolls, .LowAtMost(.Waits)])
-/// What can be picked under a field that one looks for it with. The keyboard stays in the field, and the arrows go through what is there.
-pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, shuts: web.Act, why: str = "", many: Option<Many> = .None) {
+/// What can be picked under a field that one looks for it with. `writes` is the hint where a new one is as likely as those that stand there, and so has the keyboard at once. The keyboard stays in the field, and the arrows go through what is there.
+pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, shuts: web.Act, why: str = "", many: Option<Many> = .None, writes: Option<web.Words> = .None) {
     popup(mut v, label, "dialog", shuts) { v =>
         how_many(mut v, many)
         v.el("div", FINDER, [.Key("finds ${label.key}")]) { v =>
             sorry(mut v, why)
-            let now = find_among(mut v, label, typed, found, waits_)
+            let now = find_among(mut v, label, typed, found, waits_, writes)
             v.el("div", FOUND, [.Attr("id", "found"), .Role("listbox"), .Label(label.clone())]) { v =>
                 for i in 0..found.len() { option_at(mut v, found[i], i, i == now, i == now) }
             }
@@ -243,7 +246,7 @@ pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<
     }
 }
 
-fn find_among(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, together: bool = false) -> u64 {
+fn find_among(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, writes: Option<web.Words>) -> u64 {
     // While the answer to what is typed is on its way, what stands there answers something else, and Enter would take the first of that.
     let is_old = waits_ && !typed.now.trim().is_empty()
     let n = found.len()
@@ -252,10 +255,10 @@ fn find_among(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec
     v.el("label", FIELD, []) { v =>
         sign(mut v, .Find)
         v.leaf("input", INNER, [
-            .Role("combobox"), .Label(label.clone()), .Hint(if together { label.clone() } else { t"Search" }), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(at.set(0))), .Aria("expanded", "true"), .Aria("controls", "found"), if n > 0 { .Aria("activedescendant", "found-$now") } else { .None },
+            .Role("combobox"), .Label(label.clone()), .Hint(if writes is .Some(it) { it.clone() } else { t"Search" }), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(at.set(0))), .Aria("expanded", "true"), .Aria("controls", "found"), if n > 0 { .Aria("activedescendant", "found-$now") } else { .None },
             if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 && !is_old { .Keys("Enter", found[now].act.clone()) } else { .None },
             // By finger the keyboard would cover what can be picked, so it waits until it is asked for.
-            if together { .First } else if !v.open_text.is_empty() { .Last } else if v.touch { .None } else { .First }, .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
+            if !v.open_text.is_empty() { .Last } else if writes.is_some() { .First } else if v.touch { .None } else { .First }, .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
         ])
         if waits_ { waits(mut v) }
     }
@@ -283,7 +286,7 @@ pub fn side_by_side(mut v: web.View, choices: Vec<Item>) {
             } }
             ranges.push((from, found.len()))
         }
-        let now = find_among(mut v, t"Find a field", typed, found, false, true)
+        let now = find_among(mut v, t"Find a field", typed, found, false, .Some(t"Find a field"))
         v.el("div", CHOICES_BESIDE, [.Attr("id", "found"), .Role("listbox"), .Label(t"Find a field"), .Aria("multiselectable", "true")]) { v => for i in 0..choices.len() {
             let (from, to) = ranges[i]
             let label = choices[i].words.clone()

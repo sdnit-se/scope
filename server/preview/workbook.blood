@@ -1,6 +1,6 @@
 /// An Excel workbook, read sheet by sheet.
 /// Read the parts of an Excel workbook by their relationships. A shared string can have several styled runs. A sparse row names its cells by column, not by position.
-namespace part
+namespace scope.preview
 
 const BOOK_LIMITS: zip.Options = zip.Options { max_entries: 2_000, max_archive_bytes: 32_000_000, max_entry_bytes: 32_000_000, max_inflated_bytes: 64_000_000 }
 fn attribute(token: xml.Token, buf: [u8], name: str) -> str {
@@ -17,6 +17,7 @@ fn column_at(cell: str, next: u64, preview: bool = false) -> Option<u64> {
     .Some(if n == 0 { next } else { n - 1 })
 }
 struct Book {
+    words: Words = Words {}, shared_bytes: u64 = 0,
     preview: bool = false, tokens: u64 = 0, full: bool = false,
     paths: Map<str, str> = Map.new(), pages: Vec<(str, str)> = [], shared: Vec<str> = [],
     styles: Vec<u64> = [], dates: Vec<u64> = [14, 15, 16, 17, 22], later: bool = false,
@@ -98,14 +99,23 @@ fn Book.value(b: Book, what: str, style: u64, text: str) -> Option<str> {
     .Some(unguard(text))
 }
 fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "") -> bool {
-    let bytes = (try archive.bytes(path, if book.preview { PREVIEW_LIMITS } else { BOOK_LIMITS })).ok() ?? return false
+    let bytes = (try archive.bytes(path, if book.words.brief { SMALL_BOOK } else if book.preview { PREVIEW_LIMITS } else { BOOK_LIMITS })).ok() ?? return false
     let scan = xml.Scanner.new()
     scan.push(bytes)
     scan.finish()
     let sheet = Sheet { name: name.clone() }
+    if book.words.brief && !name.is_empty() {
+        if !book.words.text.is_empty() { book.words.add("\n") }
+        book.words.add(name)
+    }
     let (row, column, style) = (SheetRow { nr: 0 }, 0u64, 0u64)
     let (what, text, reading, formats, inside, shared) = ("", "", false, false, false, false)
     loop {
+        if book.words.brief && (book.words.full || book.shared.len() > 4096 || book.styles.len() > 4096 ||
+            book.paths.len() > 512 || book.numbers.len() > 512 || book.cells > 32_000) {
+            book.full = true
+            break
+        }
         book.tokens += 1
         if book.preview && (book.tokens > 600_000 || book.pages.len() > 64 || text.len() > 64_000 || book.dates.len() > 512) {
             book.full = true
@@ -135,6 +145,7 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
             "numFmt" => {
                 let id = std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? return false
                 let format = attribute(t, buf, "formatCode")
+                if book.words.brief && format.len() > 512 { return false }
                 let low = format.lower()
                 if low.contains("d") && (low.contains("y") || low.contains("mmm")) { book.dates.push(id) }
                 else { book.numbers.insert(id, number_in_book(format)) }
@@ -156,15 +167,36 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
         } }
         if !(t.kind is .StartTag) { match tag {
             "cellXfs" => formats = false,
-            "si" => { book.shared.push(unguard(text)); shared = false },
+            "si" => {
+                if book.words.brief {
+                    if !shared || text.len() > XML_LIMIT - book.shared_bytes { return false }
+                    book.shared_bytes += text.len()
+                }
+                book.shared.push(unguard(text))
+                shared = false
+            },
             "v" | "t" => reading = false,
             "c" => {
                 inside = false
-                if book.preview && column >= 128 { sheet.more_columns = true; continue }
+                if book.preview && column >= 128 {
+                    if book.words.brief { book.full = true; break }
+                    sheet.more_columns = true
+                    continue
+                }
                 if column < row.cells.len() || column >= 1024 { return false }
                 let value = book.value(what, style, text) ?? return false
                 book.cells += column + 1 - row.cells.len()
                 book.letters += value.len()
+                // Keep only the position in this row. A shared string may occur in every cell.
+                if book.words.brief {
+                    while row.cells.len() < column && !book.words.full {
+                        book.words.cell(row.cells.len(), "")
+                        row.cells.push("")
+                    }
+                    book.words.cell(column, value)
+                    row.cells.push("")
+                    continue
+                }
                 if book.preview && (book.cells > 150_000 || book.letters > 5_000_000) { book.full = true; sheet.more_rows = true; break }
                 if book.cells > 500_000 || book.letters > 32_000_000 { return false }
                 while row.cells.len() < column { row.cells.push("") }
@@ -173,7 +205,9 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
             },
             "row" => {
                 if book.preview && sheet.rows.len() >= 10_012 { sheet.more_rows = true; break }
-                if row.cells.any({ c => !c.trim().is_empty() }) { sheet.rows.push(row.clone()) }
+                if book.words.brief {
+                    if !row.cells.is_empty() { book.words.add("]") }
+                } else if row.cells.any({ c => !c.trim().is_empty() }) { sheet.rows.push(row.clone()) }
                 if sheet.rows.len() > 10_012 { break }
                 row.cells = []
                 row.numbers = []
@@ -189,8 +223,19 @@ pub fn workbook(bytes: [u8], preview: bool = false) -> Option<Vec<Sheet>> {
     read_workbook(bytes, preview, mut large)
 }
 pub fn read_workbook(bytes: [u8], preview: bool, mut large: bool) -> Option<Vec<Sheet>> {
-    let archive = office_archive(bytes, if preview { PREVIEW_LIMITS } else { BOOK_LIMITS }, mut large) ?? return .None
-    let book = Book { preview }
+    let book = sheets_or_words(bytes, preview, false, mut large) ?? return .None
+    if book.sheets.is_empty() { .None } else { .Some(book.sheets) }
+}
+
+pub fn workbook_text(bytes: [u8], mut more: bool) -> Option<str> {
+    let book = sheets_or_words(bytes, true, true, mut more) ?? return .None
+    if book.words.text.is_empty() { .None } else { .Some(book.words.text) }
+}
+
+fn sheets_or_words(bytes: [u8], preview: bool, brief: bool, mut large: bool) -> Option<Book> {
+    let limits = if brief { SMALL_BOOK } else if preview { PREVIEW_LIMITS } else { BOOK_LIMITS }
+    let archive = office_archive(bytes, limits, mut large) ?? return .None
+    let book = Book { preview, words: Words { brief } }
     for path in ["xl/_rels/workbook.xml.rels", "xl/workbook.xml", "xl/sharedStrings.xml", "xl/styles.xml"] {
         if archive.find(path).is_some() && !book.read_part(archive, path) { return .None }
         if book.full { large = true; return .None }
@@ -206,5 +251,5 @@ pub fn read_workbook(bytes: [u8], preview: bool, mut large: bool) -> Option<Vec<
         if !book.read_part(archive, path, pair.0) { return .None }
         if book.full { large = true; break }
     }
-    if book.sheets.is_empty() { .None } else { .Some(book.sheets) }
+    .Some(book)
 }

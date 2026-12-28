@@ -5,13 +5,13 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { listed } from "./near.js"
 import PATHS from "./paths.js"
 
-/** The largest input that is not a file, and the parts that a file comes and lies in. Both are the program's own numbers, in `gate.blood` and `records.blood`. */
-const LARGEST = 1_310_720, PART = 1_048_576
+/** The largest input that is not a file, which is a whole part of one in base64 with the call around it, and the parts that a file comes and lies in. */
+const LARGEST = 1_441_792, PART = 1_048_576
 /** The largest that comes from whoever has not said who they are: what Amazon tells of a letter is a quarter of a megabyte at the most. */
 const SMALL = 524_288
 const SENT = /^\/file\/[^/]+\/\d+$/
 /** Lines between this and the object, which nobody else may write or see. */
-const OURS = "x-scope-", CALL = `${OURS}call`, POURS = `${OURS}pours`, TAKES = `${OURS}takes`, HAS = `${OURS}has`
+const OURS = "x-scope-", CALL = `${OURS}call`, POURS = `${OURS}pours`, TAKES = `${OURS}takes`, HAS = `${OURS}has`, CANCEL = `${OURS}cancel`
 // A website chooses how the two lines begin that it signs with. One that chose this would otherwise lose what its visitors write.
 const SIGNED = [`${OURS}key`, `${OURS}signature`]
 
@@ -82,7 +82,9 @@ const met = async (request, env, ctx) => {
 
   const body = request.body && (await whole(request, who === undefined ? SMALL : LARGEST))
   if (body === false) return no(413, "invalid", "That is more than Scope takes at once.")
-  const answer = await asked(env, ctx, { ...ask, body }, ["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
+  // A file link can already be spent if its answer is lost.
+  const again = !url.searchParams.has("once") && (["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
+  const answer = await asked(env, ctx, { ...ask, body, signal: request.signal }, again)
   await heard(who, place, answer, env, next || url.pathname.startsWith("/file/"))
   if (next) {
     const file = answer.headers.get("x-scope-next")
@@ -239,7 +241,7 @@ const asked = async (env, ctx, { url, ...ask }, again) => {
       return await company(env, ctx).fetch(new Request(url, { ...ask, redirect: "manual" }))
     } catch (e) {
       console.error(JSON.stringify({ msg: "the object did not answer", path: url.pathname, why: e.message, again: again && wait > 0 && !e.overloaded }))
-      if (!again || wait === 0 || e.overloaded) return late()
+      if (!again || wait === 0 || e.overloaded || ask.signal?.aborted) return late()
       await scheduler.wait(wait)
     }
   }
@@ -301,20 +303,36 @@ const poured = async (answer, env, ctx) => {
   return readable
 }
 
-/** A part of a file on its way in. The object says whether, and where to, before a byte of it is taken, and hears what came when all of it lies there. */
+/** A part of a file on its way in. All of it is here before a place is kept for it, so a connection that is cut off or slow leaves nothing behind and has spent no link. */
 const taken = async (request, env, ctx, ask) => {
   const size = Number(request.headers.get("content-length"))
   if (!env.FILES) return no(400, "unset", "Files have no place to lie yet. R2 has to be switched on in the account at Cloudflare.")
   if (!size || size > PART) return no(size ? 413 : 411, "invalid", `A file is sent in parts of ${PART} bytes, the last one maybe less.`)
+  const bytes = await whole(request, PART)
+  if (bytes.byteLength !== size) return late()
+  const sending = stored(env, ctx, ask, size, bytes)
+  ctx.waitUntil(sending)
+  return sending
+}
+
+const stored = async (env, ctx, ask, size, bytes) => {
   ask.headers.set(HAS, `${size}`)
   ask.headers.delete("content-length")
-  const may = await asked(env, ctx, ask, true), key = may.headers.get(TAKES)
-  if (!key) return dressed(may)
-  await env.FILES.put(key, request.body)
+  // When the object has lost its answer nobody knows whether it kept the place, or took the part. Only this call can give the place back, and doing so twice does no harm.
+  const gone = async (answer) => {
+    if (answer.status >= 500) { ask.headers.delete(TAKES); ask.headers.set(CANCEL, "yes"); await asked(env, ctx, ask, true) }
+    return dressed(answer)
+  }
+  // Both steps change what is kept, so neither is asked twice.
+  const may = await asked(env, ctx, ask, false), key = may.headers.get(TAKES)
+  if (!key) return gone(may)
+  try { await env.FILES.put(key, bytes) } catch (e) {
+    console.error(JSON.stringify({ msg: "a part of a file cannot be kept", why: e.message }))
+    return gone(late())
+  }
   // What a file is shows in how it begins, and only the object can tell.
-  const begins = key.endsWith("/0") ? await (await env.FILES.get(key, { range: { offset: 0, length: 1024 } })).arrayBuffer() : new ArrayBuffer(0)
   ask.headers.set(TAKES, key)
-  return dressed(await asked(env, ctx, { ...ask, body: begins }, true))
+  return gone(await asked(env, ctx, { ...ask, body: key.endsWith("/0") ? bytes.slice(0, 1024) : new ArrayBuffer(0) }, false))
 }
 
 /**

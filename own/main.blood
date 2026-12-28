@@ -29,10 +29,13 @@ pub layer Settings.Here(all: Vec<(str, str)>): host.Settings {
 priv fn settings() -> Vec<(str, str)> needs { std.sys.Env } { [(name.clone(), std.sys.Env.var(name) ?? "") for name in ["SCOPE_LISTEN", "SCOPE_DATABASE", "SCOPE_FRONT", "SCOPE_NEXT", "SCOPE_ADDRESS", "SCOPE_SECRET", "SCOPE_SECRET_BEFORE", "SCOPE_OUTSIDE", "SCOPE_FILES", "SCOPE_COPIES", "SCOPE_REVISION"]] }
 
 /// Nobody may write while an errand is at work, and what it wrote stays or goes as a whole.
-priv shareable service Turn { fn begins(); fn ends(); }
+priv shareable service Turn { fn begins(); fn ends(); fn begins_reading(); fn ends_reading(); }
 
 pub layer Turn.One: Turn {
     let free: std.sync.Semaphore = std.sync.Semaphore.new(1)
+    let reader: std.sync.Semaphore = std.sync.Semaphore.new(1)
+    fn begins_reading() { reader.acquire(1) }
+    fn ends_reading() { reader.release(1) }
     fn begins() { free.acquire(1) }
     fn ends() { free.release(1) }
 }
@@ -46,14 +49,18 @@ priv fn carried_out(errand: host.Errand) -> host.Answer needs { Program, Turn, L
     loop {
         if !mine { Turn.begins(); mine = true }
         let answer = transacted(now)
+        let reading = answer.end is .Reading(_)
         // What it wants done outside without being alone, nobody has to wait for, such as the files of a copy.
-        alone = answer.end is .Alone(_) || alone && !(answer.end is .Outside(_))
+        alone = answer.end is .Alone(_) || alone && !(answer.end is .Outside(_) | .Reading(_))
         if !alone { Turn.ends(); mine = false }
         match answer.end {
             .Stays | .Goes => return answer,
             .Again(knowing) => now.again = .Some(knowing.clone()),
             .On(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } },
-            .Outside(job) | .Alone(job) => {
+            .Outside(job) | .Alone(job) | .Reading(job) => {
+                // Only another reader waits for the memory used to decode this file.
+                if reading { Turn.begins_reading() }
+                defer { if reading { Turn.ends_reading() } }
                 let got = Program.answered(host.Errand { what: .Outside { job: job.clone() } }).body.clone()
                 now = host.Errand { what: .Back { job: job.clone(), got: .Some(got) } }
             },
