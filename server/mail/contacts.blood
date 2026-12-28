@@ -2,7 +2,7 @@
 namespace scope.mail
 
 @derive(Copy, std.Json, scope.Row)
-priv struct RecipientAt { id: scope.Id, company: Option<scope.Id>, candidate: bool }
+priv struct RecipientAt { id: scope.Id, company: Option<scope.Id>, candidate: bool, trashed: bool }
 
 @derive(std.Json)
 pub struct CustomerMail { pub people: Vec<scope.Id>, pub companies: Vec<scope.Id> }
@@ -23,13 +23,15 @@ pub fn customer_mail(found: SafeMail, ours: Ours) -> Option<CustomerMail>
     for address in scope.once_each(all) {
         let spellings = scope.mail_spellings(address)
         let candidate = scope.audience.candidate_at(scope.listed(scope.address_keys(address)))
-        let found: Vec<RecipientAt> = scope.known_unseen("An application or an ambiguous address rules out keeping a message.", sql"""
-            SELECT DISTINCT p.id, c.id AS company, $candidate AS candidate
+        let matches: Vec<RecipientAt> = scope.known_unseen("An application or an ambiguous address rules out keeping a message.", sql"""
+            SELECT DISTINCT p.id, c.id AS company, $candidate AS candidate, p.trashed <> 0 AS trashed
             FROM person_email e JOIN person_all p ON p.id = e.person
             LEFT JOIN company c ON c.id = p.company AND p.trashed = 0
             WHERE e.email IN ${scope.listed(spellings)}
             """)?
-        if found.len() > 1 || found.any({ who => who.candidate }) { return .None }
+        if matches.any({ who => who.candidate }) { return .None }
+        let found = matches.filter({ who => !who.trashed })
+        if found.len() > 1 || found.is_empty() && !matches.is_empty() { return .None }
         if ours.has(address) { continue }
         let domain = domain_of(spellings[0])
         if found.is_empty() { unknown.push(domain); continue }

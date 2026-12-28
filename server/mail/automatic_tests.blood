@@ -612,6 +612,14 @@ test "a private label added afterwards removes only the automatic copy, without 
             assert Db.ask(sql"SELECT body FROM note_text WHERE id = $b")? == "Kept by hand"
             assert asked_out("format=full") == before
             assert asked_out("historyTypes=labelAdded") > 0
+            let eva = hired("Eva", ["seller"])?
+            let connection = connected_to_gmail(eva, "read", "eva@example.test")?
+            let _ = tried(eva, "mail.automatic", scope.mail.Automatic { connection, on: true })?
+            let _ = worked_off()?
+            arrived_mail("other", "a@boats.test", "kim@boats.test", "Visit", "eva@example.test")
+            next_messages(["other"], "103")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "2"
+            assert asked_out("format=full") == before
         }
     }
 }
@@ -637,8 +645,8 @@ test "a hand-kept message can connect two parts of a private conversation withou
             let desk = at_a_desk()?
             prepared_box(desk)?
             arrived_mail("a", "m1@boats.test")
-            arrived_mail("b", "m2@boats.test", "kim@boats.test", "Reply", "", "INBOX", "m1@boats.test")
-            arrived_mail("c", "m3@boats.test", "kim@boats.test", "Reply", "", "INBOX", "m2@boats.test")
+            arrived_mail("b", "m2@boats.test", "kim@boats.test", "Reply", "", "INBOX", "M1@BOATS.TEST")
+            arrived_mail("c", "m3@boats.test", "kim@boats.test", "Reply", "", "INBOX", "M2@boats.test")
             let opened = tried(desk.sven, "mail.open", scope.mail.Open { about: desk.kim, message: .Some("b") })?
             let _ = tried(desk.sven, "mail.log", kept_mail(opened, [desk.kim], [])?)?
             next_messages(["a", "b", "c"], "101")?
@@ -675,6 +683,97 @@ test "the monthly preview does not count a forward hidden in the body or a page 
             let take = scope.sorting.Approved { approval: at(page, "approval") }
             assert at(tried(desk.sven, "mail.import", take)?, "kept") == "1"
             assert Db.ask(sql"SELECT message_id FROM note_mail")? == "m@boats.test"
+        }
+    }
+}
+
+test "the address changing and changing back never restores consent" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let member = desk.sven.member ?? fail Refusal.broken()
+            assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "1"
+            for address in ["new@example.test", "sven@example.test"] {
+                let _ = as_scope([Change.to("member", member, [to("email", address)])])?
+                assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
+            }
+            arrived_mail("a", "after-change@boats.test")
+            next_messages(["a"], "101")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "0"
+        }
+    }
+}
+
+test "only the living duplicate can receive a note after trashing or merging" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let (duplicate, second) = (new_id(), new_id())
+            let _ = as_scope([Change.make("person", duplicate, [to("given", "Twin"), to("more_emails", worded_list("kim@boats.test")), to("company", desk.company)])])?
+            arrived_mail("a", "ambiguous@boats.test")
+            next_messages(["a"], "101")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "0"
+            let _ = as_scope([Change { kind: "person", id: .Some(duplicate), trash: .Some(true) }])?
+            arrived_mail("b", "after-trash@boats.test")
+            next_messages(["b"], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "1"
+            let _ = as_scope([contact_at(second, "Double", "other@boats.test", desk.company)])?
+            let _ = tried(desk.sven, "merge", scope.many.Merge { kind: "person", into: desk.kim, from: [second] })?
+            arrived_mail("c", "after-merge@boats.test", "other@boats.test")
+            next_messages(["c"], "103")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "2"
+        }
+    }
+}
+
+test "privacy follows references to a second automatic message and then a hand-kept bridge" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "one@boats.test")
+            arrived_mail("b", "two@boats.test", "kim@boats.test", "Reply", "", "INBOX", "root@boats.test> <one@boats.test")
+            arrived_mail("c", "three@boats.test", "kim@boats.test", "Reply", "", "INBOX", "two@boats.test")
+            arrived_mail("d", "four@boats.test", "kim@boats.test", "Reply", "", "INBOX", "three@boats.test")
+            let opened = tried(desk.sven, "mail.open", scope.mail.Open { about: desk.kim, message: .Some("c") })?
+            let _ = tried(desk.sven, "mail.log", kept_mail(opened, [desk.kim], [])?)?
+            next_messages(["a", "b", "c", "d"], "101")?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "3"
+            let _ = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { note: .Some(note_of("one@boats.test")?) })?
+            due_now()?
+            let _ = worked_off()?
+            arrived_mail("e", "reply@boats.test", "kim@boats.test", "Reply", "", "INBOX", "four@boats.test")
+            next_messages(["e"], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "1"
+            assert Db.ask(sql"SELECT message_id FROM note_mail")? == "three@boats.test"
+        }
+    }
+}
+
+test "an owner can withdraw a trashed colleague's copies and see which have to stay" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "on-hold@boats.test")
+            arrived_mail("b", "remove@boats.test")
+            next_messages(["a", "b"], "101")?
+            let owner = olga()?
+            let member = desk.sven.member ?? fail Refusal.broken()
+            let _ = as_scope([Change.make("hold", new_id(), [to("held", note_of("on-hold@boats.test")?), to("why", "A case")])])?
+            let _ = as_scope([Change { kind: "member", id: .Some(member), trash: .Some(true) }])?
+            let ask = scope.mail.KeptPage { former: true }
+            let before = tried(owner, "mail.keeping", ask)?
+            assert at(before, "former.0") == "$member"
+            assert at(before, "former_mail.0.held") == "1" && at(before, "former_mail.0.removable") == "true"
+            let _ = tried(owner, "mail.remove", scope.mail.RemoveAuto { member: .Some(member), all: true })?
+            due_now()?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "1"
+            let after = tried(owner, "mail.keeping", ask)?
+            assert at(after, "former_mail.0.held") == "1" && at(after, "former_mail.0.removable") == "false"
         }
     }
 }

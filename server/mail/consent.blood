@@ -10,6 +10,7 @@ priv fn automatic(mut b: scope.Book) needs { scope.Records, scope.Outside, scope
     b.setting(AUTOMATIC, "Allow colleagues to keep customer mail automatically", .Flag)
     b.rule("owner-allows-mail", ["setting"], [], allowed, checks: true)?
     b.rule("no-mail-after-disconnecting", ["connection"], ["ended_at", "over_at", "account"], disconnected)?
+    b.rule("no-mail-after-address-change", ["member"], ["email"], address_changed)?
     b.rule("mail-edited-by-hand", ["note"], ["heading", "body", "blocks", "sort", "happened"], edited_mail)?
     b.rule("mail-with-a-file", ["file"], ["on"], added_file)?
     b.works_out("mail_reading", "choice TEXT NOT NULL, account TEXT NOT NULL, since TEXT, place TEXT, watched TEXT, busy TEXT, asked TEXT, failed INTEGER", "A colleague's consent and the position in their own Gmail")
@@ -56,6 +57,15 @@ priv fn disconnected(lines: Vec<scope.Done>) needs { scope.Records } fails { sco
         || !line.is_new() && line.touched("account") && line.before("account") != line.value("account")]
     if ended.is_empty() { return }
     let all: Vec<ReadKey> = scope.known(sql"SELECT id AS nr FROM mail_reading WHERE id IN ${scope.these(ended)}")?
+    for one in all { stop_reading(one.nr)? }
+}
+
+priv fn address_changed(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let ids = [line.record for line in lines if !line.is_new() && line.touched("email") && line.before("email") != line.value("email")]
+    if ids.is_empty() { return }
+    let all: Vec<ReadKey> = scope.known(sql"""
+        SELECT r.id AS nr FROM mail_reading r JOIN connection c ON c.id = r.id WHERE c.member IN ${scope.these(ids)}
+        """)?
     for one in all { stop_reading(one.nr)? }
 }
 

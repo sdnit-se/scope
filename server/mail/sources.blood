@@ -112,7 +112,14 @@ pub struct KeptPage {
 @derive(std.Json, scope.Ts)
 pub struct Keeping {
     pub allowed: bool, pub on: bool, pub stale: bool, pub notes: Vec<scope.Id>, pub more: bool, pub held: u64 = 0, pub former: Vec<scope.Id>, pub rests: Vec<str>,
+    @std.Json(omit_empty) pub former_mail: Vec<FormerMail> = [],
 }
+
+@derive(std.Json, scope.Row)
+priv struct Contributions { id: scope.Id, held: u64, total: u64, trashed: bool }
+
+@derive(std.Json, scope.Ts)
+pub struct FormerMail { pub id: scope.Id, pub name: str, pub held: u64, pub removable: bool }
 
 /// Only ids of one's own contributions. The page asks for the notes by the
 /// ordinary route, with the same rights that the timeline has.
@@ -134,19 +141,30 @@ priv fn list_kept(ask: KeptPage) -> Keeping needs { scope.Records } fails { scop
     let ids = [row.id for row in all.slice(0, std.num.min(limit, all.len()))]
     let visible = if ids.is_empty() { [] } else { [one.id for one in seen("note", ids)] }
     let notes = [id for id in ids if visible.contains(id)]
-    let former: Vec<scope.Id> = []
+    let former_mail: Vec<FormerMail> = []
     if ask.former && scope.Records.may("person.erase") {
-        let gone: Vec<scope.One> = scope.known_unseen("Only members whose automatic contributions may be withdrawn.", sql"""
-            SELECT DISTINCT m.id FROM mail_sources s CROSS JOIN json_each(s.members) j
-            JOIN record r ON r.uid = j.value JOIN member m ON r.id = m.id
-            WHERE m.id <> $member AND (m.left_at IS NOT NULL OR NOT EXISTS (
+        let gone: Vec<Contributions> = scope.known_unseen("Only contributions from visible, disconnected colleagues.", sql"""
+            SELECT m.id, m.trashed <> 0 AS trashed, count(*) AS total,
+              sum(json_array_length(s.members) = 1 AND EXISTS (SELECT 1 FROM hold h WHERE h.held = s.id)) AS held
+            FROM mail_sources s CROSS JOIN json_each(s.members) j
+            JOIN record r ON r.uid = j.value JOIN member_all m ON r.id = m.id
+            WHERE m.id <> $member AND (m.trashed <> 0 OR m.left_at IS NOT NULL OR NOT EXISTS (
                 SELECT 1 FROM connection c WHERE c.member = m.id AND c.purpose = 'read'
                   AND c.over_at IS NULL AND c.ended_at IS NULL))
+            GROUP BY m.id
             """)?
-        former = [one.id for one in seen("member", [g.id for g in gone])]
+        for trashed in [false, true] {
+            let ids = [g.id for g in gone if g.trashed == trashed]
+            if ids.is_empty() { continue }
+            for one in found("member", ["name"], is_one_of("id", ids), ["name"], trashed) {
+                let i = gone.find_index({ g => g.id == one.id }) ?? continue
+                let counts = gone[i]
+                former_mail.push(FormerMail { id: one.id, name: one.name.clone() ?? "", held: counts.held, removable: counts.total > counts.held })
+            }
+        }
     }
     let held = if ask.only.is_empty() { held_mail(sql"s.members = json_array(${"$member"})")? } else { 0 }
-    Keeping { allowed, held, on: allowed && mine.any({ r => !r.place.is_empty() }), stale, notes, more, former,
+    Keeping { allowed, held, on: allowed && mine.any({ r => !r.place.is_empty() }), stale, notes, more, former: [one.id for one in former_mail], former_mail,
         rests: ["connection", "setting", "mail_reading", "note", "mail_sources", "member", "hold"] }
 }
 
@@ -189,7 +207,17 @@ priv struct HeldMail { count: u64 }
 
 /// Take the transitive closure. A reply can name just its immediate parent.
 /// Keep the decision independent of the selected note during Undo and batching.
-priv fn conversation(keys: Vec<str>) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
+priv fn conversation(note: scope.Id, roots: Vec<str>) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let keys = roots.clone()
+    loop {
+        keys = related_keys(keys)?
+        let more = [key.clone() for key in linked_mail(note, keys)? if !keys.contains(key)]
+        if more.is_empty() { return keys }
+        keys.append_move(more)
+    }
+}
+
+priv fn related_keys(keys: Vec<str>) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
     let found: Vec<Named> = scope.known_unseen(PASSIVE, sql"""
         WITH RECURSIVE linked(name) AS (
             SELECT value FROM json_each(${std.json.encode(keys)})
@@ -203,12 +231,13 @@ priv fn conversation(keys: Vec<str>) -> Vec<str> needs { scope.Records } fails {
 
 /// A hand-kept reply may be the only bridge between two automatic notes.
 /// Include its identifier in the decision, but never in the deletion set.
-priv fn linked_mail(note: scope.Id) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn linked_mail(note: scope.Id, keys: Vec<str>) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let ids: Vec<Named> = scope.known_unseen(PASSIVE, sql"""
         WITH RECURSIVE linked(name) AS (
-            SELECT message_id FROM note_mail WHERE id = $note
-            UNION SELECT m.thread_id FROM linked l JOIN note_mail m ON lower(m.message_id) = lower(l.name)
-            UNION SELECT m.message_id FROM linked l JOIN note_mail m ON m.thread_id = l.name
+            SELECT lower(message_id) FROM note_mail WHERE id = $note
+            UNION SELECT lower(m.message_id) FROM mail_sources s JOIN note_mail m ON m.id = s.id WHERE ${among(keys)}
+            UNION SELECT lower(m.thread_id) FROM linked l JOIN note_mail m ON lower(m.message_id) = l.name
+            UNION SELECT lower(m.message_id) FROM linked l JOIN note_mail m ON lower(m.thread_id) = l.name
         ) SELECT name FROM linked WHERE name IS NOT NULL AND name <> ''
         """)?
     [thread_key(one.name) for one in ids]
@@ -237,9 +266,7 @@ priv fn remove_auto(ask: RemoveAuto) -> Removing needs { scope.Records, scope.Va
             WHERE s.id = $id AND EXISTS (SELECT 1 FROM json_each(s.members) WHERE value = ${"$member"})
             """)?
         if roots.is_empty() { fail cannot_remove() }
-        let keys = linked_mail(id)?
-        keys.append_move([one.name.clone() for one in roots])
-        conversation(keys)?
+        conversation(id, [one.name.clone() for one in roots])?
     } else { [] }
     let which = if ask.note.is_some() { among(keys) } else { sql"s.members = json_array(${"$member"})" }
     let held = held_mail(which)?
@@ -250,7 +277,8 @@ priv fn remove_auto(ask: RemoveAuto) -> Removing needs { scope.Records, scope.Va
 }
 
 priv fn may_withdraw(member: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
-    if !scope.Records.may("person.erase") || !scope.sees("member", member)? { return false }
+    if !scope.Records.may("person.erase") { return false }
+    if !scope.sees("member", member)? { return scope.sees("member", member, true)? }
     let open: Vec<scope.One> = scope.known_unseen(PASSIVE, sql"""
         SELECT m.id FROM member m JOIN connection c ON c.member = m.id WHERE m.id = $member
         AND c.purpose = 'read' AND m.left_at IS NULL AND c.over_at IS NULL AND c.ended_at IS NULL
@@ -283,9 +311,8 @@ priv fn withdraw(ask: TakingBack) -> scope.Nothing needs { scope.Records, scope.
     if scope.Records.by().member != .Some(member) && !may_withdraw(member)? { fail cannot_remove() }
     let next = ask.clone()
     let which = if ask.note is .Some(note) {
-        next.keys.append_move(linked_mail(note)?)
-        next.keys = conversation(next.keys)?
-        for key in next.keys { if scope.remembered(key)?.is_none() { scope.Records.remember(key, "private")? } }
+        next.keys = conversation(note, next.keys)?
+        for key in next.keys { keep_private(key)? }
         among(next.keys)
     } else {
         for r in readers(sql"c.member = $member")? { stop_reading(r.nr)? }
@@ -326,17 +353,26 @@ priv fn delivery_key(account: str, id: str) -> str needs { scope.Vault } {
     std.enc.hex_str(scope.Vault.name("delivery $account $id"))
 }
 
+priv fn keep_private(key: str) needs { scope.Records } fails { scope.Refusal } {
+    if scope.remembered(key)?.is_none() { scope.Records.remember(key, "private")? }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Labelled { id: scope.Id, message_id: str, held: bool }
+
 pub fn labelled_private(r: Reader, ids: Vec<str>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     if ids.is_empty() { return }
     let keys = [delivery_key(r.account, id) for id in ids]
-    let notes: Vec<scope.One> = scope.known_unseen(PASSIVE, sql"""
-        SELECT s.id FROM mail_sources s WHERE EXISTS (
+    let notes: Vec<Labelled> = scope.known_unseen(PASSIVE, sql"""
+        SELECT s.id, n.message_id, EXISTS (SELECT 1 FROM hold h WHERE h.held = s.id) AS held
+        FROM mail_sources s JOIN note_mail n ON n.id = s.id WHERE EXISTS (
             SELECT 1 FROM json_each(s.deliveries) d JOIN json_each(s.members) m ON m.key = d.key
             WHERE m.value = ${"${r.member}"} AND d.value IN ${scope.listed(keys)})
-        AND NOT EXISTS (SELECT 1 FROM hold h WHERE h.held = s.id)
         """)?
-    if !notes.is_empty() {
+    for one in notes { keep_private(thread_key(one.message_id))? }
+    let erase = [one.id for one in notes if !one.held]
+    if !erase.is_empty() {
         scope.Records.acting("mail-labelled-private")?
-        scope.Records.erase_all([one.id for one in notes])?
+        scope.Records.erase_all(erase)?
     }
 }
