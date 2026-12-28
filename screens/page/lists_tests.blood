@@ -139,11 +139,19 @@ test "mailings are stopped to those who are picked, people and companies alike, 
     for (kind, address, said) in [("person", "/people?view=all", "2 people get no more mailings."), ("company", "/company?view=all", "2 companies get no more mailings.")] {
         let kinds = "[{\"name\":\"$kind\",\"words\":\"All\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("blocked_at", "Mailings blocked", "time")},${field("blocked_why", "Reason", "text")},${field("address", "What the address has said", "link", ",\"links\":\"address\"")}]}]"
         let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
-        let p = web.trial(site, address, [("$kind", "[{\"id\":\"$A\",\"name\":\"North\",\"blocked_at\":null},{\"id\":\"$B\",\"name\":\"South\",\"blocked_at\":null}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
+        let p = web.trial(site, address, [("$kind", "[{\"id\":\"$A\",\"name\":\"North\",\"blocked_at\":null},{\"id\":\"$B\",\"name\":\"South\",\"blocked_at\":null}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}"), ("company.beneath", "{\"count\":3,\"rests\":[\"company\"]}")])
         p.hits("Mod+a")
         p.press("Stop mailings")
-        p.types("Stop mailings", "Asked by phone")
-        p.press("Save")
+        p.settles()
+        // For companies it is said how many below them go along.
+        if kind == "company" {
+            assert p.shows("Stop mailings to 2 companies and 3 below them?")
+            p.types("Reason", "Asked by phone")
+            press_last(mut p, "Stop mailings")
+        } else {
+            p.types("Stop mailings", "Asked by phone")
+            p.press("Save")
+        }
         let sent = p.sent[p.sent.len() - 1].clone()
         p.settles()
         assert p.shows(said) && p.shows("Undo")

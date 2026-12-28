@@ -127,3 +127,22 @@ fn told_before(mut v: web.View, addresses: Vec<scope.Id>) {
     }
 }
 fn told_by(by: web.Tongue, who: str) -> str { match who { "recipient" => by.says(t"the person themselves"), "import" => by.says(t"an import"), _ if who.starts_with("website") => by.says(t"the website"), _ => by.word(who) } }
+
+/// A stop on a company holds for all below it, also for those that come there later. So one is written, and taking it back lets all of them in again.
+fn stops(mut v: web.View, ids: Vec<str>, name: str, label: web.Words) {
+    let all = [id for one in ids if (try scope.Id.parse(one)).ok() is .Some(id)]
+    let (waiting, found) = v.looks<scope.audience.AskBeneath, scope.audience.Beneath>("company.beneath", scope.audience.AskBeneath { companies: all })
+    popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", CONSENT_FORM, []) { v =>
+        let (n, below) = (ids.len(), if found is .Some(it) { it.count } else { 0u64 })
+        let asks = if !name.is_empty() {
+            if below > 0 { t"Stop mailings to $name and $below below it?" } else { t"Stop mailings to $name?" }
+        } else if n == 1 {
+            if below > 0 { t"Stop mailings to one company and $below below it?" } else { t"Stop mailings to one company?" }
+        } else if below > 0 { t"Stop mailings to $n companies and $below below them?" } else { t"Stop mailings to $n companies?" }
+        v.el("h3", web.PLAIN, []) { v => v.say(asks) }
+        let why = v.own("why", "")
+        field(mut v, t"Reason", why.now, why.set(web.TYPED), name: "why")
+        let because: Option<str> = if why.now.trim().is_empty() { .None } else { .Some(why.now.trim().clone()) }
+        button(mut v, label, web.does(Do.Mute { kind: "company", ids: ids.clone(), why: because }).and(web.shuts()), kind: .Main, waits: waiting)
+    } }
+}

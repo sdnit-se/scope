@@ -127,6 +127,7 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     b.reads("consent.holds",
         "What a person said last to mailings and to being measured, which holds for their mail address under either spelling of its domain.",
         what_holds)?
+    b.reads("company.beneath", "How many companies lie below these at any depth, which a stop on mailings to them covers as well.", beneath)?
 }
 
 priv const ITS_ADDRESS: str = """
@@ -370,6 +371,31 @@ priv const BLOCKED_COMPANY: str = """
         UNION SELECT c.id, down.stopped FROM down JOIN company c ON c.parent = down.id WHERE c.blocked_at IS NULL
     ) SELECT id, stopped FROM down
     """
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AskBeneath { pub companies: Vec<scope.Id> }
+
+@derive(std.Json, scope.Ts)
+pub struct Beneath { pub count: u64, pub rests: Vec<str> }
+
+@derive(std.Json, scope.Row)
+priv struct Counted { count: u64 }
+
+/// By the same rule as a block goes down: one that has its own already, and what is below that, is not counted.
+priv fn beneath(ask: AskBeneath) -> Beneath needs { scope.Records } fails { scope.Refusal } {
+    let seen: Vec<scope.One> = scope.Records.find(scope.Find {
+        kind: "company", fields: .Some([]), fits: .Some(by_id(ask.companies)), limit: .Some(MOST),
+    })?.each()?
+    let ids = scope.these([one.id for one in seen])
+    let below: Vec<Counted> = scope.known_unseen("Only how many they are comes out.", sql"""
+        WITH RECURSIVE down(id) AS (
+            SELECT id FROM company WHERE id IN $ids
+            UNION SELECT c.id FROM down JOIN company c ON c.parent = down.id WHERE c.blocked_at IS NULL
+        ) SELECT count(*) AS count FROM down WHERE id NOT IN $ids
+        """)?
+    Beneath { count: below[0].count, rests: ["company"] }
+}
 
 priv const BLOCKED_ADDRESS: str = """
     SELECT e.email, e.hash, p.id AS person, b.stopped
