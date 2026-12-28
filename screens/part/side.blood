@@ -1,0 +1,377 @@
+/// The menu at the side: the places in one's own order, below them what one keeps there, then what stands there for everybody, and what one has had open lately. Today's screens have the same entries, so
+/// what is kept in one stands in the other. On the rail the first of one's own are signs, and all of it is a press away.
+namespace part
+
+// ── The places ──
+
+/// The places with those first that somebody has put first, and the names of those that they have hidden, which begin with `-` where they are kept.
+fn in_own_order(places: Vec<(str, web.Words, Sign)>, own: Vec<str>) -> Vec<(str, web.Words, Sign)> {
+    let out: Vec<(str, web.Words, Sign)> = []
+    for name in own { for one in places { if one.0 == name { out.push(one.clone()) } } }
+    for one in places { if !own.contains(one.0) && !own.contains("-${one.0}") { out.push(one.clone()) } }
+    out
+}
+@derive(std.Json, web.Row)
+struct Placing { id: scope.Id, places: Option<Vec<str>> = .None }
+/// How they stand for whoever sits here. This browser has them from the last time, so that nothing moves when the server has said it.
+fn own_places(mut v: web.View) -> Vec<str> {
+    let .Some(me) = v.me.member else { return [] }
+    let was = v.kept<Vec<str>>("places", []).now
+    if field_of(v, "member", "places").is_none() { return was }
+    let .Some(rows) = v.rows<Placing>(scope.Find { kind: "member", fields: .Some(web.Row.names<Placing>()), fits: .Some(web.is("id", me)), limit: .Some(1) }) else { return was }
+    if rows.is_empty() { return was }
+    let now = rows[0].places.clone() ?? []
+    // Once for each order that the server gives, since two tabs that keep what they know whenever they are drawn would wake each other for ever.
+    if v.is_new("places ${std.json.encode(now)}") && now != was { v.keeps("places", now) }
+    now
+}
+
+/// The places, in one's own order: each goes before another one by dragging, and is hidden from its menu.
+fn placed(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)>, own: Vec<str>, beaten: bool) {
+    let now = [one.0.clone() for one in shown]
+    for one in own { if one.starts_with("-") { now.push(one.clone()) } }
+    v.el("div", SIDE_PAGES, [.Key("pages"), .List("pages"), web.zone("pages", "all")]) { v => for one in shown { v.el("div", web.PLAIN, [.Key(one.0.clone()), .Rides { list: "pages", key: one.0.clone() }]) { v =>
+        let (said, what) = (v.tongue.says(one.1), "page ${one.0}")
+        place(mut v, a, one.0, one.1, one.2, [.Attr("draggable", "false"), .Menu(web.opens(what)), web.drags(list: "pages", key: one.0.clone(), called: said.clone(), drop: keeps(.Put { which: one.0.clone(), to: web.TYPED, now: now.clone() }))], beaten)
+        if v.open == what {
+            let items: Vec<Item> = [Item { words: t"Hide $said", act: keeps(.Hide { which: one.0.clone(), now: now.clone() }), sign: .Close }]
+            if now.len() > shown.len() { items.push(Item { words: t"Show all places", act: keeps(.ShowPlaces { now: now.clone() }), sign: .List }) }
+            menu_of(mut v, what, t"More for $said", items, .None)
+        }
+    } } }
+}
+
+// ── What is kept there ──
+
+@derive(std.Json, web.Row)
+pub struct Kept {
+    id: scope.Id, name: Option<str> = .None, address: Option<str> = .None, kind: Option<str> = .None, sort: Option<str> = .None, place: Option<f64> = .None, target: Option<web.Link> = .None,
+    folder: Option<web.Link> = .None, member: Option<web.Link> = .None, takes_away: Option<Vec<str>> = .None,
+}
+fn entries_ask(kinds: Vec<scope.Kind>) -> scope.Find { scope.Find { kind: "entry", fields: .Some(open_to(kinds, "entry", web.Row.names<Kept>())), order: .Some(["place"]), limit: .Some(500) } }
+/// Those of these fields that whoever sits here may see, since the server refuses a question with any other in it.
+fn open_to(kinds: Vec<scope.Kind>, kind: str, names: Vec<str>) -> Vec<str> { [one.clone() for one in names if one == "id" || path_in(kinds, kind, one).is_some()] }
+@derive(std.Json)
+struct Lists { rows: Vec<AList> = [] }
+@derive(std.Json)
+struct AList { id: scope.Id, kind: Option<str> = .None, looks: Option<str> = .None, ask: Option<Asked_> = .None }
+@derive(std.Json)
+struct Asked_ { @std.Json(rename: "where") fits: Option<std.json.Value> = .None }
+
+/// Something that is kept, and where it leads. `sign` is that of its kind when it has no face.
+struct Leading { id: str, name: str, to: str, face: web.Link, sign: Sign, folder: str, own: bool }
+/// A folder, or what stands in none: `mine` or `all`.
+struct Folder { key: str, name: str, own: bool }
+struct Side { things: Vec<Leading> = [], folders: Vec<Folder> = [], hidden: Vec<str> = [], hides: Option<scope.Id> = .None }
+const MINE: str = "mine"
+const ALL: str = "all"
+
+/// All of it as it is now, also what has just been changed.
+fn side_of(mut v: web.View, places: Vec<(str, web.Words, Sign)>) -> Side {
+    if v.kind("entry").is_none() { return Side {} }
+    let .Some(rows) = v.rows<Kept>(entries_ask(v.kinds)) else { return Side {} }
+    in_places(mut rows)
+    let out = Side {}
+    for one in rows { if one.member.is_some() && one.sort == .Some("hides") { out.hidden = one.takes_away.clone() ?? []; out.hides = .Some(one.id) } }
+    // In an order of their own, so that it is the same question when something has been moved.
+    let ids = ["${to.id}" for one in rows if one.target is .Some(to) && to.kind == .Some("view")]
+    ids.sort_by { a, b => a.cmp(b) }
+    let lists: Lists = if ids.is_empty() { Lists {} } else { v.looks<scope.Find, Lists>("find", scope.Find { kind: "view", fields: .Some(open_to(v.kinds, "view", ["kind", "looks", "ask"])), limit: .Some(500), fits: .Some(scope.Where { field: .Some("id"), equals: (try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() }) }).1 ?? Lists {} }
+    for one in rows { if one.sort == .Some("folder") && !out.hidden.contains("${one.id}") { out.folders.push(Folder { key: "${one.id}", name: web.or_empty(one.name), own: one.member.is_some() }) } }
+    for one in rows {
+        let (id, own) = ("${one.id}", one.member.is_some())
+        // What is in a folder that somebody has hidden goes with it.
+        if !own && (out.hidden.contains(id) || one.folder is .Some(it) && out.hidden.contains("${it.id}")) { continue }
+        let (to, name, face, sign): (str, str, web.Link, Sign) = ("", web.or_empty(one.name), web.Link { id: one.id }, .Link)
+        if one.target is .Some(it) {
+            let kind = web.or_empty(it.kind)
+            if name.is_empty() { name = web.or_empty(it.name) }
+            face = it.clone()
+            if kind != "view" { to = beside_of(kind, "${it.id}"); sign = sign_of(kind) } else { for list in lists.rows { if list.id == it.id {
+                let of = web.or_empty(list.kind)
+                // All of a kind that has a place is that place.
+                if own || !is_all_of(list) || !has_place(places, of) { to = list_of(of).replace("view=all", "view=${it.id}"); sign = if list.looks == .Some("board") { .Board } else { sign_of(of) } }
+            } } }
+        } else if one.kind is .Some(kind) && v.kind(kind) is .Some(k) {
+            if own || !has_place(places, kind) { to = list_of(kind); sign = sign_of(kind); if name.is_empty() { name = v.tongue.word(k.words) } }
+        } else if one.address is .Some(there) && there.starts_with("https://") { to = there.clone(); sign = .Web; if name.is_empty() { name = there.clone() } }
+        // What leads into the older screens, or to what is gone or closed, is left out.
+        if to.is_empty() { continue }
+        let folder: str = if one.folder is .Some(it) && out.folders.any({ f => f.key == "${it.id}" && f.own == own }) { "${it.id}" } else if own { MINE } else { ALL }
+        out.things.push(Leading { id, name, to, face, sign, folder, own })
+    }
+    out
+}
+fn is_all_of(list: AList) -> bool { list.looks != .Some("board") && !(list.ask is .Some(ask) && ask.fits.is_some()) }
+fn has_place(places: Vec<(str, web.Words, Sign)>, kind: str) -> bool { let to = list_of(kind).split("?")[0].clone(); places.any({ one => "/${one.0}" == to }) }
+fn Side.in_folder(s: Side, key: str) -> Vec<Leading> { [one.clone() for one in s.things if one.folder == key] }
+/// Which of them one is at, if any: the list itself, or the very record.
+fn Side.here(s: Side, address: str) -> str {
+    let path = address.split("?")[0].clone()
+    for one in s.things {
+        let two = one.to.split("?")
+        if two[0] == path && (one.face.kind != .Some("view") || address.contains("view=${one.face.id}")) && one.face.kind.is_some() { return one.id.clone() }
+    }
+    ""
+}
+
+// ── What is done with it ──
+
+@derive(std.Json)
+pub enum Keeps {
+    /// A place goes before another one, or last. `now` are all of them as they stand, the hidden ones with their `-`.
+    Put { which: str, to: str, now: Vec<str> }, Hide { which: str, now: Vec<str> }, ShowPlaces { now: Vec<str> },
+    /// A record or a saved list comes there, or goes when it is there already.
+    Turn { id: str, kind: str, name: str },
+    Away { id: str }, Folder { name: str, everybody: bool }, Call { id: str, name: str }, Everybody { id: str },
+    /// Something that is everybody's goes for oneself alone, and all of those come back.
+    HideShared { id: str }, ShowShared,
+    /// `to` is where it is dropped, and `next` the first that is not seen there, before which the last place is.
+    Move { id: str, to: str, next: str },
+}
+fn keeps(said: Keeps) -> web.Act { web.does(Do.Keeps { said: said.clone() }) }
+fn before_of(to: str) -> str { if (try std.json.decode<web.Dropped>(to)).ok() is .Some(it) { it.before.clone() } else { to.clone() } }
+
+/// What is in the menu now, while something is done with it, or nothing until that is known. Without it a second one would be made of what is there already.
+fn entries_now(mut d: web.Data) -> Option<Vec<Kept>> {
+    let ask = entries_ask(d.kinds)
+    let .Some(rows) = d.rows<Kept>(ask) else { d.tell(web.AWAY, true); return .None }
+    in_places(mut rows)
+    .Some(rows)
+}
+fn in_places(mut rows: Vec<Kept>) { rows.sort_by { a, b => std.text.fmt_f64_fixed((a.place ?? 0.0) + 1.0e9, 6).cmp(std.text.fmt_f64_fixed((b.place ?? 0.0) + 1.0e9, 6)) } }
+/// Where an entry stands: in its folder, among one's own, or among what is everybody's.
+fn Kept.zone(one: Kept, all: Vec<Kept>) -> str {
+    if one.folder is .Some(it) && all.any({ f => f.id == it.id && f.member.is_some() == one.member.is_some() }) { "${it.id}" } else if one.member.is_some() { MINE } else { ALL }
+}
+pub fn does_keeps(said: Keeps, mut d: web.Data) {
+    let me = d.member ?? return
+    match said {
+        .Put { which, to, now } => places_are(mut d, me, moved(now, which, before_of(to)), now),
+        .Hide { which, now } => places_are(mut d, me, [if one == which { "-$one" } else { one.clone() } for one in now], now),
+        .ShowPlaces(now) => places_are(mut d, me, [if one.starts_with("-") { one[1..].clone() } else { one.clone() } for one in now], now),
+        .Turn { id, kind, name } => {
+            let target = scope.Id.parse(id) catch { std.Malformed { .. } => return }
+            let all = entries_now(mut d) ?? return
+            let (found, last): (Option<scope.Id>, f64) = (.None, last_of(all, true))
+            for one in all { if one.member.is_some() && one.target is .Some(to) && to.id == target { found = .Some(one.id) } }
+            if found is .Some(one) { d.change([web.trash("entry", one)], t"$name is no favorite any more."); return }
+            d.change([web.make("entry", d.fresh(), [web.put_link("target", web.Link { id: target, name: .Some(name.clone()), kind: .Some(kind.clone()) }), its_owner(me), web.put("place", last), web.shows_as("sort", "record")])], t"$name is a favorite, at the side.")
+        },
+        .Away(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash("entry", it)], t"It does not stand there any more.") } },
+        .Folder { name, everybody } => {
+            let puts: Vec<web.Put> = [web.put("name", name.trim()), web.put("place", 1_000u64), web.shows_as("sort", "folder")]
+            if !everybody { puts.push(its_owner(me)) }
+            d.change([web.make("entry", d.fresh(), puts)], t"${name.trim()} is there now.")
+        },
+        .Call { id, name } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("entry", it, [web.put("name", name.trim())])], web.Words { key: "" }) } },
+        .Everybody(id) => {
+            let it = scope.Id.parse(id) catch { std.Malformed { .. } => return }
+            let all = entries_now(mut d) ?? return
+            d.change([web.set("entry", it, [web.put<Option<scope.Id>>("member", .None), web.put<Option<scope.Id>>("folder", .None), web.put("place", last_of(all, false))])], t"It stands there for everybody now.")
+        },
+        .HideShared(id) => hidden_are(mut d, me, .Some(id.clone())),
+        .ShowShared => hidden_are(mut d, me, .None),
+        .Move { id, to, next } => {
+            let drop = (try std.json.decode<web.Dropped>(to)).ok() ?? return
+            let all = entries_now(mut d) ?? return
+            let at = all.find_index({ one => "${one.id}" == id }) ?? return
+            let it = all[at].clone()
+            let (from, own) = (it.zone(all), if drop.zone == MINE || drop.zone == ALL { drop.zone == MINE } else { all.any({ one => "${one.id}" == drop.zone && one.member.is_some() }) })
+            // What is everybody's stays that. Whoever wants it among their own makes it a favorite.
+            if it.member.is_none() && own { return }
+            // All that stand there, also those that are not shown here, since the screens before these show them too, and in the same order.
+            let there = [one.clone() for one in all if one.sort != .Some("hides") && one.zone(all) == drop.zone]
+            let was = ["${one.id}" for one in there]
+            let ids = moved(was, id, if drop.before.is_empty() && from == drop.zone { next.clone() } else { drop.before.clone() })
+            if ids == was { return }
+            let writes: Vec<web.Write> = []
+            for i in 0..ids.len() { for one in all { if "${one.id}" == ids[i] {
+                let puts: Vec<web.Put> = if one.place == .Some(i.to_f64()) { [] } else { [web.put("place", i)] }
+                if one.id == it.id && from != drop.zone {
+                    puts.push(if (try scope.Id.parse(drop.zone)).ok() is .Some(f) { web.put_link("folder", web.Link { id: f, name: .Some("") }) } else { web.put<Option<scope.Id>>("folder", .None) })
+                    if !own { puts.push(web.put<Option<scope.Id>>("member", .None)) }
+                }
+                if !puts.is_empty() { writes.push(web.set("entry", one.id, puts)) }
+            } } }
+            d.change(writes, if own { web.Words { key: "" } } else { t"It stands so for everybody." })
+        },
+    }
+}
+/// The place after all of one's own, or after all of everybody's.
+fn last_of(all: Vec<Kept>, own: bool) -> f64 { all.fold(0.0, { n, one => if one.member.is_some() == own && one.place is .Some(at) && at >= n { at + 1.0 } else { n } }) }
+fn its_owner(me: scope.Id) -> web.Put { web.put_link("member", web.Link { id: me, name: .Some("") }) }
+fn places_are(mut d: web.Data, me: scope.Id, now: Vec<str>, was: Vec<str>) { if now != was { d.writes("member", "$me", "places", std.json.encode(now), std.json.encode(now), std.json.encode(was), "") } }
+/// Today's screens keep the same list, in the one entry of theirs that leads nowhere.
+fn hidden_are(mut d: web.Data, me: scope.Id, more: Option<str>) {
+    let all = entries_now(mut d) ?? return
+    for one in all { if one.member.is_some() && one.sort == .Some("hides") {
+        let ids: Vec<str> = if more.is_some() { one.takes_away.clone() ?? [] } else { [] }
+        if more is .Some(id) && !ids.contains(id) { ids.push(id.clone()) }
+        // Without any it goes, since an empty one would look like a folder.
+        d.change([if ids.is_empty() { web.trash("entry", one.id) } else { web.set("entry", one.id, [web.put("takes_away", ids)]) }], if more.is_some() { t"You do not see it there any more." } else { t"All of it is there again." })
+        return
+    } }
+    if more is .Some(id) { d.change([web.make("entry", d.fresh(), [its_owner(me), web.put("takes_away", [id.clone()].to_vec()), web.shows_as("sort", "hides")])], t"You do not see it there any more.") }
+}
+
+// ── Drawn ──
+
+const SIDE_PAGES: web.Look = web.look("side-pages", [.Stack(.S1), .Keep, .Broad([.Stack(.None)])])
+/// What is above the settings scrolls when there is much of it.
+const SIDE_IN: web.Look = web.look("side-in", [.Grow, .Stack(.None), .Scrolls, .FadesBelow, .Beyond(.S3), .Pad(.S1, .S3), .PadSide(.Bottom, .S6)])
+const SIDE_HEAD: web.Look = web.look("side-head", [.Row(.S2), .Holds, .Keep, .High(.Button), .PadSide(.Left, .S4), .Ink(.Faint), .Type(.Small), .Weight(.Firm), .Apart(.Top, .S4)])
+const SIDE_ZONE: web.Look = web.look("side-zone", [.Stack(.None), .Keep, .LowAtLeast(.Dot)])
+const SIDE_ROW: web.Look = web.look("side-row", [.Row(.None), .Holds])
+const SIDE_ONE: web.Look = web.look("side-one", [
+    .Grow, .Row(.S4), .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Press), .Ink(.Ink)]), .Pressed([.Back(.Press)]),
+    .Is("here", [.Back(.Near), .Ink(.Ink), .Lift, .Hover([.Back(.Near)])]), .Is("chosen", [.Back(.Chosen), .Ink(.Ink), .Hover([.Back(.Chosen)])]), .Is("in", [.PadSide(.Left, .S6)]), .Touch([.High(.Catch)]),
+])
+const SIDE_DOTS: web.Look = web.look("side-dots", [.Over(.Right), .Row(.None), .PadSide(.Right, .S1), .Is("near", [.WhenNear])])
+const TILE: web.Look = web.look("tile", [.Row(.None), .Centered, .Square(.Who), .Round(.Corner), .Back(.Sheet), .Edge(.All, .Edge), .Ink(.Soft)])
+const RAIL_LINE: web.Look = web.look("rail-line", [.Keep, .Edge(.Top, .Edge), .Apart(.All, .S4), .Apart(.Top, .S3), .Apart(.Bottom, .S3)])
+const RAIL_ONE: web.Look = web.look("rail-one", [
+    .Stack(.S1), .Across(.Middle), .Keep, .Pad(.S2, .S1), .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .Close, .Centered, .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Near), .Ink(.Ink), .Lift, .Hover([.Back(.Near)])]),
+])
+const PHONE_PLACES: web.Look = web.look("phone-places", [.Grid(.S1), .Keep, .Pad(.S2, .S2), .Edge(.Bottom, .Line)])
+const PHONE_IN: web.Look = web.look("phone-in", [.Stack(.S2), .Pad(.S2, .S3), .PadSide(.Bottom, .S4)])
+
+/// A mark, a face, or the sign of a kind on a tile, so that nobody takes it for a place.
+fn tile(mut v: web.View, one: Leading) {
+    let kind = web.or_empty(one.face.kind)
+    if kind is "company" | "person" | "member" { face(mut v, kind, one.face) } else { v.el("span", TILE, [.Aria("hidden", "true")]) { v => sign(mut v, one.sign, same: true) } }
+}
+/// All of it under its headings, where names have room. `shuts` is what a press does besides, where it lies over the page.
+fn side_lists(mut v: web.View, s: Side, address: str, here: str, shuts: web.Act) {
+    let does = v.kind("entry") is .Some(k) && k.may.contains("do")
+    v.el("div", web.PLAIN, [.List("kept")]) { v =>
+        if s.things.any({ one => one.own }) || s.folders.any({ f => f.own }) {
+            side_head(mut v, "mine", t"Favorites", [Item { words: t"New folder", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: keeps(.Folder { name: web.TYPED, everybody: false }) } }])
+            side_part(mut v, s, true, does, here, shuts)
+        }
+        if s.things.any({ one => !one.own }) || does && s.folders.any({ f => !f.own }) || !s.hidden.is_empty() {
+            let items: Vec<Item> = if does { [Item { words: t"New folder", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: keeps(.Folder { name: web.TYPED, everybody: true }) } }] } else { [] }
+            if !s.hidden.is_empty() { items.push(Item { words: t"Show all of it again", act: keeps(.ShowShared), sign: .List }) }
+            side_head(mut v, "all", t"For everybody", items)
+            side_part(mut v, s, false, does, here, shuts)
+        }
+    }
+    let recent = recent_ones(mut v, s, address)
+    if recent.is_empty() { return }
+    side_head(mut v, "recent", t"Recent", [])
+    v.el("div", SIDE_ZONE, []) { v => for one in recent { v.el("div", SIDE_ROW, [.Key("recent ${one.id}")]) { v => v.el("a", SIDE_ONE, [.To(one.to.clone()), .Press(shuts.clone().and(web.go(one.to)))]) { v => { tile(mut v, one); named(mut v, one.name) } } } } }
+}
+fn side_head(mut v: web.View, what: str, words: web.Words, items: Vec<Item>) {
+    v.el("div", SIDE_HEAD, [.Key("head $what")]) { v =>
+        v.el("h2", web.PLAIN, []) { v => v.say(words) }
+        if items.is_empty() { return }
+        v.el("div", SIDE_DOTS, [.IsIf("near", !v.touch), .IsIf("open", v.open.starts_with("side $what"))]) { v => { let said = v.tongue.says(words); menu(mut v, "side $what", t"More for $said", items) } }
+    }
+}
+/// One's own, or everybody's: first what stands by itself, and then the folders.
+fn side_part(mut v: web.View, s: Side, own: bool, does: bool, here: str, shuts: web.Act) {
+    let (top, may): (str, bool) = (if own { MINE } else { ALL }, own || does)
+    v.el("div", SIDE_ZONE, [.Key("in $top"), if may { web.zone("kept", top) } else { .None }]) { v => for one in s.in_folder(top) { side_one(mut v, one, here, shuts, may, does, false) } }
+    for f in s.folders { if f.own == own {
+        let all = s.in_folder(f.key)
+        // An empty one is only for whoever can put something in it.
+        if all.is_empty() && !may { continue }
+        let shut = v.kept("folder ${f.key}", false)
+        v.el("div", SIDE_ZONE, [.Key("in ${f.key}"), if may { web.zone("kept", f.key) } else { .None }]) { v =>
+            v.el("div", SIDE_ROW, []) { v =>
+                v.el("button", SIDE_ONE, [.Attr("type", "button"), .Aria("expanded", "${!shut.now}"), .Press(shut.set(!shut.now)), .Menu(web.opens("kept ${f.key}"))]) { v => { v.el("span", LEVEL, []) { v => sign(mut v, if shut.now { .Right } else { .Down }) }; named(mut v, f.name) } }
+                let items: Vec<Item> = []
+                if may { items.push(Item { words: t"Call it something else", act: web.nothing(), sign: .Note, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: std.json.encode(f.name), writes: keeps(.Call { id: f.key.clone(), name: web.TYPED }) } }) }
+                if !own { items.push(Item { words: t"Hide it for me", act: keeps(.HideShared { id: f.key.clone() }), sign: .Close }) }
+                if may { items.push(Item { words: t"Take the folder away", act: keeps(.Away { id: f.key.clone() }), sign: .Trash, bad: true, apart: true }) }
+                side_dots(mut v, f.key, f.name, items)
+            }
+            if !shut.now { for one in all { side_one(mut v, one, here, shuts, may, does, true) } }
+        }
+    } }
+}
+fn side_dots(mut v: web.View, id: str, name: str, items: Vec<Item>) {
+    v.el("div", SIDE_DOTS, [.IsIf("near", !v.touch), .IsIf("open", v.open.starts_with("kept $id"))]) { v => menu(mut v, "kept $id", t"More for $name", items) }
+}
+fn side_one(mut v: web.View, one: Leading, here: str, shuts: web.Act, may: bool, does: bool, is_in: bool) {
+    let (is_here, out) = (here == one.id, one.to.starts_with("https:"))
+    v.el("div", SIDE_ROW, [.Key(one.id.clone()), if may { .Rides { list: "kept", key: one.id.clone() } } else { .None }]) { v =>
+        let set: Vec<web.Set> = [.To(one.to.clone()), .IsIf(if shuts.is_nothing() { "here" } else { "chosen" }, is_here), .IsIf("in", is_in), if is_here { .Aria("current", "page") } else { .None }, .Attr("draggable", "false"), .Menu(web.opens("kept ${one.id}"))]
+        if out { set.append_move([.Attr("target", "_blank"), .Attr("rel", "noopener")]) } else if !shuts.is_nothing() { set.push(.Press(shuts.clone().and(web.go(one.to)))) }
+        if may { set.push(web.drags(list: "kept", key: one.id.clone(), called: one.name.clone(), drop: keeps(.Move { id: one.id.clone(), to: web.TYPED, next: "" }))) }
+        v.el("a", SIDE_ONE, set) { v => { tile(mut v, one); named(mut v, one.name) } }
+        side_dots(mut v, one.id, one.name, one.items(may, does))
+    }
+}
+/// What can be done with one that is kept.
+fn Leading.items(one: Leading, may: bool, does: bool) -> Vec<Item> {
+    let items: Vec<Item> = []
+    if may { items.push(Item { words: t"Call it something else", act: web.nothing(), sign: .Note, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: std.json.encode(one.name), writes: keeps(.Call { id: one.id.clone(), name: web.TYPED }) } }) }
+    if one.own && does { items.push(Item { words: t"Put it there for everybody", act: keeps(.Everybody { id: one.id.clone() }), sign: .People }) }
+    if !one.own { items.push(Item { words: t"Hide it for me", act: keeps(.HideShared { id: one.id.clone() }), sign: .Close }) }
+    if may { items.push(Item { words: if one.own { t"Take it away from the side" } else { t"Take it away for everybody" }, act: keeps(.Away { id: one.id.clone() }), sign: if one.own { .Close } else { .Trash }, bad: !one.own, apart: true }) }
+    items
+}
+/// The last five that somebody has had open, but for those that they keep, and the one that is open.
+fn recent_ones(mut v: web.View, s: Side, address: str) -> Vec<Leading> {
+    let out: Vec<Leading> = []
+    for one in lately_known(mut v) {
+        let id = "${one.id}"
+        if out.len() == 5 || one.name.is_empty() || address.split("?")[0].contains(id) || s.things.any({ it => it.own && it.face.id == one.id }) { continue }
+        out.push(Leading { id, name: one.name.clone(), to: beside_of(one.kind, "${one.id}"), face: web.Link { id: one.id, name: .Some(one.name.clone()), kind: .Some(one.kind.clone()) }, sign: sign_of(one.kind), folder: "", own: false })
+    }
+    out
+}
+
+/// The rail, where there is room for a sign and two words: as many of one's own as it has the height for, and all of it behind a press.
+fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, places: u64) {
+    if s.things.is_empty() { return }
+    let own = s.in_folder(MINE)
+    // The mark, Find and Settings, the line and the last sign take their part, and each of these is 62 at most.
+    let left = v.high.to_i64() - 24 - 54 - 48 * (places.to_i64() + 3) - 14
+    let n = std.num.min(own.len(), if left < 62 { 0 } else { (left / 62).to_u64() })
+    v.leaf("div", RAIL_LINE, [])
+    let (does, open) = (v.kind("entry") is .Some(k) && k.may.contains("do"), v.own("side", false))
+    v.el("div", SIDE_ZONE, [.Key("rail"), .List("kept"), web.zone("kept", MINE)]) { v => for i in 0..n {
+        let one = own[i]
+        let is_here = here == one.id
+        let next: str = if n < own.len() { own[n].id.clone() } else { "" }
+        v.el("div", web.PLAIN, [.Key(one.id.clone()), .Rides { list: "kept", key: one.id.clone() }]) { v =>
+            v.el("a", RAIL_ONE, [.To(one.to.clone()), .Attr("title", one.name.clone()), .IsIf("here", is_here), if is_here { .Aria("current", "page") } else { .None }, .Attr("draggable", "false"), .Menu(web.opens("kept ${one.id}")), web.drags(list: "kept", key: one.id.clone(), called: one.name.clone(), drop: keeps(.Move { id: one.id.clone(), to: web.TYPED, next }))]) { v =>
+                tile(mut v, one)
+                v.el("span", TWO_WORDS, []) { v => v.text(one.name) }
+            }
+            if !open.now { menu_of(mut v, "kept ${one.id}", t"More for ${one.name}", one.items(true, does), .None) }
+        }
+    } }
+    v.el("div", SIDE_ROW_ALL, [.Key("side all")]) { v =>
+        v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "${open.now}"), .Aria("haspopup", "dialog"), .Press(open.set(!open.now))]) { v => { sign(mut v, .More, place: true); v.say(t"All") } }
+        if open.now { v.el("div", SIDE_PANEL, [.Popup(open.set(false)), .Attr("data-beside", ""), .Role("dialog"), .Label(t"All that is kept at the side")]) { v => side_lists(mut v, s, address, here, open.set(false)) } }
+    }
+}
+const SIDE_ROW_ALL: web.Look = web.look("side-all", [.Holds, .Keep, .Stack(.None)])
+const TWO_WORDS: web.Look = web.look("two-words", [.TwoLines, .AtMost(.Rail)])
+const SIDE_PANEL: web.Look = web.look("side-panel", [.Back(.Near), .Round(.Large), .Float, .Ink(.Ink), .Type(.Text), .Wide(.Beside), .Pad(.S1, .S3), .PadSide(.Bottom, .S3), .Scrolls, .LowAtMost(.Paper)])
+
+/// Whether somebody keeps this.
+pub fn is_kept(mut v: web.View, id: str) -> bool {
+    if v.kind("entry").is_none() { return false }
+    let .Some(rows) = v.rows<Kept>(entries_ask(v.kinds)) else { return false }
+    rows.any({ one => one.member.is_some() && one.target is .Some(to) && "${to.id}" == id })
+}
+pub fn keeps_it(kind: str, id: str, name: str) -> web.Act { keeps(.Turn { id: id.clone(), kind: kind.clone(), name: name.clone() }) }
+
+/// Behind More on a phone: the places that have no room beside each other, and all that is kept.
+fn behind_more(mut v: web.View, a: web.Around, rest: Vec<(str, web.Words, Sign)>, s: Side, here: str) {
+    let open = v.own("places", false)
+    v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "${open.now}"), .Aria("haspopup", "dialog"), .Press(open.set(!open.now))]) { v => { sign(mut v, .More, place: true); v.say(t"More") } }
+    if !open.now { return }
+    let shuts = open.set(false)
+    v.el("div", POPUP, [.Popup(shuts.clone()), .Attr("data-sheet", ""), .Role("dialog"), .Label(t"More")]) { v => v.el("div", PHONE_IN, []) { v =>
+        v.el("div", PHONE_PLACES, [.Tracks([.Share(1), .Share(1), .Share(1)])]) { v =>
+            for one in rest { place(mut v, a, one.0, one.1, one.2, [.Press(shuts.clone().and(web.go("/${one.0}")))], !here.is_empty()) }
+            place(mut v, a, "settings", t"Settings", .Settings, [.Press(shuts.clone().and(web.go("/settings")))])
+        }
+        side_lists(mut v, s, a.address, here, shuts)
+    } }
+}

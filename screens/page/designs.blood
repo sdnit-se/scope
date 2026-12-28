@@ -7,8 +7,8 @@ pub struct DesignsAt { pub open: str = "", pub show: str = "", pub seen: str = "
 @derive(std.Json)
 pub struct Designs {
     designs: web.Asked<web.Record> = web.Asked.none(),
-    /// The brand as it stands here, as it stood when it was saved last, and what of it is on its way.
-    id: str = "", kit: str = "", seen: str = "", call: str = "", dirty: bool = false, sorry: str = "", moved: bool = false,
+    /// The brand as it stands here, as the server has it, and as it is on its way there with this call.
+    id: str = "", kit: str = "", seen: str = "", sent: str = "", call: str = "", dirty: bool = false, sorry: str = "", moved: bool = false,
     coming: Vec<Coming> = [], before: Vec<str> = [], key: str = "", when: i64 = 0,
 }
 @derive(std.Json)
@@ -25,7 +25,13 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
         if !s.call.is_empty() {
             match d.fate(s.call) {
                 .Goes | .Late => (),
-                .Done => { s.call = ""; s.dirty = false; s.seen = s.kit.clone() },
+                .Done => {
+                    s.call = ""
+                    s.dirty = false
+                    s.seen = s.sent.clone()
+                    // What was written while that went is written over it.
+                    if s.kit != s.sent { s.saves(mut d) }
+                },
                 .No { why, code } => { s.call = ""; s.sorry = why.clone(); s.moved = code == "moved" },
             }
         }
@@ -103,10 +109,14 @@ fn Designs.saves(mut s: Designs, mut d: web.Data) {
     s.dirty = true
     s.sorry = ""
     if s.moved { return }
+    // One that waits is taken back, and one that has left is waited for, since the next is written over what that makes of it.
+    d.lets_go(s.call)
+    if !s.call.is_empty() && d.flights.any({ f => f.id == s.call }) { return }
     let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
     let (now, seen) = (std.json.decode<std.json.Value>(s.kit) ?? .Null, std.json.decode<std.json.Value>(s.seen) ?? .Null)
     let one = web.set("brand", id, [web.put("kit", now).from(seen)]).change
-    s.call = d.sends_own([scope.Step { name: "change", input: "{\"changes\":[${std.json.encode(one)}]}" }], 400, s.call)
+    s.sent = s.kit.clone()
+    s.call = d.sends_own([scope.Step { name: "change", input: "{\"changes\":[${std.json.encode(one)}]}" }], 400)
 }
 
 const DESIGN_CARDS: web.Look = web.look("design-cards", [.Grow, .Scrolls, .Edge(.Top, .Line), .Back(.Well)])
