@@ -363,3 +363,23 @@ test "a picture that is on its way is not lost to a cut of the one that stands t
     p.waits(500)
     assert last_save(p).contains("cdcdcd") && p.shows("Cut the picture")
 }
+
+test "a picture that comes while somebody writes takes nothing from under their hands, and finds its letter also when they have left it" {
+    let p = designer()
+    p.drops_files("[{\"key\":\"k1\",\"name\":\"winter.png\",\"size\":10}]")
+    p.press("Heading: On site")
+    p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 }, "{\"src\":\"${"ab".repeat(32)}\"}")
+    p.waits(500)
+    assert last_save(p).contains("abab") && p.shows("Letter Section Heading")
+    p.settles()
+    let q = designer()
+    q.drops_files("[{\"key\":\"k1\",\"name\":\"winter.png\",\"size\":10}]")
+    let call = q.app.d.pictures[0].call.clone()
+    q.happens(web.Happened { what: "go", text: "/deal" })
+    q.happens(web.Happened { what: "pictured", text: call, status: 200 }, "{\"src\":\"${"cd".repeat(32)}\"}")
+    q.settles()
+    q.happens(web.Happened { what: "go", text: "/designer/$DRAFT" })
+    q.settles()
+    q.waits(500)
+    assert last_save(q).contains("cdcd") && (q.kept.lookup("unsaved letter pictures $DRAFT $ME") ?? "").is_empty()
+}
