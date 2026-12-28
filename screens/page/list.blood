@@ -74,7 +74,8 @@ fn Lay.kind_of(lay: Lay, tab: Tab) -> str {
 pub struct List {
     outgoing: Export = Export {},
     pub rows: web.Asked<web.Record> = web.Asked.none(), pub views: web.Asked<Saved> = web.Asked.none(), pub shown: part.Shown = part.Shown.none(),
-    pub origin_for_type: bool = false,
+    /// The fields that a search sees, by which it is worked out anew.
+    pub searched: str = "",
     /// The record that is open.
     pub one: Open = Open {},
     /// The rows as they stand under their headings, and what that was worked out from.
@@ -99,7 +100,7 @@ pub struct List {
     pub count: u64 = 0,
 }
 @derive(std.Json)
-pub struct Grouped { pub key: str, pub at: u64, pub count: u64, pub totals: Vec<GroupSum> = [] }
+pub struct Grouped { pub key: str, pub at: u64, pub count: u64, pub late: u64 = 0, pub totals: Vec<GroupSum> = [] }
 @derive(std.Json)
 pub struct GroupSum { pub key: str, pub amounts: Vec<web.Pair> }
 
@@ -121,7 +122,8 @@ impl std.Json for Texts {
 const MOST: u64 = 2_000
 
 /// What a list of a kind shows when nobody has said anything else. Of any other kind it is what it is called by and its first five fields.
-const USUAL: [(str, str); 9] = [
+const USUAL: [(str, str); 12] = [
+    ("file", "name on size made_at made_by"), ("list", "name description view made_at"), ("view", "name kind looks owner changed_at"),
     ("company", "name owner city domain customer last_said"), ("person", "name title company email phone last_said"), ("deal", "name company stage amount closes owner"), ("assignment", "name role company since last until runs_on state"),
     ("task", "title owner due state about"), ("note", "title sort about at made_by"), ("application", "name person opening stage review why_not made_at"), ("mailing", "name state goes_at people list"), ("opening", "name company state owner"),
 ]
@@ -240,11 +242,13 @@ fn asked_by(at: ListAt, tab: Tab, k: Option<scope.Kind>) -> Vec<scope.Where> {
     let out = all_tests(at, tab)
     let shown: Vec<str> = if k is .Some(it) { those_shown(at, tab, it) } else { [] }
     if shown.is_empty() { return out }
-    let field = grouped_by(at, tab)
+    out.push(one_of_shown(grouped_by(at, tab), shown))
+    out
+}
+fn one_of_shown(field: str, shown: Vec<str>) -> scope.Where {
     let some: Vec<std.json.Value> = [value_of(one) for one in shown if one != "null"]
     let one = scope.Where { field: .Some(field.clone()), equals: .Some(value_of(std.json.encode(some))) }
-    out.push(if some.len() == shown.len() { one } else { scope.Where { any: .Some([one, scope.Where { field: .Some(field.clone()), empty: .Some(true) }]) } })
-    out
+    if some.len() == shown.len() { one } else { scope.Where { any: .Some([one, scope.Where { field: .Some(field.clone()), empty: .Some(true) }]) } }
 }
 /// The names of what shows, without those that whoever sits here may not see.
 fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<str> {
@@ -324,13 +328,17 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let sorted = ordered_by(sort)
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "picture" | "owner" | "picked" | "stage" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
     for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) && (kind.is_some() || !lay.extra.any({ x => x.key == one })) { fields.push(one.clone()) } } }
-    // The type can also be changed on picked rows without a type column.
-    // Fetch its rule's input separately from the fields that a search sees.
+    // What only a rule goes by is fetched as well, and no search sees it: whether something is late, and where a note came from, since its type can be changed on picked rows.
     let wanted = fields.clone()
-    let rule = lay.kind == "note" && !wanted.contains("origin") && kind is .Some(k) && k.may.contains("change") && named_in(k.fields, "origin").is_some() && named_in(k.fields, "sort").is_some()
-    if rule { wanted.push("origin") }
-    // Showing or hiding the origin column can leave the question to the server unchanged.
-    if rule != s.origin_for_type { s.origin_for_type = rule; s.shown = part.Shown.none() }
+    if kind is .Some(k) {
+        let rules: Vec<str> = if part.due_in(lay.kind) is .Some(due) { due.fields() } else if lay.kind == "note" && k.may.contains("change") && named_in(k.fields, "sort").is_some() { ["origin"] } else { [] }
+        // In the trash nothing is late, whichever columns stand there.
+        if tab.trashed { rules.push("trashed_at") }
+        for name in rules { if named_in(k.fields, name).is_some() && !wanted.contains(name) { wanted.push(name.clone()) } }
+    }
+    // Showing or hiding one of these columns can leave the question to the server unchanged.
+    let searched = std.text.join(fields, ",")
+    if searched != s.searched { s.searched = searched; s.shown = part.Shown.none() }
     let tests = asked_by(at, tab, kind)
     let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: tab.trashed })
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
@@ -353,7 +361,7 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     // has totals by lane from the server. Rows alone cannot say as much.
     let partial = is_large || s.rows.len() == MOST && counted.is_none()
     let totals: Vec<scope.Field> = if partial || board.is_some() || calendar.is_some() || grouped.is_empty() && lay.heads.is_empty() { [] } else { [f.clone() for f in known if summable(f) && visible.contains(f.name)] }
-    s.stands(grouped, if calendar.is_some() { .Day } else { per_of(at, tab) }, sort.starts_with("-"), "$sort ${at.words} ${lay.stamp}", lay, known, d, totals, at.trashed.is_empty())
+    s.stands(grouped, if calendar.is_some() { .Day } else { per_of(at, tab) }, sort.starts_with("-"), "$sort ${at.words} ${lay.stamp}", lay, known, d, totals, at.trashed.is_empty(), if partial { .None } else { part.due_in(lay.kind) })
     if calendar.is_some() { s.lays_days(from, many) }
     if board is .Some(f) {
         s.lays_lanes(lay, f, if kind is .Some(k) && f.name == grouped { those_shown(at, tab, k) } else { [] }, amount, tests, mut d)
@@ -429,8 +437,9 @@ fn List.needs_type(s: List, kind: str, field: str, ids: Vec<str>) -> bool {
 }
 
 /// Puts the rows under their headings. It is worked out again only when something of that has become another.
-fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay: Lay, known: Vec<scope.Field>, d: web.Data, totals: Vec<scope.Field>, headed: bool) {
-    let stamp = "${s.rows.stamp()} $by ${std.json.encode(per)} $more ${known.len()} ${d.zone} ${d.member.is_some()} ${std.text.join([f.name.clone() for f in totals], ",")} $headed"
+fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay: Lay, known: Vec<scope.Field>, d: web.Data, totals: Vec<scope.Field>, headed: bool, due: Option<part.Due>) {
+    let clock = clock_of(d)
+    let stamp = "${if due.is_some() { std.time.format_date(clock.today()) } else { "" }} ${s.rows.stamp()} $by ${std.json.encode(per)} $more ${known.len()} ${d.zone} ${d.member.is_some()} ${std.text.join([f.name.clone() for f in totals], ",")} $headed"
     if s.stamp == stamp { return }
     s.stamp = stamp
     // What is picked is changed all at once, so nothing is that is not in the list any more.
@@ -443,7 +452,6 @@ fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay:
     // Under which each stands, and what says in which order these come.
     let (keys, field): (Vec<(str, str)>, Option<scope.Field>) = ([], named_in(known, by))
     let days = field is .Some(f) && is_day(f)
-    let clock = if days { clock_of(d) } else { web.Tongue {} }
     for i in s.shown.rows { let r = s.rows.row(i); keys.push(if days && field is .Some(f) { let key = under_day(r.field(by), f, per, clock); (if key == "null" { "" } else { key.clone() }, key) } else if own { let n = if lay.stands.get_view(r.id) is .Some(one) { one.head } else { lay.heads.len() }; ("${100 + n}", if n < lay.heads.len() { lay.heads[n].key.clone() } else { "" }) } else { (sorts_by(field, r), r.field(by)) }) }
     let places: Vec<u64> = [i for i in 0..keys.len()]
     // What has nothing there comes last.
@@ -455,6 +463,8 @@ fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay:
         if many > 0 && s.groups[many - 1].key == key { s.groups[many - 1].count += 1 } else { s.groups.push(Grouped { key, at: n, count: 1 }) }
     }
     for i in 0..s.groups.len() {
+        // Under the day itself all or none of them are.
+        if due is .Some(it) && it.day != by { for n in 0..s.groups[i].count { if it.late(clock, s.row(s.groups[i].at + n)) { s.groups[i].late += 1 } } }
         for f in totals {
             let amounts = s.subtotal(s.groups[i].at, s.groups[i].count, f.name)
             if !amounts.is_empty() { s.groups[i].totals.push(GroupSum { key: f.name.clone(), amounts }) }

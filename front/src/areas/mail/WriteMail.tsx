@@ -1,7 +1,7 @@
 import { useLingui } from '@lingui/react/macro';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { type Operations, Refused, scope, useFind } from 'scope';
+import { type Operations, Refused, scope, sentence, useFind } from 'scope';
 
 import { addressesIn } from '@/records/addresses';
 import { useSidePanelMenu } from '@/side-panel/hooks/useSidePanelMenu';
@@ -55,6 +55,8 @@ export default function WriteMail() {
   const asked = useSearchParams()[0].get('to');
   const [phrase, setPhrase] = useState('');
   const [review, setReview] = useState<Review>();
+  // Why the same mail does not go twice within ten minutes, for whoever has just been told. Pressing again after that sends it.
+  const [twice, setTwice] = useState('');
   const ticked: Record<string, boolean> = JSON.parse(draft.ticked || '{}');
   const links =
     review?.links
@@ -115,11 +117,17 @@ export default function WriteMail() {
     });
 
     setReview(answer);
+    setTwice('');
     setAsks(asking);
   };
 
   const send = async (one: Review) => {
-    const call = { mail: one.mail, seal: one.seal, links };
+    const call = {
+      mail: one.mail,
+      seal: one.seal,
+      links,
+      ...(twice && { once_more: true }),
+    };
     write({ note: one.mail.note, sent: now });
     let isTold = false;
     // The same id again is the same mail, so asking once more after a broken line sends nothing twice.
@@ -127,6 +135,11 @@ export default function WriteMail() {
       scope
         .act('mail.write', call, { id: one.mail.note })
         .catch(async (e) => {
+          if (e instanceof Refused && e.refusal.field === 'once_more') {
+            isTold = true;
+            setTwice(sentence(e));
+            return;
+          }
           // A colleague has answered the same mail meanwhile. The review says so from now on, and it goes all the same for whoever presses again.
           if (!(e instanceof Refused && e.refusal.field === 'answers')) throw e;
           isTold = true;
@@ -500,6 +513,11 @@ export default function WriteMail() {
           )}
           {review.just_sent.length > 0 && (
             <p role="alert">{t`You sent a mail with the same subject less than an hour ago, at ${review.just_sent.map((at) => time(at, i18n.locale)).join(', ')}. See that it is not the same mail once more.`}</p>
+          )}
+          {twice && (
+            <p role="alert" ref={intoView}>
+              {twice}
+            </p>
           )}
           <SaveOn
             title={t`Keep on`}

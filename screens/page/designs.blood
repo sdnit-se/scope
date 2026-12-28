@@ -75,6 +75,7 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
     }
     fn view(s: Self, at: DesignsAt, mut v: web.View) {
         v.el("section", DESK, [.Label(t"How letters look"), if at.show == "brand" { .Keys("Mod+z", web.say(DesignsSaid.Undo)) } else { .None }]) { v =>
+            v.el("h1", HIDDEN, []) { v => v.say(if at.show == "brand" { t"Brand" } else { t"Designs" }) }
             v.el("header", part.TOP, []) { v =>
                 mail_tabs(mut v, if at.show == "brand" { "brand" } else { "designs" }, .None)
                 v.leaf("div", part.GAP, [])
@@ -114,7 +115,8 @@ fn Designs.looks_back(mut s: Designs, mut d: web.Data) -> bool {
     s.asked = true
     let was = std.json.decode<UnsavedBrand>(d.kept("brand")) catch { std.json.Bad { .. } => return false }
     s.coming = was.coming.clone()
-    if was.kit == s.kit { return false }
+    // While one is on its way from before, the server may yet have that and not what stands here.
+    if was.kit == s.kit && was.call.is_empty() { return false }
     s.kit = was.kit.clone()
     s.seen = was.seen.clone()
     // One that was refused is tried once more, and says why again.
@@ -196,7 +198,7 @@ fn Designs.cards(s: Designs, mut v: web.View) {
                     if writes { part.button(mut v, t"Write a letter", web.say(DesignsSaid.Letter { design: id.clone() }), sign: .Note) }
                     part.menu(mut v, "design $id", t"More", [
                         part.Item { words: t"Change the design", act: web.go(to), sign: .Right },
-                        part.Item { words: t"Make a copy", act: web.say(DesignsSaid.Copy { design: id.clone() }), sign: .Files },
+                        part.Item { words: t"Make a copy", act: web.say(DesignsSaid.Copy { design: id.clone() }), sign: .Copy },
                         part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "design", ids: [id.clone()] }), sign: .Trash, bad: true, apart: true },
                     ])
                 }

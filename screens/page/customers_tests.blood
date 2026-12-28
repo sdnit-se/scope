@@ -44,6 +44,29 @@ test "the headings and last words come from the answer, even after a restart, wi
     assert p.shows("Their turn") && p.shows("Left a message") && p.holds("Search") == "energ"
 }
 
+test "news of one customer changes just their heading and keeps the others through a restart" {
+    let p = opens("/customers?view=former")
+    p.answers.insert("customers.standing", "{\"revision\":10,\"customers\":[{\"id\":\"$A\",\"stands\":\"new\"},{\"id\":\"$B\",\"stands\":\"our_turn\"}],\"rests\":[\"note\"]}")
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.settles()
+    assert p.shows("Recently added") && p.shows("Our turn")
+    p.answers.insert("customers.standing", "{\"after\":10,\"revision\":12,\"customers\":[{\"id\":\"$B\",\"stands\":\"their_turn\"}],\"rests\":[\"note\"]}")
+    p.becomes("note", "[]")
+    assert p.sent.any({ sent => sent.contains("\"after\":10") })
+    assert p.shows("Recently added") && p.shows("Their turn") && !p.shows("Our turn")
+    p.happens(web.Happened { what: "go", text: "/people" })
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    assert p.shows("Recently added") && p.shows("Their turn")
+    // A restart without its cache asks for everything again.
+    p.answers.insert("customers.standing", "{\"revision\":12,\"customers\":[{\"id\":\"$A\",\"stands\":\"new\"},{\"id\":\"$B\",\"stands\":\"their_turn\"}],\"rests\":[\"note\"]}")
+    p.falls(1, "Search")?
+    p.settles()
+    assert p.shows("Recently added") && p.shows("Their turn")
+    p.answers.insert("customers.standing", "{\"revision\":13,\"customers\":[{\"id\":\"$A\",\"stands\":\"quiet\"}],\"rests\":[\"note\"]}")
+    p.becomes("note", "[]")
+    assert p.shows("Quiet") && !p.shows("Their turn")
+}
+
 test "the list is filtered at every letter, and sorted by a press on a heading" {
     let p = opens("/customers?view=former")
     assert in_order(p, ["Alnö Bygg", "Stenvik Energi", "Öberg Data"]) && p.shows("Former 3")

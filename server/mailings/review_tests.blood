@@ -247,6 +247,26 @@ test "stopping an agreed retry leaves the first handover in doubt until its rece
     }
 }
 
+test "giving up the next try of a mailing leaves nobody in doubt, since those surely did not get it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["anna@acme.example"])?
+            let draft = mail_to(by, list, "business")?
+            let mailing = uuid(pressed(by, draft))?
+            Posted.answers("outbound-bulk", 200, r#"{"BulkEmailEntryResults":[{"Status":"ACCOUNT_THROTTLED","Error":"Too fast"}]}"#)
+            assert all_done()? == 1 && copies("$mailing")? == "anna:waits"
+            let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE record = $mailing")?)?
+            let _ = tried(by, "job.drop", ThisJob { job })?
+            assert copies("$mailing")? == "anna:ended"
+            // With its last try given up it is over, nobody got it, and its mail can be written on.
+            assert fields_of(by, "mailing", mailing, "state gone unsure unsent")? == "stopped 0 0 1"
+            assert fields_of(by, "draft", draft, "state")? == "draft"
+        }
+    }
+}
+
 test "a letter in doubt whose receiver is blocked meanwhile does not go again and is not said to be held" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -268,6 +288,118 @@ test "a letter in doubt whose receiver is blocked meanwhile does not go again an
             let arrived = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"smtpResponse\":\"250 ok\"}"
             assert amazon_tells("m1", event_of(letter_to_name("bo")?, "Delivery", arrived, "bo@acme.example"))? == 200
             assert fields_of(by, "mailing", mailing, counts)? == "1 0 0 0" && copies("$mailing")? == "bo:sent"
+        }
+    }
+}
+
+test "a mailing of which every part is given up before its time never says that it was sent" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["n$i@acme.example" for i in 0..60])?
+            let draft = mail_to(by, list, "business")?
+            let mailing = uuid(pressed(by, draft, .Some(moment_after(Db.now(), "+1 day"))))?
+            let jobs = Db.ask(sql"SELECT group_concat(uid, ' ') FROM job WHERE record = $mailing")?.split(" ")
+            assert jobs.len() == 2
+            let _ = tried(by, "job.drop", ThisJob { job: uuid(jobs[0])? })?
+            assert fields_of(by, "mailing", mailing, "state")? == "scheduled"
+            let _ = tried(by, "job.drop", ThisJob { job: uuid(jobs[1])? })?
+            assert fields_of(by, "mailing", mailing, "state gone unsent")? == "stopped 0 60"
+            assert fields_of(by, "draft", draft, "state")? == "draft" && mail_out()?.is_empty()
+        }
+    }
+}
+
+test "giving up another try of a letter that may have gone does not say that it did not" {
+    for how in ["letter", "batch"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                sending("on")?
+                let by = olga()?
+                let (list, _) = listed_people(by, ["anna@acme.example"])?
+                let draft = mail_to(by, list, "business")?
+                let mailing = uuid(pressed(by, draft))?
+                Posted.next(.Unsure)
+                let _ = all_done()?
+                assert went_to()? == "anna"
+                Turned.it_is(moment_after(Db.now(), "+4 minutes"))
+                if how == "letter" {
+                    // Somebody looked and did not find it, which is no proof.
+                    assert letter_settled(by, letter_to_name("anna")?, false) == "done"
+                } else {
+                    let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE record = $mailing")?)?
+                    assert refusal(by, "job.again", TryAgain { job, once_more: true }) == "done"
+                    // This time Amazon surely does not take it, which says nothing of the first.
+                    Posted.answers("outbound-bulk", 200, r#"{"BulkEmailEntryResults":[{"Status":"ACCOUNT_THROTTLED","Error":"Too fast"}]}"#)
+                    due_now()?
+                    assert all_done()? == 1
+                }
+                let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE record = $mailing AND began IS NULL")?)?
+                let _ = tried(by, "job.drop", ThisJob { job })?
+                std.test.assert_eq_str(how, copies("$mailing")?, "anna:waits")
+                assert fields_of(by, "mailing", mailing, "state gone unsure unsent")? == "unsure 0 1 0"
+                assert fields_of(by, "draft", draft, "state")? != "draft"
+            }
+        }
+    }
+}
+
+test "a letter in doubt stays in doubt whatever becomes of another try, until the mail server tells of it" {
+    for stops in ["", "under way", "waiting"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                sending("on")?
+                amazon_may_call()?
+                let by = olga()?
+                let (list, _) = listed_people(by, ["anna@acme.example", "bo@acme.example", "cia@acme.example"])?
+                let mailing = uuid(pressed(by, mail_to(by, list, "business")?))?
+                Posted.next(.Unsure)
+                let _ = all_done()?
+                let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE record = $mailing")?)?
+                assert refusal(by, "job.again", TryAgain { job, once_more: true }) == "done"
+                due_now()?
+                let each: Vec<str> = [
+                    r#"{"Status":"ACCOUNT_THROTTLED","Error":"Too fast"}"#, r#"{"Status":"SUCCESS","MessageId":"0110-b"}"#,
+                    r#"{"Status":"MESSAGE_REJECTED","Error":"A virus"}"#,
+                ]
+                Posted.answers("outbound-bulk", 200, "{\"BulkEmailEntryResults\":[${std.text.join(each, ",")}]}")
+                let (book, now) = (working_book()?, host.Errand { what: .Woken })
+                loop {
+                    let answer = provide { Alarm.Unheard } { one_errand(book, now) }
+                    match answer.end {
+                        .Again(knows) => now.again = .Some(knows.clone()),
+                        .On(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } },
+                        .Outside(job) => {
+                            if stops == "under way" { stopped(by, mailing)? }
+                            let got = in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))
+                            now = host.Errand { what: .Back { job: job.clone(), got: .Some(got) } }
+                        },
+                        _ => break,
+                    }
+                }
+                let _ = Posted.told("DELETE /ways", "")?
+                // Anna's was not wanted just then and Cia's not at all, and either may have arrived the first time.
+                let counts = "gone leaving unsure unsent"
+                assert copies("$mailing")? == "anna:waits bo:sent cia:waits"
+                assert fields_of(by, "mailing", mailing, counts)? == "1 0 2 0"
+                assert count(sql"SELECT 1 FROM job WHERE record = $mailing")? == (if stops == "under way" { "0" } else { "1" })
+                if stops == "waiting" { stopped(by, mailing)? }
+                if !stops.is_empty() {
+                    assert fields_of(by, "mailing", mailing, "state $counts")? == "unsure 1 0 2 0"
+                } else {
+                    due_now()?
+                    let _ = all_done()?
+                    assert fields_of(by, "mailing", mailing, "state $counts")? == "unsure 2 0 1 0"
+                }
+                assert !copies("$mailing")?.contains("ended") && count(sql"SELECT 1 FROM letter WHERE held IS NOT NULL")? == "0"
+                let arrived = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"smtpResponse\":\"250 ok\"}"
+                for name in ["anna", "cia"] {
+                    if copies("$mailing")?.contains("$name:sent") { continue }
+                    assert amazon_tells("m-$name", event_of(letter_to_name(name)?, "Delivery", arrived, "$name@acme.example"))? == 200
+                }
+                assert fields_of(by, "mailing", mailing, counts)? == "3 0 0 0"
+            }
         }
     }
 }

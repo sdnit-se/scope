@@ -1,0 +1,370 @@
+/// The page of a kind, arranged: what today's Scope has written in it comes through unchanged, and each thing that is moved moves alone.
+namespace page
+
+/// One of today's with every sort of block that it has, some of its own keys, one that nobody knows, and a block without an id.
+const TODAYS: str = """
+    {"opens":"emails","left":false,"later":{"a":[1,2]},"tabs":[{"id":"home","title":"Hem","icon":"IconHome","blocks":[{"id":"fields","type":"fields","title":"Fält","rest":"shown","more":["zone"],"groups":[{"title":"Avtal","fields":["customer","owner","domain"],"folded":true},{"title":null,"fields":["city"]}]},{"id":"people","type":"field","field":"people","looks":"table","columns":[{"field":"name","width":220}]},{"id":"deals","type":"field","field":"deals","looks":"cards","only":"screen"},{"id":"zone","type":"field","field":"zone"}]},{"id":"money","title":"Pengar","icon":"IconChartBar","blocks":[{"id":"c1","type":"chart","title":"Fakturerat","looks":"bars","ask":{"kind":"month","by":"month","sum":["amount"]}},{"id":"months","type":"field","field":"months","looks":"cards"},{"id":"t1","type":"text","body":[{"type":"paragraph","content":[{"type":"text","text":"Ring först","styles":{"bold":true}}]}]},{"id":"w1","type":"web","title":"Karta","address":"https://example.test/karta"},{"id":"l1","type":"table","title":"Lista","view":"00000000-0000-4000-8000-0000000000aa","limit":5}]},{"title":"Mejl","blocks":[{"type":"mail","title":"Mail"},{"id":"tl","type":"timeline","title":"Timeline"},{"id":"n","type":"notes"},{"id":"k","type":"tasks"},{"id":"f","type":"files"},{"id":"x","type":"something-later","of":{"b":null}}]},{"id":"empty","title":"Tom"}]}
+    """
+fn todays() -> std.json.Value { std.json.decode<std.json.Value>(TODAYS.trim()) ?? .Null }
+fn three() -> Vec<Listed> { [Listed { name: "people", words: "People" }, Listed { name: "deals", words: "Deals" }, Listed { name: "assignments", words: "Consultants" }, Listed { name: "months", words: "Invoicing by month", last: true }] }
+fn ranged(s: Sheet) -> str { std.text.join(s.order(three()), " ") }
+fn grouped(s: Sheet) -> str { std.text.join(["${one.title}: ${std.text.join(one.fields, ",")}" for one in s.groups(["name", "city"], three())], " | ") }
+/// Every tab by its blocks, as today's Scope has them.
+fn in_tabs(s: Sheet) -> str { std.text.join([std.text.join([p.id.clone() for p in tab], " ") for tab in s.tabs], " / ") }
+
+test "what today's Scope has written comes through reading and writing as it was" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    assert s.layout().encode() == todays().encode()
+    // What cannot be read is not arranged, and so never written over.
+    for bad in ["[]", "{\"tabs\":7}", "{\"tabs\":[{\"id\":\"a\"},{\"id\":\"a\"}]}", "{\"tabs\":[{\"blocks\":[{\"id\":\"a\"},{\"id\":\"a\"}]}]}"] { assert sheet_of(std.json.decode<std.json.Value>(bad)?).is_none() }
+}
+
+test "it stands as it did before anybody arranged it here: the lists, then blocks, money and the fields last" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    assert ranged(s) == "people deals #c1 #t1 #w1 #l1 assignments months details"
+    assert grouped(s) == "Avtal: customer,owner,domain | : city | : zone"
+}
+
+test "one that is moved moves alone, and all that is no business of this page stays where it was" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    s.moves("deals", "people", three())
+    assert ranged(s) == "deals people #c1 #t1 #w1 #l1 assignments months details" && in_tabs(s) == "fields deals people zone / c1 months t1 w1 l1 / block-2-0 tl n k f x / "
+    // To another tab, since that is where the one before it is.
+    s.moves("people", "#t1", three())
+    assert ranged(s) == "deals #c1 people #t1 #w1 #l1 assignments months details" && in_tabs(s) == "fields deals zone / c1 months people t1 w1 l1 / block-2-0 tl n k f x / "
+    // The table of people is as wide as it was.
+    let written = s.layout().encode()
+    assert written.contains("\"columns\":[{\"field\":\"name\",\"width\":220}]") && written.contains("\"later\":{\"a\":[1,2]}") && written.contains("\"opens\":\"emails\"") && written.contains("{\"b\":null}") && !written.contains("\"beside\"")
+    // And it reads what it has written.
+    assert ranged(sheet_of(s.layout()) ?? fail std.NotFound {}) == ranged(s)
+}
+
+test "whatever is moved to wherever stands there, and nothing else has gone or come" {
+    let first = sheet_of(todays()) ?? fail std.NotFound {}
+    let names = first.order(three())
+    for name in names { for before in names { if name != before {
+        let s = first.clone()
+        s.moves(name, before, three())
+        let now = s.order(three())
+        assert now.len() == names.len() && std.text.join(now, " ").contains("$name $before")
+        assert [one.clone() for one in now if one != name] == [one.clone() for one in names if one != name]
+        assert s.order(three()) == (sheet_of(s.layout()) ?? fail std.NotFound {}).order(three())
+        for id in ["tl", "n", "k", "f", "x", "zone"] { assert in_tabs(s).split(" ").contains(id) }
+    } } }
+    for name in names { let s = first.clone(); s.moves(name, "", three()); assert s.order(three())[names.len() - 1] == name }
+}
+
+test "a list that is taken away stays away, one that is new is seen, and the first comes back where the lists are" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    s.drops("deals", three())
+    assert ranged(s) == "people #c1 #t1 #w1 #l1 assignments months details" && !in_tabs(s).contains("deals")
+    let again = sheet_of(s.layout()) ?? fail std.NotFound {}
+    let more = three()
+    more.push(Listed { name: "boats", words: "Boats" })
+    assert std.text.join(again.order(more), " ") == "people #c1 #t1 #w1 #l1 assignments boats months details"
+    again.adds("deals", .None, three())
+    assert ranged(again).contains("deals") && again.layout().encode().contains("{\"id\":\"deals\",\"type\":\"field\",\"title\":\"Deals\",\"field\":\"deals\",\"looks\":\"cards\"}") && !again.layout().encode().contains("away\":[\"deals")
+    // The fields are always there, since nobody would find them again.
+    again.drops(DETAILS, three())
+    assert ranged(again).contains(DETAILS)
+    let text = again.own("#t1") ?? fail std.NotFound {}
+    again.drops("#t1", three())
+    assert !ranged(again).contains("#t1")
+    again.adds("#t1", .Some(text), three())
+    assert ranged(again).contains("#t1") && again.layout().encode().contains("Ring först")
+}
+
+/// What today's Scope writes when somebody saves the page there: it knows `tabs`, `opens` and `left`, and keeps all that is in a tab.
+fn saved_today(layout: std.json.Value) -> std.json.Value {
+    let whole: Map<str, std.json.Value> = std.json.decode(layout.encode()) ?? Map.new()
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in ["opens", "left", "tabs"] { if whole.lookup(name) is .Some(it) { out.insert(name.clone(), it) } }
+    as_value(out)
+}
+test "what was taken away here stays away when somebody saves the page in today's Scope" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    s.drops("deals", three())
+    s.moves(DETAILS, "people", three())
+    let after = sheet_of(saved_today(s.layout())) ?? fail std.NotFound {}
+    assert ranged(after) == ranged(s) && ranged(s).starts_with("details people") && !ranged(s).contains("deals")
+    // One without any tab can have something taken away as well.
+    let none = sheet_of(.Null) ?? fail std.NotFound {}
+    none.drops("people", three())
+    assert !ranged(sheet_of(saved_today(none.layout())) ?? fail std.NotFound {}).contains("people")
+}
+
+test "a field goes from group to group, is folded and comes back, and stands once" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    s.has_groups(["name", "city"], ["name", "city", "zone", "owner"], three())
+    s.puts_field("city", "fields 0", "owner")
+    assert grouped(s) == "Avtal: customer,city,owner,domain | :  | : zone"
+    // One that stood by itself, and one from what today's page has folded.
+    s.puts_field("zone", "fields 1", "")
+    assert grouped(s) == "Avtal: customer,city,owner,domain | : zone" && !s.layout().encode().contains("\"more\":[\"zone\"]")
+    s.folds(["owner"])
+    assert grouped(s) == "Avtal: customer,city,domain | : zone" && s.layout().encode().contains("\"more\":[\"owner\"]") && s.layout().encode().contains("\"folded\":true")
+    s.new_group("Var de är")
+    assert s.moves_group("fields 2", "fields 0") == "fields 0"
+    assert grouped(s) == "Var de är:  | Avtal: customer,city,domain | : zone"
+    assert s.moves_group("fields 0", "") == "fields 2"
+    assert grouped(s) == "Avtal: customer,city,domain | : zone | Var de är: "
+    s.drops_group("fields 0")
+    assert grouped(s) == ": zone | Var de är: " && s.layout().encode().contains("\"more\":[\"owner\",\"customer\",\"city\",\"domain\"]")
+}
+
+test "a group goes to another block of today's page too, before the one that it was let go on" {
+    let s = sheet_of(std.json.decode<std.json.Value>("{\"tabs\":[{\"id\":\"h\",\"blocks\":[{\"id\":\"a\",\"type\":\"fields\",\"groups\":[{\"title\":\"One\",\"fields\":[\"x\"]},{\"title\":\"Two\",\"fields\":[\"y\"],\"folded\":true}]},{\"id\":\"b\",\"type\":\"fields\",\"groups\":[{\"title\":\"Three\",\"fields\":[\"z\"]}]},{\"id\":\"w\",\"type\":\"field\",\"field\":\"w\"}]}]}")?) ?? fail std.NotFound {}
+    assert s.moves_group("a 1", "b 0") == "b 0"
+    assert grouped(s) == "One: x | Two: y | Three: z | : w" && s.layout().encode().contains("\"id\":\"b\",\"type\":\"fields\",\"groups\":[{\"title\":\"Two\",\"fields\":[\"y\"],\"folded\":true},")
+    assert s.moves_group("b 1", "a 0") == "a 0"
+    assert grouped(s) == "Three: z | One: x | Two: y | : w"
+    assert s.moves_group("a 0", "w") == "a 0" && s.moves_group("a 0", "a 0") == "a 0"
+    assert grouped(s) == "Three: z | One: x | Two: y | : w"
+}
+
+test "a page that nobody has arranged is today's own, and its fields are written down when one of them moves" {
+    let kinds: Vec<scope.Kind> = [scope.Kind { name: name.clone(), words: name.clone(), label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("city", "City", .Text), scope.Field { links: .Some("person"), ..scope.Field.plain("people", "People", .Links) }, scope.Field.plain("notes", "Notes", .Links)] } for name in ["company", "about", "task", "note", "file"]]
+    let usual = usual_page(kinds[0], kinds)
+    assert usual.encode() == "{\"tabs\":[{\"id\":\"home\",\"title\":\"Home\",\"icon\":\"IconHome\",\"blocks\":[{\"id\":\"fields\",\"type\":\"fields\",\"title\":\"Fields\"},{\"id\":\"people\",\"type\":\"field\",\"title\":\"People\",\"field\":\"people\",\"looks\":\"cards\"}]},{\"id\":\"mail\",\"title\":\"Mail\",\"icon\":\"IconMail\",\"blocks\":[{\"id\":\"mail\",\"type\":\"mail\",\"title\":\"Mail\"}]},{\"id\":\"timeline\",\"title\":\"Timeline\",\"icon\":\"IconTimelineEvent\",\"blocks\":[{\"id\":\"timeline\",\"type\":\"timeline\",\"title\":\"Timeline\"}]},{\"id\":\"tasks\",\"title\":\"Tasks\",\"icon\":\"IconCheckbox\",\"blocks\":[{\"id\":\"tasks\",\"type\":\"tasks\",\"title\":\"Tasks\"}]},{\"id\":\"notes\",\"title\":\"Notes\",\"icon\":\"IconNotes\",\"blocks\":[{\"id\":\"notes\",\"type\":\"notes\",\"title\":\"Notes\"}]},{\"id\":\"files\",\"title\":\"Files\",\"icon\":\"IconPaperclip\",\"blocks\":[{\"id\":\"files\",\"type\":\"files\",\"title\":\"Files\"}]}]}"
+    let s = sheet_of(usual.clone()) ?? fail std.NotFound {}
+    assert s.layout().encode() == usual.encode() && grouped(s) == ": name,city"
+    // Nothing that today's page shows goes from it because one field was moved here. Only this page folds the others.
+    s.has_groups(["name", "city"], ["name", "city", "owner", "zone"], three())
+    assert grouped(s) == ": name,city" && s.layout().encode().contains("\"fields\":[\"name\",\"city\",\"owner\",\"zone\"]") && s.layout().encode().contains("\"rest\":\"shown\"")
+    s.new_group("Mer")
+    s.puts_field("zone", "fields 1", "")
+    assert grouped(s) == ": name,city | Mer: zone"
+    s.drops_group("fields 0")
+    assert grouped(s) == "Mer: zone" && s.layout().encode().contains("\"fields\":[\"zone\",\"owner\"]") && s.layout().encode().contains("\"more\":[\"name\",\"city\"]")
+}
+
+// ── On the page ──
+
+const PAGE_ID: str = "00000000-0000-4000-8000-0000000000f1"
+/// A customer as somebody sees it who may arrange pages, with what the page of all companies is now.
+fn a_page(laid: str, more: str = "?full=yes&view=all", may: str = "\"see\",\"make\",\"change\",\"trash\"", charts: str = "") -> web.Trial {
+    let p = a_record("/customers/$B$more", nothing_told(), [
+        ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":null,\"email\":null},{\"id\":\"$P2\",\"name\":\"Bo Alm\",\"title\":null,\"phone\":null,\"email\":null},{\"id\":\"$T1\",\"name\":\"Eva Ros\",\"title\":null,\"phone\":null,\"email\":null}]"),
+        ("deal", "[{\"id\":\"$T2\",\"name\":\"Cameras\",\"amount\":null}]"), ("page", if laid.is_empty() { "[]" } else { "[{\"id\":\"$PAGE_ID\",\"layout\":$laid}]" }), ("page may", may.clone()), (if charts.is_empty() { "no charts" } else { "dashboard" }, charts.clone()),
+    ])
+    p.settles()
+    p
+}
+fn begins_page(mut p: web.Trial) needs { std.test.Asserts } { p.press("More"); p.press("Arrange this page"); p.settles() }
+fn written_pages(p: web.Trial) -> u64 { [one.clone() for one in p.sent if one.contains("\"kind\":\"page\"") && one.contains("\"do\":\"change\"")].len() }
+/// Lets go of one before another, as the browser says it.
+fn lets_go(mut p: web.Trial, called: str, before: str) needs { std.test.Asserts } { p.drops("Move $called", before) }
+
+test "what is arranged is seen by oneself alone, and nothing is written before it is given to everybody" {
+    let p = a_page("")
+    assert in_order(p, ["People 3", "Deals 1", "Details"]) && !p.shows("Only you see it")
+    begins_page(mut p)
+    assert in_order(p, ["People", "Nora Nykund, Bo Alm and 1 more", "Deals", "Cameras", "Details", "Add block", "The page of all companies", "Only you see it like this, until you give it to everybody, in today's Scope too", "Undo", "As it was", "Give it to everybody"])
+    lets_go(mut p, "Deals", "people")
+    assert in_order(p, ["Deals", "People", "Details"]) && written_pages(p) == 0 && p.focus == "grip deal_list"
+    p.press("Take People off the page")
+    assert in_order(p, ["Deals", "People is off the page. Nothing is lost: it is still on the record, and can be added again.", "Undo", "Details"])
+    p.press("Undo")
+    assert in_order(p, ["Deals", "People", "Nora Nykund"]) && !p.shows("is off the page")
+    p.press("Give it to everybody")
+    let sent = p.sent[p.sent.len() - 1].clone()
+    assert written_pages(p) == 1 && sent.contains("\"make\":true") && sent.contains("\"sort\":\"record\"") && sent.contains("\"kind\":\"company\"") && sent.contains("\"id\":\"timeline\"")
+    p.settles()
+    assert p.shows("Everybody sees it like this now.") && p.shows("Undo")
+    // The write is known to be done before the page has come anew, and then it is over.
+    let layout = sent.split("\"layout\":")[1].split("}}]}")[0]
+    let id = sent.split("\"kind\":\"page\",\"id\":\"")[1].split("\"")[0]
+    p.becomes("page", "[{\"id\":\"$id\",\"layout\":$layout}]")
+    assert !p.shows("Only you see it") && in_order(p, ["Deals 1", "People 3", "Details"])
+}
+
+test "it goes on from what everybody has, says what that was, and is there again when somebody comes back" {
+    let laid = "{\"tabs\":[{\"id\":\"home\",\"title\":\"Hem\",\"icon\":\"IconHome\",\"blocks\":[{\"id\":\"f\",\"type\":\"fields\",\"groups\":[{\"title\":\"Avtal\",\"fields\":[\"domain\"]}]},{\"id\":\"d\",\"type\":\"field\",\"field\":\"deal_list\",\"looks\":\"table\"},{\"id\":\"p\",\"type\":\"field\",\"field\":\"people\"}]},{\"id\":\"t\",\"title\":\"Tid\",\"blocks\":[{\"id\":\"t\",\"type\":\"timeline\"}]}]}"
+    let p = a_page(laid)
+    assert in_order(p, ["Deals 1", "People 3", "Details", "Avtal", "Domain name"])
+    begins_page(mut p)
+    lets_go(mut p, "People", "deal_list")
+    // Whoever stops has it as everybody has it, and what they did is kept.
+    p.press("More")
+    p.press("Stop arranging")
+    assert in_order(p, ["Deals 1", "People 3"]) && !p.shows("Only you see it")
+    p.falls()?
+    p.settles()
+    p.press("More")
+    p.press("Go on arranging this page")
+    assert in_order(p, ["People", "Deals", "Details"])
+    p.press("Give it to everybody")
+    let sent = p.sent[p.sent.len() - 1].clone()
+    assert sent.contains("\"id\":\"$PAGE_ID\",\"make\":false") && sent.contains("\"from\":{\"layout\":$laid}") && sent.contains("\"looks\":\"table\"") && sent.contains("\"icon\":\"IconHome\"") && sent.contains("{\"id\":\"t\",\"type\":\"timeline\"}")
+    // One that is refused is still there, and can be given again.
+    p.refuses("Somebody has changed it since.", "moved")
+    p.settles()
+    assert p.shows("Only you see it like this") && in_order(p, ["People", "Deals", "Details"])
+}
+
+test "as Scope made it is given by taking the company's own page away, which one Undo brings back" {
+    let p = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"d\",\"type\":\"field\",\"field\":\"deal_list\"},{\"id\":\"only\",\"type\":\"text\",\"only\":\"phone\",\"body\":\"For the road\"}]}]}")
+    assert in_order(p, ["Deals 1", "People 3", "Details"]) && !p.shows("For the road")
+    // Beside a list there is as little room as on a phone.
+    assert a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"only\",\"type\":\"text\",\"only\":\"phone\",\"body\":\"For the road\"}]}]}", "?view=all&side=details").shows("For the road")
+    begins_page(mut p)
+    p.press("As it was")
+    p.press("As Scope made it")
+    assert in_order(p, ["People", "Deals", "Details"]) && written_pages(p) == 0
+    p.press("Give it to everybody")
+    assert p.sent[p.sent.len() - 1].contains("\"kind\":\"page\",\"id\":\"$PAGE_ID\"") && p.sent[p.sent.len() - 1].contains("\"trash\":true")
+    let q = a_page("{\"tabs\":[]}")
+    begins_page(mut q)
+    q.press("Take People off the page")
+    q.press("As it was")
+    q.press("As everybody has it")
+    assert q.shows("People 3") && !q.shows("Only you see it") && written_pages(q) == 0
+}
+
+test "fields go between groups, are folded and come back, and a group has a name" {
+    let p = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"f\",\"type\":\"fields\",\"groups\":[{\"title\":\"Avtal\",\"fields\":[\"domain\",\"city\"]},{\"title\":\"Kontakt\",\"fields\":[\"last_said\"]}]}]}]}")
+    begins_page(mut p)
+    p.press("Take City off the page")
+    assert !p.shows("City Luleå") || in_order(p, ["Details", "Domain name", "Last in touch"])
+    p.drops("Move Domain name", "{\"zone\":\"f 1\",\"before\":\"last_said\"}")
+    assert p.focus == "grip field domain"
+    assert in_order(p, ["Details", "Domain name", "Last in touch"])
+    p.press("Give it to everybody")
+    assert p.sent[p.sent.len() - 1].contains("\"groups\":[{\"title\":\"Avtal\",\"fields\":[]},{\"title\":\"Kontakt\",\"fields\":[\"domain\",\"last_said\"]}]") && p.sent[p.sent.len() - 1].contains("\"more\":[\"city\"]")
+}
+
+test "where there is little room it is one line, and whoever may not arrange pages is not asked" {
+    let p = a_page("")
+    begins_page(mut p)
+    p.happens(web.Happened { what: "wide", text: "350" })
+    assert p.shows("Only you see it") && !p.shows("in today's Scope too") && p.shows("Add block") && !p.shows("Write a note")
+    let q = a_page("", "?full=yes&view=all", "\"see\"")
+    q.press("More")
+    assert !q.shows("Arrange this page")
+}
+
+test "Ctrl Z while something is arranged takes that back, and never what was saved before" {
+    let p = a_page("")
+    p.writes("Write a note", "Before it")
+    p.press("Save")
+    p.settles()
+    begins_page(mut p)
+    p.press("Take Deals off the page")
+    // The keyboard is at Undo, since the cross that it was on is gone.
+    assert p.focus == "gone" && p.shows("Deals is off the page.")
+    let many = p.sent.len()
+    p.hits("Mod+z")
+    // The line with that Undo is gone too, and the next one is heard from the bar.
+    assert !p.shows("is off the page") && in_order(p, ["People", "Deals", "Details"]) && p.sent.len() == many && p.focus == "arrange bar"
+    p.press("Take City off the page")
+    assert p.shows("City stands behind All fields now. Nothing is lost.")
+    p.hits("Mod+z")
+    assert !p.shows("behind All fields now")
+    // With nothing to take back it does nothing, and does not go on to the note.
+    p.hits("Mod+z")
+    p.hits("Mod+z")
+    assert p.sent.len() == many && !p.sent.any({ one => one.contains("\"do\":\"undo\"") })
+}
+
+test "Escape is out of a text with what was written in it, and only then out of the arranging" {
+    let p = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"t\",\"type\":\"text\",\"body\":null}]}]}")
+    begins_page(mut p)
+    p.types("Text", "Ring first")
+    // The page goes before anybody has left the text.
+    p.falls()?
+    p.settles()
+    assert p.holds("Text") == "Ring first"
+    // It is given with the rest though nobody has been in it since.
+    let q = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"t\",\"type\":\"text\",\"body\":null}]}]}")
+    begins_page(mut q)
+    q.types("Text", "Ring first")
+    q.falls()?
+    q.settles()
+    q.press("Give it to everybody")
+    assert written_pages(q) == 1 && q.sent[q.sent.len() - 1].contains("Ring first")
+    // Or let go of with the rest, and then it does not come back.
+    let z = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"t\",\"type\":\"text\",\"body\":null}]}]}")
+    begins_page(mut z)
+    z.types("Text", "Ring first")
+    z.falls()?
+    z.settles()
+    // Undo after As Scope made it finds it again.
+    z.press("As it was")
+    z.press("As Scope made it")
+    assert !z.shows("Text")
+    z.hits("Mod+z")
+    assert z.holds("Text") == "Ring first"
+    z.press("As it was")
+    z.press("As everybody has it")
+    begins_page(mut z)
+    assert z.holds("Text") == ""
+    p.keys("Text", "Escape")
+    assert p.shows("Only you see it like this") && p.focus == "grip #t"
+    p.hits("Escape")
+    assert !p.shows("Only you see it like this")
+    p.press("More")
+    p.press("Go on arranging this page")
+    assert p.holds("Text") == "Ring first"
+}
+
+test "a field that stands by itself goes into a group, and a chart from an old page of figures is added" {
+    let charts = "[{\"id\":\"$P1\",\"name\":\"Sales\",\"layout\":{\"tabs\":[{\"title\":\"All\",\"blocks\":[{\"type\":\"chart\",\"title\":\"Per stage\",\"looks\":\"bars\",\"ask\":{\"kind\":\"deal\",\"by\":\"stage\"}}]}]}}]"
+    let p = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"f\",\"type\":\"fields\",\"groups\":[{\"title\":\"Avtal\",\"fields\":[\"domain\"]}]},{\"id\":\"c\",\"type\":\"field\",\"field\":\"city\"}]}]}", "?full=yes&view=all", "\"see\",\"make\",\"change\",\"trash\"", charts)
+    begins_page(mut p)
+    p.drops("Move City", "{\"zone\":\"f 0\",\"before\":\"domain\"}")
+    // Where it stood by itself no other can go, so that one goes to the group.
+    p.drops("Move Domain name", "{\"zone\":\"c\",\"before\":\"\"}")
+    p.press("Add block")
+    p.settles()
+    p.press("Chart: Per stage Sales")
+    assert p.shows("A chart, as it stands in Figures")
+    p.press("Give it to everybody")
+    // What stood there before goes along, after what is to stand there.
+    let sent = p.sent[p.sent.len() - 1].split("\"from\":")[0].clone()
+    assert sent.contains("\"fields\":[\"city\",\"domain\"]") && !sent.contains("\"field\":\"city\"") && sent.contains("\"type\":\"chart\"")
+}
+
+test "what somebody does while it is being given is kept, and is still theirs alone" {
+    let p = a_page("")
+    begins_page(mut p)
+    lets_go(mut p, "Deals", "people")
+    p.press("Give it to everybody")
+    let sent = p.sent[p.sent.len() - 1].clone()
+    let (id, layout) = (sent.split("\"kind\":\"page\",\"id\":\"")[1].split("\"")[0].clone(), sent.split("\"layout\":")[1].split("}}]}")[0].clone())
+    p.has.insert("page", "[{\"id\":\"$id\",\"layout\":$layout}]")
+    p.press("Take People off the page")
+    p.becomes("page", "[{\"id\":\"$id\",\"layout\":$layout}]")
+    assert in_order(p, ["Deals", "People is off the page.", "Details", "Only you see it like this"]) && written_pages(p) == 1
+    p.press("Give it to everybody")
+    assert written_pages(p) == 2
+    // The second is refused while the first is still among what was done lately, and nothing of it is lost.
+    p.refuses("A colleague was first.", "moved")
+    p.settles()
+    assert in_order(p, ["Deals", "Details"]) && !p.shows("People 3") && p.shows("Add block") && p.shows("Give it to everybody")
+}
+
+test "a field that today's page has folded stays folded when another is moved" {
+    let s = sheet_of(std.json.decode<std.json.Value>("{\"tabs\":[{\"id\":\"h\",\"blocks\":[{\"id\":\"f\",\"type\":\"fields\",\"more\":[\"city\"]}]}]}")?) ?? fail std.NotFound {}
+    assert grouped(s) == ": name"
+    s.has_groups(["name", "city"], ["name", "city", "zone"], three())
+    assert grouped(s) == ": name" && s.layout().encode().contains("\"fields\":[\"name\",\"zone\"]") && s.layout().encode().contains("\"more\":[\"city\"]")
+}
+
+test "beside a list Ctrl Z is the arranging's too, wherever the keyboard is" {
+    let p = a_page("", "?view=all")
+    // The row of the list has a More of its own, before that of the record.
+    p.app.d.keep("arrange company", std.json.encode(Arranging { on: true, steps: [usual_page(p.app.v.kinds[0], p.app.v.kinds)] }))
+    p.waits(1)
+    p.press("Take Deals off the page")
+    let many = p.sent.len()
+    assert p.shows("Deals is off the page.")
+    p.hits("Mod+z")
+    assert !p.shows("is off the page") && p.sent.len() == many
+}
+
+test "who has applied for a job stands in the middle of its page, and is nothing to arrange at the side" {
+    let s = Open { sides: [Side { name: name.clone(), words: name.clone(), kind: kind.clone(), field: "opening", fields: [], order: "" } for (name, kind) in [("applications", "application"), ("people", "person")]] }
+    let job = scope.Kind { name: "opening", words: "Jobs", label: "name", may: [], fields: [] }
+    assert std.text.join(s.sheet().order(s.lists(job)), " ") == "people details"
+    assert std.text.join(s.sheet().order(s.lists(scope.Kind { name: "person", ..job })), " ") == "applications people details"
+}
