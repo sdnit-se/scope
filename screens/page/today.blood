@@ -21,6 +21,8 @@ pub enum TodaySaid {
     Review { pile: str },
     Filter { words: str },
     Mark { mark: scope.inbox.Mark, along: Option<scope.inbox.Along> },
+    Choose { submission: scope.Id, person: web.Link },
+    Introduce { key: str, ask: scope.customers.Introduction },
     Applicant { application: scope.Id, name: str, person: Option<web.Link> },
     Done { what: str },
     Refresh,
@@ -91,13 +93,24 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                 }
             },
             .Mark { mark, along } => { if at.open == mark.what { mark_inbox(mut d, mark, along) } },
+            .Choose { submission, person } => {
+                if at.open != "submission:$submission" || !(s.detail.by(submission) is .Some(r) && r.field("person") == "null") { return }
+                d.change([web.set("submission", submission, [web.put_link("person", person).from(Option<scope.Id>.None)])], t"Person chosen.")
+            },
+            .Introduce { key, ask } => {
+                if ask.submission is .Some(id) {
+                    if key != "$id" || at.open != "submission:$id" || !(s.detail.by(id) is .Some(r) && r.field("person") == "null") { return }
+                } else if !(s.team.messages.at(key) is .Some(m) && s.team.thread(at) == .Some(m.thread.id) && m.direction == "received") { return }
+                let steps: Vec<scope.Step> = [scope.Step { name: "person.introduce", input: std.json.encode(ask) }]
+                d.flights.push(web.Flight { id: "${d.fresh()}", steps: std.json.encode(steps), says: std.json.encode(t"Person created."), turn: d.turn })
+            },
             .Applicant { application, name, person } => {
                 if at.open != "application:$application" { return }
                 let .Some(r) = s.detail.by(application) else { return }
                 if r.field("person") != "null" || r.field("name") != std.json.encode(name) { return }
                 let who = scope.forms.applicant(name)
                 if who.email.is_empty() { return }
-                let (waiting, matches) = d.look<scope.Find, PeopleHere>("find", people_at(who.email))
+                let (waiting, matches) = d.look<scope.Find, PeopleHere>("find", scope.customers.with_address(who.email))
                 let .Some(found) = matches else { return }
                 if waiting { return }
                 if person is .Some(chosen) {
@@ -391,11 +404,6 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
 @derive(std.Json)
 struct PeopleHere { rows: Vec<web.Link> }
 
-fn people_at(email: str) -> scope.Find {
-    let either = [scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: email.clone() }) } for field in ["email", "more_emails"]]
-    scope.Find { kind: "person", fields: .Some(["name"]), fits: .Some(scope.Where { any: .Some(either) }), limit: .Some(2000) }
-}
-
 /// The words on the application say who had this address when the form came in. Ask again before offering a choice.
 fn choose_applicant(mut v: web.View, r: web.Record) {
     let id = scope.Id.parse(r.id) ?? return
@@ -407,7 +415,7 @@ fn choose_applicant(mut v: web.View, r: web.Record) {
     if !["name", "email", "more_emails"].all({ field => k.fields.any({ f => f.name == field }) }) { return }
     let make = k.may.contains("make")
     let change = v.kind("application") is .Some(app) && app.may.contains("change") && app.fields.any({ f => f.name == "person" && f.sets })
-    let matches = v.answer<scope.Find, PeopleHere>("find", people_at(who.email))
+    let matches = v.answer<scope.Find, PeopleHere>("find", scope.customers.with_address(who.email))
     if matches is .Sorry(why) { part.sorry(mut v, why); return }
     let .Here(found) = matches else { part.empty(mut v, t"Fetching ..."); return }
     let n = found.rows.len()
@@ -433,7 +441,8 @@ fn choose_applicant(mut v: web.View, r: web.Record) {
 }
 
 fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
-    if kind == "submission" { visitor_words(mut v, r) }
+    let writing = kind == "submission" && r.field("person") == "null" && v.kept("visitor ${r.id}", Option<Writer>.None).now.is_some()
+    if kind == "submission" { visitor_words(mut v, r, false, writing) }
     if kind == "application" && r.field("person") == "null" { choose_applicant(mut v, r) }
     for name in today_fields(kind) {
         if name == "name" {
@@ -449,7 +458,10 @@ fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
         if name == "body" {
             if (try std.json.decode<str>(raw)).ok() is .Some(body) { v.el("p", part.PROSE, []) { v => v.text(body) } }
         } else if name != "state" && (raw != "null" || name is "owner" | "due" | "review" | "closes" | "person") {
-            part.told(mut v, kind, name, r)
+            if kind == "submission" && name == "person" && raw == "null" {
+                from_website(mut v, r)
+                if writing { visitor_words(mut v, r, true) }
+            } else { part.told(mut v, kind, name, r) }
         }
     }
 }
