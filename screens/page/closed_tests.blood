@@ -95,3 +95,19 @@ test "what somebody may see is asked for, also where a page fills a column of th
         assert !pool.shows("You may not see") && pool.shows("Talent pool") && pool.sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("\"field\":\"pool\",\"is\":\"in\"") })
     }
 }
+
+test "an address that is no page says so and leads to the nearest one, and every kind of ours is known from it" {
+    provide { std.sys.Host } {
+        let all = web.served()?
+        for one in all { if one.kind.is_empty() { continue }; assert "${one.kind}: ${part.OWN_KINDS.split(" ").contains(one.kind)}" == "${one.kind}: true" }
+        let p = web.trial(all_lists(), "/deals", [], kinds: kinds_with(all))
+        assert p.shows("There is no page called deals.") && !p.shows("You may not see")
+        // Here the kinds are called by their permanent names.
+        p.press("Go to Deals")
+        assert p.address() == "/deal"
+        let far = web.trial(all_lists(), "/nothing-at-all", [], kinds: kinds_with(all))
+        assert far.shows("There is no page called nothing-at-all.") && far.shows("Go to Today")
+        // Of a kind that the company has made, whoever may not see it cannot know that it is one. It is no broken link.
+        assert web.trial(all_lists(), "/c_contract", [], kinds: kinds_with(all)).shows("You may not see this.")
+    }
+}
