@@ -16,7 +16,9 @@ pub fn merged(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> 
     let both: Vec<Option<u64>> = [Option<u64>.None for _ in mine]
     pairs(mut both, mine.len(), others.len(), { i, k =>
         let (a, b) = (was_mine[i], was_theirs[k])
-        if a is .Some(x) && b is .Some(y) { if x == y { 200 } else { 0 } } else if is_one_line(had, mine[i], others[k]) { 100 } else { 0 }
+        // An empty line is like any other, so many of those weigh less than one that is known.
+        let weighs: u64 = if has_letters(mine[i].is) && mine[i].runs.is_empty() { 1 } else { 100 }
+        if a is .Some(x) && b is .Some(y) { if x == y { weighs * 100 } else { 0 } } else if is_one_line(had, mine[i], others[k]) { weighs } else { 0 }
     })
     // Whoever put a line in put it in what the others know by the numbers of mine.
     let ids = named_after(mine, others, [if both[i].is_some() { both[i] } else if was_mine[i] is .Some(at) { in_theirs[at] } else { .None } for i in 0..mine.len()])
@@ -120,7 +122,7 @@ fn nearness(a: Line, b: Line) -> u64 {
     if has_letters(a.is) != has_letters(b.is) { return 0 }
     if !has_letters(a.is) { return if a.is == b.is && a.set == b.set { 100 } else { 0 } }
     let (one, two) = (text_of(a.runs), text_of(b.runs))
-    if one == two { return 100 }
+    if one == two { return if one.is_empty() { 1 } else { 100 } }
     if one.is_empty() || two.is_empty() { return 0 }
     let half = turned(one, two)
     let kept = (units(one) - (half.to - half.from)) * 100 / std.num.max(units(one), units(two))
