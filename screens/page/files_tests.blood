@@ -4,7 +4,7 @@ namespace page
 const FILE_ONE: str = "00000000-0000-4000-8000-0000000000f1"
 fn a_file(id: str, name: str, type: str, size: u64, more: str = "") -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"type\":\"$type\",\"size\":$size,\"made_at\":\"2026-12-14T10:00:00Z\",\"made_by\":{\"id\":\"$SARA\",\"name\":\"Sara Lind\"},\"on\":{\"id\":\"$C\",\"kind\":\"deal\",\"name\":\"New network\"}$more}" }
 fn list_of_files(address: str, rows: Vec<str>) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("files"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("files"), web.page<Any, ListAt, ListSaid>("*")])
     let kind = a_kind("file", "Files", "File", [field("name", "Name", "text"), field("on", "Is on", "any", ",\"sets\":false"), field("type", "What it is", "text", ",\"sets\":false"), field("size", "Size in bytes", "number", ",\"sets\":false"), field("picture", "Is the picture of its record", "flag", ",\"sets\":false"), field("made_at", "Creation date", "time", ",\"sets\":false"), field("made_by", "Created by", "link", ",\"sets\":false,\"links\":\"member\"")])
     // Each an hour before the one that it stands over.
     let all = [rows[i].replace("T10:", "T${20 - i}:") for i in 0..rows.len()]
@@ -39,7 +39,7 @@ test "which names say nothing" {
 }
 
 fn plain_list(address: str, kind: str, fields: Vec<str>, rows: str, wide: u64 = 1_440) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
     let deals = a_kind("deal", "Deals", "Deal", [field("name", "Name", "text")])
     web.trial(site, address, [(kind.clone(), rows.clone())], kinds: "[${a_kind(kind, "These", "This", fields, if kind is "note" | "task" { "title" } else { "name" })},$deals]", says: [("total", "{\"groups\":[{\"count\":1}],\"rests\":[\"$kind\"]}")], begins: web.Begins { wide })
 }
@@ -52,7 +52,7 @@ test "a list that no page was made for begins with what one comes for, the lates
     assert notes.sent.any({ q => q.contains("{\"field\":\"said\",\"is\":true}") })
     notes.press("All")
     notes.settles()
-    assert !notes.sent[notes.sent.len() - 1].contains("\"field\":\"said\"")
+    assert !notes.last().contains("\"field\":\"said\"")
     let tasks = plain_list("/task", "task", fields, "[{\"id\":\"$A\",\"title\":\"Later\",\"due\":\"2027-02-01T10:00:00Z\"},{\"id\":\"$B\",\"title\":\"Sooner\",\"due\":\"2027-01-02T10:00:00Z\"}]")
     assert in_order(tasks, ["To do", "Done", "All", "Sooner", "Later"]) && tasks.sent.any({ q => q.contains("{\"field\":\"state\",\"not\":[\"done\"]}") })
 }
