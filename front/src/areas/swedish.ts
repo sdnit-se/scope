@@ -21,3 +21,7 @@ export const words = Object.fromEntries(
     .flatMap((file) => Object.entries<string>(file))
     .map(([english, swedish]) => [generateMessageId(english), swedish]),
 );
+
+/** One of these words in Swedish, whatever language is shown. What has none stays as it is. */
+export const swedish = (english: string) =>
+  words[generateMessageId(english)] ?? english;
