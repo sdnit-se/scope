@@ -751,6 +751,9 @@ const line = async () => {
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await finds(first); await page.keyboard.press('Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/)
     is('Enter opens what was found', true); await page.waitForFunction((name) => document.querySelector('aside,section')!.parentElement!.innerText.includes(name), first); await value(page, 'City').waitFor()
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.locator('#offers [role=row][id]').filter({ hasText: 'Move to trash' }).first().waitFor(); is('what is open can be worked with at once', (await names()).some((one) => one.startsWith('Move to trash'))); await page.keyboard.press('Escape'); await gone(page, '#offers')
+    // A deal from here is offered once, and its box stays open.
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type('new deal'); await page.waitForTimeout(300); await page.keyboard.press('Enter'); await page.waitForTimeout(400)
+    is('a deal is begun with whom one stands on', await page.getByRole('textbox', { name: 'New deal' }).isVisible()); await page.keyboard.press('Escape'); await page.waitForTimeout(80); if (await page.$('#offers')) await page.keyboard.press('Escape'); await gone(page, '#offers')
     // Whoever writes a command of the screens before these and presses Enter, as they always have, makes nothing by it.
     const new_ones: string[] = [], hears = (one: { url(): string; postData(): string | null }) => { if (one.url().endsWith('/do') && one.postData()?.includes('"make":true')) new_ones.push(one.postData()!) }
     page.on('request', hears)
@@ -792,7 +795,7 @@ const trash = async () => {
   const page = await opens('/customers?view=all'), name = `Slängd ${Date.now()}`, row = page.locator('[role=row][tabindex]', { hasText: name })
   const opens_menu = async () => { await row.waitFor(); await row.click({ button: 'right', position: { x: 300, y: 18 } }) }, does = async (what: string) => { await opens_menu(); await page.getByRole('menuitem', { name: what }).click() }
   await tells(page, 'the trash', async () => {
-    await page.evaluate((name) => (globalThis as any).scope.does({ Make: { kind: 'company', name } }), name); await page.waitForURL(/customers\/[0-9a-f-]{36}/); await page.getByText(`${name} is there now.`).or(page.getByText('is there now.')).first().waitFor()
+    const said = await page.context().request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'company', id: crypto.randomUUID(), make: true, set: { name } }] } }] } }); if (!said.ok()) throw new Error(await said.text())
     await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await does('Move to trash'); await row.waitFor({ state: 'detached' }); await page.getByText('Moved to the trash.').waitFor()
     await page.goto(`${at}/trash`); await page.locator('main').getByRole('link', { name: /^Companies/ }).waitFor(); await reads(page, 'the trash')
     await page.locator('main').getByRole('link', { name: /^Companies/ }).click(); await row.waitFor(); is('what was thrown away lies there', true); await reads(page, 'a list of what lies there')
@@ -1134,6 +1137,32 @@ const figures = async () => {
     await change({ trash: true })
     await close(page.context())
   }
+}
+
+/** One of every kind that a role may make, through the form that its list has. What has no "New" needs a page of its own, or a program. */
+const makes = async () => {
+  const without = { seller: 'about hold note design draft section file mark unlike entry label view', recruiter: 'about hold design draft section file mark entry label view' }
+  await Promise.all((['seller', 'recruiter'] as const).map(async (as) => {
+    const mine = await colleague(browser, { as }), page = seen(await mine.newPage()), none: string[] = [], refused: string[] = []
+    page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000)
+    page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() >= 400) refused.push(`${(await one.text().catch(() => '')).slice(0, 160)}`) })
+    const said = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'kinds', with: {} }] } }), kinds = (await said.json()).answers[0].kinds as { name: string; may: string[] }[]
+    for (const { name, may } of kinds) if (may.includes('make')) await tells(page, `a new ${name}, as ${as}`, async () => {
+      await page.goto(`${at}/${{ company: 'customers', person: 'people', file: 'files' }[name] ?? name}?view=all`)
+      await page.locator('header').first().waitFor(); await page.waitForFunction(() => !document.querySelector('main')!.innerText.includes('Fetching'))
+      const button = page.locator('header').getByRole('button', { name: /^New / })
+      if (!(await button.count())) { none.push(name); return }
+      await button.first().click()
+      for (let n = 0; n < 6 && !/[0-9a-f-]{36}/.test(page.url()); n++) {
+        const box = page.locator('[popover]:popover-open'), finder = box.getByRole('combobox')
+        if (await finder.count()) await box.getByRole('option').nth(n).click(); else { await box.getByRole('textbox').first().fill(`Tried ${name} ${as}`); await page.keyboard.press('Enter') }
+        await page.waitForTimeout(500)
+      }
+      is(`a new ${name} opens, as ${as}`, /[0-9a-f-]{36}/.test(page.url()) && !(await page.locator('[popover]:popover-open').count()))
+    })
+    is(`only these have no "New" for a ${as} (${none.join(' ')})`, none.join(' ') === without[as]); is(`and none was refused for a ${as} (${refused.join(' | ')})`, refused.every((one) => one.includes('on that list already')))
+    await mine.close()
+  }))
 }
 
 /** Each role sees other kinds and other fields. Whatever a page asks for is something that whoever sits there may see, and every place that is offered opens. */
@@ -1585,6 +1614,7 @@ const named = Object.entries({
   narrow,
   rollout,
   roles,
+  makes,
   areas,
   ids,
   fallen,
