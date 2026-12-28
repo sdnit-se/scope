@@ -4,7 +4,8 @@ namespace part
 const BESIDE: web.Look = web.look("beside", [.Grow, .Row(.None), .Across(.Stretch), .Holds])
 pub const PANE: web.Look = web.look("pane", [.Grow, .Stack(.None)])
 pub const TOP: web.Look = web.look("top", [.Holds, .Row(.S4), .High(.Bar), .Pad(.None, .Line), .Keep])
-const TOP_NAME: web.Look = web.look("top-name", [.Type(.Read), .Weight(.Strong), .Keep])
+/// What a page is called, or what is open beside a list: in one size and at one height, wherever that is.
+pub const TOP_NAME: web.Look = web.look("top-name", [.Type(.Read), .Weight(.Strong), .Shrink, .Lines])
 /// Where there is no room for it, it is its sign alone, and lies over all of the head once somebody writes in it.
 pub const FINDS: web.Look = web.look("finds", [.Row(.None), .Grow, .AtLeast(.Column), .AtMost(.Name), .Narrow([.Keep, .AtMost(.Whole), .Pad(.None, .Line)]), .Is("alone", [.Keep, .AtLeast(.Field), .Wide(.Field), .Clips, .Within([.Over(.All), .AtMost(.Whole), .Wide(.Whole), .Pad(.None, .Line), .Back(.Sheet), .Above])]), .Is("on", [.Round(.Corner), .Ring(.ActInk), .Within([.Flat])])])
 /// How wide a list is, beside the pages and what is open.
@@ -178,11 +179,15 @@ pub fn site(a: web.Around, mut v: web.View) {
             notices(mut v, a.notices)
             paused(mut v)
             // Another page is another thing, with a place of its own that it was scrolled to.
-            v.el("div", PAGE, [.IsIf("report", a.page == "figures"), .Key(a.page.clone()), .Attr("data-page", a.page.clone())]) { v => if v.bars(if a.page == "*" { first_of(a) } else { kind_at(a.page) }) { shut(mut v, first_of(a)) } else { v.here() } }
+            v.el("div", PAGE, [.IsIf("report", a.page == "figures"), .Key(a.page.clone()), .Attr("data-page", a.page.clone())]) { v => if v.bars(kind_open(a)) { shut(mut v, first_of(a)) } else { v.here() } }
         }
         left_texts(mut v)
         v.over()
     }
+}
+/// What one has to see something of for the page that is open. The designer and the page of designs are each for two kinds.
+fn kind_open(a: web.Around) -> str {
+    if a.page == "*" { first_of(a) } else if a.page == "designer" && a.address.contains("what=design") { "design" } else if a.page == "designs" && a.address.contains("show=brand") { "brand" } else { kind_at(a.page) }
 }
 /// The name of the page, in the same words as the menu. Names and search terms
 /// from the records themselves stay out of the browser's history.
@@ -273,7 +278,7 @@ fn paused(mut v: web.View) {
     if v.kind("pause").is_none() { return }
     // Asked by the day, so that the question stays the same.
     let today = iso(v.tongue.today())
-    let .Some(all) = v.looks<scope.Find, Pauses>("find", scope.Find { kind: "pause", fields: .Some(["starts_at", "ends_at", "link"]), order: .Some(["starts_at"]), limit: .Some(3), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: today }) }) }).1 else { return }
+    let .Some(all) = v.looks<scope.Find, Pauses>("find", scope.Find { kind: "pause", fields: .Some(["starts_at", "ends_at", "link"]), order: .Some(["starts_at"]), limit: .Some(20), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: today }) }) }).1 else { return }
     for one in all.rows {
         let (.Some(from), .Some(to)) = (web.moment(web.or_empty(one.starts_at)), web.moment(web.or_empty(one.ends_at))) else { continue }
         let (seen, this): (web.Own<Vec<str>>, str) = (v.kept("pause", []), "${one.id} ${from.ms} ${to.ms}")

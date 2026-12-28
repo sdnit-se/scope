@@ -255,3 +255,14 @@ test "what has a stage that is not offered any more stays when another one is hi
     picks_there(mut p, "Old")
     assert p.address().contains(web.encoded("stage:qualification,meeting,won,null,old"))
 }
+
+test "a lane counts only what somebody has filtered by, also when either of two stages is enough" {
+    let either = "[{\"any\":[{\"field\":\"stage\",\"is\":\"qualification\"},{\"field\":\"stage\",\"is\":\"meeting\"}]}]"
+    let p = a_board("/deal?view=all&looks=board&only=${web.encoded(either)}")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"where\":${either[1..either.len() - 1]},\"by\":\"stage\"") })
+    // Which lanes show is still no part of that, or their counts would go away with one that is hidden.
+    let hidden = a_board("/deal?view=all&looks=board&by=${web.encoded("stage:meeting,null")}")
+    hidden.settles()
+    assert hidden.sent.any({ one => one.contains("{\"do\":\"total\",\"with\":{\"kind\":\"deal\",\"by\":\"stage\"") })
+}
