@@ -70,6 +70,8 @@ priv fn heeds(f: Follows, line: Done) -> bool { f.kinds.contains(line.kind) && (
 
 pub struct Book {
     priv page: Walk,
+    /// Search terms for kinds, and examples for data fields. Only given with a line the caller may see.
+    priv hints: Map<str, str> = Map.new(),
     /// The operation or the rule to run now, and the area that it stands in, which is the only one that speaks then.
     priv want: str,
     priv of: str,
@@ -241,6 +243,8 @@ pub fn Book.area(mut b: Book, name: str, says: (mut Book) -> () from {} fails E)
 // ── What is kept ──
 
 pub struct AKind {
+    /// What else someone might look for this kind by.
+    pub hint: str = "",
     /// What one of them is called, such as `Company`.
     pub single: str = "",
     /// The field that a record is called by.
@@ -268,6 +272,7 @@ pub fn Book.kind(mut b: Book, name: str, words: str, more: AKind = AKind {}) {
     b.kind = name.clone()
     b.adds = false
     if !(b.page is .List | .Names) { return }
+    if b.page is .List && !more.hint.is_empty() { b.hints.insert(name.clone(), more.hint.clone()) }
     b.shape.kinds.push(AKindHere { name: name.clone(), words: words.clone(), single: some_text(more.single), icon: some_text(more.icon), description: .None, opens: some_text(more.opens), label: more.label.clone(), found_when: more.found_when.clone(), mine: some_text(more.mine), seen_with: some_text(more.on), whose: some_text(more.whose), stays: some_text(more.stays) })
 }
 
@@ -330,6 +335,7 @@ priv fn shown_as(text: str) -> std.json.Value {
 /// A field, which becomes a column.
 pub fn Book.field(mut b: Book, name: str, words: str, holds: Holds, more: AField = AField {}) {
     if !(b.page is .List | .Names) { return }
+    if b.page is .List && holds is .Data && !more.says.is_empty() { b.hints.insert("${b.kind}.$name", more.says.clone()) }
     b.added.push(b.adds)
     b.shape.fields.push(AFieldHere {
         kind: b.kind.clone(), name: name.clone(), words: words.clone(), icon: .None, description: some_text(more.says), holds, links: some_text(more.to), choices: if more.choices.is_empty() { .None } else { .Some([Choice.of(one) for one in more.choices.split(", ")]) },
