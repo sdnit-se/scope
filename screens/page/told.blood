@@ -210,12 +210,12 @@ fn mail_with(mut v: web.View, s: Open, n: Note, read: part.Text, all: web.Own<bo
 fn who_had_it(n: Note, read: part.Text) -> str { std.text.join([one.clone() for one in [if read.from.is_empty() { web.or_empty(n.sender) } else { read.from.clone() }, read.to.clone(), read.copy.clone()] if !one.is_empty()], "\n") }
 const WHO_TO: web.Look = web.look("who-to", [.Ink(.Soft), .Lines])
 /// The line of one that is open. Its words are a text, which can be marked and copied, and the sign at the end shuts it.
-fn opened_told(mut v: web.View, id: str, of: part.Sign, called: str, is_new: bool, open: web.Own<bool>, state: web.Words) {
+fn opened_told(mut v: web.View, id: str, of: part.Sign, called: str, is_new: bool, shuts: web.Act, state: web.Words) {
     v.el("div", TOLD_OPEN, []) { v =>
         v.el("span", part.LEVEL, []) { v => part.sign(mut v, of) }
         v.el("p", TOLD_NAME, [.Is("open"), .IsIf("new", is_new)]) { v => v.text(called) }
         if !state.key.is_empty() { v.el("span", UNSENT_, [.Is("stuck")]) { v => v.say(state) } }
-        part.button(mut v, t"Show less", open.set(false).and(web.focus("row $id")), kind: .Bare, sign: .Up, alone: true, name: "less $id")
+        part.button(mut v, t"Show less", shuts.clone().and(web.focus("row $id")), kind: .Bare, sign: .Up, alone: true, name: "less $id")
     }
 }
 const TOLD_OPEN: web.Look = web.look("told-open", [.Row(.S4), .Keep, .Across(.Start), .Pad(.S3, .None), .Touch([.LowAtLeast(.Catch)])])
@@ -234,7 +234,8 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
     let mail = sort == "email"
     let open_first = unanswered
     v.el("article", TOLD, [.Name("note ${n.id}"), .Attr("tabindex", "-1"), .Key(if line.entry is .Some(_) { key_of_told(line) } else { "${n.id} new" })]) { v =>
-        let open = v.own("open", open_first)
+        let (own, led) = (v.own("open", open_first), s.led_to == .Some(n.id))
+        let open = web.Own { now: own.now || led, slot: own.slot }
         let read = if open.now { n.read(true) } else { s.text_of(n) }
         let (first, below) = if read.title.is_empty() { part.first_row(read.lines) } else { (read.title.clone(), read.lines.clone()) }
         let kind = if mail { t"Email" } else { match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" } }
@@ -242,7 +243,7 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
         let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
         let stuck = went is "unsure" | "not_sent"
         let what = "note ${n.id}"
-        if open.now { opened_told(mut v, "${n.id}", if mail { .Mail } else { sign_of_sort(sort) }, called, unanswered, open, if stuck || went == "sending" { how_it_went(went) } else { t"" }) } else { row_told(mut v, "row ${n.id}", open.set(true).and(web.focus("less ${n.id}")), .Some(false), v.open == what, kind, { v =>
+        if open.now { opened_told(mut v, "${n.id}", if mail { .Mail } else { sign_of_sort(sort) }, called, unanswered, open.set(false).and(if led { one(.LeadsTo(.None)) } else { web.nothing() }), if stuck || went == "sending" { how_it_went(went) } else { t"" }) } else { row_told(mut v, "row ${n.id}", open.set(true).and(web.focus("less ${n.id}")), .Some(false), v.open == what, kind, { v =>
             v.el("span", part.LEVEL, []) { v => part.sign(mut v, if mail { .Mail } else { sign_of_sort(sort) }) }
             v.el("span", TOLD_NAME, [.IsIf("new", unanswered)]) { v => v.text(called) }
             // You are nobody to be told of.
@@ -251,6 +252,8 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
             if went is "sending" | "unsure" | "not_sent" { v.el("span", UNSENT_, [.IsIf("stuck", stuck)]) { v => v.say(how_it_went(went)) } } else { when_told(mut v, line.at) }
         }) { v => does_told(mut v, w, n, mail, called) } }
         let all = v.own("all who had it", false)
+        // One goes through all the files of a record, also those that lie on a line that is shut.
+        for i in 0..s.enclosed.len() { if s.enclosed.row(i).on is .Some(on) && on.id == n.id { in_gallery(mut v, s.enclosed.row(i).id) } }
         if open.now { v.el("div", TOLD_TEXT, []) { v =>
             part.written_text(mut v, below)
             if !read.files.is_empty() { v.el("p", part.QUIET, []) { v => if read.box.contains("@") { v.say(t"${read.files}, still in ${read.box}") } else { v.say(t"${read.files}, not kept") } } }

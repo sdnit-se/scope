@@ -8,6 +8,8 @@ pub struct Open {
     log: LogDesk = LogDesk {},
     /// What was done here since it was opened, and the calls that said so, for whoever takes them back.
     ticked: Vec<Ticked> = [],
+    /// The note that somebody was led to, which stands open.
+    led_to: Option<scope.Id> = .None,
     /// What a model has prepared about it.
     short: Short = Short {},
     pub whole: web.Asked<web.Record> = web.Asked.none(),
@@ -76,6 +78,8 @@ pub enum OpenSaid {
     Mail(MailAction), Log(LogAction),
     /// What a model wrote of it is not so.
     IsWrong, Newer,
+    /// Leads to a note where it stands in the history, or leaves it.
+    LeadsTo(Option<scope.Id>),
     InStage { application: scope.Id, was: str, drop: str },
     /// `at` is when it was, as the server takes it, or nothing for now, and `with` whom it was with.
     Write { text: str, sort: str, at: str, with: Vec<web.Link> },
@@ -158,6 +162,7 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         .Mail(it) => s.mail.on(id, it, mut d),
         .Log(it) => s.log.on(id, it, mut d),
         .IsWrong => s.short.is_wrong(kind, id, mut d),
+        .LeadsTo(note) => s.led_to = note,
         .Newer => s.short.newer(),
         .Write { text, sort, at, with } => writes_down(mut d, id, text, sort, at, with),
         .Met { note, person, off } => d.change([if off is .Some(link) { web.trash("about", link) } else { web.make("about", d.fresh(), [web.put("item", note), web.put("target", person)]) }], t"Saved."),
