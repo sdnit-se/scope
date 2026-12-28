@@ -79,6 +79,14 @@ priv fn may(about: str) -> sql.Query {
     sql"${sql.frag(scope.audience.latest(about, "a.id"))} IS 'yes' AND NOT ${left_alone(sql"(lower(a.key))")}"
 }
 
+/// What a mailbox said last, whichever of its records that stands on, as for newsletters: a later yes counts too.
+priv fn last_word(keys: sql.Query, about: str) -> sql.Query {
+    sql"""
+    (SELECT c.said FROM address_all x JOIN consent_all c ON c.address = x.id WHERE lower(x.key) IN $keys
+      AND c.about = $about ORDER BY c.happened DESC, c.said LIMIT 1)
+    """
+}
+
 /// How it stands with mail from a colleague to one address: `yes`, `no`, `ask` when nobody has said anything, or
 /// nothing when it is not to be spoken of. `asked_at` is when they were last asked, without having answered.
 @derive(std.Json, scope.Row)
@@ -96,8 +104,7 @@ pub fn standing(email: str, about: scope.Id) -> Standing needs { scope.Records, 
     let left = left_alone(keys)
     let found: Vec<Standing> = scope.known_unseen(TOLD, sql"""
         SELECT CASE WHEN EXISTS (SELECT 1 FROM person_email e JOIN person p ON p.id = e.person WHERE e.hash IN $keys)
-          AND NOT $left THEN CASE WHEN EXISTS (SELECT 1 FROM address_all x WHERE lower(x.key) IN $keys
-            AND ${sql.frag(scope.audience.latest("personal", "x.id"))} IS 'no') THEN 'no' ELSE coalesce($last, 'ask') END
+          AND NOT $left THEN CASE WHEN ${last_word(keys, "personal")} IS 'no' THEN 'no' ELSE coalesce($last, 'ask') END
           END AS says, a.asked_at
         FROM (SELECT $chosen AS key) k LEFT JOIN address_all a ON lower(a.key) = k.key
         """)?
@@ -107,12 +114,10 @@ pub fn standing(email: str, about: scope.Id) -> Standing needs { scope.Records, 
 /// Those of these addresses that may be measured in what goes to many.
 pub fn agreed(addresses: Vec<scope.Id>, keys: Vec<Vec<str>>) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
     if !is_on()? { return [] }
-    let no = sql.frag(scope.audience.latest("measuring", "x.id"))
     let denied: Vec<scope.One> = if !keys.any({ both => both.len() > 1 }) { [] } else { scope.known(sql"""
         SELECT a.id FROM json_each(${std.json.encode(keys)}) k
           CROSS JOIN address_all a ON lower(a.key) IN (k.value ->> 0, k.value ->> 1)
-          WHERE EXISTS (SELECT 1 FROM address_all x WHERE lower(x.key) IN (k.value ->> 0, k.value ->> 1)
-            AND $no IS 'no')
+          WHERE ${last_word(sql"(k.value ->> 0, k.value ->> 1)", "measuring")} IS 'no'
         """)? }
     let asks = sql"""
         SELECT id FROM address_all a WHERE id IN ${scope.these(addresses)}

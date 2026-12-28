@@ -86,7 +86,7 @@ pub struct Happened {
 /// What it says once, when it begins.
 @derive(std.Json)
 pub struct Begins {
-    pub address: str = "/", pub mount: str = "", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub touch: bool = false, pub pdf: bool = false, pub wide: u64 = 1_440,
+    pub address: str = "/", pub mount: str = "", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub zone: str = "", pub touch: bool = false, pub pdf: bool = false, pub wide: u64 = 1_440,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
     /// The ids this tab was waiting for when it was reloaded.
     pub checking: Vec<str> = [],
@@ -156,7 +156,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.home = b.home.clone()
     a.v.programs = b.programs.clone()
     a.v.fits()
-    a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
+    a.v.tongue = Tongue { language: b.language, ahead: b.ahead, there: b.zone.clone(), other: lines_of(b.words) }
     a.d.dice = b.dice
     a.v.dice = Dice { one: b.dice.two, two: b.dice.one }
     if b.was.is_none() { a.checking = b.checking.clone() }
@@ -428,7 +428,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
 }
 priv fn App.follows(mut a: App, site: Site) {
     for one in std.mem.take(mut a.d.steps) { match one {
-        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(),
+        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(), .Copy(text) => a.out.push(.Copy { text: text.clone() }),
         .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
         // Whoever has gone on to something else is not taken from there.
         .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
@@ -510,34 +510,6 @@ priv fn App.hears_ends(mut a: App, site: Site) {
             a.steps(site, Act { steps: [.Say(next.what.clone())] })
         }
     }
-}
-
-/// Before member keys, only the owner used these screens. Remove after
-/// the owner's browsers have each opened a release with this migration.
-/// Only the draft shapes shipped before the change are eligible.
-priv fn App.claim_drafts(mut a: App, me: scope.Id) {
-    let mark = "drafts claimed"
-    let slot = mixed(7, mark)
-    if a.v.slots.contains(slot) { return }
-    let old: Vec<str> = []
-    a.v.slots.for_each({ _, s =>
-        let parts = s.kept.split(" ")
-        if parts.len() == 2 && parts[0] is "note" | "day" && (try scope.Id.parse(parts[1])).ok().is_some()
-            || parts.len() == 3 && parts[0] is "dashboard" | "chart"
-            || parts.len() == 4 && s.kept.starts_with("before chart ") {
-            old.push(s.kept.clone())
-        }
-    })
-    for name in old {
-        let before = mixed(7, name)
-        let key = "$name $me"
-        let after = mixed(7, key)
-        if a.v.slots.contains(after) { continue }
-        let .Some(s) = a.v.slots.remove(before) else { continue }
-        a.keeps(after, Slot.read(key, s.value))
-        a.out.push(.Keep { name: name.clone(), value: "", checking: "" })
-    }
-    a.keeps(slot, Slot { kept: mark, value: "true" })
 }
 
 /// Recover a receipt after the same colleague signs back in. Another tab
@@ -629,7 +601,6 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     if !a.d.ended { a.comes_back(); a.knows() }
     if a.d.ended { a.forgets(site) }
     if a.d.member is .Some(me) && !a.d.ended {
-        a.claim_drafts(me)
         if !a.checking.is_empty() { a.check_receipts(me) }
         if !a.d.kept("import").is_empty() {
             if (try std.json.decode<Counted>(a.d.kept("import"))).ok() is .Some(count) {
@@ -642,6 +613,8 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     }
     let (asks, view, address) = (site.pages[a.page].asks, site.pages[a.page].view, site.pages[a.page].address)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+    let stands = address(site.pages[a.page].name, a.at).clone()
+    a.d.is_at(stands.split("?")[0])
     if a.behind is .Some(b) && a.d.importing is .Some(it) && it.busy {
         let more = site.pages[b.page].asks
         more(b.state, b.at, mut a.d)
