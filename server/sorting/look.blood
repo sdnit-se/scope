@@ -133,7 +133,11 @@ priv fn bench(way: scope.gmail.Way, labels: Vec<Label>) -> Bench needs { scope.R
 
 /// Mail that has been read, with what its senders are, one for each, and what a preview has found already.
 @derive(std.Json)
-priv struct Judging { bench: Bench, mails: Vec<Envelope>, senders: Vec<str>, picks: Vec<Pick> = [], unread: u64 = 0 }
+priv struct Judging {
+    bench: Bench, mails: Vec<Envelope>, senders: Vec<str>, picks: Vec<Pick> = [], unread: u64 = 0,
+    /// Somebody looks at it, and may make a rule for its sender before they sort it.
+    looks: bool = false,
+}
 
 /// Mail that was judged, how many of those asked for could not be, and how many of these the model does not take.
 @derive(std.Json)
@@ -196,20 +200,20 @@ priv fn judged(one: Judging) -> Judged needs { scope.Outside, scope.Vault } fail
             Evidence { mail: one.mails[i].clone(), sender: one.senders[i].clone(), seen: seen.clone(), scores }
         )
     }
-    out.mails = scored(one.bench, written_to(one.bench, out.mails)?)?
+    out.mails = scored(one.bench, written_to(one.bench, out.mails, one.looks)?)?
     out
 }
 
 /// Mail from somebody whom the reader has written to never leaves by itself. Only Gmail knows that, so it is asked
 /// about those that would.
-priv fn written_to(bench: Bench, mails: Vec<Evidence>) -> Vec<Evidence>
+priv fn written_to(bench: Bench, mails: Vec<Evidence>, looks: bool) -> Vec<Evidence>
     needs { scope.Outside, scope.Vault } fails { scope.Refusal }
 {
     // Any label may be made to let mail leave, so this asks as if all did.
     let all_leave = [Label { key: key.clone(), name: key.clone(), on: true, leaves: true } for key in BUILT_IN]
     let doubtful = mails.filter { one =>
         !one.mail.says.bulk() && one.sender == "unknown" && !one.mail.from.address.is_empty()
-            && (decide(all_leave, one).leaves || decide(bench.labels, one).leaves)
+            && (decide(all_leave, one).leaves || decide(bench.labels, one).leaves || looks && decide(ruled(one), one).leaves)
     }
     if doubtful.is_empty() { return mails.clone() }
     let (gmail, out) = (scope.gmail.opened(bench.way)?, mails.clone())
@@ -223,6 +227,12 @@ priv fn written_to(bench: Bench, mails: Vec<Evidence>) -> Vec<Evidence>
         for one in mut out { if scope.same_mail(one.mail.from.address, address) { one.sender = "correspondent" } }
     }
     out
+}
+
+/// A label that lets all mail from this sender leave.
+priv fn ruled(one: Evidence) -> Vec<Label> {
+    let rule = Rule { field: "from", contains: one.mail.from.address.clone(), careful: .Some(true) }
+    [Label { key: BUILT_IN[0].clone(), name: "", on: true, leaves: true, rules: [rule] }]
 }
 
 /// Asks how well the mails fit what the reader has written of labels, where that has not been asked and no rule has
@@ -376,7 +386,7 @@ priv fn with_senders(one: Looking, found: Heads) -> scope.Then<Judging, Previewe
 {
     if found.mails.is_empty() { return .End(Previewed { mails: [], unread: found.unread }) }
     let of = senders(one.member, found.mails)?
-    .Out(Judging { bench: one.bench.clone(), mails: found.mails.clone(), senders: of, unread: found.unread })
+    .Out(Judging { bench: one.bench.clone(), mails: found.mails.clone(), senders: of, unread: found.unread, looks: true })
 }
 
 priv fn as_judged(one: Judging, found: Judged) -> Previewed {
