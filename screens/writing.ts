@@ -194,7 +194,7 @@ const saves = async () => {
   const stands = (page: Page, wants: string[]) => page.waitForFunction((wants) => JSON.stringify([...document.querySelectorAll('[contenteditable=true] [data-line]')].map((one) => one.textContent)) === wants, JSON.stringify(wants)).then(() => true, async () => JSON.stringify(await plainly(page)))
   const saved = (page: Page, timeout = 15_000) => page.getByText('Saved', { exact: true }).waitFor({ timeout })
   await text(page).click(); await keys.type('Price > 900 & more'); await keys.press('Enter'); await keys.type('two'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
-  await page.waitForTimeout(400); await page.locator('article', { hasText: 'Price' }).first().getByRole('link', { name: 'Note', exact: true }).click(); await mine(page).waitFor()
+  await page.waitForTimeout(400); await page.locator('article', { hasText: 'Price' }).first().getByRole('button', { name: /^More for/ }).click(); await page.getByRole('menuitem', { name: 'Open', exact: true }).click(); await mine(page).waitFor()
   const there = page.url()
   await tells('a text that saves itself', async () => {
     is('it stands there as it was typed', await plainly(page), ['Price > 900 & more', 'two'])
@@ -222,7 +222,7 @@ const saves = async () => {
     await page.evaluate(() => (document.activeElement as HTMLElement).blur()); const box = mine(page).getByRole('checkbox'); await page.waitForTimeout(1_200)
     await box.click(); is('a press ticks it', await box.getAttribute('aria-checked'), 'true'); await keys.press('ControlOrMeta+z')
     await page.waitForFunction(() => document.querySelector('[contenteditable=true] [role=checkbox]')?.getAttribute('aria-checked') === 'false').then(() => { good++ }, () => bad.push('Ctrl Z at once takes a tick back: it stays'))
-    await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 7; i++) await keys.press('Backspace'); await stands(page, ['Price > 900 & more', 'two three four']); await saved(page)
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 6; i++) await keys.press('Backspace'); await stands(page, ['Price > 900 & more', 'two three four']); await saved(page)
   })
   await tells('in two windows', async () => {
     const other = await page.context().newPage(); await other.goto(there); await mine(other).waitFor()
