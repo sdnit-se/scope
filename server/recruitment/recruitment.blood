@@ -502,16 +502,20 @@ pub struct Answered {
     pub said: std.json.Value,
     /// What the website put there for itself, by name only.
     pub withheld: Vec<str>,
+    /// How it stands with the answer that they got at once, when their form gives one, or why none went.
+    @std.Json(omit_empty) pub answer_state: Option<str> = .None,
+    @std.Json(omit_empty) pub unanswered: Option<str> = .None,
 }
 
 @derive(std.Json, scope.Row)
-priv struct Came { received: str, form: Option<str>, body: std.json.Value }
+priv struct Came { received: str, form: Option<str>, body: std.json.Value, answer_state: Option<str>, unanswered: Option<str> }
 
 priv fn answers(ask: ThisCase) -> Answers needs { scope.Records } fails { scope.Refusal } {
     // What somebody wrote is theirs to be told also when their application is in the trash.
     if (try let_in(ask.application)).is_err() { let_in(ask.application, true)? }
     let found: Option<Came> = scope.known_one(sql"""
-        SELECT s.received, (SELECT name FROM record WHERE id = s.form) AS form, w.body
+        SELECT s.received, (SELECT name FROM record WHERE id = s.form) AS form, w.body, s.unanswered,
+          (SELECT ${sql.frag(scope.letters.STATE)} FROM letter_all t WHERE t.id = s.answer) AS answer_state
         FROM submission_all s JOIN submission_said w ON w.id = s.id
         WHERE s.application = ${ask.application} ORDER BY s.received LIMIT 1
         """)?
@@ -520,9 +524,11 @@ priv fn answers(ask: ThisCase) -> Answers needs { scope.Records } fails { scope.
         let (said, withheld) = scope.intake.filled_in(one.body)
         let url = scope.text_of(one.body.get("pageUrl") ?? .Null)
         let page: Option<str> = if url.is_empty() { .None } else { .Some(url.split("?")[0].clone()) }
-        answers = .Some(Answered { received: one.received.clone(), form: one.form.clone(), page, said, withheld })
+        answers = .Some(Answered { received: one.received.clone(), form: one.form.clone(), page, said, withheld, answer_state: one.answer_state.clone(), unanswered: one.unanswered.clone() })
     }
-    Answers { answers, rests: ["application", "submission"] }
+    let rests: Vec<str> = ["application", "submission"]
+    if answers is .Some(it) && it.answer_state.is_some() { rests.push("letter") }
+    Answers { answers, rests }
 }
 
 @derive(std.Json, scope.Ts)

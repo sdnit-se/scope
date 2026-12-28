@@ -15,6 +15,14 @@ priv fn answering_website(sort: str = "contact") -> (Actor, Id, Id) needs { Db, 
 /// The letters that have gone to somebody outside.
 priv fn gone_to(address: str) -> Vec<str> needs { Posted } { [one.clone() for one in Posted.posted() if one.starts_with("mail to") && one.split(":")[0].contains(address)] }
 
+/// All that a letter says in plain words, which is packed on its way.
+priv fn words_in(raw: str) -> str {
+    let parts = raw.split("Content-Type: text/plain")
+    if parts.len() < 2 { return "" }
+    let packed = parts[1].split("base64\n\n")[1].split("\n--")[0].replace("\n", "")
+    std.text.from_utf8_lossy(std.enc.base64_decode_vec(packed, .Standard) ?? [])
+}
+
 priv fn of_submission(by: Actor, id: str, path: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
     let fields = "[\"answer_state\",\"unanswered\",\"thread\",\"state\"]"
     finds(by, "submission", "{\"fields\":$fields,\"where\":{\"field\":\"id\",\"is\":\"${form_id(id)?}\"}}", "rows.0.$path")?
@@ -32,9 +40,9 @@ test "a form answers at once when somebody has turned that on, and what a collea
             form_sent("visit-0002", "site:contact", r#"{"email":"kim@kund.test","firstname":"Kim","lastname":"Lund","message":"Is the boat ready?\nIt is blue.","boat":"Anna"}"#)?
             let sent = gone_to("kim@kund.test")
             assert sent.len() == 1
-            for has in ["info@boats.test", "Subject: We have your letter", "Auto-Submitted: auto-replied", "X-Auto-Response-Suppress: All", "Hi Kim,"] { std.test.assert_msg(sent[0].contains(has), "$has in ${sent[0]}") }
+            for has in ["info@boats.test", "Subject: We have your letter", "Auto-Submitted: auto-replied", "X-Auto-Response-Suppress: All"] { std.test.assert_msg(sent[0].contains(has), "$has in ${sent[0]}") }
             // Nothing of theirs goes back in it, nobody is counted, and there is no list to leave.
-            for lacks in ["blue", "List-Unsubscribe", "unsubscribe", "<img", "lang=\"sv\""] { std.test.assert_msg(!sent[0].lower().contains(lacks.lower()), lacks) }
+            assert words_in(sent[0]) == "Hi Kim,\r\n\r\nWe answer within two days.\r\n\r\nBoats" && !sent[0].lower().contains("unsubscribe") && !sent[0].contains("image/")
             let thread = uuid(of_submission(sven, "visit-0002", "thread.id")?)?
             assert of_submission(sven, "visit-0002", "answer_state")? == "sent" && of_submission(sven, "visit-0002", "state")? == "open"
             // It is no answer of anybody's, so the customer waits for one.
@@ -84,7 +92,7 @@ test "nobody gets two in a day, nor one for what is junk, came long ago, or wher
             std.test.assert_msg(gone_to("kund.test").len() == 1, "${std.text.join([one[..std.num.min(one.len(), 200)].clone() for one in Posted.posted()], "\n")} ${Db.ask(sql"SELECT group_concat(concat_ws(' ', does, due, tries, trouble), ';') FROM job")?}")
             std.test.assert_msg(of_submission(sven, "visit-0002", "unanswered")? == "They have had an answer like this within a day.", of_submission(sven, "visit-0002", "unanswered")?)
             assert of_submission(sven, "visit-0002", "unanswered")? == "They have had an answer like this within a day."
-                && of_submission(sven, "visit-0002", "state")? == "open" && gone_to("kund.test")[0].contains("Hi there,")
+                && of_submission(sven, "visit-0002", "state")? == "open" && words_in(gone_to("kund.test")[0]).starts_with("Hi there,")
             // Sorting it once more sends nothing, and nor does the same form that the website sends again.
             wrote(sven, [Change.to("submission", form_id("visit-0001")?, [to("state", "new")])])?
             let _ = worked_off()?
@@ -141,8 +149,10 @@ test "an applicant is answered when the form says so, and nobody who sells hears
             form_sent("visit-0001", "site:contact", r#"{"email":"asa@fjall.test","name":"Åsa Fjäll","message":"I want to work with you."}"#)?
             std.test.assert_msg(gone_to("asa@fjall.test").len() == 1, "${Db.ask(sql"SELECT group_concat(concat_ws(' ', does, due, tries, trouble), ';') FROM job")?} ${Db.ask(sql"SELECT group_concat(concat_ws(' ', state, unanswered), ';') FROM submission")?}")
             assert count(sql"SELECT 1 FROM application")? == "1" && count(sql"SELECT 1 FROM thread")? == "0"
-                && !std.json.encode(tried(sven, "find", asking("submission", "{}"))?).contains("Fjäll")
+                && !std.json.encode(tried(sven, "find", asking("submission", "{}"))?).contains("I want to work")
             assert finds(hired("Rut", ["recruiter"])?, "submission", r#"{"fields":["answer_state"]}"#, "rows.0.answer_state")? == "sent"
+            let told = tried(hired("Rakel", ["recruiter"])?, "application.answers", scope.recruitment.ThisCase { application: the_only("application")? })?
+            assert at(told, "answers.answer_state") == "sent"
         }
     }
 }
