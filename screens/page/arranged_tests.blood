@@ -104,9 +104,9 @@ test "a field goes from group to group, is folded and comes back, and stands onc
     s.folds(["owner"])
     assert grouped(s) == "Avtal: customer,city,domain | : zone" && s.layout().encode().contains("\"more\":[\"owner\"]") && s.layout().encode().contains("\"folded\":true")
     s.new_group("Var de är")
-    s.moves_group("fields 2", "fields 0")
+    assert s.moves_group("fields 2", "fields 0") == "fields 0"
     assert grouped(s) == "Var de är:  | Avtal: customer,city,domain | : zone"
-    s.moves_group("fields 0", "")
+    assert s.moves_group("fields 0", "") == "fields 2"
     assert grouped(s) == "Avtal: customer,city,domain | : zone | Var de är: "
     s.drops_group("fields 0")
     assert grouped(s) == ": zone | Var de är: " && s.layout().encode().contains("\"more\":[\"owner\",\"customer\",\"city\",\"domain\"]")
@@ -114,12 +114,11 @@ test "a field goes from group to group, is folded and comes back, and stands onc
 
 test "a group goes to another block of today's page too, before the one that it was let go on" {
     let s = sheet_of(std.json.decode<std.json.Value>("{\"tabs\":[{\"id\":\"h\",\"blocks\":[{\"id\":\"a\",\"type\":\"fields\",\"groups\":[{\"title\":\"One\",\"fields\":[\"x\"]},{\"title\":\"Two\",\"fields\":[\"y\"],\"folded\":true}]},{\"id\":\"b\",\"type\":\"fields\",\"groups\":[{\"title\":\"Three\",\"fields\":[\"z\"]}]},{\"id\":\"w\",\"type\":\"field\",\"field\":\"w\"}]}]}")?) ?? fail std.NotFound {}
-    s.moves_group("a 1", "b 0")
+    assert s.moves_group("a 1", "b 0") == "b 0"
     assert grouped(s) == "One: x | Two: y | Three: z | : w" && s.layout().encode().contains("\"id\":\"b\",\"type\":\"fields\",\"groups\":[{\"title\":\"Two\",\"fields\":[\"y\"],\"folded\":true},")
-    s.moves_group("b 1", "a 0")
+    assert s.moves_group("b 1", "a 0") == "a 0"
     assert grouped(s) == "Three: z | One: x | Two: y | : w"
-    s.moves_group("a 0", "w")
-    s.moves_group("a 0", "a 0")
+    assert s.moves_group("a 0", "w") == "a 0" && s.moves_group("a 0", "a 0") == "a 0"
     assert grouped(s) == "Three: z | One: x | Two: y | : w"
 }
 
@@ -162,7 +161,7 @@ test "what is arranged is seen by oneself alone, and nothing is written before i
     begins_page(mut p)
     assert in_order(p, ["People", "Nora Nykund, Bo Alm and 1 more", "Deals", "Cameras", "Details", "Add block", "The page of all companies", "Only you see it like this, until you give it to everybody, in today's Scope too", "Undo", "As it was", "Give it to everybody"])
     lets_go(mut p, "Deals", "people")
-    assert in_order(p, ["Deals", "People", "Details"]) && written_pages(p) == 0
+    assert in_order(p, ["Deals", "People", "Details"]) && written_pages(p) == 0 && p.focus == "grip deal_list"
     p.press("Take People off the page")
     assert in_order(p, ["Deals", "People is off the page. Nothing is lost: it is still on the record, and can be added again.", "Undo", "Details"])
     p.press("Undo")
@@ -226,6 +225,7 @@ test "fields go between groups, are folded and come back, and a group has a name
     p.press("Take City off the page")
     assert !p.shows("City Luleå") || in_order(p, ["Details", "Domain name", "Last in touch"])
     p.drops("Move Domain name", "{\"zone\":\"f 1\",\"before\":\"last_said\"}")
+    assert p.focus == "grip field domain"
     assert in_order(p, ["Details", "Domain name", "Last in touch"])
     p.press("Give it to everybody")
     assert p.sent[p.sent.len() - 1].contains("\"groups\":[{\"title\":\"Avtal\",\"fields\":[]},{\"title\":\"Kontakt\",\"fields\":[\"domain\",\"last_said\"]}]") && p.sent[p.sent.len() - 1].contains("\"more\":[\"city\"]")

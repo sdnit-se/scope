@@ -109,7 +109,8 @@ fn Open.arrange(mut s: Open, kind: str, what: Arranges, mut d: web.Data) {
             let (before, gone): (str, Option<Gone>) = (sheet.layout().encode(), .None)
             match what {
                 .Scopes => { if sheet_of(usual_page(k, kinds)) is .Some(it) { sheet = it } },
-                .Move { name, before: to } => sheet.moves(name, to, lists),
+                // The keyboard stays with what was moved, so that the next arrow moves it on.
+                .Move { name, before: to } => { sheet.moves(name, to, lists); d.focus("grip $name") },
                 .Drop { name, words } => {
                     let order = sheet.order(lists)
                     let at = order.find_index({ one => one == name }) ?? return
@@ -128,13 +129,14 @@ fn Open.arrange(mut s: Open, kind: str, what: Arranges, mut d: web.Data) {
                     if zone == sheet.alone(name) && !zone.is_empty() { return }
                     if !zone.contains(" ") { for g in sheet.groups(usual, lists) { if !zone.contains(" ") && g.key.contains(" ") { zone = g.key.clone() } } }
                     sheet.puts_field(name, zone, to.before)
+                    d.focus("grip field $name")
                 },
                 .Fold { name, words } => { gone = .Some(Gone { words: words.clone(), before: DETAILS, how: .Folded }); sheet.has_groups(usual, every, lists); sheet.folds([name.clone()]) },
                 .Unfold { name, key } => { sheet.has_groups(usual, every, lists); sheet.puts_field(name, if key.is_empty() { sheet.groups(usual, lists)[0].key.clone() } else { key.clone() }, "") },
                 .Title { key, title } => { sheet.has_groups(usual, every, lists); sheet.in_group(key) { all, n => all[n].insert("title", as_value(title.trim())) } },
                 .NewGroup => { sheet.has_groups(usual, every, lists); sheet.new_group("") },
                 .DropGroup { key, words } => { gone = .Some(Gone { words: words.clone(), before: DETAILS, how: .Folded }); sheet.has_groups(usual, every, lists); sheet.drops_group(key) },
-                .MoveGroup { key, before: to } => { sheet.has_groups(usual, every, lists); sheet.moves_group(key, to) },
+                .MoveGroup { key, before: to } => { sheet.has_groups(usual, every, lists); d.focus("grip group ${sheet.moves_group(key, to)}") },
                 _ => (),
             }
             let next = sheet.layout()
@@ -230,7 +232,7 @@ fn holds_here(mut v: web.View, side: Side) {
 /// What is written in a text or an address is written where it stands. A chart and a list are what they are in Figures and among the lists.
 fn own_said(mut v: web.View, k: scope.Kind, name: str, p: Piece) {
     let what = p.text("type")
-    if what is "chart" | "table" { v.el("div", STANDS_SAYS, []) { v => v.say(if what == "chart" { t"A chart, as it stands in Figures" } else { t"A list that is kept" }) }; return }
+    if what is "chart" | "table" { v.el("div", STANDS_SAYS, []) { v => v.say(if what == "chart" { t"A chart, as it stands in Figures" } else { t"A shared list. Today's Scope shows none on a record" }) }; return }
     let was = if what == "text" { prose.words(p.document().lines) } else { p.text("address") }
     if what == "text" && !is_plain(p) { v.el("div", STANDS_OWN, []) { v => part.block_text(mut v, p.value("body")) }; return }
     // It lies in the browser from the first letter, and is a step once somebody is done with it. One that was left there when the page went has the keyboard again, so that it is a step before anything else is.

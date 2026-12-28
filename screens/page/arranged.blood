@@ -245,25 +245,28 @@ fn Sheet.drops_group(mut s: Sheet, key: str) {
     }
     s.folds([one.clone() for one in fields if !folded.contains(one)])
 }
-/// Before another group, also where that is in another block of today's page, or last in its own.
-fn Sheet.moves_group(mut s: Sheet, key: str, before: str) {
-    if key == before { return }
-    let (from, to) = (std.text.rsplit_once(key, " ") catch { NotFound => return }, (try std.text.rsplit_once(before, " ")).ok())
+/// Before another group, also where that is in another block of today's page, or last in its own. Gives the key that it has from then on.
+fn Sheet.moves_group(mut s: Sheet, key: str, before: str) -> str {
+    if key == before { return key.clone() }
+    let (from, to) = (std.text.rsplit_once(key, " ") catch { NotFound => return key.clone() }, (try std.text.rsplit_once(before, " ")).ok())
     // A field that today's page has by itself is no group, and nothing goes before it.
-    if to.is_none() && !before.is_empty() { return }
+    if to.is_none() && !before.is_empty() { return key.clone() }
     let group: Option<Map<str, std.json.Value>> = .None
     s.in_group(key) { all, n => group = .Some(all[n].clone()); let _ = all.try_remove(n) }
-    let .Some(one) = group else { return }
+    let .Some(one) = group else { return key.clone() }
     let (id, at): (str, u64) = if to is .Some(two) {
         let m = std.num.parse_u64(two.after) ?? 0
         (two.before.clone(), if two.before == from.before && m > (std.num.parse_u64(from.after) ?? 0) { m - 1 } else { m })
     } else { (from.before.clone(), std.u64.MAX) }
+    let last: u64 = 0
     for tab in mut s.tabs { for p in mut tab { if p.id == id && p.groups() is .Some(all) {
         let out: Vec<Map<str, std.json.Value>> = []
         for i in 0..all.len() { if i == at { out.push(one.clone()) }; out.push(all[i].clone()) }
         if at >= all.len() { out.push(one.clone()) }
+        last = all.len()
         p.set("groups", out)
     } } }
+    "$id ${std.num.min(at, last)}"
 }
 
 /// The fields that today's page shows where nobody has made groups: all but those of every record, those over the page, those for the program, and those that are a part of another.
