@@ -17,6 +17,8 @@ checks = [
 def reached(paths):
     """Cloud always makes the release. A rename comes through as removal and addition.
 
+    >>> reached(["screens/hand/company.json"]) == {"screens", "server", "cloud"}
+    True
     >>> reached(["screens/page/list.blood"]) == {"screens", "cloud"}
     True
     >>> reached(["screens/part/written.json", "screens/part/new.json"]) == {"screens", "front", "cloud"}
@@ -37,6 +39,8 @@ def reached(paths):
         if path.startswith("front/") or path == "screens/part/written.json":
             # The editor checks written.json. The new screens read menu labels from front and use its TypeScript.
             parts.update(("front", "screens"))
+        elif path == "screens/hand/company.json":
+            parts.update(("screens", "server"))
         elif path.startswith("screens/"):
             parts.add("screens")
         elif path.startswith("server/client/") and not path.endswith((".blood", "/rights.txt")):
