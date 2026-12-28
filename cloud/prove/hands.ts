@@ -27,6 +27,21 @@ try {
   const clock = Date.now
   try { Date.now = () => clock() + 7 * 86_400_000; is("somebody whose clock is wrong is told so, and comes in", (await hand(["key"])).status === 200 && (await hand(["key"])).status === 200) } finally { Date.now = clock }
   is("and with the right one again", (await hand(["key"])).status === 200)
+  const twice = JSON.stringify({ words: ["emptied"], object: "put-back-twice" }), empties = makes(undefined, twice), emptied = () => with_mark("", empties, { method: "POST", body: twice })
+  is("what empties an object does not forget that it was asked", (await emptied()).status === 204 && (await emptied()).status === 403)
+  is("a mark has four parts, and its time is written in one way", (await hand(["key"], `${makes()}.more`)).status === 403 && (await hand(["key"], makes().replace(/^/, "+"))).status === 403)
+  const time_of = async (mark: string) => (await hand(["key"], mark)).headers.get("x-hands-now")
+  is("only who has the word is told the time", !(await time_of("x".repeat(64))) && !(await time_of(makes().replace(/.$/, "x"))) && /^\d{13}\.[0-9a-f]{64}$/.test((await time_of(makes(Date.now() - 60_000))) ?? ""))
+
+  const heard: string[] = [], tomorrow = Date.now() + 86_400_000, lies: Record<string, string>[] = [{ "x-hands-now": `${tomorrow}` }, { "x-hands-now": `${tomorrow}.${"0".repeat(64)}` }, { "x-hands-now": (await time_of(makes(Date.now() - 60_000)))! }, { "x-hands-now": "NaN" }, {}]
+  const between = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => { heard.push(request.headers.get("x-hands") ?? ""); return Response.json({ sentence: "That is not the word that Scope was put here with." }, { status: 403, headers: lies[heard.length - 1] }) } })
+  for (const _ of lies) await asks_by_hand(`http://127.0.0.1:${between.port}/hands`, WORD, { method: "POST", body: said_by_hand(["key"]) })
+  const by_themselves = heard.splice(0)
+  process.env.SCOPE_DOOR_BEFORE = "1"
+  try { await asks_by_hand(`http://127.0.0.1:${between.port}/hands`, WORD) } finally { delete process.env.SCOPE_DOOR_BEFORE; between.stop(true) }
+  is("a door from before is met by whoever says so", heard.length === 2 && heard[1] === createHmac("sha256", WORD).update("scope: hands").digest("hex"))
+  is("nobody in between gets a mark for another day, or the one from before", by_themselves.length === lies.length && by_themselves.every((one) => one.split(".").length === 4 && Math.abs(Number(one.split(".")[0]) - Date.now()) < 40_000), by_themselves)
+  is("and the next one at the door comes in", (await hand(["key"])).status === 200)
   const sheet = new URL(`${at}/hands/COPIES/db/two/00001`)
   await with_mark("/COPIES/db/two/00001", makes(undefined, "a page", "PUT", sheet), { method: "PUT", body: "others" })
   is("other bytes than those that were signed are not kept", (await asks_by_hand(`${sheet}`, WORD)).status === 404)

@@ -145,9 +145,8 @@ const same = (given, ours) => {
 }
 
 /** What only somebody can know who has the word that Scope was put here with. The word itself never travels. */
-const signs = (env, what, given) => {
-  return !!given && same(given, createHmac("sha256", env.SCOPE_SECRET).update(`scope: ${what}`).digest("hex"))
-}
+const signs = (env, what, given) => !!given && same(given, marked(env, what))
+const marked = (env, what) => createHmac("sha256", env.SCOPE_SECRET).update(`scope: ${what}`).digest("hex")
 
 /**
  * Where somebody asks from. While another server of ours stands before this one, all of them come from there, and it says in `x-forwarded-for` who it was, last of all. (What
@@ -178,9 +177,9 @@ const company = (env, ctx) => objects(env, ctx).getByName(env.OBJECT)
  * what only Cloudflare can do, and what lies in R2, as `/hands/COPIES/KEY`.
  */
 const by_hand = async (url, request, env, ctx) => {
-  const now = Date.now(), [until, once, sum, mark] = (request.headers.get("x-hands") ?? "").split("."), left = Number(until) - now, refused = (why) => no(403, "forbidden", why, { "x-hands-now": `${now}` })
-  if (!signs(env, ["hands", request.method, url.pathname + url.search, until, once, sum].join(" "), mark)) return refused("That is not the word that Scope was put here with.")
-  if (!(left > 0 && left <= HANDS_LAST)) return refused("That was signed too long ago, or for a time to come.")
+  const now = Date.now(), shown = (request.headers.get("x-hands") ?? "").split("."), [until, once, sum, mark] = shown, left = Number(until) - now, refused = (why, head) => no(403, "forbidden", why, head)
+  if (shown.length !== 4 || !/^\d{13}$/.test(until) || !signs(env, ["hands", request.method, url.pathname + url.search, until, once, sum].join(" "), mark)) return refused("That is not the word that Scope was put here with.")
+  if (!(left > 0 && left <= HANDS_LAST)) return refused("That was signed too long ago, or for a time to come.", { "x-hands-now": `${now}.${marked(env, `hands-now ${once} ${now}`)}` })
   const [, , place, ...parts] = url.pathname.split("/"), key = parts.map(decodeURIComponent).join("/")
   if (place) {
     const bucket = ["FILES", "COPIES"].includes(place) && env[place]
@@ -199,11 +198,9 @@ const by_hand = async (url, request, env, ctx) => {
   const text = await request.text()
   if (!same(createHash("sha256").update(text).digest("hex"), sum)) return refused("That was signed for something else.")
   const { words: [what, ...words], comes, object = env.OBJECT } = JSON.parse(text), it = object && objects(env, ctx).getByName(object)
-  if (it) {
-    const first = await it.once(mark, Number(until)).catch((e) => { if (/does not implement/.test(e.message)) return "elsewhere"; throw e })
-    if (first === "elsewhere") return new Response(first, { status: 503 })
-    if (!first) return refused("That has been done already.")
-  }
+  const first = await objects(env, ctx).getByName("hands").once(mark, Number(until)).catch((e) => { if (/does not implement/.test(e.message)) return "elsewhere"; throw e })
+  if (first === "elsewhere") return new Response(first, { status: 503 })
+  if (!first) return refused("That has been done already.")
   switch (what) {
     case "candidates": return candidates(env, ctx)
     // To any moment of the last thirty days. What it answers with leads back again.
