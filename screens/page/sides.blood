@@ -56,13 +56,13 @@ fn belongs(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     let sheet = s.sheet()
     for name in sheet.order(s.lists(k)) { at_its_place(mut v, s, w, k, r, sheet, name) }
     // One in the trash has nobody in the middle.
-    if s.applicants(k) is .Some(side) && s.gone.at(w.id).is_some() && side.rows.len() > 0 { listed(mut v, w, k, side) }
+    if s.applicants(k) is .Some(side) && s.gone.at(w.id).is_some() && side.rows.len() > 0 { listed(mut v, w, k, r, side) }
     adds(mut v, s, k, r)
 }
 /// One of the things that stand at the side, where the company has it. What the books say of a customer goes with the fields.
 fn at_its_place(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet: Sheet, name: str) {
     if name == DETAILS { if k.name == "company" { in_the_books(mut v, r) }; details(mut v, s, w, k, r, sheet); return }
-    for side in s.sides { if side.name == name && side.rows.len() > 0 { if side.kind == "month" { by_month(mut v, w, side) } else { listed(mut v, w, k, side) } } }
+    for side in s.sides { if side.name == name && side.rows.len() > 0 { if side.kind == "month" { by_month(mut v, w, side) } else { listed(mut v, w, k, r, side) } } }
     // Some blocks of today's page are for a phone alone, or for all but that, and beside a list there is as little room.
     if sheet.own(name) is .Some(p) && !p.is_blank() && p.text("only") != (if v.narrow || !w.alone { "screen" } else { "phone" }) { v.el("section", SECTION, [.Key(name.clone())]) { v => own_block(mut v, p) } }
 }
@@ -105,7 +105,7 @@ fn joins_here(v: web.View, side: Side) -> Vec<part.Item> {
 
 /// The five that came last, so that somebody new is seen at once, and the rest behind a press.
 const AT_FIRST: u64 = 5
-fn listed(mut v: web.View, w: Way, k: scope.Kind, side: Side) {
+fn listed(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, side: Side) {
     v.el("section", SECTION, [.Key("side ${side.name}"), .Label(side_words(k, side))]) { v =>
         let (open, n) = (v.own("all", false), side.rows.len())
         v.el("div", SECTION_TOP, []) { v =>
@@ -114,7 +114,7 @@ fn listed(mut v: web.View, w: Way, k: scope.Kind, side: Side) {
             v.leaf("span", part.GAP, [])
             part.actions(mut v, "add ${side.name}", joins_here(v, side), true)
         }
-        v.el("div", LINES_OF, [.Key("lines")]) { v => for i in 0..(if open.now || w.side == side.name { n } else { std.num.min(n, AT_FIRST) }) { belonging(mut v, w, side, side.rows.row(i)) } }
+        v.el("div", LINES_OF, [.Key("lines")]) { v => for i in 0..(if open.now || w.side == side.name { n } else { std.num.min(n, AT_FIRST) }) { belonging(mut v, w, side, side.rows.row(i), text_in(r, k.label)) } }
         if n > AT_FIRST && w.side != side.name { let more = n - AT_FIRST; part.unfold(mut v, t"$more more", t"Less", open) }
     }
 }
@@ -127,7 +127,7 @@ const TWO_LINES: web.Look = web.look("two-lines", [.Grow, .Stack(.None)])
 const SECOND: web.Look = web.look("second", [.Grow, .Ink(.Soft), .OneLine])
 const LAST_OF_IT: web.Look = web.look("last-of-it", [.Keep, .Type(.Small), .Ink(.Soft)])
 /// One of them on one line: who or what it is, what says most of it, and how much or since when. With a finger somebody's line opens where it stands, since what one does with them has no other place there.
-fn belonging(mut v: web.View, w: Way, side: Side, r: web.Record) {
+fn belonging(mut v: web.View, w: Way, side: Side, r: web.Record, here: str) {
     let .Some(there) = v.kind(side.kind) else { return }
     let k = there.to_owned()
     if !side.other.is_empty() { joined(mut v, side, k, r); return }
@@ -140,7 +140,7 @@ fn belonging(mut v: web.View, w: Way, side: Side, r: web.Record) {
             v.el(if opens { "button" } else { "a" }, BELONGS_TO, leads) { v =>
                 if (try scope.Id.parse(r.id)).ok() is .Some(id) { let it = web.Link { id, name: .Some(name.clone()) }; if side.kind == "assignment" { part.colleague(mut v, it, named: false) } else if side.kind is "person" | "company" { part.face(mut v, side.kind, it, (try std.json.decode<web.Link>(r.field(if side.kind == "company" { "logo" } else { "picture" }))).ok()) } }
                 v.el("span", NAME_OF, []) { v => if name.is_empty() { v.say(t"Without a name") } else { v.text(name) } }
-                v.el("span", SECOND, []) { v => what_it_is(mut v, side, k, r) }
+                v.el("span", SECOND, []) { v => what_it_is(mut v, side, k, r, here) }
                 if (try std.json.decode<scope.Money>(r.field("amount"))).ok() is .Some(sum) { v.says("span", LAST_OF_IT, t"$sum") } else { since_when(mut v, side, r) }
             }
             if !(opens && open.now) { v.el("div", BELONGS_DOES, [.IsIf("open", v.open == what)]) { v => reaches(mut v, w, side, r, name); take_off(mut v, side, k, r, name) } }
@@ -193,9 +193,12 @@ fn since_when(mut v: web.View, side: Side, r: web.Record) {
         } else if since is .Some(day) { let month = v.tongue.month_of(day); v.say(t"since $month") } else if r.field("runs_on") == "true" { v.say(t"runs on") }
     }
 }
+/// A company with and without the letters that say what sort of one it is.
+fn company_alone(name: str) -> str { let it = name.trim().lower(); (it.strip_suffix(" ab") ?? it.clone()).trim().clone() }
 /// What says most of each: what somebody does there, how far a deal has come. Nothing where nothing is known.
-fn what_it_is(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
-    if side.kind == "assignment" { v.text((try std.json.decode<str>(r.field("role"))).ok() ?? ""); return }
+fn what_it_is(mut v: web.View, side: Side, k: scope.Kind, r: web.Record, here: str) {
+    // The books often call a role by the customer, whose page this is.
+    if side.kind == "assignment" { let role = (try std.json.decode<str>(r.field("role"))).ok() ?? ""; if company_alone(role) != company_alone(here) { v.text(role) }; return }
     // Who has applied is what an application is called.
     let (n, own): (u64, str) = (0, text_in(r, k.label))
     for name in side.fields {
