@@ -451,3 +451,28 @@ test "what is marked from a picture in a table to elsewhere takes all of the tab
     w.does(.Block("down"))
     std.test.assert_eq_str("the marking goes along", w.shown(), text("two\n\n|one|\n\nthree").shown())
 }
+
+test "what is marked within one point or one cell is those lines, and nothing that stands beside them there" {
+    // The words of the point stay when the picture and the words under it go.
+    let w = writing(read(Kept { body: "- a\n\n  ![p](/file/1)\n\n  under\n\n  - deeper\n- b" }).lines)
+    let i = w.lines.find_index({ l => l.is == "image" }) ?? 0
+    w.marked = Marked { from: Place { line: w.lines[i].id, at: 0 }, to: Place { line: w.lines[i + 1].id, at: 5 } }
+    let whole = w.clone()
+    w.does(.Block("gone"))
+    holds("in a point", w.lines)
+    std.test.assert_eq_str("in a point", words(w.lines), words(read(Kept { body: "- a\n  - deeper\n- b" }).lines))
+    whole.does(.Block("copy"))
+    holds("copied in a point", whole.lines)
+    assert [l.id for l in whole.lines if l.is == "image"].len() == 2 && [l.id for l in whole.lines if text_of(l.runs) == "a"].len() == 1
+    // And the other cells stay.
+    let t = text("|")
+    t.does(.Table("new"))
+    t.types("a\nb\nc")
+    t.does(.Cell(false))
+    t.types("d")
+    let k = t.lines.find_index({ l => text_of(l.runs) == "b" }) ?? 0
+    t.marked = Marked { from: Place { line: t.lines[k].id, at: 0 }, to: Place { line: t.lines[k + 1].id, at: 1 } }
+    t.does(.Block("gone"))
+    holds("in a cell", t.lines)
+    assert t.lines[0].within.len() == 3 && text_of(t.lines[0].runs) == "a" && text_of(t.lines[1].runs) == "d" && [l.id for l in t.lines if around_at(l, "table").is_some()].len() == 9
+}

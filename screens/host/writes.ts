@@ -201,14 +201,15 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     const it = getSelection(), down = event.key === 'ArrowDown', here = text_of(event.target as Node)
     if (!down && event.key !== 'ArrowUp' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || !here || !it?.isCollapsed || here.hasAttribute('aria-controls')) return
     const line = line_of(it.focusNode), cell = line?.closest<HTMLTableCellElement>('td,th'), row = cell?.closest('tr')
-    if (!line || !cell || !row) return
+    // From a picture they lead to the line beside it, which the text does itself.
+    if (!line || !cell || !row || line.contentEditable === 'false') return
     // Within a cell of several lines they go from line to line as anywhere.
     const caret = it.getRangeAt(0).getClientRects()[0] ?? line.getBoundingClientRect(), its = [...cell.querySelectorAll<HTMLElement>('[data-line]')], end = its.at(down ? -1 : 0)!.getBoundingClientRect()
     if (down ? end.bottom - caret.bottom > caret.height / 2 : caret.top - end.top > caret.height / 2) return
     const next = (down ? row.nextElementSibling : row.previousElementSibling)?.children[cell.cellIndex], all = [...here.querySelectorAll<HTMLElement>('[data-line]')], table = all.filter((one) => row.closest('table')!.contains(one))
     const to = next ? [...next.querySelectorAll<HTMLElement>('[data-line]')].at(down ? 0 : -1) : all[all.indexOf(table.at(down ? -1 : 0)!) + (down ? 1 : -1)]
     if (!to) return
-    event.preventDefault(); getSelection()!.collapse(...spot(to, Math.min(says(to).length, marked_at(it))))
+    event.preventDefault(); getSelection()!.collapse(...spot(to, Math.min(says(to).length, marked_at(it)))); seen(to)
   }
   const marked_at = (it: Selection) => place(it.focusNode!, it.focusOffset)?.at ?? 0
   root.addEventListener('keydown', (event) => {
