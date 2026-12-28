@@ -53,7 +53,7 @@ export const ruleText = ({ field, contains }: Rule) =>
   field === 'from'
     ? t`From ${contains}`
     : field === 'to'
-      ? t`To ${contains}`
+      ? t`To or Cc ${contains}`
       : t`Subject: ${contains}`;
 
 export const gmailLink = (account: string, threadId: string) =>

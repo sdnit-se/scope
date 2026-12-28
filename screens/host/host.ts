@@ -242,6 +242,19 @@ const differs = (name: string) => {
   if (now === (had.get(name) ?? '""')) return false
   had.set(name, now); queueMicrotask(() => tell({ what: 'kept', key: name, text: now })); return true
 }
+/** A browser can refuse the clipboard, by what somebody has chosen there or since a page is not safe enough. Then the older way is tried, which needs no leave. When that fails too, the text is marked
+ * where it stands, for whoever sits there to copy. 200 is that it is copied, 409 that it is marked, and 403 that neither went. */
+const copies = async (text: string) => {
+  try { await navigator.clipboard.writeText(text); return 200 } catch { /* The older way, below. */ }
+  let took = false
+  const gives = (event: ClipboardEvent) => { event.clipboardData?.setData('text/plain', text); event.preventDefault(); event.stopImmediatePropagation(); took = true }
+  addEventListener('copy', gives, true)
+  try { if (document.execCommand('copy') && took) return 200 } finally { removeEventListener('copy', gives, true) }
+  const there = [...root.querySelectorAll<HTMLElement>('*')].find((one) => one.textContent === text && one.checkVisibility())
+  if (!there) return 403
+  getSelection()?.selectAllChildren(there)
+  return 409
+}
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
@@ -296,7 +309,7 @@ const errand = (one: Errand) => {
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
   else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
-  else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
+  else if (one.do === 'Copy') void copies(one.text).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance() }))
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
@@ -548,7 +561,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)
