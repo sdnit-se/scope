@@ -116,13 +116,13 @@ const measure = (page: Page, may: { reads: boolean; touch: boolean }) => page.ev
     const there = clip.getBoundingClientRect(), text = ranges[0]!.getBoundingClientRect(), left = Math.floor(words.length * (Math.min(there.right, text.right) - Math.max(there.left, text.left)) / text.width)
     if (getComputedStyle(clip).overflowX !== 'visible' && text.width > there.width + 2 && left < 6) tell('cut', e, Math.max(0, left - 1), words, words)
   }
-  // Among those that stand below each other with a sign first, the words of each begin where those of the others do.
+  // Among those of one look that stand below each other with a sign first, the words of each begin where those of the others do.
   const begins = new Map<Element, [Element, number, string][]>()
   for (const e of root.querySelectorAll('nav a, nav button, aside a, aside button, [popover] a, [popover] button, [role=menuitem]')) {
     const first = e.firstElementChild, words = clean(e.textContent ?? ''); if (!first || !words || !seen(e) || !(first.matches('svg') || first.querySelector(':scope > svg') || first.matches('.level'))) continue
     const range = document.createRange(), text = document.createTreeWalker(e, NodeFilter.SHOW_TEXT, (n) => n.textContent!.trim() && !n.parentElement!.closest('.only-said, .level, svg') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP).nextNode(); if (!text) continue
     range.selectNodeContents(text); const it = range.getBoundingClientRect(), box = e.getBoundingClientRect(); if (it.width < 2 || it.top > first.getBoundingClientRect().bottom) continue
-    const around = e.closest('nav, aside, [popover]')!, near = `${Math.round(box.left)} ${e.matches('.place') ? 'place' : 'one'}`
+    const around = e.closest('nav, aside, [popover]')!, near = `${Math.round(box.left)} ${look(e)}`
     begins.set(around, [...(begins.get(around) ?? []), [e, it.left - box.left, `${near} ${words}`]])
   }
   for (const all of begins.values()) for (const kind of new Set(all.map(([, , n]) => n.split(' ').slice(0, 2).join(' ')))) {
