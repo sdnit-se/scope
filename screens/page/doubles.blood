@@ -1,0 +1,261 @@
+/// The same call that showed the result must still have that result when somebody presses Merge.
+namespace page
+
+@derive(std.Json)
+pub struct DoublesAt { pub open: str = "", pub ids: str = "" }
+
+@derive(std.Json)
+struct Compared { rows: Vec<web.Record> }
+
+@derive(std.Json)
+pub struct Doubles {
+    pairs: web.Learnt<scope.many.Pairs> = web.Learnt.none(),
+    picked: web.Asked<web.Record> = web.Asked.none(),
+    matches: web.Asked<web.Record> = web.Asked.none(),
+    words: str = "", keeper: str = "", asked: str = "",
+    call: str = "", steps: str = "", seen: str = "", refusal: str = "",
+    before: Vec<web.Record> = [], after: Option<web.Record> = .None, saving: bool = false,
+}
+@derive(std.Json)
+pub enum DoublesSaid {
+    Apart { one: str, other: str }, Search { words: str }, Stay { id: str }, Merge, Again,
+}
+
+fn DoublesAt.chosen(at: DoublesAt) -> Vec<str> {
+    let ids: Vec<str> = []
+    for id in at.ids.split(",") {
+        if id.is_empty() || ids.contains(id) || (try scope.Id.parse(id)).is_err() { continue }
+        ids.push(id.clone())
+    }
+    ids
+}
+fn Doubles.preview(mut s: Doubles, kind: str, ids: Vec<str>, mut d: web.Data) {
+    let keep = (try scope.Id.parse(s.keeper)).ok() ?? return
+    let others: Vec<scope.Id> = []
+    for id in ids { if id != s.keeper { others.push((try scope.Id.parse(id)).ok() ?? return) } }
+    let merge = scope.many.Merge { kind: kind.clone(), into: keep, from: others }
+    // Both sides of the comparison come from the same preview. A list can be older.
+    let before = scope.Find { kind: kind.clone(), fits: one_of("id", ids.clone()), limit: .Some(9) }
+    let show = scope.Find { kind: kind.clone(), fits: one_of("id", [s.keeper.clone()]), limit: .Some(1) }
+    let steps: Vec<scope.Step> = [
+        scope.Step { name: "find", input: std.json.encode(before) },
+        scope.Step { name: "merge", input: std.json.encode(merge) },
+        scope.Step { name: "find", input: std.json.encode(show) },
+    ]
+    s.call = "${d.fresh()}"
+    s.steps = std.json.encode(steps)
+    s.seen = ""
+    s.refusal = ""
+    s.after = .None
+    d.flights.push(web.Flight { id: s.call.clone(), steps: s.steps.clone(), report: true, preview: true, back: true, turn: d.turn })
+}
+
+impl web.Page<DoublesAt, DoublesSaid> for Doubles {
+    fn asks(mut s: Self, at: DoublesAt, mut d: web.Data) {
+        let .Some(k) = d.kind(at.open) else { return }
+        if !part.may_merge(k) { return }
+        let ids = at.chosen()
+        if ids.len() > 9 { return }
+        if ids.len() == 1 { d.find(mut s.picked, scope.Find { kind: at.open.clone(), fits: one_of("id", ids.clone()), limit: .Some(1) }) }
+        if ids.len() < 2 {
+            s.saving = false
+            if at.open is "company" | "person" {
+                let one: Option<scope.Id> = if ids.is_empty() { .None } else { (try scope.Id.parse(ids[0])).ok() }
+                d.asks(mut s.pairs, "alike", scope.many.Alike { kind: at.open.clone(), id: one })
+            }
+            if ids.len() == 1 && !s.words.trim().is_empty() {
+                d.find(mut s.matches, scope.Find { kind: at.open.clone(), fits: .Some(scope.Where { words: .Some(s.words.trim().clone()) }), limit: .Some(12) })
+            }
+            s.asked = ""
+            return
+        }
+        let target = "${at.open}/${at.ids}"
+        if s.asked != target {
+            s.asked = target
+            s.before = []
+            s.keeper = ids[0].clone()
+            s.saving = false
+            s.preview(at.open, ids, mut d)
+        }
+        let .Some(reply) = d.now_here.receipt else { return }
+        if reply.call != s.call { return }
+        s.refusal = reply.refusal.clone()
+        if s.saving {
+            if s.refusal.is_empty() { d.go(part.address_of(at.open, s.keeper)) }
+            s.saving = false
+            s.after = .None
+            return
+        }
+        if !s.refusal.is_empty() { return }
+        if !reply.seen.is_empty() && reply.answers.len() == 3
+            && (try std.json.decode<Compared>(reply.answers[0])).ok() is .Some(before)
+            && before.rows.len() == ids.len() && ids.all({ id => before.rows.any({ r => r.id == id }) })
+            && (try std.json.decode<Compared>(reply.answers[2])).ok() is .Some(after)
+            && after.rows.len() == 1 && after.rows[0].id == s.keeper {
+            s.before = before.rows.clone()
+            s.after = .Some(after.rows[0].clone())
+            s.seen = reply.seen.clone()
+        } else { s.refusal = "The merged record could not be shown." }
+    }
+    fn on(mut s: Self, mut at: DoublesAt, what: DoublesSaid, mut d: web.Data) {
+        let .Some(k) = d.kind(at.open) else { return }
+        if !part.may_merge(k) || s.saving { return }
+        let ids = at.chosen()
+        match what {
+            .Search(words) => s.words = words.clone(),
+            .Apart { one, other } => {
+                if !(d.kind("unlike") is .Some(unlike) && unlike.may.contains("make")) { return }
+                let a = (try scope.Id.parse(one)).ok() ?? return
+                let b = (try scope.Id.parse(other)).ok() ?? return
+                let id = d.fresh()
+                d.change([web.make("unlike", id, [web.put("one", a), web.put("other", b)])], t"This pair will no longer be suggested.")
+            },
+            .Stay(id) if ids.contains(id) && ids.len() > 1 && ids.len() <= 9 => {
+                s.keeper = id.clone()
+                s.preview(at.open, ids, mut d)
+            },
+            .Again => s.preview(at.open, ids, mut d),
+            .Merge if s.after.is_some() && !s.seen.is_empty() && ids.contains(s.keeper) && s.refusal.is_empty() => {
+                s.saving = true
+                d.flights.push(web.Flight { id: s.call.clone(), steps: s.steps.clone(), expect: s.seen.clone(), report: true, says: std.json.encode(t"Merged."), turn: d.turn })
+            },
+            _ => (),
+        }
+    }
+    fn view(s: Self, at: DoublesAt, mut v: web.View) { s.draw(at, mut v) }
+}
+const DOUBLES: web.Look = web.look("doubles", [.Grow, .Stack(.S5), .Pad(.S5, .Line), .Scrolls, .Narrow([.Pad(.S3, .S4)])])
+const PAIR: web.Look = web.look("pair", [.Row(.S4), .Wrap, .Edge(.Bottom, .Line), .Pad(.S4, .None), .Keep])
+const PAIR_NAMES: web.Look = web.look("pair-names", [.Stack(.S2), .Grow, .AtLeast(.Column), .Lines])
+const AFTER: web.Look = web.look("after", [.Row(.S4), .Wrap, .Keep, .Edge(.Bottom, .Line), .Pad(.S4, .None)])
+const AFTER_LABEL: web.Look = web.look("after-label", [.Wide(.Column), .Ink(.Soft), .Shrink, .Narrow([.Wide(.Whole)])])
+
+fn double_name(k: scope.Kind, r: web.Record) -> str { (try std.json.decode<str>(r.field(k.label))).ok() ?? "" }
+/// A second address can change fields and still be there.
+fn left_out(f: scope.Field, old: str, result: web.Record) -> bool {
+    if f.common || f.reads.is_some() || f.holds is .Id | .Secret | .Data | .Links | .Emails | .Phones | .Choices { return false }
+    if old is "null" | "[]" | "\"\"" || old == result.field(f.name) { return false }
+    if f.name is "email" | "phone" {
+        let more = (try std.json.decode<Vec<str>>(result.field("more_${f.name}s"))).ok() ?? []
+        if more.contains((try std.json.decode<str>(old)).ok() ?? "") { return false }
+    }
+    true
+}
+fn details_of(k: scope.Kind, r: web.Record, by: web.Tongue) -> str {
+    let details: Vec<str> = []
+    for key in ["email", "phone", "domain", "company", "city", "stage", "amount", "closes", "owner", "made_at"] {
+        if named_in(k.fields, key) is .Some(f) && !(f.holds is .Secret) {
+            let text = part.said(by, f, r.field(key))
+            if !text.is_empty() { details.push(text) }
+        }
+        if details.len() >= 3 { break }
+    }
+    std.text.join(details, " · ")
+}
+fn pair_link(kind: str, a: str, b: str) -> web.Act { web.go(web.to("doubles", DoublesAt { open: kind.clone(), ids: "$a,$b" })) }
+fn Doubles.suggestions(s: Doubles, at: DoublesAt, k: scope.Kind, ids: Vec<str>, mut v: web.View) {
+    if !ids.is_empty() {
+        if s.picked.at(ids[0]) is .Some(r) {
+            let name = double_name(k, r)
+            v.el("h2", part.STRONG, []) { v => v.say(t"Merge $name with") }
+        }
+        part.field(mut v, t"Find another record", s.words, web.say(DoublesSaid.Search { words: web.TYPED }), sign: .Find)
+        if !s.words.trim().is_empty() {
+            match s.matches.state() { .Waits => part.waits(mut v), .Sorry(why) => part.sorry(mut v, why), .Here => {
+                let found = false
+                for i in 0..s.matches.len() {
+                    let r = s.matches.row(i)
+                    if r.id == ids[0] { continue }
+                    found = true
+                    v.el("div", PAIR, [.Key(r.id.clone())]) { v =>
+                        let name = double_name(k, r)
+                        part.button(mut v, t"$name", pair_link(k.name, ids[0], r.id), kind: .Bare)
+                        v.el("span", part.QUIET, []) { v => v.text(details_of(k, r, v.tongue)) }
+                    }
+                }
+                if !found { part.empty(mut v, t"Nothing here fits.") }
+            } }
+            return
+        }
+    }
+    if !(at.open is "company" | "person") { return }
+    if !s.pairs.sorry.is_empty() { part.sorry(mut v, s.pairs.sorry); return }
+    let .Some(list) = s.pairs.now else { part.waits(mut v); return }
+    if list.pairs.is_empty() { part.empty(mut v, t"No likely doubles."); return }
+    for pair in list.pairs {
+        if pair.names.len() < 2 { continue }
+        let a = "${pair.one}"
+        let b = "${pair.other}"
+        v.el("div", PAIR, [.Key("$a $b")]) { v =>
+            v.el("div", PAIR_NAMES, []) { v =>
+                v.el("strong", part.STRONG, []) { v => v.text(std.text.join(pair.names, " · ")) }
+                let how = [v.tongue.word(if named_in(k.fields, key) is .Some(f) { f.words.clone() } else { key.clone() }) for key in pair.why]
+                let same = std.text.join(how, ", ")
+                v.el("span", part.QUIET, []) { v => v.say(t"Same $same") }
+            }
+            if v.kind("unlike") is .Some(unlike) && unlike.may.contains("make") {
+                part.button(mut v, t"Not the same", web.say(DoublesSaid.Apart { one: a.clone(), other: b.clone() }), kind: .Bare)
+            }
+            part.button(mut v, t"Compare", pair_link(k.name, a, b), sign: .Beside)
+        }
+    }
+}
+fn Doubles.draw(s: Doubles, at: DoublesAt, mut v: web.View) {
+    let .Some(kind) = v.kind(at.open) else { part.waits(mut v); return }
+    let k = kind.to_owned()
+    let ids = at.chosen()
+    let title = if ids.is_empty() { t"Likely doubles" } else { t"Merge records" }
+    v.el("section", DOUBLES, [.Label(title.clone())]) { v =>
+        v.el("header", DOUBLES_BAR, []) { v =>
+            part.button(mut v, t"Back to list", web.go(part.list_of(at.open)), kind: .Bare, sign: .Left, alone: true)
+            v.el("h1", DOUBLES_NAME, []) { v => v.say(title) }
+            v.el("span", part.QUIET, []) { v => v.text(v.tongue.word(k.words)) }
+        }
+        if !part.may_merge(k) || ids.len() > 9 { part.empty(mut v, t"These records cannot be merged."); return }
+        if ids.len() < 2 { s.suggestions(at, k, ids, mut v); return }
+        v.el("h2", part.STRONG, []) { v => v.say(t"Which one stays?") }
+        for id in ids {
+            let .Some(at) = s.before.find_index({ one => one.id == id }) else { continue }
+            let r = s.before[at]
+            let stays = id == s.keeper
+            v.el("div", PAIR, [.Key(id.clone())]) { v =>
+                v.el("div", PAIR_NAMES, []) { v =>
+                    v.el("strong", part.STRONG, []) { v => v.text(double_name(k, r)) }
+                    v.el("span", part.QUIET, []) { v => v.text(details_of(k, r, v.tongue)) }
+                    if s.after is .Some(result) {
+                        let first = true
+                        for f in k.fields {
+                            let old = r.field(f.name)
+                            if !left_out(f, old, result) { continue }
+                            if first { v.el("strong", part.STRONG, []) { v => v.say(t"Not carried over") }; first = false }
+                            let name = v.tongue.word(f.words)
+                            let value = part.said(v.tongue, f, old)
+                            v.el("span", web.PLAIN, []) { v => v.text("$name · $value") }
+                        }
+                    }
+                }
+                part.button(mut v, if stays { t"Stays" } else { t"Keep this one" }, web.say(DoublesSaid.Stay { id: id.clone() }), kind: .Bare, sign: if stays { .Done } else { .None }, on: stays, off: s.saving)
+            }
+        }
+        if !s.refusal.is_empty() { part.sorry(mut v, v.tongue.word(s.refusal)); part.button(mut v, t"Try again", web.say(DoublesSaid.Again)); return }
+        let .Some(result) = s.after else { part.waits(mut v); return }
+        v.el("h2", part.STRONG, []) { v => v.say(t"After the merge") }
+        for f in k.fields {
+            if f.common || f.holds is .Id | .Secret | .Data { continue }
+            let value = result.field(f.name)
+            if value is "null" | "[]" | "\"\"" || f.holds is .Links && part.said(v.tongue, f, value).is_empty() { continue }
+            v.el("div", AFTER, [.Key(f.name.clone())]) { v =>
+                v.el("span", AFTER_LABEL, []) { v => v.text(v.tongue.word(f.words)) }
+                v.el("div", AFTER_VALUE, []) { v => part.shows(mut v, f, value) }
+            }
+        }
+        v.el("div", DOUBLES_BAR, []) { v =>
+            v.el("span", part.QUIET_LINES, []) { v => v.say(t"Links follow the record that stays. The others go to the trash. You can undo the merge.") }
+            v.leaf("div", part.GAP, [])
+            part.button(mut v, t"Merge", web.say(DoublesSaid.Merge), kind: .Main, waits: s.saving, off: s.saving)
+        }
+    }
+}
+const DOUBLES_BAR: web.Look = web.look("doubles-bar", [.Row(.S4), .Wrap, .Keep])
+const DOUBLES_NAME: web.Look = web.look("doubles-name", [.Weight(.Strong), .Type(.Read), .OneLine])
+const AFTER_VALUE: web.Look = web.look("after-value", [.Grow, .Lines])
