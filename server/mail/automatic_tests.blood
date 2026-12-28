@@ -778,6 +778,34 @@ test "the address changing and changing back never restores consent" {
     }
 }
 
+test "a colleague's discarded contact card does not hide customer mail but a candidate still rules it out" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let (sven, eva, old, candidate) = (new_id(), new_id(), new_id(), new_id())
+            let _ = hired("Eva", ["seller"])?
+            let _ = as_scope([
+                contact_at(sven, "Sven", "sven@example.test", desk.company),
+                contact_at(eva, "Eva", "eva@example.test", desk.company),
+                contact_at(old, "Old", "old@boats.test", desk.company),
+                contact_at(candidate, "Applicant", "sven@other.test", desk.company),
+                Change.make("application", new_id(), [to("person", candidate), to("stage", "application")]),
+            ])?
+            let _ = as_scope([Change { kind: "person", id: .Some(id), trash: .Some(true) } for id in [sven, eva, old, candidate]])?
+            arrived_mail("a", "direct@boats.test")
+            arrived_mail("b", "copied@boats.test", "kim@boats.test", "Visit", "eva@example.test")
+            arrived_mail("c", "former@boats.test", "kim@boats.test", "Visit", "old@boats.test")
+            arrived_mail("d", "applicant@boats.test", "kim@boats.test", "Visit", "sven@other.test")
+            next_messages(["a", "b", "c", "d"], "101")?
+            let _ = note_of("direct@boats.test")?
+            let _ = note_of("copied@boats.test")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "2"
+            assert asked_out("format=full") == 2
+        }
+    }
+}
+
 test "only the living duplicate can receive a note after trashing or merging" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
