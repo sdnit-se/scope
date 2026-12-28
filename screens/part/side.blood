@@ -125,6 +125,8 @@ pub enum Keeps {
     Put { which: str, to: str, now: Vec<str> }, Hide { which: str, now: Vec<str> }, Show { which: str, now: Vec<str> }, ShowPlaces { now: Vec<str> },
     /// A record or a saved list comes there, or goes when it is there already.
     Turn { id: str, kind: str, name: str },
+    /// The same of several at once: those that are not there come, and all go when every one of them is.
+    TurnAll { all: Vec<web.Link> },
     Away { id: str }, Folder { name: str, everybody: bool }, Call { id: str, name: str }, Everybody { id: str },
     /// Something that is everybody's goes for oneself alone, and comes back, or all of those do.
     HideShared { id: str }, ShowOne { id: str }, ShowShared,
@@ -160,6 +162,17 @@ pub fn does_keeps(said: Keeps, mut d: web.Data) {
             for one in all { if one.member.is_some() && one.target is .Some(to) && to.id == target { found = .Some(one.id) } }
             if found is .Some(one) { d.change([web.trash("entry", one)], t"$name is no favorite any more."); return }
             d.change([web.make("entry", d.fresh(), [web.put_link("target", web.Link { id: target, name: .Some(name.clone()), kind: .Some(kind.clone()) }), its_owner(me), web.put("place", last), web.shows_as("sort", "record")])], t"$name is a favorite, at the side.")
+        },
+        .TurnAll(all) => {
+            let entries = entries_now(mut d) ?? return
+            let there: Vec<(scope.Id, scope.Id)> = []
+            for one in entries { if one.member.is_some() && one.target is .Some(to) && all.any({ it => it.id == to.id }) { there.push((one.id, to.id)) } }
+            let anew = [it.clone() for it in all if !there.any({ one => one.1 == it.id })]
+            let n = all.len()
+            if anew.is_empty() { d.change([web.trash("entry", one.0) for one in there], t"$n are no favorites any more."); return }
+            let (writes, last): (Vec<web.Write>, f64) = ([], last_of(entries, true))
+            for it in anew { writes.push(web.make("entry", d.fresh(), [web.put_link("target", it), its_owner(me), web.put("place", last), web.shows_as("sort", "record")])); last += 1.0 }
+            d.change(writes, t"$n are favorites, at the side.")
         },
         .Away(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash("entry", it)], t"It does not stand there any more.") } },
         .Folder { name, everybody } => {
@@ -221,7 +234,7 @@ fn hidden_are(mut d: web.Data, me: scope.Id, more: Option<str>, back: str) {
 
 // ── Drawn ──
 
-const SIDE_PAGES: web.Look = web.look("side-pages", [.Stack(.S1), .Keep, .Broad([.Stack(.None)])])
+const SIDE_PAGES: web.Look = web.look("side-pages", [.Stack(.S1), .Keep, .Unfolded([.Stack(.None)])])
 /// What is above the settings scrolls when there is much of it.
 const SIDE_IN: web.Look = web.look("side-in", [.Grow, .Stack(.None), .Scrolls, .FadesBelow, .Beyond(.S3), .Pad(.S1, .S3), .PadSide(.Bottom, .S6)])
 const SIDE_HEAD: web.Look = web.look("side-head", [.Row(.S2), .Holds, .Keep, .High(.Button), .PadSide(.Left, .S4), .Ink(.Faint), .Type(.Small), .Weight(.Firm), .Apart(.Top, .S4)])
@@ -365,6 +378,12 @@ pub fn is_kept(mut v: web.View, id: str) -> bool {
     if v.kind("entry").is_none() { return false }
     let .Some(rows) = v.rows<Kept>(entries_ask(v.kinds)) else { return false }
     rows.any({ one => one.member.is_some() && one.target is .Some(to) && "${to.id}" == id })
+}
+/// All of these, as records of one kind called by this field.
+pub fn keeps_all(kind: str, label: str, rows: Vec<web.Record>) -> web.Act {
+    let all: Vec<web.Link> = []
+    for r in rows { if (try scope.Id.parse(r.id)).ok() is .Some(id) { all.push(web.Link { id, name: .Some((try std.json.decode<str>(r.field(label))).ok() ?? ""), kind: .Some(kind.clone()) }) } }
+    keeps(.TurnAll { all })
 }
 pub fn keeps_it(kind: str, id: str, name: str) -> web.Act { keeps(.Turn { id: id.clone(), kind: kind.clone(), name: name.clone() }) }
 
