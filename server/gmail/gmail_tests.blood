@@ -370,18 +370,34 @@ test "a key that Google does not take any more is marked, and one that works aga
     }
 }
 
+/// What Gmail says to a key that may not do that.
+priv const NO_ACCESS: str = r#"{"error":{"code":403,"errors":[{"domain":"global","reason":"insufficientPermissions"}]}}"#
+
 test "only what Google says about this person ends a connection, and not what it says about the project" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
-            for (reason, code) in [
-                ("dailyLimitExceeded", "busy"), ("userRateLimitExceeded", "busy"), ("quotaExceeded", "busy"),
-                ("accessNotConfigured", "unset"), ("insufficientPermissions", "forbidden"), ("domainPolicy", "forbidden"),
-            ] {
-                Posted.answers("messages?maxResults=200", 403, "{\"error\":{\"errors\":[{\"reason\":\"$reason\"}]}}")
-                let said = refusal(box.sven, "sort.list", Nothing {})
-                std.test.assert_msg(said.starts_with("$code:"), "$reason: $said")
+            let by_reason = [
+                ("dailyLimitExceeded", "busy"), ("userRateLimitExceeded", "busy"), ("quotaExceeded", "busy"), ("RATE_LIMIT_EXCEEDED", "busy"),
+                ("accessNotConfigured", "unset"), ("SERVICE_DISABLED", "unset"), ("insufficientPermissions", "forbidden"), ("domainPolicy", "forbidden"),
+            ]
+            let cases: Vec<(u16, str, str)> = []
+            for (reason, code) in by_reason {
+                for list in ["errors", "details"] { cases.push((403, "{\"error\":{\"$list\":[{\"reason\":\"$reason\"}]}}", code.clone())) }
             }
+            // What somebody wrote is in the answer too, and one that is no answer of Gmail's says nothing about anybody.
+            cases.append_move([
+                (403, r#"{"error":{"message":"No quotaExceeded here","errors":[{"reason":"domainPolicy"}]}}"#, "forbidden"),
+                (403, "<html>Blocked</html>", "busy"), (403, "", "busy"), (401, r#"{"error":{"errors":[{"reason":"authError"}]}}"#, "busy"),
+            ])
+            for (status, body, code) in cases {
+                Posted.answers("messages?maxResults=200", status, body)
+                let said = refusal(box.sven, "sort.list", Nothing {})
+                std.test.assert_msg(said.starts_with("$code:"), "$status $body: $said")
+            }
+            // Whether the lasting key is good is asked where keys are given.
+            Posted.answers("/token", 400, r#"{"error":"invalid_grant"}"#)
+            assert refusal(box.sven, "sort.list", Nothing {}).starts_with("forbidden:")
         }
     }
 }

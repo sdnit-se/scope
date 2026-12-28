@@ -285,7 +285,14 @@ priv fn finish(box: Box, step: Step, how: str, stopped: bool) needs { scope.Reco
         return
     }
     if how == "unsure" && !reverse { stop(box, "unsure")? }
-    if wait { apply_later(box.id, "1 minute")? } else { next_change(box)? }
+    if !wait {
+        if box.failures > 0 { said_of(box.id, [scope.to("failures", 0u64)])? }
+        next_change(box)?
+        return
+    }
+    // Later and later, and after an hour or so somebody has to see to it. What is to be undone goes on when they do.
+    said_of(box.id, [scope.to("failures", box.failures + 1)])?
+    if box.failures + 1 >= MOST_FAILURES { stop(box, "failing")? } else { apply_later(box.id, "${box.failures + 1} minutes")? }
 }
 
 priv fn next_change(box: Box) needs { scope.Records } fails { scope.Refusal } {
@@ -353,7 +360,7 @@ priv fn rename(one: Naming) -> Did needs { scope.Outside, scope.Vault } fails { 
             // that.
             .Err(e) => match e.code {
                 .Unknown | .Invalid => out.labels.push(Given { key: label.key.clone(), gmail: "", called: "" }),
-                .Busy => fail e.clone(),
+                .Busy | .Unset => fail e.clone(),
                 _ => (),
             },
         }

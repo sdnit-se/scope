@@ -233,14 +233,25 @@ pub fn Gmail.has_done<I: std.Json, T: std.Json>(g: Gmail, method: http.Method, p
 
 priv fn Gmail.lets_in(g: Gmail) -> scope.Header { scope.Header { name: "authorization", value: "Bearer ${g.token}" } }
 
-/// A 403 says that there is no access, that so much is not done in a while or a day, or that Gmail is off in the Google
-/// project. Only the reason in it tells which, and only the first has anything to do with this person.
+@derive(std.Json)
+priv struct Fault { error: Why403 = Why403 {} }
+@derive(std.Json)
+priv struct Why403 { @std.Json(omit_empty) errors: Vec<Reason> = [], @std.Json(omit_empty) details: Vec<Reason> = [] }
+@derive(std.Json)
+priv struct Reason { @std.Json(omit_empty) reason: str = "" }
+
+/// Whether somebody has lost access is for Google to say when it is asked for a key (`opened`), so a 401 is only tried
+/// again. A 403 says that there is no access, that so much is not done in a while or a day, or that Gmail is off in the
+/// Google project, and only its reason tells which. One that cannot be read says nothing about anybody.
 priv fn Gmail.refused(g: Gmail, status: u16, body: str) -> scope.Refusal {
-    let why = body.lower()
+    let fault: Fault = std.json.decode(body) ?? Fault {}
+    let all = fault.error.errors.clone()
+    all.append_cloned(fault.error.details)
+    let why = std.text.join([one.reason.lower().replace("_", "") for one in all if !one.reason.is_empty()], " ")
     match status {
-        401 => ran_out(g.account),
-        403 if why.contains("accessnotconfigured") => scope.Refusal.new(.Unset, "Gmail is turned off in the company's Google project."),
-        403 if !why.contains("limitexceeded") && !why.contains("quotaexceeded") => ran_out(g.account),
+        401 => busy("Google gave no key to Gmail. Try again in a moment."),
+        403 if why.contains("accessnotconfigured") || why.contains("servicedisabled") => scope.Refusal.new(.Unset, "Gmail is turned off in the company's Google project."),
+        403 if !why.is_empty() && !why.contains("limitexceeded") && !why.contains("quotaexceeded") => ran_out(g.account),
         404 => scope.Refusal.new(.Unknown, "That is not in Gmail any more."),
         400 | 409 | 413 => scope.Refusal.new(.Invalid, "Gmail does not take that."),
         _ => busy("Gmail has too much to do right now. Try again in a moment."),
