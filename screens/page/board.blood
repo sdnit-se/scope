@@ -139,12 +139,13 @@ fn by_currency(sums: str) -> Vec<web.Pair> {
     out
 }
 fn short_amount(t: web.Tongue, sums: Vec<web.Pair>) -> str {
-    if sums.len() != 1 { return "" }
-    let one = sums[0]
-    let n = std.num.parse_f64(one.value) ?? return ""
-    if n < 100_000.0 && n > -100_000.0 { return "" }
-    let unit = if one.name == "SEK" { "kr" } else { one.name.clone() }
-    "${part.short_sum(t, n)} $unit".trim().clone()
+    let out: Vec<str> = []
+    for one in sums {
+        let n = std.num.parse_f64(one.value) ?? return ""
+        let unit = if one.name == "SEK" { "kr" } else { one.name.clone() }
+        out.push("${if n < 100_000.0 && n > -100_000.0 { t.number(one.value) } else { part.short_sum(t, n) }}\u{a0}$unit".trim().clone())
+    }
+    std.text.join(out, " + ")
 }
 fn amount_said(t: web.Tongue, sums: Vec<web.Pair>) -> str {
     std.text.join([if it.name.is_empty() { t.number(it.value) } else { t.sum(it.value, it.name) } for it in sums], " + ")
@@ -220,6 +221,7 @@ fn places_for(ids: Vec<str>, at: u64, rows: Vec<(str, Option<f64>)>) -> Vec<(str
 const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .OneLine, .Is("late", [.Ink(.Late)])])
 const CARD_LINE: web.Look = web.look("card-line", [.OneLine, .Is("late", [.Ink(.Late)])])
 const CARD_BELOW: web.Look = web.look("card-below", [.Type(.Small), .Ink(.Soft), .Shrink, .OneLine])
+const CARD_MUCH: web.Look = web.look("card-much", [.Keep, .AtMost(.Whole)])
 const CARD_LATE: web.Look = web.look("card-late", [.Type(.Small), .Ink(.Late), .Shrink, .OneLine])
 const CARD_WHO: web.Look = web.look("card-who", [.Away, .Keep, .Is("empty", [.WhenNear])])
 const CARD_FOOT: web.Look = web.look("card-foot", [.Row(.S4), .LowAtLeast(.Who)])
@@ -300,9 +302,9 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
             if shape != .Month {
                 if has.below is .Some(f) && r.field(f.name) != "null" { v.el("div", CARD_BELOW, []) { v => v.text(part.said(v.tongue, f, r.field(f.name))) } }
                 v.el("div", CARD_FOOT, []) { v =>
-                    if has.much is .Some(f) { part.value(mut v, k.name, f, r, place: .Card, now: now) }
-                    if shape == .Lanes && part.due_in(k.name) is .Some(due) && due.late(v.tongue, r) && named_in(k.fields, due.day) is .Some(f) { v.el("div", CARD_LATE, []) { v => v.text(part.said(v.tongue, f, r.field(f.name))); v.el("span", part.ONLY_SAID, []) { v => v.say(t"late") } } }
-                    if has.who is .Some(f) { v.el("div", CARD_WHO, [.IsIf("empty", !v.touch && !now && r.field(f.name) == "null")]) { v => part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) } }
+                    if has.much is .Some(f) { v.el("div", CARD_MUCH, []) { v => part.value(mut v, k.name, f, r, place: .Card, now: now) } }
+                    if shape == .Lanes && part.due_in(k.name) is .Some(due) && due.late(v.tongue, r) && named_in(k.fields, due.day) is .Some(f) { v.el("div", CARD_LATE, []) { v => v.text(if web.day(web.text_in(r.field(f.name))) is .Some(on) { v.tongue.day_alone(on) } else { part.said(v.tongue, f, r.field(f.name)) }); v.el("span", part.ONLY_SAID, []) { v => v.say(t"late") } } }
+                    if has.who is .Some(f) { v.el("div", CARD_WHO, [.IsIf("empty", !now && r.field(f.name) == "null")]) { v => part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) } }
                 }
             }
         }

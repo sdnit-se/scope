@@ -45,7 +45,7 @@ fn way(f: scope.Field) -> Way {
 }
 
 /// What is being changed: a field of a record, or whatever else has a value, such as a filter.
-struct Change { what: str, now: str, writes: web.Act, wrong: Option<web.Wrong> = .None, done: web.Act,
+struct Change { many: Option<Many> = .None, what: str, now: str, writes: web.Act, wrong: Option<web.Wrong> = .None, done: web.Act,
     /// Makes a new one that is called what is typed, where that can be.
     makes: Option<web.Act> = .None,
     /// Why the server did not take what was given before.
@@ -88,7 +88,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         if may { set.push(.Is("may")); set.push(.Press(web.opens(what))) }
         if now == "null" && !(small && more.short) && more.instead.is_none() { set.push(.Is("empty")) }
         if late { set.push(.Is("late")) }
-        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short || more.place == .Cell && of.holds is .Choice) }; if late { v.el("span", LATE, []) { v => v.say(t"late") } } }
+        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short) }; if late { v.el("span", LATE, []) { v => v.say(t"late") } } }
         return
     }
     let imported = needs_type(kind, of.name, r)
@@ -110,7 +110,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         if has { .Keys("Enter Space F2", does.clone()) } else { .None }, if has { .Keys("Letter", begins) } else { .None }, if has && !(small && v.about.picks) { .Keys("Mod+c", web.copies(text)) } else { .None },
         // One that was refused is let be by the same key.
         if !has || !may { .None } else if c.wrong.is_some() { .Keys("Delete Backspace Escape", let_be.clone()) } else if (!f.needed || imported) && now != "null" && !(f.holds is .Secret) { .Keys("Delete Backspace", clear.clone()) } else { .None },
-    ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more, may) } else { shows(mut v, f, now, more.short || more.place == .Cell && f.holds is .Choice, !more.setting && more.place == .Fact) } }
+    ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more, may) } else { shows(mut v, f, now, more.short, !more.setting && more.place == .Fact) } }
     if !open { return }
     // The reason for lifting a block goes with that very change. The old reason was for stopping mail.
     if why || block && c.wrong is .Some(w) && w.shown == "null" {
@@ -130,22 +130,33 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         _ => lines(mut v, f, c, words, web.lets_be(r.id, f.name)),
     }
 }
+pub struct Many { heading: web.Words, change: web.Words, currency: Option<web.Words> = .None }
+
+fn how_many(mut v: web.View, many: Option<Many>) {
+    if many is .Some(it) { v.el("h3", MANY, []) { v => v.say(it.heading) } }
+}
+const MANY: web.Look = web.look("how-many", [.Weight(.Firm), .Pad(.S4, .S5), .PadSide(.Bottom, .S2)])
+
 /// The value of a field that stands nowhere yet, such as one for several records at once or in a filter, over what opened it.
-pub fn changes(mut v: web.View, f: scope.Field, now: str, writes: web.Act, label: web.Words, makes: Option<web.Act> = .None) { asks(mut v, f, Change { what: v.open.clone(), now: now.clone(), writes: writes.clone(), done: web.shuts(), makes: makes.clone() }, label) }
+pub fn changes(mut v: web.View, f: scope.Field, now: str, writes: web.Act, label: web.Words, makes: Option<web.Act> = .None, many: Option<Many> = .None) { asks(mut v, f, Change { many: many.clone(), what: v.open.clone(), now: now.clone(), writes: writes.clone(), done: web.shuts(), makes: makes.clone() }, label) }
 fn asks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     let now = c.now.clone()
     match way(f) {
         .Picks => picks(mut v, f, c, label), .Days => days(mut v, f, c, label), .Lines => lines(mut v, f, c, label, web.nothing()),
         .Turns => popup(mut v, label, "menu", web.shuts()) { v => let items: Vec<Item> = [for_flag(c, now, "true", t"Yes"), for_flag(c, now, "false", t"No")]; items.append_move(c.begins()); items_of(mut v, items, web.nothing()) },
-        .Types | .Never => popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, [.Key(c.what.clone())]) { v =>
+        .Types | .Never => popup(mut v, label, "dialog", web.shuts()) { v => how_many(mut v, c.many); v.el("div", PAGE_OF, [.Key(c.what.clone())]) { v =>
             // What is secret is kept nowhere.
             let text = begun(mut v, if f.holds is .Secret { "" } else { "${c.what}${if now == "null" { "" } else { " again" }} ${v.path}" }, written(v.tongue, f, now), v.open_text)
-            let (sorry_, saves) = match read(v.tongue, f, text.text, now) { .Is(put) => ("", if c.waits { web.nothing() } else { c.sends(text, c.puts(put, put)) }), .Not(why) => (v.tongue.says(why), web.nothing()) }
+            let given = read(v.tongue, f, text.text, now)
+            let (sorry_, saves) = match given { .Is(put) => ("", if c.waits { web.nothing() } else { c.sends(text, c.puts(put, put)) }), .Not(why) => (v.tongue.says(why), web.nothing()) }
             v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
+            if c.many is .Some(many) && many.currency is .Some(own) && (text.text.is_empty() || given is .Is(raw) && currency_of(raw).is_empty()) {
+                v.el("p", web.PLAIN, []) { v => v.say(own) }
+            }
             if !text.text.is_empty() { sorry(mut v, if !sorry_.is_empty() { sorry_.clone() } else if !c.sorry.is_empty() { c.sorry.clone() } else { text.sorry.clone() }) }
             if text.was_there && now != "null" { let there = said(v.tongue, f, now); v.el("p", web.PLAIN, []) { v => v.say(t"Now it says $there") } }
             buttons(mut v) { v =>
-                button(mut v, t"Save", saves.clone(), kind: .Main, off: c.waits || !sorry_.is_empty())
+                button(mut v, if c.many is .Some(it) { it.change.clone() } else { t"Save" }, saves.clone(), kind: .Main, off: c.waits || !sorry_.is_empty())
                 button(mut v, t"Cancel", text.clears().and(c.anew.clone()).and(web.shuts()), kind: .Bare)
                 begins_again(mut v, text.was_there || c.was_there, text.clears().and(c.anew.clone()))
             }
@@ -429,12 +440,13 @@ fn written(by: web.Tongue, f: scope.Field, now: str) -> str {
         _ => (try std.json.decode<str>(now)).ok() ?? now.clone(),
     }
 }
+pub fn currency_of(raw: str) -> str { if (try std.json.decode<scope.Money>(raw)).ok() is .Some(it) { it.currency.clone() } else { "SEK" } }
 /// The sum that several are given at once. It is never empty, since that would take away what each of them has.
 pub fn for_each(f: scope.Field) -> scope.Field { scope.Field { needed: true, shown: std.json.decode<Option<std.json.Value>>("{\"as\":\"each\"}") ?? .None, ..f.clone() } }
 /// What one of them gets, which had `own`: a sum without a currency keeps the one that is there, and kronor are Norwegian where that is.
 pub fn for_one(value: std.json.Value, own: str) -> std.json.Value {
     let .Some(sum) = (try std.json.decode<scope.Money>(std.json.encode(value))).ok() else { return value.clone() }
-    let was = if (try std.json.decode<scope.Money>(own)).ok() is .Some(it) { it.currency.clone() } else { "SEK" }
+    let was = currency_of(own)
     let is = match sum.currency { "" => was, "KR" => if was is "NOK" | "DKK" { was } else { "SEK" }, other => other.clone() }
     std.json.decode<std.json.Value>("{\"amount\":${std.json.encode(sum.amount)},\"currency\":\"$is\"}") ?? value.clone()
 }
@@ -576,7 +588,7 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words, clear: Opt
     let text = (try std.json.decode<str>(c.now)).ok() ?? c.from
     let empties: Option<web.Act> = if f.needed || c.now == "null" { .None } else if clear.is_some() { clear.clone() } else { .Some(c.puts("null", "null")) }
     if f.holds is .Date {
-        popup(mut v, label, "dialog", web.shuts()) { v => sorry(mut v, c.sorry); calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties, lies_ahead(f), .None, .None, lies_behind(f), true); begins_again(mut v, c.was_there, c.anew.clone()) }
+        popup(mut v, label, "dialog", web.shuts()) { v => how_many(mut v, c.many); sorry(mut v, c.sorry); calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties, lies_ahead(f), .None, .None, lies_behind(f), true); begins_again(mut v, c.was_there, c.anew.clone()) }
         return
     }
     // A day and a time, which are one value.
@@ -622,11 +634,11 @@ fn picks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     }
     if !several && !f.needed && c.now != "null" { items.push(Item { words: t"None", act: c.puts("null", "null"), apart: true }) }
     items.append_move(c.begins())
-    if items.len() <= 9 && v.open_text.is_empty() && c.sorry.is_empty() { popup(mut v, label, "menu", web.shuts()) { v => items_of(mut v, items, web.nothing()) }; return }
+    if items.len() <= 9 && v.open_text.is_empty() && c.sorry.is_empty() { popup(mut v, label, "menu", web.shuts()) { v => how_many(mut v, c.many); items_of(mut v, items, web.nothing()) }; return }
     let typed = v.own("finds", v.open_text.clone())
     let words = sorts_as(typed.now.trim())
     let found = [one.clone() for one in items if sorts_as(v.tongue.says(one.words)).contains(words)]
-    finds(mut v, label, typed, found, false, web.shuts(), c.sorry)
+    finds(mut v, label, typed, found, false, web.shuts(), c.sorry, c.many)
 }
 
 /// What one of a kind is called.
@@ -670,7 +682,7 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     // Whoever is there already is looked for first, or Enter would make another of the same name.
     if !words.is_empty() && !waits_ && c.makes is .Some(act) { items.push(Item { words: t"New: $words", act: act.with(words).and(c.done.clone()), sign: .New, level: true }) }
     items.append_move(c.begins())
-    finds(mut v, label, typed, items, waits_, web.shuts(), c.sorry)
+    finds(mut v, label, typed, items, waits_, web.shuts(), c.sorry, c.many)
 }
 
 // ── In each of its states ──
