@@ -113,6 +113,7 @@ pub struct Begins {
 @derive(std.Json)
 pub struct Saved {
     pub address: str, pub state: str, pub data: Data, pub slots: Vec<SlotOf>, pub tree: Tree, pub made: u32, pub open: str = "", pub open_text: str = "",
+    @std.Json(omit_empty) pub from_menu: Option<MenuRow> = .None,
     @std.Json(omit_empty) pub sheet: str = "", @std.Json(omit_empty) pub under: str = "",
 }
 struct Behind { page: u64, state: u64, at: str }
@@ -196,6 +197,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
         if b.address == was.address && b.fell < 3 {
             a.v.open = was.open.clone()
             a.v.open_text = was.open_text.clone()
+            a.v.from_menu = was.from_menu.clone()
             a.opened = a.d.turn
             if !was.under.is_empty() { a.opens(site, was.under, was.state) }
             a.opens(site, b.address, was.state)
@@ -213,7 +215,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
 /// server says again and what is drawn again.
 pub fn App.save(mut a: App, site: Site, light: bool = false) -> str {
     let save = site.pages[a.page].save
-    let s = Saved { address: a.address.clone(), state: save(a.state), data: Data {}, slots: [], tree: Tree {}, made: a.made, open: a.v.open.clone(), open_text: a.v.open_text.clone() }
+    let s = Saved { address: a.address.clone(), state: save(a.state), data: Data {}, slots: [], tree: Tree {}, made: a.made, open: a.v.open.clone(), open_text: a.v.open_text.clone(), from_menu: a.v.from_menu.clone() }
     if !a.cover.is_empty() { let address = site.pages[a.page].address; s.under = address(site.pages[a.page].name, a.at).clone() }
     // The browser already has the sheet beside its light copy. Typing in another page need not copy thousands of rows.
     if !light && a.behind is .Some(b) { let sheet = site.pages[b.page].save; s.sheet = sheet(b.state) }
@@ -446,9 +448,9 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Make { kind, id, field, from, to, name } => { std.mem.swap(mut a.d.kinds, mut a.v.kinds); a.d.makes(kind, id, field, from, to, name); std.mem.swap(mut a.d.kinds, mut a.v.kinds) },
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
-            .OnEscape(steps) => a.v.on_escape = Act { steps: steps.clone() },
+            .FromMenu(row) => a.v.from_menu = .Some(row.clone()),
             .Open { what, text } => {
-                a.v.on_escape = Act {}
+                a.v.from_menu = .None
                 // A form that is shut is left as it is, and opened again it has what was given in it.
                 if a.v.open != what { a.d.making = a.d.made_before(what) }
                 a.v.open = what.clone()
