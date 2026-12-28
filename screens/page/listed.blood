@@ -224,12 +224,11 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let names = [one.key.clone() for one in part.arranged(columns, v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now)]
     let fields = k.fields.clone()
     let letters = v.letters.clone()
-    let (before, after) = around(s, at, lay)
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
     let mine = mine_tab(mut v, at, tab, lay, k)
     let press = if !mine.to.is_empty() { mine.does.clone().and(web.go(mine.to)) } else if mine.on { web.say(ListSaid.Unonly { field: "owner" }) } else { web.say(ListSaid.Only { index: .None, field: "owner", how: "is", value: .Str { value: "me" } }) }
     if has_owners(v, lay, k) { keys.push(.Keys("m", press.clone())) }
-    if !lay.own { keys.append_move(keys_between(before, after)) }
+    keys.append_move(s.steps(at, lay))
     // While the page of what is open is being arranged, taking back is about that, also from the list and from nowhere.
     if !at.open.is_empty() { keys.append_move(undoes_here(s.one)) }
     let all: web.Set = if lay.own { .None } else { .Keys("Mod+a", web.say(ListSaid.PickAll)) }
@@ -310,6 +309,12 @@ fn day_and_time(by: web.Tongue, text: str) -> str { if web.moment(text) is .Some
 /// What a list hears wherever the keyboard is in it, and when it is nowhere. Escape lets go of what is picked first, and then closes what is open.
 fn keys_of_list(lay: Lay, at: ListAt, has_picked: bool) -> Vec<web.Set> {
     [.Keys("/", web.focus("words")), if has_picked { .Keys("Escape", web.say(ListSaid.LetGo)) } else if at.open.is_empty() { .None } else { .Keys("Escape", web.go(closed(lay, at))) }]
+}
+/// The next one and the one before: from the open one to another, and by J back into the list or the board, to where one was, when nothing is open and nothing has the keyboard. On a row the row hears them itself.
+fn List.steps(s: List, at: ListAt, lay: Lay) -> Vec<web.Set> {
+    if at.open.is_empty() { return [.Keys("j", web.focus(web.NOW))] }
+    let (before, after) = around(s, at, lay)
+    keys_between(before, after)
 }
 /// Where the records before and after the open one are, or nothing.
 fn around(s: List, at: ListAt, lay: Lay) -> (str, str) {
