@@ -19,8 +19,6 @@ const BOX: web.Look = web.look("letter-box", [.Over(.Top), .Hand, .NoMarking, .R
 const BETWEEN: web.Look = web.look("letter-between", [.Over(.Top), .High(.Sign)])
 /// What stands over a part and lets through every press but its own.
 const BESIDE_BOX: web.Look = web.look("letter-beside", [.Over(.Top), .Through, .Above])
-/// What is done to the block that is chosen, over it.
-const BLOCK_BAR: web.Look = web.look("letter-bar", [.Over(.Top), .Solid, .Row(.None), .Pad(.S1, .S2), .Round(.Large), .Back(.Near), .Float])
 /// A letter is made smaller where there is little room, and what one presses on it is not.
 const KEEPS: str = "scale:var(--larger,1)"
 const BAND_GRIP: web.Look = web.look("letter-grip", [.Over(.Left), .Row(.None), .Square(.Button), .Centered, .Round(.Corner), .Back(.Near), .Float, .Hand, .NoMarking, .Above, .Apart(.All, .S1)])
@@ -78,7 +76,7 @@ fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool, waits: bo
         if !v.narrow {
             let phone = on_phone(at, v)
             if !locked {
-                if s.what == "draft" { part.button(mut v, t"Insert", presses(.On, if s.on == "page" { "" } else { "page" }), kind: .Bare, sign: .New, alone: true, on: s.on == "page") }
+                { let l = s.letter(); inserts_menu(mut v, l, s.on) }
                 part.button(mut v, t"Undo", presses(.Undo), kind: .Bare, sign: .Undo, alone: true, off: s.done.is_empty())
             }
             part.button(mut v, t"On a phone", web.go(web.to("designer", LetterAt { seen: if phone { "computer" } else { "phone" }, ..at.clone() })), kind: .Bare, sign: .Phone, alone: true, on: phone)
@@ -108,6 +106,7 @@ fn Writes.more(s: Writes, at: LetterAt, v: web.View, locked: bool) -> Vec<part.I
         out.push(part.Item { words: t"Add and settings", act: presses(.On, "page"), sign: .New })
         out.push(part.Item { words: t"Undo", act: presses(.Undo), sign: .Undo })
     }
+    if !v.narrow && !locked && s.what == "draft" { out.push(part.Item { words: t"Design", act: presses(.On, "page"), sign: .Settings }) }
     if !locked { out.push(part.Item { words: t"Do it again", act: presses(.Redo), sign: .Redo, key: "Ctrl Shift Z" }) }
     if v.narrow { out.append_move(s.seen_as(at)) }
     if s.what == "design" { out.push(part.Item { words: t"Earlier versions", act: presses(.On, "history"), sign: .Time, apart: true }) }
@@ -227,12 +226,12 @@ fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str, phone: boo
                     if letter.leads_nowhere(p) && !l.is_design { v.el("div", BESIDE_BOX, [.Key("warns $id"), .Attr("data-lies", id.clone())]) { v =>
                         v.el("button", WARNS, [.Attr("type", "button"), .Label(t"It leads nowhere yet. Write where."), .Attr("title", v.tongue.says(t"It leads nowhere yet. Write where.")), .Attr("style", "left:-24px;width:24px;transform-origin:100% 50%;$KEEPS"), .Press(presses(.On, id).and(web.focus("link")))]) { v => part.sign(mut v, .Warning, same: true) }
                     } }
-                    if id == on { v.el("div", BESIDE_BOX, [.Key("beside $id"), .Attr("data-lies", id.clone())]) { v => v.el("div", BLOCK_BAR, [.Role("toolbar"), .Label(sort.clone()), .Attr("style", "inset:auto 0 calc(100% + 6px) auto;transform-origin:100% 100%;$KEEPS")]) { v =>
-                        if v.narrow { part.menu(mut v, "plus", t"Put something under it", puts_in("in ${c.id} ${if k + 1 < c.parts.len() { c.parts[k + 1].id() } else { "" }}"), .New) }
-                        let does = done_with(l, id)
-                        for it in does { if it.sign is .Up | .Down | .Copy | .Trash { part.button(mut v, it.words, it.act, kind: .Bare, sign: it.sign, alone: true) } }
-                        part.menu(mut v, "part", t"What can be done", does)
-                    } } }
+                    if id == on {
+                        let bar = BlockBar { sort: p.sort(), does: done_with(l, id), below: below(l, id) }
+                        if p.sort() is "heading" | "text" | "quote" && writes_there(v, l) {
+                            v.el("div", BESIDE_BOX, [.Key("words $id"), .Attr("data-lies", id.clone()), .Keys("Escape", web.focus("box $id"))]) { v => prose_of(mut v, sort, id, p.at("text"), p.sort() == "text", said, s.steps_here(), .Some(bar)) }
+                        } else { v.el("div", BESIDE_BOX, [.Key("beside $id"), .Attr("data-lies", id.clone())]) { v => block_bar(mut v, bar, []) } }
+                    }
                 }
                 if c.parts.is_empty() { v.el("div", EMPTY_LANE, []) { v => part.menu(mut v, "into ${c.id}", t"Put something here", puts_in("in ${c.id} "), .New) } }
                 if one.id == on && i + 1 < one.cols.len() && (!phone || one.set.is("keepMobile")) {

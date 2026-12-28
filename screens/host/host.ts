@@ -1,6 +1,6 @@
 // What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
 import { hands } from './hands.ts'
-import { draws, lays, letter, programs } from './letter.ts'
+import { carets, draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
 import { names } from './names.ts'
 import { packs, type Part } from './pack.ts'
@@ -121,6 +121,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
 }
 /** Texts of many lines that are written in where they stand. */
 const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to))
+carets((target, clientX, clientY) => written.points({ target, clientX, clientY }))
 const bars = over_words(root, () => settles())
 let changing = false
 const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); bars(); changing = false } }
