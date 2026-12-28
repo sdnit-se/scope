@@ -26,6 +26,10 @@ const breaks = (page: Page) => page.addInitScript(() => {
   }) as typeof instantiate
   const { instantiateStreaming } = WebAssembly
   WebAssembly.instantiateStreaming = (async (...given: Parameters<typeof instantiateStreaming>) => { const it = await instantiateStreaming(...given); setTimeout(() => { (own as any).renewed = true }); return it }) as typeof instantiateStreaming
+  // Where each key went, for whoever looks into a letter that is gone: what had the keyboard, whether the page was busy, and what stood there then.
+  const went = ((globalThis as any).keys_went = [] as string[]), began = performance.now(), says = () => { const now = document.activeElement as HTMLInputElement | null, text = now?.isContentEditable ? now.textContent! : now?.value ?? ''; return `${Math.round(performance.now() - began)} ${now?.tagName}${now?.isConnected ? '' : ' away'}${document.querySelector('#page[aria-busy]') ? ' busy' : ''} …${text.slice(-8)}` }
+  addEventListener('keydown', (event) => went.push(`${event.key} ${says()}`), true)
+  new MutationObserver((all) => { for (const one of all) if ([...one.removedNodes].some((node) => node instanceof Element && (node.matches('input,[contenteditable]') || node.querySelector('input,[contenteditable]')))) went.push(`-- a field goes from ${(one.target as Element).id || (one.target as Element).tagName} ${says()}`) }).observe(document, { subtree: true, childList: true })
   // What stood in every field when the page went, for whoever compares.
   addEventListener('pagehide', () => { sessionStorage.setItem('went', JSON.stringify(Object.entries(localStorage).filter(([key]) => /note |form /.test(key)).map(([key, value]) => [key.slice(0, 40), String(value).length]))); const now = document.activeElement as HTMLInputElement | null; if (now) sessionStorage.setItem('probe', now.isContentEditable ? [...now.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n') : now.value ?? '') })
 })
@@ -77,6 +81,8 @@ const judge = async (page: Page, what: string, typed: string, now: string) => {
   if (!it.many && !it.wrong) { good++; return }
   bad.push(what)
   // What the browser has of it, for whoever looks into it.
+  const at_ = lost(typed, now).gone, keys = await page.evaluate(() => (globalThis as any).keys_went as string[])
+  said.push(`  the keys: ${keys.slice(Math.max(0, 28), 90).join(' | ')} (${at_.length})`)
   said.push('  ' + await page.evaluate(() => `the keyboard is in <${document.activeElement?.tagName} ${document.activeElement?.getAttribute('aria-label')}>; the texts say ${JSON.stringify([...document.querySelectorAll('[contenteditable=true]')].map((one) => one.textContent))}; kept: ${JSON.stringify(Object.entries(localStorage).filter(([key]) => /note|form|text |wrong/.test(key)).map(([key, value]) => [key.slice(0, 70), String(value).slice(0, 160)]))}; owed: ${sessionStorage.getItem('scope.owed')?.slice(0, 200)}; the page went with ${JSON.stringify(sessionStorage.getItem('went'))}; the program: ${(() => { try { const it = (globalThis as any).scope.state(); return JSON.stringify({ member: it.data.member, open: it.open, known: Object.keys(it.data.known).length, flights: it.data.flights.map((f: any) => [f.steps.slice(0, 80), f.out, f.wait]), slots: it.slots.filter((one: any) => /cabinet|Ring|early/.test(JSON.stringify(one))).map((one: any) => JSON.stringify(one).slice(0, 330)) }) } catch (e) { return String(e) } })()}`))
 }
 /** Types all of it, and does something when so many letters are there. */
@@ -116,11 +122,11 @@ const [own, design] = [crypto.randomUUID(), crypto.randomUUID()]
 each('falls beside a letter', async (page) => {
   const drawn = () => page.evaluate(() => ({ says: document.querySelector('iframe')?.contentDocument?.body?.innerText.replace(/\s+/g, ' ').trim() ?? '', lies: [...document.querySelectorAll('[data-lies]')].map((one) => { const { left, top, width, height } = one.getBoundingClientRect(); return [left, top, width, height].map(Math.round).join(' ') }).join(', ') }))
   const is_there = async () => { for (let i = 0; i < 100 && !(await drawn()).says.includes('On site'); i++) await page.waitForTimeout(50); await page.waitForTimeout(500); return JSON.stringify(await drawn()) }
-  const before = await is_there(); await page.keyboard.type(' again')
+  const before = await is_there(); const called = await stands(page); await page.keyboard.type(' again')
   await ruins(page, { any: 1 }); await page.evaluate(() => dispatchEvent(new Event('focus'))); await page.waitForFunction(() => (globalThis as any).ruin.fell === 1); await page.locator('#page:not([aria-busy])').waitFor({ state: 'attached' })
   const after = await is_there(), name = await stands(page)
   said.push(`falls beside a letter: ${before === after && before.includes('On site') ? 'it is as it was' : `${after.slice(0, 300)} and not ${before.slice(0, 300)}`}, and the name says ${name}`)
-  if (before === after && before.includes('On site') && name === 'Played letter again') good++; else bad.push('falls beside a letter')
+  if (before === after && before.includes('On site') && name === `${called} again`) good++; else bad.push('falls beside a letter')
 }, [{ name: 'a letter', at: `/designer/${own}`, opens: async (page) => { await text(page, 'Name').click(); await page.keyboard.press('End') } }])
 each('exchanged for a new program', async (page, place) => {
   await types(page, async () => { exchanges.get(page)!() }); await page.waitForFunction(() => (globalThis as any).ruin.renewed, undefined, { timeout: 30_000 }); await settled(page)
