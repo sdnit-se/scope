@@ -502,3 +502,20 @@ test "a mail in English has Scope's words in English, whatever language the bran
     assert faulty(mail_of("").replace("\"preheader\":\"\"", "\"preheader\":\"\",\"lang\":\"en\"")) == "fine" && faulty(mail_of("").replace("\"preheader\":\"\"", "\"preheader\":\"\",\"lang\":\"de\"")) != "fine"
     assert faulty("{\"footer\":$FOOTER,\"lang\":\"en\"}", true) == "fine"
 }
+
+test "a brand has its own words in each language that somebody has written them in" {
+    let mail: scope.designer.Mail = std.json.decode(mail_of(ALL_OF_OURS))?
+    let design: scope.designer.Design = std.json.decode("{\"footer\":$FOOTER}")?
+    let brand: scope.designer.Brand = std.json.decode(scope.designer.PLAIN_BRAND.replace("\"why\":\"\"", "\"why\":\"Du har bett om det.\""))?
+    let before = print_of(scope.designer.drawn(design, mail, brand, scope.designer.Values {}, .Leaves))
+    let english = brand.turned(true)
+    // A letter in Swedish leaves as it did, whichever language the brand is turned to.
+    assert print_of(scope.designer.drawn(design, mail, english, scope.designer.Values {}, .Leaves)) == before
+    assert english.unsub == "Unsubscribe" && english.turned(false).why == "Du har bett om det." && english.turned(true).why == english.why
+    let own = scope.designer.Brand { why: "You asked for it.", ..english }.turned(false)
+    let said = scope.designer.Mail { lang: .Some("en"), ..mail.clone() }
+    assert own.why == "Du har bett om det." && scope.designer.drawn(design, said, own, scope.designer.Values {}, .Leaves).text.contains("You asked for it.\nUnsubscribe: ")
+    // One in which nobody has written anything keeps nothing.
+    let plain: scope.designer.Brand = std.json.decode(scope.designer.PLAIN_BRAND)?
+    assert !std.json.encode(plain.turned(true)).contains("other") && std.json.encode(plain.turned(true).turned(false)) == std.json.encode(plain)
+}

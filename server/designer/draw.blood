@@ -15,7 +15,12 @@ pub struct Brand {
     pub social: std.json.Value = .Null,
     /// The language that these words are in: `en`, or Swedish.
     @std.Json(omit_empty) pub lang: Option<str> = .None,
+    /// The same three in the other language, where somebody has written them.
+    @std.Json(omit_empty) pub other: Option<Foot> = .None,
 }
+
+@derive(Eq, std.Json)
+pub struct Foot { pub why: str, pub unsub: str, pub prefs: str }
 
 @derive(std.Json)
 pub struct Colors { pub ink: str, pub paper: str, pub accent: str, pub button: str, pub accent2: str }
@@ -106,9 +111,13 @@ priv fn Sheet.says(s: Sheet, swedish: str, english: str) -> str {
     if s.english { english.clone() } else { swedish.clone() }
 }
 
-/// The brand for a letter in this language. Where its own words are in the other one, Scope's stand there.
+/// The brand for a letter in this language. Where it has no words of its own in that, Scope's stand there.
 pub fn Brand.said_in(b: Brand, english: bool) -> Brand {
     if is_english(b.lang) == english { return b.clone() }
+    let lang: Option<str> = if english { .Some("en") } else { .None }
+    if b.other is .Some(own) {
+        return Brand { why: own.why, unsub: own.unsub, prefs: own.prefs, lang, ..b.clone() }
+    }
     let why = if b.why.trim().is_empty() {
         ""
     } else if english {
@@ -117,10 +126,22 @@ pub fn Brand.said_in(b: Brand, english: bool) -> Brand {
         "Du får det här mejlet eftersom du har sagt ja till nyheter från ${b.name}."
     }
     if english {
-        Brand { why, unsub: "Unsubscribe", prefs: "Choose what you get", lang: .Some("en"), ..b.clone() }
+        Brand { why, unsub: "Unsubscribe", prefs: "Choose what you get", lang, ..b.clone() }
     } else {
-        Brand { why, unsub: UNSUB, prefs: PREFS, lang: .None, ..b.clone() }
+        Brand { why, unsub: UNSUB, prefs: PREFS, lang, ..b.clone() }
     }
+}
+
+priv fn Brand.foot(b: Brand) -> Foot { Foot { why: b.why.clone(), unsub: b.unsub.clone(), prefs: b.prefs.clone() } }
+
+/// The brand turned to this language. What somebody has written in the one before is kept for that, and Scope's own
+/// words are not, since they are there anyway.
+pub fn Brand.turned(b: Brand, english: bool) -> Brand {
+    if is_english(b.lang) == english { return b.clone() }
+    let elsewhere: Option<str> = if english { .Some("en") } else { .None }
+    let scopes = Brand { lang: elsewhere, other: .None, ..b.clone() }.said_in(!english).foot()
+    let was = b.foot()
+    Brand { other: if was == scopes { .None } else { .Some(was) }, ..b.said_in(english) }
 }
 
 /// The same brand for a mailing to people at companies, who have not asked for it: it says why they get it.
