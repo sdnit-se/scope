@@ -1695,11 +1695,26 @@ const board = async () => {
     await card.focus(); await page.keyboard.press('Enter'); await page.waitForSelector('aside'); is('Enter opens it beside', new URL(page.url()).pathname.endsWith(id) && page.url().includes('looks=board'))
     await page.keyboard.press('Escape'); await page.goto(`${at}/deal?looks=board`); await page.waitForSelector('article')
     // Won comes up while a card is held, takes it, and gives it back.
-    const again = (await card.boundingBox())!
-    await page.mouse.move(again.x + 60, again.y + 12); await page.mouse.down(); await page.mouse.move(again.x + 90, again.y + 60, { steps: 3 }); await won.waitFor()
-    const there = (await won.boundingBox())!; await page.mouse.move(there.x + 20, there.y + 20, { steps: 6 }); is('Won says that it takes the card', (await won.getAttribute('data-insert')) !== null); await page.mouse.up()
-    await page.getByText('1 card moved to Won.', { exact: true }).waitFor(); await card.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).last().click(); await card.waitFor()
-    is('and what was won too soon is taken back', (await count(0)) === before[0])
+    is('only Won has a tick for the drop', await ends.locator('[data-tick]').count() === 1 && await won.getAttribute('data-tick') !== null)
+    for (const less of [false, true]) {
+      await page.emulateMedia({ reducedMotion: less ? 'reduce' : 'no-preference' })
+      const seen = await won.evaluateHandle(el => {
+        const result = { duration: 0, visible: false }
+        addEventListener('pointerup', () => {
+          result.duration = Number(el.querySelector('.sign')!.getAnimations()[0]?.effect?.getTiming().duration ?? 0)
+          result.visible = getComputedStyle(el).visibility === 'visible'
+        }, { once: true })
+        return result
+      })
+      const again = (await card.boundingBox())!
+      await page.mouse.move(again.x + 60, again.y + 12); await page.mouse.down(); await page.mouse.move(again.x + 90, again.y + 60, { steps: 3 }); await won.waitFor()
+      const there = (await won.boundingBox())!; await page.mouse.move(there.x + 20, there.y + 20, { steps: 6 }); is('Won says that it takes the card', (await won.getAttribute('data-insert')) !== null); await page.mouse.up()
+      const { duration, visible } = await seen.jsonValue()
+      is('Won stays for a fifth of a second unless less motion is wanted', visible === !less && duration === (less ? 0 : 200))
+      await won.waitFor({ state: 'hidden' })
+      await page.getByText('1 card moved to Won.', { exact: true }).waitFor(); await card.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).last().click(); await card.waitFor()
+      is('and what was won too soon is taken back', (await count(0)) === before[0])
+    }
   })
   await page.context().close()
 }
