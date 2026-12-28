@@ -8,17 +8,17 @@ Object.assign(globalThis, { location: { origin: 'https://scope.example' } })
 type Step = { do: string; with: { kind?: string; trashed?: boolean; after?: string | number; limit: number } }
 const LARGE = { status: 400, body: { sentence: 'The answer is too large. Ask for fewer rows or fields.' } }
 /** Runs it to its end against a server that answers this, and gives what it said and what a program that opens the zip finds. */
-const taken = async (answers: (step: Step) => { status?: number; body?: unknown } | object, files: Record<string, string | undefined> = {}, stops?: (said: Said) => boolean) => {
+const taken = async (answers: (step: Step) => { status?: number; body?: unknown } | object, files: Record<string, string | undefined | (() => Response)> = {}, stops?: (said: Said) => boolean) => {
   const said: Said[] = [], file = `${process.env.TMPDIR ?? '/tmp'}/scope-taken-${process.pid}.zip`
   let all: Read[] | undefined
   globalThis.fetch = (async (to: string, how?: RequestInit) => {
-    if (to !== '/do') { const held = files[to]; return new Response(held ?? 'gone', { status: held === undefined ? 404 : 200 }) }
+    if (to !== '/do') { const held = files[to]; if (typeof held === 'function') return held(); return new Response(held ?? 'gone', { status: held === undefined ? 404 : 200 }) }
     const step = (JSON.parse(String(how!.body)) as { steps: Step[] }).steps[0]!, it = answers(step) as { status?: number; body?: unknown }
     return it.status ? Response.json(it.body, { status: it.status }) : Response.json({ answers: [it] })
   }) as unknown as typeof fetch
   await new Promise<void>((done) => {
     const stop = takes([{ kind: 'deal', words: 'Deals', fields: [{ name: 'name', words: 'Name', type: 'text' }, { name: 'amount', words: 'Amount', type: 'money' }, { name: 'company', words: 'Company', type: 'link' }] }, { kind: 'file', words: 'Files', fields: [{ name: 'name', words: 'Name', type: 'text' }] }],
-      (it) => { said.push(it); if (stops?.(it)) stop.abort(); if (['saved', 'stopped', 'no'].includes(it.is)) done() }, (parts) => { all = parts })
+      (it) => { said.push(it); if (stops?.(it)) stop.abort(); if (['saved', 'stopped', 'no'].includes(it.is)) done() }, (parts) => { all = parts }, [1, 1, 1])
   })
   if (!all) return { said, held: {} as Record<string, string> }
   await Bun.write(file, new Blob(zipped(all)))
@@ -60,4 +60,17 @@ test('it stops when somebody says so, and says why when it cannot go on, and sav
   // A server that gives the same again would never come to an end.
   const same = await taken((step) => step.do === 'changes' ? { changes: [], upto: 0 } : { rows: [{ id: 'd1', name: 'Roof' }] })
   expect(same.said.at(-1)!.of).toBe('It could not be read to the end.')
+})
+
+test('a line that is lost for a while costs nothing, neither a table nor a file, and one that stays lost stops it', async () => {
+  let away = 0
+  const flickers = () => { if (away++ % 3 < 2) throw new TypeError('no network') }
+  const { said, held } = await taken((step) => { flickers(); return step.do === 'changes' ? { changes: [{ n: 1 }] } : finds(step) }, { '/file/f1': () => { flickers(); return new Response('hej') }, '/file/f2': () => { flickers(); return new Response('då') } })
+  expect(said.at(-1)).toEqual({ is: 'saved', of: '', count: 0 })
+  expect([held['files/f1/a_b.pdf'], held['files/f2/old.pdf']]).toEqual(['hej', 'då'])
+  const gone = await taken((step) => step.do === 'changes' ? { changes: [] } : finds(step), { '/file/f1': () => { throw new TypeError('no network') } })
+  expect(gone.said.at(-1)).toEqual({ is: 'no', of: 'Scope cannot be reached. Try again.', count: 0 }); expect(gone.held).toEqual({})
+  // One that the server cannot read is named, and the others come along.
+  const one = await taken((step) => step.do === 'changes' ? { changes: [] } : finds(step), { '/file/f1': () => new Response('', { status: 500 }), '/file/f2': 'då' })
+  expect(one.said.at(-1)).toEqual({ is: 'saved', of: '', count: 1 })
 })
