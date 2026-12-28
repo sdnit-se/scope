@@ -126,6 +126,7 @@ pub fn Saving.knows(mut s: Saving, turn: u64) { if s.since == NOW { s.since = tu
 /// The browser keeps this now.
 pub fn Saving.sees(mut s: Saving, kept_: str, now: i64) {
     if seal_of(kept_) == s.seal { return }
+    let is_first = s.heard == 0
     s.heard = now
     s.seal = seal_of(kept_)
     let .Some(it) = (try std.json.decode<Unsaved>(kept_)).ok() else {
@@ -140,8 +141,10 @@ pub fn Saving.sees(mut s: Saving, kept_: str, now: i64) {
         let now = merged_alike(if s.from == it.from { read(s.from).lines } else { [] }, s.w.lines, it.lines)
         if document(now) != document(it.lines) { s.w.takes(now); s.saved = std.u64.MAX; s.wants = true; return }
     }
+    // Somebody goes on where they wrote last, in whichever window that was. When the other one only says that it saves, whoever stands here by now stands still.
+    let follows = is_first || [text_of(l.runs) for l in s.w.lines] != [text_of(l.runs) for l in it.lines]
     s.w.takes(it.lines)
-    if it.marked.to.line != 0 { s.w.marked = it.marked }
+    if follows && it.marked.to.line != 0 { s.w.marked = it.marked }
     s.again = it.sent.is_some()
     s.from = it.from
     s.since = NOW

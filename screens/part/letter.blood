@@ -11,6 +11,8 @@ pub struct Section { pub id: str, pub cols: Vec<Column> = [], pub set: Bag = Bag
 pub struct Letter {
     pub is_design: bool, pub subject: str = "", pub preheader: str = "", pub body: Vec<Section> = [],
     pub page: Bag = Bag {}, pub header: Option<Section> = .None, pub footer: Section,
+    /// `en`, or nothing, which is Swedish: the language of what Scope writes in it by itself.
+    pub lang: str = "",
 }
 
 // ── Read and written ──
@@ -84,13 +86,17 @@ pub fn Letter.read(is_design: bool, content: str, look: str) -> Letter {
     Letter {
         is_design, subject: own.text("subject"), preheader: own.text("preheader"), page: Bag.read(around.at("page")),
         body: [Section.read(one) for one in each_in(own.at(if is_design { "starter" } else { "sections" }))],
-        header: if header == "null" { .None } else { .Some(Section.read(header)) }, footer: Section.read(around.at("footer")),
+        header: if header == "null" { .None } else { .Some(Section.read(header)) }, footer: Section.read(around.at("footer")), lang: lang_of(content),
     }
 }
+/// The language that something is kept with, a letter, a design or the brand, and the same with another one.
+pub fn lang_of(content: str) -> str { if Bag.read(content).text("lang") == "en" { "en" } else { "" } }
+pub fn in_lang(content: str, lang: str) -> str { Bag.read(content).with("lang", if lang == "en" { "\"en\"" } else { "null" }).raw() }
 pub fn Letter.content(l: Letter) -> str {
-    if !l.is_design { return "{\"subject\":${std.json.encode(l.subject)},\"preheader\":${std.json.encode(l.preheader)},\"sections\":${sections_raw(l.body)}}" }
+    let lang = if l.lang == "en" { ",\"lang\":\"en\"" } else { "" }
+    if !l.is_design { return "{\"subject\":${std.json.encode(l.subject)},\"preheader\":${std.json.encode(l.preheader)},\"sections\":${sections_raw(l.body)}$lang}" }
     let header = if l.header is .Some(it) { "\"header\":${it.raw()}," } else { "" }
-    "{\"page\":${l.page.raw()},$header\"footer\":${l.footer.raw()},\"starter\":${sections_raw(l.body)}}"
+    "{\"page\":${l.page.raw()},$header\"footer\":${l.footer.raw()},\"starter\":${sections_raw(l.body)}$lang}"
 }
 
 // ── What stands where ──
@@ -322,7 +328,7 @@ pub fn Letter.as_design(l: Letter, mut ids: Ids) -> Letter {
     let body: Vec<Section> = []
     for s in l.body { body.push(wordless(s, mut ids)) }
     let header: Option<Section> = if l.header is .Some(it) { .Some(fresh(it, mut ids)) } else { .None }
-    Letter { is_design: true, page: l.page.clone(), header, footer: fresh(l.footer, mut ids), body }
+    Letter { is_design: true, page: l.page.clone(), header, footer: fresh(l.footer, mut ids), body, lang: l.lang.clone() }
 }
 
 // ── Whether it holds ──

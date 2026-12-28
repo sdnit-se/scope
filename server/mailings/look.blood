@@ -52,6 +52,8 @@ priv fn values_of(one: scope.audience.Somebody, month: str) -> scope.designer.Va
 
 /// Stands beside why somebody got it, where the links to their choices are too.
 priv const MEASURED: str = "Du har sagt ja till att vi ser när du öppnar utskicken och vilka länkar du klickar på."
+priv const MEASURED_IN_ENGLISH: str =
+    "You have agreed that we see when you open our emails and which links you click."
 
 /// What is frozen when somebody presses.
 @derive(std.Json)
@@ -59,14 +61,20 @@ priv struct Content { mail: scope.designer.Whole, brand: scope.designer.Brand }
 
 /// What one of them gets.
 priv fn page_of(c: Content, values: scope.designer.Values, measured: bool = false) -> scope.designer.Drawn {
-    let theirs = if c.mail.ground == .Some("business") { c.brand.to_contacts(values.company) } else { c.brand.clone() }
-    if measured { theirs.why = "${theirs.why} $MEASURED".trim().clone() }
+    let english = scope.designer.is_english(c.mail.content.lang)
+    let theirs = if c.mail.ground == .Some("business") {
+        c.brand.to_contacts(values.company, english)
+    } else {
+        c.brand.said_in(english)
+    }
+    let seen = if english { MEASURED_IN_ENGLISH } else { MEASURED }
+    if measured { theirs.why = "${theirs.why} $seen".trim().clone() }
     scope.designer.drawn(c.mail.look, c.mail.content, theirs, values, .Leaves)
 }
 
 /// A draft name is only for colleagues. Check the actual subject also for tests and mail already in the queue.
 priv fn subject_of(c: Content, values: scope.designer.Values, email: str) -> str fails { scope.Refusal } {
-    let said = values.filled(c.mail.content.subject)
+    let said = values.said_in(scope.designer.is_english(c.mail.content.lang)).filled(c.mail.content.subject)
     if said.trim().is_empty() { fail empty_subject(email) }
     said
 }

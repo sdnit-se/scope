@@ -344,7 +344,10 @@ fn List.steps(s: List, at: ListAt, lay: Lay) -> Vec<web.Set> {
 /// Where the records before and after the open one are, or nothing.
 fn around(s: List, at: ListAt, lay: Lay) -> (str, str) {
     let .Some(i) = s.place_of(at.open) else { return ("", "") }
-    (if i > 0 { to_another(lay, at, s.row(i - 1).id, at.full) } else { "" }, if i + 1 < s.order.len() { to_another(lay, at, s.row(i + 1).id, at.full) } else { "" })
+    // Whoever goes through what applicants have sent goes on with that.
+    let side: str = if lay.kind == "application" && is_cv(at.side) { CV.clone() } else { "" }
+    let to = [if n < s.order.len() { lay.to(ListAt { open: s.row(n).id.clone(), side: side.clone(), write: "", ..at.clone() }) } else { "" } for n in [if i > 0 { i - 1 } else { s.order.len() }, i + 1]]
+    (to[0].clone(), to[1].clone())
 }
 const OUTSIDE: web.Look = web.look("outside", [.Row(.S5), .Keep, .High(.Field), .Pad(.None, .S6), .Edge(.Top, .Line), .Ink(.Soft), .Type(.Small)])
 const BESIDE_IT: web.Look = web.look("beside-it", [.Row(.None), .High(.Button), .Ink(.ActInk), .Weight(.Firm), .Hand, .OnOneLine, .Hover([.Underlined])])
@@ -367,7 +370,11 @@ fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
         told: at.told.clone(), tells: lay.to(ListAt { told: web.TYPED, ..at.clone() }), side: at.side.clone(), leads: lay.to(ListAt { side: web.TYPED, ..at.clone() }), writing: at.write.clone(), writes: lay.to(ListAt { write: web.TYPED, side: if lay.kind == "opening" { "history" } else { "" }, ..at.clone() }),
         place: place ?? 0, count: if place.is_some() { if at.words.is_empty() { std.num.max(s.count, s.order.len()) } else { s.order.len() } } else { 0 },
         before, after,
+        // While it is not known yet there is as much room as for one.
+        halves: lay.kind == "application" && (v.kind("file").is_some() && (!s.one.sent_in.has_all || !s.one.sent().is_empty()) || has_written(v, s.one)),
     }
+    // Whoever writes about a letter has it beside that still.
+    if is_cv(at.side) && has_two(v, w) { w.writes = lay.to(ListAt { write: web.TYPED, ..at.clone() }) }
     let first: Option<web.Record> = if s.rows.at(at.open) is .Some(it) { .Some(it.to_owned()) } else { .None }
     // One that is open may stand in another list than this.
     // Whether it lies in the trash is asked of the record and not of the list: once it is taken back it is one like any other, and is never offered to be erased.
