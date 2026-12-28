@@ -650,9 +650,13 @@ const lists = async () => {
     // Nothing has the keyboard yet, as after a page that one has opened with the mouse.
     await page.keyboard.press('ControlOrMeta+a'); await page.waitForSelector('[role=toolbar]')
     is(`one key picks all of a list (${await picked()} of ${many})`, many > 1 && (await picked()) === `${many} picked`)
-    await row(1).focus(); await page.keyboard.press('ControlOrMeta+c'); await page.getByText(`${many} rows copied.`).first().waitFor()
+    await page.keyboard.press('ControlOrMeta+c'); await page.getByText(`${many} rows copied.`).first().waitFor()
     is(`and another copies them, with a tab between the values (${(await copied())[0]})`, (await copied()).length === many && (await copied()).every((one) => one.split('\t').length > 3))
-    await page.keyboard.press('Escape'); await gone(page, '[role=toolbar]'); await page.keyboard.press('ControlOrMeta+c'); await page.getByText('Copied.', { exact: true }).first().waitFor()
+    await page.keyboard.press('Escape'); await gone(page, '[role=toolbar]')
+    // A press on a value or a name leaves the keyboard there, and what is copied is still what is picked.
+    const cell = (n: number) => row(n).locator('[role=gridcell]').nth(1); await cell(0).click({ modifiers: ['ControlOrMeta'] }); await cell(2).click({ modifiers: ['Shift'] }); await page.getByText('3 picked', { exact: true }).waitFor(); await page.keyboard.press('ControlOrMeta+c'); await page.getByText('3 rows copied.').first().waitFor()
+    is(`those that a hand has picked too, wherever it pressed (${(await copied()).length})`, (await copied()).length === 3); await page.keyboard.press('Escape'); await gone(page, '[role=toolbar]')
+    await row(1).focus(); await page.keyboard.press('ControlOrMeta+c'); await page.getByText('Copied.', { exact: true }).first().waitFor()
     is('of a row that nobody has picked it copies that one', (await copied()).length === 1)
     const finds = page.getByRole('textbox', { name: 'Search' }); await finds.fill('net'); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('x'); await painted(page)
     is(`in a field the same keys are its own (${await finds.inputValue()})`, (await finds.inputValue()) === 'x' && !(await picked()))
