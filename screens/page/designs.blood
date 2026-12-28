@@ -110,9 +110,11 @@ fn Designs.looks_back(mut s: Designs, mut d: web.Data) {
     s.asked = true
     let was = std.json.decode<UnsavedBrand>(d.kept("brand")) catch { std.json.Bad { .. } => return }
     s.coming = was.coming.clone()
-    if was.call.is_empty() || was.kit == s.kit { return }
+    if was.kit == s.kit { return }
     s.kit = was.kit.clone()
     s.seen = was.seen.clone()
+    // One that was refused is tried once more, and says why again.
+    if was.call.is_empty() { s.saves(mut d); return }
     s.sent = was.sent.clone()
     s.call = was.call.clone()
     s.dirty = true
@@ -127,6 +129,8 @@ fn Designs.step_of(s: Designs) -> Option<scope.Step> {
 fn Designs.brand_puts(mut s: Designs, name: str, json: str, mut d: web.Data) {
     // It is what stands where there is no logo, and whom it is from.
     if name == "name" && (std.json.decode<str>(json) ?? "").trim().is_empty() || s.kit.is_empty() { return }
+    // A colour that somebody has emptied is about to be another.
+    if name.starts_with("colors.") && json == "null" { return }
     let now = letter.Bag.read(s.kit).with_deep(name, json).raw()
     if now == s.kit { return }
     if s.key != name || d.now - s.when > 1_000 { s.before.push(s.kit.clone()); if s.before.len() > 30 { let _ = s.before.try_remove(0) } }
@@ -139,9 +143,9 @@ fn Designs.saves(mut s: Designs, mut d: web.Data) {
     s.dirty = true
     s.sorry = ""
     if s.moved { return }
-    // One that waits is taken back, and one that has left is waited for, since the next is written over what that makes of it.
+    // One that has left is waited for, also while it waits to leave again, since the next is written over what that makes of it. One that never left is taken back.
+    if d.flights.any({ f => f.id == s.call && (f.out || f.tries > 0) }) { return }
     d.lets_go(s.call)
-    if !s.call.is_empty() && d.flights.any({ f => f.id == s.call }) { return }
     s.sent = s.kit.clone()
     if s.step_of() is .Some(step) { s.call = d.sends_own([step], 400) }
 }
