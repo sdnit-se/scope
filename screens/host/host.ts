@@ -175,14 +175,16 @@ const apple = /iP(hone|ad)/.test(navigator.userAgent) || navigator.userAgent.inc
 // An iPhone makes the whole page larger when somebody comes to a field with letters below 16 px, and leaves it so. The look has them larger by this.
 if (apple) document.documentElement.dataset.apple = ''
 /** What comes into one that is open may make it larger than the room that it was given. */
-const grows = new ResizeObserver((all) => { for (const { target } of all) {
-  const it = target as HTMLElement, { height, right, bottom } = it.getBoundingClientRect()
+const grows = new ResizeObserver((all) => { for (const { target } of all) in_sight(target as HTMLElement) })
+/** All of it stays in sight. */
+const in_sight = (it: HTMLElement) => {
+  const { height, right, bottom } = it.getBoundingClientRect()
   // From the edge it has all of the window to be as wide as it wants.
   if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
   // One that stands over what opened it grows upwards, so that it never comes to lie on that.
   if (it.dataset.over) it.style.top = `${Math.max(4, Math.min(Number(it.dataset.over), high() - 4) - height)}px`
   else if (bottom > high() - 4) it.style.top = `${Math.max(4, high() - height - 4)}px`
-} })
+}
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
   const line = it.dataset.caret === undefined ? undefined : getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined
@@ -775,9 +777,11 @@ const settles = () => {
   if (its.getPropertyValue('--high') === now) return
   if (now) its.setProperty('--high', now); else its.removeProperty('--high')
   dispatchEvent(new Event('resize'))
+  // What is open had its place before the keyboard came, such as a calendar with Save at its foot.
+  if (now) for (const one of document.querySelectorAll<HTMLElement>('[popover]:popover-open:not([data-middle],[data-sheet])')) in_sight(one)
   if (now) document.activeElement!.scrollIntoView({ block: 'nearest' })
 }
-for (const one of ['resize', 'scroll']) visualViewport?.addEventListener(one, settles)
+visualViewport?.addEventListener('resize', settles)
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
   if (!r.ok) throw Error(r.statusText)
