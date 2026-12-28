@@ -245,7 +245,9 @@ const errand = (one: Errand) => {
   }
   else if (one.do === 'Picture') {
     const from = one.of ? fetch(`/platform/api/mail/assets/${one.of}`).then((it) => it.blob()) : Promise.resolve(picked.get(one.key) ?? new Blob())
-    void from.catch(() => new Blob()).then((it) => pictured(it, one.name, one.cut ?? undefined, asks)).then(({ status, body }) => { picked.delete(one.key); tell({ what: 'pictured', text: one.call, status }, body) })
+    under++
+    warn()
+    void from.catch(() => new Blob()).then((it) => pictured(it, one.name, one.cut ?? undefined, asks)).then(({ status, body }) => { picked.delete(one.key); under--; warn(); tell({ what: 'pictured', text: one.call, status }, body) })
   }
   else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))

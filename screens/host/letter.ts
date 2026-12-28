@@ -36,8 +36,8 @@ const wants = () => {
 
 const shows = (frame: HTMLIFrameElement) => {
   const page = frame.contentDocument, it = letters.get(frame)
-  // Before its own page has come there is another one, which goes away again.
-  if (!it || page?.URL !== 'about:srcdoc') return
+  // Before its own page has come there is another one, which goes away again, and it is drawn once more when all of its own has.
+  if (!it || page?.URL !== 'about:srcdoc' || !page.documentElement) return
   let html = it.page
   if (it.ask && program) try { html = program(it.ask) || html } catch (e) { reportError(e); program = undefined }
   if (!html || html === it.shown) return
@@ -62,7 +62,7 @@ const soon = (frame: HTMLIFrameElement, it: Letter) => {
 }
 export const letter = (frame: HTMLIFrameElement, name: string, value: string) => {
   let it = letters.get(frame)
-  if (!it) { letters.set(frame, (it = { ask: '', page: '', shown: '', at: -Infinity })); frame.addEventListener('load', () => shows(frame)) }
+  if (!it) { letters.set(frame, (it = { ask: '', page: '', shown: '', at: -Infinity })); const made = it; frame.addEventListener('load', () => { made.shown = ''; shows(frame) }) }
   if (name === 'letter') it.ask = value; else it.page = value
   if (it.ask) wants()
   soon(frame, it)

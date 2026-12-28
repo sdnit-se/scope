@@ -97,7 +97,7 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
         s.hears_of_it(mut d)
         s.hears_copy(mut d)
         s.looks_back(mut d)
-        for (one, what) in arrived(mut s.coming, mut d) { if !s.is_locked() { s.arrives(one, what, mut d) } }
+        s.takes_pictures(mut d)
         let ask = scope.designer.OpenMail { kind: if s.what == "design" { .Design } else { .Draft }, id }
         // While something is on its way from here, what the server says is older than what stands here.
         if !d.is_new("draft.open", ask, mut s.heard) && !s.waits || s.dirty && s.here && !s.rebases { s.waits = s.waits || s.dirty; return }
@@ -105,6 +105,7 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
         s.waits = waits
         if now is .Some(it) && !waits { s.hears(it, mut d) }
         s.looks_back(mut d)
+        s.takes_pictures(mut d)
     }
 
     fn on(mut s: Self, mut at: LetterAt, what: LetterSaid, mut d: web.Data) {
@@ -166,6 +167,7 @@ fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
 fn Writes.looks_back(mut s: Writes, mut d: web.Data) {
     if !s.here || s.asked || d.member.is_none() { return }
     s.asked = true
+    s.coming.append_move((try std.json.decode<Vec<Coming>>(d.kept("letter pictures ${s.id}"))).ok() ?? [])
     s.left = (try std.json.decode<Vec<Unsaved>>(d.kept("letters left ${s.id}"))).ok() ?? []
     let was = std.json.decode<Unsaved>(d.kept("letter ${s.id}")) catch { std.json.Bad { .. } => return }
     if was.call.is_empty() { s.finds(was, mut d); return }
@@ -366,7 +368,7 @@ fn arrived(mut all: Vec<Coming>, mut d: web.Data) -> Vec<(Coming, Brought)> {
         match d.fate(one.call) {
             .Goes | .Late => rest.push(one.clone()),
             .No { why, .. } => d.tell(why, true),
-            .Done => { if (try std.json.decode<Brought>(d.brought(one.call))).ok() is .Some(what) { out.push((one.clone(), what)) } },
+            .Done => { if (try std.json.decode<Brought>(d.brought(one.call))).ok() is .Some(what) { out.push((one.clone(), what)) } else { d.tell(t"A picture did not come in, since Scope was closed before it was there. Pick it again.".key, true) } },
         }
     }
     all = rest
@@ -387,6 +389,12 @@ fn Writes.cut_of(s: Writes, id: str, p: letter.Bag) -> web.Cut {
     if s.shapes.find({ one => one.src == src }) is .Some(it) { return web.Cut { wide: it.wide, high: it.high, own: false, ..c } }
     c
 }
+fn Writes.takes_pictures(mut s: Writes, mut d: web.Data) {
+    if !s.asked { return }
+    for (one, what) in arrived(mut s.coming, mut d) { if !s.is_locked() { s.arrives(one, what, mut d) } }
+    // Whoever leaves meanwhile finds them when they are here again.
+    d.keep("letter pictures ${s.id}", if s.coming.is_empty() { "" } else { std.json.encode(s.coming) })
+}
 fn Writes.arrives(mut s: Writes, one: Coming, what: Brought, mut d: web.Data) {
     let l = s.letter()
     let src = std.json.encode(what.src)
@@ -395,7 +403,8 @@ fn Writes.arrives(mut s: Writes, one: Coming, what: Brought, mut d: web.Data) {
     if one.name.is_empty() {
         let ids = letter.Ids { from: "n${"${d.fresh()}".replace("-", "")[..11]}-" }
         id = s.placed(mut l, "new image", "in ${one.id} ", mut ids)
-        s.on = id.clone()
+        // Whoever has gone on with something else stays there.
+        if s.on.is_empty() { s.on = id.clone() }
     }
     let .Some(f) = l.find(id) else { return }
     if one.cut is .Some(c) && !c.own { s.shapes.push(Shape { src: what.src.clone(), wide: c.wide, high: c.high }) }
