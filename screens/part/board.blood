@@ -23,6 +23,8 @@ pub struct Board {
     /// Whether whoever sits here may move the cards.
     pub moves: bool = true,
     /// Where a card leads, with `TYPED` for its key, and the one that is open.
+    /// What can be done with all that are picked by a key. On one of them the key means them all.
+    pub many: Vec<Item> = [],
     pub leads: str, pub enters: str = "", pub open: str = "", pub shows_more: web.Act = web.Act {},
     pub picked: Vec<str> = [], pub picks: web.Act = web.Act {}, pub reaches: web.Act = web.Act {}, pub lets_go: web.Act = web.Act {},
 }
@@ -79,10 +81,13 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
     let sets: Vec<web.Set> = [
         .List(of.name.clone()), .Role("group"), .Label(of.label.clone()), .Tracks([if one.shut { .Px(60) } else { .Least(if of.shape == .Week { 116 } else if v.narrow { 264 } else { 176 }) } for one in of.lanes]),
         .Press(if of.picked.is_empty() { web.go(of.leads) } else { of.picks.clone() }), .Pick(of.picks.clone()), .Reach(of.reaches.clone()),
-        .Menu(menu.set(web.TYPED)), .Near(near.set(web.TYPED)), .Enter(at.set(web.TYPED)), .Keys("Enter Mod+Enter", web.go(if of.enters.is_empty() { of.leads } else { of.enters })), if of.picks.is_nothing() { .None } else { .Keys("X", of.reaches.clone()) },
+        .Menu(menu.set(web.TYPED)), .Near(near.set(web.TYPED)), .Enter(at.set(web.TYPED)), .Keys("Enter", web.go(if of.enters.is_empty() { of.leads } else { of.enters })), if now.is_empty() { .None } else { .Keys("Mod+Enter", web.go(if of.enters.is_empty() { of.leads } else { of.enters }).with(now)) }, if of.picks.is_nothing() || now.is_empty() { .None } else { .Keys("X", of.reaches.with(now)) },
     ]
     for (key, to) in of.goes(x, y) { if !to.is_empty() { sets.push(.Keys(key.clone(), at.set("0 $to").and(web.focus("card $to")))) } }
-    if v.has.starts_with("card ") && !does.is_empty() { for item in does[0].1 { if item.key.len() == 1 { sets.push(.Keys(item.key.lower(), item.does(does[0].0))) } } }
+    if v.has.starts_with("card ") && !does.is_empty() { for item in does[0].1 { if item.key.len() == 1 {
+        let act = if of.picked.contains(does[0].0) && of.many.find_index({ one => one.key == item.key }) is .Some(n) { of.many[n].does("picked") } else { item.does(does[0].0) }
+        sets.push(.Keys(item.key.lower(), act))
+    } } }
     if !of.picked.is_empty() { sets.push(.Keys("Escape", of.lets_go.clone())) }
     if of.shape == .Month { sets.push(.Tracks([.Share(1) for _ in 0..7])); sets.push(.Is("sheet")); sets.push(.Attr("data-across", "7")) } else { sets.push(.Is(if of.shape == .Agenda { "agenda" } else { "lanes" })) }
     let sheet = is_sheet(of)

@@ -546,6 +546,8 @@ document.addEventListener('keydown', (event) => {
   if (letter && document.activeElement === writtenIn && performance.now() - lastInput < 500 && /^[\p{L}]$/u.test(event.key)) return
   // A value that can be written in takes the first letter before a shortcut around it.
   if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
+  // Ctrl Enter in a field is the field's, such as to save a note. Where it means nothing there it does nothing, or what somebody has just typed would go with the page.
+  if (key === 'Mod+Enter' && in_field(event) && near(event.target, 'keys', key) !== event.target) return
   const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(keyTarget(event), 'keys', both)
   if (to) {
     // Whoever writes a word that nothing takes means none of its letters, so this waits a moment for the next one.
