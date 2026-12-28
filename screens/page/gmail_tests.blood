@@ -55,6 +55,36 @@ test "what somebody takes away at Google is off and says so, and the others are 
     assert p.reads().split("Not allowed at Google").len() == 3
 }
 
+test "one use is ended by itself, also when it ran out, and nothing goes along with it unasked" {
+    let over = "\"ended_at\":\"2026-12-27T10:00:00.000000Z\""
+    // Sorting that is paused, or that Google has ended, goes without the others.
+    for (more, has) in [(",\"sorts\":false", HALDEN), ("|", "[]")] {
+        let sort = if more == "|" { way_for("sort", WAY).replace("\"ended_at\":null", over) } else { way_for("sort", WAY, more) }
+        let p = mail_at("/settings/mail", "[${way_for("read", READ_WAY)},$sort]", has)
+        p.settles()
+        p.press("Disconnect sorting")
+        assert p.shows("Disconnect sorting for sara@aspvik.example?") && !std.text.join(p.sent, "").contains("gmail.disconnect")
+    }
+    // Before there is anything of it, and where it is all there is, the one Disconnect is enough.
+    assert !mail_at("/settings/mail", "[${way_for("read", READ_WAY)},${way_for("sort", WAY, ",\"sorts\":false")}]").shows("Disconnect sorting")
+    assert !mail_at("/settings/mail", sorting_way("\"sorts\":false"), HALDEN).shows("Disconnect sorting")
+    let sends = mail_at("/settings/mail", "[${way_for("read", READ_WAY)},${way_for("send", SEND_WAY).replace("\"ended_at\":null", over)}]")
+    sends.press("Send as me")
+    assert last_of(sends).contains("\"connection\":\"$SEND_WAY\",\"whole\":false")
+    // Where mail with customers is kept by itself, that would end with it.
+    let q = mail_at("/settings/wrong", "[${way_for("read", READ_WAY)}]")
+    q.answers.insert("mail.keeping", "{\"allowed\":true,\"held\":0,\"on\":true,\"notes\":[],\"stale\":false,\"more\":false,\"former\":[],\"former_mail\":[],\"rests\":[\"note\"]}")
+    q.answers.insert("screens.sends", "{\"sends\":true,\"letters\":[\"mail.log\"],\"may\":[\"mail.keeping\",\"mail.automatic\"],\"rests\":[\"setting\"]}")
+    q.waits(10_000)
+    q.hears("setting")
+    q.goes("/settings/mail")
+    q.settles()
+    q.press("Find customer mail")
+    assert q.shows("Customer mail is no longer kept automatically.") && !std.text.join(q.sent, "").contains("gmail.disconnect")
+    q.press("Turn off")
+    assert last_of(q).contains("\"connection\":\"$READ_WAY\",\"whole\":false")
+}
+
 test "two addresses are two mailboxes, and two projects at Google two connections" {
     let p = mail_at("/settings/mail", "[${way_for("read", READ_WAY)},${way_for("send", SEND_WAY)},${way_for("sort", WAY, ",\"sorts\":false", "own@aspvik.example")}]")
     assert in_order(p, ["sara@aspvik.example", "Find customer mail", "Send as me", "Disconnect", "own@aspvik.example", "Sort my inbox", "Disconnect"])

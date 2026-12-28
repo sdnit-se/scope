@@ -160,9 +160,8 @@ fn mailbox(mut v: web.View, m: Mine, account: str, at: SettingsAt) {
             if m.way(purpose) is .Some(it) && web.or_empty(it.account) == account {
                 part.setting(mut v, purpose, words, .None, at.at == purpose) { v =>
                     if it.stopped == .Some("disconnect") { v.says("span", part.PROSE, t"Disconnecting…") }
-                    else if it.ended_at.is_some() { v.says("span", part.PROSE, t"Access expired") }
-                    else if purpose == "sort" { sorts_itself(mut v, m, it) }
-                    else { part.switch(mut v, words, true, sorts(.Leave { connection: "${it.id}", sorting: false, whole: false })) }
+                    else if purpose == "sort" { sorts_itself(mut v, m, it, here.len() > 1) }
+                    else { turned_off(mut v, m, it, words); if it.ended_at.is_some() { v.says("span", part.PROSE, t"Access expired") } }
                 }
             } else if off.contains(purpose) {
                 part.setting(mut v, purpose, words, m.kept_back(purpose), at.at == purpose) { v => if m.trip(purpose).now is .Some(it) { part.switch_at(mut v, words, it.url) } else { part.switch(mut v, words, false, web.nothing(), true) } }
@@ -182,9 +181,22 @@ fn mailbox(mut v: web.View, m: Mine, account: str, at: SettingsAt) {
 fn to_google(mut v: web.View, words: web.Words, there: web.Learnt<scope.gmail.There>, main: bool) {
     if there.now is .Some(it) { v.el("a", part.BUTTON, [.Is(if main { "main" } else { "edged" }), .To(it.url.clone())]) { v => v.say(words) } } else if !there.sorry.is_empty() { v.texts("span", part.QUIET_LINES, v.tongue.word(there.sorry)) } else { part.button(mut v, words, web.nothing(), kind: if main { .Main } else { .Edged }, off: true) }
 }
+/// To find or to send, which ends at a press. What goes along with it is asked about first.
+fn turned_off(mut v: web.View, m: Mine, it: Connected, words: web.Words) {
+    let ends = sorts(.Leave { connection: "${it.id}", sorting: false, whole: false })
+    let keeps = it.purpose == .Some("read") && m.keeping.know.now is .Some(now) && now.on
+    v.el("div", part.AROUND, [.Key("off ${it.id}")]) { v =>
+        part.switch(mut v, words, true, if keeps { web.opens("off ${it.id}") } else { ends.clone() })
+        if keeps && v.open == "off ${it.id}" { part.popup(mut v, words, "dialog", web.shuts()) { v => part.sure(mut v, t"Turn off? Customer mail is no longer kept automatically.", t"Keep it", t"Turn off", ends, false) } }
+    }
+}
 /// New mail, sorted as it comes. The first press makes the labels too, called what whoever presses reads, since Gmail shows them so.
-fn sorts_itself(mut v: web.View, m: Mine, it: Connected) {
-    if it.changes != .Some(true) { v.says("span", part.PROSE, t"Read only"); return }
+fn sorts_itself(mut v: web.View, m: Mine, it: Connected, beside: bool) {
+    if it.ended_at.is_some() || it.changes != .Some(true) {
+        v.says("span", part.PROSE, if it.ended_at.is_some() { t"Access expired" } else { t"Read only" })
+        if beside { sorts_no_more(mut v, it) }
+        return
+    }
     let on = it.sorts == .Some(true)
     let may = part.may(v, if on { "sort.off do" } else { "sort.on do" })
     let names = if m.labels.len() == 0 { [v.tongue.says(one.1) for one in part.labels_given()] } else { [] }
@@ -192,6 +204,12 @@ fn sorts_itself(mut v: web.View, m: Mine, it: Connected) {
     if on && part.may(v, "sort.now do") { part.button(mut v, t"Look now", sorts(.Now), kind: .Bare) }
     v.el("span", part.QUIET_LINES, []) { v => if on && it.failures is .Some(n) && n > 0.0 { v.say(t"Gmail unavailable. Retrying…") } else if on && !v.narrow && web.moment(web.or_empty(it.checked_at)) is .Some(when) { v.say(t"Last looked $when") } else if !on && it.stopped.is_some() && it.stopped != .Some("") { v.say(t"Sorting failed.") } }
     if !may { v.says("p", part.QUIET_LINES, if on { t"Only disconnecting can stop sorting with your current permissions." } else { t"Your role cannot turn on sorting." }) }
+    // The switch only pauses it. What there is of it goes by this, and what else the mailbox is used for stays.
+    if beside && (if on { !may } else { m.labels.len() > 0 }) { sorts_no_more(mut v, it) }
+}
+fn sorts_no_more(mut v: web.View, it: Connected) {
+    let name = web.or_empty(it.account)
+    part.surely(mut v, "leave sort", t"Disconnect sorting", t"Disconnect sorting for $name? Gmail's labels stay. Scope deletes its labels, rules and undo history.", sorts(.Leave { connection: "${it.id}", sorting: true, whole: false }), false, .Some(t"Disconnect sorting"))
 }
 
 fn sorting(mut v: web.View, m: Mine, at: SettingsAt) {
