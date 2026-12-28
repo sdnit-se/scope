@@ -52,7 +52,8 @@ priv fn fence_of(text: str) -> str {
 }
 /// What begins a point in a list: its sign, which number it is, and how far in its words stand.
 @derive(Copy)
-priv struct Point { sign: u8, number: u64, deep: u64 }
+/// `deep` is how far in its words stand, as one sees it, and `skip` how many bytes come before them after the first blanks: a tab is one of those and up to four of the other.
+priv struct Point { sign: u8, number: u64, deep: u64, skip: u64 }
 priv fn point_of(text: str) -> Option<Point> {
     let (low, in_) = (text.trim_start(), indent_of(text))
     if in_ > 3 || low.is_empty() { return .None }
@@ -62,7 +63,8 @@ priv fn point_of(text: str) -> Option<Point> {
     let rest: str = low[n + 1..].clone()
     if !rest.is_empty() && !(rest.byte(0) is ' ' | '\t') { return .None }
     let gap = indent_of(rest)
-    .Some(Point { sign: low.byte(n), number: std.num.parse_u64(low[..n]) ?? 0, deep: in_ + n + 1 + (if is_blank(rest) || gap > 4 { 1 } else { gap }) })
+    let is_far = is_blank(rest) || gap > 4
+    .Some(Point { sign: low.byte(n), number: std.num.parse_u64(low[..n]) ?? 0, deep: in_ + n + 1 + (if is_far { 1 } else { gap }), skip: n + 1 + (if is_far { std.num.min(1, rest.len()) } else { rest.len() - rest.trim_start().len() }) })
 }
 const BLOCK_TAGS: str = " address article aside blockquote body center details dialog dd div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu nav ol p pre section style summary table tbody td tfoot th thead title tr ul "
 priv fn is_html(text: str) -> bool {
@@ -73,7 +75,7 @@ priv fn is_html(text: str) -> bool {
 /// Whether something else begins on this line than more of the paragraph before it.
 priv fn interrupts(text: str) -> bool {
     if heading_of(text) > 0 || is_rule(text) || !fence_of(text).is_empty() || is_html(text) || indent_of(text) < 4 && text.trim_start().starts_with(">") { return true }
-    if point_of(text) is .Some(p) { p.sign is '-' | '*' | '+' && !is_blank(text.trim_start()[1..]) || p.number == 1 && p.sign is '.' | ')' && !is_blank(less(text, 0)[p.deep - 1..]) } else { false }
+    if point_of(text) is .Some(p) { p.sign is '-' | '*' | '+' && !is_blank(text.trim_start()[1..]) || p.number == 1 && p.sign is '.' | ')' && !is_blank(text.trim_start()[p.skip..]) } else { false }
 }
 priv fn cells_of(text: str) -> Vec<str> {
     let (low, out, now, at): (str, Vec<str>, str, u64) = (text.trim(), [], "", 0)
@@ -200,7 +202,7 @@ priv fn listed(mut r: Reads, rows: Vec<Row>, from: u64, first: Point, within: Ve
     while i < rows.len() {
         let .Some(p) = point_of(rows[i].text) else { break }
         if p.sign != first.sign || is_rule(rows[i].text) { break }
-        let (start, inner): (u64, Vec<Row>) = (i, [Row { text: less(rows[i].text, 0)[std.num.min(p.deep, less(rows[i].text, 0).len())..].clone(), at: 0 }])
+        let (start, inner): (u64, Vec<Row>) = (i, [Row { text: rows[i].text.trim_start()[p.skip..].clone(), at: 0 }])
         i += 1
         let end = i
         while i < rows.len() {
@@ -269,12 +271,25 @@ priv fn paragraphs(mut r: Reads, text: str, at: u64, within: Vec<Around>) {
         from = p.to
     }
 }
+/// Whether a piece of code that begins after `from` goes on there. It ends with as many strokes as it began with.
+priv fn is_in_code(text: str, from: u64, there: u64) -> bool {
+    let at = from
+    while at < there {
+        if text.byte(at) == '\\' { at += 2; continue }
+        if text.byte(at) != '`' { at += 1; continue }
+        let n: u64 = 0
+        while at + n < text.len() && text.byte(at + n) == '`' { n += 1 }
+        at += n
+        if ticks_end(text, at, n) is .Some(end) { if end > there { return true }; at = end + n }
+    }
+    false
+}
 priv struct Picture { from: u64, to: u64, set: str }
 priv fn picture_in(text: str, from: u64) -> Option<Picture> {
     let at = from
     while (try text.find_from("![", at)).ok() is .Some(start) {
         at = start + 2
-        if start > 0 && text.byte(start - 1) == '\\' || std.bytes.of_str(text[from..start]).filter({ c => c == '`' }).len() % 2 == 1 { continue }
+        if start > 0 && text.byte(start - 1) == '\\' || is_in_code(text, from, start) { continue }
         if linked_at(text, start + 1) is .Some(one) && is_safe(one.to) {
             let set = set_with("image", "", "src", std.json.encode(one.to))
             set = held_with(set, "alt", std.json.encode(unescaped(text[start + 2..one.words_to])))
