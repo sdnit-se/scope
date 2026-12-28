@@ -27,8 +27,8 @@ fn set_ways(mut v: web.View, w: Ways_, at: SettingsAt) {
     part.settings_page(mut v, "/settings/signing-in", t"Signing in") { v =>
         let me = w.me.now
         part.settings_group(mut v, t"Sign-in methods") { v =>
-            part.setting(mut v, "email", t"Email", .None, at.at == "email") { v => if me is .Some(it) { v.text(it.email); another_address(mut v, it.email) } }
-            part.setting(mut v, "second", t"Authenticator app", .None, at.at == "second") { v => if me is .Some(it) { second(mut v, w, it) } }
+            part.setting(mut v, "email", t"Email", .None, at.at == "email") { v => if me is .Some(it) { v.el("span", part.TAB_NAME, [.Attr("title", it.email.clone())]) { v => v.text(it.email) }; another_address(mut v) } }
+            if me is .Some(it) { second(mut v, w, it, at.at == "second") }
         }
         let all: Vec<scope.signin.WayIn> = if w.all.now is .Some(it) { it.ways.clone() } else { [] }
         let (browsers, agents) = (all.filter({ one => one.name.is_none() }), all.filter({ one => one.name.is_some() }))
@@ -47,9 +47,8 @@ fn set_ways(mut v: web.View, w: Ways_, at: SettingsAt) {
 fn signs_out(mut v: web.View) {
     if v.has_begun() { part.surely(mut v, "out", t"Sign out here", t"Sign out and discard unsent drafts in this browser?", opens_door(.Out), false, .Some(t"Sign out")) } else { part.button(mut v, t"Sign out here", opens_door(.Out), off: v.me.member.is_none()) }
 }
-fn another_address(mut v: web.View, now: str) {
-    let _ = now
-    part.actions(mut v, "email", [part.Item { words: t"Change address", act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("email", "Email", .Email) }, now: "null", writes: opens_door(.Address { email: web.TYPED }) } }])
+fn another_address(mut v: web.View) {
+    part.actions(mut v, "email", [part.Item { words: t"Change address", sign: .Mail, act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("email", "Email", .Email) }, now: "null", writes: opens_door(.Address { email: web.TYPED }) } }], true)
 }
 /// The code that the app on one's phone says now, and what is done with it.
 fn six_digits(mut v: web.View, w: Ways_, code: web.Own<str>, words: web.Words, said: part.Entry, kind: part.Kind = .Edged) {
@@ -59,13 +58,19 @@ fn six_digits(mut v: web.View, w: Ways_, code: web.Own<str>, words: web.Words, s
     }
     part.sorry(mut v, w.sorry)
 }
-fn second(mut v: web.View, w: Ways_, me: scope.signin.Profile) {
+fn second(mut v: web.View, w: Ways_, me: scope.signin.Profile, found: bool) {
     let code = v.own("code", "")
+    let remove = v.own("remove app", false)
+    part.setting(mut v, "second", t"Authenticator app", .None, found) { v =>
+        if me.second {
+            part.state_of_setting(mut v, .Ready, t"On")
+            if me.second_needed { v.say(t"Required") }
+            else { part.button(mut v, t"Remove authenticator", remove.set(!remove.now), sign: .Close, kind: .Bare, alone: true, opens: .Some(remove.now)) }
+        } else if w.new.is_none() { part.button(mut v, t"Connect an app", opens_door(.NewPhone), sign: .Phone) }
+        else { v.say(t"Six digits from the app") }
+    }
     if me.second {
-        v.says("span", part.PROSE, t"On")
-        if me.second_needed { v.says("span", part.QUIET_LINES, t"Required") } else {
-            six_digits(mut v, w, code, t"Remove authenticator", .DropPhone { code: code.now.clone() })
-        }
+        if remove.now && !me.second_needed { six_digits(mut v, w, code, t"Remove authenticator", .DropPhone { code: code.now.clone() }) }
         return
     }
     if w.new is .Some(it) {
@@ -73,20 +78,22 @@ fn second(mut v: web.View, w: Ways_, me: scope.signin.Profile) {
         six_digits(mut v, w, code, t"Continue", .ProvePhone { kept: it.kept.clone(), code: code.now.clone() }, .Main)
         // The square holds for a quarter of an hour, and it can take longer to get an app.
         if !w.sorry.is_empty() { part.bar(mut v) { v => part.button(mut v, t"Begin again", opens_door(.NewPhone), kind: .Bare) } }
-    } else { part.button(mut v, t"Connect an app", opens_door(.NewPhone), sign: .Phone) }
+    }
 }
+const SESSION: web.Look = web.look("set-session", [.Row(.S4), .Grow, .OneLine])
+const SESSION_INFO: web.Look = web.look("session-info", [.Grow, .OneLine, .Type(.Small), .Ink(.Soft)])
 fn way_in(mut v: web.View, one: scope.signin.WayIn, called: str) {
     v.el("article", STOPPED, [.Key("${one.id}")]) { v =>
         part.sign(mut v, if one.name.is_some() { .Agent } else if web.or_empty(one.browser).contains("Mobile") { .Phone } else { .Computer })
-        v.el("div", JOB_WORDS, []) { v =>
-            v.texts("span", part.STRONG, called)
-            v.el("span", part.QUIET_LINES, []) { v =>
+        v.el("div", SESSION, []) { v =>
+            v.el("span", part.TAB_NAME, [.Attr("title", called.clone())]) { v => v.text(called) }
+            v.el("span", SESSION_INFO, []) { v =>
                 if one.name.is_some() { v.say(if one.role == .Some("looks") { t"Only looks" } else { t"Your permissions" }) } else { v.text(web.or_empty(one.address).replace("::ffff:", "")) }
                 v.text(" ")
                 if web.moment(web.or_empty(one.used_at)) is .Some(when) { v.say(t"Last used $when") }
             }
         }
-        if one.this { v.says("span", part.QUIET_LINES, t"This browser") } else { part.button(mut v, if one.name.is_some() { t"Revoke access" } else { t"Sign out" }, opens_door(.End { ways: ["${one.id}"] })) }
+        if one.this { v.says("span", part.TAB_NAME, t"This browser") } else { part.button(mut v, if one.name.is_some() { t"Revoke access" } else { t"Sign out" }, opens_door(.End { ways: ["${one.id}"] }), kind: .Bare, sign: .Close, alone: true) }
     }
 }
 /// `Safari, iOS`. Edge and Opera say Chrome too, and Chrome says Safari, so the order counts.
@@ -100,23 +107,26 @@ fn browser_said(by: web.Tongue, text: str) -> str {
 fn set_entry(mut v: web.View, s: Settings, at: SettingsAt) {
     part.settings_page(mut v, "/settings/entry", t"Sign-in rules") { v =>
         set_filled(mut v, s, at, t"Signing in", [
-            Filled { name: "signin.second", words: t"Require two-factor authentication" }, Filled { name: "google.client", words: t"Google client ID", secret: .Some(t"Client secret") },
-            Filled { name: "screens.for", words: t"New screens (one email per line)" },
+            Filled { name: "signin.second", words: t"Require 2FA" }, Filled { name: "google.client", words: t"Google client ID", secret: .Some(t"Client secret") },
+            Filled { name: "screens.for", words: t"New screens" },
         ])
         if v.kind("domain").is_none() { return }
         part.settings_group(mut v, t"Domains allowed without an invitation") { v =>
             for i in 0..s.ways.domains.len() { let one = s.ways.domains.row(i).to_owned(); let name = web.or_empty(one.name); part.setting(mut v, "domain ${one.id}", t"$name", .None, false) { v => v.el("div", WHOS, []) { v =>
                 v.says("span", part.PROSE, if one.proven_at.is_some() { t"Verified" } else { t"Awaiting verification" })
-                part.button(mut v, t"Remove domain", web.does(part.Do.Trash { kind: "domain", ids: ["${one.id}"] }), kind: .Bare)
+                part.button(mut v, t"Remove domain", web.does(part.Do.Trash { kind: "domain", ids: ["${one.id}"] }), kind: .Bare, sign: .Close, alone: true)
             } } }
             let (name, email) = (part.begun(mut v, "domain"), part.begun(mut v, "domain email"))
+            let open = v.own("new domain", false)
+            if !open.now && name.text.is_empty() && email.text.is_empty() { part.button(mut v, t"Add domain", open.set(true), kind: .Bare, sign: .New); return }
             v.el("div", ASKED, []) { v =>
-                part.field(mut v, t"Domain", name.text, name.types())
+                part.field(mut v, t"Domain", name.text, name.types(), first: true)
                 part.field(mut v, t"Verification email address", email.text, email.types())
                 part.sorry(mut v, name.sorry)
                 part.bar(mut v) { v =>
                     v.leaf("span", part.GAP, [])
-                    part.button(mut v, t"Add domain", name.goes(email.goes(opens_door(.Domain { name: name.text.clone(), email: email.text.clone() }))), off: name.text.trim().is_empty() || !email.text.contains("@"))
+                    part.button(mut v, t"Cancel", open.set(false).and(name.clears()).and(email.clears()), kind: .Bare)
+                    part.button(mut v, t"Add domain", name.goes(email.goes(opens_door(.Domain { name: name.text.clone(), email: email.text.clone() }))).and(open.set(false)), off: name.text.trim().is_empty() || !email.text.contains("@"))
                 }
             }
         }
