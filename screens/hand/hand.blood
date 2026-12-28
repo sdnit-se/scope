@@ -150,7 +150,13 @@ fn World.does_step(mut w: World, s: Step, step: u64) {
             return
         },
         "load" => { w.tells(web.Happened { what: "gone" }); w.sheet = ""; w.begins(.None, 0); return },
-        "fall" => { let was = std.json.decode<web.Saved>(w.app.save(w.site, true)) catch { bad => { w.says("what is kept for a fall cannot be read: ${bad.format()}"); return } }; was.sheet = w.sheet.clone(); w.begins(.Some(was), 1); return },
+        "fall" => { let was = std.json.decode<web.Saved>(w.app.save(w.site, true)) catch { bad => { w.says("what is kept for a fall cannot be read: ${bad.format()}"); return } }; was.sheet = w.sheet.clone()
+            // The page stays as it is, with the keyboard where it was.
+            let had = if w.focus != 0 && w.node(w.focus) is .Some(at) && w.is_field(at) { w.called(at) } else { "" }
+            w.begins(.Some(was), 1)
+            if !had.is_empty() { for i in 0..w.app.drawn.nodes.len() { if w.is_field(i.to_u32()) && w.called(i.to_u32()) == had { w.focus = w.app.drawn.nodes[i].dom; break } } }
+            return
+        },
         "colleague" => { w.colleague(s.n); return },
         "shut" => { let top = w.top(); if top != web.NONE { let node = w.app.drawn.nodes[top].dom; w.turns_to(web.NONE); w.tells(web.Happened { what: "shut", node }) }; return },
         "tab" => {
@@ -244,9 +250,9 @@ fn word_in(text: str) -> str { for one in text.split(" ") { if one.starts_with("
 fn World.minds(mut w: World, s: Step, step: u64) {
     w.typed.retain({ one => !(one.on == s.what && one.name == s.name) })
     let word = word_in(s.text)
-    if !word.is_empty() && !record_in(w.app.address).is_empty() { w.wrote.push((word.clone(), record_in(w.app.address))) }
     let low = s.name.lower()
     if word.is_empty() || ["search", "filter", "find", "sök", "code", "such as", "through", "what time", "width in pixels", "where it leads"].any({ one => low.contains(one) }) || low == "from" || low == "until" { return }
+    if !record_in(w.app.address).is_empty() { w.wrote.push((word.clone(), record_in(w.app.address))) }
     // What finds one of several in a list below it is no text of anybody's.
     if w.focus != 0 && w.node(w.focus) is .Some(at) && (w.attr(at, "role") == "combobox" || w.has(at, "aria-controls") || w.app.drawn.nodes[at].name == "words") { return }
     let over = if w.focus != 0 && w.node(w.focus) is .Some(at) { let i = at; let found = false; while i != web.NONE { if w.has(i, "popover") { found = true }; i = w.app.drawn.nodes[i].parent }; found } else { false }

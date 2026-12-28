@@ -28,6 +28,8 @@ pub struct World {
     pub careless: bool = false,
     /// Whoever was here is signed out, or another one is here.
     out: bool = false,
+    /// What was asked before it was known who sits here.
+    early: Vec<str> = [],
     /// The spreadsheet that lies beside another page.
     sheet: str = "",
 }
@@ -65,7 +67,7 @@ fn World.does(mut w: World, out: str) {
     // What had the keyboard may have gone.
     if w.focus != 0 && w.node(w.focus).is_none() { w.focus = 0; w.holds = "" }
     for one in all.then { match one {
-        .Fetch { id, body } => { w.reviewed(body); w.waits.push((id.clone(), body.clone())) },
+        .Fetch { id, body } => { w.reviewed(body); if !w.app.v.knows { w.early.push(id.clone()) }; w.waits.push((id.clone(), body.clone())) },
         .Go { to, push } => {
             // What a list is filtered by has arrived once it stands in the address.
             w.typed.retain({ one => !to.contains(one.word) })
@@ -201,6 +203,15 @@ fn World.asks_text(mut w: World, dom: u32, how: str, text: str = "") {
     w.tells(web.Happened { what: "writes", node: dom, focus: dom, text: "{\"Said\":{\"it\":{\"how\":\"$how\",\"text\":${std.json.encode(text)},\"own\":\"\",\"was\":\"${std.text.join(at, " ")}\",\"from\":{\"line\":${at[0]},\"at\":${at[1]}},\"to\":{\"line\":${at[2]},\"at\":${at[3]}},\"when\":${w.now}}}}" })
 }
 
+/// The first question goes out with the page, and may name what is closed to whoever it turns out to be. That one is refused, and the page has to get over it.
+fn World.replies(mut w: World, id: str, body: str, writes: bool) -> Reply {
+    let before = w.server.wrong.len()
+    let r = w.server.answers(body, writes)
+    if w.server.wrong.len() == before || !w.early.contains(id) { return r }
+    w.server.wrong.truncate(before)
+    Reply { status: 403, body: "{\"code\":\"forbidden\",\"sentence\":\"This is closed to your role.\"}" }
+}
+
 /// Lets one of the answers through, whichever it is.
 fn World.lets(mut w: World, i: u64, how: str) {
     if w.waits.is_empty() { return }
@@ -209,13 +220,13 @@ fn World.lets(mut w: World, i: u64, how: str) {
     let writes = w.app.d.flights.any({ f => f.id == id && f.asks.is_empty() })
     if w.out { w.tells(web.Happened { what: "came", text: id, status: 401 }, "{\"code\":\"signed-out\",\"sentence\":\"Sign in.\"}"); return }
     match how {
-        "" => { let r = w.server.answers(body, writes); w.tells(web.Happened { what: "came", text: id, status: r.status }, r.body) },
+        "" => { let r = w.replies(id, body, writes); w.tells(web.Happened { what: "came", text: id, status: r.status }, r.body) },
         // It was done, and nobody hears of that.
-        "lost" => { let _ = w.server.answers(body, writes); w.tells(web.Happened { what: "came", text: id, status: 0 }) },
+        "lost" => { let _ = w.replies(id, body, writes); w.tells(web.Happened { what: "came", text: id, status: 0 }) },
         "never" => w.tells(web.Happened { what: "came", text: id, status: 0 }),
         "broken" => w.tells(web.Happened { what: "came", text: id, status: 500 }, "{\"code\":\"broken\",\"sentence\":\"Something broke in Scope.\"}"),
         "out" => { w.out = true; w.tells(web.Happened { what: "came", text: id, status: 401 }, "{\"code\":\"signed-out\",\"sentence\":\"Sign in.\"}") },
-        _ => if resume { let r = w.server.answers(body, writes); w.tells(web.Happened { what: "came", text: id, status: r.status }, r.body) } else { w.tells(web.Happened { what: "came", text: id, status: if how == "invalid" { 400 } else { 409 } }, "{\"code\":\"$how\",\"sentence\":\"The server says no.\"}") },
+        _ => if resume { let r = w.replies(id, body, writes); w.tells(web.Happened { what: "came", text: id, status: r.status }, r.body) } else { w.tells(web.Happened { what: "came", text: id, status: if how == "invalid" { 400 } else { 409 } }, "{\"code\":\"$how\",\"sentence\":\"The server says no.\"}") },
     }
 }
 /// All that waits is answered, and what comes of that, and the clock goes on until nothing more is due.
