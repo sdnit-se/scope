@@ -234,10 +234,10 @@ const mailings = async () => {
     await page.setViewportSize({ width: 950, height: 900 })
     await reads(page, 'a mail to many')
     // Its subject where it stands, and all else of it where letters are written, and back.
-    await page.getByRole('button', { name: 'Change the subject' }).click(); await page.getByRole('textbox', { name: 'Change the subject' }).fill(`Subject ${mark}`); await page.keyboard.press('Enter'); await page.getByText('The subject is saved.').waitFor()
+    await page.getByRole('button', { name: 'Edit subject' }).click(); await page.getByRole('textbox', { name: 'Edit subject' }).fill(`Subject ${mark}`); await page.keyboard.press('Enter'); await page.getByText('The subject is saved.').waitFor()
     const { content } = (await does('find', { kind: 'draft', fields: ['content'], where: { field: 'id', is: draft } })).rows[0]
     is('a subject is changed where it stands, and nothing else of the letter', content.subject === `Subject ${mark}` && content.sections.length === 0 && content.preheader === '')
-    await page.getByRole('link', { name: 'Write in the letter' }).click(); await page.waitForURL(/designer\/./); await page.getByRole('button', { name: 'The mailing' }).click(); await page.waitForURL(/mailings\/./); await page.getByRole('radio', { name: /Newsletter/ }).waitFor(); good++
+    await page.getByRole('link', { name: 'Edit letter' }).click(); await page.waitForURL(/designer\/./); await page.getByRole('button', { name: 'The mailing' }).click(); await page.waitForURL(/mailings\/./); await page.getByRole('radio', { name: /Newsletter/ }).waitFor(); good++
     await page.getByRole('button', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Make a copy' }).click(); await page.getByRole('button', { name: `Name: Copy of ${name}` }).waitFor(); made.push(open())
     await page.getByRole('radio', { name: /Newsletter/ }).waitFor()
     is('a copy goes to the same list', (await does('find', { kind: 'draft', fields: ['list', 'ground'], where: { field: 'id', is: made[0] } })).rows[0]?.list?.id === list)
