@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // Only the stand's file store. No document is allowed to phone home.
 import assert from 'node:assert/strict'
+import { zipped } from './host/pack.ts'
 import { at, colleague, ends_by, starts, engine, pictures } from './stage.ts'
 
 assert(process.env.SCREENS_TRIAL === '1' && process.env.CONTROL?.startsWith('http://localhost:') && at.startsWith('http://localhost:'))
@@ -30,6 +31,29 @@ try {
   const large = await put('Tall.csv', Buffer.from('One\n'.repeat(1_000_000)))
   const word = await put('Report.docx', await Bun.file('screens/samples/view.docx').bytes().then(data => Buffer.from(data)))
   const book = await put('Offers.xlsx', await Bun.file('screens/samples/view.xlsx').bytes().then(data => Buffer.from(data)))
+  // There is a sheet for every month. At phone width the names still have to be readable.
+  const months = 'January February March April May June July August September October November December'.split(' ')
+  const xml = (name: string, text: string) => ({ name, bytes: new TextEncoder().encode(text) })
+  const year = zipped([
+    xml('xl/workbook.xml', '<workbook><sheets>' + months.map(m => `<sheet name="${m}" r:id="${m}"/>`).join('') + '</sheets></workbook>'),
+    xml('xl/_rels/workbook.xml.rels', '<Relationships>' + months.map(m => `<Relationship Id="${m}" Target="worksheets/${m}.xml"/>`).join('') + '</Relationships>'),
+    ...months.map((m, i) => xml(`xl/worksheets/${m}.xml`, `<worksheet><sheetData><row r="1"><c r="A1"><v>${i + 1}</v></c></row></sheetData></worksheet>`)),
+  ])
+  await put('Year.xlsx', Buffer.concat(year))
+  const phone = await colleague(browser, { width: 375 })
+  const sheets = await phone.newPage()
+  await sheets.goto(at + '/customers/' + company + '?full=yes')
+  await sheets.getByRole('link', { name: /Year\.xlsx/ }).first().tap()
+  const tabs = sheets.locator('.file-tabs').first()
+  await tabs.getByText('January', { exact: true }).waitFor()
+  assert.equal(await tabs.getByRole('button').count(), months.length)
+  assert(await tabs.evaluate(row => row.scrollWidth > row.clientWidth))
+  const labels = tabs.locator('button .named')
+  assert.equal(await labels.count(), months.length)
+  assert(await labels.evaluateAll(all => all.every(label => label.scrollWidth <= label.clientWidth + 1)))
+  await tabs.getByRole('button', { name: 'December' }).tap()
+  await sheets.getByRole('dialog').getByText('12', { exact: true }).waitFor()
+  await phone.close()
   await seed.close()
   for (const width of [390, 950, 1440]) {
     const context = await colleague(browser, { width })
