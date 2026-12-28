@@ -5,6 +5,7 @@ pub fn today_kind(kind: str) -> (web.Words, Sign) {
     match kind {
         "reply" => (t"Not sent", .Warning), "letter" => (t"Check delivery", .Mail), "thread" => (t"Mail", .Mail), "task" => (t"Tasks", .Tasks), "submission" => (t"Website forms", .Web),
         "deal" => (t"Deals", .Deals), "application" => (t"Applications", .Recruitment),
+        "contact" => (t"New contacts", .People),
         "click" => (t"Clicks", .Link), "connection" => (t"Mail sorting", .Mail),
         _ => (t"Needs attention", .Warning),
     }
@@ -52,15 +53,18 @@ pub fn waiting_about(v: web.View, i: scope.inbox.Item) -> str {
 pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, mine: Option<web.Link>) {
     let (label, icon) = today_kind(i.kind)
     let pieces = i.about.split(" · ")
-    let who = if i.kind is "reply" | "submission" | "application" { waiting_name(v, i) } else { pieces[0].clone() }
+    let who = if i.kind is "reply" | "submission" | "application" | "contact" { waiting_name(v, i) } else { pieces[0].clone() }
     let name = if who.is_empty() { v.tongue.says(label) } else { who }
-    let what = if pieces.len() > 1 && !(i.kind is "reply" | "submission" | "application") { pieces[1].clone() } else { match i.kind {
+    let what = if pieces.len() > 1 && !(i.kind is "reply" | "submission" | "application" | "contact") { pieces[1].clone() } else { match i.kind {
         "reply" => v.tongue.says(t"Not sent"), "letter" => v.tongue.says(t"Check delivery"), "task" => v.tongue.says(t"Task"), "deal" => v.tongue.says(t"Deal"),
+        "contact" => v.tongue.says(t"New contact"),
         "application" => v.tongue.says(t"Application"), "submission" => v.tongue.says(t"Website"),
         _ => "",
     } }
     let state = v.tongue.word(i.state)
-    let subject = if i.kind == "reply" { v.tongue.word(i.about) } else if i.kind == "deal" {
+    let subject = if i.kind == "contact" {
+        if i.email is .Some(email) && email != name { "$email · ${i.about}" } else { i.about.clone() }
+    } else if i.kind == "reply" { v.tongue.word(i.about) } else if i.kind == "deal" {
         v.tongue.says(t"Still in $state")
     } else if i.kind == "application" || i.kind == "submission" && !i.about.is_empty() { waiting_about(v, i) }
     else if i.kind == "thread" && i.state == "unsure" { v.tongue.says(t"Check before replying") }
