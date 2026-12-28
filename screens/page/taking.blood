@@ -1,0 +1,26 @@
+/// Everything that somebody may see, as one archive that any program can read: for a company that moves on, or that wants a copy of its own. The browser reads it by itself, and goes on with that
+/// whichever page is open, so all that stands here is what it takes and how far it is.
+namespace page
+
+/// Who is signed in where is of no use anywhere else, and what a secret holds is never given out, not even to whoever wrote it.
+fn all_kinds(kinds: Vec<scope.Kind>) -> Vec<web.Taken> {
+    [web.Taken { kind: k.name.clone(), words: k.words.clone(), fields: [web.TakenField { name: f.name.clone(), words: f.words.clone(), type: f.holds, links: f.links.clone() } for f in k.fields if !(f.holds is .Id | .Secret)] } for k in kinds if k.name != "pass" && k.may.contains("see")]
+}
+fn set_everything(mut v: web.View) {
+    let now = v.taking.clone()
+    let goes = now.is is "kind" | "history" | "files"
+    part.settings_page(mut v, "/settings/everything", t"Export data") { v =>
+        v.el("p", part.PROSE, []) { v => v.say(t"Accessible records, trash, history and files") }
+        part.bar(mut v) { v => if goes { part.button(mut v, t"Stop", web.say(SettingsSaid.Takes(false))) } else { part.button(mut v, t"Download archive", web.say(SettingsSaid.Takes(true)), kind: .Main, sign: .Download) } }
+        if goes { v.el("p", part.PROSE, []) { v => v.say(t"Keep this tab open.") } }
+        part.sorry(mut v, if now.is == "no" { now.of } else { "" })
+        v.el("p", part.QUIET_LINES, [.Role("status")]) { v => match now.is {
+            "kind" => { let words = if v.kind(now.of) is .Some(k) { v.tongue.word(k.words) } else { now.of.clone() }; v.say(t"$words: ${now.count}") },
+            "history" => v.say(t"The history: ${now.count}"),
+            "files" => v.say(t"${now.count} [file|files] left"),
+            "saved" => if now.count == 0 { v.say(t"The file is saved.") } else { v.say(t"Archive saved without ${now.count} [file|files]. See manifest.json.") },
+            "stopped" => v.say(t"Export cancelled"),
+            _ => (),
+        } }
+    }
+}

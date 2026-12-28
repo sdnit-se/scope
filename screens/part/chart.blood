@@ -18,7 +18,7 @@ pub struct ChartOptions { pub axes: Axes = Axes {}, pub layers: Vec<Layer> = [],
 
 fn as_of(mut v: web.View, age: web.Age) {
     if age.since == 0 { return }
-    let (day, time) = v.tongue.clock(web.Moment { ms: age.since })
+    let (day, time) = v.tongue.day_and_time(web.Moment { ms: age.since })
     let when = if day == v.tongue.today() { time } else { "${v.tongue.day(day)} $time" }
     v.el("span", QUIET, []) { v => v.say(t"As of $when") }
 }
@@ -78,7 +78,7 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
             let scale = scale_of(points, axes)
             if scale.fixed {
                 let (low, high) = (v.tongue.number("${scale.low}"), v.tongue.number("${scale.high}"))
-                v.el("span", SPOKEN_SCALE, []) { v => v.say(t"Scale from $low to $high") }
+                v.el("span", ONLY_SAID, []) { v => v.say(t"Scale from $low to $high") }
             }
             if !axes.side.is_empty() { v.el("span", QUIET, []) { v => v.text(axes.side) } }
             if points.any({ p => !p.remainder && (p.value < scale.low || p.value > scale.high) }) {
@@ -132,7 +132,6 @@ fn mark(p: Point, at: web.Own<u64>, i: u64, n: u64, visible: Vec<u64> = []) -> V
     ]
 }
 
-const SPOKEN_SCALE: web.Look = web.look("spoken-scale", [.OnlySaid])
 const AXIS_NAME: web.Look = web.look("axis-name", [.Ink(.Faint), .Type(.Small), .Centered])
 
 /// Include zero by default. A fixed scale is shared across periods even when a value goes past its end.
@@ -270,10 +269,12 @@ const LAYER_LETTERS: [str; 5] = ["A", "B", "C", "D", "E"]
 fn series_ink(i: u64, quiet: bool) -> str {
     if quiet { return "var(--edge)" }
     match i % 5 {
-        0 => "color-mix(in srgb,var(--us) 93%,black)", 1 => "var(--them-ground)", 2 => "var(--act)",
-        3 => "color-mix(in srgb,var(--us) 45%,var(--sheet))", _ => "color-mix(in srgb,var(--them-ground) 55%,var(--sheet))",
+        0 => "var(--us)", 1 => "var(--them)", 2 => "var(--act)",
+        3 => "color-mix(in srgb,var(--us) 45%,var(--sheet))", _ => "color-mix(in srgb,var(--them) 40%,var(--sheet))",
     }
 }
+/// Its letter, which is read on that.
+fn series_letter(i: u64, quiet: bool) -> str { if quiet || i % 5 >= 3 { "var(--ink)" } else if i % 5 == 2 { "var(--on-act)" } else { "var(--on-us)" } }
 fn on_circle(turn: f64, radius: f64) -> (str, str) {
     let angle = turn * 6.283185307179586
     (tenths(50.0 + radius * std.f64.sin(angle)), tenths(50.0 - radius * std.f64.cos(angle)))

@@ -27,12 +27,12 @@ fn kinds() -> str {
     "[{\"name\":\"thing\",\"words\":\"Things\",\"label\":\"city\",\"may\":[\"see\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
 }
 fn thing(more: str = "") -> str {
-    let raw = "[{\"id\":\"$K\",\"city\":\"Umeå\",\"code\":\"X1\",\"sum\":{\"amount\":12500.5,\"currency\":\"SEK\"},\"size\":1250,\"chance\":35,\"phone\":\"+46701234567\",\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T13:30:00.000000Z\",\"sort\":\"a\",\"likes\":[\"net\"],\"mails\":[\"a@example.test\",\"b@example.test\"],\"agreed\":false,\"owner\":{\"id\":\"$A\",\"name\":\"Kim Lind\"},\"firm\":null,\"word\":true,\"full\":\"X1 Umeå\",\"made_at\":\"2026-12-27T08:00:00.000000Z\"}]"
+    let raw = "[{\"id\":\"$K\",\"city\":\"Umeå\",\"code\":\"X1\",\"sum\":{\"amount\":12500.5,\"currency\":\"SEK\"},\"size\":1250,\"chance\":0.35,\"phone\":\"+46701234567\",\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T13:30:00.000000Z\",\"sort\":\"a\",\"likes\":[\"net\"],\"mails\":[\"a@example.test\",\"b@example.test\"],\"agreed\":false,\"owner\":{\"id\":\"$A\",\"name\":\"Kim Lind\"},\"firm\":null,\"word\":true,\"full\":\"X1 Umeå\",\"made_at\":\"2026-12-27T08:00:00.000000Z\"}]"
     if more.is_empty() { raw } else { let two = more.split("|"); raw.replace(two[0], two[1]) }
 }
-fn things() -> web.Trial {
+fn things(kept: Map<str, str> = Map.new()) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Thing, ThingAt, str>("*")] }
-    web.trial(site, "/thing", [("thing", thing()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"},{\"id\":\"$ME\",\"name\":\"Sara Berg\"}]"), ("company", "[{\"id\":\"$C\",\"name\":\"Stenvik Energi\"}]")], kinds: kinds())
+    web.trial(site, "/thing", [("thing", thing()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"},{\"id\":\"$ME\",\"name\":\"Sara Berg\"}]"), ("company", "[{\"id\":\"$C\",\"name\":\"Stenvik Energi\"}]")], kinds: kinds(), begins: web.Begins { kept: kept.clone() })
 }
 /// The last thing that was written, once the server has it.
 /// Escape, or a press beside the popup.
@@ -52,6 +52,50 @@ test "every sort of field is shown as people write it, in both languages" {
     for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.attr(i.to_u32(), "title") == .Some("12,500.5\u{a0}kr") { exact = true } }
     assert exact
     assert part.said(web.Tongue { language: .Swedish }, scope.Field.plain("sum", "Amount", .Money), "{\"amount\":-1234567.25,\"currency\":\"EUR\"}") == "-1\u{a0}234\u{a0}567,25\u{a0}EUR"
+}
+
+test "what was typed and not saved is there when the page is loaded anew, with a way back, and a secret is not" {
+    let p = things()
+    p.press("Amount: 12,501\u{a0}kr")
+    p.types("Amount", "about ten thousand")
+    // The page is loaded anew while they are at it.
+    let q = things(p.kept)
+    q.press("Amount: 12,501\u{a0}kr")
+    assert q.holds("Amount") == "about ten thousand" && q.shows("Begin again") && q.shows("Now it says 12,500.5\u{a0}kr")
+    // Only to look at it saves nothing, and loses nothing.
+    q.leaves_("Amount", "about ten thousand")
+    let sent = q.sent.len()
+    q.press("Amount: 12,501\u{a0}kr")
+    q.press("Begin again")
+    assert q.sent.len() == sent && !q.kept.values().any({ one => one.contains("thousand") })
+    let r = things(q.kept)
+    r.press("Amount: 12,501\u{a0}kr")
+    assert r.holds("Amount").ends_with(" kr") && !r.shows("Begin again")
+    // One that the server takes is kept no longer.
+    r.types("Amount", "40 EUR")
+    r.keys("Amount", "Enter")
+    let _ = wrote(mut r)
+    assert !r.kept.values().any({ one => one.contains("40") })
+    r.press("Password: Filled in")
+    r.types("Password", "a secret of theirs")
+    assert !r.kept.values().any({ one => one.contains("secret of") })
+}
+
+test "a list of addresses that was half written is not put over a colleague's by looking at it" {
+    let p = things()
+    p.press("Emails: a@example.test, b@example.test")
+    p.types("Emails", "a@example.test\nc@exam")
+    let q = things(p.kept)
+    q.becomes("thing", thing("\"b@example.test\"]|\"b@example.test\",\"new@example.test\"]"))
+    q.settles()
+    q.press("Emails: a@example.test, b@example.test, new@example.test")
+    assert q.holds("Emails") == "a@example.test\nc@exam" && q.shows("Now it says a@example.test, b@example.test, new@example.test")
+    shuts(mut q)
+    assert wrote(mut q).is_empty()
+    // It is still there, and saved once they say so.
+    q.press("Emails: a@example.test, b@example.test, new@example.test")
+    q.press("Save")
+    assert wrote(mut q).contains("\"mails\":[\"a@example.test\",\"c@exam\"]")
 }
 
 test "a text is changed where it stands: Enter and leaving save it, and Escape lets it be" {
@@ -109,6 +153,10 @@ test "numbers and sums are taken as people write them, and what is none stands t
     p.keys("Amount", "Enter")
     said = wrote(mut p)
     assert said.contains("\"set\":{\"sum\":{\"amount\":40,\"currency\":\"EUR\"}}") && p.shows("40\u{a0}EUR")
+    p.press("Amount: 40\u{a0}EUR")
+    p.types("Amount", "1,25 mkr")
+    p.keys("Amount", "Enter")
+    assert wrote(mut p).contains("\"set\":{\"sum\":{\"amount\":1250000,\"currency\":\"SEK\"}}")
     p.press("Size: 1,250")
     p.types("Size", "many")
     let sent = p.sent.len()
@@ -457,4 +505,33 @@ test "what somebody may not write says why" {
     assert p.shows("It is worked out from City, Code.")
     p.keys("Made: 09:00", "Letter", "x")
     assert p.shows("Scope keeps this by itself.") && p.sent.len() == sent
+}
+
+test "a percentage is written as one and kept as the share that it is" {
+    let p = things()
+    p.press("Chance: 35%")
+    assert p.holds("Chance") == "35"
+    p.types("Chance", "12,5 %")
+    p.keys("Chance", "Enter")
+    assert wrote(mut p).contains("\"set\":{\"chance\":0.125},\"from\":{\"chance\":0.35}") && p.shows("12.5%")
+    p.press("Chance: 12.5%")
+    p.types("Chance", "7")
+    p.keys("Chance", "Enter")
+    assert wrote(mut p).contains("\"set\":{\"chance\":0.07}") && p.shows("7%")
+    // Three digits behind the point are no thousands here, and what the field itself has written is taken.
+    p.press("Chance: 7%")
+    p.types("Chance", "12.345")
+    p.keys("Chance", "Enter")
+    assert wrote(mut p).contains("\"set\":{\"chance\":0.12345}")
+    // However large it is, nothing stands between its thousands where it is written, or it could be read as another.
+    p.becomes("thing", thing("\"chance\":0.35|\"chance\":10"))
+    p.press("Chance: 1,000%")
+    assert p.holds("Chance") == "1000"
+}
+
+fn as_shown_by(holds: scope.Holds, shown: str) -> scope.Field { scope.Field { shown: (try std.json.decode<std.json.Value>(shown)).ok(), ..scope.Field.plain("x", "X", holds) } }
+test "a number has the decimals that its field asks for, and a sum its öre when it does" {
+    let by = web.Tongue {}
+    assert part.said(by, as_shown_by(.Number, "{\"decimals\":2}"), "1250.5") == "1,250.50" && part.said(by, as_shown_by(.Number, "{\"decimals\":0}"), "-2.6") == "-3" && part.said(by, as_shown_by(.Number, "null"), "0.125") == "0.125"
+    assert part.said(by, as_shown_by(.Number, "{\"as\":\"percent\",\"decimals\":1}"), "0.07") == "7.0%"
 }

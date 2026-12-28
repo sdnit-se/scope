@@ -23,6 +23,8 @@ for merge in $merges; do
 done
 
 if [ "$commits" = 0 ]; then exit; fi
+# A commit that only takes away has nothing to scan, and gitleaks does not count it. A file that is no text has a dash in place of its lines.
+if [ -z "$(git log --no-merges --format= --numstat "$range" | awk 'NF && $1 != "0"')" ]; then echo "Nothing is added in $range"; exit; fi
 leaks git --log-opts="--no-merges $range" 2>&1 | tee "$log"
 
 # gitleaks also reports success when git failed or named no commits.

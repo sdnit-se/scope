@@ -28,8 +28,8 @@ struct ListCount { count: u64 }
 
 const PAPER_CELL: web.Look = web.look("paper-cell", [.Lines, .AtStart, .Is("end", [.AtEnd])])
 const PAPER_LIST: web.Look = web.look("paper-list", [.Gone, .Print([.Seen, .Wide(.Whole), .Type(.Small)])])
-const LIST_WINDOW: web.Look = web.look("list-window", [.Is("old", [.Faded]), .Beyond(.Line), .Stack(.None), .Keep, .Shrink, .Print([.Gone])])
-pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64, room: Option<i64> = .None) {
+const LIST_WINDOW: web.Look = web.look("list-window", [.Is("old", [.Faded]), .Beyond(.Line), .Is("flush", [.Beyond(.None)]), .Stack(.None), .Keep, .Shrink, .Print([.Gone])])
+pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64, room: Option<i64> = .None, flush: bool = false) {
     let sort = v.own("sort $view_id", "")
     let .Some(key) = (try scope.Id.parse(view_id)).ok() else { empty(mut v, t"Choose a view."); return }
     let find = scope.Find { kind: "view", fields: .Some(["name", "ask", "columns"]), fits: .Some(web.is("id", key)), limit: .Some(1) }
@@ -70,9 +70,9 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
     }
     let page = if kind == "company" { "customers" } else if kind == "person" { "people" } else { web.encoded(kind) }
     let address = "?view=${web.encoded(view_id)}"
-    let of = Table { name: "block-$id", words: "", label: t"$title", columns, room, count: found.rows.len(), state: .Here, nothing: t"No data", sort: order, sorts: sort.set(web.TYPED), leads: "/$page/${web.encoded(web.TYPED)}$address" }
+    let of = Table { name: "block-$id", words: "", label: t"$title", columns, room, count: found.rows.len(), state: .Here, nothing: t"No data", sort: order, sorts: sort.set(web.TYPED), presses: Presses { leads: "/$page/${web.encoded(web.TYPED)}$address" } }
     let rows = std.num.min(found.rows.len(), 10)
-    v.el("div", LIST_WINDOW, [.Key(view_id.clone()), .IsIf("old", age.since > 0), if age.updating { .Aria("busy", "true") } else { .None }, .Attr("style", "height:calc(var(--field) + ${std.num.max(rows, 1)} * var(--row))")]) { v =>
+    v.el("div", LIST_WINDOW, [.Key(view_id.clone()), .IsIf("flush", flush), .IsIf("old", age.since > 0), if age.updating { .Aria("busy", "true") } else { .None }, .Attr("style", "height:calc(var(--field) + ${std.num.max(rows, 1)} * var(--row))")]) { v =>
         table(mut v, of, { i => found.rows[i].id.clone() }, { _ => (.None, "", []) }) { v, i, name =>
             if fields.find_index({ f => f.name == name }) is .Some(j) {
                 let f = fields[j]

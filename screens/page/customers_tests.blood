@@ -21,6 +21,22 @@ fn in_order(p: web.Trial, names: Vec<str>) -> bool {
     true
 }
 
+test "who waits for us comes first, then where something is late, and a row says which task that is" {
+    let p = opens("/customers?view=former")
+    let late = "\"late\":{\"id\":\"$C\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\"}"
+    let said = "\"heard\":{\"at\":\"2026-12-25T08:15:00Z\",\"line\":\"Two more sites?\"}"
+    // Its time has passed, and its day has not.
+    let today = late.replace("2026-12-20T10", "2026-12-27T08")
+    p.answers.insert("customers.standing", "{\"customers\":[{\"id\":\"$A\",\"stands\":\"in_touch\",$said,$late},{\"id\":\"$B\",\"stands\":\"our_turn\",$said,$late},{\"id\":\"$C\",\"stands\":\"quiet\",\"no_contact\":true,$today}],\"rests\":[\"company\"]}")
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.settles()
+    // The one that waits for us says so, with the day of what is late beside it, and the other one says the task.
+    assert in_order(p, ["Our turn", "Stenvik Energi", "Two more sites?", "Sun 20 Dec", "Fri 25 Dec", "Something is late", "Öberg Data", "Send the price", "Sun 20 Dec", "Quiet", "Alnö Bygg"])
+    assert p.has_attr("title", "Late: Send the price") && !p.shows("In touch") && !p.shows("Sun 27 Dec")
+    p.waits(86_400_000)
+    assert !p.shows("Quiet") && p.shows("Sun 27 Dec")
+}
+
 test "a new customer with nothing written yet is not quiet" {
     let p = opens("/customers?view=former")
     p.answers.insert("customers.standing", "{\"customers\":[{\"id\":\"$A\",\"stands\":\"new\"}],\"rests\":[\"company\"]}")
@@ -418,4 +434,14 @@ test "whoever may see no notes has the customers by name, and nothing that says 
     // Nor is it asked for, once it is known what they may see.
     p.becomes("company", companies())
     assert !p.sent[p.sent.len() - 1].contains("last_said")
+}
+
+test "on a phone a customer of whom nothing was heard says who works there, or where it is" {
+    let p = opens("/customers?view=former")
+    p.answers.insert("customers.standing", "{\"customers\":[{\"id\":\"$B\",\"stands\":\"out_of_touch\",\"placed\":[{\"id\":\"$C\",\"name\":\"Dan Lund\",\"may_have_ended\":false}]},{\"id\":\"$A\",\"stands\":\"quiet\"}],\"rests\":[\"note\"]}")
+    p.app.v.wide = 390
+    p.app.v.fits()
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.settles()
+    assert in_order(p, ["Stenvik Energi", "Dan Lund", "Öberg Data", "Umeå"])
 }

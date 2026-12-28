@@ -7,12 +7,12 @@ pub struct Told_ { pub id: scope.Id, pub page: Option<str>, pub words: Option<st
 pub struct Pause_ { pub id: scope.Id, pub starts_at: Option<str>, pub ends_at: Option<str>, pub link: Option<str> }
 
 const STOPPED: web.Look = web.look("job", [.Row(.S5), .Keep, .Wrap, .Pad(.S4, .S4), .Beyond(.S4), .Edge(.Top, .Line)])
-const HEALTH_LINE: web.Look = web.look("quiet-line", [.Ink(.Soft), .PadSide(.Top, .S4)])
+const HEALTH_LINE: web.Look = web.look("health-line", [.Ink(.Soft), .PadSide(.Top, .S4)])
 const JOB_WORDS: web.Look = web.look("job-words", [.Stack(.S1), .Grow, .AtLeast(.Name)])
 
 fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
-    part.settings_page(mut v, "/settings/health", t"How Scope stands") { v =>
-        if s.told.len() > 0 { part.settings_group(mut v, t"What colleagues say is wrong", .None) { v => for i in 0..s.told.len() { let one = s.told.row(i).to_owned(); v.el("article", STOPPED, [.Key("${one.id}")]) { v =>
+    part.settings_page(mut v, "/settings/health", t"System health") { v =>
+        if s.told.len() > 0 { part.settings_group(mut v, t"Problem reports") { v => for i in 0..s.told.len() { let one = s.told.row(i).to_owned(); v.el("article", STOPPED, [.Key("${one.id}")]) { v =>
             v.el("div", JOB_WORDS, []) { v =>
                 v.el("span", part.STRONG, []) { v => if one.words is .Some(it) && !it.is_empty() { v.text(it) } else { v.text(web.or_empty(one.page)) } }
                 let who = web.name_of(one.made_by)
@@ -20,15 +20,15 @@ fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
             }
             part.button(mut v, t"I have looked", runs(.Looked { wrong: "${one.id}" }), sign: .Done)
         } } } }
-        part.settings_group(mut v, t"Work that needs somebody", .Some(t"What Scope does by itself and could not finish. What nobody knows the end of may have been done already, so look first.")) { v =>
+        part.settings_group(mut v, t"Interrupted jobs") { v =>
             let all: Vec<scope.Job> = if s.jobs.now is .Some(it) { it.jobs.clone() } else { [] }
             let stuck = [one.clone() for one in all if one.state is "unsure" | "stopped"]
-            if s.jobs.now.is_none() { part.empty(mut v, if s.jobs.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.jobs.sorry.clone() } }) } else if stuck.is_empty() { v.el("p", HEALTH_LINE, []) { v => v.say(t"Nothing. All has gone as it should.") } }
+            if s.jobs.now.is_none() { part.empty(mut v, if s.jobs.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.jobs.sorry.clone() } }) } else if stuck.is_empty() { v.el("p", HEALTH_LINE, []) { v => v.say(t"No interrupted jobs") } }
             for one in stuck { v.el("article", STOPPED, [.Key("${one.id}")]) { v =>
                 v.el("div", JOB_WORDS, []) { v =>
                     v.el("span", part.STRONG, []) { v => v.text(one.does) }
                     v.el("span", part.QUIET_LINES, []) { v =>
-                        if one.state == "unsure" { v.say(t"Nobody knows how it ended, after ${one.tries} [try|tries]") } else { v.say(t"It has stopped, after ${one.tries} [try|tries]") }
+                        if one.state == "unsure" { v.say(t"Outcome unknown. Check before retrying. ${one.tries} [attempt|attempts]") } else { v.say(t"Stopped after ${one.tries} [attempt|attempts]") }
                         v.text(" ")
                         if web.moment(one.at) is .Some(when) { v.say(t"since $when") }
                     }
@@ -38,12 +38,12 @@ fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
                 part.button(mut v, t"Leave it", runs(.Leave { job: "${one.id}" }), kind: .Bare)
             } }
             let waits = all.len() - stuck.len()
-            if waits > 0 { v.el("p", HEALTH_LINE, []) { v => v.say(t"$waits more [waits|wait] for [its|their] time.") } }
+            if waits > 0 { v.el("p", HEALTH_LINE, []) { v => v.say(t"$waits scheduled [job|jobs]") } }
         }
         pause(mut v, s, at)
-        part.settings_group(mut v, t"The program and its records", .None) { v => if s.stands.now is .Some(now) {
-            part.setting(mut v, "backup", t"Last backup", .None, at.at == "backup") { v => if now.backup is .Some(when) && web.moment(when) is .Some(it) { let much = size_said(v.tongue, now.backup_bytes ?? 0); v.say(t"$it, $much") } else { v.say(t"Nobody has told of one yet") } }
-            part.setting(mut v, "records", t"How much there is", .None, false) { v => let (n, much) = (now.records, size_said(v.tongue, now.bytes)); v.say(t"$n [record|records], $much") }
+        part.settings_group(mut v, t"Storage") { v => if s.stands.now is .Some(now) {
+            part.setting(mut v, "backup", t"Last backup", .None, at.at == "backup") { v => if now.backup is .Some(when) && web.moment(when) is .Some(it) { let much = size_said(v.tongue, now.backup_bytes ?? 0); v.say(t"$it, $much") } else { v.say(t"No backup reported") } }
+            part.setting(mut v, "records", t"Data size", .None, false) { v => let (n, much) = (now.records, size_said(v.tongue, now.bytes)); v.say(t"$n [record|records], $much") }
         } else { part.empty(mut v, if s.stands.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.stands.sorry.clone() } }) } }
     }
 }
@@ -55,9 +55,9 @@ fn tries_again(mut v: web.View, one: scope.Job) {
         if v.open != what { return }
         let (fine, sorry, refused_for) = v.looks_before<scope.TryAgain, std.json.Value>("job.again", scope.TryAgain { job: one.id })
         part.popup(mut v, t"Try again", "dialog", web.shuts()) { v => v.el("div", DROPS_IT, []) { v =>
-            v.el("p", web.PLAIN, []) { v => if !sorry.is_empty() { v.text(v.tongue.word(sorry)) } else if fine.is_some() { v.say(t"It is done once more from where it stopped.") } else { v.say(t"Asking what comes of it ...") } }
+            v.el("p", web.PLAIN, []) { v => if !sorry.is_empty() { v.text(v.tongue.word(sorry)) } else if fine.is_some() { v.say(t"Resume this job?") } else { v.say(t"Checking…") } }
             // Only that some may have it already is for whoever presses to say yes to. When nobody answered, or it is under way, there is nothing to say yes to.
-            if refused_for == "once_more" { part.button(mut v, t"Do it all the same", web.shuts().and(runs(.Again { job: "${one.id}", once_more: true })), wrong: true) } else if fine.is_some() { part.button(mut v, t"Do it once more", web.shuts().and(runs(.Again { job: "${one.id}" })), kind: .Main) }
+            if refused_for == "once_more" { part.button(mut v, t"Retry anyway", web.shuts().and(runs(.Again { job: "${one.id}", once_more: true })), wrong: true) } else if fine.is_some() { part.button(mut v, t"Resume job", web.shuts().and(runs(.Again { job: "${one.id}" })), kind: .Main) }
         } }
     }
 }
@@ -70,38 +70,40 @@ fn size_said(by: web.Tongue, bytes: u64) -> str {
 
 /// One that is planned stands here as it is and is changed there. When it is, everybody sees it again.
 fn pause(mut v: web.View, s: Settings, at: SettingsAt) {
-    part.settings_group(mut v, t"Planned pause", .Some(t"Everybody sees it over the page, in their own time, until they close it.")) { v =>
+    part.settings_group(mut v, t"Planned pause") { v =>
         if s.pauses.len() > 0 {
             let r = web.record_of(s.pauses.row(0))
             for name in ["starts_at", "ends_at", "link"] { if part.field_of(v, "pause", name) is .Some(f) { part.setting(mut v, name, web.Words { key: f.words.clone() }, .None, at.at == "pause" && name == "starts_at") { v => part.value(mut v, "pause", f, r) } } }
             part.bar(mut v) { v => part.button(mut v, t"Remove the pause", web.does(part.Do.Trash { kind: "pause", ids: [r.id.clone()] }), sign: .Trash) }
             return
         }
-        let (starts, ends, link, told) = (v.own("starts", ""), v.own("ends", ""), v.own("link", ""), v.own("told", ""))
+        let (starts, ends, link, told) = (part.begun(mut v, "pause starts"), part.begun(mut v, "pause ends"), part.begun(mut v, "pause link"), v.own("told", ""))
         // Pressed twice it is told once. When the server says no, something in it is changed first.
-        let this = "${starts.now} ${ends.now} ${link.now}"
-        for (key, words, own) in [("starts", t"Begins", starts.now.clone()), ("ends", t"Ends", ends.now.clone())] { part.setting(mut v, key, words, .None, at.at == "pause" && key == "starts") { v =>
-            let act = if key == "starts" { starts.set(web.TYPED) } else { ends.set(web.TYPED) }
+        let this = "${starts.text} ${ends.text} ${link.text}"
+        for (key, words, own) in [("starts", t"Begins", starts.text.clone()), ("ends", t"Ends", ends.text.clone())] { part.setting(mut v, key, words, .None, at.at == "pause" && key == "starts") { v =>
+            let act = if key == "starts" { starts.types() } else { ends.types() }
             let said = if own.is_empty() { v.tongue.says(t"Choose a time") } else { own.replace("T", " ") }
             part.actions(mut v, "pause $key", [part.Item { words: t"$said", act: web.nothing(), sign: .Time, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain(key, words.key, .Time) }, now: "null", writes: act } }])
         } }
-        part.setting(mut v, "link", t"Read more at", .Some(t"An address that begins with https://"), false) { v => part.field(mut v, t"Read more at", link.now, link.set(web.TYPED)) }
+        part.setting(mut v, "link", t"Details (HTTPS link)", .None, false) { v => part.field(mut v, t"Details (HTTPS link)", link.text, link.types()) }
+        part.sorry(mut v, link.sorry)
         part.bar(mut v) { v =>
+            part.begins_again(mut v, starts.was_there || ends.was_there || link.was_there, starts.clears().and(ends.clears()).and(link.clears()))
             v.leaf("span", part.GAP, [])
-            part.button(mut v, t"Tell everybody", runs(.Pause { starts: starts.now.clone(), ends: ends.now.clone(), link: link.now.clone() }).and(told.set(this)), kind: .Main, off: starts.now.is_empty() || ends.now.is_empty() || told.now == this)
+            part.button(mut v, t"Tell everybody", starts.goes(ends.goes(link.goes(runs(.Pause { starts: starts.text.clone(), ends: ends.text.clone(), link: link.text.clone() })))).and(told.set(this)), kind: .Main, off: starts.text.is_empty() || ends.text.is_empty() || told.now == this)
         }
     }
 }
 
 /// Somebody says that something is wrong here, in their own words.
 fn set_wrong(mut v: web.View) {
-    part.settings_page(mut v, "/settings/wrong", t"Something is wrong") { v => part.settings_group(mut v, t"What happened?", .Some(t"Where you were, what you did, and what came of it. Whoever runs Scope reads it.")) { v =>
+    part.settings_page(mut v, "/settings/wrong", t"Something is wrong") { v => part.settings_group(mut v, t"What happened?") { v =>
         let draft = v.kept("wrong", "")
         let sends = if draft.now.trim().is_empty() { web.nothing() } else { web.sends(draft, "", runs(.Wrong { words: draft.now.clone() })) }
         part.text(mut v, t"What happened?", draft, sends, first: true)
         part.bar(mut v) { v =>
             v.leaf("span", part.GAP, [])
-            part.button(mut v, t"Send it", sends, kind: .Main, off: draft.now.trim().is_empty())
+            part.button(mut v, t"Send report", sends, kind: .Main, off: draft.now.trim().is_empty())
         }
     } }
 }

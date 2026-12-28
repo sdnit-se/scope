@@ -13,8 +13,6 @@ pub struct Button {
     pub opens: Option<bool> = .None, pub name: str = "",
     /// The Tab key passes it by, where the keyboard has another way.
     pub passed: bool = false,
-    /// Its words are a name of any length: they are cut where there is no room, and stand whole in the title.
-    pub gives: bool = false,
 }
 
 pub const BUTTON: web.Look = web.look("button", [
@@ -26,29 +24,38 @@ pub const BUTTON: web.Look = web.look("button", [
     .Is("on", [.Back(.Chosen), .Ink(.ActInk), .Hover([.Back(.Chosen)])]),
     .Is("off", [.Back(.Well), .Ink(.Faint), .Flat, .Hover([.Back(.Well), .Flat]), .Pressed([.Back(.Well), .Flat])]),
     .Is("wrong", [.Ink(.Late), .Edge(.All, .Late)]),
-    .Is("gives", [.GivesWay]),
+    .Is("gives", [.AtMost(.Whole), .LowAtLeast(.Button)]),
 ])
 const HINT: web.Look = web.look("hint", [.Type(.Small), .Weight(.Plain), .Ink(.Faint), .Is("same", [.Ink(.Same)])])
 
+/// A button keeps its words in a row of others, even when the row scrolls.
+/// Only a name wider than the space holding the button needs shortening.
+fn has_name(words: web.Words) -> bool { words.holds.any({ one => one is .Text(_) | .Words(_) }) }
+fn button_words(mut v: web.View, words: web.Words, gives: bool) {
+    if gives { named(mut v, v.tongue.says(words)) } else { v.say(words) }
+}
+
 /// Does something, and says what with its words.
 pub fn button(mut v: web.View, words: web.Words, press: web.Act, more: Button = Button {}) {
+    let gives = !more.alone && has_name(words)
     let act = if more.off || more.waits { web.nothing() } else { press.clone() }
     let kind = match more.kind { .Edged => "edged", .Main => "main", .Bare => "bare" }
     v.el("button", BUTTON, [
         .Attr("type", "button"), .Press(act), .Is(kind), .IsIf("alone", more.alone), .IsIf("on", more.on), .IsIf("off", more.off || more.waits), .IsIf("wrong", more.wrong), .Name(more.name.clone()),
-        if more.off || more.waits { .Aria("disabled", "true") } else { .None }, if more.alone { .Label(words.clone()) } else { .None }, if more.alone || more.gives { .Attr("title", v.tongue.says(words)) } else { .None }, .IsIf("gives", more.gives),
+        if more.off || more.waits { .Aria("disabled", "true") } else { .None }, if more.alone { .Label(words.clone()) } else { .None }, if more.alone || gives { .Attr("title", v.tongue.says(words)) } else { .None }, .IsIf("gives", gives),
         if more.passed { .Attr("tabindex", "-1") } else { .None },
         if more.opens is .Some(is) { .Aria("expanded", "$is") } else { .None }, if more.opens.is_some() { .Aria("haspopup", "true") } else { .None }, if more.on { .Aria("pressed", "true") } else { .None },
     ]) { v =>
-        if !more.alone && more.sign_last { v.say(words) }
+        if !more.alone && more.sign_last { button_words(mut v, words, gives) }
         if more.waits { waits(mut v) } else { sign(mut v, more.sign, same: more.kind == .Main || more.off || more.on || more.wrong, meets: more.on) }
-        if !more.alone && !more.sign_last { if more.gives { named(mut v, v.tongue.says(words)) } else { v.say(words) } }
+        if !more.alone && !more.sign_last { button_words(mut v, words, gives) }
         if more.count is .Some(n) { v.el("span", HINT, []) { v => v.say(t"$n") } }
         if !more.key.is_empty() { v.el("kbd", HINT, [.Is("same")]) { v => v.text(more.key) } }
     }
 }
 
-const UNFOLD: web.Look = web.look("unfold", [.Row(.None), .Keep, .Beyond(.S4)])
+/// For a bare button with a sign that stands under a text.
+pub const UNFOLD: web.Look = web.look("unfold", [.Row(.None), .Keep, .Wide(.Fit), .Beyond(.S4)])
 /// Shows the rest of something under it, or less of it again. Its sign stands under the first letter of what is above it.
 pub fn unfold(mut v: web.View, more: web.Words, less: web.Words, open: web.Own<bool>) {
     v.el("div", UNFOLD, [.Key("unfolds")]) { v => button(mut v, if open.now { less.clone() } else { more.clone() }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down }, opens: .Some(open.now)) }

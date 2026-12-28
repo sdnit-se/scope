@@ -46,14 +46,14 @@ test "what is given shows before the server has answered" {
 
 test "nobody changes their own role, and a seller sees only who works here" {
     let own = staff_at("/colleagues/$ALMA")
-    assert own.shows("Somebody else changes your role") && !own.shows("If Alma leaves")
+    assert own.shows("Administrator") && own.node_called("button", "Administrator") == 0 && !own.shows("If Alma leaves")
     let p = staff_at("/colleagues/$KIM", false)
     assert p.shows("Ida Ek") && !p.shows("Waiting for a role") && !p.shows("May do") && !p.shows("If Kim leaves") && !p.shows("Invite")
 }
 
 test "whoever leaves hands over their work, and it says what comes of it" {
     let p = staff_at("/colleagues/$KIM")
-    assert p.shows("Somebody takes over 3 customers, 0 deals, 0 tasks")
+    assert p.shows("transfer all work, including 3 customers, 0 deals and 0 tasks")
     p.press("Choose who takes over")
     p.settles()
     p.types("Choose who takes over", "alma")
@@ -64,7 +64,7 @@ test "whoever leaves hands over their work, and it says what comes of it" {
 
 test "many are invited at once, and what was written is there again when it is refused" {
     let p = staff_at("/colleagues/new")
-    p.types("Their e-mail addresses, one or many", "Per <per@aspvik.example>, eva@aspvik.example\nper@aspvik.example")
+    p.types("Email addresses", "Per <per@aspvik.example>, eva@aspvik.example\nper@aspvik.example")
     p.press("Invite 2")
     // Whoever has invited somebody sees who is, beside what they write.
     assert p.address() == "/colleagues/new?view=invited"
@@ -73,25 +73,25 @@ test "many are invited at once, and what was written is there again when it is r
     p.settles()
     // The letters have left, so nothing says that they can be taken back.
     assert p.shows("2 invitations are on their way.") && !p.shows("Undo")
-    p.types("Their e-mail addresses, one or many", "per@aspvik.example, eva@aspvik.example")
+    p.types("Email addresses", "per@aspvik.example, eva@aspvik.example")
     p.press("Invite 2")
     p.refuses("eva@aspvik.example is a colleague already.")
     p.settles()
-    assert p.shows("eva@aspvik.example is a colleague already.") && p.holds("Their e-mail addresses, one or many").contains("per@aspvik.example")
+    assert p.shows("eva@aspvik.example is a colleague already.") && p.holds("Email addresses").contains("per@aspvik.example")
 }
 
 test "the role that was picked stays with the addresses while somebody looks at something else" {
     let p = staff_at("/colleagues/new")
-    p.types("Their e-mail addresses, one or many", "per@aspvik.example, kaj@aspvik.example")
-    p.press("Administrator Send mail to many customers")
+    p.types("Email addresses", "per@aspvik.example, kaj@aspvik.example")
+    p.press("Administrator Send customer mailings")
     p.press("Close")
     p.press("Invite")
-    assert p.holds("Their e-mail addresses, one or many") == "per@aspvik.example, kaj@aspvik.example"
+    assert p.holds("Email addresses") == "per@aspvik.example, kaj@aspvik.example"
     p.press("Invite 2")
     assert std.text.join([one.clone() for one in p.sent if one.contains("\"do\":\"change\"")], "").contains("\"email\":\"per@aspvik.example\",\"role\":\"admin\"")
     p.settles()
     // The next ones begin anew.
-    p.types("Their e-mail addresses, one or many", "eva@aspvik.example, bo@aspvik.example")
+    p.types("Email addresses", "eva@aspvik.example, bo@aspvik.example")
     p.press("Invite 2")
     assert last_of(p).contains("\"email\":\"bo@aspvik.example\",\"role\":\"seller\"")
 }
@@ -107,7 +107,7 @@ test "a role is changed kind by kind, and seeing comes and goes with the rest" {
     assert last_of(p).contains("\"set\":{\"may\":[]}")
     p.settles()
     // An operation that has no line yet gets one.
-    p.press("Merge records that are the same")
+    p.press("Merge duplicate records")
     assert last_of(p).contains("\"may\":[\"do\"],\"role\":\"seller\",\"kind\":\"merge\"")
 }
 
@@ -117,7 +117,7 @@ test "until it is known what a role may, it does not say that it may nothing" {
     p.press("Seller")
     assert p.shows("Fetching ...") && !p.shows("Nothing")
     p.settles()
-    assert p.shows("May see and do") && !p.shows("Fetching ...")
+    assert p.shows("Permissions") && !p.shows("Fetching ...")
 }
 
 test "a tick takes nothing away that is not among the ticks" {
@@ -131,9 +131,9 @@ test "what is looked for stands there once, and goes when it is not looked for a
     let p = staff_at("/colleagues")
     p.types("Search settings", "r")
     p.types("Search settings", "role")
-    assert p.shows("What a role may see and do") && p.shows("Give somebody a role")
+    assert p.shows("Role permissions") && p.shows("Give somebody a role")
     p.types("Search settings", "")
-    assert !p.shows("What a role may see and do") && !p.shows("Give somebody a role") && p.reads().split("Roles").len() == 2
+    assert !p.shows("Role permissions") && !p.shows("Give somebody a role") && p.reads().split("Roles").len() == 2
 }
 
 test "addresses are read out of what people paste, and a name becomes a permanent one" {
@@ -153,8 +153,8 @@ test "what somebody who has left still lets others in by stands on them, and is 
     p.becomes("member", "[${staff_member(KIM, "Kim").replace("\"left_at\":null", "\"left_at\":\"2026-12-20T10:00:00.000000Z\"")}]")
     assert p.shows("Kim has left") && p.shows("Website") && p.shows("Invitations from Kim") && p.shows("new@aspvik.example")
     assert p.sent.any({ one => one.contains("\"kind\":\"invitation\"") && one.contains("\"field\":\"made_by\"") && one.contains(KIM) })
-    p.press("End the key")
-    p.press("End it for good")
+    p.press("Revoke key")
+    p.press("Revoke")
     assert last_of(p).contains("\"do\":\"key.end\"") && last_of(p).contains(ROLE)
     p.settles()
     p.press("Withdraw")
@@ -170,23 +170,23 @@ test "a recovery code belongs to the colleague that it was made for, and is show
     p.becomes("member", phones)
     p.happens(web.Happened { what: "said", text: "bye" })
     p.settles()
-    p.types("Six digits from your own app", "123456")
+    p.types("Your authenticator code", "123456")
     p.press("Make a code")
-    assert !p.shows("Read this to")
+    assert !p.shows("Read once to")
     p.settles()
-    assert p.shows("Read this to Kim")
+    assert p.shows("Read once to Kim")
     // The next one has none yet, and a wrong code of one's own makes none.
     p.happens(web.Happened { what: "go", text: "/colleagues/$IDA" })
     p.settles()
     p.answers.insert("second.recover", "{\"sorry\":\"That code is wrong, or has been used.\"}")
-    p.types("Six digits from your own app", "000000")
+    p.types("Your authenticator code", "000000")
     p.press("Make a code")
-    assert !p.shows("Read this to")
+    assert !p.shows("Read once to")
     p.settles()
-    assert !p.shows("Read this to") && p.shows("That code is wrong")
+    assert !p.shows("Read once to") && p.shows("That code is wrong")
     p.happens(web.Happened { what: "go", text: "/colleagues/$KIM" })
     p.settles()
-    assert !p.shows("That code is wrong") && !p.shows("Read this to")
+    assert !p.shows("That code is wrong") && !p.shows("Read once to")
     // Whoever may not do that is not offered it, also when they may change colleagues.
     p.answers.insert("me", as_role("seller"))
     p.happens(web.Happened { what: "said", text: "bye" })
