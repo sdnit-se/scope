@@ -293,7 +293,7 @@ pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = f
         // How one reaches somebody is known by its sign, so that stands for the name of the first of each sort. Another number that a company has made a field for is told by its name.
         let text = if f.holds is .Phone | .Email | .Web { (try std.json.decode<str>(r.field(name))).ok() ?? "" } else { "" }
         let by_sign = !text.is_empty() && is_first_of_its_sort(v, kind, f)
-        let is_long = !by_sign && !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
+        let is_long = !by_sign && !(f.holds is .Prose) && (if signed(f, r.field(name)) is .Some(it) { it.0 } else { said(v.tongue, f, r.field(name)) }).char_count() > LONG
         // The value has one place whether or not there is any, so that the keyboard stays in it when it is emptied.
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
             if by_sign { v.el("div", ITS_SIGN, [.Key("name")]) { v => reached_by(mut v, kind, name, f, r, text, writes) } } else { v.el("span", FACT_KEY, [.Key("name")]) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) } }
@@ -413,8 +413,16 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lin
             let parts = text.split("@")
             for i in 0..parts.len() { if i > 0 { v.leaf("wbr", web.PLAIN, []); v.text("@${parts[i]}") } else { v.text(parts[i]) } }
         },
-        _ => v.text(said(v.tongue, f, now)),
+        _ => if signed(f, now) is .Some((name, address)) { v.el("span", web.PLAIN, [.Attr("title", address)]) { v => v.text(name) } } else { v.text(said(v.tongue, f, now)) },
     }
+}
+/// Somebody of the old system by their name, and by the address that stands behind it: `Name <address>`.
+fn signed(f: scope.Field, now: str) -> Option<(str, str)> {
+    if f.sets || !(f.holds is .Text) { return .None }
+    let whole = (try std.json.decode<str>(now)).ok()?
+    let two = (try std.text.rsplit_once(whole.strip_suffix(">") ?? return .None, " <")).ok()?
+    if two.before.trim().is_empty() || !two.after.contains("@") { return .None }
+    .Some((two.before.trim().clone(), two.after.clone()))
 }
 /// A sum as it is read: whole kronor, but for one so small that they would say something else.
 fn seen_sum(by: web.Tongue, f: scope.Field, now: str) -> str { if decimals(f) is .Some(n) && n > 0 && (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { by.sum(to_digits(std.json.encode(sum.amount), n), sum.currency) } else if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) && std.f64.abs(std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0) >= 100.0 { by.whole(std.json.encode(sum.amount), sum.currency) } else { said(by, f, now) } }
