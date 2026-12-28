@@ -35,8 +35,8 @@ pub struct Flight {
     pub out: bool = false, pub wait: i64 = 0, pub began: i64 = 0, pub tries: u64 = 0, pub turn: u64 = 0,
     /// It takes back what another did, or is taken back itself. Neither can be taken back once more.
     pub back: bool = false,
-    /// The page that sent it asks what became of it with `d.fate`, and says that itself.
-    pub own: bool = false,
+    /// The page that sent it asks what became of it with `d.fate`, and says that itself, or the part with this slot hears it.
+    pub own: bool = false, pub slot: u64 = 0,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
     /// It makes what the form of this name asks about, and leads there once it is made. See `Making`.
@@ -93,7 +93,11 @@ pub fn Data.sheet(mut d: Data, move next: Option<Importing>) {
 
 /// What became of a call that wrote something: why it was refused, or nothing.
 @derive(std.Json)
-pub struct End { pub call: str, pub refusal: str, @std.Json(omit_empty) after: Option<Follow> = .None, @std.Json(omit_empty) pub code: str = "" }
+pub struct End {
+    pub call: str, pub refusal: str, @std.Json(omit_empty) after: Option<Follow> = .None, @std.Json(omit_empty) pub code: str = "",
+    /// The part that is to hear of it, if one is.
+    pub slot: u64 = 0,
+}
 @derive(std.Json)
 struct Follow { here: str, what: str }
 /// A picture for letters on its way: one that somebody has picked (`key`), or one that is there (`of`) and is cut anew. The browser reads it, makes one of it that all mail programs show, and
@@ -102,7 +106,11 @@ struct Follow { here: str, what: str }
 pub struct Picturing { pub call: str, pub key: str, pub of: str, pub name: str, pub cut: Option<Cut> = .None, pub out: bool = false }
 /// The shape that stays of a picture, or its own, which of its parts, from 0 to 100, and how close, from 100.
 @derive(Copy, std.Json)
-pub struct Cut { pub wide: u64 = 0, pub high: u64 = 0, pub across: u64 = 50, pub down: u64 = 50, pub closer: u64 = 100 }
+pub struct Cut {
+    pub wide: u64 = 0, pub high: u64 = 0, pub across: u64 = 50, pub down: u64 = 50, pub closer: u64 = 100,
+    /// The shape is what stays of the picture's own width and height, for one whose size nobody here knows.
+    pub own: bool = false,
+}
 pub struct Receipt { pub call: str, pub refusal: str, pub record: str, pub answers: Vec<str> = [], pub seen: str = "" }
 @derive(std.Json)
 struct PreviewSeen { seen: str = "" }
@@ -436,6 +444,13 @@ priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
 }
 /// An empty text empties it.
 fn own_step(field: str, value: std.json.Value) -> str { "[{\"do\":\"profile.change\",\"with\":{${std.json.encode(field)}:${if value is .Null { "\"\"" } else { std.json.encode(value) }}}}]" }
+/// Several values of one record, for somebody who keeps them until they are there. Nobody else is told, whether they were taken or not. It goes as this `call`, so whoever does not know what became of it says the same again, and it is done once.
+pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str) {
+    let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
+    let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in from])
+    let change = scope.Change { from: scope.Change.to(kind, at, was).set, ..scope.Change.to(kind, at, now) }
+    d.flights.push(Flight { id: call.clone(), steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [change] })}}]", turn: d.turn, own: true, slot })
+}
 /// One thing is wrong with a value at a time, and without a sentence nothing is.
 pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence: str, moved: bool = false) {
     d.wrong.retain({ one => one.id != id || one.field != field })
@@ -648,11 +663,12 @@ fn thrown(seed: u64) -> u64 {
 }
 
 /// An id for a new record.
+pub fn Data.fresh(mut d: Data) -> scope.Id { d.dice.throws() }
 @overflow(wrap)
-pub fn Data.fresh(mut d: Data) -> scope.Id {
-    d.dice = Dice { one: d.dice.one + 0x9e37_79b9_7f4a_7c15, two: d.dice.two + 0xd1b5_4a32_d192_ed03 }
-    let (a, b) = (std.text.fmt_hex_u64(thrown(d.dice.one), 16), std.text.fmt_hex_u64(thrown(d.dice.two ^ d.dice.one), 16))
-    scope.Id.parse("${a[..8]}-${a[8..12]}-4${a[13..16]}-a${b[1..4]}-${b[4..16]}") ?? d.fresh()
+fn Dice.throws(mut d: Dice) -> scope.Id {
+    d = Dice { one: d.one + 0x9e37_79b9_7f4a_7c15, two: d.two + 0xd1b5_4a32_d192_ed03 }
+    let (a, b) = (std.text.fmt_hex_u64(thrown(d.one), 16), std.text.fmt_hex_u64(thrown(d.two ^ d.one), 16))
+    scope.Id.parse("${a[..8]}-${a[8..12]}-4${a[13..16]}-a${b[1..4]}-${b[4..16]}") ?? d.throws()
 }
 
 // ── What shows before the server has it ──
@@ -960,7 +976,9 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
     let (turn, moved) = (d.turn, code == "moved")
     d.files_go(f.id, !refusal.is_empty())
     if f.own {
-        d.fates.push(End { call: f.id.clone(), refusal: refusal.clone(), code: code.clone() })
+        let end = End { call: f.id.clone(), refusal: refusal.clone(), code: code.clone(), slot: f.slot }
+        // Beside the text the key for it takes this back as the last thing that was done, and not what was done before.
+        if f.slot != 0 { if refusal.is_empty() && !f.back { d.past.push(f.id.clone()) }; d.ends.push(end) } else { d.fates.push(end) }
         if d.fates.len() > 20 { let _ = d.fates.try_remove(0) }
         d.known.for_each_mut({ _ask, mut k =>
             k.old = true
@@ -1017,7 +1035,7 @@ pub fn Data.latest(d: Data) -> Option<str> {
     let last: Option<str> = if d.past.is_empty() { .None } else { .Some(d.past[d.past.len() - 1].clone()) }
     for f in d.flights {
         if !f.part_of.is_empty() { last = .Some("import ${f.part_of}") }
-        else if f.asks.is_empty() && !f.back && !f.own { last = .Some(f.id.clone()) }
+        else if f.asks.is_empty() && !f.back && (!f.own || f.slot != 0) { last = .Some(f.id.clone()) }
     }
     last
 }
