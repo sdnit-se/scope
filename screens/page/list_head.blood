@@ -83,11 +83,13 @@ fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<part.Item
     }
     shapes
 }
+const SHAPES: web.Look = web.look("shapes", [.Row(.S1), .Pad(.S4, .S4), .Edge(.Bottom, .Line)])
 fn view_buttons(mut v: web.View, shapes: Vec<part.Item>) {
     if shapes.is_empty() { return }
-    v.el("div", part.TABS, [.Is("signs")]) { v => for one in shapes {
-        v.el("button", part.TAB, [.Key(one.words.key.clone()), .Is("sign"), .IsIf("on", one.on), .Attr("type", "button"), .Label(one.words.clone()), .Attr("title", v.tongue.says(one.words)), .Aria("pressed", "${one.on}"), .Press(one.act.clone())]) { v =>
+    v.el("div", SHAPES, [.Role("group"), .Label(t"Display")]) { v => for one in shapes {
+        v.el("button", part.TAB, [.Key(one.words.key.clone()), .IsIf("on", one.on), .Attr("type", "button"), .Aria("pressed", "${one.on}"), .Press(web.shuts().and(one.act.clone()))]) { v =>
             part.sign(mut v, one.sign, same: true)
+            v.says("span", part.TAB_NAME, one.words)
         }
     } }
 }
@@ -97,7 +99,6 @@ const SEARCH_ROW: web.Look = web.look("search-row", [.Row(.S4), .Keep, .Pad(.Non
 fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>, mine: part.Tab, press: web.Act) {
     let wide = part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 })
     let above = !v.narrow && wide < 300
-    let under = false
     v.el("header", if above { TWO_ROWS } else { part.TOP }, [.List("views")]) { v =>
         // A seller may start with every company of theirs, then narrow that set by status.
         // Leave saved views, their own tests and the trash alone.
@@ -184,12 +185,11 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             files.push(list_csv(mut v, lay, tab, columns, "all"))
         }
         if !lay.own && room.has_filter { part.actions(mut v, "list", [filter.clone()], true) }
-        if !lay.own && room.has_shapes { view_buttons(mut v, shapes) }
-        under = !lay.own && !room.has_shapes && !v.narrow && !shapes.is_empty()
-        if lay.own { } else if open || room.has_shapes {
+        if lay.own { } else if open || !v.narrow {
             v.el("div", part.AROUND, []) { v =>
                 part.button(mut v, t"Display", if open { web.shuts() } else { web.opens("display") }, kind: .Bare, sign: .Columns, alone: true, opens: .Some(open))
                 if open { part.popup(mut v, t"Display", "dialog", web.shuts()) { v =>
+                    view_buttons(mut v, shapes)
                     part.side_by_side(mut v, display)
                     if !files.is_empty() {
                         v.el("div", DISPLAY_FILES, []) { v =>
@@ -219,7 +219,6 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         if lay.also is .Some(one) { part.actions(mut v, "also", [one.clone()], true) }
         if makes is .Some(it) { part.actions(mut v, "new", [it.clone()], !room.has_words, true) } else if awaited is .Some(words) { v.el("div", part.AROUND, []) { v => part.button(mut v, words, web.nothing(), kind: .Main, sign: .New, alone: !room.has_words, off: true) } }
     }
-    if under { v.el("div", SEARCH_ROW, []) { v => view_buttons(mut v, looks_offered(at, tab, lay, k)) } }
 }
 fn finds(mut v: web.View, words: str, typed: web.Act, has_field: bool = true) {
     v.el("div", part.FINDS, [.IsIf("alone", !has_field), .IsIf("on", !has_field && !words.is_empty())]) { v =>

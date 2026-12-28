@@ -741,6 +741,19 @@ fn a_list_liked(address: str, likes: str) -> web.Trial {
         kinds: "[$member,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(deal, ",")}]}]", says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
 }
 
+test "deals on a phone show the amount except when sorted by closing date" {
+    let p = a_list_liked("/deal?view=all", "\"numbers\":\"dot_comma\"")
+    p.happens(web.Happened { what: "wide", text: "390" })
+    assert p.shows("85.000\u{a0}kr")
+    p.goes("/deal?view=all&sort=-amount")
+    assert p.shows("85.000\u{a0}kr")
+    // Those that are open come by their closing day, which nobody has asked for.
+    p.goes("/deal")
+    assert p.shows("85.000\u{a0}kr")
+    p.goes("/deal?view=all&sort=-closes")
+    assert !p.shows("85.000\u{a0}kr") && p.shows("8 Jan")
+}
+
 test "numbers and calendars are as whoever sits here wants them, and this browser keeps it for the first drawing" {
     let p = a_list_liked("/deal?view=all", "\"numbers\":\"dot_comma\",\"week\":\"sunday\",\"size\":\"large\"")
     assert p.shows("85.000\u{a0}kr") && (p.kept.lookup("likes") ?? "").contains("\"size\":\"large\"")

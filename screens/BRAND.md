@@ -1,6 +1,6 @@
 # How Scope looks and speaks
 
-Scope is a calm tool for people who talk to people. White or near-black, one colour, one typeface, and as few words as it takes. It stands on the system of `shebang-brand` and has a voice of its own.
+Scope is a calm tool for people who talk to people. White or near-black, one typeface, as few words as it takes, and colour only where it says something.
 
 ## The logo
 
@@ -8,22 +8,23 @@ Two speech bubbles, theirs to the left and ours to the right, and what comes of 
 
 ## Colours
 
-A page asks for a role and never for a colour. The roles stand in `web/css.blood`, once by day and once by night, and no other file names a colour.
+A page is grey, and colour is a word in it. Each means one thing everywhere, and what means nothing has none: no coloured letters for companies, no coloured faces, no coloured ground under where one is.
 
 | Role | Day | Night | For |
 |---|---|---|---|
-| `outside` | `#f6f8fa` | `#02050a` | The side, and what is around a page |
+| `outside` | `#f6f8fa` | `#010409` | The side, a lane, and what is around a page |
 | `sheet` | `#ffffff` | `#0d1117` | The page |
-| `near` | `#ffffff` | `#1b222b` | Cards, fields, menus |
-| `line`, `edge` | `#d5dbe1`, `#bcc4cd` | `#323a44`, `#414a55` | Between things, and around them |
+| `near` | `#ffffff` | `#151b23` | Cards, fields, menus |
+| `point`, `press`, `chosen` | `#eef1f4`, `#dfe4ea`, `#e4e9ee` | `#212830`, `#2f3742`, `#2a323c` | Pointed at, pressed, and where one is |
+| `line`, `edge` | `#d1d9e0`, `#bcc4cd` | `#2b323b`, `#3d444d` | Between things, and around them |
 | `ink`, `soft`, `faint` | `#0d1117`, `#48515c`, `#535c67` | `#f0f6fc`, `#b8c1cb`, `#a1abb6` | What one reads, what says less, what is there if one looks |
-| `act` | `#7a4ff0` | `#7a4ff0` | Violet, the key: what to press, where one is, and us |
-| `them` | `#337cec` | `#589bfd` | Blue: a customer |
-| `late` | `#b3141f` | `#ff8f88` | Red: late or wrong, and nothing else |
+| `act` | `#0969da` | `#1f6feb` | Blue: the one press that a page is for, a link, a tick, what has the keyboard, and what is new |
+| `good` | `#116b2c` | `#3fb950` | Green: won, hired, yes |
+| `late` | `#b3141f` | `#ff7b72` | Red: late, wrong, or gone for good |
 
-By night things get lighter the nearer they are, and each has an edge that is seen. Green, yellow and red say how something stands. Nine hues are there for what people choose colours for themselves, and seven for charts, always in the same order: a colour follows the thing and not its rank.
+Where one is has a grey ground and the ink of what one reads. How far something has come is grey until it is won. By night things get lighter the nearer they are, and each has an edge that is seen. Nine hues are there for what people choose colours for themselves, and seven for charts, always in the same order: a colour follows the thing and not its rank, and what is one thing in steps has one colour. The logo keeps its own.
 
-`web/css_tests.blood` holds what one reads to 7 : 1 on every ground, everything else that is written to 4.5 : 1, and what is only a shape to 3 : 1.
+The roles stand in `web/css.blood`, once by day and once by night, and no other file names a colour. `web/css_tests.blood` holds what one reads to 7 : 1 on every ground, everything else that is written to 4.5 : 1, and what is only a shape to 3 : 1.
 
 ## Letters
 
