@@ -12,7 +12,8 @@ pub const DOOR_CODE: web.Look = web.look("code", [.High(.Place), .Wide(.Whole), 
 @inline
 pub fn door(mut v: web.View, policy: bool, body: (mut web.View) -> ()) {
     v.el("main", DOOR, []) { v =>
-        our_logo(mut v, DOOR_SIGN)
+        // Nobody has said who they are yet, or what the company is called, and anybody is given its logo, or the mark of Scope where it has none.
+        if v.house.logo.is_empty() { v.leaf("img", DOOR_SIGN, [.Attr("src", "/logo"), .Attr("alt", "Scope"), .Attr("style", "object-fit:contain")]) } else { our_logo(mut v, DOOR_SIGN) }
         v.el("div", DOOR_SHEET, []) { v => body(mut v) }
         v.el("footer", DOOR_FOOT, []) { v =>
             if policy { v.el("a", web.PLAIN, [.To("/privacy"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Privacy policy") } }
@@ -20,11 +21,11 @@ pub fn door(mut v: web.View, policy: bool, body: (mut web.View) -> ()) {
         }
     }
 }
-/// The one way in. `back` is where they were on their way to.
-pub fn with_google(mut v: web.View, back: str, why: str) {
+/// The one way in. `back` is where they were on their way to, and `beside` that it opens in a tab of its own.
+pub fn with_google(mut v: web.View, back: str, why: str, beside: bool = false) {
     v.el("h1", DOOR_NAME, []) { v => v.say(t"Sign in to Scope") }
     sorry(mut v, why)
-    v.el("a", BUTTON, [.Is("main"), .To(if back.is_empty() { "/auth/google" } else { "/auth/google?back=${web.encoded(back)}" })]) { v => v.say(t"Continue with Google") }
+    v.el("a", BUTTON, [.Is("main"), .To(if back.is_empty() { "/auth/google" } else { "/auth/google?back=${web.encoded(back)}" }), if beside { .Attr("target", "_blank") } else { .None }, if beside { .Attr("rel", "noopener") } else { .None }]) { v => v.say(t"Continue with Google") }
 }
 /// A new second factor: a square for the camera, and the same in letters for whoever sits at the phone itself.
 pub fn for_phone(mut v: web.View, link: str, secret: str) {
@@ -42,10 +43,11 @@ pub fn for_phone(mut v: web.View, link: str, secret: str) {
 
 /// What stands where the page was for whoever is not in, or not any more. Nothing of theirs is drawn. `back` is where they were.
 fn signed_out(mut v: web.View, back: str) {
+    // All that is half written, or waits to be sent, is in this tab and nowhere else. So whoever was in signs in in another, and this one goes on when they come back to it.
+    let was_in = v.me.member.is_some()
     door(mut v, false) { v =>
-        with_google(mut v, back, "")
-        // What waits here to be sent is sent by this tab, so it has to be here still when they are back.
-        if v.pending.any({ one => one.done == 0 }) { v.el("p", PROSE, [.Role("status")]) { v => v.say(t"Something that you changed is not saved yet. Sign in in another tab and come back to this one, and it is saved.") } }
+        with_google(mut v, back, "", was_in)
+        if was_in { v.el("p", PROSE, []) { v => v.say(t"It opens in a new tab. What you were doing is here when you come back to this one.") } }
     }
 }
 

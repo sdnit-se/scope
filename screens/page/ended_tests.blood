@@ -22,8 +22,9 @@ test "who is signed out in another tab, has left, or was signed out from elsewhe
     p.loses(401)
     // The first no can be from before somebody signed in. So it is asked once more, and then it is certain.
     assert p.shows("Stenvik Energi") && last_sent(p).contains("\"do\":\"me\"")
+    p.app.v.house.logo = "a-logo"
     p.loses(401)
-    assert shows_nothing(p) && p.has_attr("href", "/auth/google?back=${web.encoded("/customers/$B?view=all&words=e")}")
+    assert p.app.v.house.logo.is_empty() && shows_nothing(p) && p.has_attr("href", "/auth/google?back=${web.encoded("/customers/$B?view=all&words=e")}")
     // Nor does the program hold it any longer, and nobody is asked for ever after.
     assert !p.app.save(p.site).contains("Stenvik") && !p.app.save(p.site).contains("Called them")
     let asked = p.sent.len()
@@ -104,4 +105,37 @@ test "a line that is gone, a server that is away and one no that is old are no s
     p.waits(5_000)
     p.settles()
     assert p.shows("Stenvik Energi") && p.left == ""
+}
+
+test "a file that lies open over a page goes with the rest, and is there when they are back" {
+    let p = files_trial("/files?view=all")
+    p.happens(web.Happened { what: "go", text: "/files/$B?full=yes" })
+    p.settles()
+    p.happens(web.Happened { what: "read", text: "/file/$B", status: 200 }, "Place,Number\nOslo,2\n")
+    assert p.shows("Oslo")
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "file" })
+    p.loses(401)
+    p.loses(401)
+    assert p.shows("Sign in to Scope") && !p.shows("Oslo") && !p.shows("A.png") && !p.shows("B.csv") && !p.has_attr("href", "/file/$B?save=1")
+    assert p.has_attr("href", "/auth/google?back=${web.encoded("/files/$B?full=yes")}")
+    p.happens(web.Happened { what: "seen" })
+    p.settles()
+    assert p.address() == "/files/$B?full=yes" && !p.shows("Sign in to Scope")
+}
+
+test "a value that is half written outlives whatever is written in the tab where they sign in, which is another one" {
+    let p = in_settings("/settings")
+    p.press("Job title")
+    p.types("Job title", "Head of n")
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "member" })
+    p.loses(401)
+    p.loses(401)
+    assert p.shows("Sign in to Scope") && !p.shows("sara@aspvik.example") && p.has_attr("target", "_blank") && p.shows("What you were doing is here when you come back")
+    // Each letter of a note there is kept in this browser, and told here.
+    for i in 0..80 { p.happens(web.Happened { what: "kept", key: "note $B $SARA", text: "\"${"x".repeat(i + 1)}\"" }) }
+    p.happens(web.Happened { what: "seen" })
+    p.settles()
+    assert p.shows("sara@aspvik.example") && p.holds("Job title") == "Head of n"
 }

@@ -12,7 +12,7 @@ type Errand =
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Pack'; name: string; parts: Part[] }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string } | { do: 'Knock'; name: string; to: string; body: string } | { do: 'Sent'; to: string; forgets?: string[] | null }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string } | { do: 'Knock'; name: string; to: string; body: string } | { do: 'Sent'; to: string; forgets?: string[] | null }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
@@ -156,6 +156,13 @@ const away = (node: Node) => {
 }
 const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
 
+/** What comes into one that is open may make it larger than the room that it was given. */
+const grows = new ResizeObserver((all) => { for (const { target } of all) {
+  const it = target as HTMLElement, { height, right, bottom } = it.getBoundingClientRect()
+  // From the edge it has all of the window to be as wide as it wants.
+  if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
+  if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
+} })
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
   const by = it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
@@ -168,6 +175,7 @@ const shows = (it: HTMLElement) => {
   const under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
+  grows.observe(it)
 }
 
 // ── What it is asked to do ──
@@ -235,6 +243,31 @@ const taken = (node: Node | undefined, all: Iterable<File>) => {
 }
 
 let disconnected = false
+// A bounded read from the same file store as a picture. Never follow a redirect.
+let reading: AbortController | undefined
+const readFile = async (path: string, controller: AbortController) => {
+  const timeout = setTimeout(() => controller.abort(), 15000)
+  try {
+    const response = await fetch(path, { redirect: 'error', signal: controller.signal })
+    const limit = 8_000_000
+    if (!response.ok || !response.body || Number(response.headers.get('Content-Length')) > limit) throw Error()
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      const part = await reader.read()
+      if (part.done) break
+      size += part.value.length
+      if (size > limit) throw Error()
+      chunks.push(part.value)
+    }
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length }
+    return bytes
+  } finally { clearTimeout(timeout); controller.abort() }
+}
+
 /** What the program knows to be kept of a text, and whether that is another now, which it is told at once. */
 const had = new Map<string, string>()
 const differs = (name: string) => {
@@ -268,7 +301,14 @@ const errand = (one: Errand) => {
     const file = picked.get(one.key)
     picked.delete(one.key)
     const failed = () => tell({ what: 'read', text: one.key, status: 0 })
-    if (!file) queueMicrotask(failed)
+    if (/^\/file\/[a-f0-9-]{36}$/.test(one.key)) {
+      // A late answer from the first A must not finish the last read in A → B → A.
+      reading?.abort()
+      const current = reading = new AbortController()
+      void readFile(one.key, current).then(bytes => {
+        if (reading === current) tell({ what: 'read', text: one.key, status: 200 }, bytes)
+      }, () => { if (reading === current) failed() })
+    } else if (!file) queueMicrotask(failed)
     else void file.arrayBuffer().then((bytes) => tell({ what: 'read', text: one.key, status: 200 }, new Uint8Array(bytes)), failed)
   } else if (one.do === 'Download') {
     const link = document.createElement('a')
@@ -309,6 +349,7 @@ const errand = (one: Errand) => {
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
   else if (one.do === 'Anew') { onClose = undefined; warn(); location.reload() }
+  else if (one.do === 'CopyLink') void copies(location.href).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
   else if (one.do === 'Copy') void copies(one.text).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Knock') void fetch(one.to, one.body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: one.body } : { redirect: 'manual' })
@@ -340,15 +381,19 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
     const keys = hears.get(node)?.get(what)
     if (keys && (key === undefined || keys.includes(key))) return node as HTMLElement
     // A key or a press in what lies on top does nothing in the list under it. Taking back does, wherever one is.
+    if (key && !key.startsWith('Mod+') && (node as Element).getAttribute?.('role') === 'dialog') return undefined
     if ((key ? !key.startsWith('Mod+') : presses.includes(what)) && (node as Element).hasAttribute?.('popover')) return undefined
   }
   return undefined
 }
+// Losing focus when a file or a field changes must not send a key to the page underneath.
+const keyTarget = (event: Event) => event.target !== document.body ? event.target :
+  [...root.querySelectorAll<HTMLElement>('[role="dialog"]')].reverse().find(el => !el.closest('[inert], [hidden], [popover]:not(:popover-open)') && el.getClientRects().length) ??
+  root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
   // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
   if (changing) return false
-  // A key that is hit while nothing has the keyboard is for the page as a whole.
-  const from = event.target === document.body ? root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild : event.target
+  const from = key ? keyTarget(event) : event.target
   const node = near(from, what, key)
   if (node && (what === 'enter' || presses.includes(what))) {
     // A list hears it for its rows, and is told which of them it was.
@@ -443,6 +488,20 @@ const menu = (event: Event, x: number, y: number) => {
 root.addEventListener('contextmenu', (event) => menu(event, event.clientX, event.clientY))
 // An iPhone says nothing of a finger that is held still. The menu comes when it is lifted, since a browser shuts whatever has opened under a finger that is down.
 let holds: ReturnType<typeof setTimeout> | undefined, held: { x: number; y: number } | undefined
+// On a surface that asks for it, a horizontal swipe acts like an arrow key.
+const zoomed = () => (window.visualViewport?.scale ?? 1) > 1
+let swipe: Touch | undefined
+root.addEventListener('touchcancel', () => { swipe = undefined }, { passive: true })
+root.addEventListener('touchstart', (event) => {
+  swipe = !zoomed() && event.touches.length === 1 && (event.target as Element).closest('[data-swipe]') ? event.touches[0] : undefined
+}, { passive: true })
+root.addEventListener('touchend', (event) => {
+  const start = swipe, end = event.changedTouches[0]
+  swipe = undefined
+  if (!start || !end || zoomed() || start.identifier !== end.identifier) return
+  const dx = end.clientX - start.clientX, dy = end.clientY - start.clientY
+  if (Math.abs(dx) > Math.max(60, Math.abs(dy) * 2)) hears_it(event, 'writing', {}, dx < 0 ? 'ArrowRight' : 'ArrowLeft')
+}, { passive: true })
 root.addEventListener('touchstart', (event) => {
   const { clientX: x, clientY: y } = event.touches[0]!
   clearTimeout(holds); held = undefined
@@ -468,6 +527,7 @@ document.addEventListener('keydown', (event) => {
   // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
   const mod = event.ctrlKey || event.metaKey, named = event.key === ' ' ? 'Space' : mod ? event.key.replace(/^.$/, (one) => one.toLowerCase()) : event.key
   const key = `${mod ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && (mod || event.key.length > 1) ? 'Shift+' : ''}${named}`
+  if ((key === 'ArrowLeft' || key === 'ArrowRight') && (event.target as Element).closest('[data-scroll-keys]')) return
   // The line takes the place of what is open. A value that is written there is saved first, as whenever one leaves it. A box says that it was shut only a moment later. A note keeps each letter
   // by itself, and is left as it is, or nobody would find the way back to where they were in it.
   const boxes = key === 'Mod+k' ? [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')] : []
@@ -498,7 +558,7 @@ document.addEventListener('keydown', (event) => {
   if (letter && document.activeElement === writtenIn && performance.now() - lastInput < 500 && /^[\p{L}]$/u.test(event.key)) return
   // A value that can be written in takes the first letter before a shortcut around it.
   if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
-  const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(event.target === document.body ? root.firstElementChild : event.target, 'keys', both)
+  const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(keyTarget(event), 'keys', both)
   if (to) {
     // Whoever writes a word that nothing takes means none of its letters, so this waits a moment for the next one.
     event.preventDefault(); jumps = setTimeout(() => tell({ what: 'keys', node: numbers.get(to)!, key: both }), 300)
@@ -577,7 +637,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, mount, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)
