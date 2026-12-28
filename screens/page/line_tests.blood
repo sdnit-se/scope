@@ -12,7 +12,7 @@ fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str
     for (name, value) in kept { lies.insert(name.clone(), value.clone()) }
     web.trial(site, address, [("company", companies().replace("Öberg Data", company_name)), ("person", people), ("note", "[]")], kinds: kinds, says: [("search", "{\"hits\":$hits}")], begins: web.Begins { kept: lies, wide })
 }
-fn looks_for(mut p: web.Trial, words: str) needs { std.test.Asserts } { p.hits("Mod+k"); p.settles(); p.types("Search Scope", words); p.settles() }
+fn looks_for(mut p: web.Trial, words: str) needs { std.test.Asserts } { p.hits("Mod+k"); p.settles(); p.types("Search Scope", words); p.waits(250); p.settles() }
 
 test "Companies keeps the view and the company in the old address" {
     let p = a_line("/companies/$A?view=all&words=sten")
@@ -72,18 +72,50 @@ test "Enter opens the first, and the arrows go to another" {
     assert beside.address() == "/customers/$B?view=all"
 }
 
+test "the names coming late do not make a second search for the same word" {
+    let p = a_line()
+    p.hits("Mod+k")
+    p.types("Search Scope", "sten")
+    p.waits(400)
+    assert !p.sent.any({ one => one.contains("\"do\":\"search\"") })
+    p.settles()
+    assert p.shows("Sten  Lager")
+    assert p.sent.filter({ one => one.contains("\"do\":\"search\"") }).len() == 1
+}
+
 test "each letter is answered before the server is, and what that finds stands below" {
     let p = a_line("/customers?view=all", "[{\"id\":\"$C\",\"kind\":\"note\",\"name\":\"Stenvik wants an offer\"},{\"id\":\"$A\",\"kind\":\"note\",\"name\":\"Stenvik wants an offer\"},{\"id\":\"$B\",\"kind\":\"company\",\"name\":\"Stenvik Energi\"}]")
     p.hits("Mod+k")
     p.settles()
-    p.types("Search Scope", "sten")
+    for text in ["s", "st", "ste", "sten"] {
+        p.types("Search Scope", text)
+        p.waits(80)
+        assert !p.sent.any({ one => one.contains("\"do\":\"search\"") })
+    }
     assert p.shows("Sten  Lager") && !p.shows("wants an offer")
+    p.waits(160)
+    let sent = p.sent.filter({ one => one.contains("\"do\":\"search\"") })
+    assert sent.len() == 1 && sent[0].contains("\"words\":\"sten\"")
     p.settles()
     assert in_order(p, ["Sten  Lager", "Nora Nykund", "wants an offer"])
     assert p.reads().split("wants an offer").len() == 2
     // What was found for other letters is not shown as if it were for these.
     p.types("Search Scope", "stenx")
     assert !p.shows("wants an offer")
+}
+
+test "a note that still fits stays within reach of Enter while typing or erasing a letter" {
+    let hits = "[{\"id\":\"$C\",\"kind\":\"note\",\"name\":\"Offert Stenvik\"}]"
+    for (before, after) in [("offer", "offert"), ("offert", "offer")] {
+        for company in ["Öberg Data", "Offert AB"] {
+            let p = a_line("/customers?view=all", hits, [], company)
+            looks_for(mut p, before)
+            p.types("Search Scope", after)
+            if company == "Offert AB" { p.keys("Search Scope", "ArrowDown") }
+            p.keys("Search Scope", "Enter")
+            assert p.address().starts_with("/note/$C")
+        }
+    }
 }
 
 test "Enter means the same whether or not the server has answered" {
@@ -94,7 +126,7 @@ test "Enter means the same whether or not the server has answered" {
         p.hits("Mod+k")
         p.settles()
         p.types("Search Scope", "deals")
-        if answered { p.settles(); assert in_order(p, ["Deals", "Also found", "Dea Larsson"]) }
+        if answered { p.waits(250); p.settles(); assert in_order(p, ["Deals", "Also found", "Dea Larsson"]) }
         p.keys("Search Scope", "Enter")
         assert p.address() == "/deal"
     }
@@ -355,6 +387,7 @@ test "a press narrows it to one kind, and Backspace in the empty field takes tha
     press_last(mut p, "People")
     assert p.shows("Sten  Lager") && p.shows("Person") && !p.shows("Company") && p.focus == "line"
     p.types("Search Scope", "zzz")
+    p.waits(250)
     p.settles()
     assert p.shows("New person") && !p.shows("New company")
     p.types("Search Scope", "")
