@@ -92,6 +92,9 @@ const reads = async (page: Page, where: string) => {
   const found = await page.evaluate(async () => ((await (globalThis as any).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] })).violations as { id: string; nodes: { html: string; failureSummary: string }[] }[]).map((one) => `${one.id} ×${one.nodes.length}: ${one.nodes[0]!.html.slice(0, 140)} ${one.nodes[0]!.failureSummary.split('\n')[1] ?? ''}`))
   for (const one of found) failed(`axe, ${where}: ${one}`)
   if (!found.length) good++
+  // A table and a board go on to the side by themselves. All else that can be pressed is in the window.
+  const outside = await page.evaluate(() => [...document.querySelectorAll('button,a[href],input,textarea')].filter((one) => { const { left, right, width, height } = one.getBoundingClientRect(); return width && height && (right > innerWidth + 1 || left < -1) && getComputedStyle(one).visibility !== 'hidden' && !one.closest('[role=grid],[data-zone],[data-scroll-keys],[aria-hidden=true],.said') }).map((one) => `${one.getAttribute('aria-label') ?? one.textContent} at ${Math.round(one.getBoundingClientRect().right)}`))
+  is(`nothing to press is outside the window, ${where} (${outside.slice(0, 4).join(', ')})`, !outside.length)
 }
 
 /** A time that is set on another day is the one that the clock shows then, wherever the browser stands. The server says which moment it became. */
@@ -1064,6 +1067,7 @@ const side = async () => {
     await rail.waitForFunction((name) => document.querySelector('[popover] [data-rides^="kept "]')!.textContent!.trim() === name, name)
     await reads(rail, 'the menu put in order beside the rail'); await press(all.getByRole('button', { name: 'Done' }))
     await press(all.getByRole('link').first()); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
+    await reads(rail, 'somebody beside the list')
     for (let n = await kept.count(); n; n--) { await asks(kept.nth(0)); await press(rail.getByRole('menuitem', { name: 'Take it away from the side' })); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
     is('without any the rail is as it was', !(await nav.getByRole('button', { name: 'All', exact: true }).count()))
   })
