@@ -138,6 +138,15 @@ fn by_currency(sums: str) -> Vec<web.Pair> {
     } }
     out
 }
+fn short_amount(t: web.Tongue, sums: Vec<web.Pair>) -> str {
+    let out: Vec<str> = []
+    for one in sums {
+        let n = std.num.parse_f64(one.value) ?? return ""
+        let unit = if one.name == "SEK" { "kr" } else { one.name.clone() }
+        out.push("${if n < 100_000.0 && n > -100_000.0 { t.number(one.value) } else { part.short_sum(t, n) }}\u{a0}$unit".trim().clone())
+    }
+    std.text.join(out, " + ")
+}
 fn amount_said(t: web.Tongue, sums: Vec<web.Pair>) -> str {
     std.text.join([if it.name.is_empty() { t.number(it.value) } else { t.sum(it.value, it.name) } for it in sums], " + ")
 }
@@ -209,15 +218,21 @@ fn places_for(ids: Vec<str>, at: u64, rows: Vec<(str, Option<f64>)>) -> Vec<(str
     out
 }
 
-const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .TwoLines, .Is("late", [.Ink(.Late)])])
+const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .OneLine, .Is("late", [.Ink(.Late)])])
 const CARD_LINE: web.Look = web.look("card-line", [.OneLine, .Is("late", [.Ink(.Late)])])
-const CARD_LINES: web.Look = web.look("card-lines", [.TwoLines, .Is("late", [.Ink(.Late)])])
-const CARD_BELOW: web.Look = web.look("card-below", [.Type(.Small), .Ink(.Soft), .Shrink])
+const CARD_BELOW: web.Look = web.look("card-below", [.Type(.Small), .Ink(.Soft), .Shrink, .OneLine])
+const CARD_MUCH: web.Look = web.look("card-much", [.Keep, .AtMost(.Whole)])
+const CARD_LATE: web.Look = web.look("card-late", [.Type(.Small), .Ink(.Late), .Shrink, .OneLine])
 const CARD_WHO: web.Look = web.look("card-who", [.Away, .Keep, .Is("empty", [.WhenNear])])
 const CARD_FOOT: web.Look = web.look("card-foot", [.Row(.S4), .LowAtLeast(.Who)])
 
 /// What stands on a card: what it is called, the first that says more, a sum or else a day, and whose it is.
 struct Shows { below: Option<scope.Field>, much: Option<scope.Field>, who: Option<scope.Field> }
+fn task_company(r: web.Record) -> str {
+    let about = std.json.decode<With>(r.field("about")) catch { std.json.Bad { .. } => return "" }
+    for one in about.first { if one.kind == .Some("company") && one.name is .Some(name) && !name.trim().is_empty() { return name.clone() } }
+    ""
+}
 fn shows_on(k: scope.Kind, by: scope.Field, columns: Vec<str>) -> Shows {
     let who: Option<scope.Field> = .None
     for f in k.fields { if who.is_none() && f.name is "owner" | "picked" && f.name != by.name { who = .Some(f.clone()) } }
@@ -249,8 +264,8 @@ fn List.draws_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Fiel
     for one in s.lanes {
         let cards: Vec<str> = if one.shut { [] } else { s.drawn_in(one, s.cards) }
         lanes.push(part.Lane {
-            key: one.key.clone(), count: one.count, sum: amount_said(v.tongue, one.sums), shut: one.shut,
-            more: if one.shut { 0 } else { one.came - cards.len() }, cards, opens: if one.shut { web.go(lay.to(leads_to(s, at, lay, by, one.key))) } else { web.nothing() },
+            key: one.key.clone(), count: one.count, sum: amount_said(v.tongue, one.sums), brief: short_amount(v.tongue, one.sums), shut: one.shut,
+            more: if one.shut { 0 } else { one.came - cards.len() }, cards,
             new: if one.shut { .None } else { s.new_in(at, lay, k, by, one.key, part.said(v.tongue, by, one.key), new, v) },
         })
     }
@@ -261,9 +276,6 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
     let has = shows_on(k, by, columns)
     let hint: str = if v.touch { "" } else { "Alt ← →" }
     let names = [part.said(v.tongue, by, one.key) for one in s.lanes]
-    // On a day with one or two there is room for all of a name.
-    let roomy: Vec<str> = []
-    for one in lanes { if one.cards.len() <= 2 { roomy.append_cloned(one.cards) } }
     let of = part.Board {
         totals: if shape == .Lanes { .Some(lane_options(v, at, lay, k, columns)) } else { .None },
         name: "${k.name}-board", label: web.Words { key: k.words.clone() }, by: by.clone(), shape, lanes: lanes.clone(), moves: k.may.contains("change") && by.sets, presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), open: at.open.clone(), shows_more: web.say(ListSaid.More),
@@ -272,15 +284,27 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
     part.board(mut v, of, { id => web.say(ListSaid.Land { id: id.clone(), drop: web.TYPED }) }, { id => if s.rows.at(id) is .Some(r) { s.with_copy(s.can_with(at, lay, k, by, r.to_owned(), names, hint, letters), columns, id) } else { [] } }) { v, id, now =>
         if s.rows.at(id) is .Some(it) {
             let r = it.to_owned()
-            // On a sheet there is room for a line: when, and what it is called.
-            if shape == .Month && by.holds is .Time && web.moment((try std.json.decode<str>(r.field(by.name))).ok() ?? "") is .Some(moment) { v.el("span", part.QUIET, []) { v => v.text(v.tongue.day_and_time(moment).1) } }
+            let name = called(r, .Some(k))
+            let title = if name.is_empty() { v.tongue.says(t"Without a name") } else { name.clone() }
+            let company = if shape == .Month && k.name == "task" { task_company(r) } else { "" }
+            let when = if shape == .Month && by.holds is .Time && web.moment((try std.json.decode<str>(r.field(by.name))).ok() ?? "") is .Some(moment) { v.tongue.day_and_time(moment).1 } else { "" }
             let late = shape != .Lanes && part.due_in(k.name) is .Some(due) && due.day == by.name && due.late(v.tongue, r)
-            v.el("a", if shape != .Month { CARD_NAME } else if roomy.contains(id) { CARD_LINES } else { CARD_LINE }, [.IsIf("late", late), if s.picked.is_empty() { .To(lay.to(ListAt { open: id.clone(), full: opens_as(mut v, lay, at), write: "", ..at.clone() })) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v => let name = called(r, .Some(k)); if name.is_empty() { v.say(t"Without a name") } else { v.text(if shape == .Month && roomy.contains(id) { web.soft(name) } else { name }) }; if late { v.el("span", part.ONLY_SAID, []) { v => v.say(t"late") } } }
+            if !company.is_empty() { part.sign(mut v, .Tasks) }
+            else if !when.is_empty() { v.el("span", part.FAINT, []) { v => v.text(when) } }
+            let full = std.text.join([one.clone() for one in [when.clone(), title.clone(), company.clone()] if !one.is_empty()], " · ")
+            v.el("a", if shape == .Month { CARD_LINE } else { CARD_NAME }, [.IsIf("late", late), .Attr("title", full.clone()), if s.picked.is_empty() { .To(lay.to(ListAt { open: id.clone(), full: opens_as(mut v, lay, at), write: "", ..at.clone() })) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v =>
+                if company.is_empty() { v.text(title) } else {
+                    v.el("span", part.ONLY_SAID, []) { v => v.text("$when $title ") }
+                    v.text(company)
+                }
+                if late { v.el("span", part.ONLY_SAID, []) { v => v.say(t"late") } }
+            }
             if shape != .Month {
-                if has.below is .Some(f) && r.field(f.name) != "null" { v.el("div", CARD_BELOW, []) { v => part.value(mut v, k.name, f, r, place: .Card, now: now) } }
+                if has.below is .Some(f) && r.field(f.name) != "null" { v.el("div", CARD_BELOW, []) { v => v.text(part.said(v.tongue, f, r.field(f.name))) } }
                 v.el("div", CARD_FOOT, []) { v =>
-                    if has.much is .Some(f) { part.value(mut v, k.name, f, r, place: .Card, now: now) }
-                    if has.who is .Some(f) { v.el("div", CARD_WHO, [.IsIf("empty", !v.touch && !now && r.field(f.name) == "null")]) { v => part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) } }
+                    if has.much is .Some(f) { v.el("div", CARD_MUCH, []) { v => part.value(mut v, k.name, f, r, place: .Card, now: now) } }
+                    if shape == .Lanes && part.due_in(k.name) is .Some(due) && due.late(v.tongue, r) && named_in(k.fields, due.day) is .Some(f) { v.el("div", CARD_LATE, []) { v => v.text(if web.day(web.text_in(r.field(f.name))) is .Some(on) { v.tongue.day_alone(on) } else { part.said(v.tongue, f, r.field(f.name)) }); v.el("span", part.ONLY_SAID, []) { v => v.say(t"late") } } }
+                    if has.who is .Some(f) { v.el("div", CARD_WHO, [.IsIf("empty", !now && r.field(f.name) == "null")]) { v => part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) } }
                 }
             }
         }
@@ -314,15 +338,4 @@ fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, 
     out.push(part.Item { words: t"Move to", act: web.nothing(), sign: .Board, key: if is_stage { "S" } else { "B" }, more: hint.clone(), body: .Lines, lines })
     for one in all { if !one.quick && !(is_stage && one.key == "S") { out.push(one.clone()) } }
     out
-}
-/// The list of just those that a closed lane has counted: the tab that is made of them, or all with that test, and whatever else the board is filtered by.
-fn leads_to(s: List, at: ListAt, lay: Lay, by: scope.Field, key: str) -> ListAt {
-    let tab = s.tab(at, lay)
-    let mine = [one.clone() for one in part.each_of(tests_in(at, tab)) if !is_on(one, by.name)]
-    let of_tab: Vec<scope.Where> = if !tab.saved && tab.fits is .Some(fits) { [one.clone() for one in part.each_of([fits.clone()]) if !is_on(one, by.name)] } else { [] }
-    let words: str = if s.count > MOST { at.words.clone() } else { "" }
-    if of_tab.is_empty() { for one in lay.tabs { if one.fits is .Some(fits) && is_on(fits, by.name) && fits.equals is .Some(it) && std.json.encode(it) == "[${bare(key)}]" { return ListAt { kind: at.kind.clone(), view: one.key.clone(), only: kept_as(mine), words } } } }
-    mine.append_move(of_tab)
-    mine.push(if key == "null" { scope.Where { field: .Some(by.name.clone()), empty: .Some(true) } } else { scope.Where { field: .Some(by.name.clone()), equals: .Some(value_of(if by.holds is .Choice { "[$key]" } else { bare(key) })) } })
-    ListAt { kind: at.kind.clone(), view: "all", only: kept_as(mine), words }
 }

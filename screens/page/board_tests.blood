@@ -16,17 +16,19 @@ fn put_in(p: web.Trial, name: str, zone: str, before: str = "") -> web.Happened 
 
 test "a list stands as a board, with a lane for each stage, how many there are and what they come to" {
     let p = a_board("/deal")
+    p.press("Display")
     p.press("Board")
     assert p.address() == "/deal?looks=board"
     p.settles()
-    // An empty lane is there too, those that are closed say how many there are, and a stage that is no longer used is not there.
-    assert in_order(p, ["Qualification 1", "9,000\u{a0}kr", "Phones", "Meeting 3", "295,000\u{a0}kr", "Network", "Switches", "Cameras", "Add amount", "Won 64", "Lost 61"]) && !p.shows("Old")
-    p.press("Won 64")
-    assert p.address() == "/deal?view=won"
+    // An empty lane is there too, those that are over are only where a card is let go, and a stage that is no longer used is not there.
+    assert in_order(p, ["Qualification 1", "9,000\u{a0}kr", "Phones", "Meeting 3", "295 k\u{a0}kr", "Network", "Switches", "Cameras", "Add amount"]) && ends_at(p, "won") && ends_at(p, "lost") && !p.shows("Old")
     let back = a_board("/deal?looks=board")
+    back.press("Display")
     back.press("Table")
     assert back.address() == "/deal"
+    back.press("Display")
     back.press("Board")
+    back.press("Display")
     back.press("Board")
     assert back.address() == "/deal"
 }
@@ -35,7 +37,7 @@ test "a card that is let go in another lane has its stage, stands where it was p
     let p = a_board("/deal?looks=board")
     p.happens(put_in(p, "Phones", "\"meeting\"", B))
     assert p.last().contains("\"id\":\"$K\",\"make\":false,\"set\":{\"stage\":\"meeting\",\"place\":1.5},\"from\":{\"stage\":\"qualification\"}")
-    assert in_order(p, ["Qualification 0", "Meeting 4", "304,000\u{a0}kr", "Network", "Phones", "Switches"]) && p.focus == "card $K"
+    assert in_order(p, ["Qualification 0", "Meeting 4", "304 k\u{a0}kr", "Network", "Phones", "Switches"]) && p.focus == "card $K"
     p.settles()
     assert p.shows("1 card moved to Meeting. Undo")
     // One that is closed takes a card as well.
@@ -115,13 +117,6 @@ test "numbers stand in the order of how much they are" {
     for i in 1..some.len() { assert weighed(some[i - 1]) < weighed(some[i]) }
 }
 
-test "a closed lane leads to just those that it counted" {
-    let p = a_board("/deal?looks=board&only=${web.encoded("[{\"field\":\"owner\",\"is\":\"$B\"}]")}")
-    p.press("Won 64")
-    p.settles()
-    assert p.address().starts_with("/deal?view=won&only=") && p.sent.any({ one => one.contains("{\"field\":\"owner\",\"is\":\"$B\"}") && one.contains("\"field\":\"stage\",\"is\":[\"won\"]") })
-}
-
 test "what nobody may set is not dragged, and a board that is saved in another order keeps it" {
     let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
     let stage = field("state", "State", "choice", ",\"sets\":false,\"choices\":[{\"is\":\"on\",\"words\":\"On\"},{\"is\":\"off\",\"words\":\"Off\"}]")
@@ -150,7 +145,7 @@ test "the board can keep the count alone or add a chosen field" {
     assert p.shows("Sum of Weighted amount") && !p.shows("Sum of Win probability")
     p.press("Count only")
     p.settles()
-    assert p.shows("Meeting 3") && !p.shows("295,000\u{a0}kr")
+    assert p.shows("Meeting 3") && !p.shows("295 k\u{a0}kr")
     p.press("3")
     p.press("Nothing")
     p.settles()
@@ -158,7 +153,7 @@ test "the board can keep the count alone or add a chosen field" {
     p.press("Meeting")
     p.press("Sum of Amount")
     p.settles()
-    assert p.shows("295,000\u{a0}kr")
+    assert p.shows("295 k\u{a0}kr")
 }
 
 test "the heading gives the count and sums before the first row" {
@@ -170,6 +165,11 @@ test "a lane can show numbers and mixed currencies without rounding off the frac
     let t = web.Tongue {}
     assert amount_said(t, by_currency("31.25")) == "31.25"
     assert amount_said(t, by_currency(r#"{"SEK":10.25,"EUR":2}"#)) == "10.25\u{a0}kr + 2\u{a0}EUR"
+}
+
+test "a lane says what it comes to in little room, in each currency" {
+    let t = web.Tongue {}
+    assert short_amount(t, by_currency(r#"{"SEK":1240000,"EUR":85000}"#)) == "1.2 M\u{a0}kr + 85,000\u{a0}EUR" && short_amount(t, []) == ""
 }
 
 test "one's own cards stand in their lane when a board by owner shows only what is mine" {
@@ -198,14 +198,16 @@ test "a lane that somebody has hidden stays hidden, stands where they put it, an
     assert p.address() == "/deal?view=$C&by=${web.encoded("stage:meeting,qualification,won")}" && in_order(p, ["Meeting 3", "Qualification 1", "Won 0"]) && !p.shows("Lost 0") && !p.shows("Lost 61")
 }
 
+/// Whether a card can be let go at this stage.
+fn ends_at(p: web.Trial, stage: str) -> bool { p.app.drawn.attrs.any({ one => one.name == "data-zone" && one.value.contains("\"$stage") }) }
 test "a lane is hidden on any board, and with all of them there is nothing to keep" {
     let p = a_board("/deal?looks=board")
     p.press("Display")
     picks_there(mut p, "Lost")
     // Those without any stage are still there, though nobody has said so.
-    assert p.address() == "/deal?by=${web.encoded("stage:qualification,meeting,won,old,null")}&looks=board" && !p.shows("Lost 61") && p.shows("Won 64")
+    assert p.address() == "/deal?by=${web.encoded("stage:qualification,meeting,won,old,null")}&looks=board" && !ends_at(p, "lost") && ends_at(p, "won")
     picks_there(mut p, "Lost")
-    assert p.address() == "/deal?looks=board" && p.shows("Lost 61")
+    assert p.address() == "/deal?looks=board" && ends_at(p, "lost")
 }
 
 test "M shows one's own and then all again, also on a board by whose they are" {
