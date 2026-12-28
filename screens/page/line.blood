@@ -10,7 +10,6 @@ pub struct Names { kind: str, about: str, rows: web.Asked<web.Record> = web.Aske
 @derive(std.Json)
 pub struct Findable { to: web.Link, about: str = "", mark: Option<web.Link> = .None, name: str = "", beside: str = "" }
 
-const HELD: [(str, str, str); 3] = [("company", "city", "logo"), ("person", "company", ""), ("deal", "company", "")]
 const AS_MANY: u64 = 8
 /// Which line is chosen while nobody has chosen one.
 const NOBODY: u64 = 1_000_000
@@ -55,12 +54,12 @@ fn Line.finds(s: Line, words: str, lately: Vec<scope.Id>) -> Vec<u64> {
 impl web.Page<web.Over, str> for Line {
     fn asks(mut s: Self, at: web.Over, mut d: web.Data) {
         if !is_line(at.open) { return }
-        if s.lists.is_empty() { s.lists = [Names { kind: one.0.clone(), about: one.1.clone() } for one in HELD] }
+        if s.lists.is_empty() { s.lists = [Names { kind: one.0.clone(), about: one.1.clone() } for one in part.HELD] }
         let stamp: str = ""
         for i in 0..s.lists.len() {
-            let has: Vec<str> = if d.kind(HELD[i].0) is .Some(k) { [f.name.clone() for f in k.fields if f.name == HELD[i].1 || f.name == HELD[i].2 || f.name == "name"] } else { [] }
+            let has: Vec<str> = if d.kind(part.HELD[i].0) is .Some(k) { [f.name.clone() for f in k.fields if f.name == part.HELD[i].1 || f.name == part.HELD[i].2 || f.name == "name"] } else { [] }
             if has.is_empty() { continue }
-            d.find(mut s.lists[i].rows, scope.Find { kind: HELD[i].0.clone(), fields: .Some(has), order: .Some(["name"]), limit: .Some(MOST) })
+            d.find(mut s.lists[i].rows, scope.Find { kind: part.HELD[i].0.clone(), fields: .Some(has), order: .Some(["name"]), limit: .Some(MOST) })
             stamp.push("${s.lists[i].rows.stamp()} ")
         }
         if stamp == s.stamp { return }
@@ -122,24 +121,15 @@ fn offers_on(mut v: web.View, to: web.Link, head: web.Words, with_open: bool) ->
 }
 /// The last five that they have had open, besides the one that is, as the server knows them now. One that is gone, or closed to them, it does not give, and so it is not here.
 fn Line.recent(s: Line, mut v: web.View) -> Vec<Offer> {
-    let (out, own, seen): (Vec<Offer>, Vec<part.Lately>, Set<str>) = ([], part.lately(mut v), Set.new())
-    let (kinds, rows, late): (Vec<str>, Vec<(str, web.Record)>, Vec<str>) = (scope.once_each([one.kind.clone() for one in own]), [], [])
-    for kind in kinds {
-        let known: Option<scope.Kind> = if v.kind(kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
-        let .Some(k) = known else { continue }
-        let ids: Vec<std.json.Value> = [.Str { value: "${one.id}" } for one in own if one.kind == kind]
-        let fields = [f.name.clone() for f in k.fields if f.name == k.label || HELD.any({ one => one.0 == kind && (f.name == one.1 || f.name == one.2) })]
-        let (_, got) = v.looks<scope.Find, Rows_>("find", scope.Find { kind: kind.clone(), fields: .Some(fields), limit: .Some(20), fits: .Some(scope.Where { field: .Some("id"), equals: .Some((try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() ?? .Null) }) })
-        if got is .Some(all) { for r in all.rows { rows.push((kind.clone(), r.clone())) } } else { late.push(kind.clone()) }
-    }
-    for one in own {
+    let (out, seen): (Vec<Offer>, Set<str>) = ([], Set.new())
+    for one in part.lately_known(mut v) {
         let id = "${one.id}"
         if out.len() == 5 || v.about.ids.contains(id) { continue }
         let _ = seen.insert(id.clone())
         let head: Option<web.Words> = if out.is_empty() { .Some(t"Recent") } else { .None }
         // Its line is there from the first, so that nothing moves when the name comes.
-        if late.contains(one.kind) { out.push(Offer { item: part.Item { words: t"Fetching ...", act: web.nothing(), sign: part.sign_of(one.kind) }, head, waits: true }); continue }
-        for (kind, r) in rows { if r.id == id && kind == one.kind { if offers_row(v, kind, r, head) is .Some(it) { out.push(it) } } }
+        let .Some(r) = one.r else { out.push(Offer { item: part.Item { words: t"Fetching ...", act: web.nothing(), sign: part.sign_of(one.kind) }, head, waits: true }); continue }
+        if offers_row(v, one.kind, r, head) is .Some(it) { out.push(it) }
     }
     // What was opened in the screens before these is remembered in this browser too, by its id alone. It fills up until there are five.
     for id in v.kept<Vec<str>>("lately before", []).now {
@@ -149,7 +139,7 @@ fn Line.recent(s: Line, mut v: web.View) -> Vec<Offer> {
     out
 }
 fn offers_row(v: web.View, kind: str, r: web.Record, head: Option<web.Words>) -> Option<Offer> {
-    let (label, beside): (str, str) = (if v.kind(kind) is .Some(k) { k.label.clone() } else { "name" }, if HELD.find_index({ one => one.0 == kind }) is .Some(i) { r.field(HELD[i].1) } else { "null" })
+    let (label, beside): (str, str) = (if v.kind(kind) is .Some(k) { k.label.clone() } else { "name" }, if part.HELD.find_index({ one => one.0 == kind }) is .Some(i) { r.field(part.HELD[i].1) } else { "null" })
     let name = (try std.json.decode<str>(r.field(label))).ok() ?? ""
     if name.is_empty() { return .None }
     let about = if (try std.json.decode<web.Link>(beside)).ok() is .Some(to) { web.or_empty(to.name) } else { (try std.json.decode<str>(beside)).ok() ?? "" }

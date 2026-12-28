@@ -66,7 +66,7 @@ fn differs(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> bool {
     if at.only.is_empty() && at.columns.is_empty() && at.by.is_empty() && at.sort.is_empty() && at.looks.is_empty() && at.per.is_empty() { return false }
     let was = ListAt { kind: at.kind.clone(), view: at.view.clone() }
     let (now, before) = (std.text.join(columns_of(at, tab, lay, .Some(k.clone())), ","), std.text.join(columns_of(was, tab, lay, .Some(k.clone())), ","))
-    !tab.saved || !at.only.is_empty() || now != before || grouped_by(at, tab) != tab.by || !at.per.is_empty() && at.per != tab.per || !at.sort.is_empty() && at.sort != (if tab.order.is_empty() { k.label } else { tab.order }) || !at.looks.is_empty() && at.looks != (if tab.looks.is_empty() { "table" } else { tab.looks })
+    !tab.saved || !at.only.is_empty() || now != before || its_shape(at, tab, k) != its_shape(was, tab, k) || !at.sort.is_empty() && at.sort != (if tab.order.is_empty() { k.label } else { tab.order })
 }
 fn may_change(views: Option<view scope.Kind>, one: view Saved) -> bool { views is .Some(k) && k.may.contains("change") && (one.owner.is_some() || k.may.contains("do")) }
 
@@ -102,7 +102,7 @@ fn List.on_saved(mut s: List, mut at: ListAt, lay: Lay, said: SavedSaid, mut d: 
             // Only what has become another is written, since a list may have more in it than is seen here.
             let ((looks, by), before) = (its_shape(at, tab, k), its_shape(ListAt { by: "", looks: "", per: "", ..at.clone() }, tab, k))
             if looks != before.0 { puts.push(web.put("looks", looks).from(one.looks)) }
-            if by != before.1 { puts.push(grouped_as(by).from(one.groups)) }
+            if by != before.1 { puts.push(grouped_as(by, one.groups).from(one.groups)) }
             if puts.is_empty() { return }
             d.change([web.set("view", one.id, puts)], if one.owner.is_some() { t"The list is saved." } else { t"The list is saved for everybody." })
             at.only = ""; at.sort = ""; at.columns = ""; at.by = ""; at.looks = ""; at.per = ""
@@ -131,12 +131,22 @@ fn List.its_columns(s: List, names: Vec<str>, tab: Tab, k: scope.Kind) -> Vec<On
     for i in 0..was.len() { if named_in(k.fields, was[i].field).is_none() { out.insert(std.num.min(i, out.len()), was[i].clone()) catch { std.NotFound { .. } => out.push(was[i].clone()) } } }
     out
 }
-/// Whether it is a table, a board or a calendar, and by what.
+/// Whether it is a table, a board or a calendar, and by what. How long a stretch is only counts where that is a day.
 fn its_shape(at: ListAt, tab: Tab, k: scope.Kind) -> (str, By) {
-    let (lanes, days, per) = (as_board(at, tab, .Some(k.clone())), as_calendar(at, tab, .Some(k.clone())), if at.per.is_empty() { tab.per.clone() } else { at.per.clone() })
-    if lanes is .Some(f) { ("board", By { by: f.name.clone() }) } else if days is .Some(f) { ("calendar", By { by: f.name.clone(), per }) } else { ("table", By { by: grouped_by(at, tab), per }) }
+    let (lanes, days, by) = (as_board(at, tab, .Some(k.clone())), as_calendar(at, tab, .Some(k.clone())), grouped_by(at, tab))
+    let per: str = if days.is_none() && !(named_in(k.fields, by) is .Some(f) && is_day(f)) { "" } else if at.per.is_empty() { tab.per.clone() } else { at.per.clone() }
+    if lanes is .Some(f) { ("board", By { by: f.name.clone() }) } else if days is .Some(f) { ("calendar", By { by: f.name.clone(), per }) } else { ("table", By { by, per }) }
 }
-fn grouped_as(by: By) -> web.Put { if by.by.is_empty() { web.put<Option<By>>("groups", .None) } else { web.put("groups", by) } }
+/// A list keeps more of its groups than is seen here, such as which of them are hidden, and a mailing list that follows it goes by those. So all of that stays for as long as it is by the same.
+fn grouped_as(by: By, was: Option<std.json.Value> = .None) -> web.Put {
+    if by.by.is_empty() { return web.put<Option<By>>("groups", .None) }
+    if was is .Some(.Object { keys, values }) && (kept_in<By>(was) ?? By {}).by == by.by {
+        let all: Vec<str> = ["${std.json.encode(keys.get(i))}:${std.json.encode(values.get(i))}" for i in 0..keys.len() if keys.get(i) != "per"]
+        if !by.per.is_empty() { all.push("\"per\":${std.json.encode(by.per)}") }
+        if (try std.json.decode<std.json.Value>("{${std.text.join(all, ",")}}")).ok() is .Some(it) { return web.put("groups", it) }
+    }
+    web.put("groups", by)
+}
 fn List.is_own(s: List, key: str) -> bool { s.saved_one(key) is .Some(one) && one.owner.is_some() }
 /// Those of everybody and one's own are two orders, and one that is let go among the others goes as near as it can.
 fn List.goes_before(s: List, id: str, drop: str, next: str, mut d: web.Data) {
@@ -166,6 +176,7 @@ fn List.its_items(s: List, mut v: web.View, at: ListAt, lay: Lay, tab: Tab, othe
     if other && may { out.push(part.Item { words: if one.owner.is_some() { t"Save" } else { t"Save for everybody" }, act: saved(.Keep { columns: kept.clone() }), sign: .Done }) }
     if moved && may && one.owner.is_none() { out.push(part.Item { words: t"The columns in this order for everybody", act: saved(.Order { columns: order.clone() }), sign: .Columns }) }
     if other || moved { out.push(part.Item { words: t"As it was saved", act: as_saved.clone().and(web.go(lay.to(ListAt { kind: at.kind.clone(), view: at.view.clone(), open: at.open.clone(), words: at.words.clone() }))), sign: .Time }) }
+    out.push(part.Item { words: t"Favorite", act: part.keeps_it("view", "${one.id}", web.or_empty(one.name)), sign: .Favorite, on: part.is_kept(mut v, "${one.id}") })
     if may {
         out.push(part.Item { words: t"Call it something else", act: web.nothing(), sign: .Note, body: .Value { field: a_name(), now: std.json.encode(one.name), writes: saved(.Call { name: web.TYPED }) } })
         if v.kind("view") is .Some(k) && k.may.contains("do") {
