@@ -152,8 +152,9 @@ const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (con
 
 /** What comes into one that is open may make it larger than the room that it was given. */
 const grows = new ResizeObserver((all) => { for (const { target } of all) {
-  const it = target as HTMLElement, { width, height, right, bottom } = it.getBoundingClientRect()
-  if (right > innerWidth - 4) it.style.left = `${Math.max(4, innerWidth - width - 4)}px`
+  const it = target as HTMLElement, { height, right, bottom } = it.getBoundingClientRect()
+  // From the edge it has all of the window to be as wide as it wants.
+  if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
   if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
 } })
 /** A menu or a calendar beside what opened it, where there is room for it. */
