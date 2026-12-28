@@ -235,18 +235,19 @@ priv fn applied(send: Sending, how: str) -> scope.Nothing needs { scope.Records 
     scope.Nothing {}
 }
 
-/// `stopped` when sorting was stopped after this had left. That also takes back what somebody asked for by hand, while
-/// what they ask for as it is paused goes again.
+/// `stopped` when sorting was stopped after this had left, also when it is on again by now. That takes back what somebody
+/// asked for by hand too, while what they ask for as it is paused goes again.
 priv fn finish(box: Box, step: Step, how: str, stopped: bool) needs { scope.Records } fails { scope.Refusal } {
     let reverse = scope.known_one<One>(sql"SELECT id FROM sorted WHERE id = ${step.id} AND pending = 'reverse'")?.is_some()
     let wait = how == "wait" || how == "shut"
-    if how == "gone" || wait && !step.back && (reverse || stopped && !box.sorts) {
+    if how == "gone" || wait && !step.back && (reverse || stopped) {
         scope.Records.erase(step.id)?
     } else {
         let state = if reverse { "undoing" } else if !wait { how.clone() } else if step.back { "undoing" } else { "meant" }
         let set: Vec<(str, std.json.Value)> = [scope.to("state", state)]
         // Gmail surely did not undo it, so it stands as certain as it was.
-        let stands = step.back && wait && !step.doubt
+        // And what it surely did is certain when it is to be undone.
+        let stands = step.back && wait && !step.doubt || reverse && how != "unsure"
         if stands || state is "done" | "meant" | "undone" | "kept" { set.push(scope.to("pending", "")) }
         let _ = scope.Records.put([scope.Change.to("sorted", step.id, set)])?
     }

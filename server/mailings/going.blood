@@ -33,8 +33,8 @@ priv fn left(mailing: scope.Id, at: str, all: Vec<Gets>) needs { scope.Records }
 /// Has one of a mailing's letters go again that did not arrive, once somebody has looked.
 pub fn goes_again(letter: scope.Id) needs { scope.Records } fails { scope.Refusal } {
     let found: Vec<One> = scope.known_unseen("Whoever settles a letter sees it, and this is whom it went to.", sql"""
-        SELECT c.mailing, c.person, lower(a.key) AS key FROM mailed_all c JOIN address_all a ON a.id = c.address
-        WHERE c.letter = $letter
+        SELECT c.mailing, c.person, lower(a.key) AS key, l.handed_at FROM mailed_all c
+          JOIN address_all a ON a.id = c.address JOIN letter_all l ON l.id = c.letter WHERE c.letter = $letter
         """)?
     for one in found {
         // It may wait to go again already, since Amazon did not want it just then or somebody else has pressed.
@@ -45,17 +45,23 @@ pub fn goes_again(letter: scope.Id) needs { scope.Records } fails { scope.Refusa
         for some in in_doubt(sql"m.id = ${one.mailing}")? {
             let others = some.to.filter { gets => gets.key != one.key }
             if others.is_empty() { scope.Records.job(scope.uuid(some.job)?, false)? } else if others.len() < some.to.len() {
-                scope.Records.lessened(scope.uuid(some.job)?, std.json.encode(SendMailing { mailing: one.mailing, to: others }))?
+                scope.Records.lessened(scope.uuid(some.job)?, std.json.encode(SendMailing {
+                    mailing: one.mailing, to: others, uncertain_since: some.uncertain_since.clone(),
+                }))?
             }
         }
-        let ask = SendMailing { mailing: one.mailing, to: [Gets { person: one.person, key: one.key.clone() }] }
+        // Whoever looked did not find it, which is no proof that it did not arrive.
+        let ask = SendMailing {
+            mailing: one.mailing, to: [Gets { person: one.person, key: one.key.clone() }],
+            uncertain_since: .Some((one.handed_at ?? scope.moment()).clone()),
+        }
         // An agent's waits its two minutes, as the mailing itself did.
         scope.later("mailing.send", ask, "mailing: $letter ${scope.Records.fresh()?}", scope.leaves_at()?, .Some(one.mailing))?
     }
 }
 
 @derive(std.Json, scope.Row)
-priv struct One { mailing: scope.Id, person: Option<scope.Id>, key: str }
+priv struct One { mailing: scope.Id, person: Option<scope.Id>, key: str, handed_at: Option<str> }
 
 // ── Deciding ──
 
