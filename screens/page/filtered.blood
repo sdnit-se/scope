@@ -3,7 +3,7 @@ namespace page
 
 fn kept_as(tests: Vec<scope.Where>) -> str { if tests.is_empty() { "" } else { std.json.encode(tests) } }
 /// The day so many after one that stands as JSON.
-fn day_after(day: std.json.Value, many: i64) -> str { if web.day((try std.json.decode<str>(std.json.encode(day))).ok() ?? "") is .Some(d) { std.time.format_date(std.time.add_days(d, many)) } else { "" } }
+fn day_after(day: std.json.Value, many: i64) -> str { if web.day(web.text_in(std.json.encode(day))) is .Some(d) { std.time.format_date(std.time.add_days(d, many)) } else { "" } }
 /// Said with what is typed or picked for `value`.
 fn only(index: u64, field: str, how: str) -> web.Act { web.say(ListSaid.Only { index: .Some(index), field: field.clone(), how: how.clone(), value: .Str { value: web.TYPED } }) }
 /// What a list can be filtered by. Each opens what it can be.
@@ -136,7 +136,7 @@ fn values_said(mut v: web.View, s: List, f: scope.Field, value: std.json.Value) 
         let name = if id == "me" { v.tongue.says(t"me") } else { s.name_of(f.name, std.json.encode(id)) }
         if name.is_empty() && f.links is .Some(to) && (try scope.Id.parse(id)).ok() is .Some(it) && v.kind(to) is .Some(k) {
             let label = k.label.clone()
-            if v.looks<scope.Find, MatchingNames>("find", scope.Find { fields: .Some([label.clone()]), ..web.only(to, it) }).1 is .Some(all) && !all.rows.is_empty() { name = (try std.json.decode<str>(all.rows[0].field(label))).ok() ?? "" }
+            if v.looks<scope.Find, MatchingNames>("find", scope.Find { fields: .Some([label.clone()]), ..web.only(to, it) }).1 is .Some(all) && !all.rows.is_empty() { name = all.rows[0].text(label) }
         }
         out.push(name)
     }
@@ -173,7 +173,7 @@ fn counted_by(text: str) -> Option<Counted> {
 fn until(asked: scope.Where) -> Option<std.json.Value> { if asked.before is .Some(it) { .Some(.Str { value: day_after(it, -1) }) } else if asked.to is .Some(it) { .Some(it.clone()) } else { .None } }
 /// The name of what a link with this id leads to, as any of the rows has it.
 fn List.name_of(s: List, field: str, id: str) -> str {
-    for i in 0..s.rows.len() { let now = s.rows.row(i).field(field); if now.contains(id) && (try std.json.decode<web.Link>(now)).ok() is .Some(to) { return web.or_empty(to.name) } }
+    for i in 0..s.rows.len() { let now = s.rows.row(i).field(field); if now.contains(id) && web.link_in(now) is .Some(to) { return web.or_empty(to.name) } }
     ""
 }
 /// The stretches of days that are asked for most.
