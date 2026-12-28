@@ -156,3 +156,15 @@ test "what is written down at every letter holds nothing of a document, and it i
     assert !kept.contains("A long picture") && kept.len() < 1_000
     assert std.json.decode<SentIn>(kept)?.shown.id.is_empty()
 }
+
+test "what became of a letter to an applicant stands also on an application that is over" {
+    for stands in ["open", "over"] {
+        let p = a_case("/application/$A?full=yes", application: applying(stands, if stands == "over" { "lost" } else { "application" }), person: "{\"id\":\"$B\",\"name\":\"Nora Nykund\",\"phone\":\"\",\"email\":\"nora@example.test\"}", mails: true)
+        p.happens(web.Happened { what: "kept", key: "queued mail $B $ME", text: "{\"note\":\"$N1\",\"letter\":${std.json.encode(PersonalLetter { subject: "Visit", text: "Tuesday at ten?", plain: true })}}" })
+        p.becomes("note", "[{\"id\":\"$N1\",\"title\":\"Visit\",\"went\":\"not_sent\",\"went_why\":\"\"}]")
+        p.settles()
+        std.test.assert_msg(p.shows("Not sent") && p.shows("Back to draft"), stands)
+        p.press("Back to draft")
+        assert p.address().contains("write=mail") && !p.shows("Back to draft")
+    }
+}
