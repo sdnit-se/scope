@@ -1,0 +1,252 @@
+/// The page of a kind as a company has arranged it, in the layout that today's Scope keeps: which lists stand at the side of a record and in which order, its groups of fields, and blocks such as a chart.
+/// Whatever else is in the layout, such as tabs, icons and the blocks of today's pages, is passed on as it was.
+namespace page
+
+/// What today's screens do not know and pass by: the lists that somebody has taken away, and which of those that come last by themselves have been put where the layout has them.
+@derive(std.Json)
+struct Beside { away: Vec<str> = [], placed: Vec<str> = [] }
+struct Sheet { layout: Layout, tabs: Vec<Vec<Piece>>, beside: Beside }
+/// Something that leads to the record and can stand there: its field, what it is called, and whether it is about money, which comes last by itself.
+struct Listed { name: str, words: str, last: bool = false }
+/// Fields that stand together. `key` is `BLOCK N`, or `BLOCK` alone for a field that today's page has by itself.
+struct FieldsOf { key: str, title: str, fields: Vec<str> }
+const DETAILS: str = "details"
+/// The blocks that Figures has too.
+const OWN_BLOCKS: Vec<str> = ["chart", "table", "text", "web"]
+
+fn sheet_of(move layout: std.json.Value) -> Option<Sheet> {
+    let l = Dashboard { id: scope.Id.parse("00000000-0000-4000-8000-000000000000") ?? return .None, layout }.read() ?? return .None
+    let tabs: Vec<Vec<Piece>> = []
+    for i in 0..l.tabs.len() { tabs.push(read_pieces(l.tabs[i].value("blocks"), "block-$i") ?? return .None) }
+    let beside = (try std.json.decode<Beside>(std.json.encode(l.whole.lookup("beside")))).ok() ?? Beside {}
+    .Some(Sheet { layout: l, tabs, beside })
+}
+fn Sheet.layout(s: Sheet) -> std.json.Value {
+    let l = s.layout.clone()
+    for i in 0..l.tabs.len() { if !s.tabs[i].is_empty() || !(l.tabs[i].value("blocks") is .Null) { l.tabs[i].set("blocks", [one.whole.clone() for one in s.tabs[i]]) } }
+    if s.beside.away.is_empty() && s.beside.placed.is_empty() { let _ = l.whole.remove("beside") } else { l.whole.insert("beside", as_value(s.beside)) }
+    let whole = l.whole.clone()
+    if !l.tabs.is_empty() || whole.contains("tabs") { whole.insert("tabs", as_value([one.whole.clone() for one in l.tabs])) }
+    as_value(whole)
+}
+/// Blocks without an id have one by where they stand, so it is written down before anything moves.
+fn Sheet.names(mut s: Sheet) {
+    for tab in mut s.layout.tabs { tab.set("id", tab.id.clone()) }
+    for tab in mut s.tabs { for one in mut tab { one.set("id", one.id.clone()) } }
+}
+
+// ── What stands there ──
+
+/// What a block is here: a list by its field, the fields, or a block of its own by its id. The timeline and the like have their own place on the page, and are nothing here.
+fn stands_for(p: Piece, lists: Vec<Listed>) -> str {
+    let what = p.text("type")
+    if what == "fields" { return DETAILS }
+    if OWN_BLOCKS.contains(what) { return "#${p.id}" }
+    let field = p.text("field")
+    if what == "field" && lists.any({ one => one.name == field }) { field } else { "" }
+}
+fn comes_last(name: str, lists: Vec<Listed>) -> bool { name == DETAILS || lists.any({ one => one.name == name && one.last }) }
+/// All that stands there, in its order. What the layout does not name comes after what it does, since a list that is new is seen, and then money and the fields, unless somebody has put them elsewhere.
+fn Sheet.order(s: Sheet, lists: Vec<Listed>) -> Vec<str> {
+    let out: Vec<str> = []
+    for tab in s.tabs { for p in tab {
+        let name = stands_for(p, lists)
+        if name.is_empty() || out.contains(name) || comes_last(name, lists) && !s.beside.placed.contains(name) { continue }
+        out.push(name)
+    } }
+    for last in [false, true] { for one in lists { if one.last == last && !out.contains(one.name) && (!s.beside.away.contains(one.name) || s.spot(one.name, lists).is_some()) { out.push(one.name.clone()) } } }
+    if !out.contains(DETAILS) { out.push(DETAILS.clone()) }
+    out
+}
+fn Sheet.spot(s: Sheet, name: str, lists: Vec<Listed>) -> Option<(u64, u64)> {
+    for i in 0..s.tabs.len() { for j in 0..s.tabs[i].len() { if stands_for(s.tabs[i][j], lists) == name { return .Some((i, j)) } } }
+    .None
+}
+/// Whether it stands where the layout has it, and not last by itself.
+fn Sheet.has_place(s: Sheet, name: str, lists: Vec<Listed>) -> bool { s.spot(name, lists).is_some() && (!comes_last(name, lists) || s.beside.placed.contains(name)) }
+fn Sheet.own(s: Sheet, name: str) -> Option<Piece> {
+    for tab in s.tabs { for p in tab { if "#${p.id}" == name { return .Some(p.clone()) } } }
+    .None
+}
+fn piece_of<T: std.Json>(it: T) -> Piece {
+    let whole: Map<str, std.json.Value> = std.json.decode(std.json.encode(it)) ?? Map.new()
+    let p = Piece { id: "", title: "", at: WhereOn {}, whole }
+    p.id = p.text("id")
+    p.title = p.text("title")
+    p
+}
+@derive(std.Json)
+struct NewBlock { id: str, type: str, title: str, @std.Json(omit_empty) field: Option<str> = .None, @std.Json(omit_empty) looks: Option<str> = .None }
+fn Sheet.free_id(s: Sheet, wants: str) -> str {
+    let (id, n): (str, u64) = (wants.clone(), 1)
+    while s.tabs.any({ tab => tab.any({ p => p.id == id }) }) { n += 1; id = "$wants-$n" }
+    id
+}
+/// Takes the block of this name out, or makes the one that today's page would have for it.
+fn Sheet.takes(mut s: Sheet, name: str, lists: Vec<Listed>) -> Piece {
+    if s.spot(name, lists) is .Some((i, j)) { let p = s.tabs[i][j].clone(); let _ = s.tabs[i].try_remove(j); return p }
+    if name == DETAILS { return piece_of(NewBlock { id: s.free_id("fields"), type: "fields", title: "Fields" }) }
+    let words = if lists.find({ one => one.name == name }) is .Some(it) { it.words.clone() } else { "" }
+    piece_of(NewBlock { id: s.free_id(name), type: "field", title: words, field: .Some(name.clone()), looks: .Some("cards") })
+}
+/// Puts a block right after another one, or before it, in the tab where that is.
+fn Sheet.puts(mut s: Sheet, p: Piece, next_to: str, after: bool, lists: Vec<Listed>) {
+    if s.tabs.is_empty() { s.layout.tabs.push(piece_of(NewBlock { id: "home", type: "", title: "Home" })); let _ = s.layout.tabs[0].whole.remove("type"); s.tabs.push([]) }
+    let (i, j): (u64, u64) = if s.spot(next_to, lists) is .Some((tab, block)) { (tab, if after { block + 1 } else { block }) } else { (0, s.tabs[0].len()) }
+    let out: Vec<Piece> = []
+    for n in 0..s.tabs[i].len() { if n == j { out.push(p.clone()) }; out.push(s.tabs[i][n].clone()) }
+    if j >= s.tabs[i].len() { out.push(p.clone()) }
+    s.tabs[i] = out
+}
+/// Has all of it stand in this order after one of them was moved. Most often that one block goes to another place, and nothing else is touched. Only where that is not enough, since something came last by
+/// itself, does each get a place of its own.
+fn Sheet.sets(mut s: Sheet, want: Vec<str>, moved: str, lists: Vec<Listed>) {
+    s.names()
+    let at = want.find_index({ one => one == moved }) ?? return
+    let (before, after): (str, str) = ("", "")
+    for n in at + 1..want.len() { if before.is_empty() && s.has_place(want[n], lists) { before = want[n].clone() } }
+    for n in 0..at { if s.has_place(want[n], lists) { after = want[n].clone() } }
+    let alone = s.clone()
+    if comes_last(moved, lists) && !alone.beside.placed.contains(moved) { alone.beside.placed.push(moved.clone()) }
+    let p = alone.takes(moved, lists)
+    alone.puts(p, if before.is_empty() { after } else { before }, before.is_empty(), lists)
+    if alone.order(lists) == want { s = alone; return }
+    for name in want { if comes_last(name, lists) && !s.beside.placed.contains(name) { s.beside.placed.push(name.clone()) } }
+    if s.spot(want[0], lists).is_none() {
+        let next = ""
+        for name in want { if next.is_empty() && s.spot(name, lists).is_some() { next = name.clone() } }
+        let first = s.takes(want[0], lists)
+        s.puts(first, next, false, lists)
+    }
+    for n in 1..want.len() {
+        let (a, b) = (s.spot(want[n - 1], lists) ?? (0, 0), s.spot(want[n], lists))
+        let stands = b is .Some(it) && (it.0 > a.0 || it.0 == a.0 && it.1 > a.1)
+        if !stands { let p = s.takes(want[n], lists); s.puts(p, want[n - 1], true, lists) }
+    }
+}
+fn Sheet.moves(mut s: Sheet, name: str, before: str, lists: Vec<Listed>) {
+    let now = s.order(lists)
+    if name == before || !now.contains(name) { return }
+    let want: Vec<str> = []
+    for one in now { if one == before { want.push(name.clone()) }; if one != name { want.push(one.clone()) } }
+    if !want.contains(name) { want.push(name.clone()) }
+    if want != now { s.sets(want, name, lists) }
+}
+/// Takes it off the page. A list is remembered, or it would come back as something new.
+fn Sheet.drops(mut s: Sheet, name: str, lists: Vec<Listed>) {
+    if name == DETAILS { return }
+    s.names()
+    while s.spot(name, lists) is .Some((i, j)) { let _ = s.tabs[i].try_remove(j) }
+    s.beside.placed.retain({ one => one != name })
+    if lists.any({ one => one.name == name }) && !s.beside.away.contains(name) { s.beside.away.push(name.clone()) }
+}
+/// Puts a list there again, or a block of its own, after all that has a place.
+fn Sheet.adds(mut s: Sheet, name: str, own: Option<Piece>, lists: Vec<Listed>) {
+    s.names()
+    let last = ""
+    for one in s.order(lists) { if s.has_place(one, lists) { last = one.clone() } }
+    s.beside.away.retain({ one => one != name })
+    let p = if own is .Some(it) { let it = it.clone(); it.id = s.free_id(it.id); it.set("id", it.id.clone()); it } else { s.takes(name, lists) }
+    s.puts(p, last, true, lists)
+}
+
+// ── Its fields ──
+
+fn Piece.groups(p: Piece) -> Option<Vec<Map<str, std.json.Value>>> { (try std.json.decode<Vec<Map<str, std.json.Value>>>(p.value("groups").encode())).ok() }
+fn names_in(it: std.json.Value) -> Vec<str> { (try std.json.decode<Vec<str>>(it.encode())).ok() ?? [] }
+/// The groups in their order. A page that nobody has arranged has one, with the fields that are `usual`.
+fn Sheet.groups(s: Sheet, usual: Vec<str>, lists: Vec<Listed>) -> Vec<FieldsOf> {
+    let out: Vec<FieldsOf> = []
+    for tab in s.tabs { for p in tab {
+        if p.text("type") == "fields" {
+            if p.groups() is .Some(all) { for n in 0..all.len() { out.push(FieldsOf { key: "${p.id} $n", title: (all[n].lookup("title") ?? .Null).as_str() ?? "", fields: names_in(all[n].lookup("fields") ?? .Null) }) } } else { out.push(FieldsOf { key: "${p.id} 0", title: "", fields: usual.clone() }) }
+        } else if p.text("type") == "field" && stands_for(p, lists).is_empty() && !p.text("field").is_empty() { out.push(FieldsOf { key: p.id.clone(), title: "", fields: [p.text("field")] }) }
+    } }
+    if out.is_empty() { out.push(FieldsOf { key: "", title: "", fields: usual.clone() }) }
+    out
+}
+/// Before a field moves its groups are written down, and there is a block that has them.
+fn Sheet.has_groups(mut s: Sheet, usual: Vec<str>, lists: Vec<Listed>) {
+    s.names()
+    if s.spot(DETAILS, lists).is_none() { let p = s.takes(DETAILS, lists); s.puts(p, "", true, lists) }
+    for tab in mut s.tabs { for p in mut tab { if p.text("type") == "fields" && p.groups().is_none() { let one: Vec<LaidGroup> = [LaidGroup { fields: .Some(usual.clone()) }]; p.set("groups", one); if p.value("rest") is .Null { p.set("rest", "more") } } } }
+}
+/// Takes a field out of wherever it stands, also from what is folded under More in today's page.
+fn Sheet.loses(mut s: Sheet, field: str) {
+    for tab in mut s.tabs {
+        tab.retain({ p => p.text("type") != "field" || p.text("field") != field })
+        for p in mut tab { if p.text("type") == "fields" {
+            if p.groups() is .Some(all) {
+                let next = all.clone()
+                for one in mut next { let some = names_in(one.lookup("fields") ?? .Null); if some.contains(field) { some.retain({ name => name != field }); one.insert("fields", as_value(some)) } }
+                p.set("groups", next)
+            }
+            let more = names_in(p.value("more"))
+            if more.contains(field) { more.retain({ name => name != field }); p.set("more", more) }
+        } }
+    }
+}
+/// Changes the groups of the block that has this key, and says which of them it was.
+fn Sheet.in_group(mut s: Sheet, key: str, does: (mut Vec<Map<str, std.json.Value>>, u64) -> ()) {
+    let (id, n) = if (try std.text.rsplit_once(key, " ")).ok() is .Some(two) { (two.before.clone(), std.num.parse_u64(two.after) ?? 0) } else { return }
+    for tab in mut s.tabs { for p in mut tab { if p.id == id && p.groups() is .Some(all) { let next = all.clone(); if n < next.len() { does(mut next, n); p.set("groups", next) } } } }
+}
+fn Sheet.puts_field(mut s: Sheet, field: str, key: str, before: str) {
+    s.loses(field)
+    s.in_group(key) { all, n =>
+        let (out, now): (Vec<str>, Vec<str>) = ([], names_in(all[n].lookup("fields") ?? .Null))
+        for one in now { if one == before { out.push(field.clone()) }; out.push(one.clone()) }
+        if !out.contains(field) { out.push(field.clone()) }
+        all[n].insert("fields", as_value(out))
+    }
+}
+/// It stands behind All fields from then on, and under More in today's page.
+fn Sheet.folds(mut s: Sheet, fields: Vec<str>) {
+    for one in fields { s.loses(one) }
+    let done = false
+    for tab in mut s.tabs { for p in mut tab { if !done && p.text("type") == "fields" { done = true; let more = names_in(p.value("more")); more.append_move(fields.clone()); p.set("more", more) } } }
+}
+fn Sheet.new_group(mut s: Sheet, title: str) {
+    let done = false
+    for tab in mut s.tabs { for p in mut tab { if !done && p.text("type") == "fields" && p.groups() is .Some(all) { done = true; let next = all.clone(); next.push(piece_of(LaidGroup { title: .Some(title.clone()), fields: .Some([]) }).whole.clone()); p.set("groups", next) } } }
+}
+fn Sheet.drops_group(mut s: Sheet, key: str) {
+    let fields: Vec<str> = []
+    s.in_group(key) { all, n => fields = names_in(all[n].lookup("fields") ?? .Null); let _ = all.try_remove(n) }
+    s.folds(fields)
+}
+/// Within the block that has both.
+fn Sheet.moves_group(mut s: Sheet, key: str, before: str) {
+    if key == before { return }
+    let to: Option<u64> = if (try std.text.rsplit_once(before, " ")).ok() is .Some(two) { (try std.num.parse_u64(two.after)).ok() } else { .None }
+    s.in_group(key) { all, n =>
+        let one = all[n].clone()
+        let _ = all.try_remove(n)
+        let at = if to is .Some(m) { if m > n { m - 1 } else { m } } else { all.len() }
+        let out: Vec<Map<str, std.json.Value>> = []
+        for i in 0..all.len() { if i == at { out.push(one.clone()) }; out.push(all[i].clone()) }
+        if at >= all.len() { out.push(one) }
+        all = out
+    }
+}
+
+/// The page of a kind that nobody has arranged, as today's Scope has it: its fields and what leads to it on the first tab, and then a tab for each of the rest.
+fn usual_page(k: scope.Kind, kinds: Vec<scope.Kind>) -> std.json.Value {
+    let has: Vec<str> = [one.name.clone() for one in kinds]
+    let home: Vec<UsualBlock> = [UsualBlock { id: "fields", type: "fields", title: .Some("Fields") }]
+    for f in k.fields { if f.holds is .Links && f.links.is_some() { home.push(UsualBlock { id: f.name.clone(), type: "field", title: .Some(f.words.clone()), field: .Some(f.name.clone()), looks: .Some("cards") }) } }
+    let tabs: Vec<UsualTab> = [UsualTab { id: "home", title: "Home", icon: "IconHome", blocks: home }]
+    if k.fields.any({ f => f.name == "body" }) { tabs.push(UsualTab { id: "text", title: "Text", icon: "IconNotes", blocks: [UsualBlock { id: "body", type: "field", field: .Some("body"), looks: .Some("editor") }] }) }
+    let more: Vec<(str, str, str, bool)> = [
+        ("mail", "Mail", "IconMail", k.name is "person" | "company" | "deal"), ("preview", "Preview", "IconEye", k.name == "file"), ("mailing", "Mail", "IconMail", k.name == "mailing"), ("timeline", "Timeline", "IconTimelineEvent", true),
+        ("tasks", "Tasks", "IconCheckbox", has.contains("about") && has.contains("task") && !(k.name is "note" | "task")), ("notes", "Notes", "IconNotes", has.contains("about") && has.contains("note") && !(k.name is "note" | "task")), ("files", "Files", "IconPaperclip", has.contains("file")),
+    ]
+    for (id, title, icon, is_there) in more { if is_there { tabs.push(UsualTab { id: id.clone(), title: title.clone(), icon: icon.clone(), blocks: [UsualBlock { id: id.clone(), type: id.clone(), title: .Some(title.clone()) }] }) } }
+    as_value(UsualPage { tabs })
+}
+@derive(std.Json)
+struct UsualPage { tabs: Vec<UsualTab> }
+@derive(std.Json)
+struct UsualTab { id: str, title: str, icon: str, blocks: Vec<UsualBlock> }
+@derive(std.Json)
+struct UsualBlock { id: str, type: str, @std.Json(omit_empty) title: Option<str> = .None, @std.Json(omit_empty) field: Option<str> = .None, @std.Json(omit_empty) looks: Option<str> = .None }

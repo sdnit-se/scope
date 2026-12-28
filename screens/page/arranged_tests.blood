@@ -1,0 +1,105 @@
+/// The page of a kind, arranged: what today's Scope has written in it comes through unchanged, and each thing that is moved moves alone.
+namespace page
+
+/// One of today's with every sort of block that it has, some of its own keys, one that nobody knows, and a block without an id.
+const TODAYS: str = """
+    {"opens":"emails","left":false,"later":{"a":[1,2]},"tabs":[{"id":"home","title":"Hem","icon":"IconHome","blocks":[{"id":"fields","type":"fields","title":"Fält","rest":"shown","more":["zone"],"groups":[{"title":"Avtal","fields":["customer","owner","domain"],"folded":true},{"title":null,"fields":["city"]}]},{"id":"people","type":"field","field":"people","looks":"table","columns":[{"field":"name","width":220}]},{"id":"deals","type":"field","field":"deals","looks":"cards","only":"screen"},{"id":"zone","type":"field","field":"zone"}]},{"id":"money","title":"Pengar","icon":"IconChartBar","blocks":[{"id":"c1","type":"chart","title":"Fakturerat","looks":"bars","ask":{"kind":"month","by":"month","sum":["amount"]}},{"id":"months","type":"field","field":"months","looks":"cards"},{"id":"t1","type":"text","body":[{"type":"paragraph","content":[{"type":"text","text":"Ring först","styles":{"bold":true}}]}]},{"id":"w1","type":"web","title":"Karta","address":"https://example.test/karta"},{"id":"l1","type":"table","title":"Lista","view":"00000000-0000-4000-8000-0000000000aa","limit":5}]},{"title":"Mejl","blocks":[{"type":"mail","title":"Mail"},{"id":"tl","type":"timeline","title":"Timeline"},{"id":"n","type":"notes"},{"id":"k","type":"tasks"},{"id":"f","type":"files"},{"id":"x","type":"something-later","of":{"b":null}}]},{"id":"empty","title":"Tom"}]}
+    """
+fn todays() -> std.json.Value { std.json.decode<std.json.Value>(TODAYS.trim()) ?? .Null }
+fn three() -> Vec<Listed> { [Listed { name: "people", words: "People" }, Listed { name: "deals", words: "Deals" }, Listed { name: "assignments", words: "Consultants" }, Listed { name: "months", words: "Invoicing by month", last: true }] }
+fn ranged(s: Sheet) -> str { std.text.join(s.order(three()), " ") }
+fn grouped(s: Sheet) -> str { std.text.join(["${one.title}: ${std.text.join(one.fields, ",")}" for one in s.groups(["name", "city"], three())], " | ") }
+/// Every tab by its blocks, as today's Scope has them.
+fn in_tabs(s: Sheet) -> str { std.text.join([std.text.join([p.id.clone() for p in tab], " ") for tab in s.tabs], " / ") }
+
+test "what today's Scope has written comes through reading and writing as it was" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    assert s.layout().encode() == todays().encode()
+    // What cannot be read is not arranged, and so never written over.
+    for bad in ["[]", "{\"tabs\":7}", "{\"tabs\":[{\"id\":\"a\"},{\"id\":\"a\"}]}", "{\"tabs\":[{\"blocks\":[{\"id\":\"a\"},{\"id\":\"a\"}]}]}"] { assert sheet_of(std.json.decode<std.json.Value>(bad)?).is_none() }
+}
+
+test "it stands as it did before anybody arranged it here: the lists, then blocks, money and the fields last" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    assert ranged(s) == "people deals #c1 #t1 #w1 #l1 assignments months details"
+    assert grouped(s) == "Avtal: customer,owner,domain | : city | : zone"
+}
+
+test "one that is moved moves alone, and all that is no business of this page stays where it was" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    s.moves("deals", "people", three())
+    assert ranged(s) == "deals people #c1 #t1 #w1 #l1 assignments months details" && in_tabs(s) == "fields deals people zone / c1 months t1 w1 l1 / block-2-0 tl n k f x / "
+    // To another tab, since that is where the one before it is.
+    s.moves("people", "#t1", three())
+    assert ranged(s) == "deals #c1 people #t1 #w1 #l1 assignments months details" && in_tabs(s) == "fields deals zone / c1 months people t1 w1 l1 / block-2-0 tl n k f x / "
+    // The table of people is as wide as it was.
+    let written = s.layout().encode()
+    assert written.contains("\"columns\":[{\"field\":\"name\",\"width\":220}]") && written.contains("\"later\":{\"a\":[1,2]}") && written.contains("\"opens\":\"emails\"") && written.contains("{\"b\":null}") && !written.contains("\"beside\"")
+    // And it reads what it has written.
+    assert ranged(sheet_of(s.layout()) ?? fail std.NotFound {}) == ranged(s)
+}
+
+test "whatever is moved to wherever stands there, and nothing else has gone or come" {
+    let first = sheet_of(todays()) ?? fail std.NotFound {}
+    let names = first.order(three())
+    for name in names { for before in names { if name != before {
+        let s = first.clone()
+        s.moves(name, before, three())
+        let now = s.order(three())
+        assert now.len() == names.len() && std.text.join(now, " ").contains("$name $before")
+        assert [one.clone() for one in now if one != name] == [one.clone() for one in names if one != name]
+        assert s.order(three()) == (sheet_of(s.layout()) ?? fail std.NotFound {}).order(three())
+        for id in ["tl", "n", "k", "f", "x", "zone"] { assert in_tabs(s).split(" ").contains(id) }
+    } } }
+    for name in names { let s = first.clone(); s.moves(name, "", three()); assert s.order(three())[names.len() - 1] == name }
+}
+
+test "a list that is taken away stays away, one that is new is seen, and the first comes back where the lists are" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    s.drops("deals", three())
+    assert ranged(s) == "people #c1 #t1 #w1 #l1 assignments months details" && !in_tabs(s).contains("deals")
+    let again = sheet_of(s.layout()) ?? fail std.NotFound {}
+    let more = three()
+    more.push(Listed { name: "boats", words: "Boats" })
+    assert std.text.join(again.order(more), " ") == "people #c1 #t1 #w1 #l1 assignments boats months details"
+    again.adds("deals", .None, three())
+    assert ranged(again).contains("deals") && again.layout().encode().contains("{\"id\":\"deals\",\"type\":\"field\",\"title\":\"Deals\",\"field\":\"deals\",\"looks\":\"cards\"}") && !again.layout().encode().contains("away\":[\"deals")
+    // The fields are always there, since nobody would find them again.
+    again.drops(DETAILS, three())
+    assert ranged(again).contains(DETAILS)
+    let text = again.own("#t1") ?? fail std.NotFound {}
+    again.drops("#t1", three())
+    assert !ranged(again).contains("#t1")
+    again.adds("#t1", .Some(text), three())
+    assert ranged(again).contains("#t1") && again.layout().encode().contains("Ring först")
+}
+
+test "a field goes from group to group, is folded and comes back, and stands once" {
+    let s = sheet_of(todays()) ?? fail std.NotFound {}
+    s.has_groups(["name", "city"], three())
+    s.puts_field("city", "fields 0", "owner")
+    assert grouped(s) == "Avtal: customer,city,owner,domain | :  | : zone"
+    // One that stood by itself, and one from what today's page has folded.
+    s.puts_field("zone", "fields 1", "")
+    assert grouped(s) == "Avtal: customer,city,owner,domain | : zone" && !s.layout().encode().contains("\"more\":[\"zone\"]")
+    s.folds(["owner"])
+    assert grouped(s) == "Avtal: customer,city,domain | : zone" && s.layout().encode().contains("\"more\":[\"owner\"]") && s.layout().encode().contains("\"folded\":true")
+    s.new_group("Var de är")
+    s.moves_group("fields 2", "fields 0")
+    assert grouped(s) == "Var de är:  | Avtal: customer,city,domain | : zone"
+    s.moves_group("fields 0", "")
+    assert grouped(s) == "Avtal: customer,city,domain | : zone | Var de är: "
+    s.drops_group("fields 0")
+    assert grouped(s) == ": zone | Var de är: " && s.layout().encode().contains("\"more\":[\"owner\",\"customer\",\"city\",\"domain\"]")
+}
+
+test "a page that nobody has arranged is today's own, and its fields are written down when one of them moves" {
+    let kinds: Vec<scope.Kind> = [scope.Kind { name: name.clone(), words: name.clone(), label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("city", "City", .Text), scope.Field { links: .Some("person"), ..scope.Field.plain("people", "People", .Links) }, scope.Field.plain("notes", "Notes", .Links)] } for name in ["company", "about", "task", "note", "file"]]
+    let usual = usual_page(kinds[0], kinds)
+    assert usual.encode() == "{\"tabs\":[{\"id\":\"home\",\"title\":\"Home\",\"icon\":\"IconHome\",\"blocks\":[{\"id\":\"fields\",\"type\":\"fields\",\"title\":\"Fields\"},{\"id\":\"people\",\"type\":\"field\",\"title\":\"People\",\"field\":\"people\",\"looks\":\"cards\"}]},{\"id\":\"mail\",\"title\":\"Mail\",\"icon\":\"IconMail\",\"blocks\":[{\"id\":\"mail\",\"type\":\"mail\",\"title\":\"Mail\"}]},{\"id\":\"timeline\",\"title\":\"Timeline\",\"icon\":\"IconTimelineEvent\",\"blocks\":[{\"id\":\"timeline\",\"type\":\"timeline\",\"title\":\"Timeline\"}]},{\"id\":\"tasks\",\"title\":\"Tasks\",\"icon\":\"IconCheckbox\",\"blocks\":[{\"id\":\"tasks\",\"type\":\"tasks\",\"title\":\"Tasks\"}]},{\"id\":\"notes\",\"title\":\"Notes\",\"icon\":\"IconNotes\",\"blocks\":[{\"id\":\"notes\",\"type\":\"notes\",\"title\":\"Notes\"}]},{\"id\":\"files\",\"title\":\"Files\",\"icon\":\"IconPaperclip\",\"blocks\":[{\"id\":\"files\",\"type\":\"files\",\"title\":\"Files\"}]}]}"
+    let s = sheet_of(usual.clone()) ?? fail std.NotFound {}
+    assert s.layout().encode() == usual.encode() && grouped(s) == ": name,city"
+    s.has_groups(["name", "city"], three())
+    s.folds(["city"])
+    assert grouped(s) == ": name" && s.layout().encode().contains("\"rest\":\"more\"")
+}
