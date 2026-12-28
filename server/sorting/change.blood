@@ -40,8 +40,7 @@ priv fn take(ask: Apply) -> Work needs { scope.Records } fails { scope.Refusal }
         if !unsure.is_empty() { now_all(unsure, "unsure")?; stop(box, "unsure")? }
         now_all([one.id for one in back], "undoing")?
     }
-    if !box.changes { return none }
-    let way = scope.gmail.way_for(.Some(box.member), "sort") catch { scope.Refusal { .. } => return none }
+    let .Some(way) = way_to_change(box)? else { return none }
     let step: Option<Step> = scope.known_one(sql"""
         SELECT id, message, coalesce(keys, '[]') AS keys, coalesce(leaves, false) AS leaves, state = 'undoing' AS back,
           coalesce(added, '[]') AS added, coalesce("left", false) AS "left"
@@ -51,7 +50,23 @@ priv fn take(ask: Apply) -> Work needs { scope.Records } fails { scope.Refusal }
         """)?
     let .Some(one) = step else { return none }
     let labels = if one.back { [] } else { labels_of(box.member)?.filter { label => one.keys.contains(label.key) } }
-    Work { way: .Some(way), labels, step, ..none }
+    Work { way: .Some(way.clone()), labels, step, ..none }
+}
+
+/// Access can end after somebody asked. A change that was certain is available to undo again after reconnecting.
+/// A change that was in doubt goes back to needing a look.
+priv fn way_to_change(box: Box) -> Option<scope.gmail.Way> needs { scope.Records } fails { scope.Refusal } {
+    if box.changes {
+        let way: Option<scope.gmail.Way> = try scope.gmail.way_for(.Some(box.member), "sort")
+        if way.is_some() { return way }
+    }
+    let waiting: Vec<Doubt> = scope.known(sql"""
+        SELECT id, pending IS NOT NULL AS checked FROM sorted
+        WHERE +member = ${box.member} AND ${sql.frag(UNDER_WAY)} AND state = 'undoing'
+        """)?
+    now_all([one.id for one in waiting if !one.checked], "done")?
+    now_all([one.id for one in waiting if one.checked], "unsure")?
+    .None
 }
 
 priv fn now_all(sorted: Vec<scope.Id>, state: str) needs { scope.Records } fails { scope.Refusal } {
@@ -153,12 +168,15 @@ priv struct Sending { connection: scope.Id, way: scope.gmail.Way, step: Step }
 /// A stop can have come while Gmail was read. Commit the exact change before it leaves, even for a lost reply.
 priv fn checked(work: Work, plan: Plan) -> scope.Then<Sending, scope.Nothing> needs { scope.Records } fails { scope.Refusal } {
     let end: scope.Then<Sending, scope.Nothing> = .End(scope.Nothing {})
-    let (.Some(way), .Some(step)) = (work.way.clone(), work.step.clone()) else { return end }
+    let .Some(step) = work.step else { return end }
     let .Some(box) = scope.known_one<Box>(boxes(sql"c.id = ${work.connection}"))? else { return end }
-    if box.ending || !box.changes { return end }
+    if box.ending { return end }
     scope.Records.acting("sorting")?
+    let .Some(way) = way_to_change(box)? else { return end }
     let state = if step.back { "undoing" } else { "meant" }
-    if !on_its_way(box.member, state)?.any({ one => one.id == step.id }) { return end }
+    if scope.known_one<One>(sql"SELECT id FROM sorted WHERE id = ${step.id} AND +member = ${box.member} AND +state = $state")?.is_none() {
+        return end
+    }
     let changes: Vec<scope.Change> = []
     for label in work.labels {
         for given in plan.labels {
@@ -219,9 +237,16 @@ priv fn finish(box: Box, step: Step, how: str) needs { scope.Records } fails { s
         scope.Records.erase(step.id)?
     } else {
         let state = if reverse { "undoing" } else if !wait { how.clone() } else if step.back { "undoing" } else { "meant" }
-        now_all([step.id], state)?
+        let set: Vec<(str, std.json.Value)> = [scope.to("state", state)]
+        if state is "done" | "meant" | "undone" | "kept" { set.push(scope.to("pending", "")) }
+        let _ = scope.Records.put([scope.Change.to("sorted", step.id, set)])?
     }
-    if how == "shut" { scope.gmail.ended(box.id)?; stop(box, "access")?; return }
+    if how == "shut" {
+        scope.gmail.ended(box.id)?
+        stop(box, "access")?
+        let _ = way_to_change(box)?
+        return
+    }
     if how == "unsure" && !reverse { stop(box, "unsure")? }
     if wait { apply_later(box.id, "1 minute")? } else { next_change(box)? }
 }
@@ -306,7 +331,7 @@ pub struct UndoSorting {
 }
 
 /// Those that did something to a mail, and still stand as they did it.
-priv const UNDOABLE: str = "+state = 'done' AND (\"left\" IS TRUE OR added IS NOT NULL)"
+priv const UNDOABLE: str = "+state = 'done' AND (\"left\" IS TRUE OR coalesce(json_array_length(added), 0) > 0)"
 
 priv fn undo(ask: UndoSorting) -> scope.Touched needs { scope.Records } fails { scope.Refusal } {
     let box = box_to_change()?
@@ -335,7 +360,7 @@ pub struct SettleSorted { pub sorted: scope.Id, pub undo: bool }
 priv struct Doubt { id: scope.Id, checked: bool }
 
 priv fn settle(ask: SettleSorted) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    let box = box_to_change()?
+    let box = if ask.undo { box_to_change()? } else { box_of(scope.Records.by().member)? }
     let found: Option<Doubt> = scope.known_one(sql"""
         SELECT id, pending IS NOT NULL AS checked FROM sorted
         WHERE id = ${ask.sorted} AND +member = ${box.member} AND +state = 'unsure'
@@ -419,7 +444,7 @@ priv fn history(ask: AskHistory) -> History needs { scope.Records, scope.Vault }
           coalesce(s."left", false) AS "left", coalesce(s.source, '') AS source, s.state, s.held, s.why,
           coalesce(s.known, '') AS known, ${sql.frag(UNDOABLE)} AS undoable
         FROM sorted s CROSS JOIN record r CROSS JOIN act a WHERE s.$mine AND r.id = s.id AND a.id = r.made
-          AND (s.state <> 'done' OR ${sql.frag(UNDOABLE)}) ORDER BY s.id DESC LIMIT ${limit + 1}
+          AND (s.state <> 'done' OR ${sql.frag(UNDOABLE)}) ORDER BY s.state = 'unsure' DESC, s.id DESC LIMIT ${limit + 1}
         """)?
     let more = entries.len() > limit
     entries.truncate(limit)

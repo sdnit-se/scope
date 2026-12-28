@@ -719,3 +719,72 @@ test "a restart after Gmail accepted a change still leaves a label the owner put
         }
     }
 }
+
+test "when access has ended undo waits for the owner to reconnect and ask again" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            sorted_for_months(box.sven.member, 1)?
+            let one = the_sorted("state", "done")?
+            let _ = as_scope([Change.to("connection", box.connection, [to("ended_at", Db.now())])])?
+            let ask = scope.sorting.UndoSorting { sorted: .Some(one) }
+            assert refusal(box.sven, "sort.undo", ask).contains("Connect it again.")
+            assert stands()?.contains("done") && worked_off()? == 0
+            let _ = as_scope([Change.to("connection", box.connection, [to("ended_at", "")])])?
+            in_gmail("1000", "\"Label_9\"")
+            let _ = tried(box.sven, "sort.undo", ask)?
+            assert worked_off()? == 1 && stands()?.contains("undone")
+        }
+    }
+}
+
+test "a label already on a mail does not count as a change" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            in_gmail("a1", "\"INBOX\",\"Label_9\"")
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail {
+                mails: [scope.sorting.Pick { message: "a1", labels: .Some(["nyhetsbrev"]) }],
+            })?
+            let _ = worked_off()?
+            let seen = tried(box.sven, "sort.history", scope.sorting.AskHistory {})?
+            assert at(seen, "undoable") == "0" && at(seen, "entries") == "[]" && asked_out("/modify") == 0
+            assert at(tried(box.sven, "sort.undo", scope.sorting.UndoSorting {})?, "touched") == "0"
+        }
+    }
+}
+
+test "a mail that needs a look stands before forty newer changes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            let _ = as_scope([Change.make("sorted", new_id(), [
+                to("member", box.sven.member), to("message", "old"), to("state", "unsure"),
+            ])])?
+            sorted_for_months(box.sven.member, 41)?
+            let seen = tried(box.sven, "sort.history", scope.sorting.AskHistory {})?
+            assert at(seen, "entries.0.state") == "unsure" && at(seen, "more") == "true"
+        }
+    }
+}
+
+test "Google refusing an undo after it was requested leaves it available after reconnection" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            sorted_for_months(box.sven.member, 1)?
+            let ask = scope.sorting.UndoSorting { sorted: .Some(the_sorted("state", "done")?) }
+            Posted.answers("/token", 400, r#"{"error":"invalid_grant"}"#)
+            let _ = tried(box.sven, "sort.undo", ask)?
+            let _ = worked_off()?
+            assert stands()? == "1000 done Label_9 left" && asked_out("/modify") == 0
+            assert refusal(box.sven, "sort.undo", ask).contains("Connect it again.")
+            let _ = as_scope([Change.to("connection", box.connection, [to("ended_at", "")])])?
+            Posted.answers("/token", 200, r#"{"access_token":"for an hour"}"#)
+            in_gmail("1000", "\"Label_9\"")
+            let _ = tried(box.sven, "sort.undo", ask)?
+            let _ = worked_off()?
+            assert stands()? == "1000 undone Label_9 left" && asked_out("/modify") == 1
+        }
+    }
+}
