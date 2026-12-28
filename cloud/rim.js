@@ -11,7 +11,7 @@ const NULL = 0, WHOLE = 1, REAL = 2, TEXT = 3, BYTES = 4
 const ASKED = 0, WOKEN = 1, OUTSIDE = 2, BACK = 3, BROKE_OFF = 4, COMMANDED = 5, BEGUN = 7, KNOWS = 8
 /** So long, in milliseconds, others wait for whoever has the object alone, and no longer: a copy is made anew tomorrow, and people work now. */
 const MOST_ALONE = 60_000
-// Each preview reads at most one 1 MiB part from the local bucket. A slow part must
+// Each call that reads or writes a file moves at most one 1 MiB part to or from the local bucket. A slow part must
 // not keep the company's only reader, nor leave an unlimited number of callers waiting.
 const MOST_READING = 5_000, WAITING_READERS = 12
 class ReadersBusy extends Error {}
@@ -82,6 +82,8 @@ class Program {
           const timeout = look.getUint32(0, true) * 1000, most = look.getUint32(4, true)
           const web = /^https?:/.test(url)
           const pending = web ? fetch(url, { method, headers, body, redirect: "manual", signal: AbortSignal.timeout(timeout) }) : near(from, method, url, headers, body)
+          // Nobody can call back what is being written. Until it has ended its place is given to nobody else.
+          if (from.reading && method === "PUT") from.late = pending.then(() => {}, () => {}).then(() => { from.late = undefined })
           const [got, parts] = from.reading ? await readPart(pending, most, timeout, from.signal)
             : await pending.then(async response => [response, await whole(response, most)])
           const length = give(joined(got.status, parts ? 1 : 0, lined(got.headers)), to, room)
@@ -266,24 +268,27 @@ export class Company extends DurableObject {
         if (answer[0] === GOES_ON) { kind = BACK; body = joined(job.length, job); continue }
         // Wait before allocating the outside instance, including when a program asks for several files together.
         // Ordinary calls still have the database. A failed read releases the next reader too.
-        const reading = answer[0] === READING
+        const reading = answer[0] === READING, sent = job
+        // Whoever is turned away may have kept a place for what they were to write. The program is told that nothing comes of it.
+        const nothing = () => this.done(BROKE_OFF, joined(sent.length, sent)).catch(() => {})
         if (reading && this.reader) {
           this.waiting ??= 0
-          if (this.waiting >= WAITING_READERS) throw new ReadersBusy()
+          if (this.waiting >= WAITING_READERS) { await nothing(); throw new ReadersBusy() }
           this.waiting++
           try {
             const clock = AbortSignal.timeout(MOST_READING * 2)
             const limit = signal ? AbortSignal.any([clock, signal]) : clock
             while (this.reader) await until(this.reader.done, limit)
-          } catch { throw new ReadersBusy() }
+          } catch { await nothing(); throw new ReadersBusy() }
           finally { this.waiting-- }
         }
-        if (reading && signal?.aborted) throw new ReadersBusy()
-        const other = new Program(undefined, this.env, { env: this.env, ctx: this.ctx, again, reading, signal })
+        if (reading && signal?.aborted) { await nothing(); throw new ReadersBusy() }
+        const from = { env: this.env, ctx: this.ctx, again, reading, signal }, other = new Program(undefined, this.env, from)
         let got = none, release
         if (reading) this.reader = { program: other, done: new Promise((go) => { release = go }) }
         try { got = (await other.wait(errand(OUTSIDE, job))).subarray(7); kind = BACK } catch (e) { broke(e, other); kind = BROKE_OFF }
         finally { if (reading) { this.reader = undefined; release() } }
+        if (from.late) { this.ctx.waitUntil(from.late.then(nothing)); throw new ReadersBusy() }
         body = joined(job.length, job, got)
       }
     } finally { if (ends) { if (this.alone === mine) this.alone = undefined; ends() } }
@@ -333,7 +338,7 @@ export class Company extends DurableObject {
     came.delete("content-length")
     let answer
     try { answer = await this.done(ASKED, joined(head.length, head, new Uint8Array(await request.arrayBuffer())), again, request.signal) } catch (e) {
-      if (e instanceof ReadersBusy) return Response.json({ code: "busy", sentence: "The file reader is busy, please try again in a few seconds." }, { status: 503, headers: { "retry-after": "5" } })
+      if (e instanceof ReadersBusy) return Response.json({ code: "busy", sentence: "Files are busy, please try again in a few seconds." }, { status: 503, headers: { "retry-after": "5" } })
       // It would break off again, so nobody is to ask again, as the door does when the object itself has gone.
       if (e instanceof BrokeOff) return Response.json(BROKEN, { status: 500 })
       throw e

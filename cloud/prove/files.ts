@@ -2,6 +2,7 @@
 // A file from the browser to R2 and back, through the real door, the real object and all of Scope, in Cloudflare's own runtime:
 //
 //     bun cloud/prove/files.ts scope.wasm
+import { connect } from "node:net"
 import { filled } from "../bill/filled.ts"
 import { office } from "../bill/started.ts"
 
@@ -160,5 +161,62 @@ sys.stdout.buffer.write(b.getvalue())
     const first = await post(), second = await post(), over = await call("file.done", { id: file, on, size: 5 })
     is(`the browser can retry a part after a lost ${step}`, first.status === 503 && second.ok && over.status === 200, [first.status, second.status, over.status])
   }
+
+  // Writing goes the way that reading does: one at a time, only so many that wait, and no longer than five seconds.
+  const puts = (how: (number | "fails")[]) => it.ask("/bill?puts", { method: "POST", body: JSON.stringify(how) })
+  const full = "a".repeat(PART), notes = await Promise.all(Array.from({ length: 16 }, (_, n) => start(`Note ${n}.txt`)))
+  await it.bill()
+  await puts(Array(16).fill(300))
+  const wrote = await Promise.all(notes.slice(0, 8).map((file) => call("file.put", { id: file, text: full })))
+  const eight = (await it.bill()).readers!
+  is("eight writes at once take turns", wrote.every((x) => x.status === 200) && eight.calls === 8 && eight.peak === 1, [wrote.map((x) => x.status), eight])
+  console.log("writer peak in bytes", eight)
+  await puts([])
+  const again = await call("file.put", { id: notes[0], text: full })
+  is("one that has arrived is not written twice", again.status === 409, again.said)
+
+  const many = await Promise.all(Array.from({ length: 16 }, async (_, n) => { const file = await start(`Many ${n}.txt`); return () => call("file.put", { id: file, text: full }) }))
+  await puts(Array(16).fill(300))
+  const first = await Promise.all(many.map((put) => put()))
+  await puts([])
+  const shed = first.flatMap((x, n) => x.status === 503 ? [n] : [])
+  const later: number[] = []
+  for (const n of shed) later.push((await many[n]!()).status)
+  is("whoever does not fit is told to come back, and can", shed.length > 0 && first.every((x) => x.status === 200 || x.status === 503) && later.every((x) => x === 200), [first.map((x) => x.status), later])
+
+  const slow = await start("Slow.txt"), hello = { id: slow, text: "hello" }
+  await puts([7_000])
+  const began = performance.now(), stuck = await call("file.put", hello)
+  is("a write that hangs is let go of after five seconds", stuck.status === 503 && performance.now() - began < 6_500, [stuck.status, performance.now() - began])
+  const early = await call("file.put", hello)
+  is("while it may still arrive its place is given to nobody", early.status === 503 && early.said.includes("still arriving"), early.said)
+  await Bun.sleep(3_000)
+  const freed = await call("file.put", hello), closed = await call("file.done", { id: slow, on, size: 5 })
+  is("and once it has ended the part can be sent again", freed.status === 200 && closed.status === 200, [freed.said, closed.said])
+
+  // The storage fails, and the part goes again by the same way.
+  for (const way of ["call", "browser", "link"]) {
+    const file = await start("Fails.txt")
+    const send = async () => way === "call" ? (await call("file.put", { id: file, text: "hello" })).status
+      : (await fetch(way === "browser" ? `${it.at}/file/${file}/0` : (await one("file.upload", { id: file })).url, { method: "POST", headers: way === "browser" ? mine : {}, body: "hello" })).status
+    await puts(["fails"])
+    const no = await send(), yes = await send(), over = await call("file.done", { id: file, on, size: 5 })
+    is(`a part that could not be kept is sent again (${way})`, no === 503 && yes === 200 && over.status === 200, [no, yes, over.said])
+  }
+
+  // Cut off in the middle, nothing is kept and the link is not spent.
+  const cut = await start("Cut.txt"), link = new URL((await one("file.upload", { id: cut })).url)
+  await new Promise<void>((done) => {
+    const line = connect(Number(link.port), link.hostname, () => { line.write(`POST ${link.pathname}${link.search} HTTP/1.1\r\nHost: ${link.host}\r\nContent-Length: ${PART}\r\n\r\n0123456789`); setTimeout(() => { line.destroy(); done() }, 500) })
+  })
+  await Bun.sleep(300)
+  const whole_now = await fetch(link, { method: "POST", body: "hello" }), ends = await call("file.done", { id: cut, on, size: 5 })
+  is("an upload that is cut off leaves nothing behind", whole_now.status === 200 && ends.status === 200, [whole_now.status, ends.said])
+  is("and its link works once all the same", (await fetch(link, { method: "POST", body: "again" })).status === 404)
+
+  // The largest part goes in as it comes out, in base64.
+  const large = await start("Large.txt"), b64 = Buffer.from(full).toString("base64")
+  const put = await call("file.put", { id: large, bytes: b64 }), ended = await call("file.done", { id: large, on, size: PART })
+  is("a whole part is taken in base64", put.status === 200 && ended.status === 200 && (await one("file.read", { id: large, part: 0 })).bytes === b64, put.said.slice(0, 200))
 } finally { await it.ends() }
 process.exit(failed ? 1 : 0)

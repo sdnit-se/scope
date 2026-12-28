@@ -5,10 +5,10 @@ priv fn transfers(mut b: scope.Book) needs { scope.Records, scope.Outside, scope
     b.works_out("file_used", "uses TEXT NOT NULL", "Recent single-use transfers of this file")
     b.door("GET", "/file/{file}/download", "file.download")
     b.writes("file.download", "Uses a download link once.", download, open: .Inside)?
-    b.reads("file.upload", "After making a file with a name, POST one part to this single-use URL within ten minutes. Ask separately and keep the link private. Then file.done.", upload, untried: "It takes the id of an unfinished file.")?
+    b.reads("file.upload", "After making a file with a name, POST one part to this URL within ten minutes. Whoever holds the link can use it, once, so ask separately and keep it private. Then file.done.", upload, untried: "It takes the id of an unfinished file.")?
     b.asks("file.put", "After making a file with a name, write text directly. Then call file.done with the size in bytes.",
         take, store, accept, keeps: true, untried: "It takes the id of an unfinished file.")?
-    b.asks("file.read", "Read text, spreadsheet rows or a small picture. Otherwise download once within ten minutes. Keep the link private. In code request bytes by part.",
+    b.asks("file.read", "Read text, spreadsheet rows or a small picture. Otherwise download within ten minutes. Whoever holds the link can use it, once, so keep it private. In code request bytes by part.",
         choose, read, show, untried: "It takes the id of a file.")?
 }
 
@@ -73,25 +73,25 @@ priv struct Ledger { id: i64, uses: Vec<Used> }
 
 priv fn again() -> scope.Refusal { scope.Refusal.new(.Unknown, "That link is no longer available. Ask for a new file link.") }
 
-/// The host asks twice for an upload. Spend the link on the first request, before the bytes arrive.
+/// The host asks twice for an upload, and the first time spends the link. What was begun in time may end after it.
 priv fn redeem(token: str, id: scope.Id, part: Option<u64>, storing: bool) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let data = scope.Vault.open(scope.Secret.found(token, PLACE)) catch { _ => fail again() }
     let ticket: Ticket = std.json.decode(data) catch { _ => fail again() }
-    if ticket.id != id || ticket.part != part || ticket.until <= scope.Records.now() { fail again() }
+    if ticket.id != id || ticket.part != part || !storing && ticket.until <= scope.Records.now() { fail again() }
     let shown = scope.Records.file_visible(ticket.pass, id, false, part.is_some()) ?? false
     if !shown && (part.is_some() || !(scope.Records.file_visible(ticket.pass, id, true, false) ?? false)) { fail again() }
     transfer(ticket, storing) catch { _ => fail again() }
 }
 
-/// Keep an outstanding write reserved even if the caller walks away. A slow host must never overwrite
-/// part of a finished file. Unfinished uploads go away with file.discard or the regular cleanup.
+/// An outstanding write keeps its place also when the caller walks away, since a slow host must never overwrite part of
+/// a finished file. The host gives it back when nothing comes of it. After ten minutes the host itself is gone.
 priv fn recent(id: scope.Id) -> Ledger needs { scope.Records } fails { scope.Refusal } {
     let rows: Vec<Ledger> = scope.known_unseen("Only the state of a transfer for a visible file is needed.", sql"""
         SELECT f.id, coalesce(u.uses, '[]') AS uses FROM file_all f LEFT JOIN file_used u ON u.id = f.id WHERE f.id = $id
         """)?
     if rows.is_empty() { fail again() }
     let (ledger, now) = (rows[0].clone(), scope.Records.now())
-    ledger.uses.retain({ one => one.until > now || one.waiting.is_some() })
+    ledger.uses.retain({ one => one.until > now })
     ledger
 }
 
@@ -110,11 +110,13 @@ priv fn transfer(ticket: Ticket, storing: bool, replacing: bool = false) needs {
     if storing {
         let .Some(i) = index else { fail again() }
         if part.is_none() || ledger.uses[i].waiting != part { fail again() }
-        ledger.uses[i].waiting = .None
+        // The browser may send the same part once more. A link that is spent stays so.
+        if replacing { let _ = ledger.uses.try_remove(i) } else { ledger.uses[i].waiting = .None }
     } else {
         if index.is_some() || part.is_some() && ledger.uses.any({ one => one.waiting == part }) { fail again() }
         if !replacing && part is .Some(n) { blank(unfinished(id)?, n)? }
-        ledger.uses.push(Used { nonce: ticket.nonce.clone(), until: ticket.until.clone(), waiting: part })
+        let until = if part.is_some() { scope.moment_after(scope.Records.now(), "+10 minutes") } else { ticket.until.clone() }
+        ledger.uses.push(Used { nonce: ticket.nonce.clone(), until, waiting: part })
     }
     scope.Records.keep("file_used", ["id", "uses"], [[sql.int(ledger.id), sql.text(std.json.encode(ledger.uses))]])?
 }

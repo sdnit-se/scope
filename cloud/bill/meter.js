@@ -21,9 +21,15 @@ for (const how of ["log", "warn", "error"]) {
 }
 
 /** R2 counts what writes and lists as one class, and what reads as another. */
+const slow = {}
 const poured = (bucket, trial) => bucket && new Proxy(bucket, { get: (it, name) => (...all) => {
   if (["put", "list", "createMultipartUpload"].includes(name)) files.a++
   else if (["get", "head"].includes(name)) files.b++
+  // The next that is written fails, or arrives when nobody waits for it any more.
+  if (name === "put" && slow.puts?.length) {
+    const how = slow.puts.shift()
+    return how === "fails" ? Promise.reject(new Error("the trial lets it fail")) : scheduler.wait(how).then(() => it.put(...all))
+  }
   if (name === "get" && trial?.stall) {
     const where = trial.stall
     trial.stall = undefined
@@ -84,6 +90,8 @@ export class Company extends real.Company {
   // Simulate losing the answer after a file transfer committed.
   lose(step) { this.loseNext = step }
   stall(where) { this.trial.stall = where }
+  /** What becomes of the next that are written to R2: `fails`, or so many milliseconds late. */
+  puts(how) { slow.puts = how }
   waitingForFiles() { return { reading: !!this.reader, queued: this.waiting ?? 0 } }
   async fetch(request) {
     requests++

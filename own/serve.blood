@@ -9,7 +9,7 @@ priv const SCOPES: u32 = 4
 
 /// Requests in hand and waiting. Each has a thread, and all but one of those that ask something of Scope wait for their turn.
 priv const HANDS: u64 = 32
-priv const LARGEST_INPUT: u64 = 1_310_720
+priv const LARGEST_INPUT: u64 = 1_441_792
 
 /// The request as Scope reads it. Lines that begin with `x-scope-` are between Scope and what stands before it, so nobody else may write one, but for the two
 /// that a website signs with: it chooses how they begin, and one that chose this would otherwise lose what its visitors write.
@@ -133,6 +133,7 @@ priv fn scope_says(req: http.Request) -> host.Answer needs { Program, Turn, Late
     let .Some(key) = line_in(may, "x-scope-takes") else { return may }
     put(folder_of("FILES") ?? ".", key, body) catch { std.sys.IoError { kind, .. } => {
         std.Log.error("a file cannot be kept", [.Str("why", kind.message())])
+        let _ = carried_out(host.Errand { what: .Asked { head: "$has\nx-scope-cancel: yes", body: [] } })
         return host.Answer { status: 503, body: std.bytes.of_str(LATE) }
     } }
     // What a file is shows in how it begins.
@@ -231,6 +232,7 @@ priv fn waking() needs { Program, Turn, Later, Windows, sqlite.Around, std.Log }
 
 priv fn hands() -> http.WorkerConfig { http.WorkerConfig { workers: HANDS, offload: http.OffloadOptions { max_in_flight: 256 } } }
 
+/// Each byte keeps a slow connection alive, so 256 of them that send one a second shut out whoever is new. Whatever stands in front has to end those.
 /// The proxy keeps an unused connection for 90 seconds, and the side that closes first can cut off a request on its way.
 priv fn listening(addr: u32, port: u16) -> http.ServerConfig {
     http.ServerConfig { addr, port, max_conns: 256, drain_ms: 45_000, config: http.Config { max_body: LARGEST_INPUT, max_chunked_wire: LARGEST_INPUT, idle_ms: 120_000, read_progress_ms: 5_000, queue_at_cap: true } }

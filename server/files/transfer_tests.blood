@@ -142,3 +142,59 @@ test "a link is never in a saved batch, a normal upload keeps its part and a pre
         }
     }
 }
+
+test "a part that never came gives its place back, by whichever way it was sent, and a finished one keeps its own" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let (by, guest, id) = (token_of(agent_in(seller)?)?, Actor.nobody("file"), new_id())
+            let on = a_company(seller, "Fjäll")?
+            wrote(by, [Change.make("file", id, [to("name", "Visit.txt")])])?
+            // Written by a call, and the storage said no or nobody knows.
+            let (book, put) = (working_book()?, scope.files.Put { id, text: .Some("Lake") })
+            for code in [Code.Busy, .Unsure] {
+                let went = as_a_call({ => try taken_up(book, Call { steps: [step("file.put", put)] }, by) })?
+                let .Away(away) = went else { assert false; return }
+                assert refusal(by, "file.put", put).starts_with("busy") && refusal(by, "file.done", done_with(id, on, 4)).starts_with("busy")
+                Db.begins([])
+                let reply = gone_on_with(book, away, .Err(Refusal.new(code, "The files cannot be reached.")))
+                assert reply is .Replied(said) && said.status == 409 | 503 && !(Db.ended() is .Goes)
+            }
+            // By a link. What it was begun with may end after the link has, and one that is spent stays so.
+            let send = Visit { method: "POST", names: ["$id", "0"], head: "x-scope-has: 4\n", ..file_visit(id, at(tried(by, "file.upload", scope.files.Upload { id })?, "url")) }
+            assert come(guest, "file.part", send).status == 200 && refusal(by, "file.put", put).starts_with("busy")
+            let cancel = Visit { head: "${send.head}x-scope-cancel: yes\n", ..send.clone() }
+            assert come(guest, "file.part", cancel).status == 200 && come(guest, "file.part", send).status == 404
+            // From the screens, on a server that gives its calls no names. The same part is sent again at once.
+            let post = Visit { method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 4\n", content: "" }
+            for _ in 0..2 {
+                assert come(seller, "file.part", post).status == 200 && come(seller, "file.part", post).status != 200
+                assert come(seller, "file.part", Visit { head: "${post.head}x-scope-cancel: yes\n", ..post.clone() }).status == 200
+            }
+            let _ = tried(by, "file.put", put)?
+            // Nothing is taken from one that has arrived.
+            assert come(seller, "file.part", Visit { head: "${post.head}x-scope-cancel: yes\n", ..post.clone() }).status != 200
+            let _ = tried(by, "file.done", done_with(id, on, 4))?
+            assert fetched(seller, id).bytes == std.bytes.of_str("Lake")
+        }
+    }
+}
+
+test "when the host is gone with a part, its place is free after ten minutes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let id = new_id()
+            wrote(seller, [Change.make("file", id, [to("name", "Visit.txt")])])?
+            let post = Visit { method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 4\nx-scope-call: first\n", content: "" }
+            let other = Visit { head: "x-scope-has: 4\nx-scope-call: second\n", ..post.clone() }
+            assert come(seller, "file.part", post).status == 200
+            Turned.it_is(moment_after(Db.now(), "+9 minutes"))
+            assert come(seller, "file.part", other).status == 503
+            Turned.it_is(moment_after(Db.now(), "+2 minutes"))
+            assert come(seller, "file.part", other).status == 200
+            // Whoever comes back so late has lost it.
+            assert come(seller, "file.part", Visit { head: "${post.head}x-scope-takes: $id/0\n", ..post.clone() }).status != 200
+        }
+    }
+}

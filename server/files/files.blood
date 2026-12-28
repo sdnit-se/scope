@@ -144,15 +144,17 @@ priv fn take_part(visit: scope.Visit) -> scope.Page needs { scope.Records, scope
     }
     let place = "$id/$part"
     let storing = visit.header("x-scope-takes") == .Some(place.clone())
+    // Only the host that began this part can say that nothing comes of it.
+    let cancel = visit.header("x-scope-cancel").is_some()
     let file = if once is .Some(token) {
-        redeem(token, id, .Some(part), storing)?
+        redeem(token, id, .Some(part), storing || cancel)?
+        if cancel { return scope.Page.json(200, scope.Nothing {}) }
         unfinished(id)?
     } else {
         let own = begun(id)?
         // Only the host knows which request began this part. A late cancellation must never
         // release another writer or acknowledge bytes that have not arrived.
         let nonce = if visit.header("x-scope-call") is .Some(call) { "screen/$part/$call" } else { "screen/$part" }
-        let cancel = visit.header("x-scope-cancel").is_some() && visit.header("x-scope-call").is_some()
         if !storing && !cancel { available(id, .Some(part))? }
         transfer(Ticket { id, part: .Some(part), nonce, pass: "", until: "" }, storing || cancel, true)?
         if cancel { return scope.Page.json(200, scope.Nothing {}) }
