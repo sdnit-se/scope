@@ -181,6 +181,17 @@ test "somebody opens beside the list" {
     assert p.address() == "/people"
 }
 
+fn breaks(p: web.Trial) -> bool { p.app.drawn.nodes.any({ one => one.tag == "wbr" }) }
+test "an address keeps to one line in a list, and may take two among the details" {
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
+    let rows = "[{\"id\":\"$A\",\"name\":\"Kim Lind\",\"title\":\"CEO\",\"email\":\"kim.lind@harbour.example.test\"}]"
+    let p = web.trial(site, "/people", [("person", rows)], kinds: "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},${field("title", "Job title", "text")},${field("email", "E-mail", "email")}]}]")
+    assert p.shows("kim.lind@harbour.example.test") && !breaks(p)
+    p.happens(web.Happened { what: "go", text: "/people/$A?side=details" })
+    p.settles()
+    assert breaks(p)
+}
+
 // ── What two readers found on 27 December 2026. Each of these lost what somebody had written, or saved it in the wrong place ──
 
 test "what is half typed on one company is not there on another" {

@@ -201,16 +201,18 @@ fn link(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, on: bool
         let now = if w.link() is .Some(it) { it.2.clone() } else { "" }
         button(mut v, t"Link", if open { web.shuts() } else { web.opens(what) }, kind: .Bare, sign: .Link, alone: true, on: on, opens: .Some(open))
         if open { popup(mut v, t"Link", "dialog", web.shuts()) { v => v.el("div", FINDER, []) { v =>
-            let typed = v.own("to", now.clone())
-            let leads = prose.led_to(typed.now)
-            let done = web.shuts().and(h.tell(prose.Did.Link(typed.now.clone()))).and(web.focus(name))
-            v.el("label", FIELD, [.IsIf("wrong", leads.is_empty() && typed.now.trim().len() > 12)]) { v =>
+            // What was begun stands there again on the same page, for the same link or for a new one.
+            let typed = begun(mut v, "$what ${v.path} $now".trim().clone(), now.clone())
+            let leads = prose.led_to(typed.text)
+            let done = web.shuts().and(h.tell(prose.Did.Link(typed.text.clone()))).and(typed.clears()).and(web.focus(name))
+            v.el("label", FIELD, [.IsIf("wrong", leads.is_empty() && typed.text.trim().len() > 12)]) { v =>
                 sign(mut v, .Link)
-                v.leaf("input", INNER, [.Label(t"Link address"), .Hint(t"boats.example"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if leads.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off"), .Attr("inputmode", "url"), .Attr("spellcheck", "false")])
+                v.leaf("input", INNER, [.Label(t"Link address"), .Hint(t"boats.example"), .Value(typed.text.clone()), .Type(typed.types()), if leads.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off"), .Attr("inputmode", "url"), .Attr("spellcheck", "false")])
             }
             buttons(mut v) { v =>
                 button(mut v, t"Save", done, kind: .Main, off: leads.is_empty())
-                if !now.is_empty() { button(mut v, t"Remove link", web.shuts().and(h.tell(prose.Did.Link(""))).and(web.focus(name)), kind: .Bare) }
+                if !now.is_empty() { button(mut v, t"Remove link", web.shuts().and(h.tell(prose.Did.Link(""))).and(typed.clears()).and(web.focus(name)), kind: .Bare) }
+                begins_again(mut v, typed.was_there, typed.clears())
             }
         } } }
     }
