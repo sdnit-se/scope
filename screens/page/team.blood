@@ -40,6 +40,7 @@ struct SignatureBrand { id: scope.Id, name: Option<str> }
 
 @derive(std.Json)
 struct Team {
+    short: Short = Short {},
     brand: web.Asked<SignatureBrand> = web.Asked.none(),
     letters: web.Asked<Uncertain> = web.Asked.none(),
     waiting: web.Asked<Conversation> = web.Asked.none(),
@@ -67,6 +68,8 @@ pub enum TeamSaid {
     Decide { id: str, reply: scope.Id, arrived: bool },
     Letter { id: str, letter: scope.Id, arrived: bool },
     Edit,
+    /// The answer that a model has suggested is not right.
+    IsWrong,
     Close(scope.Id),
     Note { thread: scope.Id, text: str },
     Later { id: scope.Id, until: Option<str> },
@@ -115,11 +118,12 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
             }
         }
     }
-    let id = box.thread(at) ?? return
+    let .Some(id) = box.thread(at) else { box.short.closes(); return }
     d.find(mut box.opened, scope.Find { kind: "thread", fits: .Some(web.is("id", id)) })
     if box.opened.by(id) is .Some(c) && c.mailbox is .Some(m) && d.kind("mailbox").is_some() {
         d.find(mut box.mailbox, scope.Find { kind: "mailbox", fields: .Some(["address"]), fits: .Some(web.is("id", m.id)) })
     }
+    if box.opened.by(id) is .Some(c) && c.state == "needs_reply" { box.short.asks("thread", id, mut d) }
     let fits = web.is("thread", id)
     d.find(mut box.messages, scope.Find { kind: "message", fits: .Some(fits.clone()), order: .Some(["-at"]), limit: .Some(2000) })
     d.find(mut box.replies, scope.Find { kind: "reply", fits: .Some(fits), order: .Some(["-made_at"]), limit: .Some(2000) })
@@ -267,6 +271,7 @@ fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
         },
         .Remove(ids) => { d.discard_files(ids); box.review = web.Review.none() },
         .Edit => box.review = web.Review.none(),
+        .IsWrong => box.short.is_wrong("thread", thread, mut d),
         .Note { thread: wanted, text } => {
             if wanted != thread || text.trim().is_empty() { return }
             let about = if c.person is .Some(person) { person.id } else { thread }
@@ -580,6 +585,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                 part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: .Done, kind: .Bare)
             }
         }
+        if c.state == "needs_reply" && v.may_send() && !composed.open { suggested(mut v, box.short, draft, composed.begun, team_action(.IsWrong)) }
     } else if !send.is_nothing() && !composed.open { part.button(mut v, if composed.review { t"Review reply" } else { t"Send" }, send, kind: .Main) }
 }
 
@@ -706,7 +712,9 @@ fn enclosures(mut v: web.View, box: Team, draft: web.Own<LetterDraft>, here: Vec
     }
 }
 
-struct ReplyControls { send: web.Act = web.nothing(), quote: str = "", review: bool = false, open: bool = false }
+struct ReplyControls { send: web.Act = web.nothing(), quote: str = "", review: bool = false, open: bool = false,
+    /// The draft as it is saved from the first letter on: to whom it goes, from whom, and which message it answers.
+    begun: Option<LetterDraft> = .None }
 
 fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<LetterDraft>, attach: web.Act) -> ReplyControls {
     let draft = saved.clone()
@@ -789,7 +797,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     if v.waiting_to_send() {
         if c.state == "replied" && source.is_empty() { follow_up(mut v, draft, web.nothing()) }
         else { reply_field(mut v, draft, web.nothing()) }
-        return ReplyControls { review: required }
+        return ReplyControls { review: required, begun: .Some(draft.now.clone()) }
     }
     v.el("div", MAIL_TO, []) { v =>
         let address = if letter is .Some(it) && !it.answers_go_to.is_empty() { it.answers_go_to.clone() } else { back.clone() }
@@ -833,7 +841,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     if c.state == "replied" && source.is_empty() { follow_up(mut v, draft, by_key, attach) }
     else { reply_field(mut v, draft, by_key, false, attach) }
     if letter is .Some(it) {
-        return ReplyControls { send, quote: reviewed_text(mut v, it.text, reply.text, true), review: required, open }
+        return ReplyControls { send, quote: reviewed_text(mut v, it.text, reply.text, true), review: required, open, begun: .Some(draft.now.clone()) }
     } else if matching && (review.ready() || !review.sorry.is_empty()) {
         if review.ready() { part.empty(mut v, t"Couldn’t read this preview. Review the reply again.") }
         part.sorry(mut v, part.mail_warning(v.tongue, review.sorry))
@@ -848,7 +856,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
             v.el("p", SIGNED, []) { v => v.text("—\n${who.name}\n$brand\n$from\n${pair.after}") }
         }
     }
-    ReplyControls { send, review: required }
+    ReplyControls { send, review: required, begun: .Some(draft.now.clone()) }
 }
 
 fn Team.letter(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, shuts: str) {
