@@ -9,8 +9,11 @@ pub struct Designs {
     designs: web.Asked<web.Record> = web.Asked.none(),
     /// The brand as it stands here, as the server has it, and as it is on its way there with this call.
     id: str = "", kit: str = "", seen: str = "", sent: str = "", call: str = "", dirty: bool = false, sorry: str = "", moved: bool = false,
-    coming: Vec<Coming> = [], before: Vec<str> = [], key: str = "", when: i64 = 0,
+    coming: Vec<Coming> = [], before: Vec<str> = [], key: str = "", when: i64 = 0, asked: bool = false,
 }
+/// What this browser keeps of the brand until the server has it, and the pictures that are on their way to it.
+@derive(std.Json)
+struct UnsavedBrand { kit: str, seen: str, sent: str, call: str, coming: Vec<Coming> = [] }
 @derive(std.Json)
 pub enum DesignsSaid {
     /// A design with nothing in it, a letter that follows this one (or none), and the same design once more.
@@ -32,15 +35,23 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
                     // What was written while that went is written over it.
                     if s.kit != s.sent { s.saves(mut d) }
                 },
+                // It never left, as when the tab was closed, so it leaves now.
+                .No { code: "late", .. } => { s.call = ""; s.saves(mut d) },
                 .No { why, code } => { s.call = ""; s.sorry = why.clone(); s.moved = code == "moved" },
             }
         }
-        for (one, what) in arrived(mut s.coming, mut d) { s.brand_puts(one.name, std.json.encode(what.src), mut d) }
         let (waits, brand) = d.look<scope.Find, part.Rows_>("find", BRAND)
         if brand is .Some(all) && !all.rows.is_empty() && !waits && !s.dirty {
             s.id = "${all.rows[0].id}"
+            // What a colleague has changed is not taken back with what was done here.
+            if all.rows[0].field("kit") != s.kit { s.before = [] }
             s.kit = all.rows[0].field("kit")
             s.seen = s.kit.clone()
+        }
+        s.looks_back(mut d)
+        if s.asked {
+            for (one, what) in arrived(mut s.coming, mut d) { s.brand_puts(one.name, std.json.encode(what.src), mut d) }
+            d.keep("brand", if s.dirty || !s.coming.is_empty() { std.json.encode(UnsavedBrand { kit: s.kit.clone(), seen: s.seen.clone(), sent: s.sent.clone(), call: s.call.clone(), coming: s.coming.clone() }) } else { "" })
         }
     }
     fn on(mut s: Self, mut at: DesignsAt, what: DesignsSaid, mut d: web.Data) {
@@ -70,8 +81,8 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
             .Undo => { let was = s.before.pop() catch { NotFound => return }; s.key = ""; s.kit = was; s.saves(mut d) },
             .Brand(said) => {
                 let .Set { name, as_, text, .. } = said else { return }
-                if as_ is .File { let call = d.brings(text); if !call.is_empty() { s.coming.push(Coming { call, id: "brand", name: name.clone() }) }; return }
-                if read_as(as_, text) is .Some(json) { s.brand_puts(name, json, mut d) }
+                if as_ is .File { let call = d.brings(text); if !call.is_empty() { s.coming = []; s.coming.push(Coming { call, id: "brand", name: name.clone() }) }; return }
+                if read_as(as_, text) is .Some(json) { if name == "logo" { s.coming = [] }; s.brand_puts(name, json, mut d) }
             },
         }
     }
@@ -93,6 +104,26 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
     }
 }
 
+/// What was written here before the page or the tab was left. The server is asked whether it arrived, and it goes on from there.
+fn Designs.looks_back(mut s: Designs, mut d: web.Data) {
+    if s.asked || s.kit.is_empty() || d.member.is_none() { return }
+    s.asked = true
+    let was = std.json.decode<UnsavedBrand>(d.kept("brand")) catch { std.json.Bad { .. } => return }
+    s.coming = was.coming.clone()
+    if was.call.is_empty() || was.kit == s.kit { return }
+    s.kit = was.kit.clone()
+    s.seen = was.seen.clone()
+    s.sent = was.sent.clone()
+    s.call = was.call.clone()
+    s.dirty = true
+    if s.step_of() is .Some(step) { d.asks_whether(s.call, [step]) }
+}
+/// Written over what was seen, so that nobody writes over a colleague's.
+fn Designs.step_of(s: Designs) -> Option<scope.Step> {
+    let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return .None }
+    let one = web.set("brand", id, [web.put("kit", content_of(s.sent)).from(content_of(s.seen))]).change
+    .Some(scope.Step { name: "change", input: "{\"changes\":[${std.json.encode(one)}]}" })
+}
 fn Designs.brand_puts(mut s: Designs, name: str, json: str, mut d: web.Data) {
     // It is what stands where there is no logo, and whom it is from.
     if name == "name" && (std.json.decode<str>(json) ?? "").trim().is_empty() || s.kit.is_empty() { return }
@@ -104,7 +135,6 @@ fn Designs.brand_puts(mut s: Designs, name: str, json: str, mut d: web.Data) {
     s.kit = now
     s.saves(mut d)
 }
-/// Written over what was seen, so that nobody writes over a colleague's.
 fn Designs.saves(mut s: Designs, mut d: web.Data) {
     s.dirty = true
     s.sorry = ""
@@ -112,11 +142,8 @@ fn Designs.saves(mut s: Designs, mut d: web.Data) {
     // One that waits is taken back, and one that has left is waited for, since the next is written over what that makes of it.
     d.lets_go(s.call)
     if !s.call.is_empty() && d.flights.any({ f => f.id == s.call }) { return }
-    let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
-    let (now, seen) = (std.json.decode<std.json.Value>(s.kit) ?? .Null, std.json.decode<std.json.Value>(s.seen) ?? .Null)
-    let one = web.set("brand", id, [web.put("kit", now).from(seen)]).change
     s.sent = s.kit.clone()
-    s.call = d.sends_own([scope.Step { name: "change", input: "{\"changes\":[${std.json.encode(one)}]}" }], 400)
+    if s.step_of() is .Some(step) { s.call = d.sends_own([step], 400) }
 }
 
 const DESIGN_CARDS: web.Look = web.look("design-cards", [.Grow, .Scrolls, .Edge(.Top, .Line), .Back(.Well)])
