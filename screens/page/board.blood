@@ -138,6 +138,14 @@ fn by_currency(sums: str) -> Vec<web.Pair> {
     } }
     out
 }
+fn short_amount(t: web.Tongue, sums: Vec<web.Pair>) -> str {
+    if sums.len() != 1 { return "" }
+    let one = sums[0]
+    let n = std.num.parse_f64(one.value) ?? return ""
+    if n < 100_000.0 && n > -100_000.0 { return "" }
+    let unit = if one.name == "SEK" { "kr" } else { one.name.clone() }
+    "${part.short_sum(t, n)} $unit".trim().clone()
+}
 fn amount_said(t: web.Tongue, sums: Vec<web.Pair>) -> str {
     std.text.join([if it.name.is_empty() { t.number(it.value) } else { t.sum(it.value, it.name) } for it in sums], " + ")
 }
@@ -253,7 +261,7 @@ fn List.draws_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Fiel
     for one in s.lanes {
         let cards: Vec<str> = if one.shut { [] } else { s.drawn_in(one, s.cards) }
         lanes.push(part.Lane {
-            key: one.key.clone(), count: one.count, sum: amount_said(v.tongue, one.sums), shut: one.shut,
+            key: one.key.clone(), count: one.count, sum: amount_said(v.tongue, one.sums), brief: short_amount(v.tongue, one.sums), shut: one.shut,
             more: if one.shut { 0 } else { one.came - cards.len() }, cards, opens: if one.shut { web.go(lay.to(leads_to(s, at, lay, by, one.key))) } else { web.nothing() },
             new: if one.shut { .None } else { s.new_in(at, lay, k, by, one.key, part.said(v.tongue, by, one.key), new, v) },
         })

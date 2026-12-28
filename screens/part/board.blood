@@ -7,7 +7,7 @@ namespace part
 pub enum Spread { Lanes, Week, Month, Agenda }
 pub struct Lane {
     /// The value that all in it have, as JSON. How many they are and what they come to is said of all of them, also of those that are not drawn.
-    pub key: str, pub count: u64 = 0, pub sum: str = "",
+    pub key: str, pub count: u64 = 0, pub sum: str = "", pub brief: str = "",
     /// The cards that are drawn, by their keys, and how many come with a press.
     pub cards: Vec<str> = [], pub more: u64 = 0,
     pub shut: bool = false, pub opens: web.Act = web.Act {},
@@ -32,7 +32,7 @@ const LANE: web.Look = web.look("lane", [
     .Stack(.None), .Shrink, .LowAtLeast(.Bar), .Holds, .Edge(.Right, .Line), .Is("shut", [.Pad(.S4, .None)]), .Is("off", [.Back(.Point)]), .Is("sheet", [.Edge(.Bottom, .Line), .Clips]), .Is("agenda", [.Edge(.Right, .None), .Edge(.Bottom, .Line), .Keep]),
 ])
 const LANE_HEAD: web.Look = web.look("lane-head", [.Stack(.None), .Pad(.S4, .S4), .Keep, .Is("sheet", [.Pad(.None, .S2)])])
-const LANE_NAME: web.Look = web.look("lane-name", [.Row(.S3), .Weight(.Strong), .High(.Button), .Shrink, .Is("today", [.Ink(.ActInk)]), .Is("other", [.Ink(.Faint), .Weight(.Plain)])])
+const LANE_NAME: web.Look = web.look("lane-name", [.Row(.S2), .Weight(.Strong), .High(.Button), .Shrink, .Is("today", [.Ink(.ActInk)]), .Is("other", [.Ink(.Faint), .Weight(.Plain)])])
 const LANE_NEW: web.Look = web.look("lane-new", [.Away, .Is("sheet", [.WhenNear])])
 const LANE_WORDS: web.Look = web.look("lane-words", [.Shrink, .OneLine])
 const CARDS: web.Look = web.look("cards", [.Stack(.S4), .Grow, .Scrolls, .Pad(.S2, .S4), .PadSide(.Bottom, .S6), .Is("sheet", [.Stack(.S1), .Pad(.None, .S2)]), .Is("week", [.Pad(.None, .S2)]), .Is("agenda", [.Keep, .Pad(.None, .Line), .PadSide(.Bottom, .S4)])])
@@ -47,15 +47,16 @@ const CARD_DOTS: web.Look = web.look("card-dots", [.Over(.Right), .High(.Hug), .
 const LANE_TOTAL: web.Look = web.look("lane-total", [.Row(.S2), .OnOneLine, .Type(.Small), .Hand, .Ink(.Soft), .Round(.Small), .Hover([.Back(.Point)]), .Is("name", [.Ink(.Ink)]), .Is("count", [.Ink(.Faint)])])
 
 /// The choice stays within reach even if the last choice was to show nothing.
-fn lane_total(mut v: web.View, of: Board, lane: Lane, totals: LaneTotals) {
+fn lane_total(mut v: web.View, of: Board, lane: Lane, totals: LaneTotals, compact: bool = false) {
+    let short = totals.sums && compact && !lane.brief.is_empty()
     let key = "totals ${lane.key}"
     let open = v.open == key
     v.el("div", AROUND, []) { v =>
-        v.el("button", LANE_TOTAL, [.Attr("type", "button"), .Attr("title", v.tongue.says(totals.hint)), .IsIf("name", totals.hidden), .IsIf("count", !totals.sums && !totals.hidden), .Aria("haspopup", "menu"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(key) })]) { v =>
+        v.el("button", LANE_TOTAL, [.Attr("type", "button"), .Attr("title", if short { "${lane.sum} · ${v.tongue.says(totals.hint)}" } else { v.tongue.says(totals.hint) }), if short { .Called(lane.sum.clone()) } else { .None }, .IsIf("name", totals.hidden), .IsIf("count", !totals.sums && !totals.hidden), .Aria("haspopup", "menu"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(key) })]) { v =>
             if totals.hidden { lane_named(mut v, of, lane) }
-            else if totals.sums { v.text(if lane.sum.is_empty() { "0" } else { lane.sum }) }
+            else if totals.sums { v.text(if short { lane.brief } else if lane.sum.is_empty() { "0" } else { lane.sum }) }
             else { v.el("span", FAINT, [.Attr("data-count", "${lane.count}")]) { v => v.say(t"${lane.count}") } }
-            sign(mut v, .Down)
+            if !compact { sign(mut v, .Down) }
         }
         if open { popup(mut v, totals.hint, "menu", web.shuts()) { v => items_of(mut v, totals.items, web.shuts()) } }
     }
@@ -73,11 +74,15 @@ fn lane_named(mut v: web.View, of: Board, lane: Lane) { if of.shape != .Lanes { 
 @inline
 pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Vec<Item>, card: (mut web.View, str, bool) -> ()) {
     let (at, near, menu) = (v.own("at", ""), v.own("near", ""), v.own("menu", ""))
+    let closed = of.lanes.filter({ lane => lane.shut }).len()
+    let room = list_wide(mut v, !of.open.is_empty())
+    let slim = !v.narrow && room < ((of.lanes.len() - closed) * 208 + closed * 60).to_i64()
+    let compact = !v.narrow && room < ((of.lanes.len() - closed) * 292 + closed * 60).to_i64()
     let (now, x, y) = of.stands_at(if (try at.now.split_once(" ")).ok() is .Some(two) { two.after.clone() } else { "" })
     let does: Vec<(str, Vec<Item>)> = []
     for id in [now.clone(), near.now.clone(), menu.now.clone(), if v.open.contains(" does ") { v.open.split(" ")[0].clone() } else { "" }] { if !id.is_empty() && !does.any({ it => it.0 == id }) { does.push((id.clone(), items(id))) } }
     let sets: Vec<web.Set> = [
-        .List(of.name.clone()), .Role("group"), .Label(of.label.clone()), .Tracks([if one.shut { .Px(60) } else { .Least(if of.shape == .Week { 116 } else if of.totals is .Some(t) && t.sums { 304 } else if v.narrow { 264 } else { 176 }) } for one in of.lanes]),
+        .List(of.name.clone()), .Role("group"), .Label(of.label.clone()), .Tracks([if one.shut { .Px(if slim { 30 } else { 60 }) } else { .Least(if of.shape == .Week { 116 } else if v.narrow { 304 } else { 208 }) } for one in of.lanes]),
         .Menu(menu.set(web.TYPED)), .Near(near.set(web.TYPED)), .Enter(at.set(web.TYPED)),
     ]
     for (key, to) in of.goes(x, y) { if !to.is_empty() {
@@ -91,8 +96,11 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
         let called = lane_called(v, of, lane)
         v.el("section", LANE, [.Key(lane.key.clone()), .IsIf("shut", lane.shut), .IsIf("sheet", sheet), .IsIf("agenda", of.shape == .Agenda), .IsIf("off", lane.is.contains("off") && of.shape != .Agenda), .Called(called.clone()), web.zone(of.name, lane.key)]) { v =>
             if lane.shut {
-                v.el("button", SHUT, [.Attr("type", "button"), .Press(lane.opens.clone())]) { v =>
-                    v.texts("span", LANE_WORDS, called)
+                v.el("button", SHUT, [.Attr("type", "button"), .Attr("title", called.clone()), .Press(lane.opens.clone())]) { v =>
+                    if slim && lane.key is "\"won\"" | "\"lost\"" {
+                        sign(mut v, if lane.key == "\"won\"" { .Done } else { .Close })
+                        v.texts("span", ONLY_SAID, called)
+                    } else { v.texts("span", LANE_WORDS, called) }
                     if !(of.totals is .Some(t) && t.hidden) { v.says("span", FAINT, t"${lane.count}") }
                 }
             } else {
@@ -101,7 +109,7 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
                         v.el("h2", LANE_WORDS, [if of.shape != .Lanes { .Called(called.clone()) } else { .Attr("title", called.clone()) }]) { v => if sheet || of.shape == .Week { v.text(day_short(v.tongue, lane.key, sheet)) } else if of.totals is .Some(t) && t.hidden { lane_total(mut v, of, lane, t) } else { lane_named(mut v, of, lane) } }
                         if lane.week > 0 { v.says("span", FAINT, t"w. ${lane.week}") }
                         if of.totals is .Some(t) && !t.sums { if !t.hidden { lane_total(mut v, of, lane, t) } } else if !sheet && (lane.count > 0 || of.shape == .Lanes) { v.el("span", FAINT, [.Attr("data-count", "${lane.count}")]) { v => v.say(t"${lane.count}") } }
-                        if of.totals is .Some(t) { if t.sums { lane_total(mut v, of, lane, t) } }
+                        if of.totals is .Some(t) { if t.sums { lane_total(mut v, of, lane, t, compact) } }
                         else if !lane.sum.is_empty() { v.el("div", FAINT, []) { v => v.text(lane.sum) } }
                         if lane.new is .Some(new) { v.el("div", LANE_NEW, [.IsIf("sheet", sheet)]) { v => actions(mut v, "new ${lane.key}", [new.clone()], true) } }
                     }

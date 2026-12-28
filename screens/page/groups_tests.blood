@@ -118,3 +118,14 @@ test "a choice keeps its place in the palette when the pie sorts by count and th
     assert pie[0].shown == "8, ${by.whole("900", "EUR")} + ${by.whole("2600", "SEK")}"
     assert bars[0].press.steps[0] is .Go(address) && address.contains("first") && !address.contains("SEK")
 }
+
+test "the length of each open stage is its sum even when two counts agree" {
+    let by = web.Tongue {}
+    let q = std.json.decode<Question>(r#"{"title":"Stage","looks":"bars","lying":true,"ask":{"kind":"deal","by":"stage","sum":["amount"],"where":{"field":"amount","has":"SEK"}}}"#)?
+    let result = std.json.decode<Groups>(r#"{"groups":[{"key":"first","count":15,"amount":{"SEK":8625000}},{"key":"second","count":15,"amount":{"SEK":9187500}}]}"#)?
+    let parts = pieces(by, q, result, .None, .None)
+    let bars = one_series(by, q, parts[0], .None)
+    assert bars[0].value == 8625000.0 && bars[1].value == 9187500.0
+    assert bars[0].count == "15" && bars[1].count == "15" && bars[0].shown == by.sum("8625000", "SEK")
+    assert bars[0].press.steps[0] is .Go(address) && address.contains("first") && address.split("SEK").len() == 2
+}

@@ -8,7 +8,7 @@ pub enum Plot {
     @std.Json(rename: "lines") Lines, @std.Json(rename: "pie") Pie,
 }
 pub struct Point {
-    pub colour: Option<u64> = .None, pub stage: Option<Stage> = .None, pub label: str, pub value: f64, pub shown: str, pub press: web.Act = web.Act {},
+    pub colour: Option<u64> = .None, pub stage: Option<Stage> = .None, pub count: str = "", pub label: str, pub value: f64, pub shown: str, pub press: web.Act = web.Act {},
     /// A short name under the mark, such as the first letter of a month.
     pub tick: str = "", pub short: str = "", pub partial: bool = false, pub remainder: bool = false, pub missing: bool = false, pub key: str = "",
 }
@@ -51,7 +51,7 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
         let pie = looks == .Pie && points.all({ p => p.value > 0.0 })
         let reads = !more.age.updating && !table.now && looks != .Number && at.now < targets.len()
         v.el("figcaption", CHART_HEAD, []) { v =>
-            let heading = if reads { targets[at.now].label.clone() } else { title.clone() }
+            let heading = if reads { targets[at.now].name_of() } else { title.clone() }
             v.el("span", CHART_TITLE, [.Attr("title", heading.clone())]) { v => v.text(heading) }
             if !more.unit.is_empty() && !reads { v.texts("span", QUIET, more.unit) }
             v.el("span", READOUT, [.IsIf("reading", reads && !more.compact)]) { v =>
@@ -121,6 +121,7 @@ priv fn number_plot(mut v: web.View, p: Point, late: bool, beside: bool) {
     }
 }
 
+fn Point.name_of(p: Point) -> str { if p.count.is_empty() { p.label.clone() } else { "${p.label} · ${p.count}" } }
 fn to_point(at: web.Own<u64>, i: u64) -> web.Act { at.set(i).and(web.focus("point ${at.slot} $i")) }
 
 /// One tab stop per chart. A tap opens the rows, a held finger reads the amount in place.
@@ -134,7 +135,7 @@ fn mark(p: Point, at: web.Own<u64>, i: u64, n: u64, visible: Vec<u64> = []) -> V
     }
     let press = if p.press.is_nothing() { at.set(i) } else { p.press.clone() }
     [
-        .Name("point ${at.slot} $i"), .Attr("data-key", "$i"), .Role("button"), .Called("${p.label} ${p.shown}"), .IsIf("link", !p.press.is_nothing()),
+        .Name("point ${at.slot} $i"), .Attr("data-key", "$i"), .Role("button"), .Called("${p.name_of()} ${p.shown}"), .IsIf("link", !p.press.is_nothing()),
         .Attr("tabindex", if i == chosen { "0" } else { "-1" }),
         .Near(at.set(i)), .Enter(at.set(i)), .Menu(at.set(i)), .Press(press.clone()), .Keys("Enter Space", press), .Keys("Escape", at.set(std.u64.MAX)),
         .Keys("ArrowLeft ArrowUp", to_point(at, left)), .Keys("ArrowRight ArrowDown", to_point(at, right)),
@@ -200,7 +201,7 @@ const PLOT_BODY: web.Look = web.look("plot-body", [.Grow, .Shrink, .Holds])
 const LAYER_NUMBERS: web.Look = web.look("layer-numbers", [.Over(.Top), .Above, .High(.Name), .Through])
 const LAYER_NUMBER: web.Look = web.look("layer-number", [.Over(.Left), .Square(.Sign), .Type(.Small), .Weight(.Strong), .Back(.Sheet), .Round(.Full), .Centered])
 const SCALE: web.Look = web.look("plot-scale", [.Stack(.None), .High(.Name), .Keep, .Along(.Between), .AtEnd, .Ink(.Faint), .Type(.Small)])
-fn short_sum(by: web.Tongue, n: f64) -> str {
+pub fn short_sum(by: web.Tongue, n: f64) -> str {
     let magnitude = std.num.max(n, -n)
     let (divisor, suffix): (f64, str) = if magnitude >= 1_000_000_000.0 { (1_000_000_000.0, " B") } else if magnitude >= 1_000_000.0 { (1_000_000.0, " M") } else if magnitude >= 1_000.0 { (1_000.0, " k") } else { (1.0, "") }
     let raw = std.text.fmt_f64_fixed(n / divisor, if magnitude / divisor >= 100.0 { 0 } else { 1 })
@@ -339,7 +340,7 @@ fn chart_table(mut v: web.View, title: str, points: Vec<Point>, at: web.Own<u64>
                                 if !on { v.says("span", QUIET, t"Hidden") }
                             }
                         } else {
-                            v.el(if p.press.is_nothing() { "span" } else { "button" }, SLICE, [.Press(p.press.clone()), .IsIf("link", !p.press.is_nothing())]) { v => v.text(p.label) }
+                            v.el(if p.press.is_nothing() { "span" } else { "button" }, SLICE, [.Press(p.press.clone()), .IsIf("link", !p.press.is_nothing())]) { v => v.text(p.name_of()) }
                         }
                     }
                     v.texts("td", LEGEND_VALUE, p.shown)
@@ -371,6 +372,7 @@ const CHART_SAMPLE: web.Look = web.look("chart-sample", [.Wide(.Beside), .AtMost
 const RANKS: web.Look = web.look("ranks", [.Stack(.S3)])
 const RANK: web.Look = web.look("rank", [.Stack(.S2), .Wide(.Whole), .Keep, .Pad(.S2, .None), .Round(.Small), .Is("link", [.Hand]), .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)])])
 const RANK_KEY: web.Look = web.look("rank-key", [.Row(.S3), .Along(.Between), .Type(.Small), .Wide(.Whole)])
+const RANK_LABEL: web.Look = web.look("rank-label", [.Row(.S3), .Shrink])
 const RANK_LINE: web.Look = web.look("rank-line", [.Wide(.Whole), .LowAtLeast(.Dot)])
 const PIE_LIST: web.Look = web.look("pie-list", [.Scrolls, .LowAtMost(.Name), .Print([.Flow])])
 
@@ -383,8 +385,11 @@ fn lying_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, scale: Scal
             let x = 100.0 - scale.y(p.value)
             v.el("button", RANK, mark(p, at, i, points.len())) { v =>
                 v.el("span", RANK_KEY, []) { v =>
-                    if p.stage is .Some(stage) { steps(mut v, p.label, stage.passed, stage.of, stage.how) }
-                    else { v.el("span", CHART_TITLE, [.Attr("title", p.label.clone())]) { v => v.text(p.label) } }
+                    v.el("span", RANK_LABEL, [.Attr("title", p.name_of())]) { v =>
+                        if p.stage is .Some(stage) { steps(mut v, p.label, stage.passed, stage.of, stage.how) }
+                        else { v.texts("span", CHART_TITLE, p.label) }
+                        if !p.count.is_empty() { v.texts("span", FAINT, p.count) }
+                    }
                     v.el("span", LEGEND_NAME, [.Attr("title", p.shown.clone())]) { v => v.text(if p.short.is_empty() { p.shown } else { p.short }) }
                 }
                 if p.remainder { return }
