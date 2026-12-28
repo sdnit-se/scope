@@ -156,9 +156,9 @@ fn Designs.saves(mut s: Designs, mut d: web.Data) {
 }
 
 const DESIGN_CARDS: web.Look = web.look("design-cards", [.Grow, .Scrolls, .Edge(.Top, .Line), .Back(.Well)])
-const DESIGN_CARDS_IN: web.Look = web.look("design-cards-in", [.Row(.S6), .Wrap, .Across(.Start), .Pad(.S6, .S6)])
-const DESIGN_CARD: web.Look = web.look("design-card", [.Stack(.S3), .Wide(.Menu), .Keep, .Narrow([.Wide(.Whole)])])
-const DESIGN_SEEN: web.Look = web.look("design-seen", [.High(.Name), .Clips, .Round(.Large), .Tail(.Right), .Rim, .Back(.Well), .Hover([.Float])])
+const DESIGN_CARDS_IN: web.Look = web.look("design-cards-in", [.Grid(.S6), .Across(.Start), .Pad(.S6, .S6)])
+const DESIGN_CARD: web.Look = web.look("design-card", [.Stack(.S3), .PadSide(.Bottom, .S6), .Shrink])
+const DESIGN_SEEN: web.Look = web.look("design-seen", [.High(.Settings), .Clips, .Round(.Large), .Tail(.Right), .Rim, .Back(.Well), .Hover([.Float])])
 const DESIGN_FOOT: web.Look = web.look("design-foot", [.Row(.S2)])
 const DESIGN_NAMES: web.Look = web.look("design-names", [.Grow, .Stack(.None)])
 
@@ -168,23 +168,31 @@ fn drawn_design(one: web.Record, kit: str) -> str { letter.Letter.read(true, one
 fn Designs.cards(s: Designs, mut v: web.View) {
     // The letters that still change with each design.
     let state = scope.Where { field: .Some("state"), equals: .Some(.Str { value: "draft" }) }
-    let (_, follows) = v.looks<scope.Total, FormCounts>("total", scope.Total { kind: "draft", by: .Some("design"), fits: .Some(state) })
-    v.el("div", DESIGN_CARDS, [.Key("cards")]) { v => v.el("div", DESIGN_CARDS_IN, []) { v =>
-        part.stands(mut v, s.designs.state(), s.designs.len(), t"There is no design yet. Make one, or write a letter and make a design of it.")
-        for i in 0..s.designs.len() {
+    let (counts, follows) = v.looks<scope.Total, FormCounts>("total", scope.Total { kind: "draft", by: .Some("design"), fits: .Some(state) })
+    v.el("div", DESIGN_CARDS, [.Key("cards")]) { v => v.el("div", DESIGN_CARDS_IN, [.Attr("style", "--tracks:repeat(auto-fill,minmax(min(100%,340px),1fr))")]) { v =>
+        let ready = !(counts && follows.is_none())
+        part.stands(mut v, if ready { s.designs.state() } else { .Waits }, s.designs.len(), t"There is no design yet. Make one, or write a letter and make a design of it.")
+        // Those that are used most come first, and among those that are used alike the order is that of their names.
+        let order: Vec<(u64, u64)> = []
+        if ready { for i in 0..s.designs.len() {
+            let id = s.designs.row(i).id.clone()
+            order.push((i, if follows is .Some(all) && all.groups.find_index({ g => g.key is .Some(k) && "${k.id}" == id }) is .Some(g) { all.groups[g].count } else { 0 }))
+        } }
+        order.sort_by { a, b => if a.1 != b.1 { b.1.cmp(a.1) } else { a.0.cmp(b.0) } }
+        for (i, count) in order {
             let one = s.designs.row(i)
-            let (id, name, count) = ("${one.id}", part.text_in(one, "name"), if follows is .Some(all) && all.groups.find_index({ g => g.key is .Some(k) && "${k.id}" == one.id }) is .Some(g) { all.groups[g].count } else { 0u64 })
+            let (id, name) = ("${one.id}", part.text_in(one, "name"))
             let to = web.to("designer", LetterAt { open: id.clone(), what: "design" })
-            v.el("article", DESIGN_CARD, [.Key(id.clone())]) { v =>
+            v.el("article", DESIGN_CARD, [.Key(id.clone()), .Called(name.clone())]) { v =>
                 if !s.kit.is_empty() { v.el("a", DESIGN_SEEN, [.To(to.clone()), .Called(name.clone())]) { v => sheet(mut v, drawn_design(one, s.kit), 640, t"How it looks") } }
                 v.el("div", DESIGN_FOOT, []) { v =>
                     v.el("div", DESIGN_NAMES, []) { v =>
                         v.el("h2", part.STRONG, []) { v => v.text(name) }
                         v.el("span", part.QUIET, []) { v => if count == 0 { v.say(t"No letter follows it") } else { v.say(t"$count [letter follows|letters follow] it") } }
                     }
-                    part.button(mut v, t"Write a letter in ${name}", web.say(DesignsSaid.Letter { design: id.clone() }), sign: .Note, alone: true)
+                    part.button(mut v, t"Write a letter", web.say(DesignsSaid.Letter { design: id.clone() }), sign: .Note)
                     part.menu(mut v, "design $id", t"More", [
-                        part.Item { words: t"Write a letter in it", act: web.say(DesignsSaid.Letter { design: id.clone() }), sign: .Note }, part.Item { words: t"Change the design", act: web.go(to), sign: .Right },
+                        part.Item { words: t"Change the design", act: web.go(to), sign: .Right },
                         part.Item { words: t"Make a copy", act: web.say(DesignsSaid.Copy { design: id.clone() }), sign: .Files },
                         part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "design", ids: [id.clone()] }), sign: .Trash, bad: true, apart: true },
                     ])

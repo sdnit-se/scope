@@ -1712,7 +1712,7 @@ const letter = async () => {
   await tells(page, 'designs and the brand', async () => {
     await page.goto(`${at}/designs`); const card = page.getByRole('article').filter({ hasText: 'Played' }).first(); await card.waitFor()
     await reads(page, 'the designs')
-    await card.getByRole('button', { name: 'Write a letter in Played' }).click(); is('a letter in a design opens to be written', await until(async () => /\/designer\/[-0-9a-f]{36}$/.test(page.url().split('?')[0]!) && (await page.getByRole('textbox', { name: 'Name' }).inputValue()) === 'New letter'))
+    await card.getByRole('button', { name: 'Write a letter' }).click(); is('a letter in a design opens to be written', await until(async () => /\/designer\/[-0-9a-f]{36}$/.test(page.url().split('?')[0]!) && (await page.getByRole('textbox', { name: 'Name' }).inputValue()) === 'New letter'))
     await page.goto(`${at}/designs?show=brand`); const why = page.getByRole('textbox', { name: 'Why somebody gets it' }), before = await why.inputValue(); await why.press('End'); await why.pressSequentially('!', { delay: 20 })
     is('the foot of a letter says what the brand says', await until(async () => (await paper().locator('body').innerText()).includes(`${before}!`))); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
     await reads(page, 'the brand')
