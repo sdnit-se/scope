@@ -79,7 +79,8 @@ fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
     if k.name == "person" && s.has_come(r.id) { in_the_pool(mut v, r) }
     // What there is nothing of is no empty box, but a press that makes the first.
     let job = s.applicants(k).is_some() && s.gone.at(r.id).is_none()
-    let lacks = [side.clone() for side in s.sides if !(job && side.name == "applications") && side.rows.len() == 0 && side.rows.state() is .Here && !joins_here(v, side).is_empty()]
+    let lacks = [side.clone() for side in s.sides if !(job && side.name == "applications") && side.rows.len() == 0 && side.rows.state() is .Here &&
+        (v.first.hiring || !(side.kind is "opening" | "application")) && (v.first.consulting || side.kind != "assignment") && !joins_here(v, side).is_empty()]
     if !lacks.is_empty() { v.el("section", SECTION, [.Key("add")]) { v =>
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"Add") } }
         v.el("div", PILLS, []) { v => for side in lacks { part.actions(mut v, "add ${side.name}", [part.Item { words: if side.kind != k.name && side.other.is_empty() && v.kind(side.kind) is .Some(it) { web.Words { key: part.one_called(it) } } else { web.Words { key: side.words.clone() } }, sign: .New, ..it.clone() } for it in joins_here(v, side)]) } }
@@ -209,7 +210,9 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
     if !s.has_come(w.id) { part.empty(mut v, t"Fetching ..."); return }
     v.el("section", SECTION, [.Key("details"), .Label(t"Details")]) { v =>
         let all = v.own("all", false)
-        let groups = sheet.groups(usual_fields(k), s.lists(k))
+        let usual = usual_fields(k)
+        if k.name == "company" && !v.first.groups() { usual.retain({ name => name != "customer" }) }
+        let groups = sheet.groups(usual, s.lists(k))
         let above = [name.clone() for name in under_name(k) if part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
         // Nor what has a place of its own on the record: the same value twice would open and shut at once.
         if k.name == "application" { if r.field("person") == "null" { above.push("person") }; if r.field("keeping") == "\"check\"" { above.push("closed_on") } }
