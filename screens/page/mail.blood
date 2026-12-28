@@ -38,7 +38,7 @@ fn KeepMail.switched(choice: KeepMail, key: scope.Id, was: bool) -> KeepMail {
 @derive(std.Json)
 struct PersonalLetter {
     text: str = "", plain: bool = false, from: Option<str> = .None, to: Option<str> = .None,
-    answers: Option<scope.Id> = .None, original: str = "",
+    asks: bool = false, answers: Option<scope.Id> = .None, original: str = "",
     subject: str = "", copies: Vec<str> = [], show_copies: bool = false,
     @std.Json(omit_empty) files: Vec<scope.Id> = [],
     intended: Option<Vec<scope.mail.Addressee>> = .None,
@@ -234,7 +234,7 @@ fn likely(mut v: web.View, people: Vec<scope.mail.Person>, edit: web.Act) {
         for i in 0..std.num.min(people.len(), if v.narrow { 1 } else { 2 }) {
             let who = people[i]
             let name = if who.name.is_empty() { who.address.clone() } else { who.name.clone() }
-            v.el("button", LIKELY, [.Attr("type", "button"), .Attr("title", who.address.clone()), .Press(edit.with(who.address))]) { v =>
+            v.el("button", LIKELY, [.Attr("type", "button"), .Attr("title", who.address.clone()), .Press(edit.with(who.address).and(web.focus("Subject")))]) { v =>
                 part.contact(mut v, name, named: false)
                 v.el("span", CHIP_NAME, []) { v => v.text(name) }
                 part.sign(mut v, .New)
@@ -428,7 +428,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
     let from = web.or_empty(letter.now.from)
     let cc = std.text.join(letter.now.copies, ", ")
     let draft = scope.mail.Draft {
-        about: id, answers: letter.now.answers, from: if from.is_empty() { .None } else { .Some(from.clone()) },
+        about: id, answers: letter.now.answers, asks: letter.now.asks, from: if from.is_empty() { .None } else { .Some(from.clone()) },
         to: addresses_in(to), cc: addresses_in(cc), subject: std.text.join(letter.now.subject.split_whitespace(), " "), text: body.clone(),
     }
     let sender = box.senders.find({ it => it.address == from })
@@ -467,7 +467,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
     let warn = if same && mail.shown.now is .Some(review) {
         !mail.repeat.is_empty() || !changed.is_empty() || !outside.is_empty() || !letter.sorry.is_empty() || !review.just_sent.is_empty() || !review.no_mailings.is_empty()
             || !review.mail.answered.is_empty() || review.signed is "unread" | "unreadable" | "no_picture"
-            || draft.answers.is_some() && !(review.answers is .Some(previous) && previous.known && previous.subject == letter.now.original)
+            || draft.asks || draft.answers.is_some() && !(review.answers is .Some(previous) && previous.known && previous.subject == letter.now.original)
             || review.mail.draft != draft || review.mail.from != from || review.mail.reply_to != replies
             || web.or_empty(review.below) != below || (review.mail.measuring == "counts") != !below.is_empty()
             || !(signature is .Some(shown) && shown.stamp == review.mail.signature)
@@ -515,6 +515,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
             part.button(mut v, t"New mail", letter.set(PersonalLetter { answers: .None, original: "", ..letter.now.clone() }), kind: .Bare)
         }
     }
+    let addressed = named && !begun && !to.is_empty() && v.is_new("to $whom")
     let show = letter.now.show_copies || !cc.is_empty()
     let copies = letter.set(PersonalLetter { show_copies: true, ..letter.now.clone() })
     v.el("div", web.PLAIN, []) { v =>
@@ -524,10 +525,10 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
             let choices = [part.Item { words: t"${s.address}", act: letter.set(PersonalLetter { from: .Some(s.address.clone()), ..letter.now.clone() }), marks: .One, on: from == s.address } for s in box.senders]
             part.menu(mut v, "sender", t"From", choices, .Down)
         } }
-        let edit = letter.set(PersonalLetter { to: .Some(web.TYPED), intended: .None, follows: false, ..letter.now.clone() })
+        let edit = letter.set(PersonalLetter { asks: false, to: .Some(web.TYPED), intended: .None, follows: false, ..letter.now.clone() })
         envelope_field(mut v, t"To", to, edit, people, if show { web.nothing() } else { copies.and(web.focus("Copies to")) }, !named, replying && to.is_empty())
-        if show { envelope_field(mut v, t"Copies to", cc, letter.set(PersonalLetter { copies: [web.TYPED], copied: .None, show_copies: true, ..letter.now.clone() }), people) }
-        envelope_field(mut v, t"Subject", letter.now.subject, letter.set(PersonalLetter { subject: web.TYPED, ..letter.now.clone() }))
+        if show { envelope_field(mut v, t"Copies to", cc, letter.set(PersonalLetter { asks: false, copies: [web.TYPED], copied: .None, show_copies: true, ..letter.now.clone() }), people) }
+        envelope_field(mut v, t"Subject", letter.now.subject, letter.set(PersonalLetter { subject: web.TYPED, ..letter.now.clone() }), [], web.nothing(), false, addressed)
     }
     if !body.is_empty() && !draft.to.is_empty() && draft.subject.trim().is_empty() { part.sorry(mut v, t"Write a subject.".key) }
     if same && mail.shown.now is .Some(review) {
@@ -563,9 +564,11 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
     part.bar(mut v) { v =>
         if v.may_send() { part.button(mut v, t"Send", send, kind: .Main, off: send.is_nothing()) }
         v.leaf("span", part.GAP, [])
+        saved_mail_text(mut v, letter)
         if v.letters.contains("mail.log") { part.button(mut v, t"Log mail", web.go(log), kind: .Bare) }
     }
     if same && mail.shown.now is .Some(review) {
+        ask_to_count(mut v, letter, review)
         if missing {
             part.sorry(mut v, t"A record you chose is no longer available.".key)
             part.button(mut v, t"Use suggested records", letter.set(PersonalLetter { keeping: KeepMail {}, ..letter.now.clone() }).and(one(.Mail(.Keep(KeepMail {})))))
