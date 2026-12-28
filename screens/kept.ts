@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Types as fast as a browser takes it while the program under the page falls, is exchanged for another, or goes with the page, and says how many letters were lost: `./start company -- screens/kept.ts`,
+// Types as fast as a browser takes it while the program under the page falls, is exchanged for another, or goes with the page, and says how many letters were lost: `screens/play --kept`,
 // or some of it by name, such as `falls`. `BROWSER=webkit@1.60.0` before it is Safari 26.4 and `firefox` the newest Firefox. Nobody who writes may lose one letter to what we do.
 import { at, colleague, ends_by, engine, starts, type How, type Page } from './stage.ts'
 
@@ -39,6 +39,7 @@ const PLACES: Place[] = [
   { name: 'a small form', opens: async (page) => { await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'New company' }).first().click(); await text(page, 'New company').fill('') } },
 ]
 const stands = (page: Page) => page.evaluate(() => { const now = document.activeElement as HTMLInputElement; return now.isContentEditable ? [...now.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n') : now.value ?? '' })
+const exchanges = new WeakMap<Page, () => void>()
 const opened = async (place: Place, how: How = {}) => {
   const mine = await colleague(browser, { width: 1440, ...how }), page = await mine.newPage()
   page.setDefaultTimeout(60_000)
@@ -48,7 +49,7 @@ const opened = async (place: Place, how: How = {}) => {
   // Whoever writes the screens hears of a new program, which then takes the place of this one.
   let exchange = () => {}
   const waits = new Promise<void>((done) => { exchange = done })
-  mine.on('exchange' as never, exchange as never)
+  exchanges.set(page, exchange)
   await page.route('**/changed', async (route) => { await waits; await route.fulfill({ contentType: 'text/event-stream', body: 'retry: 100000\ndata: program\n\n' }).catch(() => {}) })
   if (place.at) {
     await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'note', id: there, make: true, set: { body: 'x' } }] } }] } })
@@ -98,7 +99,7 @@ each('twice at the same letter', async (page, place) => {
   await judge(page, `twice at the same letter, ${place.name}`, LETTERS, await stands(page))
 })
 each('exchanged for a new program', async (page, place) => {
-  await types(page, async () => { page.context().emit('exchange' as never) }); await page.waitForFunction(() => (globalThis as any).ruin.renewed, undefined, { timeout: 30_000 }); await settled(page)
+  await types(page, async () => { exchanges.get(page)!() }); await page.waitForFunction(() => (globalThis as any).ruin.renewed, undefined, { timeout: 30_000 }); await settled(page)
   await judge(page, `exchanged for a new program, ${place.name}`, LETTERS, await stands(page))
 }, PLACES.filter((one) => !one.at))
 each('released while the line is cut', async (page, place) => {

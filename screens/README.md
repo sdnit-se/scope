@@ -87,6 +87,7 @@ And now and then:
 | `./start company -- bun screens/files.ts` | files that are looked at where they lie: a table, a workbook, a Word document, and what is too large |
 | `./start company -- bun screens/bar-lists.ts` | presses each bar of some 2,500 charts, and counts whether the list behind it has as many |
 | `screens/play --built` | the same with the release already in `screens/dist`. Give the names of parts to play those alone, as in `screens/play --built record halves` |
+| `screens/play --kept` | how many letters are lost while the program falls, is exchanged, stops or goes with the page. `BROWSER` says in which browser, and a name such as `falls` which part |
 | `screens/play --heads` | the heads of fifty pages at 950 pixels, one below the other in `.look/HEADS-950.png`. Use `screens/play --built --heads` to reuse the release. |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
 | `./start company -- screens/writing.ts` | writes as people do, with a word that is composed, what is copied and a colleague who changes something meanwhile, in the engine that `BROWSER` says |
