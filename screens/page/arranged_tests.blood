@@ -132,10 +132,10 @@ test "a page that nobody has arranged is today's own, and its fields are written
 
 const PAGE_ID: str = "00000000-0000-4000-8000-0000000000f1"
 /// A customer as somebody sees it who may arrange pages, with what the page of all companies is now.
-fn a_page(laid: str, more: str = "?full=yes&view=all", may: str = "\"see\",\"make\",\"change\",\"trash\"") -> web.Trial {
+fn a_page(laid: str, more: str = "?full=yes&view=all", may: str = "\"see\",\"make\",\"change\",\"trash\"", charts: str = "") -> web.Trial {
     let p = a_record("/customers/$B$more", nothing_told(), [
         ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":null,\"email\":null},{\"id\":\"$P2\",\"name\":\"Bo Alm\",\"title\":null,\"phone\":null,\"email\":null},{\"id\":\"$T1\",\"name\":\"Eva Ros\",\"title\":null,\"phone\":null,\"email\":null}]"),
-        ("deal", "[{\"id\":\"$T2\",\"name\":\"Cameras\",\"amount\":null}]"), ("page", if laid.is_empty() { "[]" } else { "[{\"id\":\"$PAGE_ID\",\"layout\":$laid}]" }), ("page may", may.clone()),
+        ("deal", "[{\"id\":\"$T2\",\"name\":\"Cameras\",\"amount\":null}]"), ("page", if laid.is_empty() { "[]" } else { "[{\"id\":\"$PAGE_ID\",\"layout\":$laid}]" }), ("page may", may.clone()), (if charts.is_empty() { "no charts" } else { "dashboard" }, charts.clone()),
     ])
     p.settles()
     p
@@ -263,4 +263,32 @@ test "Escape is out of a text with what was written in it, and only then out of 
     p.press("More")
     p.press("Go on arranging this page")
     assert p.holds("Text") == "Ring first"
+}
+
+test "a field that stands by itself goes into a group, and a chart from an old page of figures is added" {
+    let charts = "[{\"id\":\"$P1\",\"name\":\"Sales\",\"layout\":{\"tabs\":[{\"title\":\"All\",\"blocks\":[{\"type\":\"chart\",\"title\":\"Per stage\",\"looks\":\"bars\",\"ask\":{\"kind\":\"deal\",\"by\":\"stage\"}}]}]}}]"
+    let p = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"f\",\"type\":\"fields\",\"groups\":[{\"title\":\"Avtal\",\"fields\":[\"domain\"]}]},{\"id\":\"c\",\"type\":\"field\",\"field\":\"city\"}]}]}", "?full=yes&view=all", "\"see\",\"make\",\"change\",\"trash\"", charts)
+    begins_page(mut p)
+    p.drops("Move City", "{\"zone\":\"f 0\",\"before\":\"domain\"}")
+    // Where it stood by itself no other can go, so that one goes to the group.
+    p.drops("Move Domain name", "{\"zone\":\"c\",\"before\":\"\"}")
+    p.press("Add block")
+    p.settles()
+    p.press("Chart: Per stage Sales")
+    assert p.shows("A chart, as it stands in Figures")
+    p.press("Give it to everybody")
+    let sent = p.sent[p.sent.len() - 1].clone()
+    assert sent.contains("\"fields\":[\"city\",\"domain\"]") && !sent.contains("\"field\":\"city\"") && sent.contains("\"type\":\"chart\"")
+}
+
+test "what somebody does while it is being given is kept, and is still theirs alone" {
+    let p = a_page("")
+    begins_page(mut p)
+    lets_go(mut p, "Deals", "people")
+    p.press("Give it to everybody")
+    p.press("Take People off the page")
+    p.settles()
+    assert p.shows("Only you see it like this") && in_order(p, ["Deals", "People is off the page.", "Details"]) && written_pages(p) == 1
+    p.press("Give it to everybody")
+    assert written_pages(p) == 2
 }

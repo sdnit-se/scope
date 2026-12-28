@@ -8,6 +8,8 @@ pub struct Arranging {
     pub on: bool = false, pub steps: Vec<std.json.Value> = [],
     /// What everybody had when it was begun, and the record that is changed or made when it is given.
     pub saw: std.json.Value = .Null, pub given: Option<scope.Id> = .None,
+    /// What was given, since somebody can go on while it is on its way.
+    pub sent: std.json.Value = .Null,
     /// What was taken away last, and what it stood before.
     pub gone: Option<Gone> = .None,
 }
@@ -51,7 +53,12 @@ fn Open.arranges_on(mut s: Open, kind: str, mut d: web.Data) {
         // It is on its way while it is among what waits, taken once it is done there, and refused when it is there no more. One that was refused stays as it is arranged, and can be given again.
         let its = [p.done for p in d.pending if p.id == "$id"]
         if its.contains(0) { return }
-        if its.is_empty() { s.arranging.given = .None } else { s.arranging = Arranging {} }
+        s.arranging.given = .None
+        if !its.is_empty() {
+            let last = s.arranging.steps[s.arranging.steps.len() - 1].clone()
+            // Whatever was done since is still only theirs who did it, and goes on from what everybody has now.
+            if last.encode() == s.arranging.sent.encode() { s.arranging = Arranging {} } else { s.arranging.saw = s.arranging.sent.clone(); s.arranging.steps = [s.arranging.sent.clone(), last] }
+        }
     } else if there.encode() == s.arranging.steps[s.arranging.steps.len() - 1].encode() && there.encode() != s.arranging.saw.encode() {
         // It was taken while this window was away.
         s.arranging = Arranging {}
@@ -84,6 +91,7 @@ fn Open.arrange(mut s: Open, kind: str, what: Arranges, mut d: web.Data) {
             let (now, was, usual) = (filled.layout(), s.everybodys(), usual_page(k, kinds))
             if now.encode() != s.layout().encode() { s.arranging.steps.push(now.clone()) }
             let says = t"Everybody sees it like this now."
+            s.arranging.sent = now.clone()
             if s.laid.len() > 0 {
                 let id = s.laid.row(0).id
                 // One that is as nobody has arranged it needs no record, in today's Scope either.
@@ -115,7 +123,11 @@ fn Open.arrange(mut s: Open, kind: str, what: Arranges, mut d: web.Data) {
                     let .Some(to) = (try std.json.decode<web.Dropped>(drop)).ok() else { return }
                     // Before it is written down a group has no key, and then it is the first.
                     sheet.has_groups(usual, every, lists)
-                    sheet.puts_field(name, if to.zone.is_empty() { sheet.groups(usual, lists)[0].key.clone() } else { to.zone.clone() }, to.before)
+                    // A field that today's page has by itself is no group that another can go to.
+                    let zone = to.zone.clone()
+                    if zone == sheet.alone(name) && !zone.is_empty() { return }
+                    if !zone.contains(" ") { for g in sheet.groups(usual, lists) { if !zone.contains(" ") && g.key.contains(" ") { zone = g.key.clone() } } }
+                    sheet.puts_field(name, zone, to.before)
                 },
                 .Fold { name, words } => { gone = .Some(Gone { words: words.clone(), before: DETAILS, how: .Folded }); sheet.has_groups(usual, every, lists); sheet.folds([name.clone()]) },
                 .Unfold { name, key } => { sheet.has_groups(usual, every, lists); sheet.puts_field(name, if key.is_empty() { sheet.groups(usual, lists)[0].key.clone() } else { key.clone() }, "") },
@@ -245,7 +257,7 @@ fn fields_arranged(mut v: web.View, groups: Vec<FieldsOf>, k: scope.Kind, r: web
         let n = [g.key.clone() for g in groups if g.key.contains(" ") || g.key.is_empty()].len()
         v.el("div", web.PLAIN, [.List("fields")]) { v => v.el("div", web.PLAIN, [.List("groups")]) { v => for g in groups {
             let whole = g.key.contains(" ") || g.key.is_empty()
-            v.el("div", web.PLAIN, [.Key("group ${g.key}"), .Rides { list: "groups", key: g.key.clone() }, if whole { web.zone("fields", g.key) } else { .None }]) { v =>
+            v.el("div", web.PLAIN, [.Key("group ${g.key}"), .Rides { list: "groups", key: g.key.clone() }, web.zone("fields", g.key)]) { v =>
                 if whole && (n > 1 || !g.title.is_empty()) { group_head(mut v, g, n) }
                 for name in g.fields { for f in all { if f.name == as_said(name, k) {
                     let words = v.tongue.word(f.words)
@@ -281,7 +293,7 @@ fn blocks_to_add(mut v: web.View, s: Open, order: Vec<str>) -> Vec<part.Item> {
     out.push(part.Item { words: t"Group of fields", act: arranges(.NewGroup).and(web.shuts()), sign: .Columns })
     out.push(part.Item { words: t"Text", act: adds_own("text", "", "", ""), sign: .Words })
     if v.kind("dashboard").is_some() { if v.looks<scope.Find, Charted>("find", scope.Find { kind: "dashboard", fields: .Some(["name", "layout"]), order: .Some(["name"]), limit: .Some(100) }).1 is .Some(found) {
-        for one in found.rows { if one.read() is .Some(l) { for i in 0..l.tabs.len() { for p in l.blocks(i) ?? [] { if p.text("type") == "chart" { let title = p.title.clone(); out.push(part.Item { words: t"Chart: $title", act: arranges(.Own { block: as_value(p.whole) }).and(web.shuts()), sign: .Figures, more: web.or_empty(one.name) }) } } } } }
+        for one in found.rows { if one.read() is .Some(l) { for i in 0..l.tabs.len() { for p in l.blocks(i) ?? [] { if p.text("type") == "chart" { let (title, its) = (p.title.clone(), p.clone()); its.set("id", p.id.clone()); out.push(part.Item { words: t"Chart: $title", act: arranges(.Own { block: as_value(its.whole) }).and(web.shuts()), sign: .Figures, more: web.or_empty(one.name) }) } } } } }
     } }
     if v.kind("view").is_some() { if v.looks<scope.Find, Available>("find", scope.Find { kind: "view", fields: .Some(["name", "kind", "owner"]), fits: .Some(scope.Where { field: .Some("owner"), empty: .Some(true) }), order: .Some(["name"]), limit: .Some(500) }).1 is .Some(found) {
         for one in found.rows { if v.kind(one.kind) is .Some(k) { let (name, words) = (web.or_empty(one.name), v.tongue.word(k.words)); out.push(part.Item { words: t"List: $name", act: adds_own("table", name, "${one.id}", ""), sign: .List, more: words }) } }
