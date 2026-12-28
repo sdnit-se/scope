@@ -6,6 +6,7 @@ namespace part
 pub struct Question {
     pub title: str = "", pub looks: Plot = .Bars, pub ask: scope.Total,
     pub share: Option<scope.Where> = .None,
+    pub fixed_period: bool = false,
     pub axes: Option<str> = .None, pub least: std.json.Value = .Null, pub most: std.json.Value = .Null,
     pub order: std.json.Value = .Null, pub then_order: std.json.Value = .Null,
     pub lying: bool = false, pub stacked: bool = false, pub whole: bool = false,
@@ -30,19 +31,19 @@ pub fn path_in(kinds: Vec<scope.Kind>, kind: str, name: str) -> Option<scope.Fie
     }
     last
 }
-fn visible_filter(v: web.View, kind: str, rule: scope.Where) -> bool {
-    if rule.field is .Some(name) && path(v, kind, name).is_none() { return false }
+fn visible_filter(kinds: Vec<scope.Kind>, kind: str, rule: scope.Where) -> bool {
+    if rule.field is .Some(name) && path_in(kinds, kind, name).is_none() { return false }
     for together in [rule.all.clone(), rule.any.clone(), rule.none.clone()] {
-        if together is .Some(all) && !all.all({ one => visible_filter(v, kind, one) }) { return false }
+        if together is .Some(all) && !all.all({ one => visible_filter(kinds, kind, one) }) { return false }
     }
     true
 }
-fn visible_question(v: web.View, ask: scope.Total) -> bool {
-    if v.kind(ask.kind).is_none() { return false }
-    for one in [ask.by.clone(), ask.then.clone()] { if one is .Some(name) && path(v, ask.kind, name).is_none() { return false } }
-    if ask.sum is .Some(names) { for name in names { if path(v, ask.kind, name).is_none() { return false } } }
-    if ask.figures is .Some(all) { for one in all { if path(v, ask.kind, one.field).is_none() { return false } } }
-    if ask.fits is .Some(w) { return visible_filter(v, ask.kind, w) }
+fn visible_question(kinds: Vec<scope.Kind>, ask: scope.Total) -> bool {
+    if !kinds.any({ k => k.name == ask.kind }) { return false }
+    for one in [ask.by.clone(), ask.then.clone()] { if one is .Some(name) && path_in(kinds, ask.kind, name).is_none() { return false } }
+    if ask.sum is .Some(names) { for name in names { if path_in(kinds, ask.kind, name).is_none() { return false } } }
+    if ask.figures is .Some(all) { for one in all { if path_in(kinds, ask.kind, one.field).is_none() { return false } } }
+    if ask.fits is .Some(w) { return visible_filter(kinds, ask.kind, w) }
     true
 }
 
@@ -322,9 +323,9 @@ fn answer_of(mut v: web.View, ask: scope.Total, mut age: web.Age) -> Option<Grou
         .Here(groups) => .Some(in_per_cent(v, ask, groups.clone())),
     }
 }
-pub fn Question.available(q: Question, v: web.View) -> bool {
-    if q.share is .Some(rule) && !visible_filter(v, q.ask.kind, rule) { return false }
-    visible_question(v, q.total())
+pub fn Question.available(q: Question, kinds: Vec<scope.Kind>) -> bool {
+    if q.share is .Some(rule) && !visible_filter(kinds, q.ask.kind, rule) { return false }
+    visible_question(kinds, q.total())
 }
 pub fn Question.valid_scale(q: Question) -> bool {
     if q.looks is .Pie | .Number { return true }
@@ -347,7 +348,7 @@ fn Question.axes_for(q: Question, v: web.View, first: Option<scope.Field>) -> Ax
 
 pub fn question(mut v: web.View, q: Question) {
     let ask = q.total()
-    if !q.available(v) {
+    if !q.available(v.kinds) {
         empty(mut v, t"This chart is not available.")
         return
     }

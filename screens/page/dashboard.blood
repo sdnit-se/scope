@@ -20,7 +20,8 @@ const CONTENTS: web.Look = web.look("dash-contents", [.Stack(.S4), .Keep, .PadSi
 
 fn Figures.draw(s: Figures, at: FiguresAt, mut v: web.View) {
     let may: Vec<str> = if v.kind("dashboard") is .Some(k) { k.may.clone() } else { [] }
-    let changes = may.contains("change")
+    let first = s.starter(at, v.kinds, v.tongue)
+    let changes = may.contains(if first.is_some() { "make" } else { "change" })
     if !at.open.is_empty() && s.pages.state() is .Here && s.which(at).is_none() { v.el("section", part.PANE, [.Label(t"Dashboards")]) { v => part.gone(mut v, "/figures") }; return }
     v.el("section", DASH, [.Label(t"Dashboards")]) { v =>
         let menu = v.own("form ${at.open}", "")
@@ -42,7 +43,8 @@ fn Figures.draw(s: Figures, at: FiguresAt, mut v: web.View) {
                 }
             }
         }
-        let name = if s.which(at) is .Some(item) { web.or_empty(item.name) } else { v.tongue.says(t"Dashboards") }
+        if first.is_some() { next.push(part.Item { words: t"My figures", act: web.go("/figures"), sign: .Figures, marks: .One, on: true }) }
+        let name = if s.which(at) is .Some(item) { web.or_empty(item.name) } else if first.is_some() { v.tongue.says(t"My figures") } else { v.tongue.says(t"Dashboards") }
         v.el("header", part.INNER_TOP, []) { v =>
             if !next.is_empty() { v.el("div", web.PLAIN, [.Attr("data-screen", "")]) { v => part.menu(mut v, "dashboards", t"Dashboards", next, .Figures) } }
             v.el("h1", DASH_NAME, []) { v => v.text(name) }
@@ -52,26 +54,28 @@ fn Figures.draw(s: Figures, at: FiguresAt, mut v: web.View) {
                 part.button(mut v, t"Next dashboard", next[(i + 1) % n].act.clone(), sign: .Right, kind: .Bare, alone: true)
             }
             if may.contains("make") && next.is_empty() { part.button(mut v, t"New dashboard", menu.set("make"), kind: .Main, sign: .New, alone: v.narrow) }
-            if s.which(at).is_some() && changes {
+            if (first.is_some() || s.which(at).is_some()) && changes {
                 let items: Vec<part.Item> = [part.Item { words: t"Rename dashboard", act: menu.set("rename") }, part.Item { words: t"Add tab", sign: .New, act: menu.set("tab") }]
                 if may.contains("make") {
                     items.push(part.Item { words: t"Duplicate dashboard", act: menu.set("copy") })
                     items.push(part.Item { words: t"New dashboard", sign: .New, act: menu.set("make") })
                 }
-                if may.contains("trash") { items.push(part.Item { words: t"Move to trash", sign: .Trash, bad: true, apart: true, act: web.say(FiguresSaid.Trash { id: at.open.clone() }) }) }
+                if first.is_none() && may.contains("trash") { items.push(part.Item { words: t"Move to trash", sign: .Trash, bad: true, apart: true, act: web.say(FiguresSaid.Trash { id: at.open.clone() }) }) }
                 v.el("div", web.PLAIN, [.Attr("data-screen", "")]) { v => part.menu(mut v, "organise", t"Dashboard settings", items) }
             }
         }
         if menu.now == "make" { named(mut v, "new dashboard", t"New dashboard", "", web.say(FiguresSaid.Make { name: web.TYPED }), menu.set("")) }
-        part.stands(mut v, s.pages.state(), s.pages.len(), if v.first.no_customers { t"A dashboard shows your figures in charts and tables." } else { t"No dashboards" })
-        let .Some(here) = s.which(at) else { if !next.is_empty() { part.empty(mut v, t"Dashboard not found") }; return }
-        let .Some(l) = here.read() else { part.empty(mut v, t"The dashboard could not be read."); return }
-        let current = FiguresAt { open: "${here.id}", ..at.clone() }
-        v.el("div", CONTENTS, [.Key(current.open.clone())]) { v =>
-            if may.contains("make") && menu.now == "copy" { named(mut v, "copy ${here.id}", t"Duplicate dashboard", v.tongue.says(t"Copy of $name"), web.say(FiguresSaid.Copy { id: at.open.clone(), name: web.TYPED }), menu.set("")) }
-            if changes && menu.now == "rename" { named(mut v, "rename ${here.id}", t"Rename dashboard", name, web.say(FiguresSaid.Rename { id: at.open.clone(), name: web.TYPED }), menu.set("")) }
-            if changes && menu.now == "tab" { named(mut v, "tab ${here.id}", t"Add tab", "", web.say(FiguresSaid.AddTab { name: web.TYPED }), menu.set("")) }
-            l.draw(current, changes, here.layout, mut v)
+        if first.is_none() { part.stands(mut v, s.pages.state(), s.pages.len(), if v.first.no_customers { t"A dashboard shows your figures in charts and tables." } else { t"No dashboards" }) }
+        let (l, layout) = if first is .Some(starter) { (starter.clone(), starter.layout()) }
+        else if s.which(at) is .Some(here) {
+            let .Some(saved) = here.read() else { part.empty(mut v, t"The dashboard could not be read."); return }
+            (saved, here.layout.clone())
+        } else { if !next.is_empty() { part.empty(mut v, t"Dashboard not found") }; return }
+        v.el("div", CONTENTS, [.Key(at.open.clone())]) { v =>
+            if may.contains("make") && menu.now == "copy" { named(mut v, "copy ${at.open}", t"Duplicate dashboard", v.tongue.says(t"Copy of $name"), web.say(FiguresSaid.Copy { id: at.open.clone(), name: web.TYPED }), menu.set("")) }
+            if changes && menu.now == "rename" { named(mut v, "rename ${at.open}", t"Rename dashboard", name, web.say(FiguresSaid.Rename { id: at.open.clone(), name: web.TYPED }), menu.set("")) }
+            if changes && menu.now == "tab" { named(mut v, "tab ${at.open}", t"Add tab", "", web.say(FiguresSaid.AddTab { name: web.TYPED }), menu.set("")) }
+            l.draw(at, changes, layout, mut v)
         }
     }
 }
