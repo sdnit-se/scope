@@ -1,0 +1,215 @@
+/// Taking back what was kept by itself: one conversation, or all that somebody gave. It waits a moment for Undo, what is on legal hold stays, and what others gave as well stays theirs.
+namespace scope.mail
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct RemoveAuto {
+    /// With a note, make its whole conversation private. Otherwise take back
+    /// your own contributions, leaving everybody else's and all manual mail.
+    pub note: Option<scope.Id> = .None,
+    pub all: bool = false,
+    /// Only for a colleague who left or whose connection ended.
+    pub member: Option<scope.Id> = .None,
+}
+
+@derive(Copy, std.Json, scope.Ts)
+pub struct Removal {
+    /// The returned ticket or the unique call id of the removal, for Undo.
+    pub ticket: scope.Id,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Removing {
+    pub ticket: scope.Id, pub held: u64,
+    @std.Json(omit_empty) pub finishing: Option<str> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct TakingBack { pub member: scope.Id, pub note: Option<scope.Id>, pub ticket: scope.Id, pub keys: Vec<str> = [] }
+
+@derive(Copy, std.Json, scope.Row)
+priv struct HeldMail { count: u64 }
+
+/// Take the transitive closure. A reply can name just its immediate parent.
+/// Keep the decision independent of the selected note during Undo and batching.
+priv fn conversation(note: scope.Id, roots: Vec<str>) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let keys = roots.clone()
+    loop {
+        keys = related_keys(keys)?
+        let more = [key.clone() for key in linked_mail(note, keys)? if !keys.contains(key)]
+        if more.is_empty() { return keys }
+        keys.append_move(more)
+    }
+}
+
+priv fn related_keys(keys: Vec<str>) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
+    let found: Vec<Named> = scope.known_unseen(PASSIVE, sql"""
+        WITH RECURSIVE linked(name) AS (
+            SELECT value FROM json_each(${std.json.encode(keys)})
+            UNION
+            SELECT other.value FROM linked l JOIN mail_sources s
+            JOIN json_each(s.related) here ON here.value = l.name JOIN json_each(s.related) other
+        ) SELECT name FROM linked
+        """)?
+    [one.name.clone() for one in found]
+}
+
+/// A hand-kept reply may be the only bridge between two automatic notes.
+/// Include its identifier in the decision, but never in the deletion set.
+priv fn linked_mail(note: scope.Id, keys: Vec<str>) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let ids: Vec<Named> = scope.known_unseen(PASSIVE, sql"""
+        WITH RECURSIVE linked(name) AS (
+            SELECT lower(message_id) FROM note_mail WHERE id = $note
+            UNION SELECT lower(m.message_id) FROM mail_sources s JOIN note_mail m ON m.id = s.id WHERE ${among(keys)}
+            UNION SELECT lower(m.thread_id) FROM linked l JOIN note_mail m ON lower(m.message_id) = l.name
+            UNION SELECT lower(m.message_id) FROM linked l JOIN note_mail m ON lower(m.thread_id) = l.name
+        ) SELECT name FROM linked WHERE name IS NOT NULL AND name <> ''
+        """)?
+    [thread_key(one.name) for one in ids]
+}
+
+priv fn among(keys: Vec<str>) -> sql.Query {
+    sql"EXISTS (SELECT 1 FROM json_each(s.related) WHERE value IN ${scope.listed(keys)})"
+}
+
+priv fn held_copy() -> sql.Query { sql"EXISTS (SELECT 1 FROM hold h WHERE h.held = s.id)" }
+
+priv fn held_mail(which: sql.Query) -> u64 needs { scope.Records } fails { scope.Refusal } {
+    let held: Vec<HeldMail> = scope.known_unseen(PASSIVE, sql"""
+        SELECT count(*) AS count FROM mail_sources s WHERE $which AND ${held_copy()}
+        """)?
+    held[0].count
+}
+
+priv fn remove_auto(ask: RemoveAuto) -> Removing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let me = scope.Records.by().member ?? fail scope.Refusal.new(.Forbidden, MY_MAIL)
+    let member = ask.member ?? me
+    if ask.all == ask.note.is_some() { fail scope.Refusal.on("note", "Choose a conversation or all your mail.") }
+    if member != me && (!ask.all || !may_withdraw(member)?) { fail cannot_remove() }
+    let keys = if ask.note is .Some(id) {
+        if seen("note", [id]).is_empty() { fail cannot_remove() }
+        let roots: Vec<Named> = scope.known_unseen(PASSIVE, sql"""
+            SELECT key.value AS name FROM mail_sources s JOIN json_each(s.related) key
+            WHERE s.id = $id AND ${given_by(member)}
+            """)?
+        if roots.is_empty() { fail cannot_remove() }
+        conversation(id, [one.name.clone() for one in roots])?
+    } else { [] }
+    let which = if ask.note.is_some() { among(keys) } else { sql"s.members = json_array(${"$member"})" }
+    let held = held_mail(which)?
+    let ticket = scope.Records.fresh()?
+    scope.later("mail.withdraw", TakingBack { member, note: ask.note, ticket, keys }, "mail.withdraw:$ticket", .Some(scope.moment_after(scope.moment(), "15 seconds")))?
+    let finishing: Option<str> = if held == 0 { .None } else { .Some("Mail on legal hold will stay. Other automatic copies will be removed in 15 seconds.") }
+    Removing { ticket, held, finishing }
+}
+
+priv fn former_member() -> sql.Query {
+    sql"""
+        (m.trashed <> 0 OR m.left_at IS NOT NULL OR NOT EXISTS (
+            SELECT 1 FROM connection c WHERE c.member = m.id AND c.purpose = 'read'
+            AND c.over_at IS NULL AND c.ended_at IS NULL))
+        """
+}
+
+priv fn may_withdraw(member: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    if !scope.Records.may("person.erase") { return false }
+    if !scope.sees("member", member)? && !scope.sees("member", member, true)? { return false }
+    let gone: Vec<scope.One> = scope.known_unseen(PASSIVE, sql"SELECT m.id FROM member_all m WHERE m.id = $member AND ${former_member()}")?
+    !gone.is_empty()
+}
+
+priv fn cannot_remove() -> scope.Refusal { scope.Refusal.new(.Forbidden, "You cannot remove that mail.") }
+
+priv fn restore_auto(ask: Removal) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let jobs: Vec<Named> = scope.known_unseen(PASSIVE, sql"""
+        WITH waiting AS (
+            SELECT j.uid, j.input, a.uid AS call FROM job j JOIN act a ON j.act = a.id WHERE j.does = 'mail.withdraw'
+            AND j.due > :now AND j.began IS NULL AND a.by = ${me()}
+        )
+        SELECT DISTINCT j.uid AS name FROM waiting j JOIN waiting chosen
+        ON chosen.input ->> '$$.member' = j.input ->> '$$.member'
+        AND (chosen.input ->> '$$.note' IS j.input ->> '$$.note' OR EXISTS (
+            SELECT 1 FROM json_each(chosen.input, '$$.keys') k JOIN json_each(j.input, '$$.keys') p ON k.value = p.value
+        ))
+        WHERE chosen.input ->> '$$.ticket' = ${"${ask.ticket}"} OR chosen.call = ${"${ask.ticket}"}
+        """)?
+    if jobs.is_empty() { fail scope.Refusal.new(.Unknown, "The time to undo this has passed.") }
+    for job in jobs { scope.Records.job(scope.uuid(job.name)?, false)? }
+    scope.Nothing {}
+}
+
+priv fn withdraw(ask: TakingBack) -> scope.Nothing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let member = ask.member
+    let by = scope.Records.by().member
+    let continuing = ask.note.is_none() && !ask.keys.is_empty()
+    if continuing {
+        for key in ask.keys { if scope.remembered(key)?.is_none() { fail cannot_remove() } }
+    } else if by != .Some(member) && !may_withdraw(member)? { fail cannot_remove() }
+    withdraw_copies(ask, "mail-withdrawn")?
+}
+
+priv fn withdraw_copies(ask: TakingBack, why: str) -> scope.Nothing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let member = ask.member
+    let next = ask.clone()
+    if ask.note is .Some(note) {
+        next.keys = conversation(note, next.keys)?
+        if next.keys.is_empty() { fail cannot_remove() }
+        for key in next.keys { keep_private(key)? }
+        next.note = .None
+    }
+    let all = next.keys.is_empty()
+    let which = if !all { among(next.keys) } else {
+        for r in readers(sql"c.member = $member")? { stop_reading(r.nr)? }
+        given_by(member)
+    }
+    // A hold can arrive after the click. Filter before taking a batch, and
+    // still let a colleague withdraw from a shared copy without erasing it.
+    let rows: Vec<Sources> = scope.known_unseen(PASSIVE, sql"""
+        SELECT s.id, s.id AS nr, s.members, s.deliveries, s.related FROM mail_sources s WHERE $which
+        AND (($all AND json_array_length(s.members) > 1)
+          OR NOT ${held_copy()})
+        ORDER BY s.id LIMIT 26
+        """)?
+    if rows.len() > 25 {
+        rows = rows.slice(0, 25)
+        scope.later("mail.withdraw", next, "mail.withdraw:${ask.ticket}:${rows[0].id}")?
+    }
+    let erase: Vec<scope.Id> = []
+    for row in rows {
+        if !all || row.members.len() == 1 { erase.push(row.id); continue }
+        let others: Vec<str> = []
+        let copies: Vec<str> = []
+        for i in 0..row.members.len() {
+            if row.members[i] != "$member" { others.push(row.members[i].clone()); copies.push(row.deliveries[i].clone()) }
+        }
+        say_sources(row.nr, others, copies, row.related)?
+    }
+    if !erase.is_empty() {
+        scope.Records.acting(why)?
+        scope.Records.erase_all(erase)?
+    }
+    scope.Nothing {}
+}
+
+priv fn keep_private(key: str) needs { scope.Records } fails { scope.Refusal } {
+    if scope.remembered(key)?.is_none() { scope.Records.remember(key, "private")? }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Labelled { id: scope.Id, related: Vec<str> }
+
+pub fn labelled_private(r: Reader, ids: Vec<str>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if ids.is_empty() { return }
+    let keys = [delivery_key(r.account, id) for id in ids]
+    let notes: Vec<Labelled> = scope.known_unseen(PASSIVE, sql"""
+        SELECT s.id, s.related FROM mail_sources s WHERE EXISTS (
+            SELECT 1 FROM json_each(s.deliveries) d JOIN json_each(s.members) m ON m.key = d.key
+            WHERE m.value = ${"${r.member}"} AND d.value IN ${scope.listed(keys)})
+        """)?
+    if notes.is_empty() { return }
+    let anchor = notes[0].id
+    let roots: Vec<str> = []
+    for one in notes { roots.append_cloned(one.related) }
+    let ask = TakingBack { member: r.member, note: .Some(anchor), ticket: scope.Records.fresh()?, keys: scope.once_each(roots) }
+    let _ = withdraw_copies(ask, "mail-labelled-private")?
+}

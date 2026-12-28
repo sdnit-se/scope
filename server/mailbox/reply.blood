@@ -20,6 +20,8 @@ priv fn replies(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.V
     b.field("held", "Why it did not leave", .Text, formula: of_letter("l.held"), reads: "letter letter.*")
     // Nothing but this differs when a colleague has answered since somebody looked, so it is what has them look again.
     b.field("after", "The latest message when it was written", .Time, fixed: true, program: true)
+    // It is no answer of anybody's, so whoever wrote waits for one all the same.
+    b.field("automatic", "Sent by Scope at once", .Flag, fixed: true, program: true)
 
     for role_does in ["reply.write", "reply.settle"] { b.right("seller", role_does, "do") }
     b.right("seller", "reply", "see")
@@ -134,6 +136,8 @@ priv struct Answers {
     id: scope.Id, came: bool, message_id: str, refers: Option<Vec<str>>, at: str, answer_to: Option<str>,
     answer_name: Option<str>, others: Option<Vec<scope.mail.Person>>, body: Option<str>, subject: Option<str>,
     about: Option<str>, address: str, latest: str,
+    /// The id by which they know what Scope has answered at once, when the copy of that is here.
+    at_once: Option<str>,
 }
 
 @derive(std.Json, scope.Row)
@@ -198,6 +202,9 @@ priv fn write_reply(ask: WriteReply) -> WrittenReply needs { scope.Records, scop
 /// Why a reply is held whose conversation somebody threw away meanwhile. Whoever wrote it hears so, though the conversation is not there any more.
 pub const THROWN_WITH_IT: str = "The conversation was thrown away before it left."
 
+/// Why a letter is held that waited too long for the mail server.
+pub const TOO_LATE: str = "It could not leave within an hour."
+
 /// Why more is read than somebody sees: it stands with a conversation or a reply that they do see.
 priv const WITH_IT: str = "It stands with what they were just asked to see."
 
@@ -205,7 +212,7 @@ priv const WITH_IT: str = "It stands with what they were just asked to see."
 priv fn nobody_answers(thread: scope.Id) needs { scope.Records } fails { scope.Refusal } {
     let open: Vec<Open> = scope.known_unseen(WITH_IT, sql"""
         SELECT ${sql.frag(scope.letters.STATE)} AS state FROM reply_all r JOIN letter_all t ON t.id = r.letter
-        WHERE r.thread = $thread AND t.sent_at IS NULL AND t.held IS NULL
+        WHERE r.thread = $thread AND t.sent_at IS NULL AND t.held IS NULL AND NOT coalesce(r.automatic, false)
         """)?
     if open.any({ one => one.state == "unsure" }) {
         let look = "Look, and say so, before it is answered again."
@@ -219,7 +226,8 @@ priv fn answered_in(thread: scope.Id) -> Answers needs { scope.Records } fails {
     let found: Vec<Answers> = scope.known_unseen(WITH_IT, sql"""
         SELECT m.id, m.direction = 'received' AND ${sql.frag(copy_of("m"))} IS NULL AS came, m.message_id, m.refers,
           m.at, m.answer_to, m.answer_name, m.others, m.body, m.subject, t.subject AS about, b.address,
-          ${sql.frag(LATEST)} AS latest
+          ${sql.frag(LATEST)} AS latest,
+          (SELECT c.message_id FROM message_all c WHERE c.thread = t.id AND c.direction = 'sent' AND c.machine AND ${sql.frag(copy_of("c"))} IS NOT NULL ORDER BY c.id LIMIT 1) AS at_once
         FROM thread_all t JOIN thread_now w ON w.id = t.id JOIN message_all m ON m.id = w.last
         JOIN mailbox_all b ON b.id = t.mailbox WHERE t.id = $thread
         """)?
@@ -233,7 +241,7 @@ priv fn answered_already(thread: scope.Id, last: scope.Id) -> Option<scope.mail.
     let found: Vec<scope.mail.HasAnswer> = scope.known_unseen(WITH_IT, sql"""
         SELECT r.id, coalesce(o.name, a.via, '') AS who, coalesce(a.by = $me, false) AS mine, l.sent_at AS at
           FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN record k ON k.id = r.id JOIN act a ON a.id = k.made
-          LEFT JOIN record o ON o.id = a.by WHERE r.thread = $thread AND r.id > $last AND l.sent_at IS NOT NULL
+          LEFT JOIN record o ON o.id = a.by WHERE r.thread = $thread AND r.id > $last AND l.sent_at IS NOT NULL AND NOT coalesce(r.automatic, false)
         UNION ALL SELECT m.id, coalesce(m.sender_name, m.sender, ''),
           EXISTS (SELECT 1 FROM member_all e WHERE e.id = $me AND lower(e.email) = lower(m.sender)), m.at FROM message m
           WHERE m.thread = $thread AND m.id > $last AND m.direction = 'sent' AND NOT coalesce(m.machine, false)
@@ -282,10 +290,12 @@ priv fn files_of(ask: WriteReply) -> Vec<File> needs { scope.Records } fails { s
 /// The mark that the reply is known by, and what it answers.
 priv fn marks_of(reply: scope.Id, last: Answers) -> Vec<scope.Header> {
     let out: Vec<scope.Header> = [scope.Header { name: "X-Scope-Reply", value: "$reply" }]
-    if !scope.mail.is_real(last.message_id) { return out }
+    // What came by a form has no id that their mail program knows. What Scope answered at once has one, and so the two stand together there.
+    let known = if scope.mail.is_real(last.message_id) { last.message_id.clone() } else { (last.at_once ?? "").clone() }
+    if !scope.mail.is_real(known) { return out }
     let line: Vec<str> = ["<$id>" for id in last.refers ?? []]
-    line.push("<${last.message_id}>")
-    out.push(scope.Header { name: "In-Reply-To", value: "<${last.message_id}>" })
+    line.push("<$known>")
+    out.push(scope.Header { name: "In-Reply-To", value: "<$known>" })
     out.push(scope.Header { name: "References", value: std.text.join(line, " ") })
     out
 }
@@ -305,7 +315,7 @@ priv fn answered(subject: str) -> str {
 priv struct Shut { key: str }
 
 /// Why nothing is sent to one of these any more. A no to mailings does not count, since they have written themselves.
-priv fn unreachable(addresses: Vec<str>) -> Option<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+pub fn unreachable(addresses: Vec<str>) -> Option<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let keys = [scope.address_keys(one) for one in addresses]
     let all: Vec<str> = []
     for both in keys { all.append_cloned(both) }
@@ -337,12 +347,15 @@ priv fn quoted(last: Answers, who: scope.mail.Person, zone: str) -> Option<Quote
 
 priv const FONT: str = "font-family:Arial,Helvetica,sans-serif"
 priv const WIDE: str = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-priv const PAGE: str = "<!DOCTYPE html><html lang=\"sv\"><head><meta charset=\"utf-8\">$WIDE</head>"
+/// `lang` is empty where nobody has said which language it is.
+priv fn page_in(lang: str) -> str {
+    "<!DOCTYPE html><html${if lang.is_empty() { "" } else { " lang=\"$lang\"" }}><head><meta charset=\"utf-8\">$WIDE</head>"
+}
 
 /// The reply as a page and in plain words. One from a colleague's own address is signed with their name and the
 /// company's.
-priv fn drawn(body: str, from: As, brand: scope.designer.Brand, quote: Option<Quote>) -> (str, str) {
-    let html = "$PAGE<body style=\"margin:0;$FONT\"><div style=\"max-width:640px\">${paragraph(body)}"
+priv fn drawn(body: str, from: As, brand: scope.designer.Brand, quote: Option<Quote>, lang: str = "sv") -> (str, str) {
+    let html = "${page_in(lang)}<body style=\"margin:0;$FONT\"><div style=\"max-width:640px\">${paragraph(body)}"
     let text = body.clone()
     if from.own {
         let site = from.address.split("@")[1].clone()
@@ -383,7 +396,7 @@ priv fn paragraph(text: str) -> str {
 // ── On its way ──
 
 @derive(std.Json, scope.Row)
-priv struct Leaving { recipient: str, copies: Option<Vec<str>>, thrown: bool, late: bool, newer: bool, old: bool }
+priv struct Leaving { recipient: str, copies: Option<Vec<str>>, thrown: bool, late: bool, newer: bool, old: bool, automatic: bool }
 
 /// It is asked once more as it leaves, since the mail server may have been away. An answer is one to what the customer had written when somebody pressed, and
 /// they are there to hear that it did not go: so it leaves within an hour of that and before the customer writes again, or not at all.
@@ -395,7 +408,7 @@ priv fn take_reply(ask: scope.letters.SendLetter) -> scope.letters.Envelope
           EXISTS (SELECT 1 FROM reply_all o WHERE o.thread = r.thread AND o.id > r.id) AS late,
           coalesce((SELECT w.last > r.answers FROM thread_now w WHERE w.id = r.thread), false) AS newer,
           coalesce((SELECT max(a.at) FROM job j JOIN act a ON a.id = j.act WHERE j.record = l.id AND j.does = l.goes_by)
-            < ${scope.moment_after(scope.moment(), "-1 hour")}, false) AS old
+            < ${scope.moment_after(scope.moment(), "-1 hour")}, false) AS old, coalesce(r.automatic, false) AS automatic
         FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN thread_all t ON t.id = r.thread
         WHERE r.letter = ${ask.letter}
         """)?
@@ -403,7 +416,8 @@ priv fn take_reply(ask: scope.letters.SendLetter) -> scope.letters.Envelope
     if one.thrown { return scope.letters.taken(ask, .Some(THROWN_WITH_IT))? }
     if one.late { return scope.letters.taken(ask, .Some("Somebody has answered in its place."))? }
     if one.newer { return scope.letters.taken(ask, .Some("The customer wrote again before it left."))? }
-    if one.old { return scope.letters.taken(ask, .Some("It could not leave within an hour."))? }
+    if one.old { return scope.letters.taken(ask, .Some(TOO_LATE))? }
+    if one.automatic { return scope.letters.taken(ask, scope.forms.why_not_now(ask.letter)?)? }
     scope.letters.taken(ask, unreachable(both([one.recipient.clone()], one.copies ?? []))?)?
 }
 

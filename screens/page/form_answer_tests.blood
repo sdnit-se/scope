@@ -1,0 +1,67 @@
+/// The answer that a form gives at once: off from the start, seen as it will look, and turned on only with words and an address.
+namespace page
+
+fn a_form(set: str, sends: bool = true, change: bool = true) -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let fields: Vec<str> = [
+        field("name", "Name", "text"), field("sort", "Kind of form", "choice", ",\"choices\":[{\"is\":\"contact\",\"words\":\"Contact\"},{\"is\":\"application\",\"words\":\"Job application\"}]"),
+        field("answers", "Answers at once", "flag"), field("answer_from", "The answer goes from", "link", ",\"links\":\"mailbox\""), field("answer_subject", "Subject of the answer", "text"), field("answer_text", "Words of the answer", "prose"),
+    ]
+    let may = if change { "[\"see\",\"change\"]" } else { "[\"see\"]" }
+    let kinds = "[{\"name\":\"form\",\"words\":\"Website forms\",\"single\":\"Website form\",\"label\":\"name\",\"may\":$may,\"fields\":[${std.text.join(fields, ",")}]},${a_kind("mailbox", "Shared mailboxes", "Shared mailbox", [field("name", "Name", "text")])}]"
+    let looks = "{\"from\":{\"address\":\"info@boats.test\",\"name\":\"Boats\"},\"subject\":\"Thank you\",\"html\":\"<p>Hi Anna</p>\",\"text\":\"Hi Anna\"}"
+    let p = web.trial(site, "/form/$C?full=yes", [("form", "[{\"id\":\"$C\",\"name\":\"Contact us\"$set}]"), ("mailbox", "[{\"id\":\"$B\",\"name\":\"Info\"}]")], kinds: kinds, says: [("form.letter", looks), ("screens.sends", "{\"sends\":$sends,\"letters\":[],\"rests\":[\"setting\"]}"), ("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}")])
+    p.settles()
+    p
+}
+const WHOLE: str = ",\"sort\":\"contact\",\"answers\":false,\"answer_from\":{\"id\":\"00000000-0000-4000-8000-00000000000b\",\"name\":\"Info\"},\"answer_subject\":\"Thank you\",\"answer_text\":\"Hi {{firstName|there}}\""
+
+test "a form without words cannot be turned on, and has some to begin with in either language" {
+    let p = a_form(",\"sort\":\"contact\"")
+    assert p.shows("It needs an address and words first.") && !p.shows("To Anna")
+    assert p.has_attr("aria-disabled", "true")
+    p.press("In Swedish")
+    assert p.sent.any({ q => q.contains("\"answer_subject\":\"Tack, vi har fått ditt meddelande\"") }) && !p.sent.any({ q => q.contains("\"answers\":true") })
+}
+
+test "it is seen as it will look, sent to oneself, and turned on and off with a press" {
+    let p = a_form(WHOLE)
+    assert p.shows("It is off. Nobody gets a letter until you turn it on.") && p.shows("Boats <info@boats.test>") && p.sent.any({ q => q.contains("\"form.letter\"") && q.contains("\"name\":\"Anna\"") })
+    p.press("To somebody without a name")
+    p.settles()
+    assert p.sent.any({ q => q.contains("\"form.letter\"") && !q.contains("\"name\":\"Anna\"") })
+    p.press("Send it to me")
+    assert p.sent[p.sent.len() - 1].contains("\"form.try\"") && p.sent[p.sent.len() - 1].contains("Hi {{firstName|there}}")
+    p.settles()
+    p.press("Answer at once")
+    assert p.sent.any({ q => q.contains("\"set\":{\"answers\":true}") }) && !p.sent.any({ q => q.contains("\"set\":{\"answers\":false}") })
+    p.settles()
+    p.press("Answer at once")
+    assert p.sent.any({ q => q.contains("\"set\":{\"answers\":false}") })
+}
+
+test "nothing is turned on or sent where sending is not open, and it can always be turned off" {
+    let p = a_form(WHOLE, false)
+    let before = p.sent.len()
+    p.press("Answer at once")
+    p.press("Send it to me")
+    assert p.sent.len() == before && p.shows("Forms cannot answer yet, since sending from here is not open.")
+    let on = a_form(WHOLE.replace("\"answers\":false", "\"answers\":true"), false)
+    on.press("Answer at once")
+    assert on.sent[on.sent.len() - 1].contains("\"set\":{\"answers\":false}")
+}
+
+test "a form for applications says who sees the answer, and whoever only sees the form turns nothing" {
+    let p = a_form(WHOLE.replace("\"sort\":\"contact\"", "\"sort\":\"application\""), true, false)
+    assert p.shows("does not stand in the shared inbox") && p.shows("Boats <info@boats.test>") && p.shows("Send it to me") && !p.shows("In Swedish") && !p.shows("Goes from")
+}
+
+test "one that is on and cannot answer says so, and not that whoever writes gets a letter" {
+    let p = a_form(WHOLE.replace("\"answers\":false", "\"answers\":true"))
+    assert p.shows("gets this letter at once") && !p.shows("Nobody is answered.")
+    let q = a_form(WHOLE.replace("\"answers\":false", "\"answers\":true"))
+    q.closed.push("form.letter")
+    q.becomes("form", "[{\"id\":\"$C\",\"name\":\"Contact us\"${WHOLE.replace("\"answers\":false", "\"answers\":true").replace("Thank you", "Thanks")}}]")
+    q.settles()
+    assert q.shows("Nobody is answered. It is gone, or closed to you.") && !q.shows("gets this letter at once")
+}
