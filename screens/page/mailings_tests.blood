@@ -8,8 +8,8 @@ fn a_look(more: str = "\"stops\":[],", ground: str = "newsletter", list: str = K
 }
 fn a_draft(more: str = "", ground: str = "\"newsletter\"") -> str { "{\"id\":\"$A\",\"name\":\"On call\",\"list\":{\"id\":\"$K\",\"name\":\"Customers\"},\"ground\":$ground,\"changed_at\":\"2026-12-27T09:00:00Z\",\"changed_by\":{\"id\":\"$B\",\"name\":\"Sara Lind\"}$more}" }
 fn a_mailing(state: str, more: str = "") -> str { "{\"id\":\"$C\",\"name\":\"October news\",\"subject\":\"Two new colleagues\",\"state\":\"$state\",\"list\":{\"id\":\"$K\",\"name\":\"Customers\"},\"goes_at\":\"2026-12-28T08:00:00Z\",\"people\":29,\"gone\":29,\"delivered\":27,\"bounced\":2,\"complained\":0,\"left\":1,\"measured\":10,\"opened\":7,\"clicked\":3,\"links\":[{\"link\":\"https://example.com/ten\",\"people\":3}]$more}" }
-fn mail_trial(address: str, drafts: str, mailings: str, look: str) -> web.Trial {
-    web.trial(mailing_site(), address, mailing_has(drafts, mailings), kinds: mailing_kinds(), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm" }, says: mailing_says(look))
+fn mail_trial(address: str, drafts: str, mailings: str, look: str, kept: Map<str, str> = Map.new()) -> web.Trial {
+    web.trial(mailing_site(), address, mailing_has(drafts, mailings), kinds: mailing_kinds(), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm", kept: kept.clone() }, says: mailing_says(look))
 }
 fn mailing_site() -> web.Site { web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")] } }
 fn mailing_has(drafts: str, mailings: str) -> Vec<(str, str)> {
@@ -461,6 +461,19 @@ test "a new mail is written in the designer, and its subject where it stands" {
     assert written.shows("Send to 2") && written.shows("Write")
     written.press("Write in the letter")
     assert written.address() == "/designer/$A"
+}
+
+fn a_letter(id: str, subject: str) -> str { a_draft(",\"content\":{\"subject\":\"$subject\",\"sections\":[{\"id\":\"a\"}]}").replace("\"id\":\"$A\"", "\"id\":\"$id\"") }
+test "a subject that was begun for one mailing is there again at that one, and never at another" {
+    let p = mail_trial("/mailings/$A", "[${a_letter(A, "Hi")}]", "[]", a_look())
+    p.press("Change the subject")
+    p.types("Change the subject", "Only for the first")
+    let other = mail_trial("/mailings/$C", "[${a_letter(C, "The second")}]", "[]", a_look(), p.kept)
+    other.press("Change the subject")
+    assert other.holds("Change the subject") == "The second" && !other.shows("Begin again")
+    let again = mail_trial("/mailings/$A", "[${a_letter(A, "Hi")}]", "[]", a_look(), p.kept)
+    again.press("Change the subject")
+    assert again.holds("Change the subject") == "Only for the first" && again.shows("Begin again") && again.shows("Now it says Hi")
 }
 
 test "what the switch sends is what stands chosen, and what was asked about another choice is forgotten" {
