@@ -148,7 +148,9 @@ pub struct App {
     out: Vec<Errand> = [],
     /// What waits for the browser to throw its dice.
     chances: Vec<Act> = [],
+    digests: Vec<Digesting> = [],
 }
+struct Digesting { of: str, act: Act, otherwise: Act }
 
 pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = []) -> str {
     a.d.now = now.to_i64()
@@ -319,7 +321,17 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "has" => { if !a.v.has(w.text) { a.v.programs.push(w.text.clone()) } },
         "newer" => a.d.newer = true,
         "heard" => { a.d.heard.retain({ one => one.name != w.key }); a.d.heard.push(Heard { name: w.key.clone(), status: w.status, text: std.text.from_utf8_lossy(body) }) },
-        "chance" => { if !a.chances.is_empty() { let act = a.chances[0].with(w.text); let _ = a.chances.try_remove(0); a.steps(site, act) } },
+        "chance" => { if !a.chances.is_empty() {
+            let act = a.chances[0].with(w.text)
+            let _ = a.chances.try_remove(0)
+            a.steps(site, act)
+        } },
+        "digest" => if a.digests.find_index({ one => one.of == w.key }) is .Some(i) {
+            let act = if w.status == 200 { a.digests[i].act.with_digest(w.text) } else { a.digests[i].otherwise.clone() }
+            if w.status != 200 { a.d.tell(t"This cannot be made in this browser. Open Scope at an address that begins with https.".key, true) }
+            let _ = a.digests.try_remove(i)
+            a.steps(site, act)
+        },
         "kept" => a.kept_elsewhere(w.key, w.text),
         "wide" => {
             a.v.wide = std.num.parse_u64(w.text) ?? a.v.wide
@@ -438,12 +450,15 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 a.v.open = what.clone()
                 a.opened = a.d.turn
                 a.v.open_text = text.clone()
+                a.v.open_new = true
             },
             .Leave(to) => a.out.push(.Leave { to: to.clone() }),
             .CopyLink => a.out.push(.CopyLink),
             .Copy(text) => a.out.push(.Copy { text: text.clone(), is_place: false }),
             .CopyPlace(to) => a.out.push(.Copy { text: to.clone(), is_place: true }),
             .Chance(steps) => { a.chances.push(Act { steps: steps.clone() }); a.out.push(.Chance) },
+            .Code(steps) => { a.chances.push(Act { steps: steps.clone() }); a.out.push(.Code) },
+            .Digest { of, then, otherwise } => { a.digests.push(Digesting { of: of.clone(), act: Act { steps: then.clone() }, otherwise: Act { steps: otherwise.clone() } }); a.out.push(.Digest { of: of.clone() }) },
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
             .TakeBack(call) => a.d.takes_back(call),

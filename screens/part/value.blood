@@ -281,13 +281,13 @@ pub fn sends_here(mut v: web.View) -> bool {
     false
 }
 /// A field of a record on a line of its own, called what the server calls it, with the way to where it leads. From a phone number that is the note of a call at `writes`, and then the call.
-pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "") {
+pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "", compact: bool = false) {
     let .Some(f) = field_of(v, kind, name) else { return }
-    v.el("div", FACT, [.Key("$kind $name")]) { v =>
+    v.el("div", FACT, [.Key("$kind $name"), .IsIf("compact", compact)]) { v =>
         let is_long = !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
             v.el("span", FACT_KEY, []) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) }
-            v.el("div", TOLD_VALUE, [.IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine) }
+            v.el("div", TOLD_VALUE, [.IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine, short: compact && f.holds is .Date | .Time) }
         }
         if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
         let text = (try std.json.decode<str>(r.field(name))).ok() ?? ""
@@ -374,15 +374,20 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lin
         // Of what can be any kind, its sign says which.
         .Link | .Any => { if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { linked(mut v, f.links ?? to.kind ?? "", to, short, f.links.is_none(), lines) } },
         .Flag => { if now == "true" { sign(mut v, .Done) } else { v.text(said(v.tongue, f, now)) } },
-        .Choice if stages(f) > 0 => {
+        .Choice => {
             let held = (try std.json.decode<str>(now)).ok() ?? ""
-            let at = (f.choices ?? []).find_index({ one => one.value == held }) ?? 0
-            stage(mut v, if short { "" } else { word_for(v.tongue, f, held) }, at, stages(f), if held == "won" { .Won } else if held == "lost" { .Lost } else { .Open })
+            if stage_of(f, held) is .Some(stage) {
+                steps(mut v, word_for(v.tongue, f, held), stage.passed, stage.of, stage.how, !short)
+            } else if !choices_hued(mut v, f, [held]) { v.text(said(v.tongue, f, now)) }
         },
-        .Choice => { if !choices_hued(mut v, f, [(try std.json.decode<str>(now)).ok() ?? ""]) { v.text(said(v.tongue, f, now)) } },
         .Choices => { if !choices_hued(mut v, f, list(now)) { v.text(said(v.tongue, f, now)) } },
         // To the last öre in a tooltip, and so in a copy.
         .Money => { let (seen, exact) = (seen_sum(v.tongue, f, now), said(v.tongue, f, now)); v.el("span", web.PLAIN, [if seen == exact { .None } else { .Attr("title", exact) }]) { v => v.text(seen) } },
+        .Date | .Time if short && lines => {
+            let stamp = (try std.json.decode<str>(now)).ok() ?? ""
+            let .Some((brief, full)) = waiting_day(v.tongue, stamp) else { v.text(said(v.tongue, f, now)); return }
+            v.el("time", web.PLAIN, [.Attr("datetime", stamp), .Attr("title", full)]) { v => v.text(brief) }
+        },
         // One that needs two lines goes on with its `@`, and not in the middle of a word.
         .Email => {
             let text = said(v.tongue, f, now)
@@ -395,17 +400,22 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lin
 }
 /// A sum as it is read: whole kronor, but for one so small that they would say something else.
 fn seen_sum(by: web.Tongue, f: scope.Field, now: str) -> str { if decimals(f) is .Some(n) && n > 0 && (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { by.sum(to_digits(std.json.encode(sum.amount), n), sum.currency) } else if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) && std.f64.abs(std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0) >= 100.0 { by.whole(std.json.encode(sum.amount), sum.currency) } else { said(by, f, now) } }
-/// How many steps there are to where something is won or lost, for a choice that has these two.
-fn stages(f: scope.Field) -> u64 {
-    let .Some(all) = f.choices else { return 0 }
-    if all.any({ one => one.value == "won" }) && all.any({ one => one.value == "lost" }) { all.len() - 2 } else { 0 }
+pub struct Stage { pub passed: u64, pub of: u64, pub how: End }
+fn stage_of(f: scope.Field, held: str) -> Option<Stage> {
+    let all = f.choices ?? return .None
+    if !all.any({ one => one.value is "hired" | "won" }) || !all.any({ one => one.value == "lost" }) { return .None }
+    let open = [one.value.clone() for one in all if !(one.value is "hired" | "won" | "lost" | "on_hold") && one.retired != .Some(true)]
+    if open.is_empty() { return .None }
+    let how: End = match held { "won" | "hired" => .Won, "lost" => .Lost, _ => .Open }
+    let passed = if held == "on_hold" { 0 } else if how == .Open { open.find_index({ one => one == held })? + 1 } else if how == .Won { open.len() } else { 0 }
+    .Some(Stage { passed, of: open.len(), how })
 }
 fn linked(mut v: web.View, kind: str, to: web.Link, short: bool, any: bool = false, lines: bool = false) {
     match kind {
         "member" => colleague(mut v, to, named: !short), "person" => contact(mut v, web.or_empty(to.name), picture: to.mark()),
-        "company" => v.el("span", PERSON, []) { v =>
+        "company" => v.el("span", PERSON, [if short { .Attr("title", web.or_empty(to.name)) } else { .None }]) { v =>
             logo(mut v, web.or_empty(to.name), to.mark())
-            if lines { v.el("span", web.PLAIN, []) { v => v.text(web.or_empty(to.name)) } } else { named(mut v, web.or_empty(to.name)) }
+            if short || lines { v.el("span", if short { ONLY_SAID } else { web.PLAIN }, []) { v => v.text(web.or_empty(to.name)) } } else { named(mut v, web.or_empty(to.name)) }
         },
         _ if any => v.el("span", PERSON, []) { v =>
             v.el("span", LEVEL, []) { v => { let its = sign_in(v, kind); sign(mut v, its) } }

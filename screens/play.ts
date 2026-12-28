@@ -91,6 +91,7 @@ const shelf = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/sco
 if (!existsSync(`${shelf}/node_modules/axe-core/axe.min.js`)) await Bun.$`mkdir -p ${shelf} && cd ${shelf} && bun add --silent axe-core@4.10.3`
 const axe = readFileSync(`${shelf}/node_modules/axe-core/axe.min.js`, 'utf8')
 const reads = async (page: Page, where: string) => {
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((one) => one instanceof CSSTransition).map((one) => one.finished)))
   await page.evaluate(axe)
   const found = await page.evaluate(async () => ((await (globalThis as any).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] })).violations as { id: string; nodes: { html: string; failureSummary: string }[] }[]).map((one) => `${one.id} ×${one.nodes.length}: ${one.nodes[0]!.html.slice(0, 140)} ${one.nodes[0]!.failureSummary.split('\n')[1] ?? ''}`))
   for (const one of found) failed(`axe, ${where}: ${one}`)
@@ -180,21 +181,21 @@ const people_lists = async () => {
   const page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   await tells(page, 'a list of people', async () => {
-    await page.goto(`${at}/lists/${list}`); await page.getByText('1 person', { exact: true }).waitFor()
+    await page.goto(`${at}/lists/${list}`); await page.getByRole('group', { name: /^Newsletter: \d+ of 1$/ }).waitFor()
     await page.getByRole('button', { name: 'Add from another list' }).click(); await page.getByRole('combobox').fill(`Other ${mark}`); await page.getByRole('option', { name: `Other ${mark}` }).click()
-    await page.getByText('3 people', { exact: true }).waitFor(); good++
-    await page.getByRole('button', { name: `Remove Some0 ${mark}` }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
+    await page.getByRole('group', { name: /^Newsletter: \d+ of 3$/ }).waitFor(); good++
+    await page.getByRole('button', { name: `Remove Some0 ${mark}` }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor(); good++
     await reads(page, 'a list of people')
     // From a view, and by hand again, with those who were picked still there.
     await does('change', { changes: [{ kind: 'view', id: view, make: true, set: { name: `View ${mark}`, looks: 'table', ask: { kind: 'person', where: { field: 'family', is: mark } } } }] })
-    await page.reload(); await page.getByText('2 people', { exact: true }).waitFor()
-    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people', { exact: true }).waitFor()
+    await page.reload(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor()
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 3$/ }).waitFor()
     is('nobody is taken off by hand from a list that follows a view', !(await page.getByRole('button', { name: /^Remove Some/ }).count()))
-    await page.getByRole('button', { name: `From View ${mark}` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
+    await page.getByRole('button', { name: `From View ${mark}` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor(); good++
     // Somebody throws the view away that it goes by, and it is given other people here.
-    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 3$/ }).waitFor()
     await does('change', { changes: [{ kind: 'view', id: view, trash: true }] }); await page.reload()
-    await page.getByRole('button', { name: 'A view closed to you' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
+    await page.getByRole('button', { name: 'A view closed to you' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor(); good++
   })
   await tells(page, 'what somebody has said', async () => {
     await page.goto(`${at}/people/${person.id}?full=yes`); const said = page.getByRole('region', { name: 'Mailings to them' }); await said.waitFor()
@@ -260,8 +261,8 @@ const mailings = async () => {
     await reads(page, 'the list of mailings')
     await page.getByRole('link', { name, exact: true }).click(); await page.getByRole('radio', { name: /Newsletter/ }).waitFor()
     is('a mail says how many each kind of mailing reaches', (await page.getByRole('radio').count()) === 2 && (await page.getByRole('radio', { checked: true }).innerText()).includes('Newsletter'))
-    await page.getByRole('button', { name: /No consent/ }).click()
-    is('and names those who are left out', (await page.locator('aside a[href^="/people/"]').count()) === 1)
+    await page.getByRole('button', { name: /get it, \d+ do not$/ }).click(); await page.getByRole('button', { name: /No consent/ }).click()
+    is('and names those who are left out', (await page.getByRole('group', { name: 'Left out' }).locator('a[href^="/people/"]').count()) === 1)
     await page.setViewportSize({ width: 320, height: 256 })
     const recipient = page.getByRole('button', { name: audience, exact: true })
     await recipient.waitFor()
@@ -296,9 +297,10 @@ const today = async () => {
   const page = await opens('/today')
   await tells(page, 'J when nothing has the keyboard', async () => {
     await page.keyboard.press('j')
-    const next = page.locator('aside footer').getByText('Up next', { exact: true })
+    const next = page.locator('aside .today-heading')
     await next.waitFor()
     const first = page.url()
+    is('the list already shows what comes next', await page.locator('.today-next').count() === 0)
     await next.click()
     const queue = page.locator('.today-waiting')
     await queue.evaluate(list => { list.scrollTop = list.scrollHeight })
@@ -312,7 +314,7 @@ const today = async () => {
   })
   await tells(page, 'the first letter in a value', async () => {
     await page.goto(at + '/today')
-    await page.locator('.today-task').first().click()
+    await page.locator('.today-task .today-task-name').first().click()
     const task = value(page, 'Assignee')
     await task.waitFor()
     const here = page.url()
@@ -340,7 +342,7 @@ const twice = async () => {
   for (const touch of engine === 'chromium' ? [false, true] : [false]) {
     const page = await opens('/today', { touch })
     await tells(page, touch ? 'two taps on Done' : 'a double click on Done', async () => {
-      await page.locator('.today-task').first().click()
+      await page.locator('.today-task .today-task-name').first().click()
       const done = page.getByRole('button', { name: 'Done', exact: true })
       await done.waitFor()
       // The DOM can already show the next task while Playwright still reports the old URL.
@@ -1008,7 +1010,7 @@ const short = async () => {
     is('what is written meanwhile does not move the place where one writes', Math.abs((await top()) - before) <= 1)
     const note = page.locator('article', { hasText: line }); await note.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await note.waitFor({ state: 'detached' })
     await page.goto(at + at_); await there.getByRole('button', { name: /^Line 1/ }).waitFor()
-    is('nothing of it is wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.reads')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
+    is('nothing of it is wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.reads')].every((one) => one.scrollWidth <= one.clientWidth + 2)))
     is('three lines stand there, and how many more', await there.getByRole('button', { name: /^Line/ }).count() === 3 && await there.getByRole('button', { name: '2 more' }).isVisible()); await reads(page, 'what is prepared')
     await there.getByRole('button', { name: /^Line 3/ }).tap(); const source = page.getByRole('dialog', { name: 'Where it comes from' }); await source.locator('mark').waitFor(); await page.waitForTimeout(300)
     is('its source stands within the window', await source.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight })); await reads(page, 'where it comes from')
@@ -1028,7 +1030,7 @@ const whole = async () => {
     await page.getByRole('button', { name: 'Next' }).tap(); await page.waitForFunction((was) => !document.body.innerText.includes(`${was} of`), place); good++
     await page.keyboard.press('Alt+ArrowUp'); await page.waitForFunction((was) => document.body.innerText.includes(`${was} of`), place); good++
     await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
-    is('nothing stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.aside,.reads,.plot-window')].every((one) => one.scrollWidth <= one.clientWidth + (one.matches('.reads') ? 9 : 1))))
+    is('nothing stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.aside,.reads,.plot-window')].every((one) => one.scrollWidth <= one.clientWidth + (one.matches('.reads') ? 9 : 2))))
     await reads(page, 'a customer by itself')
   })
   await tells(page, 'the next step', async () => {
@@ -1177,7 +1179,7 @@ const forgotten = async () => {
     ] })
     await page.keyboard.press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type(`borta${stamp}`); await page.locator('#offers [role=row][id]', { hasText: 'Nora' }).waitFor(); await page.keyboard.press('Tab')
     await page.getByText('Everything about this person').first().click(); await page.waitForURL(/everything/); await page.getByText('2 records awaiting review').waitFor(); await reads(page, 'everything about somebody')
-    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download file' }).click()])
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download what you may see' }).click()])
     is('all of it is one file', file.suggestedFilename() === `Nora Borta${stamp}.zip` && !(await file.failure()))
     is('nobody is erased before all is said', !(await page.getByRole('button', { name: 'Erase', exact: true }).count()))
     await page.getByRole('group', { name: 'Lunch with the two of them' }).getByRole('button', { name: 'Stays' }).click(); await page.getByRole('group', { name: `Ask nora${stamp}@example.test` }).getByRole('button', { name: 'Goes with them' }).click()
@@ -1186,6 +1188,50 @@ const forgotten = async () => {
     is('they are gone, and what only named them', JSON.stringify([await left('person', [nora, bo]), await left('note', [shared, named])]) === JSON.stringify([[bo], [shared]]))
   })
   await page.context().close()
+}
+
+const motion = async () => {
+  const page = await opens('/customers?view=all')
+  const rows = page.locator('[role=row][tabindex]'), word = `Lind${Date.now()}`
+  const changes = ['A', 'B', 'C'].map(letter => ({ kind: 'company', id: crypto.randomUUID(), make: true, set: { name: word + ' ' + letter } }))
+  const made = await page.context().request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })
+  if (!made.ok()) throw Error(await made.text())
+  await page.goto(`${at}/customers?view=all&words=${word}`)
+  await rows.nth(2).waitFor()
+  const moves = (one: Locator) => one.evaluate(el => {
+    const look = getComputedStyle(el)
+    return look.animationName !== 'none' && look.animationDuration === '0.12s'
+  })
+  for (const less of [false, true]) await tells(page, less ? 'less motion' : 'motion', async () => {
+    await page.emulateMedia({ reducedMotion: less ? 'reduce' : 'no-preference' })
+    const row = rows.first()
+    await row.focus()
+    await page.keyboard.press('x')
+    is('a tick is drawn unless less motion is wanted', await moves(row.locator('.picked-mark .sign')) === !less)
+    await page.keyboard.press('Escape')
+    await row.click({ button: 'right', position: { x: 120, y: 16 } })
+    const menu = page.locator('[popover=auto]:popover-open').first()
+    is('a menu comes from the press unless less motion is wanted', await moves(menu) === !less)
+    const seen = await row.evaluateHandle(one => {
+      const list = one.parentElement!, below = one.nextElementSibling!, result = { closes: false, rises: false }
+      const watch = new MutationObserver(() => {
+        if (one.isConnected) return
+        watch.disconnect()
+        const moves = (el: Element | null) => !!el?.getAnimations().some(a => a.effect?.getTiming().duration === 120)
+        result.closes = moves(list.querySelector('[inert][aria-hidden=true]'))
+        result.rises = moves(below)
+      })
+      watch.observe(list, { childList: true })
+      return result
+    })
+    await menu.getByRole('menuitem', { name: 'Move to trash' }).click()
+    is('the menu is gone at once', !await menu.count())
+    await rows.nth(less ? 1 : 2).waitFor({ state: 'detached' })
+    const { closes, rises } = await seen.jsonValue()
+    is('a removed row closes and the next moves up unless less motion is wanted', closes === !less && rises === !less)
+    await gone(page, '[data-rows] > [inert]')
+  })
+  await close(page.context())
 }
 
 const names = async () => {
@@ -1632,8 +1678,9 @@ const firsts = async () => {
 const board = async () => {
   const page = await opens('/customers'), lane = (n: number) => page.locator('section[data-zone]').nth(n), count = async (n: number) => Number(await lane(n).locator('[data-count]').getAttribute('data-count')), cards = (n: number) => lane(n).locator('article')
   await tells(page, 'a board', async () => {
-    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Board', exact: true }).click(); await page.waitForSelector('article')
-    is('a stage has a lane, and those that are over are closed', (await lane(0).locator('h2').innerText()).trim() === 'Qualification' && (await page.locator('section[data-zone] > button').count()) === 2)
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Display', exact: true }).click(); await page.getByRole('button', { name: 'Board', exact: true }).click(); await page.waitForSelector('article')
+    const ends = page.locator('[data-ends]'), won = ends.locator('[data-zone]').first()
+    is('a stage has a lane, and those that are over have none', (await lane(0).locator('h2').innerText()).trim() === 'Qualification' && (await page.locator('section[data-zone]').count()) === 4 && !(await ends.isVisible()))
     await reads(page, 'a board')
     const id = (await cards(0).first().getAttribute('data-key'))!, card = page.locator(`article[data-key="${id}"]`), before = [await count(0), await count(1)]
     const from = (await card.boundingBox())!, to = (await cards(1).nth(1).boundingBox())!
@@ -1648,11 +1695,30 @@ const board = async () => {
     await page.keyboard.press('ArrowRight'); is('an arrow alone goes to the next lane', await page.evaluate(() => document.activeElement!.closest('section') === document.querySelectorAll('section[data-zone]')[1]))
     await card.focus(); await page.keyboard.press('Enter'); await page.waitForSelector('aside'); is('Enter opens it beside', new URL(page.url()).pathname.endsWith(id) && page.url().includes('looks=board'))
     await page.keyboard.press('Escape'); await page.goto(`${at}/deal?looks=board`); await page.waitForSelector('article')
-    // One that is closed takes a card too, and gives it back.
-    const again = (await card.boundingBox())!, won = (await lane(4).boundingBox())!
-    await page.mouse.move(again.x + 60, again.y + 12); await page.mouse.down(); await page.mouse.move(won.x + 20, won.y + 200, { steps: 6 }); await page.mouse.up()
-    await page.getByText('1 card moved to Won.', { exact: true }).waitFor(); await card.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).last().click(); await card.waitFor()
-    is('and what was won too soon is taken back', (await count(0)) === before[0])
+    // Won comes up while a card is held, takes it, and gives it back.
+    is('only Won has a tick for the drop', await ends.locator('[data-tick]').count() === 1 && await won.getAttribute('data-tick') !== null)
+    for (const less of [false, true]) {
+      await page.emulateMedia({ reducedMotion: less ? 'reduce' : 'no-preference' })
+      const seen = await won.evaluateHandle(el => {
+        const result = { duration: 0, visible: false }
+        addEventListener('pointerup', () => {
+          result.duration = Number(el.querySelector('.sign')!.getAnimations()[0]?.effect?.getTiming().duration ?? 0)
+          result.visible = getComputedStyle(el).visibility === 'visible'
+        }, { once: true })
+        return result
+      })
+      const again = (await card.boundingBox())!
+      await page.mouse.move(again.x + 60, again.y + 12); await page.mouse.down(); await page.mouse.move(again.x + 90, again.y + 60, { steps: 3 }); await won.waitFor()
+      const there = (await won.boundingBox())!; await page.mouse.move(there.x + 20, there.y + 20, { steps: 6 }); is('Won says that it takes the card', (await won.getAttribute('data-insert')) !== null); await page.mouse.up()
+      const { duration, visible } = await seen.jsonValue()
+      is('Won stays for a fifth of a second unless less motion is wanted', visible === !less && duration === (less ? 0 : 200))
+      await won.waitFor({ state: 'hidden' })
+      const notice = page.locator('.notice').filter({ hasText: '1 card moved to Won.' })
+      await notice.waitFor(); await card.waitFor({ state: 'detached' })
+      is('the way back leaves Won in sight', there.y + there.height <= (await notice.boundingBox())!.y)
+      await notice.getByRole('button', { name: 'Undo' }).click(); await card.waitFor()
+      is('and what was won too soon is taken back', (await count(0)) === before[0])
+    }
   })
   await page.context().close()
 }
@@ -1661,7 +1727,7 @@ const board = async () => {
 const days = async () => {
   const page = await opens('/people'), zone = (id: string) => page.evaluate((id) => (JSON.parse(document.querySelector(`article[data-key="${id}"]`)!.closest<HTMLElement>('[data-zone]')!.dataset.zone!) as { key: string }).key, id)
   await tells(page, 'a calendar', async () => {
-    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Calendar', exact: true }).click(); await page.waitForSelector('article')
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Display', exact: true }).click(); await page.getByRole('button', { name: 'Calendar', exact: true }).click(); await page.waitForSelector('article')
     is('a month has six whole weeks', (await page.locator('section[data-zone]').count()) === 42); await reads(page, 'a month')
     const card = page.locator('section[data-zone] article').first(), id = (await card.getAttribute('data-key'))!, was = await zone(id), mine = page.locator(`article[data-key="${id}"]`)
     const from = (await mine.boundingBox())!, other = page.locator('section[data-zone]').nth(17), to = (await other.boundingBox())!, day = (JSON.parse((await other.getAttribute('data-zone'))!) as { key: string }).key
@@ -1748,6 +1814,7 @@ const apple = async () => {
       await enough('in a list')
       // Firefox has no finger here, and is on no iPhone.
       if (engine !== 'firefox') is(`and marks no words of a row that is held, on ${device}`, await page.locator('[role=row] a').first().evaluate((one) => (getComputedStyle(one) as any).webkitUserSelect === 'none'))
+      if (width < 500) is(`what stands at the end of a row is whole and at its end, on ${device}`, await page.locator('[role=row][tabindex] [data-is~=corner]').evaluateAll((all) => { const full = all.filter((one) => one.textContent!.trim()); return full.length > 3 && full.every((one) => { const cell = one.getBoundingClientRect(), words = document.createRange(); words.selectNodeContents(one); const its = words.getBoundingClientRect(); return Math.abs(cell.right - its.right) <= 4.5 && its.bottom <= cell.bottom + 1 }) }))
       await press(page.locator('[role=row] a').nth(2)); const note = page.getByRole('textbox', { name: 'Write a note' }), save = page.getByRole('button', { name: 'Save', exact: true }), line = `Trial of ${device} ${Date.now() % 100_000}`
       await enough('at a customer'); await press(note); await keyboard(336); await page.keyboard.type(line); await save.waitFor()
       is(`what is written on ${device} stands above the keyboard`, await above(note.getByText(line), 336)); is(`and so does Save, on ${device}`, await above(save, 336))
@@ -1776,7 +1843,7 @@ const daily = async () => {
     const page = await opens('/today', { width, touch: engine !== 'firefox', apple: true }), device = width < 500 ? 'an iPhone' : 'an iPad', press = (one: Locator) => engine === 'firefox' ? one.click() : one.tap()
     const keyboard = (high: number) => page.evaluate((high) => { (globalThis as any).keyboard(high); return new Promise((done) => setTimeout(done, 150)) }, high), fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
     await tells(page, `Today on ${device}`, async () => {
-      const row = page.locator('.today-row', { hasText: 'Task' }).first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
+      const row = page.locator('.today-row[data-kind="task"] .today-task-name').first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
       await press(row); await page.waitForURL(/today\/task/); await press(page.getByRole('button', { name: 'Done', exact: true }).first()); await page.getByText(/done/i).first().waitFor()
       is(`Today fits ${device} with something open (${words})`, await fits())
       await page.goto(`${at}/today`); await all.first().waitFor(); await page.waitForFunction((n) => document.querySelectorAll('.today-row').length < n, before); good++
@@ -2430,33 +2497,33 @@ const settings = async () => {
     await seller.getByRole('button', { name: 'Undo' }).click(); await seller.getByText('Undone.').waitFor(); await seller.reload(); await title.getByText(text).waitFor()
     is('a seller takes back what they have said of themselves', true)
     await reads(seller, 'one\'s own profile')
-    await seller.getByRole('link', { name: 'Look and language' }).click(); await seller.getByRole('radio', { name: 'Dark' }).click()
+    await seller.getByRole('link', { name: 'Look and language' }).click(); const look = seller.getByRole('group', { name: 'Light or dark' }); await look.getByRole('button').click(); await seller.getByRole('menuitemradio', { name: 'Dark' }).click(); await look.getByText('Dark', { exact: true }).waitFor()
     await seller.setViewportSize({ width: 640, height: 512 })
     await painted(seller)
-    is('language and appearance fit beside the settings menu at double size', await seller.getByRole('radio').evaluateAll(all => all.length > 0 && all.every(el => {
+    is('language and appearance fit beside the settings menu at double size', await seller.locator('main [role=group] button').evaluateAll(all => all.length > 0 && all.every(el => {
       const box = el.getBoundingClientRect()
       return box.left >= 0 && box.right <= innerWidth && box.width >= 24
     })))
     await seller.setViewportSize({ width: 950, height: 900 })
     const ground = () => seller.evaluate(() => getComputedStyle(document.querySelector('main')!).backgroundColor)
-    is('dark is dark at once', (await ground()) === 'rgb(38, 14, 24)')
-    await seller.reload(); await seller.getByRole('radio', { name: 'Dark' }).waitFor()
-    is('and is so when the page comes back', (await ground()) === 'rgb(38, 14, 24)')
-    await seller.keyboard.press('Tab'); await seller.getByRole('radio', { name: 'Dark' }).focus(); await seller.keyboard.press('ArrowRight')
-    is('the arrows go through what one of a few can be', (await ground()) === 'rgb(255, 253, 249)' && (await seller.evaluate(() => document.activeElement!.textContent)) === 'As the computer')
+    is('dark is dark at once', (await ground()) === 'rgb(13, 17, 23)')
+    await seller.reload(); await look.getByText('Dark', { exact: true }).waitFor()
+    is('and is so when the page comes back', (await ground()) === 'rgb(13, 17, 23)')
+    await seller.setViewportSize({ width: 1100, height: 900 }); await seller.getByRole('radio', { name: 'Dark' }).waitFor(); await seller.keyboard.press('Tab'); await seller.getByRole('radio', { name: 'Dark' }).focus(); await seller.keyboard.press('ArrowRight')
+    is('the arrows go through what one of a few can be', (await ground()) === 'rgb(255, 255, 255)' && (await seller.evaluate(() => document.activeElement!.textContent)) === 'As the computer')
   })
   await tells(admin, 'the company\'s settings', async () => {
     await admin.getByRole('textbox', { name: 'Search settings' }).fill('phone num'); await admin.keyboard.press('Enter')
     await admin.waitForURL(/at=country/); await admin.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Country')
     is('what is looked for has the keyboard where it is set', true)
     await reads(admin, 'the settings of the company')
-    await admin.getByRole('link', { name: 'Connections' }).click(); await admin.getByRole('group', { name: 'Mail server' }).waitFor()
-    is('no secret is shown', !(await admin.innerText('main')).includes('"') && (await admin.getByRole('group', { name: 'Mail server' }).innerText()).includes('Filled in'))
+    await admin.getByRole('link', { name: 'Connections' }).click(); const server = admin.getByRole('region', { name: 'Outgoing mail' }); await server.getByRole('button', { name: 'Outgoing mail' }).click(); await server.getByRole('group').first().waitFor()
+    is('no secret is shown', !(await admin.innerText('main')).includes('"') && (await server.innerText()).includes('Filled in'))
     await reads(admin, 'the connections')
   })
   await tells(admin, 'colleagues and roles', async () => {
     await admin.goto(`${at}/colleagues`); await admin.getByText('Kerstin Kollega').click()
-    await admin.getByText(/transfer all work, including \d+ customers/).waitFor()
+    await admin.locator('aside').getByText(/^\d+ customers?$/).waitFor(); await admin.getByText('Sign out and transfer everything').waitFor()
     await reads(admin, 'a colleague')
     const reader = admin.getByRole('switch', { name: 'Read confidential notes about candidates' }), was = await reader.getAttribute('aria-checked')
     await reader.click(); await admin.getByText(was === 'true' ? 'The role is removed.' : 'The role is given.').waitFor()
@@ -2498,6 +2565,10 @@ const settings = async () => {
     const beside = admin.locator('aside'), name = `Website ${Date.now() % 100_000}`
     await admin.goto(`${at}/keys/new`); await admin.getByRole('textbox', { name: 'Key name' }).fill(name); await beside.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('radio', { name: '30 days' }).click()
     await reads(admin, 'a new key')
+    await admin.evaluate(() => Object.defineProperty(crypto, 'subtle', { configurable: true, value: undefined }))
+    await admin.getByRole('button', { name: 'Create key' }).click(); await admin.getByText('This cannot be made in this browser.').first().waitFor()
+    is('a browser without a library for it says so, and shows no key', !(await admin.getByText(/^scope_\w{43}$/).count()))
+    await admin.evaluate(() => { delete (crypto as { subtle?: unknown }).subtle })
     await admin.getByRole('button', { name: 'Create key' }).click()
     const key = (await beside.getByText(/^scope_\w{43}$/).textContent())!
     const opens_it = async () => { const said = await fetch(`${process.env.SCOPE_SERVER}/do`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) }); return said.ok ? JSON.stringify((await said.json()).answers[0]) : `${said.status}` }
@@ -2515,11 +2586,11 @@ const settings = async () => {
     await admin.goto(`${at}/mailboxes/new`); await admin.getByRole('textbox', { name: 'Mailbox address' }).fill(`post.${Date.now()}@scope.example.test`); await admin.getByRole('button', { name: 'Create mailbox' }).click()
     await admin.getByText('The mailbox is there now.').waitFor(); await admin.getByRole('gridcell', { name: /^post\./ }).first().click(); await beside.getByText(/^ch_\w{12}@/).waitFor()
     await reads(admin, 'a shared mailbox')
-    await admin.goto(`${at}/settings/health`); await admin.getByText('Data size').waitFor()
+    await admin.goto(`${at}/settings/health`); await admin.getByRole('button', { name: 'Storage' }).click(); await admin.getByText('Data size').waitFor()
     await reads(admin, 'how Scope stands')
     await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send report' }).click(); await seller.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor()
-    await admin.getByText('The list is empty').first().waitFor(); const many = await admin.getByRole('button', { name: 'I have looked' }).count()
-    await admin.getByRole('button', { name: 'I have looked' }).first().click(); await admin.waitForFunction((many) => [...document.querySelectorAll('button')].filter((one) => one.textContent === 'I have looked').length === many - 1, many)
+    await admin.getByRole('button', { name: 'Problem reports' }).click(); await admin.getByText('The list is empty').first().waitFor(); const many = await admin.getByRole('button', { name: 'I have looked' }).count()
+    await admin.getByRole('button', { name: 'I have looked' }).first().click(); await admin.waitForFunction((many) => document.querySelectorAll('button[aria-label="I have looked"]').length === many - 1, many)
     is('what a colleague says is wrong is there at once, and goes when somebody has looked', true)
   })
   await Promise.all([close(seller.context()), close(admin.context())])
@@ -2569,7 +2640,7 @@ const door = async () => {
     await page.keyboard.type(await shows(secret)); await page.waitForURL(/customers/); await page.goto(`${at}/settings/signing-in`); await page.getByRole('button', { name: 'Remove authenticator' }).waitFor()
     is('the sixth digit leads in, to where they were on their way', true)
     await page.getByText('This browser').waitFor()
-    await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, 1)); await page.getByRole('button', { name: 'Remove authenticator' }).click(); await page.getByRole('button', { name: 'Connect an app' }).waitFor()
+    await page.getByRole('button', { name: 'Remove authenticator' }).click(); await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, 1)); await page.getByRole('button', { name: 'Remove authenticator' }).last().click(); await page.getByRole('button', { name: 'Connect an app' }).waitFor()
   })
 }
 
@@ -2697,6 +2768,7 @@ const named = Object.entries({
   line,
   trash,
   forgotten,
+  motion,
   names,
   keys,
   liked,

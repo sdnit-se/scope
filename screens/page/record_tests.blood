@@ -82,7 +82,9 @@ test "whoever may set tasks and write no notes has a new task there, and the wor
     // It is within reach also while somebody writes.
     let q = much()
     q.comes_to("Write a note")
-    assert q.shows("Save") && q.has_attr("aria-label", "New task")
+    q.press("Activity type")
+    assert q.shows("Save") && q.shows("New task") && q.app.drawn.nodes.any({ one => one.name == "next does New task" })
+    q.press("Activity type")
     q.unfolds("Went through the ring")
     assert q.app.drawn.nodes.any({ one => one.tag == "p" && one.text.contains("Went through the ring") })
     q.press("Show less")
@@ -144,6 +146,19 @@ test "what could not be taken in a field is seen with its reason, also when the 
     p.settles()
     p.press("Less")
     assert p.shows("about 5000")
+}
+
+test "a value that is half written goes along when what is open gets a page of its own" {
+    // Also when the program has begun anew before that, and when the deal has not come again by then.
+    for way in ["at once", "after a fall", "right after a fall"] {
+        let p = a_record("/deal/$C?view=all", nothing_told(), [("deal", "[{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"amount\":{\"amount\":650000,\"currency\":\"SEK\"}}]")])
+        p.keys("Amount: 650,000 kr", "Letter", "07")
+        p.types("Amount", "no sum at all")
+        if way != "at once" { p.falls(1, "Amount")? }
+        if way == "right after a fall" { assert !p.has("types $C amount"); p.hits("Mod+Enter") } else { p.settles(); p.hits_in("Amount", "Mod+Enter") }
+        p.settles()
+        assert p.address() == "/deal/$C?view=all&full=yes" && p.holds("Amount") == "no sum at all"
+    }
 }
 
 test "on a phone a record is one and the same page, whichever way somebody came to it" {
@@ -448,7 +463,7 @@ test "what lies in the trash says so and is taken out of it, and what is not the
     assert in_order(p, ["Gamla ekan", "In the trash", "Restore"]) && !p.shows("Write a note") && !p.has_attr("aria-label", "Add a file") && !p.shows("New task")
     p.press("Restore")
     assert p.last().contains("\"kind\":\"boat\",\"id\":\"$C\"") && p.last().contains("\"trash\":false")
-    assert a_record("/boat/$C?full=yes", nothing_told()).shows("This is not there any more, or closed to you.")
+    assert a_record("/boat/$C?full=yes", nothing_told()).shows("Gone, or closed to you")
 }
 
 test "a file that is dropped is told of, sent and put on the record, in that order" {

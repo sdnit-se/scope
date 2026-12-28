@@ -4,10 +4,11 @@ import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
 import { names } from './names.ts'
 import { packs, type Part } from './pack.ts'
+import { closing } from './rows.ts'
 import { takes, type Kind } from './taken.ts'
 import { writes } from './writes.ts'
 import { over_words } from './over.ts'
-import { pictured, type Cut } from './picture.ts'
+import { pictured, sha256, type Cut } from './picture.ts'
 
 type Errand =
   | { do: 'Aside'; sheet: string }
@@ -18,7 +19,7 @@ type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Insert'; node: number; text: string }
   | { do: 'Knock'; name: string; to: string; body: string } | { do: 'Sent'; to: string; forgets?: string[] | null }
-  | { do: 'Focus'; node: number; back: boolean; gently: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
+  | { do: 'Focus'; node: number; back: boolean; gently: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Code' } | { do: 'Digest'; of: string } | { do: 'Anew' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; clock?: number; took?: number; again?: boolean }
@@ -128,7 +129,7 @@ const changes = (text: string) => {
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
   // What the arrows have come to in a list whose field keeps the keyboard.
   let points = ''
-  let reveal: HTMLElement | undefined
+  let reveal: HTMLElement | undefined, row: ReturnType<typeof closing>
   if (css) sheet.append(css)
   for (let i = 0; i < page.length; ) {
     const what = page[i] as number, dom = page[i + 1] as number
@@ -139,14 +140,17 @@ const changes = (text: string) => {
     } else if (what === 1) { nodes.get(dom)!.textContent = page[i + 2] as string; i += 3 }
     else if (what === 2) {
       const node = nodes.get(dom) as HTMLElement, name = page[i + 2] as string
+      if (name === 'data-rows') row = closing(node, page[i + 3] as string)
+      if (row && name === 'data-key') row.leaves(node)
       attribute(node, name, page[i + 3] as string); i += 4
       if (name === 'data-reveal') reveal = node
       if (name === 'aria-activedescendant') points = page[i - 1] as string
       if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node); else if (name === 'on' && hears.get(node)?.has('scroll')) lists.push(node)
     } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
     else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, page[i + 3] ? nodes.get(page[i + 3] as number)! : null); i += 4 }
-    else { away(nodes.get(dom)!); i += 2 }
+    else { const one = nodes.get(dom)!; row?.leaves(one); away(one); i += 2 }
   }
+  row?.play()
   titles.changed()
   for (const one of opened) if (one.isConnected) shows(one)
   // Safari does not say that one has grown when it becomes larger right after it was opened, such as a list whose names come a moment later.
@@ -187,7 +191,7 @@ const PLACED = '[popover]:popover-open:not([data-middle],[data-sheet],[data-besi
 const grows = new ResizeObserver((all) => { for (const { target } of all) in_sight(target as HTMLElement) })
 /** All of it stays in sight. */
 const in_sight = (it: HTMLElement) => {
-  const { height, right, bottom } = it.getBoundingClientRect()
+  const height = it.offsetHeight, right = it.offsetLeft + it.offsetWidth, bottom = it.offsetTop + height
   // From the edge it has all of the window to be as wide as it wants.
   if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
   // One that stands over what opened it grows upwards, so that it never comes to lie on that.
@@ -201,11 +205,13 @@ const shows = (it: HTMLElement) => {
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
-  const { width, height } = it.getBoundingClientRect()
+  const width = it.offsetWidth, height = it.offsetHeight
   // One of the rail's stands beside it, wherever the pointer was a moment ago. From the lower half it goes upwards, since more may come into it.
   if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > high() / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
   const under = by.bottom + 4 + height <= high() || by.top < height
-  it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
+  const x = Math.max(4, Math.min(by.left, innerWidth - width - 4))
+  it.style.left = `${x}px`
+  it.style.transformOrigin = `${Math.max(0, Math.min(width, (by.left + by.right) / 2 - x))}px ${under ? 'top' : 'bottom'}`
   // Held from the top either way, since the window becomes lower when the keyboard of a phone comes up.
   it.dataset.over = under ? '' : `${by.top - 4}`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, high() - height - 4) : by.top - height - 4)}px`
@@ -235,11 +241,12 @@ const call = opening && `{"id":"${crypto.randomUUID()}"${opening}`
 let answered = none
 let early = call && asks(call).then((reply) => { if (!program && reply.status === 200) answered = reply.body; return reply })
 
-/** 43 letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
-const chance = () => {
-  const all = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+/** Letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', READ_ALOUD = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+const chance = (all: string, length: number) => {
+  const even = 256 - (256 % all.length)
   let out = ''
-  while (out.length < 43) for (const one of crypto.getRandomValues(new Uint8Array(64))) if (one < 248 && out.length < 43) out += all[one % 62]
+  while (out.length < length) for (const one of crypto.getRandomValues(new Uint8Array(64))) if (one < even && out.length < length) out += all[one % all.length]
   return out
 }
 /** What somebody has picked or dropped, by the key that the program knows it by, and how many are on their way. */
@@ -449,7 +456,9 @@ const errand = (one: Errand) => {
     }
     location.assign(one.to)
   }
-  else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance() }))
+  else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance(LETTERS, 43) }))
+  else if (one.do === 'Code') setTimeout(() => tell({ what: 'chance', text: chance(READ_ALOUD, 16) }))
+  else if (one.do === 'Digest') void sha256(encoder.encode(one.of)).then((text) => tell({ what: 'digest', key: one.of, text, status: 200 }), () => tell({ what: 'digest', key: one.of, status: 409 }))
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
 
