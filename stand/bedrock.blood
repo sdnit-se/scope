@@ -1,0 +1,24 @@
+namespace stand
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct BedrockSetup { pub token: str = "" }
+
+pub fn World.converse(w: World, asked: Asked) -> Answer {
+    let bad = json(400, object([]))
+    if w.setup.bedrock.token.is_empty() || asked.bearer() != w.setup.bedrock.token { return json(403, object([])) }
+    if asked.method != "POST" || !asked.path.starts_with("/model/") || !asked.path.ends_with("/converse") { return bad }
+    let sent = asked.sent()
+    if sent.get_view("toolConfig").is_some() { return bad }
+    let .Some(system) = sent.get_view("system") else { return bad }
+    let .Some(prompt) = system.at_view(0) else { return bad }
+    if text_in(prompt, "text").is_empty() { return bad }
+    let .Some(turns) = sent.get_view("messages") else { return bad }
+    let .Some(turn) = turns.at_view(0) else { return bad }
+    if text_in(turn, "role") != "user" || turns.len() != 1 { return bad }
+    let .Some(blocks) = turn.get_view("content") else { return bad }
+    let .Some(data) = blocks.at_view(0) else { return bad }
+    let .Some(words) = proposed_words(text_in(data, "text")) else { return bad }
+    let reply = object([("role", text("assistant")), ("content", listed([object([("text", text(words))])]))])
+    json(200, object([("output", object([("message", reply)]))]))
+}

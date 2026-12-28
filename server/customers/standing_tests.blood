@@ -208,3 +208,28 @@ priv fn could_see_it(by: Actor, whose: str) needs { Db, Vault, Outside, std.test
     if !kinds.contains("|month|") { assert !std.json.encode(said).contains("\"may_have_ended\":true") }
     if !kinds.contains("|note|") { assert !std.json.encode(said).contains("heard") }
 }
+
+test "the first outstanding task and missing contact come from what the reader may see" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (owner, company, first, second) = (olga()?, new_id(), new_id(), new_id())
+            let due = moment_after(Db.now(), "-2 days")
+            let _ = as_scope([
+                Change.make("company", company, [to("name", "Example"), to("customer", "current")]),
+                Change.make("task", second, [to("title", "Later"), to("due", moment_after(Db.now(), "-1 day"))]),
+                Change.make("task", first, [to("title", "Earlier"), to("due", due)]),
+                about_it(first, company)?, about_it(second, company)?,
+            ])?
+            let answer = tried(owner, "customers.standing", Nothing {})?
+            assert at(answer, "customers.0.no_contact") == "true"
+            assert at(answer, "customers.0.late.id") == "$first" && at(answer, "customers.0.late.due") == due
+            let _ = as_scope([Change.to("task", first, [to("state", "done")])])?
+            let _ = as_scope(noted_on(.Some(company), "Contact", day_before("-1 day")?))?
+            let next = tried(owner, "customers.standing", Nothing {})?
+            assert at(next, "customers.0.no_contact") == "false" && at(next, "customers.0.late.id") == "$second"
+            let _ = as_scope([Change.to("rights", id_of("rights:seller.task"), [to("may", worded_list(""))])])?
+            let less = Actor { narrow: .Some("seller"), ..owner.clone() }
+            assert at(tried(less, "customers.standing", Nothing {})?, "customers.0.late").is_empty()
+        }
+    }
+}
