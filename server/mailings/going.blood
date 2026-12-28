@@ -77,7 +77,11 @@ priv struct Copy {
 
 /// What leaves together, or nothing when none of them may have it.
 @derive(std.Json)
-pub struct Leaving { priv mailing: scope.Id, priv goes: Option<Goes> }
+pub struct Leaving {
+    priv mailing: scope.Id, priv goes: Option<Goes>,
+    /// Of an earlier handover that nobody knows the end of. Nothing that comes of this one says that it did not arrive.
+    @std.Json(omit_empty) priv uncertain_since: Option<str> = .None,
+}
 
 @derive(std.Json)
 priv struct Goes {
@@ -121,7 +125,8 @@ priv fn take_some(ask: SendMailing) -> Leaving needs { scope.Records, scope.Vaul
     }
     let all = asked_again(ask, m, mode)?
     scope.Records.acting("mailing")?
-    Leaving { mailing: ask.mailing, goes: written(ask.mailing, m, all, ask.uncertain_since.is_some())? }
+    let since = ask.uncertain_since.clone()
+    Leaving { mailing: ask.mailing, goes: written(ask.mailing, m, all, since)?, uncertain_since: since }
 }
 
 /// Asks everything once more, with the rights of whoever pressed. Whoever is gone is left out, and nothing is written
@@ -191,7 +196,7 @@ priv fn had_before(mailing: scope.Id, keys: Vec<str>) -> Map<str, Had>
 }
 
 /// Writes down what comes of each, and gives what leaves.
-priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>, uncertain: bool) -> Option<Goes>
+priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>, uncertain_since: Option<str>) -> Option<Goes>
     needs { scope.Records, scope.Vault } fails { scope.Refusal }
 {
     let known = all.filter { one => !one.email.is_empty() }
@@ -217,7 +222,7 @@ priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>, uncertain: bool) -> 
         }
         if one.held is .Some(why) {
             // One that may have gone already is not said to be held. It waits for what the mail server says of it.
-            if open == .Some(true) && !uncertain { kept_back(mailing, [one.gets.clone()], why)? }
+            if open == .Some(true) && uncertain_since.is_none() { kept_back(mailing, [one.gets.clone()], why)? }
         } else if open != .Some(false) {
             let gets = one.gets.clone()
             if open.is_none() && actual[i] != gets.key {
@@ -235,7 +240,7 @@ priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>, uncertain: bool) -> 
     if changed {
         let jobs = waits(sql"m.id = ${mailing} AND ${sql.frag(UNDER_WAY)}")?
         if jobs.len() != 1 { fail scope.Refusal.broken() }
-        let sent = SendMailing { mailing, to: [copy.gets.clone() for copy in copies] }
+        let sent = SendMailing { mailing, to: [copy.gets.clone() for copy in copies], uncertain_since: uncertain_since.clone() }
         scope.Records.lessened(scope.uuid(jobs[0].job)?, std.json.encode(sent))?
     }
     // The letters come first, since the copies lead to them.
@@ -308,10 +313,14 @@ priv fn some_went(it: Leaving, came: Vec<scope.letters.Fate>) -> scope.Nothing
 {
     let .Some(goes) = it.goes else { return scope.Nothing {} }
     scope.Records.acting("mailing-sent")?
-    scope.letters.went_all([one.letter for one in goes.copies], came)?
+    // A no to this try says nothing of an earlier one that may have arrived. Such a letter stays open until the mail
+    // server tells of it, or somebody has looked.
+    let in_doubt = it.uncertain_since.is_some()
+    let fates = [if in_doubt && one is .Never(_) { scope.letters.Fate.Unsure } else { one.clone() } for one in came]
+    scope.letters.went_all([one.letter for one in goes.copies], fates)?
     let (never, later): (Vec<scope.Change>, Vec<Gets>) = ([], [])
-    for i in 0..came.len() {
-        match came[i] {
+    for i in 0..fates.len() {
+        match fates[i] {
             .Never(_) => never.push(scope.Change.to("mailed", goes.copies[i].mailed, [scope.to("held", "refused")])),
             .NotYet => later.push(goes.copies[i].gets.clone()),
             _ => (),
@@ -319,9 +328,13 @@ priv fn some_went(it: Leaving, came: Vec<scope.letters.Fate>) -> scope.Nothing
     }
     let _ = scope.Records.put(never)?
     if later.is_empty() { return scope.Nothing {} }
-    if standing(it.mailing)?.stopped { kept_back(it.mailing, later, "ended")?; return scope.Nothing {} }
+    if standing(it.mailing)?.stopped {
+        if !in_doubt { kept_back(it.mailing, later, "ended")? }
+        return scope.Nothing {}
+    }
     let again = "mailing:${it.mailing} again ${scope.Records.fresh()?}"
     let when = scope.moment_after(scope.moment(), "1 minute")
-    scope.later("mailing.send", SendMailing { mailing: it.mailing, to: later }, again, .Some(when), .Some(it.mailing))?
+    let ask = SendMailing { mailing: it.mailing, to: later, uncertain_since: it.uncertain_since.clone() }
+    scope.later("mailing.send", ask, again, .Some(when), .Some(it.mailing))?
     scope.Nothing {}
 }

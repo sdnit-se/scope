@@ -344,3 +344,62 @@ test "giving up another try of a letter that may have gone does not say that it 
         }
     }
 }
+
+test "a letter in doubt stays in doubt whatever becomes of another try, until the mail server tells of it" {
+    for stops in ["", "under way", "waiting"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                sending("on")?
+                amazon_may_call()?
+                let by = olga()?
+                let (list, _) = listed_people(by, ["anna@acme.example", "bo@acme.example", "cia@acme.example"])?
+                let mailing = uuid(pressed(by, mail_to(by, list, "business")?))?
+                Posted.next(.Unsure)
+                let _ = all_done()?
+                let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE record = $mailing")?)?
+                assert refusal(by, "job.again", TryAgain { job, once_more: true }) == "done"
+                due_now()?
+                let each: Vec<str> = [
+                    r#"{"Status":"ACCOUNT_THROTTLED","Error":"Too fast"}"#, r#"{"Status":"SUCCESS","MessageId":"0110-b"}"#,
+                    r#"{"Status":"MESSAGE_REJECTED","Error":"A virus"}"#,
+                ]
+                Posted.answers("outbound-bulk", 200, "{\"BulkEmailEntryResults\":[${std.text.join(each, ",")}]}")
+                let (book, now) = (working_book()?, host.Errand { what: .Woken })
+                loop {
+                    let answer = provide { Alarm.Unheard } { one_errand(book, now) }
+                    match answer.end {
+                        .Again(knows) => now.again = .Some(knows.clone()),
+                        .On(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } },
+                        .Outside(job) => {
+                            if stops == "under way" { stopped(by, mailing)? }
+                            let got = in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))
+                            now = host.Errand { what: .Back { job: job.clone(), got: .Some(got) } }
+                        },
+                        _ => break,
+                    }
+                }
+                let _ = Posted.told("DELETE /ways", "")?
+                // Anna's was not wanted just then and Cia's not at all, and either may have arrived the first time.
+                let counts = "gone leaving unsure unsent"
+                assert copies("$mailing")? == "anna:waits bo:sent cia:waits"
+                assert fields_of(by, "mailing", mailing, counts)? == "1 0 2 0"
+                assert count(sql"SELECT 1 FROM job WHERE record = $mailing")? == (if stops == "under way" { "0" } else { "1" })
+                if stops == "waiting" { stopped(by, mailing)? }
+                if !stops.is_empty() {
+                    assert fields_of(by, "mailing", mailing, "state $counts")? == "unsure 1 0 2 0"
+                } else {
+                    due_now()?
+                    let _ = all_done()?
+                    assert fields_of(by, "mailing", mailing, "state $counts")? == "unsure 2 0 1 0"
+                }
+                assert !copies("$mailing")?.contains("ended") && count(sql"SELECT 1 FROM letter WHERE held IS NOT NULL")? == "0"
+                let arrived = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"smtpResponse\":\"250 ok\"}"
+                for name in ["anna", "cia"] {
+                    if copies("$mailing")?.contains("$name:sent") { continue }
+                    assert amazon_tells("m-$name", event_of(letter_to_name(name)?, "Delivery", arrived, "$name@acme.example"))? == 200
+                }
+                assert fields_of(by, "mailing", mailing, counts)? == "3 0 0 0"
+            }
+        }
+    }
+}
