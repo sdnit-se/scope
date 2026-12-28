@@ -239,8 +239,7 @@ test "which columns are empty is found in the rows of the list itself, not in th
     // The answer has not come, and the rows of the other list stand there still.
     p.has_now("application", no_job(7).replace("\"stage\":\"application\"", "\"stage\":\"lost\",\"closed_at\":\"2026-12-21T09:00:00Z\""))
     p.settles()
-    // That there is no reason is said too.
-    assert column_heads(p).contains("Closed on") && column_heads(p).contains("How it ended") && !column_heads(p).contains("Job")
+    assert column_heads(p).contains("Closed on") && !column_heads(p).contains("Job")
 }
 
 test "other rows by what the list is grouped by are asked anew which columns are empty" {
@@ -250,6 +249,27 @@ test "other rows by what the list is grouped by are asked anew which columns are
     p.has_now("application", no_job(7, "{\"id\":\"$B\",\"name\":\"Network engineer\"}").replace("\"stage\":\"application\"", "\"stage\":\"interview\""))
     p.settles()
     assert column_heads(p).contains("Job")
+}
+
+test "how it ended is there when it says something, and that no day is known is a heading only beside others" {
+    let lost = no_job(7).replace("\"stage\":\"application\"", "\"stage\":\"lost\",\"why_not\":null,\"keeping\":\"check\"")
+    let p = recruits("/application?view=closed", 1440, true, false, lost)
+    assert !column_heads(p).contains("How it ended") && !p.shows("No reason") && !p.shows("No closing date") && p.shows("Applicant 0")
+    // Of one who was hired it says so, though there is no reason why not.
+    let one = lost.replace("\"name\":\"The last one\"", "\"name\":\"Kim Ek\"")
+    let hired = "${one.split("{\"id\":\"00000000-0000-4000-8000-000000000199\"")[0]}{\"id\":\"00000000-0000-4000-8000-000000000199\"${one.split("{\"id\":\"00000000-0000-4000-8000-000000000199\"")[1].replace("\"stage\":\"lost\"", "\"stage\":\"hired\"").replace("\"keeping\":\"check\"", "\"keeping\":\"over\"")}"
+    let q = recruits("/application?view=closed", 1440, true, false, hired)
+    assert column_heads(q).contains("How it ended") && q.shows("Hired") && q.shows("To be erased") && q.shows("No closing date")
+}
+
+test "applications that nobody looks at again go by the day they came, and by the next review as soon as there is one" {
+    let p = recruits("/application?view=open", 1440, true, false, no_job(7))
+    assert !column_heads(p).contains("Next review")
+    let sorted = [p.called(i.to_u32()) for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "aria-sort") == .Some("descending")]
+    std.test.assert_msg(sorted.len() == 1 && sorted[0].contains("Came"), "it goes by ${std.text.join(sorted, ", ")}")
+    assert column_heads(recruits("/application?view=open", 1440, true, false, no_job(7).replace("\"name\":\"The last one\"", "\"name\":\"The last one\",\"review\":\"2027-01-08T08:00:00Z\"").replace(",\"review\":null,\"made_at\":\"2026-12-20T09:00:00Z\",\"owner\":null}]", ",\"made_at\":\"2026-12-20T09:00:00Z\",\"owner\":null}]"))).contains("Next review")
+    // Whoever sorts by it themselves has it there.
+    assert column_heads(recruits("/application?view=open&sort=review", 1440, true, false, no_job(7))).contains("Next review")
 }
 
 test "a list that is kept has the columns too that nothing stands in just now" {
