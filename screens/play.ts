@@ -1175,14 +1175,27 @@ const liked = async () => {
     await page.reload(); await panel.waitFor(); is('it is so after a reload', Math.abs(await wide() - was - 104) < 3)
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('[role=grid]')!.getBoundingClientRect().right <= document.querySelector('aside')!.getBoundingClientRect().left + 1); is('and the list ends where it begins', fits)
     await edge.dblclick(); await page.waitForTimeout(150); is(`a double press makes it as it was (${await wide()})`, Math.abs(await wide() - was) < 3)
+    const clear = async () => { const handle = (await edge.boundingBox())!; return handle.width >= 24 && handle.x >= (await panel.boundingBox())!.x }
+    is('the grip leaves the list scrollbar free', await clear())
+    await edge.click({ button: 'right' })
+    const pixels = page.getByRole('textbox', { name: /Width in pixels/ })
+    await pixels.fill('414')
+    await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
+    await page.waitForSelector('[data-widen="panel open"][aria-valuenow="414"]')
+    is('a number sets the width without dragging', Math.abs(await wide() - 414) < 2)
+    await edge.dblclick()
     await likes('Records open', 'On a page of their own'); await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').first().click(); is('a press opens a record by itself for whoever wants that', await page.waitForURL(/full=yes/).then(() => true, () => false)); await likes('Records open', 'Beside the list')
-    await page.goto(`${at}/customers?view=all`); await page.locator('[role=row]', { hasText: / 20\d\d/ }).first().waitFor(); await likes('Dates', (await page.goto(`${at}/settings/look`), (await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').nth(2).innerText())))
-    await page.goto(`${at}/customers?view=all`); is('dates are written as they want them', await page.locator('[role=row]', { hasText: /20\d\d-\d\d-\d\d/ }).first().waitFor().then(() => true, () => false))
+    await page.goto(`${at}/customers?view=all`); await page.getByRole('gridcell').filter({ hasText: /^(?:[A-Z][a-z]{2} )?\d{1,2} [A-Z][a-z]{2}(?: 20\d\d)?$/ }).first().waitFor(); await likes('Dates', (await page.goto(`${at}/settings/look`), (await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').nth(2).innerText())))
+    await page.goto(`${at}/customers?view=all`); is('dates are written as they want them', await page.getByRole('gridcell').filter({ hasText: /^(?:[A-Z][a-z]{2} |20\d\d-)\d\d-\d\d$/ }).first().waitFor().then(() => true, () => false))
     await page.goto(`${at}/settings/look`); await likes('Dates', await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').first().innerText())
     for (const [size, high] of [['Larger', 45], ['Smaller', 32], ['As usual', 36]] as const) {
       await likes('Size of everything', size); await page.goto(`${at}/customers?view=all`); await row().waitFor(); await page.keyboard.press('Tab'); await row().focus(); await page.keyboard.press('End'); await page.waitForTimeout(400)
       const [tall, seen] = await page.evaluate(() => { const one = document.activeElement!.getBoundingClientRect(), list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return [one.height, one.top >= list.top && one.bottom <= list.bottom + 1] })
       is(`${size}: a row is ${high} high, and the last one is where the list ends (${tall} ${seen})`, tall === high && seen); await page.screenshot({ path: `${pictures}/size-${size.replace(' ', '-')}.png` })
+      if (size === 'Smaller') {
+        await row().focus(); await page.keyboard.press('Enter'); await panel.waitFor()
+        is('the grip keeps its target even at the smallest size', await clear())
+      }
     }
   })
   await close(page.context())
