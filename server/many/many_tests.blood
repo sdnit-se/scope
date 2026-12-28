@@ -585,3 +585,46 @@ test "a merge of any kind takes every sort of field along, either way round, and
         }
     }
 }
+
+test "an edit to a value that would stay in the trash also invalidates a preview" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            let (one, other) = (new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("company", one, [to("name", "Acme"), to("city", "Lund")]),
+                Change.make("company", other, [to("name", "Acme AB"), to("city", "Kiruna")]),
+            ]))?
+            let ask = scope.many.Merge { kind: "company", into: one, from: [other] }
+            for id in [one, other] {
+                let call = Call { id: .Some(new_id()), steps: [step("merge", ask)] }
+                let look = calls(sven, Call { preview: true, ..call.clone() })?
+                let _ = tried(tove, "change", these_changes([Change.to("company", id, [to("city", "Malmö")])]))?
+                assert (try calls(sven, Call { expect: .Some(at(look, "seen")), ..call })) is .Err(e) && e.code is .Moved
+            }
+            let call = Call { id: .Some(new_id()), steps: [step("merge", ask)] }
+            let look = calls(sven, Call { preview: true, ..call.clone() })?
+            let done = calls(sven, Call { expect: .Some(at(look, "seen")), ..call })?
+            Turned.it_is(moment_after(Db.now(), "+61 minutes"))
+            assert refusal(sven, "undo", Undo { call: uuid(at(done, "id"))? }) == "done"
+                && Db.ask(sql"SELECT count(*) FROM company WHERE city = 'Malmö'")? == "2"
+        }
+    }
+}
+
+test "whoever can change and trash companies still needs the grant to merge" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let old = decoded<Shapes>(std.json.encode(tried(sven, "kinds", Nothing {})?))?
+            assert !old.kinds.any({ k => k.may.contains("merge") })
+            let allowed = decoded<Shapes>(std.json.encode(tried(sven, "kinds", WhichKinds { merge: true })?))?
+            assert allowed.kinds.any({ k => k.name == "company" && k.may.contains("merge") })
+            shut_to("seller", "merge")?
+            let closed = decoded<Shapes>(std.json.encode(tried(sven, "kinds", WhichKinds { merge: true })?))?
+            assert closed.kinds.any({ k => k.name == "company" && k.may.contains("change") && k.may.contains("trash") && !k.may.contains("merge") })
+            let ask = scope.many.Merge { kind: "company", into: new_id(), from: [new_id()] }
+            assert (try calls(sven, Call { steps: [step("merge", ask)], preview: true })) is .Err(e) && e.code is .Forbidden
+        }
+    }
+}
