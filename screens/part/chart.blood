@@ -8,7 +8,7 @@ pub enum Plot {
     @std.Json(rename: "lines") Lines, @std.Json(rename: "pie") Pie,
 }
 pub struct Point {
-    pub colour: Option<u64> = .None, pub label: str, pub value: f64, pub shown: str, pub press: web.Act = web.Act {},
+    pub colour: Option<u64> = .None, pub stage: Option<Stage> = .None, pub count: str = "", pub label: str, pub value: f64, pub shown: str, pub press: web.Act = web.Act {},
     /// A short name under the mark, such as the first letter of a month.
     pub tick: str = "", pub short: str = "", pub partial: bool = false, pub remainder: bool = false, pub missing: bool = false, pub key: str = "",
 }
@@ -26,7 +26,8 @@ fn as_of(mut v: web.View, age: web.Age) {
 
 const CHART: web.Look = web.look("chart", [.Is("old", [.Faded]), .Stack(.S2), .Wide(.Whole), .Shrink, .Keep])
 const CHART_HEAD: web.Look = web.look("chart-head", [.Row(.S3), .Weight(.Strong), .LowAtLeast(.Button)])
-const READOUT: web.Look = web.look("chart-readout", [.Grow, .AtEnd, .Lines, .Is("reading", [.Apart(.Right, .S7), .PadSide(.Right, .S7)])])
+const CHART_TITLE: web.Look = web.look("chart-title", [.OneLine, .Shrink])
+const READOUT: web.Look = web.look("chart-readout", [.Grow, .AtEnd, .OneLine, .Is("reading", [.Apart(.Right, .S7), .PadSide(.Right, .S7)])])
 const PLOT: web.Look = web.look("plot", [.Wide(.Whole), .High(.Name), .Is("compact", [.High(.Chart)]), .Is("number", [.High(.Bar), .Type(.Large), .Weight(.Strong)]), .Is("late", [.Ink(.Late)])])
 const MARK: web.Look = web.look("plot-mark", [.NoMarking, .Is("link", [.Hand])])
 const PLOT_WINDOW: web.Look = web.look("plot-window", [.Clips, .Is("long", [.Scrolls, .MoreAcross]), .Print([.Flow])])
@@ -34,9 +35,9 @@ const TICK_NAME: web.Look = web.look("tick-name", [.Grow, .Slants, .Centered, .I
 const TICKS: web.Look = web.look("plot-ticks", [.Row(.None), .Ink(.Faint), .Type(.Small)])
 const TICK: web.Look = web.look("plot-tick", [.Grow, .OneLine, .Centered, .Is("chosen", [.Ink(.ActInk), .Weight(.Strong)])])
 const LEGEND: web.Look = web.look("plot-legend", [.Wide(.Whole), .Type(.Small)])
-const LEGEND_NAME: web.Look = web.look("plot-name", [.Weight(.Firm), .Lines])
+const LEGEND_NAME: web.Look = web.look("plot-name", [.Weight(.Firm), .OneLine])
 const LEGEND_VALUE: web.Look = web.look("plot-value", [.AtEnd, .Weight(.Strong)])
-const SLICE: web.Look = web.look("plot-slice", [.Row(.S2), .LowAtLeast(.Tab), .Is("chosen", [.Ink(.ActInk), .Weight(.Strong)]), .Is("link", [.Hand, .Hover([.Ink(.ActInk)])])])
+const SLICE: web.Look = web.look("plot-slice", [.Row(.S2), .OnOneLine, .LowAtLeast(.Tab), .Is("chosen", [.Ink(.ActInk), .Weight(.Strong)]), .Is("link", [.Hand, .Hover([.Ink(.ActInk)])])])
 
 pub fn chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>, more: ChartOptions = ChartOptions {}) {
     if more.layers.is_empty() { draw_chart(mut v, title, looks, points, points, more) }
@@ -50,7 +51,8 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
         let pie = looks == .Pie && points.all({ p => p.value > 0.0 })
         let reads = !more.age.updating && !table.now && looks != .Number && at.now < targets.len()
         v.el("figcaption", CHART_HEAD, []) { v =>
-            v.texts("span", PROSE, if reads { targets[at.now].label } else { title })
+            let heading = if reads { targets[at.now].name_of() } else { title.clone() }
+            v.el("span", CHART_TITLE, [.Attr("title", heading.clone())]) { v => v.text(heading) }
             if !more.unit.is_empty() && !reads { v.texts("span", QUIET, more.unit) }
             v.el("span", READOUT, [.IsIf("reading", reads && !more.compact)]) { v =>
                 if reads { let p = targets[at.now]; v.text(p.shown) }
@@ -68,7 +70,7 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
             for p in points {
                 v.el("div", NUMBER_LINE, []) { v =>
                     number_plot(mut v, p, more.late, more.previous.is_some())
-                    if more.previous is .Some(last) { v.el("button", BEFORE_NUMBER, [.Attr("type", "button"), .Press(last.press.clone())]) { v => v.text(last.shown) } }
+                    if more.previous is .Some(last) { v.el("button", BEFORE_NUMBER, [.Attr("type", "button"), .Attr("title", last.shown.clone()), .Press(last.press.clone())]) { v => v.text(last.shown) } }
                 }
             }
         } else if pie {
@@ -111,14 +113,15 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
     }
 }
 
-const NUMBER_LINE: web.Look = web.look("number-line", [.Row(.S4), .Wrap])
-const BEFORE_NUMBER: web.Look = web.look("previous-number", [.Ink(.Faint), .Type(.Small), .LowAtLeast(.Button), .Hand, .Hover([.Ink(.ActInk)])])
+const NUMBER_LINE: web.Look = web.look("number-line", [.Row(.S4)])
+const BEFORE_NUMBER: web.Look = web.look("previous-number", [.OneLine, .Ink(.Faint), .Type(.Small), .LowAtLeast(.Button), .Hand, .Hover([.Ink(.ActInk)])])
 priv fn number_plot(mut v: web.View, p: Point, late: bool, beside: bool) {
     v.el("svg", PLOT, [.Is("number"), .IsIf("late", late && p.value > 0.0), if beside { .Attr("style", "width:${p.shown.len()}ch") } else { .None }, .Role(if p.press.is_nothing() { "img" } else { "button" }), .Called("${p.label} ${p.shown}"), .Press(p.press.clone()), .Keys("Enter Space", p.press.clone()), if p.press.is_nothing() { .None } else { .Attr("tabindex", "0") }]) { v =>
         v.el("text", web.PLAIN, [.Attr("x", "0"), .Attr("y", "50%"), .Attr("dominant-baseline", "central"), .Attr("fill", "currentColor")]) { v => v.text(p.shown) }
     }
 }
 
+fn Point.name_of(p: Point) -> str { if p.count.is_empty() { p.label.clone() } else { "${p.label} · ${p.count}" } }
 fn to_point(at: web.Own<u64>, i: u64) -> web.Act { at.set(i).and(web.focus("point ${at.slot} $i")) }
 
 /// One tab stop per chart. A tap opens the rows, a held finger reads the amount in place.
@@ -132,7 +135,7 @@ fn mark(p: Point, at: web.Own<u64>, i: u64, n: u64, visible: Vec<u64> = []) -> V
     }
     let press = if p.press.is_nothing() { at.set(i) } else { p.press.clone() }
     [
-        .Name("point ${at.slot} $i"), .Attr("data-key", "$i"), .Role("button"), .Called("${p.label} ${p.shown}"), .IsIf("link", !p.press.is_nothing()),
+        .Name("point ${at.slot} $i"), .Attr("data-key", "$i"), .Role("button"), .Called("${p.name_of()} ${p.shown}"), .IsIf("link", !p.press.is_nothing()),
         .Attr("tabindex", if i == chosen { "0" } else { "-1" }),
         .Near(at.set(i)), .Enter(at.set(i)), .Menu(at.set(i)), .Press(press.clone()), .Keys("Enter Space", press), .Keys("Escape", at.set(std.u64.MAX)),
         .Keys("ArrowLeft ArrowUp", to_point(at, left)), .Keys("ArrowRight ArrowDown", to_point(at, right)),
@@ -198,7 +201,7 @@ const PLOT_BODY: web.Look = web.look("plot-body", [.Grow, .Shrink, .Holds])
 const LAYER_NUMBERS: web.Look = web.look("layer-numbers", [.Over(.Top), .Above, .High(.Name), .Through])
 const LAYER_NUMBER: web.Look = web.look("layer-number", [.Over(.Left), .Square(.Sign), .Type(.Small), .Weight(.Strong), .Back(.Sheet), .Round(.Full), .Centered])
 const SCALE: web.Look = web.look("plot-scale", [.Stack(.None), .High(.Name), .Keep, .Along(.Between), .AtEnd, .Ink(.Faint), .Type(.Small)])
-fn short_sum(by: web.Tongue, n: f64) -> str {
+pub fn short_sum(by: web.Tongue, n: f64) -> str {
     let magnitude = std.num.max(n, -n)
     let (divisor, suffix): (f64, str) = if magnitude >= 1_000_000_000.0 { (1_000_000_000.0, " B") } else if magnitude >= 1_000_000.0 { (1_000_000.0, " M") } else if magnitude >= 1_000.0 { (1_000.0, " k") } else { (1.0, "") }
     let raw = std.text.fmt_f64_fixed(n / divisor, if magnitude / divisor >= 100.0 { 0 } else { 1 })
@@ -228,13 +231,13 @@ priv fn plotted_marks(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lin
         if lines {
             let path: str = "M"
             for i in 0..n { path.push("${i * 24 + 12} ${tenths(scale.y(points[i].value))} ") }
-            v.leaf("path", web.PLAIN, [.Attr("d", path), .Attr("style", "stroke:var(--us);stroke-width:2;fill:none;vector-effect:non-scaling-stroke")])
+            v.leaf("path", web.PLAIN, [.Attr("d", path), .Attr("style", "stroke:var(--chart-1);stroke-width:2;fill:none;vector-effect:non-scaling-stroke")])
         }
         for i in 0..n {
             let p = points[i]
             let x = i * 24
             let y = scale.y(p.value)
-            let ink = if !lines && p.colour is .Some(index) { series_ink(index, p.missing) } else if i == at.now { "var(--ink)" } else { "var(--us)" }
+            let ink = if !lines && p.colour is .Some(index) { series_ink(index, p.missing) } else if i == at.now { "var(--ink)" } else { "var(--chart-1)" }
             if lines {
                 // A round cap keeps its shape when the chart stretches to the width of its column.
                 v.leaf("path", web.PLAIN, [.Attr("d", "M${x + 12} ${tenths(y)}h0.01"), .Attr("style", "stroke:$ink;stroke-linecap:round;stroke-width:${if n > 40 { "3" } else { "8" }};vector-effect:non-scaling-stroke")])
@@ -337,7 +340,7 @@ fn chart_table(mut v: web.View, title: str, points: Vec<Point>, at: web.Own<u64>
                                 if !on { v.says("span", QUIET, t"Hidden") }
                             }
                         } else {
-                            v.el(if p.press.is_nothing() { "span" } else { "button" }, SLICE, [.Press(p.press.clone()), .IsIf("link", !p.press.is_nothing())]) { v => v.text(p.label) }
+                            v.el(if p.press.is_nothing() { "span" } else { "button" }, SLICE, [.Press(p.press.clone()), .IsIf("link", !p.press.is_nothing())]) { v => v.text(p.name_of()) }
                         }
                     }
                     v.texts("td", LEGEND_VALUE, p.shown)
@@ -369,6 +372,7 @@ const CHART_SAMPLE: web.Look = web.look("chart-sample", [.Wide(.Beside), .AtMost
 const RANKS: web.Look = web.look("ranks", [.Stack(.S3)])
 const RANK: web.Look = web.look("rank", [.Stack(.S2), .Wide(.Whole), .Keep, .Pad(.S2, .None), .Round(.Small), .Is("link", [.Hand]), .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)])])
 const RANK_KEY: web.Look = web.look("rank-key", [.Row(.S3), .Along(.Between), .Type(.Small), .Wide(.Whole)])
+const RANK_LABEL: web.Look = web.look("rank-label", [.Row(.S3), .Shrink])
 const RANK_LINE: web.Look = web.look("rank-line", [.Wide(.Whole), .LowAtLeast(.Dot)])
 const PIE_LIST: web.Look = web.look("pie-list", [.Scrolls, .LowAtMost(.Name), .Print([.Flow])])
 
@@ -381,13 +385,17 @@ fn lying_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, scale: Scal
             let x = 100.0 - scale.y(p.value)
             v.el("button", RANK, mark(p, at, i, points.len())) { v =>
                 v.el("span", RANK_KEY, []) { v =>
-                    v.texts("span", PROSE, p.label)
-                    v.texts("span", STRONG, if p.short.is_empty() { p.shown } else { p.short })
+                    v.el("span", RANK_LABEL, [.Attr("title", p.name_of())]) { v =>
+                        if p.stage is .Some(stage) { steps(mut v, p.label, stage.passed, stage.of, stage.how) }
+                        else { v.texts("span", CHART_TITLE, p.label) }
+                        if !p.count.is_empty() { v.texts("span", FAINT, p.count) }
+                    }
+                    v.el("span", LEGEND_NAME, [.Attr("title", p.shown.clone())]) { v => v.text(if p.short.is_empty() { p.shown } else { p.short }) }
                 }
                 if p.remainder { return }
                 v.el("svg", RANK_LINE, [.Attr("viewBox", "4 0 92 8"), .Attr("preserveAspectRatio", "none"), .Aria("hidden", "true"), .Attr("style", "height:var(--space-5)")]) { v =>
                     v.leaf("rect", web.PLAIN, [.Attr("x", "4"), .Attr("width", "92"), .Attr("height", "8"), .Attr("fill", "var(--well)")])
-                    v.leaf("rect", web.PLAIN, [.Attr("x", tenths(std.num.min(x, base))), .Attr("width", tenths(std.num.max(x, base) - std.num.min(x, base))), .Attr("height", "8"), .Attr("fill", if p.colour is .Some(index) { series_ink(index, p.missing) } else if at.now == i { "var(--ink)" } else if p.missing { "var(--edge)" } else { "var(--us)" })])
+                    v.leaf("rect", web.PLAIN, [.Attr("x", tenths(std.num.min(x, base))), .Attr("width", tenths(std.num.max(x, base) - std.num.min(x, base))), .Attr("height", "8"), .Attr("fill", if p.colour is .Some(index) { series_ink(index, p.missing) } else if at.now == i { "var(--ink)" } else if p.missing { "var(--edge)" } else { "var(--chart-1)" })])
                     if scale.low < 0.0 { v.leaf("path", web.PLAIN, [.Attr("d", "M${tenths(base)} 0V8"), .Attr("style", "stroke:currentColor;vector-effect:non-scaling-stroke")]) }
                 }
             }
