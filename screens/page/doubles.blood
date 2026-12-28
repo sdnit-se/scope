@@ -170,7 +170,7 @@ impl web.Page<DoublesAt, DoublesSaid> for Doubles {
     }
     fn view(s: Self, at: DoublesAt, mut v: web.View) { s.draw(at, mut v) }
 }
-const DOUBLES: web.Look = web.look("doubles", [.Grow, .Stack(.S5), .Pad(.S5, .Line), .Scrolls, .Narrow([.Pad(.S3, .S4)])])
+const DOUBLES: web.Look = web.look("doubles", [.Grow, .Stack(.S5), .Pad(.S5, .Line), .Scrolls, .Narrow([.Pad(.None, .S4), .PadSide(.Top, .S3)])])
 const PAIR: web.Look = web.look("pair", [.Row(.S4), .Wrap, .Edge(.Bottom, .Line), .Pad(.S4, .None), .Keep])
 const PAIR_NAMES: web.Look = web.look("pair-names", [.Stack(.S2), .Grow, .AtLeast(.Column), .Lines])
 
@@ -279,15 +279,18 @@ fn Doubles.draw(s: Doubles, at: DoublesAt, mut v: web.View) {
             if s.same { for i in same { together(k.fields[i], result, mut v) } }
         }
         s.follows(k, result, mut v)
-        v.el("div", DOUBLES_BAR, []) { v =>
+        if v.narrow { v.leaf("div", part.GAP, []) }
+        v.el("footer", MERGE_END, []) { v =>
             let name = double_name(k, s.before[0])
-            v.el("span", part.QUIET_LINES, []) { v => v.say(t"The address of $name stays. You can undo the merge.") }
-            v.leaf("div", part.GAP, [])
+            let stays = if name.is_empty() { "A" } else if s.before.any({ row => row.id != s.keeper && double_name(k, row) == name }) { "A ($name)" } else { name.clone() }
+            v.el("span", LINKS_STAY, []) { v => v.say(t"Links to $stays keep working. You can undo the merge.") }
             part.button(mut v, t"Merge", web.say(DoublesSaid.Merge), kind: .Main, waits: s.saving, off: s.saving || s.seen.is_empty())
         }
     }
 }
 
+const MERGE_END: web.Look = web.look("merge-end", [.Row(.S4), .Keep, .Back(.Sheet), .Narrow([.Sticks(.Bottom), .Edge(.Top, .Line), .Pad(.S4, .None)])])
+const LINKS_STAY: web.Look = web.look("links-stay", [.Grow, .Type(.Small), .Ink(.Soft), .Lines])
 const DOUBLES_BAR: web.Look = web.look("doubles-bar", [.Row(.S4), .Wrap, .Keep])
 const DOUBLES_NAME: web.Look = web.look("doubles-name", [.Weight(.Strong), .Type(.Read), .OneLine])
 const COMPARISON: web.Look = web.look("comparison", [.Scrolls, .Keep, .Wide(.Whole)])
