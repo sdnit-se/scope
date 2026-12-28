@@ -2,24 +2,33 @@
 # Blood uses the newest Clang. A linker of another release cannot read what it made.
 set -euo pipefail
 of=$(printf '%s\n' /usr/bin/clang-* | grep -oP '^/usr/bin/clang-\K[0-9]+$' | sort -n | tail -1)
-if [[ ${1:-} == key ]]; then
-  echo "wasm-tools-$ImageOS-$(dpkg --print-architecture)-$of-1"
-  exit
-fi
 dir=$RUNNER_TEMP/wasm
-mkdir -p "$dir/bin" .look/debs
-cd .look/debs
-# Only main keeps a copy. Apt checks each download against the signed package list.
-if [[ ! -s SHA256SUMS ]]; then
-  sudo apt-get update -qq
-  apt-get download "lld-$of" binaryen brotli
-  sha256sum ./*.deb > SHA256SUMS
+mkdir -p "$dir"
+missing=()
+[[ -x /usr/bin/wasm-ld-$of ]] || missing+=("lld-$of")
+if [[ $1 == cloud ]]; then
+  command -v brotli >/dev/null || missing+=(brotli)
+  # The runner has the linker and Brotli already. Take Binaryen from the same Ubuntu archive, checked against the signed package list.
+  if ! command -v wasm-opt >/dev/null; then
+    file=binaryen_120-4build1_amd64v3.deb
+    sum=7b8ee92b8bfc32b2a59a10335833a83741ff9414372b84003ef36a8f39b9ea22
+    if [[ $ImageOS == ubuntu26 && $RUNNER_ARCH == X64 ]] && curl -fsSL --retry 2 "https://archive.ubuntu.com/ubuntu/pool/universe/b/binaryen/$file" -o "$dir/$file"; then
+      echo "$sum  $dir/$file" | sha256sum -c -
+      dpkg-deb -x "$dir/$file" "$dir"
+      export PATH="$dir/usr/bin:$PATH"
+      export LD_LIBRARY_PATH="$dir/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+      echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+      echo "$dir/usr/bin" >> "$GITHUB_PATH"
+    else
+      missing+=(binaryen)
+    fi
+  fi
 fi
-sha256sum ./*.deb | cmp - SHA256SUMS
-for package in ./*.deb; do dpkg-deb -x "$package" "$dir"; done
-ln -sf "$dir/usr/bin/wasm-ld-$of" "$dir/bin/wasm-ld"
-export PATH="$dir/bin:$dir/usr/bin:$PATH"
-export LD_LIBRARY_PATH="$dir/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
-wasm-ld --version; wasm-opt --version; brotli --version
-printf '%s\n' "$dir/usr/bin" "$dir/bin" >> "$GITHUB_PATH"
+if (( ${#missing[@]} )); then
+  sudo apt-get update -qq
+  sudo apt-get install -qq -y --no-install-recommends "${missing[@]}"
+fi
+ln -s "/usr/bin/wasm-ld-$of" "$dir/wasm-ld"
+echo "$dir" >> "$GITHUB_PATH"
+"$dir/wasm-ld" --version
+if [[ $1 == cloud ]]; then wasm-opt --version; brotli --version; fi

@@ -20,7 +20,7 @@ try {
     for (const [name, plain] of Object.entries({ ...files, customers: "customers.first" })) {
       if (name !== "customers" && (!/^[a-f0-9]{20}\.[a-z0-9.-]+$/.test(plain) || plain.slice(21) !== name)) throw Error(`Unexpected release name for ${name}.`)
       const path = name === "customers" ? name : plain, file = plain.endsWith(".woff2") ? plain : plain + ".br"
-      const answer = await fetch(`${it.address}/next/${path}`, { headers: { cookie: "twenty-session=named", "accept-encoding": "br" }, decompress: false })
+      const answer = await fetch(`${it.address}/next/${path}`, { headers: { cookie: "twenty-session=named", "accept-encoding": plain === file ? "identity" : "br" }, decompress: false })
       const body = Buffer.from(await answer.arrayBuffer())
       if (!answer.ok || !body.equals(readFileSync(`${next}/${file}`))) throw Error(`The Worker did not serve ${file} (${answer.status}).`)
       if (plain !== file && (answer.headers.get("content-encoding") !== "br" || !brotliDecompressSync(body).equals(readFileSync(`${next}/${plain}`)))) throw Error(`${file} did not unpack to ${plain}.`)
