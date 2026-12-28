@@ -693,6 +693,8 @@ document.addEventListener('keydown', (event) => {
   if (key === 'Mod+Enter') {
     const by = near(event.target, 'keys', key)
     if (by && by !== event.target && (in_field(event) || [...by.querySelectorAll<HTMLInputElement>('textarea,input:not([type=checkbox],[type=radio])')].some((one) => one.value))) return event.preventDefault()
+    // Firefox presses the button that has the keyboard as well. On Cancel that would throw away what somebody has typed.
+    if (!by && (event.target as Element).matches('button')) return event.preventDefault()
   }
   const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(keyTarget(event), 'keys', both)
   if (to) {
