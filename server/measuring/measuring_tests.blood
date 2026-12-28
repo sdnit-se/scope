@@ -369,3 +369,89 @@ priv fn told_by_sven(by: Actor, person: Id, email: str, about: str, yes: bool, h
         person, email: email.clone(), about: about.clone(), yes, source: "On the phone", happened: happened.clone(),
     })
 }
+
+test "what a mailbox said last is what holds, under whichever spelling it was said and in whatever kind of mail" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (by, desk) = (olga()?, at_a_desk()?)
+            let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+            let (old, now) = (new_id(), new_id())
+            let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+            old_link("former")?
+            let (_, people) = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+            let _ = as_scope([Change.make("address", now, [to("key", address_key(local))])])?
+            let list = the_only("list")?
+            let page = page_in(mail_for(wire)?)
+            let clicked = sql"SELECT 1 FROM measured_all WHERE address = $old AND clicks IS NOT NULL"
+            // As it was left before a no reached the other spelling: what had begun there went on.
+            let copy = uuid(Db.ask(sql"SELECT r.uid FROM measured_all m JOIN record r ON r.id = m.mailed WHERE m.address = $old")?)?
+            for about in ["newsletters", "measuring", "personal"] { as_it_stood(now, about, "no", "2026-04-01T10:00:00Z")? }
+            assert count(sql"SELECT 1 FROM measured_all WHERE address = $old")? == "0"
+            let _ = as_scope([Change.make("measured", new_id(), [to("mailed", copy), to("address", old)])])?
+            assert followed_link(leads_to(page, "/marketing/e/c/"))?.starts_with("302") && count(clicked)? == "0"
+            assert !at_way_out("GET", "former")?.contains("Sluta mäta")
+            assert !at_way_out("GET", "former", "", "", "personal")?.contains("Sluta mäta")
+            // A yes on either has it counted again.
+            as_it_stood(old, "measuring", "yes", "2026-04-01T12:00:00Z")?
+            assert followed_link(leads_to(page, "/marketing/e/c/"))?.starts_with("302") && count(clicked)? == "1"
+            // And whoever changes their mind does so for the mailbox, whichever way round: on the old record, and then on the new.
+            for (where_, other, day) in [(old, now, "02"), (now, old, "04")] {
+                for (said, at_) in [("yes", "2026-04-${day}T10:00:00Z"), ("no", "2026-04-${day}T11:00:00Z"), ("yes", "2026-04-${day}T12:00:00Z")] {
+                    for about in ["newsletters", "measuring", "personal"] { as_it_stood(if said == "no" { other } else { where_ }, about, said, at_)? }
+                    let is_yes = said == "yes"
+                    assert at(reviewed_mail(desk.sven, a_draft(people[0], local))?, "counted") == said
+                    assert left_out(by, list, "newsletter")?.contains("one:gets it") == is_yes
+                    assert at_way_out("GET", "former")?.contains("Sluta mäta") == is_yes
+                    let before = count(sql"SELECT 1 FROM measured_all")?
+                    if is_yes {
+                        assert pressed(by, mail_to(by, list, "newsletter")?).len() == 36
+                        let _ = all_done()?
+                        assert count(sql"SELECT 1 FROM measured_all")? != before
+                    }
+                }
+                // What was counted before went with the no, on whichever record that was.
+                assert count(clicked)? == "0"
+            }
+            // The page takes a yes from whoever had said no since under the other spelling.
+            as_it_stood(now, "personal", "no", "2026-04-05T10:00:00Z")?
+            assert at_way_out("POST", "former", "action=yes", "application/x-www-form-urlencoded", "personal")?.starts_with("200")
+            assert at(reviewed_mail(desk.sven, a_draft(people[0], local))?, "counted") == "yes"
+        }
+    }
+}
+/// A word on one record of a mailbox and on no other.
+priv fn as_it_stood(address: Id, about: str, said: str, happened: str) needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    let _ = as_scope([Change.make("consent", new_id(), [
+        to("address", address), to("about", about), to("said", said), to("source", "Asked"), to("happened", happened),
+    ])])?
+}
+
+test "whoever takes a yes back in the letter that they just got has it forgotten, on whichever record the yes and the letter stand" {
+    for pressed_ in ["stop", "unsubscribe"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let by = olga()?
+                let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+                let old = new_id()
+                let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+                let _ = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+                let now = new_id()
+                let _ = as_scope([Change.make("address", now, [to("key", address_key(local))])])?
+                // It may have heard a no already, before the yes that holds.
+                if pressed_ == "unsubscribe" { as_it_stood(now, "measuring", "no", "2026-02-01T10:00:00Z")? }
+                // The yes stands on the old record, and the next letter goes to the new one.
+                assert pressed(by, mail_to(by, the_only("list")?, "newsletter")?).len() == 36
+                let _ = all_done()?
+                assert count(sql"SELECT 1 FROM measured WHERE address = $now")? == "1"
+                // The way out in the letter that they just got, which is that of the new record.
+                let theirs = mail_out()?.filter { copy => at(copy, "to.0") == wire }
+                assert theirs.len() == 2
+                let way = leads_to(page_in(at(theirs[1], "raw")), "/marketing/newsletter/preferences/").split("/preferences/")[1].clone()
+                assert at_way_out("POST", way, "action=$pressed_")?.starts_with("200")
+                assert count(sql"SELECT 1 FROM measured WHERE address IN ($now, $old)")? == "0"
+                // Nobody else is forgotten by that.
+                assert count(sql"SELECT 1 FROM measured")? != "0"
+            }
+        }
+    }
+}
