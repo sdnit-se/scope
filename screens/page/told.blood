@@ -166,7 +166,11 @@ fn days_of(mut v: web.View, from: str, to: str) {
 const SPOKE: web.Look = web.look("spoke", [.Row(.S5), .Across(.Start), .Keep, .Pad(.S5, .None), .Edge(.Top, .Line)])
 const SPOKEN: web.Look = web.look("spoken", [.Grow, .Stack(.S2)])
 const BY: web.Look = web.look("by", [.Row(.S4), .Across(.Start), .LowAtLeast(.Who)])
-/// The day beside it, which is smaller, stands level with the first line.
+/// The first of its lines is as high as a face, so that all beside it stands level with that, however many follow.
+const BY_NAME: web.Look = web.look("by-name", [.Weight(.Strong), .Pad(.S1, .None)])
+/// The dots, which are larger, take no more room than that either.
+const BY_DOES: web.Look = web.look("by-does", [.Row(.None), .Keep, .High(.Who)])
+/// The day beside it, which is smaller.
 const BY_WHEN: web.Look = web.look("by-when", [.Row(.None), .Keep, .LowAtLeast(.Who), .Type(.Small), .Ink(.Soft)])
 /// Where there is little room, whom it was with stands below who wrote it, and the day and the dots stay where they are.
 const BY_WHAT: web.Look = web.look("by-what", [.Grow, .Row(.S4), .Wrap, .LowAtLeast(.Who)])
@@ -191,14 +195,14 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
                 if !mail && !by.is_empty() { v.el("span", part.STRONG, []) { v => v.text(by) } }
                 if !mail && n.made_by.is_some() { part.sign(mut v, sign_of_sort(sort)) }
                 // What it was, with whom and when are put right where they stand. Of a letter all of that is known.
-                if mail { v.el("a", part.STRONG, [.To(part.address_of("note", "${n.id}"))]) { v => if read.title.is_empty() { v.say(t"Email") } else { v.text(read.title) } } }
+                if mail { v.el("a", BY_NAME, [.To(part.address_of("note", "${n.id}"))]) { v => if read.title.is_empty() { v.say(t"Email") } else { v.text(read.title) } } }
                 else if part.field_of(v, "note", "sort") is .Some(f) { v.el("div", BY_IT, [.Key("sort")]) { v => part.value(mut v, "note", scope.Field { needed: true, choices: .Some([one.clone() for one in f.choices ?? [] if one.value != "email"]), ..f }, has, place: .Among, instead: .Some(t"Note")) } }
                 else { v.say(match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" }) }
                 if !mail { met(mut v, s, w, n, sort) }
                 }
                 if web.moment(line.at) is .Some(when) { if !mail && part.field_of(v, "note", "happened") is .Some(f) { v.el("div", BY_WHEN, [.Key("when")]) { v => part.value(mut v, "note", scope.Field { needed: true, ..f }, has, place: .Among, instead: .Some(t"$when"), from: line.at.clone()) } } else { v.el("div", BY_WHEN, []) { v => v.el("time", part.QUIET, []) { v => v.say(t"$when") } } } }
                 let called = if read.title.is_empty() { v.tongue.says(t"Note") } else { read.title.clone() }
-                part.menu(mut v, "note ${n.id}", t"More for $called", [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }, part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }])
+                v.el("div", BY_DOES, []) { v => part.menu(mut v, "note ${n.id}", t"More for $called", [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }, part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }]) }
             }
             if mail {
                 let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
