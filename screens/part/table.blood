@@ -13,8 +13,8 @@ pub struct Column {
     pub needs: u64 = 0, pub fair: u64 = 0, pub widest: u64 = 0, pub phone: u64 = 0,
     /// A number or a day is never cut.
     pub whole: bool = false,
-    /// It has faces alone, which take next to nothing and say whose it is. So it never goes away to make room for words.
-    pub faces: bool = false,
+    /// It has faces alone, which take next to nothing and say whose it is. `stays` never goes away to make room for words: these, one that somebody has chosen, and one that nobody could bring back.
+    pub faces: bool = false, pub stays: bool = false,
     /// Nothing in it can be come to, so the arrows pass it by.
     pub still: bool = false,
     /// What all of it comes to, below it, what sort of figure that is where it is no sum, and what else could stand there.
@@ -90,6 +90,8 @@ pub struct Table {
     pub room: Option<i64> = .None,
     /// How wide it is in any case, so that what one column has too much goes to one that would be cut.
     pub across: i64 = 0,
+    /// Those of the columns that stay away until there is room.
+    pub away: Vec<str> = [],
     /// Whether anything can be done with a row besides.
     pub menu: bool = false,
     /// Each begins with a mark or a face, over which the tick of one that is picked can lie.
@@ -162,7 +164,7 @@ pub fn table_with_mark(mut v: web.View, of: Table, key: u64 -> str, items: Which
     }
     let own = v.part<Columns, Shift>("${of.name}.columns", true, Columns {})
     let short = v.narrow || of.compact
-    let columns = if of.compact { one_line(of.columns) } else if v.narrow { on_a_phone(of.columns) } else { laid(of.columns, own.now, of.sort, of.room.is_some(), of.across, v.tongue) }
+    let columns = if of.compact { one_line(of.columns) } else if v.narrow { on_a_phone(of.columns) } else { laid([one.clone() for one in of.columns if !of.away.contains(one.key)], own.now, of.sort, of.room.is_some(), of.across, v.tongue) }
     // Tab goes to the next that something can be written in.
     let next: Vec<str> = []
     for c in 0..columns.len() { let key: str = ""; for n in c + 1..columns.len() { if key.is_empty() && !columns[n].still { key = columns[n].key.clone() } }; next.push(key) }
@@ -429,7 +431,7 @@ pub fn away(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across:
         if cut < least { least = cut; best = gone.clone() }
         if cut == 0 || shown.len() < 3 { break }
         let last: str = ""
-        for one in shown { if !one.leads && !one.faces && one.key != by && own.wide.lookup(one.key).is_none() { last = one.key.clone() } }
+        for one in shown { if !one.leads && !one.faces && !one.stays && one.key != by && own.wide.lookup(one.key).is_none() { last = one.key.clone() } }
         if last.is_empty() { break }
         // What had no room behind it does not come in its place.
         for one in all { if one.key == last || !shown.any({ it => it.key == one.key }) { gone.push(one.key.clone()) } }
@@ -447,10 +449,13 @@ fn evened(columns: Vec<Column>, across: i64) -> Vec<Column> {
         one.gains = false
         if one.leads { one.px = one.needs } else if !one.whole { one.px = std.num.min(one.needs, 100) }
     }
+    // When nothing else is left, what a row is called gives too.
+    let over = wide(out).to_i64() - across
+    if over > 0 { for one in mut out { if one.leads && one.px > 100 { one.px -= std.num.min(over.to_u64(), one.px - 100) } } }
     // So many that they would be nothing but dots scroll, as wide together as they are by themselves.
     let room = across
     if wide(out).to_i64() > across {
-        for i in 0..out.len() { if out[i].needs > 0 && !out[i].leads { out[i].px = std.num.min(columns[i].px, columns[i].widest) } }
+        for i in 0..out.len() { if out[i].needs > 0 { out[i].px = if out[i].leads { out[i].needs } else { std.num.min(columns[i].px, columns[i].widest) } } }
         room = std.num.max(wide(columns), wide(out)).to_i64()
     }
     // First what two rows of three need, then the end of a long name, then what most of the rows need, and then the longest.

@@ -236,7 +236,12 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let by = if at.columns.is_empty() && !(named_in(k.fields, grouped_by(at, tab)) is .Some(f) && is_day(f)) { grouped_by(at, tab) } else { "" }
     let whole = visible_columns(v, s, at, tab, lay, k)
     let columns = columns_drawn([one.clone() for one in whole if one != by], lay, k, v.tongue)
-    for one in mut columns { one.faces = named_in(k.fields, one.key) is .Some(f) && is_face(k.name, f) }
+    // One that somebody has chosen never goes away, and neither does one that Display does not have, since nobody could bring it back.
+    let hidden = at.implied.split(",")
+    for one in mut columns {
+        one.faces = named_in(k.fields, one.key) is .Some(f) && is_face(k.name, f)
+        one.stays = lay.own || tab.saved || !at.columns.is_empty() && !hidden.contains(one.key) || named_in(k.fields, one.key).is_none()
+    }
     for one in mut columns { if s.needs.lookup(one.key) is .Some(its) {
         one.needs = its.most
         one.fair = its.fair
@@ -251,10 +256,8 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
         if sums.find_index({ one => one.0 == f.name }) is .Some(i) { columns[n].sum = sum_said(v.tongue, f, sums[i].1, s.sums); columns[n].sort_of = figure_is(f, sums[i].1) }
         columns[n].below = .Some(sums_offered(at, lay, sums, f))
     } } } }
-    // Rather one less than several that are cut. Those that somebody has chosen themselves all stay.
-    let away: Vec<str> = if v.narrow || !at.columns.is_empty() || tab.saved || as_list(at, tab) || as_board(at, tab, .Some(k.clone())).is_some() || as_calendar(at, tab, .Some(k.clone())).is_some() { [] } else { part.away(columns, v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now, goes_by(s, at, tab, lay, k), !at.open.is_empty(), across_of(mut v, at, lay), v.tongue) }
-    let every = [one.clone() for one in columns]
-    columns.retain({ one => !away.contains(one.key) })
+    // Rather one less than several that are cut.
+    let away: Vec<str> = if v.narrow || as_list(at, tab) || as_board(at, tab, .Some(k.clone())).is_some() || as_calendar(at, tab, .Some(k.clone())).is_some() { [] } else { part.away(columns, v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now, goes_by(s, at, tab, lay, k), !at.open.is_empty(), across_of(mut v, at, lay), v.tongue) }
     let fields = k.fields.clone()
     let letters = v.letters.clone()
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
@@ -270,7 +273,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     if at.open.is_empty() { keys.push(all.clone()); keys.push(copies.clone()) }
     part.beside(mut v, keys) { v =>
         v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }, all.clone(), copies.clone()]) { v =>
-            top(mut v, s, at, lay, k, tab, every, away, mine, press)
+            top(mut v, s, at, lay, k, tab, columns, away, mine, press)
             if v.narrow { v.el("div", SEARCH_ROW, []) { v =>
                 part.field(mut v, t"Search", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words")
                 if !lay.own { view_buttons(mut v, looks_offered(at, tab, lay, k), false) }
@@ -304,7 +307,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                 compact,
                 name: "${lay.kind}-${tab.key}", marked: lay.kind is "company" | "person" | "member" | "assignment" | "application", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing, start, icon: part.sign_in(v, k.name),
                 chosen: s.place_of(at.open), sort, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
-                presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(across) }, across, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
+                presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(across) }, across, away: away.clone(), columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
             }
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table_with_mark(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
                 let place = which.place({ id => s.place_of(id) })
