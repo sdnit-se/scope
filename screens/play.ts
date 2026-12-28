@@ -822,6 +822,13 @@ const whole = async () => {
     await page.locator(`a.file-card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
     is('what is in a file is shown on its page', (await page.frameLocator('iframe').locator('body').innerText()).includes('network network'))
     await page.goBack(); await page.waitForSelector(`a.file-card:has-text("${name}")`)
+    // Opened and closed twice it leaves one step ahead, and none that whoever goes back has to go through.
+    const steps = () => page.evaluate(() => history.length), before = await steps(), there = page.url()
+    for (const _ of [1, 2]) {
+      await page.locator(`a.file-card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
+      await page.keyboard.press('Escape'); await page.waitForSelector('iframe', { state: 'detached' }); await page.waitForURL(there)
+    }
+    is(`a file that is closed leaves nothing to go back through (${before}, ${await steps()})`, (await steps()) <= before + 1)
     await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.file-card:has-text("${name}")`, { state: 'detached' }); good++
   })
   await tells(page, 'cells out of a sheet', async () => {
@@ -1742,6 +1749,30 @@ const interrupted = async () => {
     is('and is written once, though both had it', (await page.locator('article', { hasText: twice }).count()) === 1 && (await other.locator('article', { hasText: twice }).count()) === 1)
     // It leaves the company as it was: whose turn it is there hangs on what was noted last.
     await other.getByRole('button', { name: 'Undo' }).click(); await other.locator('article', { hasText: twice }).waitFor({ state: 'hidden' })
+  })
+  await tells(page, 'a browser that has no room left', async () => {
+    await page.evaluate(() => { let some = 'x'.repeat(1_000_000); for (let n = 0; some; n++) try { localStorage.setItem(`full ${n}`, some) } catch { some = some.slice(0, some.length >> 1) } })
+    const text = page.getByRole('textbox', { name: 'Write a note' })
+    await text.fill('Written without room'); await painted(page)
+    is('what is written stands in the tab all the same', (await wrote(text)) === 'Written without room' && !(await page.getByText('This page has stopped').count()))
+    await page.evaluate(() => { for (const one of Object.keys(localStorage)) if (one.startsWith('full ')) localStorage.removeItem(one) })
+    await text.fill('')
+  })
+  await tells(page, 'an import over which somebody else signs in', async () => {
+    let batches = 0, other = false
+    // Nothing of it comes into the company: the first five hundred are said to be saved, and then the session is another's, until the page is loaded anew.
+    await page.unroute('**/do'); await page.route('**/do', (route) => {
+      const said = JSON.parse(route.request().postData() ?? '{}')
+      if (said.through === 'import') { if (++batches === 1) return route.fulfill({ json: { id: said.id, answers: [{}], changes: [] } }); other = true; return route.fulfill({ status: 401, body: '' }) }
+      if (other && said.steps?.[0]?.do === 'me') { other = false; return route.fulfill({ json: { id: said.id, answers: [{ member: crypto.randomUUID(), via: null, roles: ['seller'], zone: 'Europe/Stockholm' }], changes: [] } }) }
+      return route.continue()
+    })
+    await page.goto(page.url().replace(/\/customers.*/, '/import/deal'))
+    const [picks] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Choose a file' }).click()])
+    await picks.setFiles({ name: 'sales.csv', mimeType: 'text/csv', buffer: Buffer.from(`Name\n${Array.from({ length: 501 }, (_, n) => `Deal ${n}`).join('\n')}`) })
+    await page.getByRole('button', { name: 'Import 501 deals' }).click()
+    await page.getByText('Scope last confirmed 500 of 501 rows saved.', { exact: false }).waitFor()
+    is('how far it had come is said once the page is there anew', batches === 2)
   })
   await close(page.context())
 }

@@ -11,6 +11,7 @@ const server = {
   broken: false,
   went: undefined as string | undefined,
   answered: '',
+  twice: '',
 };
 const begun = {
   sends: 'sven@example.test',
@@ -51,6 +52,15 @@ jest.mock('scope', () => ({
     act: async (name: string, input: unknown, more?: { id: string }) => {
       server.asked.push({ name, input, id: more?.id });
       if (name === 'mail.write' && server.broken) throw new Error('No line.');
+      if (
+        name === 'mail.write' &&
+        server.twice &&
+        !(input as { once_more?: boolean }).once_more
+      ) {
+        const told = new (jest.requireMock('scope').Refused)(server.twice);
+        told.refusal = { code: 'taken', field: 'once_more' };
+        throw told;
+      }
       const seen = (input as { mail?: { answered?: string } }).mail?.answered;
       if (name === 'mail.write' && server.answered && !seen)
         throw new (jest.requireMock('scope').Refused)(server.answered);
@@ -88,6 +98,7 @@ beforeEach(() => {
   server.asked = [];
   server.went = undefined;
   server.answered = '';
+  server.twice = '';
 });
 
 it('says that a colleague has answered meanwhile, and sends it all the same for whoever presses once more', async () => {
@@ -101,6 +112,24 @@ it('says that a colleague has answered meanwhile, and sends it all the same for 
   expect(await screen.findByRole('alert')).toHaveTextContent(server.answered);
   await user.click(screen.getByRole('button', { name: 'Send now' }));
   expect(await screen.findByText('Sending…')).toBeVisible();
+});
+
+it('sends the same mail again within ten minutes only for whoever presses after being told', async () => {
+  const user = userEvent.setup();
+  render(panel());
+  await user.type(await screen.findByLabelText('Subject'), 'The boat');
+  await user.type(screen.getByLabelText('Text'), 'It is ready.');
+  await user.click(screen.getByRole('button', { name: 'Look it over' }));
+  server.twice = 'You already asked to send this mail at 10:32.';
+  await user.click(await screen.findByRole('button', { name: 'Send now' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(server.twice);
+  await user.click(screen.getByRole('button', { name: 'Send now' }));
+  expect(await screen.findByText('Sending…')).toBeVisible();
+  const sent = server.asked.filter(({ name }) => name === 'mail.write');
+
+  expect(sent).toHaveLength(2);
+  expect(sent[0].input).not.toHaveProperty('once_more');
+  expect(sent[1].input).toMatchObject({ once_more: true });
 });
 
 it('sends what was looked over once, also when the line breaks on the way, and says how it went', async () => {

@@ -4,7 +4,7 @@ const A_KEY: str = "00000000-0000-4000-8000-000000000601"
 fn doors_at(address: str, keys: str = "[]") -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Doors, ListAt, ListSaid>("keys"), web.page<Doors, ListAt, ListSaid>("mailboxes"), web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
     let kinds: Vec<str> = [
-        staff_kind("pass", "Ways in", "name", [field("name", "Name", "text", ",\"sets\":false"), field("role", "Role", "text", ",\"sets\":false"), field("ends_at", "Ends", "time", ",\"sets\":false"), field("used_at", "Last used", "time", ",\"sets\":false")]), staff_kind("mailbox", "Shared mailboxes", "name", [field("name", "Name", "text"), field("address", "Address", "email")]), staff_kind("setting", "Settings", "name", [field("name", "Name", "text")]),
+        staff_kind("pass", "Ways in", "name", [field("name", "Name", "text", ",\"sets\":false"), field("role", "Role", "text", ",\"sets\":false"), field("ends_at", "Ends", "time", ",\"sets\":false"), field("member", "Whose", "link", ",\"links\":\"member\",\"sets\":false"), field("why", "Why it ended", "text", ",\"sets\":false"), field("used_at", "Last used", "time", ",\"sets\":false")]), staff_kind("mailbox", "Shared mailboxes", "name", [field("name", "Name", "text"), field("address", "Address", "email")]), staff_kind("setting", "Settings", "name", [field("name", "Name", "text")]),
         staff_kind("pause", "Planned pauses", "starts_at", [field("starts_at", "Begins", "time")]),
     ]
     let roles = "{\"roles\":[{\"name\":\"seller\",\"words\":\"Seller\",\"kinds\":[],\"does\":[],\"all\":false},{\"name\":\"recruiter\",\"words\":\"Recruiter\",\"kinds\":[],\"does\":[],\"all\":false}],\"rests\":[\"role\"]}"
@@ -93,4 +93,15 @@ test "a key that is asked for twice is made once" {
     p.press("Make it")
     // It is off until something else is asked for.
     assert p.sent.filter({ one => one.contains("key.make") }).len() == 1 && p.has_attr("aria-disabled", "true")
+}
+
+test "a key whose time is over stands among those that have ended" {
+    let (keys, ended) = (doors_at("/keys"), doors_at("/keys?view=ended"))
+    assert keys.sent.any({ one => one.contains("{\"any\":[{\"field\":\"ends_at\",\"empty\":true},{\"field\":\"ends_at\",\"from\":\"now\"}]}") })
+    assert ended.sent.any({ one => one.contains("{\"any\":[{\"field\":\"why\",\"empty\":false},{\"field\":\"ends_at\",\"before\":\"now\"}]}") })
+}
+
+test "after three pauses that are closed the fourth is still said" {
+    let p = doors_at("/settings/health")
+    assert p.sent.any({ one => one.contains("\"kind\":\"pause\"") && one.contains("\"limit\":20") })
 }
