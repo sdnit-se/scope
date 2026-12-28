@@ -110,9 +110,9 @@ test "a file comes in parts, is on its record when all of it is here, and goes o
                 )
             }
             assert fetched(tove, id, "Range: bytes=99999999-\r\n").status == 416
-            // It never changes afterwards, whoever tries.
-            assert refusal(sven, "file.done", done_with(id, fjall, bytes.len())).starts_with("taken")
-                && part_sent(sven, id, 0, b"hi").status == 409
+            // It never changes afterwards, whoever tries, and saying again that all of it is here does nothing.
+            let _ = tried(sven, "file.done", done_with(id, fjall, bytes.len()))?
+            assert part_sent(sven, id, 0, b"hi").status == 409 && fetched(sven, id).bytes == bytes
             assert refusal(
                 sven, "change", these_changes([Change.to("file", id, [to("type", "text/html")])])
             ).starts_with("forbidden")
@@ -515,6 +515,27 @@ test "a program with a key sends a file too, and what it has begun no colleague 
                 && refusal(sven, "file.done", done_with(id, on, 9)).starts_with("unknown")
             let _ = tried(key, "file.done", done_with(id, on, 9))?
             assert fetched(sven, id).bytes == b"Hitta hit"
+        }
+    }
+}
+
+test "a file in a note that is still being written is its writer's alone, for as long as that takes, and goes on the note once" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["seller"])?)
+            let on = a_company(sven, "Fjäll")?
+            let id = sent_in(sven, "Karta.txt", std.bytes.of_str("Hitta hit"))?
+            let _ = tried(sven, "file.done", scope.files.Finish { draft: true, ..done_with(id, on, 9) })?
+            assert fetched(sven, id).bytes == b"Hitta hit" && finds(rut, "file", "{}", "rows")? == "[]"
+            // Nobody else puts it anywhere, and it cannot be a picture of the company.
+            assert refusal(rut, "file.done", done_with(id, on, 9)).starts_with("unknown")
+            let note = new_id()
+            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", "![Karta](/file/$id)")])]))?
+            let _ = tried(sven, "file.done", done_with(id, note, 9))?
+            assert finds(sven, "file", "{\"fields\":[\"on\"]}", "rows.0.on.id")?.contains("$note")
+            // It stands somewhere now and stays there, and whoever says it again is not refused, since that is part of saving a text.
+            let _ = tried(sven, "file.done", done_with(id, on, 9))?
+            assert finds(sven, "file", "{\"fields\":[\"on\"]}", "rows.0.on.id")?.contains("$note")
         }
     }
 }
