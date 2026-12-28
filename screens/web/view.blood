@@ -171,7 +171,7 @@ pub struct View {
     pub open: str = "", pub open_text: str = "",
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
     pub offline: bool = false,
-    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub making: Making = Making {}, pub files: Vec<Sending> = [], pub hears_turn: u64 = 0,
+    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub making: Making = Making {}, pub files: Vec<Sending> = [], pub pending: Vec<Pending> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
     /// See `Data.may_send`.
     pub mail_open: bool = false,
@@ -244,6 +244,15 @@ pub fn View.answer<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -
 /// Keep choices while the same question is asked again. Hide the old values
 /// while updating, or give their time if disconnected. When several answers
 /// make one figure they share an age and take the earliest time.
+/// Rows that a part asks for by itself, with what somebody has just changed in them, or nothing until they are there. A page has an `Asked` for that.
+pub fn View.rows<T: Row + std.Json>(mut v: View, ask: scope.Find) -> Option<Vec<T>> {
+    let text = step("find", ask)
+    uses(mut v.answers, text, v.hears_turn)
+    let .Some(k) = v.answers.get_view(text) else { return .None }
+    if k.version == 0 { return .None }
+    rows_now(k, v.pending, ask)
+}
+
 @derive(Copy)
 pub struct Age { pub updating: bool = false, pub since: i64 = 0 }
 pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I, mut age: Age) -> Answer<T> {
