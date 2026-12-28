@@ -88,6 +88,9 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.rule("a-deal-is-with-the-company-of-its-contact", ["deal"], ["contact"], with_company)?
     b.reads("customers.standing", "Where we stand with each customer, from what is known and never from a guess: who wrote last, who works there, what was invoiced and what was noted last.", standing)?
     b.once("works out person_email", PERSON_EMAIL)
+    b.once("both spellings of old addresses", "customers.spellings", job: true)
+    b.writes("customers.spellings", "Completes the address index for people from before both spellings were kept.",
+        complete_addresses, open: .Inside)?
     b.rule("whose-an-address-is", ["person"], ["email", "more_emails"], addresses_kept, checks: true, keeps: true)?
     b.works_out("latest", "at TEXT, again TEXT, candidate INTEGER NOT NULL", "When something last happened with each contact, company and deal, and `again` when something that is still to come will be the latest. What happens with a `candidate` does not date their company")
     b.once("works out last_said", LAST_SAID)
@@ -109,7 +112,32 @@ priv fn addresses_kept(people: Vec<scope.Done>) needs { scope.Records, scope.Vau
     index_addresses(scope.these([line.record for line in people]))?
 }
 
-/// Old people may still have only one spelling in the index. Complete just the rows reached through either
+@derive(Copy, std.Json, scope.Ts)
+priv struct CheckAddresses { after: u64 = 0 }
+
+@derive(std.Json, scope.Row)
+priv struct Indexed { nr: u64, emails: Vec<str> }
+
+/// Advance in person order even if every address is already indexed. The next step and these rows commit together.
+priv fn complete_addresses(ask: CheckAddresses) -> scope.Nothing
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    scope.Records.acting("both spellings of old addresses")?
+    let some: Vec<Indexed> = scope.known(sql"""
+        SELECT person AS nr, json_group_array(email) AS emails FROM person_email
+        WHERE person > ${ask.after} GROUP BY person ORDER BY person LIMIT 40
+        """)?
+    let emails: Vec<str> = []
+    for one in some { emails.append_cloned(one.emails) }
+    recognise(emails)?
+    if some.len() == 40 {
+        let after = some[39].nr
+        scope.later("customers.spellings", CheckAddresses { after }, "customers.spellings $after")?
+    }
+    scope.Nothing {}
+}
+
+/// Earlier contacts may still have only one spelling in the index. Complete just the rows reached through either
 /// spelling by this letter or consent, without changing the person, the evidence or anybody's links.
 pub fn recognise(emails: Vec<str>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let pairs: Vec<Vec<str>> = []
