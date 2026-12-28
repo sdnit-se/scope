@@ -698,6 +698,11 @@ const logged = async () => {
     is('and the next one is a note', !page.url().includes('write=') && (await what.locator('[aria-current=page]').innerText()) === 'Note')
     await there.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await there.waitFor({ state: 'detached' }); good++
   })
+  await tells(page, 'whom to call', async () => {
+    await page.locator('aside').getByRole('button', { name: 'Call', exact: true }).last().tap(); const list = page.getByRole('menu').last(); await list.getByRole('menuitem').first().waitFor(); await page.waitForTimeout(300)
+    is('all of the list stands within the window', await list.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight && [...one.querySelectorAll('span')].every((part) => part.scrollWidth <= part.clientWidth + 1) }))
+    await page.keyboard.press('Escape'); await list.waitFor({ state: 'detached' })
+  })
   await tells(page, 'the phone', async () => {
     const parts = page.getByRole('navigation', { name: 'Parts of it' }); await parts.getByRole('link', { name: /^People/ }).tap(); const phone = page.locator('aside').getByRole('button', { name: /^Call ./ }).first(), whom = (await phone.getAttribute('aria-label'))!.slice(5)
     await phone.tap(); await page.getByRole('group', { name: 'With whom' }).locator('[aria-pressed=true]', { hasText: whom.split(' ')[0]! }).waitFor(); is('a note of the call is ready when one is back', page.url().includes('write=call.') && await page.getByRole('textbox', { name: 'Write a note' }).isVisible())
