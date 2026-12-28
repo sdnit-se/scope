@@ -368,17 +368,13 @@ fn Question.axes_for(q: Question, v: web.View, first: Option<scope.Field>) -> Ax
 }
 
 fn Question.quarter_before(q: Question) -> Option<scope.Total> {
-    if q.looks != .Number || q.share.is_some() || measure(q.ask).0 != "count" { return .None }
-    let .Some(where_) = q.ask.fits else { return .None }
-    let rules = each_of([where_.clone()])
-    for rule in mut rules {
-        if rule.from == .Some(.Str { value: "quarter" }) && rule.before == .Some(.Str { value: "quarter+3m" }) {
-            rule.from = .Some(.Str { value: "quarter-3m" })
-            rule.before = .Some(.Str { value: "quarter" })
-            return .Some(scope.Total { fits: .Some(scope.Where { all: .Some(rules.clone()) }), ..q.total() })
-        }
-    }
-    .None
+    if q.ask.kind != "deal" || q.looks != .Number || q.share.is_some() || measure(q.ask).0 != "count" { return .None }
+    let rules = each_of([q.ask.fits.clone()?])
+    if !rules.any({ r => r.field == .Some("stage") && r.equals == .Some(.Str { value: "won" }) }) { return .None }
+    let i = rules.find_index({ r => r.field == .Some("closes") && r.from == .Some(.Str { value: "quarter" }) && r.before == .Some(.Str { value: "quarter+3m" }) })?
+    rules[i].from = .Some(.Str { value: "quarter-3m" })
+    rules[i].before = .Some(.Str { value: "quarter" })
+    .Some(scope.Total { fits: .Some(scope.Where { all: .Some(rules) }), ..q.total() })
 }
 
 pub fn Question.compares_quarters(q: Question) -> bool { q.quarter_before().is_some() }
@@ -386,7 +382,19 @@ pub fn Question.compares_quarters(q: Question) -> bool { q.quarter_before().is_s
 fn overdue(ask: scope.Total) -> bool {
     let .Some(due) = due_in(ask.kind) else { return false }
     let .Some(w) = ask.fits else { return false }
-    each_of([w.clone()]).any({ r => r.field == .Some(due.day.clone()) && r.before == .Some(.Str { value: "today" }) })
+    let rules = each_of([w.clone()])
+    rules.any({ r => r.field == .Some(due.day.clone()) && r.before == .Some(.Str { value: "today" }) })
+        && rules.any({ r => r.field == .Some(due.stands.clone()) && r.differs is .Some(done) && done.encode() == std.json.encode(due.done) })
+}
+
+fn empty_number(ask: scope.Total, by: web.Tongue) -> Option<str> {
+    if measure(ask).0 == "count" { return .Some("0") }
+    let sums = ask.sum?
+    if sums.is_empty() { return .None }
+    for rule in each_of([ask.fits.clone()?]) {
+        if rule.field == .Some(sums[0].clone()) && rule.has is .Some(currency) { return .Some(by.sum("0", currency)) }
+    }
+    .None
 }
 
 pub fn question(mut v: web.View, q: Question) {
@@ -412,7 +420,7 @@ pub fn question(mut v: web.View, q: Question) {
     if q.plot(first) == .Number {
         let shown: Vec<Point> = []
         for series in all { shown.append_move(one_series(v.tongue, q, series, first, second)) }
-        if shown.is_empty() && measure(ask).0 == "count" { shown.push(Point { label: q.title.clone(), shown: "0", value: 0.0, press: records_of(ask, .Null, .Null, "", v.tongue) }) }
+        if shown.is_empty() && empty_number(ask, v.tongue) is .Some(zero) { shown.push(Point { label: q.title.clone(), shown: zero, value: 0.0, press: records_of(ask, .Null, .Null, "", v.tongue) }) }
         let previous: Option<Point> = .None
         if q.quarter_before() is .Some(last) {
             let .Some(before) = answer_of(mut v, last, mut age) else { return }
