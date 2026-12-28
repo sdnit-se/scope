@@ -88,6 +88,40 @@ test "a stretch of days in which one end is picked anew has two days, and stands
     assert p.shows("Closes: Sat 28 Nov to Sun 10 Jan") && p.address().contains(web.encoded("\"from\":\"2026-11-28\",\"to\":\"2027-01-10\""))
 }
 
+test "changing between Table and List leaves the rows in order" {
+    let p = a_list("/deal?view=all&sort=-amount")
+    p.press("List")
+    p.settles()
+    assert p.address() == "/deal?view=all&sort=-amount&looks=list" && in_order(p, ["Switches", "Network", "Cameras"])
+    p.press("Table")
+    p.settles()
+    assert p.address() == "/deal?view=all&sort=-amount" && in_order(p, ["Switches", "Network", "Cameras"])
+}
+
+test "List names the sum beside its group and counts each heading once" {
+    let p = a_list("/deal?view=all&by=stage&looks=list")
+    assert in_order(p, ["Meeting 2", "Amount 219,000\u{a0}kr", "Cameras", "Switches", "Won 1", "Network"])
+    assert p.has_attr("aria-rowcount", "5") && p.has_attr("aria-rowindex", "5")
+}
+
+test "List shows one line, keeps the full columns, and can itself be kept" {
+    let p = with_saved("/deal?view=$MY_LIST")
+    p.press("List")
+    p.settles()
+    assert p.address() == "/deal?view=$MY_LIST&looks=list" && p.shows("Switches")
+    assert !p.has_attr("role", "columnheader") && p.has_attr("aria-rowindex", "1")
+    p.press("Save")
+    assert last_sent(p).contains("\"set\":{\"looks\":\"list\"}") && p.address() == "/deal?view=$MY_LIST"
+    p.settles()
+    assert !p.has_attr("role", "columnheader") && p.shows("Switches")
+    p.press("Table")
+    p.settles()
+    assert p.address() == "/deal?view=$MY_LIST&looks=table"
+    assert in_order(p, ["Name: s", "Name", "Sales stage", "Amount", "Switches"])
+    let short = with_saved("/deal?view=$MY_LIST&columns=amount&looks=list")
+    assert short.shows("Switches") && !short.has_attr("role", "columnheader")
+}
+
 test "a calendar of today's screens stays one when its filter is saved here" {
     let p = with_saved("/deal?view=$MY_LIST")
     let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}").replace("\"looks\":\"table\"", "\"looks\":\"calendar\"").replace("\"groups\":null", "\"groups\":{\"by\":\"closes\",\"per\":\"month\"}")

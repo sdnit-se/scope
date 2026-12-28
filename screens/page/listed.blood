@@ -277,7 +277,10 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                 }
                 start.push(part.Item { words: t"Import a spreadsheet", sign: .Files, act: import_to(lay, at) })
             }
+            let compact = as_list(at, tab)
+            if compact && !columns.any({ one => one.leads || one.spot == .Name }) && named_in(k.fields, k.label) is .Some(f) { columns.push(column(f, true)) }
             let list = part.Table {
+                compact,
                 name: "${lay.kind}-${tab.key}", marked: lay.kind is "company" | "person" | "member" | "assignment" | "application", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing, start,
                 chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
                 presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(mut v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
@@ -421,7 +424,6 @@ fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) ->
 /// Whether there is anybody whose the rows are, and whoever sits here is one of those.
 fn has_owners(v: web.View, lay: Lay, k: scope.Kind) -> bool { !lay.own && named_in(k.fields, "owner").is_some() && v.me.member.is_some() }
 
-/// What the head has room for: how many of the lists, whose they are, the words on the button that makes a new one, all three ways to shape the list, and the filter as a field.
 struct Room { lists: u64, owners: u64, has_words: bool, has_shapes: bool, has_filter: bool, has_field: bool }
 /// Allow eight pixels per letter, four for spaces and narrow letters. Counts take room
 /// even on lists that are not open. Leave room for the open list's count while it loads.
@@ -460,7 +462,7 @@ fn room_of(v: web.View, wide: i64, is_beside: bool, all: Vec<part.Tab>, own_list
 
 /// What else a list can look like than a table, where it has what that takes.
 fn looks_of(at: ListAt, tab: Tab, k: scope.Kind) -> Vec<(str, web.Words, part.Sign)> {
-    let out: Vec<(str, web.Words, part.Sign)> = []
+    let out: Vec<(str, web.Words, part.Sign)> = [("list", t"List", .Words)]
     if lanes_by(at, tab, k).is_some() { out.push(("board", t"Board", .Board)) }
     if days_by(at, tab, k).is_some() { out.push(("calendar", t"Calendar", .Date)) }
     out
@@ -495,8 +497,9 @@ fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<part.Item
     for (name, words, look) in looks {
         let on = now == name
         let to = if on || name == "table" { table.clone() } else { name.clone() }
-        let go = web.go(lay.to(ListAt { looks: to, sort: "", per: "", day: "", ..at.clone() }))
-        let act = if on && name == "table" { web.shuts() } else { go }
+        let next = ListAt { looks: to, ..at.clone() }
+        if now is "board" | "calendar" || name is "board" | "calendar" { next.sort = ""; next.per = ""; next.day = "" }
+        let act = if on && name == "table" { web.shuts() } else { web.go(lay.to(next)) }
         shapes.push(part.Item { words: words.clone(), act, sign: look, on })
     }
     shapes

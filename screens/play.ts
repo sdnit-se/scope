@@ -915,7 +915,7 @@ const logged = async () => {
 
 /** An answer that a model has suggested, and what a day begins with, with answers that are only pretended. Nothing is sent. */
 const suggested = async () => {
-  const page = await opens('/today', { width: 952 }), id = crypto.randomUUID(), mailbox = { id: crypto.randomUUID(), name: 'Info' }, said_: string[] = []; let read = false
+  const page = await opens('/today', { width: 952 }), id = crypto.randomUUID(), mailbox = { id: crypto.randomUUID(), name: 'Info' }, said_: string[] = []; let read = false, long = false
   const thread = { id, mailbox, who: 'Kim Lund', address: 'kim@example.test', subject: 'Site visit', words: 'Could we meet?', state: 'needs_reply', latest: '2026-12-27T09:00:00Z' }, message = crypto.randomUUID()
   const list = (kind: string, field: string) => ({ kind, where: { all: [{ field, empty: false }] } })
   await page.route('**/do', async (route) => {
@@ -930,7 +930,7 @@ const suggested = async () => {
       if (one.do === 'find' && one.with.kind === 'mailbox') said.answers[i].rows = [{ ...mailbox, address: 'info@example.test' }]
       if (one.do === 'find' && one.with.kind === 'thread') said.answers[i].rows = [thread]
       if (one.do === 'find' && one.with.kind === 'reply') said.answers[i].rows = []
-      if (one.do === 'find' && one.with.kind === 'message') said.answers[i].rows = [{ id: message, thread: { id }, at: thread.latest, direction: 'received', sender: 'kim@example.test', sender_name: 'Kim Lund', answer_to: 'kim@example.test', subject: thread.subject, automatic: false, body: 'Could we meet on Tuesday? We have two sites to show you.', others: [], left_out: [] }]
+      if (one.do === 'find' && one.with.kind === 'message') said.answers[i].rows = [{ id: message, thread: { id }, at: thread.latest, direction: 'received', sender: 'kim@example.test', sender_name: 'Kim Lund', answer_to: 'kim@example.test', subject: thread.subject, automatic: false, body: long ? 'We have two sites to show you.\n\n'.repeat(30) : 'Could we meet on Tuesday? We have two sites to show you.', others: [], left_out: [] }]
       if (one.do === 'prepared') said.answers[i] = { state: one.with.kind === 'day' && read ? 'empty' : 'ready', revision: `r ${one.with.kind}`, flagged: false, rests: ['setting'], lines: [], draft: one.with.kind === 'thread' ? 'Hi Kim,\nTuesday at ten works for us.\nIs it the harbor or the office?' : '', ...(one.with.kind === 'day' && { facts: { since: '2026-12-27T15:40:00Z', changed: 4, waiting: 2, late: 1, lists: { changed: list('company', 'last_said'), waiting: list('thread', 'latest'), late: list('task', 'due') } } }) }
     })
     await route.fulfill({ status: answer.status(), json: said ?? {} }).catch(() => {})
@@ -947,6 +947,14 @@ const suggested = async () => {
     const before = (await text.boundingBox())!.y; await text.fill('Hi'); await there.getByRole('button', { name: 'Show it' }).waitFor(); is('beside what is begun it is closed, and moves nothing', Math.abs((await text.boundingBox())!.y - before) <= 1 && !(await there.getByText('Tuesday at ten').count()))
     await text.fill(''); await there.getByRole('button', { name: 'Use this' }).tap(); await there.waitFor({ state: 'detached' }); is('one press makes it theirs, and sends nothing', (await text.inputValue()).startsWith('Hi Kim') && !said_.includes('reply.write'))
     is('the keyboard is where it is read', await text.evaluate((it) => it === document.activeElement)); await text.fill('')
+  })
+  // The column is higher than the page here, and what gives way must not be the place where one writes.
+  long = true
+  for (const width of [952, 390]) await tells(page, `a reply under a long conversation at ${width}`, async () => {
+    await page.setViewportSize({ width, height: 844 }); await page.goto(at + '/today?tray=team'); await page.getByRole('button', { name: /^Kim Lund/ }).first().tap()
+    const text = page.getByRole('textbox', { name: 'Write a reply' }), high = async () => Math.round((await text.boundingBox())!.height); await text.waitFor(); const empty = await high()
+    await text.fill('Hi Kim,\n\nTuesday at ten works for us.'); await page.waitForTimeout(400); const written = await high(); await text.fill('')
+    is(`one sees what one writes (${empty}, ${written} high)`, empty >= 40 && written >= 80)
   })
   await page.context().close()
 }
