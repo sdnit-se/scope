@@ -415,7 +415,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 a.v.slots.insert(slot, s)
             } },
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
-            .Focus(name) => a.focus = name.clone(),
+            .Focus(name) => a.focus = a.meant(name),
             .Insert { name, text } => {
                 for node in a.drawn.nodes {
                     if node.name == name && node.tag == "textarea" { a.out.push(.Insert { node: node.dom, text: text.clone() }); break }
@@ -446,9 +446,14 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
     }
     a.follows(site)
 }
+priv fn App.meant(a: App, name: str) -> str {
+    if name != NOW { return name.clone() }
+    for i in 0..a.drawn.nodes.len() { if a.drawn.attr(i.to_u32(), "data-now").is_some() { return a.drawn.nodes[i].name.clone() } }
+    ""
+}
 priv fn App.follows(mut a: App, site: Site) {
     for one in std.mem.take(mut a.d.steps) { match one {
-        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(), .Copy(text) => a.out.push(.Copy { text: text.clone() }),
+        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = a.meant(name), .Copy(text) => a.out.push(.Copy { text: text.clone() }),
         .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
         // Whoever has gone on to something else is not taken from there.
         .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
