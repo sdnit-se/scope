@@ -90,7 +90,7 @@ try {
     await field('To').fill('nora@example.test')
     await button('Copies').click()
     await field('Copies to').fill('dee@example.test')
-    await page.getByText('Sending from here is not open yet.').waitFor()
+    await page.getByText('You can’t send mail here yet. Use your usual Scope tab.').waitFor()
     assert(!await button('Send').count() && !writes.length)
     allow = true
     pause = true
