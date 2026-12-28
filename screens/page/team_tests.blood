@@ -7,7 +7,7 @@ fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, be
     if viewer { site.covers = "files"; site.over = .Some(web.page<Line, web.Over, str>("line")) }
     let owner = field("owner", "Assignee", "link", ",\"links\":\"member\"")
     let later = field("until", "Set aside until", "time")
-    let kinds = "[{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"reply\",\"words\":\"Replies\",\"label\":\"recipient\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"subject\",\"may\":[\"see\",\"change\"],\"fields\":[$owner,$later]}]"
+    let kinds = "[{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[]},{\"name\":\"reply\",\"words\":\"Replies\",\"label\":\"recipient\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"subject\",\"may\":[\"see\",\"change\"],\"fields\":[$owner,$later]}]"
     if contacts { kinds = "[${contact_kinds()},${kinds[1..]}" }
     let one = "{\"id\":\"$A\",\"who\":\"Kim\",\"address\":\"kim@example.test\",\"state\":\"$state\",\"subject\":\"A quote\",\"words\":\"Weekends?\",\"latest\":\"2026-12-27T09:00:00Z\"}"
     let two = "{\"id\":\"$B\",\"who\":\"Bo\",\"state\":\"needs_reply\",\"subject\":\"Meeting\",\"words\":\"Friday?\",\"latest\":\"2026-12-26T09:00:00Z\"}"
@@ -36,6 +36,27 @@ fn quick_answer() -> web.Trial needs { std.test.Asserts } {
     p.settles()
     p.types("Write a reply", "Yes")
     p
+}
+
+test "a dropped file holds Send, belongs to one draft and can be removed while it travels" {
+    let p = quick_answer()
+    p.drops_files("[{\"key\":\"local\",\"name\":\"Estimate.txt\",\"size\":12}]")
+    assert p.shows("Uploading Estimate.txt")
+    let draft = std.json.decode<LetterDraft>(p.kept.lookup("reply $A $ME") ?? "")?
+    assert draft.files.is_empty() && draft.picked.len() == 1 && draft.text == "Yes"
+    p.hits_in("Write a reply", "Mod+Enter")
+    p.waits(450)
+    assert !p.sent.any({ q => q.contains("reply.write") })
+    p.press("Remove Estimate.txt")
+    assert !p.shows("Uploading Estimate.txt") && p.holds("Write a reply") == "Yes"
+    let without = std.json.decode<LetterDraft>(p.kept.lookup("reply $A $ME") ?? "")?
+    assert without.files.is_empty() && without.picked.is_empty()
+    p.settles()
+    assert p.sent.any({ q => q.contains("file.discard") && q.contains("${draft.picked[0].id}") })
+    p.waits(450)
+    let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let answer = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
+    assert preview.preview && answer.thread == scope.Id.parse(A)? && answer.files.is_empty()
 }
 
 test "Send before the pause or during a slow preview sends once when the exact answer comes" {
@@ -670,6 +691,26 @@ test "Team starts Send again with the original address, copies and enclosures" {
     assert preview.preview && reply.from == "info@example.test" && reply.also == ["dee@example.test"] && reply.files == [scope.Id.parse(C)?]
 }
 
+test "Send again adds the held enclosures to a pick without making either one disposable for the other" {
+    let p = team_trial()
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"recipient\":\"kim@example.test\",\"sender\":\"info@example.test\",\"copies\":[\"dee@example.test\"],\"state\":\"held\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
+    p.becomes("file", "[{\"id\":\"$C\",\"name\":\"Estimate.pdf\",\"on\":{\"id\":\"$B\"},\"type\":\"application/pdf\"}]")
+    p.drops_files("[{\"key\":\"new\",\"name\":\"Map.png\",\"size\":45}]")
+    p.press("Send again")
+    let kept = std.json.decode<LetterDraft>(p.kept.lookup("reply $A $ME") ?? "")?
+    assert kept.picked.len() == 1 && kept.files == [scope.Id.parse(C)?] && kept.picked[0].name == "Map.png"
+    assert kept.text == "Sunday at noon" && kept.from == .Some("info@example.test") && kept.copies == ["dee@example.test"]
+    p.press("Remove Estimate.pdf")
+    p.settles()
+    assert !p.sent.any({ q => q.contains("file.discard") })
+    p.press("Remove Map.png")
+    p.settles()
+    assert p.sent.any({ q => q.contains("file.discard") && q.contains("${kept.picked[0].id}") && !q.contains("$C") })
+}
+
 test "replacing a reply without leaving keeps the sender and Reply all" {
     let p = team_trial()
     p.becomes("message", "[{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\"}]")
@@ -870,4 +911,28 @@ test "from the archive a new follow-up names the earlier writer before it goes" 
     let _ = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answered\":\"Bo Holm answered this at 10:32.\",\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Bring boots.\",\"html\":\"\",\"files\":[]}")?
     p.press("Review reply")
     assert p.shows("Bo Holm answered this at 10:32.") && p.has("send checked reply")
+}
+
+test "a failed or interrupted pick names the file and cannot get into a reply" {
+    let p = quick_answer()
+    p.drops_files("[{\"key\":\"local\",\"name\":\"Missing.txt\",\"size\":20}]")
+    p.settles()
+    let kept = p.kept.clone()
+    p.poured(500)
+    p.settles()
+    assert p.shows("Missing.txt could not be uploaded.") && p.shows("Try again")
+    let again = team_trial("needs_reply", "", true, web.Begins { kept })
+    again.press("Shared inbox 2")
+    again.press("Kim, A quote")
+    again.settles()
+    assert again.shows("Missing.txt could not be uploaded.") && again.shows("Try again")
+    again.hits_in("Write a reply", "Mod+Enter")
+    assert !again.sent.any({ q => q.contains("reply.write") })
+    again.press("Remove Missing.txt")
+    again.settles()
+    again.waits(450)
+    assert !again.shows("Try again") && again.holds("Write a reply") == "Yes"
+    let preview = std.json.decode<scope.Call>(again.sent[again.sent.len() - 1])?
+    let answer = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
+    assert preview.preview && answer.files.is_empty()
 }
