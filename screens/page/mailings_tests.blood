@@ -581,3 +581,22 @@ test "what is being written for one who lacks an address stays with them when an
     p.becomes("draft", "[${a_draft()}]")
     assert p.shows("1 No mail address") && !p.shows("Ida Ek") && p.holds("E-mail") == "ove@sten"
 }
+
+test "from whom and when stays with the mail while somebody is elsewhere to mend a word, and with no other mail" {
+    let p = mail_trial("/mailings/$A", "[${a_draft()},${a_draft().replace(A, B).replace("On call", "Another")}]", "[]", a_look())
+    p.press("Sara Lind, sara@aspvik.example")
+    p.press("Aspvik hello@aspvik.example")
+    p.press("When: now")
+    p.types("A day, such as fri 8 or +2w", "2027-01-08")
+    p.press("Use this time")
+    p.press("Mailings")
+    p.happens(web.Happened { what: "go", text: "/mailings/$B" })
+    p.settles()
+    assert p.shows("When: now") && p.shows("Sara Lind, sara@aspvik.example")
+    p.happens(web.Happened { what: "go", text: "/mailings/$A" })
+    p.settles()
+    assert p.shows("Aspvik, hello@aspvik.example") && p.shows("When: Fri 8 Jan 09:00") && !p.shows("Send to 2")
+    p.press("Plan for 2")
+    let sent = sent_with(p, "mailing.write")
+    assert sent.len() == 1 && sent[0].contains("\"from\":\"hello@aspvik.example\"") && sent[0].contains("\"at\":\"2027-01-08T08:00:00")
+}

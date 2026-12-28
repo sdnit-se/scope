@@ -78,6 +78,10 @@ impl std.Json for Lines {
 
 const DRAFTED: str = "name list ground design changed_at changed_by"
 const WENT: str = "sender sender_name name subject state list list_name ground goes_at stopped_at people gone delivered bounced clicked measured draft"
+/// From whom and when, while the mail has not gone.
+@derive(std.Json)
+struct Chosen_ { from: str = "", when: str = "" }
+fn Mailings.keeps_chosen(s: Mailings, mail: str, mut d: web.Data) { d.keep("mailing $mail", if s.from.is_empty() && s.when.is_empty() { "" } else { std.json.encode(Chosen_ { from: s.from.clone(), when: s.when.clone() }) }) }
 /// What `mailing.look` is asked. The time and the sender are only for a server that ties what was seen to them.
 @derive(std.Json)
 pub struct Looks { pub draft: str = "", @std.Json(omit_empty) pub at: str = "", @std.Json(omit_empty) pub from: str = "" }
@@ -113,6 +117,8 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         s.sketches_them()
         if d.kind("mailing").is_some() { d.asks(mut s.standing, "mailings.standing", scope.Nothing {}) }
         if s.of != at.open { s.of = at.open.clone(); s.reader = 0; s.sends = ""; s.unsent = ""; s.late = false; s.from = ""; s.when = ""; s.last = .None; s.reads = .None }
+        // What somebody has chosen for a mail stays with it, also while they are in the designer to mend a word. Else it would go from another address, or at once, and nobody would be told.
+        if !at.open.is_empty() && d.member.is_some() { let chosen = (try std.json.decode<Chosen_>(d.kept("mailing ${at.open}"))).ok() ?? Chosen_ {}; s.from = chosen.from; s.when = chosen.when }
         if !s.sends.is_empty() { match d.fate(s.sends) { .Goes => (), .Late => s.late = true, .Done => { s.sends = ""; s.late = false }, .No { why, .. } => { s.sends = ""; s.late = false; s.unsent = why } } }
         let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
         if me { d.find(mut s.draft, scope.Find { kind: "draft", limit: .Some(1), fits: .Some(web.is("id", id)) }) }
@@ -120,6 +126,8 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         let either = scope.Where { any: .Some([web.is("id", id), web.is("draft", id)]) }
         // The one that was made last: one before it may have been stopped with a later time.
         d.find(mut s.mailing, scope.Find { kind: "mailing", order: .Some(["-made_at"]), limit: .Some(1), fits: .Some(scope.Where { all: .Some([either, is_test(false)]) }) })
+        // Nothing is left to choose for one that everybody has.
+        if s.draft.at(at.open) is .Some(mail) && read_in(mail, "state") == "sent" { d.keep("mailing ${at.open}", "") }
         if s.live() is .Some(r) {
             let (mailing, of) = (scope.Id.parse(r.id) catch { std.Malformed { .. } => return }, link_in(r, "draft"))
             d.asks(mut s.got, "mailing.shown", scope.mailings.Mailing { mailing })
@@ -160,8 +168,8 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
             .Filter(words) => at.words = words.clone(),
             .Unfold => s.unfolds = !s.unfolds,
             .Reads(by) => s.reader = by,
-            .From(address) => s.from = address.clone(),
-            .At(when) => s.when = when.clone(),
+            .From(address) => { s.from = address.clone(); s.keeps_chosen(at.open, mut d) },
+            .At(when) => { s.when = when.clone(); s.keeps_chosen(at.open, mut d) },
             .Subject { draft, text } => {
                 let .Some(r) = s.draft.by(draft) else { return }
                 let was = std.json.decode<std.json.Value>(r.field("content")) ?? return
