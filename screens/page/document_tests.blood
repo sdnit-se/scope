@@ -1,0 +1,104 @@
+namespace part
+
+test "reading Word keeps headings, points, rows and local images, and ignores instructions and remote pictures" {
+    let a = zip.Archive.new()
+    a.put("word/document.xml", std.bytes.of_str(r#"<w:document><w:body>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>At sea</w:t></w:r></w:p>
+        <w:p><w:numPr/><w:t>One &amp; two</w:t><w:instrText>do something</w:instrText></w:p>
+        <w:tbl><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:t>Boat</w:t></w:p></w:tc><w:tc><w:p><w:t>Ship</w:t></w:p></w:tc></w:tr></w:tbl>
+        <a:blip r:link="outside"/><a:blip r:embed="outside"/><a:blip r:embed="photo"/>
+        </w:body></w:document>"#), .Deflated)?
+    a.put("word/_rels/document.xml.rels", std.bytes.of_str(r#"<Relationships>
+        <Relationship Id="outside" Target="https://elsewhere.test/spy.png" TargetMode="External"/>
+        <Relationship Id="photo" Target="media/inside.png"/>
+        </Relationships>"#), .Deflated)?
+    let picture: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1]
+    a.put("word/media/inside.png", picture, .Deflated)?
+    let got = document(a.to_bytes()) ?? []
+    assert got.len() == 4 && got[0].heading && got[0].text == "At sea"
+    assert got[1].point && got[1].text == "One & two"
+    assert got[2].heading && got[2].table == 1 && got[2].cells == ["Boat", "Ship"] && got[3].picture.starts_with("data:image/png;base64,")
+    assert !std.json.encode(got).contains("elsewhere.test")
+}
+
+test "an entry declaring gigabytes and a broken document are refused before drawing" {
+    let a = zip.Archive.new()
+    a.put("word/document.xml", b"<document><p><t>Hello</t></p></document>", .Deflated)?
+    let bytes = a.to_bytes()
+    assert document(bytes).is_some()
+    // Set the inflated length to two gigabytes in both ZIP headers.
+    for i in 0..bytes.len() - 28 {
+        if bytes[i] == 80 && bytes[i + 1] == 75 {
+            if bytes[i + 2] == 3 && bytes[i + 3] == 4 { bytes[i + 25] = 128 }
+            if bytes[i + 2] == 1 && bytes[i + 3] == 2 { bytes[i + 27] = 128 }
+        }
+    }
+    assert document(bytes).is_none() && workbook(bytes, true).is_none()
+    assert document(b"PK").is_none()
+}
+
+test "the preview stops at wide rows and long empty stretches without shortening imports" {
+    let wide = std.text.join(["item" for i in 0..129], ",")
+    assert text_sheet("wide.csv", std.bytes.of_str(wide)).is_some()
+    let sheet = text_sheet("wide.csv", std.bytes.of_str(wide), true) ?? Sheet { name: "" }
+    assert sheet.more_columns && sheet.rows[0].cells.len() == 128
+    let sparse = std.text.join([" " for i in 0..10020], "\n")
+    assert text_sheet("sparse.csv", std.bytes.of_str(sparse), true).is_none()
+}
+
+test "a frozen row and numbers are read as such, even beside dates and a string of digits" {
+    let a = zip.Archive.new()
+    a.put("xl/workbook.xml", b"<workbook><sheet name=\"Bookings\" r:id=\"one\"/></workbook>", .Deflated)?
+    a.put("xl/_rels/workbook.xml.rels", b"<Relationships><Relationship Id=\"one\" Target=\"worksheets/a.xml\"/></Relationships>", .Deflated)?
+    a.put("xl/styles.xml", b"<styleSheet><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/></cellXfs></styleSheet>", .Deflated)?
+    a.put("xl/worksheets/a.xml", std.bytes.of_str(r#"<worksheet><sheetViews><sheetView><pane ySplit="1" state="frozen"/></sheetView></sheetViews>
+        <sheetData><row r="1"><c r="A1"><v>123</v></c><c r="B1" s="1"><v>43000</v></c><c r="C1" t="inlineStr"><is><t>0042</t></is></c></row></sheetData></worksheet>"#), .Deflated)?
+    let pages = workbook(a.to_bytes(), true) ?? []
+    assert pages.len() == 1 && pages[0].frozen && pages[0].rows[0].numbers == [0u64]
+}
+
+test "a table in a Word cell keeps the paragraphs and cells on both sides" {
+    let a = zip.Archive.new()
+    a.put("word/document.xml", b"<document><tbl><tr><tc><p><t>Left</t></p></tc><tc><p><t>Before</t></p><tbl><tr><tc><p><t>Inner</t></p></tc></tr></tbl><p><t>After</t></p></tc></tr><tr><tc><p><t>Next</t></p></tc></tr></tbl></document>", .Deflated)?
+    let got = document(a.to_bytes()) ?? []
+    assert got.len() == 2 && got[0].cells == ["Left", "Before\nInner\nAfter"]
+    assert got[1].cells == ["Next"] && got[1].table == got[0].table
+}
+
+test "the first sixteen pictures and the following text survive a seventeenth picture" {
+    let a = zip.Archive.new()
+    let pictures = std.text.repeat("<blip embed=\"photo\"/>", 17)
+    a.put("word/document.xml", std.bytes.of_str("<document>$pictures<p><t>Last</t></p></document>"), .Deflated)?
+    a.put("word/_rels/document.xml.rels", b"<Relationships><Relationship Id=\"photo\" Target=\"media/inside.png\"/></Relationships>", .Deflated)?
+    let picture: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1]
+    a.put("word/media/inside.png", picture, .Deflated)?
+    let more = false
+    let got = document_preview(a.to_bytes(), mut more) ?? []
+    assert more && got.len() == 17 && got[16].text == "Last"
+}
+
+test "a tall, wide workbook keeps its first rows and columns" {
+    let a = zip.Archive.new()
+    a.put("xl/workbook.xml", b"<workbook><sheet name=\"Places\" r:id=\"one\"/></workbook>", .Deflated)?
+    a.put("xl/_rels/workbook.xml.rels", b"<Relationships><Relationship Id=\"one\" Target=\"worksheets/a.xml\"/></Relationships>", .Deflated)?
+    let rows = std.text.repeat("<row><c><v>42</v></c></row>", 10012)
+    a.put("xl/worksheets/a.xml", std.bytes.of_str("<worksheet><sheetData><row><c r=\"A1\"><v>21</v></c><c r=\"XFD1\"><v>89</v></c></row>$rows</sheetData></worksheet>"), .Deflated)?
+    let pages = workbook(a.to_bytes(), true) ?? []
+    assert pages.len() == 1 && pages[0].more_rows && pages[0].more_columns
+    assert pages[0].rows.len() == 10012 && pages[0].rows[0].cells == ["21"] && pages[0].rows[10011].cells == ["42"]
+}
+
+test "an oversized Word photograph and a large Excel sheet hit the preview limit, unlike damaged files" {
+    let data = std.text.repeat(" ", 5_000_001)
+    let word = zip.Archive.new()
+    word.put("word/document.xml", b"<document><p><t>Hello</t></p></document>", .Deflated)?
+    word.put("word/media/photo.jpg", std.bytes.of_str(data), .Deflated)?
+    let sheet = zip.Archive.new()
+    sheet.put("xl/worksheets/sheet1.xml", std.bytes.of_str("<worksheet>$data</worksheet>"), .Deflated)?
+    let large = false
+    assert document_preview(word.to_bytes(), mut large).is_none() && large
+    large = false
+    assert read_workbook(sheet.to_bytes(), true, mut large).is_none() && large
+    large = false
+    assert read_workbook(b"broken", true, mut large).is_none() && !large
+}
