@@ -7,6 +7,8 @@ pub struct SentIn {
     /// How one reaches whoever has applied, and the files that lie on them and not on the application.
     who: web.Asked<web.Record> = web.Asked.none(), on_them: web.Asked<Filed> = web.Asked.none(),
     shown: FileView = FileView {},
+    /// Whether it is known what there is, so that nothing changes its place later.
+    has_all: bool = false,
     /// What lies on the next application in the list, and on who has sent that.
     ahead: web.Asked<Filed> = web.Asked.none(), ahead_on_them: web.Asked<Filed> = web.Asked.none(),
 }
@@ -24,20 +26,19 @@ fn Open.asks_sent(mut s: Open, open: str, side: str, reads: bool, next: Option<w
     if person is .Some(who) && !ways.is_empty() { d.find(mut s.sent_in.who, scope.Find { fields: .Some(ways), ..web.only("person", who.id) }) } else { s.sent_in.who = web.Asked.none() }
     if d.kind("file").is_none() { return }
     if person is .Some(who) { d.find(mut s.sent_in.on_them, files_on(who.id)) } else { s.sent_in.on_them = web.Asked.none() }
+    // What there is nobody or nothing to ask about is not waited for.
+    s.sent_in.has_all = s.whole.at(open).is_some() && !(s.files.state() is .Waits) && (person.is_none() || !(s.sent_in.on_them.state() is .Waits)) && (d.kind("note").is_none() || !(s.notes.state() is .Waits) && (s.notes.len() == 0 || !(s.enclosed.state() is .Waits)))
     if !reads { return }
     if s.sent_file(side) is .Some(file) {
         if s.sent_in.shown.id != "${file.id}" { s.sent_in.shown = FileView { id: "${file.id}" } }
         s.sent_in.shown.reads(file, mut d)
     }
     // Only once this one is all here, so that there is never more than one on its way.
-    if !s.has_all_sent() || s.sent_in.shown.reading { return }
+    if !s.sent_in.has_all || s.sent_in.shown.reading { return }
     let .Some(r) = next else { return }
     if (try scope.Id.parse(r.id)).ok() is .Some(id) { d.find(mut s.sent_in.ahead, files_on(id)) }
     if r.link("person") is .Some(who) { d.find(mut s.sent_in.ahead_on_them, files_on(who.id)) } else { s.sent_in.ahead_on_them = web.Asked.none() }
 }
-/// Whether it is known what there is, so that nothing changes its place later.
-fn Open.has_all_sent(s: Open) -> bool { !(s.files.state() is .Waits) && !(s.enclosed.state() is .Waits) && !(s.sent_in.on_them.state() is .Waits) }
-
 /// A CV comes first, then what is written, and then all else. In each what is on the application comes before what lies on the person, and that before a document in one of our notes.
 fn Open.sent(s: Open) -> Vec<Filed> { in_reading_order(lying_in(s.files), lying_in(s.sent_in.on_them), [one.clone() for one in lying_in(s.enclosed) if is_document(one)]) }
 fn lying_in(all: web.Asked<Filed>) -> Vec<Filed> { [all.row(i).to_owned() for i in 0..all.len() if all.row(i).picture != .Some(true)] }

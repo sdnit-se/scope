@@ -70,3 +70,24 @@ test "a mail to an applicant is kept on the person, and there is none before it 
     let open = Open { whole: web.Asked.none() }
     assert open.mails_to("application", A).is_none() && open.mails_to("person", B) is .Some(_) && open.mails_to("opening", B).is_none()
 }
+
+fn ahead(p: web.Trial) -> Vec<str> { [p.app.drawn.attr(i.to_u32(), "href") ?? "" for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "rel") == .Some("prefetch")] }
+test "the first file of the next one in the list is fetched ahead, and that of nobody else" {
+    let two = "${applying("open", "application")},${applying("open", "application").replace("\"id\":\"$A\"", "\"id\":\"$C\"")}"
+    let files = "[${sends(P1, "CV.pdf", "application/pdf")},${sends(P2, "Letter.pdf", "application/pdf")}]"
+    let p = a_case(ALONE_AT, application: two.clone(), files: files.clone())
+    p.settles()
+    assert ahead(p) == ["/file/$P1"] && p.sent.any({ one => one.contains("{\"field\":\"on\",\"is\":\"$C\"}") })
+    // The last one has nobody after it.
+    let last = a_case(ALONE_AT.replace(A, C), application: two, files: files)
+    last.settles()
+    assert ahead(last).is_empty()
+}
+
+fn halves(p: web.Trial) -> bool { [i for i in 0..p.app.drawn.nodes.len()].any({ i => p.app.drawn.nodes[i].tag == "aside" && (p.app.drawn.attr(i.to_u32(), "data-is") ?? "").contains("half") }) }
+test "a CV has half of the page, and where nothing is sent the details are no wider than on any other record" {
+    let p = a_case(ALONE_AT, application: applying("open", "application"), files: "[${sends(P1, "CV.pdf", "application/pdf")}]", sealed: false)
+    let none = a_case(ALONE_AT, application: applying("open", "application"), files: "[]", sealed: false)
+    p.settles(); none.settles()
+    assert halves(p) && !halves(none)
+}
