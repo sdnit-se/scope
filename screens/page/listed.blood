@@ -498,7 +498,7 @@ fn tests_offered(s: List, at: ListAt, tab: Tab, k: scope.Kind) -> Vec<part.Item>
     out
 }
 
-const TESTS: web.Look = web.look("tests", [.Row(.S3), .Wrap, .Pad(.None, .Line), .PadSide(.Bottom, .S3), .Keep])
+const TESTS: web.Look = web.look("tests", [.Row(.S3), .Wrap, .Pad(.None, .Line), .PadSide(.Bottom, .S2), .Keep, .Is("under", [.PadSide(.Top, .S2)])])
 /// Keep the words in the address and the saved view. Only the calendar needs dates.
 fn date_filter(one: scope.Where, today: std.time.Date) -> Option<scope.Where> {
     let next = one.clone()
@@ -535,7 +535,7 @@ fn tests_shown(mut v: web.View, s: List, at: ListAt, tab: Tab, k: scope.Kind) {
     let (rules, ids) = (rules_in(at, tab), s.chips.clone())
     if v.open.starts_with("only ") && (try v.open[5..].split_once(" ")).ok() is .Some(pair) && (try std.num.parse_u64(pair.before)).ok() is .Some(id) && !ids.contains(id) { let _ = rules.adds(mut ids, id, pair.after) }
     if rules.tests.is_empty() { return }
-    v.el("div", TESTS, [.Role("group"), .Label(t"Filter by")]) { v => for (from, to) in rules.runs() {
+    v.el("div", TESTS, [.Role("group"), .Label(t"Filter by"), .IsIf("under", v.narrow)]) { v => for (from, to) in rules.runs() {
         if from > 0 { joins(mut v, ids[from], false) }
         // Those of which one is enough stand in a frame of their own.
         v.el("div", RUN, [.Key("run ${ids[from]}"), .IsIf("several", to - from > 1)]) { v => for i in from..to {
@@ -544,11 +544,11 @@ fn tests_shown(mut v: web.View, s: List, at: ListAt, tab: Tab, k: scope.Kind) {
         } }
     } }
 }
-const RUN: web.Look = web.look("run", [.Row(.S2), .Wrap, .Is("several", [.Pad(.S1, .S1), .Round(.Corner), .Edge(.All, .Edge)])])
+const RUN: web.Look = web.look("run", [.Row(.S2), .Wrap, .Pad(.S1, .None), .Is("several", [.PadSide(.Left, .S1), .PadSide(.Right, .S1), .Round(.Corner), .Edge(.All, .Edge)])])
 const JOINS: web.Look = web.look("joins", [.High(.Button), .Pad(.None, .S2), .Round(.Small), .Ink(.Soft), .Type(.Small), .Hand, .NoMarking, .Hover([.Back(.Point), .Ink(.Ink)]), .Focus([.Ring(.ActInk)])])
 /// Between two rules stands whether both have to fit, and a press makes it the other.
 fn joins(mut v: web.View, id: u64, either: bool) {
-    v.el("button", JOINS, [.Key("joins $id"), .Attr("type", "button"), .Attr("title", v.tongue.says(if either { t"One of them is enough. Press to ask for both." } else { t"Both have to fit. Press to have one of them be enough." })), .Press(web.say(ListSaid.Tie { index: id }).and(web.shuts()))]) { v => v.say(if either { t"or" } else { t"and" }) }
+    v.el("button", JOINS, [.Key("joins $id"), .Name("joins $id"), .Attr("type", "button"), .Attr("title", v.tongue.says(if either { t"One of them is enough. Press to ask for both." } else { t"Both have to fit. Press to have one of them be enough." })), .Press(web.say(ListSaid.Tie { index: id }).and(web.shuts()).and(web.focus("joins $id")))]) { v => v.say(if either { t"or" } else { t"and" }) }
 }
 fn one_rule(mut v: web.View, s: List, k: scope.Kind, asked: scope.Where, id: u64) {
     let name = web.or_empty(asked.field)
