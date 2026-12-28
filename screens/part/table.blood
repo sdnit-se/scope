@@ -102,7 +102,7 @@ const LINE: web.Look = web.look("line", [
     // A finger that is held on it asks for its menu, and would mark its words besides.
     .Touch([.NoMarking]),
 ])
-const CELL: web.Look = web.look("cell", [.Cell, .Is("end", [.AtEnd]), .Is("under", [.PadSide(.Left, .S7)]), .Is("below", [.Ink(.Soft), .Type(.Small)]), .Is("corner", [.AtEnd, .Ink(.Soft), .Type(.Small)])])
+const CELL: web.Look = web.look("cell", [.Cell, .Is("lead", [.Row(.S4)]), .Is("end", [.AtEnd]), .Is("under", [.PadSide(.Left, .S7)]), .Is("below", [.Ink(.Soft), .Type(.Small)]), .Is("corner", [.AtEnd, .Ink(.Soft), .Type(.Small)])])
 const LEADS: web.Look = web.look("leads", [.Row(.S4), .Shrink, .Weight(.Firm)])
 const GROUP: web.Look = web.look("group", [.Over(.Top), .Grid(.S6), .High(.Row), .Pad(.None, .S4), .Is("labels", [.Row(.S5)]), .Is("phone", [.Stack(.None), .Along(.Middle), .Across(.Stretch)])])
 const GROUP_TITLE: web.Look = web.look("group-title", [.Row(.S4), .OneLine])
@@ -124,6 +124,10 @@ const QUICK: web.Look = web.look("quick", [.Over(.Right), .Apart(.All, .S1), .Ro
 /// `key` says which record a row is, `items` where the one that is asked for stands, its key and what can be done with it, and `cell` draws one of its columns by the key of that. What can be done is behind the dots at its end, and under a right
 /// click, a long press and the menu key; those that are `quick` stand in the row as well. What all rows have in common is said once, on the list, since there are many of them.
 pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Option<u64>, str, Vec<Item>), cell: (mut web.View, u64, str) -> ()) {
+    table_with_mark(mut v, of, key, items, { _v, _i, _now => () }, cell)
+}
+
+pub fn table_with_mark(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Option<u64>, str, Vec<Item>), mark: (mut web.View, u64, bool) -> (), cell: (mut web.View, u64, str) -> ()) {
     let hands = hands_of(mut v, of)
     // What can be done is worked out for the row that has the keyboard, the one that is pointed at and the one whose menu is open.
     let does: Vec<(str, Vec<Item>)> = []
@@ -168,6 +172,7 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
                                 v.cell = "cell $id ${one.key}"
                                 v.next = if next[c].is_empty() { "" } else { "cell $id ${next[c]}" }
                                 // While some are picked a press anywhere on a row picks it too, or lets it go, also on its name.
+                                if one.leads && of.presses.picked.is_empty() { mark(mut v, i, at == hands.now) }
                                 let link: Option<(u32, u64)> = if one.leads { .Some(v.goes_in("a", LEADS, [.Name(v.cell.clone()), if of.presses.picked.is_empty() { .To(of.presses.leads.replace(web.encoded(web.TYPED), id)) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")])) } else { .None }
                                 cell(mut v, i, one.key)
                                 if link is .Some(around) { v.goes_out(around) }
@@ -281,7 +286,7 @@ fn line(of: Table, h: Hands, i: u64, at: u64, key: str) -> Vec<web.Set> {
     [.At(at, key.clone()), .Role("row"), .Name("row $key"), .Aria("rowindex", "${at + 1 + of.headers()}"), .Aria("selected", "${is_picked || is_chosen && of.presses.picked.is_empty()}"), .IsIf("chosen", is_chosen), .IsIf("picked", is_picked), .Attr("tabindex", if at == h.now { "0" } else { "-1" }), .Flag("data-now", at == h.now)]
 }
 fn stands_in(of: Table, one: Column, narrow: bool, writes: bool, tick: bool) -> Vec<web.Set> {
-    [.Key(one.key.clone()), .Role("gridcell"), .IsIf("writes", writes), .IsIf("under", tick && !(of.marked && one.leads)), .IsIf("end", one.end && !narrow), if narrow { .IsIf(if one.spot == .Below { "below" } else { "corner" }, one.spot is .Below | .Corner) } else { .Rides { list: of.name.clone(), key: one.key.clone() } }]
+    [.Key(one.key.clone()), .Role("gridcell"), .IsIf("lead", one.leads && of.presses.picked.is_empty()), .IsIf("writes", writes), .IsIf("under", tick && !(of.marked && one.leads)), .IsIf("end", one.end && !narrow), if narrow { .IsIf(if one.spot == .Below { "below" } else { "corner" }, one.spot is .Below | .Corner) } else { .Rides { list: of.name.clone(), key: one.key.clone() } }]
 }
 /// The heading has the space up to the first sum. Where the columns are
 /// folded away, say what each sum is of instead.
