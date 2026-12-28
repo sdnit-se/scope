@@ -140,11 +140,17 @@ pub fn begin(field: str, mails: Vec<scope.Id>, addresses: Vec<scope.Id>)
     ])?
 }
 
+@derive(std.Json, scope.Row)
+priv struct Mailbox { email: str }
+
 /// Whoever says no, or is marked as somebody who does not want it, is forgotten at once.
-priv fn no_ends_it(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+priv fn no_ends_it(lines: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let said = [one.record for one in lines if one.value("said") == "no" || one.value("not_measured") == "true"]
     if said.is_empty() { return }
     let ids = scope.these(said)
+    // A person can decline before the release job has reached their old address.
+    let emails: Vec<Mailbox> = scope.known(sql"SELECT email FROM person_email WHERE person IN $ids")?
+    scope.customers.recognise([one.email.clone() for one in emails])?
     let theirs: Vec<scope.One> = scope.known(sql"""
         SELECT x.id FROM consent_all c JOIN measured_all x ON x.address = c.address WHERE c.id IN $ids AND c.said = 'no'
           AND (c.about = 'personal' AND x.mailed IS NULL OR c.about = 'measuring' AND x.note IS NULL)
