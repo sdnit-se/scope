@@ -42,6 +42,7 @@ test "a letter opens as it will look, and what is pressed in it is changed besid
 
 test "the words of a text are written with the writer that notes have, and what is taken back outside of it is taken back in it" {
     let p = designer()
+    p.press("Add a block")
     p.press("Text")
     p.writes("Text", "Hi ")
     p.press("Insert")
@@ -64,8 +65,9 @@ test "the words of a text are written with the writer that notes have, and what 
 
 test "parts are put in, moved, doubled, taken away and all of it taken back" {
     let p = designer()
+    p.press("Add a block")
     p.press("Text")
-    assert p.shows("Letter Section Text")
+    assert p.shows("Letter / Section / Text")
     p.press("Button: Book a time")
     p.hits("Mod+d")
     p.drops("Heading: On site", "{\"zone\":\"c1\",\"before\":\"\"}")
@@ -83,7 +85,7 @@ test "what has no room is refused before the server is asked, and says why" {
     p.press("Section")
     p.press("Four columns")
     p.press("Button: Book a time")
-    p.press("Space and background")
+    p.press("Space")
     p.types("Sides", "48")
     p.waits(500)
     assert !last_save(p).contains("\"px\":48") && p.shows("Too narrow")
@@ -130,10 +132,15 @@ test "a colleague who was first is not written over without a word" {
     assert p.shows("Saved")
 }
 
+fn opens_design(mut p: web.Trial) needs { std.test.Asserts } {
+    p.press("More")
+    p.press("Design")
+}
+
 test "a letter that has gone is only read" {
     let p = designer()
     p.becomes("draft", "[{\"id\":\"$DRAFT\",\"state\":\"sent\"}]")
-    assert p.shows("Already sent or planned") && !p.shows("Insert")
+    assert p.shows("Already sent or planned") && !p.shows("Add a block")
     p.types("Subject", "Other")
     p.waits(500)
     assert last_save(p).is_empty()
@@ -161,7 +168,7 @@ test "a picture that is dropped in a column stands there once it has come, is cu
     let call = p.app.d.pictures[0].call.clone()
     p.happens(web.Happened { what: "pictured", text: call, status: 200 }, "{\"src\":\"$sha\"}")
     p.waits(500)
-    assert last_save(p).contains("\"type\":\"image\"") && last_save(p).contains("\"src\":\"$sha\"") && p.shows("Letter Section Picture")
+    assert last_save(p).contains("\"type\":\"image\"") && last_save(p).contains("\"src\":\"$sha\"") && p.shows("Letter / Section / Picture")
     p.settles()
     p.press("Crop")
     p.press("1:1")
@@ -297,6 +304,7 @@ test "what was written stays until the copy of it is there, also when somebody a
 
 test "Enter on a part leads to the first of its fields, and to no other" {
     let p = designer()
+    p.press("Add a block")
     p.press("Quote")
     let named = [node.id for node in p.app.drawn.nodes if node.name == "panel first"]
     assert named.len() == 1 && p.holds("By") == ""
@@ -305,7 +313,8 @@ test "Enter on a part leads to the first of its fields, and to no other" {
 test "a design that is refused leaves the letter as it was, and what is written meanwhile and after is saved" {
     let p = designer()
     p.has.insert("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")
-    p.press("None")
+    opens_design(mut p)
+    p.press("No design")
     p.settles()
     p.refuses("Too narrow in this letter.")
     p.press("Winter")
@@ -368,7 +377,8 @@ test "a colleague who saves while the design is changed is seen, and not written
     for writes in [false, true] {
         let p = designer()
         p.has.insert("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")
-        p.press("None")
+        opens_design(mut p)
+        p.press("No design")
         p.settles()
         p.answers.insert("draft.open", opened_as(7, body_of().replace("On site", "Theirs")))
         p.press("Winter")
@@ -404,7 +414,7 @@ test "a picture that comes while somebody writes takes nothing from under their 
     p.press("Heading: On site")
     p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 }, "{\"src\":\"${"ab".repeat(32)}\"}")
     p.waits(500)
-    assert last_save(p).contains("abab") && p.shows("Letter Section Heading")
+    assert last_save(p).contains("abab") && p.shows("Letter / Section / Heading")
     p.settles()
     let q = designer()
     q.drops_files("[{\"key\":\"k1\",\"name\":\"winter.png\",\"size\":10}]")
@@ -441,7 +451,8 @@ test "a name that a colleague gives the letter while its design is changed is no
     for theirs in [false, true] {
         let p = designer()
         p.has.insert("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")
-        p.press("None")
+        opens_design(mut p)
+        p.press("No design")
         p.settles()
         let now = opened_as(7, body_of())
         p.answers.insert("draft.open", if theirs { now.replace("January", "February") } else { now })
@@ -479,8 +490,10 @@ test "a press on words leads into them, a new part is written in at once, and Es
     p.hits_in("Heading", "Escape")
     assert p.focus == "box a"
     // Under what is chosen the next is one press away, and says what it waits for.
+    p.press("Add a block")
     p.press("Quote")
     assert p.focus == "panel first" && p.shows("Write the quote")
+    p.press("Add a block")
     p.press("Line")
     assert p.focus.starts_with("box ")
 }
@@ -503,6 +516,7 @@ test "a step back or on by a key in the words is the letter's, in the order in w
     for sort in ["Text", "Heading"] {
         let p = designer()
         p.press("Heading: On site")
+        p.press("Add a block")
         p.press(sort)
         assert p.focus == "panel first"
         p.writes(sort, "New")
@@ -556,6 +570,7 @@ test "what is deleted by hand comes back with a step back, and a line of a butto
 
 test "one step back is one thing that was done, however soon after another, and the caret stands where it stood" {
     let p = designer()
+    p.press("Add a block")
     p.press("Text")
     p.writes("Text", "One sentence.")
     p.asks("Text", "insertFromPaste", " The wrong thing")
@@ -592,6 +607,7 @@ fn caret_at(mut p: web.Trial, line: u64, at: u64) {
 
 test "after a step back one goes on in the line and the place where one was" {
     let p = designer()
+    p.press("Add a block")
     p.press("Text")
     p.writes("Text", "First")
     p.asks("Text", "insertParagraph")
@@ -613,4 +629,33 @@ test "nothing is asked for where a field or a later line stands" {
     let field = "{\"t\":\"field\",\"field\":\"month\",\"fallback\":\"\",\"marks\":{\"bold\":false,\"italic\":false}}"
     assert !letter.is_unwritten("[$field]") && !letter.is_unwritten("[{\"list\":false,\"inline\":[]},{\"list\":false,\"inline\":[$field]}]")
     assert letter.is_unwritten("[]") && letter.is_unwritten("null") && letter.is_unwritten("[{\"list\":false,\"inline\":[]}]")
+}
+
+test "where the letter is drawn here its words are written in it, and the side has only what they can be" {
+    let p = designer()
+    p.happens(web.Happened { what: "has", text: "letter" })
+    assert !p.shows("Letter / Section") && !p.has_attr("data-writes", "heading")
+    p.press("Heading: On site")
+    assert p.has_attr("data-writes", "heading") && p.focus == "panel first" && p.shows("Letter / Section / Heading")
+    p.writes("Heading", " now")
+    p.press("Insert a field")
+    p.press("First name")
+    // What stands there for whoever has none is said at the side.
+    p.types("First name if missing", "you")
+    p.waits(500)
+    assert last_save(p).contains("On site now") && last_save(p).contains("\"fallback\":\"you\"")
+    p.settles()
+    // A new block comes in under the one that is chosen, and is written at once.
+    p.press("Add a block")
+    p.press("Text")
+    assert p.has_attr("data-writes", "text") && p.focus == "panel first"
+    p.writes("Text", "Under it")
+    p.waits(500)
+    let save = last_save(p)
+    let (under, button) = ((try save.find("Under it")).ok() ?? 0, (try save.find("Book a time")).ok() ?? 0)
+    assert under > 0 && under < button
+    p.hits_in("Text", "Escape")
+    assert p.focus.starts_with("box ")
+    p.press("Close")
+    assert !p.has_attr("data-writes", "text") && !p.shows("Letter / Section")
 }

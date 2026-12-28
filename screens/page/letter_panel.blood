@@ -3,7 +3,7 @@ namespace page
 
 const CRUMBS: web.Look = web.look("crumbs", [.Row(.S1), .Shrink, .Ink(.Soft)])
 const AT_THE_END: web.Look = web.look("at-the-end", [.Row(.S1), .Keep])
-const CRUMB_HERE: web.Look = web.look("crumb-here", [.Weight(.Strong), .Ink(.Ink), .OneLine])
+const CRUMB_HERE: web.Look = web.look("crumb-here", [.Weight(.Strong), .Ink(.Ink), .OneLine, .Pad(.None, .S2)])
 const CRUMB: web.Look = web.look("crumb", [.Row(.None), .High(.Button), .Pad(.None, .S2), .Round(.Small), .Keep, .Hand, .Catch, .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)])])
 fn step_to(mut v: web.View, words: web.Words, to: str) {
     v.el("button", CRUMB, [.Key("to $to"), .Attr("type", "button"), .Press(presses(.On, to))]) { v => v.say(words) }
@@ -139,7 +139,7 @@ fn columns(mut v: web.View, one: letter.Section) {
 
 /// What can be put in, each with one press or dragged to where it goes.
 fn part_tiles(mut v: web.View, to: str) {
-    part.dials(mut v, t"Insert", false) { v => v.el("div", PALETTE, [.Attr("style", "--tracks:repeat(6,1fr)")]) { v => for sort in letter.SORTS {
+    part.dials(mut v, t"Blocks", false) { v => v.el("div", PALETTE, [.Attr("style", "--tracks:repeat(6,1fr)")]) { v => for sort in letter.SORTS {
         let called = v.tongue.says(letter.called(sort))
         v.el("button", TILE, [.Key(sort.clone()), .Attr("type", "button"), .Called(called.clone()), .Attr("title", called.clone()), .Press(web.shuts().and(puts("new $sort", to)))]) { v => part.sign(mut v, sign_of(sort), same: true) }
     } } }
@@ -169,8 +169,8 @@ const INSERTS: web.Look = web.look("letter-inserts", [.Stack(.S4), .Wide(.Beside
 fn inserts_menu(mut v: web.View, l: letter.Letter, on: str) {
     v.el("div", part.AROUND, []) { v =>
         let open = v.open == "insert"
-        part.button(mut v, t"Insert", if open { web.shuts() } else { web.opens("insert") }, kind: .Bare, sign: .New, alone: true, opens: .Some(open))
-        if open { part.popup(mut v, t"Insert", "dialog", web.shuts()) { v => v.el("div", INSERTS, []) { v => inserts(mut v, l, below(l, on)) } } }
+        part.button(mut v, t"Add a block", if open { web.shuts() } else { web.opens("insert") }, kind: .Bare, sign: .New, alone: true, opens: .Some(open))
+        if open { part.popup(mut v, t"Add a block", "dialog", web.shuts()) { v => v.el("div", INSERTS, []) { v => inserts(mut v, l, below(l, on)) } } }
     }
 }
 /// What holds for all of it, and on a phone what can be put in.
@@ -305,12 +305,14 @@ fn in_letter(v: web.View, l: letter.Letter) -> bool { !v.narrow && !l.is_design 
 
 /// What is done to the block that is chosen, over it.
 const BLOCK_BAR: web.Look = web.look("letter-bar", [.Over(.Top), .Solid, .Row(.None), .Pad(.S1, .S2), .Round(.Large), .Back(.Near), .Ink(.Ink), .Type(.Text), .Float])
-struct BlockBar { sort: str, does: Vec<part.Item>, below: str }
+const BLOCK_GRIP: web.Look = web.look("letter-bar-grip", [.Row(.None), .Square(.Button), .Centered, .Round(.Corner), .Hand, .NoMarking, .StillUnderFinger, .Hover([.Back(.Point)])])
+struct BlockBar { id: str, sort: str, does: Vec<part.Item>, below: str }
 fn block_bar(mut v: web.View, b: BlockBar, fields: Vec<part.Item>) {
     v.el("div", BLOCK_BAR, [.Role("toolbar"), .Label(letter.called(b.sort)), .Attr("style", "inset:auto 0 calc(100% + 6px) auto;transform-origin:100% 100%;$KEEPS")]) { v =>
         if v.narrow { part.menu(mut v, "plus", t"Put something under it", puts_in(b.below), .New) }
+        if !b.does.is_empty() { v.el("button", BLOCK_GRIP, [.Attr("type", "button"), .Label(t"Move"), .Attr("title", v.tongue.says(t"Move")), web.drags(list: "parts", key: b.id.clone(), called: v.tongue.says(letter.called(b.sort)), drop: puts(b.id, web.TYPED))]) { v => part.sign(mut v, .Grip) } }
         if !fields.is_empty() { part.menu(mut v, "fields", t"Insert a field", fields, .Mention) }
-        for it in b.does { if it.sign is .Up | .Down | .Copy | .Trash { part.button(mut v, it.words, it.act, kind: .Bare, sign: it.sign, alone: true) } }
+        for it in b.does { if it.sign is .Copy | .Trash { part.button(mut v, it.words, it.act, kind: .Bare, sign: it.sign, alone: true) } }
         part.menu(mut v, "part", t"What can be done", b.does)
     }
 }

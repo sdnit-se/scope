@@ -140,7 +140,7 @@ const follows = () => {
 }
 let follow = 0
 const again = () => { cancelAnimationFrame(follow); follow = requestAnimationFrame(follows) }
-let hears = false, pressed: { x: number; y: number; at: number } | undefined, puts_caret = (_text: HTMLElement, _x: number, _y: number) => {}
+let hears = false, pressed: { across: number; down: number; at: number } | undefined, puts_caret = (_text: HTMLElement, _x: number, _y: number) => {}
 /** How the caret is put where somebody pressed. */
 export const carets = (how: typeof puts_caret) => { puts_caret = how }
 /** From the first letter on, since whoever only draws one has no page. */
@@ -149,12 +149,12 @@ const listens = () => {
   hears = true
   document.addEventListener('selectionchange', () => { if (letters.size) again() })
   addEventListener('resize', () => { if (letters.size) again() })
-  // The press that chooses a part leads into its words, to the letter that was pressed.
-  document.addEventListener('click', (event) => { pressed = event.detail && (event.target as Element).closest('[aria-pressed][data-lies]') ? { x: event.clientX, y: event.clientY, at: performance.now() } : undefined }, true)
+  // The press that chooses a part leads into its words, to the letter that was pressed. The letter gets smaller meanwhile, so it is known by where it stands in the part.
+  document.addEventListener('click', (event) => { const box = event.detail ? (event.target as Element).closest('[aria-pressed][data-lies]')?.getBoundingClientRect() : undefined; pressed = box && { across: (event.clientX - box.left) / box.width, down: (event.clientY - box.top) / box.height, at: performance.now() } }, true)
   document.addEventListener('focusin', (event) => {
     const text = event.target as HTMLElement, at = pressed
     if (!at || !text.closest('[data-writes]')) return
     pressed = undefined
-    if (performance.now() - at.at < 700) requestAnimationFrame(() => puts_caret(text, at.x, at.y))
+    if (performance.now() - at.at < 700) requestAnimationFrame(() => { const box = document.querySelector('[data-lies][aria-pressed=true]')?.getBoundingClientRect(); if (box) puts_caret(text, box.left + at.across * box.width, box.top + at.down * box.height) })
   })
 }
