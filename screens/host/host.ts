@@ -150,6 +150,12 @@ const away = (node: Node) => {
 }
 const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
 
+/** What comes into one that is open may make it larger than the room that it was given. */
+const grows = new ResizeObserver((all) => { for (const { target } of all) {
+  const it = target as HTMLElement, { width, height, right, bottom } = it.getBoundingClientRect()
+  if (right > innerWidth - 4) it.style.left = `${Math.max(4, innerWidth - width - 4)}px`
+  if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
+} })
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
   const by = it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
@@ -162,6 +168,7 @@ const shows = (it: HTMLElement) => {
   const under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
+  grows.observe(it)
 }
 
 // ── What it is asked to do ──
