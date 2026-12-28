@@ -247,7 +247,7 @@ fn likely(mut v: web.View, people: Vec<scope.mail.Person>, edit: web.Act) {
 
 fn uncertain_mail(mut v: web.View, note: scope.Id, subject: str) {
     v.el("p", part.STRONG, []) { v => v.text(subject) }
-    v.say(t"Look in Sent in Gmail first.")
+    v.say(t"Look in Sent in Gmail. This mail won’t go again.")
     part.bar(mut v) { v =>
         for sent in [true, false] {
             let label = if sent { t"It’s in Sent" } else { t"It was not sent" }
@@ -294,8 +294,9 @@ fn kept_on(mut v: web.View, links: Vec<scope.mail.Proposed>, kept: Vec<scope.Id>
     }
 }
 
-fn signed_below(mut v: web.View, below: str) {
+fn signed_below(mut v: web.View, below: str, counts: bool) {
     if !below.is_empty() { v.el("p", SIGNED, []) { v => v.text(below.clone()) } }
+    if counts { v.el("p", SIGNED, []) { v => v.say(t"Opens and clicks are counted.") } }
 }
 
 fn reviewed_mail(mut v: web.View, look: scope.mail.Review) {
@@ -312,12 +313,12 @@ fn reviewed_mail(mut v: web.View, look: scope.mail.Review) {
     }
     envelope(mut v, t"Subject", m.draft.subject)
     v.el("p", SIGNED, []) { v => v.text(m.said.clone()) }
-    signed_below(mut v, web.or_empty(look.below))
-    if look.signed is "unread" | "unreadable" | "no_picture" { v.say(t"Couldn’t read your Gmail signature.") }
+    signed_below(mut v, web.or_empty(look.below), m.measuring == "counts")
+    if look.signed is "unread" | "unreadable" | "no_picture" { v.say(t"Couldn’t read your Gmail signature. The mail goes without it.") }
     if !m.answered.is_empty() { v.text(part.mail_warning(v.tongue, m.answered)) }
     if !look.no_mailings.is_empty() {
         let who = std.text.join(look.no_mailings, ", ")
-        v.say(t"$who declined mailings.")
+        v.say(t"$who declined mailings. Keep it personal.")
     }
     if !look.just_sent.is_empty() { v.say(t"You sent mail with this subject within the hour.") }
 }
@@ -492,7 +493,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
     }
     if box.sends.is_none() || box.reads.is_none() && box.no_reading.is_some() {
         part.bar(mut v) { v =>
-            if box.no_sending is .Some(why) { part.sorry(mut v, why) } else { v.say(t"Without your signature") }
+            if box.no_sending is .Some(why) { part.sorry(mut v, why) } else { v.say(t"Connect Gmail to include your signature.") }
             connect_gmail(mut v, mail.connect)
         }
     }
@@ -555,10 +556,10 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
     if !warn {
         if signature is .Some(foot) {
             if !foot.text.is_empty() { v.el("p", SIGNED, []) { v => v.text(foot.text.clone()) } }
-            if foot.picture { v.el("p", SIGNED, []) { v => v.say(t"Picture") } }
+            if foot.picture { v.el("p", SIGNED, []) { v => v.say(t"With a picture") } }
         }
         if !replies.is_empty() && replies != from { v.el("p", SIGNED, []) { v => v.say(t"Answers go to $replies") } }
-        signed_below(mut v, below)
+        signed_below(mut v, below, !below.is_empty())
     }
     let draft_warning = part.mail_warning(v.tongue, letter.sorry)
     part.sorry(mut v, draft_warning)
