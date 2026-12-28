@@ -302,6 +302,21 @@ test "a file is told of, sent and put on its record, in that order, and one that
     assert !p.shows("On its way") && p.shows("It is too large.")
 }
 
+test "a file is stopped before all of it has come, and nothing is said of it any more" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.drops_files("[{\"key\":\"k\",\"name\":\"Offer.pdf\",\"size\":5}]")
+    p.settles()
+    let id = p.app.d.files[0].id
+    p.app.d.stops_file(id)
+    p.waits(1)
+    let poured = p.pours.clone()
+    assert !p.shows("On its way") && p.app.d.files.is_empty()
+    // The browser may have been faster, and then it is told of nothing that is there.
+    p.pours = poured
+    p.poured()
+    assert !p.sent.any({ one => one.contains("file.done") }) && !p.shows("is there now")
+}
+
 test "a file goes on its way again when the program has fallen meanwhile" {
     let p = trial(shops(), "/shops", [("company", two_shops())])
     p.drops_files("[{\"key\":\"k\",\"name\":\"Offer.pdf\",\"size\":5}]")

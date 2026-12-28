@@ -1703,6 +1703,10 @@ const settings = async () => {
     const opens_it = async () => { const said = await fetch(`${process.env.SCOPE_SERVER}/do`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) }); return said.ok ? JSON.stringify((await said.json()).answers[0]) : `${said.status}` }
     const said = await opens_it()
     is(`the key that is shown opens Scope with its role (${said})`, said.includes('"recruiter"') && said.includes(name))
+    // A browser that lets nobody at the clipboard, by neither way.
+    await admin.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); document.execCommand = () => false })
+    await beside.getByRole('button', { name: 'Copy the key' }).click(); await admin.getByText(/It is marked now: press Ctrl C/).first().waitFor()
+    is('where the browser refuses the clipboard the key is marked where it stands', (await admin.evaluate(() => getSelection()!.toString().trim())) === key)
     await admin.reload(); await admin.getByRole('textbox', { name: 'What it is for' }).waitFor()
     is('and it is not shown again', !(await admin.innerText('body')).includes(key))
     await admin.getByRole('gridcell', { name }).click(); await beside.getByRole('button', { name: 'End the key' }).click(); await admin.getByRole('button', { name: 'End it for good' }).click()
