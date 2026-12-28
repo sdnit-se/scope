@@ -12,12 +12,13 @@ priv fn equal<T: std.Json>(field: str, value: T) -> scope.Where {
 @derive(std.Json)
 priv struct Item {
     id: scope.Id, title: Option<str> = .None, subject: Option<str> = .None, body: Option<str> = .None,
-    changed_at: Option<str> = .None, due: Option<str> = .None, state: Option<str> = .None, at: Option<str> = .None, direction: Option<str> = .None,
+    sort: Option<str> = .None, changed_at: Option<str> = .None, due: Option<str> = .None, state: Option<str> = .None, at: Option<str> = .None, direction: Option<str> = .None,
 }
 
 @derive(std.Json)
 priv struct Source {
-    id: scope.Id, kind: str, text: str, at: str, state: str, due: str,
+    id: scope.Id, kind: str, heading: str, text: str, at: str, state: str, due: str,
+    @std.Json(omit_empty) sort: Option<str> = .None,
     @std.Json(omit_empty) age_days: Option<i64> = .None,
 }
 
@@ -47,7 +48,7 @@ priv fn gather(mut evidence: Evidence, sights: Vec<scope.Sight>, kind: str, link
         scope.Where { all: .Some([fits.clone(), equal("said", true)]) }
     } else { fits.clone() }
     let names: Vec<str> = match kind {
-        "note" => ["title", "body", "at"],
+        "note" => ["title", "body", "at", "sort"],
         "message" => ["subject", "body", "at", "direction"],
         _ => ["title", "body", "due", "state", "changed_at"],
     }
@@ -57,9 +58,11 @@ priv fn gather(mut evidence: Evidence, sights: Vec<scope.Sight>, kind: str, link
     let found = scope.Records.find(scope.Find { kind: kind.clone(), fields: .Some(fields), fits: .Some(which), order: .Some(order), limit: .Some(8) })?
     for row in found.each<Item>()? {
         let heading = row.title ?? row.subject ?? ""
-        let text = "$heading\n${row.body ?? ""}"
-        if text.trim().is_empty() { continue }
-        evidence.sources.push(Source { id: row.id, kind: kind.clone(), text: clipped(text.trim(), 1_000),
+        let text = row.body ?? ""
+        if text.trim().is_empty() && heading.trim().is_empty() { continue }
+        let sort: Option<str> = if kind == "note" && sees(sights, kind, "sort") { .Some((row.sort ?? "note").clone()) } else { Option<str>.None }
+        evidence.sources.push(Source { id: row.id, kind: kind.clone(), sort,
+            heading: clipped(heading.trim(), 200), text: clipped(text.trim(), 1_000),
             at: (row.at ?? row.changed_at ?? "").clone(), due: (row.due ?? "").clone(), state: (row.state ?? row.direction ?? "").clone() })
     }
 }
@@ -84,6 +87,6 @@ priv struct Plan { target: Target, revision: str, evidence: Evidence, choice: Se
 
 priv fn plan(target: Target, choice: Setup) -> Plan needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let evidence = evidence_for(target)?
-    let revision = std.enc.hex_str(scope.Vault.sign("prepared 1 ${choice.model} ${std.json.encode(target)} ${std.json.encode(evidence)}"))
+    let revision = std.enc.hex_str(scope.Vault.sign("prepared 3 ${choice.model} ${std.json.encode(target)} ${std.json.encode(evidence)}"))
     Plan { target: target.clone(), revision, evidence, choice: choice.clone() }
 }

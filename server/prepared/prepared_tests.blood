@@ -13,6 +13,10 @@ priv fn proposes(words: str) needs { Posted } {
     Posted.answers("/ai/v1/chat/completions", 200, "{\"choices\":[{\"message\":{\"content\":${std.json.encode(words)}}}]}")
 }
 
+priv fn finish_while_listening(said: view std.sync.Mutex<Vec<str>>) needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    provide { Db.Overheard(said) } { let _ = worked_off()? }
+}
+
 test "only lines with sources that are still visible make it into a summary" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -20,15 +24,30 @@ test "only lines with sources that are still visible make it into a summary" {
             let target = proposal_for("company", company)
             let _ = as_scope([
                 Change.make("company", company, [to("name", "Example")]),
-                Change.make("note", note, [to("body", "A quote on Friday.")]),
+                Change.make("note", note, [to("body", "A quote on Friday."), to("sort", "call")]),
                 Change.make("about", new_id(), [to("item", note), to("target", company)]),
             ])?
             assert at(tried(owner, "prepared.status", Nothing {})?, "on") == "false"
             let _ = tried(owner, "change", switched_on())?
-            proposes("{\"lines\":[{\"text\":\"Friday.\",\"sources\":[\"$note\"]},{\"text\":\"Monday.\",\"sources\":[]},{\"text\":\"Tuesday.\",\"sources\":[\"$company\"]}]}")
+            proposes("{\"lines\":[{\"text\":\"Friday.\",\"sources\":[{\"id\":\"$note\",\"quote\":\"quote on Friday\"}]},{\"text\":\"Invented.\",\"sources\":[{\"id\":\"$note\",\"quote\":\"on Saturday\"}]},{\"text\":\"Monday.\",\"sources\":[]},{\"text\":\"Tuesday.\",\"sources\":[{\"id\":\"$company\",\"quote\":\"Friday.\"}]}]}")
+            let batch = "{\"steps\":[{\"do\":\"find\",\"with\":{\"kind\":\"company\",\"fields\":[\"name\"]}},{\"do\":\"prepared\",\"with\":${std.json.encode(target)}}]}"
+            let (page, refused) = tool_gives(Actor { via: .Some("connector"), ..owner.clone() }, "scope_do", batch)?
+            assert !refused && page.contains("Example") && page.contains("missing")
+            assert asked_out("/ai/v1/chat/completions") == 0
             let _ = tried(owner, "prepare", target)?
-            let _ = worked_off()?
-            let words = std.json.encode(tried(owner, "prepared", target)?)
+            let said: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+            let finished = try finish_while_listening(said)
+            let heard = std.text.join(said.into_inner(), " ")
+            let _ = finished?
+            assert host.heard_by(hears(owner)?, heard).contains("proposals")
+            assert !host.heard_by("proposals:$company", heard).contains("proposals")
+            let answer = tried(owner, "prepared", target)?
+            assert at(answer, "rests.*").contains("proposals")
+            assert at(answer, "lines.0.sources.0.kind") == "note" && at(answer, "lines.0.sources.0.id") == "$note"
+            assert at(answer, "lines.0.sources.0.sort") == "call" && !at(answer, "lines.0.sources.0.at").is_empty()
+            assert at(answer, "lines.0.sources.0.quote") == "quote on Friday"
+            let words = std.json.encode(answer)
+            assert !words.contains("Invented.")
             assert words.contains("Friday.") && !words.contains("Monday.") && !words.contains("Tuesday.")
             let _ = tried(owner, "prepare", target)?
             let _ = worked_off()?
@@ -53,7 +72,7 @@ test "a narrower role loses the proposal and cannot send the hidden note to be s
                 Change.make("about", new_id(), [to("item", note), to("target", company)]),
                 Change.to("rights", id_of("rights:seller.note"), [to("may", worded_list(""))]),
             ])?
-            proposes("{\"lines\":[{\"text\":\"Only here.\",\"sources\":[\"$note\"]}]}")
+            proposes("{\"lines\":[{\"text\":\"Only here.\",\"sources\":[{\"id\":\"$note\",\"quote\":\"Only here.\"}]}]}")
             let _ = tried(owner, "prepare", target)?
             let _ = worked_off()?
             let answer = tried(owner, "prepared", target)?
@@ -70,10 +89,20 @@ test "a narrower role loses the proposal and cannot send the hidden note to be s
             let wrong = decoded<std.json.Value>("{\"kind\":\"company\",\"record\":\"$company\",\"revision\":${std.json.encode(at(answer, "revision"))}}")?
             assert refusal(less, "prepared.wrong", wrong) != "done"
             let _ = tried(owner, "prepared.wrong", wrong)?
-            assert at(tried(owner, "prepared", target)?, "flagged") == "true"
+            let hidden = tried(owner, "prepared", target)?
+            assert at(hidden, "flagged") == "true" && at(hidden, "state") == "empty"
+            assert !std.json.encode(hidden).contains("Only here.")
+            assert at(tried(owner, "prepare", target)?, "state") == "empty"
+            let undo = decoded<std.json.Value>("{\"kind\":\"company\",\"record\":\"$company\",\"undo\":true,\"revision\":${std.json.encode(at(answer, "revision"))}}")?
+            let _ = tried(owner, "prepared.wrong", undo)?
+            assert std.json.encode(tried(owner, "prepared", target)?).contains("Only here.")
             assert at(tried(owner, "prepared.status", Nothing {})?, "used.wrong") == "1"
+            let _ = tried(owner, "prepared.wrong", wrong)?
+            let _ = as_a_call({ => try Db.ask(sql"DELETE FROM proposals") })?
+            assert at(tried(owner, "prepare", target)?, "state") == "empty"
             let _ = as_scope([Change.to("note", note, [to("body", "Changed")])])?
             assert Db.ask(sql"SELECT count(*) FROM proposals")? == "0"
+            assert at(tried(owner, "prepared", target)?, "state") == "missing"
         }
     }
 }
@@ -113,7 +142,7 @@ test "erasing a person drops even a sealed summary kept beside a different recor
                 Change.make("note", note, [to("body", "A colleague asked about delivery.")]),
                 Change.make("about", new_id(), [to("item", note), to("target", company)]),
             ])?
-            proposes("{\"lines\":[{\"text\":\"A colleague asked.\",\"sources\":[\"$note\"]}]}")
+            proposes("{\"lines\":[{\"text\":\"A colleague asked.\",\"sources\":[{\"id\":\"$note\",\"quote\":\"A colleague asked\"}]}]}")
             let _ = tried(owner, "prepare", proposal_for("company", company))?
             let _ = worked_off()?
             assert Db.ask(sql"SELECT count(*) FROM proposals WHERE instr(versions, 'A colleague') = 0")? == "1"
@@ -179,11 +208,13 @@ test "imported system changes take no places from notes people wrote" {
                 changes.push(about_it(id, company)?)
             }
             let _ = as_scope(changes)?
-            proposes("{\"lines\":[{\"text\":\"A promise\",\"sources\":[\"$note\"]}]}")
+            proposes("{\"lines\":[{\"text\":\"A promise\",\"sources\":[{\"id\":\"$note\",\"quote\":\"A promise\"}]}]}")
             let target = proposal_for("company", company)
             let _ = tried(owner, "prepare", target)?
             let _ = worked_off()?
-            assert at(tried(owner, "prepared", target)?, "lines.0.text") == "A promise"
+            let answer = tried(owner, "prepared", target)?
+            assert at(answer, "lines.0.text") == "A promise"
+            assert at(answer, "lines.0.sources.0.sort") == "note"
             assert Posted.posted().any({ one => one.contains("age_days") && one.contains("20") && !one.contains("Automatic log") })
         }
     }

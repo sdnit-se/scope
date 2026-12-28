@@ -4,12 +4,13 @@ namespace scope.prepared
 pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
     b.setting("prepared", "Prepared for you, with the key as the secret value", .Data)
     b.rule("an-owner-chooses-what-leaves", ["setting"], [], chosen, checks: true)?
+    b.works_out("proposal_marks", "revisions TEXT NOT NULL", "Dismissed revisions without their contents")
     b.works_out("proposals", "versions TEXT NOT NULL, expires TEXT NOT NULL", "Short-lived sealed proposals by visible evidence")
     b.rule("proposals-follow-their-sources", ["setting", "person", "company", "deal", "note", "task", "about", "message", "thread"], [], discarded)?
     b.reads("prepared.status", "Whether proposals are on, with today's limits and use for an owner.", status)?
     b.reads("prepared", "What is ready from what you can see of this record, with its sources.", read)?
     b.writes("prepare", "Prepares a proposal if the evidence has changed. Read it with prepared.", prepare)?
-    b.writes("prepared.wrong", "Marks this revision as wrong. Nothing is sent.", wrong,
+    b.writes("prepared.wrong", "Hide this revision as wrong, or take it back with undo.", wrong,
         untried: "It takes the revision of a proposal.")?
     b.sends("prepared.make", "Prepares a proposal from the visible evidence.", take, send, keep, open: .Inside, harmless: true)?
     b.writes("prepared.expire", "Discards old proposals.", expire, every: "03:30", open: .Inside)?
@@ -17,14 +18,27 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct Target {
+pub struct Ask {
     /// company, person or deal
+    pub kind: str,
+    @std.Json(omit_empty) pub record: Option<scope.Id> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Target {
     pub kind: str,
     pub record: scope.Id,
 }
 
 @derive(std.Json, scope.Ts)
-pub struct Line { pub text: str, pub sources: Vec<scope.Id> }
+pub struct Citation {
+    pub kind: str, pub id: scope.Id, pub at: str, pub quote: str,
+    @std.Json(omit_empty) pub sort: Option<str> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Line { pub text: str, pub sources: Vec<Citation> }
 
 @derive(std.Json, scope.Ts)
 pub struct Proposal {
@@ -33,6 +47,7 @@ pub struct Proposal {
     pub revision: str = "",
     pub lines: Vec<Line> = [],
     pub flagged: bool = false,
+    pub rests: Vec<str> = ["setting"],
 }
 
 @derive(std.Json, scope.Ts)
@@ -40,7 +55,9 @@ pub struct State { pub state: str }
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct Wrong { pub kind: str, pub record: scope.Id, pub revision: str }
+pub struct Wrong {
+    pub kind: str, @std.Json(omit_empty) pub record: Option<scope.Id> = .None, pub revision: str, pub undo: bool = false,
+}
 
 /// Daily cost is counted in millionths of a US dollar. The owner chooses an upper price for a bounded request,
 /// including its answer. A lost answer costs just as much.
