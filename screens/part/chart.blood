@@ -21,7 +21,7 @@ fn as_of(mut v: web.View, age: web.Age) {
     if age.since == 0 { return }
     let (day, time) = v.tongue.day_and_time(web.Moment { ms: age.since })
     let when = if day == v.tongue.today() { time } else { "${v.tongue.day(day)} $time" }
-    v.el("span", QUIET, []) { v => v.say(t"As of $when") }
+    v.says("span", QUIET, t"As of $when")
 }
 
 const CHART: web.Look = web.look("chart", [.Is("old", [.Faded]), .Stack(.S2), .Wide(.Whole), .Shrink, .Keep])
@@ -50,8 +50,8 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
         let pie = looks == .Pie && points.all({ p => p.value > 0.0 })
         let reads = !more.age.updating && !table.now && looks != .Number && at.now < targets.len()
         v.el("figcaption", CHART_HEAD, []) { v =>
-            v.el("span", PROSE, []) { v => v.text(if reads { targets[at.now].label } else { title }) }
-            if !more.unit.is_empty() && !reads { v.el("span", QUIET, []) { v => v.text(more.unit) } }
+            v.texts("span", PROSE, if reads { targets[at.now].label } else { title })
+            if !more.unit.is_empty() && !reads { v.texts("span", QUIET, more.unit) }
             v.el("span", READOUT, [.IsIf("reading", reads && !more.compact)]) { v =>
                 if reads { let p = targets[at.now]; v.text(p.shown) }
                 else if !more.age.updating { v.text(more.summary) }
@@ -79,20 +79,20 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
             let scale = scale_of(points, axes)
             if scale.fixed {
                 let (low, high) = (v.tongue.number("${scale.low}"), v.tongue.number("${scale.high}"))
-                v.el("span", ONLY_SAID, []) { v => v.say(t"Scale from $low to $high") }
+                v.says("span", ONLY_SAID, t"Scale from $low to $high")
             }
-            if !axes.side.is_empty() { v.el("span", QUIET, []) { v => v.text(axes.side) } }
+            if !axes.side.is_empty() { v.texts("span", QUIET, axes.side) }
             if points.any({ p => !p.remainder && (p.value < scale.low || p.value > scale.high) }) {
-                v.el("p", QUIET, []) { v => v.say(t"Values outside the scale are shown at its edges.") }
+                v.says("p", QUIET, t"Values outside the scale are shown at its edges.")
             }
             if more.lying && looks == .Bars {
                 lying_plot(mut v, points, at, scale)
                 if scale.fixed {
-                    v.el("div", RANK_KEY, []) { v => for value in [scale.low, scale.high] { v.el("span", QUIET, []) { v => v.text(v.tongue.number("$value")) } } }
+                    v.el("div", RANK_KEY, []) { v => for value in [scale.low, scale.high] { v.texts("span", QUIET, v.tongue.number("$value")) } }
                 }
             } else {
                 // A credit or a zero has no slice. Keep every value and its action.
-                if looks == .Pie { v.el("p", QUIET, []) { v => v.say(t"Shown as bars because some values are zero or negative.") } }
+                if looks == .Pie { v.says("p", QUIET, t"Shown as bars because some values are zero or negative.") }
                 let long = points.len() > 20
                 let across = points.len() * 24
                 v.el("div", PLOT_WINDOW, [.IsIf("long", long), if long { .Attr("style", "--across:${across}px") } else { .None }]) { v =>
@@ -101,7 +101,7 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
                     }
                 }
             }
-            if !axes.below.is_empty() { v.el("span", AXIS_NAME, []) { v => v.text(axes.below) } }
+            if !axes.below.is_empty() { v.texts("span", AXIS_NAME, axes.below) }
         }
     }
 }
@@ -164,7 +164,7 @@ priv fn across_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines
         if axis && !compact {
             v.el("div", SCALE, [.Aria("hidden", "true")]) { v =>
                 for n in [scale.high, (scale.high + scale.low) / 2.0, scale.low] {
-                    v.el("span", web.PLAIN, []) { v => v.text(if scale.fixed { v.tongue.number("$n") } else { short_sum(v.tongue, n) }) }
+                    v.texts("span", web.PLAIN, if scale.fixed { v.tongue.number("$n") } else { short_sum(v.tongue, n) })
                 }
             }
         }
@@ -242,13 +242,13 @@ priv fn plotted_marks(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lin
     }
     if !compact && n > 10 {
         v.el("div", RANK_KEY, [.Aria("hidden", "true")]) { v =>
-            for i in [0u64, n / 2, n - 1] { v.el("span", QUIET, []) { v => v.text(if points[i].tick.is_empty() { points[i].label } else { points[i].tick }) } }
+            for i in [0u64, n / 2, n - 1] { v.texts("span", QUIET, if points[i].tick.is_empty() { points[i].label } else { points[i].tick }) }
         }
         return
     }
     if !compact {
         v.el("div", TICKS, [.Aria("hidden", "true")]) { v =>
-            for p in points { v.el("span", TICK, []) { v => v.text(if p.short.is_empty() { p.shown } else { p.short }) } }
+            for p in points { v.texts("span", TICK, if p.short.is_empty() { p.shown } else { p.short }) }
         }
     }
     v.el("div", TICKS, [.Aria("hidden", "true")]) { v =>
@@ -332,13 +332,13 @@ fn chart_table(mut v: web.View, title: str, points: Vec<Point>, at: web.Own<u64>
                             v.el("button", SLICE, [.Press(off.set(next).and(at.set(std.u64.MAX))), .Is("link"), .IsIf("chosen", on && i == at.now),
                                 .Aria("pressed", "$on"), .Called("${i + 1}. ${p.label}"), .Enter(read.clone()), .Near(read), .Attr("data-key", "$i")]) { v =>
                                 v.text("${i + 1}. ${p.label}")
-                                if !on { v.el("span", QUIET, []) { v => v.say(t"Hidden") } }
+                                if !on { v.says("span", QUIET, t"Hidden") }
                             }
                         } else {
                             v.el(if p.press.is_nothing() { "span" } else { "button" }, SLICE, [.Press(p.press.clone()), .IsIf("link", !p.press.is_nothing())]) { v => v.text(p.label) }
                         }
                     }
-                    v.el("td", LEGEND_VALUE, []) { v => v.text(p.shown) }
+                    v.texts("td", LEGEND_VALUE, p.shown)
                 }
             }
         }
@@ -379,8 +379,8 @@ fn lying_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, scale: Scal
             let x = 100.0 - scale.y(p.value)
             v.el("button", RANK, mark(p, at, i, points.len())) { v =>
                 v.el("span", RANK_KEY, []) { v =>
-                    v.el("span", PROSE, []) { v => v.text(p.label) }
-                    v.el("span", STRONG, []) { v => v.text(if p.short.is_empty() { p.shown } else { p.short }) }
+                    v.texts("span", PROSE, p.label)
+                    v.texts("span", STRONG, if p.short.is_empty() { p.shown } else { p.short })
                 }
                 if p.remainder { return }
                 v.el("svg", RANK_LINE, [.Attr("viewBox", "4 0 92 8"), .Attr("preserveAspectRatio", "none"), .Aria("hidden", "true"), .Attr("style", "height:var(--space-5)")]) { v =>

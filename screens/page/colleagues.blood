@@ -123,9 +123,9 @@ impl web.Page<ListAt, ListSaid> for Staff {
 
 fn staff_cell(mut v: web.View, s: Staff, r: web.Record, key: str) {
     match key {
-        "words" => v.el("span", part.STRONG, []) { v => v.text(role_said(v.tongue, text_in(r, "words"))) },
-        "role" => { let name = s.role_of(r.id); if name.is_empty() { if s.holds.len() > 0 { v.el("span", part.LOW, []) { v => v.say(t"None yet") } } } else { v.text(s.role_words(v.tongue, name)) } },
-        "used" => { if web.moment(s.here_last(r.id)) is .Some(when) { v.el("span", part.LOW, []) { v => v.say(t"$when") } } },
+        "words" => v.texts("span", part.STRONG, role_said(v.tongue, text_in(r, "words"))),
+        "role" => { let name = s.role_of(r.id); if name.is_empty() { if s.holds.len() > 0 { v.says("span", part.LOW, t"None yet") } } else { v.text(s.role_words(v.tongue, name)) } },
+        "used" => { if web.moment(s.here_last(r.id)) is .Some(when) { v.says("span", part.LOW, t"$when") } },
         "asked" => v.text(s.role_words(v.tongue, text_in(r, "role"))),
         "again" => { v.el("div", WHOS, []) { v =>
             part.button(mut v, t"Send again", access(.Again { invitation: r.id.clone() }), kind: .Bare)
@@ -133,7 +133,7 @@ fn staff_cell(mut v: web.View, s: Staff, r: web.Record, key: str) {
         } },
         "held" => { let all = s.having(text_in(r, "name")); v.el("div", WHOS, []) { v =>
             for i in 0..std.num.min(all.len(), 6) { part.colleague(mut v, all[i], named: false) }
-            if all.len() > 6 { v.el("span", part.LOW, []) { v => v.say(t"${all.len()} in all") } }
+            if all.len() > 6 { v.says("span", part.LOW, t"${all.len()} in all") }
         } },
         _ => (),
     }
@@ -156,7 +156,7 @@ const LINE_WORDS: web.Look = web.look("line-words", [.Grow, .AtLeast(.Column)])
 @inline
 fn section_of(mut v: web.View, name: web.Words, body: (mut web.View) -> ()) {
     v.el("section", part.SAID, [.Label(name.clone())]) { v =>
-        v.el("h2", part.TOGETHER, []) { v => v.say(name) }
+        v.says("h2", part.TOGETHER, name)
         body(mut v)
     }
 }
@@ -174,7 +174,7 @@ fn staffed(mut v: web.View, s: Staff, at: ListAt, lay: Lay, shuts: str) {
                 let may = r.raw != "{}" && (v.me.member == .Some(id) || part.may(v, "member change")) && part.may(v, "file make")
                 if may { part.picture(mut v, id, mark.is_some()) { v => part.face(mut v, "member", to, mark, true) } } else { part.face(mut v, "member", to, mark, true) }
             }
-            v.el("h1", part.TOP_NAME, []) { v => v.text(if lay.kind == "role" { role_said(v.tongue, name) } else { name }) }
+            v.texts("h1", part.TOP_NAME, if lay.kind == "role" { role_said(v.tongue, name) } else { name })
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
@@ -197,7 +197,7 @@ fn colleague_open(mut v: web.View, s: Staff, r: web.Record, name: str) {
     if me || !(v.kind("member") is .Some(k) && k.may.contains("change")) || r.raw == "{}" { return }
     if left {
         section_of(mut v, t"$who has left") { v =>
-            v.el("p", part.PROSE, []) { v => v.say(t"Sign-in disabled for $who") }
+            v.says("p", part.PROSE, t"Sign-in disabled for $who")
             part.bar(mut v) { v => part.button(mut v, t"Let $who back in", access(.Return { member: r.id.clone() })) }
         }
         return
@@ -205,7 +205,7 @@ fn colleague_open(mut v: web.View, s: Staff, r: web.Record, name: str) {
     lost_phone(mut v, s, r, who)
     section_of(mut v, t"If $who leaves") { v =>
         let (companies, deals, tasks) = (owned(mut v, "company", r.id), owned(mut v, "deal", r.id), owned(mut v, "task", r.id))
-        v.el("p", part.PROSE, []) { v => v.say(t"Sign out $who and transfer all work, including $companies [customer|customers], $deals [deal|deals] and $tasks [task|tasks].") }
+        v.says("p", part.PROSE, t"Sign out $who and transfer all work, including $companies [customer|customers], $deals [deal|deals] and $tasks [task|tasks].")
         part.bar(mut v) { v => part.actions(mut v, "leaves", [part.Item { words: t"Choose who takes over", act: web.nothing(), sign: .Assign, body: .Value { field: scope.Field { links: .Some("member"), needed: true, ..scope.Field.plain("to", "Who takes over", .Link) }, now: "null", writes: access(.Leave { member: r.id.clone(), to: .Str { value: web.TYPED } }) } }]) }
     }
 }
@@ -229,7 +229,7 @@ fn may_do(mut v: web.View, s: Staff, r: web.Record, who: str, me: bool) {
         let lines = [part.Item { words: role_as(v.tongue, one.words), on: one.name == now, marks: .One, act: web.shuts().and(if one.name == now { web.nothing() } else { access(.Give { member: r.id.clone(), role: one.name.clone(), instead: had.clone() }) }) } for one in roles if !(one.name is "confidential" | "newcomer")]
         let words = if now.is_empty() { v.tongue.says(t"Give a role") } else { s.role_words(v.tongue, now) }
         line_of(mut v, "role") { v =>
-            v.el("span", LINE_WORDS, []) { v => v.say(t"Role") }
+            v.says("span", LINE_WORDS, t"Role")
             part.actions(mut v, "role", [part.Item { words: t"$words", act: web.nothing(), sign: .Down, body: .Lines, lines: lines.clone() }])
         }
     }
@@ -237,12 +237,12 @@ fn may_do(mut v: web.View, s: Staff, r: web.Record, who: str, me: bool) {
         v.el("ul", web.PLAIN, [.Label(t"Permissions")]) { v => for (words, holds) in part.comes_to(one) { v.el("li", CAN, [.IsIf("not", !holds)]) { v =>
             part.sign(mut v, if holds { .Done } else { .Close }, same: true)
             v.say(words)
-            if !holds { v.el("span", part.ONLY_SAID, []) { v => v.say(t"Not this") } }
+            if !holds { v.says("span", part.ONLY_SAID, t"Not this") }
         } } }
     } }
     let named = s.held(r.id, true)
     line_of(mut v, "named") { v =>
-        v.el("span", LINE_WORDS, []) { v => v.say(t"Read confidential notes about candidates") }
+        v.says("span", LINE_WORDS, t"Read confidential notes about candidates")
         part.switch(mut v, t"Read confidential notes about candidates", !named.is_empty(), access(.Give { member: r.id.clone(), role: if named.is_empty() { BY_NAME.clone() } else { "" }, instead: named.clone() }), me || !may)
     }
 }
@@ -253,7 +253,7 @@ fn keys_of(mut v: web.View, s: Staff, r: web.Record, who: str) {
     let keys = [s.used.row(i).to_owned() for i in 0..s.used.len() if s.used.row(i).member.is_none() && s.used.row(i).made_by is .Some(by) && "${by.id}" == r.id && !(web.moment(web.or_empty(s.used.row(i).ends_at)) is .Some(end) && end.ms <= now)]
     if keys.is_empty() { return }
     section_of(mut v, t"API keys created by $who") { v =>
-        v.el("p", part.QUIET_LINES, []) { v => v.say(t"Keys remain active after departure.") }
+        v.says("p", part.QUIET_LINES, t"Keys remain active after departure.")
         for one in keys { line_of(mut v, "${one.id}") { v =>
             part.named(mut v, web.or_empty(one.name))
             v.el("span", part.LOW, []) { v => if web.moment(web.or_empty(one.used_at)) is .Some(when) { v.say(t"Last used $when") } else { v.say(t"Never used") } }
@@ -301,7 +301,7 @@ fn invites(mut v: web.View, s: Staff, shuts: str) {
             roles_offered(mut v, s.roles_all(), role.now, role.set(web.TYPED))
         }
         part.bar(mut v) { v =>
-            v.el("span", part.QUIET, []) { v => v.say(t"Valid for 30 days") }
+            v.says("span", part.QUIET, t"Valid for 30 days")
             part.button(mut v, if n > 1 { t"Invite $n" } else { t"Invite" }, sends, kind: .Main, off: n == 0)
         }
     }
@@ -330,9 +330,9 @@ fn role_open(mut v: web.View, s: Staff, r: web.Record, k: scope.Kind) {
     v.el("div", web.PLAIN, [.Key("facts")]) { v => part.told(mut v, "role", "words", r) }
     let who = s.having(role)
     v.el("div", WHOS_ALL, [.Key("who")]) { v => for one in who { v.el("a", web.PLAIN, [.Key("${one.id}"), .To("/colleagues/${one.id}")]) { v => part.colleague(mut v, one) } } }
-    if role == BY_NAME { v.el("p", part.PROSE, []) { v => v.say(t"Individual permissions") } }
+    if role == BY_NAME { v.says("p", part.PROSE, t"Individual permissions") }
     let mine = [s.rights.row(i).to_owned() for i in 0..s.rights.len() if web.or_empty(s.rights.row(i).role) == role]
-    if mine.any({ one => one.kind == .Some("*") }) { section_of(mut v, t"Permissions") { v => v.el("p", part.PROSE, []) { v => v.say(t"Full access (fixed)") } }; return }
+    if mine.any({ one => one.kind == .Some("*") }) { section_of(mut v, t"Permissions") { v => v.says("p", part.PROSE, t"Full access (fixed)") }; return }
     // Until it is known, nothing is said of what the role may.
     if mine.is_empty() && !(s.rights.state() is .Here) { part.stands(mut v, s.rights.state(), 0, t"Nothing yet."); return }
     // What people work with comes first, and then what Scope needs besides.
@@ -352,7 +352,7 @@ fn role_open(mut v: web.View, s: Staff, r: web.Record, k: scope.Kind) {
                 let said = v.tongue.says(may_said(v.tongue, may))
                 let id = if row is .Some(it) { "${it.id}" } else { "" }
                 v.el("div", part.FACT, []) { v =>
-                    v.el("span", LINE_WORDS, []) { v => v.text(v.tongue.word(words)) }
+                    v.texts("span", LINE_WORDS, v.tongue.word(words))
                     part.actions(mut v, "may $name", [part.Item { words: t"$said", act: web.nothing(), body: .Value { field: scope.Field { choices: .Some(may_words()), ..scope.Field.plain("may", words, .Choices) }, now: std.json.encode(may), writes: access(.Rights { role: role.clone(), to: [part.Right { id: id.clone(), kind: name.clone(), may: .Str { value: web.TYPED }, was: web_list(row), also: if web_list(row).contains("do") { ["do"] } else { [] } }] }) } }])
                 }
                 let shut = [s.closed.row(i).to_owned() for i in 0..s.closed.len() if web.or_empty(s.closed.row(i).kind) == name]
@@ -381,7 +381,7 @@ fn role_open(mut v: web.View, s: Staff, r: web.Record, k: scope.Kind) {
         let on = has.all({ one => one })
         let to = [part.Right { id: if one.1 is .Some(it) { "${it.id}" } else { "" }, kind: one.0.clone(), may: as_json(if on { [it.clone() for it in web_list(one.1) if it != "do"] } else { with_do(web_list(one.1)) }), was: web_list(one.1) } for one in rows]
         line_of(mut v, names) { v =>
-            v.el("span", LINE_WORDS, []) { v => v.say(words) }
+            v.says("span", LINE_WORDS, words)
             part.switch(mut v, words, on, access(.Rights { role: role.clone(), to: to.clone() }))
         }
     } }
