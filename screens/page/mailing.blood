@@ -21,6 +21,7 @@ const LEFT_OUT: web.Look = web.look("left-out", [.Row(.S4), .Keep, .LowAtLeast(.
 fn mail_why_not(why: str) -> web.Words {
     match why {
         "no_address" => t"No mail address", "bad_address" => t"An address that mail cannot go to", "twice" => t"The same address twice", "stopped" => t"Bounced, or reported as spam", "blocked" => t"Stopped by a colleague",
+        "company" => t"Company gets no mailings",
         "no_consent" => t"Has not said yes to newsletters", "said_no" => t"Has said no", "private" => t"A private address", "candidate" => t"Has applied for a job here", "trashed" => t"In the trash", "only_tests" => t"No address for tests", _ => t"Closed to you",
     }
 }
@@ -221,7 +222,7 @@ fn mail_zone(v: web.View) -> str {
 }
 /// Now, or a day and a time: the two that one wants most with a press, and any other in a calendar.
 fn mail_goes_when(mut v: web.View, now: Option<web.Moment>, what: str) {
-    let words = if now is .Some(at) { let (day, clock) = v.tongue.clock(at); t"When: $day $clock${mail_zone(v)}" } else { t"When: now" }
+    let words = if now is .Some(at) { let (day, clock) = v.tongue.day_and_time(at); t"When: $day $clock${mail_zone(v)}" } else { t"When: now" }
     v.el("div", AROUND_IT, []) { v =>
         part.button(mut v, words, web.opens(what), sign: .Time, opens: .Some(v.open == what), wrong: now is .Some(at) && at.ms < v.tongue.now)
         if v.open == what { part.popup(mut v, t"When it goes", "dialog", web.shuts()) { v => mail_plans(mut v, web.shuts().and(web.say(MailingsSaid.At { when: web.TYPED })), now, .Some(web.shuts().and(web.say(MailingsSaid.At { when: "" })))) } }
@@ -298,6 +299,10 @@ fn mail_left_out(mut v: web.View, look: scope.mailings.Look, why: str, who: Vec<
             v.el("div", LEFT_OUT, [.Key(if one.id is .Some(id) { "$id" } else { "closed $i" })]) { v =>
                 if one.id is .Some(id) { v.el("a", part.STRONG, [.To("/people/$id")]) { v => part.contact(mut v, name) } } else { v.text(name) }
                 v.leaf("span", part.GAP, [])
+                if why == "company" {
+                    if one.blocked_for_address is .Some(other) { v.say(t"Another record with this address has mailings blocked at $other") }
+                    else if one.blocked_at_company is .Some(company) { v.say(t"Mailings blocked at $company") }
+                }
                 if why == "no_address" && one.id is .Some(id) && part.field_of(v, "person", "email") is .Some(f) { part.value(mut v, "person", f, web.Record { id: "$id", raw: "{}" }) }
             }
         }

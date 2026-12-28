@@ -497,6 +497,19 @@ const desk = async () => {
     const mine = page.locator('[role=separator][aria-label="Width of Name"]'); await mine.dblclick(); await painted(page)
     const [snug, cut] = [await wide(), await page.$$eval('[role=row] a', (all) => all.some((one) => one.lastElementChild!.scrollWidth > one.lastElementChild!.clientWidth))]
     is(`two presses make a column as wide as what it holds (${snug}, ${cut})`, snug > 100 && snug < 300 && !cut)
+    const name = page.getByRole('columnheader').getByRole('button', { name: 'Name', exact: true })
+    const popup = page.locator('[popover=auto]:popover-open')
+    await name.click({ button: 'right' })
+    await popup.getByRole('button', { name: 'Move right' }).click()
+    is('a column moves by a press', (await heads(page))[1] === 'Name')
+    await name.click({ button: 'right' })
+    await popup.getByRole('button', { name: 'Move left' }).click()
+    await name.click({ button: 'right' })
+    const width = popup.getByRole('textbox')
+    is('it gives the measured width', Number(await width.inputValue()) === Math.round(snug))
+    await width.fill('209')
+    await popup.getByRole('button', { name: 'Save' }).click()
+    is('a width can be given without dragging', (await heads(page))[0] === 'Name' && Math.round(await wide()) === 209)
   })
   await tells(page, 'the rows after quick turns of the wheel', async () => {
     const covered = await page.locator('[role=grid]').evaluate(async (list) => {
@@ -1106,6 +1119,31 @@ const keys = async () => {
   await close(page.context())
 }
 
+/** How somebody wants it: the panel's width, where a record opens, how dates and times are written, and the size of everything. It is put back as it was, since others play as the same colleague. */
+const liked = async () => {
+  const page = await opens('/customers?view=all', { as: 'admin' }), panel = page.locator('aside'), wide = async () => Math.round((await panel.boundingBox())!.width), row = () => page.locator('[role=row][tabindex="0"]').first()
+  const likes = async (label: string, option: string) => { await page.goto(`${at}/settings/look`); const one = page.getByRole('radiogroup', { name: label }).getByRole('radio', { name: option, exact: true }); await one.click(); await page.waitForFunction(([l, o]) => [...document.querySelectorAll('[role=radiogroup]')].some((g) => g.getAttribute('aria-label') === l && [...g.querySelectorAll('[role=radio][aria-checked=true]')].some((r) => r.textContent === o)), [label, option]) }
+  await tells(page, 'how somebody wants it', async () => {
+    await row().focus(); await page.keyboard.press('Enter'); await panel.waitFor(); const was = await wide(), edge = page.getByRole('separator', { name: 'Width of what is open' }), box = (await edge.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, 400); await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 - 120, 400, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(150)
+    is(`the edge is dragged, and the panel is as much wider (${was} ${await wide()})`, Math.abs(await wide() - was - 120) < 3)
+    await edge.focus(); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(150); is(`and an arrow moves it (${await wide()})`, Math.abs(await wide() - was - 104) < 3)
+    await page.reload(); await panel.waitFor(); is('it is so after a reload', Math.abs(await wide() - was - 104) < 3)
+    const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('[role=grid]')!.getBoundingClientRect().right <= document.querySelector('aside')!.getBoundingClientRect().left + 1); is('and the list ends where it begins', fits)
+    await edge.dblclick(); await page.waitForTimeout(150); is(`a double press makes it as it was (${await wide()})`, Math.abs(await wide() - was) < 3)
+    await likes('Records open', 'On a page of their own'); await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').first().click(); is('a press opens a record by itself for whoever wants that', await page.waitForURL(/full=yes/).then(() => true, () => false)); await likes('Records open', 'Beside the list')
+    await page.goto(`${at}/customers?view=all`); await page.locator('[role=row]', { hasText: / 20\d\d/ }).first().waitFor(); await likes('Dates', (await page.goto(`${at}/settings/look`), (await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').nth(2).innerText())))
+    await page.goto(`${at}/customers?view=all`); is('dates are written as they want them', await page.locator('[role=row]', { hasText: /20\d\d-\d\d-\d\d/ }).first().waitFor().then(() => true, () => false))
+    await page.goto(`${at}/settings/look`); await likes('Dates', await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').first().innerText())
+    for (const [size, high] of [['Larger', 45], ['Smaller', 32], ['As usual', 36]] as const) {
+      await likes('Size of everything', size); await page.goto(`${at}/customers?view=all`); await row().waitFor(); await page.keyboard.press('Tab'); await row().focus(); await page.keyboard.press('End'); await page.waitForTimeout(400)
+      const [tall, seen] = await page.evaluate(() => { const one = document.activeElement!.getBoundingClientRect(), list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return [one.height, one.top >= list.top && one.bottom <= list.bottom + 1] })
+      is(`${size}: a row is ${high} high, and the last one is where the list ends (${tall} ${seen})`, tall === high && seen); await page.screenshot({ path: `${pictures}/size-${size.replace(' ', '-')}.png` })
+    }
+  })
+  await close(page.context())
+}
+
 /** What is half written stays with what it was written on, and nothing of it is lost. */
 const halves = async () => {
   const page = await opens('/customers?view=all&words=granlunda'), said: string[] = []
@@ -1317,6 +1355,13 @@ const firsts = async () => {
     is('beside a customer no column is cut', await fits())
     await value(page, 'Name').click(); const field = (await page.getByRole('textbox', { name: 'Name', exact: true }).boundingBox())!, star = (await page.locator('aside').getByRole('button', { name: 'Favorite' }).boundingBox())!
     is(`the field for its name ends before the star (${Math.round(field.x + field.width)}, ${Math.round(star.x)})`, field.x + field.width <= star.x); await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 640, height: 512 })
+    await page.goto(at + '/application')
+    await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
+    const name = page.locator('header nav [aria-current=page] .tab-name')
+    is('Open still has room beside the applicant at double size', await name.evaluate(el => el.textContent === 'Open' && el.clientWidth >= el.scrollWidth))
+    await page.getByRole('button', { name: 'More lists' }).click()
+    await page.getByRole('menuitem', { name: /^Closed/ }).waitFor()
   })
   await close(page.context())
 }
@@ -1536,12 +1581,16 @@ const figures = async () => {
       await page.locator('.plot-mark').first().waitFor()
       is('the report stands without the side rail', !await page.locator('.side').isVisible())
       await page.emulateMedia({ media: 'screen' })
+      const handle = page.getByRole('separator', { name: 'Width of Deals by stage' })
+      is('the edge is at least 24 pixels across with a mouse too', (await handle.boundingBox())!.width >= 24)
       const tabs = page.getByRole('navigation', { name: 'Dashboard tabs' })
       await tabs.getByText('Later').click()
       await page.getByText('No blocks on this tab').waitFor()
       await tabs.getByText('Today').click()
       const table = page.getByRole('button', { name: 'Show table' })
-      await table.click()
+      const box = (await table.boundingBox())!
+      is('the grip leaves the whole table button clear', (await handle.boundingBox())!.x >= box.x + box.width)
+      await table.click({ position: { x: box.width - 2, y: box.height / 2 } })
       await page.getByRole('table', { name: 'Deals by stage' }).waitFor()
       await reads(page, 'a dashboard')
       await page.getByRole('button', { name: 'Show chart' }).click()
@@ -1708,7 +1757,7 @@ const rollout = async () => {
         return Date.now() < until ? route.fulfill({ status: 404 }) : route.continue()
       })
       await next.goto(at + '/customers')
-      await next.getByText('Scope is trying again …').waitFor()
+      await next.getByText('Scope cannot be reached. It is trying again by itself …').waitFor()
       await next.waitForSelector('[role=row][tabindex]', { timeout: 24_000 })
       is(`${name} was tried again and the page opened`, attempts > 1 && !await next.$('#waiting'))
     })
@@ -2271,6 +2320,7 @@ const named = Object.entries({
   trash,
   forgotten,
   keys,
+  liked,
   record,
   whole,
   logged, short,

@@ -70,7 +70,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let wrong: Option<web.Wrong> = if v.why(r.id, of.name) is .Some(w) { .Some(w.to_owned()) } else { .None }
     // On a phone a row opens its record, and what is in it is changed there.
     let may = of.sets && changes && how != .Never && !(small && v.narrow)
-    let block = kind == "person" && of.name == "blocked_at" && now != "null"
+    let block = (kind is "person" | "company") && of.name == "blocked_at" && now != "null"
     let why = block && v.open == "allow $what"
     let (open, has) = (may && (v.open == what || why), !small || more.now || v.has == called)
     let late = due_in(kind) is .Some(due) && due.day == of.name && due.late(v.tongue, r)
@@ -108,7 +108,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         let label = t"Why they get mailings again"
         let reason = scope.Field { needed: true, ..scope.Field.plain("why", label.key, .Text) }
         let before = v.own("blocked $what", now.clone())
-        let writes = web.does(Do.Unmute { id: r.id.clone(), why: web.TYPED, was: before.now.clone() })
+        let writes = web.does(Do.Unmute { kind: kind.clone(), id: r.id.clone(), why: web.TYPED, was: before.now.clone() })
         let draft = if v.why(r.id, "blocked_why") is .Some(last) { last.shown.clone() } else { "null" }
         asks(mut v, reason, Change { what: v.open.clone(), now: draft, writes, done: c.done.clone() }, label)
         return
@@ -372,8 +372,8 @@ const TROUBLE: web.Look = web.look("trouble", [.Back(.Near), .Round(.Corner), .F
 fn written(by: web.Tongue, f: scope.Field, now: str) -> str {
     if now == "null" || f.holds is .Secret { return "" }
     match f.holds {
-        .Money => if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { by.sum(std.json.encode(sum.amount), sum.currency).replace("\u{a0}", " ") } else { (try std.json.decode<str>(now)).ok() ?? now.clone() },
-        .Number => if (try std.json.decode<str>(now)).ok() is .Some(text) { text } else { by.number(now).replace("\u{a0}", " ") },
+        .Money => if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { let amount = std.json.encode(sum.amount); if by.signs().0 == "\u{a0}" { by.sum(amount, sum.currency).replace("\u{a0}", " ") } else { "${by.bare_number(amount)} ${if sum.currency == "SEK" { "kr" } else { sum.currency.clone() }}" } } else { (try std.json.decode<str>(now)).ok() ?? now.clone() },
+        .Number => if (try std.json.decode<str>(now)).ok() is .Some(text) { text } else { if by.signs().0 == "\u{a0}" { by.number(now).replace("\u{a0}", " ") } else { by.bare_number(now) } },
         .Emails | .Phones | .Choices => std.text.join(list(now), "\n"),
         .Phone | .Link | .Any | .Choice => said(by, f, now),
         _ => (try std.json.decode<str>(now)).ok() ?? now.clone(),
@@ -466,7 +466,7 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
 /// A last day, a review and what is due are days to come, so `30 jun` said in December is the next one and not the one that is nearest.
 fn lies_ahead(f: scope.Field) -> bool { f.name is "until" | "due" | "review" | "closes" | "goes_at" }
 /// Of these there is only a day that has been, also before anybody has written it.
-fn lies_behind(f: scope.Field) -> bool { f.name is "closed_on" | "pool_consent" }
+fn lies_behind(f: scope.Field) -> bool { f.name is "closed_on" | "pool_consent" | "blocked_at" }
 fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words, clear: Option<web.Act> = .None) {
     let text = (try std.json.decode<str>(c.now)).ok() ?? c.from
     let empties: Option<web.Act> = if f.needed || c.now == "null" { .None } else if clear.is_some() { clear.clone() } else { .Some(c.puts("null", "null")) }
@@ -475,7 +475,7 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words, clear: Opt
         return
     }
     // A day and a time, which are one value.
-    let (was_day, was_clock): (str, str) = if web.moment(text) is .Some(at) { let (d, time) = v.tongue.clock(at); (iso(d), time) } else { ("", "") }
+    let (was_day, was_clock): (str, str) = if web.moment(text) is .Some(at) { let (d, time) = v.tongue.clock(at); (iso(d), v.tongue.time_of(time)) } else { ("", "") }
     let (day, clock) = (v.own("day ${c.what}", was_day.clone()), v.own("clock ${c.what}", was_clock.clone()))
     let minutes: Option<i64> = if clock.now.trim().is_empty() { .Some(0i64) } else { time_said(clock.now) }
     let typed = v.own("typed ${c.what}", v.open_text.clone())
@@ -485,7 +485,7 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words, clear: Opt
     let shuts = if c.is_new { web.shuts() } else if typed.now.trim().is_empty() { saves.clone() } else { c.done.clone() }
     popup(mut v, label, "dialog", shuts) { v =>
         sorry(mut v, c.sorry)
-        calendar(mut v, on, day.set(web.TYPED), empties, lies_ahead(f), .None, .Some(typed.clone()), false, true)
+        calendar(mut v, on, day.set(web.TYPED), empties, lies_ahead(f), .None, .Some(typed.clone()), lies_behind(f), true)
         v.el("div", CLOCK, [if changed { .Keys("Enter", saves.clone()) } else { .None }]) { v =>
             field(mut v, t"Time, such as 14.30", clock.now, clock.set(web.TYPED), sign: .Time, wrong: minutes.is_none())
             button(mut v, t"Save", saves.clone(), kind: .Main, off: !changed)

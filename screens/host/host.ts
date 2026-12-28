@@ -201,6 +201,8 @@ const shows = (it: HTMLElement) => {
 /** Light, dark, or as the computer has it. */
 const lights = () => {
   document.documentElement.toggleAttribute('data-folded', localStorage.getItem(kept + 'folded') === 'true')
+  const size = (JSON.parse(localStorage.getItem(kept + 'likes') ?? '{}') as { size?: string }).size
+  if (size) document.documentElement.dataset.size = size; else delete document.documentElement.dataset.size
   const is = JSON.parse(localStorage.getItem(kept + 'look') ?? '""') as string; if (is) document.documentElement.dataset.theme = is; else delete document.documentElement.dataset.theme }
 lights()
 
@@ -397,7 +399,7 @@ const errand = (one: Errand) => {
     const receipt = 'checking.' + one.name
     if (one.checking) sessionStorage.setItem(receipt, one.checking)
     else sessionStorage.removeItem(receipt)
-    if (one.name === 'look' || one.name === 'folded') lights()
+    if (one.name === 'look' || one.name === 'folded' || one.name === 'likes') lights()
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
   // Nobody is asked whether to leave, and what is kept as a page closes is kept.
@@ -510,7 +512,12 @@ root.addEventListener('click', (event) => {
   // Shift marks the words between two presses as well, which nobody means who picks rows by it.
   if (!link && (event.metaKey || event.ctrlKey || event.shiftKey) && hears_it(event, event.shiftKey ? 'reach' : 'pick')) { getSelection()?.removeAllRanges(); return event.preventDefault() }
   if (link && (link.target === '_blank' || link.hasAttribute('download') || event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/') || /^\/(auth|privacy)\b/.test(link.getAttribute('href')!))) return
-  if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
+  if (link && !(press && link.contains(press))) {
+    event.preventDefault()
+    // The pointer has reached its link. The answer for the new page need not wait for it.
+    if (event.detail) moved = -Infinity
+    tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) })
+  } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
 root.addEventListener('compositionstart', (event) => { composing = { node: event.target as Node, was: typed(event) } })
 root.addEventListener('compositionend', (event) => {
@@ -536,7 +543,12 @@ const menu = (event: Event, x: number, y: number) => {
   if (in_field(event) || !near(event.target, 'menu')) return
   event.preventDefault()
   // What is pressed in it is meant, however near the last press it is.
-  const opens = () => { pointed = { x, y, at: performance.now() }; lastPress = undefined; hears_it(event, 'menu') }
+  const opens = () => {
+    pointed = { x, y, at: performance.now() }; lastPress = undefined
+    // A column that has grown to fill the list can be wider than its saved width.
+    const head = (event.target as Element).closest('[role=columnheader]')
+    hears_it(event, 'menu', head ? { text: String(Math.round(head.getBoundingClientRect().width)) } : {})
+  }
   if (!down) return opens()
   const up = new AbortController()
   for (const one of ['pointerup', 'pointercancel']) addEventListener(one, () => { up.abort(); setTimeout(opens) }, { signal: up.signal })
@@ -683,7 +695,7 @@ addEventListener('resize', () => { for (const node of nodes.values()) if (hears.
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
 addEventListener('popstate', () => { if (document.activeElement?.matches(writable)) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
 // Another tab of this browser has kept something else.
-addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' || key === kept + 'folded') lights()
+addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' || key === kept + 'folded' || key === kept + 'likes') lights()
   if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
   else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 addEventListener('pagehide', () => tell({ what: 'gone' }))
