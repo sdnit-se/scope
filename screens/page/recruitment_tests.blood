@@ -233,6 +233,25 @@ test "a column that nothing stands in is left out, and the columns stay as they 
     assert !["aria-checked", "aria-pressed", "aria-selected"].any({ name => p.app.drawn.attr(job, name) == .Some("true") })
 }
 
+test "which columns are empty is found in the rows of the list itself, not in those of the one before" {
+    let p = recruits("/application?view=open", 1440, true, false, no_job(7))
+    p.happens(web.Happened { what: "go", text: "/application?view=closed" })
+    // The answer has not come, and the rows of the other list stand there still.
+    p.has_now("application", no_job(7).replace("\"stage\":\"application\"", "\"stage\":\"lost\",\"closed_at\":\"2026-12-21T09:00:00Z\""))
+    p.settles()
+    // That there is no reason is said too.
+    assert column_heads(p).contains("Closed on") && column_heads(p).contains("How it ended") && !column_heads(p).contains("Job")
+}
+
+test "a list that is kept has the columns too that nothing stands in just now" {
+    let p = recruits("/application?view=all&by=stage", 1440, true, false, no_job(7))
+    assert !column_heads(p).contains("Job")
+    p.press("Save list")
+    p.types("Save list", "Mine")
+    p.keys("Save list", "Enter")
+    assert p.sent.any({ q => q.contains("\"kind\":\"view\"") && q.contains("opening") && q.contains("review") })
+}
+
 test "opening a job shows all its applicants by stage, the time in that stage and a way to its history" {
     let p = recruits("/application/$B?view=jobs&full=yes", 950)
     assert in_order(p, ["Applications 2", "Closed 0", "History", "Application 1", "Kim Ek", "3 days", "Interview 1 1", "Nora Nykund", "Hired", "Lost"]) && !p.shows("Hired 0") && !p.shows("Lost 0")

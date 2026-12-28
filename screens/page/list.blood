@@ -40,6 +40,8 @@ pub struct Lay {
     pub page: str, pub kind: str, pub tabs: Vec<Tab> = [], pub usual: Vec<str> = [], pub extra: Vec<part.Column> = [], pub with: Vec<str> = [], pub heads: Vec<Head> = [],
     /// Those of the columns in `extra` that the page fills from what it knows itself. The others are fields of the kind, and are not there for whoever may not see them.
     pub fills: Vec<str> = [],
+    /// Those that say something also where the field itself is empty, such as that there is no reason, or that it runs on.
+    pub speaks: Vec<str> = [],
     /// The rows of which the page knows more: under which heading each stands, by its number, and when it was that `last_said` says there.
     pub stands: Map<str, Stand> = Map.new(),
     pub for_file: Map<str, ExtraCells> = Map.new(),
@@ -278,14 +280,15 @@ fn which_list(at: ListAt, tab: Tab, lay: Lay) -> str { "${lay.kind} ${tab.key} $
 /// Which columns say nothing in any row, once all of them are there. One that somebody has asked for stands, and so does what the list goes by.
 fn List.finds_empty(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, sorted: str, grouped: str, is_large: bool) {
     let list = which_list(at, tab, lay)
-    if s.emptied == list || !(s.rows.state() is .Here) { return }
+    // The rows of the list before stand there until the answer about this one has come.
+    if s.emptied == list || !s.rows.answers() || !(s.rows.state() is .Here) { return }
     s.emptied = list
     s.empties = []
     // What has not come whole may have something further down.
-    if is_large || s.rows.len() >= MOST || s.rows.len() < ENOUGH { return }
+    if lay.own || is_large || s.rows.len() >= MOST || s.rows.len() < ENOUGH { return }
     let tests = tests_in(at, tab)
     for name in columns_of(at, tab, lay, .Some(k.clone())) {
-        if name == k.label || name == sorted || name == grouped || lay.fills.contains(name) || lay.extra.any({ x => x.key == name && x.leads }) || named_in(k.fields, name).is_none() || tests.any({ one => speaks_of(one, name) }) { continue }
+        if name == k.label || name == sorted || name == grouped || lay.fills.contains(name) || lay.speaks.contains(name) || lay.extra.any({ x => x.key == name && x.leads }) || named_in(k.fields, name).is_none() || tests.any({ one => speaks_of(one, name) }) { continue }
         if (for i in 0..s.rows.len() { if !(s.rows.row(i).field(name) is "null" | "\"\"" | "[]") { break false } } else { true }) { s.empties.push(name.clone()) }
     }
 }
