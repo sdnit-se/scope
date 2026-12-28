@@ -371,7 +371,7 @@ fn settings_in(v: web.View, words: str, places: Section, old: Vec<part.Before>) 
 fn not_yet(v: web.View, words: str, old: Vec<part.Before>) -> Section {
     let out = Section { head: t"Go to" }
     // What is done with a record needs one.
-    if v.about.ids.is_empty() { for one in old { if one.now is .Does(_) { if fits_it(v, one.was, part.gone_to(words), [part.Called { name: one.was.key.clone() }, part.Called { name: one.sv.clone() }]) is .Some(rank) { out.all.push(Offer { waits: true, rank, about: v.tongue.says(t"Open a record first, or pick some in a list"), item: part.Item { words: one.was.clone(), act: web.nothing(), sign: .Warning } }) } } } }
+    if v.about.ids.is_empty() { for one in old { if one.now is .Does(_) { if fits_it(v, one.was, part.gone_to(words), [part.Called { name: one.was.key.clone() }, part.Called { name: one.sv.clone() }]) is .Some(rank) { out.all.push(Offer { waits: true, rank, about: v.tongue.says(t"Open or select a record first"), item: part.Item { words: one.was.clone(), act: web.nothing(), sign: .Warning } }) } } } }
     for one in old { if one.now is .Not(says) && out.all.len() < AS_MANY { if fits_it(v, one.was, part.gone_to(words), [part.Called { name: one.was.key.clone() }, part.Called { name: one.sv.clone() }]) is .Some(rank) { out.all.push(Offer { waits: true, rank, about: v.tongue.says(says), item: part.Item { words: one.was.clone(), act: web.nothing(), sign: .Warning } }) } } }
     out
 }
@@ -429,7 +429,7 @@ fn drawn(mut v: web.View, s: Line, address: str) {
         // The first one is chosen by itself, unless it is only a guess. Then nobody has chosen anything, and Enter does nothing.
         let now = if chosen.now < n { chosen.now } else if n > 0 && all[0].guess.is_empty() { 0 } else { NOBODY }
         let begins = chosen.set(NOBODY)
-        let asks = if of.now is .Some(to) { let name = web.or_empty(to.name); t"What to do with $name" } else { t"Search" }
+        let asks = if of.now is .Some(to) { let name = web.or_empty(to.name); t"Actions for $name" } else { t"Search" }
         v.el("label", ASKS, []) { v =>
             if of.now is .Some(_) { part.button(mut v, t"Back", to_one(of, .None, typed, chosen), kind: .Bare, sign: .Left, alone: true) } else { part.sign(mut v, .Find) }
             v.leaf("input", part.INNER, [
@@ -447,20 +447,20 @@ fn drawn(mut v: web.View, s: Line, address: str) {
             part.choice(mut v, t"All", only.now.is_empty(), only.set("").and(begins.clone()).and(web.focus("line")))
             for kind in BY_PRESS { if v.kind(kind) is .Some(k) { let words = web.Words { key: k.words.clone() }; part.choice(mut v, words, only.now == kind, only.set(if only.now == kind { "" } else { kind }).and(begins.clone()).and(web.focus("line"))) } }
         } }
-        if n > 0 && !all[0].guess.is_empty() { v.el("p", GUESS, [.Role("status")]) { v => v.say(t"Nothing is called that. You can make it:") } }
+        if n > 0 && !all[0].guess.is_empty() { v.el("p", GUESS, [.Role("status")]) { v => v.say(t"Nothing found") } }
         v.el("div", OFFERS, [.Attr("id", "offers"), .Role("grid"), .Label(t"Search")]) { v => for i in 0..n {
             let one = all[i]
             if one.head is .Some(head) { v.el("div", OVER_SOME, [.Key("head $i"), .Role("row")]) { v => v.el("span", web.PLAIN, [.Role("gridcell")]) { v => v.say(head) } } }
             v.el("div", OFFER, [.Key("offer $i"), .Role("row"), .Attr("id", "offer-$i"), .Aria("selected", "${i == now}"), .IsIf("on", i == now)]) { v =>
                 v.el("div", DOES, [.Role("gridcell"), .Press(does(one))]) { v => offer_drawn(mut v, one, if of.now.is_some() { [] } else { wanted(typed.now) }) }
-                if one.thing is .Some(to) && (v.touch || i == now) { let name = web.or_empty(to.name); v.el("div", web.PLAIN, [.Role("gridcell")]) { v => part.button(mut v, t"What to do with $name", to_one(of, .Some(to.clone()), typed, chosen), kind: .Bare, sign: .More, alone: true) } }
+                if one.thing is .Some(to) && (v.touch || i == now) { let name = web.or_empty(to.name); v.el("div", web.PLAIN, [.Role("gridcell")]) { v => part.button(mut v, t"Actions for $name", to_one(of, .Some(to.clone()), typed, chosen), kind: .Bare, sign: .More, alone: true) } }
                 part.bodied(mut v, "line", one.item)
             }
         } }
-        if n == 0 { v.el("p", NOTHING, [.Role("status")]) { v => v.say(if waits { t"Looking ..." } else { t"Nothing is called that." }) } }
+        if n == 0 { v.el("p", NOTHING, [.Role("status")]) { v => v.say(if waits { t"Looking ..." } else { t"Nothing found" }) } }
         if !v.touch { v.el("div", FOOT, [.Aria("hidden", "true")]) { v =>
             if now < n { hint(mut v, "Enter", if all[now].thing.is_none() { t"Do it" } else { t"Open" }) }
-            if now < n && all[now].thing.is_some() { hint(mut v, "Tab", t"What to do with it"); hint(mut v, "Ctrl Enter", t"Open beside") }
+            if now < n && all[now].thing.is_some() { hint(mut v, "Tab", t"Actions"); hint(mut v, "Ctrl Enter", t"Open beside") }
         } }
     }
 }
@@ -473,7 +473,7 @@ fn offer_drawn(mut v: web.View, one: Offer, sought: Vec<str>) {
     let kind = if one.item.to is .Some(to) { web.or_empty(to.kind) } else { "" }
     if one.item.to is .Some(to) && kind is "company" | "person" | "member" { part.face(mut v, kind, to, one.mark) } else { v.el("span", part.LEVEL, []) { v => part.sign(mut v, one.item.sign, same: one.item.bad) } }
     v.el("span", NAME, []) { v => marked(mut v, v.tongue.says(one.item.words), if one.item.to.is_some() { sought } else { [] }) }
-    if !one.about.is_empty() { v.el("span", BESIDE, []) { v => marked(mut v, one.about, sought) } } else if one.item.says is .Some(why) && !v.narrow { v.el("span", BESIDE, []) { v => v.say(why) } }
+    if !one.about.is_empty() { v.el("span", BESIDE, []) { v => marked(mut v, one.about, sought) } }
     if one.sort is .Some(sort) { v.el("span", SORT, []) { v => v.say(sort) } } else if !one.item.key.is_empty() && !v.touch && (v.character_keys || one.item.key.len() > 1) { v.el("kbd", SORT, [.Aria("hidden", "true")]) { v => v.text(one.item.key) } }
 }
 /// A text with the first place marked where one of the words stands. The two have as many letters, whatever these weigh.
@@ -512,24 +512,22 @@ fn keys(mut v: web.View) {
                 v.leaf("div", part.GAP, [])
                 part.character_switch(mut v)
             }
-            if !v.character_keys { v.el("p", part.STRONG, []) { v => v.say(t"To come back, press Ctrl K and search for Keys.") } }
             v.el("h3", KEYS_HEAD, []) { v => v.say(t"Everywhere") }
-            for (key, words) in part.keys_everywhere() { key_of(mut v, key, words, .None) }
+            for (key, words) in part.keys_everywhere() { key_of(mut v, key, words) }
             v.el("h3", KEYS_HEAD, []) { v => v.say(t"Go to") }
-            for one in part.jumps(v) { let letter = one.letter.clone(); key_of(mut v, v.tongue.says(t"G then $letter"), one.words, .None) }
+            for one in part.jumps(v) { let letter = one.letter.clone(); key_of(mut v, v.tongue.says(t"G then $letter"), one.words) }
             v.el("h3", KEYS_HEAD, []) { v => v.say(t"In a conversation") }
-            key_of(mut v, "R", t"Write a reply", .None)
+            key_of(mut v, "R", t"Write a reply")
             v.el("h3", KEYS_HEAD, []) { v => v.say(t"In a list") }
-            for (key, words) in part.keys_in_lists() { key_of(mut v, key, words, .None) }
-            v.el("h3", KEYS_HEAD, []) { v => v.say(t"On a row in a list") }
-            for one in part.deeds() { if !one.key.is_empty() { key_of(mut v, one.key, one.words, .Some(one.says.clone())) } }
+            for (key, words) in part.keys_in_lists() { key_of(mut v, key, words) }
+            v.el("h3", KEYS_HEAD, []) { v => v.say(t"On a row") }
+            for one in part.deeds() { if !one.key.is_empty() { key_of(mut v, one.key, one.words) } }
         }
     }
 }
-fn key_of(mut v: web.View, key: str, words: web.Words, says: Option<web.Words>) {
+fn key_of(mut v: web.View, key: str, words: web.Words) {
     v.el("div", KEY, []) { v =>
         v.el("span", PRESSED, []) { v => v.el("kbd", CAP, []) { v => v.text(key) } }
         v.el("span", part.STRONG, []) { v => v.say(words) }
-        if says is .Some(why) && !v.narrow { v.el("span", BESIDE, []) { v => v.say(why) } }
     }
 }
