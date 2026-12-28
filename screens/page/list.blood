@@ -124,7 +124,8 @@ impl std.Json for Texts {
 const MOST: u64 = 2_000
 
 /// What a list of a kind shows when nobody has said anything else. Of any other kind it is what it is called by and its first five fields.
-const USUAL: [(str, str); 9] = [
+const USUAL: [(str, str); 12] = [
+    ("file", "name on size made_at made_by"), ("list", "name description view made_at"), ("view", "name kind looks owner changed_at"),
     ("company", "name owner city domain customer last_said"), ("person", "name title company email phone last_said"), ("deal", "name company stage amount closes owner"), ("assignment", "name role company since last until runs_on state"),
     ("task", "title owner due state about"), ("note", "title sort about at made_by"), ("application", "name person opening stage review why_not made_at"), ("mailing", "name state goes_at people list"), ("opening", "name company state owner"),
 ]
@@ -243,11 +244,13 @@ fn asked_by(at: ListAt, tab: Tab, k: Option<scope.Kind>) -> Vec<scope.Where> {
     let out = all_tests(at, tab)
     let shown: Vec<str> = if k is .Some(it) { those_shown(at, tab, it) } else { [] }
     if shown.is_empty() { return out }
-    let field = grouped_by(at, tab)
+    out.push(one_of_shown(grouped_by(at, tab), shown))
+    out
+}
+fn one_of_shown(field: str, shown: Vec<str>) -> scope.Where {
     let some: Vec<std.json.Value> = [value_of(one) for one in shown if one != "null"]
     let one = scope.Where { field: .Some(field.clone()), equals: .Some(value_of(std.json.encode(some))) }
-    out.push(if some.len() == shown.len() { one } else { scope.Where { any: .Some([one, scope.Where { field: .Some(field.clone()), empty: .Some(true) }]) } })
-    out
+    if some.len() == shown.len() { one } else { scope.Where { any: .Some([one, scope.Where { field: .Some(field.clone()), empty: .Some(true) }]) } }
 }
 /// The names of what shows, without those that whoever sits here may not see.
 fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<str> {
@@ -331,6 +334,8 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let wanted = fields.clone()
     if kind is .Some(k) {
         let rules: Vec<str> = if part.due_in(lay.kind) is .Some(due) { due.fields() } else if lay.kind == "note" && k.may.contains("change") && named_in(k.fields, "sort").is_some() { ["origin"] } else { [] }
+        // In the trash nothing is late, whichever columns stand there.
+        if tab.trashed { rules.push("trashed_at") }
         for name in rules { if named_in(k.fields, name).is_some() && !wanted.contains(name) { wanted.push(name.clone()) } }
     }
     // Showing or hiding one of these columns can leave the question to the server unchanged.

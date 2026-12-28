@@ -287,11 +287,13 @@ fn mail_more(v: web.View, of: Option<scope.Id>, name: str, kind: str, id: str) -
 }
 
 /// How it is with those that a stopped one was on its way to: whether that is known, and how many cannot be called back.
-enum MailStopped { Before, Leaving(u64), After }
+enum MailStopped { Before, Leaving(u64), After, Unknown }
 fn mail_stopped(r: web.Record) -> MailStopped {
     let (leaving, unsure) = (number_in(r, "leaving"), number_in(r, "unsure"))
     if leaving > 0 { return .Leaving(leaving) }
     if number_in(r, "gone") + unsure > 0 { return .After }
+    // Of some from the program before Scope nobody has kept it.
+    if is_uncounted(r) { return .Unknown }
     // The server has counted, or it was stopped while it still waited for its time.
     if r.field("leaving") != "null" { return .Before }
     if web.moment(read_in(r, "stopped_at")) is .Some(at) && web.moment(read_in(r, "goes_at")) is .Some(goes) && at.ms >= goes.ms { .Leaving(0) } else { .Before }
@@ -324,8 +326,8 @@ fn Mailings.sketch_of(s: Mailings, r: web.Record, draft: bool) -> part.Sketch {
 }
 
 const STAGES: [(str, u64); 7] = [("draft", 0), ("scheduled", 1), ("going", 2), ("unsure", 3), ("sent", 4), ("stopped", 4), ("never", 5)]
-/// It went, and it is known that nobody got it.
-fn reached_nobody(r: web.Record) -> bool { read_in(r, "state") == "sent" && r.field("counted") == "true" && number_in(r, "gone") == 0 && number_in(r, "unsure") == 0 }
+/// It went or was stopped, and it is known that nobody got it.
+fn reached_nobody(r: web.Record) -> bool { read_in(r, "state") == "stopped" && mail_stopped(r) is .Before || read_in(r, "state") == "sent" && r.field("counted") == "true" && number_in(r, "gone") == 0 && number_in(r, "unsure") == 0 }
 fn is_uncounted(r: web.Record) -> bool { r.field("counted") == "false" }
 /// One that was stopped before anybody had it, and whose mail stands in the list by itself, or by another mailing: one that was sent since, or of several such the last. Without that nobody
 /// would find the mail, and with it once more for each stop.
@@ -383,7 +385,7 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
     v.el("section", part.PANE, [.Label(t"Mailings")]) { v =>
         v.el("header", part.TOP, []) { v =>
             v.el("h1", HIDDEN, []) { v => v.say(t"Mailings") }
-            mail_tabs(mut v, "mailings", if s.drafts.state() is .Waits || s.went.state() is .Waits { .None } else { .Some(s.lines.all.len() + s.lines.folded) })
+            mail_tabs(mut v, "mailings", if s.went.state() is .Waits || s.drafts.state() is .Waits && v.kind("draft").is_some() { .None } else { .Some(s.lines.all.len() + s.lines.folded) })
             v.leaf("div", part.GAP, [])
             if !v.narrow { finds_mail(mut v, at) }
             mail_switch(mut v, s)
@@ -604,6 +606,7 @@ fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
                     v.el("p", part.STRONG, []) { v => v.say(if n == 0 { t"Stopping" } else { t"Stopping. $n [is|are] on [its|their] way and cannot be called back" }) }
                     v.el("p", part.PROSE, []) { v => v.say(if gone == 0 { t"How many got it stands here as soon as that is known." } else { t"$gone got it before that." }) }
                 },
+                .Unknown => { v.el("p", part.STRONG, []) { v => v.say(t"It was stopped, and nobody has kept how many got it") } },
                 .After => { v.el("p", part.STRONG, []) { v => v.say(mail_ended(gone, number_in(r, "unsure"))) } },
             },
             "never" => { v.el("p", part.STRONG, []) { v => v.say(t"It was never sent") } },

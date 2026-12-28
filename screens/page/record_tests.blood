@@ -17,7 +17,7 @@ fn all_told() -> str {
     "{\"entries\":[${std.text.join(all, ",")}],\"more\":null,\"rests\":[\"note\",\"company\"]}"
 }
 fn leads_by(kind: str, reads: str) -> str { ",\"links\":\"$kind\",\"sets\":false,\"reads\":[\"$reads\"]" }
-fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = false) -> web.Trial {
+fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = false, hidden: Vec<str> = []) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     if viewer { site.covers = "files"; site.over = .Some(web.page<Line, web.Over, str>("line")) }
     let kinds: Vec<str> = [
@@ -25,11 +25,25 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = f
         a_kind("person", "People", "Person", [field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone"), field("email", "E-mail", "email")]),
         a_kind("deal", "Deals", "Deal", [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("amount", "Amount", "money")]),
         a_kind("month", "Invoicing by month", "Invoiced month", [field("name", "Period", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("month", "Month", "date"), field("amount", "Invoiced", "money")]),
-        a_kind("assignment", "Assignments", "Assignment", [field("name", "Consultant", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("role", "Role", "text"), field("since", "Since", "date"), field("last", "Last invoiced", "date"), field("state", "Assignment state", "text")]), a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("went", "Send status", "choice"), field("went_why", "Why it was not sent", "text")], "title"), a_kind("task", "Tasks", "Task", [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"todo\",\"words\":\"To do\"},{\"is\":\"done\",\"words\":\"Done\"}]")], "title"), a_kind("page", "Pages", "Page", [field("name", "Name", "text")]), a_kind("file", "Files", "File", [field("name", "Name", "text")]),
+        a_kind("assignment", "Assignments", "Assignment", [field("name", "Consultant", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("role", "Role", "text"), field("since", "Since", "date"), field("last", "Last invoiced", "date"), field("state", "Assignment state", "text")]), a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("went", "Send status", "choice"), field("went_why", "Why it was not sent", "text")], "title"), a_kind("task", "Tasks", "Task", [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"todo\",\"words\":\"To do\"},{\"is\":\"done\",\"words\":\"Done\"}]"), field("trashed_at", "Thrown away", "time", ",\"sets\":false")], "title"), a_kind("page", "Pages", "Page", [field("name", "Name", "text")]), a_kind("file", "Files", "File", [field("name", "Name", "text")]),
         a_kind("boat", "Boats", "Boat", [field("name", "Name", "text"), field("berth", "Berth", "choice", ",\"choices\":[{\"is\":\"a\",\"words\":\"By the bridge\"}]"), field("firm", "Company", "link", ",\"links\":\"company\""), field("long", "Length", "number")]),
     ]
     for one in has { if one.0 == "nine" { kinds[9] = kinds[9].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
+    if has.any({ one => one.0 == "address" }) {
+        let fields: Vec<str> = [field("blocked", "Mailings blocked", "flag"), field("newsletters", "Newsletters", "text"), field("stopped_at", "Stopped", "time")]
+        if !hidden.contains("stopped_why") { fields.push(field("stopped_why", "Reason", "text")) }
+        kinds.push(a_kind("address", "Mail addresses", "Mail address", fields, "blocked"))
+    }
+    if has.any({ one => one.0 == "report" }) {
+        let fields: Vec<str> = [field("what", "What", "text")]
+        for (name, kind) in [("address", "link"), ("happened", "time"), ("words", "text")] {
+            if !hidden.contains(name) { fields.push(field(name, name, kind)) }
+        }
+        kinds.push(a_kind("report", "Reports", "Report", fields, "what"))
+    }
+    if has.any({ one => one.0 == "letter" }) { kinds.push(a_kind("letter", "Letters", "Letter", [field("recipient", "To", "email"), field("delivered_at", "Delivered", "time")], "recipient")) }
     if has.any({ one => one.0 == "stages" }) { kinds[2] = kinds[2].replace(field("amount", "Amount", "money"), "${field("amount", "Amount", "money")},${field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Signed\"}]")}") }
+    if has.any({ one => one.0 == "home" }) { kinds[1] = kinds[1].replace(field("email", "E-mail", "email"), "${field("email", "E-mail", "email")},${field("berth", "E-mail at home", "email")}") }
     if has.any({ one => one.0 == "phrase" }) { kinds.push(a_kind("phrase", "Saved texts", "Saved text", [field("name", "Name", "text"), field("subject", "Subject", "text"), field("text", "Text", "prose")])) }
     if has.any({ one => one.0 == "sealed" }) { kinds.push(a_kind("application", "Applications", "Application", [field("name", "Name", "text")])); kinds.push(a_kind("sealed", "Confidential notes", "Confidential note", [field("written", "First written", "time")], "written")) }
     for one in has { if one.0 == "page may" { kinds[7] = kinds[7].replace("\"may\":[\"see\",\"make\",\"change\",\"trash\"]", "\"may\":[${one.1}]") } }
@@ -81,6 +95,17 @@ test "of whom little is known there is no box that is empty" {
     p.press("Save")
     let sent = p.sent[p.sent.len() - 1]
     assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Follow up\"") && sent.contains("\"due\":\"2026-12-29T09:00\"") && sent.contains("\"target\":\"$B\"") && p.shows("Tue 29 Dec") && !p.shows("Nothing is planned")
+}
+
+test "on a phone a record is one and the same page, whichever way somebody came to it" {
+    for way in ["?view=all", "?view=all&full=yes"] {
+        let p = much("?view=all")
+        p.app.v.wide = 390
+        p.app.v.fits()
+        p.happens(web.Happened { what: "go", text: "/customers/$B$way" })
+        p.settles()
+        assert p.shows("Stenvik Energi") && p.app.drawn.nodes.any({ one => one.tag == "aside" })
+    }
 }
 
 test "what has happened is narrowed to one sort of thing, and that stands in the address" {
@@ -183,7 +208,7 @@ test "somebody new is put there by the name that is typed, and taken off again" 
     p.settles()
     assert p.shows("Erik Fors is there now.")
     p.press("More for Nora Nykund")
-    p.press("Take off here")
+    p.press("Remove from here")
     assert p.sent[p.sent.len() - 1].contains("\"id\":\"$P1\"") && p.sent[p.sent.len() - 1].contains("\"set\":{\"company\":null},\"from\":{\"company\":\"$B\"}")
 }
 
@@ -699,7 +724,7 @@ test "a customer has the logo that somebody gives it, which is stopped on its wa
     p.becomes("company", "[{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"logo\":{\"id\":\"$C\",\"name\":\"mark.png\"}}]")
     p.press("Change the picture")
     assert p.shows("Another picture")
-    p.press("Take it away")
+    p.press("Remove it")
     assert p.shows("The picture goes for good.") && !p.sent.any({ one => one.contains("picture.drop") })
     p.press("Erase for good")
     assert p.sent[p.sent.len() - 1].contains("{\"do\":\"picture.drop\",\"with\":{\"of\":\"$B\"}}")
@@ -817,6 +842,18 @@ test "what somebody has said is to be done stays while the day is asked for, and
     }
 }
 
+test "only whoever may throw a note away is offered to" {
+    for may in [true, false] {
+        let p = much()
+        if !may {
+            for k in mut p.app.d.kinds { if k.name == "note" { k.may.retain({ one => one != "trash" }) } }
+            for k in mut p.app.v.kinds { if k.name == "note" { k.may.retain({ one => one != "trash" }) } }
+        }
+        p.press("More for Note")
+        assert p.shows("Open") && p.shows("Move to trash") == may
+    }
+}
+
 fn to_do(id: str, title: str, due: str, state: str) -> str { "{\"id\":\"$id\",\"title\":\"$title\",\"due\":$due,\"state\":\"$state\",\"owner\":null}" }
 test "what is late is seen in its row, and counted in the heading that it stands under" {
     let tasks: Vec<str> = [to_do(T1, "Send the price", "\"2026-12-20T10:00:00.000000Z\"", "todo"), to_do(T2, "Some day", "null", "todo"), to_do(A, "Next year", "\"2027-01-20T10:00:00.000000Z\"", "todo"), to_do(B, "Sent", "\"2026-12-19T10:00:00.000000Z\"", "done")]
@@ -827,6 +864,7 @@ test "what is late is seen in its row, and counted in the heading that it stands
     assert !a_record("/task?by=due&per=month&columns=title", nothing_told(), [("task", "[${tasks[0]}]")]).shows("late")
     // The rule's own fields are no words of the row, so a search does not find it by them.
     for (words, is_found) in [("price", true), ("do", false)] { assert a_record("/task?columns=title&words=$words", nothing_told(), [("task", "[${tasks[0]}]")]).shows("Send the price") == is_found }
+    assert a_record("/task?trashed=yes&columns=title,due&sort=title", nothing_told()).sent.any({ one => one.contains("\"trashed_at\"") && one.contains("\"trashed\":true") })
     // A deal of recruitment closes when it does, as Today has it.
     let (due, now) = (part.due_in("deal") ?? return, web.Tongue { now: 1_798_329_600_000 })
     for (sort, is_late) in [("null", true), ("\"recruitment\"", false)] { assert due.late(now, web.Record { id: A, raw: "{\"closes\":\"2026-12-01\",\"stage\":\"meeting\",\"sort\":$sort}" }) == is_late }

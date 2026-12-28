@@ -22,7 +22,7 @@ pub enum Weight { Plain, Firm, Strong }
 pub enum Round { None, Small, Corner, Large, Full, TopLeft }
 /// Heights, things that are square, and widths.
 @derive(Copy, Eq)
-pub enum Size { DaySheet, Tab, Button, Field, Row, Catch, Bar, Place, Bars, Chart, Dot, Sign, SignPlace, Who, WhoLarge, LogoLarge, MonthSide, Rail, Side, Settings, Waits, Panel, Beside, Menu, Offers, Dialog, Reading, Paper, Name, Column, Half, Whole, Hug, Fit, Screen }
+pub enum Size { DaySheet, Tab, Button, Field, Row, Catch, Bar, Place, Bars, Chart, Dot, Sign, SignPlace, Who, WhoLarge, LogoLarge, MonthSide, Rail, Side, Settings, Waits, Panel, Beside, Menu, Offers, Dialog, Reading, Paper, InScreen, Name, Column, Half, Whole, Hug, Fit, Screen }
 @derive(Copy, Eq)
 pub enum Side { Top, Right, Bottom, Left, All }
 @derive(Copy, Eq)
@@ -42,8 +42,8 @@ pub enum Rule {
     Grid(Space), Tall(Size), EvenRows(Size), Spot(u64, u64),
     /// Where the children stand along the way they go, and across it.
     Along(Along), Across(Along),
-    /// Takes what is left, may get smaller than its words, keeps its size, goes on in a new line, or stands at the far end.
-    Grow, Shrink, Keep, Wrap, Away,
+    /// Takes what is left, may get smaller than its words, keeps its size, is as wide as its words where there is room and else narrower, goes on in a new line, or stands at the far end.
+    Grow, Shrink, Keep, GivesWay, Wrap, Away,
     /// Goes on in a line above, as what one does with a thing stands over its name where there is no room beside it.
     WrapUp,
     /// Above and below, and to the sides.
@@ -56,6 +56,8 @@ pub enum Rule {
     AtMostBeyond(Space),
     /// Just as wide as that.
     WideBeyond(Space),
+    /// No wider than what it stands in, less so much to each side, which is what `.Apart` has there.
+    AtMostWithin(Space),
     /// Turn a label when its own share of a row is too small for it.
     Slants,
     /// Fade the leading edge of what is still off to the right.
@@ -81,6 +83,8 @@ pub enum Rule {
     Spaced(Space), Up, Amid,
     /// Letters in a colour that somebody chose, and a ground behind them.
     Lit(Hue), Washed(Hue),
+    /// So much higher than its place, up and down, so that a mark in it is not cut.
+    Roomy(Space),
     /// Text in a cell that is as high as its row, in the middle of it. It is quicker to draw than a row of things.
     Cell, AtStart, AtEnd,
     /// What it holds stands in the middle of its height.
@@ -113,11 +117,11 @@ pub enum Rule {
     /// While somebody holds files over it that it takes.
     Dropped(Vec<Rule>),
     /// When the keyboard is in something within it.
-    Within(Vec<Rule>),
+    Within(Vec<Rule>), Final(Vec<Rule>),
     /// While the element is given `.Is` with this word.
     Is(str, Vec<Rule>),
     /// When the page is narrower than 600 pixels, when it is 1,200 or more, and where a finger is what points.
-    Narrow(Vec<Rule>), Broad(Vec<Rule>), Touch(Vec<Rule>), Print(Vec<Rule>),
+    Narrow(Vec<Rule>), Broad(Vec<Rule>), Unfolded(Vec<Rule>), Touch(Vec<Rule>), Print(Vec<Rule>),
     /// Only seen when a pointer or the keyboard is in the row that has it. By finger it is not, but for a menu that opens from it.
     WhenNear,
 }
@@ -173,9 +177,11 @@ priv fn nested(mut out: str, whose: str, rule: Rule) {
         .Spaced(much) => out.push("$whose>*+*{margin-top:${much.css()}}\n"),
         .Dropped(rules) => written(mut out, "$whose[data-drops]", rules),
         .Within(rules) => written(mut out, "$whose:focus-within", rules),
+        .Final(rules) => written(mut out, "$whose:last-child", rules),
         .Is(word, rules) => written(mut out, "$whose[data-is~=$word]", rules),
         .Narrow(rules) => when(mut out, "max-width:599px", whose, rules),
         .Broad(rules) => when(mut out, "min-width:1200px", whose, rules),
+        .Unfolded(rules) => when(mut out, "min-width:1200px", ":root:not([data-folded]) $whose", rules),
         .Print(rules) => { out.push("@media print{"); written(mut out, whose, rules); out.push("}\n") },
         .Touch(rules) => when(mut out, "any-pointer:coarse", whose, rules),
         // What is written in there needs its room, and lies over what is beside it. (No `:has(input)`: a browser would ask that of each cell at every change.)
@@ -200,6 +206,7 @@ priv fn said(rule: Rule) -> str {
         .Grow => "flex:1 1 0;min-width:0;min-height:0;",
         .Shrink => "min-width:0;",
         .Keep => "flex:none;",
+        .GivesWay => "flex:0 1 auto;min-width:0;",
         .Wrap => "flex-wrap:wrap;",
         .WrapUp => "flex-wrap:wrap-reverse;",
         .Away => "margin-inline-start:auto;",
@@ -210,6 +217,7 @@ priv fn said(rule: Rule) -> str {
         .Beyond(much) => if much == .None { "margin-inline:0;" } else { "margin-inline:calc(${much.css()}*-1);" },
         .AtMostBeyond(much) => "max-width:calc(100% + 2*${much.css()});",
         .WideBeyond(much) => "width:calc(100% + 2*${much.css()});",
+        .AtMostWithin(much) => "max-width:calc(100% - 2*${much.css()});",
         .Wide(size) => "width:${size.css()};",
         .High(size) => "height:${size.css()};",
         .AtLeast(size) => "min-width:${size.css()};",
@@ -247,6 +255,7 @@ priv fn said(rule: Rule) -> str {
         .Lit(hue) => "color:var(--hue-${hue.name().lower()});",
         .Washed(hue) => "background:var(--wash-${hue.name().lower()});",
         .Centered => "text-align:center;justify-content:center;",
+        .Roomy(much) => "height:calc(100% + 2*${much.css()});margin-block:calc(${much.css()}*-1);",
         .Cell => "display:block;height:100%;align-content:center;min-width:0;white-space:nowrap;overflow:clip;text-overflow:ellipsis;",
         // What sticks in it is above what else is in it, and above nothing outside.
         .Scrolls => "overflow:auto;overscroll-behavior:contain;min-height:0;isolation:isolate;",
@@ -282,7 +291,7 @@ pub fn Size.css(s: Size) -> str {
     match s {
         .DaySheet => "var(--day-sheet)", .Tab => "var(--tab)", .Button => "var(--button)", .Field => "var(--field)", .Row => "var(--row)", .Catch => "var(--catch)", .Bar => "var(--bar)", .Place => "var(--place)", .Bars => "var(--bars)", .Chart => "var(--chart)", .Dot => "var(--dot)", .Sign => "var(--sign)",
         .SignPlace => "var(--sign-place)", .Who => "var(--who)", .WhoLarge => "var(--who-large)", .LogoLarge => "var(--logo-large)", .MonthSide => "var(--month-side)", .Rail => "var(--rail)", .Side => "var(--side)", .Settings => "var(--settings)", .Waits => "var(--waits)", .Panel => "var(--panel)", .Half => "var(--half)", .Screen => "100dvh", .Beside => "var(--beside)", .Menu => "var(--menu)",
-        .Offers => "min(460px,60dvh)", .Dialog => "var(--dialog)", .Reading => "var(--reading)", .Paper => "calc(100dvh - 160px)", .Name => "var(--name)", .Column => "var(--column)", .Whole => "100%", .Hug => "max-content", .Fit => "fit-content",
+        .Offers => "min(460px,60dvh)", .Dialog => "var(--dialog)", .Reading => "var(--reading)", .Paper => "calc(100dvh - 160px)", .InScreen => "calc(100dvh - 8px)", .Name => "var(--name)", .Column => "var(--column)", .Whole => "100%", .Hug => "max-content", .Fit => "fit-content",
     }
 }
 priv fn Round.css(r: Round) -> str { match r { .None => "0", .Small => "var(--corner-small)", .Corner => "var(--corner)", .Large => "var(--corner-large)", .Full => "999px", .TopLeft => "var(--corner-large) 0 0 0" } }
@@ -327,7 +336,7 @@ pub const GROUND: str = """
     ::placeholder{color:var(--faint);opacity:1}mark{background:var(--mark-ground);color:inherit;border-radius:var(--corner-small)}
     dialog,[popover]{visibility:visible;white-space:normal;border:0;margin:0;padding:0;color:inherit;background:none;overflow:visible;inset:auto}
     [data-middle]{left:50%;top:min(108px,12dvh);translate:-50%}[data-middle]::backdrop{background:light-dark(#1a1f4d2b,#00000080)}@media(max-width:599px){[data-middle]{top:0}}
-    [data-sheet]{inset:auto var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));width:auto;max-height:80dvh;overflow:auto}[data-sheet]>[class]{width:100%}[data-sheet]::backdrop{background:light-dark(#1a1f4d2b,#00000080)}
+    [data-sheet]{inset:auto var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));width:auto;overflow:auto}[popover][data-sheet]{max-height:80dvh}[data-sheet]>[class]{width:100%}[data-sheet]::backdrop{background:light-dark(#1a1f4d2b,#00000080)}
     svg,img{display:block;flex:none}iframe{border:0}
     [data-origin]{opacity:.35}[data-insert]{outline:2px solid var(--act-ink);outline-offset:-2px}
     [data-insert=top]{outline:0;box-shadow:0 -3px var(--act-ink)!important}[data-insert=bottom]{outline:0;box-shadow:0 3px var(--act-ink)!important}

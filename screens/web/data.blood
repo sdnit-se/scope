@@ -132,6 +132,8 @@ pub struct Exchange {
     pub returned: bool = false,
     pub other: Map<str, str> = Map.new(), pub local_files: Vec<Errand> = [],
     pub read: Option<Read> = .None, pub receipt: Option<Receipt> = .None,
+    /// What is said once the browser has copied what it was given.
+    copying: Option<Words> = .None,
 }
 impl std.Json for Exchange {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
@@ -145,6 +147,8 @@ impl std.Json for Exchange {
 @derive(std.Json)
 pub struct Data {
     asks_to_stay: bool = false,
+    /// How far Scope's clock is ahead of this browser's, in milliseconds, once an answer has said it.
+    pub scope_ahead: Option<i64> = .None,
     /// Where this program stands on the company’s site, for links that leave and come back.
     @std.Json(omit_empty) pub mount: str = "",
     pub now_here: Exchange = Exchange {},
@@ -208,7 +212,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     let text = step("find", ask)
     if into.ask != text {
         let about = things(ask.fits)
-        if into.about != about { into.rows = [] }
+        if into.about != about { into.empties() }
         into.about = about
         into.ask = text.clone()
         into.version = 0
@@ -220,7 +224,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     into.sorry = k.sorry.clone()
     if k.version == 0 {
         // Nothing stands there that does not answer this.
-        if !k.sorry.is_empty() { into.rows = [] }
+        if !k.sorry.is_empty() { into.empties() }
         return
     }
     let since = into.turn
@@ -230,12 +234,12 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
             return
         } }
         into.rows = found.rows
-        into.touched = 0
+        into.stands = k.version * 1_000_000
         since = 0
     }
     for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.knows) {
         shows(p, mut into, ask)
-        into.touched = p.turn
+        into.stands = k.version * 1_000_000 + p.turn
     } }
     into.version = k.version
     into.turn = turn
@@ -521,8 +525,16 @@ const COUNTS: i64 = 60_000
 pub fn Data.sends_here(mut d: Data, steps: Vec<scope.Step>, says: Words, own: bool = false) -> str {
     let id = d.fresh()
     d.past.push("")
-    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone() }, "$id", d.turn, "") })
+    // The call says so itself from the beginning: one that is held up on its way may come after the one that takes it back. By Scope's clock, since a browser's may be wrong by anything.
+    let until: Option<str> = if d.scope_ahead is .Some(ahead) { .Some(std.time.format_rfc3339(std.time.Timestamp { ns: (d.now + ahead + COUNTS) * 1_000_000 })) } else { .None }
+    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until }, "$id", d.turn, "") })
     "$id"
+}
+/// Each answer says how far Scope's clock was from this one when it was given. That is too little by at most what the answer took and the part of a second that nobody says, so what is known already
+/// stands while it lies within that, and a slow answer does not move it.
+pub fn Data.hears_clock(mut d: Data, least: i64, took: i64) {
+    if d.scope_ahead is .Some(known) && known >= least && known <= least + took + 1_000 { return }
+    d.scope_ahead = .Some(least)
 }
 /// Where it was pressed is known when that page is drawn next.
 const HERE: str = "?"
@@ -708,7 +720,8 @@ pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Into the clipboard.
-pub fn Data.copies(mut d: Data, text: str) { d.steps.push(.Copy(text.clone())) }
+/// The browser says whether it did, and then `says` is said.
+pub fn Data.copies(mut d: Data, text: str, says: Option<Words> = .None) { d.now_here.copying = says.clone(); d.steps.push(.Copy(text.clone())) }
 pub fn Data.tells(mut d: Data, says: Words) { d.tell(says.key, false, "", says.holds) }
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
 pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "", sheet: str = "") {
@@ -820,7 +833,7 @@ pub enum Errand {
     OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
-    Language { is: str }, Copy { text: str }, CopyLink, Leave { to: str }, Chance,
+    Language { is: str }, Copy { text: str, is_place: bool = false }, CopyLink, Leave { to: str }, Chance,
     /// Loads the page anew, for whoever is signed in by now.
     Anew,
 }
@@ -842,8 +855,8 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     d.reviewed = .None
     if d.signed_out {
         if d.anew { d.anew = false; out.push(.Anew); return }
-        // Once it is certain nobody is asked until somebody looks at the page again.
-        if d.now >= d.again { d.again = if d.ended { std.i64.MAX } else { d.now + 5_000 }; out.push(d.asks_who()) }
+        // Once it is certain nobody is asked until somebody looks at the page again, and then until there is an answer.
+        if d.now >= d.again { d.again = d.now + 5_000; out.push(d.asks_who()) }
         return
     }
     if d.wonders { d.wonders = false; out.push(d.asks_who()) }
