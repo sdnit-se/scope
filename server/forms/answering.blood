@@ -4,7 +4,8 @@ namespace scope.forms
 
 priv fn answering(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
     b.rule("who-answers-applicants", ["form"], [one.clone() for one in FOR_APPLICANTS], for_applicants, checks: true)?
-    b.rule("a-form-that-answers-has-words", ["form"], ["answers", "answer_from", "answer_subject", "answer_text", "sort", "owner"], words_fit, checks: true)?
+    b.rule("a-form-that-answers-has-words", ["form"], ["answers", "answer_from", "answer_subject", "answer_text", "sort"], words_fit, checks: true)?
+    b.rule("somebody-answers-applicants", ["form"], ["answers", "sort", "owner"], somebody_answers, checks: true)?
     b.rule("an-answer-that-did-not-leave", ["letter"], ["held"], did_not_leave)?
     b.reads("form.letter", "How the answer looks that whoever writes through a form gets at once, with these words. It sends nothing.", look_at_answer, open: .Granted,
         untried: "It takes a shared mailbox that letters may come from.")?
@@ -22,25 +23,35 @@ priv const LONGEST_SUBJECT: u64 = 200
 priv const LONGEST_ANSWER: u64 = 5_000
 
 @derive(std.Json, scope.Row)
-priv struct Words { id: scope.Id, subject: str, text: str, application: bool, nowhere: bool, owner: Option<scope.Id> }
+priv struct Words { id: scope.Id, subject: str, text: str, nowhere: bool }
 
 priv fn words_fit(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     let on: Vec<Words> = scope.known(sql"""
         SELECT id, coalesce(answer_subject, '') AS subject, coalesce(answer_text, '') AS text,
-          sort IS 'application' AS application, answer_from IS NULL AND sort IS NOT 'application' AS nowhere, owner FROM form_all
+          answer_from IS NULL AND sort IS NOT 'application' AS nowhere FROM form_all
         WHERE id IN ${scope.these([one.record for one in forms if one.rule != .Some("erased")])} AND answers
         """)?
     for one in on {
         if wrong_in(one.subject, one.text) is .Some(why) { fail scope.Refusal { record: .Some(one.id), ..why } }
         if one.nowhere { fail scope.Refusal { record: .Some(one.id), ..scope.Refusal.on("answer_from", "Choose which shared address it goes from.") } }
-        // Whoever answers applicants has an address that letters may come from, or nobody would be answered while the form says that they are. Only when a colleague
-        // leaves does it go to another as it is, since nothing keeps anybody here. Then the form says that it answers nobody.
-        if one.application && !handed_on(one.id, forms)? {
-            let from = try scope.mailbox.at_once_from(one.owner, one.subject, one.text)
-            if from is .Err(why) { fail if why.code is .Busy { why.clone() } else { scope.Refusal { record: .Some(one.id), ..why.clone() } } }
-        }
     }
 }
+
+/// Whoever answers applicants has an address that letters may come from, or nobody would be answered while the form says that they are. Only when a colleague leaves does
+/// a form go to another as it is, since nothing keeps anybody here. Then it says that it answers nobody.
+priv fn somebody_answers(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let on: Vec<OfApplicants> = scope.known(sql"""
+        SELECT id, coalesce(answer_subject, '') AS subject, coalesce(answer_text, '') AS text, owner FROM form_all
+        WHERE id IN ${scope.these([one.record for one in forms if one.rule != .Some("erased")])} AND answers AND sort IS 'application'
+        """)?
+    for one in on {
+        if handed_on(one.id, forms)? { continue }
+        let from = try scope.mailbox.at_once_from(one.owner, one.subject, one.text)
+        if from is .Err(why) { fail if why.code is .Busy { why.clone() } else { scope.Refusal { record: .Some(one.id), ..why.clone() } } }
+    }
+}
+@derive(std.Json, scope.Row)
+priv struct OfApplicants { id: scope.Id, subject: str, text: str, owner: Option<scope.Id> }
 
 /// Whether a form went to somebody else because whoever had it has left.
 priv fn handed_on(form: scope.Id, forms: Vec<scope.Done>) -> bool needs { scope.Records } fails { scope.Refusal } {
