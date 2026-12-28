@@ -9,7 +9,7 @@ const TOP_NAME: web.Look = web.look("top-name", [.Type(.Read), .Weight(.Strong),
 pub const FINDS: web.Look = web.look("finds", [.Row(.None), .Grow, .AtLeast(.Column), .AtMost(.Name), .Narrow([.Keep, .AtMost(.Whole), .Pad(.None, .Line)]), .Is("alone", [.Keep, .AtLeast(.Field), .Wide(.Field), .Clips, .Within([.Over(.All), .AtMost(.Whole), .Wide(.Whole), .Pad(.None, .Line), .Back(.Sheet), .Above])]), .Is("on", [.Round(.Corner), .Ring(.ActInk), .Within([.Flat])])])
 /// How wide a list is, beside the pages and what is open.
 pub fn list_wide(mut v: web.View, has_panel: bool) -> i64 { v.wide.to_i64() - side_wide(v) - (if has_panel && !v.narrow { panel_px(mut v).0 } else { 0 }) }
-fn side_wide(v: web.View) -> i64 { if v.narrow { 0 } else { (if v.wide < 1_200 { 76 } else { 232i64 }) * v.tongue.likes.scale() / 100 } }
+fn side_wide(v: web.View) -> i64 { if v.narrow { 0 } else { (if v.wide < 1_200 || v.is_folded() { 76 } else { 232i64 }) * v.tongue.likes.scale() / 100 } }
 /// How wide what is open is beside its list, and the most that it may be: as somebody has made it in this browser, or as wide as usual. A list keeps room for its names.
 fn panel_px(mut v: web.View) -> (i64, i64) {
     let own = v.kept("panel", "")
@@ -105,13 +105,13 @@ pub fn empty(mut v: web.View, words: web.Words) { v.el("p", EMPTY, [.Role("statu
 
 /// The places stand at the side with a sign over each word, as a list where there is room, and at the bottom of a phone.
 const SITE: web.Look = web.look("site", [.Row(.None), .Across(.Stretch), .Holds, .High(.Screen), .Narrow([.Upwards]), .Is("report", [.Print([.Seen, .Flow])])])
-const SIDE: web.Look = web.look("side", [.Stack(.S1), .Pad(.S5, .S3), .Wide(.Rail), .Keep, .Broad([.Wide(.Side), .Stack(.None)]), .Narrow([.Row(.None), .Wide(.Whole), .Pad(.S3, .S2), .Back(.Sheet), .Edge(.Top, .Line)]), .Is("report", [.Print([.Gone])])])
-const BRAND: web.Look = web.look("brand", [.Row(.S4), .Centered, .Keep, .High(.Bar), .Weight(.Strong), .Type(.Read), .Broad([.Along(.Start), .Pad(.None, .S4)]), .Narrow([.Gone])])
+const SIDE: web.Look = web.look("side", [.Stack(.S1), .Pad(.S5, .S3), .Wide(.Rail), .Keep, .Unfolded([.Wide(.Side), .Stack(.None)]), .Narrow([.Row(.None), .Wide(.Whole), .Pad(.S3, .S2), .Back(.Sheet), .Edge(.Top, .Line)]), .Is("report", [.Print([.Gone])])])
+const BRAND: web.Look = web.look("brand", [.Row(.S4), .Centered, .Keep, .High(.Bar), .Weight(.Strong), .Type(.Read), .Unfolded([.Along(.Start), .Pad(.None, .S4)]), .Narrow([.Gone])])
 const BRAND_SIGN: web.Look = web.look("brand-sign", [.Square(.Who)])
-const ONLY_BROAD: web.Look = web.look("only-broad", [.Gone, .Broad([.Seen])])
+const ONLY_BROAD: web.Look = web.look("only-broad", [.Gone, .Unfolded([.Seen])])
 const PLACE: web.Look = web.look("place", [
     .Stack(.S1), .Across(.Middle), .Along(.Middle), .High(.Place), .Keep, .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .Close, .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Near), .Ink(.Ink), .Lift, .Hover([.Back(.Near)])]),
-    .Broad([.Row(.S4), .Along(.Start), .High(.Field), .Pad(.None, .S4), .Type(.Text)]), .Narrow([.Grow, .Is("here", [.Back(.None), .Flat])]),
+    .Unfolded([.Row(.S4), .Along(.Start), .High(.Field), .Pad(.None, .S4), .Type(.Text)]), .Narrow([.Grow, .Is("here", [.Back(.None), .Flat])]),
 ])
 const SIDE_GAP: web.Look = web.look("side-gap", [.Grow, .Narrow([.Gone])])
 const MAIN: web.Look = web.look("main", [.Grow, .Row(.None), .Across(.Stretch), .Holds, .Clips, .Back(.Sheet), .Rim, .Round(.TopLeft), .Apart(.Top, .S4), .Broad([.Round(.Large), .Apart(.Right, .S4), .Apart(.Bottom, .S4)]), .Narrow([.Round(.None), .Apart(.Top, .None), .Flat]), .Is("report", [.Print([.Seen, .Flow, .Flat])])])
@@ -142,7 +142,7 @@ pub fn site(a: web.Around, mut v: web.View) {
                 for i in 0..std.num.min(3, places.len()) { place(mut v, a, places[i].0, places[i].1, places[i].2) }
                 finder(mut v)
                 behind_more(mut v, a, [places[i].clone() for i in 3..std.num.max(3, places.len())], s, here)
-            } else if v.wide >= 1_200 {
+            } else if v.wide >= 1_200 && !v.is_folded() {
                 v.el("div", SIDE_IN, []) { v => {
                     placed(mut v, a, places, own, !here.is_empty())
                     side_lists(mut v, s, a.address, here, web.nothing())
@@ -161,6 +161,7 @@ pub fn site(a: web.Around, mut v: web.View) {
             // Another page is another thing, with a place of its own that it was scrolled to.
             v.el("div", PAGE, [.IsIf("report", a.page == "figures"), .Key(a.page.clone()), .Attr("data-page", a.page.clone())]) { v => if v.bars(if a.page == "*" { first_of(a) } else { kind_at(a.page) }) { shut(mut v, first_of(a)) } else { v.here() } }
         }
+        left_texts(mut v)
         v.over()
     }
 }
@@ -182,7 +183,7 @@ pub fn jumps(v: web.View) -> Vec<Jump> {
     let all: Vec<(str, str, web.Words, str)> = [("C", "/customers", t"Companies", "company"), ("D", "/figures", t"Figures", "dashboard"), ("N", "/note", t"Notes", "note"), ("O", "/deal", t"Deals", "deal"), ("P", "/people", t"People", "person"), ("T", "/today?only=task", t"Tasks", "task"), ("S", "/settings", t"Settings", "")]
     [Jump { letter: one.0.clone(), to: one.1.clone(), words: one.2.clone() } for one in all if !v.bars(one.3)]
 }
-const FINDER_KEY: web.Look = web.look("finder-key", [.Gone, .Broad([.Seen, .Away, .Ink(.Faint), .Weight(.Plain)])])
+const FINDER_KEY: web.Look = web.look("finder-key", [.Gone, .Unfolded([.Seen, .Away, .Ink(.Faint), .Weight(.Plain)])])
 fn finder(mut v: web.View) {
     v.el("button", PLACE, [.Attr("type", "button"), .Label(t"Search"), .Aria("haspopup", "dialog"), .Aria("keyshortcuts", "Control+K"), .Press(web.opens("line"))]) { v =>
         sign(mut v, .Find, place: true)

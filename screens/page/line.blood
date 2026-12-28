@@ -248,11 +248,11 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str,
     // Where the places stand beside it already they are not told once more.
     if sought.is_empty() {
         sections.push(makes(v, here, words))
-        if v.narrow { sections.push(goes(v, words, old, address)) }
+        if v.narrow { sections.push(goes(mut v, words, old, address)) }
         lays_out(mut out, sections)
         return (false, out)
     }
-    let places = goes(v, words, old, address)
+    let places = goes(mut v, words, old, address)
     // A company can itself be called Shared inbox. Its record stands after the place.
     // What is done with the open one by that name comes before a place: Restore, for one that lies in the trash.
     let is_deed = sections.any({ one => one.best() == 0 })
@@ -281,7 +281,7 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str,
     if out.is_empty() && !waits { out = guesses(v, here, words, "") }
     (waits, out)
 }
-fn goes(v: web.View, words: str, old: Vec<part.Before>, address: str) -> Section {
+fn goes(mut v: web.View, words: str, old: Vec<part.Before>, address: str) -> Section {
     let (out, meant, seen): (Section, str, Vec<str>) = (Section { head: t"Go to" }, part.gone_to(words), [])
     let sides: Vec<(str, web.Words, part.Sign)> = [("/${one.0}", one.1.clone(), one.2) for one in part.places(v)]
     sides.push(("/settings", t"Settings", .Settings))
@@ -310,6 +310,12 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>, address: str) -> Section
     }
     let was: Vec<part.Called> = [part.Called { name: "Copy link to page" }, part.Called { name: "Kopiera länk till sidan" }]
     if !meant.trim().is_empty() && !address.is_empty() { if fits_it(v, t"Copy link to this page", meant, was) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Copy link to this page", sign: .Link, act: web.copies_place(address).and(web.tells("The link is copied.")) } }) } }
+    // Where there is no room for more than the signs there is nothing to fold.
+    if !meant.trim().is_empty() && v.wide >= 1_200 {
+        let (own, words) = (v.kept("folded", false), if v.is_folded() { t"Unfold the menu" } else { t"Fold the menu away" })
+        let old: Vec<part.Called> = [part.Called { name: "Collapse sidebar" }, part.Called { name: "Fäll ihop sidofältet" }]
+        if fits_it(v, words, meant, old) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words, sign: .List, act: own.set(!own.now) } }) }
+    }
     if fits_it(v, t"Keys", meant, []) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
     out
 }

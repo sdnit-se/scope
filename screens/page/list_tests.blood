@@ -621,6 +621,17 @@ fn a_list_liked(address: str, likes: str) -> web.Trial {
         kinds: "[$member,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(deal, ",")}]}]", says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
 }
 
+test "a press opens a record where the server has it for whoever sits here, and Enter opens it beside for everybody" {
+    for (likes, address) in [("\"opens\":null", "/deal/$A?view=all"), ("\"opens\":\"page\"", "/deal/$A?view=all&full=yes")] {
+        let p = a_list_liked("/deal?view=all", likes)
+        p.happens(web.Happened { what: "press", node: p.node_of("grid"), text: A })
+        assert p.address() == address
+        let q = a_list_liked("/deal?view=all", likes)
+        q.happens(web.Happened { what: "keys", node: q.node_of("grid"), text: A, key: "Enter" })
+        assert q.address() == "/deal/$A?view=all"
+    }
+}
+
 test "numbers and calendars are as whoever sits here wants them, and this browser keeps it for the first drawing" {
     let p = a_list_liked("/deal?view=all", "\"numbers\":\"dot_comma\",\"week\":\"sunday\",\"size\":\"large\"")
     assert p.shows("85.000\u{a0}kr") && (p.kept.lookup("likes") ?? "").contains("\"size\":\"large\"")
@@ -640,4 +651,18 @@ test "a heading never gives a sum of only the rows that fit in the first request
     let p = a_list("/deal?view=all&by=stage&columns=name,amount", "[]", "2026-12-25", "", 2_001)
     assert p.shows("Meeting") && p.shows("Cameras") && p.shows("Switches")
     assert !p.shows("219,000\u{a0}kr")
+}
+
+test "F on one of those that are picked makes favorites of all of them" {
+    let entry = "{\"name\":\"entry\",\"words\":\"Menu\",\"label\":\"id\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("sort", "Sort", "text")},${field("place", "Place", "number")},${field("target", "Leads to", "link")},${field("member", "Whose", "link", ",\"links\":\"member\"")}]}"
+    let deal = "{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let p = web.trial(site, "/deal?view=all", [("deal", "[{\"id\":\"$A\",\"name\":\"Network\"},{\"id\":\"$B\",\"name\":\"Switches\"},{\"id\":\"$C\",\"name\":\"Cameras\"}]"), ("entry", "[]")], kinds: "[$entry,$deal]", says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
+    for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1 $A" })
+    p.hits("f")
+    let said = p.sent[p.sent.len() - 1].clone()
+    assert said.contains(A) && said.contains(B) && !said.contains(C)
+    p.settles()
+    assert p.shows("2 are favorites, at the side.")
 }

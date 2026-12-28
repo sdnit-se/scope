@@ -1,0 +1,155 @@
+/// Saving, in whatever order things come: several windows of one browser, a colleague in another, answers that are late or never arrive, and windows that are closed in the middle.
+namespace prose
+
+struct Win {
+    s: Saving, browser: u64, open: bool = true,
+    /// What it has of what the browser keeps, and what of that is on its way to it. And the same of what the server has.
+    kept: str, comes: Vec<str> = [], there: Option<Told_> = .None, answers: Vec<Told_> = [],
+    told: Vec<Told> = [],
+}
+struct Told { call: str, moved: bool }
+/// What the server had, and when that was asked.
+struct Told_ { text: Kept, asked: u64 }
+struct Sent { win: u64, goes: Goes }
+struct World { text: Kept, done: Vec<str> = [], stores: Vec<str> = ["", ""], wins: Vec<Win> = [], net: Vec<Sent> = [], now: i64 = 100_000, calls: u64 = 0 }
+
+fn World.opens(mut w: World, browser: u64) {
+    let kept = w.stores[browser].clone()
+    w.wins.push(Win { s: saving(w.text, kept), browser, kept })
+    w.draws(w.wins.len() - 1)
+}
+/// What the page does each time that it is drawn.
+fn World.draws(mut w: World, i: u64) {
+    let win = w.wins[i].clone()
+    w.now += 1
+    win.s.sees(win.kept, w.now)
+    win.s.knows(w.now.to_u64())
+    win.s.takes_over(w.now)
+    if win.there is .Some(there) { win.s.hears(there.text, there.asked) }
+    w.calls += 1
+    if win.s.goes("call ${w.calls}") is .Some(goes) { w.net.push(Sent { win: i, goes }) }
+    if win.s.keeps(w.now) is .Some(kept) {
+        // Nothing is written over that this one has not heard of. It hears that first, and says it again.
+        if w.stores[win.browser] != win.kept { win.kept = w.stores[win.browser].clone(); win.comes = []; w.wins[i] = win; w.draws(i); return }
+        win.kept = kept.clone()
+        w.stores[win.browser] = kept.clone()
+        for k in 0..w.wins.len() { if k != i && w.wins[k].open && w.wins[k].browser == win.browser { w.wins[k].comes.push(kept.clone()) } }
+    }
+    w.wins[i] = win
+}
+fn World.does(mut w: World, i: u64, what: Did) { w.wins[i].s.on(what); w.draws(i) }
+/// One call reaches the server, which knows it again and lets nobody write over what they have not seen.
+fn World.serves(mut w: World, k: u64) {
+    let one = w.net[k].clone()
+    let _ = w.net.try_remove(k)
+    let moved = !w.done.contains(one.goes.call) && w.text != one.goes.from
+    if !moved && !w.done.contains(one.goes.call) { w.text = one.goes.now.clone(); w.done.push(one.goes.call.clone()) }
+    w.wins[one.win].told.push(Told { call: one.goes.call, moved })
+}
+fn World.hears_told(mut w: World, i: u64) { if w.wins[i].told.is_empty() { return }; let one = w.wins[i].told[0].clone(); let _ = w.wins[i].told.try_remove(0); w.does(i, .Saved { call: one.call, sorry: if one.moved { "moved" } else { "" }, moved: one.moved }) }
+fn World.hears_kept(mut w: World, i: u64) { if w.wins[i].comes.is_empty() { return }; w.wins[i].kept = w.wins[i].comes[0].clone(); let _ = w.wins[i].comes.try_remove(0); w.draws(i) }
+fn World.hears_there(mut w: World, i: u64) { if w.wins[i].answers.is_empty() { return }; w.wins[i].there = .Some(w.wins[i].answers[0].clone()); let _ = w.wins[i].answers.try_remove(0); w.draws(i) }
+/// Everybody rests, and all that is on its way arrives, until nothing more happens.
+fn World.settles(mut w: World) -> bool {
+    for _round in 0..12 {
+        w.now += 20_000
+        for b in 0..2 { if !(w.stores[b] is "") && !w.wins.any({ one => one.open && one.browser == b }) { w.opens(b) } }
+        for i in 0..w.wins.len() {
+            if !w.wins[i].open { continue }
+            while !w.wins[i].comes.is_empty() { w.hears_kept(i) }
+            w.does(i, .Rests)
+            while !w.net.is_empty() { w.serves(0) }
+            while !w.wins[i].told.is_empty() { w.hears_told(i) }
+            w.wins[i].answers.push(Told_ { text: w.text.clone(), asked: w.now.to_u64() })
+            while !w.wins[i].answers.is_empty() { w.hears_there(i) }
+        }
+        if w.net.is_empty() && w.stores[0].is_empty() && w.stores[1].is_empty() && w.wins.all({ one => !one.open || one.comes.is_empty() && !one.s.is_unsaved() && kept(one.s.w.lines, one.s.from) == w.text }) { return true }
+    }
+    false
+}
+fn World.says(w: World) -> str {
+    let out: str = "server: ${std.json.encode(w.text.body)}"
+    for b in 0..2 { out.push("\n  browser $b keeps ${if (try std.json.decode<Unsaved>(w.stores[b])).ok() is .Some(it) { "${std.json.encode(words(it.lines))} from ${std.json.encode(it.from.body)} ${it.call}" } else { "nothing" }}") }
+    for i in 0..w.wins.len() { if w.wins[i].open { out.push("\n  window $i of ${w.wins[i].browser}: ${std.json.encode(words(w.wins[i].s.w.lines))} unsaved ${w.wins[i].s.is_unsaved()}${if kept(w.wins[i].s.w.lines, w.wins[i].s.from) == w.text { "" } else { let s = w.wins[i].s.clone(); "\n     from ${std.json.encode(s.from.body)} since ${s.since}, sent ${if s.sent is .Some(it) { std.json.encode(it.body) } else { "nothing" }} ${s.call} has ${s.has} shows ${s.shows} again ${s.again} wants ${s.wants} waits ${s.waits}" }}") } }
+    out
+}
+
+@overflow(wrap)
+fn thrown_next(seed: u64) -> u64 { seed * 6_364_136_223_846_793_005 + 1_442_695_040_888_963_407 }
+fn thrown_of(seed: u64, of: u64) -> u64 { (seed >> 33) % of }
+/// Places in a line where a word can come in.
+fn seams(text: str) -> Vec<u64> { [i for i in 0..=text.len() if i == text.len() || text.byte(i) == ' '] }
+
+/// `both_hands` is one who writes in two windows at once, before the one can tell the other, which nobody does. Then what one of them wrote last may be lost, but it
+/// comes to rest, and nothing goes on being put in again.
+fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
+    let (seed, w, did, n): (u64, World, str, u64) = (seed_, World { text: Kept { body: "w900 w901\n\nw902 w903\n\n- w904\n- w905" } }, "", 0)
+    let (typed, gone): (Vec<str>, Vec<str>) = (["w900", "w901", "w902", "w903", "w904", "w905"], [])
+    w.opens(0)
+    w.opens(0)
+    w.opens(1)
+    for _move in 0..moves {
+        seed = thrown_next(seed)
+        let what = thrown_of(seed, 20)
+        seed = thrown_next(seed)
+        let i = thrown_of(seed, w.wins.len())
+        if !w.wins[i].open { continue }
+        // Whoever goes from one window to another is slower than what one of them tells the other.
+        let is_hand = what < 8 || what > 18
+        if is_hand && !(both_hands && thrown_of(seed / 7, 4) == 0) { while !w.wins[i].comes.is_empty() { w.hears_kept(i) } }
+        seed = thrown_next(seed)
+        let lines = w.wins[i].s.w.lines.clone()
+        let l = lines[thrown_of(seed, lines.len())]
+        seed = thrown_next(seed)
+        let text = text_of(l.runs)
+        match what {
+            0 | 1 | 2 | 3 | 4 => {
+                n += 1
+                let (at, word) = (seams(text)[thrown_of(seed, seams(text).len())], "w${100 + n}")
+                typed.push(word.clone())
+                did.push("$i types $word, ")
+                let p = Place { line: l.id, at }
+                w.does(i, .Said(Said { how: "insertText", text: if text.is_empty() { word } else { " $word" }, was: "${p.line} ${p.at} ${p.line} ${p.at}", from: p, to: p }))
+            },
+            5 => { let p = Place { line: l.id, at: text.len() }; did.push("$i enter, "); w.does(i, .Said(Said { how: "insertParagraph", was: "${p.line} ${p.at} ${p.line} ${p.at}", from: p, to: p })) },
+            6 | 7 => { did.push("$i rests, "); w.does(i, .Rests) },
+            8 | 9 => { did.push("$i hears its browser, "); w.hears_kept(i) },
+            10 | 11 | 12 => if !w.net.is_empty() { let k = thrown_of(seed, w.net.len()); did.push("server does ${w.net[k].goes.call} of ${w.net[k].win}, "); w.serves(k) },
+            13 | 14 => { did.push("$i is told, "); w.hears_told(i) },
+            15 => { did.push("$i asks, "); w.wins[i].answers.push(Told_ { text: w.text.clone(), asked: w.now.to_u64() }) },
+            16 | 17 => { did.push("$i has its answer, "); w.hears_there(i) },
+            18 => { did.push("$i closes and another opens, "); w.wins[i].open = false; w.opens(w.wins[i].browser) },
+            _ => if takes_away && !text.is_empty() {
+                let all = text.split(" ")
+                let k = thrown_of(seed, all.len())
+                if all[k].len() != 4 { continue }
+                let from: u64 = 0
+                for j in 0..k { from += all[j].len() + 1 }
+                gone.push(all[k].clone())
+                did.push("$i takes ${all[k]} away, ")
+                let (a, b) = (Place { line: l.id, at: if k > 0 { from - 1 } else { from } }, Place { line: l.id, at: from + 4 })
+                w.does(i, .Said(Said { how: "deleteContentBackward", was: "${a.line} ${a.at} ${b.line} ${b.at}", from: a, to: b }))
+            },
+        }
+        w.now += 100
+    }
+    if !w.settles() { return "it never comes to rest\n$did\n${w.says()}" }
+    for word in typed {
+        let many = w.text.body.split(word).len() - 1
+        if many > (if both_hands { 2 } else { 1 }) || many == 0 && !both_hands && !gone.contains(word) { return "$word stands there $many times\n$did\n${w.says()}" }
+    }
+    ""
+}
+
+/// A hundred of them, and those that went wrong first.
+fn all_play(from: u64, takes_away: bool, both_hands: bool) needs { std.test.Asserts } {
+    let bad: Vec<str> = []
+    for seed in from..from + 100 { let said = plays(seed * 7_919 + 11, takes_away, both_hands, 40); if !said.is_empty() { bad.push("seed $seed: $said") } }
+    std.test.assert_msg(bad.is_empty(), "${bad.len()} of 100\n${std.text.join(bad.slice(0, std.num.min(2, bad.len())), "\n\n")}")
+}
+test "in whatever order things come, every word that anybody wrote stands there once, and all of it is saved" { all_play(60_000, false, false) }
+test "and in a hundred other orders" { all_play(70_000, false, false) }
+test "also when words are taken away meanwhile" { all_play(80_000, true, false) }
+test "and in a hundred other orders of those" { all_play(90_100, true, false) }
+test "it comes to rest also when somebody writes in two windows at the same moment" { all_play(100_000, true, true) }
+
