@@ -45,6 +45,23 @@ test "light, dark and the language hold at once, and the server is told" {
     assert p.last().contains("{\"language\":\"sv-SE\"}")
 }
 
+test "on a phone a preference opens at its value and saves a choice" {
+    let p = in_settings("/settings/look", "\"see\"", true)
+    assert p.shows("As the computer") && !p.shows("Dark")
+    p.press("As the computer")
+    p.press("Dark")
+    assert p.shows("Dark") && !p.shows("As the computer") && p.kept.lookup("look") == .Some("\"dark\"")
+}
+
+test "a link opens the right fields and the row itself edits an empty setting" {
+    let p = in_settings("/settings/connections?at=mail", "\"see\",\"change\"")
+    assert p.shows("Incomplete") && p.shows("Secret key") && !p.shows("new.one")
+    p.press("Mail server")
+    p.types("Mail server", "smtp.example.test")
+    p.keys("Mail server", "Enter")
+    assert p.last().contains("smtp.example.test")
+}
+
 test "how dates, times, numbers and the size of everything are lies with the colleague, and holds at once" {
     let kinds = settings_kinds("\"see\"").replace("]}]", ",${field("dates", "Dates", "choice")},${field("times", "Times", "choice")},${field("size", "Text size", "choice")}]}]")
     let site = web.Site { around: part.site, pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
@@ -84,9 +101,11 @@ test "what the company has filled in is changed where it stands, and a secret is
     assert p.shows("Aspvik AB") && p.last().contains("\"set\":{\"value\":\"Aspvik AB\"},\"from\":{\"value\":\"Aspvik\"}")
     let more = in_settings("/settings/connections", "\"see\",\"change\"")
     // Unknown settings have a name and a value. Sign-in settings belong elsewhere.
+    assert more.shows("Others") && !more.shows("new.one") && !more.shows("Secret key")
+    more.press("Others")
     assert more.shows("new.one") && !more.shows("What new.one is") && more.shows("Filled in") && !more.shows("signin.second")
     // What nobody has written of here has a field for a secret too, also once that is taken away. The keys of the website have a place of their own.
-    assert more.shows("their.own Add Secret value Filled in") && more.shows("new.one Add Secret value Add") && !more.shows("form.key.website")
+    assert more.shows("their.own — Secret value Filled in") && more.shows("new.one — Secret value —") && !more.shows("form.key.website")
 }
 
 test "on a phone the places are a page, and each has a way back" {
@@ -109,6 +128,7 @@ test "on a phone what is found is opened too" {
 struct OneId { id: str }
 test "a secret is taken away by a press, and never by leaving its field empty" {
     let p = in_settings("/settings/connections", "\"see\",\"change\"")
+    p.press("Outgoing mail")
     let sent = p.sent.len()
     p.press("Secret key: Filled in")
     p.keys("Secret key", "Enter")
@@ -132,7 +152,7 @@ test "a secret is taken away by a press, and never by leaving its field empty" {
 
 test "an address that nobody knows shows the profile, and does not wait for ever" {
     let p = in_settings("/settings/whatever")
-    assert p.shows("Your profile") && p.shows("What colleagues see") && !p.shows("Fetching")
+    assert p.shows("Your profile") && p.shows("Sara Lind") && !p.shows("Location") && !p.shows("Fetching")
 }
 
 test "whoever looks for Kleer comes to its number, on the page of the bookkeeping" {
@@ -181,7 +201,7 @@ test "a key that was refused is not shown, though a colleague made one with that
     p.refuses("Another record already has that permanent name.")
     p.settles()
     p.becomes("setting", "[${setting_row(9, "form.key.shop", "text", "null", "true")}]")
-    assert p.shows("Signing key set") && !p.shows("Copy it now")
+    assert p.has_attr("aria-label", "Signing key set") && !p.shows("Copy it now")
 }
 
 test "whoever likes a page of its own better has names in lists lead there" {

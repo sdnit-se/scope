@@ -21,7 +21,7 @@ pub fn draft(mut v: web.View, name: str) -> Draft {
 pub fn Draft.words(d: Draft) -> str { prose.words(d.own.now.lines) }
 pub fn Draft.is_empty(d: Draft) -> bool { prose.words(d.own.now.lines).trim().is_empty() }
 
-const WRITES: web.Look = web.look("writer-box", [.Holds, .Stack(.S4), .Pad(.S5, .S5), .Round(.Large), .Tail(.Right), .Edge(.All, .EdgeSeen), .Back(.Near), .Within([.Ring(.ActInk)]), .Is("bare", [.Edge(.All, .Edge)]), .Is("rests", [.Row(.None), .Grow, .Shrink, .Pad(.None, .S5), .LowAtLeast(.Field), .Hand])])
+const WRITES: web.Look = web.look("writer-box", [.Holds, .Stack(.S4), .Pad(.S5, .S5), .Round(.Large), .Edge(.All, .EdgeSeen), .Back(.Near), .Within([.Ring(.ActInk)]), .Is("bare", [.Edge(.All, .Edge)]), .Is("rests", [.Row(.None), .Grow, .Shrink, .Pad(.None, .S5), .LowAtLeast(.Field), .Hand])])
 const TEXT: web.Look = web.look("writer-text", [.Spaced(.S4), .LowAtLeast(.Bar), .Ring(.None), .Shrink, .Is("rests", [.Grow, .LowAtLeast(.Sign), .Pad(.S2, .None)]), .Touch([.Is("rests", [.Pad(.S4, .None)])])])
 const ASKS: web.Look = web.look("writer-asks", [.Over(.Top), .Pad(.S5, .S5), .Ink(.Faint), .Through, .NoMarking, .Is("rests", [.Over(.All), .Cell, .Pad(.None, .S5)])])
 /// What stands with a text that somebody sends. At rest it is one line, and this is done when the keyboard comes or somebody presses there. Open it is sent from the end of its tools.
@@ -35,7 +35,7 @@ pub fn writer(mut v: web.View, label: web.Words, d: Draft, sends: web.Act, about
 /// The text of a note or a task where it stands. `r` has its `body` and its `blocks`. One that is `closed`, as in the trash, is only read. It is written in there and saves itself, whatever becomes of the line, and what somebody else writes
 /// meanwhile comes in beside.
 pub fn text_of(mut v: web.View, kind: str, r: web.Record, label: web.Words, closed: bool = false, more: Field = Field {}) {
-    let there = prose.Kept { body: (try std.json.decode<str>(r.field("body"))).ok() ?? "", blocks: (try std.json.decode<str>(r.field("blocks"))).ok() ?? "" }
+    let there = prose.Kept { body: r.text("body"), blocks: r.text("blocks") }
     let may = if v.kind(kind) is .Some(k) { k.may.contains("change") && !closed && v.me.member.is_some() } else { false }
     if !may || prose.read(there).strange { written_text(mut v, prose.read(there).lines); return }
     let id = scope.Id.parse(r.id) catch { std.Malformed { .. } => return }
@@ -201,16 +201,18 @@ fn link(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, on: bool
         let now = if w.link() is .Some(it) { it.2.clone() } else { "" }
         button(mut v, t"Link", if open { web.shuts() } else { web.opens(what) }, kind: .Bare, sign: .Link, alone: true, on: on, opens: .Some(open))
         if open { popup(mut v, t"Link", "dialog", web.shuts()) { v => v.el("div", FINDER, []) { v =>
-            let typed = v.own("to", now.clone())
-            let leads = prose.led_to(typed.now)
-            let done = web.shuts().and(h.tell(prose.Did.Link(typed.now.clone()))).and(web.focus(name))
-            v.el("label", FIELD, [.IsIf("wrong", leads.is_empty() && typed.now.trim().len() > 12)]) { v =>
+            // What was begun stands there again on the same page, for the same link or for a new one.
+            let typed = begun(mut v, "$what ${v.path} $now".trim().clone(), now.clone())
+            let leads = prose.led_to(typed.text)
+            let done = web.shuts().and(h.tell(prose.Did.Link(typed.text.clone()))).and(typed.clears()).and(web.focus(name))
+            v.el("label", FIELD, [.IsIf("wrong", leads.is_empty() && typed.text.trim().len() > 12)]) { v =>
                 sign(mut v, .Link)
-                v.leaf("input", INNER, [.Label(t"Link address"), .Hint(t"boats.example"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if leads.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off"), .Attr("inputmode", "url"), .Attr("spellcheck", "false")])
+                v.leaf("input", INNER, [.Label(t"Link address"), .Hint(t"boats.example"), .Value(typed.text.clone()), .Type(typed.types()), if leads.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off"), .Attr("inputmode", "url"), .Attr("spellcheck", "false")])
             }
             buttons(mut v) { v =>
                 button(mut v, t"Save", done, kind: .Main, off: leads.is_empty())
-                if !now.is_empty() { button(mut v, t"Remove link", web.shuts().and(h.tell(prose.Did.Link(""))).and(web.focus(name)), kind: .Bare) }
+                if !now.is_empty() { button(mut v, t"Remove link", web.shuts().and(h.tell(prose.Did.Link(""))).and(typed.clears()).and(web.focus(name)), kind: .Bare) }
+                begins_again(mut v, typed.was_there, typed.clears())
             }
         } } }
     }

@@ -34,7 +34,7 @@ impl web.Page<ListsAt, ListsSaid> for Lists {
         d.find(mut s.lists, scope.Find { kind: "list", fields: .Some(["name", "description", "view", "people", "changed_at"]), order: .Some(["name"]), limit: .Some(MOST) })
         d.asks(mut s.follows, "list.follows", scope.Nothing {})
         let sort = if at.sort.is_empty() { "name" } else { at.sort.clone() }
-        s.shown.picks(s.lists, sort, at.words, { r, field => if field == "people" { "${1_000_000 + on_it(r)}" } else if field == "changed_at" { read_in(r, field) } else { part.sorts_as(read_in(r, "name")) } }, { r => "${read_in(r, "name")} ${read_in(r, "description")} ${web.name_of(link_in(r, "view"))}" })
+        s.shown.picks(s.lists, sort, at.words, { r, field => if field == "people" { "${1_000_000 + on_it(r)}" } else if field == "changed_at" { read_in(r, field) } else { part.sorts_as(read_in(r, "name")) } }, { r => "${read_in(r, "name")} ${read_in(r, "description")} ${web.name_of(r.link("view"))}" })
         if s.of != at.open { s.of = at.open.clone(); s.words = ""; s.many = 50 }
         let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
         d.find(mut s.whole, web.only("list", id))
@@ -58,7 +58,7 @@ impl web.Page<ListsAt, ListsSaid> for Lists {
             .AddFrom { list, from } => { if (try scope.Id.parse(from)).ok() is .Some(other) { d.does("list.add", ListAdds { list, from: other }, t"People added.") } },
             .Copy { list, name } => {
                 let .Some(r) = s.lists.by(list) else { return }
-                let (id, view) = (d.fresh(), link_in(r, "view"))
+                let (id, view) = (d.fresh(), r.link("view"))
                 let puts: Vec<web.Put> = [web.put("name", name), web.put("description", read_in(r, "description"))]
                 if view is .Some(to) { puts.push(web.put_link("view", to)) }
                 d.change([web.make("list", id, puts)], t"$name added.")
@@ -122,7 +122,7 @@ fn lists_of(mut v: web.View, s: Lists, at: ListsAt) {
             match key {
                 "name" => part.named(mut v, read_in(r, "name")),
                 "changed_at" => { if web.moment(read_in(r, "changed_at")) is .Some(when) { v.el("span", part.LOW, []) { v => v.say(t"$when") } } },
-                "from" => if (try scope.Id.parse(r.id)).ok() is .Some(id) && s.is_closed(id) { v.el("span", part.LOW, []) { v => v.say(t"A view closed to you") } } else { v.el("span", part.LOW, []) { v => v.text(web.name_of(link_in(r, "view"))) } },
+                "from" => if (try scope.Id.parse(r.id)).ok() is .Some(id) && s.is_closed(id) { v.el("span", part.LOW, []) { v => v.say(t"A view closed to you") } } else { v.el("span", part.LOW, []) { v => v.text(web.name_of(r.link("view"))) } },
                 _ => { if r.field("view") == "null" { v.say(t"${on_it(r)}") } },
             }
         }
@@ -178,7 +178,7 @@ fn on_the_list(mut v: web.View, s: Lists, at: ListsAt) {
 
 /// Picked by hand, or whoever one of the views of people shows.
 fn list_comes_from(mut v: web.View, s: Lists, list: scope.Id, r: web.Record) {
-    let (now, closed) = (link_in(r, "view"), s.is_closed(list))
+    let (now, closed) = (r.link("view"), s.is_closed(list))
     let was: Option<scope.Id> = if now is .Some(to) { .Some(to.id) } else { .None }
     let words = if now is .Some(to) { t"From ${web.or_empty(to.name)}" } else if closed { t"A view closed to you" } else { t"Picked by hand" }
     v.el("div", LACKS, [.Key("from")]) { v =>

@@ -32,18 +32,18 @@ test "until when is one press for each, the number falls, and the rows stay wher
     p.press("Until when?")
     p.settles()
     // Nils has a day already.
-    assert in_order(p, ["Until when? 2", "Alnö Bygg", "Nils Falk", "Stenvik Energi", "Elin Sand", "Runs on", "31 Dec", "31 Jan", "28 Feb", "31 Mar", "30 Jun", "30 Sep", "Tove Ros"])
+    assert in_order(p, ["Until when? 2", "Runs on", "31 Dec", "31 Jan", "28 Feb", "31 Mar", "30 Jun", "30 Sep", "Alnö Bygg", "Nils Falk", "Stenvik Energi", "Elin Sand", "Tove Ros"])
     assert p.sent.any({ one => one.contains("{\"field\":\"until\",\"empty\":true},{\"field\":\"runs_on\",\"not\":true}") })
     // Those of whom it was asked are asked for by their ids from then on, so that an answer does not take them away.
     assert p.sent.any({ one => one.contains("\"field\":\"id\",\"is\":[\"$A\",\"$C\"]") })
-    p.press("31 Mar")
+    p.press("Nils Falk: 31 Mar")
     assert p.sent[p.sent.len() - 1].contains("\"id\":\"$B\",\"make\":false,\"set\":{\"until\":\"2027-03-31\",\"runs_on\":null}")
     p.settles()
     assert p.shows("Wed 31 Mar") && !p.shows("Undo") && in_order(p, ["Until when? 2", "Nils Falk", "Elin Sand", "Tove Ros"])
-    p.press("31 Mar")
+    p.press("Nils Falk: 31 Mar")
     assert p.sent.any({ one => one.contains("\"set\":{\"until\":null,\"runs_on\":null}") }) && p.shows("Until when? 3")
     p.settles()
-    p.press("Runs on")
+    p.press("Nils Falk: Runs on")
     assert p.sent.any({ one => one.contains("\"set\":{\"until\":null,\"runs_on\":true}") }) && in_order(p, ["Until when? 2", "Nils Falk", "Runs on", "Elin Sand"])
     p.settles()
     p.hits("Mod+z")
@@ -93,10 +93,10 @@ test "an answer takes the place of one that was refused" {
     p.press("Until when?")
     p.settles()
     p.refuses("That day has been.")
-    p.press("31 Mar")
+    p.press("Elin Sand: 31 Mar")
     p.settles()
     assert p.shows("That day has been.")
-    p.press("Runs on")
+    p.press("Elin Sand: Runs on")
     p.settles()
     assert !p.reads().split("Undo")[0].contains("Wed 31 Mar")
 }
@@ -127,4 +127,27 @@ test "the page goes on from where it was when its program begins anew, before it
     assert p.shows("Until when?")
     p.settles()
     assert p.shows("Until when? 2") && p.shows("Elin Sand")
+}
+
+test "each day stands once over the marks, and on a phone in a menu on the row" {
+    let p = consultants_at("/assignment")
+    p.press("Until when?")
+    p.settles()
+    assert times(p, "28 Feb") == 1
+    p.happens(web.Happened { what: "wide", text: "390" })
+    assert p.app.v.row == 40 && !p.shows("Group by: Company") && !p.shows("28 Feb")
+    p.press("Last day of Elin Sand")
+    p.press("31 Mar")
+    assert p.sent.any({ a => a.contains("\"until\":\"2027-03-31\"") })
+}
+
+test "the days stand in their order next spring too, for whoever has once dragged a column" {
+    let p = consultants_at("/assignment?view=until")
+    p.drops("Until", "name")
+    assert in_order(p, ["Until", "Consultant", "Runs on", "31 Dec", "31 Jan", "28 Feb", "31 Mar", "30 Jun", "30 Sep"])
+    p.waits(65 * 86_400_000)
+    p.settles()
+    assert in_order(p, ["Until", "Consultant", "Runs on", "31 Mar", "30 Apr", "31 May", "30 Jun", "30 Sep", "31 Dec"])
+    p.press("Elin Sand: 31 May")
+    assert p.sent[p.sent.len() - 1].contains("\"until\":\"2027-05-31\"")
 }

@@ -2,27 +2,26 @@
 namespace part
 
 const WHO: web.Look = web.look("who", [
-    .Row(.None), .Centered, .Square(.Who), .Round(.Full), .Tail(.Left), .Back(.ThemGround), .Ink(.ThemInk), .Type(.Tiny), .Weight(.Strong), .NoMarking, .Clips, .Is("large", [.Square(.WhoLarge), .Type(.Text)]),
+    .Row(.None), .Centered, .Square(.Who), .Round(.Full), .Back(.ThemGround), .Ink(.ThemInk), .Type(.Tiny), .Weight(.Strong), .NoMarking, .Clips, .Is("large", [.Square(.WhoLarge), .Type(.Text)]),
 ])
 const OURS: web.Look = web.look("ours", [
-    .Row(.None), .Centered, .Square(.Who), .Round(.Full), .Tail(.Right), .Back(.UsGround), .Ink(.UsInk), .Type(.Tiny), .Weight(.Strong), .NoMarking, .Clips, .Is("large", [.Square(.WhoLarge), .Type(.Text)]),
-    .Is("me", [.Back(.Us), .Ink(.OnUs)]), .Is("nobody", [.Back(.None), .Edge(.All, .EdgeSeen)]), .Is("quiet", [.Ink(.Faint), .Edge(.All, .None)]),
+    .Row(.None), .Centered, .Square(.Who), .Round(.Full), .Back(.UsGround), .Ink(.UsInk), .Type(.Tiny), .Weight(.Strong), .NoMarking, .Clips, .Is("large", [.Square(.WhoLarge), .Type(.Text)]),
+    .Is("nobody", [.Back(.None), .Edge(.All, .EdgeSeen)]), .Is("quiet", [.Ink(.Faint), .Edge(.All, .None)]),
 ])
 const PERSON: web.Look = web.look("person", [.Row(.S4), .Shrink])
 const NAMED: web.Look = web.look("named", [.OneLine])
 /// A name beside a sign, which gives way when there is no room.
-pub fn named(mut v: web.View, name: str) { v.el("span", NAMED, []) { v => v.text(name) } }
+pub fn named(mut v: web.View, name: str) { v.texts("span", NAMED, name) }
 
 /// `named` says the name beside the letters. Without it the letters stand alone, and the name is said to whoever does not know them.
 pub struct Person { pub named: bool = true, pub large: bool = false, pub picture: Option<web.Link> = .None }
 
-/// Somebody at a customer: their bubble hangs to the left.
+/// Somebody at a customer.
 pub fn contact(mut v: web.View, name: str, more: Person = Person {}) { person(mut v, name, WHO, "", more) }
-/// A colleague: ours hang to the right, and you are solid.
+/// A colleague.
 pub fn colleague(mut v: web.View, of: web.Link, more: Person = Person {}) {
-    let me = v.me.member == .Some(of.id)
     let picture: Option<web.Link> = if more.picture is .Some(it) { .Some(it.clone()) } else if v.house.faces.lookup("${of.id}") is .Some(file) { .Some(web.Link { id: file, name: .None }) } else { .None }
-    person(mut v, web.or_empty(of.name), OURS, if me { "me" } else { "" }, Person { picture, ..more })
+    person(mut v, web.or_empty(of.name), OURS, "", Person { picture, ..more })
 }
 /// Where a colleague would be, and is not.
 pub fn nobody(mut v: web.View, quiet: bool = false) { v.el("span", OURS, [.Is("nobody"), .IsIf("quiet", quiet), .Role("img"), .Label(t"Nobody")]) { v => sign(mut v, .New) } }
@@ -31,7 +30,7 @@ fn person(mut v: web.View, name: str, look: web.Look, is: str, more: Person) {
     if !more.named { bubble(mut v, name, look, is, more, false); return }
     v.el("span", PERSON, []) { v =>
         bubble(mut v, name, look, is, more, true)
-        v.el("span", NAMED, []) { v => v.text(name) }
+        v.texts("span", NAMED, name)
     }
 }
 fn bubble(mut v: web.View, name: str, look: web.Look, is: str, more: Person, is_named: bool) {
@@ -49,15 +48,12 @@ fn letters(name: str) -> str {
 }
 
 const LOGO: web.Look = web.look("logo", [
-    .Row(.None), .Centered, .Square(.Who), .Round(.Small), .Ink(.OnTile), .Weight(.Strong), .Type(.Small), .NoMarking, .Clips, .Is("large", [.Square(.LogoLarge), .Round(.Corner), .Type(.Large)]), .Is("drawn", [.Fits]), .Is("a", [.Back(.Tile1)]), .Is("b", [.Back(.Tile2)]), .Is("c", [.Back(.Tile3)]), .Is("d", [.Back(.Tile4)]), .Is("e", [.Back(.Tile5)]),
+    .Row(.None), .Centered, .Square(.Who), .Round(.Tile), .Back(.UsGround), .Ink(.Ink), .Weight(.Strong), .Type(.Small), .NoMarking, .Clips, .Is("large", [.Square(.LogoLarge), .Type(.Large)]), .Is("drawn", [.Fits, .Back(.None)]),
 ])
-/// The mark of a company, or its first letter on a ground that is always the same for that name.
+/// The mark of a company, or its first letter.
 pub fn logo(mut v: web.View, name: str, file: Option<web.Link>, large: bool = false) {
     if file is .Some(of) { v.leaf("img", LOGO, [.Is("drawn"), .IsIf("large", large), .Attr("src", "/file/${of.id}"), .Attr("alt", ""), .Attr("loading", "lazy")]); return }
-    let sum: u64 = 0
-    for c in std.bytes.of_str(name) { sum += c.to_u64() }
-    let ground = ["a", "b", "c", "d", "e"][sum % 5].clone()
-    v.el("span", LOGO, [.Aria("hidden", "true"), .Is(ground), .IsIf("large", large)]) { v => if !name.is_empty() { v.text(name[..std.text.decode_char(name, 0).len].clone()) } }
+    v.el("span", LOGO, [.Aria("hidden", "true"), .IsIf("large", large)]) { v => if !name.is_empty() { v.text(name[..std.text.decode_char(name, 0).len].clone()) } }
 }
 
 fn person_shown(mut v: web.View) {
