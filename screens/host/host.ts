@@ -8,7 +8,7 @@ import { closing } from './rows.ts'
 import { takes, type Kind } from './taken.ts'
 import { is_field, owes } from './owed.ts'
 import { writes } from './writes.ts'
-import { pictured, type Cut } from './picture.ts'
+import { pictured, sha256, type Cut } from './picture.ts'
 
 type Errand =
   | { do: 'Aside'; sheet: string }
@@ -19,7 +19,7 @@ type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Insert'; node: number; text: string }
   | { do: 'Knock'; name: string; to: string; body: string } | { do: 'Sent'; to: string; forgets?: string[] | null }
-  | { do: 'Focus'; node: number; back: boolean; gently: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
+  | { do: 'Focus'; node: number; back: boolean; gently: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Code' } | { do: 'Digest'; of: string } | { do: 'Anew' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; clock?: number; took?: number; again?: boolean }
@@ -250,11 +250,12 @@ const call = opening && `{"id":"${crypto.randomUUID()}"${opening}`
 let answered = none
 let early = call && asks(call).then((reply) => { if (!program && reply.status === 200) answered = reply.body; return reply })
 
-/** 43 letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
-const chance = () => {
-  const all = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+/** Letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', READ_ALOUD = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+const chance = (all: string, length: number) => {
+  const even = 256 - (256 % all.length)
   let out = ''
-  while (out.length < 43) for (const one of crypto.getRandomValues(new Uint8Array(64))) if (one < 248 && out.length < 43) out += all[one % 62]
+  while (out.length < length) for (const one of crypto.getRandomValues(new Uint8Array(64))) if (one < even && out.length < length) out += all[one % all.length]
   return out
 }
 /** What somebody has picked or dropped, by the key that the program knows it by, and how many are on their way. */
@@ -464,7 +465,9 @@ const errand = (one: Errand) => {
     }
     location.assign(one.to)
   }
-  else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance() }))
+  else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance(LETTERS, 43) }))
+  else if (one.do === 'Code') setTimeout(() => tell({ what: 'chance', text: chance(READ_ALOUD, 16) }))
+  else if (one.do === 'Digest') void sha256(encoder.encode(one.of)).then((text) => tell({ what: 'digest', key: one.of, text, status: 200 }), () => tell({ what: 'digest', key: one.of, status: 409 }))
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
 

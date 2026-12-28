@@ -10,6 +10,8 @@ const CONSENT_FORM: web.Look = web.look("consent-form", [.Stack(.S4), .Pad(.S5, 
 
 /// What an address can say a yes or a no to.
 const ABOUTS: [str; 3] = ["newsletters", "measuring", "personal"]
+/// The same in a line, where the whole of it stands under the pointer and in what opens.
+fn about_short(about: str) -> web.Words { match about { "newsletters" => t"Newsletters", "measuring" => t"Tracking in mailings", _ => t"Tracking in mail" } }
 fn about_words(about: str) -> web.Words { match about { "newsletters" => t"Newsletters", "measuring" => t"Opens and clicks in mailings", _ => t"Opens and clicks in personal mail" } }
 
 fn only_row(mut v: web.View, kind: str, id: scope.Id) -> Option<web.Record> {
@@ -52,7 +54,7 @@ pub fn consents(mut v: web.View, r: web.Record) {
         if email.is_empty() { v.el("p", QUIET, []) { v => v.say(t"No mail address") } } else { for about in ABOUTS {
             let said_: str = if holds is .Some(it) { web.or_empty(match about { "newsletters" => it.newsletters.clone(), "measuring" => it.measuring.clone(), _ => it.personal.clone() }) } else { "" }
             v.el("div", CONSENT_LINE, [.Key(about.clone())]) { v =>
-                v.el("div", CONSENT_OF, []) { v => v.say(about_words(about)) }
+                v.el("div", CONSENT_OF, [.Attr("title", v.tongue.says(about_words(about)))]) { v => v.say(about_short(about)) }
                 if said_ == "yes" { sign(mut v, .Done); v.say(t"Yes") } else if said_ == "no" { sign(mut v, .Close); v.say(t"No") } else { v.el("span", QUIET, []) { v => v.say(t"Nothing said") } }
                 if may { writes_down(mut v, person, email, about) }
             }
@@ -148,7 +150,9 @@ fn stops(mut v: web.View, ids: Vec<str>, name: str, label: web.Words) {
             if below > 0 { t"Stop mailings to one company and $below below it?" } else { t"Stop mailings to one company?" }
         } else if below > 0 { t"Stop mailings to $n companies and $below below them?" } else { t"Stop mailings to $n companies?" }
         v.el("h3", web.PLAIN, []) { v => v.say(asks) }
-        let why = begun(mut v, "stop ${std.crypto.siphash13(1, 2, std.bytes.of_str(std.text.join(ids, " ")))}")
+        // Who is picked can change while somebody writes, and that takes nothing from them.
+        let path = v.own("path", v.path.clone()).now
+        let why = begun(mut v, "${v.open} $path")
         field(mut v, t"Reason", why.text, why.types(), name: "why")
         sorry(mut v, why.sorry)
         let because: Option<str> = if why.text.trim().is_empty() { .None } else { .Some(why.text.trim().clone()) }
