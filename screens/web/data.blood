@@ -440,8 +440,7 @@ priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
 }
 /// An empty text empties it.
 fn own_step(field: str, value: std.json.Value) -> str { "[{\"do\":\"profile.change\",\"with\":{${std.json.encode(field)}:${if value is .Null { "\"\"" } else { std.json.encode(value) }}}}]" }
-/// Several values of one record, for somebody who keeps them until they are there. Nobody else is told, whether they were taken or not, and the key that takes back the last thing leaves
-/// them alone. It goes as this `call`, so whoever does not know what became of it says the same again, and it is done once.
+/// Several values of one record, for somebody who keeps them until they are there. Nobody else is told, whether they were taken or not. It goes as this `call`, so whoever does not know what became of it says the same again, and it is done once.
 pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str) {
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
     let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in from])
@@ -953,7 +952,8 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
     d.files_go(f.id, !refusal.is_empty())
     if f.own {
         let end = End { call: f.id.clone(), refusal: refusal.clone(), code: code.clone(), slot: f.slot }
-        if f.slot != 0 { d.ends.push(end) } else { d.fates.push(end) }
+        // Beside the text the key for it takes this back as the last thing that was done, and not what was done before.
+        if f.slot != 0 { if refusal.is_empty() { d.past.push(f.id.clone()) }; d.ends.push(end) } else { d.fates.push(end) }
         if d.fates.len() > 20 { let _ = d.fates.try_remove(0) }
         d.known.for_each_mut({ _ask, mut k =>
             k.old = true
@@ -1010,7 +1010,7 @@ pub fn Data.latest(d: Data) -> Option<str> {
     let last: Option<str> = if d.past.is_empty() { .None } else { .Some(d.past[d.past.len() - 1].clone()) }
     for f in d.flights {
         if !f.part_of.is_empty() { last = .Some("import ${f.part_of}") }
-        else if f.asks.is_empty() && !f.back && !f.own { last = .Some(f.id.clone()) }
+        else if f.asks.is_empty() && !f.back && (!f.own || f.slot != 0) { last = .Some(f.id.clone()) }
     }
     last
 }
