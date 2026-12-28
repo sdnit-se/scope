@@ -212,7 +212,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     let text = step("find", ask)
     if into.ask != text {
         let about = things(ask.fits)
-        if into.about != about { into.rows = [] }
+        if into.about != about { into.empties() }
         into.about = about
         into.ask = text.clone()
         into.version = 0
@@ -224,7 +224,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     into.sorry = k.sorry.clone()
     if k.version == 0 {
         // Nothing stands there that does not answer this.
-        if !k.sorry.is_empty() { into.rows = [] }
+        if !k.sorry.is_empty() { into.empties() }
         return
     }
     let since = into.turn
@@ -234,12 +234,12 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
             return
         } }
         into.rows = found.rows
-        into.touched = 0
+        into.stands = k.version * 1_000_000
         since = 0
     }
     for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.knows) {
         shows(p, mut into, ask)
-        into.touched = p.turn
+        into.stands = k.version * 1_000_000 + p.turn
     } }
     into.version = k.version
     into.turn = turn
@@ -833,7 +833,7 @@ pub enum Errand {
     OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
-    Language { is: str }, Copy { text: str }, CopyLink, Leave { to: str }, Chance,
+    Language { is: str }, Copy { text: str, is_place: bool = false }, CopyLink, Leave { to: str }, Chance,
     /// Loads the page anew, for whoever is signed in by now.
     Anew,
 }
