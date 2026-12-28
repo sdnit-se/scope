@@ -108,21 +108,18 @@ fn size_of(by: web.Tongue, size: f64) -> str {
 }
 /// One that was put on the record itself.
 fn filed(mut v: web.View, e: scope.activity.Entry, one: Filed) {
-    v.el("article", SPOKE, [.Key("${e.id} filed ${e.at}")]) { v =>
-        v.el("span", part.LEVEL, []) { v => part.sign(mut v, if web.or_empty(one.type).starts_with("image/") { .Picture } else { .Attach }) }
-        v.el("div", SPOKEN, []) { v =>
-            v.el("div", BY, []) { v =>
-                v.el("div", BY_WHAT, []) { v =>
-                    if e.who is .Some(who) { v.el("span", part.STRONG, []) { v => v.text(who) } }
-                    // A card says its name itself, and a picture does not.
-                    if is_drawn(web.or_empty(one.type)) { v.el("span", ABOUT_IT, []) { v => v.text(called_file(v.tongue, one)) } }
-                }
-                if web.moment(e.at) is .Some(when) { v.el("div", BY_WHEN, []) { v => v.el("time", part.QUIET, []) { v => v.say(t"$when") } } }
-                v.el("div", BY_DOES, []) { v => part.menu(mut v, "file ${one.id}", t"More for ${called_file(v.tongue, one)}", [part.Item { words: t"Download", act: web.nothing(), sign: .Download, out: "/file/${one.id}?save=1" }, part.Item { words: t"Move to trash", act: says_here(.Throw { file: one.id }), sign: .Trash, bad: true, apart: true }]) }
-            }
-            cards(mut v, [one.clone()])
-        }
+    v.el("article", TOLD, [.Key("${e.id} filed ${e.at}")]) { v =>
+        let (open, what) = (v.own("open", false), "file ${one.id}")
+        row_told(mut v, open.set(!open.now), .Some(open.now), v.open == what, { v =>
+            v.el("span", part.LEVEL, []) { v => part.sign(mut v, if web.or_empty(one.type).starts_with("image/") { .Picture } else { .Attach }) }
+            v.el("span", TOLD_NAME, [.IsIf("open", open.now)]) { v => v.text(called_file(v.tongue, one)) }
+            when_told(mut v, e.at)
+        }) { v => file_does(mut v, one) }
+        if open.now { v.el("div", TOLD_TEXT, []) { v => cards(mut v, [one.clone()]); v.el("div", TOLD_DOES, []) { v => file_does(mut v, one) } } }
     }
+}
+fn file_does(mut v: web.View, one: Filed) {
+    part.menu(mut v, "file ${one.id}", t"More for ${called_file(v.tongue, one)}", [part.Item { words: t"Download", act: web.nothing(), sign: .Download, out: "/file/${one.id}?save=1" }, part.Item { words: t"Move to trash", act: says_here(.Throw { file: one.id }), sign: .Trash, bad: true, apart: true }])
 }
 
 const PICTURE_OF: web.Look = web.look("picture-of", [.AtMost(.Whole), .LowAtMost(.Paper), .Round(.Corner), .Apart(.Bottom, .S4)])
