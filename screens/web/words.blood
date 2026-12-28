@@ -82,20 +82,21 @@ pub fn Tongue.says(t: Tongue, w: Words) -> str {
     out
 }
 
-/// A sentence that the server has put something of its own into, such as `eva@example.test is invited already.`, by the line that has `{}` there. Of several the one that says most itself is meant.
+/// A sentence that the server has put something of its own into, such as `eva@example.test is invited already.`, by the line that has `{}` there. Of several the one that says most itself is meant,
+/// and none that is no whole sentence, since such as `{} of {}` fits nearly all.
 priv fn Tongue.heard(t: Tongue, sentence: str) -> Option<str> {
-    if t.other.is_empty() || !sentence.contains(" ") || !(sentence.ends_with(".") || sentence.ends_with("?") || sentence.ends_with("!")) { return .None }
+    if t.other.is_empty() || !sentence.contains(" ") || !is_sentence(sentence) { return .None }
     let (line, most, holds): (str, u64, Vec<str>) = ("", 0, [])
     t.other.for_each({ key, known =>
-        if key.contains("{}") && !key.contains("[") && key.len() > most && put_into(key, sentence) is .Some(found) { line = known.clone(); most = key.len(); holds = found.clone() }
+        if key.len() > most && key.contains("{}") && !key.contains("[") && is_sentence(key) && put_into(key, sentence) is .Some(found) { line = known.clone(); most = key.len(); holds = found.clone() }
     })
     if most == 0 { return .None }
-    for one in holds {
-        let two = line.split_once("{}") catch { NotFound => break }
-        line = "${two.before}${t.word(one)}${two.after}"
-    }
-    .Some(line)
+    let parts: Vec<str> = line.split("{}")
+    let out = parts[0].clone()
+    for i in 1..parts.len() { if i <= holds.len() { out.push(t.word(holds[i - 1])) }; out.push(parts[i]) }
+    .Some(out)
 }
+priv fn is_sentence(text: str) -> bool { text.ends_with(".") || text.ends_with("?") || text.ends_with("!") }
 /// What stands in place of each `{}`, if the sentence is this line.
 priv fn put_into(line: str, sentence: str) -> Option<Vec<str>> {
     let (parts, out): (Vec<str>, Vec<str>) = (line.split("{}"), [])
