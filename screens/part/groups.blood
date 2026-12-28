@@ -302,7 +302,11 @@ fn in_per_cent(v: web.View, ask: scope.Total, move all: Groups) -> Groups {
     let (name, field) = measure(ask)
     if ask.sum.is_none() && ask.figures is .Some(some) && some.any({ one => one.works is .Different | .Filled | .Yes }) { return all }
     if !(path(v, ask.kind, field) is .Some(f) && shown_as(f, "percent")) { return all }
-    for row in mut all.groups { if (row.lookup(name) ?? .Null).as_f64() is .Some(n) { row.insert(name.clone(), std.json.decode<std.json.Value>("{\"%\":${scaled(std.json.encode(n), 100.0)}}") ?? .Null) } }
+    // One where nothing is filled in is among them, or it would be a series of its own.
+    for row in mut all.groups {
+        let much = if (row.lookup(name) ?? .Null).as_f64() is .Some(n) { scaled(std.json.encode(n), 100.0) } else { "null" }
+        row.insert(name.clone(), std.json.decode<std.json.Value>("{\"%\":$much}") ?? .Null)
+    }
     all
 }
 fn answer_of(mut v: web.View, ask: scope.Total, mut age: web.Age) -> Option<Groups> {
@@ -461,6 +465,8 @@ fn gaps(by: web.Tongue, q: Question, groups: Groups, mut series: Vec<Series>) ->
         at = next
     }
     if span.is_empty() || span[span.len() - 1] < last { return false }
+    // Nothing was sold is none, and the average of nothing is not known.
+    let empty: std.json.Value = if q.ask.sum.is_none() && q.ask.figures is .Some(all) && all.any({ one => one.works is .Average | .Least | .Most }) { .Null } else { std.json.Value.from_f64(0.0) }
     for j in 0..series.len() {
         let has: Vec<str> = []
         for c in series[j].cells { if c.key.as_str() is .Some(day) { has.push(day.clone()) } }
@@ -470,7 +476,7 @@ fn gaps(by: web.Tongue, q: Question, groups: Groups, mut series: Vec<Series>) ->
             while i < has.len() && has[i] < word { i += 1 }
             if i < has.len() && has[i] == word { continue }
             let key = std.json.Value.Str { value: word.clone() }
-            series[j].cells.push(Cell { key: key.clone(), label: key_said(by, .None, q.ask.per, key), amount: std.json.Value.from_f64(0.0) })
+            series[j].cells.push(Cell { key: key.clone(), label: key_said(by, .None, q.ask.per, key), amount: empty.clone() })
         }
     }
     true
