@@ -112,6 +112,17 @@ test "a field goes from group to group, is folded and comes back, and stands onc
     assert grouped(s) == ": zone | Var de är: " && s.layout().encode().contains("\"more\":[\"owner\",\"customer\",\"city\",\"domain\"]")
 }
 
+test "a group goes to another block of today's page too, before the one that it was let go on" {
+    let s = sheet_of(std.json.decode<std.json.Value>("{\"tabs\":[{\"id\":\"h\",\"blocks\":[{\"id\":\"a\",\"type\":\"fields\",\"groups\":[{\"title\":\"One\",\"fields\":[\"x\"]},{\"title\":\"Two\",\"fields\":[\"y\"],\"folded\":true}]},{\"id\":\"b\",\"type\":\"fields\",\"groups\":[{\"title\":\"Three\",\"fields\":[\"z\"]}]},{\"id\":\"w\",\"type\":\"field\",\"field\":\"w\"}]}]}")?) ?? fail std.NotFound {}
+    s.moves_group("a 1", "b 0")
+    assert grouped(s) == "One: x | Two: y | Three: z | : w" && s.layout().encode().contains("\"id\":\"b\",\"type\":\"fields\",\"groups\":[{\"title\":\"Two\",\"fields\":[\"y\"],\"folded\":true},")
+    s.moves_group("b 1", "a 0")
+    assert grouped(s) == "Three: z | One: x | Two: y | : w"
+    s.moves_group("a 0", "w")
+    s.moves_group("a 0", "a 0")
+    assert grouped(s) == "Three: z | One: x | Two: y | : w"
+}
+
 test "a page that nobody has arranged is today's own, and its fields are written down when one of them moves" {
     let kinds: Vec<scope.Kind> = [scope.Kind { name: name.clone(), words: name.clone(), label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("city", "City", .Text), scope.Field { links: .Some("person"), ..scope.Field.plain("people", "People", .Links) }, scope.Field.plain("notes", "Notes", .Links)] } for name in ["company", "about", "task", "note", "file"]]
     let usual = usual_page(kinds[0], kinds)
@@ -241,7 +252,8 @@ test "Ctrl Z while something is arranged takes that back, and never what was sav
     assert p.focus == "gone" && p.shows("Deals is off the page.")
     let many = p.sent.len()
     p.hits("Mod+z")
-    assert !p.shows("is off the page") && in_order(p, ["People", "Deals", "Details"]) && p.sent.len() == many
+    // The line with that Undo is gone too, and the next one is heard from the bar.
+    assert !p.shows("is off the page") && in_order(p, ["People", "Deals", "Details"]) && p.sent.len() == many && p.focus == "arrange bar"
     p.press("Take City off the page")
     assert p.shows("City stands behind All fields now. Nothing is lost.")
     p.hits("Mod+z")
@@ -256,6 +268,10 @@ test "Escape is out of a text with what was written in it, and only then out of 
     let p = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"t\",\"type\":\"text\",\"body\":null}]}]}")
     begins_page(mut p)
     p.types("Text", "Ring first")
+    // The page goes before anybody has left the text.
+    p.falls()?
+    p.settles()
+    assert p.holds("Text") == "Ring first"
     p.keys("Text", "Escape")
     assert p.shows("Only you see it like this") && p.focus == "grip #t"
     p.hits("Escape")
