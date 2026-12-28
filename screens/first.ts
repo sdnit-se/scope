@@ -21,7 +21,7 @@ const question = (drawing: Drawing) => {
   return steps?.startsWith(',"steps":[{"do":"me",') ? steps : undefined
 }
 const first: Record<string, string> = {}, frames: Record<string, string> = {}
-const firstSigns = new Set('find filter columns list words new down note call date assign more mail files tasks'.split(' '))
+const firstSigns = new Set('find filter columns list words new down note call date assign more mail files tasks time'.split(' '))
 const home = '/' + entries[0]![1]
 for (const [, name] of entries) {
   if (name === '*' || name === 'parts') continue
