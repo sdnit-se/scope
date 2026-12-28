@@ -211,7 +211,9 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>) -> (bool, 
     }
     let places = goes(v, words, old)
     // A company can itself be called Shared inbox. Its record stands after the place.
-    let exact = [Offer { head: .Some(places.head.clone()), ..one.clone() } for one in places.all if one.rank == 0]
+    // What is done with the open one by that name comes before a place: Restore, for one that lies in the trash.
+    let is_deed = sections.any({ one => one.best() == 0 })
+    let exact = if is_deed { [] } else { [Offer { head: .Some(places.head.clone()), ..one.clone() } for one in places.all if one.rank == 0] }
     if !exact.is_empty() { places.all.retain({ one => one.rank != 0 }); let rest = std.mem.take(mut out); out = exact; out.append_move(rest) }
     let is_exact = !out.is_empty() && out[0].thing.is_none()
     sections.push(places)
@@ -242,6 +244,7 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>) -> Section {
     let (all, many): (Vec<(str, web.Words, part.Sign)>, u64) = (sides.clone(), sides.len())
     // What has no place at the side was found by its name before, and is so here.
     if !meant.trim().is_empty() {
+        all.push(("/trash", t"Trash", .Trash))
         for one in part.KINDS_BEFORE { if !sides.any({ it => it.0 == one.to }) { if v.kind(one.kind) is .Some(k) { all.push((one.to.clone(), web.Words { key: k.words.clone() }, part.sign_of(one.kind))) } } }
         for one in old { if one.now is .Goes(to) { if is_open_to(v, to) { all.push((to.clone(), one.was.clone(), if to.starts_with("/settings") { .Settings } else { .Link })) } } }
     }
@@ -272,6 +275,8 @@ fn is_open_to(v: web.View, to: str) -> bool {
 /// A command that there was and that has nothing here yet says so by its name, so that nobody is left to guess.
 fn not_yet(v: web.View, words: str, old: Vec<part.Before>) -> Section {
     let out = Section { head: t"Go to" }
+    // What is done with a record needs one.
+    if v.about.ids.is_empty() { for one in old { if one.now is .Does(_) { if fits_it(v, one.was, part.gone_to(words), [part.Called { name: one.was.key.clone() }, part.Called { name: one.sv.clone() }]) is .Some(rank) { out.all.push(Offer { waits: true, rank, about: v.tongue.says(t"Open a record first, or pick some in a list"), item: part.Item { words: one.was.clone(), act: web.nothing(), sign: .Warning } }) } } } }
     for one in old { if one.now is .Not(says) && out.all.len() < AS_MANY { if fits_it(v, one.was, part.gone_to(words), [part.Called { name: one.was.key.clone() }, part.Called { name: one.sv.clone() }]) is .Some(rank) { out.all.push(Offer { waits: true, rank, about: v.tongue.says(says), item: part.Item { words: one.was.clone(), act: web.nothing(), sign: .Warning } }) } } }
     out
 }

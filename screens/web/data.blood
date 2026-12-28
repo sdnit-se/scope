@@ -396,10 +396,10 @@ pub fn trash(kind: str, id: scope.Id) -> Write {
     let w = write(kind, id, [], false)
     Write { change: scope.Change { trash: .Some(true), set: .None, ..w.change }, shown: Pending { trash: true, ..w.shown } }
 }
-/// Out of the trash again.
-pub fn restore(kind: str, id: scope.Id) -> Write {
+/// Out of the trash again. `leaves` when it goes at once from a list of what lies there. Where it is open it stands until the answer has come.
+pub fn restore(kind: str, id: scope.Id, leaves: bool = false) -> Write {
     let w = write(kind, id, [], false)
-    Write { change: scope.Change { trash: .Some(false), set: .None, ..w.change }, shown: w.shown }
+    Write { change: scope.Change { trash: .Some(false), set: .None, ..w.change }, shown: Pending { trash: leaves, ..w.shown } }
 }
 /// Refused when this is not so any more.
 pub fn Write.only_if(move w: Write, field: str, was: std.json.Value) -> Write { Write { change: scope.Change { from: scope.Change.to(w.shown.kind, w.change.id ?? return w, [(field.clone(), was.clone())]).set, ..w.change }, shown: w.shown } }
@@ -454,6 +454,14 @@ pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
     }
     let steps = "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]"
     d.flights.push(Flight { id: call, steps, stays, says: std.json.encode(says), turn: d.turn })
+}
+/// These are gone for good, with their history. Nobody can take that back, so nothing offers to.
+pub fn Data.erases(mut d: Data, kind: str, ids: Vec<scope.Id>, says: Words) {
+    if ids.is_empty() { return }
+    d.does("erase", scope.Erase { id: ids[0], also: ids[1..].to_vec() }, says, true)
+    // They go from every list at once, and stand there again if the server refuses.
+    let call = d.flights[d.flights.len() - 1].id.clone()
+    for id in ids { d.pending.push(Pending { turn: d.turn, call: call.clone(), kind: kind.clone(), id: "$id", trash: true }) }
 }
 @derive(std.Json)
 struct Changes_ { changes: Vec<scope.Change> }
