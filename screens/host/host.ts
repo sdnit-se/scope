@@ -156,6 +156,14 @@ const away = (node: Node) => {
 }
 const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
 
+/** What comes into one that is open may make it larger than the room that it was given. */
+const grows = new ResizeObserver((all) => { for (const { target } of all) {
+  const it = target as HTMLElement, { height, top, right, bottom } = it.getBoundingClientRect()
+  // From the edge it has all of the window to be as wide as it wants.
+  if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
+  if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
+  else if (top < 4) { it.style.bottom = 'auto'; it.style.top = '4px' }
+} })
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
   const by = it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
@@ -171,16 +179,6 @@ const shows = (it: HTMLElement) => {
   if (under) it.style.top = `${Math.max(4, Math.min(by.bottom + 4, innerHeight - height - 4))}px`; else it.style.bottom = `${innerHeight - by.top + 4}px`
   grows.observe(it)
 }
-/** An answer that comes into it may make it larger than it was when it opened. Then it moves in from the edge of the window. */
-const grows = new ResizeObserver((all) => {
-  for (const { target } of all) {
-    const it = target as HTMLElement
-    if (!it.isConnected) { grows.unobserve(it); continue }
-    const { left, top, width, height } = it.getBoundingClientRect()
-    if (left + width > innerWidth - 4) it.style.left = `${Math.max(4, innerWidth - width - 4)}px`
-    if (top < 4 || top + height > innerHeight - 4) { it.style.bottom = 'auto'; it.style.top = `${Math.max(4, Math.min(top, innerHeight - height - 4))}px` }
-  }
-})
 
 // ── What it is asked to do ──
 

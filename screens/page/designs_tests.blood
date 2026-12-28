@@ -19,7 +19,7 @@ fn sent_last(t: web.Trial, what: str) -> str {
 test "a design shows how many letters follow it, and a letter in it begins with its sections under ids of their own" {
     let p = designs_page()
     assert p.shows("Winter") && p.shows("3 letters follow it")
-    p.press("Write a letter in Winter")
+    p.press("Write a letter")
     let made = sent_last(p, "\"make\":true")
     assert made.contains("\"kind\":\"draft\"") && made.contains("\"design\":\"$ONE_DESIGN\"") && made.contains("\"type\":\"heading\"") && !made.contains("\"id\":\"h\"")
     assert p.address().starts_with("/designer/")
@@ -123,4 +123,21 @@ test "a save that was answered while another page was open is known when somebod
     p.waits(500)
     let sent = sent_last(p, "\"from\"")
     assert sent.contains("\"sender\":\"Aspvik AB, Umeå\"") && sent.contains("\"sender\":\"Aspvik\"")
+}
+
+test "the designs that are used most come first" {
+    let p = designs_page()
+    p.becomes("design", "[{\"id\":\"$DRAFT\",\"name\":\"Autumn\",\"content\":$PAGE_OF_IT},{\"id\":\"$ONE_DESIGN\",\"name\":\"Winter\",\"content\":$PAGE_OF_IT}]")
+    let all = p.reads()
+    assert (all.find("Winter") ?? 0) < (all.find("Autumn") ?? 0) && all.contains("No letter follows it")
+}
+
+test "whoever may see designs and no letters has the designs, and is not offered to write one" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Any, ListAt, ListSaid>("*")] }
+    let kinds = "[{\"name\":\"design\",\"words\":\"Designs\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}]"
+    let p = web.trial(site, "/deal", [("design", "[{\"id\":\"$ONE_DESIGN\",\"name\":\"Winter\",\"content\":$PAGE_OF_IT}]")], kinds: kinds)
+    p.closed.push("total")
+    p.happens(web.Happened { what: "go", text: "/designs" })
+    p.settles()
+    assert p.shows("Winter") && !p.shows("Fetching") && !p.shows("Write a letter")
 }
