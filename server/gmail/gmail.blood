@@ -443,12 +443,20 @@ pub fn ended(connection: scope.Id) needs { scope.Records } fails { scope.Refusal
 @std.Json(deny_unknown_fields)
 pub struct Disconnect { pub connection: scope.Id }
 
-priv fn disconnect(ask: Disconnect) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    let own = held(scope.Records.by().member)?.any { one => one.id == ask.connection }
-    if !own { fail scope.Refusal.new(.Unknown, "You have no such connection.") }
+@derive(std.Json, scope.Ts)
+pub struct Finishing { @std.Json(omit_empty) pub finishing: Option<str> = .None }
+
+priv fn disconnect(ask: Disconnect) -> Finishing needs { scope.Records } fails { scope.Refusal } {
+    let own = held(scope.Records.by().member)?
+    let .Some(i) = own.find_index({ one => one.id == ask.connection }) else {
+        fail scope.Refusal.new(.Unknown, "You have no such connection.")
+    }
     scope.Records.acting("gmail-disconnected")?
+    if own[i].purpose == "sort" && scope.sorting.disconnecting(ask.connection)? {
+        return Finishing { finishing: .Some("Gmail will disconnect when the change already sent has finished.") }
+    }
     marks(sql"id = ${ask.connection}", "over_at", scope.moment())?
-    scope.Nothing {}
+    Finishing {}
 }
 
 /// Nobody inherits a colleague's mail.

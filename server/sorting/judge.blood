@@ -74,7 +74,8 @@ pub struct Label {
     pub asks: str = "",
 }
 
-/// `field` is `from`, `to` or `subject`. An address, a domain as `@example.com`, or a part of either.
+/// `from` and `to` (To and Cc) match a whole address, a domain and its subdomains, or the whole part before @.
+/// Only `subject` looks for part of the text.
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
 pub struct Rule { pub field: str, pub contains: str }
@@ -225,20 +226,23 @@ pub fn fits(label: Label, mail: Envelope) -> bool {
     label.rules.any { rule =>
         let text = rule.contains.trim().lower()
         !text.is_empty() && match rule.field {
-            "from" => is_from(mail.from.address, text) || !text.contains("@") && mail.from.name.lower().contains(text),
-            "to" => mail.recipients.any({ one => is_from(one, text) }),
+            "from" => address_matches(mail.from.address, text),
+            "to" => mail.recipients.any({ one => address_matches(one, text) }),
             _ => mail.subject.lower().contains(text),
         }
     }
 }
 
-/// `@example.com` is the domain with all below it, a whole address is itself, and anything else is a part of one.
-priv fn is_from(address: str, text: str) -> bool {
-    if text.starts_with("@") {
-        let host = address.split("@")[address.split("@").len() - 1].clone()
-        return !address.is_empty() && (host == text[1..] || host.ends_with(".${text[1..]}"))
+/// Keep both spellings of a domain and the trailing @ people use for a local part.
+priv fn address_matches(address: str, text: str) -> bool {
+    let parts = address.lower().split("@")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return false }
+    if text.starts_with("@") || !text.contains("@") && text.contains(".") {
+        let domain = text.strip_prefix("@") ?? text
+        return !domain.is_empty() && (parts[1] == domain || parts[1].ends_with(".$domain"))
     }
-    if text.contains("@") && text.split("@")[1].contains(".") { address == text } else { address.contains(text) }
+    if text.ends_with("@") { return parts[0] == text[..text.len() - 1] }
+    if text.contains("@") { address.lower() == text } else { parts[0] == text }
 }
 
 // ── Reading the head ──
