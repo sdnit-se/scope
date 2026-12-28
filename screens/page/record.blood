@@ -103,7 +103,7 @@ pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     let .Some(id) = (try scope.Id.parse(open)).ok() else { return }
     // Another record begins with nothing of the one before: what is confidential there, or lies on its notes, is never seen here.
     if s.of != "$kind $open" { s = Open { of: "$kind $open", many: FIRST, short: Short { is_on: s.short.is_on } } }
-    d.find(mut s.whole, scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
+    d.find(mut s.whole, scope.Find { kind: kind.clone(), limit: .Some(1), faces: .Some(true), fits: .Some(web.is("id", id)) })
     if s.whole.at(open).is_none() && s.whole.state() is .Here { d.find(mut s.gone, scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)), trashed: true }) }
     d.asks(mut s.told, "timeline", scope.activity.Timeline { record: id })
     s.short.asks(kind, id, mut d)
@@ -146,7 +146,7 @@ pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     let all = sides_of(k, d.kinds)
     if std.text.join([one.name.clone() for one in all], " ") != std.text.join([one.name.clone() for one in s.sides], " ") { s.sides = all }
     // As many as the server gives at once, since their number stands above them.
-    for side in mut s.sides { d.find(mut side.rows, scope.Find { kind: side.kind.clone(), fields: .Some(side.fields.clone()), order: .Some([side.order.clone()]), limit: .Some(2_000), fits: .Some(web.is(side.field, id)) }) }
+    for side in mut s.sides { d.find(mut side.rows, scope.Find { kind: side.kind.clone(), faces: .Some(true), fields: .Some(side.fields.clone()), order: .Some([side.order.clone()]), limit: .Some(2_000), fits: .Some(web.is(side.field, id)) }) }
 }
 fn is_text(field: str, value: str) -> scope.Where { scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: value.clone() }) } }
 
@@ -673,9 +673,9 @@ fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, cha
         // The first has one place, whichever it is, so that what somebody writes there stays when another one becomes the first.
         // Its box is its own, or the second of two quick presses would do the next one too.
         v.el("div", NEXT_STEP, [.Key(if i == 0 { "next" } else { "${it.id}" })]) { v =>
-            if may { v.leaf("button", TICK_BOX, [.Key("done ${it.id}"), .Attr("type", "button"), .Label(t"Done"), .Attr("title", v.tongue.says(t"Done")), .Name(box_of(it.id)), .Press(one(.Tick { id: it.id, done: true }).and(web.focus(s.next_place(i, true))))]) } else { part.sign(mut v, .Date) }
+            if may { v.leaf("button", TICK_BOX, [.Key("done ${it.id}"), .Attr("type", "button"), .Label(t"Done"), .Aria("describedby", "step-${it.id}"), .Attr("title", v.tongue.says(t"Done")), .Name(box_of(it.id)), .Press(one(.Tick { id: it.id, done: true }).and(web.focus(s.next_place(i, true))))]) } else { part.sign(mut v, .Date) }
             v.el("div", NEXT_WORDS, []) { v =>
-                v.el("a", part.STRONG, [.To(part.address_of("task", "${it.id}"))]) { v => if web.or_empty(it.title).is_empty() { v.say(t"Without a name") } else { v.text(web.or_empty(it.title)) } }
+                v.el("a", part.STRONG, [.Attr("id", "step-${it.id}"), .To(part.address_of("task", "${it.id}"))]) { v => if web.or_empty(it.title).is_empty() { v.say(t"Without a name") } else { v.text(web.or_empty(it.title)) } }
                 if web.moment(web.or_empty(it.due)) is .Some(when) { let (day, _) = v.tongue.clock(when); v.el("span", DUE, [.IsIf("late", day < v.tongue.today())]) { v => v.say(t"$day") } }
                 if it.owner is .Some(who) && v.me.member != .Some(who.id) { part.colleague(mut v, who, named: false) }
             }

@@ -369,6 +369,25 @@ test "a release keeps the words a colleague had already written in a log, before
     }
 }
 
+test "how a note begins that is only called a note is told to whoever asks for it, and nothing is written" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (plain, own) = (new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("note", plain, [to("heading", "Anteckning"), to("body", "The harbor is not connected")]), Change.make("note", own, [to("heading", "The boats"), to("body", "Three of them")]),
+            ]))?
+            let asks = "\"fields\":[\"title\"],\"order\":[\"title\"]"
+            let with = tried(sven, "find", asking("note", "{$asks,\"faces\":true}"))?
+            assert at(with, "rows.*.title") == "Anteckning|The boats" && at(with, "rows.*.begins") == "The harbor is not connected|null"
+            assert !std.json.encode(tried(sven, "find", asking("note", "{$asks}"))?).contains("begins")
+            let hit = tried(sven, "search", Search { words: "harbor", faces: .Some(true) })?
+            assert at(hit, "hits.0.name") == "Anteckning" && at(hit, "hits.0.begins") == "The harbor is not connected"
+            assert !std.json.encode(tried(sven, "search", Search { words: "harbor" })?).contains("begins")
+        }
+    }
+}
+
 test "clearing an imported activity type keeps the note in search and last in touch, and undo restores its type" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
