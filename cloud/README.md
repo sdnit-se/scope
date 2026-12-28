@@ -36,7 +36,7 @@ An account with the paid plan (5 dollars a month for all companies in it) and R2
 | Is all well? | `./deploy NAME look` says so, and ends with 1 when somebody should see to something. A timer on another machine can ask it. |
 
 The copy of each night is made at one moment, for which whoever writes waits a second or so. Every copy stays for a week, then one a week for a month. Once a week one is put back into an empty object by itself, and `copy.tried` says when.
-At Amazon each of them lies for a month, sealed, and the files with them. The key that is kept here can only add to it, so nobody who breaks in here can read or spoil it. A file that was erased leaves the copies here after 31 days and those at Amazon within 37.
+At Amazon each of them lies for a month, sealed, and the files with them. The key that is kept here can only add to it, so nobody who breaks in here can read or spoil it. A file that was erased leaves the copies here after 31 days and those at Amazon within 37. The key to somebody's Gmail that was erased when they disconnected or left lies sealed in them for as long.
 A company that leaves Cloudflare takes along what lies in `NAME-copies`: a server of one's own reads it as its own folder of copies. What was fetched from Amazon it does not read, since the files are sealed there too, and only `./deploy NAME bring` opens them.
 
 ## What Traefik did, and who does it now
