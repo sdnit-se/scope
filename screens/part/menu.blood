@@ -10,6 +10,8 @@ pub struct Item {
     pub words: web.Words, pub act: web.Act,
     /// What becomes of it, where there is room to say so.
     pub says: Option<web.Words> = .None,
+    /// A short explanation below the menu, for example how its file is written.
+    pub foot: Option<web.Words> = .None,
     pub sign: Sign = .None, pub sign_last: bool = false, pub key: str = "", pub bad: bool = false, pub on: bool = false,
     /// Whom or what it leads to, which is drawn before it, and something small at its end.
     pub to: Option<web.Link> = .None, pub more: str = "",
@@ -27,6 +29,8 @@ pub struct Item {
     pub lines: Vec<Item> = [],
     /// What it is called among those that are put in order by dragging, and what comes of that.
     pub rides: str = "", pub drop: web.Act = web.Act {},
+    /// It opens what the computer has, to pick files for what `.Files` stands around it.
+    pub chooses: bool = false,
 }
 
 @derive(Copy, Eq)
@@ -158,6 +162,7 @@ fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot:
     if v.open == what { popup(mut v, label, "menu", web.shuts()) { v =>
         items_of(mut v, [Item { act: one.does(what), ..one.clone() } for one in items], web.shuts(), list)
         if foot is .Some(words) { v.el("p", MENU_FOOT, []) { v => v.say(words) } }
+        for item in items { if item.foot is .Some(words) { v.el("p", MENU_FOOT, []) { v => v.say(words) } } }
     } }
     for one in items { bodied(mut v, what, one) }
 }
@@ -178,7 +183,7 @@ fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act, list: str = "") {
         if one.apart { v.el("div", APART, [.Role("separator")]) { v => v.leaf("div", APART_LINE, []) } }
         if !one.out.is_empty() { v.el("a", ITEM, [.To(one.out.clone()), if one.out.starts_with("/file/") { .Attr("download", "") } else { .None }, .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == first { .First } else { .None }, .Enter(at.set(i))]) { v => inside(mut v, one) } } else { v.el("button", ITEM, [
             .Attr("type", "button"), .Role(match one.marks { .None => "menuitem", .One => "menuitemradio", .Any => "menuitemcheckbox" }), if one.marks == .None { .None } else { .Aria("checked", "${one.on}") }, .Name("item $i"), .Attr("tabindex", "-1"),
-            if i == first { .First } else { .None }, .IsIf("bad", one.bad), .IsIf("on", one.on), .Enter(at.set(i)), .Press(if one.marks == .Any { one.act.clone() } else { shuts.clone().and(one.act.clone()) }),
+            if i == first { .First } else { .None }, .IsIf("bad", one.bad), .IsIf("on", one.on), .Enter(at.set(i)), if one.chooses { .Chooses } else { .None }, .Press(if one.marks == .Any { one.act.clone() } else { shuts.clone().and(one.act.clone()) }),
             if one.drop.is_nothing() { .None } else { .Rides { list: list.clone(), key: one.rides.clone() } }, if one.drop.is_nothing() { .None } else { web.drags(list: list.clone(), key: one.rides.clone(), called: v.tongue.says(one.words), drop: one.drop.clone()) },
         ]) { v => inside(mut v, one) } }
     } }
@@ -193,7 +198,7 @@ fn inside(mut v: web.View, one: Item) {
 }
 /// The picture of whom or what a link leads to, before its name.
 pub fn face(mut v: web.View, kind: str, to: web.Link, mark: Option<web.Link> = .None, large: bool = false) {
-    v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => match kind { "member" => colleague(mut v, to, named: false, large: large), "person" => contact(mut v, web.or_empty(to.name), named: false, large: large, picture: mark.clone()), "company" => logo(mut v, web.or_empty(to.name), mark, large), _ => () } }
+    v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => match kind { "member" => colleague(mut v, to, named: false, large: large, picture: mark.clone()), "person" => contact(mut v, web.or_empty(to.name), named: false, large: large, picture: mark.clone()), "company" => logo(mut v, web.or_empty(to.name), mark, large), _ => () } }
 }
 /// Some things that are chosen, each with what takes it away, and what is done with rows that are picked.
 pub const CHIP: web.Look = web.look("chip", [.Row(.None), .Holds, .Round(.Corner), .Back(.Chosen), .Keep])

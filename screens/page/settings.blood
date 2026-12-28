@@ -50,6 +50,11 @@ fn set_you(mut v: web.View, s: Settings, at: SettingsAt) {
         if s.me.len() == 0 { part.stands(mut v, s.me.state(), 0, t"Your profile cannot be shown."); return }
         let r = s.me.row(0).to_owned()
         part.settings_group(mut v, t"What colleagues see", .None) { v =>
+            // Whoever may put no files here has the letters of their name.
+            if v.kind("file") is .Some(files) && files.may.contains("make") && v.me.member is .Some(me) { part.setting(mut v, "picture", t"Picture", .None, at.at == "picture") { v =>
+                let to = web.Link { id: me, name: .Some(text_in(r, "name")) }
+                part.picture(mut v, me, r.field("picture") != "null") { v => part.face(mut v, "member", to, (try std.json.decode<web.Link>(r.field("picture"))).ok(), true) }
+            } }
             for name in ["given", "family", "title"] { set_own(mut v, r, name, .None, at) }
             if part.field_of(v, "member", "email") is .Some(f) { part.setting(mut v, "email", web.Words { key: f.words.clone() }, .Some(t"You sign in with it"), at.at == "email") { v => v.text(part.said(v.tongue, f, r.field("email"))) } }
         }
@@ -91,10 +96,11 @@ struct Filled {
     /// Nothing but the secret is asked for.
     alone: bool = false,
 }
+const OUR_LOGO: web.Look = web.look("our-logo", [.Square(.LogoLarge), .Keep, .Is("drawn", [.Fits, .Round(.Corner)])])
 fn set_company(mut v: web.View, s: Settings, at: SettingsAt) {
     part.settings_page(mut v, "/settings/company", t"About the company") { v =>
         set_filled(mut v, s, at, t"The company", .None, [
-            Filled { name: "company", words: t"Name" }, Filled { name: "zone", words: t"Time zone", why: .Some(t"Decides when a night begins, such as Europe/Stockholm") }, Filled { name: "country", words: t"Country", why: .Some(t"Two letters, such as SE. A phone number without a country is one of its own") },
+            Filled { name: "logo", words: t"Logo", why: .Some(t"It stands in the menu, and where one signs in") }, Filled { name: "company", words: t"Name" }, Filled { name: "zone", words: t"Time zone", why: .Some(t"Decides when a night begins, such as Europe/Stockholm") }, Filled { name: "country", words: t"Country", why: .Some(t"Two letters, such as SE. A phone number without a country is one of its own") },
             Filled { name: "privacy", words: t"Privacy policy", why: .Some(t"The page that says how the company treats what it knows about people. It is linked where one signs in") },
         ])
         set_filled(mut v, s, at, t"Recruitment", .None, [Filled { name: "recruitment.months", words: t"Months that a closed application is kept", why: .Some(t"From 1 to 120, once somebody who knows the law has said so. Without it nothing is erased") }])
@@ -135,11 +141,11 @@ fn of_kleer() -> Vec<Filled> {
             Filled { name: "kleer.member", words: t"Who gets those tasks", why: .Some(t"Where the company has no owner") }, Filled { name: "kleer.ended", words: t"Task when an assignment may have ended", why: .Some(t"Its title, and the text below it") }, Filled { name: "kleer.newcomer", words: t"Task about a new customer", why: .Some(t"Its title, and the text below it") },
         ]
 }
-/// Those that have a page of their own: who comes in, the logo, the names in the bookkeeping, and mail to many.
-const ELSEWHERE: Vec<str> = ["signin.second", "google.client", "screens.for", "screens.sends", "logo", "kleer.names", "mailings"]
+/// Those that have a page of their own: who comes in, the names in the bookkeeping, and mail to many.
+const ELSEWHERE: Vec<str> = ["signin.second", "google.client", "screens.for", "screens.sends", "kleer.names", "mailings"]
 /// One that a company or a newer server has, and this page does not know.
 fn Settings.unnamed(s: Settings) -> Vec<str> {
-    let source = "company zone country privacy recruitment.months mail mail.from mail.senders mail.pause mail.set reports.word reports.queue reports.key mailings.tests mailings.domains measuring.key resend resend.domain delivery.key gmail.client gmail.topic sorting kleer kleer.sets_customer kleer.makes_tasks kleer.member kleer.ended kleer.newcomer"
+    let source = "logo company zone country privacy recruitment.months mail mail.from mail.senders mail.pause mail.set reports.word reports.queue reports.key mailings.tests mailings.domains measuring.key resend resend.domain delivery.key gmail.client gmail.topic sorting kleer kleer.sets_customer kleer.makes_tasks kleer.member kleer.ended kleer.newcomer"
     let (known, out): (Vec<str>, Vec<str>) = (source.split(" "), [])
     for i in 0..s.filled.len() {
         let name = text_in(s.filled.row(i), "name")
@@ -195,7 +201,7 @@ fn set_filled(mut v: web.View, s: Settings, at: SettingsAt, name: web.Words, why
             part.setting(mut v, one.name, one.words, says, at.at == one.name) { v =>
                 let holds: scope.Holds = (try std.json.decode<scope.Holds>(r.field("type"))).ok() ?? .Text
                 let field = scope.Field { links: if holds is .Link { .Some("member") } else { .None }, ..scope.Field.plain("value", one.words.key, holds) }
-                if !one.alone { part.value(mut v, "setting", field, s.named(r, holds)) }
+                if one.name == "logo" { if (try scope.Id.parse(r.id)).ok() is .Some(of) { part.picture(mut v, of, r.field("value") != "null") { v => part.our_logo(mut v, OUR_LOGO) } } } else if !one.alone { part.value(mut v, "setting", field, s.named(r, holds)) }
                 if one.secret is .Some(it) { part.setting_more(mut v, it) { v =>
                     part.value(mut v, "setting", scope.Field.plain("secret", it.key, .Secret), r)
                     if r.field("secret") == "true" { part.surely(mut v, "take ${r.id}", t"Take ${v.tongue.says(one.words)} away", t"The secret goes for good, and what it opens stands still until there is a new one.", web.writes("setting", r.id, "secret", "", v.tongue.says(t"The secret is taken away.")).with_value("null", "null"), true) }
