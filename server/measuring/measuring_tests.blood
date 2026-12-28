@@ -383,11 +383,17 @@ test "what a mailbox said last is what holds, under whichever spelling it was sa
             let list = the_only("list")?
             let page = page_in(mail_for(wire)?)
             let clicked = sql"SELECT 1 FROM measured_all WHERE address = $old AND clicks IS NOT NULL"
-            // As it was written before a no was carried along to the other spelling.
+            // As it was left before a no reached the other spelling: what had begun there went on.
+            let copy = uuid(Db.ask(sql"SELECT r.uid FROM measured_all m JOIN record r ON r.id = m.mailed WHERE m.address = $old")?)?
             for about in ["newsletters", "measuring", "personal"] { as_it_stood(now, about, "no", "2026-04-01T10:00:00Z")? }
+            assert count(sql"SELECT 1 FROM measured_all WHERE address = $old")? == "0"
+            let _ = as_scope([Change.make("measured", new_id(), [to("mailed", copy), to("address", old)])])?
             assert followed_link(leads_to(page, "/marketing/e/c/"))?.starts_with("302") && count(clicked)? == "0"
             assert !at_way_out("GET", "former")?.contains("Sluta mäta")
             assert !at_way_out("GET", "former", "", "", "personal")?.contains("Sluta mäta")
+            // A yes on either has it counted again.
+            as_it_stood(old, "measuring", "yes", "2026-04-01T12:00:00Z")?
+            assert followed_link(leads_to(page, "/marketing/e/c/"))?.starts_with("302") && count(clicked)? == "1"
             // And whoever changes their mind does so for the mailbox, whichever way round: on the old record, and then on the new.
             for (where_, other, day) in [(old, now, "02"), (now, old, "04")] {
                 for (said, at_) in [("yes", "2026-04-${day}T10:00:00Z"), ("no", "2026-04-${day}T11:00:00Z"), ("yes", "2026-04-${day}T12:00:00Z")] {
@@ -403,9 +409,8 @@ test "what a mailbox said last is what holds, under whichever spelling it was sa
                         assert count(sql"SELECT 1 FROM measured_all")? != before
                     }
                 }
-                // What they got before is counted again as well, until a no on that record itself has it forgotten.
-                if day == "02" { assert followed_link(leads_to(page, "/marketing/e/c/"))?.starts_with("302") }
-                assert count(clicked)? == (if day == "02" { "1" } else { "0" })
+                // What was counted before went with the no, on whichever record that was.
+                assert count(clicked)? == "0"
             }
             // The page takes a yes from whoever had said no since under the other spelling.
             as_it_stood(now, "personal", "no", "2026-04-05T10:00:00Z")?
