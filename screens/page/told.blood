@@ -215,9 +215,11 @@ fn met(mut v: web.View, s: Open, w: Way, n: Note, sort: str) {
     if with.is_empty() && !asks { return }
     let says = if with.is_empty() { t"With nobody named" } else { t"With ${std.text.join([web.or_empty(one.name) for one in with], ", ")}" }
     let may = v.kind("about") is .Some(k) && k.may.contains("make") && v.kind("note") is .Some(it) && it.may.contains("change")
-    // At a company all who work there can have been in it. Whoever was, and has left, stands there too.
-    let all = with.clone()
-    for one in whom_with(s, w, web.Record { id: w.id.clone(), raw: "{}" }, "", "").all { if !all.any({ it => it.id == one.id }) { all.push(one.clone()) } }
+    // At a company all who work there can have been in it, and on a deal its contact. They stand by name, since a press changes who was last in touch and nobody may move under the finger.
+    let all = if s.whole.at(w.id) is .Some(it) { whom_with(s, w, it, "", "").all } else { [] }
+    all.sort_by { a, b => web.or_empty(a.name).cmp(web.or_empty(b.name)) }
+    // Whoever was in it, and has left, stands there too.
+    for one in with { if !all.any({ it => it.id == one.id }) { all.push(one.clone()) } }
     if !may || all.is_empty() { v.el("span", part.QUIET, []) { v => v.say(says) }; return }
     v.el("div", part.AROUND, [.Key("met")]) { v =>
         let (what, words) = ("met ${n.id}", t"With whom")
