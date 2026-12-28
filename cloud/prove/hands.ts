@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { Database } from "bun:sqlite"
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createHmac } from "node:crypto"
 import { tmpdir } from "node:os"
 import { laid } from "../config.ts"
 import { asks_by_hand, hands } from "../hands.ts"
-import { started } from "../local.ts"
+import { database_with, started } from "../local.ts"
 
 const here = import.meta.dir, dir = mkdtempSync(`${tmpdir()}/hands-`), port = 20_000 + Math.floor(Math.random() * 9_000), at = `http://127.0.0.1:${port}`, WORD = "a word"
 let failed = 0, said = ""
@@ -49,5 +50,8 @@ try {
   is("other bytes than those that were signed are not kept", (await asks_by_hand(`${sheet}`, WORD)).status === 404)
   await asks_by_hand(`${sheet}`, WORD, { method: "PUT", body: "a page" })
   is("and those that were are", (await (await asks_by_hand(`${sheet}`, WORD)).text()) === "a page")
-} finally { await it.ends(); rmSync(dir, { recursive: true, force: true }) }
+  await fetch(`${at}/healthz`); await it.ends()
+  const lie = (readdirSync(`${dir}/kept`, { recursive: true }) as string[]).filter((one) => /[0-9a-f]{64}\.sqlite$/.test(one)), company = database_with("heard", `${dir}/kept`)?.at
+  is("the company's database is told from that of the object that remembers", lie.length > 1 && company && new Database(company).query("SELECT count(*) AS n FROM part").get() && !database_with("nowhere", `${dir}/kept`), lie)
+} finally { await it.ends().catch(() => {}); rmSync(dir, { recursive: true, force: true }) }
 if (failed) { console.log(said.slice(-2_000)); process.exit(1) }

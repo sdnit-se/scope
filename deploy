@@ -274,6 +274,7 @@ const answers = async (revision: string, seconds: number) => {
 }
 
 const signed = (what: string) => createHmac("sha256", company.secrets.SCOPE_SECRET!).update(`scope: ${what}`).digest("hex")
+class Refused extends Error {}
 /** What only whoever put the company there may ask, and in R2 what lies at `/hands/COPIES/KEY`. */
 const at_hands = async (path: string, ask: Parameters<typeof asks_by_hand>[2] = {}, at = at_home()): Promise<Response> => {
   // It is asked at one place, and never where that leads to.
@@ -281,11 +282,12 @@ const at_hands = async (path: string, ask: Parameters<typeof asks_by_hand>[2] = 
   // For half a minute some of those who ask are still met by the version before, which knows of another object, and one from before all this gives a page.
   const said = got.ok ? "" : await got.text()
   if (said === "elsewhere" || got.headers.get("content-type")?.startsWith("text/html")) { await Bun.sleep(2_000); return at_hands(path, ask, at) }
+  if (got.status === 403) throw new Refused(`403 ${said}. ${name}'s door may be of a version from before 29 December 2026: cloud/README.md says what to do then, under SCOPE_DOOR_BEFORE`)
   if (said || !got.ok) throw new Error(`${got.status} ${said}`)
   return got
 }
 /** Has something done at the company. */
-const by_hand = async (words: string[], { at, ...more }: { comes?: string; object?: string; at?: string } = {}) => (await at_hands("", { method: "POST", body: JSON.stringify({ words, ...more }) }, at).catch((e) => { throw new Error(`${words[0]}: ${e.message}`) })).text()
+const by_hand = async (words: string[], { at, ...more }: { comes?: string; object?: string; at?: string } = {}) => (await at_hands("", { method: "POST", body: JSON.stringify({ words, ...more }) }, at).catch((e) => { throw new (e instanceof Refused ? Refused : Error)(`${words[0]}: ${e.message}`) })).text()
 const listed = async (bucket: "FILES" | "COPIES") => (await (await at_hands(`/${bucket}`)).json()) as { key: string; size: number }[]
 const megabytes = (all: { size: number }[]) => `${(all.reduce((sum, one) => sum + one.size, 0) / 1e6).toFixed(1)} MB`
 /** Those that are whole, the newest first. */
@@ -472,7 +474,7 @@ if (what === "bring") {
   // The same program takes the file as its own on this machine, brings it to this release, seals it with the word that the company has there, and makes a copy
   // of it as it does each night. It is held still, so nothing that is due leaves from here. SCOPE_OUTSIDE stays empty, since a program that is told `nowhere` takes a file
   // that was sealed with another word than it was given, and what was sealed would be lost.
-  const { started } = await import("./cloud/local.ts"), said: string[] = []
+  const { started, database_with } = await import("./cloud/local.ts"), said: string[] = []
   rmSync(one, { recursive: true, force: true }); mkdirSync(`${one}/front`, { recursive: true }); writeFileSync(`${one}/front/index.html`, "")
   // Its own address is this machine's, or its door would send whoever comes by to the real one.
   laid(one, { name, address: "http://127.0.0.1", object: "company", held: true, vars: { SCOPE_OUTSIDE: "" } }, revision, `${one}/front`, modules)
@@ -481,11 +483,11 @@ if (what === "bring") {
   try {
     // An object has no file before something has been written in it.
     await by_hand(["settle"], { at: here.address }); await here.ends()
-    const [lies] = files_in(`${one}/kept`).filter((one) => /\/do\/.*[0-9a-f]{64}\.sqlite$/.test(one))
+    const lies = database_with("record", `${one}/kept`)?.at
     if (!lies) throw new Error("The object on this machine has no database to put the file into.")
-    for (const end of ["", "-wal", "-shm"]) rmSync(`${one}/kept${lies}${end}`, { force: true })
+    for (const end of ["", "-wal", "-shm"]) rmSync(`${lies}${end}`, { force: true })
     const { Database } = await import("bun:sqlite"), it = new Database(file, { readonly: true })
-    it.run("VACUUM INTO ?", [`${one}/kept${lies}`])
+    it.run("VACUUM INTO ?", [lies])
     // The release adds something of its own, and nothing may be missing.
     const had = (it.query("SELECT name FROM sqlite_schema WHERE type = 'table' AND (name LIKE '%\\_all' ESCAPE '\\' OR name IN ('act', 'record', 'change'))").all() as { name: string }[]).map(({ name }) => [name, (it.query(`SELECT count(*) AS n FROM "${name}"`).get() as { n: number }).n] as const); it.close()
     // Here the program brings it to this release, seals it anew where it has to, and refuses a wrong word.
@@ -507,7 +509,7 @@ if (what === "out") {
   const [file, folder] = words, one = `${shelf}/out`, start = performance.now()
   if (!file || existsSync(file)) stop("Say which file it is to go into, one that is not there yet.")
   // A copy is of one moment. It is put back into an object on this machine, whose database is the file.
-  const { started } = await import("./cloud/local.ts"), said: string[] = [], copy = await by_hand(["copy", "here"])
+  const { started, database_with } = await import("./cloud/local.ts"), said: string[] = [], copy = await by_hand(["copy", "here"])
   rmSync(one, { recursive: true, force: true }); mkdirSync(`${one}/front`, { recursive: true }); writeFileSync(`${one}/front/index.html`, "")
   laid(one, { name, address: "http://127.0.0.1", object: "company", held: true, vars: { SCOPE_OUTSIDE: "nowhere" } }, revision, `${one}/front`, modules)
   const here = await started(one, { keeps: `${one}/kept`, secrets: { ...company.secrets, GATE: "" }, says: (line) => said.push(line) })
@@ -518,8 +520,7 @@ if (what === "out") {
       ...files.map(({ key }) => async () => { mkdirSync(`${folder}/${key.slice(0, key.lastIndexOf("/"))}`, { recursive: true }); writeFileSync(`${folder}/${key}`, new Uint8Array(await (await at_hands(`/FILES/${key}`)).arrayBuffer())) })]
     await Promise.all(Array.from({ length: 12 }, async () => { for (let one; (one = fetches.pop()); ) await one() }))
     await by_hand(["put-back", copy], { object: "out", at: here.address }); await here.ends()
-    const { Database } = await import("bun:sqlite"), rows = (at: string) => { const it = new Database(at, { readonly: true }); try { return (it.query("SELECT count(*) AS n FROM record").get() as { n: number }).n } catch { return 0 } finally { it.close() } }
-    const [lies] = files_in(`${one}/kept`).filter((one) => /\/do\/.*[0-9a-f]{64}\.sqlite$/.test(one)).map((at) => ({ at: `${one}/kept${at}`, n: rows(`${one}/kept${at}`) })).sort((a, b) => b.n - a.n)
+    const { Database } = await import("bun:sqlite"), lies = database_with("record", `${one}/kept`)
     if (!lies?.n) throw new Error("There are no records in what came.")
     const it = new Database(lies.at, { readonly: true }); it.run("VACUUM INTO ?", [file]); it.close()
     say(`The company as it was a moment ago is in ${file}, with ${files.length} more parts of files, after ${Math.round((performance.now() - start) / 1000)} s`)
@@ -528,7 +529,7 @@ if (what === "out") {
 }
 if (what === "restore" || what === "undo") {
   // Whoever was erased since then is erased again, and whoever was shut out stays out. Letters that waited then may have gone since, so the program holds them until somebody has looked, and everybody signs in anew.
-  const now = await by_hand(["erased"]).catch((e) => { say(`Who has been erased since, who has left and which keys have ended cannot be said, so look at that yourself: ${e.message}`); return "" }), gone = `${company.shut ?? ""}\n${now}`, start = performance.now()
+  const now = await by_hand(["erased"]).catch((e) => { if (e instanceof Refused) stop(`Nothing has been moved. ${e.message}`); say(`Who has been erased since, who has left and which keys have ended cannot be said, so look at that yourself: ${e.message}`); return "" }), gone = `${company.shut ?? ""}\n${now}`, start = performance.now()
   if (what === "undo") {
     const when = words[0] ?? stop("Say to which moment, such as 2026-12-25T10:00:00Z.")
     await goes(true); await Bun.sleep(5_000)
