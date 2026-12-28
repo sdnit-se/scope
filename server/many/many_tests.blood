@@ -695,3 +695,88 @@ test "choosing a main e-mail address keeps all the others, even when the choice 
         }
     }
 }
+
+test "one press takes a whole address, a name or the text with its title, never pieces of two" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (a, b, ada, per, first, last) = (new_id(), new_id(), new_id(), new_id(), new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("company", a, [to("city", "Lund"), to("region", "Skåne")]),
+                Change.make("company", b, [to("street", "Kajen 4"), to("postcode", "111 22"), to("city", "Visby")]),
+                Change.make("person", ada, [to("given", "Ada"), to("family", "Lind")]),
+                Change.make("person", per, [to("given", "Per")]),
+                Change.make("note", first, [to("body", "First")]),
+                Change.make("note", last, [to("heading", "Last"), to("body", "Second"), to("blocks", "Kept")]),
+            ]))?
+            let ask = scope.many.Merge { kind: "company", into: a, from: [b], take: [scope.many.Source { field: "street", record: b }] }
+            let mixed = ask.clone()
+            mixed.take.push(scope.many.Source { field: "city", record: a })
+            assert (try tried(sven, "merge", mixed)) is .Err(_)
+            let _ = tried(sven, "merge", ask)?
+            assert Db.ask(sql"SELECT street || postcode || city FROM company WHERE id = $a AND region IS NULL")? == "Kajen 4111 22Visby"
+            let _ = tried(sven, "merge", scope.many.Merge { kind: "person", into: ada, from: [per],
+                take: [scope.many.Source { field: "given", record: per }] })?
+            assert Db.ask(sql"SELECT given FROM person WHERE id = $ada AND family IS NULL")? == "Per"
+            let notes = scope.many.Merge { kind: "note", into: first, from: [last] }
+            let call = at(called(sven, "merge", notes)?, "id")
+            assert Db.ask(sql"SELECT body FROM note JOIN note_text USING (id) WHERE id = $first AND heading IS NULL")? == "First"
+            let _ = tried(sven, "undo", Undo { call: uuid(call)? })?
+            let _ = tried(sven, "merge", scope.many.Merge { take: [scope.many.Source { field: "heading", record: last }], ..notes })?
+            assert Db.ask(sql"SELECT heading || body || blocks FROM note JOIN note_text USING (id) WHERE id = $first")? == "LastSecondKept"
+        }
+    }
+}
+
+test "merging tasks keeps the original time of completion or the absence of one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (a, b) = (new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("task", a, [to("title", "Call"), to("state", "todo")]),
+                Change.make("task", b, [to("title", "Called"), to("state", "done")]),
+            ]))?
+            let then = moment_after(Db.now(), "-1 month")
+            let _ = Db.ask(sql"UPDATE task_all SET finished_at = $then WHERE id = $b")?
+            let ask = scope.many.Merge { kind: "task", into: a, from: [b] }
+            let call = at(called(sven, "merge", ask)?, "id")
+            assert Db.ask(sql"SELECT state FROM task WHERE id = $a AND finished_at IS NULL")? == "todo"
+            let _ = tried(sven, "undo", Undo { call: uuid(call)? })?
+            let done = scope.many.Merge { take: [scope.many.Source { field: "state", record: b }], ..ask }
+            let call = at(called(sven, "merge", done)?, "id")
+            assert Db.ask(sql"SELECT finished_at FROM task WHERE id = $a AND state = 'done'")? == then
+            let _ = tried(sven, "undo", Undo { call: uuid(call)? })?
+            assert Db.ask(sql"SELECT count(*) FROM task WHERE state = 'todo' AND finished_at IS NULL")? == "1"
+            let _ = Db.ask(sql"UPDATE task_all SET finished_at = NULL WHERE id = $b")?
+            let _ = tried(sven, "merge", done)?
+            assert Db.ask(sql"SELECT state FROM task WHERE id = $a AND finished_at IS NULL")? == "done"
+        }
+    }
+}
+
+test "taking a closed stage does not start the time for keeping a case again" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (a, b) = (new_id(), new_id())
+            let _ = tried(by, "change", these_changes([
+                Change.make("application", a, [to("name", "Kim"), to("stage", "interview")]),
+                Change.make("application", b, [to("name", "Kim"), to("stage", "lost"), to("closed_on", "2025-02-01")]),
+            ]))?
+            let closed = "2025-02-01T10:00:00.000000Z"
+            let checked = "2025-03-01T10:00:00.000000Z"
+            let _ = Db.ask(sql"UPDATE application_all SET closed_at = $closed, confirmed_at = $checked WHERE id = $b")?
+            let ask = scope.many.Merge { kind: "application", into: a, from: [b],
+                take: [scope.many.Source { field: "stage", record: b }] }
+            let call = at(called(by, "merge", ask)?, "id")
+            assert Db.ask(sql"""
+                SELECT stage FROM application WHERE id = $a AND closed_at = $closed
+                  AND confirmed_at = $checked AND closed_on = '2025-02-01'
+                """)? == "lost"
+            let _ = tried(by, "undo", Undo { call: uuid(call)? })?
+            let _ = tried(by, "merge", scope.many.Merge { into: b, from: [a], take: [scope.many.Source { field: "stage", record: a }], ..ask })?
+            assert Db.ask(sql"SELECT stage FROM application WHERE id = $b AND closed_at IS NULL AND closed_on IS NULL")? == "interview"
+        }
+    }
+}

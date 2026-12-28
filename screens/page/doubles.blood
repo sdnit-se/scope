@@ -110,25 +110,17 @@ impl web.Page<DoublesAt, DoublesSaid> for Doubles {
                 return
             }
             s.before = before.rows.clone()
-            let result = after.rows[0]
-            let again = s.keeper != s.before[0].id
-            s.keeper = s.before[0].id.clone()
-            // The ordinary merge takes an address as a whole. Here a blank is always a deliberate choice.
-            let .Some(kind) = d.kind(at.open) else { return }
-            for f in kind.fields {
-                if !scope.many.may_choose(f) || !blank_in(result, f.name) || s.take.any({ one => one.field == f.name }) { continue }
-                if s.before.find_index({ row => !blank_in(row, f.name) && offered_by(f, row, ids) }) is .Some(i) {
-                    s.take.push(scope.many.Source { field: f.name.clone(), record: (try scope.Id.parse(s.before[i].id)).ok() ?? return })
-                    again = true
-                }
+            if s.keeper != s.before[0].id {
+                s.keeper = s.before[0].id.clone()
+                s.preview(at.open, ids, mut d)
+                return
             }
-            if again { s.preview(at.open, ids, mut d); return }
             s.counts = []
             for i in 0..s.counting.len() {
                 let counted = (try std.json.decode<Counts>(reply.answers[3 + i])).ok() ?? Counts {}
                 s.counts.push(if counted.groups.is_empty() { 0 } else { counted.groups[0].count })
             }
-            s.after = .Some(result.clone())
+            s.after = .Some(after.rows[0].clone())
             s.seen = reply.seen.clone()
         } else { s.refusal = "The merged record could not be shown." }
     }
@@ -148,8 +140,8 @@ impl web.Page<DoublesAt, DoublesSaid> for Doubles {
             .Take { id, field } if ids.contains(id) && s.after.is_some() && s.refusal.is_empty() => {
                 let .Some(i) = s.before.find_index({ row => row.id == id }) else { return }
                 let record = (try scope.Id.parse(id)).ok() ?? return
-                for f in k.fields {
-                    if !field.is_empty() && field != f.name || !differs_between(f, s.before) || !offered_by(f, s.before[i], ids) { continue }
+                for f in merge_fields(k) {
+                    if !field.is_empty() && field != f.name || !f.differs(s.before) || !f.offered_by(s.before[i], ids) { continue }
                     s.take.retain({ one => one.field != f.name })
                     s.take.push(scope.many.Source { field: f.name.clone(), record })
                 }
@@ -176,14 +168,52 @@ const PAIR_NAMES: web.Look = web.look("pair-names", [.Stack(.S2), .Grow, .AtLeas
 
 fn double_name(k: scope.Kind, r: web.Record) -> str { (try std.json.decode<str>(r.field(k.label))).ok() ?? "" }
 fn blank_in(row: web.Record, name: str) -> bool { row.field(name) is "null" | "\"\"" | "[]" }
-fn differs_between(f: scope.Field, rows: Vec<web.Record>) -> bool {
-    !rows.is_empty() && rows.any({ row => row.field(f.name) != rows[0].field(f.name) })
+/// A row in the comparison. The same parts travel together on the server, including any that are empty.
+struct MergeField { name: str, words: str, parts: Vec<scope.Field>, can: bool }
+fn merge_fields(k: scope.Kind) -> Vec<MergeField> {
+    let fields: Vec<MergeField> = []
+    for f in k.fields {
+        if f.common || f.reads.is_some() || f.name is "blocks" | "merged_into"
+            || f.holds is .Id | .Secret | .Data | .Links | .Emails | .Phones | .Choices { continue }
+        let names = scope.many.together(k.name, f.name)
+        if names.len() > 1 && fields.any({ one => names.contains(one.name) }) { continue }
+        let parts: Vec<scope.Field> = []
+        for name in names {
+            if name != "blocks" && named_in(k.fields, name) is .Some(part) { parts.push(part.clone()) }
+        }
+        let first = parts[0]
+        let words = match first.name {
+            "street" => "Address", "given" => "Name", "heading" => "Note", _ => first.words.clone(),
+        }
+        fields.push(MergeField { name: first.name.clone(), words, can: scope.many.may_choose(k, first), parts })
+    }
+    fields
 }
-fn offered_by(f: scope.Field, row: web.Record, ids: Vec<str>) -> bool {
-    if !scope.many.may_choose(f) { return false }
-    if f.holds is .Link | .Any && (try std.json.decode<web.Link>(row.field(f.name))).ok() is .Some(link)
+fn MergeField.same(f: MergeField, one: web.Record, other: web.Record) -> bool {
+    f.parts.all({ part => one.field(part.name) == other.field(part.name) })
+}
+fn MergeField.differs(f: MergeField, rows: Vec<web.Record>) -> bool {
+    !rows.is_empty() && rows.any({ row => !f.same(row, rows[0]) })
+}
+fn MergeField.offered_by(f: MergeField, row: web.Record, ids: Vec<str>) -> bool {
+    if !f.can { return false }
+    if f.parts[0].holds is .Link | .Any && (try std.json.decode<web.Link>(row.field(f.name))).ok() is .Some(link)
         && ids.contains("${link.id}") { return false }
     true
+}
+fn MergeField.says(f: MergeField, row: web.Record, by: web.Tongue) -> str {
+    let words: Vec<str> = []
+    for field in f.parts {
+        if blank_in(row, field.name) { continue }
+        let value = part.said(by, field, row.field(field.name))
+        if field.name == "city" && !blank_in(row, "postcode") && !words.is_empty() {
+            let last = words.len() - 1
+            words[last] = "${words[last]} $value"
+        } else if field.name is "closed_at" | "closed_on" | "confirmed_at" {
+            words.push("${by.word(field.words)}: $value")
+        } else { words.push(value) }
+    }
+    std.text.join(words, if f.name == "given" { " " } else if f.name == "heading" { "\n" } else { ", " })
 }
 fn details_of(k: scope.Kind, r: web.Record, by: web.Tongue) -> str {
     let details: Vec<str> = []
@@ -260,14 +290,11 @@ fn Doubles.draw(s: Doubles, at: DoublesAt, mut v: web.View) {
         if !s.refusal.is_empty() { part.sorry(mut v, v.tongue.word(s.refusal)); part.button(mut v, t"Try again", web.say(DoublesSaid.Again)); return }
         let .Some(result) = s.after else { part.waits(mut v); return }
         v.el("p", part.QUIET_LINES, []) { v => v.say(t"The blue values stay. Choose another value to use it instead.") }
-        let different: Vec<u64> = []
-        let same: Vec<u64> = []
-        for i in 0..k.fields.len() {
-            let f = k.fields[i]
-            if f.common || f.reads.is_some() || f.name is "blocks" | "merged_into"
-                || f.holds is .Id | .Secret | .Data | .Links | .Emails | .Phones | .Choices { continue }
-            if differs_between(f, s.before) { different.push(i) }
-            else if !blank_in(result, f.name) { same.push(i) }
+        let different: Vec<MergeField> = []
+        let same: Vec<MergeField> = []
+        for f in merge_fields(k) {
+            if f.differs(s.before) { different.push(f.clone()) }
+            else if f.parts.any({ part => !blank_in(result, part.name) }) { same.push(f.clone()) }
         }
         s.table(k, ids, different, result, mut v)
         if !same.is_empty() {
@@ -276,7 +303,7 @@ fn Doubles.draw(s: Doubles, at: DoublesAt, mut v: web.View) {
                 part.sign(mut v, if s.same { .Down } else { .Right })
                 v.say(t"$n [field is|fields are] the same")
             }
-            if s.same { for i in same { together(k.fields[i], result, mut v) } }
+            if s.same { for f in same { together(f.words, f.says(result, v.tongue), mut v) } }
         }
         s.follows(k, result, mut v)
         if v.narrow { v.leaf("div", part.GAP, []) }
@@ -323,11 +350,10 @@ fn Doubles.head(s: Doubles, k: scope.Kind, col: u64, mut v: web.View) {
         part.button(mut v, t"All from this one", web.say(DoublesSaid.Take { id: row.id.clone(), field: "" }), off: s.saving)
     }
 }
-fn Doubles.table(s: Doubles, k: scope.Kind, ids: Vec<str>, fields: Vec<u64>, result: web.Record, mut v: web.View) {
+fn Doubles.table(s: Doubles, k: scope.Kind, ids: Vec<str>, fields: Vec<MergeField>, result: web.Record, mut v: web.View) {
     if v.narrow {
         v.el("div", DOUBLES_BAR, []) { v => for col in 0..s.before.len() { s.head(k, col, mut v) } }
-        for i in fields {
-            let f = k.fields[i]
+        for f in fields {
             v.el("div", EACH_FIELD, [.Key(f.name.clone())]) { v =>
                 v.el("h2", part.QUIET, []) { v => v.text(v.tongue.word(f.words)) }
                 for col in 0..s.before.len() { s.cell(f, ids, col, result, mut v) }
@@ -341,8 +367,7 @@ fn Doubles.table(s: Doubles, k: scope.Kind, ids: Vec<str>, fields: Vec<u64>, res
                 v.el("th", FIELD_NAME, [.Attr("scope", "col")]) { v => v.say(t"Field") }
                 for col in 0..s.before.len() { v.el("th", SIDE, [.Attr("scope", "col")]) { v => s.head(k, col, mut v) } }
             } }
-            v.el("tbody", web.PLAIN, []) { v => for i in fields {
-                let f = k.fields[i]
+            v.el("tbody", web.PLAIN, []) { v => for f in fields {
                 v.el("tr", web.PLAIN, [.Key(f.name.clone())]) { v =>
                     v.el("th", FIELD_NAME, [.Attr("scope", "row")]) { v => v.text(v.tongue.word(f.words)) }
                     for col in 0..s.before.len() { v.el("td", SIDE, []) { v => s.cell(f, ids, col, result, mut v) } }
@@ -351,14 +376,15 @@ fn Doubles.table(s: Doubles, k: scope.Kind, ids: Vec<str>, fields: Vec<u64>, res
         }
     }
 }
-fn Doubles.cell(s: Doubles, f: scope.Field, ids: Vec<str>, col: u64, result: web.Record, mut v: web.View) {
+fn Doubles.cell(s: Doubles, f: MergeField, ids: Vec<str>, col: u64, result: web.Record, mut v: web.View) {
     let row = s.before[col]
-    let can = offered_by(f, row, ids)
-    let empty = blank_in(row, f.name)
-    let value = if empty { v.tongue.word("Empty") } else { part.said(v.tongue, f, row.field(f.name)) }
+    let can = f.offered_by(row, ids)
+    let shown = f.says(row, v.tongue)
+    let empty = shown.is_empty()
+    let value = if empty { v.tongue.word("Empty") } else { shown.clone() }
     let chosen = if s.take.find_index({ one => one.field == f.name }) is .Some(i) {
         "${s.take[i].record}" == row.id
-    } else { s.before.find_index({ r => r.field(f.name) == result.field(f.name) }) == .Some(col) }
+    } else { s.before.find_index({ r => f.same(r, result) }) == .Some(col) }
     let letter = LETTERS[col]
     let name = v.tongue.word(f.words)
     v.el(if can { "button" } else { "div" }, PICK, [
@@ -372,10 +398,10 @@ fn Doubles.cell(s: Doubles, f: scope.Field, ids: Vec<str>, col: u64, result: web
         if chosen { v.leaf("div", part.GAP, []); part.sign(mut v, .Done) }
     }
 }
-fn together(f: scope.Field, result: web.Record, mut v: web.View) {
+fn together(name: str, value: str, mut v: web.View) {
     v.el("div", TOGETHER, []) { v =>
-        v.el("span", part.QUIET, []) { v => v.text(v.tongue.word(f.words)) }
-        v.text(part.said(v.tongue, f, result.field(f.name)))
+        v.el("span", part.QUIET, []) { v => v.text(v.tongue.word(name)) }
+        v.text(value)
     }
 }
 fn Doubles.follows(s: Doubles, k: scope.Kind, result: web.Record, mut v: web.View) {
@@ -392,7 +418,9 @@ fn Doubles.follows(s: Doubles, k: scope.Kind, result: web.Record, mut v: web.Vie
                 total += count
             }
         }
-        if f.holds is .Emails | .Phones | .Choices && !blank_in(result, f.name) { together(f, result, mut v) }
+        if f.holds is .Emails | .Phones | .Choices && !blank_in(result, f.name) {
+            together(f.words, part.said(v.tongue, f, result.field(f.name)), mut v)
+        }
     }
     for i in 0..s.counts.len() {
         let n = s.counts[i]

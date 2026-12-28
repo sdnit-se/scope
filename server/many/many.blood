@@ -10,11 +10,22 @@ priv const MERGED: Vec<str> = ["company", "person", "deal", "task", "note", "ope
 /// Fields that are one thing together, and those of them that say whether a record has it. It comes whole from one
 /// record, or a person with the first name of one and the last name of another would come of it. A block brings its own
 /// reason.
-priv const TOGETHER: Vec<(str, str)> = [
-    ("given family", "given family"),
-    ("street street2 postcode city region country", "street street2 postcode city region country"),
-    ("blocked_at blocked_why", "blocked_at"), ("heading body blocks", "heading body blocks"),
+priv const TOGETHER: Vec<(str, str, str)> = [
+    ("person", "given family", "given family"),
+    ("company", "street street2 postcode city region country", "street street2 postcode city region country"),
+    ("person", "blocked_at blocked_why", "blocked_at"),
+    ("note", "heading body blocks", "heading body blocks"),
+    ("task", "body blocks", "body blocks"),
+    ("task", "state finished_at", "state"),
+    ("application", "stage closed_on closed_at confirmed_at", "stage"),
+    ("application", "review review_task", "review"),
 ]
+
+/// One choice in the comparison and one source in the merge, including what went with it at the time.
+pub fn together(kind: str, field: str) -> Vec<str> {
+    for (of, all, _) in TOGETHER { if of == kind && all.split(" ").contains(field) { return all.split(" ") } }
+    [field.clone()]
+}
 
 /// Where there is room for one and for more, nothing is lost: what the first one did not have as its own stands among
 /// the others.
@@ -53,7 +64,7 @@ pub struct Merge {
     pub into: scope.Id,
     /// At most eight others.
     pub from: Vec<scope.Id>,
-    /// Only a record in this merge can give a field. Its value may be empty.
+    /// Only a record in this merge can give a field. Its value may be empty. Name just one field of a group.
     @std.Json(omit_empty) pub take: Vec<Source> = [],
 }
 
@@ -62,10 +73,16 @@ pub struct Merge {
 pub struct Source { pub field: str, pub record: scope.Id }
 
 /// A list takes everything. A text brings its editor's copy. Blocks and refusals of tracking stay in force.
-pub fn may_choose(f: scope.Field) -> bool {
-    f.sets && !f.fixed && !f.common && f.reads.is_none()
-        && !(f.holds is .Id | .Secret | .Data | .Links | .Emails | .Phones | .Choices)
-        && !(f.name is "blocks" | "blocked_at" | "blocked_why" | "not_measured" | "merged_into")
+pub fn may_choose(kind: scope.Kind, f: scope.Field) -> bool {
+    if !f.sets || f.fixed || f.common || f.reads.is_some()
+        || f.holds is .Id | .Secret | .Data | .Links | .Emails | .Phones | .Choices
+        || f.name is "blocks" | "blocked_at" | "blocked_why" | "not_measured" | "merged_into" { return false }
+    for name in together(kind.name, f.name) {
+        // The program keeps these. Whoever chooses a stage or a state cannot choose its history separately.
+        if name is "finished_at" | "closed_at" | "confirmed_at" | "review_task" { continue }
+        if !kind.fields.any({ one => one.name == name && one.sets && !one.fixed }) { return false }
+    }
+    true
 }
 
 @derive(std.Json, scope.Row)
@@ -145,13 +162,9 @@ priv fn may_be_merged(ask: Merge, all: Vec<scope.Id>, open: Vec<scope.Kind>) -> 
             fail scope.Refusal.on("take", "Choose a record that is being merged.")
         }
         let f = open[at].field(source.field)?
-        if !may_choose(f) { fail scope.Refusal.on("take", "You cannot choose a value for this field.") }
+        if !may_choose(open[at], f) { fail scope.Refusal.on("take", "You cannot choose a value for this field.") }
         if sources.lookup(f.name).is_some() { fail scope.Refusal.on("take", "Choose one value for each field.") }
-        sources.insert(f.name.clone(), i)
-        if f.name == "body" && ask.kind is "note" | "task" {
-            if !open[at].field("blocks")?.sets { fail scope.Refusal.on("take", "You cannot change this text.") }
-            sources.insert("blocks", i)
-        }
+        for name in together(ask.kind, f.name) { sources.insert(name.clone(), i) }
     }
     sources
 }
@@ -229,7 +242,9 @@ priv fn giver(ask: Merge, rows: Vec<std.json.Value>, field: Stored) -> u64 {
         return at
     }
     let says: Vec<str> = [field.name.clone()]
-    for (all, deciding) in TOGETHER { if all.split(" ").contains(field.name) { says = deciding.split(" ") } }
+    for (kind, all, deciding) in TOGETHER {
+        if kind == ask.kind && all.split(" ").contains(field.name) { says = deciding.split(" ") }
+    }
     let itself: Vec<str> = ["${ask.into}"]
     for id in ask.from { itself.push("$id") }
     rows.find_index({ row => says.any({ name =>
