@@ -215,7 +215,7 @@ each('meanwhile: a colleague writes in the same note', async (page, place) => {
   // Theirs stays, mine is there once, and it stops for good so that nothing of it was heard.
   const note = page.url().split('/note/')[1]!.split('?')[0]!
   await page.keyboard.type('Call Adam'); await page.keyboard.press('Enter'); await page.keyboard.type('Bring the key'); await page.getByText('Saved', { exact: true }).waitFor()
-  await ruins(page, { begin: 99, any: 1, slow: 400 }); await page.keyboard.type(' to Kim'); await settled(page); await page.getByText('This page has stopped').waitFor()
+  await ruins(page, { begin: 99, any: 1, slow: 1_200 }); await page.keyboard.type(' to Kim'); await settled(page); await page.getByText('This page has stopped').waitFor()
   const stood = await page.evaluate(() => [...document.querySelectorAll('[aria-label="Text"] [data-line]')].at(-1)!.textContent!)
   await (await colleague(browser, { as: 'admin' })).request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'note', id: note, set: { body: 'From a colleague\n\nCall Adam\n\nBring the key', blocks: null } }] } }] } })
   await page.reload(); await page.waitForSelector('[contenteditable=true]')
