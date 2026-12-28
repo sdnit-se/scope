@@ -178,7 +178,7 @@ export default function Members() {
                 )}{' '}
                 {one.name && one.email && <small>{one.email}</small>}
                 <small style={{ display: 'block' }}>
-                  {one.newsletter ? whyNot(one.newsletter, one.blocked_at_company) : t`Gets newsletters`}
+                  {one.newsletter ? whyNot(one.newsletter, one.blocked_at_company, one.blocked_for_address) : t`Gets newsletters`}
                 </small>
               </span>
               {place && (

@@ -997,10 +997,17 @@ test "a block on a parent after a mailing was approved counts before the batch l
                 Change.make("company", below, [to("name", "Bay"), to("parent", top)]),
                 Change.to("person", people[0], [to("company", below)]),
             ])?
-            let mailing = pressed(by, mail_to(by, list, "business")?)
+            let draft = mail_to(by, list, "business")?
+            let mailing = pressed(by, draft)
             wrote(by, [Change.to("company", top, [to("blocked_at", Db.now()), to("blocked_why", "No mailings")])])?
+            let reader = hired("Reader", ["seller"])?
+            let _ = as_scope([Change.to("rights", id_of("rights:seller.company"), [to("may", worded_list(""))])])?
+            let other = mail_to(by, list, "business")?
+            assert at(looked(by, other)?, "people.0.business") == "company"
+            assert at(looked(reader, other)?, "people.0.business") == "closed"
             let _ = all_done()?
-            assert went_to()? == "b" && copies(mailing)? == "a:company b:sent"
+            assert went_to()? == "b" && copies(mailing)? == "a:blocked b:sent"
+            assert finds(reader, "mailed", r#"{"fields":["held"],"where":{"field":"held","is":"blocked"}}"#, "rows.0.held")? == "blocked"
             assert fields_of(by, "mailing", uuid(mailing)?, "state people gone")? == "sent 2 1"
         }
     }

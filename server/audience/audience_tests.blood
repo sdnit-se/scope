@@ -727,6 +727,11 @@ test "a company keeps its people and those below out of mailings, including new 
             let seen = tried(seller, "audience", scope.audience.AskAudience { list })?
             assert at(seen, "people.3.blocked_at_company") == "East" && at(seen, "people.3.newsletter") == "company"
             wrote(seller, [Change.to("company", top, [to("blocked_at", Db.now()), to("blocked_why", "No news")])])?
+            wrote(seller, [Change { kind: "company", id: .Some(middle), trash: .Some(true) }])?
+            assert left_out(seller, list, "business")? == "a:gets it b:blocked c:company d:gets it"
+            wrote(seller, [Change { kind: "company", id: .Some(middle), trash: .Some(false) }])?
+            let child = tried(seller, "find", asking("company", r#"{"fields":["blocked_at_company"],"where":{"field":"name","is":"Bay"}}"#))?
+            assert at(child, "rows.0.blocked_at_company.name") == "East"
             let both = tried(seller, "audience", scope.audience.AskAudience { list })?
             assert at(both, "people.2.blocked_at_company") == "North" && at(both, "people.3.blocked_at_company") == "East"
             wrote(seller, [Change.to("company", top, [to("blocked_at", std.json.Value.Null), to("blocked_why", "All but East")])])?
@@ -761,6 +766,12 @@ test "the old company stops counting when another record of the writer is trashe
                 Change.make("person", old, [to("given", "Reed"), to("company", before), to("more_emails", worded_list("reed@bay.test"))]),
             ])?
             assert left_out(seller, list, "business")? == "reed:company"
+            let shown = tried(seller, "audience", scope.audience.AskAudience { list })?
+            assert at(shown, "people.0.blocked_for_address") == "North"
+            let _ = as_scope([Change.to("rights", id_of("rights:seller.company"), [to("may", worded_list(""))])])?
+            assert left_out(seller, list, "business")? == "reed:closed"
+            assert left_out(seller, list, "newsletter")? == "reed:closed"
+            let _ = as_scope([Change.to("rights", id_of("rights:seller.company"), [to("may", worded_list("see make change trash"))])])?
             wrote(seller, [Change { kind: "person", id: .Some(old), trash: .Some(true) }])?
             assert left_out(seller, list, "business")? == "reed:gets it"
             wrote(seller, [Change { kind: "person", id: .Some(old), trash: .Some(false) }])?

@@ -1307,10 +1307,14 @@ CREATE VIEW "apart" AS SELECT a.item FROM about a JOIN record r ON r.id = a.targ
   WHEN 'person' THEN EXISTS (SELECT 1 FROM candidate c WHERE c.id = r.id)
   WHEN 'deal' THEN EXISTS (SELECT 1 FROM deal d WHERE d.id = r.id AND d.sort = 'recruitment') ELSE true END;
 
+-- Each spelling of a living contact’s address at a company that gets no mailings.
+CREATE VIEW "blocked_address" AS SELECT e.email, e.hash, p.id AS person, b.stopped
+FROM person_email e JOIN person p ON p.id = e.person JOIN blocked_company b ON b.id = p.company;
+
 -- Each company that gets no mailings, and which company stopped them.
 CREATE VIEW "blocked_company" AS WITH RECURSIVE down(id, stopped) AS (
-    SELECT id, id FROM company_all WHERE blocked_at IS NOT NULL
-    UNION SELECT c.id, down.stopped FROM down JOIN company_all c ON c.parent = down.id WHERE c.blocked_at IS NULL
+    SELECT id, id FROM company WHERE blocked_at IS NOT NULL
+    UNION SELECT c.id, down.stopped FROM down JOIN company c ON c.parent = down.id WHERE c.blocked_at IS NULL
 ) SELECT id, stopped FROM down;
 
 -- Who is a candidate, for everybody who has to know.

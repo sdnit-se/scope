@@ -6,6 +6,7 @@ import { useParams } from 'react-router-dom';
 import { type Id, scope, useAnswer } from 'scope';
 
 import { targetState } from '@/lists/many/target';
+import { fieldOf, useKind } from '@/records/kinds';
 import { whyNot, whyStopped } from '~/areas/audience/why';
 import { MailPanel, useOneAtATime } from '~/areas/mail/MailPanel';
 import { moment } from '~/areas/mailbox/mail';
@@ -14,14 +15,25 @@ import { useUnsent } from '~/areas/unsent';
 /** As many as somebody can have an eye on at once. */
 const MOST = 100;
 
-const standing = async (ids: Id[], company?: Id) => {
+const standing = async (
+  ids: Id[],
+  company: Id | undefined,
+  employer: boolean,
+  shared: boolean,
+  addressVisible: boolean,
+) => {
   if (company) {
     const { rows, rests } = await scope.find('company', {
-      fields: ['name', 'blocked_at', 'blocked_why'],
+      fields: [
+        'name',
+        'blocked_at',
+        'blocked_why',
+        ...(employer ? (['blocked_at_company'] as const) : []),
+      ],
       where: { field: 'id', is: company },
     });
     return {
-      people: rows.map((row) => ({ ...row, blocked_at_company: null })),
+      people: rows.map((row) => ({ ...row, blocked_for_address: null })),
       other: undefined,
       rests,
     };
@@ -32,8 +44,9 @@ const standing = async (ids: Id[], company?: Id) => {
       'name',
       'blocked_at',
       'blocked_why',
-      'blocked_at_company',
-      'address',
+      ...(employer ? (['blocked_at_company'] as const) : []),
+      ...(shared ? (['blocked_for_address'] as const) : []),
+      ...(addressVisible ? (['address'] as const) : []),
     ],
     where: { field: 'id', is: ids },
     limit: MOST,
@@ -58,6 +71,11 @@ export default function Stop() {
   const { t } = useLingui();
   const target = useAtomValue(targetState);
   const { id, company } = useParams();
+  const kind = useKind(company ? 'company' : 'person');
+  const knowsCompany = !!fieldOf(kind, 'blocked_at_company');
+  const knowsShared = !!fieldOf(kind, 'blocked_for_address');
+  const addresses = useKind('address');
+  const knowsAddress = !!fieldOf(kind, 'address') && !!addresses;
   const oneId = company ?? id;
   const ids = oneId
     ? [oneId]
@@ -69,8 +87,8 @@ export default function Stop() {
     () =>
       ids.length === 0 || tooMany
         ? Promise.resolve({ people: [], other: undefined, rests: ['person'] })
-        : standing(ids, company),
-    [company, ...ids].join(' '),
+        : standing(ids, company, knowsCompany, knowsShared, knowsAddress),
+    [company, knowsCompany, knowsShared, knowsAddress, ...ids].join(' '),
   );
   const { busy, sorry, run } = useOneAtATime();
   const [why, setWhy] = useUnsent(`mailings to ${ids.join(' ')}`);
@@ -97,9 +115,11 @@ export default function Stop() {
   const one = people.length === 1 ? people[0] : undefined;
   const missing = ids.length - people.length;
   const employer = one?.blocked_at_company;
+  const shared = one?.blocked_for_address;
   const address = answer?.other;
   const stoppedElsewhere =
     employer ||
+    shared ||
     (address && (address.stopped_at || address.newsletters !== 'yes'));
 
   const save = () =>
@@ -109,9 +129,10 @@ export default function Stop() {
       const reason = why.trim();
 
       await scope.change(
-        rest.map(({ id }) => ({
+        rest.map(({ id, blocked_at, blocked_why }) => ({
           kind: company ? 'company' : 'person',
           id,
+          from: { blocked_at, blocked_why },
           set: lets
             ? { blocked_at: null, blocked_why: t`Let in again: ${reason}` }
             : { blocked_at: now, blocked_why: reason || null },
@@ -137,7 +158,11 @@ export default function Stop() {
           <strong>{one.name || t`No name`}</strong>:{' '}
           {one.blocked_at
             ? t`no automatic mailings since ${moment(one.blocked_at)}`
-            : stoppedElsewhere || company
+            : stoppedElsewhere ||
+                company ||
+                !knowsCompany ||
+                !knowsShared ||
+                !knowsAddress
               ? t`no block of their own`
               : t`automatic mailings are allowed`}
           {one.blocked_why ? ` (${one.blocked_why})` : ''}
@@ -158,6 +183,7 @@ export default function Stop() {
           <h3>{t`What else stands in the way`}</h3>
           <ul>
             {employer && <li>{whyNot('company', employer.name)}</li>}
+            {shared && <li>{whyNot('company', null, shared.name)}</li>}
             {address?.stopped_at && (
               <li>{t`Nothing is sent to the address: ${whyStopped(address.stopped_why)}`}</li>
             )}

@@ -124,8 +124,11 @@
     return people.map((person, at) => ({ person, at })).filter(({ person }) => !needle || [person.name, person.email, person.company].some((field) => field?.toLocaleLowerCase(LOCALE).includes(needle)));
   });
 
-  const block = (person: Looked['people'][number]) =>
-    ground && person[ground] === 'company' && person.blocked_at_company ? t('Mailings blocked at {company}', { company: person.blocked_at_company }) : undefined;
+  const block = (person: Looked['people'][number]) => {
+    if (!ground || person[ground] !== 'company') return undefined;
+    if (person.blocked_for_address) return t('Another record with this address has mailings blocked at {shared}', { shared: person.blocked_for_address });
+    return person.blocked_at_company ? t('Mailings blocked at {company}', { company: person.blocked_at_company }) : t('Mailings blocked at their company');
+  };
 
   const named = (person: Looked['people'][number]): string => [person.name ?? t('Unknown'), person.email, block(person) ?? person.company].filter(Boolean).join(' · ');
 </script>
