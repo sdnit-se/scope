@@ -14,12 +14,15 @@ on:
       browsers:
         description: In which browsers, as JSON
         default: '["webkit@1.60.0", "firefox"]'
+      at_once:
+        description: How many machines play beside each other
+        default: '4'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.browsers }}-${{ inputs.parts }}
   cancel-in-progress: true
 
 defaults:
@@ -68,7 +71,7 @@ jobs:
         env:
           BROWSER: ${{ matrix.browser }}
 
-  # The new screens, as people get them: built once, and played in Safari, as an iPhone and an iPad where a play is narrow, and in Firefox. A play that fell is in the summary, with its pictures beside the run.
+  # The new screens, as people get them: built once, and played in Safari, as an iPhone and an iPad where a play is narrow, in Firefox and in Chromium. Once an hour the lead's watch plays main in Chromium alone when something under screens/ is new. A play that fell is in the summary, with its pictures beside the run.
   screens:
     name: the new screens
     runs-on: ubuntu-latest
@@ -112,9 +115,9 @@ jobs:
     strategy:
       fail-fast: false
       # The queue in front of main needs the machines more.
-      max-parallel: 4
+      max-parallel: ${{ fromJSON(inputs.at_once || '4') }}
       matrix:
-        browser: ${{ fromJSON(inputs.browsers || '["webkit@1.60.0", "firefox"]') }}
+        browser: ${{ fromJSON(inputs.browsers || '["webkit@1.60.0", "firefox", "chromium"]') }}
         of: ${{ fromJSON(inputs.parts && '["1/1"]' || '["1/4", "2/4", "3/4", "4/4"]') }}
         # What takes more room than it should, on every page. The newest browser is enough for that. By hand: parts "wraps" and browsers ["chromium"].
         include: ${{ fromJSON(inputs.parts && '[]' || '[{"browser":"chromium","of":"wraps"}]') }}

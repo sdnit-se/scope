@@ -215,8 +215,14 @@ fn said_once(v: web.View, r: web.Record, first: Vec<str>, mut fields: Vec<scope.
         let (words, value) = (v.tongue.word(f.words), part.said(v.tongue, f, r.field(f.name)))
         if !said.any({ one => one.0 == words && one.1 == value }) { said.push((words, value, f.name.clone())) }
     } } }
-    fields.retain({ f => r.field(f.name) == "null" || said.any({ one => one.2 == f.name }) })
+    let filled = fields.clone()
+    fields.retain({ f => (r.field(f.name) == "null" || said.any({ one => one.2 == f.name })) && !filled.any({ one => repeats(f, one, r) && (first.contains(one.name) || !first.contains(f.name)) }) })
 }
+/// A link that is worked out from others says nothing where it leads to the same as one that somebody has set. Who did something is a fact of its own.
+fn repeats(f: scope.Field, set: scope.Field, r: web.Record) -> bool {
+    f.reads.is_some() && set.sets && f.holds is .Link && set.holds is .Link && f.links == set.links && leads_to(r, f.name) is .Some(to) && leads_to(r, set.name) == .Some(to)
+}
+fn leads_to(r: web.Record, name: str) -> Option<str> { .Some("${(try std.json.decode<web.Link>(r.field(name))).ok()?.id}") }
 
 /// Each person's choices keep their own wording and stay on that person, also when the company has the same one.
 fn their_interests(v: web.View, s: Open) -> Vec<(str, str, str)> {
@@ -256,7 +262,9 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         if k.name == "person" && is_candidate(r) { for (name, _) in POOL_FIELDS { above.push(name.clone()) } }
         let interests = if k.name == "company" { their_interests(v, s) } else { [] }
         let first: Vec<str> = []
-        for g in groups { for name in g.fields { first.push(as_said(name, k)) } }
+        for i in 0..groups.len() { let its = [as_said(name, k) for name in groups[i].fields]; groups[i].fields = its }
+        each_once(mut groups)
+        for g in groups { for name in g.fields { first.push(name.clone()) } }
         // Who applied and for what stand over the page, and why not is asked once it is so.
         if k.name == "application" {
             let told = [name.clone() for name in ["person", "opening", "review", "why_not"] if if name == "why_not" { r.field("stage") != "\"lost\"" } else { name == "review" || r.field(name) != "null" }]
@@ -281,9 +289,8 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         let hidden: u64 = 0
         let writes = if k.may.contains("change") && part.may(v, "note make") { w.writes.replace(web.encoded(web.TYPED), "call") } else { "" }
         for g in groups {
-            let its = [as_said(name, k) for name in g.fields]
             let shown: Vec<str> = []
-            for name in its { for f in fields { if f.name != name || !f.sets && !filled.contains(name) { continue }; if all.now || were.is_empty() || were.contains(name) { shown.push(name.clone()) } else { hidden += 1 } } }
+            for name in g.fields { for f in fields { if f.name != name || !f.sets && !filled.contains(name) { continue }; if all.now || were.is_empty() || were.contains(name) { shown.push(name.clone()) } else { hidden += 1 } } }
             if shown.is_empty() { continue }
             if !g.title.trim().is_empty() { v.el("h3", GROUP_HEAD, [.Key("group ${g.key}")]) { v => v.text(v.tongue.word(g.title)) } }
             for name in shown { detail(mut v, k, name, r, writes, interests) }

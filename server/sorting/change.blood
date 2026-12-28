@@ -29,7 +29,7 @@ priv fn on_its_way(member: scope.Id, state: str) -> Vec<One> needs { scope.Recor
 /// Only one job of this kind runs at a time. A change still going here lost its answer on the way back.
 priv fn take(ask: Apply) -> Work needs { scope.Records } fails { scope.Refusal } {
     let none = Work { connection: ask.connection }
-    let .Some(box) = scope.known_one<Box>(boxes(sql"c.id = ${ask.connection}"))? else { return none }
+    let .Some(box) = box_at(ask.connection)? else { return none }
     scope.Records.acting("sorting")?
     if box.ending {
         said_of(box.id, [scope.to("over_at", scope.moment())])?
@@ -89,6 +89,8 @@ priv struct Given { key: str, gmail: str, called: str }
 priv struct GmailLabel {
     id: str, @std.Json(omit_empty) name: str = "", @std.Json(rename: "type", omit_empty) kind: str = "",
 }
+/// One that somebody has named private keeps its mail out of Scope.
+priv fn is_private_label(label: GmailLabel) -> bool { label.kind != "system" && scope.mail.private_words(label.name) }
 @derive(std.Json)
 priv struct GmailLabels { @std.Json(omit_empty) labels: Vec<GmailLabel> = [] }
 @derive(std.Json)
@@ -174,7 +176,7 @@ priv struct Sending { connection: scope.Id, way: scope.gmail.Way, step: Step, ru
 priv fn checked(work: Work, plan: Plan) -> scope.Then<Sending, scope.Nothing> needs { scope.Records } fails { scope.Refusal } {
     let end: scope.Then<Sending, scope.Nothing> = .End(scope.Nothing {})
     let .Some(step) = work.step else { return end }
-    let .Some(box) = scope.known_one<Box>(boxes(sql"c.id = ${work.connection}"))? else { return end }
+    let .Some(box) = box_at(work.connection)? else { return end }
     if box.ending { return end }
     scope.Records.acting("sorting")?
     let .Some(way) = way_to_change(box)? else { return end }
@@ -225,7 +227,7 @@ priv fn apply(send: Sending) -> str needs { scope.Outside, scope.Vault } {
 }
 
 priv fn applied(send: Sending, how: str) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    let .Some(box) = scope.known_one<Box>(boxes(sql"c.id = ${send.connection}"))? else { return scope.Nothing {} }
+    let .Some(box) = box_at(send.connection)? else { return scope.Nothing {} }
     scope.Records.acting("sorting")?
     if box.ending {
         said_of(box.id, [scope.to("over_at", scope.moment())])?
@@ -283,15 +285,14 @@ priv fn rename_later(labels: Vec<scope.Done>) needs { scope.Records } fails { sc
 }
 
 priv fn rename_soon(connection: scope.Id) needs { scope.Records } fails { scope.Refusal } {
-    leaves("sort.names", Apply { connection }, scope.moment())?
+    leaves("sort.names", Apply { connection })?
 }
 
 @derive(std.Json)
 priv struct Naming { way: Option<scope.gmail.Way> = .None, labels: Vec<Kept> = [] }
 
 priv fn names(ask: Apply) -> Naming needs { scope.Records } fails { scope.Refusal } {
-    let found: Option<Box> = scope.known_one(boxes(sql"c.id = ${ask.connection}"))?
-    let .Some(box) = found else { return Naming {} }
+    let .Some(box) = box_at(ask.connection)? else { return Naming {} }
     if box.ending { return Naming {} }
     let way = scope.gmail.way_for(.Some(box.member), "sort") catch { scope.Refusal { .. } => return Naming {} }
     let old = labels_of(box.member)?.filter { one => !one.gmail.is_empty() && one.called != one.name.trim() }
@@ -493,12 +494,12 @@ priv fn night(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fail
     if left.len() == AT_ONCE { scope.later("sort.night", scope.Nothing {}, "sort.night:${scope.moment()}")? }
     let reading = scope.mail.readers(sql"true")?
     for r in reading {
-        if !r.place.is_empty() && r.failed < MOST_FAILURES { look_later(r.id, "")? }
+        if r.reads() { look_later(r.id)? }
     }
     for box in scope.known<Box>(boxes(sql"true"))? {
         forget(box.member)?
         // What Gmail did not call about, and for the watch, which ends after a week.
-        if box.sorts && !reading.any({ r => r.member == box.member && r.account == box.account && !r.place.is_empty() && r.failed < MOST_FAILURES }) { look_later(box.id, "")? }
+        if box.sorts && !reading.any({ r => r.member == box.member && r.account == box.account && r.reads() }) { look_later(box.id)? }
     }
     scope.Nothing {}
 }
