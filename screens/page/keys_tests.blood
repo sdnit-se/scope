@@ -12,11 +12,16 @@ fn doors_at(address: str, keys: str = "[]") -> web.Trial {
     web.trial(site, address, [("pass", keys.clone()), ("mailbox", "[]"), ("setting", "[{\"id\":\"$A_KEY\",\"name\":\"resend.domain\",\"value\":\"in.aspvik.example\"}]"), ("pause", pauses)], kinds: "[${std.text.join(kinds, ",")}]", says: [("roles", roles), ("jobs", "{\"jobs\":[{\"id\":\"$A_KEY\",\"does\":\"kleer.night\",\"state\":\"unsure\",\"why\":null,\"tries\":2,\"due\":null,\"at\":\"2026-12-27T03:00:00.000000Z\"}],\"rests\":[\"job\"]}"), ("production.look", "{\"backup\":null,\"backup_bytes\":null,\"bytes\":2800000,\"records\":3530}")])
 }
 
+test "program keys have their own name, distinct from keyboard keys" {
+    let p = doors_at("/keys")
+    assert p.shows("API keys")
+}
+
 test "a key is thrown in the browser, only what it comes to is sent, and it is shown once it is there" {
     let p = doors_at("/keys/new")
-    p.types("What it is for", "Website")
+    p.types("Key name", "Website")
     p.press("Recruiter Sees nothing yet")
-    p.press("Make it")
+    p.press("Create key")
     let sent = std.text.join(p.sent, "")
     let secret = "x".repeat(43)
     assert sent.contains("\"do\":\"key.make\"") && sent.contains("\"hash\":\"${part.hash_of("scope_$secret")}\"") && sent.contains("\"role\":\"recruiter\"") && !sent.contains(secret)
@@ -28,7 +33,7 @@ test "a key is thrown in the browser, only what it comes to is sent, and it is s
     // The browser can refuse, and a key is shown just once. So it is marked, and it says how to take it.
     p.copies = 409
     p.press("Copy the key")
-    assert p.copied == "" && p.shows("It is marked now: press Ctrl C.") && !p.shows("Copied.")
+    assert p.copied == "" && p.shows("Press Ctrl C.") && !p.shows("Copied.")
     p.copies = 200
     p.press("Copy the key")
     assert p.copied == "scope_$secret" && p.shows("Copied.")
@@ -42,31 +47,31 @@ test "what a key comes to is what the server works out too" {
 
 test "a mailbox gets an address that nobody guesses, at the company's own domain" {
     let p = doors_at("/mailboxes/new")
-    p.types("Address that customers write to", " Info@aspvik.example ")
-    p.press("Make it")
+    p.types("Mailbox address", " Info@aspvik.example ")
+    p.press("Create mailbox")
     assert std.text.join(p.sent, "").contains("\"address\":\"info@aspvik.example\",\"forwards_to\":\"ch_xxxxxxxxxxxx@in.aspvik.example\"")
 }
 
 test "work that has stopped is tried again or left, and a pause stands over every page until it is closed" {
     let p = doors_at("/settings/health")
-    assert p.shows("Nobody knows how it ended, after 2 tries") && p.shows("3,530 records, 2.8 MB") && p.shows("Scope pauses")
+    assert p.shows("Outcome unknown. Check before retrying. 2 attempts") && p.shows("3,530 records, 2.8 MB") && p.shows("Scope pauses")
     // When it is refused for something else there is nothing to say yes to.
     p.refuses("It is under way right now. Look again in a moment.")
     p.press("Try again")
     p.settles()
-    assert p.shows("It is under way right now.") && !p.shows("Do it all the same") && !p.shows("Do it once more")
+    assert p.shows("It is under way right now.") && !p.shows("Retry anyway") && !p.shows("Resume job")
     p.press("Try again")
     // Some may have it already, and that is said before it goes to them once more.
     p.refuses("It goes to 3 people once more, and some of them may have it already.", "taken", "once_more")
     p.press("Try again")
     p.settles()
     assert p.shows("It goes to 3 people once more")
-    p.press("Do it all the same")
+    p.press("Retry anyway")
     assert last_of(p).contains("{\"do\":\"job.again\",\"with\":{\"job\":\"$A_KEY\",\"once_more\":true}}")
     p.settles()
     p.press("Try again")
     p.settles()
-    p.press("Do it once more")
+    p.press("Resume job")
     assert last_of(p).contains("\"do\":\"job.again\"") && !last_of(p).contains("\"once_more\":true")
     p.press("Close")
     assert !p.shows("Scope pauses")
@@ -88,9 +93,9 @@ test "of two pauses that are planned each is closed for good" {
 
 test "a key that is asked for twice is made once" {
     let p = doors_at("/keys/new")
-    p.types("What it is for", "Website")
+    p.types("Key name", "Website")
     assert !p.has_attr("aria-disabled", "true")
-    p.press("Make it")
+    p.press("Create key")
     // It is off until something else is asked for.
     assert p.sent.filter({ one => one.contains("key.make") }).len() == 1 && p.has_attr("aria-disabled", "true")
 }

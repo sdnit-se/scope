@@ -333,7 +333,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         },
         "away" => a.d.tell(AWAY),
         // Only the browser knows whether it did.
-        "copied" => match w.status { 200 => { let says = std.mem.take(mut a.d.now_here.copying) ?? t"Copied."; a.d.tells(says) }, 409 => a.d.tell(t"Your browser did not let Scope copy it. It is marked now: press Ctrl C.".key, true), _ => a.d.tell(t"Your browser did not let Scope copy it.".key, true) },
+        "copied" => match w.status { 200 => { let says = std.mem.take(mut a.d.now_here.copying) ?? t"Copied."; a.d.tells(says) }, 409 => a.d.tell(t"Couldn’t copy. Press Ctrl C.".key, true), _ => a.d.tell(t"Couldn’t copy.".key, true) },
         "taking" => a.v.taking = Taking { is: w.key.clone(), of: w.text.clone(), count: w.status },
         "packed" => {
             let name = w.text.clone()
@@ -531,6 +531,7 @@ priv fn App.hears_ends(mut a: App, site: Site) {
         for one in a.d.left_here { if one.call == end.call && end.refusal.is_empty() && a.d.member is .Some(me) {
             let (name, value) = ("${one.name} $me", std.json.encode(one.value))
             a.kept_elsewhere(name, value)
+            a.v.left_here.push(one.name.clone())
             a.out.push(.Keep { name, value, checking: "" })
         } }
         a.d.left_here.retain({ one => one.call != end.call })
@@ -688,8 +689,9 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         if !a.d.kept("import").is_empty() {
             if (try std.json.decode<Counted>(a.d.kept("import"))).ok() is .Some(count) {
                 let (saved, total) = (count.saved, count.total)
-                let words = t"The tab closed during an import. Scope last confirmed $saved of $total rows saved. Check the list before trying again."
-                a.d.tell(words.key, true, "", words.holds)
+                let words = if count.stopped { t"Import stopped at $saved of $total rows." }
+                    else { t"An import broke off at $saved of $total rows. Check the list before trying again." }
+                a.d.tell(words.key, !count.stopped, "", words.holds)
             }
             a.d.keep("import", "")
         }

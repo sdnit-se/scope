@@ -10,6 +10,7 @@ pub struct Today {
     inbox: web.Learnt<scope.inbox.Contents> = web.Learnt.none(),
     contacts: web.Learnt<scope.inbox.Contents> = web.Learnt.none(),
     team: Team = Team {},
+    day: Short = Short {},
     submissions: Submissions = Submissions {},
     older: part.Older = part.Older {},
     mine: web.Asked<web.Record> = web.Asked.none(),
@@ -27,7 +28,7 @@ pub enum TodaySaid {
     Applicant { application: scope.Id, name: str, person: Option<web.Link> },
     Contact(scope.inbox.AnswerContact),
     Done { what: str },
-    Refresh,
+    Refresh, ReadDay,
     Team(TeamSaid),
     Submission(SubmissionSaid),
 }
@@ -54,6 +55,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         s.submissions.asks(at, mut d)
         d.asks(mut s.inbox, "inbox", today_inbox())
         if team_tray(at) { return }
+        s.day.asks_day(s.inbox.now.is_some(), mut d)
         if s.inbox.now.is_some() && at.tray.is_empty() && at.pile.is_empty() && (at.only.is_empty() || at.only == "contact") {
             d.apart(mut s.contacts, "inbox", scope.inbox.Inbox { contacts: .Some(true) })
         }
@@ -87,6 +89,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     d.after(pending.call, web.to("today", at), TodaySaid.Open(next.what.clone()))
                 }
             },
+            .ReadDay => s.day.reads(mut d),
             .Refresh => d.touched(["*"]),
             .Review(pile) => at.pile = pile.clone(),
             .Open(key) => {
@@ -145,7 +148,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     let back = scope.inbox.AnswerContact { undo: .Some(id), ..answer }
                     let undo: Vec<scope.Step> = [scope.Step { name: "person.answer", input: std.json.encode(back) }]
                     d.other_ways.push(web.Pair { name: "$id", value: std.json.encode(undo) })
-                    d.flights.push(web.Flight { id: "$id", steps: std.json.encode(steps), says: std.json.encode(t"This address will not be suggested again."), turn: d.turn })
+                    d.flights.push(web.Flight { id: "$id", steps: std.json.encode(steps), says: std.json.encode(t"Not suggested again."), turn: d.turn })
                 }
                 if at.open == "contact:${answer.proposal}" { at.open = "" }
             },
@@ -211,6 +214,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     }
                     else { filters(mut v, at, box, s.team.count(v.tongue.now), !alone) }
                     v.el("div", QUEUED, []) { v =>
+                        if ordinary && !reviewing { the_day(mut v, s.day) }
                         if !reviewing && at.tray != "forms" { narrowed(mut v, at) }
                         if at.tray == "forms" { s.submissions.filters(mut v, at) }
                         if !box.missing.is_empty() { part.empty(mut v, t"Your role hides some items.") }
@@ -224,8 +228,8 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                         list.push(.Key("${at.form} ${at.skip} ${at.tray} ${at.only} ${at.pile}"))
                         let owners: Map<str, web.Link> = Map.new()
                         let threads = s.team.rows(at)
-                        if team_tray(at) && threads.len() == 2000 { part.empty(mut v, t"Showing the latest 2,000 conversations.") }
-                        if at.tray == "team" && s.team.letters.len() == 2000 { part.empty(mut v, t"Showing the latest 2,000 letters.") }
+                        if team_tray(at) && threads.len() == 2000 { part.empty(mut v, t"Latest 2,000 conversations") }
+                        if at.tray == "team" && s.team.letters.len() == 2000 { part.empty(mut v, t"Latest 2,000 letters") }
                         for n in 0..threads.len() {
                             if threads.row(n).owner is .Some(owner) { owners.insert(threads.key(n), owner.clone()) }
                         }
@@ -269,7 +273,7 @@ fn begin_today(mut v: web.View) {
         ways.push(part.Item { words: t"Invite", act: web.go("/colleagues/new"), sign: .New })
     }
     if ways.is_empty() { part.empty(mut v, t"Nothing waiting here."); return }
-    part.begin(mut v, t"Tasks, replies and deals that need your attention appear here.", ways)
+    part.begin(mut v, t"Nothing waiting here.", ways)
 }
 
 fn home(at: TodayAt) -> bool {
@@ -498,7 +502,7 @@ fn choose_applicant(mut v: web.View, r: web.Record) {
         }
         return
     }
-    if n > 1 { v.el("span", part.QUIET, []) { v => v.say(t"$n people have this address, choose one.") } }
+    if n > 1 { v.el("span", part.QUIET, []) { v => v.say(t"$n people have this address") } }
     for one in found.rows {
         let called = one.name ?? who.email
         part.bar(mut v) { v =>

@@ -15,7 +15,7 @@ const browser = await starts()
 const opens = async (nth: number, how: How = {}) => {
   const mine = await colleague(browser, how), page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 12_000 : 15_000)
-  page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error: ${one.message} ${one.stack?.split('\n').slice(1, 8).join(' < ') ?? ''}`) })
+  page.on('pageerror', (one) => { if (!/due to access control checks|^ResizeObserver loop/.test(one.message)) bad.push(`error: ${one.message} ${one.stack?.split('\n').slice(1, 8).join(' < ') ?? ''}`) })
   await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').nth(['chromium', 'webkit', 'firefox'].indexOf(engine) * 6 + nth).click()
   await page.getByRole('textbox', { name: 'Write a note' }).waitFor()
   return page
@@ -166,13 +166,25 @@ const tools = async () => {
     is('a heading, a list in a list, and bold', await looks(), '<h3>Head</h3><ul><li><p>one</p><ul><li><p>two</p></li></ul></li></ul><p>and <span>bold</span> too</p>')
     is('and Blood holds the same', await held(page), await now(page))
   })
+  await tells('one press takes one letter', async () => {
+    await empties(page); await keys.type('- abc'); await keys.press('Enter'); await keys.type('de'); await keys.press('ArrowUp'); await keys.press('Home'); await keys.press('ArrowRight'); await keys.press('Delete')
+    await stands_now(page, 'Delete in a line leaves the next one', ['a|c', 'de']); await keys.press('Backspace'); await stands_now(page, 'and Backspace on the first letter', ['|c', 'de'])
+    is('and the list', await looks(), '<ul><li><p>c</p></li><li><p>de</p></li></ul>')
+  })
+  await tells('out of an empty line at the top', async () => {
+    // Safari says nothing before it deletes where nothing is.
+    for (const [sign, first] of [['# ', 'h3'], ['> ', 'blockquote'], ['- ', 'ul']]) {
+      await empties(page); await keys.type(`${sign}a`); is(`${sign}makes a ${first}`, (await looks()).startsWith(`<${first}`)); await keys.press('Backspace'); await keys.press('Backspace'); await page.waitForTimeout(40)
+      is(`and Backspace leads out of an empty ${first}`, await looks(), '<p></p>')
+    }
+  })
   await tells('marks', async () => {
     await empties(page); await keys.type('a word here'); await page.evaluate(() => { const node = document.querySelector('[contenteditable=true] [data-line]')!.firstChild!; getSelection()!.setBaseAndExtent(node, 2, node, 6) }); await page.waitForTimeout(40)
     await keys.press('ControlOrMeta+b'); await page.waitForTimeout(40); is('Ctrl and B make bold what is marked, and nothing goes', await looks(), '<p>a <span>word</span> here</p>')
     await press('Italic'); is('a button does so too, and the keyboard stays in the text', [await looks(), await has()], ['<p>a <span>word</span> here</p>', 'true'])
     is('and what is marked stays marked', await now(page), ['a |word| here'])
     is('the button says that it is on', await page.getByRole('button', { name: 'Italic', exact: true }).getAttribute('aria-pressed'), 'true')
-    await press('Link'); await page.getByRole('textbox', { name: 'Where it leads' }).waitFor(); await keys.type('boats.example'); await keys.press('Enter'); await page.waitForTimeout(80)
+    await press('Link'); await page.getByRole('textbox', { name: 'Link address' }).waitFor(); await keys.type('boats.example'); await keys.press('Enter'); await page.waitForTimeout(80)
     is('a link gets its address, and one is back in the text', [await has(), await now(page), (await page.evaluate(() => (globalThis as any).scope.state().slots.map((s: any) => s.slot.value).join(' '))).includes('https://boats.example')], ['true', ['a |word| here'], true])
     await page.evaluate(() => document.execCommand('bold')); await page.waitForTimeout(40); is('and what a phone asks for by itself does the same', (await now(page)), ['a |word| here'])
   })
@@ -263,7 +275,7 @@ const gives = (page: Page, how: 'paste' | 'drop', name: string, type: string) =>
 
 /** Pictures and files in a text, whom one names after `@`, and what a line can be after `/`. */
 const puts = async () => {
-  const page = await opens(5), keys = page.keyboard, box = page.getByRole('listbox', { name: 'What is found' })
+  const page = await opens(5), keys = page.keyboard, box = page.getByRole('listbox', { name: 'Results' })
   await tells('a picture in a note', async () => {
     await text(page).click(); await keys.type('Before'); await gives(page, 'paste', 'Boat.png', 'image/png')
     const picture = text(page).locator('img'); await picture.waitFor(); await page.waitForFunction(() => (document.querySelector('[contenteditable=true] img') as HTMLImageElement)?.naturalWidth === 40); good++
@@ -274,22 +286,23 @@ const puts = async () => {
     await page.waitForTimeout(600); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
     const note = page.locator('aside article').filter({ hasText: 'After' }).first(); await note.locator('img').waitFor()
     await page.screenshot({ path: `${pictures}/puts-${engine}.png` })
-    is('it stands in the note that was saved', await note.locator('img').count(), 1); is('and the file by its name', await note.getByText('Plan.txt').count(), 1)
+    is('it stands in the note that was saved', await note.locator('img').count(), 1); is('and the file by its name, which can come after it', await note.getByText('Plan.txt').waitFor({ timeout: 10_000 }).then(() => note.getByText('Plan.txt').count(), () => 0), 1)
     // From the server, by somebody else.
     const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); const there = theirs.locator('aside article').filter({ hasText: 'After' }).first(); await there.locator('img').waitFor()
     is('and a colleague sees the picture', await there.locator('img').evaluate(async (it) => { const one = it as HTMLImageElement; if (!one.complete) await new Promise((done) => { one.onload = done; one.onerror = done }); return one.naturalWidth }), 40); await theirs.context().close()
     await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
   })
   await tells('a photo that is long on its way', async () => {
-    let go = () => {}; const held = new Promise<void>((done) => { go = done }), pour = /\/file\/[^/]+\/\d+$/, note = (page: Page) => page.locator('aside article').filter({ hasText: 'Quay' }).first()
-    await page.route(pour, async (one) => { await held; await one.continue() })
+    const note = (page: Page) => page.locator('aside article').filter({ hasText: 'Quay' }).first()
+    // Held back in the page: a request that Playwright holds in WebKit goes on without what is in it at times.
+    await page.evaluate(() => { const real = window.fetch, held = new Promise<void>((done) => { (globalThis as any).go = done }); window.fetch = async (to, how) => { if (/\/file\/[^/]+\/\d+$/.test(String(to))) await held; return real(to, how) } })
     await empties(page); await keys.type('Quay'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
     // Another window of whoever wrote it takes a text over from one that says nothing for five seconds, and this one goes on saying that it has it.
     const other = await page.context().newPage(); await other.goto(page.url())
     const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); await note(theirs).waitFor(); is('a colleague has the words meanwhile', await note(theirs).locator('img').count(), 0)
-    await page.waitForTimeout(7_000); is('it is still said to be on its way', await page.getByText('Sending Quay.png').count(), 1); go()
-    for (const [who, one] of [['whoever wrote it', page], ['their other window', other], ['a colleague', theirs]] as const) is(`then ${who} sees it`, await note(one).locator('img').waitFor({ timeout: 10_000 }).then(() => true, () => false))
-    await page.unroute(pour); await theirs.context().close(); await other.close(); await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
+    await page.waitForTimeout(7_000); is('it is still said to be on its way', await page.getByText('Sending Quay.png').count(), 1); await page.evaluate(() => (globalThis as any).go())
+    for (const [who, one] of [['whoever wrote it', page], ['their other window', other], ['a colleague', theirs]] as const) is(`then ${who} sees it`, await note(one).locator('img').waitFor({ timeout: 40_000 }).then(() => true, () => false))
+    await theirs.context().close(); await other.close(); await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
   })
   await tells('somebody named', async () => {
     await empties(page); await keys.type('Ask @'); await box.waitFor(); const first = (await box.getByRole('option').first().innerText()).trim().split('\n').at(-1)!

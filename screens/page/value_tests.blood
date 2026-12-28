@@ -153,13 +153,17 @@ test "numbers and sums are taken as people write them, and what is none stands t
     p.keys("Amount", "Enter")
     said = wrote(mut p)
     assert said.contains("\"set\":{\"sum\":{\"amount\":40,\"currency\":\"EUR\"}}") && p.shows("40\u{a0}EUR")
+    p.press("Amount: 40\u{a0}EUR")
+    p.types("Amount", "1,25 mkr")
+    p.keys("Amount", "Enter")
+    assert wrote(mut p).contains("\"set\":{\"sum\":{\"amount\":1250000,\"currency\":\"SEK\"}}")
     p.press("Size: 1,250")
     p.types("Size", "many")
     let sent = p.sent.len()
     p.leaves_("Size", "many")
     assert p.sent.len() == sent && p.shows("many")
     p.press("Size: many")
-    assert p.holds("Size") == "many" && p.shows("This has to be a number")
+    assert p.holds("Size") == "many" && p.shows("Enter a number")
     p.types("Size", "1 300,5")
     p.keys("Size", "Enter")
     said = wrote(mut p)
@@ -189,7 +193,7 @@ test "nobody writes over what a colleague has written meanwhile without having s
     p.press("City: Umeå")
     p.types("City", "Luleå")
     p.becomes("thing", thing("Umeå\",\"code|Piteå\",\"code"))
-    assert p.holds("City") == "Luleå" && p.shows("Somebody has written this meanwhile: Piteå")
+    assert p.holds("City") == "Luleå" && p.shows("Changed by somebody else: Piteå")
     p.press("Keep theirs")
     assert p.shows("Piteå") && !p.shows("Luleå")
     // Who leaves before they have seen it is told by the server, and nothing of theirs is lost.
@@ -202,7 +206,7 @@ test "nobody writes over what a colleague has written meanwhile without having s
     assert said.contains("\"from\":{\"city\":\"Piteå\"}")
     p.settles()
     p.press("City: Boden")
-    assert p.holds("City") == "Boden" && p.shows("Somebody has written this meanwhile: Kalix")
+    assert p.holds("City") == "Boden" && p.shows("Changed by somebody else: Kalix")
     p.press("Write mine")
     said = wrote(mut p)
     assert said.contains("\"set\":{\"city\":\"Boden\"},\"from\":{\"city\":\"Kalix\"}")
@@ -227,7 +231,7 @@ test "a pick that is refused says why, and is written again or let be" {
     p.press("Stenvik Energi")
     p.settles()
     p.press("Company: Stenvik Energi")
-    p.press("Let it be")
+    p.press("Discard mine")
     assert !p.shows("Company: ") && !p.shows("Stenvik Energi") && p.has("value $K firm")
 }
 
@@ -242,7 +246,7 @@ test "what a record is called is not emptied, and who may only look is told so" 
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Thing, ThingAt, str>("*")] }
     let looks = web.trial(site, "/thing", [("thing", thing())], kinds: kinds().replace("\"see\",\"change\"", "\"see\""))
     looks.press("City: Umeå")
-    assert looks.shows("You can see this, and not change it.") && looks.sent.len() == 1
+    assert looks.shows("You can’t change this.") && looks.sent.len() == 1
     said = wrote(mut p)
     assert said.is_empty()
 }
@@ -305,7 +309,7 @@ test "a block on mailings is lifted only with a fresh reason, by the calendar or
         p.press("Mailings blocked")
         assert p.shows("Yesterday") && p.shows("Today") && !p.shows("Tomorrow") && !p.shows("Next Monday")
     }
-    let why = "Why they get mailings again"
+    let why = "Reason"
     for (kind, key) in [("person", "No date"), ("person", "Delete"), ("person", "Backspace"), ("company", "No date")] {
         let p = web.trial(site.clone(), "/$kind", [(kind.clone(), row.clone())], kinds: given.replace("person", kind))
         if key == "No date" {
@@ -338,8 +342,8 @@ test "when clearing a day is refused the saved day stays in sight" {
     p.settles()
     assert p.shows("The day has to stay.") && p.shows("Fri 8 Jan")
     p.press("Starts: Fri 8 Jan")
-    assert p.shows("Remove it") && p.shows("Let it be")
-    p.press("Let it be")
+    assert p.shows("Remove it") && p.shows("Discard mine")
+    p.press("Discard mine")
     assert p.shows("Fri 8 Jan")
 }
 
@@ -498,9 +502,9 @@ test "what somebody may not write says why" {
     let (p, said) = (things(), "")
     let sent = p.sent.len()
     p.press("Address: X1 Umeå")
-    assert p.shows("It is worked out from City, Code.")
+    assert p.shows("Worked out from City, Code.")
     p.keys("Made: 09:00", "Letter", "x")
-    assert p.shows("Scope keeps this by itself.") && p.sent.len() == sent
+    assert p.shows("Filled in by Scope.") && p.sent.len() == sent
 }
 
 test "a percentage is written as one and kept as the share that it is" {

@@ -39,7 +39,7 @@ test "each state of a mail is said as it is, and what was taken back can be sort
     let p = inbox_at("\"a1\"", looked("a1", "Invoice 7"))
     p.press("Sort it")
     p.settles()
-    for (state, says) in [("going", "On its way to Halden"), ("unsure", "Nobody knows whether the change of Halden came through."), ("undoing", "Being undone")] {
+    for (state, says) in [("going", "On its way to Halden"), ("unsure", "Change to Halden unconfirmed."), ("undoing", "Being undone")] {
         is_now(mut p, state)
         assert p.shows(says) && !p.shows("Is in Halden") && !p.shows("Another label")
     }
@@ -49,7 +49,7 @@ test "each state of a mail is said as it is, and what was taken back can be sort
     p.press("Sort it")
     p.settles()
     is_now(mut p, "kept", ",\"held\":\"changed\"", A_LABEL)
-    assert p.shows("Something had changed since it was shown, so nothing was done with it.") && p.shows("Sort these 1")
+    assert p.shows("Not sorted, since something had changed.") && p.shows("Sort these 1")
 }
 
 test "a refusal says why and gives the mail back, and what nobody tells the end of is offered again and said so" {
@@ -64,14 +64,14 @@ test "a refusal says why and gives the mail back, and what nobody tells the end 
     assert p.shows("On its way")
     p.waits(91_000)
     p.settles()
-    assert p.shows("Nothing was done with it. It may have left the inbox.") && p.shows("Sort these 1")
+    assert p.shows("Not sorted. It may have left the inbox.") && p.shows("Sort these 1")
 }
 
 test "a rule for a sender says whom it is for and what comes of it, and is written once" {
     let labels = "[{\"id\":\"$A_LABEL\",\"key\":\"nyhetsbrev\",\"name\":\"Letters\",\"on\":true,\"leaves\":true,\"rules\":null,\"asks\":\"\"},{\"id\":\"$SORTED\",\"key\":\"kunder\",\"name\":\"Clients\",\"on\":true,\"leaves\":false,\"rules\":[{\"field\":\"from\",\"contains\":\"halden.example\"}],\"asks\":\"\"}]"
     let p = inbox_at("\"a1\"", looked("a1", "Hello", "0.1", true, "customer", true), labels)
     p.press("Always from them")
-    assert p.shows("All mail from pay@halden.example gets the label") && p.shows("This is a mailing list") && p.shows("You know who this is")
+    assert p.shows("Label all mail from pay@halden.example") && p.shows("This is a mailing list") && p.shows("Known sender")
     // A rule that would change nothing is not offered.
     assert p.shows("Not Letters: a rule for Clients goes first.")
     let q = inbox_at("\"a1\"", looked("a1", "Hello", "0.1", true, "customer"), labels.replace("halden.example", "other.example"))
@@ -91,12 +91,12 @@ test "what somebody has written of a label is asked about once, and a model that
     assert asked_for(p, "sort.decide") == 0 && !p.shows("The model did not answer")
     p.answers.insert("sort.decide", "{\"mails\":[${looked("a1", "Hello")}],\"unread\":0}")
     p.becomes("label", own)
-    assert p.shows("The model did not answer for all of them") && p.shows("Nobody can tell where it belongs.")
+    assert p.shows("The model did not answer for some mail") && p.shows("Nobody can tell where it belongs.")
     p.becomes("company", "[]")
     assert asked_for(p, "sort.decide") == 1
     // With an answer it goes there, and stays in the inbox since words are no proof.
     let q = inbox_at("\"a1\"", looked("a1", "Hello").replace("\"scores\":[]", "\"scores\":[{\"asked\":\"All about Halden\",\"fits\":0.9}]"), own)
-    assert q.shows("Halden, still in the inbox. There is too little to go by to take it out.") && !q.shows("The model did not answer") && asked_for(q, "sort.decide") == 0
+    assert q.shows("Halden, still in the inbox. Not certain enough to take it out.") && !q.shows("The model did not answer") && asked_for(q, "sort.decide") == 0
 }
 
 test "with another Gmail nothing stands that lies in the one before, and a refusal is asked about again" {
@@ -126,7 +126,7 @@ test "a few go together and more come when they are asked for" {
 test "why nothing can be sorted is said as it is" {
     let none = mail_at("/settings/inbox", sorting_way("\"sorts\":false"))
     assert none.shows("Make the labels first.") && asked_for(none, "sort.list") == 0
-    for (more, says) in [("\"ended_at\":null|\"ended_at\":\"2026-12-27T10:00:00.000000Z\"", "Google does not let Scope into sara@aspvik.example any more."), ("\"changes\":true|\"changes\":false", "Google has only let Scope read your mail."), ("\"sorts\":false|\"sorts\":false,\"stopped\":\"disconnect\"", "Gmail is disconnecting.")] {
+    for (more, says) in [("\"ended_at\":null|\"ended_at\":\"2026-12-27T10:00:00.000000Z\"", "Access to sara@aspvik.example expired."), ("\"changes\":true|\"changes\":false", "Scope can only read this Gmail."), ("\"sorts\":false|\"sorts\":false,\"stopped\":\"disconnect\"", "Disconnecting")] {
         let two = more.split("|")
         let p = mail_at("/settings/inbox", sorting_way("\"sorts\":false").replace(two[0], two[1]), HALDEN)
         assert p.shows(says) && asked_for(p, "sort.list") == 0

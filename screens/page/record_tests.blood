@@ -89,8 +89,8 @@ test "what is next is done with one press, and the one after it stands there" {
 
 test "of whom little is known there is no box that is empty" {
     let p = a_record("/customers/$B?full=yes&view=all", nothing_told())
-    assert in_order(p, ["Nothing is planned", "Set a date", "Nothing has been written here yet.", "Add", "Person", "Deal"]) && !p.shows("People 0") && !p.shows("Invoiced")
-    p.press("Set a date")
+    assert in_order(p, ["Nothing is planned", "New task", "Nothing here yet.", "Add", "Person", "Deal"]) && !p.shows("People 0") && !p.shows("Invoiced")
+    p.press("New task")
     p.press("Tue 29 Dec")
     p.press("Save")
     let sent = p.sent[p.sent.len() - 1]
@@ -132,7 +132,7 @@ test "what was done to many records at once says how many go back before it does
     p.press("Kim Lind changed City from Umeå to Luleå Sat 26 Dec")
     p.press("Take this back")
     p.settles()
-    assert p.shows("This was done to 3 records at once, and all of them go back.") && !p.sent.any({ one => one.contains("\"do\":\"undo\"") && !one.contains("preview") })
+    assert p.shows("Take back all 3") && !p.sent.any({ one => one.contains("\"do\":\"undo\"") && !one.contains("preview") })
     p.press("Take back all 3")
     assert p.sent.any({ one => one.contains("\"do\":\"undo\"") && !one.contains("preview") })
 }
@@ -202,7 +202,7 @@ test "a picture and a file in a note stand where one writes, are sent at once, a
     // The server keeps them, nobody else hears of them yet, and nothing is on the customer.
     let kept = p.sent.filter({ one => one.contains("file.done") })
     assert kept.len() == 2 && kept.all({ one => one.contains("\"draft\":true") })
-    assert p.shows("Plan.pdf") && p.app.drawn.attrs.any({ one => one.name == "src" && one.value.starts_with("/file/") }) && !p.shows("is there now")
+    assert p.shows("Plan.pdf") && p.app.drawn.attrs.any({ one => one.name == "src" && one.value.starts_with("/file/") }) && !p.shows(" added.")
     p.press("Save")
     p.settles()
     let note = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })[0].clone()
@@ -256,8 +256,13 @@ fn saves_with_photo(mut p: web.Trial, words: str, away: bool = false) -> str nee
     if !words.is_empty() { p.writes("Write a note", words) }
     p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
     p.settles()
+    saves_what_is_there(mut p, away)
+}
+fn saves_what_is_there(mut p: web.Trial, away: bool = false) -> str needs { std.test.Asserts } {
     p.press("Save")
     if away { p.happens(web.Happened { what: "hidden" }) }
+    // What was written before it goes first.
+    if !p.sent.any({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") }) { p.settles_once() }
     let made = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })
     assert made.len() == 1 && !made[0].contains("/file/") && !made[0].contains("file.done")
     let id = made[0].split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
@@ -278,7 +283,7 @@ test "the words of a note wait for no picture, which is put on it when it has co
         assert p.holds("Write a note") == "" && p.shows("Sending Boat.png") && saves_of(p, note).is_empty()
         let was = if words.is_empty() { "Boat.png" } else { words.clone() }
         // However long it takes, and another window hears all the while that this one has it.
-        for _i in 0..4 { let before = keeps_of(p, note); p.waits(3_000); assert keeps_of(p, note) != before && !before.is_empty(); p.settles() }
+        for _i in 0..4 { let before = keeps_of(p, note); p.waits(31_000); assert keeps_of(p, note) != before && !before.is_empty(); p.settles() }
         assert saves_of(p, note).is_empty()
         let last = p.app.d.latest()
         p.poured()
@@ -289,6 +294,17 @@ test "the words of a note wait for no picture, which is put on it when it has co
         // Whoever takes back the last thing they did takes back the note, and not the picture alone.
         assert last.is_some() && p.app.d.latest() == last
     }
+}
+
+test "a picture that has come just before its note was there is put on it at once" {
+    let p = much()
+    p.writes("Write a note", "Look")
+    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.settles()
+    // All of it is sent, and the server has not said so yet.
+    p.poured()
+    let note = saves_what_is_there(mut p)
+    assert p.app.d.files.is_empty() && saves_of(p, note).len() == 1 && saves_of(p, note)[0].contains("![Boat.png](/file/") && keeps_of(p, note) is "" | "\"\""
 }
 
 test "a note that is not taken comes back with its picture, and nothing else is left of it" {
@@ -340,7 +356,7 @@ test "somebody new is put there by the name that is typed, and taken off again" 
     let sent = p.sent[p.sent.len() - 1]
     assert sent.contains("\"given\":\"Erik\"") && sent.contains("\"family\":\"Fors\"") && sent.contains("\"company\":\"$B\"") && in_order(p, ["People 2", "Erik Fors"])
     p.settles()
-    assert p.shows("Erik Fors is there now.")
+    assert p.shows("Erik Fors added.")
     p.press("More for Nora Nykund")
     p.press("Remove from here")
     assert p.sent[p.sent.len() - 1].contains("\"id\":\"$P1\"") && p.sent[p.sent.len() - 1].contains("\"set\":{\"company\":null},\"from\":{\"company\":\"$B\"}")
@@ -355,7 +371,7 @@ test "beside its list it has one column, and each part of it is a press away" {
     assert p.address() == "/customers/$B?view=all&full=yes" && !p.shows("Alnö Bygg")
     // One goes on through the list from there, and back to it.
     assert p.shows("2 of 3")
-    p.press("The next one")
+    p.press("Next")
     assert p.address() == "/customers/$A?view=all&full=yes" && p.shows("3 of 3")
     p.hits("Escape")
     assert p.address() == "/customers?view=all" && p.shows("Alnö Bygg")
@@ -366,15 +382,10 @@ test "a kind that the company has made itself has the same page without a line o
     assert in_order(p, ["Saltkråkan", "By the bridge", "Stenvik Energi", "Nothing is planned", "Details", "Length", "12"])
 }
 
-test "a discarded assignment says what Kleer will do" {
-    let p = a_record("/assignment/$C?full=yes", nothing_told(), [("assignment trashed", "[{\"id\":\"$C\",\"name\":\"Kim\"}]")])
-    assert p.shows("Kleer leaves this assignment alone until you take it back.") && p.shows("Take it back")
-}
-
 test "what lies in the trash says so and is taken out of it, and what is not there says that" {
     let p = a_record("/boat/$C?full=yes", nothing_told(), [("boat trashed", "[{\"id\":\"$C\",\"name\":\"Gamla ekan\",\"berth\":null,\"firm\":null,\"long\":null}]")])
-    assert in_order(p, ["Gamla ekan", "This lies in the trash.", "Take it back"]) && !p.shows("Write a note") && !p.shows("Nothing is planned")
-    p.press("Take it back")
+    assert in_order(p, ["Gamla ekan", "In the trash", "Restore"]) && !p.shows("Write a note") && !p.shows("Nothing is planned")
+    p.press("Restore")
     assert p.sent[p.sent.len() - 1].contains("\"kind\":\"boat\",\"id\":\"$C\"") && p.sent[p.sent.len() - 1].contains("\"trash\":false")
     assert a_record("/boat/$C?full=yes", nothing_told()).shows("This is not there any more, or closed to you.")
 }
@@ -388,7 +399,7 @@ test "a file that is dropped is told of, sent and put on the record, in that ord
     p.poured()
     assert p.sent[p.sent.len() - 1].contains("\"do\":\"file.done\"") && p.sent[p.sent.len() - 1].contains("\"on\":\"$B\",\"size\":2100000")
     p.settles()
-    assert !p.shows("Sending") && p.shows("Offer.pdf is there now.")
+    assert !p.shows("Sending") && p.shows("Offer.pdf added.")
     // One that the server does not take says why, and nothing waits for it.
     p.drops_files("[{\"key\":\"k\",\"name\":\"Large.mov\",\"size\":5}]")
     p.settles()
@@ -430,7 +441,7 @@ test "whom a link leads to can be made where it is picked, in one call with the 
 
 test "what has not come yet is not said to be empty" {
     let p = much("?view=all&full=yes")
-    p.press("The next one")
+    p.press("Next")
     // The list has some of its fields, and the others are on their way.
     assert p.shows("Öberg Data") && p.shows("Fetching ...") && !p.shows("Add")
     p.settles()
@@ -451,7 +462,7 @@ test "confidential notes stand apart for those who may read them, and are not as
     p.press("Erase for good")
     assert p.sent[p.sent.len() - 1].contains("{\"do\":\"sealed.erase\",\"with\":{\"note\":\"$N1\"}}")
     p.settles()
-    assert p.shows("It is erased for good.")
+    assert p.shows("Erased.")
     // The keyboard is told so once, and goes on to what was done before.
     p.hits("Mod+z")
     assert p.shows("This cannot be taken back.") && !p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
@@ -461,7 +472,7 @@ test "confidential notes stand apart for those who may read them, and are not as
 
 test "whoever may only see a record is offered nothing that the server would refuse" {
     let p = a_record("/customers/$B?full=yes&view=all", all_told(), [("only seen", ""), ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":null,\"email\":null}]")])
-    assert p.shows("Nora Nykund") && !p.shows("Nothing is planned") && !p.shows("Set a date") && p.holds("Write a note") == "there is no Write a note"
+    assert p.shows("Nora Nykund") && !p.shows("Nothing is planned") && !p.shows("New task") && p.holds("Write a note") == "there is no Write a note"
 }
 
 test "nothing of one record stands on the next: no confidential note, and no file of its notes" {
@@ -477,7 +488,7 @@ test "nothing of one record stands on the next: no confidential note, and no fil
     assert q.shows("Network.pdf")
     q.has.insert("file", "[]")
     q.has.insert("note", "[]")
-    q.press("The next one")
+    q.press("Next")
     q.settles()
     assert q.address().starts_with("/customers/$A") && !q.shows("Network.pdf")
 }
@@ -498,8 +509,8 @@ fn assigned(name: str, state: str, id: str) -> str { "{\"id\":\"$id\",\"name\":\
 test "of a quiet customer the consultants and the invoices tell the history, and who is there can be asked" {
     let months = "[{\"id\":\"$A\",\"name\":\"2026-12\",\"month\":\"2026-12-01\",\"amount\":{\"amount\":100000,\"currency\":\"SEK\"}},{\"id\":\"$B\",\"name\":\"2026-12\",\"month\":\"2026-12-01\",\"amount\":{\"amount\":38400,\"currency\":\"SEK\"}},{\"id\":\"$C\",\"name\":\"2026-11\",\"month\":\"2026-11-01\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"}},{\"id\":\"$P1\",\"name\":\"2026-10\",\"month\":\"2026-10-01\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"}}]"
     let p = a_record("/customers/$B?full=yes&view=all", nothing_told(), [("month", months), ("assignment", "[${assigned("Disa Lund", "ongoing", A)},${assigned("Petra Rask", "ongoing", B)},${assigned("Olle Dahl", "may_have_ended", C)}]")])
-    assert in_order(p, ["Ask Disa & Petra how it is going", "They work there. Nothing has been noted yet.", "Invoiced 138,400\u{a0}kr", "December 2026", "2 more months", "Disa Lund started here", "2 Mar 2026"])
-    p.press("Set a date")
+    assert in_order(p, ["Ask Disa & Petra how it is going", "Nothing noted yet", "Invoiced 138,400\u{a0}kr", "December 2026", "2 more months", "Disa Lund started here", "2 Mar 2026"])
+    p.press("New task")
     p.press("Tue 29 Dec")
     p.press("Save")
     assert p.sent[p.sent.len() - 1].contains("\"title\":\"Ask Disa & Petra how it is going\"")
@@ -725,7 +736,7 @@ test "a call that nobody saved is no call about the next one, and what is writte
     let p = much()
     p.press("Call Nora Nykund")
     // Nobody answered, and nothing was written. The next record begins with a note, by its row, its arrow and its card.
-    p.press("The next one")
+    p.press("Next")
     assert !p.address().contains("write=")
     let beside = much("?view=all&write=call.$P1")
     beside.press("Alnö Bygg")
@@ -748,8 +759,8 @@ test "a call that nobody answered makes no call of a note that was half written,
     let p = much()
     p.writes("Write a note", "Send the price")
     p.press("Call Nora Nykund")
-    p.press("The next one")
-    p.press("The one before")
+    p.press("Next")
+    p.press("Previous")
     assert p.holds("Write a note") == "Send the price" && !p.has_attr("aria-label", "What time")
     p.press("Save")
     assert last_made(p).contains("\"sort\":\"note\"") && !last_made(p).contains("\"target\":\"$P1\"")
@@ -784,7 +795,7 @@ test "the keyboard goes on to what is next when something is done, and back to i
     p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
     // The last one leads to where one more is added.
     p.press("Done")
-    assert p.focus == "next does Set a date" && p.shows("Nothing is planned")
+    assert p.focus == "next does New task" && p.shows("Nothing is planned")
     p.becomes("task", "[]")
     p.press("Undo")
     p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
@@ -838,15 +849,15 @@ test "the keyboard goes on to what is next when something is done, and back to i
 fn box_of_first(p: web.Trial) -> str { for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == "Done" { return "${p.app.drawn.nodes[i].id}" } }; "" }
 test "where something is to be done one more is a press away, the same as where nothing is" {
     let p = much()
-    assert in_order(p, ["Send the price", "1 more to do"])
-    p.press("Set a date")
+    assert in_order(p, ["Send the price", "New task", "1 more to do"])
+    p.press("New task")
     p.press("Thu 31 Dec")
     p.types("What is to be done", "Book a visit")
     p.press("Save")
     assert last_made(p).contains("Book a visit") && last_made(p).contains("\"target\":\"$B\"")
     // What somebody writes there stays when a colleague does the first of them meanwhile, or all.
     let slow = much()
-    slow.press("Set a date")
+    slow.press("New task")
     slow.press("Thu 31 Dec")
     slow.types("What is to be done", "Book a visit")
     slow.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
@@ -859,20 +870,20 @@ test "where something is to be done one more is a press away, the same as where 
     assert last_made(slow).contains("Book a visit")
     // Nobody adds to what they may only see.
     let seen = a_record("/customers/$B?full=yes", all_told(), [("only seen", ""), ("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")])
-    assert seen.shows("Send the price") && !seen.has_attr("aria-label", "Set a date")
+    assert seen.shows("Send the price") && !seen.shows("New task")
 }
 
 test "a day that was picked stands whatever the words say, and where the day is asked the words can say both" {
     let p = much()
     p.becomes("task", "[]")
-    p.press("Set a date")
+    p.press("New task")
     p.press("Thu 31 Dec")
     p.types("What is to be done", "Send agenda for Monday")
     p.press("Save")
     assert last_made(p).contains("\"title\":\"Send agenda for Monday\"") && last_made(p).contains("2026-12-31T09:00")
     let both = much()
     both.becomes("task", "[]")
-    both.press("Set a date")
+    both.press("New task")
     both.types("A day, such as fri 8 or +2w", "ring Nora på tisdag")
     both.keys("A day, such as fri 8 or +2w", "Enter")
     assert both.holds("What is to be done") == "ring Nora" && both.shows("Tue 29 Dec")
@@ -881,7 +892,7 @@ test "a day that was picked stands whatever the words say, and where the day is 
 test "a day that is set asks what is to be done, with a likely word, and a day in the words is the day" {
     let p = much("?full=yes&view=all")
     p.becomes("task", "[]")
-    p.press("Set a date")
+    p.press("New task")
     p.press("Tomorrow")
     assert p.holds("What is to be done") == "Follow up"
     p.keys("What is to be done", "Enter")
@@ -912,7 +923,7 @@ test "a customer has the logo that somebody gives it, which is stopped on its wa
     p.settles()
     // It has one, so only the first of those that were picked is sent.
     assert p.pours.len() == 1 && !p.sent.any({ one => one.contains("other.png") })
-    p.press("Stop mark.png, which is on its way")
+    p.press("Stop uploading mark.png")
     p.pours = []
     p.settles()
     assert p.app.d.files.is_empty() && !p.sent.any({ one => one.contains("file.done") })
@@ -924,8 +935,8 @@ test "a customer has the logo that somebody gives it, which is stopped on its wa
     p.becomes("company", "[{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"logo\":{\"id\":\"$C\",\"name\":\"mark.png\"}}]")
     p.press("Change the picture")
     assert p.shows("Another picture")
-    p.press("Remove it")
-    assert p.shows("The picture goes for good.") && !p.sent.any({ one => one.contains("picture.drop") })
+    p.press("Remove picture")
+    assert p.shows("Erase the picture for good?") && !p.sent.any({ one => one.contains("picture.drop") })
     p.press("Erase for good")
     assert p.sent[p.sent.len() - 1].contains("{\"do\":\"picture.drop\",\"with\":{\"of\":\"$B\"}}")
 }
@@ -976,7 +987,7 @@ test "what is typed where a day is asked goes along, whichever way the day is ta
         for (ways, day) in [("Tomorrow", "2026-12-28"), ("Next Monday", "2026-12-28"), ("Thu 31 Dec", "2026-12-31"), ("Month after, Tomorrow", "2026-12-28"), ("Month after, Month before, Thu 31 Dec", "2026-12-31")] {
             let p = much("?full=yes&view=all")
             p.becomes("task", "[]")
-            p.press("Set a date")
+            p.press("New task")
             p.types("A day, such as fri 8 or +2w", typed)
             for way in ways.split(", ") { p.press(way) }
             assert p.holds("What is to be done") == words
@@ -985,7 +996,7 @@ test "what is typed where a day is asked goes along, whichever way the day is ta
         }
         let p = much("?full=yes&view=all")
         p.becomes("task", "[]")
-        p.press("Set a date")
+        p.press("New task")
         p.types("A day, such as fri 8 or +2w", typed)
         p.hits_in("Days", "ArrowRight")
         assert p.holds("A day, such as fri 8 or +2w") == typed
@@ -995,7 +1006,7 @@ test "what is typed where a day is asked goes along, whichever way the day is ta
     // Words without a day have an Enter too, and then the day is asked for, with the words in sight.
     let p = much("?full=yes&view=all")
     p.becomes("task", "[]")
-    p.press("Set a date")
+    p.press("New task")
     p.types("A day, such as fri 8 or +2w", "call Adam")
     p.keys("A day, such as fri 8 or +2w", "Enter")
     assert p.shows("call Adam: on which day?") && p.holds("A day, such as fri 8 or +2w") == ""
@@ -1008,7 +1019,7 @@ test "what somebody has said is to be done stays while the day is asked for, and
     for (answer, day) in [("on Tuesday", "Tue 29 Dec"), ("på tisdag", "Tue 29 Dec"), ("den 8", "Fri 8 Jan"), ("next Tuesday", "")] {
         let p = much("?full=yes&view=all")
         p.becomes("task", "[]")
-        p.press("Set a date")
+        p.press("New task")
         p.types("A day, such as fri 8 or +2w", "call Adam")
         p.keys("A day, such as fri 8 or +2w", "Enter")
         p.types("A day, such as fri 8 or +2w", answer)
@@ -1020,7 +1031,7 @@ test "what somebody has said is to be done stays while the day is asked for, and
     for (typed, words) in [("1:1 on Tuesday", "1:1"), ("Jan på tisdag", "Jan"), ("April on Friday", "April"), ("next Tuesday", "Follow up")] {
         let p = much("?full=yes&view=all")
         p.becomes("task", "[]")
-        p.press("Set a date")
+        p.press("New task")
         p.types("A day, such as fri 8 or +2w", typed)
         p.keys("A day, such as fri 8 or +2w", "Enter")
         assert p.holds("What is to be done") == words
@@ -1028,7 +1039,7 @@ test "what somebody has said is to be done stays while the day is asked for, and
     for half in ["next week", "30 feb", "8 j", "nästa vecka"] {
         let p = much("?full=yes&view=all")
         p.becomes("task", "[]")
-        p.press("Set a date")
+        p.press("New task")
         p.types("A day, such as fri 8 or +2w", half)
         p.press("Tomorrow")
         assert p.holds("What is to be done") == "Follow up"

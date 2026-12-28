@@ -1,7 +1,8 @@
+/// A box over the page, what stands in a menu, and what a line of it opens.
 namespace part
 
 /// One that is higher than the screen scrolls, so that its last line can be reached on a phone too.
-const POPUP: web.Look = web.look("popup", [.Back(.Near), .Round(.Large), .Float, .Ink(.Ink), .Type(.Text), .Weight(.Plain), .LowAtMost(.InScreen), .Scrolls])
+const POPUP: web.Look = web.look("popup", [.AsPage, .Back(.Near), .Round(.Large), .Float, .Ink(.Ink), .Type(.Text), .Weight(.Plain), .LowAtMost(.InScreen), .Scrolls])
 pub const AROUND: web.Look = web.look("around", [.Holds, .Keep, .Row(.None), .AtMost(.Whole)])
 /// Whatever floats beside what opened it, until somebody presses elsewhere or on Escape. It is drawn right after that.
 @inline
@@ -9,9 +10,7 @@ pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body:
 
 pub struct Item {
     pub words: web.Words, pub act: web.Act,
-    /// What becomes of it, where there is room to say so.
-    pub says: Option<web.Words> = .None,
-    /// A short explanation below the menu, for example how its file is written.
+    /// What one has to do first, below the menu.
     pub foot: Option<web.Words> = .None,
     pub sign: Sign = .None, pub sign_last: bool = false, pub key: str = "", pub bad: bool = false, pub on: bool = false,
     /// Whom or what it leads to, which is drawn before it, and something small at its end.
@@ -40,8 +39,8 @@ pub struct Item {
 pub enum Marks { None, One, Any }
 /// A day to pick, which stands where the act has `TYPED`; that and what is to be done then; the value of a field; whom one can call at a company; or `lines`, which are worked out only while they are open: `is_open(v, "list", t"Columns")`.
 pub enum Body { None, Days(web.Act), Plan { id: str, likely: web.Words }, Value { field: scope.Field, now: str, writes: web.Act, makes: Option<web.Act> = .None }, Calls { company: str, writes: str }, Lines,
-    /// What cannot be taken back says so, and is pressed once more.
-    Sure { sentence: web.Words, act: web.Act },
+    /// What cannot be taken back is asked about, and pressed once more.
+    Sure { asks: web.Words, stays: Option<web.Words>, act: web.Act },
     /// Something new, and what it has to be asked for. See `newly.blood`.
     New(Newly),
 }
@@ -67,14 +66,15 @@ pub fn bodied(mut v: web.View, what: str, one: Item) {
         .Value { field, now, writes, makes } => changes(mut v, field, now, writes, one.words, makes),
         .Calls { company, writes } => calls(mut v, company, writes, one.words),
         .New(new) => asks_newly(mut v, one.words, new),
-        .Sure { sentence, act } => popup(mut v, one.words, "dialog", web.shuts()) { v => sure(mut v, sentence, t"Keep it", t"Erase for good", act) },
+        .Sure { asks, stays, act } => popup(mut v, one.words, "dialog", web.shuts()) { v => sure(mut v, asks, t"Keep it", t"Erase for good", act, true, stays) },
     }
 }
 const SURE: web.Look = web.look("sure", [.Stack(.S5), .Wide(.Beside), .Pad(.S5, .S5)])
-/// What cannot be taken back says what happens, and is pressed once more. The keyboard begins on what does nothing. `bad` when something is lost by it, and not only finished.
-pub fn sure(mut v: web.View, why: web.Words, no: web.Words, yes: web.Words, act: web.Act, bad: bool = true) {
+/// What cannot be taken back is asked with its number and its name, and pressed once more. `below` is one line for what nobody would guess. The keyboard begins on what does nothing. `bad` when something is lost by it, and not only finished.
+pub fn sure(mut v: web.View, asks: web.Words, no: web.Words, yes: web.Words, act: web.Act, bad: bool = true, below: Option<web.Words> = .None) {
     v.el("div", SURE, []) { v =>
-        v.el("p", web.PLAIN, []) { v => v.say(why) }
+        v.el("p", STRONG, []) { v => v.say(asks) }
+        if below is .Some(line) { v.el("p", web.PLAIN, []) { v => v.say(line) } }
         bar(mut v) { v =>
             v.el("button", BUTTON, [.Attr("type", "button"), .Is("edged"), .Press(web.shuts()), .First]) { v => v.say(no) }
             button(mut v, yes, web.shuts().and(act.clone()), kind: if bad { .Edged } else { .Main }, sign: if bad { .Trash } else { .None }, wrong: bad)
@@ -165,8 +165,9 @@ pub fn menu(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, sign
         menu_of(mut v, what, label, items, .None, list)
     }
 }
+const MENU_FOOT: web.Look = web.look("menu-foot", [.Pad(.S3, .S5), .PadSide(.Bottom, .S4), .Ink(.Faint), .Type(.Small)])
 /// The menu itself while it is open, or what one of its lines has to know first.
-fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot: Option<web.Words>, list: str = "") {
+fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot: Option<web.Words> = .None, list: str = "") {
     if v.open == what { popup(mut v, label, "menu", web.shuts()) { v =>
         items_of(mut v, [Item { act: one.does(what), ..one.clone() } for one in items], web.shuts(), list)
         if foot is .Some(words) { v.el("p", MENU_FOOT, []) { v => v.say(words) } }
@@ -174,7 +175,6 @@ fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot:
     } }
     for one in items { bodied(mut v, what, one) }
 }
-const MENU_FOOT: web.Look = web.look("menu-foot", [.Pad(.S3, .S5), .PadSide(.Bottom, .S4), .Ink(.Faint), .Type(.Small)])
 
 /// The letters of what stands in such a menu, for where the whole of the thing is on the page.
 pub fn keys_of(what: str, items: Vec<Item>) -> Vec<web.Set> { [.Keys(one.key.lower(), one.does(what)) for one in items if one.key.len() == 1] }
@@ -243,7 +243,7 @@ pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<
             if found[i].apart { v.el("div", APART, [.Key("before $i"), .Aria("hidden", "true")]) { v => v.leaf("div", APART_LINE, []) } }
             v.el("div", ITEM, [.Role("option"), .Key("$i"), .Attr("id", "found-$i"), .Aria("selected", "${i == now}"), .IsIf("on", i == now), .Press(found[i].act.clone())]) { v => inside(mut v, found[i]) }
         } }
-        if n == 0 && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing here is called that.") } }
+        if n == 0 && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing found") } }
         button(mut v, t"Cancel", shuts, kind: .Bare)
     } }
 }

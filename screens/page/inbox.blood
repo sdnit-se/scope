@@ -107,12 +107,12 @@ fn Mine.can_sort(m: Mine) -> bool { m.sorted_way().is_some() && m.labels.len() >
 fn Mine.sorted_way(m: Mine) -> Option<Connected> { if m.way("sort") is .Some(it) && it.ended_at.is_none() && it.changes == .Some(true) && it.stopped != .Some("disconnect") { .Some(it) } else { .None } }
 /// Why it cannot be sorted here, and nothing while that is not known.
 fn Mine.lacks(m: Mine, may: bool) -> Option<web.Words> {
-    if !may { return .Some(t"Your role does not let you sort the mail that is there.") }
+    if !may { return .Some(t"Your role cannot sort existing mail.") }
     let .Some(it) = m.way("sort") else { return .Some(t"Connect Gmail and make the labels first.") }
     let name = web.or_empty(it.account)
-    if it.ended_at.is_some() { return .Some(t"Google does not let Scope into $name any more.") }
-    if it.stopped == .Some("disconnect") { return .Some(t"Gmail is disconnecting. One change is still finishing.") }
-    if it.changes != .Some(true) { return .Some(t"Google has only let Scope read your mail. Let it change labels too.") }
+    if it.ended_at.is_some() { return .Some(t"Access to $name expired.") }
+    if it.stopped == .Some("disconnect") { return .Some(t"Disconnecting…") }
+    if it.changes != .Some(true) { return .Some(t"Scope can only read this Gmail. Allow label changes first.") }
     if m.labels.state() is .Here && m.labels.len() == 0 { .Some(t"Make the labels first.") } else { .None }
 }
 
@@ -123,13 +123,13 @@ fn set_inbox(mut v: web.View, m: Mine) {
             if !(m.ways.state() is .Here) { part.stands(mut v, m.ways.state(), 0, t"Nothing yet."); return }
             let .Some(why) = m.lacks(part.may(v, "sort.mail do")) else { part.stands(mut v, m.labels.state(), 0, t"Nothing yet."); return }
             v.el("p", part.PROSE, [.Role("status")]) { v => v.say(why) }
-            if !i.going.is_empty() { v.el("p", part.PROSE, []) { v => v.say(t"What was on its way may not have been sorted.") } }
-            part.bar(mut v) { v => part.button(mut v, t"Your Gmail", web.go("/settings/mail?at=sort")); if !i.going.is_empty() { part.button(mut v, t"What sorting has done", web.go("/settings/sorted"), kind: .Bare) } }
+            if !i.going.is_empty() { v.el("p", part.PROSE, []) { v => v.say(t"Mail on its way may not have been sorted.") } }
+            part.bar(mut v) { v => part.button(mut v, t"Your Gmail", web.go("/settings/mail?at=sort")); if !i.going.is_empty() { part.button(mut v, t"Sorting history", web.go("/settings/sorted"), kind: .Bare) } }
             return
         }
         let labels = m.judged_by()
         let mails = i.mails()
-        v.el("p", part.PROSE, []) { v => v.say(t"Where your latest mail would go. Nothing is changed in Gmail before you say so, and all of it can be undone.") }
+        v.el("p", part.PROSE, []) { v => v.say(t"Nothing changes in Gmail until you press. Everything can be undone.") }
         let ready: Vec<scope.sorting.Pick> = []
         for one in mails { let said = scope.sorting.decide(labels, one); if said.outcome == "labelled" && i.is_free(one.mail.id) { ready.push(as_shown(one, said)) } }
         let n = ready.len()
@@ -141,7 +141,7 @@ fn set_inbox(mut v: web.View, m: Mine) {
         part.sorry(mut v, i.there.sorry)
         part.sorry(mut v, i.again.sorry)
         // A model that is silent is no refusal, so nothing else would tell of it.
-        if i.asked == own_words(labels) && mails.any({ one => !scope.sorting.unasked(labels, one).is_empty() }) { part.sorry(mut v, "The model did not answer for all of them, so what you have written of a label yourself does not count yet. Look again in a while.") }
+        if i.asked == own_words(labels) && mails.any({ one => !scope.sorting.unasked(labels, one).is_empty() }) { part.sorry(mut v, "The model did not answer for some mail, so your own label descriptions do not count yet. Look again later.") }
         let (waits, unread) = (i.there.now.is_none() && i.there.sorry.is_empty(), 0u64)
         v.el("div", web.PLAIN, [.Key("all")]) { v =>
             for one in mails { mail_there(mut v, m, labels, one) }
@@ -187,15 +187,15 @@ fn mail_there(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: s
                         "done" => { v.say(t"Is in $names"); return },
                         "meant" | "going" => { v.say(t"On its way to $names"); return },
                         "undoing" => { v.say(t"Being undone"); return },
-                        "unsure" => { v.say(t"Nobody knows whether the change of $names came through. Look in Gmail first."); return },
+                        "unsure" => { v.say(t"Change to $names unconfirmed. Check Gmail first."); return },
                         _ => (),
                     }
-                    if it.held == .Some("changed") { before = "${v.tongue.says(t"Something had changed since it was shown, so nothing was done with it.")} " }
-                } else if i.nothing.contains(mail.id) { before = "${v.tongue.says(t"Nothing was done with it. It may have left the inbox.")} " }
+                    if it.held == .Some("changed") { before = "${v.tongue.says(t"Not sorted, since something had changed.")} " }
+                } else if i.nothing.contains(mail.id) { before = "${v.tongue.says(t"Not sorted. It may have left the inbox.")} " }
                 v.text("$before${verdict_said(v, labels, said)}")
             }
         }
-        if last is .Some(it) && it.state == .Some("unsure") && !i.goes(mail.id) { part.button(mut v, t"What sorting has done", web.go("/settings/sorted")) }
+        if last is .Some(it) && it.state == .Some("unsure") && !i.goes(mail.id) { part.button(mut v, t"Sorting history", web.go("/settings/sorted")) }
         if !free { return }
         let hand = [part.Item { words: t"${v.tongue.word(it.name)}", act: picks(m, labels, [scope.sorting.Pick { message: mail.id.clone(), labels: .Some([it.key.clone()]) }]).and(web.shuts()) } for it in labels if it.on]
         if said.outcome == "labelled" { part.button(mut v, t"Sort it", picks(m, labels, [as_shown(one, said)])) }
@@ -220,9 +220,9 @@ fn always(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: scope
     let address = one.mail.from.address
     let known = one.sender != "unknown" || one.mail.says.from_own_domain
     part.popup(mut v, t"Always from $address", "dialog", web.shuts()) { v => v.el("div", ALWAYS, []) { v =>
-        v.el("p", web.PLAIN, []) { v => v.say(t"All mail from $address gets the label that you choose, from now on too.") }
-        if one.mail.says.list { v.el("p", part.STRONG, []) { v => v.say(t"This is a mailing list, so it is everybody who writes to it.") } }
-        if known { v.el("p", web.PLAIN, []) { v => v.say(t"You know who this is, so it stays in the inbox unless you say otherwise.") } }
+        v.el("p", web.PLAIN, []) { v => v.say(t"Label all mail from $address, now and later.") }
+        if one.mail.says.list { v.el("p", part.STRONG, []) { v => v.say(t"This is a mailing list: the rule covers everyone who writes to it.") } }
+        if known { v.el("p", web.PLAIN, []) { v => v.say(t"Known sender: stays in the inbox unless you choose otherwise.") } }
         for at in 0..labels.len() {
             let label = labels[at].clone()
             if !label.on { continue }
@@ -250,5 +250,5 @@ fn with_rule(labels: Vec<scope.sorting.Label>, at: u64, address: str, careful: O
 }
 /// Why one stays in the inbox though its label may take it away.
 fn held_since(held: str) -> Option<web.Words> {
-    match held { "starred" => .Some(t"You have starred it."), "now" | "asked" => .Some(t"Somebody seems to wait for you."), "money" => .Some(t"It is about money."), "reply" => .Some(t"It is an answer to you."), "known" => .Some(t"You know who wrote it."), "internal" => .Some(t"A colleague wrote it."), "unproven" => .Some(t"There is too little to go by to take it out."), _ => .None }
+    match held { "starred" => .Some(t"You have starred it."), "now" | "asked" => .Some(t"Somebody seems to wait for you."), "money" => .Some(t"It is about money."), "reply" => .Some(t"It is an answer to you."), "known" => .Some(t"You know who wrote it."), "internal" => .Some(t"A colleague wrote it."), "unproven" => .Some(t"Not certain enough to take it out."), _ => .None }
 }

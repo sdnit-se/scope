@@ -55,8 +55,8 @@ test "a view that somebody has saved is a list beside the others" {
 
 test "what somebody has made of a list is kept as a view" {
     let p = a_list("/deal?view=all&by=stage&sort=-amount")
-    p.press("Keep this list")
-    p.types("Keep this list", "By stage")
+    p.press("Save list")
+    p.types("Save list", "By stage")
     p.press("Save")
     assert p.sent.any({ one => one.contains("\"kind\":\"view\"") && one.contains("\"name\":\"By stage\"") && one.contains("\"ask\":{\"kind\":\"deal\",\"order\":[\"-amount\"]}") && one.contains("\"groups\":{\"by\":\"stage\"}") }) && p.address().starts_with("/deal?view=")
 }
@@ -67,6 +67,38 @@ test "it is not filtered by what leads to records whose names are kept from whoe
     p.press("Filter by")
     // It stands over its column, and not among what the list can be filtered by.
     assert p.reads().contains("Consents 0 Name Company Cancel") && p.reads().contains("What the address has said")
+}
+
+test "a list is filtered by a sum as people write one" {
+    let p = a_list("/deal?view=all")
+    p.press("Filter by")
+    p.press("Amount")
+    p.types("At least", "250 tkr")
+    p.leaves_("At least", "250 tkr")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"field\":\"amount\",\"from\":250000}") }) && p.shows("Amount: from 250,000")
+    // And at most: the two stand in one test, and going from one to the other shuts nothing.
+    p.types("At most", "1,25 mkr")
+    p.keys("At most", "Enter")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"field\":\"amount\",\"from\":250000,\"to\":1250000}") }) && p.shows("Amount: 250,000 to 1,250,000") && !p.has_attr("popover", "auto")
+    // One that is emptied leaves the other, and both of them leave nothing.
+    p.press("Amount: 250,000 to 1,250,000")
+    p.types("At least", "")
+    p.keys("At least", "Enter")
+    p.settles()
+    assert p.shows("Amount: at most 1,250,000")
+    p.press("Amount: at most 1,250,000")
+    p.types("At most", "forty")
+    assert p.shows("Enter a number") && p.shows("Amount: at most 1,250,000")
+    // Whoever empties the only one can go on to the other, which is still there.
+    p.types("At most", "")
+    p.leaves_("At most", "")
+    assert p.address() == "/deal?view=all" && p.holds("At least") == ""
+    p.types("At least", "5")
+    p.keys("At least", "Enter")
+    p.settles()
+    assert p.shows("Amount: from 5")
 }
 
 fn firm_of(n: str, who: str) -> str { "{\"id\":\"00000000-0000-4000-8000-0000000001$n\",\"name\":\"Firm $n\",\"owner\":{$who,\"name\":\"Kim Lind\"}}" }
@@ -120,7 +152,7 @@ test "several are picked, and one press changes them all" {
     assert p.has_attr("data-is", "foot")
     p.press("Undo")
     assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
-    p.press("Let go")
+    p.press("Clear selection")
     assert !p.shows("picked") && !p.has_attr("data-is", "foot")
 }
 
@@ -159,6 +191,52 @@ test "a letter in a field is that field's, whatever it does in the list around i
     assert p.address() == "/customers" && !p.shows("picked")
 }
 
+/// The one among what can be done with all that are picked, and not the heading of its column.
+fn sums_them(mut p: web.Trial) { let at: u32 = 0; for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.reads_in(i.to_u32()) == "Amount" { at = p.app.drawn.nodes[i].dom } }; p.happens(web.Happened { what: "press", node: at }) }
+test "several are given one sum, and what was half written for some is not there for others" {
+    let p = a_list("/deal?view=all")
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
+    assert p.shows("2 picked")
+    sums_them(mut p)
+    p.types("Amount", "250 tkr")
+    p.shuts()
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
+    sums_them(mut p)
+    assert p.holds("Amount") == ""
+    p.shuts()
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
+    sums_them(mut p)
+    assert p.holds("Amount") == "250 tkr" && p.shows("Begin again")
+    p.press("Save")
+    let sent = p.sent[p.sent.len() - 1].clone()
+    assert sent.split("\"set\":{\"amount\":{\"amount\":250000,\"currency\":\"SEK\"}}").len() == 3
+}
+
+test "each of several keeps its currency unless another is said, and nothing empties them all" {
+    let deal = "\"company\":null,\"stage\":\"won\",\"closes\":null,\"starts\":null"
+    let deals = "[{\"id\":\"$A\",\"name\":\"Berlin\",\"amount\":{\"amount\":5,\"currency\":\"EUR\"},$deal},{\"id\":\"$B\",\"name\":\"Oslo\",\"amount\":{\"amount\":6,\"currency\":\"NOK\"},$deal},{\"id\":\"$C\",\"name\":\"Umeå\",\"amount\":null,$deal}]"
+    for (typed, a, b, c) in [("40 000", "EUR", "NOK", "SEK"), ("40 tkr", "SEK", "NOK", "SEK"), ("40 000 USD", "USD", "USD", "USD"), ("", "", "", "")] {
+        let p = a_list("/deal?view=all")
+        p.becomes("deal", deals)
+        p.settles()
+        for one in [A, B, C] { let grid = p.node_of("grid"); p.happens(web.Happened { what: "pick", node: grid, text: one.clone() }) }
+        sums_them(mut p)
+        p.types("Amount", typed)
+        p.keys_if("Amount", "Enter")
+        p.settles()
+        let sent = [one.clone() for one in p.sent if one.contains("\"do\":\"change\"")]
+        if typed.is_empty() { assert sent.is_empty(); continue }
+        for (id, is) in [(A, a.clone()), (B, b.clone()), (C, c.clone())] { assert "$typed ${sent[0].contains("\"id\":\"$id\",\"make\":false,\"set\":{\"amount\":{\"amount\":40000,\"currency\":\"$is\"}}")}" == "$typed true" }
+    }
+    // Where it is not seen what each of them has, they are not given one.
+    let p = a_list("/deal?view=all&columns=name%2Cstage")
+    p.becomes("deal", "[{\"id\":\"$A\",\"name\":\"Berlin\",\"stage\":\"won\"}]")
+    p.settles()
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
+    assert p.shows("1 picked") && !p.reads().split("1 picked")[1].contains("Amount")
+}
+
 test "what is picked goes when it is no longer in the list, so nothing is changed that nobody sees" {
     let p = a_list("/customers?view=all")
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
@@ -172,8 +250,8 @@ test "what is picked goes when it is no longer in the list, so nothing is change
 
 test "a list that is kept has all of its columns that are fields" {
     let p = a_list("/customers?sort=name")
-    p.press("Keep this list")
-    p.types("Keep this list", "Mine")
+    p.press("Save list")
+    p.types("Save list", "Mine")
     p.press("Save")
     assert p.sent.any({ one => one.contains("\"columns\":[{\"field\":\"name\"},{\"field\":\"last_said\"},{\"field\":\"owner\"}]") })
 }
@@ -381,8 +459,8 @@ test "a key in what lies on top of a list is not for the list" {
 
 test "a list that is kept has the words that it was filtered by" {
     let p = a_list("/deal?view=all&words=net&sort=name")
-    p.press("Keep this list")
-    p.types("Keep this list", "Networks")
+    p.press("Save list")
+    p.types("Save list", "Networks")
     p.press("Save")
     assert p.sent.any({ one => one.contains("\"ask\":{\"kind\":\"deal\",\"where\":{\"words\":\"net\"}") })
 }
@@ -518,8 +596,8 @@ test "a saved list keeps this month while its two calendar dates follow the cloc
     p.leaves_("Until", "")
     assert p.address() == url
     p.happens(web.Happened { what: "shut" })
-    p.press("Keep this list")
-    p.types("Keep this list", "Closing soon")
+    p.press("Save list")
+    p.types("Save list", "Closing soon")
     p.press("Save")
     p.settles()
     assert p.sent.any({ sent => sent.contains("Closing soon") && sent.contains("\"from\":\"month\",\"before\":\"month+1m\"") })
@@ -549,7 +627,7 @@ test "what is told of a change has the name and the number in it" {
     p.types("New company", "Kustfrys")
     p.press("Save")
     p.settles()
-    assert p.shows("Kustfrys is there now.") && !p.shows("{}")
+    assert p.shows("Kustfrys added.") && !p.shows("{}")
 }
 
 test "a deal is begun from a customer, with nothing but its name" {
@@ -671,10 +749,10 @@ test "numbers and calendars are as whoever sits here wants them, and this browse
 test "what is open is made wider, and the list knows it" {
     let p = a_list("/deal/$A?view=all")
     p.settles()
-    p.widens("Width of what is open", 610)
+    p.widens("Panel width", 610)
     assert p.app.drawn.nodes.any({ one => one.tag == "aside" }) && p.has_attr("style", "width:610px")
     // Pressed twice it is as wide as usual.
-    p.widens("Width of what is open", 0)
+    p.widens("Panel width", 0)
     assert !p.has_attr("style", "width:610px")
 }
 
@@ -809,7 +887,7 @@ test "F on one of those that are picked makes favorites of all of them" {
     let said = p.sent[p.sent.len() - 1].clone()
     assert said.contains(A) && said.contains(B) && !said.contains(C)
     p.settles()
-    assert p.shows("2 are favorites, at the side.")
+    assert p.shows("2 added to favorites.")
 }
 
 test "and so it does on a board" {
@@ -882,7 +960,7 @@ test "what the browser did not copy is not said to be copied, and what it did is
     p.hits("Mod+a")
     p.copies = 403
     p.hits("Mod+c")
-    assert p.shows("Your browser did not let Scope copy it.") && !p.shows("copied.")
+    assert p.shows("Couldn’t copy.") && !p.shows("copied.")
     p.copies = 200
     p.hits("Mod+c")
     assert p.shows("3 rows copied.") && !p.shows("Copied.")

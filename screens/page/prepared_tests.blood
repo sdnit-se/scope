@@ -31,7 +31,7 @@ test "a line shows what somebody said where one is, with its words marked" {
     let p = with_short(ready())
     p.press("They asked about the harbor. Thu 24 Dec")
     p.settles()
-    assert in_order(p, ["Kim Lind", "Call", "Went through the ring", "The harbor is not connected", "Call in January", "Show it in the history"]) && p.address().starts_with("/customers/$B")
+    assert in_order(p, ["Kim Lind", "Call", "Went through the ring", "The harbor is not connected", "Call in January", "Show in history"]) && p.address().starts_with("/customers/$B")
     let (before, quote, after) = said_around("One **two** three", "two")
     assert "$before|$quote|$after" == "One |two| three"
     // A quote that has gone from the text meanwhile is still said.
@@ -53,11 +53,56 @@ test "one press says that it is wrong, and another takes that back" {
     p.press("This is wrong")
     assert !p.shows("In short") && p.sent.any({ one => one.contains("prepared.wrong") && one.contains("\"revision\":\"r1\"") && one.contains("\"undo\":false") })
     answers_now(mut p, stands_as("empty", "true"))
-    assert !p.shows("In short") && p.shows("Thank you. It is gone.")
+    assert !p.shows("In short") && p.shows("Removed.")
     p.press("Undo")
     assert p.sent.any({ one => one.contains("prepared.wrong") && one.contains("\"undo\":true") })
     answers_now(mut p, ready())
     assert p.shows("They asked about the harbor.")
+}
+
+/// A conversation that is open, with an answer that is only pretended.
+fn with_draft(state: str) -> web.Trial needs { std.test.Asserts } {
+    let p = team_trial()
+    p.answers.insert("prepared", "{\"state\":\"$state\",\"revision\":\"r1\",\"lines\":[],\"draft\":\"${if state == "ready" { "Friday suits us." } else { "" }}\",\"flagged\":false,$PREPARED_RESTS}")
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    p
+}
+test "a suggested answer lies below the writer, and one press makes it somebody's own" {
+    assert !with_draft("off").shows("Suggested answer") && !with_draft("missing").shows("Suggested answer")
+    let p = with_draft("ready")
+    assert in_order(p, ["What about weekends?", "Send", "Suggested answer", "Machine-written", "Friday suits us.", "Use this"]) && p.holds("Write a reply") == ""
+    p.press("Use this")
+    assert p.holds("Write a reply") == "Friday suits us." && !p.shows("Suggested answer")
+    // It is begun like one that is typed, so whoever writes again meanwhile is not missed.
+    let first = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\"}"
+    let again = with_draft("ready")
+    again.becomes("message", "[$first]")
+    again.press("Use this")
+    assert !again.shows("wrote again")
+    again.becomes("message", "[${first.replace("\"id\":\"$C\"", "\"id\":\"$N1\"").replace("09:00", "10:00")},$first]")
+    assert again.shows("wrote again while you were writing.")
+    // It is read before it goes, like all that they write themselves.
+    assert !p.sent.any({ one => one.contains("reply.write") && !one.contains("\"preview\":true") })
+}
+test "a suggested answer is never put over what somebody has begun" {
+    let p = with_draft("ready")
+    p.types("Write a reply", "Hi Kim")
+    assert p.shows("Suggested answer") && !p.shows("Friday suits us.") && !p.shows("Use this")
+    p.press("Show it")
+    assert p.shows("Friday suits us.") && p.holds("Write a reply") == "Hi Kim"
+    p.press("Add below mine")
+    assert p.holds("Write a reply") == "Hi Kim\n\nFriday suits us."
+}
+test "a suggested answer that is wrong goes away with one press" {
+    let p = with_draft("ready")
+    p.press("This is wrong")
+    assert !p.shows("Suggested answer") && p.sent.any({ one => one.contains("prepared.wrong") && one.contains("\"kind\":\"thread\"") && one.contains("\"revision\":\"r1\"") })
+    // One to an earlier message says nothing to the one that has come since.
+    let late = with_draft("ready")
+    answers_now(mut late, stands_as("missing").replace("r1", ""))
+    assert !late.shows("Suggested answer")
 }
 /// The same customer when something more has been said, and the lines have been written anew.
 fn ready_anew() -> str { "{\"state\":\"ready\",\"revision\":\"r2\",\"lines\":[${short_line("The price has been sent.", "ring")}],\"flagged\":false,$PREPARED_RESTS}" }
@@ -75,7 +120,7 @@ test "whoever opens a customer again reads what is so now" {
 test "lines that something has been said after stand still, say so, and are not called wrong" {
     let p = with_short(ready())
     answers_now(mut p, stands_as("missing").replace("r1", ""))
-    assert in_order(p, ["Something has been said since", "They asked about the harbor."]) && !p.shows("This is wrong")
+    assert in_order(p, ["Out of date", "They asked about the harbor."]) && !p.shows("This is wrong")
     answers_now(mut p, ready_anew())
     assert p.shows("They asked about the harbor.") && !p.shows("The price has been sent.")
     p.press("Show newer lines")
@@ -125,11 +170,71 @@ test "what lies further down the history than is shown is opened by itself" {
         let p = with_short(ready(), "?full=yes&view=all", "{\"entries\":[${std.text.join(above, ",")},$call],\"more\":null,\"rests\":[\"note\",\"company\"]}")
         p.press("They asked about the harbor. Thu 24 Dec")
         p.settles()
-        assert p.shows("Show it in the history") == is_there
+        assert p.shows("Show in history") == is_there
     }
 }
 test "a tab from before the lines were no longer kept loses only them" {
     let old = "{\"asked\":true,\"late\":false,\"shown\":{\"state\":\"ready\",\"revision\":\"r1\",\"lines\":[]},\"wrong\":\"\"}"
     let one = std.json.decode<Open>("{\"many\":48,\"of\":\"company x\",\"short\":$old}")?
     assert one.many == 48 && one.short.shown.is_none()
+}
+
+fn of_list(kind: str, field: str) -> str { "{\"kind\":\"$kind\",\"where\":{\"all\":[{\"field\":\"$field\",\"empty\":false}]}}" }
+fn a_day(state: str, changed: u64 = 4) -> str {
+    "{\"state\":\"$state\",\"revision\":\"d1\",\"lines\":[],\"facts\":{\"since\":\"2026-12-26T15:40:00Z\",\"changed\":$changed,\"waiting\":0,\"late\":1,\"lists\":{\"changed\":${of_list("company", "last_said")},\"late\":${of_list("task", "due")}}},\"flagged\":false,$PREPARED_RESTS}"
+}
+/// Who one is has to be known before one's day is asked for.
+fn with_day(says: str) -> web.Trial { let p = today_trial([waiting("task", A, "Call Ida")], "/today", says); p.settles(); p }
+test "the day begins with what has come since, each number with its list, until it was read" {
+    let p = with_day(a_day("ready"))
+    assert in_order(p, ["Since Sat 26 Dec", "Mark as read", "4 customers in touch", "1 late", "Task"]) && !p.shows("to answer") && !p.shows("Machine-written")
+    assert p.has_attr("href", "/customers?view=all&only=${web.encoded("[{\"field\":\"last_said\",\"empty\":false}]")}")
+    p.press("Mark as read")
+    assert !p.shows("Mark as read") && p.sent.any({ one => one.contains("prepared.read") && one.contains("\"revision\":\"d1\"") })
+    answers_now(mut p, a_day("empty"))
+    assert !p.shows("Mark as read")
+    // Whoever comes back the same day is first shown what was known, and then the numbers of now in the same place.
+    let back = with_day(a_day("ready"))
+    back.happens(web.Happened { what: "go", text: "/task?view=all" })
+    back.answers.insert("prepared", a_day("ready", 9).replace("d1", "d6"))
+    back.happens(web.Happened { what: "go", text: "/today" })
+    answers_now(mut back, a_day("ready", 9).replace("d1", "d6"))
+    assert back.shows("9 customers in touch")
+    back.press("Mark as read")
+    assert !back.shows("Mark as read") && back.sent.any({ one => one.contains("prepared.read") && one.contains("\"revision\":\"d6\"") })
+    // The numbers become others while it is there. One that the server refuses all the same stays read here, and nothing comes in over what somebody works with.
+    let late = with_day(a_day("ready"))
+    answers_now(mut late, a_day("ready", 5).replace("d1", "d2"))
+    assert late.shows("5 customers in touch")
+    late.refuses("Open your current morning overview before marking it read.")
+    late.press("Mark as read")
+    late.settles()
+    answers_now(mut late, a_day("ready", 6).replace("d1", "d3"))
+    assert !late.shows("Mark as read")
+    // Who has left it open overnight meets the next day's numbers in the morning, and no longer yesterday's.
+    let open = with_day(a_day("ready"))
+    open.waits(86_400_000)
+    answers_now(mut open, a_day("missing").replace("d1", ""))
+    assert !open.shows("Mark as read")
+    answers_now(mut open, a_day("ready", 7).replace("d1", "d4"))
+    assert open.shows("7 customers in touch")
+    // The same for who has been elsewhere in between, whether yesterday's was read or not.
+    for was_read in [false, true] {
+        let away = with_day(a_day("ready"))
+        if was_read { away.press("Mark as read") }
+        away.happens(web.Happened { what: "go", text: "/task?view=all" })
+        assert !away.shows("Since Sat 26 Dec")
+        away.waits(86_400_000)
+        away.answers.insert("prepared", a_day("ready", 8).replace("d1", "d5"))
+        away.happens(web.Happened { what: "go", text: "/today" })
+        assert !away.shows("4 customers in touch")
+        answers_now(mut away, a_day("ready", 8).replace("d1", "d5"))
+        assert away.shows("8 customers in touch")
+    }
+    // One that comes after the list is drawn would push that, and stays away.
+    let slow = with_day(a_day("missing").replace("d1", ""))
+    answers_now(mut slow, a_day("ready"))
+    assert !slow.shows("Mark as read") && slow.shows("Task")
+    // Nothing is said of a day that has nothing, or where it is off, and nobody asks a model for it.
+    for says in [a_day("off"), a_day("missing")] { let quiet = with_day(says); assert !quiet.shows("Mark as read") && !quiet.sent.any({ one => one.contains("\"do\":\"prepare\"") }) }
 }

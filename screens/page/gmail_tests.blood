@@ -16,13 +16,19 @@ test "Gmail is connected by a link to Google, and what is needed before sorting 
     let p = mail_at("/settings/mail", "[]")
     assert p.has_attr("href", "https://accounts.google.com/x") && !p.shows("Labels")
     let q = mail_at("/settings/mail-sorting?gmail=wrong", sorting_way("\"sorts\":false"))
-    assert q.shows("That was another Google account") && !q.shows("Turn it on")
+    assert q.shows("Choose the Google account you use for Scope.") && !q.shows("Turn it on")
     q.press("Make the labels")
     assert last_of(q).contains("\"key\":\"nyhetsbrev\",\"name\":\"Newsletters\",\"on\":true,\"leaves\":false") && last_of(q).split("\"make\":true").len() == 9
     // They stand there at once, and then it can be turned on.
     q.press("Turn it on")
     q.settles()
     assert std.text.join(q.sent, "").contains("\"do\":\"sort.on\"")
+}
+
+test "disconnecting sorting distinguishes Gmail labels from what Scope deletes" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":true"))
+    p.press("Disconnect")
+    assert p.shows("Gmail keeps its labels, but Scope deletes its labels, rules and undo history.")
 }
 
 test "Google leads back to the screens and the setting that somebody left, and says which account was needed" {
@@ -33,9 +39,9 @@ test "Google leads back to the screens and the setting that somebody left, and s
     p.settles()
     for one in ["read", "send", "sort"] { assert std.text.join(p.sent, "").contains("\"back\":\"/next/settings/mail?at=$one\"") }
     let wrong = mail_at("/settings/mail?at=sort&gmail=wrong", sorting_way("\"sorts\":false"))
-    assert wrong.shows("Choose sara@aspvik.example, which is the one that is sorted.") && !wrong.shows("sign in with here")
+    assert wrong.shows("Wrong Google account. Choose sara@aspvik.example.") && !wrong.shows("account you use for Scope")
     let ended = mail_at("/settings/mail", sorting_way("\"sorts\":false").replace("\"ended_at\":null", "\"ended_at\":\"2026-12-27T10:00:00.000000Z\""))
-    assert ended.shows("Connect again") && !ended.shows("Let it change labels")
+    assert ended.shows("Connect again") && !ended.shows("Allow label changes")
 }
 
 test "whoever may not have mail sorted is not led to Google for it, though they may make labels" {
@@ -49,9 +55,9 @@ test "whoever may not have mail sorted is not led to Google for it, though they 
 
 test "while a connection is being ended it says so, and nothing can be pressed that leads nowhere" {
     let p = mail_at("/settings/mail", sorting_way("\"sorts\":false,\"stopped\":\"disconnect\""))
-    assert p.shows("Gmail is disconnecting. One change is still finishing.") && !p.shows("something went wrong") && !p.shows("Turn it on") && !p.shows("Make the labels")
+    assert p.shows("Disconnecting…") && !p.shows("Sorting failed.") && !p.shows("Turn it on") && !p.shows("Make the labels")
     let other = mail_at("/settings/mail", sorting_way("\"sorts\":false,\"stopped\":\"unsure\""))
-    assert other.shows("It stopped after something went wrong.") && !other.shows("Gmail is disconnecting")
+    assert other.shows("Sorting failed.") && !other.shows("Disconnecting…")
 }
 
 test "what is being changed in Gmail says so, whether it is sorted or undone" {
@@ -60,12 +66,12 @@ test "what is being changed in Gmail says so, whether it is sorted or undone" {
     p.waits(10_000)
     p.happens(web.Happened { what: "said", text: "sorted" })
     p.settles()
-    assert p.shows("Finance, being changed in Gmail just now") && !p.shows("On its way to Finance") && p.shows("Nobody knows whether the change of Finance came through")
+    assert p.shows("Finance, being changed in Gmail just now") && !p.shows("On its way to Finance") && p.shows("Change to Finance unconfirmed. Check Gmail first.")
 }
 
 test "mail leaves the inbox only by a rule, and what nobody knows the end of comes first" {
     let p = mail_at("/settings/mail", sorting_way("\"sorts\":true,\"checked_at\":\"2026-12-27T10:00:00.000000Z\""), "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"All about Halden\"}]")
-    assert p.shows("On, last looked") && p.shows("1 needs a look from you") && p.shows("All about Halden")
+    assert p.shows("On, last looked") && p.shows("1 to review") && p.shows("All about Halden")
     p.press("Rules")
     // Without a rule it cannot be turned on.
     assert p.has_attr("aria-disabled", "true")
@@ -73,11 +79,11 @@ test "mail leaves the inbox only by a rule, and what nobody knows the end of com
     p.types("Sender", "@halden.example")
     p.keys("Sender", "Enter")
     assert last_of(p).contains("\"rules\":[{\"field\":\"from\",\"contains\":\"@halden.example\"}]")
-    p.press("Take it out of the inbox")
+    p.press("Archive matching mail")
     p.settles()
     assert std.text.join(p.sent, "").contains("\"set\":{\"leaves\":true}")
     let q = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
-    assert in_order(q, ["Undo all 1", "Receipt", "Nobody knows whether the change of Finance came through", "Offer", "Finance, still in the inbox"])
+    assert in_order(q, ["Undo all 1", "Receipt", "Change to Finance unconfirmed. Check Gmail first.", "Offer", "Finance, still in the inbox"])
     q.press("Leave as it is")
     assert last_of(q).contains("{\"do\":\"sort.settle\",\"with\":{\"sorted\":\"$SORTED\",\"undo\":false}}")
 }
@@ -95,18 +101,18 @@ test "a label that is refused is there to be mended, with what belongs in it" {
     p.waits(60_000)
     assert p.sent.filter({ one => one.contains("gmail.check") }).len() == 1
     p.press("New label")
-    p.types("What it is called", "Kunder/Halden")
-    p.types("What belongs there, in your own words", "All about Halden")
+    p.types("Label name", "Kunder/Halden")
+    p.types("Mail to include", "All about Halden")
     p.refuses("A label has a name of its own, without a slash.")
-    p.press("Make it")
+    p.press("Create label")
     p.settles()
-    assert p.holds("What it is called") == "Kunder/Halden" && p.holds("What belongs there, in your own words") == "All about Halden"
+    assert p.holds("Label name") == "Kunder/Halden" && p.holds("Mail to include") == "All about Halden"
 }
 
 test "an undo that is refused for now can be tried once more, and what can never be undone says so at once" {
     let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
     // The one that nobody knows the end of comes first.
-    p.refuses("Google has only let Scope read your mail. Let it change labels too.")
+    p.refuses("Google has only let Scope read your mail. Allow label changes too.")
     p.press("Undo it")
     p.settles()
     assert std.text.join(p.sent, "").contains("\"do\":\"sort.settle\",\"with\":{\"sorted\":\"$SORTED\",\"undo\":true}")
@@ -118,7 +124,7 @@ test "an undo that is refused for now can be tried once more, and what can never
     p.waits(10_000)
     p.happens(web.Happened { what: "said", text: "sorted" })
     p.settles()
-    assert p.shows("Scope cannot tell which labels were already there.") && !p.shows("Undo it")
+    assert p.shows("Original labels unknown.") && !p.shows("Undo it")
     p.press("Leave as it is")
     assert last_of(p).contains("\"undo\":false")
 }
@@ -134,18 +140,18 @@ test "what is still being finished is told in place of what was asked for" {
 test "a name that is emptied to be written anew keeps its form" {
     let p = mail_at("/settings/mail", sorting_way("\"sorts\":true"), "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"All about Halden\"}]")
     p.press("New label")
-    p.types("What it is called", "Tax/2026")
-    p.types("What belongs there, in your own words", "All about tax")
+    p.types("Label name", "Tax/2026")
+    p.types("Mail to include", "All about tax")
     p.refuses("A label has no slash in its name.")
-    p.press("Make it")
+    p.press("Create label")
     p.settles()
-    assert p.holds("What it is called") == "Tax/2026"
-    p.types("What it is called", "")
-    assert p.holds("What it is called") == "" && p.shows("Make it")
-    p.types("What it is called", "Tax")
-    p.press("Make it")
+    assert p.holds("Label name") == "Tax/2026"
+    p.types("Label name", "")
+    assert p.holds("Label name") == "" && p.shows("Create label")
+    p.types("Label name", "Tax")
+    p.press("Create label")
     p.settles()
-    assert !p.shows("Make it") && p.shows("New label")
+    assert !p.shows("Create label") && p.shows("New label")
 }
 
 test "what is read stands while earlier ones are on their way" {
@@ -181,7 +187,7 @@ test "rules are changed over nobody else's, and a switch that nobody has set is 
     p.refuses("Somebody has changed Rules since you opened it.", "moved")
     p.settles()
     assert p.shows("Somebody has changed Rules since you opened it.") && p.shows("From @halden.example")
-    p.press("Take it out of the inbox")
+    p.press("Archive matching mail")
     assert last_of(p).contains("\"from\":{\"leaves\":null}")
 }
 
@@ -212,7 +218,7 @@ test "a sorted mail opens in the mailbox that it lies in, and the last 500 are t
     p.happens(web.Happened { what: "said", text: "sorted" })
     p.settles()
     for _ in 0..6 { p.press("Show earlier"); p.settles() }
-    assert last_of(p).contains("\"limit\":500") && !p.shows("Show earlier") && p.shows("These are the latest 500.")
+    assert last_of(p).contains("\"limit\":500") && !p.shows("Show earlier") && p.shows("Latest 500 messages")
 }
 
 test "whoever has lost the right to it still sees by what their mail is sorted, and can change that" {
@@ -221,20 +227,20 @@ test "whoever has lost the right to it still sees by what their mail is sorted, 
     p.waits(10_000)
     p.happens(web.Happened { what: "said", text: "member" })
     p.settles()
-    assert p.shows("Your role does not let you pause it. Disconnect ends it.") && p.node_called("button", "Pause") == 0 && !p.shows("Look now") && !p.shows("Make the labels") && p.shows("All about Halden") && p.shows("Disconnect")
+    assert p.shows("Only disconnecting can stop sorting") && p.node_called("button", "Pause") == 0 && !p.shows("Look now") && !p.shows("Make the labels") && p.shows("All about Halden") && p.shows("Disconnect")
     p.press("Rules")
-    p.press("Take it out of the inbox")
+    p.press("Archive matching mail")
     assert last_of(p).contains("\"set\":{\"leaves\":false}")
 }
 
 test "whoever may only pause it can do that, and not turn it on" {
     let may = "{\"sends\":true,\"letters\":[],\"may\":[\"sort.off\"],\"rests\":[\"role\"]}"
-    for (on, there) in [("true", "Pause"), ("false", "Your role does not let you turn it on.")] {
+    for (on, there) in [("true", "Pause"), ("false", "Your role cannot turn on sorting.")] {
         let p = mail_at("/settings/mail", sorting_way("\"sorts\":$on"), HALDEN)
         p.answers.insert("screens.sends", may.clone())
         p.waits(10_000)
         p.happens(web.Happened { what: "said", text: "member" })
         p.settles()
-        assert p.shows(there) && !p.shows("Look now") && !p.shows("Turn it on") && !p.shows("Mail that is there already")
+        assert p.shows(there) && !p.shows("Look now") && !p.shows("Turn it on") && !p.shows("Sort existing mail")
     }
 }
