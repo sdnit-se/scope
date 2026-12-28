@@ -79,7 +79,7 @@ fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
 fn joins_here(v: web.View, side: Side) -> Vec<part.Item> {
     let .Some(there) = v.kind(side.kind) else { return [] }
     if !there.may.contains("change") || !there.fields.any({ f => f.name == side.field && f.sets }) { return [] }
-    let makes: Option<web.Act> = if there.may.contains("make") { .Some(one(.Make { kind: side.kind.clone(), field: side.field.clone(), name: web.TYPED })) } else { .None }
+    let makes: Option<web.Act> = if part.by_name_alone(there, [side.field.clone()]) { .Some(one(.Make { kind: side.kind.clone(), field: side.field.clone(), name: web.TYPED })) } else { .None }
     if !side.other.is_empty() {
         if !there.may.contains("make") { return [] }
         let of = [f.clone() for f in there.fields if f.name == side.other]
@@ -195,6 +195,7 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         let fields = [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !above.contains(f.name) && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks" | "said") && as_said(f.name, k) == f.name]
         said_once(v, r, first, mut fields)
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"Details") } }
+        if k.name == "setting" && r.field("name").starts_with("\"form.key.") { part.told(mut v, k.name, "secret", r) }
         let hidden: u64 = 0
         for name in first { for f in fields { if f.name == name && (r.field(name) != "null" || f.sets) { part.told(mut v, k.name, name, r) } } }
         for f in fields { if (!first.contains(f.name) || r.field(f.name) == "null" && !f.sets) { if all.now && (f.sets || r.field(f.name) != "null") && !first.contains(f.name) { part.told(mut v, k.name, f.name, r) } else if f.sets || r.field(f.name) != "null" { hidden += 1 } } }
