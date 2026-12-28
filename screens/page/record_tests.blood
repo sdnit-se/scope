@@ -97,6 +97,20 @@ test "of whom little is known there is no box that is empty" {
     assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Follow up\"") && sent.contains("\"due\":\"2026-12-29T09:00\"") && sent.contains("\"target\":\"$B\"") && p.shows("Tue 29 Dec") && !p.shows("Nothing is planned")
 }
 
+fn reached_by(phone: str, email: str) -> str { "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":$phone,\"email\":$email}]" }
+test "a field that is empty stands behind the press, but not one that was emptied just now, nor those of a record that has nothing" {
+    let (phone, email) = ("\"+46701234567\"", "\"nora@example.test\"")
+    let p = a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by(phone, email))])
+    assert in_order(p, ["Details", "Phone", "All fields"]) && p.shows("E-mail")
+    p.becomes("person", reached_by(phone, "null"))
+    assert p.shows("E-mail")
+    let late = a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by(phone, "null"))])
+    assert late.shows("Phone") && !late.shows("E-mail")
+    late.press("All fields")
+    assert late.shows("E-mail")
+    assert a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by("null", "null"))]).shows("E-mail")
+}
+
 test "on a phone a record is one and the same page, whichever way somebody came to it" {
     for way in ["?view=all", "?view=all&full=yes"] {
         let p = much("?view=all")
