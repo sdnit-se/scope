@@ -201,6 +201,19 @@ priv fn conversation(keys: Vec<str>) -> Vec<str> needs { scope.Records } fails {
     [one.name.clone() for one in found]
 }
 
+/// A hand-kept reply may be the only bridge between two automatic notes.
+/// Include its identifier in the decision, but never in the deletion set.
+priv fn linked_mail(note: scope.Id) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let ids: Vec<Named> = scope.known_unseen(PASSIVE, sql"""
+        WITH RECURSIVE linked(name) AS (
+            SELECT message_id FROM note_mail WHERE id = $note
+            UNION SELECT m.thread_id FROM linked l JOIN note_mail m ON lower(m.message_id) = lower(l.name)
+            UNION SELECT m.message_id FROM linked l JOIN note_mail m ON m.thread_id = l.name
+        ) SELECT name FROM linked WHERE name IS NOT NULL AND name <> ''
+        """)?
+    [thread_key(one.name) for one in ids]
+}
+
 priv fn among(keys: Vec<str>) -> sql.Query {
     sql"EXISTS (SELECT 1 FROM json_each(s.related) WHERE value IN ${scope.listed(keys)})"
 }
@@ -212,7 +225,7 @@ priv fn held_mail(which: sql.Query) -> u64 needs { scope.Records } fails { scope
     held[0].count
 }
 
-priv fn remove_auto(ask: RemoveAuto) -> Removing needs { scope.Records } fails { scope.Refusal } {
+priv fn remove_auto(ask: RemoveAuto) -> Removing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let me = scope.Records.by().member ?? fail scope.Refusal.new(.Forbidden, MY_MAIL)
     let member = ask.member ?? me
     if ask.all == ask.note.is_some() { fail scope.Refusal.on("note", "Choose a conversation or all your mail.") }
@@ -224,7 +237,9 @@ priv fn remove_auto(ask: RemoveAuto) -> Removing needs { scope.Records } fails {
             WHERE s.id = $id AND EXISTS (SELECT 1 FROM json_each(s.members) WHERE value = ${"$member"})
             """)?
         if roots.is_empty() { fail cannot_remove() }
-        conversation([one.name.clone() for one in roots])?
+        let keys = linked_mail(id)?
+        keys.append_move([one.name.clone() for one in roots])
+        conversation(keys)?
     } else { [] }
     let which = if ask.note.is_some() { among(keys) } else { sql"s.members = json_array(${"$member"})" }
     let held = held_mail(which)?
@@ -267,8 +282,9 @@ priv fn withdraw(ask: TakingBack) -> scope.Nothing needs { scope.Records, scope.
     let member = ask.member
     if scope.Records.by().member != .Some(member) && !may_withdraw(member)? { fail cannot_remove() }
     let next = ask.clone()
-    let which = if ask.note.is_some() {
-        next.keys = conversation(ask.keys)?
+    let which = if ask.note is .Some(note) {
+        next.keys.append_move(linked_mail(note)?)
+        next.keys = conversation(next.keys)?
         for key in next.keys { if scope.remembered(key)?.is_none() { scope.Records.remember(key, "private")? } }
         among(next.keys)
     } else {
