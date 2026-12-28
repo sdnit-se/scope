@@ -8,8 +8,10 @@ pub struct Trial {
     has: Map<str, str> = Map.new(),
     /// What the operations answer that only look.
     pub answers: Map<str, str> = Map.new(),
+    /// Operations that the server refuses from now on, as when what they are about is gone.
+    pub closed: Vec<str> = [],
     pub downloaded: str = "",
-    pub copied: str = "", pub left: str = "",
+    pub copied: str = "", pub left: str = "", pub packed: str = "", pub packs: Vec<Packs> = [],
     /// What a preview would change: `[{"kind":"company","id":".."}]`.
     pub would: str = "[]",
     /// Files whose bytes the browser is to send. `t.poured()` has sent them.
@@ -18,6 +20,8 @@ pub struct Trial {
     /// Every call that was sent, the last one last.
     pub sent: Vec<str> = [],
     pub kept: Map<str, str> = Map.new(),
+    /// Calls that the server has done already, so it answers as it did and does nothing more.
+    pub had: Vec<str> = [],
     pub warns: bool = false,
     aside: str = "",
     says_no: str = "", says_code: str = "", says_field: str = "",
@@ -69,6 +73,7 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
             },
             .Chance => t.happens(Happened { what: "chance", text: "x".repeat(43) }),
             .Copy { text } => t.copied = text.clone(), .Leave { to } => t.left = to.clone(),
+            .Pack { name, parts } => { t.packed = name.clone(); t.packs = parts.clone() },
             .Download { body, .. } => t.downloaded = body.clone(),
             .Pour { id, .. } => t.pours.push(id.clone()),
             .Keep { name, value, .. } => t.kept.insert(name.clone(), value.clone()),
@@ -191,20 +196,21 @@ priv fn Trial.keeps(mut t: Trial, c: OneChange) {
 }
 
 /// Lets the server answer all that was asked, and what is asked because of that.
-pub fn Trial.settles(mut t: Trial) {
-    while !t.fetches.is_empty() {
-        let all = std.mem.take(mut t.fetches)
-        for (id, body) in all {
-            let steps = (std.json.decode<Sent_>(body) ?? Sent_ { steps: [] }).steps
-            if !t.says_no.is_empty() && t.app.d.flights.any({ f => f.id == id && (f.asks.is_empty() || f.preview) }) {
-                let no = "{\"code\":\"${t.says_code}\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}${if t.says_field.is_empty() { "" } else { ",\"field\":\"${t.says_field}\"" }}}"
-                t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
-                continue
-            }
-            for one in steps { for c in one.input.changes { if !c.make { t.keeps(c) } } }
-            let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(if one.input.trashed { "${one.input.kind} trashed" } else { one.input.kind.clone() }) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
-            t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}")
+pub fn Trial.settles(mut t: Trial) { while !t.fetches.is_empty() { t.settles_once() } }
+/// Only what is on its way now is answered, and not what is asked because of that.
+pub fn Trial.settles_once(mut t: Trial) {
+    let all = std.mem.take(mut t.fetches)
+    for (id, body) in all {
+        let steps = (std.json.decode<Sent_>(body) ?? Sent_ { steps: [] }).steps
+        if !t.says_no.is_empty() && t.app.d.flights.any({ f => f.id == id && (f.asks.is_empty() || f.preview) }) {
+            let no = "{\"code\":\"${t.says_code}\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}${if t.says_field.is_empty() { "" } else { ",\"field\":\"${t.says_field}\"" }}}"
+            t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
+            continue
         }
+        if steps.any({ one => t.closed.contains(one.name) }) { t.happens(Happened { what: "came", text: id.clone(), status: 404 }, "{\"code\":\"unknown\",\"sentence\":\"It is gone, or closed to you.\"}"); continue }
+        if !t.had.contains(id) { for one in steps { for c in one.input.changes { if !c.make { t.keeps(c) } } } }
+        let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(if one.input.trashed { "${one.input.kind} trashed" } else { one.input.kind.clone() }) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
+        t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}")
     }
 }
 /// Somebody has dropped or picked files on what takes them there, or on what is called this.
@@ -231,6 +237,8 @@ pub fn Trial.refuses(mut t: Trial, sentence: str, code: str = "invalid", field: 
     t.says_no = sentence.clone()
     t.says_code = code.clone()
 }
+/// The server has this now, and nobody here has heard of it.
+pub fn Trial.has_now(mut t: Trial, kind: str, rows: str) { t.has.insert(kind.clone(), rows.clone()) }
 /// Somebody presses beside what is open, or on Escape in it, and the browser has shut it.
 pub fn Trial.shuts(mut t: Trial) {
     let node: u32 = 0
@@ -348,6 +356,11 @@ pub fn Trial.writes(mut t: Trial, name: str, letters: str, composes: bool = fals
         // A browser has put the caret after the letter before it says anything.
         t.happens(Happened { what: "writes", node: dom, focus: dom, marked: "${at[2]} $then ${at[2]} $then", text: said })
     }
+}
+/// Whoever writes there has not for a second, or has left it.
+pub fn Trial.rests(mut t: Trial, name: str) needs { std.test.Asserts } {
+    let node = t.the("rest", name)
+    t.tells("rest", node, "", "")
 }
 /// All of it is marked and taken away.
 pub fn Trial.empties(mut t: Trial, name: str) needs { std.test.Asserts } {

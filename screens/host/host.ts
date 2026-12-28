@@ -2,6 +2,7 @@
 import { hands } from './hands.ts'
 import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
+import { packs, type Part } from './pack.ts'
 import { writes } from './writes.ts'
 import { pictured, type Cut } from './picture.ts'
 
@@ -9,6 +10,7 @@ type Errand =
   | { do: 'Aside'; sheet: string }
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
+  | { do: 'Pack'; name: string; parts: Part[] }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Chance' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
@@ -52,6 +54,9 @@ let spare = '', aside = '', returns = 0n
 export const tell = (what: Happened, body = none) => {
   // While it is begun anew nothing is heard. What comes from the server then is asked for again.
   if (!program) return
+  // Whoever goes elsewhere has written all that they will here.
+  // Ctrl Z beside a text takes back the last thing that was done, which may be a point that was ticked in it just now.
+  if (what.what === 'go' || what.what === 'back' || what.key === 'Escape' || what.key === 'Mod+z' && (document.activeElement as HTMLElement | null)?.contentEditable !== 'true') written.all_rest()
   let about = 0n
   try {
     if (what.node) about = where(program, what.node)
@@ -93,6 +98,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   }
   if (name === 'letters') { written.letters(node as HTMLElement, value ?? '[]'); return }
   if (name === 'marked') { written.marks(node as HTMLElement, value ?? ''); return }
+  if (name === 'data-unsaved') { written.unsaved(node as HTMLElement, value); return }
   if (name === 'copies') { written.copies(node as HTMLElement, value ?? '[]'); return }
   if (name === 'contenteditable') written.opens(node as HTMLElement)
   // A sign leads to its drawing in the page, and all else to an address.
@@ -229,6 +235,13 @@ const taken = (node: Node | undefined, all: Iterable<File>) => {
 }
 
 let disconnected = false
+/** What the program knows to be kept of a text, and whether that is another now, which it is told at once. */
+const had = new Map<string, string>()
+const differs = (name: string) => {
+  const now = localStorage.getItem(kept + name) ?? '""'
+  if (now === (had.get(name) ?? '""')) return false
+  had.set(name, now); queueMicrotask(() => tell({ what: 'kept', key: name, text: now })); return true
+}
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
@@ -272,6 +285,8 @@ const errand = (one: Errand) => {
   else if (one.do === 'Aside') aside = one.sheet
   else if (one.do === 'OnClose') { onClose = one.warn ? one : undefined; warn() }
   else if (one.do === 'Keep') {
+    // Several windows write in a text by turns. One that has not heard what another has just written there hears that first, and nothing is written over.
+    if (one.name.startsWith('text ')) { if (differs(one.name)) return; had.set(one.name, one.value) }
     localStorage.setItem(kept + one.name, one.value)
     // Only the tab which handed this over may check it on reload. Another tab opening must not withdraw a send.
     const receipt = 'checking.' + one.name
@@ -280,6 +295,7 @@ const errand = (one: Errand) => {
     if (one.name === 'look') lights()
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
+  else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
   else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance() }))
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
@@ -494,9 +510,13 @@ addEventListener('resize', () => { for (const node of nodes.values()) if (hears.
 addEventListener('popstate', () => { if (document.activeElement?.matches(writable)) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') lights()
-  if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
+  if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
+  else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 addEventListener('pagehide', () => tell({ what: 'gone' }))
-document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
+// A page that has slept, or that one goes back to, may have been told nothing of what was kept meanwhile.
+const wakes = () => { for (const key of Object.keys(localStorage)) if (key.startsWith(kept + 'text ')) differs(key.slice(kept.length)) }
+addEventListener('pageshow', (event) => { if (event.persisted) wakes() })
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakes(); tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }) })
 
 // ── Beginning, and beginning again with a new version ──
 
@@ -520,6 +540,7 @@ const prepare = () => compiled ??= WebAssembly.compileStreaming(fetch(file('scre
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
   const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
+  for (const [name, value] of Object.entries(all)) if (name.startsWith('text ')) had.set(name, value!)
   it.__wasm_call_ctors?.()
   const body = lent(it, was ? none : answered)
   if (body[1]) early = undefined

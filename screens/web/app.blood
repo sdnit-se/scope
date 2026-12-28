@@ -155,6 +155,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.fits()
     a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
     a.d.dice = b.dice
+    a.v.dice = Dice { one: b.dice.two, two: b.dice.one }
     if b.was.is_none() { a.checking = b.checking.clone() }
     for name in b.kept.keys() { a.v.slots.insert(mixed(7, name), Slot.read(name, b.kept.lookup(name) ?? "")) }
     for name in b.kept.keys() { if name.starts_with(UNSAVED) && !(b.kept.lookup(name) ?? "").is_empty() { a.d.unsaved.push(Pair { name: name[UNSAVED.len()..].clone(), value: b.kept.lookup(name) ?? "" }) } }
@@ -256,7 +257,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
     if !w.marked.is_empty() && w.what != "writes" { a.marks(site, w) }
     match w.what {
         "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "near" => a.meets(site, w, .Near), "pick" => a.meets(site, w, .Pick), "reach" => a.meets(site, w, .Reach), "keys" => a.meets(site, w, .Keys),
-        "shut" => a.meets(site, w, .Shut), "drop" => a.meets(site, w, .Drop), "widened" => a.meets(site, w, .Widened), "writes" => a.meets(site, w, .Writes),
+        "shut" => a.meets(site, w, .Shut), "drop" => a.meets(site, w, .Drop), "widened" => a.meets(site, w, .Widened), "rest" => a.meets(site, w, .Rest), "writes" => a.meets(site, w, .Writes),
         "scroll" => { if !a.scrolled(w) { return "" } },
         "tick" => {
             if a.ask_at != 0 && a.ask_at <= a.d.now {
@@ -295,6 +296,11 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
             a.v.tongue.language = if w.key == "sv" { .Swedish } else { .English }
         },
         "away" => a.d.tell(AWAY),
+        "packed" => {
+            let name = w.text.clone()
+            let says = if name.is_empty() { t"The file is saved." } else { t"$name could not be read, so nothing was saved." }
+            a.d.tell(says.key, !name.is_empty(), "", says.holds)
+        },
         _ => (),
     }
     if !a.v.pressed_for.is_empty() && (a.d.now >= a.v.expires || a.d.away || w.what == "down" || w.what == "came" && w.status == 0) {
@@ -373,6 +379,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
             .Focus(name) => a.focus = name.clone(),
             .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
+            .Saves { kind, id, set, from, slot, call } => a.d.saves(kind, id, set, from, slot, call),
             .Make { kind, id, field, from, to, name } => { std.mem.swap(mut a.d.kinds, mut a.v.kinds); a.d.makes(kind, id, field, from, to, name); std.mem.swap(mut a.d.kinds, mut a.v.kinds) },
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
@@ -397,6 +404,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
 priv fn App.follows(mut a: App, site: Site) {
     for one in std.mem.take(mut a.d.steps) { match one {
         .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(),
+        .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
         // Whoever has gone on to something else is not taken from there.
         .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
     } }
@@ -455,6 +463,11 @@ priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: 
 /// Whatever was sent with a call that has ended is forgotten now, or stands where it was written again.
 priv fn App.hears_ends(mut a: App, site: Site) {
     for end in std.mem.take(mut a.d.ends) {
+        if end.slot != 0 && a.v.slots.lookup(end.slot) is .Some(s) {
+            // One that was done long ago is refused by that name.
+            s.heard.push("{\"Saved\":{\"call\":\"${end.call}\",\"sorry\":${std.json.encode(if end.code == "done" { "" } else { end.refusal })},\"moved\":${end.code == "moved"}}}")
+            a.v.slots.insert(end.slot, s)
+        }
         let slots: Vec<u64> = []
         a.v.slots.for_each({ id, s => if s.sent.any({ one => one.call == end.call }) { slots.push(id) } })
         for slot in slots {
@@ -654,11 +667,13 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         a.out.push(.Go { to: now.clone(), push: !a.typed && !replace && !alias })
         a.address = now
     }
+    // What is written because of this goes at once, and nothing on the page waits for it.
+    for act in std.mem.take(mut a.v.wants) { a.steps(site, act) }
     a.d.now_here.read = .None
     a.d.now_here.returned = false
     a.d.now_here.receipt = .None
     a.d.sends(mut a.out)
-    let due = a.d.due()
+    let due = std.num.min(a.d.due(), a.v.wake)
     if a.v.waiting_here { due = std.num.min(due, a.v.expires) }
     if a.v.question.is_empty() { a.ask_at = 0 } else {
         if a.ask_at == 0 || a.v.question != last { a.ask_at = a.d.now + 400 }

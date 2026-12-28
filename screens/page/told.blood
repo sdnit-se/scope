@@ -29,7 +29,10 @@ fn lines_told(s: Open, record: str) -> Vec<ToldLine> {
         if e.kind == "file" && s.files.by(e.id) is .Some(it) && it.picture == .Some(true) { continue }
         // A note that is not among all of them lies in the trash, and is no more than something that was done.
         let lies = e.kind == "note" && e.did is .Linked && s.notes.state() is .Here && s.notes.len() < s.many && s.notes.by(e.id).is_none()
-        out.push(ToldLine { at: e.at.clone(), part: if lies { "changes" } else { part_of(e, record) }, note: if e.kind == "note" && e.did is .Linked && s.notes.by(e.id) is .Some(it) { .Some(it.to_owned()) } else { .None }, entry: .Some(e.clone()) })
+        let its: Option<Note> = if e.kind == "note" && e.did is .Linked && s.notes.by(e.id) is .Some(it) { .Some(it.to_owned()) } else { .None }
+        // It was when it says itself, also where somebody was named in it days after.
+        let at = if its is .Some(n) && n.at is .Some(own) { own.clone() } else { e.at.clone() }
+        out.push(ToldLine { at, part: if lies { "changes" } else { part_of(e, record) }, note: its, entry: .Some(e.clone()) })
     }
     facts_told(s, mut out)
     out.sort_by { a, b => b.at.cmp(a.at) }
@@ -161,7 +164,9 @@ fn days_of(mut v: web.View, from: str, to: str) {
 
 const SPOKE: web.Look = web.look("spoke", [.Row(.S5), .Across(.Start), .Keep, .Pad(.S5, .None), .Edge(.Top, .Line)])
 const SPOKEN: web.Look = web.look("spoken", [.Grow, .Stack(.S2)])
-const BY: web.Look = web.look("by", [.Row(.S4), .LowAtLeast(.Who)])
+const BY: web.Look = web.look("by", [.Row(.S4), .Across(.Start), .LowAtLeast(.Who)])
+/// Where there is little room, whom it was with stands below who wrote it, and the day and the dots stay where they are.
+const BY_WHAT: web.Look = web.look("by-what", [.Grow, .Row(.S4), .Wrap, .LowAtLeast(.Who)])
 const ABOUT_IT: web.Look = web.look("about-it", [.Ink(.Soft), .OneLine])
 /// What somebody wrote: who, what sort of thing it is, when, and all of its words.
 fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
@@ -176,13 +181,19 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
             let first = s.text_of(n)
             let read = if whole.now { n.read(true) } else { first.clone() }
             v.el("div", BY, []) { v =>
+                let has = web.Record { id: "${n.id}", raw: "{\"sort\":${std.json.encode(n.sort)},\"happened\":${std.json.encode(n.happened)}}" }
+                v.el("div", BY_WHAT, []) { v =>
                 if !mail && !by.is_empty() { v.el("span", part.STRONG, []) { v => v.text(by) } }
                 if !mail && n.made_by.is_some() { part.sign(mut v, sign_of_sort(sort)) }
-                v.el("a", if mail { part.STRONG } else { ABOUT_IT }, [.To(part.address_of("note", "${n.id}"))]) { v => if mail && !read.title.is_empty() { v.text(read.title) } else { v.say(match sort { "call" => t"Call", "meeting" => t"Meeting", "email" => t"Email", _ => t"Note" }) } }
-                let with: Vec<str> = if n.about is .Some(all) { [web.or_empty(one.name) for one in all.first if one.kind == .Some("person") && "${one.id}" != w.id && !web.or_empty(one.name).is_empty()] } else { [] }
-                if !mail && !with.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"With ${std.text.join(with, ", ")}") } }
-                v.leaf("span", part.GAP, [])
-                if web.moment(line.at) is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
+                // What it was, with whom and when are put right where they stand. Of a letter all of that is known.
+                if mail { v.el("a", part.STRONG, [.To(part.address_of("note", "${n.id}"))]) { v => if read.title.is_empty() { v.say(t"Email") } else { v.text(read.title) } } }
+                else if part.field_of(v, "note", "sort") is .Some(f) { v.el("div", BY_IT, [.Key("sort")]) { v => part.value(mut v, "note", scope.Field { needed: true, choices: .Some([one.clone() for one in f.choices ?? [] if one.value != "email"]), ..f }, has, place: .Among, instead: .Some(t"Note")) } }
+                else { v.say(match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" }) }
+                if !mail { met(mut v, s, w, n, sort) }
+                }
+                if web.moment(line.at) is .Some(when) { if !mail && part.field_of(v, "note", "happened") is .Some(f) { v.el("div", BY_IT, [.Key("when")]) { v => part.value(mut v, "note", scope.Field { needed: true, ..f }, has, place: .Among, instead: .Some(t"$when"), from: line.at.clone()) } } else { v.el("time", part.QUIET, []) { v => v.say(t"$when") } } }
+                let called = if read.title.is_empty() { v.tongue.says(t"Note") } else { read.title.clone() }
+                part.menu(mut v, "note ${n.id}", t"More for $called", [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }, part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }])
             }
             // A short name over more words is their heading, and one alone is all that was said.
             if !mail && !read.title.is_empty() { v.el("p", if read.title.char_count() < 80 && !read.lines.is_empty() { HEADING_OF } else { part.PROSE }, []) { v => v.text(read.title) } }
@@ -193,6 +204,44 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
         }
     }
 }
+const BY_IT: web.Look = web.look("by-it", [.Keep, .Type(.Small), .Ink(.Soft)])
+const MET: web.Look = web.look("met", [.Hand, .Catch, .OneLine, .Shrink, .Round(.Small), .Pad(.S1, .S2), .Beyond(.S2), .Type(.Small), .Ink(.Soft), .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])])
+@derive(std.Json)
+struct Joins_ { rows: Vec<Joined_> = [] }
+@derive(std.Json)
+struct Joined_ { id: scope.Id, target: Option<web.Link> = .None }
+/// Whom it was with, and for a call or a meeting that nobody is named. A press puts that right.
+fn met(mut v: web.View, s: Open, w: Way, n: Note, sort: str) {
+    let .Some(about) = n.about else { return }
+    let with = [one.clone() for one in about.first if one.kind == .Some("person") && "${one.id}" != w.id && !web.or_empty(one.name).is_empty()]
+    let asks = sort is "call" | "meeting" && w.kind != "person"
+    if with.is_empty() && !asks { return }
+    let says = if with.is_empty() { t"With nobody named" } else { t"With ${std.text.join([web.or_empty(one.name) for one in with], ", ")}" }
+    let may = v.kind("about") is .Some(k) && k.may.contains("make") && v.kind("note") is .Some(it) && it.may.contains("change")
+    // At a company all who work there can have been in it, and on a deal its contact. They stand by name, since a press changes who was last in touch and nobody may move under the finger.
+    let all = if s.whole.at(w.id) is .Some(it) { whom_with(s, w, it, "", "").all } else { [] }
+    all.sort_by { a, b => web.or_empty(a.name).cmp(web.or_empty(b.name)) }
+    // Whoever was in it, and has left, stands there too.
+    for one in with { if !all.any({ it => it.id == one.id }) { all.push(one.clone()) } }
+    if !may || all.is_empty() { v.el("span", part.QUIET, []) { v => v.say(says) }; return }
+    v.el("div", part.AROUND, [.Key("met")]) { v =>
+        let (what, words) = ("met ${n.id}", t"With whom")
+        let open = v.open == "$what does ${words.key}"
+        // What joins them is asked for once somebody wants to change it.
+        let joins: Vec<Joined_> = if open && v.looks<scope.Find, Joins_>("find", scope.Find { kind: "about", fields: .Some(["target"]), limit: .Some(100), fits: .Some(web.is("item", n.id)) }).1 is .Some(it) { it.rows.clone() } else { [] }
+        let lines: Vec<part.Item> = []
+        for one in all {
+            let off: Option<scope.Id> = .None
+            for join in joins { if join.target is .Some(to) && to.id == one.id { off = .Some(join.id) } }
+            let on = off.is_some() || joins.is_empty() && with.any({ it => it.id == one.id })
+            lines.push(part.Item { words: t"${web.or_empty(one.name)}", act: if joins.is_empty() { web.nothing() } else { said_here(.Met { note: n.id, person: one.id, off }) }, to: .Some(one.clone()), on, marks: .Any })
+        }
+        let item = part.Item { words, act: web.nothing(), sign: .People, body: .Lines, lines }
+        v.el("button", MET, [.Attr("type", "button"), .Aria("haspopup", "true"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { item.does(what) })]) { v => v.say(says) }
+        part.bodied(mut v, what, item)
+    }
+}
+fn said_here(said: OpenSaid) -> web.Act { one(said) }
 fn sign_of_sort(sort: str) -> part.Sign { match sort { "call" => .Call, "meeting" => .Date, _ => .Note } }
 const HEADING_OF: web.Look = web.look("heading-of", [.Weight(.Strong), .Lines])
 /// A note as it is read, which is worked out once.
