@@ -37,10 +37,20 @@ fn sources(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError
 }
 
 /// Each part adds its words in a file of its own. In one file, each two who added some at the end collided in GitHub's queue.
-fn swedish() -> Map<str, str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn all_words() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let all: Vec<str> = [std.sys.Fs.read_text("screens/sv.txt")?]
     for one in std.sys.Fs.list("screens/words")? { if one.name.ends_with(".txt") { all.push(std.sys.Fs.read_text("screens/words/${one.name}")?) } }
-    web.lines_of(std.text.join(all, "\n"))
+    std.text.join(all, "\n")
+}
+fn swedish() -> Map<str, str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { web.lines_of(all_words()?) }
+
+/// Of two only the last one is seen, and whoever changes the other wonders why nothing happens.
+test "each sentence has its Swedish in one place" {
+    provide { std.sys.Host } {
+        let (seen, twice): (Set<str>, Vec<str>) = (Set.new(), [])
+        for line in all_words()?.lines() { if !line.starts_with("#") && (try line.split_once(" = ")).ok() is .Some(two) { if !seen.insert(two.before.clone()) { twice.push(two.before.clone()) } } }
+        assert std.text.join(twice, " | ") == ""
+    }
 }
 
 /// Those that are said in Blood without a `t` before them.
