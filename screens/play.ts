@@ -2033,6 +2033,13 @@ const settings = async () => {
     is('a seller takes back what they have said of themselves', true)
     await reads(seller, 'one\'s own profile')
     await seller.getByRole('link', { name: 'Look and language' }).click(); await seller.getByRole('radio', { name: 'Dark' }).click()
+    await seller.setViewportSize({ width: 640, height: 512 })
+    await painted(seller)
+    is('language and appearance fit beside the settings menu at double size', await seller.getByRole('radio').evaluateAll(all => all.length > 0 && all.every(el => {
+      const box = el.getBoundingClientRect()
+      return box.left >= 0 && box.right <= innerWidth && box.width >= 24
+    })))
+    await seller.setViewportSize({ width: 950, height: 900 })
     const ground = () => seller.evaluate(() => getComputedStyle(document.querySelector('main')!).backgroundColor)
     is('dark is dark at once', (await ground()) === 'rgb(24, 25, 29)')
     await seller.reload(); await seller.getByRole('radio', { name: 'Dark' }).waitFor()
