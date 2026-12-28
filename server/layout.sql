@@ -1282,6 +1282,13 @@ CREATE TABLE "thread_now" (
   letter_words TEXT
 ) STRICT;
 
+-- The last two visits of a colleague while proposals are on.
+CREATE TABLE "visits" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  latest TEXT NOT NULL,
+  previous TEXT
+) STRICT;
+
 -- The links in mail by which somebody says no: a hash of each, and the address that it speaks for.
 CREATE TABLE way_out (
   token TEXT PRIMARY KEY,

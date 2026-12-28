@@ -72,8 +72,14 @@ priv fn proposal(asked: Asked) -> Answer {
     let .Some(first) = messages.at_view(0) else { return no }
     let .Some(second) = messages.at_view(1) else { return no }
     if text_in(first, "role") != "system" || text_in(second, "role") != "user" { return no }
-    let evidence = std.json.decode<std.json.Value>(text_in(second, "content")) ?? .Null
-    let .Some(sources) = evidence.get_view("sources") else { return no }
+    let .Some(content) = proposed_words(text_in(second, "content")) else { return no }
+    let message = object([("role", text("assistant")), ("content", text(content))])
+    json(200, object([("choices", listed([object([("message", message)])]))]))
+}
+
+priv fn proposed_words(data: str) -> Option<str> {
+    let evidence = std.json.decode<std.json.Value>(data) ?? .Null
+    let .Some(sources) = evidence.get_view("sources") else { return .None }
     let lines: Vec<std.json.Value> = []
     for i in 0..std.num.min(5, sources.len()) {
         let .Some(source) = sources.at_view(i) else { continue }
@@ -84,7 +90,12 @@ priv fn proposal(asked: Asked) -> Answer {
         let short = if words.len() > 150 { words[..words.floor_char_boundary(150)].clone() } else { words.clone() }
         lines.push(object([("text", text(short)), ("sources", listed([object([("id", text(text_in(source, "id"))), ("quote", text(quote))])]))]))
     }
-    let content = std.json.encode(object([("lines", listed(lines))]))
-    let message = object([("role", text("assistant")), ("content", text(content))])
-    json(200, object([("choices", listed([object([("message", message)])]))]))
+    let content = if text_in(evidence, "kind") == "day" {
+        r#"{"changed":"Updated since your last visit","waiting":"Waiting for a reply","late":"Overdue tasks"}"#
+    } else if text_in(evidence, "kind") == "thread" {
+        let swedish = data.lower().contains("hej")
+        let draft = if swedish { "Hej! Tack för ditt mejl. Kan du berätta lite mer?" } else { "Hello! Thanks for writing. Could you tell us a little more?" }
+        std.json.encode(object([("draft", text(draft))]))
+    } else { std.json.encode(object([("lines", listed(lines))])) }
+    .Some(content)
 }
