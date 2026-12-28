@@ -600,3 +600,36 @@ test "from whom and when stays with the mail while somebody is elsewhere to mend
     let sent = sent_with(p, "mailing.write")
     assert sent.len() == 1 && sent[0].contains("\"from\":\"hello@aspvik.example\"") && sent[0].contains("\"at\":\"2027-01-08T08:00:00")
 }
+
+test "a sender that is gone is named and another one asked for, and nothing goes from one that nobody has chosen" {
+    let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look())
+    p.press("Sara Lind, sara@aspvik.example")
+    p.press("Aspvik hello@aspvik.example")
+    // It was taken out of the settings meanwhile, and so the server refuses to look at the mail with it.
+    p.answers.insert("mailing.look", a_look().replace(",{\"address\":\"hello@aspvik.example\",\"name\":\"Aspvik\"}", ""))
+    p.answers_no("mailing.look", "You may not send as hello@aspvik.example.")
+    assert p.shows("hello@aspvik.example is no address that you may send from any more. Choose another one.") && p.has_attr("letter-page", "<p>Hi Nora</p>") && p.shows("2 Newsletter")
+    assert p.has_attr("aria-disabled", "true") && !p.shows("Ready to go") && !p.shows("Test to me")
+    p.press("Choose from whom")
+    p.press("Sara Lind sara@aspvik.example")
+    p.settles()
+    p.press("Send to 2")
+    assert p.shows("get it from sara@aspvik.example.")
+}
+
+test "a time that has passed hides nothing of the mail, and is said until another is chosen" {
+    let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look())
+    p.press("When: now")
+    p.types("A day, such as fri 8 or +2w", "2026-12-27")
+    p.types("Time, such as 14.30", "13:05")
+    p.press("Use this time")
+    p.settles()
+    assert sent_with(p, "mailing.look").any({ one => one.contains("\"at\":\"2026-12-27T12:05") }) && p.shows("Plan for 2")
+    p.waits(700_000)
+    p.settles()
+    let looks = sent_with(p, "mailing.look")
+    assert !looks[looks.len() - 1].contains("\"at\"") && p.shows("The time that was chosen has passed.") && p.has_attr("letter-page", "<p>Hi Nora</p>")
+    p.press("When: Today 13:05")
+    p.press("Now")
+    assert p.shows("Send to 2") && !p.shows("The time that was chosen has passed.")
+}

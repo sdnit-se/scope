@@ -18,6 +18,8 @@ pub struct Mailings {
     of: str = "", reader: u64 = 0, sends: str = "",
     /// From whom and when, as somebody has chosen it here. Empty is the first of their addresses, and now.
     from: str = "", when: str = "",
+    /// The sender that was chosen and that the server did not take.
+    unknown: str = "",
     /// What was asked of the server about that, the letter as one of them reads it, and what it said of the same mail before.
     asked: Looks = Looks {}, reads: Option<scope.designer.DrawMail> = .None, last: Option<scope.mailings.Look> = .None,
     /// No answer comes for the last press.
@@ -77,7 +79,7 @@ impl std.Json for Lines {
 }
 
 const DRAFTED: str = "name list ground design changed_at changed_by"
-const WENT: str = "sender sender_name name subject state list list_name ground goes_at stopped_at people gone delivered bounced clicked measured draft"
+const WENT: str = "sender sender_name name subject state list list_name ground goes_at stopped_at people leaving unsure unsent counted gone delivered bounced clicked measured draft"
 /// From whom and when, while the mail has not gone.
 @derive(std.Json)
 struct Chosen_ { from: str = "", when: str = "" }
@@ -87,8 +89,6 @@ fn Mailings.keeps_chosen(s: Mailings, mail: str, mut d: web.Data) { d.keep("mail
 pub struct Looks { pub draft: str = "", @std.Json(omit_empty) pub at: str = "", @std.Json(omit_empty) pub from: str = "" }
 @derive(std.Json)
 struct Moves { mailing: scope.Id, at: str, @std.Json(omit_empty) from: str = "" }
-/// Whether the server counts what is on its way and what nobody knows the end of. One from before that is asked for no more than it has.
-fn mail_counts_all(d: web.Data) -> bool { d.kind("mailing") is .Some(k) && k.fields.any({ f => f.name == "leaving" }) }
 /// How long somebody has to stop what goes now.
 const BRAKE: i64 = 60_000
 
@@ -103,7 +103,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         if d.bars("mailing") { return }
         let me = d.kind("draft").is_some()
         if me { d.find(mut s.drafts, scope.Find { kind: "draft", fields: .Some(DRAFTED.split(" ")), order: .Some(["-changed_at"]), limit: .Some(MOST), fits: .Some(is_so("state", "draft")) }) }
-        d.find(mut s.went, scope.Find { kind: "mailing", fields: .Some((if mail_counts_all(d) { "$WENT leaving unsure unsent counted" } else { WENT }).split(" ")), order: .Some(["-goes_at"]), limit: .Some(MOST), fits: .Some(is_test(false)) })
+        d.find(mut s.went, scope.Find { kind: "mailing", fields: .Some(WENT.split(" ")), order: .Some(["-goes_at"]), limit: .Some(MOST), fits: .Some(is_test(false)) })
         s.arrange(at)
         if !s.turns.is_empty() { match d.fate(s.turns) { .Goes | .Late => (), .Done => { s.turns = ""; s.turns_to = "" }, .No { why, code } => {
             s.turns = ""
@@ -116,7 +116,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         if me { d.find(mut s.sent, scope.Find { kind: "draft", fields: .Some(["design"]), limit: .Some(MOST), fits: .Some(scope.Where { none: .Some([is_so("state", "draft")]) }) }) }
         s.sketches_them()
         if d.kind("mailing").is_some() { d.asks(mut s.standing, "mailings.standing", scope.Nothing {}) }
-        if s.of != at.open { s.of = at.open.clone(); s.reader = 0; s.sends = ""; s.unsent = ""; s.late = false; s.from = ""; s.when = ""; s.last = .None; s.reads = .None }
+        if s.of != at.open { s.of = at.open.clone(); s.reader = 0; s.sends = ""; s.unsent = ""; s.late = false; s.from = ""; s.when = ""; s.unknown = ""; s.last = .None; s.reads = .None }
         // What somebody has chosen for a mail stays with it, also while they are in the designer to mend a word. Else it would go from another address, or at once, and nobody would be told.
         if !at.open.is_empty() && d.member.is_some() { let chosen = (try std.json.decode<Chosen_>(d.kept("mailing ${at.open}"))).ok() ?? Chosen_ {}; s.from = chosen.from; s.when = chosen.when }
         if !s.sends.is_empty() { match d.fate(s.sends) { .Goes => (), .Late => s.late = true, .Done => { s.sends = ""; s.late = false }, .No { why, .. } => { s.sends = ""; s.late = false; s.unsent = why } } }
@@ -139,8 +139,19 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         d.asks(mut s.whole, "draft.open", scope.designer.OpenMail { kind: .Draft, id })
         d.find(mut s.tried, scope.Find { kind: "mailing", fields: .Some(["goes_at", "state", "gone"]), order: .Some(["-goes_at"]), limit: .Some(1), fits: .Some(scope.Where { all: .Some([web.is("draft", id), is_test(true)]) }) })
         d.find(mut s.lists, scope.Find { kind: "list", fields: .Some(["name", "view", "people"]), order: .Some(["name"]), limit: .Some(MOST) })
-        s.asked = if mail_counts_all(d) { Looks { draft: "$id", at: s.when.clone(), from: s.from.clone() } } else { Looks { draft: "$id" } }
+        // What was chosen some days ago can be over: a time that has passed, or an address that nobody sends from any more. The server refuses the whole question for these, and then nobody would see
+        // the mail, or what to choose in their place. So it is asked without them, and the page says what is over.
+        let at_ = if web.moment(s.when) is .Some(it) && it.ms > d.now + s.ahead { s.when.clone() } else { "" }
+        s.asked = Looks { draft: "$id", at: at_, from: if s.from == s.unknown { "" } else { s.from.clone() } }
         d.asks(mut s.look, "mailing.look", s.asked)
+        if s.look.now is .Some(look) {
+            // It is there again, or the refusal was about something else.
+            if look.senders.any({ one => one.address == s.unknown }) { s.unknown = "" }
+        } else if !s.look.sorry.is_empty() && !s.asked.from.is_empty() {
+            s.unknown = s.from.clone()
+            s.asked.from = ""
+            d.asks(mut s.look, "mailing.look", s.asked)
+        }
         if s.look.now is .Some(look) {
             if !(s.last is .Some(it) && it.seen == look.seen) { s.last = .Some(look.clone()) }
             let ask = web.step("mailing.look", s.asked)
@@ -228,7 +239,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
             .Stop(mailing) => d.does("mailing.stop", scope.mailings.Mailing { mailing }, t"No more of it goes.", true),
             .Move { mailing, at: when, was } => {
                 if !d.may_send() { d.tell(web.not_open().key, true); return }
-                let ask = Moves { mailing, at: when.clone(), from: if mail_counts_all(d) { was.clone() } else { "" } }
+                let ask = Moves { mailing, at: when.clone(), from: was.clone() }
                 let _ = d.sends_here([scope.Step { name: "mailing.move", input: std.json.encode(ask) }], t"It has another time now.")
             },
         }

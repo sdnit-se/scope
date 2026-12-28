@@ -60,17 +60,18 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
     v.el("section", MAIL_WRITING, [.Key(r.id.clone()), .Called(read_in(r, "name")), .Keys("Escape", web.go(shuts))]) { v =>
         let when: Option<web.Moment> = web.moment(s.when)
         let senders: Vec<scope.letters.Sender> = if look is .Some(it) { it.senders.clone() } else { [] }
-        let sender: Option<scope.letters.Sender> = if senders.find_index({ one => one.address == s.from }) is .Some(i) { .Some(senders[i].clone()) } else if senders.is_empty() { .None } else { .Some(senders[0].clone()) }
+        let sender: Option<scope.letters.Sender> = if senders.find_index({ one => one.address == s.from }) is .Some(i) { .Some(senders[i].clone()) } else if senders.is_empty() || !s.from.is_empty() { .None } else { .Some(senders[0].clone()) }
         let address: str = if sender is .Some(one) { one.address.clone() } else { "" }
         let (gets, out): (u64, Vec<(str, Vec<u64>)>) = if look is .Some(it) && !ground.is_empty() { mail_split(it, ground) } else { (0, []) }
         let passed = when is .Some(it) && it.ms <= v.tongue.now
         // What one is about to say yes to is what stands here now, with nothing newer on its way.
         let fresh = s.look.now.is_some() && v.is_fresh("mailing.look", s.asked) && s.reads is .Some(reads) && v.is_fresh("draft.draw", reads)
         let nothing_said = s.letter.now is .Some(it) && it.subject.trim().is_empty()
-        let ready = !passed && !nothing_said && s.may("mailing.write") && look is .Some(it) && it.ground == .Some(ground.clone()) && it.stops.is_empty() && it.refused.is_none() && gets > 0
+        let ready = !passed && !nothing_said && !address.is_empty() && s.may("mailing.write") && look is .Some(it) && it.ground == .Some(ground.clone()) && it.stops.is_empty() && it.refused.is_none() && gets > 0
         let short: Vec<web.Words> = if look is .Some(it) { mail_lacking(it, list.is_some(), ground, gets) } else { [] }
         if nothing_said && look is .Some(it) && !it.stops.contains("no_subject") && !it.stops.contains("empty_subject") { short.push(t"The subject is empty for whoever has nothing in its fields.") }
         if !s.may("mailing.write") { short.push(t"Your role may not send mail to many.") }
+        if sender.is_none() && !senders.is_empty() { short.push(t"${s.from} is no address that you may send from any more. Choose another one.") }
         if passed { short.push(t"The time that was chosen has passed.") }
         // Beside all that is pressed there a name would be a column of single letters.
         let below = v.wide < 900
@@ -130,9 +131,10 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
                     }
                 }
                 mail_line(mut v, t"From") { v =>
-                    if sender is .Some(one) { {
-                        let words = if one.name.is_empty() { t"${one.address}" } else { t"${one.name}, ${one.address}" }
-                        if senders.len() == 1 { v.say(words) } else { part.actions(mut v, "from", [part.Item { words, act: web.nothing(), sign: .Mail, body: .Lines, lines: [part.Item { words: t"${it.name}", more: it.address.clone(), act: web.shuts().and(web.say(MailingsSaid.From { address: it.address.clone() })), on: it.address == one.address, marks: .One } for it in senders] }]) }
+                    // One that is chosen and gone is never another one without a word.
+                    if !senders.is_empty() { {
+                        let words = if sender is .Some(one) { if one.name.is_empty() { t"${one.address}" } else { t"${one.name}, ${one.address}" } } else { t"Choose from whom" }
+                        if senders.len() == 1 && sender.is_some() { v.say(words) } else { part.actions(mut v, "from", [part.Item { words, act: web.nothing(), sign: .Mail, body: .Lines, lines: [part.Item { words: t"${it.name}", more: it.address.clone(), act: web.shuts().and(web.say(MailingsSaid.From { address: it.address.clone() })), on: it.address == address, marks: .One } for it in senders] }]) }
                     } } else if look.is_some() { v.say(mail_stop_words("no_sender")) }
                 }
                 if look is .Some(it) && it.first is .Some(first) { mail_line(mut v, t"As read by") { v =>
