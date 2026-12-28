@@ -277,7 +277,8 @@ test "a field that stands by itself goes into a group, and a chart from an old p
     p.press("Chart: Per stage Sales")
     assert p.shows("A chart, as it stands in Figures")
     p.press("Give it to everybody")
-    let sent = p.sent[p.sent.len() - 1].clone()
+    // What stood there before goes along, after what is to stand there.
+    let sent = p.sent[p.sent.len() - 1].split("\"from\":")[0].clone()
     assert sent.contains("\"fields\":[\"city\",\"domain\"]") && !sent.contains("\"field\":\"city\"") && sent.contains("\"type\":\"chart\"")
 }
 
@@ -286,9 +287,12 @@ test "what somebody does while it is being given is kept, and is still theirs al
     begins_page(mut p)
     lets_go(mut p, "Deals", "people")
     p.press("Give it to everybody")
+    let sent = p.sent[p.sent.len() - 1].clone()
+    let (id, layout) = (sent.split("\"kind\":\"page\",\"id\":\"")[1].split("\"")[0].clone(), sent.split("\"layout\":")[1].split("}}]}")[0].clone())
+    p.has.insert("page", "[{\"id\":\"$id\",\"layout\":$layout}]")
     p.press("Take People off the page")
-    p.settles()
-    assert p.shows("Only you see it like this") && in_order(p, ["Deals", "People is off the page.", "Details"]) && written_pages(p) == 1
+    p.becomes("page", "[{\"id\":\"$id\",\"layout\":$layout}]")
+    assert in_order(p, ["Deals", "People is off the page.", "Details", "Only you see it like this"]) && written_pages(p) == 1
     p.press("Give it to everybody")
     assert written_pages(p) == 2
 }
