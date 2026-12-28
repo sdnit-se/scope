@@ -48,7 +48,14 @@ pub fn choices_from(by: web.Tongue, all: Vec<scope.Choice>, text: str) -> Listed
     let as_many = lines.len() == offered.len()
     for n in 0..lines.len() {
         let line = lines[n].clone()
-        if held[n] is .Some(i) { out.now.push(scope.Choice { retired: .None, ..all[i].clone() }); continue }
+        if held[n] is .Some(i) {
+            // The same word with other capitals is a correction. Its name in another language is none.
+            let read = choice_read(by, all[i])
+            let mended = line != read && line.lower() == read.lower()
+            if mended { out.renamed.push((read, line.clone())) }
+            out.now.push(scope.Choice { retired: .None, words: if mended { .Some(line.clone()) } else { all[i].words.clone() }, ..all[i].clone() })
+            continue
+        }
         // The same line twice, in what was pasted, is one.
         if [lines[m].lower() for m in 0..n].contains(line.lower()) { continue }
         if as_many && !held.any({ it => it == .Some(offered[n]) }) && in_place(held, offered, n) {

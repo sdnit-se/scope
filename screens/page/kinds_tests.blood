@@ -147,8 +147,11 @@ test "a choice has a colour, which stands beside its words wherever it is shown"
 test "a list that is pasted is known by its words in either language, and nothing is taken from any record" {
     let by = web.Tongue {}
     let all = [scope.Choice.of(one) for one in ["a=Meeting", "b=Offer", "c=Won"]]
-    let same = part.choices_from(by, all, " meeting \n\nOffer\nWon\nwon")
+    let same = part.choices_from(by, all, " Meeting \n\nOffer\nWon\nwon")
     assert same.new.is_empty() && same.renamed.is_empty() && same.let_go.is_empty() && same.now.len() == 3
+    // Only the capitals are another, and it is said.
+    let capitals = part.choices_from(by, all, "Meeting\nOFFER\nWon")
+    assert capitals.renamed.len() == 1 && capitals.now[1].value == "b" && capitals.now[1].words == .Some("OFFER") && capitals.new.is_empty()
     let more = part.choices_from(by, all, "Won\nMeeting\nOffer\nSigned\nPaid")
     assert more.new == ["Signed", "Paid"] && more.let_go.is_empty() && [one.value.clone() for one in more.now] == ["c", "a", "b", "signed", "paid"]
     // Somebody mended a word where it stands: it is the same choice, called something else.
@@ -187,7 +190,13 @@ test "a list that is written is there until the server has it, and over nobody e
     p.settles()
     assert p.shows("Scope goes by Won.")
     p.press("Go on with your list")
-    assert p.holds("One on each line") == "Meeting\nOffer\nWon\nSigned"
+    // The caret stands at its end. Were it all marked, the first letter would take its place.
+    assert p.holds("One on each line") == "Meeting\nOffer\nWon\nSigned" && p.has_attr("autofocus", "end")
+    p.press("Cancel")
+    p.waits(60_000)
+    assert p.shows("Write them as a list") && !p.shows("Scope goes by Won.")
+    p.press("Write them as a list")
+    p.types("One on each line", "Meeting\nOffer\nWon\nSigned")
     p.press("Save")
     p.settles()
     assert p.shows("Write them as a list") && !p.shows("Go on with your list")

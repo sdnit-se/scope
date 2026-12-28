@@ -222,7 +222,9 @@ struct Listing { text: str, was: std.json.Value }
 fn listed_choices(mut v: web.View, id: str, all: Vec<scope.Choice>, was: std.json.Value) {
     let draft = v.kept("choices $id", Option<Listing>.None)
     part.actions(mut v, "as a list", [part.Item { words: if draft.now.is_some() { t"Go on with your list" } else { t"Write them as a list" }, act: web.opens("listed"), sign: .List }])
-    if v.open != "listed" { part.sorry(mut v, draft.sorry); return }
+    // Why it was not taken stands there for as long as there is a list that waits.
+    let sorry = if draft.now.is_some() { draft.sorry.clone() } else { "" }
+    if v.open != "listed" { part.sorry(mut v, sorry); return }
     part.popup(mut v, t"Choices as a list", "dialog", web.shuts()) { v => v.el("div", part.PAGE_OF, []) { v =>
         let mine = draft.now.clone() ?? Listing { text: part.choices_listed(v.tongue, all), was: was.clone() }
         let it = part.choices_from(v.tongue, all, mine.text)
@@ -231,8 +233,8 @@ fn listed_choices(mut v: web.View, id: str, all: Vec<scope.Choice>, was: std.jso
         let same = std.json.encode(it.now) == std.json.encode(all)
         let write = shape(.Choices { field: id.clone(), now: it.now.clone(), was: was.clone() })
         let saves = if same || moved { web.nothing() } else { web.sends_along(draft, .None, write).and(web.shuts()) }
-        v.leaf("textarea", part.WRITER, [.Label(t"One on each line"), .Hint(t"One on each line"), .Value(mine.text.clone()), .Type(draft.set(.Some(Listing { text: web.TYPED, was: mine.was.clone() }))), .Keys("Mod+Enter", saves.clone()), .First, .Attr("rows", "8"), .Attr("spellcheck", "false")])
-        part.sorry(mut v, draft.sorry)
+        v.leaf("textarea", part.WRITER, [.Label(t"One on each line"), .Hint(t"One on each line"), .Value(mine.text.clone()), .Type(draft.set(.Some(Listing { text: web.TYPED, was: mine.was.clone() }))), .Keys("Mod+Enter", saves.clone()), .Last, .Attr("rows", "8"), .Attr("spellcheck", "false")])
+        part.sorry(mut v, sorry)
         v.el("div", part.LINES_CLOSE, [.Role("status")]) { v =>
             if moved { v.el("p", part.PROSE, []) { v => v.say(t"Somebody has changed the choices since you began. This is what your list makes of them now:") } }
             for one in it.renamed { let (before, now) = one.clone(); v.el("p", part.PROSE, []) { v => v.say(t"$before is called $now, also where it is used.") } }
