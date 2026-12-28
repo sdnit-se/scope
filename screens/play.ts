@@ -743,6 +743,13 @@ const lists = async () => {
     const finds = page.getByRole('textbox', { name: 'Search' }); await finds.fill('net'); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('x'); await painted(page)
     is(`in a field the same keys are its own (${await finds.inputValue()})`, (await finds.inputValue()) === 'x' && !(await picked()))
   })
+  await tells(page, 'what stands below a column', async () => {
+    await page.goto(`${at}/deal?view=all`); const below = page.getByRole('button', { name: /^Below Amount/ }), foot = async () => (await below.getAttribute('aria-label')) ?? ''; await below.waitFor(); const sum = await foot()
+    await below.focus(); await page.keyboard.press('Enter'); await page.getByRole('option', { name: 'Average' }).waitFor(); await reads(page, 'what can stand below a column'); await page.getByRole('option', { name: 'Average' }).click(); await page.waitForURL(/sums=amount%3Daverage/)
+    await page.getByRole('button', { name: /^Below Amount: Average / }).waitFor(); is(`the figure below a column is chosen there (${sum}, ${await foot()})`, /^Below Amount: \d/.test(sum) && (await foot()) !== sum)
+    await page.getByRole('button', { name: 'Below Name', exact: true }).click(); await page.getByRole('option', { name: 'How many', exact: true }).click(); const many = page.getByRole('button', { name: /^Below Name: How many / }); await many.waitFor()
+    is(`and one says how many there are (${await many.getAttribute('aria-label')})`, (await many.getAttribute('aria-label')) === `Below Name: How many ${Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')) - 1}`); await reads(page, 'figures below the columns')
+  })
   await tells(page, 'what is late', async () => {
     await page.goto(`${at}/deal?by=stage`); await page.locator('[role=row]:has(h2)', { hasText: /\d+ late/ }).first().waitFor(); const head = await page.locator('[role=row]:has(h2)').first().innerText(), said = Number(/(\d+) late/.exec(head)?.[1])
     // Up to the next heading, which stands lower.
@@ -1038,9 +1045,12 @@ const keys = async () => {
     is('and T to the tasks', at_() === '/today?only=task')
     await press('/'); is('/ searches everything where there is no list', await page.locator('#offers').waitFor().then(() => true, () => false)); await press('Escape'); await gone(page, '#offers')
     await page.waitForTimeout(400); await page.keyboard.type('gods'); await page.waitForTimeout(450); await page.keyboard.type('ago'); await page.waitForTimeout(450); is(`a word that nothing takes leads nowhere (${at_()})`, at_() === '/today?only=task')
-    await page.goto(`${at}/customers?view=all`); await row().focus(); await press('Enter'); await page.locator('aside').waitFor(); const first = at_()
+    await page.goto(`${at}/customers?view=all`); await row().waitFor(); await page.locator('main').focus(); await press('j'); is('J leads into the list when nothing has the keyboard', await page.waitForFunction(() => document.activeElement!.matches('[role=row]')).then(() => true, () => false)); await press('j'); await press('k')
+    await row().focus(); await press('Enter'); await page.locator('aside').waitFor(); const first = at_()
     await row().focus(); await press('Alt+ArrowDown'); is('Alt and the arrow down open the next one from a row', await page.waitForURL((url) => url.pathname + url.search !== first && url.pathname.length > 30).then(() => true, () => false)); const second = at_()
     await press('Alt+ArrowUp'); is('and the arrow up the one before', await page.waitForURL((url) => url.pathname + url.search === first).then(() => true, () => false) && second !== first)
+    await row().focus(); await press('j'); is('J goes to the next one with one open', await page.waitForURL((url) => url.pathname + url.search === second).then(() => true, () => false)); await press('k'); is('and K to the one before, from the record', await page.waitForURL((url) => url.pathname + url.search === first).then(() => true, () => false))
+    const writes = page.getByRole('textbox', { name: 'Write a note' }); await writes.click(); await page.keyboard.type('jk'); is(`in a note they are letters (${await wrote(writes)})`, at_() === first && (await wrote(writes)) === 'jk'); await writes.fill('')
     await row().focus(); await press('Escape'); is(`Escape on a row closes what is open (${at_()})`, await comes('/customers') && await page.locator('aside').waitFor({ state: 'detached' }).then(() => true, () => false))
     await row().focus(); await press('Enter'); await page.locator('aside').waitFor(); await page.evaluate(() => (document.activeElement as HTMLElement).blur()); await press('Escape'); is('and so it does when nothing has the keyboard', await comes('/customers'))
     await press('ControlOrMeta+k'); await page.locator('#offers').waitFor(); await page.keyboard.type('people'); is('the line says which keys lead to a place', await page.locator('#offers kbd', { hasText: 'G then P' }).waitFor({ state: 'attached' }).then(() => true, () => false)); await press('Escape'); await gone(page, '#offers')
