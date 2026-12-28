@@ -73,13 +73,30 @@ pub fn asked(email: str) needs { scope.Records, scope.Vault } fails { scope.Refu
 @derive(std.Json, scope.Row)
 priv struct Reader { id: scope.Id, newsletters: Option<str>, measuring: Option<str>, personal: Option<str> }
 
-/// Whose page this is.
-priv fn reader(visit: scope.Visit) -> Option<Reader> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn reading(condition: sql.Query) -> Option<Reader> needs { scope.Records } fails { scope.Refusal } {
     scope.known_one(sql"""
         SELECT t.id, ${sql.frag(latest("newsletters"))} AS newsletters,
           ${sql.frag(latest("measuring"))} AS measuring, ${sql.frag(latest("personal"))} AS personal
-        FROM way_out w JOIN address_all t ON t.id = w.address WHERE w.token = ${hash_of(visit.names[0])}
+        FROM address_all t WHERE $condition
         """)?
+}
+
+/// An old link may belong to either of two records for one mailbox. Keep the one named by the link first.
+priv fn readers(visit: scope.Visit) -> Vec<Reader> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let way = sql"t.id = (SELECT address FROM way_out WHERE token = ${hash_of(visit.names[0])})"
+    let .Some(one) = reading(way)? else { return [] }
+    let email: Option<Address> = scope.known_one(sql"""
+        SELECT e.email FROM address_all a JOIN person_email e ON e.hash = lower(a.key)
+          WHERE a.id = ${one.id} LIMIT 1
+        """)?
+    if email is .Some(found) {
+        let keys = scope.address_keys(found.email)
+        if keys.len() > 1 {
+            let other = sql"t.id <> ${one.id} AND lower(t.key) IN ${scope.listed(keys)}"
+            if reading(other)? is .Some(also) { return [one.clone(), also.clone()] }
+        }
+    }
+    [one.clone()]
 }
 
 /// Whether they come from a colleague's own mail, where they are asked about that and nothing else.
@@ -88,14 +105,15 @@ priv fn is_personal(visit: scope.Visit) -> bool { visit.names.len() > 1 || visit
 /// Opening it changes nothing, for the programs that open every link in a letter.
 priv fn show_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let who = scope.designer.html(scope.designer.brand_name()?)
-    let .Some(one) = reader(visit)? else { return paper(404, who, GONE) }
+    let all = readers(visit)?
+    if all.is_empty() { return paper(404, who, GONE) }
     let agreed: Vec<str> = []
-    if one.measuring == .Some("yes") { agreed.push("<p>${MEASURED.replace("{brand}", who)}</p>") }
-    if one.personal == .Some("yes") { agreed.push("<p>${FOLLOWED.replace("{brand}", who)}</p>") }
+    if all.any({ one => one.measuring == .Some("yes") }) { agreed.push("<p>${MEASURED.replace("{brand}", who)}</p>") }
+    if all.any({ one => one.personal == .Some("yes") }) { agreed.push("<p>${FOLLOWED.replace("{brand}", who)}</p>") }
     let took_back = "<form method=\"post\">${std.text.join(agreed, "")}$STOP</form>"
     let stop = if agreed.is_empty() { "" } else { took_back }
     if !is_personal(visit) { return paper(200, who, "$TITLE$stop$ASK") }
-    if one.personal == .Some("yes") { return paper(200, who, "$TITLE$stop") }
+    if all.any({ one => one.personal == .Some("yes") }) { return paper(200, who, "$TITLE$stop") }
     let policy: str = scope.setting("privacy") ?? ""
     let asks = std.text.join([scope.designer.html(line) for line in FOLLOWS], "</p><p>").replace("{brand}", who)
     paper(200, who, "$MAY_WE<p>$asks</p>$YES_OR_NO_THANKS${if policy.is_empty() { "" } else { POLICY }}")
@@ -106,8 +124,22 @@ priv fn press_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, s
     let who = scope.designer.html(scope.designer.brand_name()?)
     let asked = pressed(visit)
     if asked.is_empty() { return paper(400, who, "$USE_THE_BUTTON$ASK") }
-    let .Some(one) = reader(visit)? else { return paper(404, who, GONE) }
+    let all = readers(visit)?
+    if all.is_empty() { return paper(404, who, GONE) }
     scope.Records.acting("way-out")?
+    let made: Vec<scope.Change> = []
+    for i in 0..all.len() {
+        if i > 0 && asked == "yes" { break }
+        made.append_move(choices(all[i], asked, who, i == 0)?)
+    }
+    let _ = scope.Records.put(made)?
+    let done = match asked { "yes" => THANKS, "stop" | "no" => UNMEASURED, _ => UNSUBSCRIBED }
+    paper(200, who, done.replace("{brand}", who))
+}
+
+priv fn choices(one: Reader, asked: str, who: str, first: bool) -> Vec<scope.Change>
+    needs { scope.Records } fails { scope.Refusal }
+{
     // What each press says yes or no to, with the words that were beside it.
     let says: Vec<(str, Option<str>, str)> = match asked {
         "yes" => [("personal", one.personal.clone(), std.text.join(FOLLOWS, " "))],
@@ -118,8 +150,9 @@ priv fn press_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, s
     let (word, made): (str, Vec<scope.Change>) = (if asked == "yes" { "yes" } else { "no" }, [])
     let by = if asked == "button" { "The button in their mail program" } else { "The page that the letter leads to" }
     for (about, before, words) in says {
-        // Nobody takes back what they never said, but for the mailings that some get without being asked.
-        let never = before.is_none() && about != "newsletters" && !(about == "personal" && asked is "yes" | "no")
+        // An explicit no covers both forms of tracking even if the other spelling is now only a hash.
+        // On the second record only withdraw earlier permissions.
+        let never = before.is_none() && (!first || about != "newsletters" && asked != "yes" && asked != "no")
         if never || before == .Some(word.clone()) { continue }
         made.push(said(scope.Records.fresh()?, one.id, Word {
             email: "", about: about.clone(), yes: asked == "yes", source: words.replace("{brand}", who),
@@ -127,9 +160,7 @@ priv fn press_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, s
         }))
     }
     if asked is "yes" | "no" { answered(one.id)? }
-    let _ = scope.Records.put(made)?
-    let done = match asked { "yes" => THANKS, "stop" | "no" => UNMEASURED, _ => UNSUBSCRIBED }
-    paper(200, who, done.replace("{brand}", who))
+    made
 }
 
 /// What was pressed: `button` in a mail program, `page` on ours, `stop` for being measured, `yes` or `no` to a

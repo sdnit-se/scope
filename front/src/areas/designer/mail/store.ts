@@ -333,7 +333,7 @@ export const lists = (): Promise<Outcome<List[]>> =>
     })(),
   );
 
-const SENT = ['name', 'subject', 'sender', 'sender_name', 'list_name', 'people', 'goes_at', 'state', 'gone', 'leaving', 'unsure', 'unsent', 'delivered', 'bounced', 'complained', 'left'] as const;
+const SENT = ['name', 'subject', 'sender', 'sender_name', 'list_name', 'people', 'goes_at', 'state', 'gone', 'waiting', 'leaving', 'unsure', 'unsent', 'delivered', 'bounced', 'complained', 'left'] as const;
 
 export type Sent = Row<'mailing', (typeof SENT)[number]>;
 

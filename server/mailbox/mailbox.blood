@@ -241,17 +241,19 @@ priv const MARKS: str = """
 @derive(std.Json, scope.Row)
 priv struct Marks { id: i64, refers: Option<Vec<str>>, answer_to: Option<str>, others: Option<Vec<scope.mail.Person>> }
 
-priv fn marked(messages: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+priv fn marked(messages: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let which = scope.these([line.record for line in messages])
     let rows: Vec<Vec<sql.Val>> = []
+    let addresses: Vec<str> = []
     let asks = sql"SELECT id, refers, answer_to, others FROM message_all WHERE id IN $which"
     for one in scope.known<Marks>(asks)? {
         let marks = ["<${id.lower()}>" for id in one.refers ?? []]
-        if one.answer_to is .Some(address) { marks.push(address.clone()) }
-        for person in one.others ?? [] { marks.push(person.address.clone()) }
+        if one.answer_to is .Some(address) { marks.push(address.clone()); addresses.push(address.clone()) }
+        for person in one.others ?? [] { marks.push(person.address.clone()); addresses.push(person.address.clone()) }
         rows.push([sql.int(one.id)])
         for mark in scope.once_each(marks) { rows.push([sql.int(one.id), sql.text(mark)]) }
     }
+    scope.customers.recognise(addresses)?
     scope.Records.keep("mail_mark", ["id", "mark"], rows)?
 }
 
