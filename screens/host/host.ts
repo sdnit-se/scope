@@ -694,7 +694,7 @@ const closeBox = (box: HTMLElement, key = '') => {
   // The next key may arrive before toggle. Close the picker in the page too.
   if (box.isConnected && !box.matches(':popover-open')) {
     tell({ what: 'shut', node: numbers.get(box)!, key })
-    if (!key && document.activeElement === document.body) {
+    if (!key && document.activeElement?.matches('body,main')) {
       if (opener instanceof HTMLElement && opener.matches('[aria-expanded],[aria-haspopup]')) opener.focus()
       if (document.activeElement === document.body) row?.focus()
     }
@@ -808,7 +808,12 @@ root.addEventListener('scroll', (event) => {
 }, { capture: true, passive: true })
 addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
-addEventListener('popstate', () => { if (document.activeElement?.matches(writable)) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
+addEventListener('popstate', () => {
+  if (document.activeElement?.matches(writable)) (document.activeElement as HTMLElement).blur()
+  const box = root.querySelector<HTMLElement>('[data-sheet]:popover-open')
+  if (box) closeBox(box, 'Back')
+  tell({ what: 'back', text: here() })
+})
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' || key === kept + 'folded' || key === kept + 'likes') lights()
   if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
