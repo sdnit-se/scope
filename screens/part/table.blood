@@ -92,7 +92,7 @@ const LIST: web.Look = web.look("list", [.Grow, .Scrolls, .Holds])
 const BODY: web.Look = web.look("body", [.Pad(.None, .S4), .Narrow([.Pad(.None, .S4)])])
 const HEADS: web.Look = web.look("heads", [.Grid(.S6), .Sticks(.Top), .High(.Field), .Back(.Sheet), .Pad(.None, .S4), .Ink(.Faint), .Type(.Small)])
 const HEAD: web.Look = web.look("head", [.Holds, .Row(.None), .Shrink, .High(.Whole), .Is("end", [.Along(.End)])])
-const SORT: web.Look = web.look("sort", [.Row(.S1), .High(.Tab), .Apart(.Right, .S3), .Is("last", [.Apart(.Right, .S5)]), .Round(.Corner), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)]), .Is("by", [.Ink(.Ink)])])
+const SORT: web.Look = web.look("sort", [.Row(.S1), .High(.Tab), .Apart(.Right, .S3), .Round(.Corner), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)]), .Is("by", [.Ink(.Ink), .Beyond(.S3), .Apart(.Left, .None)]), .Is("last", [.Apart(.Right, .S5)])])
 /// Leave the five pixels inside the column (nine at the end) clear of the sort button.
 const EDGE: web.Look = web.look("edge", [.Over(.Right), .Beyond(.S6), .Pad(.S5, .S5), .Above, .Widens, .StillUnderFinger, .NoMarking, .Is("last", [.Beyond(.Line)])])
 const EDGE_LINE: web.Look = web.look("edge-line", [.High(.Whole), .Edge(.Left, .Edge)])
@@ -102,7 +102,7 @@ const LINE: web.Look = web.look("line", [
     // A finger that is held on it asks for its menu, and would mark its words besides.
     .Touch([.NoMarking]),
 ])
-const CELL: web.Look = web.look("cell", [.Cell, .Is("lead", [.Row(.S4)]), .Is("end", [.AtEnd]), .Is("under", [.PadSide(.Left, .S7)]), .Is("below", [.Ink(.Soft), .Type(.Small)]), .Is("corner", [.AtEnd, .Ink(.Soft), .Type(.Small)])])
+const CELL: web.Look = web.look("cell", [.Cell, .Is("lead", [.Row(.S4)]), .Is("end", [.AtEnd, .Tabular]), .Is("under", [.PadSide(.Left, .S7)]), .Is("below", [.Ink(.Soft), .Type(.Small)]), .Is("corner", [.AtEnd, .Ink(.Soft), .Type(.Small)])])
 const LEADS: web.Look = web.look("leads", [.Row(.S4), .Shrink, .Weight(.Firm)])
 const SECTION: web.Look = web.look("group-range", [.Over(.Top), .Through])
 const GROUP_PICK: web.Look = web.look("group-pick", [.Row(.S3), .AtMostBeyond(.S2), .High(.Button), .Pad(.None, .S2), .Beyond(.S2), .Round(.Corner), .Hand, .Focus([.Ring(.ActInk)]), .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
@@ -117,7 +117,7 @@ const GROUP_LATE: web.Look = web.look("group-late", [.Ink(.Late), .Weight(.Stron
 const DONE: web.Look = web.look("picked-mark", [.Over(.Left), .Row(.None), .Centered, .Apart(.All, .S4), .Square(.Who), .Round(.Small), .Back(.Act), .Ink(.OnAct)])
 const FOOT: web.Look = web.look("foot-row", [.Grid(.S6), .Sticks(.Bottom), .High(.Field), .Back(.Sheet), .Pad(.None, .S4), .Edge(.Top, .Line), .Weight(.Firm), .Is("told", [.High(.Row)])])
 /// Sums in several currencies are wider than their column, and go on over the empty ones before it.
-const SUM: web.Look = web.look("sum", [.Row(.None), .Along(.End), .OnOneLine, .Holds, .High(.Whole), .Is("begins", [.Along(.Start)])])
+const SUM: web.Look = web.look("sum", [.Row(.None), .Tabular, .Along(.End), .OnOneLine, .Holds, .High(.Whole), .Is("begins", [.Along(.Start)])])
 const SUM_PRESS: web.Look = web.look("sum-press", [.Row(.S2), .Along(.End), .Wide(.Whole), .High(.Whole), .Hand, .OnOneLine, .Round(.Corner), .Hover([.Back(.Point)]), .Is("begins", [.Along(.Start)])])
 /// The word stands over its figure, since a column is seldom wide enough for both beside each other.
 const FIGURE: web.Look = web.look("figure", [.Stack(.None), .Keep, .Across(.End), .Is("begins", [.Across(.Start)])])
@@ -154,7 +154,17 @@ pub fn table_with_mark(mut v: web.View, of: Table, key: u64 -> str, items: Which
     }
     let own = v.part<Columns, Shift>("${of.name}.columns", true, Columns {})
     let short = v.narrow || of.compact
-    let columns = if of.compact { one_line(of.columns) } else if v.narrow { on_a_phone(of.columns) } else if of.room is .Some(px) { within(arranged(of.columns, own.now, v.tongue.likes.scale()), px) } else { arranged(of.columns, own.now, v.tongue.likes.scale()) }
+    let columns = if of.compact { one_line(of.columns) } else if v.narrow { on_a_phone(of.columns) } else {
+        let scale = v.tongue.likes.scale()
+        let shown = arranged(of.columns, own.now, scale)
+        for one in mut shown {
+            if own.now.wide.lookup(one.key).is_some() { continue }
+            if one.grows && of.room.is_some() { one.px = std.num.min(one.px, 76) }
+            let heading = letters_wide(v.tongue.says(one.words), true) + 12
+            one.px = std.num.max(one.px, ((heading * scale + 99) / 100).to_u64())
+        }
+        if of.room is .Some(px) { within(shown, px) } else { shown }
+    }
     // Tab goes to the next that something can be written in.
     let next: Vec<str> = []
     for c in 0..columns.len() { let key: str = ""; for n in c + 1..columns.len() { if key.is_empty() && !columns[n].still { key = columns[n].key.clone() } }; next.push(key) }
@@ -390,11 +400,11 @@ fn tracks(short: bool, columns: Vec<Column>) -> Vec<web.Track> {
 }
 /// With the space between them, and that at both ends.
 fn wide(columns: Vec<Column>) -> u64 { columns.fold(12u64, { sum, one => sum + one.px + 20 }) }
-/// As many of them from the first as have room, where the one that grows may be as narrow as it needs.
+
 fn within(columns: Vec<Column>, px: i64) -> Vec<Column> {
     let out: Vec<Column> = []
     for one in columns {
-        out.push(Column { px: if one.grows { std.num.min(one.px, 120) } else { one.px }, ..one.clone() })
+        out.push(one.clone())
         if out.len() > 1 && wide(out).to_i64() > px { let _ = out.try_remove(out.len() - 1); break }
     }
     out
