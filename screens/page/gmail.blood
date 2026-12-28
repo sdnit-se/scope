@@ -73,19 +73,19 @@ fn sorts(said: part.Sorts) -> web.Act { web.does(part.Do.Sorts { said: said.clon
 /// How it went at Google, which brings somebody back to this page.
 fn came_back(m: Mine) -> Option<web.Words> {
     // Sorting can be for a mailbox that is not the one somebody signs in with.
-    if m.came == "wrong" && m.came_for == "sort" && m.way("sort") is .Some(it) { let name = web.or_empty(it.account); return .Some(t"That was another Google account. Choose $name, which is the one that is sorted.") }
-    match m.came { "" => .None, "connected" => .Some(t"Gmail is connected."), "cancelled" => .Some(t"Nothing was connected."), "read_only" => .Some(t"Scope may find your mail now, and not send it."), "send_only" => .Some(t"Scope may send your mail now, and not find it."), "wrong" => .Some(t"That was another Google account than the one you sign in with here."), _ => .Some(t"It did not work. Try once more.") }
+    if m.came == "wrong" && m.came_for == "sort" && m.way("sort") is .Some(it) { let name = web.or_empty(it.account); return .Some(t"Wrong Google account. Choose $name.") }
+    match m.came { "" => .None, "connected" => .Some(t"Gmail is connected."), "cancelled" => .Some(t"Nothing was connected."), "read_only" => .Some(t"Gmail connected for reading only."), "send_only" => .Some(t"Gmail connected for sending only."), "wrong" => .Some(t"Choose the Google account you use for Scope."), _ => .Some(t"Couldn't connect. Try again.") }
 }
 
 fn set_mail(mut v: web.View, m: Mine, at: SettingsAt) {
     part.settings_page(mut v, "/settings/mail", t"Your Gmail") { v =>
         if came_back(m) is .Some(words) { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(words) } }
         if v.first.alone && part.may(v, "setting change") && m.needs_client("gmail.client") {
-            part.nowhere(mut v, t"Connect your account to read and send mail from a customer’s page.", t"Set up Gmail", "/settings/connections?at=gmail.client")
+            part.nowhere(mut v, t"Gmail isn't configured.", t"Set up Gmail", "/settings/connections?at=gmail.client")
         } else {
-            part.settings_group(mut v, t"Connected to", .Some(t"Each for itself. Scope never reads more than it says here.")) { v =>
-                connected(mut v, m, "read", t"Find mail to keep", t"Scope looks for what you search for, when you do, to put it on a customer", m.read, at)
-                connected(mut v, m, "send", t"Send mail as yourself", t"What you write in Scope leaves from your own address", m.send, at)
+            part.settings_group(mut v, t"Gmail permissions") { v =>
+                connected(mut v, m, "read", t"Find mail to keep", m.read, at)
+                connected(mut v, m, "send", t"Send mail as yourself", m.send, at)
             }
         }
         // An existing connection stays visible even if the right to start one is taken away.
@@ -93,16 +93,16 @@ fn set_mail(mut v: web.View, m: Mine, at: SettingsAt) {
         if m.way("sort").is_some() { gmail_labels(mut v, m, at) }
     }
 }
-fn connected(mut v: web.View, m: Mine, purpose: str, words: web.Words, why: web.Words, there: web.Learnt<scope.gmail.There>, at: SettingsAt) {
+fn connected(mut v: web.View, m: Mine, purpose: str, words: web.Words, there: web.Learnt<scope.gmail.There>, at: SettingsAt) {
     let one = m.way(purpose)
-    part.setting(mut v, purpose, words, .Some(why.clone()), at.at == purpose) { v =>
+    part.setting(mut v, purpose, words, .None, at.at == purpose) { v =>
         if one is .Some(it) {
             let name = web.or_empty(it.account)
-            if it.ended_at.is_some() { v.el("span", part.PROSE, []) { v => v.say(t"Google does not let Scope into $name any more.") } } else { v.text(name) }
+            if it.ended_at.is_some() { v.el("span", part.PROSE, []) { v => v.say(t"Access expired. Reconnect $name.") } } else { v.text(name) }
         }
         v.el("div", WHOS, []) { v =>
             if one is .None || one is .Some(it) && it.ended_at.is_some() { to_google(mut v, if one.is_some() { t"Connect again" } else { t"Connect Gmail" }, there) }
-            if one is .Some(it) { let name = web.or_empty(it.account); part.surely(mut v, "leave $purpose", t"Disconnect", t"Scope cannot use $name for this from then on. What is kept here stays.", sorts(.Leave { connection: "${it.id}", sorting: false }), false, .Some(t"Disconnect it")) }
+            if one is .Some(it) { let name = web.or_empty(it.account); part.surely(mut v, "leave $purpose", t"Disconnect", t"Disconnect $name? Saved mail stays in Scope.", sorts(.Leave { connection: "${it.id}", sorting: false }), false, .Some(t"Disconnect")) }
         }
     }
 }
@@ -112,33 +112,35 @@ fn to_google(mut v: web.View, words: web.Words, there: web.Learnt<scope.gmail.Th
 }
 
 fn sorting(mut v: web.View, m: Mine, at: SettingsAt) {
-    part.settings_group(mut v, t"Sort new mail", .Some(t"New mail gets a label as it comes, and stays in your inbox unless you say otherwise. A model at Cloudflare reads who wrote, the subject, the day and the first line, and never the rest.")) { v =>
+    part.settings_group(mut v, t"Sort new mail") { v =>
+        v.el("p", part.QUIET_LINES, []) { v => v.say(t"Cloudflare’s model reads only the sender, subject, date and first line.") }
         let one = m.way("sort")
         let (on, unsure) = (one is .Some(it) && it.sorts == .Some(true), if m.done.now is .Some(h) { [e.clone() for e in h.entries if e.state == "unsure"].len() } else { 0u64 })
         part.setting(mut v, "sort", t"Sorting", if one is .Some(it) { let name = web.or_empty(it.account); .Some(t"$name") } else { .None }, at.at == "sort") { v =>
             let .Some(it) = one else { to_google(mut v, t"Connect Gmail", m.sort); return }
             // It goes by itself once the last change has come through, and until then nothing can be done with it.
-            if it.stopped == .Some("disconnect") { v.el("span", part.PROSE, []) { v => v.say(t"Gmail is disconnecting. One change is still finishing.") }; return }
+            if it.stopped == .Some("disconnect") { v.el("span", part.PROSE, []) { v => v.say(t"Disconnecting…") }; return }
             if it.ended_at.is_some() || it.changes != .Some(true) {
-                v.el("span", part.PROSE, []) { v => v.say(if it.ended_at.is_some() { t"Google does not let Scope into it any more." } else { t"Google lets Scope only read it so far." }) }
-                to_google(mut v, if it.ended_at.is_some() { t"Connect again" } else { t"Let it change labels" }, m.sort)
+                v.el("span", part.PROSE, []) { v => v.say(if it.ended_at.is_some() { t"Gmail access expired." } else { t"Read only" }) }
+                to_google(mut v, if it.ended_at.is_some() { t"Connect again" } else { t"Allow label changes" }, m.sort)
             } else {
-                v.el("span", part.PROSE, []) { v => if on && it.failures is .Some(n) && n > 0.0 { v.say(t"Gmail did not answer. It is tried again by itself.") } else if on && web.moment(web.or_empty(it.checked_at)) is .Some(when) { v.say(t"On, last looked $when") } else if on { v.say(t"On") } else if it.stopped.is_some() && it.stopped != .Some("") { v.say(t"It stopped after something went wrong.") } else { v.say(t"Off") } }
-                if !part.may(v, "sort.on do") { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Your role does not let you turn it on or off any more. Disconnect ends it.") } } else { v.el("div", WHOS, []) { v =>
+                v.el("span", part.PROSE, []) { v => if on && it.failures is .Some(n) && n > 0.0 { v.say(t"Gmail unavailable. Retrying…") } else if on && web.moment(web.or_empty(it.checked_at)) is .Some(when) { v.say(t"On, last looked $when") } else if on { v.say(t"On") } else if it.stopped.is_some() && it.stopped != .Some("") { v.say(t"Sorting failed.") } else { v.say(t"Off") } }
+                if !part.may(v, "sort.on do") { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Only disconnecting can stop sorting with your current permissions.") } } else { v.el("div", WHOS, []) { v =>
                     if on { part.button(mut v, t"Pause", sorts(.Off)); part.button(mut v, t"Look now", sorts(.Now), kind: .Bare) } else if m.labels.len() == 0 { part.button(mut v, t"Make the labels", sorts(.Begin { names: [v.tongue.says(it.1) for it in part.labels_given()] }), off: !(m.labels.state() is .Here)) } else { part.button(mut v, t"Turn it on", sorts(.On)) }
                 } }
             }
-            part.surely(mut v, "leave sort", t"Disconnect", t"Sorting stops, and your labels here and what can be undone go. What is in Gmail stays as it is.", sorts(.Leave { connection: "${it.id}", sorting: true }), false, .Some(t"Disconnect it"))
+            let account = web.or_empty(it.account)
+            part.surely(mut v, "leave sort", t"Disconnect", t"Disconnect sorting for $account? Scope will delete its labels and undo history.", sorts(.Leave { connection: "${it.id}", sorting: true }), false, .Some(t"Disconnect"))
         }
-        if one.is_some() { part.setting(mut v, "sorted", t"What sorting has done", .None, at.at == "sorted") { v =>
-            if unsure > 0 { v.el("span", part.STRONG, []) { v => v.say(t"$unsure [needs|need] a look from you") } }
-            part.button(mut v, t"Show it", web.go("/settings/sorted"))
+        if one.is_some() { part.setting(mut v, "sorted", t"Sorting history", .None, at.at == "sorted") { v =>
+            if unsure > 0 { v.el("span", part.STRONG, []) { v => v.say(t"$unsure to review") } }
+            part.button(mut v, t"View history", web.go("/settings/sorted"))
         } }
     }
 }
 
 fn gmail_labels(mut v: web.View, m: Mine, at: SettingsAt) {
-    part.settings_group(mut v, t"Labels", .None) { v =>
+    part.settings_group(mut v, t"Labels") { v =>
         for i in 0..m.labels.len() { label_row(mut v, m.labels.row(i).to_owned(), at) }
         if m.labels.len() == 0 { return }
         // What somebody wrote is there again, in the open form, when the server takes no such name.
@@ -148,11 +150,11 @@ fn gmail_labels(mut v: web.View, m: Mine, at: SettingsAt) {
         if !open.now && name.now.is_empty() { part.bar(mut v) { v => part.button(mut v, t"New label", open.set(true), sign: .New) }; return }
         v.el("div", ASKED, [.Key("new")]) { v =>
             // One that is emptied to be written anew is still being written.
-            part.field(mut v, t"What it is called", name.now, name.set(web.TYPED).and(open.set(true)), first: true)
-            part.field(mut v, t"What belongs there, in your own words", says.now, says.set(web.TYPED))
+            part.field(mut v, t"Label name", name.now, name.set(web.TYPED).and(open.set(true)), first: true)
+            part.field(mut v, t"Mail to include", says.now, says.set(web.TYPED))
             part.bar(mut v) { v =>
                 part.button(mut v, t"Cancel", open.set(false).and(name.set("")).and(says.set("")), kind: .Bare)
-                part.button(mut v, t"Make it", web.sends(name, "", web.sends_along(says, "", sorts(.Label { name: name.now.clone(), says: says.now.clone() }))).and(open.set(false)), kind: .Main, off: name.now.trim().is_empty() || says.now.trim().is_empty())
+                part.button(mut v, t"Create label", web.sends(name, "", web.sends_along(says, "", sorts(.Label { name: name.now.clone(), says: says.now.clone() }))).and(open.set(false)), kind: .Main, off: name.now.trim().is_empty() || says.now.trim().is_empty())
             }
         }
     }
@@ -179,12 +181,12 @@ fn label_row(mut v: web.View, one: Labelled, at: SettingsAt) {
             part.told(mut v, "label", "name", r)
             if own { part.told(mut v, "label", "asks", r) }
             line_of(mut v, "leaves") { v =>
-                v.el("span", LINE_WORDS, []) { v => v.say(t"Take it out of the inbox") }
+                v.el("span", LINE_WORDS, []) { v => v.say(t"Archive matching mail") }
                 // Only an exact rule may do that, or one of the two that are never written to somebody alone.
                 let may = !rules.is_empty() || key is "nyhetsbrev" | "aviseringar"
-                part.switch(mut v, t"Take it out of the inbox", one.leaves == .Some(true), web.writes("label", id, "leaves", flag_kept(one.leaves), "Saved.").with_value("${one.leaves != .Some(true)}", "${one.leaves != .Some(true)}"), !may && one.leaves != .Some(true))
+                part.switch(mut v, t"Archive matching mail", one.leaves == .Some(true), web.writes("label", id, "leaves", flag_kept(one.leaves), "Saved.").with_value("${one.leaves != .Some(true)}", "${one.leaves != .Some(true)}"), !may && one.leaves != .Some(true))
             }
-            v.el("p", part.QUIET_LINES, []) { v => v.say(t"Always here, whatever the model says. Any one of them is enough.") }
+            v.el("p", part.QUIET_LINES, []) { v => v.say(t"Match any rule") }
             for i in 0..rules.len() { v.el("div", FIELD_CHOICE, [.Key("rule $i")]) { v =>
                 let text = rules[i].contains.clone()
                 v.el("span", LINE_WORDS, []) { v => match rules[i].field { "from" => v.say(t"From $text"), "to" => v.say(t"To $text"), _ => v.say(t"Subject has $text") } }
@@ -199,23 +201,23 @@ const RULES: web.Look = web.look("rules", [.Stack(.S3), .Wide(.Whole), .Pad(.S3,
 
 /// Everything that sorting did, the latest first, with a way back for each and an answer for those that nobody knows of.
 fn set_sorted(mut v: web.View, m: Mine) {
-    part.settings_page(mut v, "/settings/mail", t"What sorting has done") { v =>
+    part.settings_page(mut v, "/settings/mail", t"Sorting history") { v =>
         let words = v.own("words", "")
         let h = m.seen.now.clone() ?? scope.sorting.History { entries: [], more: false, undoable: 0, rests: [] }
         part.bar(mut v) { v =>
             part.field(mut v, t"Sender, subject or label", words.now, words.set(web.TYPED), sign: .Find)
-            if h.undoable > 0 { part.surely(mut v, "undo all", t"Undo all ${h.undoable}", t"Sorting stops, its labels are taken off, and what it took out of the inbox comes back there. What you have moved yourself stays.", sorts(.UndoAll), false, .Some(t"Undo all of it")) }
+            if h.undoable > 0 { part.surely(mut v, "undo all", t"Undo all ${h.undoable}", t"Stop sorting and undo ${h.undoable} [change|changes]? Manually moved mail stays put.", sorts(.UndoAll), false, .Some(t"Undo all")) }
         }
         let wanted = part.sorts_as(words.now.trim())
         let all = [e.clone() for e in h.entries if wanted.is_empty() || part.sorts_as("${e.sender} ${e.subject} ${std.text.join(e.labels, " ")}").contains(wanted)]
         // What needs somebody comes first.
         all.sort_by { a, b => (b.state == "unsure").cmp(a.state == "unsure") }
         v.el("div", web.PLAIN, [.Key("all")]) { v =>
-            if all.is_empty() { part.stands(mut v, if m.seen.now.is_some() { .Here } else if m.ways.state() is .Here && m.way("sort").is_none() { .Here } else if m.seen.sorry.is_empty() { .Waits } else { .Sorry(m.seen.sorry.clone()) }, 0, if h.entries.is_empty() { t"Nothing has been sorted yet." } else { t"Nothing here fits." }) }
+            if all.is_empty() { part.stands(mut v, if m.seen.now.is_some() { .Here } else if m.ways.state() is .Here && m.way("sort").is_none() { .Here } else if m.seen.sorry.is_empty() { .Waits } else { .Sorry(m.seen.sorry.clone()) }, 0, if h.entries.is_empty() { t"No sorted mail yet" } else { t"Nothing here fits." }) }
             for e in all { let why: str = ""; for one in m.tried { if one.sorted == "${e.id}" { why = one.why.clone() } }; sorted_one(mut v, e, why, if m.way("sort") is .Some(it) { web.or_empty(it.account) } else { "" }) }
         }
         // The server gives no more than these.
-        if h.more { if m.many >= 500 { v.el("p", part.QUIET_LINES, []) { v => v.say(t"These are the latest 500. Older ones stay as they are in Gmail.") } } else { part.bar(mut v) { v => part.button(mut v, t"Show earlier", web.say(SettingsSaid.Earlier)) } } }
+        if h.more { if m.many >= 500 { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Latest 500 messages") } } else { part.bar(mut v) { v => part.button(mut v, t"Show earlier", web.say(SettingsSaid.Earlier)) } } }
     }
 }
 /// `account` is the mailbox that it lies in, which need not be the one that a browser opens by itself. `why` it could not be undone, when somebody has tried. That can pass, as when Google has to let Scope in again, so it can be tried once more.
@@ -229,12 +231,12 @@ fn sorted_one(mut v: web.View, e: scope.sorting.Entry, why: str, account: str) {
             }
             v.el("span", part.QUIET_LINES, []) { v =>
                 let names = std.text.join(e.labels, ", ")
-                match e.state { "unsure" => v.say(t"Nobody knows whether the change of $names came through. Look in Gmail first."), "undone" => v.say(t"Undone"), "kept" => v.say(t"Left as it is"), "undoing" => v.say(t"Being undone"), "meant" => v.say(t"On its way to $names"), "going" => v.say(t"$names, being changed in Gmail just now"), _ => if e.left { v.say(t"$names, out of the inbox") } else { v.say(t"$names, still in the inbox") } }
+                match e.state { "unsure" => v.say(t"Change to $names unconfirmed. Check Gmail first."), "undone" => v.say(t"Undone"), "kept" => v.say(t"Left as it is"), "undoing" => v.say(t"Being undone"), "meant" => v.say(t"On its way to $names"), "going" => v.say(t"$names, being changed in Gmail just now"), _ => if e.left { v.say(t"$names, out of the inbox") } else { v.say(t"$names, still in the inbox") } }
             }
         }
         if !e.thread.is_empty() { v.el("a", part.BUTTON, [.Is("bare"), .To("https://mail.google.com/mail/u/?authuser=${web.encoded(account)}#all/${web.encoded(e.thread)}"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Open in Gmail") } }
         if e.state == "unsure" {
-            if e.unchecked == .Some(true) { v.el("p", part.PROSE, []) { v => v.say(t"Scope cannot tell which labels were already there. They have been left in Gmail. Check the mail and choose to leave it as it is.") } } else { part.sorry(mut v, why) }
+            if e.unchecked == .Some(true) { v.el("p", part.PROSE, []) { v => v.say(t"Original labels unknown. Check Gmail before keeping the current labels.") } } else { part.sorry(mut v, why) }
             part.button(mut v, t"Leave as it is", sorts(.Keep { sorted: "${e.id}" }))
             if e.unchecked != .Some(true) { part.button(mut v, t"Undo it", web.say(SettingsSaid.Undoes("${e.id}"))) }
         } else if e.undoable { part.button(mut v, t"Undo it", sorts(.Undo { sorted: "${e.id}" })) }
