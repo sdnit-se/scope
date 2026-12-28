@@ -57,6 +57,8 @@ pub fn arranged(columns: Vec<Column>, own: Columns) -> Vec<Column> {
 
 /// A heading over the row with this number, how many stand under it, and what puts somebody there.
 pub struct Group { pub sums: Vec<web.Pair> = [], pub at: u64, pub words: web.Words, pub count: u64, pub why: Option<web.Words> = .None,
+    /// How many of them are late.
+    pub late: u64 = 0,
     /// What is done with all that stand under it at once.
     pub does: Option<Item> = .None,
 }
@@ -71,7 +73,7 @@ pub struct Table {
     pub words: str,
     pub columns: Vec<Column>, pub count: u64, pub groups: Vec<Group> = [],
     /// How it stands with the answer that the rows are from, and what is said when there are none.
-    pub state: web.State, pub nothing: web.Words,
+    pub state: web.State, pub nothing: web.Words, pub start: Vec<Item> = [],
     /// `name` or `-name`, and where to go for another, with `TYPED` for that.
     pub sort: str, pub sorts: web.Act,
     pub chosen: Option<u64> = .None,
@@ -108,6 +110,7 @@ const GROUP: web.Look = web.look("group", [.Over(.Top), .Grid(.S6), .High(.Row),
 const GROUP_TITLE: web.Look = web.look("group-title", [.Row(.S4), .OneLine])
 const GROUP_NAME: web.Look = web.look("group-name", [.Weight(.Strong), .OneLine])
 const GROUP_SUM: web.Look = web.look("group-sum", [.OneLine])
+const GROUP_LATE: web.Look = web.look("group-late", [.Ink(.Late), .Weight(.Strong), .Type(.Small), .OneLine, .Keep])
 const GROUP_WHY: web.Look = web.look("group-why", [.Ink(.Soft), .Type(.Small), .OneLine])
 /// What one does most with a row, over its end. It is drawn for the row that is pointed at and for the one that has the keyboard, and not for all of them.
 /// Over the face of a row that somebody has picked.
@@ -150,7 +153,7 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
         v.el("div", BODY, [.Role("presentation"), .Tracks(tracks(v, columns)), .Least(if v.narrow { 0 } else { wide(columns) })]) { v =>
             // The row of the headings is there before anybody knows which they are, so that nothing under it moves.
             if v.narrow { sorted(mut v, of) } else { heads(mut v, of, own, columns) }
-            if of.count == 0 { v.el("div", web.PLAIN, [.Role("row")]) { v => v.el("div", web.PLAIN, [.Role("gridcell")]) { v => stands(mut v, of.state, 0, of.nothing) } } }
+            if of.count == 0 { v.el("div", web.PLAIN, [.Role("row")]) { v => v.el("div", web.PLAIN, [.Role("gridcell")]) { v => if of.state is .Here && !of.start.is_empty() { begin(mut v, of.nothing, of.start) } else { stands(mut v, of.state, 0, of.nothing) } } } }
             v.air = of.air() * (if of.groups.is_empty() { 0 } else { of.groups.len() - 1 })
             v.many(of.count + of.groups.len(), .Some(hands.now)) { v, at =>
                 match of.stands_at(at) {
@@ -263,6 +266,7 @@ fn group(mut v: web.View, g: Group, at: u64, lower: u64, columns: Vec<Column>, a
         v.el("div", GROUP_TITLE, [.Role("gridcell"), if labels { .None } else { .Attr("style", "grid-column:span $first") }]) { v =>
             v.el("h2", GROUP_NAME, []) { v => v.say(g.words) }
             v.el("span", FAINT, []) { v => v.say(t"${g.count}") }
+            if g.late > 0 { v.el("span", GROUP_LATE, []) { v => v.say(t"${g.late} late") } }
             if !below && g.why is .Some(why) { v.el("span", GROUP_WHY, []) { v => v.say(why) } }
             if g.does is .Some(it) { actions(mut v, "under ${g.words.key}", [it.clone()]) }
         }
