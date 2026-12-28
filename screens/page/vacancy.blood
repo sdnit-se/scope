@@ -25,7 +25,9 @@ fn Open.move_applicant(s: Open, id: scope.Id, was: str, drop: str, mut d: web.Da
 }
 
 const BY_STAGE: web.Look = web.look("by-stage", [.Stack(.None), .Keep])
-const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Row), .Keep, .Is("empty", [.Ink(.Faint), .Type(.Small), .LowAtLeast(.Button)])])
+const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Row), .Keep])
+const EMPTY_STAGES: web.Look = web.look("empty-stages", [.Row(.S5), .Wrap, .Keep, .Pad(.S3, .None)])
+const EMPTY_STAGE: web.Look = web.look("empty-stage", [.Row(.None), .LowAtLeast(.Button), .Ink(.Faint), .Type(.Small), .Keep])
 const APPLICANT_ROW: web.Look = web.look("applicant-row", [.Row(.S2), .LowAtLeast(.Row), .Edge(.Bottom, .Line), .Hover([.Back(.Point)]), .Within([.Back(.Point)])])
 const APPLICANT: web.Look = web.look("applicant", [.Grow, .Row(.S4), .LowAtLeast(.Row)])
 const APPLICANT_GRIP: web.Look = web.look("applicant-grip", [.Square(.Button), .Row(.None), .Centered, .Round(.Corner), .Hand, .StillUnderFinger, .NoMarking, .Ink(.Faint), .Hover([.Back(.Press)])])
@@ -62,6 +64,11 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
         groups.push_entry(key, i)
     }
     let wide = room_in(mut v, w) >= 450
+    // Whose they are is said only where they are not all the same colleague's.
+    let owners = [side.rows.row(i).field("owner") for i in 0..side.rows.len()]
+    let alike = owners.all({ one => one == owners[0] })
+    // Stages with nobody in them that follow each other stand on one line. Somebody can be put into each of them there.
+    let empty: Vec<(str, str)> = []
     v.el("div", BY_STAGE, [.List("applicants")]) { v =>
         for key in keys {
             if closed && !ended(key) { continue }
@@ -69,8 +76,11 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
             let accepts = moves && stages.any({ c => c.value == key && c.retired != .Some(true) })
             if rows.is_empty() && !accepts { continue }
             let label = if stage is .Some(f) && !key.is_empty() { part.said(v.tongue, f, std.json.encode(key)) } else { v.tongue.says(t"Without a stage") }
+            if rows.is_empty() { empty.push((key.clone(), label)); continue }
+            empty_stages(mut v, empty)
+            empty = []
             v.el("section", BY_STAGE, [.Key("stage $key"), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
-                v.el("div", STAGE_HEAD, [.IsIf("empty", rows.is_empty())]) { v =>
+                v.el("div", STAGE_HEAD, []) { v =>
                     v.el("h3", web.PLAIN, []) { v => v.text(label) }
                     v.el("span", part.FAINT, []) { v => v.say(t"${rows.len()}") }
                 }
@@ -83,13 +93,20 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
                     ]) { v =>
                         if drag { v.el("button", APPLICANT_GRIP, [.Attr("type", "button"), .Attr("data-grip", ""), .Name("move ${r.id}"), .Label(t"Move $name")]) { v => part.sign(mut v, .Grip, same: true) } }
                         v.el("a", APPLICANT, [.To(part.address_of("application", r.id))]) { v => part.applicant(mut v, r) }
-                        applicant_dates(mut v, r, since, wide)
+                        applicant_dates(mut v, r, since, wide, !alike)
                         take_off(mut v, side, k, r, name)
                     }
                 }
             }
         }
+        empty_stages(mut v, empty)
     }
+}
+fn empty_stages(mut v: web.View, all: Vec<(str, str)>) {
+    if all.is_empty() { return }
+    v.el("div", EMPTY_STAGES, []) { v => for one in all {
+        v.el("section", EMPTY_STAGE, [.Key("stage ${one.0}"), .Called(one.1.clone()), web.zone("applicants", one.0)]) { v => v.el("h3", web.PLAIN, []) { v => v.text(one.1) } }
+    } }
 }
 
 fn applicant_columns(mut v: web.View) {
@@ -99,7 +116,7 @@ fn applicant_columns(mut v: web.View) {
     }
 }
 
-fn applicant_dates(mut v: web.View, r: web.Record, since: Map<str, scope.recruitment.Move>, wide: bool) {
+fn applicant_dates(mut v: web.View, r: web.Record, since: Map<str, scope.recruitment.Move>, wide: bool, owned: bool) {
     v.el("div", WHEN_DUE, [.Tracks(if wide { [.Px(76), .Px(72), .Px(24)] } else { [.Px(72), .Px(24)] })]) { v =>
         if wide { v.el("span", STAGE_WORDS, [.Attr("title", v.tongue.says(t"In this stage"))]) { v =>
             if since.get_view(r.id) is .Some(step) && step.now == .Some(text_in(r, "stage")) && web.moment(step.at) is .Some(when) {
@@ -110,6 +127,6 @@ fn applicant_dates(mut v: web.View, r: web.Record, since: Map<str, scope.recruit
         v.el("span", STAGE_WORDS, [.Attr("title", v.tongue.says(t"Next review"))]) { v =>
             if web.moment(text_in(r, "review")) is .Some(when) { v.say(t"$when") }
         }
-        if (try std.json.decode<web.Link>(r.field("owner"))).ok() is .Some(who) { part.colleague(mut v, who, named: false) }
+        if owned && (try std.json.decode<web.Link>(r.field("owner"))).ok() is .Some(who) { part.colleague(mut v, who, named: false) }
     }
 }
