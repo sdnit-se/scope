@@ -209,11 +209,11 @@ fn places_for(ids: Vec<str>, at: u64, rows: Vec<(str, Option<f64>)>) -> Vec<(str
     out
 }
 
-const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .TwoLines])
-const CARD_LINE: web.Look = web.look("card-line", [.OneLine])
-const CARD_LINES: web.Look = web.look("card-lines", [.TwoLines])
+const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .TwoLines, .Is("late", [.Ink(.Late)])])
+const CARD_LINE: web.Look = web.look("card-line", [.OneLine, .Is("late", [.Ink(.Late)])])
+const CARD_LINES: web.Look = web.look("card-lines", [.TwoLines, .Is("late", [.Ink(.Late)])])
 const CARD_BELOW: web.Look = web.look("card-below", [.Type(.Small), .Ink(.Soft), .Shrink])
-const CARD_WHO: web.Look = web.look("card-who", [.Away, .Keep])
+const CARD_WHO: web.Look = web.look("card-who", [.Away, .Keep, .Is("empty", [.WhenNear])])
 const CARD_FOOT: web.Look = web.look("card-foot", [.Row(.S4), .LowAtLeast(.Who)])
 
 /// What stands on a card: what it is called, the first that says more, a sum or else a day, and whose it is.
@@ -274,12 +274,13 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
             let r = it.to_owned()
             // On a sheet there is room for a line: when, and what it is called.
             if shape == .Month && by.holds is .Time && web.moment((try std.json.decode<str>(r.field(by.name))).ok() ?? "") is .Some(moment) { v.el("span", part.QUIET, []) { v => v.text(v.tongue.day_and_time(moment).1) } }
-            v.el("a", if shape != .Month { CARD_NAME } else if roomy.contains(id) { CARD_LINES } else { CARD_LINE }, [if s.picked.is_empty() { .To(lay.to(ListAt { open: id.clone(), full: opens_as(mut v, lay, at), write: "", ..at.clone() })) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v => let name = called(r, .Some(k)); if name.is_empty() { v.say(t"Without a name") } else { v.text(if shape == .Month && roomy.contains(id) { web.soft(name) } else { name }) } }
+            let late = shape != .Lanes && part.due_in(k.name) is .Some(due) && due.day == by.name && due.late(v.tongue, r)
+            v.el("a", if shape != .Month { CARD_NAME } else if roomy.contains(id) { CARD_LINES } else { CARD_LINE }, [.IsIf("late", late), if s.picked.is_empty() { .To(lay.to(ListAt { open: id.clone(), full: opens_as(mut v, lay, at), write: "", ..at.clone() })) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v => let name = called(r, .Some(k)); if name.is_empty() { v.say(t"Without a name") } else { v.text(if shape == .Month && roomy.contains(id) { web.soft(name) } else { name }) }; if late { v.el("span", part.ONLY_SAID, []) { v => v.say(t"late") } } }
             if shape != .Month {
                 if has.below is .Some(f) && r.field(f.name) != "null" { v.el("div", CARD_BELOW, []) { v => part.value(mut v, k.name, f, r, place: .Card, now: now) } }
                 v.el("div", CARD_FOOT, []) { v =>
                     if has.much is .Some(f) { part.value(mut v, k.name, f, r, place: .Card, now: now) }
-                    if has.who is .Some(f) { v.el("div", CARD_WHO, []) { v => part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) } }
+                    if has.who is .Some(f) { v.el("div", CARD_WHO, [.IsIf("empty", !v.touch && !now && r.field(f.name) == "null")]) { v => part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) } }
                 }
             }
         }
