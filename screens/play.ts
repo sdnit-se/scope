@@ -1488,7 +1488,7 @@ const finger = async () => {
     await page.getByRole('tooltip').waitFor()
     await touch('touchEnd')
     await painted(page)
-    is('a finger that has read the name opens nothing', !await page.locator('[role=tooltip], [popover=auto]:popover-open').count())
+    is('a finger that has read the name opens nothing', !await page.locator('[role=tooltip], [popover]:popover-open').count())
     const face = await middle(page, '[role=row][tabindex] a [data-hint]')
     await touch('touchStart', face.x, face.y); await page.waitForTimeout(700); await touch('touchEnd')
     await page.locator('[role=menuitem]').first().waitFor()
