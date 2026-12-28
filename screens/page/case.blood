@@ -33,16 +33,20 @@ fn keeps_it(mut v: web.View, id: str) {
         let open = v.open == "keep case"
         part.button(mut v, t"Keep it", if open { web.shuts() } else { web.opens("keep case") }, sign: .Lock, opens: .Some(open))
         if open { part.popup(mut v, t"Keep it", "dialog", web.shuts()) { v => v.el("div", part.PAGE_OF, []) { v =>
-            let (why, until) = (v.own("why", ""), v.own("until", ""))
-            let day = part.day_said(until.now, v.tongue.today(), true)
-            let wrong = !until.now.trim().is_empty() && day.is_none()
-            let does = if why.now.trim().is_empty() || wrong { web.nothing() } else { one(.Keep { why: why.now.trim(), day: if day is .Some(it) { std.time.format_date(it) } else { "" } }).and(web.shuts()) }
+            let (why, until) = (part.begun(mut v, "keep $id"), part.begun(mut v, "keep until $id"))
+            let day = part.day_said(until.text, v.tongue.today(), true)
+            let wrong = !until.text.trim().is_empty() && day.is_none()
+            let does = if why.text.trim().is_empty() || wrong { web.nothing() } else { why.goes(until.goes(one(.Keep { why: why.text.trim(), day: if day is .Some(it) { std.time.format_date(it) } else { "" } }))).and(web.shuts()) }
             v.el("div", KEPT_FOR, [.Keys("Enter", does.clone())]) { v =>
-                part.field(mut v, t"Because", why.now, why.set(web.TYPED), first: true)
-                part.field(mut v, t"Until, such as 30 jun", until.now, until.set(web.TYPED), sign: .Date, wrong: wrong, says: if day is .Some(it) { .Some(t"$it") } else { .None })
+                part.field(mut v, t"Because", why.text, why.types(), first: true)
+                part.field(mut v, t"Until, such as 30 jun", until.text, until.types(), sign: .Date, wrong: wrong, says: if day is .Some(it) { .Some(t"$it") } else { .None })
             }
             v.el("p", part.QUIET_LINES, []) { v => v.say(t"Nothing of it is erased before somebody says so. On that day it stands in Today for its owner, and for you when it has none.") }
-            part.bar(mut v) { v => part.button(mut v, t"Keep it", does, kind: .Main, off: why.now.trim().is_empty() || wrong) }
+            part.sorry(mut v, why.sorry)
+            part.bar(mut v) { v =>
+                part.begins_again(mut v, why.was_there || until.was_there, why.clears().and(until.clears()))
+                part.button(mut v, t"Keep it", does, kind: .Main, off: why.text.trim().is_empty() || wrong)
+            }
         } } }
     }
 }

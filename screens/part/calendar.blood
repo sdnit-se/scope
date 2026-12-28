@@ -15,7 +15,7 @@ const NEAR_DAYS: web.Look = web.look("near-days", [.Row(.S4), .Wrap, .AtMost(.Be
 /// A month at a time, under a field that understands `fri 8`, `8 jan` and `+2w`. The arrows go by days and weeks, Page Up and Page Down by months, and Home and End along the week. `empties` is
 /// there when it may be no day at all. `what` is where the words go that are typed before a day. Where a
 /// time is set beside it, `beside` is what is typed as a day, and `day_in` the day that stands there.
-pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None, ahead: bool = false, what: Option<web.Own<str>> = .None, beside: Option<web.Own<str>> = .None, behind: bool = false, cancel: bool = false) {
+pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None, ahead: bool = false, what: Option<Begun> = .None, beside: Option<web.Own<str>> = .None, behind: bool = false, cancel: bool = false) {
     let today = v.tongue.today()
     let at = v.own("day", iso(value ?? today))
     let typed = if beside is .Some(it) { it.clone() } else { v.own("typed", v.open_text.clone()) }
@@ -29,7 +29,7 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
     let is_none = if both.is_none() { like_a_day(words) } else { words.lower() is "next" | "this" | "nästa" | "denna" }
     if is_none { words = "" }
     // Whichever way a day is taken, the words that were typed go along, those that name no day as well.
-    if what is .Some(it) && !words.is_empty() { picks = it.set(words).and(picks.clone()) }
+    if what is .Some(it) && !words.is_empty() { picks = it.puts(words).and(picks.clone()) }
     // What is typed leads the month along, and the arrows go on from there. Beside a time it stays what was said while one looks about, which `led` knows by its text.
     let led = v.own("led", "")
     let looks = if beside.is_some() || !words.is_empty() { led.set(typed.now.clone()) } else { typed.set("") }
@@ -40,7 +40,7 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
     let begins = after(first, 0 - into_week(first, from))
     v.el("div", CALENDAR, []) { v =>
         v.el("label", FIELD, [.IsIf("wrong", !typed.now.is_empty() && said.is_none() && words.is_empty())]) { v =>
-            v.leaf("input", INNER, [.Label(t"A day, such as fri 8 or +2w"), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", picks.with(iso(d))) } else if what is .Some(it) && !words.is_empty() { .Keys("Enter", it.set(words).and(typed.set(""))) } else { .None }, .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, .Attr("autocomplete", "off")])
+            v.leaf("input", INNER, [.Label(t"A day, such as fri 8 or +2w"), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", picks.with(iso(d))) } else if what is .Some(it) && !words.is_empty() { .Keys("Enter", it.puts(words).and(typed.set(""))) } else { .None }, .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, .Attr("autocomplete", "off")])
             if said is .Some(d) { v.el("span", FAINT, []) { v => v.say(t"$d") } }
         }
         v.el("div", MONTH, []) { v =>

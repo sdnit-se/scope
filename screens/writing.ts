@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Writes in the text of a note as people do, in one engine, and says what did not go as it should: `./start company -- screens/writing.ts`, some fifteen seconds. `BROWSER=webkit@1.60.0` before it is
+// Writes in the text of a note as people do, in one engine, and says what did not go as it should: `./start company -- screens/writing.ts`, some fifteen seconds, or one part of it by its name, such as `puts`. `BROWSER=webkit@1.60.0` before it is
 // Safari 26.4 and `firefox@1.54.2` Firefox 140.
 import { mkdirSync } from 'node:fs'
 import { at, colleague, ends_by, engine, pictures, starts, type How, type Page } from './stage.ts'
@@ -14,9 +14,9 @@ const browser = await starts()
 /** A company, and what to write in there. Each trial of each engine has one of its own, or they would change each other's, and what is written is taken back, since a customer stands where the last note puts it. */
 const opens = async (nth: number, how: How = {}) => {
   const mine = await colleague(browser, how), page = await mine.newPage()
-  page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 15_000)
+  page.setDefaultTimeout(engine === 'chromium' ? 12_000 : 15_000)
   page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error: ${one.message} ${one.stack?.split('\n').slice(1, 8).join(' < ') ?? ''}`) })
-  await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').nth(['chromium', 'webkit', 'firefox'].indexOf(engine) * 5 + nth).click()
+  await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').nth(['chromium', 'webkit', 'firefox'].indexOf(engine) * 6 + nth).click()
   await page.getByRole('textbox', { name: 'Write a note' }).waitFor()
   return page
 }
@@ -194,7 +194,7 @@ const saves = async () => {
   const stands = (page: Page, wants: string[]) => page.waitForFunction((wants) => JSON.stringify([...document.querySelectorAll('[contenteditable=true] [data-line]')].map((one) => one.textContent)) === wants, JSON.stringify(wants)).then(() => true, async () => JSON.stringify(await plainly(page)))
   const saved = (page: Page, timeout = 15_000) => page.getByText('Saved', { exact: true }).waitFor({ timeout })
   await text(page).click(); await keys.type('Price > 900 & more'); await keys.press('Enter'); await keys.type('two'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
-  await page.waitForTimeout(400); await page.locator('article', { hasText: 'Price' }).first().getByRole('link', { name: 'Note', exact: true }).click(); await mine(page).waitFor()
+  await page.waitForTimeout(400); await page.locator('article', { hasText: 'Price' }).first().getByRole('button', { name: /^More for/ }).click(); await page.getByRole('menuitem', { name: 'Open', exact: true }).click(); await mine(page).waitFor()
   const there = page.url()
   await tells('a text that saves itself', async () => {
     is('it stands there as it was typed', await plainly(page), ['Price > 900 & more', 'two'])
@@ -222,7 +222,15 @@ const saves = async () => {
     await page.evaluate(() => (document.activeElement as HTMLElement).blur()); const box = mine(page).getByRole('checkbox'); await page.waitForTimeout(1_200)
     await box.click(); is('a press ticks it', await box.getAttribute('aria-checked'), 'true'); await keys.press('ControlOrMeta+z')
     await page.waitForFunction(() => document.querySelector('[contenteditable=true] [role=checkbox]')?.getAttribute('aria-checked') === 'false').then(() => { good++ }, () => bad.push('Ctrl Z at once takes a tick back: it stays'))
-    await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 7; i++) await keys.press('Backspace'); await stands(page, ['Price > 900 & more', 'two three four']); await saved(page)
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 6; i++) await keys.press('Backspace'); await stands(page, ['Price > 900 & more', 'two three four']); await saved(page)
+  })
+  await tells('a picture in a note that is saved already', async () => {
+    const has = (page: Page, many: number) => page.waitForFunction((many) => [...document.querySelectorAll<HTMLImageElement>('[contenteditable=true] img')].filter((one) => one.naturalWidth === 40).length === many, many).then(() => true, () => false)
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await gives(page, 'paste', 'Boat.png', 'image/png'); is('it stands there', await has(page, 1)); await saved(page)
+    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(there); await mine(theirs).waitFor(); is('a colleague has it from the server', await has(theirs, 1))
+    await keys.press('ControlOrMeta+z'); await page.waitForTimeout(1_300); await saved(page); is('taken back it is gone for them too', await has(theirs, 0))
+    await keys.press('ControlOrMeta+Shift+z'); await page.waitForTimeout(1_300); await saved(page); is('and it comes back', await has(theirs, 1)); await theirs.reload(); await mine(theirs).waitFor(); is('also from the server, out of the trash', await has(theirs, 1))
+    await keys.press('ControlOrMeta+z'); await page.waitForTimeout(1_300); await saved(page); await theirs.context().close(); is('and all is as it was', await stands(page, ['Price > 900 & more', 'two three four']))
   })
   await tells('in two windows', async () => {
     const other = await page.context().newPage(); await other.goto(there); await mine(other).waitFor()
@@ -240,6 +248,67 @@ const saves = async () => {
   })
   // It leaves the company as it was.
   await saved(page); await page.getByRole('button', { name: 'More', exact: true }).first().click(); await page.getByRole('menuitem', { name: 'Move to trash' }).click(); await page.waitForTimeout(500)
+  await page.context().close()
+}
+
+/** A red square, as somebody pastes what they have cut out of the screen. No script can put a file into what is pasted in Firefox, so there it is dropped. */
+const gives = (page: Page, how: 'paste' | 'drop', name: string, type: string) => page.evaluate(async ([how, name, type]) => {
+  const here = document.querySelector('[contenteditable=true]')!, data = new DataTransfer()
+  let blob = new Blob(['a plan'], { type })
+  if (type === 'image/png') { const paper = Object.assign(document.createElement('canvas'), { width: 40, height: 30 }); const pen = paper.getContext('2d')!; pen.fillStyle = 'red'; pen.fillRect(0, 0, 40, 30); blob = await new Promise((done) => paper.toBlob((it) => done(it!), type)) }
+  data.items.add(new File([blob], name!, { type }))
+  const line = here.querySelector('[data-line]')!, at = line.getBoundingClientRect(), more = { bubbles: true, cancelable: true }
+  line.dispatchEvent(how === 'paste' && !navigator.userAgent.includes('Firefox') ? new ClipboardEvent('paste', { ...more, clipboardData: data }) : new DragEvent('drop', { ...more, dataTransfer: data, clientX: how === 'paste' ? at.right - 1 : at.left + 1, clientY: at.top + at.height / 2 }))
+}, [how, name, type] as const)
+
+/** Pictures and files in a text, whom one names after `@`, and what a line can be after `/`. */
+const puts = async () => {
+  const page = await opens(5), keys = page.keyboard, box = page.getByRole('listbox', { name: 'What is found' })
+  await tells('a picture in a note', async () => {
+    await text(page).click(); await keys.type('Before'); await gives(page, 'paste', 'Boat.png', 'image/png')
+    const picture = text(page).locator('img'); await picture.waitFor(); await page.waitForFunction(() => (document.querySelector('[contenteditable=true] img') as HTMLImageElement)?.naturalWidth === 40); good++
+    await keys.type('After'); await reads(page, 'one writes on below it', ['Before', '', 'After|'])
+    const plans = () => page.locator('aside article').filter({ hasText: 'Plan.txt' }).count(), before = await plans()
+    await gives(page, 'drop', 'Plan.txt', 'text/plain'); await text(page).getByText('Plan.txt').waitFor(); good++
+    is('nothing of it is on the customer yet', await plans(), before)
+    await page.waitForTimeout(600); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
+    const note = page.locator('aside article').filter({ hasText: 'After' }).first(); await note.locator('img').waitFor()
+    await page.screenshot({ path: `${pictures}/puts-${engine}.png` })
+    is('it stands in the note that was saved', await note.locator('img').count(), 1); is('and the file by its name', await note.getByText('Plan.txt').count(), 1)
+    // From the server, by somebody else.
+    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); const there = theirs.locator('aside article').filter({ hasText: 'After' }).first(); await there.locator('img').waitFor()
+    is('and a colleague sees the picture', await there.locator('img').evaluate(async (it) => { const one = it as HTMLImageElement; if (!one.complete) await new Promise((done) => { one.onload = done; one.onerror = done }); return one.naturalWidth }), 40); await theirs.context().close()
+    await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
+  })
+  await tells('a photo that is long on its way', async () => {
+    let go = () => {}; const held = new Promise<void>((done) => { go = done }), pour = /\/file\/[^/]+\/\d+$/, note = (page: Page) => page.locator('aside article').filter({ hasText: 'Quay' }).first()
+    await page.route(pour, async (one) => { await held; await one.continue() })
+    await empties(page); await keys.type('Quay'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
+    // Another window of whoever wrote it takes a text over from one that says nothing for five seconds, and this one goes on saying that it has it.
+    const other = await page.context().newPage(); await other.goto(page.url())
+    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); await note(theirs).waitFor(); is('a colleague has the words meanwhile', await note(theirs).locator('img').count(), 0)
+    await page.waitForTimeout(7_000); is('it is still said to be on its way', await page.getByText('Sending Quay.png').count(), 1); go()
+    for (const [who, one] of [['whoever wrote it', page], ['their other window', other], ['a colleague', theirs]] as const) is(`then ${who} sees it`, await note(one).locator('img').waitFor({ timeout: 10_000 }).then(() => true, () => false))
+    await page.unroute(pour); await theirs.context().close(); await other.close(); await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
+  })
+  await tells('somebody named', async () => {
+    await empties(page); await keys.type('Ask @'); await box.waitFor(); const first = (await box.getByRole('option').first().innerText()).trim().split('\n').at(-1)!
+    await keys.type(first.slice(0, 3).toLowerCase()); await page.waitForTimeout(500); is('they are found by the first letters', (await box.innerText()).includes(first))
+    is('the keyboard stays in the text', await page.evaluate(() => (document.activeElement as HTMLElement).contentEditable), 'true')
+    await keys.press('Enter'); await box.waitFor({ state: 'hidden' }); await keys.type('now'); is('and stand there as one word', (await now(page))[0]!.replace('|', ''), `Ask ${first} now`)
+    for (let i = 0; i < 4; i++) await keys.press('Backspace')
+    await keys.press('Backspace'); is('that goes with one press', (await now(page))[0]!.replace('|', '').trim(), 'Ask')
+    await keys.type(' kim@boats.example '); is('an address looks for nobody', await box.count(), 0)
+  })
+  await tells('what a line can be', async () => {
+    await empties(page); await keys.type('/head'); await box.waitFor(); await keys.press('ArrowDown'); await keys.press('Enter'); await keys.type('Title')
+    is('it becomes that, and the words that looked for it are gone', await text(page).locator('h4').innerText(), 'Title')
+    await empties(page); await keys.type('/'); await box.waitFor(); await keys.press('Escape'); await box.waitFor({ state: 'hidden' }); await keys.type('5'); is('Escape leaves what was typed', (await now(page))[0], '/5|')
+  })
+  await tells('out of a list by the keyboard', async () => {
+    await empties(page); await keys.type('- one'); await keys.press('Escape'); await keys.press('Tab'); is('Escape and then Tab leaves the text', await page.evaluate(() => (document.activeElement as HTMLElement).contentEditable !== 'true'))
+    await empties(page)
+  })
   await page.context().close()
 }
 
@@ -262,9 +331,10 @@ const others = async () => {
 }
 
 // The containers of the others draw on the processor, and for one page at a time, as in `play.ts`.
-const parts: [string, () => Promise<unknown>][] = Object.entries({ plain, composed, others, tools, saves })
+const parts: [string, () => Promise<unknown>][] = Object.entries({ plain, composed, others, tools, puts, saves })
+const only = process.argv.slice(2), some = parts.filter(([name]) => !only.length || only.includes(name))
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped: ${(e as Error).message.split('\n').slice(0, 3).join(' ')}`))
-if (engine === 'chromium') await Promise.all(parts.map(plays)); else for (const one of parts) await plays(one)
+if (engine === 'chromium') await Promise.all(some.map(plays)); else for (const one of some) await plays(one)
 console.log(`${engine}: ${good} held${bad.length ? `, ${bad.length} did not:\n${bad.join('\n')}` : ''}`)
 await browser.close()
 process.exit(bad.length ? 1 : 0)

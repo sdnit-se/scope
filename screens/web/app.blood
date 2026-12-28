@@ -415,20 +415,24 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 a.v.slots.insert(slot, s)
             } },
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
-            .Focus(name) => a.focus = name.clone(),
+            .Focus(name) => a.focus = a.meant(name),
             .Insert { name, text } => {
                 for node in a.drawn.nodes {
                     if node.name == name && node.tag == "textarea" { a.out.push(.Insert { node: node.dom, text: text.clone() }); break }
                 }
             },
             .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
-            .Saves { kind, id, set, from, slot, call } => a.d.saves(kind, id, set, from, slot, call),
+            .Saves { kind, id, set, from, slot, call, gone, back, files, by_itself } => a.d.saves(kind, id, set, from, slot, call, gone, back, files, by_itself),
+            .Encloses { slot, picked, on } => {
+                let all = a.d.encloses(picked, on)
+                if a.v.slots.lookup(slot) is .Some(s) { s.heard.push("{\"Files\":{\"all\":${std.json.encode(all)}}}"); a.v.slots.insert(slot, s) }
+            },
             .Make { kind, id, field, from, to, name } => { std.mem.swap(mut a.d.kinds, mut a.v.kinds); a.d.makes(kind, id, field, from, to, name); std.mem.swap(mut a.d.kinds, mut a.v.kinds) },
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
             .Open { what, text } => {
-                // A form that is shut or opened begins anew.
-                if a.v.open != what { a.d.making = Making {} }
+                // A form that is shut is left as it is, and opened again it has what was given in it.
+                if a.v.open != what { a.d.making = a.d.made_before(what) }
                 a.v.open = what.clone()
                 a.opened = a.d.turn
                 a.v.open_text = text.clone()
@@ -446,9 +450,14 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
     }
     a.follows(site)
 }
+priv fn App.meant(a: App, name: str) -> str {
+    if name != NOW { return name.clone() }
+    for i in 0..a.drawn.nodes.len() { if a.drawn.attr(i.to_u32(), "data-now").is_some() { return a.drawn.nodes[i].name.clone() } }
+    ""
+}
 priv fn App.follows(mut a: App, site: Site) {
     for one in std.mem.take(mut a.d.steps) { match one {
-        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(), .Copy(text) => a.out.push(.Copy { text: text.clone() }),
+        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = a.meant(name), .Copy(text) => a.out.push(.Copy { text: text.clone() }),
         .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
         // Whoever has gone on to something else is not taken from there.
         .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
@@ -468,6 +477,7 @@ priv fn App.kept_elsewhere(mut a: App, name: str, value: str) {
     let slot = mixed(7, name)
     let s = a.v.slots.lookup(slot) ?? Slot { value: "", kept: name.clone(), turn: a.v.turn }
     if s.stored() == value { return }
+    if name == "likes" && (try std.json.decode<Likes>(value)).ok() is .Some(likes) { a.likes_it(likes) }
     // A different tab clearing or changing its own draft cannot withdraw
     // this tab's request or its copy of the text while the result is unknown.
     if s.sent.any({ one => one.checked.is_some() }) { return }
@@ -488,11 +498,12 @@ priv fn App.keeps(mut a: App, slot: u64, move s: Slot) {
 /// What stands there goes with the call that has just been made. When none was, it stays.
 priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: str) {
     let call: str = ""
-    for f in a.d.flights { if f.turn == a.d.turn && !f.looks() && (expected.is_empty() || f.id == expected) { call = f.id.clone() } }
+    for f in a.d.flights { if f.turn == a.d.turn && !f.looks() && !f.own && (expected.is_empty() || f.id == expected) { call = f.id.clone() } }
     let .Some(s) = a.v.slots.lookup(slot) else { return }
     // It may come back when nothing of the part is left, and then stands nowhere unless this browser keeps it.
-    assert !a.v.strict || !s.kept.is_empty()
-    if call.is_empty() { return }
+    assert !a.v.strict || !s.kept.is_empty() || !s.early.is_empty()
+    // What a small form gives to the page alone, such as one of several answers, is there from now on.
+    if call.is_empty() { if s.kept.starts_with("form ") { s.value = empty.clone(); a.keeps(slot, s) }; return }
     let checked: Option<scope.Step> = .None
     if !expected.is_empty() {
         let n = a.d.flights.find_index({ f => f.id == expected }) ?? return
@@ -507,7 +518,19 @@ priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: 
 }
 /// Whatever was sent with a call that has ended is forgotten now, or stands where it was written again.
 priv fn App.hears_ends(mut a: App, site: Site) {
+    let lost = std.mem.take(mut a.d.lost)
+    for id in lost {
+        let its: Vec<u64> = []
+        a.v.slots.for_each({ slot, s => if s.kept.is_empty() && s.value.contains("/file/$id") { its.push(slot) } })
+        for slot in its { if a.v.slots.lookup(slot) is .Some(s) { s.heard.push("{\"Lost\":{\"id\":\"$id\"}}"); a.v.slots.insert(slot, s) } }
+    }
     for end in std.mem.take(mut a.d.ends) {
+        for one in a.d.left_here { if one.call == end.call && end.refusal.is_empty() && a.d.member is .Some(me) {
+            let (name, value) = ("${one.name} $me", std.json.encode(one.value))
+            a.kept_elsewhere(name, value)
+            a.out.push(.Keep { name, value, checking: "" })
+        } }
+        a.d.left_here.retain({ one => one.call != end.call })
         if end.slot != 0 && a.v.slots.lookup(end.slot) is .Some(s) {
             // One that was done long ago is refused by that name.
             s.heard.push("{\"Saved\":{\"call\":\"${end.call}\",\"sorry\":${std.json.encode(if end.code == "done" { "" } else { end.refusal })},\"moved\":${end.code == "moved"}}}")
@@ -561,7 +584,7 @@ priv fn App.knows(mut a: App, at_door: bool) {
     // The same browser, and another person in it, who signed in elsewhere while nobody looked here.
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(it) && a.d.member.is_some() && it.member.is_some() && it.member != a.d.member { a.d.gives_way(); return }
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
-    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
+    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.claims(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
     a.likes()
     let mail = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1
     let writes_notes = a.v.kind("note") is .Some(notes) && notes.may.contains("make")
@@ -581,6 +604,12 @@ priv fn App.knows(mut a: App, at_door: bool) {
 @derive(std.Json)
 struct Liked { rows: Vec<Record> = [] }
 priv fn liked_in(r: Record, name: str) -> str { (try std.json.decode<str>(r.field(name))).ok() ?? "" }
+/// All is drawn as they want it from now on, with rows as high as that takes.
+priv fn App.likes_it(mut a: App, likes: Likes) {
+    a.v.tongue.likes = likes.clone()
+    a.d.likes = likes.clone()
+    a.v.fits()
+}
 /// How whoever sits here wants dates, numbers and the like. It is asked for once the server has said that a colleague has such, and what this browser has of it is good until then.
 priv fn App.likes(mut a: App) {
     let .Some(me) = a.d.member else { return }
@@ -595,9 +624,7 @@ priv fn App.likes(mut a: App) {
     if all.rows.is_empty() { return }
     let likes = Likes { dates: liked_in(all.rows[0], "dates"), times: liked_in(all.rows[0], "times"), numbers: liked_in(all.rows[0], "numbers"), week: liked_in(all.rows[0], "week"), size: liked_in(all.rows[0], "size") }
     if likes == a.v.tongue.likes { return }
-    a.v.tongue.likes = likes.clone()
-    a.d.likes = likes.clone()
-    a.v.fits()
+    a.likes_it(likes)
     a.out.push(.Keep { name: "likes", value: std.json.encode(likes), checking: "" })
 }
 /// Whoever was here has been signed out. What the server has told goes, and what they have written stays as it does for a program that begins anew: here until they are back, and what is kept in this
@@ -668,6 +695,8 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     let stands = address(site.pages[a.page].name, a.at).clone()
     a.d.is_at(stands.split("?")[0])
+    a.d.path = stands.clone()
+    a.v.path = stands.clone()
     if a.behind is .Some(b) && a.d.importing is .Some(it) && it.busy {
         let more = site.pages[b.page].asks
         more(b.state, b.at, mut a.d)
@@ -762,7 +791,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     let turn = a.v.turn
     let many = a.v.slots.len() > 400
     // While nobody is in, nothing is drawn that anything half written could stand in, however long it takes.
-    if !a.d.ended { a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || s.stays && !many }) }
+    if !a.d.ended { a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || !s.early.is_empty() || s.stays && !many }) }
     // Whoever goes on typing in the same field has one step back from all of it.
     if now != a.address {
         // The link already in the address bar gets its usual name. Back must not open the same page again.
