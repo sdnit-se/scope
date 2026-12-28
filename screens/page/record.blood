@@ -321,6 +321,8 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
     if part.may(v, "page change") && s.laid.answers() && !trashed && r.raw != "{}" && !(w.kind is "note" | "task" | "file" | "message" | "reply" | "mailing" | "thread") {
         does.push(part.Item { words: if s.arranging.on { t"Stop arranging" } else if !s.arranging.steps.is_empty() { t"Continue arranging" } else { t"Arrange this page" }, act: arranges(if s.arranging.on { .Stop } else { .Begin }), sign: .Columns })
     }
+    // It stands over whatever the page is divided into, or a window that gets smaller would take what is half written.
+    let note = unsealed(mut v, w.id)
     if w.alone {
         let keys: Vec<web.Set> = [.Key(w.id.clone()), .Called(name.clone()), takes_files(v, k, trashed), .Keys("Escape", web.go(w.shuts))]
         keys.append_move(keys_between(w.before, w.after))
@@ -331,9 +333,9 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
             if nowhere { part.gone(mut v, w.shuts); return }
             opened_last(mut v, w, name, trashed)
             head(mut v, w, k, r, name, does, trashed)
-            if !has_two(v, w) { v.el("div", MIDDLE, [.Key("one")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }; if s.arranging.on { arrange_bar(mut v, s, k, true, true) }; return }
+            if !has_two(v, w) { v.el("div", MIDDLE, [.Key("one")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed, note) } }; if s.arranging.on { arrange_bar(mut v, s, k, true, true) }; return }
             v.el("div", COLUMNS, []) { v =>
-                v.el("div", MIDDLE, [.Key("said"), .IsIf("pale", s.arranging.on), if s.arranging.on { .Attr("inert", "") } else { .None }]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }
+                v.el("div", MIDDLE, [.Key("said"), .IsIf("pale", s.arranging.on), if s.arranging.on { .Attr("inert", "") } else { .None }]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed, note) } }
                 v.el("aside", ASIDE, [.IsIf("half", w.halves), .Label(t"Related")]) { v =>
                     if k.name == "application" && !s.arranging.on {
                         sent_files(mut v, s, w)
@@ -354,8 +356,8 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
         if nowhere { part.gone(mut v, w.shuts); return }
         opened_last(mut v, w, name, trashed)
         head(mut v, w, k, r, name, does, trashed)
-        if !s.arranging.on { in_turn(mut v, s, w, k, r, name, trashed); return }
-        v.el("div", ABOVE_BAR, [.Key("above bar")]) { v => in_turn(mut v, s, w, k, r, name, trashed) }
+        if !s.arranging.on { in_turn(mut v, s, w, k, r, name, trashed, note); return }
+        v.el("div", ABOVE_BAR, [.Key("above bar")]) { v => in_turn(mut v, s, w, k, r, name, trashed, note) }
         arrange_bar(mut v, s, k, true, false)
     } }
 }
@@ -395,8 +397,7 @@ fn keys_between(before: str, after: str) -> Vec<web.Set> {
 }
 
 /// One column: what has happened, or one of the things that belong to it.
-fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool) {
-    let note = unsealed(mut v, w.id)
+fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool, note: Unsealed) {
     let two = has_two(v, w)
     // With one column it is arranged in the place of all of them.
     if s.arranging.on && !two { arranging(mut v, s, k, r); return }
