@@ -559,9 +559,12 @@ const UNSAVED: str = "unsaved "
 /// Files that somebody has picked or dropped, as `.Files` gives them, on a record, or as its picture. Nobody else sees one before all of it is there.
 pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = false, draft: bool = false) {
     for one in (try std.json.decode<Vec<Picked>>(picked)).ok() ?? [] {
+        // It has one picture: the first that was picked, in the place of one that is still on its way.
+        if picture { for f in d.files.clone() { if f.picture && f.on == on { d.stops_file(f.id) } } }
         let (id, call) = (d.fresh(), "${d.fresh()}")
         d.files.push(Sending { id, key: one.key.clone(), name: one.name.clone(), size: one.size, on, picture, draft, call: call.clone() })
         d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [scope.Change.make("file", id, [scope.to("name", one.name)])] })}}]", turn: d.turn, back: true })
+        if picture { return }
     }
 }
 /// What a hand has picked: the browser knows it by its `key`.
@@ -571,6 +574,14 @@ pub struct Read { pub key: str, pub status: u64, pub bytes: Vec<u8> }
 @derive(std.Json)
 struct Finish_ { id: scope.Id, on: scope.Id, size: u64, picture: bool, draft: bool }
 
+/// Somebody has thought better of it. What has come of it is seen by nobody, and the server erases it by itself. One that all of has come is being put there already.
+pub fn Data.stops_file(mut d: Data, id: scope.Id) {
+    let .Some(at) = d.files.find_index({ one => one.id == id }) else { return }
+    if d.files[at].out && !d.files[at].pours { return }
+    let one = d.files[at].clone()
+    let _ = d.files.try_remove(at)
+    d.now_here.local_files.push(.StopPour { id: "${one.id}", key: one.key.clone() })
+}
 /// Forget the browser's copy now. The server checks ownership and attachment
 /// after any earlier make or finish call, including one already in transit.
 pub fn Data.discard_files(mut d: Data, ids: Vec<scope.Id>) {
@@ -759,7 +770,7 @@ pub enum Errand {
     OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
-    Language { is: str }, Copy { text: str, is_place: bool }, Leave { to: str }, Chance,
+    Language { is: str }, Copy { text: str, is_place: bool }, CopyLink, Leave { to: str }, Chance,
 }
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.

@@ -878,6 +878,11 @@ const keys = async () => {
     await press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type('an'); await offers.first().waitFor(); await page.getByRole('group', { name: 'Only one kind' }).getByRole('button', { name: 'People' }).click(); await page.waitForTimeout(200)
     is(`a press leaves one kind (${[...await sorts()]})`, [...await sorts()].join() === 'Person' && await page.evaluate(() => document.activeElement?.getAttribute('role')) === 'combobox'); await reads(page, 'the line with one kind'); await page.screenshot({ path: `${pictures}/narrowed.png` })
     await press('Escape'); await gone(page, '#offers')
+    await page.goto(`${at}/people`); await rows.nth(2).waitFor(); await rows.nth(1).focus(); await press('x'); await rows.nth(2).focus(); await press('x'); await press('f'); is('F on one of two that are picked keeps both', await page.getByText('2 are favorites, at the side.').waitFor().then(() => true, () => false))
+    await press('f'); is('and pressed again it lets go of both', await page.getByText('2 are no favorites any more.').waitFor().then(() => true, () => false)); await press('Escape')
+    const menu = page.getByRole('navigation', { name: 'Pages' }), list = page.locator('[role=grid]'), wide = async (what: ReturnType<Page['locator']>) => Math.round((await what.boundingBox())!.width), folds = async (words: string) => { await press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type(words); await page.locator('#offers [aria-selected=true]', { hasText: /fold/i }).waitFor(); await press('Enter'); await gone(page, '#offers'); await page.waitForTimeout(200) }
+    const [was, had] = [await wide(menu), await wide(list)]; await folds('Collapse sidebar'); is(`the menu folds to its signs, and the list has the room (${was} ${await wide(menu)}, ${had} ${await wide(list)})`, await wide(menu) < 90 && await wide(list) - had === was - await wide(menu)); await reads(page, 'the menu when it is folded')
+    await page.reload(); await rows.first().waitFor(); is('it stays so after a reload', await wide(menu) < 90); await folds('Unfold the menu'); is('and comes back', await wide(menu) === was)
     await press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); is('and the page of keys has them', await page.getByRole('dialog', { name: 'Keys' }).getByText('G then O').isVisible()); await reads(page, 'the page of keys, with those of two letters'); await page.screenshot({ path: `${pictures}/keys.png` })
   })
   await close(page.context())
@@ -1265,6 +1270,34 @@ const figures = async () => {
       const tests = JSON.parse(new URL(page.url()).searchParams.get('only')!)
       is('a bar leads to its own stage', tests.length === 1 && tests[0].field === 'stage')
     })
+    if (engine === 'chromium') {
+      const tablet = await opens('/customers', { width: 950, touch: true })
+      await tells(tablet, 'the edge between two blocks on a tablet', async () => {
+        await tablet.goto(at + '/figures/' + id)
+        await tablet.locator('.plot-mark').first().waitFor()
+        const cdp = await tablet.context().newCDPSession(tablet)
+        const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number, y?: number) =>
+          cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: y! }] })
+        const block = tablet.getByRole('article', { name: 'Deals by stage' })
+        const box = (await block.boundingBox())!
+        await touch('touchStart', box.x + 10, box.y + 12)
+        await tablet.waitForTimeout(650)
+        await touch('touchEnd')
+        const handle = '[role=separator][aria-label="Width of Deals by stage"]'
+        await tablet.locator(handle).waitFor()
+        const edge = await middle(tablet, handle)
+        await touch('touchStart', edge.x, edge.y)
+        for (let i = 1; i <= 8; i++) await touch('touchMove', edge.x - i * 10, edge.y)
+        await touch('touchEnd')
+        const undo = tablet.getByRole('button', { name: 'Undo', exact: true })
+        await undo.waitFor()
+        is('dragging the right edge narrows the first block', (await block.boundingBox())!.width < box.width - 40)
+        await undo.tap()
+        await tablet.locator(handle + '[aria-valuenow="6"]').waitFor({ state: 'attached' })
+        is('undo restores the width', (await block.boundingBox())!.width === box.width)
+      })
+      await close(tablet.context())
+    }
   } finally {
     await change({ trash: true })
     await close(page.context())
