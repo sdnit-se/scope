@@ -2408,6 +2408,12 @@ const letter = async () => {
     is('what is typed stands in the letter', await until(async () => (await paper().locator('h1 b').innerText()) === 'soon'))
     await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
     await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); is('and is taken back', await until(async () => (await paper().locator('h1').innerText()) === 'On site'))
+    // What is put in by mistake goes by the key that takes back, from the field that the keyboard is in, and its words do not come again.
+    const tile = async (name: string) => { await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.locator('aside').getByRole('button', { name, exact: true }).last().click(); await until(async () => (await order()) !== first) }
+    const again = async () => (await until(async () => (await order()) === first)) && (await until(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Heading: On site')))
+    await tile('Button'); await page.waitForFunction(() => document.activeElement?.matches('aside input')); await page.keyboard.press('Control+z'); is('a new button goes by a key from its field', await again())
+    await tile('Text'); await page.waitForFunction(() => document.activeElement?.matches('aside [role=textbox]')); await page.keyboard.type('By mistake'); await until(async () => (await paper().locator('body').innerText()).includes('By mistake')); await page.waitForTimeout(1_100)
+    await page.keyboard.press('Control+z'); await until(async () => !(await paper().locator('body').innerText()).includes('By mistake')); await page.keyboard.press('Control+z'); is('and a new text with what was written in it', await again())
   })
   await tells(page, 'dragging', async () => {
     const a = await box(/^Heading: On site/), b = await box(/^Text: Within/)

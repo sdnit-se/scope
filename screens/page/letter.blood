@@ -10,8 +10,8 @@ pub struct LetterAt { pub open: str = "", pub what: str = "draft", pub seen: str
 @derive(std.Json)
 struct Back_ {
     at: u64, was: str, now: str, key: str, when: i64, on: str,
-    /// What it was called on the other side of this step, when that is something else.
-    @std.Json(omit_empty) name: str = "",
+    /// What it was called on the other side of this step, and what it is called on this one, when the step gave it a name.
+    @std.Json(omit_empty) name: str = "", @std.Json(omit_empty) named: str = "",
 }
 /// What this browser keeps of a letter until the server has it.
 @derive(std.Json)
@@ -63,7 +63,7 @@ pub enum As { Text, Json, Number { least: u64, most: u64 }, Paint, Link, File, C
 /// What one press does: with what is chosen (`On` chooses a part, a section, or `page` for the letter as a whole), with the letter, with a design, or with what a colleague has saved meanwhile
 /// and what was left from before.
 @derive(Copy, std.Json)
-pub enum Press { On, Unset, Double, Remove, Keep, Follow, AsDesign, Header, Undo, Redo, Untrash, Copy, Theirs, Mine, Use, Drop }
+pub enum Press { On, Unset, Double, Remove, Keep, Follow, AsDesign, Header, Undo, Back, Redo, Untrash, Copy, Theirs, Mine, Use, Drop }
 
 /// There are few of these, since each costs everybody who opens Scope some hundred bytes.
 @derive(std.Json)
@@ -208,17 +208,23 @@ fn Writes.whole(mut s: Writes, name: str, text: str, mut d: web.Data) {
     s.name = name.clone()
     if plain_json(text) == plain_json(steps) {
         if name == before { return }
-        s.done.push(Back_ { on: s.on.clone(), name: before, when: d.now, ..difference("", "") })
+        s.done.push(Back_ { on: s.on.clone(), name: before, named: name.clone(), when: d.now, ..difference("", "") })
         s.undone = []
         s.saves(0, mut d)
         return
     }
-    s.stands(text, "", mut d)
-    let last = s.done.len()
-    if last > 0 && name != before { s.done[last - 1].name = before }
+    let _ = s.stands(text, "", mut d) ?? return
+    let one = s.done.len() - 1
+    s.done[one].name = before
+    s.done[one].named = name.clone()
 }
 /// The name goes to the other side of the step, too.
-fn Writes.turns_name(mut s: Writes, mut one: Back_) { if !one.name.is_empty() { std.mem.swap(mut s.name, mut one.name) } }
+/// A name that somebody has written since is theirs, and no step takes it.
+fn Writes.turns_name(mut s: Writes, mut one: Back_) {
+    if one.name == one.named || s.name != one.named { return }
+    s.name = one.name.clone()
+    std.mem.swap(mut one.name, mut one.named)
+}
 fn Writes.keeps_left(s: Writes, mut d: web.Data) {
     let all = s.left.clone()
     if s.wonders is .Some(one) { all.push(one.clone()) }
@@ -275,17 +281,19 @@ fn Writes.becomes(mut s: Writes, l: letter.Letter, key: str, mut d: web.Data) {
         d.tell(s.no, true)
         return
     }
-    s.stands(l.content(), key, mut d)
+    let _ = s.stands(l.content(), key, mut d)
 }
-fn Writes.stands(mut s: Writes, text: str, key: str, mut d: web.Data) {
-    if text == s.text { return }
+/// Whether that went together with the step before it, or nothing when it is what stood there.
+fn Writes.stands(mut s: Writes, text: str, key: str, mut d: web.Data) -> Option<bool> {
+    if text == s.text || s.took_back(text, key, mut d) { return .None }
     let step = difference(s.text, text)
-    let last = s.done.len()
+    let (last, joins) = (s.done.len(), false)
     if last > 0 && !key.is_empty() && s.done[last - 1].key == key && d.now - s.done[last - 1].when < 1_000 && s.undone.is_empty() {
         // Together with the one before it, as one step from where that began.
         let one = s.done[last - 1].clone()
         let first = "${s.text[..one.at]}${one.was}${s.text[one.at + one.now.len()..]}"
-        s.done[last - 1] = Back_ { key: key.clone(), when: d.now, on: s.on.clone(), ..difference(first, text) }
+        joins = true
+        s.done[last - 1] = Back_ { key: key.clone(), when: d.now, on: s.on.clone(), name: one.name.clone(), named: one.named.clone(), ..difference(first, text) }
     } else {
         s.done.push(Back_ { key: key.clone(), when: d.now, on: s.on.clone(), ..step })
         if s.done.len() > 100 { let _ = s.done.try_remove(0) }
@@ -293,6 +301,26 @@ fn Writes.stands(mut s: Writes, text: str, key: str, mut d: web.Data) {
     s.undone = []
     s.text = text.clone()
     s.saves(400, mut d)
+    .Some(joins)
+}
+/// A part begins without words, and the writer leaves an empty line or none.
+fn without_empty(text: str) -> str { text.replace("[{\"list\":false,\"inline\":[]}]", "[]").replace(",\"text\":[]", "") }
+/// What the writer of words has taken back by itself is taken back here too, in however many steps it was written. Otherwise the next step back would bring the words again.
+fn Writes.took_back(mut s: Writes, text: str, key: str, mut d: web.Data) -> bool {
+    if !key.ends_with(" text") { return false }
+    let (n, then) = (s.done.len(), s.text.clone())
+    while n > 0 && s.done[n - 1].key == key {
+        n -= 1
+        let one: view Back_ = s.done[n]
+        then = "${then[..one.at]}${one.was}${then[one.at + one.now.len()..]}"
+        if then == text || without_empty(then) == without_empty(text) {
+            while s.done.len() > n { s.undone.push(s.done.pop() catch { NotFound => break }) }
+            s.text = then
+            s.saves(400, mut d)
+            return true
+        }
+    }
+    false
 }
 /// What of a text is others than before.
 fn difference(was: str, now: str) -> Back_ {
@@ -327,15 +355,16 @@ const UNNAMED: Vec<str> = ["New mailing", "Nytt utskick", "New letter"]
 fn Writes.names(mut s: Writes, name: str, text: str, mut d: web.Data) {
     if name == "name" { s.name = text.clone(); s.saves(400, mut d); return }
     let l = s.letter()
-    if name != "subject" { l.preheader = text.clone(); s.stands(l.content(), name, mut d); return }
+    if name != "subject" { l.preheader = text.clone(); let _ = s.stands(l.content(), name, mut d); return }
     // Until somebody gives it a name of its own, a letter is called by its subject. One step back takes both.
-    let (before, last) = (s.name.clone(), if s.done.is_empty() { "" } else { s.done[s.done.len() - 1].name.clone() })
-    let steps = s.done.len()
+    let before = s.name.clone()
     if s.what == "draft" && (before.trim() == l.subject.trim() || UNNAMED.contains(before)) { s.name = text.clone() }
     l.subject = text.clone()
-    s.stands(l.content(), name, mut d)
-    let n = s.done.len()
-    if n > 0 && s.name != before { s.done[n - 1].name = if n == steps && !last.is_empty() { last } else { before } }
+    let joins = s.stands(l.content(), name, mut d) ?? return
+    if s.name == before { return }
+    let one = s.done.len() - 1
+    if !joins || s.done[one].name == s.done[one].named { s.done[one].name = before }
+    s.done[one].named = s.name.clone()
 }
 /// `name` of the thing with this id becomes `value`, as JSON.
 fn Writes.puts(mut s: Writes, id: str, name: str, value: str, mut d: web.Data) {
@@ -478,6 +507,17 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
         },
         .Do { what: press, id } => match press {
             .Undo => { s.steps_back(mut d); return },
+            // By a key, from the part itself or its words: when that part goes with it, the keyboard goes to what is chosen then, and the next step back is heard as well.
+            .Back => {
+                let was = s.on.clone()
+                s.steps_back(mut d)
+                if s.on != was {
+                    let now = s.letter()
+                    let to = if now.find(s.on).is_some() || now.section(s.on).is_some() { s.on.clone() } else { now.first_part() }
+                    d.focus(if to.is_empty() { "subject" } else { "box $to" })
+                }
+                return
+            },
             .Redo => { s.steps_on(mut d); return },
             .Follow | .AsDesign => { s.follows(press, id, l, mut ids, mut d); return },
             .Keep => {

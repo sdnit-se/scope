@@ -484,3 +484,44 @@ test "a press on words leads into them, a new part is written in at once, and Es
     p.press("Line")
     assert p.focus.starts_with("box ")
 }
+
+test "a name that somebody has given stays when the subject is taken back, and as many steps as there are change no name wrongly" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, body_of().replace("On call", "")).replace("January", "New mailing")), ("draft.save", "{\"revision\":6}")])
+    p.types("Subject", "Three things")
+    p.types("Name", "February news")
+    p.waits(1_500)
+    p.press("Undo")
+    assert p.holds("Subject") == "" && p.holds("Name") == "February news"
+    p.types("Name", "")
+    for i in 0..103 { p.types("Subject", "Subject $i"); p.waits(1_500) }
+    p.press("Undo")
+    assert p.holds("Subject") == "Subject 101" && p.holds("Name") == "Subject 101"
+}
+
+test "the key for a step back goes on from the words to the part that they are in" {
+    for (sort, field) in [("Text", ""), ("Button", "Text"), ("Heading", "")] {
+        let p = designer()
+        p.press("Heading: On site")
+        p.press(sort)
+        assert p.focus == "panel first"
+        if field.is_empty() {
+            p.writes(sort, "New words")
+            p.waits(1_500)
+            p.writes(sort, " and more")
+            p.waits(1_500)
+            assert p.shows("New words and more")
+            for _ in 0..12 { if p.shows("New words") { p.hits_in(sort, "Mod+z") } }
+            assert !p.shows("New words")
+            p.hits_in(sort, "Mod+z")
+        } else { p.hits_in(field, "Mod+z") }
+        // It is gone, no word of it has come again, and what was chosen before has the keyboard.
+        assert p.focus == "box a" && !p.shows("New words")
+    }
+}
+
+test "nothing is asked for where a field or a later line stands" {
+    let field = "{\"t\":\"field\",\"field\":\"month\",\"fallback\":\"\",\"marks\":{\"bold\":false,\"italic\":false}}"
+    assert !letter.is_unwritten("[$field]") && !letter.is_unwritten("[{\"list\":false,\"inline\":[]},{\"list\":false,\"inline\":[$field]}]")
+    assert letter.is_unwritten("[]") && letter.is_unwritten("null") && letter.is_unwritten("[{\"list\":false,\"inline\":[]}]")
+}
