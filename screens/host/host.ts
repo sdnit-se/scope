@@ -369,9 +369,10 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
   for (let node = from as Node | null; node; node = node.parentNode) {
     const keys = hears.get(node)?.get(what)
     if (keys && (key === undefined || keys.includes(key))) return node as HTMLElement
-    // A key or a press in what lies on top does nothing in the list under it. Taking back does, wherever one is.
-    if (key && !key.startsWith('Mod+') && (node as Element).getAttribute?.('role') === 'dialog') return undefined
-    if ((key ? !key.startsWith('Mod+') : presses.includes(what)) && (node as Element).hasAttribute?.('popover')) return undefined
+    // A key or a press in what lies on top does nothing in the list under it. Taking back does, wherever one is, and so does Ctrl K.
+    const stays = key && (!key.startsWith('Mod+') || key === 'Mod+Enter')
+    if (stays && (node as Element).getAttribute?.('role') === 'dialog') return undefined
+    if ((key ? stays : presses.includes(what)) && (node as Element).hasAttribute?.('popover')) return undefined
   }
   return undefined
 }
@@ -548,8 +549,11 @@ document.addEventListener('keydown', (event) => {
   if (letter && document.activeElement === writtenIn && performance.now() - lastInput < 500 && /^[\p{L}]$/u.test(event.key)) return
   // A value that can be written in takes the first letter before a shortcut around it.
   if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
-  // Ctrl Enter in a field is the field's, such as to save a note. Where it means nothing there it does nothing, or what somebody has just typed would go with the page.
-  if (key === 'Mod+Enter' && in_field(event) && near(event.target, 'keys', key) !== event.target) return
+  // Ctrl Enter saves what one writes, where the field itself hears it. Elsewhere it leads on to another page, and never while something that somebody has typed stands in what would go with this one.
+  if (key === 'Mod+Enter') {
+    const by = near(event.target, 'keys', key)
+    if (by && by !== event.target && (in_field(event) || [...by.querySelectorAll<HTMLInputElement>('textarea,input:not([type=checkbox],[type=radio])')].some((one) => one.value))) return event.preventDefault()
+  }
   const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(keyTarget(event), 'keys', both)
   if (to) {
     // Whoever writes a word that nothing takes means none of its letters, so this waits a moment for the next one.
