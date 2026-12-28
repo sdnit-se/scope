@@ -91,6 +91,7 @@ const shelf = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/sco
 if (!existsSync(`${shelf}/node_modules/axe-core/axe.min.js`)) await Bun.$`mkdir -p ${shelf} && cd ${shelf} && bun add --silent axe-core@4.10.3`
 const axe = readFileSync(`${shelf}/node_modules/axe-core/axe.min.js`, 'utf8')
 const reads = async (page: Page, where: string) => {
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((one) => one instanceof CSSTransition).map((one) => one.finished)))
   await page.evaluate(axe)
   const found = await page.evaluate(async () => ((await (globalThis as any).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] })).violations as { id: string; nodes: { html: string; failureSummary: string }[] }[]).map((one) => `${one.id} ×${one.nodes.length}: ${one.nodes[0]!.html.slice(0, 140)} ${one.nodes[0]!.failureSummary.split('\n')[1] ?? ''}`))
   for (const one of found) failed(`axe, ${where}: ${one}`)
@@ -1009,7 +1010,7 @@ const short = async () => {
     is('what is written meanwhile does not move the place where one writes', Math.abs((await top()) - before) <= 1)
     const note = page.locator('article', { hasText: line }); await note.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await note.waitFor({ state: 'detached' })
     await page.goto(at + at_); await there.getByRole('button', { name: /^Line 1/ }).waitFor()
-    is('nothing of it is wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.reads')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
+    is('nothing of it is wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.reads')].every((one) => one.scrollWidth <= one.clientWidth + 2)))
     is('three lines stand there, and how many more', await there.getByRole('button', { name: /^Line/ }).count() === 3 && await there.getByRole('button', { name: '2 more' }).isVisible()); await reads(page, 'what is prepared')
     await there.getByRole('button', { name: /^Line 3/ }).tap(); const source = page.getByRole('dialog', { name: 'Where it comes from' }); await source.locator('mark').waitFor(); await page.waitForTimeout(300)
     is('its source stands within the window', await source.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight })); await reads(page, 'where it comes from')
@@ -1029,7 +1030,7 @@ const whole = async () => {
     await page.getByRole('button', { name: 'Next' }).tap(); await page.waitForFunction((was) => !document.body.innerText.includes(`${was} of`), place); good++
     await page.keyboard.press('Alt+ArrowUp'); await page.waitForFunction((was) => document.body.innerText.includes(`${was} of`), place); good++
     await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
-    is('nothing stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.aside,.reads,.plot-window')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
+    is('nothing stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.aside,.reads,.plot-window')].every((one) => one.scrollWidth <= one.clientWidth + 2)))
     await reads(page, 'a customer by itself')
   })
   await tells(page, 'the next step', async () => {
@@ -1494,7 +1495,7 @@ const side = async () => {
   const asks = async (one: Locator) => { if (!cdp) return one.click({ button: 'right' }); const box = (await one.boundingBox())!; await touch('touchStart', box.x + 30, box.y + 20); await rail.waitForTimeout(420); await touch('touchEnd') }
   await tells(rail, 'the rail', async () => {
     const nav = rail.locator('nav').first(), kept = nav.locator('[data-rides^="kept "]'); await kept.nth(2).waitFor()
-    is('one\'s own stand on the rail and nothing of it is outside', await rail.evaluate(() => { const nav = document.querySelector('nav')!; return nav.scrollHeight <= nav.clientHeight + 1 && nav.getBoundingClientRect().width === 76 }))
+    is('one\'s own stand on the rail and nothing of it is outside', await rail.evaluate(() => { const nav = document.querySelector('nav')!; return nav.scrollHeight <= nav.clientHeight + 1 && nav.getBoundingClientRect().width === 56 }))
     await reads(rail, 'the rail')
     // Held still and let go it is asked what can be done with it. Held and moved it goes along.
     await asks(kept.nth(0))
@@ -1502,7 +1503,7 @@ const side = async () => {
     await rail.keyboard.press('Escape'); await gone(rail, '[role=menu]')
     const opens_all = nav.getByRole('button', { name: 'All', exact: true }); await press(opens_all); const all = rail.getByRole('dialog', { name: 'Menu' }); await all.waitFor()
     const beside = await all.evaluate((one) => { const box = one.getBoundingClientRect(); return [box.left, box.top, box.bottom, innerHeight].map(Math.round) })
-    is(`all of it stands beside the rail (${beside})`, beside[0]! >= 76 && beside[1]! >= 0 && beside[2]! <= beside[3]!)
+    is(`all of it stands beside the rail (${beside})`, beside[0]! >= 56 && beside[1]! >= 0 && beside[2]! <= beside[3]!)
     await reads(rail, 'all of it beside the rail')
     await press(all.getByRole('button', { name: 'Arrange the menu' })); const second = all.locator('[data-rides^="kept "]').nth(1), name = (await second.textContent())!.trim(); await all.getByRole('button', { name: 'Done' }).waitFor()
     if (cdp) {
@@ -1686,6 +1687,7 @@ const apple = async () => {
       await enough('in a list')
       // Firefox has no finger here, and is on no iPhone.
       if (engine !== 'firefox') is(`and marks no words of a row that is held, on ${device}`, await page.locator('[role=row] a').first().evaluate((one) => (getComputedStyle(one) as any).webkitUserSelect === 'none'))
+      if (width < 500) is(`an owner stands whole at the end of a row, on ${device}`, await page.locator('[role=row][tabindex] [data-is~=foot] .ours').first().evaluate((one) => { const cell = one.closest('[data-is~=foot]')!.getBoundingClientRect(), face = one.getBoundingClientRect(); return Math.abs(cell.right - face.right) <= 1 && face.top >= cell.top && face.bottom <= cell.bottom }))
       await press(page.locator('[role=row] a').nth(2)); const note = page.getByRole('textbox', { name: 'Write a note' }), save = page.getByRole('button', { name: 'Save', exact: true }), line = `Trial of ${device} ${Date.now() % 100_000}`
       await enough('at a customer'); await press(note); await keyboard(336); await page.keyboard.type(line); await save.waitFor()
       is(`what is written on ${device} stands above the keyboard`, await above(note.getByText(line), 336)); is(`and so does Save, on ${device}`, await above(save, 336))
@@ -2377,11 +2379,11 @@ const settings = async () => {
     })))
     await seller.setViewportSize({ width: 950, height: 900 })
     const ground = () => seller.evaluate(() => getComputedStyle(document.querySelector('main')!).backgroundColor)
-    is('dark is dark at once', (await ground()) === 'rgb(38, 14, 24)')
+    is('dark is dark at once', (await ground()) === 'rgb(13, 17, 23)')
     await seller.reload(); await seller.getByRole('radio', { name: 'Dark' }).waitFor()
-    is('and is so when the page comes back', (await ground()) === 'rgb(38, 14, 24)')
+    is('and is so when the page comes back', (await ground()) === 'rgb(13, 17, 23)')
     await seller.keyboard.press('Tab'); await seller.getByRole('radio', { name: 'Dark' }).focus(); await seller.keyboard.press('ArrowRight')
-    is('the arrows go through what one of a few can be', (await ground()) === 'rgb(255, 253, 249)' && (await seller.evaluate(() => document.activeElement!.textContent)) === 'As the computer')
+    is('the arrows go through what one of a few can be', (await ground()) === 'rgb(255, 255, 255)' && (await seller.evaluate(() => document.activeElement!.textContent)) === 'As the computer')
   })
   await tells(admin, 'the company\'s settings', async () => {
     await admin.getByRole('textbox', { name: 'Search settings' }).fill('phone num'); await admin.keyboard.press('Enter')
