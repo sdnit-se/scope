@@ -61,12 +61,19 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     b.field("blocked_by", "Mailings blocked by", .Link, to: "member", program: true)
     b.index("company", "blocked_at", "companies that have stopped mailings", only: "blocked_at IS NOT NULL")
     b.view("blocked_company", BLOCKED_COMPANY, "Each company that gets no mailings, and which company stopped them.")
+    b.rule("mailings-blocked-since", ["person", "company"], ["blocked_at"], { lines =>
+        for line in lines {
+            if line.value("blocked_at") > scope.Records.now() {
+                fail scope.Refusal.on("blocked_at", "A mailing block starts at once. Choose a time that has passed.")
+            }
+        }
+    }, checks: true)?
     b.rule("who-stopped-mailings", ["company"], ["blocked_at"], company_block)?
 
     b.more("person")
     b.field("blocked_at_company", "Mailings blocked at", .Link, to: "company", formula:
         "CASE WHEN t.company IN (SELECT id FROM blocked_company) THEN (SELECT stopped FROM blocked_company WHERE id = t.company) END",
-        reads: "company company.parent company.blocked_at")
+        reads: "company company.parent company.blocked_at company.trashed_at")
     b.field("not_measured", "Declined email tracking", .Flag)
     b.field("address", "What the address has said", .Link, to: "address", formula: ITS_ADDRESS,
         reads: "email address.*")
@@ -275,8 +282,8 @@ priv fn record_consent(ask: RecordConsent) -> scope.Nothing
 /// Start only at companies with a block. A block lower down takes over there and UNION ends a circular chain.
 priv const BLOCKED_COMPANY: str = """
     WITH RECURSIVE down(id, stopped) AS (
-        SELECT id, id FROM company_all WHERE blocked_at IS NOT NULL
-        UNION SELECT c.id, down.stopped FROM down JOIN company_all c ON c.parent = down.id WHERE c.blocked_at IS NULL
+        SELECT id, id FROM company WHERE blocked_at IS NOT NULL
+        UNION SELECT c.id, down.stopped FROM down JOIN company c ON c.parent = down.id WHERE c.blocked_at IS NULL
     ) SELECT id, stopped FROM down
     """
 
@@ -285,11 +292,30 @@ priv fn company_block(lines: Vec<scope.Done>) needs { scope.Records } fails { sc
     for line in lines {
         if line.rule.is_some() || !line.touched("blocked_at") || line.touched("blocked_by") { continue }
         let stopped = !line.value("blocked_at").is_empty()
-        if !stopped && !line.is_new() { why_again(line)? }
+        if !stopped && !line.is_new() && line.value("blocked_why").trim().is_empty() && !reason_since(line)? {
+            let no = scope.Refusal.on("blocked_why", "Write why in “Mailings: reason” first, then clear “Mailings blocked”.")
+            fail scope.Refusal { record: .Some(line.record), ..no }
+        }
         let who: Option<scope.Id> = if stopped { scope.Records.by().member } else { .None }
         changes.push(scope.Change.to("company", line.record, [scope.to("blocked_by", who)]))
     }
     let _ = scope.Records.put(changes)?
+}
+
+@derive(std.Json, scope.Row)
+priv struct WrittenReason { reason: Option<str> }
+
+/// The table saves one field at a time. A reason saved with the block explains the block itself.
+priv fn reason_since(line: scope.Done) -> bool needs { scope.Records } fails { scope.Refusal } {
+    if line.touched("blocked_why") { return false }
+    let previous: Vec<WrittenReason> = scope.known_unseen("Only whether the last edit was a reason for lifting this block.", sql"""
+        SELECT CASE WHEN json_type(h.was, '$$.blocked_at') IS NULL THEN c.blocked_why END AS reason
+        FROM change h JOIN company c ON c.id = h.record
+        WHERE h.record = ${line.record} AND h.id < ${line.n}
+          AND (json_type(h.was, '$$.blocked_at') IS NOT NULL OR json_type(h.was, '$$.blocked_why') IS NOT NULL)
+        ORDER BY h.id DESC LIMIT 1
+        """)?
+    !previous.is_empty() && previous[0].reason is .Some(text) && !text.trim().is_empty()
 }
 
 priv fn why_again(one: scope.Done) fails { scope.Refusal } {
