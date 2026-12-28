@@ -472,6 +472,14 @@ test "a press meets the name that a label has in Gmail by now, and the next one 
             let _ = tried(box.sven, "sort.mail", put_under("a4", "kunder", "Boss-Urgent"))?
             let _ = worked_off()?
             assert held_as("a4")? == "renamed" && Db.ask(sql"SELECT name FROM label WHERE key = 'kunder'")? == "Boss-Urgent"
+            // Nor do two of one mail get the same.
+            let _ = as_scope([Change.to("label", label_called(box.sven, "moten")?, [to("gmail", "Label_78"), to("called", "moten")])])?
+            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Work/Updates","type":"user"},{"id":"Label_78","name":"Home/Updates","type":"user"}]}"#)
+            in_gmail("a5")
+            let shown = scope.sorting.Shown { labels: ["kunder", "moten"], leaves: false, names: ["Boss-Urgent", "moten"] }
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a5", labels: .Some(["kunder", "moten"]), shown: .Some(shown) }] })?
+            let _ = worked_off()?
+            assert held_as("a5")? == "renamed" && stands()?.ends_with("a5 kept") && Db.ask(sql"SELECT count(*) FROM label WHERE name = 'Updates'")? == "1"
         }
     }
 }
