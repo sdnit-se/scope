@@ -1659,6 +1659,7 @@ const firsts = async () => {
     }
     const fits = () => page.evaluate(() => { const list = document.querySelector('[role=grid]')!; return list.scrollWidth <= list.clientWidth })
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); is('the deals fit on an unfolded phone', await fits())
+    is('only the right-aligned figures have digits of equal width', await page.locator('[role=gridcell][data-is~=end]').first().evaluate((cell) => getComputedStyle(cell).fontVariantNumeric === 'tabular-nums' && getComputedStyle(cell.parentElement!).fontVariantNumeric === 'normal'))
     await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); is('and the customers', await fits())
     await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
     is('beside a customer no column is cut', await fits())
@@ -1780,6 +1781,7 @@ const rooms = async () => {
               right = end
             }
             for (const one of head.querySelectorAll<HTMLElement>('nav span')) if (one.scrollWidth > one.clientWidth + 1) out.push(`${one.textContent} is cut`)
+            for (const word of document.querySelectorAll<HTMLElement>('[role=columnheader] button span')) if (word.scrollWidth > word.clientWidth + 1) out.push(`${word.textContent} is cut`)
             const field = head.querySelector('input')!; if (!field.closest('[data-is~=alone]') && field.clientWidth < 56) out.push(`the filter has ${field.clientWidth}`)
             return out
           })
