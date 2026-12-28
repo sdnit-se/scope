@@ -55,7 +55,7 @@ fn Writes.panel(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
             if s.coming.any({ one => one.id == on }) { part.waits(mut v) }
             for group in letter.words_dials(f.part, l) { s.group(mut v, group, on, f.part) }
             for group in letter.look_dials(f.part, l) { if group.all[0].how is .Cut && s.expects(on) { continue }; s.group(mut v, group, on, if f.part.sort() == "image" { f.part.with("cutting", std.json.encode(s.cut_of(on, f.part))) } else { f.part }) }
-            if !letter.strays(f.part).is_empty() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Look like the rest of the letter", presses(.Unset, on), kind: .Bare, sign: .Reply) } }
+            if !letter.strays(f.part).is_empty() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Look like the rest of the letter", presses(.Unset, on), kind: .Bare, sign: .Undo) } }
             if f.part.sort() is "logo" | "footer" | "social" { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Change it in the brand", web.go("/designs?show=brand"), kind: .Bare, sign: .Settings) } }
         } else if l.section(on) is .Some(one) {
             if l.is_fixed(on) { s.elsewhere(mut v); return }
@@ -103,7 +103,7 @@ fn done_with(l: letter.Letter, on: str) -> Vec<part.Item> {
     if l.body.find_index({ one => one.id == on }) is .Some(i) {
         if i > 0 { out.push(part.Item { words: t"Up", sign: .Up, act: puts(on, "over ${l.body[i - 1].id}") }) }
         if i + 1 < l.body.len() { out.push(part.Item { words: t"Down", sign: .Down, act: puts(on, "over ${if i + 2 < l.body.len() { l.body[i + 2].id.clone() } else { "" }}") }) }
-        out.push(part.Item { words: t"The same once more", sign: .Files, key: "Ctrl D", act: presses(.Double, on) })
+        out.push(part.Item { words: t"The same once more", sign: .Copy, key: "Ctrl D", act: presses(.Double, on) })
         out.push(part.Item { words: t"Keep it for other letters", sign: .Favorite, act: presses(.Keep, on) })
     } else if l.find(on) is .Some(f) && l.moves(on) {
         let (c, home) = (f.section.cols[f.column].clone(), f.section.id.clone())
@@ -113,9 +113,9 @@ fn done_with(l: letter.Letter, on: str) -> Vec<part.Item> {
         if f.column + 1 < f.section.cols.len() { out.push(part.Item { words: t"To the column after it", sign: .Right, act: puts(on, "in ${f.section.cols[f.column + 1].id} ") }) }
         if f.section.cols.len() < letter.MOST_COLUMNS && c.parts.len() > 1 { out.push(part.Item { words: t"To a column of its own", sign: .Columns, act: puts(on, "beside $home ${f.column + 1}") }) }
         if l.is_body(home) && (f.section.cols.len() > 1 || c.parts.len() > 1) { out.push(part.Item { words: t"To a section of its own", sign: .Board, act: puts(on, "over $home") }) }
-        out.push(part.Item { words: t"The same once more", sign: .Files, key: "Ctrl D", act: presses(.Double, on) })
+        out.push(part.Item { words: t"The same once more", sign: .Copy, key: "Ctrl D", act: presses(.Double, on) })
     } else if !(l.is_design && l.is_header(on)) { return out }
-    out.push(part.Item { words: t"Take it away", sign: .Trash, key: "Del", bad: true, apart: true, act: presses(.Remove, on) })
+    out.push(part.Item { words: t"Remove it", sign: .Trash, key: "Del", bad: true, apart: true, act: presses(.Remove, on) })
     out
 }
 
@@ -149,7 +149,7 @@ fn Writes.of_all(s: Writes, mut v: web.View, l: letter.Letter) {
         if kept is .Some(all) && !all.rows.is_empty() { v.el("h4", PROSE_NAME, []) { v => v.say(t"Kept sections") }; for one in all.rows { v.el("div", part.TOLD, [.Key("${one.id}")]) { v =>
             part.button(mut v, t"${part.text_in(one, "name")}", said(.Bring { name: "", content: one.field("content") }), kind: .Bare, sign: .Favorite)
             v.leaf("div", part.GAP, [])
-            part.button(mut v, t"Forget ${part.text_in(one, "name")}", web.does(part.Do.Trash { kind: "section", ids: ["${one.id}"] }), kind: .Bare, sign: .Close, alone: true)
+            part.button(mut v, t"Remove ${part.text_in(one, "name")}", web.does(part.Do.Trash { kind: "section", ids: ["${one.id}"] }), kind: .Bare, sign: .Close, alone: true)
         } } }
     }
     if l.is_design {

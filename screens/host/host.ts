@@ -159,14 +159,16 @@ const away = (node: Node) => {
   if (node.contains(document.activeElement)) { const to = (node as Element).previousElementSibling ?? node.parentElement; (to as HTMLElement | null)?.focus?.({ preventScroll: true }) }
   forget(node); (node as ChildNode).remove()
 }
-const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
+const forget = (node: Node) => { if (node instanceof HTMLElement && node.popover) grows.unobserve(node); nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
 
 /** What comes into one that is open may make it larger than the room that it was given. */
 const grows = new ResizeObserver((all) => { for (const { target } of all) {
   const it = target as HTMLElement, { height, right, bottom } = it.getBoundingClientRect()
   // From the edge it has all of the window to be as wide as it wants.
   if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
-  if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
+  // One that stands over what opened it grows upwards, so that it never comes to lie on that.
+  if (it.dataset.over) it.style.top = `${Math.max(4, Math.min(Number(it.dataset.over), innerHeight - 4) - height)}px`
+  else if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
 } })
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
@@ -179,6 +181,8 @@ const shows = (it: HTMLElement) => {
   if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > innerHeight / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
   const under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
+  // Held from the top either way, since the window becomes lower when the keyboard of a phone comes up.
+  it.dataset.over = under ? '' : `${by.top - 4}`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
   grows.observe(it)
 }
@@ -337,7 +341,11 @@ const errand = (one: Errand) => {
     it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
   } else if (one.do === 'Ping') line?.send('ping')
   else if (one.do === 'Hang') line?.close()
-  else if (one.do === 'Go') history[one.push ? 'pushState' : 'replaceState'](null, '', mount + one.to)
+  else if (one.do === 'Go') {
+    // A file that was opened from the page closes back onto it, or each one would leave one more step to go back.
+    if (!one.push && location.pathname.startsWith(mount + '/files/') && history.state?.from === one.to) history.back()
+    else history[one.push ? 'pushState' : 'replaceState'](one.push ? { from: here() } : history.state, '', mount + one.to)
+  }
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Insert') {
     // Let the browser own the selection and undo. Input is heard once the patch has finished.
