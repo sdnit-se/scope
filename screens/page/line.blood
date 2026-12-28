@@ -290,7 +290,8 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>, address: str) -> Section
     if !meant.trim().is_empty() {
         all.push(("/trash", t"Trash", .Trash))
         for one in part.KINDS_BEFORE { if !sides.any({ it => it.0 == one.to }) { if v.kind(one.kind) is .Some(k) { all.push((one.to.clone(), web.Words { key: k.words.clone() }, part.sign_of(one.kind))) } } }
-        for one in old { if one.now is .Goes(to) { if is_open_to(v, to) { all.push((to.clone(), one.was.clone(), if to.starts_with("/settings") { .Settings } else { .Link })) } } }
+        // was_called gives these places their old names. A name alone never adds a place.
+        all.append_move(part.settings_before(v, old))
     }
     let jumps = part.jumps(v)
     for i in 0..all.len() {
@@ -311,12 +312,6 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>, address: str) -> Section
     if !meant.trim().is_empty() && !address.is_empty() { if fits_it(v, t"Copy link to this page", meant, was) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Copy link to this page", sign: .Link, act: web.copies_place(address).and(web.tells("The link is copied.")) } }) } }
     if fits_it(v, t"Keys", meant, []) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
     out
-}
-/// Whether a setting, or the list of a kind, is there for whoever sits here.
-fn is_open_to(v: web.View, to: str) -> bool {
-    let path = to.split("?")[0].clone()
-    for group in part.settings() { for one in group.all { if one.to == path { return part.may(v, one.needs) } } }
-    !(path is "/news" | "/form" | "/list") || v.kind(path[1..].clone()).is_some()
 }
 /// A command that there was and that has nothing here yet says so by its name, so that nobody is left to guess.
 fn not_yet(v: web.View, words: str, old: Vec<part.Before>) -> Section {
