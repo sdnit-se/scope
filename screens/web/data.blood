@@ -826,20 +826,41 @@ pub fn parts_of_name(name: str) -> (str, str) {
     if (try words.split_once(" ")).ok() is .Some(two) { return (two.before.clone(), two.after.clone()) }
     (words, "")
 }
+/// `Kim Lind 070-123 45 67 kim@example.test`, as somebody types it or takes it from below a letter: the name, the phone number and the address.
+pub fn somebody(words: str) -> (str, str, str) {
+    let all = words.replace(",", " ").replace(";", " ").replace("<", " ").replace(">", " ").split_whitespace()
+    let email = all.find({ one => one.contains("@") && one.contains(".") }) ?? ""
+    let number = std.text.join([one.clone() for one in all if in_number(one) == one.len()], " ")
+    // A few numbers are part of what somebody is called, and stay where they were written.
+    let has_phone = in_number(number, true) >= 6
+    if email.is_empty() && !has_phone { return (words.trim().clone(), "", "") }
+    (std.text.join([one.clone() for one in all if one != email && !(has_phone && in_number(one) == one.len())], " "), if has_phone { number } else { "" }, email.replace("mailto:", ""))
+}
+/// How many of its letters can stand in a phone number, or are digits.
+fn in_number(text: str, digits: bool = false) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() { let b = text.byte(i); if b >= '0' && b <= '9' || !digits && b is '+' | '-' | '(' | ')' | '/' | '.' { n += 1 } }
+    n
+}
+/// What it is called, without what else somebody has typed with the name.
+pub fn called_in(kind: str, words: str) -> str { if kind == "person" { let (name, _, _) = somebody(words); if name.is_empty() { words.trim().clone() } else { name } } else { words.trim().clone() } }
 /// What a new record of a kind is called. The name of a person is made of two.
 pub fn named(kind: str, label: str, name: str) -> Vec<Put> {
-    let bare = name.trim().clone()
+    let bare = called_in(kind, name)
     if kind != "person" { return [put(label, bare)] }
+    let (_, phone, email) = somebody(name)
     let (given, family) = parts_of_name(bare)
     let out: Vec<Put> = [shows_as("name", bare), put("given", given)]
     if !family.is_empty() { out.push(put("family", family)) }
+    if !phone.is_empty() { out.push(put("phone", phone)) }
+    if !email.is_empty() { out.push(put("email", email)) }
     out
 }
 /// A new record of the kind `to`, and a field of another that leads to it, in one call.
 pub fn Data.makes(mut d: Data, kind: str, id: str, field: str, from: str, to: str, name: str) {
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
     let (new, label) = (d.fresh(), if d.kind(to) is .Some(k) { k.label.clone() } else { "name" })
-    d.change([make(to, new, named(to, label, name)), set(kind, at, [Put { from: .Some(was_seen(from)), ..put_link(field, Link { id: new, name: .Some(name.trim().clone()), kind: .Some(to.clone()) }) }])], t"${name.trim()} added.")
+    d.change([make(to, new, named(to, label, name)), set(kind, at, [Put { from: .Some(was_seen(from)), ..put_link(field, Link { id: new, name: .Some(called_in(to, name)), kind: .Some(to.clone()) }) }])], t"${called_in(to, name)} added.")
 }
 
 /// A file in an archive: a text, or what lies at an address of the server.
