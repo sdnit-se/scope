@@ -66,6 +66,18 @@ fn much(more: str = "?full=yes&view=all") -> web.Trial {
 }
 fn nothing_told() -> str { "{\"entries\":[],\"more\":null,\"rests\":[]}" }
 
+test "with a finger somebody's line opens where it stands, with how one reaches them, and for a pointer it leads there" {
+    let p = much()
+    let leads = { p: web.Trial => p.app.drawn.attrs.any({ one => one.name == "href" && one.value.starts_with("/people/$P1") }) }
+    assert leads(p) && p.has_attr("aria-label", "Call Nora Nykund")
+    p.app.v.touch = true
+    p.goes("/customers/$A?full=yes")
+    p.goes("/customers/$B?full=yes&view=all")
+    p.settles()
+    p.unfolds("Nora Nykund")
+    assert p.has_attr("aria-label", "Call Nora Nykund") && p.has_attr("aria-label", "Write to Nora Nykund") && p.has_attr("aria-label", "Open")
+}
+
 test "a customer's owner is picked in one place" {
     let p = much()
     let places = [i for i in 0..p.app.drawn.nodes.len() if p.called(i.to_u32()) == "Account owner: Kim Lind" && (p.app.drawn.attr(i.to_u32(), "on") ?? "").contains("press")]
@@ -125,11 +137,12 @@ fn reached_by(phone: str, email: str) -> str { "[{\"id\":\"$P1\",\"name\":\"Nora
 test "a field that is empty stands behind the press, but not one that was emptied just now, nor those of a record that has nothing" {
     let (phone, email) = ("\"+46701234567\"", "\"nora@example.test\"")
     let p = a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by(phone, email))])
-    assert in_order(p, ["Details", "Phone", "All fields"]) && p.shows("E-mail")
+    // What reaches them has its sign for a name, and is said by it to whoever hears it.
+    assert in_order(p, ["Details", "nora@example.test", "All fields"]) && p.has_attr("aria-label", "Phone: 070-123 45 67") && !p.shows("E-mail")
     p.becomes("person", reached_by(phone, "null"))
     assert p.shows("E-mail")
     let late = a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by(phone, "null"))])
-    assert late.shows("Phone") && !late.shows("E-mail")
+    assert late.shows("070-123 45 67") && !late.shows("E-mail")
     late.press("All fields")
     assert late.shows("E-mail")
     assert a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by("null", "null"))]).shows("E-mail")
