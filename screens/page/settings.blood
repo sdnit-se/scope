@@ -5,15 +5,20 @@ namespace page
 pub struct SettingsAt {
     /// Which page of them, and what somebody has looked for on it.
     pub open: str = "", pub at: str = "",
+    /// How it went at Google, as the way back from there says it.
+    pub gmail: str = "",
 }
 @derive(std.Json)
 pub struct Settings {
     me: web.Asked<web.Record> = web.Asked.none(), filled: web.Asked<web.Record> = web.Asked.none(), colleagues: web.Asked<Colleague> = web.Asked.none(),
-    told: web.Asked<Told_> = web.Asked.none(), pauses: web.Asked<Pause_> = web.Asked.none(), ways: Ways_ = Ways_ {}, jobs: web.Learnt<scope.Jobs> = web.Learnt.none(), stands: web.Learnt<scope.production.Standing> = web.Learnt.none(),
+    told: web.Asked<Told_> = web.Asked.none(), pauses: web.Asked<Pause_> = web.Asked.none(), mine: Mine = Mine {}, ways: Ways_ = Ways_ {}, jobs: web.Learnt<scope.Jobs> = web.Learnt.none(), stands: web.Learnt<scope.production.Standing> = web.Learnt.none(),
 }
 @derive(std.Json, web.Row)
 pub struct Colleague { pub id: scope.Id, pub name: Option<str> }
-impl web.Page<SettingsAt, str> for Settings {
+/// Asked for more of what sorting has done.
+@derive(std.Json)
+pub enum SettingsSaid { Earlier, Undoes(str) }
+impl web.Page<SettingsAt, SettingsSaid> for Settings {
     fn asks(mut s: Self, at: SettingsAt, mut d: web.Data) {
         match at.open {
             "signing-in" => s.ways.asks(at, mut d),
@@ -22,6 +27,7 @@ impl web.Page<SettingsAt, str> for Settings {
                 d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["name", "words", "type", "value", "secret"]), order: .Some(["name"]), limit: .Some(200) })
                 d.find(mut s.colleagues, scope.Find { kind: "member", order: .Some(["name"]), limit: .Some(200) })
             },
+            "mail" | "mail-sorting" | "app-preferences" | "sorted" => s.mine.asks(at, mut d),
             "health" => {
                 d.find(mut s.told, scope.Find { kind: "wrong", order: .Some(["-made_at"]), limit: .Some(50), fits: .Some(empty_field("looked_at", true)) })
                 d.find(mut s.pauses, scope.Find { kind: "pause", order: .Some(["starts_at"]), limit: .Some(1), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: d.moment()[..10].clone() }) }) })
@@ -33,7 +39,7 @@ impl web.Page<SettingsAt, str> for Settings {
             _ => { if d.member is .Some(me) { d.find(mut s.me, scope.Find { kind: "member", limit: .Some(1), fits: .Some(web.is("id", me)) }) } },
         }
     }
-    fn on(mut _s: Self, mut _at: SettingsAt, _what: str, mut _d: web.Data) {}
+    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d) } }
     fn view(s: Self, at: SettingsAt, mut v: web.View) {
         if v.narrow && at.open.is_empty() { part.settings_places(mut v, "", true); return }
         match at.open {
@@ -44,6 +50,9 @@ impl web.Page<SettingsAt, str> for Settings {
             "signing-in" => set_ways(mut v, s.ways, at),
             "entry" => set_entry(mut v, s, at),
             "wrong" => set_wrong(mut v),
+            // Google brings people back to where the older screens have this.
+            "mail" | "mail-sorting" | "app-preferences" => set_mail(mut v, s.mine, at),
+            "sorted" => set_sorted(mut v, s.mine),
             _ => set_you(mut v, s, at),
         }
     }
