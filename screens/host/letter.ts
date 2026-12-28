@@ -45,7 +45,8 @@ const shows = (frame: HTMLIFrameElement) => {
   const next = new DOMParser().parseFromString(html, 'text/html').documentElement
   for (const one of next.querySelectorAll('img')) one.decoding = 'sync'
   page.documentElement.replaceWith(page.adoptNode(next))
-  sizes ??= new ResizeObserver(() => lays())
+  // In the next frame, since this changes sizes itself.
+  sizes ??= new ResizeObserver(() => requestAnimationFrame(() => lays()))
   sizes.disconnect()
   for (const one of letters.keys()) { if (one.contentDocument?.body) sizes.observe(one.contentDocument.body); if (one.isConnected) sizes.observe(shell(one)) }
   lays()
