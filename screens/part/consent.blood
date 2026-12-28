@@ -67,7 +67,13 @@ fn stands_in_way(mut v: web.View, of: Sign, body: (mut web.View) -> ()) { v.el("
 
 /// The last that was said about something, which can be on its way still: yes or no, and the day.
 fn said_last(v: web.View, person: scope.Id, about: str, holds: Option<str>, told: Vec<Consent_>) -> (str, Option<std.time.Date>) {
-    if v.held_as("consent $person $about") is .Some(now) { let two = now.split(" "); return (two[0].clone(), if web.moment(two[1]) is .Some(when) { .Some(v.tongue.clock(when).0) } else { .None }) }
+    // What was said last holds, and not what was written down last.
+    let newest: i64 = 0
+    for one in told { if one.about == .Some(about.clone()) && web.moment(web.or_empty(one.happened)) is .Some(when) { newest = std.num.max(newest, when.ms) } }
+    if v.held_as("consent $person $about") is .Some(now) {
+        let two = now.split(" ")
+        if web.moment(two[1]) is .Some(when) && when.ms >= newest { return (two[0].clone(), .Some(v.tongue.clock(when).0)) }
+    }
     let last = web.or_empty(holds)
     if last.is_empty() { return ("", .None) }
     for one in told { if one.about == .Some(about.clone()) && one.said == .Some(last.clone()) { return (last, if web.moment(web.or_empty(one.happened)) is .Some(when) { .Some(v.tongue.clock(when).0) } else { .None }) } }

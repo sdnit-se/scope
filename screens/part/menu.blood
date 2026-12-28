@@ -104,7 +104,16 @@ fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
         // Whoever shuts it finds the words there again, and the day that they are for, unless it has passed.
         let (day, kept) = (v.own("on", ""), v.kept("form plan day $id", ""))
         let what = begun(mut v, "plan $id", v.tongue.says(likely))
-        let now = if !day.now.is_empty() || what.written().trim().is_empty() { day.now.clone() } else if web.day(kept.now) is .Some(was) && iso(was) < iso(v.tongue.today()) { AGAIN.clone() } else { kept.now.clone() }
+        // Asked once as it opens, or the form would change under whoever empties it and writes something else.
+        let opened = v.own("opened", false)
+        if !opened.now {
+            v.becomes(opened, true)
+            if day.now.is_empty() && !kept.now.is_empty() && !what.written().trim().is_empty() {
+                day.now = if web.day(kept.now) is .Some(was) && iso(was) < iso(v.tongue.today()) { AGAIN.clone() } else { kept.now.clone() }
+                v.becomes(day, day.now.clone())
+            }
+        }
+        let now = day.now.clone()
         let it = Planning { on: id.clone(), whole: now == AGAIN, asked: v.own("asked", false), day, kept, words: what }
         let what = it.words.clone()
         let .Some(picked) = web.day(now) else {
