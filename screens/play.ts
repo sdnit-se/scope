@@ -3,7 +3,7 @@
 import { by_hand } from '../stand/day/scope.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, readFileSync } from 'node:fs'
-import { at, colleague, crowd, ends_by, engine, pictures, starts, wrote, type How, type Page } from './stage.ts'
+import { at, colleague, crowd, ends_by, engine, pictures, starts, wrote, type How, type Locator, type Page } from './stage.ts'
 
 const bad: string[] = []
 // A part can have two colleagues looking at different pages. Keep their evidence together, also when a wait to open one of them fails.
