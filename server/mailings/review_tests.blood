@@ -266,3 +266,28 @@ test "giving up the next try of a mailing leaves nobody in doubt, since those su
         }
     }
 }
+
+test "a letter in doubt whose receiver is blocked meanwhile does not go again and is not said to be held" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            amazon_may_call()?
+            let by = olga()?
+            let (list, people) = listed_people(by, ["bo@acme.example"])?
+            let mailing = uuid(pressed(by, mail_to(by, list, "business")?))?
+            assert !cut_off(3)? && nothing_in_hand()? && went_to()? == "bo"
+            let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE record = $mailing")?)?
+            assert refusal(by, "job.again", TryAgain { job, once_more: true }) == "done" && all_done()? == 0
+            wrote(by, [Change.to("person", people[0], [to("blocked_at", "2026-12-01T10:00:00Z")])])?
+            due_now()?
+            let _ = all_done()?
+            let counts = "gone leaving unsure unsent"
+            assert went_to()? == "bo" && fields_of(by, "mailing", mailing, counts)? == "0 0 1 0"
+            assert copies("$mailing")? == "bo:waits" && fields_of(by, "mailing", mailing, "state")? == "unsure"
+            // It had arrived, and the mail server says so in the end.
+            let arrived = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"smtpResponse\":\"250 ok\"}"
+            assert amazon_tells("m1", event_of(letter_to_name("bo")?, "Delivery", arrived, "bo@acme.example"))? == 200
+            assert fields_of(by, "mailing", mailing, counts)? == "1 0 0 0" && copies("$mailing")? == "bo:sent"
+        }
+    }
+}
