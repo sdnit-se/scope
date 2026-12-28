@@ -1,0 +1,90 @@
+namespace page
+
+fn alike_trial(address: str = "/doubles/company") -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Doubles, DoublesAt, DoublesSaid>("doubles"), web.page<Customers, ListAt, ListSaid>("customers")] }
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"change\",\"trash\",\"merge\"],\"fields\":[${field("name", "Name", "text")},${field("city", "City", "text")}]},{\"name\":\"unlike\",\"words\":\"Pairs\",\"label\":\"id\",\"may\":[\"see\",\"make\",\"trash\"],\"fields\":[]}]"
+    let pairs = "{\"pairs\":[{\"one\":\"$A\",\"other\":\"$B\",\"names\":[\"Öberg Data\",\"Stenvik Energi\"],\"why\":[\"name\"]}],\"rests\":[\"company\",\"unlike\"]}"
+    web.trial(site, address, [("company", companies())], kinds: kinds, says: [("alike", pairs)])
+}
+
+fn compared(mut p: web.Trial, call: str, stays: str) {
+    let both = "[{\"id\":\"$A\",\"name\":\"Öberg Data\",\"city\":\"Lund\"},{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"city\":\"Umeå\"}]"
+    let city = if stays == A { "Lund" } else { "Umeå" }
+    p.happens(web.Happened { what: "came", text: call.clone(), status: 200 }, "{\"answers\":[{\"rows\":$both},{},{\"rows\":[{\"id\":\"$stays\",\"name\":\"Stays here\",\"city\":\"$city\"}]}],\"seen\":\"checked\"}")
+}
+
+test "a suggested pair needs a new look when the keeper changes, and writes from just that look" {
+    let p = alike_trial()
+    assert p.shows("Stenvik Energi") && p.shows("Öberg Data")
+    p.press("Compare")
+    let preview = p.app.d.flights[0].id.clone()
+    compared(mut p, preview, A)
+    assert p.shows("Not carried over") && p.shows("City · Umeå")
+    p.press("Keep this one")
+    let changed = p.app.d.flights[0].clone()
+    assert changed.preview && changed.id != preview && changed.steps.contains("\"into\":\"$B\"")
+    compared(mut p, changed.id, B)
+    assert p.shows("City · Lund") && !p.shows("City · Umeå")
+    assert p.shows("After the merge") && p.shows("Umeå")
+    p.press("Merge")
+    let call = p.app.d.flights[0].clone()
+    assert !call.preview && call.id == changed.id && call.steps == changed.steps && call.expect == "checked"
+    p.happens(web.Happened { what: "came", text: changed.id.clone(), status: 200 }, "{\"answers\":[{},{}]}")
+    assert p.app.address.contains("/customers/$B") && p.app.d.latest() == .Some(call.id.clone())
+}
+test "a rejected pair is remembered by an undoable record" {
+    let p = alike_trial()
+    p.press("Not the same")
+    p.settles()
+    assert p.sent.any({ body => body.contains("\"unlike\"") && body.contains(A) && body.contains(B) })
+    assert p.app.d.latest().is_some()
+}
+test "merge is offered only for two to nine picked records with the merge grant" {
+    let k = scope.Kind { name: "company", words: "Companies", label: "name", may: ["see", "change", "trash", "merge"], fields: [] }
+    let picked = part.On { r: web.Record { id: A, raw: "{}" }, opens: "", ids: [A, B] }
+    assert part.can_one("merge", k, picked).is_some()
+    picked.ids = [A]
+    assert part.can_one("merge", k, picked).is_none()
+    picked.ids = [A, B, C, A, B, C, A, B, C, A]
+    assert part.can_one("merge", k, picked).is_none()
+    picked.ids = [A, B]
+    k.may = ["see", "change", "trash"]
+    assert part.can_one("merge", k, picked).is_none()
+}
+
+test "the list offers likely doubles under Files and compares the two picked companies directly" {
+    let list = alike_trial("/customers?view=all")
+    list.press("Files")
+    list.press("Find doubles")
+    list.settles()
+    assert list.address() == "/doubles/company" && list.shows("Compare")
+    let picked = alike_trial("/customers?view=all")
+    for id in [A, B] { picked.happens(web.Happened { what: "pick", node: picked.node_of("grid"), text: id.clone() }) }
+    assert picked.shows("Move to trash") && picked.shows("Merge")
+    picked.press("Merge")
+    assert picked.address().starts_with("/doubles/company?ids=") && picked.address().contains(A) && picked.address().contains(B)
+    assert picked.app.d.flights.any({ call => call.preview && call.steps.contains("\"merge\"") })
+}
+
+test "a refusal on a stale preview keeps the chosen record but needs a fresh comparison" {
+    let p = alike_trial()
+    p.press("Compare")
+    let first = p.app.d.flights[0].id.clone()
+    compared(mut p, first, A)
+    p.press("Keep this one")
+    let next = p.app.d.flights[0].id.clone()
+    compared(mut p, next, B)
+    p.press("Merge")
+    p.happens(web.Happened { what: "came", text: next.clone(), status: 409 }, r#"{"code":"moved","sentence":"Look again."}"#)
+    assert p.shows("Look again.") && p.shows("Try again") && p.app.d.latest().is_none()
+    p.press("Try again")
+    assert p.app.d.flights.any({ check => check.preview && check.id != next && check.steps.contains("\"into\":\"$B\"") })
+}
+
+test "a phone and an address kept among the others are not shown as lost" {
+    let result = web.Record { id: A, raw: r#"{"email":"a@example.test","more_emails":["b@example.test"],"phone":"+4640123456","more_phones":["+46701234567"]}"# }
+    let email = scope.Field.plain("email", "E-mail", .Email)
+    assert !left_out(email, "\"b@example.test\"", result) && left_out(email, "\"c@example.test\"", result)
+    assert !left_out(scope.Field.plain("phone", "Phone", .Phone), "\"+46701234567\"", result)
+    assert !left_out(scope.Field.plain("secret", "Secret", .Secret), "true", result)
+}
