@@ -62,7 +62,7 @@ pub struct Lay {
     pub mine: str = "",
 }
 pub struct Stand { pub head: u64, pub latest: str }
-pub struct Head { pub key: str, pub words: web.Words, pub why: Option<web.Words> = .None,
+pub struct Head { pub key: str, pub words: web.Words,
     /// The deed that is offered for all under it, by its name.
     pub deed: str = "",
 }
@@ -372,7 +372,7 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
     let (from, many): (std.time.Date, u64) = if calendar.is_some() { span_of(at, tab, clock_of(d).today(), d.likes.week_begins()) } else { (std.time.Date { year: 1970, month: std.time.Month(1), day: std.time.Day(1) }, 0) }
     if is_large && calendar is .Some(f) { tests.push(scope.Where { field: .Some(f.name.clone()), from: .Some(.Str { value: std.time.format_date(from) }), before: .Some(.Str { value: std.time.format_date(std.time.add_days(from, many.to_i64())) }) }) }
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
-    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(wanted), fits: all_of(tests), limit: .Some(MOST), trashed: tab.trashed, order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })
+    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(wanted), fits: all_of(tests), limit: .Some(MOST), faces: .Some(true), trashed: tab.trashed, order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })
     // Only what was asked for can be sorted by, found or added up.
     let known: Vec<scope.Field> = if kind is .Some(k) { [f.clone() for f in k.fields if fields.contains(f.name)] } else { [] }
     let by = named_in(known, sorted)
@@ -433,7 +433,8 @@ fn named_in(known: Vec<scope.Field>, name: str) -> Option<scope.Field> {
 /// What a row is sorted by in a field: numbers by how much, choices in their order, and all else by its letters.
 fn sorts_by(by: Option<scope.Field>, r: web.Record) -> str {
     let .Some(f) = by else { return "" }
-    let now = r.field(f.name)
+    let (now, begins) = (r.field(f.name), if f.name == "title" { begun(r) } else { "" })
+    if !begins.is_empty() { return begins }
     if now == "null" { return "" }
     match f.holds {
         .Number => return weighed(now),
@@ -452,8 +453,8 @@ fn weighed(number: str) -> str {
 }
 /// All that a row is found by: what one reads in it, and a number also as it is kept and without its spaces.
 fn found_by(known: Vec<scope.Field>, r: web.Record) -> str {
-    let out: str = ""
-    for f in known { if !(f.holds is .Date | .Time | .Flag) && !(f.name is "logo" | "picture") { let now = r.field(f.name); if now != "null" {
+    let (out, begins): (str, str) = ("", begun(r))
+    for f in known { if f.name == "title" && !begins.is_empty() { out.push("$begins ") } else if !(f.holds is .Date | .Time | .Flag) && !(f.name is "logo" | "picture") { let now = r.field(f.name); if now != "null" {
         let words = part.said(web.Tongue {}, f, now)
         out.push("$words ")
         // A choice is found by either of its names, since whoever reads Swedish has the other one before them.
@@ -468,6 +469,8 @@ fn List.needs_type(s: List, kind: str, field: str, ids: Vec<str>) -> bool {
     ids.any({ id => s.rows.at(id) is .Some(r) && part.needs_type(kind, field, r) })
 }
 
+/// One that somebody has just picked is the same as when the server says it, which leaves out of what kind it is.
+fn under_link(value: str, f: Option<scope.Field>) -> str { if f is .Some(it) && it.holds is .Link && (try std.json.decode<web.Link>(value)).ok() is .Some(to) { "{\"id\":\"${to.id}\",\"name\":${std.json.encode(to.name)}}" } else { value.clone() } }
 /// Puts the rows under their headings. It is worked out again only when something of that has become another.
 fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay: Lay, known: Vec<scope.Field>, d: web.Data, totals: Vec<scope.Field>, headed: bool, due: Option<part.Due>) {
     let clock = clock_of(d)
@@ -484,10 +487,11 @@ fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay:
     // Under which each stands, and what says in which order these come.
     let (keys, field): (Vec<(str, str)>, Option<scope.Field>) = ([], named_in(known, by))
     let days = field is .Some(f) && is_day(f)
-    for i in s.shown.rows { let r = s.rows.row(i); keys.push(if days && field is .Some(f) { let key = under_day(r.field(by), f, per, clock); (if key == "null" { "" } else { key.clone() }, key) } else if own { let n = if lay.stands.get_view(r.id) is .Some(one) { one.head } else { lay.heads.len() }; ("${100 + n}", if n < lay.heads.len() { lay.heads[n].key.clone() } else { "" }) } else { (sorts_by(field, r), r.field(by)) }) }
+    for i in s.shown.rows { let r = s.rows.row(i); keys.push(if days && field is .Some(f) { let key = under_day(r.field(by), f, per, clock); (if key == "null" { "" } else { key.clone() }, key) } else if own { let n = if lay.stands.get_view(r.id) is .Some(one) { one.head } else { lay.heads.len() }; ("${100 + n}", if n < lay.heads.len() { lay.heads[n].key.clone() } else { "" }) } else { (sorts_by(field, r), under_link(r.field(by), field)) }) }
     let places: Vec<u64> = [i for i in 0..keys.len()]
     // What has nothing there comes last.
-    places.sort_by { a, b => if keys[a].0.is_empty() != keys[b].0.is_empty() { keys[a].0.is_empty().cmp(keys[b].0.is_empty()) } else if keys[a].0 != keys[b].0 { if days && down { keys[b].0.cmp(keys[a].0) } else { keys[a].0.cmp(keys[b].0) } } else { a.cmp(b) } }
+    // Two of the same name are still two.
+    places.sort_by { a, b => if keys[a].0.is_empty() != keys[b].0.is_empty() { keys[a].0.is_empty().cmp(keys[b].0.is_empty()) } else if keys[a].0 != keys[b].0 { if days && down { keys[b].0.cmp(keys[a].0) } else { keys[a].0.cmp(keys[b].0) } } else { if keys[a].1 != keys[b].1 { keys[a].1.cmp(keys[b].1) } else { a.cmp(b) } } }
     s.order = [s.shown.rows[i] for i in places]
     for n in 0..places.len() {
         let key = keys[places[n]].1.clone()

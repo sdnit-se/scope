@@ -736,7 +736,7 @@ const values = async () => {
 const lists = async () => {
   const page = await opens('/customers'), row = (n: number) => page.locator('[role=row][tabindex]').nth(n), picked = async () => ((await page.locator('[role=toolbar]').allInnerTexts())[0] ?? '').split('\n')[0]
   await tells(page, 'the list by hand', async () => {
-    is('customers stand under headings that say why', /^Our turn\s*\d+\s*They wrote last/.test((await page.locator('[role=row] h2').first().locator('..').innerText()).replace(/\n/g, ' ')))
+    is('customers stand under headings, each with how many they are and no more', /^Our turn\s*\d+\s*$/.test((await page.locator('[role=row] h2').first().locator('..').innerText()).replace(/\n/g, ' ')))
     // By what they are, since another part of this writes to the first one at the same time, which moves it.
     const [second, third, fifth] = await Promise.all([1, 2, 4].map(async (n) => page.locator(`[role=row][data-key="${await row(n).getAttribute('data-key')}"]`)))
     // A browser that has no pointer, as this Firefox says of itself, has none of it in the row. There it stands in the menu.
@@ -2399,7 +2399,7 @@ const letter = async () => {
   const first = await order()
   await tells(page, 'words', async () => {
     await page.getByRole('button', { name: 'Heading: On site' }).click()
-    await page.getByRole('textbox', { name: 'Heading' }).fill('On site **soon**')
+    await page.getByRole('textbox', { name: 'Heading', exact: true }).click(); await page.keyboard.press('End'); await page.keyboard.type(' '); await page.keyboard.press('Control+b'); await page.keyboard.type('soon')
     is('what is typed stands in the letter', await until(async () => (await paper().locator('h1 b').innerText()) === 'soon'))
     await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
     await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); is('and is taken back', await until(async () => (await paper().locator('h1').innerText()) === 'On site'))
@@ -2448,9 +2448,25 @@ const letter = async () => {
     is('and is taken back', (await asks({ do: 'find', with: { kind: 'brand', fields: ['kit'], limit: 1 } }))[0].rows[0].kit.why === before)
     await page.goto(`${at}/designer/${own}`)
   })
+  await tells(page, 'a list and a name', async () => {
+    await page.getByRole('button', { name: 'Text: Within two hours.' }).click(); const text = page.getByRole('textbox', { name: 'Text', exact: true }); await text.click(); await page.keyboard.press('End'); await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: 'Bulleted list' }).click(); await page.keyboard.type('Ask for '); await page.getByRole('button', { name: 'Insert' }).click(); await page.getByRole('menuitem', { name: 'Who of us they know' }).click(); await page.keyboard.type(' first')
+    is('a point with somebody in it stands in the letter', await until(async () => /^Ask for \S.* first$/.test((await paper().locator('[data-id=body] li').innerText()).trim())))
+    const kept = async () => JSON.stringify((await has())[0].cols[0].parts.find((one: { id: string }) => one.id === 'body')!.text)
+    is('and is kept as the letter has it', await until(async () => (await kept()).includes('"list":true') && (await kept()).includes('"field":"ownerName"')))
+  })
+  // Half of the window is the keyboard's, as on a phone that makes the page lower for it.
+  const phone = await colleague(browser, { width: 390, touch: engine !== 'firefox' }), small = seen(await phone.newPage()); small.setDefaultTimeout(20_000); small.on('pageerror', (one) => failed(`error on a phone: ${one.message}`, part))
+  await small.goto(`${at}/designer/${own}`); await small.getByRole('button', { name: /^Text: Within/ }).click(); await small.getByRole('textbox', { name: 'Text', exact: true }).click(); await small.setViewportSize({ width: 390, height: 520 })
+  await small.keyboard.press('Control+End'); await small.keyboard.press('Enter'); await small.keyboard.type('The very last line')
+  const sees = () => small.evaluate(() => {
+    const frame = document.querySelector('iframe')!, line = [...frame.contentDocument!.querySelectorAll('li')].find((one) => one.textContent!.includes('The very last line'))!.getBoundingClientRect(), scale = frame.getBoundingClientRect().width / frame.offsetWidth, top = frame.getBoundingClientRect().top + line.top * scale
+    const field = document.activeElement!, caret = field.getBoundingClientRect(); return top >= 0 && top + line.height * scale <= document.querySelector('aside')!.getBoundingClientRect().top && field.getAttribute('role') === 'textbox' && caret.top < innerHeight
+  })
+  is('on a phone the line that is written is seen in the letter over the words', await until(sees)); await close(phone)
   // Without the small program that draws, the server does.
-  await page.route('**/*letter.wasm*', (route) => route.abort()); await page.reload(); await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.getByRole('textbox', { name: 'Heading' }).fill('Slower')
-  is('and a letter is written also when what draws it does not come', await until(async () => (await paper().locator('h1').innerText()) === 'Slower'))
+  await page.route('**/*letter.wasm*', (route) => route.abort()); await page.reload(); await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.getByRole('textbox', { name: 'Heading', exact: true }).click(); await page.keyboard.press('End'); await page.keyboard.type(' slower')
+  is('and a letter is written also when what draws it does not come', await until(async () => (await paper().locator('h1').innerText()) === 'On site slower'))
   await close(mine)
 }
 

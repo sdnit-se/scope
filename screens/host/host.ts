@@ -171,29 +171,9 @@ const away = (node: Node) => {
 const forget = (node: Node) => { if (node instanceof HTMLElement && node.popover) grows.unobserve(node); nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
 
 // An iPhone and an iPad, which says that it is a Mac.
-const apple = /iP(hone|ad)/.test(navigator.userAgent) || navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1, port = window.visualViewport
+const apple = /iP(hone|ad)/.test(navigator.userAgent) || navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1
 // An iPhone makes the whole page larger when somebody comes to a field with letters below 16 px, and leaves it so. The look has them larger by this.
 if (apple) document.documentElement.dataset.apple = ''
-const keyboard = () => apple && !!port && port.scale <= 1.01 && !!document.activeElement?.matches(writable)
-/** How much of the window one sees. The keyboard of an iPhone lies over the page, where others make the window lower. */
-const high = () => keyboard() ? Math.round(port!.height) : innerHeight
-let settling: ReturnType<typeof setTimeout> | undefined
-/** The page ends where the keyboard begins, so that what stands at its foot can be pressed. The browser has moved the page up under it by then, and it is moved back. */
-const settles = () => {
-  clearTimeout(settling)
-  settling = setTimeout(() => {
-    const its = document.documentElement.style, now = keyboard() ? `${high()}px` : ''
-    if (port!.scale <= 1.01) scrollTo(0, 0)
-    if (its.getPropertyValue('--high') === now) return
-    if (now) its.setProperty('--high', now); else its.removeProperty('--high')
-    dispatchEvent(new Event('resize'))
-    if (now) document.activeElement!.scrollIntoView({ block: 'nearest' })
-  }, 50)
-}
-if (apple && port) {
-  for (const one of ['resize', 'scroll']) port.addEventListener(one, settles)
-  for (const one of ['focusin', 'focusout']) addEventListener(one, settles)
-}
 /** What comes into one that is open may make it larger than the room that it was given. */
 const grows = new ResizeObserver((all) => { for (const { target } of all) {
   const it = target as HTMLElement, { height, right, bottom } = it.getBoundingClientRect()
@@ -774,9 +754,30 @@ export const ahead = (revision: string): number | undefined => window.requestIdl
 }, { timeout: 5_000 })
 /** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
-const size = () => `${wide()} ${Math.floor(high() / 50)}`
+/** How much of it one sees. The keyboard of an iPhone lies over the page and leaves it as high as it was, where others make it lower. Who has drawn the page larger sees less of it too, and is left alone. */
+const high = () => (zoomed() ? innerHeight : Math.round(visualViewport?.height ?? innerHeight))
+/** Whether the keyboard of a phone is up: somebody writes, and what one sees is much lower than it has been at this width. A small phone is low without one. */
+let tallest = [wide(), high()]
+const is_typed = () => {
+  if (tallest[0] !== wide()) tallest = [wide(), high()]
+  tallest[1] = Math.max(tallest[1]!, high())
+  return !!document.activeElement?.matches('input,textarea,[contenteditable]') && tallest[1]! - high() > 150
+}
+const size = () => `${wide()} ${Math.floor(high() / 50)} ${is_typed()}`
 let was_size = size()
-addEventListener('resize', () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high() }) } })
+const sized = () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high(), key: is_typed() ? 'typed' : '' }) } }
+addEventListener('resize', sized)
+/** The page ends where a keyboard begins that lies over it, so that what stands at its foot can be pressed. The browser has moved the page up under it by then, and it is moved back. */
+const settles = () => {
+  sized()
+  const its = document.documentElement.style, now = is_typed() && high() < innerHeight ? `${high()}px` : ''
+  if (now) scrollTo(0, 0)
+  if (its.getPropertyValue('--high') === now) return
+  if (now) its.setProperty('--high', now); else its.removeProperty('--high')
+  dispatchEvent(new Event('resize'))
+  if (now) document.activeElement!.scrollIntoView({ block: 'nearest' })
+}
+for (const one of ['resize', 'scroll']) visualViewport?.addEventListener(one, settles)
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
   if (!r.ok) throw Error(r.statusText)
