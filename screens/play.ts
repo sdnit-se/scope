@@ -860,6 +860,44 @@ const logged = async () => {
   await page.context().close()
 }
 
+/** An answer that a model has suggested, and what a day begins with, with answers that are only pretended. Nothing is sent. */
+const suggested = async () => {
+  const page = await opens('/today', { width: 952 }), id = crypto.randomUUID(), mailbox = { id: crypto.randomUUID(), name: 'Info' }, said_: string[] = []; let read = false
+  const thread = { id, mailbox, who: 'Kim Lund', address: 'kim@example.test', subject: 'Site visit', words: 'Could we meet?', state: 'needs_reply', latest: '2026-12-27T09:00:00Z' }, message = crypto.randomUUID()
+  const list = (kind: string, field: string) => ({ kind, where: { all: [{ field, empty: false }] } })
+  await page.route('**/do', async (route) => {
+    const { steps, id: call, preview } = route.request().postDataJSON() as { id: string; preview?: boolean; steps: { do: string; with: { kind?: string } }[] }, own = steps.find((one) => /^(prepare|prepared\.(read|wrong)|reply\.write)$/.test(one.do))
+    // What would be sent is looked at first, which sends nothing.
+    if (own?.do === 'reply.write' && preview) return route.fulfill({ json: { id: call, answers: [{ reply: crypto.randomUUID(), from: { name: 'Sara', address: 'sara@example.test' }, to: { name: 'Kim Lund', address: 'kim@example.test' }, also: [], answers_go_to: 'info@example.test', subject: 'Re: Site visit', text: (steps[0]!.with as { text?: string }).text, html: '', files: [] }], seen: 'reviewed', at: thread.latest } })
+    if (own) { said_.push(own.do); read ||= own.do === 'prepared.read'; return route.fulfill({ json: { id: call, answers: steps.map(() => ({ state: 'read' })), changes: [], later: [] } }) }
+    const answer = await route.fetch().catch(() => undefined), said = await answer?.json().catch(() => undefined); if (!answer) return
+    if (said?.answers) steps.forEach((one, i) => {
+      if (one.do === 'screens.sends') said.answers[i].sends = true
+      if (one.do === 'reply.senders') said.answers[i].senders = [{ name: 'Sara', address: 'sara@example.test', own: true }]
+      if (one.do === 'find' && one.with.kind === 'mailbox') said.answers[i].rows = [{ ...mailbox, address: 'info@example.test' }]
+      if (one.do === 'find' && one.with.kind === 'thread') said.answers[i].rows = [thread]
+      if (one.do === 'find' && one.with.kind === 'reply') said.answers[i].rows = []
+      if (one.do === 'find' && one.with.kind === 'message') said.answers[i].rows = [{ id: message, thread: { id }, at: thread.latest, direction: 'received', sender: 'kim@example.test', sender_name: 'Kim Lund', answer_to: 'kim@example.test', subject: thread.subject, automatic: false, body: 'Could we meet on Tuesday? We have two sites to show you.', others: [], left_out: [] }]
+      if (one.do === 'prepared') said.answers[i] = { state: one.with.kind === 'day' && read ? 'empty' : 'ready', revision: `r ${one.with.kind}`, flagged: false, rests: ['setting'], lines: [], draft: one.with.kind === 'thread' ? 'Hi Kim,\nTuesday at ten works for us.\nIs it the harbor or the office?' : '', ...(one.with.kind === 'day' && { facts: { since: '2026-12-27T15:40:00Z', changed: 4, waiting: 2, late: 1, lists: { changed: list('company', 'last_said'), waiting: list('thread', 'latest'), late: list('task', 'due') } } }) }
+    })
+    await route.fulfill({ status: answer.status(), json: said ?? {} }).catch(() => {})
+  })
+  await tells(page, 'the day', async () => {
+    await page.goto(at + '/today'); const day = page.getByRole('region', { name: 'Since you were here' }); await day.getByText('4 customers in touch').waitFor(); await reads(page, 'the day')
+    is('each number leads to a list', await day.getByRole('link').count() === 3 && (await day.getByRole('link', { name: '1 late' }).getAttribute('href'))!.includes('only='))
+    is('nothing of the day is wider than its place', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await day.getByRole('button', { name: 'Mark as read' }).tap(); await day.waitFor({ state: 'detached' }); await page.waitForTimeout(700); is('what was read is gone, and the server knows', await day.count() === 0 && said_.includes('prepared.read'))
+  })
+  await tells(page, 'a suggested answer', async () => {
+    await page.goto(at + '/today?tray=team'); await page.getByRole('button', { name: /^Kim Lund/ }).first().tap(); const there = page.getByRole('region', { name: 'Suggested answer' }), text = page.getByRole('textbox', { name: 'Write a reply' }); await there.getByText('Tuesday at ten').waitFor(); await reads(page, 'a suggested answer')
+    is('it lies below the place where one writes', (await there.boundingBox())!.y > (await text.boundingBox())!.y && (await text.inputValue()) === '')
+    const before = (await text.boundingBox())!.y; await text.fill('Hi'); await there.getByRole('button', { name: 'Show it' }).waitFor(); is('beside what is begun it is closed, and moves nothing', Math.abs((await text.boundingBox())!.y - before) <= 1 && !(await there.getByText('Tuesday at ten').count()))
+    await text.fill(''); await there.getByRole('button', { name: 'Use this' }).tap(); await there.waitFor({ state: 'detached' }); is('one press makes it theirs, and sends nothing', (await text.inputValue()).startsWith('Hi Kim') && !said_.includes('reply.write'))
+    is('the keyboard is where it is read', await text.evaluate((it) => it === document.activeElement)); await text.fill('')
+  })
+  await page.context().close()
+}
+
 /** What is to be done, by the keyboard alone: from one to the next, back by Undo, and there by one key from far down the history. */
 const steps = async () => {
   // A customer of its own, since others may play at the same time.
@@ -2488,7 +2526,7 @@ const named = Object.entries({
   liked,
   record,
   whole,
-  logged, short, steps,
+  logged, short, steps, suggested,
   values,
   halves,
   rooms,
