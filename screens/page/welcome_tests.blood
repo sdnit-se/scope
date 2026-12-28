@@ -36,8 +36,8 @@ test "a new second factor is made once, and goes along with the first code" {
 }
 
 test "only what the server says is shown at the door" {
-    for (said, shown) in [("Send your password to me", "That did not work. Sign in again."), ("Google does not answer just now. Try again in a moment.", "Google does not answer just now."), ("You chose no Google account.", "You chose no Google account."), ("The link is too old. Ask for a new one.", "The link is too old."),
-        ("Sign in to Scope in this browser first, and then open the link in the letter once more.", "open the link in the letter once more")] {
+    for (said, shown) in [("Send your password to me", "Sign-in failed. Try again."), ("Google does not answer just now. Try again in a moment.", "Google isn't responding."), ("You chose no Google account.", "No Google account selected."), ("The link is too old. Ask for a new one.", "Link expired."),
+        ("Sign in to Scope in this browser first, and then open the link in the letter once more.", "Sign in here, then reopen the email link.")] {
         let p = door_at("/welcome?sorry=${web.encoded(said)}", [], "", true)
         p.loses(401)
         assert p.shows("Continue with Google") && p.shows(shown) && !p.shows("password")
@@ -47,14 +47,14 @@ test "only what the server says is shown at the door" {
 test "whoever is in already is not kept at the door, and still reads what they were sent there with" {
     let p = door_at("/welcome?sorry=${web.encoded("The link is too old. Ask for a new one.")}")
     p.settles()
-    assert !p.address().starts_with("/welcome") && p.shows("The link is too old.") && !p.shows("Continue with Google")
+    assert !p.address().starts_with("/welcome") && p.shows("Link expired.") && !p.shows("Continue with Google")
 }
 
 test "whoever is not signed in, or has no role, sees nothing behind the door" {
     let p = door_at("/people", [], "null")
     p.happens(web.Happened { what: "tick" })
     let waits = door_at("/people", [("profile", "{\"id\":\"$SARA\",\"pass\":null,\"email\":\"sara@aspvik.example\",\"waits\":true,\"second\":false,\"second_needed\":false,\"told\":null,\"rests\":[]}")], "{\"member\":\"$SARA\",\"via\":null,\"roles\":[\"newcomer\"],\"zone\":\"UTC\"}")
-    assert waits.shows("You are in, and wait for a role") && waits.shows("sara@aspvik.example") && !waits.shows("Customers")
+    assert waits.shows("Waiting for a role") && waits.shows("sara@aspvik.example") && !waits.shows("Customers")
     waits.press("Sign out")
     assert waits.knocked[waits.knocked.len() - 1] == "/auth/out {}"
 }
@@ -67,16 +67,17 @@ test "signing out says that what is begun goes, and leaves nothing behind" {
     assert p.shows("Safari, iOS") && p.shows("10.0.0.1") && p.shows("This browser")
     assert p.kept.contains("wrong $SARA")
     p.press("Sign out here")
-    assert p.shows("is not sent. It goes when you sign out.") && p.left == ""
+    assert p.shows("Sign out and discard unsent drafts in this browser?") && p.left == ""
     p.press("Sign out")
     assert p.left == "/welcome" && !p.kept.contains("wrong $SARA")
 }
 
 test "an agent says who it is, and is let in by a yes that says for what" {
     let p = door_at("/authorize?client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fx&code_challenge=h&code_challenge_method=S256&state=s", [("agent.asks", "{\"name\":\"Claude\",\"host\":\"localhost:1\",\"client_id\":\"sealed\"}"), ("agent.let", "{\"to\":\"http://localhost:1/x?code=1\"}")])
-    assert p.shows("Let Claude in?") && p.shows("Say yes only if you started this yourself")
-    p.press("Only look It sees what you see, and changes nothing.")
-    p.press("Let it in")
+    assert p.shows("Let Claude in?") && p.shows("Continue only if you started this request")
+    assert p.shows("Read, edit and send as you.") && p.shows("Redirect to localhost:1.") && p.shows("Revoke access anytime in Settings.")
+    p.press("Read only Read everything you can see.")
+    p.press("Allow access")
     p.settles()
     assert std.text.join(p.sent, "").contains("\"client_id\":\"sealed\"") && std.text.join(p.sent, "").contains("\"looks\":true") && p.left == "http://localhost:1/x?code=1"
 }
