@@ -842,7 +842,7 @@ const offline = async () => {
   for (const sv of [false, true]) {
     const mine = await colleague(browser, { sv, worker: true }), page = seen(await mine.newPage())
     await tells(page, `a fresh tab without a line${sv ? ', in Swedish' : ''}`, async () => {
-      await page.goto(`${at}/people`); await page.waitForSelector('[role=row][tabindex]'); await page.evaluate(() => navigator.serviceWorker.ready)
+      await page.goto(`${at}/people`); await page.waitForSelector('[role=row][tabindex]'); is('something looks after the page from then on', await page.evaluate(() => Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise((done) => setTimeout(() => done(false), 5000))])))
       const fresh = seen(await mine.newPage()); await mine.setOffline(true)
       await fresh.goto(`${at}/customers?view=all`).catch(() => {}); const words = sv ? 'Scope går inte att nå' : 'Scope cannot be reached'
       is(`it says so in Scope's own words (${await fresh.locator('h1').innerText({ timeout: 3000 }).catch(() => 'nothing')})`, (await fresh.locator('h1').innerText()) === words); await reads(fresh, 'a page without a line'); if (!sv) await fresh.screenshot({ path: `${pictures}/no-line.png` })

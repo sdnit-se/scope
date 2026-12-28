@@ -20,8 +20,8 @@ const file = async (name: string, take: string) => {
   if (name.endsWith('html') && !still) return new Response((await it.text()).replace('/next/', '/').replace('<html', '<html data-writes'), { headers: { 'content-type': type } })
   // Packed by `make`, unless that was the quick one.
   const small = Bun.file(`${here}/dist/${name}.br`)
-  if (still && take.includes('br') && (await small.exists()) && small.lastModified >= it.lastModified) return new Response(small, { headers: { 'content-type': type, 'content-encoding': 'br' } })
-  return new Response(it, { headers: { 'content-type': type } })
+  if (still && name !== 'sw.js' && take.includes('br') && (await small.exists()) && small.lastModified >= it.lastModified) return new Response(small, { headers: { 'content-type': type, 'content-encoding': 'br' } })
+  return new Response(it, { headers: { 'content-type': type, ...(name === 'sw.js' && { 'service-worker-allowed': '/' }) } })
 }
 
 type Line = { to: WebSocket; waits: string[] }
