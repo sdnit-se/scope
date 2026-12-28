@@ -39,6 +39,10 @@ pub struct Item {
 pub enum Marks { None, One, Any }
 /// A day to pick, which stands where the act has `TYPED`; that and what is to be done then; the value of a field; whom one can call at a company; or `lines`, which are worked out only while they are open: `is_open(v, "list", t"Columns")`.
 pub enum Body { None, Days(web.Act), Plan { id: str, likely: web.Words }, Value { field: scope.Field, now: str, writes: web.Act, makes: Option<web.Act> = .None, many: Option<Many> = .None }, Calls { company: str, writes: str }, Lines,
+    /// `lines` that are colours, as dots in a row. Each says its name to the pointer and to who cannot see it.
+    Hues,
+    /// `lines` that are so few that nobody has to look for one.
+    Few,
     /// What cannot be taken back is asked about, and pressed once more.
     Sure { asks: web.Words, stays: Option<web.Words>, act: web.Act },
     /// Whether mailings to these companies are to be stopped, with how many below them go along. See `consent.blood`.
@@ -63,6 +67,9 @@ pub fn bodied(mut v: web.View, what: str, one: Item) {
     }
     match one.body {
         .None | .Lines => (),
+        .Hues => popup(mut v, one.words, "menu", web.shuts()) { v => hues_of(mut v, one.lines) },
+        // A place of its own, since the keyboard was somewhere else in the menu that it comes in place of.
+        .Few => popup(mut v, one.words, "menu", web.shuts()) { v => v.el("div", web.PLAIN, [.Key("few"), .Role("presentation")]) { v => items_of(mut v, one.lines, web.shuts()) } },
         .Days(act) => popup(mut v, one.words, "dialog", web.shuts()) { v => calendar(mut v, one.day, web.shuts().and(act.clone()), .None, true) },
         .Plan { id, likely } => plans(mut v, id, likely, one.words),
         .Value { field, now, writes, makes, many } => changes(mut v, field, now, writes, one.words, makes, many),
@@ -208,6 +215,22 @@ fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act, list: str = "") {
         ]) { v => inside(mut v, one) } }
     } }
 }
+const HUE_ROW: web.Look = web.look("hue-row", [.Row(.None), .Pad(.S2, .S2)])
+const HUE_PICK: web.Look = web.look("hue-pick", [.Row(.None), .Centered, .Square(.Button), .Keep, .Round(.Full), .Hand, .NoMarking, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Edge(.All, .EdgeSeen), .Back(.Chosen)]), .Focus([.Ring(.ActInk)]), .Touch([.Square(.Field)])])
+fn hues_of(mut v: web.View, all: Vec<Item>) {
+    let n = all.len()
+    let first = all.find_index({ one => one.on }) ?? 0
+    // Not where the keyboard was in the menu that it comes in place of.
+    let at = v.own("hue", first)
+    v.el("div", HUE_ROW, [.Role("presentation"), .Keys("ArrowRight ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowLeft ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1))]) { v => for i in 0..n {
+        let one = all[i]
+        v.el("button", HUE_PICK, [
+            .Attr("type", "button"), .Role("menuitemradio"), .Aria("checked", "${one.on}"), .Label(one.words.clone()), .Attr("title", v.tongue.says(one.words)), .Name("item $i"), .Attr("tabindex", "-1"),
+            if i == first { .First } else { .None }, .IsIf("on", one.on), .Enter(at.set(i)), .Press(web.shuts().and(one.act.clone())),
+        ]) { v => if one.hue.is_empty() { v.leaf("span", NO_HUE, [.Aria("hidden", "true")]) } else { hue_dot(mut v, one.hue, false, true) } }
+    } }
+}
+const NO_HUE: web.Look = web.look("no-hue", [.Keep, .Square(.Sign), .Round(.Full), .Edge(.All, .EdgeSeen)])
 /// What a line has in it: whom it leads to or its sign, its words, and a key or a mark at the end.
 fn inside(mut v: web.View, one: Item) {
     if one.to is .Some(to) { face(mut v, web.or_empty(to.kind), to) } else if one.level { v.el("span", LEVEL, []) { v => sign(mut v, one.sign) } } else { sign(mut v, one.sign, same: one.bad, meets: one.on) }
