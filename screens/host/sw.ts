@@ -27,8 +27,8 @@ const page = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="v
 <h1>Scope cannot be reached</h1><p role="status">The page comes by itself when you are connected again.</p><button type="button">Try now</button><script>(${tries})()</script></html>`
 
 addEventListener('install', () => mine.skipWaiting())
-// The page is asked for while this still wakes, so that nobody waits for it.
-addEventListener('activate', (event) => (event as Asked).waitUntil(mine.registration.navigationPreload?.enable() ?? Promise.resolve()))
+// The page is asked for while this still wakes, so that nobody waits for it. Firefox gives up when nobody answers that, and shows its own page without asking here, so it goes without.
+addEventListener('activate', (event) => (event as Asked).waitUntil((navigator.userAgent.includes('Firefox/') ? undefined : mine.registration.navigationPreload?.enable()) ?? Promise.resolve()))
 addEventListener('fetch', (happened) => {
   const event = happened as Asked
   if (event.request.mode !== 'navigate' || event.request.method !== 'GET') return
