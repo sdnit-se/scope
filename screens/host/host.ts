@@ -395,7 +395,7 @@ const errand = (one: Errand) => {
   // Nobody is asked whether to leave, and what is kept as a page closes is kept.
   else if (one.do === 'Anew') { removeEventListener('beforeunload', stays); location.reload() }
   else if (one.do === 'CopyLink') void copies(location.href).then((status) => tell({ what: 'copied', status }))
-  else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
+  else if (one.do === 'Pack') void packs(one.name, one.parts).then(({ lacks, spared }) => tell({ what: 'packed', text: lacks, status: spared }))
   else if (one.do === 'Copy') void copies(one.is_place ? location.origin + href(mount, one.text) : one.text).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Knock') void fetch(one.to, one.body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: one.body } : { redirect: 'manual' })
     .then(async (answer) => ({ status: answer.type === 'opaqueredirect' ? 302 : answer.status, body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, body: none })).then(({ status, body }) => tell({ what: 'heard', key: one.name, status }, body))

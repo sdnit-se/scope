@@ -11,13 +11,13 @@ pub struct SettingsAt {
 @derive(std.Json)
 pub struct Settings {
     me: web.Asked<web.Record> = web.Asked.none(), filled: web.Asked<web.Record> = web.Asked.none(), colleagues: web.Asked<Colleague> = web.Asked.none(),
-    told: web.Asked<Told_> = web.Asked.none(), pauses: web.Asked<Pause_> = web.Asked.none(), mine: Mine = Mine {}, ways: Ways_ = Ways_ {}, jobs: web.Learnt<scope.Jobs> = web.Learnt.none(), stands: web.Learnt<scope.production.Standing> = web.Learnt.none(),
+    told: web.Asked<Told_> = web.Asked.none(), pauses: web.Asked<Pause_> = web.Asked.none(), mine: Mine = Mine {}, taking: Taking = Taking {}, ways: Ways_ = Ways_ {}, jobs: web.Learnt<scope.Jobs> = web.Learnt.none(), stands: web.Learnt<scope.production.Standing> = web.Learnt.none(),
 }
 @derive(std.Json, web.Row)
 pub struct Colleague { pub id: scope.Id, pub name: Option<str> }
 /// Asked for more of what sorting has done.
 @derive(std.Json)
-pub enum SettingsSaid { Earlier, Undoes(str) }
+pub enum SettingsSaid { Earlier, Undoes(str), Takes(bool) }
 impl web.Page<SettingsAt, SettingsSaid> for Settings {
     fn asks(mut s: Self, at: SettingsAt, mut d: web.Data) {
         match at.open {
@@ -28,6 +28,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
                 d.find(mut s.colleagues, scope.Find { kind: "member", order: .Some(["name"]), limit: .Some(200) })
             },
             "mail" | "mail-sorting" | "app-preferences" | "sorted" => s.mine.asks(at, mut d),
+            "everything" => s.taking.goes_on(mut d),
             "health" => {
                 d.find(mut s.told, scope.Find { kind: "wrong", order: .Some(["-made_at"]), limit: .Some(50), fits: .Some(empty_field("looked_at", true)) })
                 d.find(mut s.pauses, scope.Find { kind: "pause", order: .Some(["starts_at"]), limit: .Some(1), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: d.moment()[..10].clone() }) }) })
@@ -39,7 +40,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             _ => { if d.member is .Some(me) { d.find(mut s.me, scope.Find { kind: "member", limit: .Some(1), fits: .Some(web.is("id", me)) }) } },
         }
     }
-    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d) } }
+    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d), .Takes(yes) => { if yes { s.taking.begins(mut d) } else { s.taking = Taking {} } } } }
     fn view(s: Self, at: SettingsAt, mut v: web.View) {
         if v.narrow && at.open.is_empty() { part.settings_places(mut v, "", true); return }
         match at.open {
@@ -53,6 +54,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             // Google brings people back to where the older screens have this.
             "mail" | "mail-sorting" | "app-preferences" => set_mail(mut v, s.mine, at),
             "sorted" => set_sorted(mut v, s.mine),
+            "everything" => set_everything(mut v, s.taking),
             _ => set_you(mut v, s, at),
         }
     }

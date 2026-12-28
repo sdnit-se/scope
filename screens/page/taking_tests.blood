@@ -1,0 +1,55 @@
+namespace page
+
+const A_FILE: str = "00000000-0000-4000-8000-000000000901"
+const GONE_FILE: str = "00000000-0000-4000-8000-000000000902"
+const A_DEAL: str = "00000000-0000-4000-8000-000000000903"
+fn taking_all() -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
+    let kinds = "[${staff_kind("setting", "Settings", "name", [field("name", "Name", "text"), field("secret", "Secret value", "secret")])},${staff_kind("pass", "Ways in", "name", [field("name", "Name", "text")])},${staff_kind("file", "Files", "name", [field("name", "Name", "text")])},${staff_kind("deal", "Deals", "name", [field("name", "Name", "text"), field("amount", "Amount", "money")])}]"
+    web.trial(site, "/settings/everything", [], kinds: kinds)
+}
+/// Answers as the server does, which gives an empty page when there is no more. A trial has the same rows whatever comes after.
+fn answers_pages(mut p: web.Trial) {
+    let rows = [("setting", "[]"), ("file", "[{\"id\":\"$A_FILE\",\"name\":\"a/b.pdf\"}]"), ("file trashed", "[{\"id\":\"$GONE_FILE\",\"name\":\"old.pdf\"}]"), ("deal", "[{\"id\":\"$A_DEAL\",\"name\":\"Roof, new\",\"amount\":{\"amount\":1250.5,\"currency\":\"SEK\"}}]")]
+    for _ in 0..40 {
+        let ask = p.sent[p.sent.len() - 1].clone()
+        let first = ask.contains("\"after\":0") || !ask.contains("\"after\":")
+        for (kind, all) in rows { p.has_now(kind, if first { all.clone() } else { "[]" }) }
+        p.answers.insert("changes", if first { "{\"changes\":[{\"n\":7,\"kind\":\"deal\"},{\"n\":9,\"kind\":\"file\"}]}" } else { "{\"changes\":[]}" })
+        if !p.packed.is_empty() { return }
+        p.settles_once()
+    }
+}
+
+test "everything that somebody may see is one archive: a table for each kind with those in the trash, the history and every file" {
+    let p = taking_all()
+    assert !std.text.join(p.sent, "").contains("\"kind\":\"deal\"")
+    p.press("Make the archive")
+    assert p.shows("Stop") && !p.shows("Make the archive")
+    answers_pages(mut p)
+    assert p.packed.starts_with("scope-") && p.packed.ends_with(".zip") && p.shows("Make the archive")
+    let names = std.text.join([one.name.clone() for one in p.packs], " ")
+    assert names == "manifest.json file.csv deal.csv history/9.jsonl files/$A_FILE/a_b.pdf files/$GONE_FILE/old.pdf"
+    let whole = std.text.join([one.text.clone() for one in p.packs], "\n")
+    assert whole.contains("id,name,amount_amount,amount_currency\r\n$A_DEAL,\"Roof, new\",1250.5,SEK\r\n") && whole.contains("\"history\":2") && whole.contains("{\"n\":7,\"kind\":\"deal\"}\n")
+    // Who is signed in where goes nowhere, and a secret is not even asked for.
+    let sent = std.text.join(p.sent, "")
+    assert !sent.contains("\"kind\":\"pass\"") && !sent.contains("\"secret\"") && !whole.contains("\"secret\"")
+    // One file that cannot be read does not cost the others.
+    assert p.packs[4].spare && p.packs[4].from == "/file/$A_FILE" && !p.packs[1].spare
+    p.happens(web.Happened { what: "packed", text: "", status: 1 })
+    assert p.shows("1 file could not be read")
+}
+
+test "it is stopped by a press, and says why when it cannot go on" {
+    let p = taking_all()
+    p.press("Make the archive")
+    p.press("Stop")
+    p.settles()
+    assert p.shows("Make the archive") && p.packed.is_empty() && !std.text.join(p.sent, "").contains("\"do\":\"changes\"")
+    // A server that gives the same page again would never come to an end.
+    p.has_now("setting", "[{\"id\":\"$A_FILE\",\"name\":\"zone\"}]")
+    p.press("Make the archive")
+    p.settles()
+    assert p.shows("It could not be read to the end.") && p.packed.is_empty()
+}

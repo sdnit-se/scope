@@ -1,0 +1,105 @@
+/// Everything that somebody may see, as one archive that any program can read: for a company that moves on, or that wants a copy of its own. A table for each kind, with what lies in the trash, all
+/// of the history, and every file. Nothing is held on the server meanwhile: it is read page by page, as a list is.
+namespace page
+
+const A_PAGE: u64 = 1_000
+@derive(std.Json)
+struct TakenField { name: str, words: str, type: scope.Holds, @std.Json(omit_empty) links: Option<str> }
+@derive(std.Json)
+struct TakenKind { kind: str, words: str, records: u64, fields: Vec<TakenField> }
+@derive(std.Json)
+struct Manifest { made: str, kinds: Vec<TakenKind>, history: u64, files: u64 }
+@derive(std.Json)
+struct HistoryPage { changes: Vec<std.json.Value> = [] }
+@derive(std.Json)
+pub struct Taking {
+    on: bool = false, sorry: str = "",
+    /// The kinds that are still to be read, and where in the first of them it is.
+    left: Vec<str> = [], ask: Option<scope.Find> = .None, begun: bool = false, body: str = "", count: u64 = 0,
+    parts: Vec<web.Packs> = [], files: Vec<web.Packs> = [], kinds: Vec<TakenKind> = [],
+    history: web.Learnt<HistoryPage> = web.Learnt.none(), after: u64 = 0, lines: u64 = 0,
+}
+/// What a secret holds is never given out, not even to whoever wrote it.
+fn taken_fields(k: scope.Kind) -> Vec<scope.Field> { [f.clone() for f in k.fields if !(f.holds is .Id | .Secret)] }
+
+fn Taking.begins(mut t: Taking, mut d: web.Data) {
+    // Who is signed in where is of no use anywhere else.
+    t = Taking { on: true, left: [k.name.clone() for k in d.kinds if k.name != "pass" && k.may.contains("see")] }
+    t.goes_on(mut d)
+}
+fn Taking.goes_on(mut t: Taking, mut d: web.Data) { while t.on && (if t.left.is_empty() { t.reads_history(mut d) } else { t.reads_kind(mut d) }) {} }
+fn Taking.breaks(mut t: Taking, why: str) -> bool { t = Taking { sorry: why.clone() }; false }
+
+/// Reads on in the first kind that is left, and says whether there is more to do at once.
+fn Taking.reads_kind(mut t: Taking, mut d: web.Data) -> bool {
+    let .Some(kind) = d.kind(t.left[0]) else { let _ = t.left.try_remove(0); return true }
+    let k = kind.to_owned()
+    let fields = taken_fields(k)
+    if t.ask.is_none() {
+        t.ask = .Some(scope.Find { kind: k.name.clone(), fields: .Some([f.name.clone() for f in fields]), order: .Some(["id"]), limit: .Some(A_PAGE) })
+        let headings: Vec<str> = ["id"]
+        for f in fields { if f.holds is .Money { headings.push("${f.name}_amount"); headings.push("${f.name}_currency") } else { headings.push(f.name.clone()) } }
+        t.body = "\u{feff}${std.text.join(headings, ",")}\r\n"
+        t.begun = false
+        t.count = 0
+    }
+    let .Some(ask) = t.ask.clone() else { return false }
+    let rows = match move d.fresh_page(ask, !t.begun) { .Waits => { t.begun = true; return false }, .Sorry(why) => return t.breaks(why), .Here(rows) => rows }
+    for r in rows {
+        let cells: Vec<str> = [r.id.clone()]
+        for f in fields { csv_fields(mut cells, f, r.field(f.name)) }
+        t.body.push("${std.text.join(cells, ",")}\r\n")
+        t.count += 1
+        if k.name == "file" { t.files.push(web.Packs { name: "files/${r.id}/${text_in(r, "name").replace("/", "_").replace("\\", "_")}", from: "/file/${r.id}", spare: true }) }
+    }
+    if rows.is_empty() {
+        // Those in the trash come after the others, and say so in a column of their own.
+        if !ask.trashed { t.ask = .Some(scope.Find { trashed: true, after: .None, ..ask }); t.begun = false; return true }
+        if t.count > 0 { t.parts.push(web.Packs { name: "${k.name}.csv", text: std.mem.take(mut t.body) }) }
+        t.kinds.push(TakenKind { kind: k.name.clone(), words: k.words.clone(), records: t.count, fields: [TakenField { name: f.name.clone(), words: f.words.clone(), type: f.holds, links: f.links.clone() } for f in fields] })
+        t.ask = .None
+        let _ = t.left.try_remove(0)
+        return true
+    }
+    // A short page can have a successor. Only an empty one ends it.
+    let after = (try scope.Id.parse(rows[rows.len() - 1].id)).ok()
+    if after.is_none() || after == ask.after { return t.breaks("It could not be read to the end.") }
+    let next = scope.Find { after, ..ask }
+    let _ = d.fresh_page(next, true)
+    t.ask = .Some(next)
+    false
+}
+fn Taking.reads_history(mut t: Taking, mut d: web.Data) -> bool {
+    let ask = scope.Since { after: .Some(t.after) }
+    d.apart(mut t.history, "changes", ask)
+    if !t.history.sorry.is_empty() { return t.breaks(t.history.sorry.clone()) }
+    let .Some(some) = t.history.now.clone() else { return false }
+    d.forget_apart("changes", ask)
+    if some.changes.is_empty() { t.ends(mut d); return false }
+    let body = ""
+    for one in some.changes { body.push("${one.encode()}\n"); if one.get_view("n") is .Some(n) && n.as_f64() is .Some(at) { t.after = std.num.max(t.after, at.to_u64()) } }
+    t.lines += some.changes.len()
+    t.parts.push(web.Packs { name: "history/${t.after}.jsonl", text: body })
+    t.history = web.Learnt.none()
+    ask.after != .Some(t.after) || t.breaks("It could not be read to the end.")
+}
+fn Taking.ends(mut t: Taking, mut d: web.Data) {
+    let made = d.moment()
+    let parts: Vec<web.Packs> = [web.Packs { name: "manifest.json", text: std.json.encode(Manifest { made: made.clone(), kinds: t.kinds.clone(), history: t.lines, files: t.files.len() }) }]
+    parts.append_move(std.mem.take(mut t.parts))
+    parts.append_move(std.mem.take(mut t.files))
+    d.packs("scope-${made[..10]}.zip", parts)
+    t = Taking {}
+    d.tells(t"All of it is read. The files are being put in, so leave Scope open until it says that the file is saved.")
+}
+
+fn set_everything(mut v: web.View, t: Taking) {
+    part.settings_page(mut v, "/settings/everything", t"Take everything with you") { v =>
+        v.el("p", part.PROSE, []) { v => v.say(t"One archive with everything that you may see: a table for each kind of record, those in the trash too, all of the history, and every file. Passwords and keys are never in it, nor what others keep for themselves.") }
+        part.bar(mut v) { v => if t.on { part.button(mut v, t"Stop", web.say(SettingsSaid.Takes(false))) } else { part.button(mut v, t"Make the archive", web.say(SettingsSaid.Takes(true)), kind: .Main, sign: .Download) } }
+        part.sorry(mut v, t.sorry)
+        if t.on { v.el("p", part.QUIET_LINES, [.Role("status")]) { v =>
+            if t.left.is_empty() { v.say(t"The history: ${t.lines}") } else if v.kind(t.left[0]) is .Some(k) { let words = v.tongue.word(k.words); v.say(t"$words: ${t.count}") }
+        } }
+    }
+}
