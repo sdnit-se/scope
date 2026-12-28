@@ -145,8 +145,8 @@ await Promise.all(Array.from({ length: Number(process.env.TABS ?? 12) }, async (
   await page.close().catch(() => {}); if (how?.out) await who.close()
 } }))
 
-// What is said in both languages alike is somebody's own words, and not ours. A title may be long as long as it is cut.
-const own = (one: Line) => langs.length > 1 && !!says.get(`${one.page} ${one.width} ${one.lang === 'sv' ? 'en' : 'sv'}`)?.has(one.words), kept = lines.filter((one) => one.what !== 'long' && one.what !== 'button' || !own(one))
+// What is said in both languages alike is somebody's own words, and not ours. Of one language alone nobody can tell. A title may be long as long as it is cut.
+const own = (one: Line) => langs.length < 2 || !!says.get(`${one.page} ${one.width} ${one.lang === 'sv' ? 'en' : 'sv'}`)?.has(one.words), kept = lines.filter((one) => one.what !== 'long' && one.what !== 'button' || !own(one))
 // The same thing on a second page counts there no more: it is written at the first, with how many pages have it.
 const once = new Map<string, Line & { pages: Set<string> }>()
 for (const one of kept.sort((a, b) => states.findIndex((s) => s[0] === a.page) - states.findIndex((s) => s[0] === b.page))) { const key = [one.what, one.look, one.width, one.lang, one.words].join('\t'), was = once.get(key); if (was) was.pages.add(one.page); else once.set(key, { ...one, pages: new Set([one.page]) }) }
