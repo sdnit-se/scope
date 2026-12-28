@@ -617,6 +617,30 @@ test "Ctrl Enter opens a row beside the list, and from there by itself, and Shif
     assert q.shows("3 picked")
 }
 
+/// The same list for a colleague who likes things in their own way.
+fn a_list_liked(address: str, likes: str) -> web.Trial {
+    let member = "{\"name\":\"member\",\"words\":\"Colleagues\",\"single\":\"Colleague\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("opens", "Records open", "choice")},${field("week", "A week begins on", "choice")},${field("numbers", "Numbers", "choice")},${field("size", "Text size", "choice")}]}"
+    let deal: Vec<str> = [field("name", "Name", "text"), field("amount", "Amount", "money"), field("closes", "Closes", "date")]
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    web.trial(site, address, [("deal", "[{\"id\":\"$A\",\"name\":\"Network\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\"},{\"id\":\"$B\",\"name\":\"Switches\",\"amount\":null,\"closes\":null}]"), ("member", "[{\"id\":\"00000000-0000-4000-8000-0000000000ff\",\"name\":\"Kim Lind\",$likes}]")],
+        kinds: "[$member,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(deal, ",")}]}]", says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
+}
+
+test "numbers and calendars are as whoever sits here wants them, and this browser keeps it for the first drawing" {
+    let p = a_list_liked("/deal?view=all", "\"numbers\":\"dot_comma\",\"week\":\"sunday\",\"size\":\"large\"")
+    assert p.shows("85.000\u{a0}kr") && (p.kept.lookup("likes") ?? "").contains("\"size\":\"large\"")
+}
+
+test "what is open is made wider, and the list knows it" {
+    let p = a_list("/deal/$A?view=all")
+    p.settles()
+    p.widens("Width of what is open", 610)
+    assert p.app.drawn.nodes.any({ one => one.tag == "aside" }) && p.has_attr("style", "width:610px")
+    // Pressed twice it is as wide as usual.
+    p.widens("Width of what is open", 0)
+    assert !p.has_attr("style", "width:610px")
+}
+
 test "whoever filters one of the lists sees how many more there are in those beside it" {
     let only = web.encoded("[{\"field\":\"owner\",\"is\":\"me\"}]")
     let p = a_list("/customers?only=$only")

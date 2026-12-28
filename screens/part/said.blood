@@ -62,6 +62,12 @@ fn apart(a: std.time.Date, b: std.time.Date) -> i64 { let days = std.time.days_f
 
 /// `8`, `8.30`, `08:30` and `830`, as minutes from midnight.
 pub fn time_said(text: str) -> Option<i64> {
+    // `2.30 pm` as well.
+    let low = text.lower().replace("\u{a0}", "").replace(" ", "")
+    for (half, more) in [("am", 0i64), ("pm", 720)] { if low.ends_with(half) {
+        let n = time_said(low[..low.len() - 2]) ?? return .None
+        return if n < 60 || n >= 780 { .None } else { .Some(n % 720 + more) }
+    } }
     let digits = text.trim().replace(":", "").replace(".", "")
     if digits.is_empty() || digits.len() > 4 { return .None }
     let .Some(n) = (try std.num.parse_i64(digits)).ok() else { return .None }
@@ -71,7 +77,7 @@ pub fn time_said(text: str) -> Option<i64> {
 
 /// A number with spaces between the thousands, and a comma or a point before what is less than one: `12 500,50`. One like `1.250` could be either, and is none.
 pub fn number_said(text: str) -> Option<str> {
-    let bare = text.trim().replace(" ", "").replace("\u{a0}", "").replace("\u{202f}", "").replace("−", "-").replace("%", "")
+    let bare = text.trim().replace(" ", "").replace("\u{a0}", "").replace("\u{202f}", "").replace("−", "-").replace("%", "").replace("'", "").replace("’", "")
     let (points, commas) = (bare.split(".").len() - 1, bare.split(",").len() - 1)
     if points + commas > 1 && (points == 0 || commas == 0) {
         // `1,250,000`: the same sign more than once stands between thousands.
