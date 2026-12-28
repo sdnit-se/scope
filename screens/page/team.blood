@@ -515,14 +515,18 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
     let more = v.own("review quote", false)
     if c.state == "needs_reply" || c.state == "replied" && draft.now.text.is_empty() {
         composed = compose_reply(mut v, c, box, draft, attach)
-    } else if !draft.now.text.is_empty() || !draft.now.picked.is_empty() {
+    } else if !draft.now.text.is_empty() || !draft.now.picked.is_empty() || !draft.now.files.is_empty() {
         if c.state == "replied" || c.state == "done" && !source.is_empty() {
             if c.state == "replied" { part.empty(mut v, t"This conversation has been answered.") }
             composed = compose_reply(mut v, c, box, draft, attach)
-        } else { reply_field(mut v, draft, web.nothing()) }
+        } else {
+            let (here, fetching) = reply_uploads(mut v, draft)
+            enclosures(mut v, box, draft, here, fetching, web.nothing())
+            reply_field(mut v, draft, web.nothing())
+        }
         if !v.waiting_to_send() { v.el("div", ACTIONS, []) { v =>
             let keep = team_action(.Note { thread: id, text: draft.now.text.clone() })
-            if draft.now.picked.is_empty() { part.button(mut v, t"Keep as note", web.sends(draft, LetterDraft {}, keep), sign: .Note) }
+            if draft.now.picked.is_empty() && !draft.now.text.trim().is_empty() { part.button(mut v, t"Keep as note", web.sends(draft, LetterDraft {}, keep), sign: .Note) }
             part.button(mut v, t"Discard draft", draft.set(LetterDraft {}).and(team_action(.Remove([it.id for it in draft.now.picked]))), kind: .Bare)
         } }
     }
@@ -656,6 +660,57 @@ fn enclosure(mut v: web.View, file: Filed, without: web.Act) {
     part.button(mut v, t"Remove $name", without, sign: .Close, alone: true, kind: .Bare)
 }
 
+fn reply_uploads(mut v: web.View, draft: web.Own<LetterDraft>) -> (Vec<Filed>, bool) {
+    // A pick is a reminder with a name, not permission to send that id.
+    // Keep confirmed files while another upload refreshes the list. Only a
+    // current answer can say a file is missing. The checked write verifies it again.
+    let ids = [it.id for it in draft.now.picked if !v.files.any({ f => f.id == it.id })]
+    let (here, fetching): (Vec<Filed>, bool) = ([], false)
+    if !ids.is_empty() {
+        let fits = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }
+        let age = web.Age {}
+        match v.refresh<scope.Find, ReplyUploads>("find", scope.Find { kind: "file", fits: .Some(fits), fields: .Some(["name", "size", "type", "on"]) }, mut age) {
+            .Here(all) => { for f in all.rows {
+                if f.on.is_none() && f.type.is_some() && ids.contains(f.id) { here.push(f.clone()) }
+            } },
+            .Waits => fetching = true,
+            .Sorry(_) => (),
+        }
+        fetching = fetching || age.updating || age.since > 0
+    }
+    (here, fetching)
+}
+
+fn enclosures(mut v: web.View, box: Team, draft: web.Own<LetterDraft>, here: Vec<Filed>, fetching: bool, attach: web.Act) {
+    for key in draft.now.files {
+        let without = draft.set(LetterDraft { files: [one for one in draft.now.files if one != key], ..draft.now.clone() }).and(team_action(.Edit))
+        part.bar(mut v) { v =>
+            if box.files.by(key) is .Some(file) { enclosure(mut v, file, without) }
+            else { part.button(mut v, t"Remove file", without, sign: .Close, kind: .Bare) }
+        }
+    }
+    for it in draft.now.picked {
+        let key = it.id
+        let without = draft.set(LetterDraft { picked: [one.clone() for one in draft.now.picked if one.id != key], ..draft.now.clone() }).and(team_action(.Remove([key])))
+        part.bar(mut v) { v =>
+            if here.find({ f => f.id == key }) is .Some(file) { enclosure(mut v, file, without); return }
+            let name = it.name.clone()
+            if fetching || v.files.any({ f => f.id == key }) {
+                v.el("span", part.QUIET, [.Role("status")]) { v => v.say(t"Uploading $name") }
+            } else {
+                v.el("span", part.STRONG, [.Role("alert")]) { v => v.say(t"$name could not be uploaded.") }
+                if !attach.is_nothing() {
+                    v.el("div", web.PLAIN, [.Files(without.clone().and(attach.clone())), .Chooses]) { v =>
+                        part.button(mut v, t"Try again", web.nothing(), kind: .Bare)
+                    }
+                }
+            }
+            v.el("span", SECOND, []) { v => v.text(size_of(v.tongue, it.size.to_f64())) }
+            part.button(mut v, t"Remove $name", without, sign: .Close, alone: true, kind: .Bare)
+        }
+    }
+}
+
 struct ReplyControls { send: web.Act = web.nothing(), quote: str = "", review: bool = false, open: bool = false }
 
 fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<LetterDraft>, attach: web.Act) -> ReplyControls {
@@ -678,22 +733,8 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     draft.now.from = .Some(from.clone())
     if draft.now.subject.is_empty() { draft.now.subject = web.or_empty(c.subject) }
     let recipient = web.or_empty(c.address)
-    // A pick is a reminder with a name, not permission to send that id.
-    // Ask again after the last part arrives and on a fresh page. The answer
-    // must be current, or a stale empty list would flash a failure.
     let files = draft.now.files.clone()
-    let ids = [it.id for it in draft.now.picked if !v.files.any({ f => f.id == it.id })]
-    let (here, fetching): (Vec<Filed>, bool) = ([], false)
-    if !ids.is_empty() {
-        let fits = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }
-        match v.answer<scope.Find, ReplyUploads>("find", scope.Find { kind: "file", fits: .Some(fits), fields: .Some(["name", "size", "type", "on"]) }) {
-            .Here(all) => { for f in all.rows {
-                if f.on.is_none() && f.type.is_some() && ids.contains(f.id) { here.push(f.clone()) }
-            } },
-            .Waits => fetching = true,
-            .Sorry(_) => (),
-        }
-    }
+    let (here, fetching) = reply_uploads(mut v, draft)
     for it in draft.now.picked { if here.any({ file => file.id == it.id }) { files.push(it.id) } }
     let others: Vec<str> = []
     if latest is .Some(key) && box.messages.by(key) is .Some(m) {
@@ -764,33 +805,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
             part.button(mut v, t"Reply all", switch, on: on, kind: .Bare)
         }
     }
-    for key in draft.now.files {
-        let without = draft.set(LetterDraft { files: [one for one in draft.now.files if one != key], ..draft.now.clone() }).and(team_action(.Edit))
-        part.bar(mut v) { v =>
-            if box.files.by(key) is .Some(file) { enclosure(mut v, file, without) }
-            else { part.button(mut v, t"Remove file", without, sign: .Close, kind: .Bare) }
-        }
-    }
-    for it in draft.now.picked {
-        let key = it.id
-        let without = draft.set(LetterDraft { picked: [one.clone() for one in draft.now.picked if one.id != key], ..draft.now.clone() }).and(team_action(.Remove([key])))
-        part.bar(mut v) { v =>
-            if here.find({ f => f.id == key }) is .Some(file) { enclosure(mut v, file, without); return }
-            let name = it.name.clone()
-            if fetching || v.files.any({ f => f.id == key }) {
-                v.el("span", part.QUIET, [.Role("status")]) { v => v.say(t"Uploading $name") }
-            } else {
-                v.el("span", part.STRONG, [.Role("alert")]) { v => v.say(t"$name could not be uploaded.") }
-                if !attach.is_nothing() {
-                    v.el("div", web.PLAIN, [.Files(without.clone().and(attach.clone())), .Chooses]) { v =>
-                        part.button(mut v, t"Try again", web.nothing(), kind: .Bare)
-                    }
-                }
-            }
-            v.el("span", SECOND, []) { v => v.text(size_of(v.tongue, it.size.to_f64())) }
-            part.button(mut v, t"Remove $name", without, sign: .Close, alone: true, kind: .Bare)
-        }
-    }
+    enclosures(mut v, box, draft, here, fetching, attach)
     if letter is .Some(it) {
         if changed && (!required || open) {
             v.el("section", part.SAID, [.Label(t"Review reply")]) { v =>
