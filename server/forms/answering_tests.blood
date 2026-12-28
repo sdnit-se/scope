@@ -58,21 +58,24 @@ test "a form answers at once when somebody has turned that on, and what a collea
             std.test.assert_msg(kinds.split("|").filter({ one => one == "submission" }).len() == 2 && !kinds.contains("thread"), kinds)
             // The copy of it comes back to the shared address, and moves nothing.
             let mark = Db.ask(sql"SELECT uid FROM record WHERE kind = 'reply'")?
+            // It has the id that the mail server gave it.
+            let id = "${Db.ask(sql"SELECT l.known_as FROM letter l JOIN reply r ON r.letter = l.id")?}@eu.example.test"
             let heads = "X-Scope-Reply: $mark\r\nAuto-Submitted: auto-replied\r\n"
-            let copy = plain_mail("Boats <info@boats.test>", "copy-1@eu.example.test", heads, "Hi Kim").replace("To: info@boats.test", "To: kim@kund.test")
+            let copy = plain_mail("Boats <info@boats.test>", id, heads, "Hi Kim").replace("To: info@boats.test", "To: kim@kund.test")
             let _ = arrives(copy)?
             assert thread_state(thread)? == "needs_reply" && count(sql"SELECT 1 FROM thread")? == "1"
             // Nor does what their own program answers.
-            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "away-1@kund.test", "In-Reply-To: <copy-1@eu.example.test>\r\nAuto-Submitted: auto-replied\r\n", "I am away.", 1))?
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "away-1@kund.test", "In-Reply-To: <$id>\r\nAuto-Submitted: auto-replied\r\n", "I am away.", 1))?
             assert thread_state(thread)? == "needs_reply" && count(sql"SELECT 1 FROM thread")? == "1" && gone_to("kim@kund.test").len() == 1
             // Whoever answers it is not told that somebody has, and the two stand together in the customer's mail.
             let _ = tried(sven, "reply.write", reply_to(thread, "sven@boats.test", "On Friday."))?
             let _ = worked_off()?
             let own = gone_to("kim@kund.test")
-            assert own.len() == 2 && own[1].contains("Subject: Re: We have your letter") && own[1].contains("In-Reply-To: <copy-1@eu.example.test>")
+            std.test.assert_msg(own.len() == 2 && own[1].contains("Subject: Re: We have your letter") && own[1].contains("In-Reply-To: <$id>"), "$id ${own[own.len() - 1][..600]}")
+            assert own.len() == 2
                 && thread_state(thread)? == "replied"
             // What the customer writes to that is in the same conversation.
-            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "In-Reply-To: <copy-1@eu.example.test>\r\n", "Good.", 2))?
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "In-Reply-To: <$id>\r\n", "Good.", 2))?
             assert thread_state(thread)? == "needs_reply" && count(sql"SELECT 1 FROM thread")? == "1"
             // Whoever is done with the form is done with the conversation, and the other way round when it is opened.
             wrote(sven, [Change.to("submission", form_id("visit-0002")?, [to("state", "done")])])?
@@ -151,7 +154,7 @@ test "an applicant is answered when the form says so, and nobody who sells hears
             assert count(sql"SELECT 1 FROM application")? == "1" && count(sql"SELECT 1 FROM thread")? == "0"
                 && !std.json.encode(tried(sven, "find", asking("submission", "{}"))?).contains("I want to work")
             assert finds(hired("Rut", ["recruiter"])?, "submission", r#"{"fields":["answer_state"]}"#, "rows.0.answer_state")? == "sent"
-            let told = tried(hired("Rakel", ["recruiter"])?, "application.answers", scope.recruitment.ThisCase { application: the_only("application")? })?
+            let told = tried(olga()?, "application.answers", scope.recruitment.ThisCase { application: the_only("application")? })?
             assert at(told, "answers.answer_state") == "sent"
         }
     }
