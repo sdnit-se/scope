@@ -256,9 +256,14 @@ test "a block on mailings is lifted only with a fresh reason, by the calendar or
     let before = "2027-01-08T13:30:00.000000Z"
     let row = "[{\"id\":\"$K\",\"blocked_at\":\"$before\",\"blocked_why\":\"Away\"}]"
     let name = "Mailings blocked: Fri 8 Jan"
+    for kind in ["person", "company"] {
+        let p = web.trial(site.clone(), "/$kind", [(kind.clone(), row.replace(std.json.encode(before), "null"))], kinds: given.replace("person", kind))
+        p.press("Mailings blocked")
+        assert p.shows("Yesterday") && p.shows("Today") && !p.shows("Tomorrow") && !p.shows("Next Monday")
+    }
     let why = "Why they get mailings again"
-    for key in ["No date", "Delete", "Backspace"] {
-        let p = web.trial(site.clone(), "/person", [("person", row.clone())], kinds: given.clone())
+    for (kind, key) in [("person", "No date"), ("person", "Delete"), ("person", "Backspace"), ("company", "No date")] {
+        let p = web.trial(site.clone(), "/$kind", [(kind.clone(), row.clone())], kinds: given.replace("person", kind))
         if key == "No date" {
             p.press(name)
             assert p.shows("No date") && p.has_attr("aria-disabled", "true") && wrote(mut p).is_empty()
@@ -271,7 +276,7 @@ test "a block on mailings is lifted only with a fresh reason, by the calendar or
         p.types(why, "She asked today")
         p.press("Save")
         let sent = wrote(mut p)
-        assert sent.contains("\"kind\":\"person\",\"id\":\"$K\"")
+        assert sent.contains("\"kind\":\"$kind\",\"id\":\"$K\"")
         assert sent.contains("\"set\":{\"blocked_at\":null,\"blocked_why\":\"She asked today\"}")
         assert sent.contains("\"from\":{\"blocked_at\":\"$before\"}")
     }
