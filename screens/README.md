@@ -88,6 +88,7 @@ And now and then:
 | `./start company -- bun screens/bar-lists.ts` | presses each bar of some 2,500 charts, and counts whether the list behind it has as many |
 | `screens/play --built` | the same with the release already in `screens/dist`. Give the names of parts to play those alone, as in `screens/play --built record halves` |
 | `screens/play --heads` | the heads of fifty pages at 950 pixels, one below the other in `.look/HEADS-950.png`. Use `screens/play --built --heads` to reuse the release. |
+| `screens/play --built --wraps` | what takes more room than it should on any page, at 390, 950 and 1440 in both languages: more than one line, too high a row, a bar in two rows, the same words on many buttons. What is left stands in `wraps.txt`, and it only becomes less |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
 | `./start company -- screens/writing.ts` | writes as people do, with a word that is composed, what is copied and a colleague who changes something meanwhile, in the engine that `BROWSER` says |
 | `screens/play --built --keys` | after `screens/make`, 32 keys each in Customers, Today, a record and a note, with 1,261 people and 6,452 notes in a fresh company. From keydown to the painted frame, at a quarter of the processor |

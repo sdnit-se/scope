@@ -96,7 +96,8 @@ const SEARCH_ROW: web.Look = web.look("search-row", [.Row(.S4), .Keep, .Pad(.Non
 
 fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>, mine: part.Tab, press: web.Act) {
     let wide = part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 })
-    let above = !v.narrow && wide < 336
+    // A list among the settings has fewer tools, and its name has room beside them sooner.
+    let above = !v.narrow && wide < (if lay.own { 280 } else { 336 })
     v.el("header", if above { TWO_ROWS } else { part.TOP }, [.List("views")]) { v =>
         // A seller may start with every company of theirs, then narrow that set by status.
         // Leave saved views, their own tests and the trash alone.
@@ -277,8 +278,26 @@ fn sorts_offered(at: ListAt, lay: Lay, tab: Tab, k: scope.Kind, columns: Vec<par
 const OWNERS: web.Look = web.look("owners", [.Row(.S1), .Keep])
 const OWNER: web.Look = web.look("owner", [.Row(.S2), .Pad(.S1, .S1), .Weight(.Firm), .Round(.Corner), .Hand, .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Ring(.ActInk)]), .Is("mine", [.PadSide(.Right, .S3)])])
 
+fn columns_in_tab(at: ListAt, tab: Tab, k: scope.Kind, names: Vec<str>) -> Vec<str> {
+    if !at.columns.is_empty() && at.implied.is_empty() { return names.clone() }
+    let implied = at.implied.split(",")
+    let .Some(fits) = tab.fits else { return names.clone() }
+    let changed = tab.saved && !at.only.is_empty()
+    let kept: Vec<scope.Where> = if changed { part.each_of(tests_of(at)) } else { [] }
+    let out = names.clone()
+    for rule in part.each_of([fits.clone()]) {
+        let .Some(name) = rule.field else { continue }
+        if !at.columns.is_empty() && !implied.contains(name) { continue }
+        if changed && !kept.any({ one => std.json.encode(one) == std.json.encode(rule) }) { continue }
+        let .Some(value) = rule.equals else { continue }
+        if name == k.label || value is .List { items } && items.len() != 1 { continue }
+        let .Some(field) = named_in(k.fields, name) else { continue }
+        if field.holds is .Choice | .Flag | .Link | .Text | .Number | .Date | .Time { out.retain({ one => one != name }) }
+    }
+    if out.is_empty() { names.clone() } else { out }
+}
 fn visible_columns(v: web.View, s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<str> {
-    let names = s.columns_shown(at, tab, lay, k)
+    let names = columns_in_tab(at, tab, k, s.columns_shown(at, tab, lay, k))
     if at.columns.is_empty() && is_mine(v, at, tab) { names.retain({ name => name != "owner" }) }
     names
 }
@@ -288,7 +307,8 @@ fn is_inner(f: scope.Field) -> bool { f.name is "place" | "logo" | "picture" | "
 /// Which fields show, by pressing on them, what it is grouped by, and a way to keep it all.
 fn columns_offered(at: ListAt, lay: Lay, s_tab: Tab, k: scope.Kind, names: Vec<str>) -> Vec<part.Item> {
     // All of the list's, also the one that it is grouped by, which is not drawn meanwhile, or it would be gone from the list when that is saved.
-    let (out, now) = (Vec.new<part.Item>(), names.clone())
+    let (out, now) = (Vec.new<part.Item>(), columns_in_tab(at, s_tab, k, names))
+    let implied = [name.clone() for name in names if !now.contains(name)]
     // Whether anything stands below them. What that is, is chosen there.
     let on = sums_of(at, s_tab, k.fields).any({ one => now.contains(one.0) })
     let money = [(f.name.clone(), "sum") for f in k.fields if f.holds is .Money && summable(f) && now.contains(f.name)]
@@ -296,11 +316,12 @@ fn columns_offered(at: ListAt, lay: Lay, s_tab: Tab, k: scope.Kind, names: Vec<s
     for f in k.fields {
         if f.holds is .Data | .Id || f.name == k.label || is_inner(f) { continue }
         let on = now.contains(f.name)
-        let next: Vec<str> = [one.clone() for one in now if one != f.name]
+        let next: Vec<str> = [one.clone() for one in names if one != f.name]
+        let hidden = std.text.join([one.clone() for one in implied if one != f.name], ",")
         if !on { next.push(f.name.clone()) }
         // By what its heading says, where the page has a shorter word for it.
         let words = if lay.extra.find_index({ x => x.key == f.name }) is .Some(i) { lay.extra[i].words.clone() } else { web.Words { key: f.words.clone() } }
-        out.push(part.Item { words, act: web.go(lay.to(ListAt { columns: std.text.join(next, ","), ..at.clone() })), on, marks: .Any })
+        out.push(part.Item { words, act: web.go(lay.to(ListAt { columns: std.text.join(next, ","), implied: hidden, ..at.clone() })), on, marks: .Any })
     }
     out.push(part.Item { words: t"Sums below", act: web.go(lay.to(ListAt { sums: if on { "none" } else { first }, ..at.clone() })), on, marks: .Any, apart: !out.is_empty() })
     out

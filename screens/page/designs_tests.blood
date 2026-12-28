@@ -5,7 +5,7 @@ const ONE_DESIGN: str = "22222222-2222-4222-8222-222222222222"
 fn designs_page(address: str = "/designs", kept: str = "", late: bool = false) -> web.Trial {
     let keeps: Map<str, str> = Map.new()
     if !kept.is_empty() { keeps.insert("unsaved brand $ME", kept.clone()) }
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
     let starter = "{\"id\":\"s\",\"cols\":[{\"id\":\"c\",\"share\":1,\"parts\":[{\"id\":\"h\",\"type\":\"heading\",\"level\":1}]}]}"
     let content = PAGE_OF_IT.replace("\"footer\":", "\"starter\":[$starter],\"footer\":")
     web.trial(site, address, [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("design", "[{\"id\":\"$ONE_DESIGN\",\"name\":\"Winter\",\"content\":$content,\"changed_at\":null,\"trashed_at\":null}]"), ("draft", "[]")], begins: web.Begins { kept: keeps }, says_no: if late { "It is too late for that." } else { "" }, says_code: if late { "late" } else { "" }, kinds: mail_kinds(), says: [("total", "{\"groups\":[{\"key\":{\"id\":\"$ONE_DESIGN\"},\"count\":3}],\"rests\":[\"draft\"]}")])
@@ -77,9 +77,9 @@ test "what was written of the brand before the tab was closed goes when somebody
     assert sent.contains("Aspvik AB") && !sent.contains("until") && q.shows("Saved") && q.holds("Sender") == "Aspvik AB"
     q.drops_files("[{\"key\":\"k1\",\"name\":\"logo.png\",\"size\":10}]")
     let call = q.app.d.pictures[0].call.clone()
-    q.happens(web.Happened { what: "go", text: "/deal" })
+    q.goes("/deal")
     q.happens(web.Happened { what: "pictured", text: call, status: 200 }, "{\"src\":\"${"cd".repeat(32)}\"}")
-    q.happens(web.Happened { what: "go", text: "/designs?show=brand" })
+    q.goes("/designs?show=brand")
     q.settles()
     q.waits(500)
     assert sent_last(q, "\"from\"").contains("cdcd")
@@ -112,9 +112,9 @@ test "a save that was answered while another page was open is known when somebod
     p.types("Sender", "Aspvik")
     p.waits(500)
     p.types("Sender", "Aspvik AB")
-    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.goes("/deal")
     p.settles()
-    p.happens(web.Happened { what: "go", text: "/designs?show=brand" })
+    p.goes("/designs?show=brand")
     p.settles()
     assert p.holds("Sender") == "Aspvik AB"
     p.types("Sender", "Aspvik AB, Umeå")
@@ -146,17 +146,17 @@ test "the designs that are used most come first" {
 }
 
 test "whoever may see designs and no letters has the designs, and is not offered to write one" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Any, ListAt, ListSaid>("*")])
     let kinds = "[{\"name\":\"design\",\"words\":\"Designs\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}]"
     let p = web.trial(site, "/deal", [("design", "[{\"id\":\"$ONE_DESIGN\",\"name\":\"Winter\",\"content\":$PAGE_OF_IT}]")], kinds: kinds)
     p.closed.push("total")
-    p.happens(web.Happened { what: "go", text: "/designs" })
+    p.goes("/designs")
     p.settles()
     assert p.shows("Winter") && !p.shows("Fetching") && !p.shows("Write a letter")
 }
 
 test "a design and the brand are each open to whoever may see just that" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
     for (kind, open, shut) in [("design", "/designer/$DRAFT?what=design", "/designer/$DRAFT"), ("brand", "/designs?show=brand", "/designs")] {
         let kinds = "[{\"name\":\"$kind\",\"words\":\"$kind\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]}]"
         for (address, closed) in [(open.clone(), false), (shut.clone(), true)] {
@@ -174,8 +174,8 @@ test "a step back that was taken while the brand was on its way is done though t
     p.waits(500)
     p.press("Undo")
     assert p.holds("Sender") == before
-    p.happens(web.Happened { what: "go", text: "/deal" })
-    p.happens(web.Happened { what: "go", text: "/designs?show=brand" })
+    p.goes("/deal")
+    p.goes("/designs?show=brand")
     p.settles()
     p.waits(500)
     let sent = sent_last(p, "\"from\"")
