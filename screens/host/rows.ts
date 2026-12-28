@@ -27,9 +27,9 @@ export const closing = (list: HTMLElement, count: string) => {
       row.removeAttribute('id')
       for (const attr of ['role', 'data-key', 'data-at', 'data-reveal', 'tabindex']) row.removeAttribute(attr)
       for (const id of row.querySelectorAll('[id]')) id.removeAttribute('id')
-      Object.assign(row.style, { position: 'absolute', top: top + 'px', left: '0', width: '100%', pointerEvents: 'none' })
+      Object.assign(row.style, { position: 'absolute', top: top + 'px', left: '0', width: '100%', pointerEvents: 'none', transformOrigin: 'top' })
       list.append(row)
-      const close = row.animate({ clipPath: ['inset(0)', 'inset(0 0 100%)'], opacity: [1, 0] }, time)
+      const close = row.animate({ scale: ['1 1', '1 0'], opacity: [1, 0] }, time)
       close.onfinish = close.oncancel = () => row?.remove()
       for (const one of below) if (one.isConnected) one.animate({ translate: ['0 ' + height + 'px', '0 0'] }, time)
     },
