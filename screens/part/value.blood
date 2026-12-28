@@ -52,6 +52,10 @@ struct Change { what: str, now: str, writes: web.Act, wrong: Option<web.Wrong> =
 }
 fn Change.puts(c: Change, put: str, shown: str) -> web.Act { c.writes.with_value(put, shown).and(c.done.clone()) }
 
+/// Clearing an imported call or meeting would make it a note on the server.
+pub fn needs_type(kind: str, field: str, r: web.Record) -> bool { kind == "note" && field == "sort" && r.field("origin") != "null" }
+pub fn type_needed() -> web.Words { t"An imported activity needs a type. Choose Note to keep it as a note." }
+
 pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: Valued = Valued {}) {
     // What a record is called by is never emptied, or it would be nameless wherever something leads to it.
     let (names, changes) = if v.kind(kind) is .Some(k) { (k.label == of.name, k.may.contains("change") || more.mine) } else { (false, true) }
@@ -73,14 +77,14 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short) } }
         return
     }
-    let imported = kind == "note" && of.name == "sort" && r.field("origin") != "null"
+    let imported = needs_type(kind, of.name, r)
     let f = if (names || imported) && !of.needed { scope.Field { needed: true, ..of.clone() } } else { of.clone() }
     let label = v.tongue.word(f.words)
     let c = Change { what: what.clone(), now: now.clone(), writes: web.writes(kind, r.id, f.name, if f.holds is .Secret { "" } else { now.clone() }, v.tongue.says(t"$label is saved.")), wrong, done: web.shuts().and(web.focus(called)), makes: made_here(v, kind, r.id, f, now) }
     if open && how == .Types { types(mut v, f, c, r.id, more.place, more.short); return }
     // A refused clearing must still show what is there.
     let text = if c.wrong is .Some(w) && w.shown != "null" { written(v.tongue, f, w.shown) } else { said(v.tongue, f, now) }
-    let clear = if block { web.opens("allow $what") } else if imported { web.tells(v.tongue.says(t"An imported activity needs a type. Choose Note to keep it as a note.")) } else { c.writes.with_value("null", "null") }
+    let clear = if block { web.opens("allow $what") } else if imported { web.tells(v.tongue.says(type_needed())) } else { c.writes.with_value("null", "null") }
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [

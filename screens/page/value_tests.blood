@@ -283,6 +283,47 @@ test "when clearing a day is refused the saved day stays in sight" {
     assert p.shows("Fri 8 Jan")
 }
 
+fn activity_list(query: str) -> web.Trial {
+    let sort = field("sort", "Activity type", "choice", ",\"choices\":[{\"is\":\"call\",\"words\":\"Call\"},{\"is\":\"note\",\"words\":\"Note\"}]")
+    let fields: Vec<str> = [field("title", "Title", "text"), sort, field("origin", "HubSpot ID", "text")]
+    let kinds = "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let rows = "[{\"id\":\"$A\",\"title\":\"Taken over\",\"sort\":\"call\",\"origin\":\"365\"},{\"id\":\"$B\",\"title\":\"Ours\",\"sort\":\"call\",\"origin\":null},{\"id\":\"$C\",\"title\":\"Unclassified\",\"sort\":null,\"origin\":null}]"
+    web.trial(all_lists(), "/note?view=all&$query", [("note", rows)], kinds: kinds)
+}
+
+test "a number fetched only for deciding whether the type can be cleared is not searched" {
+    let hidden = activity_list("columns=title,sort&words=365")
+    assert !hidden.shows("Taken over") && hidden.shows("Nothing here fits.")
+    let title = activity_list("columns=title,sort&words=Taken")
+    if !title.shows("Taken over") { std.test.fail_msg(title.reads()) }
+    let shown = activity_list("columns=title,sort,origin&words=365")
+    if !shown.shows("Taken over") { std.test.fail_msg(shown.reads()) }
+    shown.happens(web.Happened { what: "go", text: "/note?view=all&columns=title,sort&words=365" })
+    shown.settles()
+    assert !shown.shows("Taken over")
+}
+
+test "an imported call cannot lose its type from a board or among picked cards" {
+    let query = "looks=board&by=sort"
+    let p = activity_list(query)
+    p.happens(put_in(p, "Taken over", "null"))
+    assert p.shows("An imported activity needs a type.") && wrote(mut p).is_empty()
+    p.happens(web.Happened { what: "menu", node: p.node_of("group"), text: A })
+    p.press("Move to Alt ← →")
+    for i in 0..p.app.drawn.nodes.len() {
+        if p.app.drawn.attr(i.to_u32(), "role") == .Some("option") { assert p.called(i.to_u32()) != "None" }
+    }
+    picks_there(mut p, "Note")
+    assert wrote(mut p).contains("\"sort\":\"note\"")
+    let both = activity_list(query)
+    for id in [A, B] { both.happens(web.Happened { what: "pick", node: both.node_of("group"), text: id.clone() }) }
+    both.happens(put_in(both, "Ours", "null"))
+    assert both.shows("An imported activity needs a type.") && wrote(mut both).is_empty()
+    let local = activity_list(query)
+    local.happens(put_in(local, "Ours", "null"))
+    assert wrote(mut local).contains("\"sort\":null")
+}
+
 test "only a local activity can have its type cleared" {
     let sort = field("sort", "Activity type", "choice", ",\"choices\":[{\"is\":\"call\",\"words\":\"Call\"},{\"is\":\"note\",\"words\":\"Note\"}]")
     let given = "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[${field("title", "Title", "text")},$sort,${field("origin", "HubSpot ID", "text")}]}]"

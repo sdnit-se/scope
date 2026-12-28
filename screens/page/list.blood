@@ -72,6 +72,7 @@ fn Lay.kind_of(lay: Lay, tab: Tab) -> str {
 pub struct List {
     outgoing: Export = Export {},
     pub rows: web.Asked<web.Record> = web.Asked.none(), pub views: web.Asked<Saved> = web.Asked.none(), pub shown: part.Shown = part.Shown.none(),
+    pub origin_for_type: bool = false,
     /// The record that is open.
     pub one: Open = Open {},
     /// The rows as they stand under their headings, and what that was worked out from.
@@ -304,8 +305,13 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let sorted = ordered_by(sort)
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "owner" | "picked" | "stage" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
     for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) && (kind.is_some() || !lay.extra.any({ x => x.key == one })) { fields.push(one.clone()) } } }
-    // Whether the activity type can be left blank depends on where the note came from.
-    if lay.kind == "note" && fields.contains("sort") && !fields.contains("origin") && kind is .Some(k) && named_in(k.fields, "origin").is_some() { fields.push("origin") }
+    // The type can also be changed on picked rows without a type column.
+    // Fetch its rule's input separately from the fields that a search sees.
+    let asked = fields.clone()
+    let rule = lay.kind == "note" && !asked.contains("origin") && kind is .Some(k) && k.may.contains("change") && named_in(k.fields, "origin").is_some() && named_in(k.fields, "sort").is_some()
+    if rule { asked.push("origin") }
+    // Showing or hiding the origin column can leave the question to the server unchanged.
+    if rule != s.origin_for_type { s.origin_for_type = rule; s.shown = part.Shown.none() }
     let tests = asked_by(at, tab, kind)
     let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: tab.trashed })
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
@@ -314,14 +320,14 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let (from, many): (std.time.Date, u64) = if calendar.is_some() { span_of(at, tab, clock_of(d).today()) } else { (std.time.Date { year: 1970, month: std.time.Month(1), day: std.time.Day(1) }, 0) }
     if is_large && calendar is .Some(f) { tests.push(scope.Where { field: .Some(f.name.clone()), from: .Some(.Str { value: std.time.format_date(from) }), before: .Some(.Str { value: std.time.format_date(std.time.add_days(from, many.to_i64())) }) }) }
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
-    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(fields.clone()), fits: all_of(tests), limit: .Some(MOST), trashed: tab.trashed, order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })
+    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(asked), fits: all_of(tests), limit: .Some(MOST), trashed: tab.trashed, order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })
     // Only what was asked for can be sorted by, found or added up.
     let known: Vec<scope.Field> = if kind is .Some(k) { [f.clone() for f in k.fields if fields.contains(f.name)] } else { [] }
     let by = named_in(known, sorted)
     // It is sorted by what one reads in it.
     s.shown.picks(s.rows, if is_large { "" } else { "$sort ${lay.stamp}" }, if is_large { "" } else { at.words }, { r, _name =>
         if is_large { "" } else if sorted == "last_said" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else if !lay.whose.is_empty() && sorted == label { part.applicant_name(r) } else { sorts_by(by, r) }
-    }, { r => found_by(known, r, fields) })
+    }, { r => if kind.is_none() { r.raw.clone() } else { found_by(known, r) } })
     let visible = columns_of(at, tab, lay, kind)
     // A group must never give the sum of just the first page. The board
     // has totals by lane from the server. Rows alone cannot say as much.
@@ -360,14 +366,19 @@ fn weighed(number: str) -> str {
     std.text.fmt_hex_u64(if bits >= sign { std.u64.MAX - bits } else { bits + sign }, 16)
 }
 /// All that a row is found by: what one reads in it, and a number also as it is kept and without its spaces.
-fn found_by(known: Vec<scope.Field>, r: web.Record, fields: Vec<str>) -> str {
+fn found_by(known: Vec<scope.Field>, r: web.Record) -> str {
     let out: str = ""
-    for f in known { if fields.contains(f.name) && !(f.holds is .Date | .Time | .Flag) && f.name != "logo" { let now = r.field(f.name); if now != "null" {
+    for f in known { if !(f.holds is .Date | .Time | .Flag) && f.name != "logo" { let now = r.field(f.name); if now != "null" {
         let words = part.said(web.Tongue {}, f, now)
         out.push("$words ")
         if f.holds is .Phone | .Phones { out.push("$now ${words.replace("-", "").replace(" ", "")} ") }
     } } }
-    if out.is_empty() { r.raw.clone() } else { out }
+    out
+}
+
+/// A selection changes together, including when one of its cards is dragged.
+fn List.needs_type(s: List, kind: str, field: str, ids: Vec<str>) -> bool {
+    ids.any({ id => s.rows.at(id) is .Some(r) && part.needs_type(kind, field, r) })
 }
 
 /// Puts the rows under their headings. It is worked out again only when something of that has become another.
