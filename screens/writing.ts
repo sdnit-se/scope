@@ -177,6 +177,12 @@ const tools = async () => {
     await keys.press('Alt+ArrowDown'); await keys.press('Shift+Home'); await press('More formatting'); await page.getByRole('menuitem', { name: 'Duplicate' }).click(); await stands_now(page, 'and it is copied from the menu', ['one', 'two', 'three', '|three'])
     await keys.press('ControlOrMeta+z'); await keys.press('ControlOrMeta+z'); await keys.press('ControlOrMeta+z'); await page.waitForTimeout(40); is('and all of it is taken back', (await now(page)).map((one) => one.replaceAll('|', '')), ['one', 'two', 'three'])
   })
+  await tells('colours and sides', async () => {
+    await empties(page); await keys.type('one two'); await keys.press('ControlOrMeta+Shift+ArrowLeft'); const picks = async (what: string, which: string) => { await press('More formatting'); await page.getByRole('menuitem', { name: what }).click(); await page.getByRole('option', { name: which }).or(page.getByRole('menuitemradio', { name: which })).first().click(); await page.waitForTimeout(80) }
+    const looks_of = () => page.evaluate(() => { const line = document.querySelector('[contenteditable=true] [data-line]')!, one = [...line.querySelectorAll('span')].find((it) => it.textContent === 'two') ?? line, it = getComputedStyle(one); return [it.color, it.backgroundColor, getComputedStyle(line).textAlign] }), before = await looks_of()
+    await picks('Text colour', 'Red'); await picks('Background', 'Yellow'); await picks('Placement', 'Centre'); const after = await looks_of()
+    is('letters get both, and the line a side', [after[0] !== before[0], after[1] !== before[1], after[2]], [true, true, 'center']); is('and what was marked stays marked', await now(page), ['one |two|']); await page.screenshot({ path: `${pictures}/colours-${engine}.png` })
+  })
   await tells('a table', async () => {
     const cells = () => page.evaluate(() => [...document.querySelectorAll('[contenteditable=true] tr')].map((row) => [...row.children].map((one) => one.textContent).join(',')))
     await empties(page); await keys.type('/table'); await page.getByRole('option', { name: 'Table' }).waitFor(); await keys.press('Enter'); await page.waitForTimeout(60); await keys.type('Place'); await keys.press('Tab'); await keys.type('Masts')

@@ -162,6 +162,8 @@ fn over_words(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, li
     let (now, sort, back) = (w.marks(), w.sort(), web.focus(name))
     let more: Vec<Item> = [one.1.clone() for one in [
         ("underline", letter_item(h, back, now, "underline", t"Underline", "Ctrl U")), ("strike", letter_item(h, back, now, "strike", t"Strikethrough", "")), ("code", letter_item(h, back, now, "code", t"Code", "Ctrl E")),
+        ("colours", Item { words: t"Text colour", act: web.nothing(), level: true, body: .Lines, lines: hues(h, back, w, false), apart: true }), ("colours", Item { words: t"Background", act: web.nothing(), level: true, body: .Lines, lines: hues(h, back, w, true) }),
+        ("colours", Item { words: t"Placement", act: web.nothing(), level: true, body: .Lines, lines: [Item { words: one.0.clone(), act: web.shuts().and(h.tell(prose.Did.Side(one.1.clone()))).and(back.clone()), on: w.side() == one.1, marks: .One } for one in [(t"On the left", "left"), (t"Centre", "center"), (t"On the right", "right")]] }),
         // Each group has signs or has none.
         ("orderedList", Item { apart: true, ..line_item(h, back, sort, "orderedList", t"Numbered list", .Numbers, "1.") }), ("taskList", line_item(h, back, sort, "taskList", t"To-do list", .Tasks, "[]")),
         ("indent", Item { words: t"Indent", act: h.tell(prose.Did.Deeper).and(back.clone()), sign: .Right, level: true, key: "Tab", apart: true }), ("indent", Item { words: t"Indent less", act: h.tell(prose.Did.Out).and(back.clone()), sign: .Left, level: true }),
@@ -186,6 +188,13 @@ fn over_words(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, li
         more.append_cloned(if w.may("blocks") { block } else { [] })
         if !more.is_empty() { menu(mut v, "letters $name", t"More formatting", more) }
     } }
+}
+/// The colours that letters can have, or lie on.
+fn hues(h: web.Own<bool>, back: web.Act, w: prose.Writing, behind: bool) -> Vec<Item> {
+    let now = w.colour(behind)
+    let all = [Item { words: one.1.clone(), hue: one.0.clone(), act: web.shuts().and(h.tell(prose.Did.Colour { behind, hue: one.0.clone() })).and(back.clone()), on: now == one.0, marks: .One } for one in CHOICE_HUES]
+    all.push(Item { words: t"No colour", act: web.shuts().and(h.tell(prose.Did.Colour { behind, hue: "" })).and(back.clone()), on: now.is_empty(), marks: .One })
+    all
 }
 fn does_block(h: web.Own<bool>, how: str) -> web.Act { h.tell(prose.Did.Block(how.clone())) }
 /// How wide a picture is, and where in the width of the text it stands.
