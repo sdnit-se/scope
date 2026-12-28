@@ -1414,13 +1414,15 @@ const rollout = async () => {
     for (const width of [390, 950, 1440]) {
       const mine = await colleague(browser, { width }), tab = seen(await mine.newPage())
       const release = Promise.withResolvers<void>()
-      await tab.route('**/*.screens.wasm', async (route) => { await release.promise; await route.continue().catch(() => {}) })
+      let requests = 0
+      await tab.route('**/*.screens.wasm', async (route) => { requests++; await release.promise; await route.continue().catch(() => {}) })
       await tab.goto(at + '/customers', { waitUntil: 'commit' })
       try {
         await tab.waitForSelector('#waiting nav:visible', { timeout: 4_000 })
         is(`the menu, head and quiet rows precede the program at ${width}`, await tab.locator('#waiting header:visible').count() > 0 && await tab.locator('#waiting .many:visible').count() === 1 && !await tab.$('#page > *'))
       } finally { release.resolve() }
       await tab.waitForSelector('[role=row][tabindex]')
+      is('the host uses the copy already on its way', requests === 1)
       is('the frame leaves when the page is ready', !await tab.$('#waiting'))
       await close(mine)
     }
@@ -1610,11 +1612,16 @@ const interrupted = async () => {
     await again.waitFor()
     await text.fill('Next draft')
     is('opening the line needs no second version check', checks === 1)
+    const next = 'fedcba9876543210abcd.screens.wasm'
+    await page.route('**/next/index.html', (route) => route.fulfill({ contentType: 'text/html', body: `<html data-files='{"screens.wasm":"${next}"}'>` }))
+    await page.route('**/next/' + next, (route) => route.fulfill({ contentType: 'application/wasm', body: 'never run' }))
+    const kept = engine !== 'webkit' && page.waitForResponse((response) => response.url().endsWith(next))
     version = 'two'
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await again.waitFor({ state: 'hidden' })
     await page.getByText('Note saved.', { exact: true }).waitFor()
     await page.getByText('A new version is ready.', { exact: false }).waitFor()
+    if (kept) is('the new program is fetched while the old one keeps the draft', (await kept).ok())
     is('the release is announced just once', (await page.getByText('A new version is ready.', { exact: false }).count()) === 1)
     is('a lost answer and a sign-in keep the call id', calls.length === 3 && new Set(calls).size === 1)
     is('one note was made and the next draft is still here', (await page.locator('article', { hasText: note }).count()) === 1 && await wrote(text) === 'Next draft')
