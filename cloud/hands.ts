@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto"
 
 const LASTS = 30_000, DOOR_TAKES = 60_000
-type Asks = Omit<RequestInit, "body" | "headers"> & { body?: string | ArrayBuffer | Uint8Array; headers?: Record<string, string> }
+type Asks = Omit<RequestInit, "body" | "headers"> & { body?: string | ArrayBuffer | Uint8Array<ArrayBuffer>; headers?: Record<string, string> }
 
 const marked = (word: string, what: string) => createHmac("sha256", word).update(`scope: ${what}`).digest("hex")
 
