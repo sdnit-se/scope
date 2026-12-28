@@ -40,6 +40,8 @@ fn On.many(on: On) -> bool { on.ids.len() > 1 }
 fn On.all(on: On) -> Vec<web.Record> { if on.ids.is_empty() { [on.r.clone()] } else if on.rows.len() < on.ids.len() { [] } else { on.rows.clone() } }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
 
+pub fn may_merge(k: scope.Kind) -> bool { k.may.contains("merge") }
+
 fn where_one_writes(on: On) -> str { if on.writes.is_empty() { on.opens.clone() } else { on.writes.clone() } }
 /// Has a note of a call ready, with somebody at a company when `whom` says who, and hands over to the phone. Nobody can know whether they answered, so nothing is kept of it before somebody saves it.
 pub fn rings(note: str, phone: str) -> web.Act { web.go(note).and(web.focus("write")).and(web.leaves("tel:$phone")) }
@@ -115,6 +117,11 @@ pub fn deeds() -> Vec<Deed> {
             let act = web.does(Do.Erase { ids })
             .Some(How { body: .Sure { sentence: t"$n [application goes|applications go] for good, with what was sent from the website. Nobody can bring [it|them] back.", act: if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } } })
         } },
+        Deed { name: "merge", words: t"Merge", says: t"Compare the records and choose which one stays.", sign: .Beside, undo: .Back, how: { k, on =>
+            if !may_merge(k) || on.ids.len() > 9 || !on.many() && on.leaves.is_empty() { return .None }
+            let ids = if on.ids.is_empty() { on.r.id.clone() } else { std.text.join(on.ids, ",") }
+            .Some(How { act: web.go("/doubles/${k.name}?ids=${web.encoded(ids)}"), words: if on.many() { .None } else { .Some(t"Merge with another") } })
+        } },
         Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. It can be fetched back from the trash.", sign: .Trash, undo: .Back, bad: true, apart: true, how: { k, on =>
             // A colleague leaves, and is not thrown away.
             if !k.may.contains("trash") || k.name == "member" { return .None }
@@ -149,7 +156,7 @@ pub enum Do {
     Review { id: str, day: str }, TurnDown { ids: Vec<str>, why: str }, Erase { ids: Vec<str> },
     /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
     Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
-    Access { said: Access }, Shape { said: Shape },
+    Access { said: Access }, Shape { said: Shape }, Runs { said: Runs },
     /// One's own name, also for whoever may see no colleague yet.
     Called { given: str, family: str },
 }
@@ -161,6 +168,7 @@ pub fn does(what: str, mut d: web.Data) {
         .Access(it) => does_access(it, mut d),
         .Keeps(it) => does_keeps(it, mut d),
         .Shape(it) => does_shape(it, mut d),
+        .Runs(it) => does_runs(it, mut d),
         .Called { given, family } => d.does("profile.change", scope.signin.ProfileChange { given: .Some(given.clone()), family: .Some(family.clone()) }, t"Your name is saved.", true),
         .Trash { kind, ids } => {
             let writes: Vec<web.Write> = []

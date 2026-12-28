@@ -6,6 +6,8 @@ namespace web
 @derive(std.Json)
 pub struct Known {
     pub text: str = "", pub sorry: str = "",
+    /// What it was refused for, such as `once_more`, when the server said that. It is empty when nobody answered.
+    @std.Json(omit_empty) pub sorry_for: str = "",
     /// Every answer has a number of its own. 0 is none yet.
     pub version: u64 = 0,
     /// When it was asked last, by the count of what has happened, and when the answer that stands here was, which knows of nothing that was done later. `came` is by the clock.
@@ -423,7 +425,7 @@ pub fn Data.writes(mut d: Data, kind: str, id: str, field: str, value: str, show
 /// The server takes back for nobody what was just done, such as a letter that has left.
 pub fn Data.stays(mut d: Data) { if !d.flights.is_empty() { let last = d.flights.len() - 1; d.flights[last].stays = true } }
 /// What everybody says of themselves, whatever else their role may do.
-const ONES_OWN: Vec<str> = ["given", "family", "title", "zone", "look", "language", "places"]
+const ONES_OWN: Vec<str> = ["given", "family", "title", "zone", "look", "language", "places", "opens"]
 priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
     let me = d.member ?? return
     let call = "${d.fresh()}"
@@ -706,7 +708,7 @@ pub enum Errand {
     OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
-    Language { is: str }, Copy { text: str }, Leave { to: str },
+    Language { is: str }, Copy { text: str }, Leave { to: str }, Chance,
 }
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
@@ -867,7 +869,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         return
     }
     if whole && f.preview { answers = [touches(body, answers)] }
-    d.heard(f.asks, answers, whole, status, refusal)
+    d.heard(f.asks, answers, whole, status, refusal, why.field ?? "")
 }
 
 /// The page can have asked while the program was on its way. Keep each answer under the exact question that went out, as for a later call.
@@ -878,7 +880,7 @@ fn Data.before(mut d: Data, call: str, body: [u8]) {
     d.heard(asks, answers, true, 200, "")
 }
 
-priv fn Data.heard(mut d: Data, asks: Vec<str>, answers: Vec<str>, whole: bool, status: u64, refusal: str) {
+priv fn Data.heard(mut d: Data, asks: Vec<str>, answers: Vec<str>, whole: bool, status: u64, refusal: str, refused_for: str = "") {
     for i in 0..asks.len() {
         d.versions += 1
         let (version, now, text) = (d.versions, d.now, if whole { answers[i].clone() } else { "" })
@@ -887,6 +889,7 @@ priv fn Data.heard(mut d: Data, asks: Vec<str>, answers: Vec<str>, whole: bool, 
         let _ = d.known.modify(asks[i], { mut k =>
             k.flies = false
             k.sorry = refusal.clone()
+            k.sorry_for = refused_for.clone()
             if whole {
                 k.text = text.clone()
                 k.version = version
