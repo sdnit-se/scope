@@ -173,7 +173,7 @@ pub struct View {
     pub open: str = "", pub open_text: str = "",
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
     pub offline: bool = false,
-    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub files: Vec<Sending> = [], pub hears_turn: u64 = 0,
+    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub making: Making = Making {}, pub files: Vec<Sending> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
     /// See `Data.may_send`.
     pub mail_open: bool = false,
@@ -263,13 +263,22 @@ pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I, 
 }
 
 /// When what `looks` gives was asked for, by the count of what has happened here, so that who knows something newer can tell. And that count now.
-pub fn View.asked_at<I: std.Json>(v: View, name: str, input: I) -> u64 { if v.answers.get_view(step(name, input)) is .Some(k) { k.of } else { 0 } }
+pub fn View.asked_at<I: std.Json>(v: View, name: str, input: I) -> u64 { if v.answers.get_view(step(name, input)) is .Some(k) { k.knows } else { 0 } }
 pub fn View.now_at(v: View) -> u64 { v.hears_turn }
 
 /// A part asks for itself, as a picker does for those that one can pick, and is drawn again when the answer comes. Until then it has the answer to what it asked before, and
 /// the first one is `true`. An answer that is only asked for anew stands meanwhile, or what somebody is about to press would come and go.
-pub fn View.looks<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (bool, Option<T>) {
-    let ask = step(name, input)
+pub fn View.looks<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (bool, Option<T>) { v.looks_at(step(name, input)) }
+/// The same for what an operation would do, which does nothing. It is asked while it is drawn, such as in a question that is open. Whoever opens that begins with `d.forgets_before`.
+/// It gives what the operation itself would answer, or the sentence with which it would refuse. Until either is there, both are empty.
+pub fn View.looks_before<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (Option<T>, str) {
+    let ask = "$WOULD${step(name, input)}"
+    if v.looks_at<Before<T>>(ask).1 is .Some(it) { return (.Some(it.says), "") }
+    (.None, if v.answers.get_view(ask) is .Some(known) { known.sorry.clone() } else { "" })
+}
+@derive(std.Json)
+struct Before<T> { says: T }
+priv fn View.looks_at<T: std.Json>(mut v: View, ask: str) -> (bool, Option<T>) {
     let before = v.own("asked", ask.clone())
     let now = looked<T>(mut v.answers, ask, v.hears_turn).1
     if now is .Some(_) {
@@ -594,9 +603,18 @@ pub fn View.returning(v: View, name: str) -> bool {
 }
 
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
-    let key = v.storage(name)
-    if key.is_empty() { return v.own(name, first) }
-    v.slot(mixed(7, key), key, first)
+    let (key, early) = (v.storage(name), mixed(11, name))
+    if key.is_empty() { return v.slot(early, "", first) }
+    let slot = mixed(7, key)
+    if v.slots.remove(early) is .Some(was) {
+        // What somebody wrote before Scope had said who they are is theirs, unless they had something there already.
+        let nothing = std.json.encode(first)
+        if was.value != nothing && (if v.slots.get_view(slot) is .Some(there) { there.value == nothing } else { true }) {
+            v.slots.insert(slot, Slot { kept: key.clone(), ..was })
+            v.changed.push(slot)
+        }
+    }
+    v.slot(slot, key, first)
 }
 
 /// Whether this part is drawn for the first time, and not again. What is written then is written once: two tabs that write the same thing whenever they are drawn would wake each other for ever.
