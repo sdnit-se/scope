@@ -226,7 +226,7 @@ pub struct Data {
 }
 /// The steps that a page takes itself.
 @derive(std.Json)
-pub enum Said { Go(str), Focus(str), Copy(str), Pack { name: str, parts: Vec<Packs> },
+pub enum Said { Go(str), Focus(str), Gently(str), Copy(str), Pack { name: str, parts: Vec<Packs> },
     /// What the form of this name asked about is made.
     Comes { form: str, to: str },
 }
@@ -848,10 +848,12 @@ pub fn Data.hears(mut d: Data, name: str) -> Option<Heard> {
 pub fn Data.leave(mut d: Data, to: str, forgets: Option<Vec<str>> = .None) { d.leaves = to.clone(); d.forgets = forgets.clone() }
 
 /// Whether what a call did stands, or is on its way to. It does not when it was refused, or has been taken back.
-pub fn Data.stands(d: Data, call: str) -> bool { d.past.contains(call) || d.flights.any({ f => f.id == call }) }
+pub fn Data.stands(d: Data, call: str) -> bool { d.past.contains(call) || d.flights.any({ f => f.id == call && !f.back }) }
 /// This moment as the server writes one.
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
 pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
+/// The same for what comes later than the press that it follows. Whoever has begun to write meanwhile keeps the keyboard.
+pub fn Data.focus_gently(mut d: Data, name: str) { d.steps.push(.Gently(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Into the clipboard.
@@ -959,7 +961,7 @@ pub enum Errand {
     Go { to: str, push: bool },
     Insert { node: u32, text: str },
     /// `back` is to what had the keyboard when the program was begun anew.
-    Focus { node: u32, back: bool }, Scroll { node: u32, top: f64 },
+    Focus { node: u32, back: bool, gently: bool }, Scroll { node: u32, top: f64 },
     /// What it fell on is told again, about this.
     Again { node: u32 },
     Keep { name: str, value: str, checking: str },

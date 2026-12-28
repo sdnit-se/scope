@@ -777,6 +777,63 @@ test "whoever calls from a page by itself stays on it" {
     assert p.address() == "/customers/$B?view=all&full=yes&write=call.$P1" && p.left == "tel:+46701234567"
 }
 
+test "the keyboard goes on to what is next when something is done, and back to it when that is undone" {
+    let p = much()
+    p.press("Done")
+    assert p.focus == "box $T2" && p.shows("Later")
+    p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
+    // The last one leads to where one more is added.
+    p.press("Done")
+    assert p.focus == "next does Set a date" && p.shows("Nothing is planned")
+    p.becomes("task", "[]")
+    p.press("Undo")
+    p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
+    assert p.focus == "box $T2"
+    // The same when it is taken back before the server has answered.
+    let quick = much()
+    quick.press("Done")
+    assert quick.focus == "box $T2"
+    quick.hits("Mod+z")
+    assert quick.focus == "box $T1"
+    // An answer from before says for a moment that it is done, and then the one that knows comes.
+    let only = "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}"
+    quick.has.insert("task", "$only]")
+    quick.happens(web.Happened { what: "said", text: "task" })
+    quick.settles()
+    quick.has.insert("task", "$only,{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]")
+    quick.focus = ""
+    quick.happens(web.Happened { what: "said", text: "task" })
+    quick.settles()
+    assert quick.focus == "box $T1"
+    // Two that are taken back, the last one first, are each found again.
+    let two = much()
+    two.press("Done")
+    two.settles()
+    two.press("Done")
+    two.settles()
+    for id in [T2, T1] {
+        two.focus = ""
+        two.hits("Mod+z")
+        two.settles()
+        two.becomes("task", if id == T2 { "$only]" } else { "$only,{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]" })
+        assert two.focus == "box $id"
+    }
+    // Whoever has closed it meanwhile, and comes back for something else, is left where they are.
+    let left = much("?view=all")
+    left.press("Done")
+    left.press("Close")
+    left.hits("Mod+z")
+    left.settles()
+    left.focus = ""
+    left.press("Stenvik Energi")
+    left.settles()
+    left.becomes("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]")
+    assert left.shows("Send the price") && left.focus != "box $T1"
+    // One key leads there from the history.
+    let far = much()
+    far.hits("w")
+    assert far.focus == "box $T1"
+}
 /// What the browser knows the first box by.
 fn box_of_first(p: web.Trial) -> str { for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == "Done" { return "${p.app.drawn.nodes[i].id}" } }; "" }
 test "where something is to be done one more is a press away, the same as where nothing is" {
