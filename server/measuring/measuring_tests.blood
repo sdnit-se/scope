@@ -436,7 +436,10 @@ test "whoever takes a yes back in the letter that they just got has it forgotten
                 assert pressed(by, mail_to(by, the_only("list")?, "newsletter")?).len() == 36
                 let _ = all_done()?
                 assert count(sql"SELECT 1 FROM measured WHERE address = $now")? == "1"
-                let way = scope.audience.ways_out([local.clone()])?[0].split("/marketing/newsletter/preferences/")[1].clone()
+                // The way out in the letter that they just got, which is that of the new record.
+                let theirs = mail_out()?.filter { copy => at(copy, "to.0") == wire }
+                assert theirs.len() == 2
+                let way = leads_to(page_in(at(theirs[1], "raw")), "/marketing/newsletter/preferences/").split("/preferences/")[1].clone()
                 assert at_way_out("POST", way, "action=$pressed_")?.starts_with("200")
                 assert count(sql"SELECT 1 FROM measured WHERE address IN ($now, $old)")? == "0"
                 // Nobody else is forgotten by that.
