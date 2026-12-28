@@ -37,7 +37,7 @@ All of them come from one word, `SCOPE_SECRET`. `./deploy` draws it, and on a se
 | Agents | OAuth with PKCE. The code is sealed and not stored, lasts 5 minutes and counts once |
 | Links in letters | Sealed, for an address an hour, for a domain seven days. The way out of mailings is an HMAC, found again by its hash, and never ends |
 | Links by hand | HMAC over who and until when: an hour, or as many as `./deploy` is told. It can be used again until then |
-| `/hands` at Cloudflare | One HMAC that is the same each time. Whoever sees it can do everything until the word is another |
+| `/hands` at Cloudflare | HMAC over the question, its body and until when. It ends after 30 seconds, and the company does each command that it is given once. One to a file in R2 can be asked again until then |
 | Forms, Resend | HMAC-SHA256 over time and body, five minutes either way |
 | Reports from Amazon, news from Gmail | A word in the address, and no look at their signatures |
 | To Amazon | Signature Version 4, held against the examples in its documentation |

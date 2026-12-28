@@ -1,7 +1,7 @@
 // What stands before the company's object: the Worker that everybody meets first, in whichever city they are. It keeps nothing and knows nobody. It takes a
 // body whole before the object hears of it, so that a slow line costs the object nothing, it pours files between a browser and R2, which the object
 // has said yes to but never holds, and it turns away whoever asks for too much. Files of the front end do not come this way at all.
-import { createHmac, timingSafeEqual } from "node:crypto"
+import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { listed } from "./near.js"
 import PATHS from "./paths.js"
 
@@ -129,7 +129,7 @@ const not_yet = async (answer) => {
   return dressed(answer, /^There is (nothing|no kind of record) called/.test(it.sentence) ? JSON.stringify({ ...it, sentence: "Den här delen är inte klar i provet än." }) : said)
 }
 
-const YEAR = 31_536_000
+const YEAR = 31_536_000, HANDS_LAST = 60_000
 /** Kept by a browser for this address alone. No other site can set it, and no script can read it. */
 const cookie = (env, name, value, seconds) => `${env.SCOPE_ADDRESS?.startsWith("http:") ? "" : "__Host-"}${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${env.SCOPE_ADDRESS?.startsWith("http:") ? "" : "; Secure"}`
 const goes_to_the_page = (...cookies) => new Response(null, { status: 303, headers: [["location", "/"], ["cache-control", "no-store"], ["referrer-policy", "no-referrer"], ...cookies.map((one) => ["set-cookie", one])] })
@@ -178,7 +178,9 @@ const company = (env, ctx) => objects(env, ctx).getByName(env.OBJECT)
  * what only Cloudflare can do, and what lies in R2, as `/hands/COPIES/KEY`.
  */
 const by_hand = async (url, request, env, ctx) => {
-  if (!signs(env, "hands", request.headers.get("x-hands"))) return no(403, "forbidden", "That is not the word that Scope was put here with.")
+  const now = Date.now(), [until, once, sum, mark] = (request.headers.get("x-hands") ?? "").split("."), left = Number(until) - now, refused = (why) => no(403, "forbidden", why, { "x-hands-now": `${now}` })
+  if (!signs(env, ["hands", request.method, url.pathname + url.search, until, once, sum].join(" "), mark)) return refused("That is not the word that Scope was put here with.")
+  if (!(left > 0 && left <= HANDS_LAST)) return refused("That was signed too long ago, or for a time to come.")
   const [, , place, ...parts] = url.pathname.split("/"), key = parts.map(decodeURIComponent).join("/")
   if (place) {
     const bucket = ["FILES", "COPIES"].includes(place) && env[place]
@@ -190,11 +192,18 @@ const by_hand = async (url, request, env, ctx) => {
       return new Response(null, { status: 204 })
     }
     if (!key) return Response.json(await listed(bucket, ""))
-    if (request.method === "PUT") { await bucket.put(key, request.body); return new Response(null, { status: 204 }) }
+    if (request.method === "PUT") { await bucket.put(key, request.body ?? "", { sha256: sum }); return new Response(null, { status: 204 }) }
     const it = await bucket.get(key)
     return it ? new Response(it.body, { headers: { "cache-control": "no-store" } }) : no(404, "unknown", "There is nothing of that name.")
   }
-  const { words: [what, ...words], comes, object = env.OBJECT } = await request.json(), it = object && objects(env, ctx).getByName(object)
+  const text = await request.text()
+  if (!same(createHash("sha256").update(text).digest("hex"), sum)) return refused("That was signed for something else.")
+  const { words: [what, ...words], comes, object = env.OBJECT } = JSON.parse(text), it = object && objects(env, ctx).getByName(object)
+  if (it) {
+    const first = await it.once(mark, Number(until)).catch((e) => { if (/does not implement/.test(e.message)) return "elsewhere"; throw e })
+    if (first === "elsewhere") return new Response(first, { status: 503 })
+    if (!first) return refused("That has been done already.")
+  }
   switch (what) {
     case "candidates": return candidates(env, ctx)
     // To any moment of the last thirty days. What it answers with leads back again.
