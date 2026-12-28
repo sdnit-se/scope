@@ -818,11 +818,11 @@ const whole = async () => {
   await tells(page, 'a file', async () => {
     const name = `Trial ${Date.now()}.txt`, chooser = page.waitForEvent('filechooser')
     await page.getByRole('button', { name: 'Add a file' }).tap(); await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.alloc(1_500_000, 'network ') })
-    await page.waitForSelector(`a.card:has-text("${name}")`); good++
-    await page.locator(`a.card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
+    await page.waitForSelector(`a.file-card:has-text("${name}")`); good++
+    await page.locator(`a.file-card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
     is('what is in a file is shown on its page', (await page.frameLocator('iframe').locator('body').innerText()).includes('network network'))
-    await page.goBack(); await page.waitForSelector(`a.card:has-text("${name}")`)
-    await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.card:has-text("${name}")`, { state: 'detached' }); good++
+    await page.goBack(); await page.waitForSelector(`a.file-card:has-text("${name}")`)
+    await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.file-card:has-text("${name}")`, { state: 'detached' }); good++
   })
   await tells(page, 'cells out of a sheet', async () => {
     // They come as words with a picture of them beside, and the words are what is meant.
