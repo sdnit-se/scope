@@ -251,7 +251,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                 if sums.find_index({ one => one.0 == f.name }) is .Some(i) { columns[n].sum = sum_said(v.tongue, f, sums[i].1, s.sums); columns[n].sort_of = figure_is(f, sums[i].1) }
                 columns[n].below = .Some(sums_offered(at, lay, sums, f))
             } } } }
-            if v.narrow { finds(mut v, at) }
+            if v.narrow { finds(mut v, at.words, web.say(ListSaid.Filter { words: web.TYPED })) }
             tests_shown(mut v, s, at, tab, k)
             if lay.kind == "file" { v.gallery = [s.rows.key(i) for i in s.order] }
             let nothing = if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." }
@@ -411,31 +411,38 @@ fn has_owners(v: web.View, lay: Lay, k: scope.Kind) -> bool { !lay.own && named_
 
 /// What the head has room for: how many of the lists, whose they are, the words on the button that makes a new one, all three ways to shape the list, and the filter as a field.
 struct Room { lists: u64, owners: u64, has_words: bool, has_shapes: bool, has_filter: bool, has_field: bool }
-/// Worked out from how wide it is, with a letter as eight pixels, which is more than most take. Beside something that is open the filter gives way first and becomes its sign, and then the lists. Else the
-/// lists do, and whose they are.
-fn room_of(wide: i64, is_phone: bool, is_beside: bool, lists: Vec<(u64, bool, Option<u64>)>, own_lists: u64, new: u64, keeps: i64, owners: u64, mine: i64, looks: u64) -> Room {
-    // A count takes room even on a list that is not open. Only the open
-    // list must stay beside a record when the others no longer fit.
-    let widths = [std.num.min(248, 16 + 8 * one.0.to_i64() + (if one.2 is .Some(n) { 6 + 8 * "$n".len().to_i64() } else if one.1 { 22 } else { 0 })) for one in lists]
-    let (every, own) = (widths.fold(4i64, { sum, one => sum + one }), [widths[i] for i in 0..lists.len() if lists[i].1].fold(4i64, { sum, one => sum + one }))
+/// Allow eight pixels per letter, four for spaces and narrow letters. Counts take room
+/// even on lists that are not open. Leave room for the open list's count while it loads.
+fn tab_width(v: web.View, one: part.Tab) -> i64 {
+    let wide: i64 = if one.items.is_empty() { 16 } else { 40 }
+    for c in v.tongue.says(one.words).chars() { wide += if c == ' ' || c == 'i' || c == 'l' { 4 } else { 8 } }
+    wide += if one.count is .Some(n) { 6 + 8 * "$n".len().to_i64() } else if one.on { 22 } else { 0 }
+    std.num.min(248, wide)
+}
+/// Beside something open the search becomes its sign first. Else the lists give way first.
+fn room_of(v: web.View, wide: i64, is_beside: bool, all: Vec<part.Tab>, own_lists: u64 = 0, new: u64 = 0, keeps: i64 = 0, owners: u64 = 0, mine: i64 = 0, looks: Option<u64> = .None) -> Room {
+    let is_phone = v.narrow
+    let widths = [tab_width(v, one) for one in all]
+    let (every, own) = (widths.fold(4i64, { sum, one => sum + one }), [widths[i] for i in 0..all.len() if all[i].on].fold(4i64, { sum, one => sum + one }))
     // Each stands eight from the next. A sign is 28 wide, and the filter 112 at least as a field and 32 as a sign.
     let has_words = wide >= 800
     let room = wide - 40 - (if new == 0 { 0 } else if has_words { 52 + 8 * new.to_i64() } else { 36 }) - keeps
     // All that a list can be, each with its sign, or the filter and one sign for the rest, or that one alone.
-    let shapes: i64 = 144 + 36 * looks.to_i64()
-    let has_shapes = !is_phone && room - shapes >= own + 76
-    let has_filter = has_shapes || room - 72 - (if is_phone { 0 } else { 40 }) >= own + 36
+    // Today has just the filter. An ordinary list has the column and grouping choices even without another shape.
+    let shapes: i64 = 144 + 36 * (looks ?? 0).to_i64()
+    let has_shapes = looks.is_some() && !is_phone && room - shapes >= own + 76
+    let has_filter = has_shapes || looks.is_some() && room - 72 - (if is_phone { 0 } else { 40 }) >= own + 36
     room -= if has_shapes { shapes } else if has_filter { 72 } else { 36 }
     let has_field = !is_phone && room - 120 >= (if is_beside { std.num.min(400, every) } else { own + 36 })
     room -= if is_phone { 0 } else if has_field { 120 } else { 40 }
     // Whose they are comes before what somebody has saved, and after the lists of the page. One of the places is for the press that has the rest.
     let ours: i64 = 4
-    for i in 0..lists.len() { if i < own_lists || lists[i].1 { ours += widths[i] } }
+    for i in 0..all.len() { if i < own_lists || all[i].on { ours += widths[i] } }
     let many = (room - ours - (if every > ours { 36 } else { 0 }) - 8 - mine) / 30
     let faces: u64 = if many < (if mine > 0 { 1 } else { 2 }) { 0 } else { std.num.min(owners, many.to_u64()) }
     room -= if faces == 0 { 0 } else { 8 + mine + 30 * faces.to_i64() }
     let (left, n): (i64, u64) = (room - own - 36, 0)
-    if room >= every { n = lists.len() } else { for i in 0..lists.len() { if !lists[i].1 { left -= widths[i]; if left < 0 { break } }; n += 1 } }
+    if room >= every { n = all.len() } else { for i in 0..all.len() { if !all[i].on { left -= widths[i]; if left < 0 { break } }; n += 1 } }
     Room { lists: n, owners: faces, has_words, has_shapes, has_filter, has_field }
 }
 
@@ -453,9 +460,18 @@ fn new_said(v: web.View, lay: Lay, k: scope.Kind) -> web.Words { if lay.new is .
 // name and count together above the row of tools in that much room.
 const TWO_ROWS: web.Look = web.look("list-rows", [.Holds, .Row(.S4), .Wrap, .Pad(.S4, .Line), .Keep])
 const LIST_NAMES: web.Look = web.look("list-names", [.Row(.S4), .Wide(.Whole)])
-fn list_names(mut v: web.View, first: Vec<part.Tab>, more: Vec<part.Item>) {
-    part.tabs(mut v, t"Lists", first, false, 0, "views")
-    if !more.is_empty() { part.menu(mut v, "lists", t"More lists", more, .Down, "views") }
+fn list_names(mut v: web.View, label: web.Words, all: Vec<part.Tab>, take: u64, list: str = "", last: Option<part.Item> = .None) {
+    let (first, more): (Vec<part.Tab>, Vec<part.Item>) = ([], [])
+    for i in 0..all.len() {
+        let one = all[i]
+        if i < take || one.on { first.push(one.clone()) }
+        else { more.push(part.Item { words: one.words.clone(), more: if one.count is .Some(n) { "$n" } else { "" }, act: one.does.clone().and(web.go(one.to)), rides: one.key.clone(), drop: one.drop.clone() }) }
+    }
+    part.tabs(mut v, label, first, false, 0, list)
+    if !more.is_empty() {
+        if last is .Some(item) { more.push(item.clone()) }
+        part.menu(mut v, "lists", t"More lists", more, .Down, list)
+    }
 }
 fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>, mine: part.Tab, press: web.Act) {
     let wide = part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 })
@@ -516,20 +532,19 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let (by_owner, has_mine) = (tests_in(at, tab).any({ one => is_on(one, "owner") }), !people.is_empty() && v.me.member == .Some(people[0].id))
         // Everybody that the list shows can be put on a mailing list at once. One with more people than a list can show here is one that no mailing goes to. A calendar shows only some days of them.
         let enlists = lay.kind == "person" && !lay.own && at.trashed.is_empty() && !v.narrow && s.order.len() > 0 && k.may.contains("change") && v.kind("listed").is_some() && s.count <= MOST && as_calendar(at, tab, .Some(k.clone())).is_none()
-        let room = room_of(wide - (if enlists { 36 } else { 0 }), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len() + (if one.items.is_empty() { 0 } else { 3 }), one.on, one.count) for one in all], std.num.max(1, lay.tabs.len()), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, looks_of(at, tab, k).len())
+        let room = room_of(v, wide - (if enlists { 36 } else { 0 }), !at.open.is_empty(), all, std.num.max(1, lay.tabs.len()), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, .Some(looks_of(at, tab, k).len()))
         // As many as there is room for, the one that is open among them, and the rest behind a press.
-        let (first, more): (Vec<part.Tab>, Vec<part.Item>) = ([], [])
         let next: str = ""
         for i in 0..all.len() { if i >= room.lists && !all[i].on && next.is_empty() { next = all[i].key.clone() } }
         for i in 0..all.len() {
             if s.saved_one(all[i].key) is .Some(one) && may_change(v.kind("view"), one) { all[i].drop = saved(.Place { id: all[i].key.clone(), drop: web.TYPED, next: next.clone() }) }
-            if i < room.lists || all[i].on { first.push(all[i].clone()) } else { more.push(part.Item { words: all[i].words.clone(), more: if all[i].count is .Some(n) { "$n" } else { "" }, act: all[i].does.clone().and(web.go(all[i].to)), rides: all[i].key.clone(), drop: all[i].drop.clone() }) }
         }
-        if !more.is_empty() && !lay.own && v.kind("view").is_some() { more.push(all_saved(lay.kind)) }
-        if above { v.el("div", LIST_NAMES, []) { v => list_names(mut v, first, more) } } else { list_names(mut v, first, more) }
+        let last: Option<part.Item> = if !lay.own && v.kind("view").is_some() && room.lists < all.len() { .Some(all_saved(lay.kind)) } else { .None }
+        if above { v.el("div", LIST_NAMES, []) { v => list_names(mut v, t"Lists", all, room.lists, "views", last) } }
+        else { list_names(mut v, t"Lists", all, room.lists, "views", last) }
         v.leaf("div", part.GAP, [])
         if room.owners > 0 { owners(mut v, people, at, tab, press, room.owners) }
-        if !v.narrow { finds(mut v, at, room.has_field) }
+        if !v.narrow { finds(mut v, at.words, web.say(ListSaid.Filter { words: web.TYPED }), room.has_field) }
         // Whatever else it can look like is a press away, and so is the table from there.
         let shapes: Vec<part.Item> = []
         for (looks, words, look) in looks_of(at, tab, k) {
@@ -572,7 +587,11 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         if makes is .Some(it) { part.actions(mut v, "new", [it.clone()], !room.has_words, true) } else if awaited is .Some(words) { v.el("div", part.AROUND, []) { v => part.button(mut v, words, web.nothing(), kind: .Main, sign: .New, alone: !room.has_words, off: true) } }
     }
 }
-fn finds(mut v: web.View, at: ListAt, has_field: bool = true) { v.el("div", part.FINDS, [.IsIf("alone", !has_field), .IsIf("on", !has_field && !at.words.is_empty())]) { v => part.field(mut v, t"Search", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words") } }
+fn finds(mut v: web.View, words: str, typed: web.Act, has_field: bool = true) {
+    v.el("div", part.FINDS, [.IsIf("alone", !has_field), .IsIf("on", !has_field && !words.is_empty())]) { v =>
+        part.field(mut v, t"Search", words, typed, sign: .Find, name: "words")
+    }
+}
 /// Whose they are: a press on somebody shows only theirs, and another one all of them again.
 fn owners(mut v: web.View, people: Vec<web.Link>, at: ListAt, tab: Tab, press: web.Act, many: u64) {
     v.el("div", OWNERS, [.Role("group"), .Label(t"Owner")]) { v => for i in 0..many {
