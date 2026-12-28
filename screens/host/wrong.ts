@@ -47,20 +47,25 @@ export const recovered = (stopped: boolean) => {
   restarted = true
   const state = document.createElement('p')
   state.role = 'status'
-  const send = async (report: Report, receipt: HTMLElement) => {
+  const send = async (report: Report, receipt: HTMLElement, refused?: () => void) => {
     receipt.textContent = sv ? 'Skickar …' : 'Sending …'
     const id = crypto.randomUUID(), body = JSON.stringify({ id, steps: [{ do: 'wrong.tell', with: report }] })
     const tryAgain = async () => {
-      const answer = await fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: new TextEncoder().encode(body).length < 60_000 }).catch(() => undefined)
+      const answer = await fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: !report.words }).catch(() => undefined)
       if (!answer || answer.status >= 500) {
         receipt.textContent = sv ? 'Rapporten väntar. Låt fliken vara öppen.' : 'Waiting to send. Keep this tab open.'
         if (!navigator.onLine) addEventListener('online', tryAgain, { once: true })
         else setTimeout(tryAgain, 10_000)
         return
       }
-      const result = await answer.json().catch(() => undefined) as { answers?: unknown[] } | undefined
-      receipt.textContent = answer.ok && result?.answers?.length ? (sv ? 'Rapporten har kommit fram.' : 'Report received.') :
-        (sv ? 'Rapporten gick inte att skicka.' : 'Could not send the report.')
+      const result = await answer.json().catch(() => undefined) as { answers?: unknown[]; field?: string } | undefined
+      if (answer.ok && result?.answers?.length) receipt.textContent = sv ? 'Rapporten har kommit fram.' : 'Report received.'
+      else {
+        receipt.textContent = result?.field === 'words'
+          ? (sv ? 'Texten är för lång. Korta den och försök igen.' : 'The text is too long. Shorten it and try again.')
+          : (sv ? 'Rapporten gick inte att skicka.' : 'Could not send the report.')
+        refused?.()
+      }
     }
     await tryAgain()
   }
@@ -83,7 +88,7 @@ export const recovered = (stopped: boolean) => {
   words.oninput = () => { add.disabled = !words.value.trim() }
   add.onclick = () => {
     words.readOnly = true; add.disabled = true
-    void send({ ...details, words: words.value.trim() }, receipt)
+    void send({ ...details, words: words.value.trim() }, receipt, () => { words.readOnly = false; add.disabled = false })
   }
   for (const button of [add, again]) button.style.cssText = 'padding:12px;margin:4px;border:1px solid;border-radius:6px'
   panel.append(title, state, again, words, add, receipt)
