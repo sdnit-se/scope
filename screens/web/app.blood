@@ -398,12 +398,18 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 }
             },
             .Own { slot, value } => a.puts(slot, value),
+            .Swap { slot, value, sorry } => a.puts(slot, value, .Some(sorry.clone())),
             .Tell { slot, what } => { if a.v.slots.lookup(slot) is .Some(s) {
                 s.heard.push(what.clone())
                 a.v.slots.insert(slot, s)
             } },
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
             .Focus(name) => a.focus = name.clone(),
+            .Insert { name, text } => {
+                for node in a.drawn.nodes {
+                    if node.name == name && node.tag == "textarea" { a.out.push(.Insert { node: node.dom, text: text.clone() }); break }
+                }
+            },
             .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
             .Saves { kind, id, set, from, slot, call } => a.d.saves(kind, id, set, from, slot, call),
             .Make { kind, id, field, from, to, name } => { std.mem.swap(mut a.d.kinds, mut a.v.kinds); a.d.makes(kind, id, field, from, to, name); std.mem.swap(mut a.d.kinds, mut a.v.kinds) },
@@ -437,11 +443,11 @@ priv fn App.follows(mut a: App, site: Site) {
     } }
 }
 
-priv fn App.puts(mut a: App, slot: u64, value: str) {
+priv fn App.puts(mut a: App, slot: u64, value: str, sorry: Option<str> = .None) {
     let s = a.v.slots.lookup(slot) ?? Slot { value: "" }
     s.value = value.clone()
     // Why something came back stands there until it is sent again or thrown away, since whoever writes just then would never see it.
-    if value == "\"\"" { s.sorry = "" }
+    if sorry is .Some(why) { s.sorry = why.clone() } else if value == "\"\"" { s.sorry = "" }
     s.turn = a.v.turn
     a.keeps(slot, s)
 }
@@ -545,7 +551,8 @@ priv fn App.knows(mut a: App, at_door: bool) {
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
     let mail = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1
-    a.d.letters = if mail is .Some(it) && a.v.kind("note") is .Some(notes) && notes.may.contains("make") { it.letters.clone() } else { [] }
+    let writes_notes = a.v.kind("note") is .Some(notes) && notes.may.contains("make")
+    a.d.letters = if mail is .Some(it) { [one.clone() for one in it.letters if writes_notes || one == "mailing.write"] } else { [] }
     a.v.letters = a.d.letters.clone()
     a.d.mail_open = mail is .Some(it) && it.sends
     a.v.mail_open = a.d.mail_open
