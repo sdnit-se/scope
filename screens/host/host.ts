@@ -523,6 +523,11 @@ document.addEventListener('paste', (event) => {
   // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.
   if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain') && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
   const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
+const closeBox = (box: HTMLElement) => {
+  box.hidePopover()
+  // The next key may arrive before toggle. Close the picker in the page too.
+  if (box.isConnected && !box.matches(':popover-open')) tell({ what: 'shut', node: numbers.get(box)! })
+}
 /** G and then P is one key of two letters. The first of them is a letter that nothing hears and that stands in no word. */
 let first: { letter: string; at: number } | undefined, lastLetter = -Infinity, jumps: ReturnType<typeof setTimeout> | undefined
 document.addEventListener('keydown', (event) => {
@@ -550,13 +555,19 @@ document.addEventListener('keydown', (event) => {
     void Promise.all(shut).then(() => tell({ what: 'keys', node: numbers.get(site)!, key }))
     return
   }
+  // Let Tab reach its destination and the field save on blur. A calendar
+  // inside a filter can give focus back to its filter without closing it.
+  if (event.key === 'Tab') {
+    const box = root.querySelector<HTMLElement>('[popover=auto]:popover-open')
+    if (box) setTimeout(() => {
+      if (!event.defaultPrevented && box.matches(':popover-open') && !box.contains(document.activeElement)) closeBox(box)
+    }, 0)
+  }
   // Escape closes what lies on top first. A browser does that by itself, but WebKit does not while somebody writes in it.
   const top = key === 'Escape' && [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
   if (top) {
     event.preventDefault()
-    top.hidePopover()
-    // The next key may arrive before toggle. Close the picker in the page too.
-    if (top.isConnected && !top.matches(':popover-open')) tell({ what: 'shut', node: numbers.get(top)! })
+    closeBox(top)
     return
   }
   // Enter on a button in a row is the button's.

@@ -976,6 +976,17 @@ const keys = async () => {
     await press('ControlOrMeta+k'); await page.locator('#offers').waitFor(); await page.keyboard.type('people'); is('the line says which keys lead to a place', await page.locator('#offers kbd', { hasText: 'G then P' }).waitFor({ state: 'attached' }).then(() => true, () => false)); await press('Escape'); await gone(page, '#offers')
     await press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); is('and the page of keys has them', await page.getByRole('dialog', { name: 'Keys' }).getByText('G then O').isVisible()); await reads(page, 'the page of keys, with those of two letters'); await page.screenshot({ path: `${pictures}/keys.png` })
   })
+  await tells(page, 'leaving a popup by Tab', async () => {
+    await page.goto(at + '/customers?view=all')
+    await page.getByRole('button', { name: 'New company' }).click()
+    const dialog = page.getByRole('dialog', { name: 'New company' })
+    await dialog.getByRole('textbox').first().fill('First letters')
+    await press('Tab')
+    is('a step within it leaves it open', await dialog.locator(':focus').count() === 1)
+    await press('Tab')
+    await dialog.waitFor({ state: 'hidden' })
+    is('the next control is clear of the popup', !await page.locator('[popover=auto]:popover-open').count())
+  })
   await close(page.context())
 }
 
