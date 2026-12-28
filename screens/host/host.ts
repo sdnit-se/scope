@@ -7,6 +7,7 @@ import { packs, type Part } from './pack.ts'
 import { closing } from './rows.ts'
 import { takes, type Kind } from './taken.ts'
 import { writes } from './writes.ts'
+import { over_words } from './over.ts'
 import { pictured, sha256, type Cut } from './picture.ts'
 
 type Errand =
@@ -120,8 +121,9 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
 }
 /** Texts of many lines that are written in where they stand. */
 const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to))
+const bars = over_words(root, () => settles())
 let changing = false
-const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); changing = false } }
+const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); bars(); changing = false } }
 const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
@@ -150,7 +152,7 @@ const changes = (text: string) => {
   }
   row?.play()
   titles.changed()
-  for (const one of opened) if (one.isConnected) shows(one)
+  for (const one of opened) if (one.isConnected && one.dataset.bar === undefined) shows(one)
   // Safari does not say that one has grown when it becomes larger right after it was opened, such as a list whose names come a moment later.
   for (const one of root.querySelectorAll<HTMLElement>(PLACED)) in_sight(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
@@ -184,7 +186,7 @@ const apple = /iP(hone|ad)/.test(navigator.userAgent) || navigator.userAgent.inc
 // An iPhone makes the whole page larger when somebody comes to a field with letters below 16 px, and leaves it so. The look has them larger by this.
 if (apple) document.documentElement.dataset.apple = ''
 /** What is open beside what opened it. One in the middle, from below or beside the rail has its place from its look. */
-const PLACED = '[popover]:popover-open:not([data-middle],[data-sheet],[data-beside])'
+const PLACED = '[popover]:popover-open:not([data-middle],[data-sheet],[data-beside],[data-bar])'
 /** What comes into one that is open may make it larger than the room that it was given. */
 const grows = new ResizeObserver((all) => { for (const { target } of all) in_sight(target as HTMLElement) })
 /** All of it stays in sight. */
@@ -619,7 +621,7 @@ root.addEventListener('touchstart', (event) => {
 }, { passive: true })
 root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
-root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
+root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as HTMLElement).dataset.bar === undefined && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
 const writable = 'input,textarea,select,[contenteditable=true]', in_field = (event: Event) => (event.target as Element).matches?.(writable)
 document.addEventListener('paste', (event) => {
   // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.
@@ -791,11 +793,11 @@ const size = () => `${wide()} ${Math.floor(high() / 50)} ${is_typed()}`
 let was_size = size()
 const sized = () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high(), key: is_typed() ? 'typed' : '' }) } }
 addEventListener('resize', sized)
-/** The page ends where a keyboard begins that lies over it, so that what stands at its foot can be pressed. The browser has moved the page up under it by then, and it is moved back. */
+/** The page ends where a keyboard begins that lies over it, or what stands on that while one writes by finger, so that what stands at its foot can be pressed. The browser has moved the page up under it by then, and it is moved back. */
 const settles = () => {
   sized()
-  const its = document.documentElement.style, now = is_typed() && high() < innerHeight ? `${high()}px` : ''
-  if (now) scrollTo(0, 0)
+  const its = document.documentElement.style, bar = root.querySelector<HTMLElement>('[data-bar][data-low]:popover-open')?.offsetHeight ?? 0, over = is_typed() && high() < innerHeight, now = over || bar ? `${high() - bar}px` : ''
+  if (over) scrollTo(0, 0)
   if (its.getPropertyValue('--high') === now) return
   if (now) its.setProperty('--high', now); else its.removeProperty('--high')
   dispatchEvent(new Event('resize'))

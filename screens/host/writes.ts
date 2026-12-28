@@ -136,9 +136,9 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     }
     watching.takeRecords()
   }
-  /** The line that is written in is on the screen, above the keyboard of a phone. */
+  /** The line that is written in is on the screen, above the keyboard of a phone and what stands on that by finger. */
   const seen = (line: HTMLElement) => {
-    const it = getSelection()!, box = it.rangeCount && it.getRangeAt(0).getClientRects()[0] || line.getBoundingClientRect(), low = (visualViewport?.height ?? innerHeight) - 8
+    const it = getSelection()!, box = it.rangeCount && it.getRangeAt(0).getClientRects()[0] || line.getBoundingClientRect(), low = (visualViewport?.height ?? innerHeight) - 8 - (root.querySelector<HTMLElement>('[data-bar][data-low]:popover-open')?.offsetHeight ?? 0)
     if (box.bottom > low || box.top < 0) line.scrollIntoView({ block: 'nearest' })
   }
 
