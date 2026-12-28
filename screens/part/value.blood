@@ -271,22 +271,31 @@ pub fn sends_here(mut v: web.View) -> bool {
 pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "") {
     let .Some(f) = field_of(v, kind, name) else { return }
     v.el("div", FACT, [.Key("$kind $name")]) { v =>
+        // How one reaches somebody is known by its sign, so that stands for the name, and an address has the whole line.
+        let text = if f.holds is .Phone | .Email | .Web { (try std.json.decode<str>(r.field(name))).ok() ?? "" } else { "" }
+        if !text.is_empty() {
+            v.el("div", BY_SIGN, []) { v => reached_by(mut v, kind, name, f, r, text, writes) }
+            v.el("div", TOLD_VALUE, []) { v => value(mut v, kind, f, r, mine: mine) }
+            return
+        }
         let is_long = !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
             v.el("span", FACT_KEY, []) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) }
             v.el("div", TOLD_VALUE, [.IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine) }
         }
         if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
-        let text = (try std.json.decode<str>(r.field(name))).ok() ?? ""
-        // The letter goes to their first address, so another one that a company has made a field for still opens the mail program.
-        if name == "email" && kind == "person" && !text.is_empty() && v.kind(kind) is .Some(k) && k.may.contains("change") && sends_here(mut v) {
-            v.el("a", WAY_THERE, [.To(mail_at(address_of(kind, r.id))), .Label(t"Write to $text")]) { v => sign(mut v, .Mail) }
-            return
-        }
-        let (sign_, to, words) = match f.holds { .Phone => (Sign.Call, "tel:$text", t"Call $text"), .Email => (Sign.Mail, "mailto:$text", t"Write to $text"), .Web => (Sign.Web, "https://$text", t"Open $text"), _ => (Sign.None, "", t"") }
-        if f.holds is .Phone && !text.is_empty() && !writes.is_empty() { v.el("button", WAY_THERE, [.Attr("type", "button"), .Press(rings(writes, text)), .Label(t"Call $text"), .Attr("title", v.tongue.says(t"Call $text"))]) { v => sign(mut v, .Call) } }
-        else if !text.is_empty() && !to.is_empty() { v.el("a", WAY_THERE, [.To(to), .Label(words), .Attr("target", if f.holds is .Web { "_blank" } else { "_self" }), .Attr("rel", "noreferrer")]) { v => sign(mut v, sign_) } }
     }
+}
+const BY_SIGN: web.Look = web.look("by-sign", [.Keep, .Beyond(.S3)])
+/// The sign that calls, writes or opens. The letter goes to their first address, so another one that a company has made a field for still opens the mail program.
+fn reached_by(mut v: web.View, kind: str, name: str, f: scope.Field, r: web.Record, text: str, writes: str) {
+    if name == "email" && kind == "person" && v.kind(kind) is .Some(k) && k.may.contains("change") && sends_here(mut v) {
+        v.el("a", WAY_THERE, [.To(mail_at(address_of(kind, r.id))), .Label(t"Write to $text"), .Attr("title", v.tongue.says(t"Write to $text"))]) { v => sign(mut v, .Mail) }
+        return
+    }
+    if f.holds is .Phone && !writes.is_empty() { v.el("button", WAY_THERE, [.Attr("type", "button"), .Press(rings(writes, text)), .Label(t"Call $text"), .Attr("title", v.tongue.says(t"Call $text"))]) { v => sign(mut v, .Call) }; return }
+    let (sign_, to, words) = match f.holds { .Phone => (Sign.Call, "tel:$text", t"Call $text"), .Email => (Sign.Mail, "mailto:$text", t"Write to $text"), _ => (Sign.Web, "https://$text", t"Open $text") }
+    v.el("a", WAY_THERE, [.To(to), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .Attr("target", if f.holds is .Web { "_blank" } else { "_self" }), .Attr("rel", "noreferrer")]) { v => sign(mut v, sign_) }
 }
 
 // ── Shown ──
