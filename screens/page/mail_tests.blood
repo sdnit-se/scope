@@ -638,6 +638,8 @@ test "connecting Gmail to write or log mail returns to these screens with the co
 test "a letter that Gmail refuses after queuing can be edited without replacing newer work" {
     for newer in [false, true] {
         let p = starts_mail()
+        // The address may say more than that one writes here, such as which part of the record is open.
+        if newer { p.goes("/customers/$B?full=yes&side=history&write=mail"); p.settles(); assert p.address().contains("side=history") }
         let files: Vec<scope.Id> = [scope.Id.parse(C)?]
         p.happens(web.Happened { what: "kept", key: "mail $B $ME", text: std.json.encode(PersonalLetter { files, plain: true }) })
         p.types("To", "nora@example.test")
@@ -651,13 +653,21 @@ test "a letter that Gmail refuses after queuing can be edited without replacing 
         shows_review(mut p, "$here,$nora")?
         p.press("Nora")
         let key = looked_at(mut p, "{}")?
+        let there = p.address()
         p.press("Send")
+        // It stands as it was written until it has gone, with nothing in it to write in.
+        assert p.shows("Take it back") && p.shows("Tuesday at ten?") && p.shows("dee@example.test") && p.address() == there
         p.happens(web.Happened { what: "came", text: key.clone(), status: 200 }, "{\"id\":\"$key\",\"answers\":[{\"id\":\"$N1\"}]}")
         p.settles()
-        assert p.holds("Subject").is_empty()
-        if newer { p.types("Subject", "Another visit") }
+        // Then the place to write is one line, and the keyboard is on the record.
+        assert p.has_attr("aria-label", "Write a note") && !p.has_attr("aria-label", "Subject") && !p.shows("Take it back") && p.focus == "record" && !p.address().contains("write=")
+        if newer { writes_as(mut p, "Mail"); p.settles(); assert p.holds("Subject").is_empty(); p.types("Subject", "Another visit") }
         p.becomes("note", "[{\"id\":\"$N1\",\"title\":\"Visit\",\"went\":\"not_sent\",\"went_why\":\"Try again in a moment.\"}]")
-        assert p.shows("Not sent") && p.shows("Try again in a moment.")
+        p.settles()
+        // It stands under the one line, and leads back to the letter.
+        if !newer { p.press("Back to draft") }
+        p.settles()
+        assert p.address().ends_with("write=mail") && p.shows("Not sent") && p.shows("Try again in a moment.")
         if newer {
             assert p.holds("Subject") == "Another visit" && !p.has("edit failed mail")
         } else {
@@ -789,6 +799,25 @@ test "replying to our own letter takes a single addressee from its envelope and 
 }
 
 /// What somebody writes: beside the line while it rests, and behind one sign once something is written there.
+test "a letter that did not go, or may not have, is said on every visit until somebody has seen it" {
+    for (went, words, leads) in [("not_sent", "Not sent", "Back to draft"), ("unsure", "May not have been sent", "Look at it"), ("sending", "", ""), ("sent", "", "")] {
+        // One that is kept on others and not on this record, so its history has nothing of it.
+        let p = much()
+        p.answers.insert("mail.begin", "{\"sends\":\"sara@example.test\",\"senders\":[],\"to\":[],\"people\":[],\"contacts\":[],\"threads\":[],\"unsure\":[]}")
+        p.happens(web.Happened { what: "kept", key: "queued mail $B $ME", text: "{\"note\":\"$N1\",\"letter\":${std.json.encode(PersonalLetter { subject: "Visit", text: "Tuesday at ten?", plain: true })}}" })
+        p.becomes("note", "[{\"id\":\"$N1\",\"title\":\"Visit\",\"went\":\"$went\",\"went_why\":\"\"}]")
+        p.settles()
+        if leads.is_empty() { assert !p.shows("Back to draft") && !p.shows("Look at it"); assert (p.kept.lookup("queued mail $B $ME") is .Some("null")) == (went == "sent"); continue }
+        assert p.shows(words) && p.shows(leads)
+        // Put aside it is not said any more, and at the letter it is there still.
+        p.press("Got it")
+        assert !p.shows(leads)
+        writes_as(mut p, "Mail")
+        p.settles()
+        assert if went == "unsure" { p.shows("It’s in Sent") } else { p.shows("Not sent") && p.has("edit failed mail") }
+    }
+}
+
 fn writes_as(mut p: web.Trial, what: str) needs { std.test.Asserts } {
     if !p.has_attr("aria-label", what) { p.press("Activity type") }
     p.press(what)
