@@ -222,19 +222,23 @@ fn pieces(by: web.Tongue, q: Question, groups: Groups, first: Option<scope.Field
                 out.push(Series { label: title, currency: currency.clone(), key: then.clone(), colour: choice_index(second, then) })
             }
             let at = positions.lookup(id) ?? continue
-            let beside = if name == "count" && ask.kind == "deal" && ask.by == .Some("stage") && !q.running { stage_amount(by, row.lookup("amount") ?? .Null) } else { "" }
+            let beside = if stages_with_amount(ask, q) { stage_amount(by, row.lookup("amount") ?? .Null) } else { "" }
             out[at].cells.push(Cell { key: key.clone(), label: label.clone(), amount: value, beside })
         }
     }
     out
 }
 
+fn stages_with_amount(ask: scope.Total, q: Question) -> bool {
+    ask.kind == "deal" && ask.by == .Some("stage") && measure(ask).0 == "count" && !q.running
+}
 fn stage_amount(by: web.Tongue, amount: std.json.Value) -> str {
     let .Object { keys, .. } = amount else { return "" }
     let sums: Vec<str> = []
     for i in 0..keys.len() {
         let key = keys[i]
-        if (try amount.get(key)).ok() is .Some(value) && value.as_f64().is_some() { sums.push(by.whole(value.encode(), key)) }
+        let value = amount.get(key) ?? .Null
+        if value.as_f64().is_some() { sums.push(by.whole(value.encode(), key)) }
     }
     if sums.is_empty() { "" } else { ", ${std.text.join(sums, " + ")}" }
 }
@@ -395,7 +399,7 @@ pub fn question(mut v: web.View, q: Question) {
     let second = path(v, ask.kind, web.or_empty(ask.then))
     let age = web.Age {}
     let selected = v.own("series", "")
-    let counted = ask.kind == "deal" && ask.by == .Some("stage") && measure(ask).0 == "count" && !q.running && path(v, "deal", "amount").is_some()
+    let counted = stages_with_amount(ask, q) && path(v, "deal", "amount").is_some()
     let query = if counted { scope.Total { sum: .Some(["amount"]), ..ask.clone() } } else { ask.clone() }
     let .Some(reply) = answer_of(mut v, query, mut age) else { return }
     if q.looks == .Number && q.share is .Some(rule) {
@@ -485,10 +489,9 @@ pub fn question(mut v: web.View, q: Question) {
                     if stacked && i > 0 {
                         let quiet = all[i].key is .Null
                         v.el("button", SERIES_PICK, [.Press(act), .Attr("type", "button")]) { v =>
-                            v.el("svg", SERIES_KEY, [.Aria("hidden", "true")]) { v =>
-                                let ink = series_fill(mut v, selected.slot, all[i].colour ?? (i - 1), quiet)
-                                v.leaf("rect", web.PLAIN, [.Attr("width", "100%"), .Attr("height", "100%"), .Attr("fill", ink), .Attr("stroke", if (all[i].colour ?? (i - 1)) == 4 { "var(--ink)" } else { "none" })])
-                            }
+                            let ink = series_ink(all[i].colour ?? (i - 1), quiet)
+                            v.leaf("span", SERIES_KEY, [.Aria("hidden", "true"), .Attr("style", "background:$ink")])
+                            v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => v.text(LAYER_LETTERS[(i - 1) % 5]) }
                             v.text(name)
                         }
                     } else { button(mut v, t"$name", act, kind: .Bare, on: at == i) }
@@ -606,7 +609,7 @@ fn stack(by: web.Tongue, q: Question, field: Option<scope.Field>, all: Vec<Serie
             if p.value == 0.0 { continue }
             if (p.value < 0.0) != (whole[at].value < 0.0) { return [] }
             let point = Point { label: "${p.label} · ${all[i].label}", missing: all[i].key is .Null, ..p.clone() }
-            out.push(Layer { column: at, series: all[i].colour ?? (i - 1), from: totals[at], point })
+            out.push(Layer { column: at, series: i - 1, colour: all[i].colour, from: totals[at], point })
             totals[at] += p.value
         }
     }
