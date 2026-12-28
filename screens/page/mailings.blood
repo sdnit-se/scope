@@ -361,7 +361,7 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
     v.el("section", part.PANE, [.Label(t"Mailings")]) { v =>
         v.el("header", part.TOP, []) { v =>
             v.el("h1", HIDDEN, []) { v => v.say(t"Mailings") }
-            mail_tabs(mut v, "mailings", .Some(s.lines.all.len() + s.lines.folded))
+            mail_tabs(mut v, "mailings", if s.drafts.state() is .Waits || s.went.state() is .Waits { .None } else { .Some(s.lines.all.len() + s.lines.folded) })
             v.leaf("div", part.GAP, [])
             if !v.narrow { finds_mail(mut v, at) }
             mail_switch(mut v, s)
@@ -463,8 +463,8 @@ const CONSENT_LIKE: web.Look = web.look("mailing-switch-said", [.Ink(.Soft), .Ty
 
 /// The places that belong to mail to many, on each of them.
 fn mail_tabs(mut v: web.View, here: str, count: Option<u64>) {
-    let all: Vec<part.Tab> = [part.Tab { words: t"Mailings", to: "/mailings", on: here == "mailings", count: if here == "mailings" { count } else { .None } }]
-    if v.kind("list").is_some() { all.push(part.Tab { words: t"Lists", to: "/list", on: here == "lists", count: if here == "lists" { count } else { .None } }) }
+    let all: Vec<part.Tab> = [part.Tab { words: t"Mailings", to: "/mailings", on: here == "mailings", count, counts: here == "mailings" }]
+    if v.kind("list").is_some() { all.push(part.Tab { words: t"Lists", to: "/list", on: here == "list" }) }
     if v.kind("design").is_some() { all.push(part.Tab { words: t"Designs", to: "/designs", on: here == "designs" }) }
     if v.kind("brand").is_some() { all.push(part.Tab { words: t"Brand", to: "/designs?show=brand", on: here == "brand" }) }
     part.tabs(mut v, t"Mailings", all)
@@ -521,13 +521,14 @@ fn mail_came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
     let r = if s.live() is .Some(it) { it.to_owned() } else if s.went.at(at.open) is .Some(it) { it.to_owned() } else { web.Record { id: at.open.clone(), raw: "{}" } }
     let (name, shuts) = (read_in(r, "name"), web.to("mailings", MailingsAt { open: "", ..at.clone() }))
     part.panel(mut v, at.open, name, shuts) { v =>
+        if r.raw == "{}" && s.mailing.state() is .Here { part.gone(mut v, shuts); return }
         part.bar(mut v) { v =>
             v.el("h2", part.TODAY_HEAD, []) { v => v.text(name) }
             let source: Option<scope.Id> = if s.source.len() > 0 { (try scope.Id.parse(s.source.key(0))).ok() } else { .None }
             part.menu(mut v, "record", t"More", mail_more(v, if s.whole.now.is_some() { source } else { .None }, name, "mailing", r.id))
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
-        if r.raw == "{}" { part.stands(mut v, s.mailing.state(), s.mailing.len(), t"This is not there any more, or closed to you."); return }
+        if r.raw == "{}" { part.stands(mut v, s.mailing.state(), s.mailing.len(), t"Fetching ..."); return }
         mail_stands(mut v, s, r)
         let state = read_in(r, "state")
         // The list has not all of the figures, and none is shown that would be another one a moment later.
