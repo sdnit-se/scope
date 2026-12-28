@@ -208,7 +208,14 @@ priv fn job_turned(id: Id, again: bool) needs { Db } fails { Refusal } {
     let began = Db.ask(sql"SELECT began FROM job WHERE uid = ${"$id"} AND does = 'mailing.send'")?
     let heard = if began.is_empty() { Db.now() } else { moment_after(began, TOLD_WITHIN) }
     let (due, why): (str, Option<str>) = if heard > Db.now() { (heard, .Some(WAITS_TO_HEAR)) } else { (Db.now(), .None) }
-    let _ = Db.ask(if again { sql"UPDATE job SET due = $due, tries = 0, began = NULL, trouble = $why WHERE uid = ${"$id"}" } else { sql"DELETE FROM job WHERE uid = ${"$id"}" })?
+    // Clearing began lets the job run. Preserve the earlier handover until the retry can actually leave,
+    // even if the wait for receipts lasts longer than five minutes.
+    let _ = Db.ask(if again { sql"""
+        UPDATE job SET due = $due, tries = 0, began = NULL, trouble = $why,
+          input = CASE WHEN does = 'mailing.send' AND began IS NOT NULL
+            THEN json_set(input, '$$.uncertain_since', began) ELSE input END
+        WHERE uid = ${"$id"}
+        """ } else { sql"DELETE FROM job WHERE uid = ${"$id"}" })?
 }
 
 priv fn calls_forgotten() needs { Db } fails { Refusal } {

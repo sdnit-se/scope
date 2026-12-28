@@ -90,6 +90,10 @@ const FIELDS = [
   'state',
   'draft',
   'gone',
+  'waiting',
+  'leaving',
+  'unsure',
+  'unsent',
   'delivered',
   'bounced',
   'complained',
@@ -137,6 +141,10 @@ export default function Sent({ row }: BlockProps) {
   const isOut = mailing.state !== 'never' && mailing.state !== 'scheduled';
   const figures = [
     [t`Sent`, mailing.gone],
+    [t`Still waiting`, mailing.waiting],
+    [t`On their way`, mailing.leaving],
+    [t`May have gone`, mailing.unsure],
+    [t`Did not go`, mailing.unsent],
     [t`Arrived`, mailing.delivered],
     [t`Bounced`, mailing.bounced],
     [t`Reported as spam`, mailing.complained],
@@ -249,6 +257,7 @@ const STATES = {
   scheduled: 'Waits for its time',
   going: 'On its way',
   sent: 'Sent',
+  unsure: 'Some copies may have gone',
   stopped: 'Stopped',
   never: 'Never sent',
 };
