@@ -73,10 +73,8 @@ fn told_together(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record)
     for name in sheet.order(s.lists(k)) { if name == DETAILS || name.starts_with("#") || s.sides.any({ side => side.name == name && side.kind == "month" }) { at_its_place(mut v, s, w, k, r, sheet, name) } }
     adds(mut v, s, k, r)
 }
-/// What stands below the fields, with one column too: how long it is kept, and what can be put there.
+/// What stands below the fields, with one column too: what a candidate and a person have said yes to, and what can be put there.
 fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
-    // One that is closed asks of that in the place of the next step.
-    if k.name == "application" && s.has_come(r.id) && !is_over(r) { keeping(mut v, s, k, r) }
     if k.name == "person" && s.has_come(r.id) { in_the_pool(mut v, r); part.consents(mut v, r) }
     // What there is nothing of is no empty box, but a press that makes the first.
     let job = s.applicants(k).is_some() && s.gone.at(r.id).is_none()
@@ -244,9 +242,18 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         let interests = if k.name == "company" { their_interests(v, s) } else { [] }
         let first: Vec<str> = []
         for g in groups { for name in g.fields { first.push(as_said(name, k)) } }
+        // Who applied and for what stand over the page, and why not is asked once it is so.
+        if k.name == "application" {
+            let told = [name.clone() for name in ["person", "opening", "review", "why_not"] if if name == "why_not" { r.field("stage") != "\"lost\"" } else { name == "review" || r.field(name) != "null" }]
+            first.retain({ name => !told.contains(name) })
+            for g in mut groups { g.fields.retain({ name => !told.contains(name) }) }
+        }
         let fields = [f.clone() for f in tellable(k) if !above.contains(f.name) && !(k.name == "person" && f.name is "blocked_at" | "blocked_why" && part.has_consents(v))]
         said_once(v, r, first, mut fields)
-        v.el("div", SECTION_TOP, []) { v => v.says("h2", web.PLAIN, t"Details") }
+        v.el("div", SECTION_TOP, []) { v =>
+            v.says("h2", web.PLAIN, t"Details")
+            if k.name == "application" && !is_over(r) && s.holds.len() == 0 && part.field_of(v, k.name, "keeping").is_some() { v.leaf("span", part.GAP, []); put_on_hold(mut v, s) }
+        }
         if k.name == "setting" && r.field("name").starts_with("\"form.key.") { part.told(mut v, k.name, "secret", r) }
         // What is empty stands behind the press. But what was refused is seen until somebody lets it be, what was emptied while it is open stays where it is, and a record with nothing in these yet shows them all.
         let filled = [f.name.clone() for f in fields if first.contains(f.name) && (r.field(f.name) != "null" || v.why(r.id, f.name).is_some() || f.name == "interests" && !interests.is_empty())]
