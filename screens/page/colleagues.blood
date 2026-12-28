@@ -24,9 +24,8 @@ pub struct ClosedField { pub id: scope.Id, pub kind: Option<str>, pub name: Opti
 fn empty_field(field: str, is: bool) -> scope.Where { scope.Where { field: .Some(field.clone()), empty: .Some(is) } }
 fn access(said: part.Access) -> web.Act { web.does(part.Do.Access { said: said.clone() }) }
 
-/// Given by name beside the role that somebody has, and the one of whoever waits for a role.
+/// Given by name beside the role that somebody has.
 const BY_NAME: str = "confidential"
-const NEWCOMER: str = "newcomer"
 /// Whether one of these roles was given what has a name of its own, such as `second.recover`.
 fn Staff.may_do(s: Staff, roles: Vec<str>, what: str) -> bool { s.roles.now is .Some(all) && all.roles.any({ one => roles.contains(one.name) && (one.all || one.does.contains(what)) }) }
 fn Staff.role_of(s: Staff, member: str) -> str {
@@ -118,12 +117,7 @@ impl web.Page<ListAt, ListSaid> for Staff {
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = staff_lay(s, at); s.list.on(mut at, lay, what, mut d) }
     fn view(s: Self, at: ListAt, mut v: web.View) {
         let lay = staff_lay(s, at)
-        let keys = keys_of_list(lay, at, false)
-        keys.append_move(s.list.steps(at, lay))
-        part.beside(mut v, keys) { v =>
-            part.settings_list(mut v, "/${lay.page}") { v => s.list.draws(at, lay.clone(), mut v) { v, r, key => staff_cell(mut v, s, r, key) } }
-            if at.open == "new" { invites(mut v, s, lay.to(ListAt { open: "", ..at.clone() })) } else if !at.open.is_empty() { staffed(mut v, s, at, lay) }
-        }
+        s.list.beside(at, lay, mut v, { v, r, key => staff_cell(mut v, s, r, key) }) { v, shuts => if at.open == "new" { invites(mut v, s, shuts) } else { staffed(mut v, s, at, lay, shuts) } }
     }
 }
 
@@ -169,10 +163,10 @@ fn section_of(mut v: web.View, name: web.Words, body: (mut web.View) -> ()) {
 @inline
 fn line_of(mut v: web.View, key: str, body: (mut web.View) -> ()) { v.el("div", LINE_OF, [.Key(key.clone())], body) }
 
-fn staffed(mut v: web.View, s: Staff, at: ListAt, lay: Lay) {
-    let r = if s.one.at(at.open) is .Some(it) { it.to_owned() } else if s.list.rows.at(at.open) is .Some(it) { it.to_owned() } else { web.Record { id: at.open.clone(), raw: "{}" } }
+fn staffed(mut v: web.View, s: Staff, at: ListAt, lay: Lay, shuts: str) {
+    let r = s.list.opened(s.one, at.open)
     let k = if v.kind(lay.kind) is .Some(it) { it.to_owned() } else { nothing_yet(lay) }
-    let (name, shuts) = (called(r, .Some(k)), lay.to(ListAt { open: "", ..at.clone() }))
+    let name = called(r, .Some(k))
     part.panel(mut v, r.id, name, shuts) { v =>
         part.bar(mut v) { v =>
             if lay.kind == "member" && (try scope.Id.parse(r.id)).ok() is .Some(id) {
@@ -295,10 +289,7 @@ fn invitation_open(mut v: web.View, s: Staff, r: web.Record) {
 /// One letter goes to each address, and whoever comes has the role at once.
 fn invites(mut v: web.View, s: Staff, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"Invite colleagues"), shuts) { v =>
-        part.bar(mut v) { v =>
-            v.el("h1", part.TOP_NAME, []) { v => v.say(t"Invite colleagues") }
-            part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
-        }
+        opened_top(mut v, v.tongue.says(t"Invite colleagues"), shuts, .None)
         let draft = v.kept("invites", "")
         // Whoever leaves the addresses for a while comes back to the role that was picked for them.
         let role = v.along("invites role", draft, "seller")

@@ -60,6 +60,8 @@ pub enum Did {
     Rule,
     /// What is marked as a whole, such as a picture, goes. And the line before it or after it is where one goes on.
     Remove, Before, After,
+    /// Somebody goes on writing where a picture is marked, which gets an empty line under it for that.
+    Below,
     /// `@` or `/` comes in where the caret is, what was looked for after one goes, and one looks no further. And what was found after `@` takes its place.
     Seeks { sign: str }, Sought, NotNow, Names { kind: str, id: str, name: str },
     /// Files come to stand where the caret is, a picture as one and any other by its name.
@@ -232,6 +234,8 @@ fn Writing.is_done(mut w: Writing, what: Did) {
     match what {
         .Said(it) if it.how.is_empty() => {
             let line = it.to.line
+            // A browser that puts letters into a picture means the line under it.
+            if w.at(line) is .Some(i) && !has_letters(w.lines[i].is) { w.stands(i, 0); w.adds_letters(it.text); w.mends(); w.steps(was, before, true, when); return }
             if !w.letters(line, it.text, it.to.at) { return }
             // What was typed is a step of its own, so that one step back leaves the signs as they were typed.
             if !it.composes {
@@ -285,6 +289,7 @@ fn Writing.is_done(mut w: Writing, what: Did) {
             }
         },
         .Remove => w.removes(),
+        .Below => if w.marked_whole() != 0 { w.makes_room() },
         _ => (),
     }
     w.mends()
@@ -388,9 +393,10 @@ fn Writing.input(mut w: Writing, how: str, text: str, own: str, from: Place, to:
 /// What was copied from a text of ours, with all that is set on it.
 fn Writing.adds_all(mut w: Writing, lines: Vec<Line>) {
     if lines.is_empty() { return }
+    w.makes_room()
     let (i, at, _, _) = w.span()
     let l = w.lines[i].clone()
-    if l.is == "codeBlock" || !has_letters(l.is) { w.adds_lines(plain_text(lines)); return }
+    if l.is == "codeBlock" { w.adds_lines(plain_text(lines)); return }
     let (front, rest) = parted(l.runs, at)
     // Letters go among letters, and only what is more than that becomes lines.
     if lines.len() == 1 && lines[0].within.is_empty() && lines[0].is == "paragraph" { w.lines[i].runs = joined(joined(front, lines[0].runs), rest); w.stands(i, at + size(lines[0].runs)); return }
@@ -485,16 +491,26 @@ fn Writing.fitting(w: Writing, lines: Vec<Line>) -> Vec<Line> {
     out
 }
 fn Writing.adds_thing(mut w: Writing, thing: str) {
+    w.makes_room()
     let (i, at, _, _) = w.span()
-    if !has_letters(w.lines[i].is) || w.lines[i].is == "codeBlock" { return }
+    if w.lines[i].is == "codeBlock" { return }
     let (front, rest) = parted(w.lines[i].runs, at)
     w.lines[i].runs = joined(joined(front, [Run { text: THING, thing: thing.clone() }]), rest)
     w.stands(i, at + 1)
 }
+/// Nobody writes in a picture, so what comes next goes into the line under it: the empty one that is there, or else one of its own.
+fn Writing.makes_room(mut w: Writing) {
+    let (i, _, _, _) = w.span()
+    if has_letters(w.lines[i].is) { return }
+    let there = i + 1 < w.lines.len() && w.lines[i + 1].is == "paragraph" && w.lines[i + 1].runs.is_empty() && [a.id for a in w.lines[i + 1].within] == [a.id for a in w.lines[i].within]
+    w.stands(if there { i + 1 } else { i }, 0)
+    if !there { w.splits() }
+}
 /// Letters where the caret stands, and the addresses among them are links when they were not typed.
 fn Writing.adds_letters(mut w: Writing, text: str, links: bool = false) {
+    if text.is_empty() { return }
+    w.makes_room()
     let (i, at, _, _) = w.span()
-    if !has_letters(w.lines[i].is) || text.is_empty() { return }
     let (before, after) = parted(w.lines[i].runs, at)
     let marks: Vec<str> = if w.lines[i].is == "codeBlock" { [] } else if w.pen is .Some(pen) { pen.clone() } else { marks_at(w.lines[i].runs, at) }
     let new: Vec<Run> = [Run { text: text.clone(), marks }]
