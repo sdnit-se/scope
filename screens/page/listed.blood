@@ -433,7 +433,10 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         if v.narrow && lay.elsewhere.is_none() && has_owners(v, lay, k) {
             let key = if lay.mine.is_empty() { s.tabs(lay)[0].key.clone() } else { lay.mine.clone() }
             let on = tab.key == key && (if across { mine.on } else { at.only == by_owner(ListAt {}, true) })
-            let mine_ = part.Tab { to: if across { mine.to.clone() } else { lay.to(ListAt { kind: at.kind.clone(), view: key, only: by_owner(ListAt {}, true) }) }, on, count: if on { .Some(s.order.len()) } else { .None }, ..mine.clone() }
+            // From one's own in one status it leads to all of one's own again. Only where it is marked does it let go of them.
+            let widens = across && mine.on && !on
+            let to = if widens { lay.to(ListAt { view: key, only: by_owner(at, true), ..at.clone() }) } else if across { mine.to.clone() } else { lay.to(ListAt { kind: at.kind.clone(), view: key, only: by_owner(ListAt {}, true) }) }
+            let mine_ = part.Tab { to, on, count: if on { .Some(s.order.len()) } else { .None }, does: if widens { web.Act {} } else { mine.does.clone() }, ..mine.clone() }
             let others: Vec<part.Tab> = [part.Tab { on: one.on && !on, count: if on { .None } else { one.count }, ..one.clone() } for one in all]
             // It stands after the first of them.
             all = []
