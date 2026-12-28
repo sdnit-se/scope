@@ -129,20 +129,25 @@ priv fn without_empty(value: std.json.Value) -> std.json.Value {
 }
 
 @derive(Copy, std.Json, scope.Row)
-priv struct Many { of_key: u64, of_address: u64 }
+priv struct Many { of_key: u64 }
 
-/// More than a website sends in a minute, or than one address in an hour.
+@derive(std.Json, scope.Row)
+priv struct Gave { email: Option<str> }
+
+/// More than a website sends in a minute, or than one mailbox in an hour, however its address is spelled.
 priv fn too_many(key: str, said: std.json.Value) -> bool needs { scope.Records } fails { scope.Refusal } {
     let now = scope.moment()
-    let (minute, hour) = (scope.moment_after(now, "-1 minute"), scope.moment_after(now, "-1 hour"))
-    let many: Option<Many> = scope.known_one(sql"""
-        SELECT count(*) FILTER (WHERE s.key = $key AND s.received > $minute) AS of_key,
-          count(*) FILTER (WHERE lower(trim(x.body ->> '$$.fields.email')) = o.email) AS of_address
-        FROM submission_all s JOIN submission_said x ON x.id = s.id
-          JOIN (SELECT lower(trim(${std.json.encode(said)} ->> '$$.fields.email')) AS email) o
-        WHERE s.received > $hour
+    let many: Option<Many> = scope.known_one(sql"SELECT count(*) AS of_key FROM submission_all WHERE key = $key AND received > ${scope.moment_after(now, "-1 minute")}")?
+    if many is .Some(one) && one.of_key >= 120 { return true }
+    let email = if said.get_view("fields") is .Some(fields) && fields.get_view("email") is .Some(.Str { value }) { value.trim().lower() } else { return false }
+    if email.is_empty() { return false }
+    let (mine, first) = (scope.one_mailbox(email), scope.first_letter(email))
+    // All spellings of one mailbox begin alike, so only those are read.
+    let gave: Vec<Gave> = scope.known(sql"""
+        SELECT x.body ->> '$$.fields.email' AS email FROM submission_all s JOIN submission_said x ON x.id = s.id
+        WHERE s.received > ${scope.moment_after(now, "-1 hour")} AND substr(lower(trim(x.body ->> '$$.fields.email')), 1, 1) = $first
         """)?
-    many is .Some(one) && (one.of_key >= 120 || one.of_address >= 10)
+    gave.filter({ one => one.email is .Some(other) && scope.one_mailbox(other) == mine }).len() >= 10
 }
 
 // ── Who signed it ──

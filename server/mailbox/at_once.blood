@@ -9,20 +9,33 @@ pub struct AtOnce { pub from: scope.mail.Person, pub subject: str, pub html: str
 priv struct From { address: str }
 
 /// How it looks when it leaves. It carries no measuring and no way out of a list, since it is no mail to many.
-pub fn at_once(mailbox: Option<scope.Id>, subject: str, text: str) -> AtOnce needs { scope.Records } fails { scope.Refusal } {
+pub fn at_once(mailbox: Option<scope.Id>, subject: str, text: str) -> AtOnce needs { scope.Records } fails { scope.Refusal } { as_it_looks(shared_sender(mailbox)?, subject, text)? }
+
+/// The same from a colleague's own address, so that whatever is written back comes to them alone.
+pub fn at_once_from(member: Option<scope.Id>, subject: str, text: str) -> AtOnce needs { scope.Records } fails { scope.Refusal } {
+    let whose = member ?? fail scope.Refusal.on("owner", "Choose who is responsible for the form. An applicant is answered from their address.")
+    let found: Vec<Colleague> = scope.known_unseen("An applicant sees who answers for the form.", sql"SELECT r.name, m.email FROM member m JOIN record r ON r.id = m.id WHERE m.id = $whose AND m.left_at IS NULL")?
+    let one = found.get_cloned(0) ?? fail scope.Refusal.on("owner", "Whoever is responsible for the form has left.")
+    let own = scope.letters.own_sender(one.email)? ?? fail scope.Refusal.on("owner", "Letters do not come from the address of whoever is responsible for the form.")
+    as_it_looks(scope.mail.Person { address: own, name: one.name ?? "" }, subject, text)?
+}
+
+priv fn as_it_looks(from: scope.mail.Person, subject: str, text: str) -> AtOnce needs { scope.Records } fails { scope.Refusal } {
+    let (html, words) = drawn(text.trim().clone(), As { address: from.address.clone(), name: from.name.clone(), own: false }, scope.designer.brand()?, .None, "")
+    AtOnce { from: from.clone(), subject: subject.trim().clone(), html, text: words }
+}
+
+priv fn shared_sender(mailbox: Option<scope.Id>) -> scope.mail.Person needs { scope.Records } fails { scope.Refusal } {
     let none = scope.Refusal.on("answer_from", "Choose which shared address it goes from.")
     let of = mailbox ?? fail none
     let found: Option<From> = scope.known_one(sql"SELECT address FROM mailbox WHERE id = $of")?
     let from = found ?? fail scope.Refusal.on("answer_from", "The shared address that it goes from is gone.")
-    let brand = scope.designer.brand()?
     let name = scope.letters.named(scope.letters.senders()?, from.address)
         ?? fail scope.Refusal.on("answer_from", "Letters do not come from ${from.address} here. The setting mail.senders says what they may come from.")
     // An address that nobody has named is called what the company is.
     if name.is_empty() { name = scope.setting_or<str>("company", "")? }
-    if name.is_empty() { name = brand.name.clone() }
-    let who = scope.mail.Person { address: from.address.clone(), name }
-    let (html, words) = drawn(text.trim().clone(), As { address: who.address.clone(), name: who.name.clone(), own: false }, brand, .None, "")
-    AtOnce { from: who, subject: subject.trim().clone(), html, text: words }
+    if name.is_empty() { name = scope.designer.brand()?.name.clone() }
+    scope.mail.Person { address: from.address.clone(), name }
 }
 
 /// Tells other programs that a program wrote it, so that none of them answers.
@@ -71,6 +84,16 @@ pub fn is_form_alone(t: str) -> str {
 
 /// Whether mail to it comes to a shared mailbox, which nobody answers from there.
 pub fn is_shared(address: str) -> bool needs { scope.Records } fails { scope.Refusal } {
-    let all = scope.listed(scope.mail_spellings(address))
-    !scope.known<scope.One>(sql"SELECT id FROM mailbox_all WHERE lower(address) IN $all OR lower(forwards_to) IN $all")?.is_empty()
+    let mine = scope.one_mailbox(address)
+    scope.known<From>(sql"SELECT address FROM mailbox_all UNION ALL SELECT forwards_to FROM mailbox_all")?.any { one => scope.one_mailbox(one.address) == mine }
+}
+
+/// Whether nothing is sent to a mailbox any more, whichever spelling of it a letter came back from. A hash tells nothing of other spellings, so the letters are asked.
+pub fn is_stopped(address: str) -> bool needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let mine = scope.one_mailbox(address)
+    if unreachable([address.clone(), mine.clone()])?.is_some() { return true }
+    scope.known<From>(sql"""
+        SELECT DISTINCT l.recipient AS address FROM report p JOIN letter_all l ON l.id = p.letter
+        WHERE p.what IN ('bounced', 'complained') AND substr(l.recipient, 1, 1) = ${scope.first_letter(mine)}
+        """)?.any { one => scope.one_mailbox(one.address) == mine }
 }

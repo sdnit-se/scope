@@ -138,8 +138,8 @@ test "what somebody writes as their name is no message to whoever has the addres
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let _ = answering_website()?
-            let names = ["Åsa-Li", "O’Neil", "Win at spam.test", "https://spam.test/x", "You have won a prize today", "<b>Kim</b>"]
-            let says = ["Hi Åsa-Li,", "Hi O’Neil,", "Hi there,", "Hi there,", "Hi there,", "Hi there,"]
+            let names = ["Åsa-Li", "O’Neil", "Win at spam.test", "https://spam.test/x", "Visit us", "<b>Kim</b>", "Abcdefghijklmnopqrstu", "Abcdefghijklmnopqrst"]
+            let says = ["Hi Åsa-Li,", "Hi O’Neil,", "Hi there,", "Hi there,", "Hi there,", "Hi there,", "Hi there,", "Hi Abcdefghijklmnopqrst,"]
             for i in 0..names.len() {
                 form_sent("visit-000$i", "site:contact", "{\"email\":\"n$i@kund.test\",\"firstname\":${std.json.encode(names[i])},\"lastname\":\"x\"}")?
                 let _ = worked_off()?
@@ -158,7 +158,7 @@ test "an applicant is answered when the form says so, and nobody who sells hears
             std.test.assert_msg(gone_to("asa@fjall.test").len() == 1, "${Db.ask(sql"SELECT group_concat(concat_ws(' ', does, due, tries, trouble), ';') FROM job")?} ${Db.ask(sql"SELECT group_concat(concat_ws(' ', state, unanswered), ';') FROM submission")?}")
             // What they write back, such as a CV, comes to Sven and not to all who sell.
             let raw = gone_to("asa@fjall.test")[0]
-            std.test.assert_msg(raw.contains("Reply-To: ") && raw.split("Reply-To: ")[1].split("\n")[0].contains("sven@") && !raw.split(":")[0].contains("info@"), raw[..500])
+            std.test.assert_msg(raw.split("From: ")[1].split("\n")[0].contains("<sven@boats.test>") && !raw.contains("info@") && !raw.contains("Reply-To"), raw[..500])
             assert count(sql"SELECT 1 FROM application")? == "1" && count(sql"SELECT 1 FROM thread")? == "0"
                 && !std.json.encode(tried(sven, "find", asking("submission", "{}"))?).contains("I want to work")
             assert finds(hired("Rut", ["recruiter"])?, "submission", r#"{"fields":["answer_state"]}"#, "rows.0.answer_state")? == "sent"
@@ -317,6 +317,134 @@ test "a conversation that somebody gives to another is theirs, and is not done w
             let _ = tried(sven, "form.assign", scope.forms.AssignForm { submission: form_id("visit-0002")?, to: eva.member ?? new_id() })?
             wrote(eva, [Change.to("submission", form_id("visit-0002")?, [to("state", "done")])])?
             assert thread_state(other)? == "done"
+        }
+    }
+}
+
+test "all spellings of one mailbox are one, for how often it is written to, for what came back and for our own" {
+    assert one_mailbox("Vic.Tim+1@GoogleMail.com") == "victim@gmail.com" && one_mailbox("kim.lund+x@kund.test") == "kim.lund@kund.test"
+        && one_mailbox("a@xn--lvsj-koa6i.test") == one_mailbox("A+b@älvsjö.test") && one_mailbox("+x@kund.test") == "+x@kund.test"
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, _, _) = answering_website()?
+            form_sent("visit-0001", "site:contact", r#"{"email":"Vic.tim+first@gmail.com"}"#)?
+            // It goes to the address as it was given.
+            assert gone_to("vic.tim+first@gmail.com").len() == 1
+            for (n, address) in [("2", "victim@gmail.com"), ("3", "v.i.c.t.i.m@googlemail.com"), ("4", "victim+9@gmail.com")] {
+                form_sent("visit-000$n", "site:contact", "{\"email\":\"$address\"}")?
+                assert of_submission(sven, "visit-000$n", "unanswered")? == "They have had an answer like this within a day."
+            }
+            form_sent("visit-0005", "site:contact", r#"{"email":"info+loop@boats.test"}"#)?
+            assert of_submission(sven, "visit-0005", "unanswered")? == "It came from one of our own shared addresses."
+            // What came back from one spelling holds for the others, days after.
+            let letter = Db.ask(sql"SELECT r.uid FROM letter l JOIN record r ON r.id = l.id WHERE l.recipient = 'vic.tim+first@gmail.com'")?
+            let bounced = new_id()
+            let _ = as_scope([
+                Change { id: .Some(bounced), ..stopped_at("vic.tim+first@gmail.com")? },
+                Change.make("report", new_id(), [to("what", "bounced"), to("letter", letter), to("address", bounced), to("happened", Db.now())]),
+            ])?
+            let _ = Db.ask(sql"UPDATE submission_all SET received = ${moment_after(Db.now(), "-3 days")}")?
+            form_sent("visit-0006", "site:contact", r#"{"email":"victim@gmail.com"}"#)?
+            assert of_submission(sven, "visit-0006", "unanswered")?.starts_with("Nothing arrives at the address") && gone_to("gmail.com").len() == 1
+        }
+    }
+}
+
+test "no more than ten forms in an hour are taken from one mailbox, however its address is spelled" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let _ = website()?
+            for n in 0..10 { assert visit_with(submission("visit-$n", "site:contact", "{\"email\":\"victim+$n@gmail.com\"}"))?.starts_with("202") }
+            assert visit_with(submission("visit-more", "site:contact", r#"{"email":"v.ictim@gmail.com"}"#))?.starts_with("429")
+                && visit_with(submission("visit-other", "site:contact", r#"{"email":"vera@gmail.com"}"#))?.starts_with("202")
+        }
+    }
+}
+
+test "what waits for the mail server asks again as it leaves, for a form of either kind" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            for sort in ["contact", "application"] {
+                let olga = olga()?
+                let (person, form) = (new_id(), new_id())
+                if sort == "contact" { let _ = answering_website()? }
+                let mailbox = the_only("mailbox")?
+                let what: Vec<(str, Change, str)> = [
+                    ("off", Change.to("form", form, [to("answers", false)]), "The form stopped answering before it left."),
+                    ("words", Change.to("form", form, [to("answer_text", "Something else")]), "The form was changed before it left."),
+                    ("form", binned("form", form), "The form was thrown away before it left."),
+                    ("spam", Change.to("submission", new_id(), [to("state", "spam")]), "It was taken for spam before it left."),
+                    ("person", binned("person", person), "The person was thrown away before it left."),
+                    ("nothing", Change.to("form", form, [to("days", 7u64)]), "null"),
+                ]
+                for n in 0..what.len() {
+                    let (name, does, says) = what[n].clone()
+                    let of = Id.parse("00000000-0000-4000-8000-0000000${if sort == "contact" { "1" } else { "2" }}000$n")?
+                    let who = Id.parse("00000000-0000-4000-8000-0000000${if sort == "contact" { "3" } else { "4" }}000$n")?
+                    let _ = as_scope([
+                        Change.make("form", of, [
+                            to("name", "F $sort $name"), to("source", "site:$sort-$name"), to("sort", sort), to("state", "active"), to("owner", hired_once()?), to("days", 2u64),
+                            to("answers", true), to("answer_from", mailbox), to("answer_subject", "Thanks"), to("answer_text", "We have it."),
+                        ]),
+                        Change.make("person", who, [to("given", "Kim"), to("email", "$sort-$name@kund.test")]),
+                    ])?
+                    Posted.next(.Refused)
+                    form_sent("wait-$sort-$name", "site:$sort-$name", "{\"email\":\"$sort-$name@kund.test\"}")?
+                    assert gone_to("$sort-$name@kund.test").is_empty()
+                    let id = match does.kind { "submission" => form_id("wait-$sort-$name")?, "person" => who, _ => of }
+                    wrote(olga, [Change { id: .Some(id), ..does.clone() }])?
+                    due_now()?
+                    let _ = worked_off()?
+                    let why = Db.ask(sql"SELECT coalesce(unanswered, 'null') FROM submission_all WHERE outside_id = ${"wait-$sort-$name"}")?
+                    std.test.assert_msg(why == says && gone_to("$sort-$name@kund.test").len() == (if says == "null" { 1u64 } else { 0 }), "$sort $name: $why")
+                }
+            }
+        }
+    }
+}
+
+/// Sven, who answers for the forms.
+priv fn hired_once() -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE m.email = 'sven@example.test'")? }
+
+test "who answers applicants is said by those who may read what they write, and nobody comes to it by another way" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, greta) = (website()?, hired("Greta", ["recruiter", "confidential"])?)
+            let eva = hired("Eva", ["seller"])?
+            let (job, contact) = (new_id(), the_only("form")?)
+            let _ = as_scope([Change.make("form", job, [to("name", "Jobs"), to("source", "site:job"), to("sort", "application"), to("state", "active"), to("owner", greta.member), to("days", 5u64)])])?
+            let mine = to("owner", eva.member)
+            let tries: Vec<Vec<Change>> = [
+                [Change.to("form", job, [mine.clone()])], [Change.to("form", job, [to("source", "site:old")])],
+                [Change.make("form", new_id(), [to("name", "Jobs"), to("source", " site:job"), to("sort", "application"), mine.clone()])],
+            ]
+            for one in tries { let said = refusal(eva, "change", these_changes(one)); std.test.assert_msg(said.contains("Only somebody who may read what applicants write") || said.starts_with("taken"), said) }
+            // Another kind first helps nobody, and an agent may do no more than its person.
+            wrote(eva, [Change.to("form", job, [to("sort", "other")])])?
+            let agent = Actor { via: .Some("Claude"), ..eva.clone() }
+            for who in [eva.clone(), agent.clone()] { assert refusal(who, "change", these_changes([Change.to("form", job, [mine.clone()])])).contains("Only somebody who may read") }
+            wrote(eva, [Change.to("form", job, [to("sort", "application")])])?
+            // Its words are anybody's who may change forms, by an agent too, and so is who answers for a form of another kind.
+            wrote(agent, [Change.to("form", job, [to("name", "Work with us")]), Change.to("form", contact, [mine.clone()])])?
+            wrote(olga()?, [Change.to("form", job, [to("owner", sven.member)])])?
+        }
+    }
+}
+
+test "whoever may see a form sees what it answers and from where" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, form, _) = answering_website("application")?
+            let rut = hired("Rut", ["recruiter"])?
+            let ask = scope.forms.FormLetter { form: .Some(form), subject: "Thanks", text: "Hi {{firstName|there}}", name: "Anna" }
+            for who in [sven.clone(), rut.clone()] { assert at(tried(who, "form.letter", ask)?, "from.address") == "sven@boats.test" }
+            assert at(tried(rut, "form.try", ask)?, "to") == "rut@example.test"
+            wrote(sven, [Change.to("form", form, [to("sort", "contact")])])?
+            assert at(tried(rut, "form.letter", ask)?, "from.address") == "info@boats.test"
+            // A form of a kind that answers from a shared address says which.
+            assert refusal(sven, "change", these_changes([Change.to("form", form, [to("answer_from", std.json.Value.Null)])])) == "invalid: Choose which shared address it goes from."
+                && refusal(sven, "change", these_changes([Change.to("form", form, [to("answer_text", "{{firstName}}")])])).contains("The only field in an answer is the first name")
+                && refusal(sven, "change", these_changes([Change.to("form", form, [to("answer_subject", "One\rBcc: x@y.test")])])).contains("A subject is one line")
         }
     }
 }

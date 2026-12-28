@@ -22,8 +22,8 @@ const ANSWER_FIELDS: Vec<str> = ["answers", "answer_from", "answer_subject", "an
 
 /// What it is drawn and tried with: what is saved, which is what goes.
 fn letter_of(r: web.Record, name: str) -> scope.forms.FormLetter {
-    let from: Option<scope.Id> = if (try std.json.decode<web.Link>(r.field("answer_from"))).ok() is .Some(it) { .Some(it.id) } else { .None }
-    scope.forms.FormLetter { from, subject: text_in(r, "answer_subject"), text: text_in(r, "answer_text"), name: name.clone() }
+    // From where it goes is the form's to say, also for whoever may not see the shared mailboxes.
+    scope.forms.FormLetter { form: (try scope.Id.parse(r.id)).ok(), subject: text_in(r, "answer_subject"), text: text_in(r, "answer_text"), name: name.clone() }
 }
 
 /// Today's Scope has no such switch, so nobody is sent there.
@@ -53,7 +53,7 @@ fn form_answer(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
     if !s.has_come(r.id) || !ANSWER_FIELDS.all({ name => k.fields.any({ f => f.name == name }) }) { return }
     let (on, may) = (r.field("answers") == "true", k.may.contains("change"))
     let (ask, application) = (letter_of(r, ""), r.field("sort") == "\"application\"")
-    let (empty, whole) = (ask.subject.trim().is_empty() && ask.text.trim().is_empty(), ask.from.is_some() && !ask.subject.trim().is_empty() && !ask.text.trim().is_empty())
+    let (empty, whole) = (ask.subject.trim().is_empty() && ask.text.trim().is_empty(), (application || on || r.field("answer_from") != "null") && !ask.subject.trim().is_empty() && !ask.text.trim().is_empty())
     v.el("section", SECTION, [.Key("answer"), .Label(t"An answer at once")]) { v =>
         v.el("div", ANSWER_HEAD, []) { v =>
             v.el("div", ANSWER_SAYS, []) { v =>
@@ -62,20 +62,20 @@ fn form_answer(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
             }
             if may { part.switch(mut v, t"Answer at once", on, one(.Answer(.Turn { on: !on })), !on && !whole) }
         }
-        for (name, words) in [("answer_from", "Goes from"), ("answer_subject", "Subject"), ("answer_text", "Text")] { part.told(mut v, k.name, name, r, false, words) }
+        for (name, words) in [("answer_from", "Goes from"), ("answer_subject", "Subject"), ("answer_text", "Text")] { if name != "answer_from" || !application { part.told(mut v, k.name, name, r, false, words) } }
         if may && "${ask.subject}${ask.text}".contains("{{firstName") { v.el("p", part.QUIET, []) { v => v.say(t"{{firstName|there}} is their first name, or “there” for somebody who gave none.") } }
         if empty && may { part.bar(mut v) { v =>
             v.el("span", part.QUIET, []) { v => v.say(t"Words to begin with") }
             part.button(mut v, t"In Swedish", one(.Answer(.Words { swedish: true })))
             part.button(mut v, t"In English", one(.Answer(.Words { swedish: false })))
         } }
-        if application { v.el("p", part.QUIET, []) { v => v.say(t"An applicant’s answer does not stand in the shared inbox, where all who sell would see it. What they write back comes to whoever is responsible for the form.") } }
-        if whole { answer_as_it_looks(mut v, ask, may) }
+        if application { v.el("p", part.QUIET, []) { v => v.say(t"An applicant’s answer does not stand in the shared inbox, where all who sell would see it. It goes from whoever is responsible for the form, and so what they write back comes to them.") } }
+        if whole { answer_as_it_looks(mut v, ask) }
     }
 }
 
 /// As somebody with a name gets it, or one who gave none.
-fn answer_as_it_looks(mut v: web.View, ask: scope.forms.FormLetter, may: bool) {
+fn answer_as_it_looks(mut v: web.View, ask: scope.forms.FormLetter) {
     let nameless = v.own("nameless", false)
     let to = if nameless.now { "" } else { "Anna" }
     v.el("div", ANSWER_LETTER, [.Key("letter")]) { v =>
@@ -98,7 +98,7 @@ fn answer_as_it_looks(mut v: web.View, ask: scope.forms.FormLetter, may: bool) {
                 } }
             },
         }
-        if may { part.bar(mut v) { v => part.button(mut v, t"Send it to me", one(.Answer(.Try)), sign: .Mail) } }
+        part.bar(mut v) { v => part.button(mut v, t"Send it to me", one(.Answer(.Try)), sign: .Mail) }
     }
 }
 

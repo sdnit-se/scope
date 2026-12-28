@@ -396,7 +396,7 @@ priv fn paragraph(text: str) -> str {
 // ── On its way ──
 
 @derive(std.Json, scope.Row)
-priv struct Leaving { recipient: str, copies: Option<Vec<str>>, thrown: bool, late: bool, newer: bool, old: bool }
+priv struct Leaving { recipient: str, copies: Option<Vec<str>>, thrown: bool, late: bool, newer: bool, old: bool, automatic: bool }
 
 /// It is asked once more as it leaves, since the mail server may have been away. An answer is one to what the customer had written when somebody pressed, and
 /// they are there to hear that it did not go: so it leaves within an hour of that and before the customer writes again, or not at all.
@@ -408,7 +408,7 @@ priv fn take_reply(ask: scope.letters.SendLetter) -> scope.letters.Envelope
           EXISTS (SELECT 1 FROM reply_all o WHERE o.thread = r.thread AND o.id > r.id) AS late,
           coalesce((SELECT w.last > r.answers FROM thread_now w WHERE w.id = r.thread), false) AS newer,
           coalesce((SELECT max(a.at) FROM job j JOIN act a ON a.id = j.act WHERE j.record = l.id AND j.does = l.goes_by)
-            < ${scope.moment_after(scope.moment(), "-1 hour")}, false) AS old
+            < ${scope.moment_after(scope.moment(), "-1 hour")}, false) AS old, coalesce(r.automatic, false) AS automatic
         FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN thread_all t ON t.id = r.thread
         WHERE r.letter = ${ask.letter}
         """)?
@@ -417,6 +417,7 @@ priv fn take_reply(ask: scope.letters.SendLetter) -> scope.letters.Envelope
     if one.late { return scope.letters.taken(ask, .Some("Somebody has answered in its place."))? }
     if one.newer { return scope.letters.taken(ask, .Some("The customer wrote again before it left."))? }
     if one.old { return scope.letters.taken(ask, .Some(TOO_LATE))? }
+    if one.automatic { return scope.letters.taken(ask, scope.forms.why_not_now(ask.letter)?)? }
     scope.letters.taken(ask, unreachable(both([one.recipient.clone()], one.copies ?? []))?)?
 }
 
