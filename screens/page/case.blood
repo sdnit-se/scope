@@ -89,7 +89,7 @@ fn written_there(mut v: web.View, s: Open, r: web.Record, writes: str) {
     let form = web.or_empty(it.form)
     let (letters, lines): (Vec<(str, str)>, Vec<(str, str)>) = ([], [])
     let known = [part.applicant_name(r), form.clone()]
-    let (phone, email) = reached_in(it.said)
+    let (phone, email) = reached_in(v, it.said)
     if it.said is .Object { keys, values } { for i in 0..keys.len() {
         let (key, text) = (keys.get(i).clone(), (if values.get(i) is .Str { value } { value.clone() } else { std.json.encode(values.get(i)) }).trim().clone())
         if text.is_empty() || text == "null" || known.any({ one => one.lower() == text.lower() }) || part_of_name(key, text, known[0]) || text == phone || text == email { continue }
@@ -112,18 +112,18 @@ fn written_there(mut v: web.View, s: Open, r: web.Record, writes: str) {
         } }
         for (key, text) in lines { v.el("div", part.FACT, [.Key(key.clone())]) { v =>
             v.texts("span", REACHES_KEY, as_label(key))
-            let to = leads_out(key, text)
+            let to = leads_out(v, key, text)
             if to.is_empty() { v.texts("span", part.PROSE, text) } else { v.el("a", LEADS_OUT, [.To(to), .Attr("title", text.clone())]) { v => v.text(text.replace("https://", "").replace("www.", "")) } }
         } }
         part.fact(mut v, t"Answer at once", how_answered(v, web.or_empty(it.answer_state), web.or_empty(it.unanswered)))
     }
 }
 /// The first phone number and the first address that they gave, by whatever name the website has for them.
-fn reached_in(said: std.json.Value) -> (str, str) {
+fn reached_in(v: web.View, said: std.json.Value) -> (str, str) {
     let (phone, email): (str, str) = ("", "")
     if said is .Object { keys, values } { for i in 0..keys.len() { if values.get(i) is .Str { value } {
         let (key, text) = (keys.get(i).lower(), value.trim().clone())
-        if email.is_empty() && !leads_out("email", text).is_empty() && !text.contains("/") && key.contains("mail") { email = text } else if phone.is_empty() && (key.contains("phone") || key is "tel" | "telefon" | "mobil" | "mobile") && !text.is_empty() && !leads_out("phone", text).is_empty() { phone = text }
+        if email.is_empty() && !leads_out(v, "email", text).is_empty() && !text.contains("/") && key.contains("mail") { email = text } else if phone.is_empty() && (key.contains("phone") || key is "tel" | "telefon" | "mobil" | "mobile") && !text.is_empty() && !leads_out(v, "phone", text).is_empty() { phone = text }
     } } }
     (phone, email)
 }
@@ -131,11 +131,11 @@ fn reached_in(said: std.json.Value) -> (str, str) {
 fn part_of_name(key: str, text: str, name: str) -> bool { key.lower() is "firstname" | "lastname" | "name" && " ${name.lower()} ".contains(" ${text.lower()} ") }
 /// The website names its fields in small letters.
 fn as_label(key: str) -> str { if key.is_empty() { return "" }; let one = std.text.decode_char(key, 0).len; "${key[..one].upper()}${key[one..]}" }
-fn leads_out(key: str, text: str) -> str {
+fn leads_out(v: web.View, key: str, text: str) -> str {
     let low = text.lower()
     if low.starts_with("https://") { return text.clone() }
     if key.lower() == "email" && text.contains("@") && !text.contains(" ") { return "mailto:$text" }
-    if key.lower() == "phone" && std.bytes.of_str(text).all({ c => std.text.is_ascii_digit(c) || c is '+' | ' ' | '-' | '(' | ')' }) { "tel:${part.dialled(text)}" } else { "" }
+    if key.lower() == "phone" && std.bytes.of_str(text).all({ c => std.text.is_ascii_digit(c) || c is '+' | ' ' | '-' | '(' | ')' }) { "tel:${part.dialled(v, text)}" } else { "" }
 }
 
 /// A confidential note while it is written. The browser never keeps it, so the page holds it for as long as the record is open there, whichever part of that is shown.
