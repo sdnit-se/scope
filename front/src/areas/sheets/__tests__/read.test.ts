@@ -1,6 +1,7 @@
 import { type Field, type Kind } from 'scope';
 
 import {
+  choiceIn,
   dayIn,
   idOf,
   meantBy,
@@ -43,6 +44,30 @@ it('has a column called as an amount go there, and never guesses at a currency o
       [one.field.words, one.part, one.by?.words].filter(Boolean).join(' '),
     ),
   ).toEqual(['amount.amount', undefined, undefined, 'firm.id', undefined]);
+});
+
+it('takes a Swedish sheet from somebody who reads English', () => {
+  const deals = kind('deal', [
+    field('text', { name: 'owner', words: 'Responsible' }),
+    field('date', { name: 'closes', words: 'Close date' }),
+  ]);
+  const inSwedish = (english: string) =>
+    ({ Responsible: 'Ansvarig', 'Close date': 'Avslutsdatum', Won: 'Vunnen' })[
+      english
+    ] ?? english;
+
+  expect(
+    meantBy(
+      ['Ansvarig', 'Avslutsdatum'],
+      placesIn(deals, [deals]),
+      (one) => one.field.words,
+      [],
+      (one) => inSwedish(one.field.words),
+    ),
+  ).toEqual(['owner', 'closes']);
+  expect(
+    choiceIn('Vunnen', [{ is: 'won', words: 'Won' }], String, inSwedish),
+  ).toBe('won');
 });
 
 it.each([

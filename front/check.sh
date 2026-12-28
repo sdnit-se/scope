@@ -9,9 +9,11 @@ bun install --frozen-lockfile
 wait $!
 others() {
   bun run lint
+  if [[ -n ${SCOPE_CI:-} ]]; then bun test ./src/areas/__tests__/swedish.test.ts; fi
   bun run typecheck
   ../try once front/packages front/bun.lock front/tsconfig.base.json -- bash -c "cd front && bun run test:packages"
-  bun run build
+  # In CI, cloud/check.sh builds this very front with the generated client and keeps the release.
+  if [[ -z ${SCOPE_CI:-} ]]; then bun run build; fi
 }
 case ${1:-} in
   types) bun run typecheck ;;
