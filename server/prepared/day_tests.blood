@@ -1,0 +1,68 @@
+namespace scope
+
+test "a morning is ready in advance with only the colleague's counts, and a narrower role gets no figures from it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (owner, seller) = (olga()?, hired("Seller", ["seller"])?)
+            let _ = tried(owner, "change", switched_on())?
+            let _ = Posted.told("POST /cloudflare", r#"{"account":"trial","token":"pretend"}"#)?
+            let (company, note, session) = (new_id(), new_id(), new_id())
+            let _ = as_scope([
+                Change.make("company", company, [to("name", "Contact"), to("customer", "current"), to("owner", seller.member)]),
+                Change.make("note", note, [to("body", "A private reminder")]), about_it(note, company)?,
+                Change.make("pass", session, [to("hash", hashed("a visit")), to("member", seller.member)]),
+                Change.make("task", new_id(), [to("title", "Personal task"), to("owner", seller.member), to("due", moment_after(Db.now(), "-1 day"))]),
+                Change.make("task", new_id(), [to("title", "Another task"), to("owner", owner.member), to("due", moment_after(Db.now(), "-1 day"))]),
+            ])?
+            let previous = moment_after(Db.now(), "-2 hours")
+            let _ = as_a_call({ => try Db.ask(sql"INSERT INTO pass_used (id, at) VALUES ($session, $previous)") })?
+            let _ = as_a_call({ => try admitted("a visit") })?
+            let _ = as_a_call({ => try Db.ask(sql"UPDATE job SET due = :now WHERE every = 'prepared.mornings'") })?
+            let _ = worked_off()?
+            let day = asking("day", "{}")
+            let answer = tried(seller, "prepared", day)?
+            std.test.assert_msg(at(answer, "state") == "ready", std.json.encode(answer))
+            assert at(answer, "facts.late") == "1" && at(answer, "facts.changed") == "1"
+            assert at(answer, "facts.since") == previous
+            for key in ["late", "changed", "waiting"] {
+                let list = tried(seller, "find", value_at(answer, "facts.lists.$key"))?
+                assert "${value_at(list, "rows").len()}" == at(answer, "facts.$key")
+            }
+            assert at(answer, "lines.2.text").contains("1")
+            assert Posted.posted().all({ row => !row.contains("Personal task") && !row.contains("Another task") })
+            let less = Actor { narrow: .Some("newcomer"), ..seller.clone() }
+            assert at(tried(less, "prepared", day)?, "facts.late") == "0"
+            assert refusal(seller, "prepared", proposal_for("day", owner.member ?? fail Refusal.broken())).contains("own")
+            let mark = scope.prepared.Seen { kind: "day", revision: at(answer, "revision") }
+            assert refusal(owner, "prepared.read", mark) != "done"
+            let _ = tried(seller, "prepared.read", mark)?
+            let other = tried(admitted("a visit")?, "prepared", day)?
+            assert at(other, "state") == "empty" && at(other, "read") == "true" && at(other, "facts").is_empty()
+            let _ = as_scope([Change.make("task", new_id(), [to("title", "Later"), to("owner", seller.member), to("due", previous)])])?
+            assert refusal(seller, "prepared.read", mark) != "done"
+            assert at(tried(seller, "prepared", day)?, "facts.late") == "2"
+        }
+    }
+}
+
+test "attention follows visible links to current customers, and costs no request" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (owner, company, task) = (olga()?, new_id(), new_id())
+            let _ = tried(owner, "change", switched_on())?
+            let _ = as_scope([
+                Change.make("company", new_id(), [to("name", "Former"), to("customer", "former")]),
+                Change.make("company", company, [to("name", "Current"), to("customer", "current")]),
+                Change.make("task", task, [to("title", "Call"), to("owner", owner.member), to("due", moment_after(Db.now(), "-1 day"))]),
+                Change.make("about", new_id(), [to("item", task), to("target", company)]),
+            ])?
+            let list = asking("customers", "{}")
+            let answer = tried(owner, "prepared", list)?
+            assert at(answer, "customers.*.name") == "Current" && at(answer, "customers.0.reasons.*").contains("late")
+            let _ = as_scope([Change.to("rights", id_of("rights:seller.task"), [to("may", worded_list(""))])])?
+            let less = Actor { narrow: .Some("seller"), ..owner.clone() }
+            assert !std.json.encode(tried(less, "prepared", list)?).contains("late")
+            assert asked_out("/ai/v1/chat/completions") == 0
+        }
+    }
+}
