@@ -154,14 +154,14 @@ fn set_connections(mut v: web.View, s: Settings, at: SettingsAt) {
         set_filled(mut v, s, at, t"Outgoing mail", [
             Filled { name: "mail", words: t"Mail server", secret: .Some(t"Secret key") }, Filled { name: "mail.from", words: t"Default sender" },
             Filled { name: "mail.senders", words: t"Other addresses or domains" }, Filled { name: "mail.pause", words: t"Send interval (seconds)" }, Filled { name: "mail.set", words: t"Amazon SES configuration set" },
-            Filled { name: "reports.word", words: t"Amazon report URL token", secret: .Some(t"Token"), alone: true }, Filled { name: "reports.queue", words: t"Undelivered report queues" }, Filled { name: "reports.key", words: t"Queue access key ID", secret: .Some(t"Secret key") },
+            Filled { name: "reports.word", words: t"Amazon report URL token", alone: true }, Filled { name: "reports.queue", words: t"Undelivered report queues" }, Filled { name: "reports.key", words: t"Queue access key ID", secret: .Some(t"Secret key") },
         ])
         set_filled(mut v, s, at, t"Mailings", [
             Filled { name: "mailings.tests", words: t"Additional test recipients" }, Filled { name: "mailings.domains", words: t"Company domains" },
-            Filled { name: "measuring.key", words: t"Links in older mail", secret: .Some(t"Signing key"), alone: true },
+            Filled { name: "measuring.key", words: t"Links in older mail", alone: true },
         ])
         set_filled(mut v, s, at, t"Shared mailboxes", [
-            Filled { name: "resend", words: t"Resend", secret: .Some(t"Key"), alone: true }, Filled { name: "resend.domain", words: t"Resend forwarding domain" }, Filled { name: "delivery.key", words: t"Delivery signature", secret: .Some(t"Key"), alone: true },
+            Filled { name: "resend", words: t"Resend", alone: true }, Filled { name: "resend.domain", words: t"Resend forwarding domain" }, Filled { name: "delivery.key", words: t"Delivery signature", alone: true },
         ])
         set_filled(mut v, s, at, t"Gmail", [
             Filled { name: "gmail.client", words: t"Gmail client ID", secret: .Some(t"Client secret") }, Filled { name: "gmail.topic", words: t"Topic for new mail", secret: .Some(t"URL token") },
@@ -290,15 +290,18 @@ fn filled_rows(mut v: web.View, s: Settings, at: SettingsAt, all: Vec<Filled>) {
         if one.name == "recruitment.months" && v.open == "${r.id} value" {
             v.el("p", part.QUIET_LINES, []) { v => v.say(t"Check legal requirements first.") }
         }
-        if one.secret is .Some(it) {
-            let words = if one.alone { one.words.clone() } else { it.clone() }
-            part.setting_row(mut v, "secret ${one.name}", words, .None, one.alone && at.at == one.name, if part.may(v, "setting change") { "${r.id} secret" } else { "" }) { v =>
-                part.value(mut v, "setting", scope.Field.plain("secret", words.key, .Secret), r, setting: true)
-                if r.field("secret") == "true" { part.surely(mut v, "take ${r.id}", t"Remove ${v.tongue.says(one.words)}", t"Remove the secret for ${v.tongue.says(one.words)}? This disables the connection.", web.writes("setting", r.id, "secret", "", v.tongue.says(t"The secret is removed.")).with_value("null", "null"), true) }
-            }
-        }
+        if one.alone { secret_row(mut v, one, r, one.words, at.at == one.name) }
+        else if one.secret is .Some(words) { secret_row(mut v, one, r, words, false) }
     } } }
 }
+
+fn secret_row(mut v: web.View, one: Filled, r: web.Record, words: web.Words, found: bool) {
+    part.setting_row(mut v, "secret ${one.name}", words, .None, found, if part.may(v, "setting change") { "${r.id} secret" } else { "" }) { v =>
+        part.value(mut v, "setting", scope.Field.plain("secret", words.key, .Secret), r, setting: true)
+        if r.field("secret") == "true" { part.surely(mut v, "take ${r.id}", t"Remove ${v.tongue.says(one.words)}", t"Remove the secret for ${v.tongue.says(one.words)}? This disables the connection.", web.writes("setting", r.id, "secret", "", v.tongue.says(t"The secret is removed.")).with_value("null", "null"), true) }
+    }
+}
+
 /// A colleague is kept by their id alone, and shown by their name.
 fn Settings.named(s: Settings, r: web.Record, holds: scope.Holds) -> web.Record {
     if !(holds is .Link) { return r.clone() }
