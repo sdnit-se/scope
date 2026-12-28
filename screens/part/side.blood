@@ -16,13 +16,13 @@ struct Placing { id: scope.Id, places: Option<Vec<str>> = .None }
 /// How they stand for whoever sits here. This browser has them from the last time, so that nothing moves when the server has said it.
 fn own_places(mut v: web.View) -> Vec<str> {
     let .Some(me) = v.me.member else { return [] }
-    let was = v.kept<Vec<str>>("places $me", []).now
+    let was = v.kept<Vec<str>>("places", []).now
     if field_of(v, "member", "places").is_none() { return was }
     let .Some(rows) = v.rows<Placing>(scope.Find { kind: "member", fields: .Some(web.Row.names<Placing>()), fits: .Some(web.is("id", me)), limit: .Some(1) }) else { return was }
     if rows.is_empty() { return was }
     let now = rows[0].places.clone() ?? []
     // Once for each order that the server gives, since two tabs that keep what they know whenever they are drawn would wake each other for ever.
-    if v.is_new("places ${std.json.encode(now)}") && now != was { v.keeps("places $me", now) }
+    if v.is_new("places ${std.json.encode(now)}") && now != was { v.keeps("places", now) }
     now
 }
 
@@ -73,8 +73,9 @@ fn side_of(mut v: web.View, places: Vec<(str, web.Words, Sign)>) -> Side {
     in_places(mut rows)
     let out = Side {}
     for one in rows { if one.member.is_some() && one.sort == .Some("hides") { out.hidden = one.takes_away.clone() ?? []; out.hides = .Some(one.id) } }
-    let ids: Vec<std.json.Value> = []
-    for one in rows { if one.target is .Some(to) && to.kind == .Some("view") { ids.push(.Str { value: "${to.id}" }) } }
+    // In an order of their own, so that it is the same question when something has been moved.
+    let ids = ["${to.id}" for one in rows if one.target is .Some(to) && to.kind == .Some("view")]
+    ids.sort_by { a, b => a.cmp(b) }
     let lists: Lists = if ids.is_empty() { Lists {} } else { v.looks<scope.Find, Lists>("find", scope.Find { kind: "view", fields: .Some(open_to(v.kinds, "view", ["kind", "looks", "ask"])), limit: .Some(500), fits: .Some(scope.Where { field: .Some("id"), equals: (try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() }) }).1 ?? Lists {} }
     for one in rows { if one.sort == .Some("folder") && !out.hidden.contains("${one.id}") { out.folders.push(Folder { key: "${one.id}", name: web.or_empty(one.name), own: one.member.is_some() }) } }
     for one in rows {

@@ -1502,6 +1502,25 @@ const settings = async () => {
     await admin.goto(`${at}/roles`); await admin.getByRole('gridcell', { name: 'Seller' }).click(); await admin.getByText('Merge records that are the same').waitFor()
     await reads(admin, 'a role')
   })
+  await tells(admin, 'kinds and fields', async () => {
+    const name = `Contracts ${Date.now() % 100_000}`, beside = admin.locator('aside')
+    await admin.goto(`${at}/kinds/new`); await admin.getByRole('textbox', { name: /What many are called/ }).fill(name); await admin.getByRole('textbox', { name: /What one is called/ }).fill('Contract')
+    await admin.getByRole('button', { name: 'Make it' }).click(); await beside.getByRole('heading', { name }).waitFor()
+    await beside.getByRole('button', { name: 'New field' }).click(); await admin.getByRole('textbox', { name: 'What it is called' }).fill('State'); await admin.getByRole('radio', { name: /^One of several/ }).click()
+    await reads(admin, 'a new field')
+    await admin.getByRole('button', { name: 'Make it' }).click(); await beside.getByRole('heading', { name: 'State' }).waitFor()
+    for (const one of ['Draft', 'Signed', 'Ended']) { await beside.getByRole('button', { name: 'New choice' }).click(); await admin.getByRole('textbox', { name: 'New choice' }).fill(one); await admin.keyboard.press('Enter'); await beside.getByRole('button', { name: `Move ${one}` }).waitFor() }
+    const order = () => beside.locator('[data-rides^="choices "]').evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.rides!.split(' ')[1]).join())
+    const [from, to] = [await middle(admin, 'aside [aria-label="Move Ended"]'), await middle(admin, 'aside [aria-label="Move Draft"]')]
+    await admin.mouse.move(from.x, from.y); await admin.mouse.down(); await admin.mouse.move(from.x, from.y - 20, { steps: 3 }); await admin.mouse.move(to.x, to.y - 8, { steps: 6 }); await admin.mouse.up(); await admin.waitForTimeout(100)
+    is(`a choice is dragged to where it is let go (${await order()})`, (await order()) === 'ended,draft,signed')
+    await beside.getByRole('button', { name: 'Move Ended' }).focus(); await admin.keyboard.press('Alt+ArrowDown'); await admin.waitForTimeout(100)
+    is(`and by the keyboard (${await order()})`, (await order()) === 'draft,ended,signed')
+    await reads(admin, 'the choices of a field')
+    await beside.getByRole('button', { name: 'Turn State off' }).click(); await beside.getByRole('button', { name: 'Erase' }).click(); await admin.getByRole('button', { name: 'Take it away for good' }).click()
+    await admin.getByText('It is erased for good.').waitFor()
+    is('what is off can go for good', true)
+  })
   await Promise.all([close(seller.context()), close(admin.context())])
 }
 
@@ -1544,6 +1563,7 @@ const named = Object.entries({
   settings,
   finger,
   saved,
+  side,
 }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => !['finger', 'saved', 'side'].includes(name) || engine === 'chromium')
 const plays = ([name, one]: [string, () => Promise<unknown>]) => current.run({ name, pages: new Set() }, async () => {
