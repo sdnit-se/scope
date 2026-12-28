@@ -1627,14 +1627,14 @@ const side = async () => {
     await reads(rail, 'somebody beside the list')
     for (let n = await kept.count(); n; n--) { await asks(kept.nth(0)); await press(rail.getByRole('menuitem', { name: 'Remove from the menu' })); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
     await press(opens_all)
-    await press(all.getByRole('link', { name: 'Something is wrong' }))
+    await press(all.getByRole('link', { name: 'Report a problem' }))
     await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
     is('a problem can be reported with nothing kept', rail.url().endsWith('/settings/wrong'))
     await rail.setViewportSize({ width: 390, height: 844 })
     await rail.goto(`${at}/`)
     await nav.getByRole('link', { name: 'Today', exact: true }).waitFor()
     await press(nav.getByRole('button', { name: 'More', exact: true }))
-    await press(rail.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Something is wrong' }))
+    await press(rail.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Report a problem' }))
     await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
     is('the same report is under More on a phone', rail.url().endsWith('/settings/wrong'))
   })
@@ -1659,6 +1659,7 @@ const firsts = async () => {
     }
     const fits = () => page.evaluate(() => { const list = document.querySelector('[role=grid]')!; return list.scrollWidth <= list.clientWidth })
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); is('the deals fit on an unfolded phone', await fits())
+    is('only the right-aligned figures have digits of equal width', await page.locator('[role=gridcell][data-is~=end]').first().evaluate((cell) => getComputedStyle(cell).fontVariantNumeric === 'tabular-nums' && getComputedStyle(cell.parentElement!).fontVariantNumeric === 'normal'))
     await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); is('and the customers', await fits())
     await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
     is('beside a customer no column is cut', await fits())
@@ -1780,6 +1781,7 @@ const rooms = async () => {
               right = end
             }
             for (const one of head.querySelectorAll<HTMLElement>('nav span')) if (one.scrollWidth > one.clientWidth + 1) out.push(`${one.textContent} is cut`)
+            for (const word of document.querySelectorAll<HTMLElement>('[role=columnheader][aria-sort=none] button span')) if (word.scrollWidth > word.clientWidth + 1) out.push(`${word.textContent} is cut`)
             const field = head.querySelector('input')!; if (!field.closest('[data-is~=alone]') && field.clientWidth < 56) out.push(`the filter has ${field.clientWidth}`)
             return out
           })
@@ -1799,6 +1801,27 @@ const rooms = async () => {
       is('and says that it is on when it has closed', (await page.locator('header .finds').boundingBox())!.width < 40 && (await page.locator('header .finds[data-is~=alone][data-is~=on]').count()) === 1 && (await rows(page)).every((one) => /bygg/i.test(one!)))
     })
     await page.unrouteAll({ behavior: 'wait' })
+    if (sv) await tells(page, 'the columns beside a record', async () => {
+      for (const [view, width, columns] of [
+        ['customers?view=former', 1366, 'name,city,domain,last_said,owner'],
+        ['assignment?view=ended', 1366, 'name,company,role,since,last'],
+        ['application?view=closed', 1440, 'name,opening,why_not,closed_at,kept_until,owner'],
+        ['people?view=all', 1600, 'name,title,company,email,phone,last_said'],
+      ] as const) {
+        await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}/${view}&columns=${columns}`)
+        await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
+        const headings = page.getByRole('grid').first().getByRole('columnheader')
+        const shown = () => headings.evaluateAll(all => all.map(one => one.getAttribute('data-rides')!.split(' ').at(-1)).join(','))
+        is(`${view} keeps all its columns at ${width}`, await shown() === columns)
+        if (view === 'people?view=all') {
+          const last = headings.filter({ hasText: 'Senaste kontakt' })
+          for (const order of ['ascending', 'descending']) {
+            await last.getByRole('button').click()
+            is(`the heading stays in sight when sorted ${order}`, await last.getAttribute('aria-sort') === order && await shown() === columns)
+          }
+        }
+      }
+    })
     await close(mine)
   }))
 }
@@ -2751,6 +2774,9 @@ const letter = async () => {
     for (let n = 0; n < 4 && await page.getByRole('button', { name: 'Close', exact: true }).count(); n++) await page.getByRole('button', { name: 'Close', exact: true }).click()
     const wide = await box(/^Text: Within/); await page.mouse.click(wide.x + 40, wide.y + wide.height / 2); await page.waitForFunction(() => document.activeElement?.matches('[data-writes] [role=textbox]')); await page.waitForTimeout(150)
     const stood = await page.evaluate(() => getSelection()!.anchorOffset); is(`the caret is where one pressed (${stood})`, stood > 1 && stood < 9)
+    // Words are marked by dragging also when that is let go below them, and what is under the pointer there is not chosen.
+    const words = (await page.locator('[data-writes] [data-line]').first().boundingBox())!; await page.mouse.move(words.x + 2, words.y + words.height / 2); await page.mouse.down(); await page.mouse.move(words.x + 40, words.y + words.height / 2, { steps: 4 }); await page.mouse.move(words.x + 60, words.y + words.height + 14, { steps: 4 }); await page.mouse.up(); await painted(page)
+    is('words are marked by a drag that ends beside them', await page.evaluate(() => !!document.querySelector('[data-writes]') && !getSelection()!.isCollapsed && getSelection()!.toString().length > 2))
     await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'Close', exact: true }).click()
     const a = await box(/^Heading: On site/), b = await box(/^Text: Within/)
     await page.mouse.move(a.x + 60, a.y + 12); await page.mouse.down(); await page.mouse.move(a.x + 66, a.y + 30, { steps: 3 }); await page.mouse.move(b.x + 70, b.y + b.height - 3, { steps: 5 }); await painted(page); await page.mouse.up()

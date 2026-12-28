@@ -477,3 +477,28 @@ test "a mail that says no language is drawn as before there was one, byte for by
     ]
     assert std.text.join(prints, " ") == "5a6a939818fdc3fd dfbc399b9b20fd5e a1687a567fffc658 318018bd3b932b7a 5553c124d901245d 5a6a939818fdc3fd"
 }
+
+test "a mail in English has Scope's words in English, whatever language the brand's own are in" {
+    let mail: scope.designer.Mail = std.json.decode(mail_of(ALL_OF_OURS).replace("\"preheader\":\"\"", "\"preheader\":\"\",\"lang\":\"en\""))?
+    let design: scope.designer.Design = std.json.decode("{\"footer\":$FOOTER,\"lang\":\"en\"}")?
+    let brand: scope.designer.Brand = std.json.decode(scope.designer.PLAIN_BRAND.replace("\"why\":\"\"", "\"why\":\"Du har bett om det.\"").replace("\"name\":\"Scope\"", "\"name\":\"Acme\""))?
+    let values = scope.designer.Values { month: .Some("mars"), company: .Some("Å&Co") }
+    let swedish: Vec<str> = ["lang=\"sv\"", "När", "Platser", "Boka", "Se filmen", "Avregistrera", "Ändra", "Du ", "mars", "Bild"]
+    for (made, why) in [
+        (scope.designer.drawn(design, mail, brand, values, .Shown), "You get this email because you said yes to news from Acme."),
+        (scope.designer.drawn(design, mail, brand.to_contacts(values.company, true), values, .Leaves), "You get this email because you are one of Acme's contacts at Å&Co."),
+    ] {
+        for one in swedish { std.test.assert_msg(!made.html.contains(one) && !made.text.contains(one), one) }
+        for one in ["Where", "Seats", "Book a call", "Watch the film", "Unsubscribe", "March", why] { std.test.assert_msg(made.text.contains(one), "$one: ${made.text}") }
+        assert made.html.contains("<html lang=\"en\"") && made.html.contains("role=\"article\" lang=\"en\"") && made.html.contains("Choose what you get")
+    }
+    // The brand's own words stand where they are in the letter's language, and Scope's Swedish ones where they are not.
+    let ours = scope.designer.Brand { lang: .Some("en"), why: "You asked for it.", unsub: "Stop these", ..brand.clone() }
+    assert scope.designer.drawn(design, mail, ours, values, .Leaves).text.contains("You asked for it.\nStop these: ")
+    let old = scope.designer.Mail { lang: .None, ..mail.clone() }
+    let text = scope.designer.drawn(design, old, ours, values, .Leaves).text
+    assert text.contains("Avregistrera dig: ") && text.contains("nyheter från Acme.") && !text.contains("Stop these")
+    // It is one of two, and nothing else.
+    assert faulty(mail_of("").replace("\"preheader\":\"\"", "\"preheader\":\"\",\"lang\":\"en\"")) == "fine" && faulty(mail_of("").replace("\"preheader\":\"\"", "\"preheader\":\"\",\"lang\":\"de\"")) != "fine"
+    assert faulty("{\"footer\":$FOOTER,\"lang\":\"en\"}", true) == "fine"
+}

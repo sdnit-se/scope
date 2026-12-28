@@ -7,7 +7,7 @@ import { RpcTarget } from "cloudflare:workers"
 const SECONDS = 30, CALLS = 1_000, PROCESSOR = 5_000, LONGEST = 100_000, GIVES = 24_000, PRINTED = 4_000
 /** The most that one call of a program sends, which is what the door takes from anybody (`LARGEST` in door.js), and how many of its calls are out at the same time: each that
  *  goes outside has a copy of the program of its own in the object's memory. */
-const SENDS = 1_310_720, SIDE = 4
+const SENDS = 1_441_792, SIDE = 4
 /** Cloudflare lets one object have ten Dynamic Workers at work, and this is how many of them are programs. */
 const AT_ONCE = 8
 let at_work = 0

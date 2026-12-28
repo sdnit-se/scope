@@ -231,6 +231,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     // What the rows stand under is not said once more in each of them, unless somebody has asked for that column.
     let by = if at.columns.is_empty() && !(named_in(k.fields, grouped_by(at, tab)) is .Some(f) && is_day(f)) { grouped_by(at, tab) } else { "" }
     let columns = columns_drawn([one.clone() for one in visible_columns(v, s, at, tab, lay, k) if one != by], lay, k, v.tongue)
+    for one in mut columns { if s.needs.lookup(one.key) is .Some(px) { one.needs = px } }
     // In the order that somebody has dragged them into, as they stand here.
     let names = [one.key.clone() for one in part.arranged(columns, v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now)]
     let fields = k.fields.clone()
@@ -283,11 +284,12 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                     }
                 }
             }
+            let across = part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 })
             let list = part.Table {
                 compact,
                 name: "${lay.kind}-${tab.key}", marked: lay.kind is "company" | "person" | "member" | "assignment" | "application", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing, start, icon: part.sign_in(v, k.name),
                 chosen: s.place_of(at.open), sort, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
-                presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(mut v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
+                presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(across) }, across, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
             }
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table_with_mark(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
                 let place = which.place({ id => s.place_of(id) })
@@ -369,7 +371,7 @@ const FINISHED: web.Look = web.look("task-finished", [.Keep, .Row(.None), .Ink(.
 const TASK_COMPANY: web.Look = web.look("task-company", [.OneLine, .Weight(.Plain), .Ink(.Soft)])
 fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads: bool) {
     // Whose it is says the face alone, and on a phone so does everybody of ours.
-    if !leads { part.value(mut v, kind, f, r, place: .Cell, short: f.name == "owner" || v.narrow && f.links == .Some("member")); return }
+    if !leads { part.value(mut v, kind, f, r, place: .Cell, short: f.name == "owner" || (v.narrow || kind == "note" && f.name == "made_by") && f.links == .Some("member")); return }
     let name = if kind == "file" { file_called(v.tongue, r.text("name"), r.text("type"), r.text("made_at")) } else { part.said(v.tongue, f, r.field(f.name)) }
     let begins = begun(r)
     if !begins.is_empty() { name = begins }

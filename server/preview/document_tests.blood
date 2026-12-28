@@ -1,4 +1,4 @@
-namespace part
+namespace scope.preview
 
 test "reading Word keeps headings, points, rows and local images, and ignores instructions and remote pictures" {
     let a = zip.Archive.new()
@@ -101,4 +101,14 @@ test "an oversized Word photograph and a large Excel sheet hit the preview limit
     assert read_workbook(sheet.to_bytes(), true, mut large).is_none() && large
     large = false
     assert read_workbook(b"broken", true, mut large).is_none() && !large
+}
+
+test "a Word excerpt reads just the document text, regardless of how often the picture occurs" {
+    let a = zip.Archive.new()
+    let pictures = "<blip embed=\"one\"/>".repeat(16)
+    a.put("word/document.xml", std.bytes.of_str("<document><p><t>Hello</t></p>$pictures</document>"), .Deflated)?
+    a.put("word/_rels/document.xml.rels", b"<Relationships><Relationship Id=\"one\" Target=\"media/a.png\"/></Relationships>", .Deflated)?
+    a.put("word/media/a.png", std.bytes.of_str("x".repeat(5_000_000)), .Deflated)?
+    let more = false
+    assert word_text(a.to_bytes(), mut more) == .Some("Hello\n") && !more
 }

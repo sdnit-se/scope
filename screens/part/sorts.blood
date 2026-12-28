@@ -8,7 +8,7 @@ pub enum Sorts {
     /// `names` are what they are called in the language of whoever makes them, since Gmail shows them so, and one that is there already by that name is used.
     Begin { names: Vec<str> }, Label { name: str, says: str },
     /// `was` is what stood there, letter by letter, so that nobody writes over what they have done in another tab.
-    Rule { label: str, field: str, contains: str, was: std.json.Value }, Unrule { label: str, at: u64, was: std.json.Value },
+    Rule { label: str, field: str, contains: str, careful: bool, was: std.json.Value }, Unrule { label: str, at: u64, was: std.json.Value },
 }
 /// Each with what belongs under it, as whoever judges the mail is told it.
 pub fn labels_given() -> Vec<(str, web.Words, web.Words)> {
@@ -37,13 +37,17 @@ pub fn does_sorts(said: Sorts, mut d: web.Data) {
             let id = d.fresh()
             d.change([web.make("label", id, [web.put_link("member", web.Link { id: me, name: .Some("") }), web.put("key", "$id"), web.put("name", name.trim()), web.put("asks", says.trim()), web.put("on", true), web.put("leaves", false)])], t"${name.trim()} is there now.")
         },
-        .Rule { label, field, contains, was } => {
+        .Rule { label, field, contains, careful, was } => {
             let now = rules_in(was)
-            now.push(scope.sorting.Rule { field: field.clone(), contains: contains.trim().clone() })
+            // A careful one that is there is made to take known senders too.
+            if now.any({ one => same_rule(one, field, contains) && (careful || one.careful != .Some(true)) }) { d.tells(t"That rule is there already."); return }
+            now.retain({ one => !same_rule(one, field, contains) })
+            now.push(scope.sorting.Rule { field: field.clone(), contains: contains.trim().clone(), careful: if careful { .Some(true) } else { .None } })
             rules(mut d, label, now, was)
         },
         .Unrule { label, at, was } => { let all = rules_in(was); rules(mut d, label, [all[i].clone() for i in 0..all.len() if i != at], was) },
     }
 }
 fn rules(mut d: web.Data, label: str, now: Vec<scope.sorting.Rule>, was: std.json.Value) { if (try scope.Id.parse(label)).ok() is .Some(id) { d.change([web.set("label", id, [web.put("rules", now).from(was)])], t"The rules are saved.") } }
+pub fn same_rule(one: scope.sorting.Rule, field: str, contains: str) -> bool { one.field == field && one.contains.trim().lower() == contains.trim().lower() }
 pub fn rules_in(raw: std.json.Value) -> Vec<scope.sorting.Rule> { (try std.json.decode<Vec<scope.sorting.Rule>>(std.json.encode(raw))).ok() ?? [] }

@@ -108,6 +108,8 @@ pub struct List {
     pub count: u64 = 0,
     /// The columns that nothing stands in, and of which list that was found out. It is once for each, so that none comes or goes while somebody reads.
     pub empties: Vec<str> = [], pub emptied: str = "",
+    /// How wide the widest is that stands in a column, and of which list and rows that was found out.
+    pub needs: Map<str, u64> = Map.new(), pub measured: str = "",
 }
 @derive(std.Json)
 pub struct Grouped { pub key: str, pub at: u64, pub count: u64, pub late: u64 = 0, pub totals: Vec<GroupSum> = [] }
@@ -293,6 +295,29 @@ fn List.finds_empty(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, 
         if (for i in 0..s.rows.len() { if !(s.rows.row(i).field(name) is "null" | "\"\"" | "[]") { break false } } else { true }) { s.empties.push(name.clone()) }
     }
 }
+/// How much room the columns need, once the rows are there. One mad name does not take it all. While somebody stays in a list a column only becomes wider, for what is written in it meanwhile.
+fn List.measures(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, by: web.Tongue) {
+    let list = "${which_list(at, tab, lay)} ${at.columns} "
+    let now = "$list${s.rows.stamp()}"
+    if s.measured == now || !s.rows.answers() || !(s.rows.state() is .Here) { return }
+    if !s.measured.starts_with(list) { s.needs = Map.new() }
+    s.measured = now
+    let shown = columns_of(at, tab, lay, .Some(k.clone()))
+    for f in k.fields {
+        if !shown.contains(f.name) { continue }
+        let may = match f.holds { .Time | .Link | .Any => true, .Text | .Email | .Web | .Phone | .Money | .Date => !lay.extra.any({ x => x.key == f.name }), _ => false }
+        if !may || f.name == "owner" { continue }
+        let widest: i64 = 0
+        for i in 0..s.rows.len() {
+            let said = part.said(by, f, s.rows.row(i).field(f.name))
+            // A task has its company after its name, on the same line.
+            if k.name == "task" && f.name == k.label { let company = task_subject(s.rows.row(i)); if !part.task_mentions(said, company) { said.push("  $company") } }
+            widest = std.num.max(widest, part.letters_wide(said))
+        }
+        // With a face before it, and as much behind it as what one points at has around it.
+        if widest > 1 { s.needs.insert(f.name.clone(), std.num.max(s.needs.lookup(f.name) ?? 0, std.num.min(widest + (if f.holds is .Link | .Any || f.name == k.label && k.name is "company" | "person" | "member" | "assignment" | "application" | "file" { 34 } else { 6 }), 300).to_u64())) }
+    }
+}
 /// The columns as they show: without those that nothing stands in, unless somebody has said themselves which there are.
 fn List.columns_shown(s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<str> {
     let names = columns_of(at, tab, lay, .Some(k.clone()))
@@ -374,7 +399,7 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
     let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if calendar is .Some(f) { f.name.clone() } else if !tab.order.is_empty() { tab.order.clone() } else { label.clone() }
     let grouped: str = if board is .Some(f) { f.name.clone() } else if calendar is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
     let sorted = ordered_by(sort)
-    if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "picture" | "owner" | "picked" | "stage" || f.name == "about" && lay.kind == "task" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
+    if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "picture" | "owner" | "picked" | "stage" || f.name == "about" && lay.kind == "task" || calendar.is_some() && lay.kind == "deal" && f.name == "company" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
     for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) { fields.push(one.clone()) } } }
     // What only a rule goes by is fetched as well, and no search sees it: whether something is late, and where a note came from, since its type can be changed on picked rows.
     let wanted: Vec<str> = []
@@ -402,7 +427,7 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
     if is_large && calendar is .Some(f) { tests.push(scope.Where { field: .Some(f.name.clone()), from: .Some(.Str { value: std.time.format_date(from) }), before: .Some(.Str { value: std.time.format_date(std.time.add_days(from, many.to_i64())) }) }) }
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
     d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(wanted), fits: all_of(tests), limit: .Some(MOST), faces: .Some(true), trashed: tab.trashed, order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })
-    if kind is .Some(k) { s.finds_empty(at, tab, lay, k, sorted, grouped, is_large) }
+    if kind is .Some(k) { s.finds_empty(at, tab, lay, k, sorted, grouped, is_large); s.measures(at, tab, lay, k, clock_of(d)) }
     // Only what was asked for can be sorted by, found or added up.
     let known: Vec<scope.Field> = if kind is .Some(k) { [f.clone() for f in k.fields if fields.contains(f.name)] } else { [] }
     let by = named_in(known, sorted)
