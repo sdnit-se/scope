@@ -790,7 +790,8 @@ fn Writing.does_block(mut w: Writing, how: str) {
     // A line of which not a letter is marked is not meant.
     if b > a && end_at == 0 && has_letters(w.lines[b].is) { b -= 1 }
     let (from, to, deep) = w.block_at(a)
-    // When more is marked it is all that both ends stand in together, such as a heading with the list after it. No table is taken apart by that.
+    // When more is marked, what goes or comes twice is that and no more. To another place it takes along all that both ends stand in, such as the list after a heading. No table is taken apart by either.
+    let (first_of, last_of) = (from, std.num.max(to, w.block_at(b).1))
     if to <= b {
         let (one, two, shared): (Vec<Around>, Vec<Around>, u64) = (w.lines[a].within.clone(), w.lines[b].within.clone(), 0)
         while shared < one.len() && shared < two.len() && one[shared].id == two[shared].id { shared += 1 }
@@ -819,7 +820,7 @@ fn Writing.does_block(mut w: Writing, how: str) {
         },
         "copy" => {
             let ids: Map<u64, u64> = Map.new()
-            let copies = its.clone()
+            let copies = w.lines.slice(first_of, last_of)
             for l in mut copies {
                 l.id = w.fresh()
                 for d in deep..l.within.len() { let old = l.within[d].id; if !ids.contains(old) { ids.insert(old, w.fresh()) }; l.within[d].id = ids.lookup(old) ?? old }
@@ -828,11 +829,12 @@ fn Writing.does_block(mut w: Writing, how: str) {
             w.stands(to, 0)
         },
         _ => {
+            let l = w.lines[first_of].clone()
             // A cell stays when all that stood in it goes, and a text has a line.
-            let cell = around_at(Line { within: its[0].within.slice(0, deep), ..its[0].clone() }, "tableCell", "tableHeader")
-            let left: Vec<Line> = if cell is .Some(c) && w.is_first(from, c) && block_end(w.lines, from, c) == to { [Line { id: w.fresh(), within: its[0].within.slice(0, c + 1) }] } else if to - from == w.lines.len() { [Line { id: w.fresh() }] } else { [] }
-            w.puts(from, to - from, left)
-            if from < w.lines.len() { w.stands(from, 0) } else { w.stands(from - 1, size(w.lines[from - 1].runs)) }
+            let cell = around_at(Line { within: l.within.slice(0, deep), ..l.clone() }, "tableCell", "tableHeader")
+            let left: Vec<Line> = if cell is .Some(c) && w.is_first(first_of, c) && block_end(w.lines, first_of, c) == last_of { [Line { id: w.fresh(), within: l.within.slice(0, c + 1) }] } else if last_of - first_of == w.lines.len() { [Line { id: w.fresh() }] } else { [] }
+            w.puts(first_of, last_of - first_of, left)
+            if first_of < w.lines.len() { w.stands(first_of, 0) } else { w.stands(first_of - 1, size(w.lines[first_of - 1].runs)) }
         },
     }
 }
