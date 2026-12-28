@@ -36,6 +36,12 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             // Nobody is an answer too. Any other that is empty asks for nothing.
             let nobody = given == "null" && f is .Some(it) && it.holds is .Link
             if !nobody && given is "null" | "[]" | "\"\"" {
+                // One end that is emptied leaves the other.
+                if which is .Some(i) && (how == "from" && rules.tests[i].to.is_some() || how == "to" && rules.tests[i].from.is_some()) {
+                    if how == "from" { rules.tests[i].from = .None } else { rules.tests[i].to = .None }
+                    asks_by(mut at, tab, rules.all())
+                    return
+                }
                 if which is .Some(i) { if index is .Some(id) { s.parted = .Some(rules.parts(i, id)) }; let _ = s.chips.try_remove(i); rules.drops(i) }
                 asks_by(mut at, tab, rules.all())
                 return
@@ -123,7 +129,11 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
         .Put { field, value, shown } => {
             if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
             let writes: Vec<web.Write> = []
-            for one in s.picked { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set(lay.kind, id, [web.put_shown(field, value, shown)])) } }
+            let sums = d.kind(lay.kind) is .Some(k) && named_in(k.fields, field) is .Some(f) && f.holds is .Money
+            for one in s.picked { if (try scope.Id.parse(one)).ok() is .Some(id) {
+                let own = if sums && s.rows.at(one) is .Some(r) { r.field(field) } else { "null" }
+                writes.push(web.set(lay.kind, id, [if sums { web.put_shown(field, part.for_one(value, own), part.for_one(shown, own)) } else { web.put_shown(field, value, shown) }]))
+            } }
             let n = writes.len()
             d.change(writes, t"$n [record|records] changed.")
         },
@@ -798,10 +808,12 @@ fn said_test(mut v: web.View, s: List, f: scope.Field, asked: scope.Where) -> we
     if asked.equals is .Some(it) { let name = values_said(mut v, s, f, it); return t"$words: $name" }
     if asked.differs is .Some(it) { let name = values_said(mut v, s, f, it); return t"$words: not $name" }
     if asked.has is .Some(text) { return t"$words: $text" }
-    let (from, to) = (if asked.from is .Some(it) { part.said(v.tongue, if f.holds is .Time { scope.Field { holds: .Date, ..f.clone() } } else { f.clone() }, std.json.encode(it)) } else { "" }, if until(asked) is .Some(it) { part.said(v.tongue, if f.holds is .Time { scope.Field { holds: .Date, ..f.clone() } } else { f.clone() }, std.json.encode(it)) } else { "" })
+    // The ends of a sum are numbers.
+    let of = match f.holds { .Time => scope.Field { holds: .Date, ..f.clone() }, .Money => part.at_least(f), _ => f.clone() }
+    let (from, to) = (if asked.from is .Some(it) { part.said(v.tongue, of, std.json.encode(it)) } else { "" }, if until(asked) is .Some(it) { part.said(v.tongue, of, std.json.encode(it)) } else { "" })
     if !from.is_empty() && !to.is_empty() { return t"$words: $from to $to" }
     if !from.is_empty() { return t"$words: from $from" }
-    if !to.is_empty() { return t"$words: until $to" }
+    if !to.is_empty() { return if f.holds is .Number | .Money { t"$words: at most $to" } else { t"$words: until $to" } }
     web.Words { key: f.words.clone() }
 }
 /// A value or several, by their names. That of a link is taken from any row that has the same, and asked for when none has.
@@ -869,7 +881,7 @@ fn tested(mut v: web.View, f: scope.Field, asked: scope.Where, index: u64, field
         .Choice | .Choices => part.changes(mut v, scope.Field { holds: .Choices, needed: false, ..f.clone() }, if now.starts_with("\"") { "[$now]" } else { now }, only(index, field, "is"), words),
         .Link | .Flag => part.changes(mut v, f, now, only(index, field, "is"), words),
         .Date | .Time => part.between(mut v, words, if asked.from is .Some(it) && it.as_str() is .Some(text) && part.boundary(text, v.tongue.today()) is .Some(day) { std.json.encode(std.time.format_date(day)) } else { "null" }, if until(asked) is .Some(it) { std.json.encode(it) } else { "null" }, only(index, field, "from"), only(index, field, "to"), [part.Item { words: p.name.clone(), act: web.say(ListSaid.Span { index, field: field.clone(), from: p.from.clone(), before: p.before.clone() }), on: original.from is .Some(it) && it.as_str() == .Some(p.from.clone()) && original.before is .Some(end) && end.as_str() == .Some(p.before.clone()) } for p in spans()]),
-        .Number | .Money => part.changes(mut v, part.at_least(f), if asked.from is .Some(it) { std.json.encode(it) } else { "null" }, only(index, field, "from"), words),
+        .Number | .Money => part.ends(mut v, words, f, if asked.from is .Some(it) { std.json.encode(it) } else { "null" }, if asked.to is .Some(it) { std.json.encode(it) } else { "null" }, only(index, field, "from"), only(index, field, "to")),
         _ => part.changes(mut v, scope.Field.plain(f.name, f.words, .Text), now, only(index, field, if asked.equals.is_some() { "is" } else { "has" }), words),
     }
 }
@@ -894,10 +906,14 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: 
     v.about.foot = true
     v.el("div", part.PICKED, [.Role("toolbar"), .Label(t"Picked")]) { v =>
         v.el("span", part.STRONG, [.Aria("live", "polite")]) { v => v.say(t"$n picked") }
+        // What is half written for these is never there for others.
+        let path = v.path.clone()
+        v.path = "$path ${std.crypto.siphash13(1, 2, std.bytes.of_str(std.text.join(s.picked, " ")))}"
         let items: Vec<part.Item> = []
-        if at.trashed.is_empty() && k.may.contains("change") { for f in k.fields { if f.sets && (f.name == "owner" || f.holds is .Choice | .Date) && items.len() < 3 {
-            items.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.nothing(), sign: if f.name == "owner" { .Assign } else if f.holds is .Date { .Date } else { .None }, body: .Value { field: f.clone(), now: "null", writes: web.say(ListSaid.Put { field: f.name.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) } })
-        } } }
+        // A sum only where it is seen what each of them has.
+        if at.trashed.is_empty() && k.may.contains("change") { for sums in [false, true] { for f in k.fields { if f.sets && !f.one && (if sums { f.holds is .Money && s.picked.all({ one => s.rows.at(one) is .Some(r) && r.has(f.name) }) } else { (f.name == "owner" || f.holds is .Choice | .Date) && items.len() < 3 }) {
+            items.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.nothing(), sign: if f.name == "owner" { .Assign } else if f.holds is .Date { .Date } else { .None }, body: .Value { field: if sums { part.for_each(f) } else { f.clone() }, now: "null", writes: web.say(ListSaid.Put { field: f.name.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) } })
+        } } } }
         // All that are picked go, and what is open with them when it is one of those.
         let all = s.together(at, lay)
         let tab = s.tab(at, lay)
@@ -907,6 +923,7 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: 
         items.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: names.clone() }), sign: .Files })
         // Where they would take three lines from the rows, and a fifth of a phone, they stand behind one press.
         if v.wide < 900 { part.menu(mut v, "picked", t"What to do with them", items) } else { part.actions(mut v, "picked", items) }
+        v.path = path
         part.button(mut v, t"Let go", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)
     }
 }
