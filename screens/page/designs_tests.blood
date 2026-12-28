@@ -106,3 +106,21 @@ test "a brand colour that is emptied waits for the next one, and a save whose an
     p.settles()
     assert p.shows("Saved") && p.holds("Who it is from") == "Aspvik AB"
 }
+
+test "a save that was answered while another page was open is known when somebody is back, and what they wrote after it goes over it" {
+    let p = designs_page("/designs?show=brand")
+    p.types("Who it is from", "Aspvik")
+    p.waits(500)
+    p.types("Who it is from", "Aspvik AB")
+    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/designs?show=brand" })
+    p.settles()
+    assert p.holds("Who it is from") == "Aspvik AB"
+    p.types("Who it is from", "Aspvik AB, Umeå")
+    p.waits(500)
+    p.settles()
+    p.waits(500)
+    let sent = sent_last(p, "\"from\"")
+    assert sent.contains("\"sender\":\"Aspvik AB, Umeå\"") && sent.contains("\"sender\":\"Aspvik\"")
+}

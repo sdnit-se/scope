@@ -25,21 +25,7 @@ pub enum DesignsSaid {
 impl web.Page<DesignsAt, DesignsSaid> for Designs {
     fn asks(mut s: Self, at: DesignsAt, mut d: web.Data) {
         d.find(mut s.designs, scope.Find { kind: "design", fields: .Some(["name", "content"]), order: .Some(["name"]), limit: .Some(200) })
-        if !s.call.is_empty() {
-            match d.fate(s.call) {
-                .Goes | .Late => (),
-                .Done => {
-                    s.call = ""
-                    s.dirty = false
-                    s.seen = s.sent.clone()
-                    // What was written while that went is written over it.
-                    if s.kit != s.sent { s.saves(mut d) }
-                },
-                // It never left, as when the tab was closed, so it leaves now.
-                .No { code: "late", .. } => { s.call = ""; s.saves(mut d) },
-                .No { why, code } => { s.call = ""; s.sorry = why.clone(); s.moved = code == "moved" },
-            }
-        }
+        s.hears_saved(mut d)
         let (waits, brand) = d.look<scope.Find, part.Rows_>("find", BRAND)
         if brand is .Some(all) && !all.rows.is_empty() && !waits && !s.dirty {
             s.id = "${all.rows[0].id}"
@@ -48,7 +34,8 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
             s.kit = all.rows[0].field("kit")
             s.seen = s.kit.clone()
         }
-        s.looks_back(mut d)
+        // What became of a save while another page was open is heard before anything is written over it.
+        if s.looks_back(mut d) { s.hears_saved(mut d) }
         if s.asked {
             for (one, what) in arrived(mut s.coming, mut d) { s.brand_puts(one.name, std.json.encode(what.src), mut d) }
             d.keep("brand", if s.dirty || !s.coming.is_empty() { std.json.encode(UnsavedBrand { kit: s.kit.clone(), seen: s.seen.clone(), sent: s.sent.clone(), call: s.call.clone(), coming: s.coming.clone() }) } else { "" })
@@ -104,21 +91,39 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
     }
 }
 
+fn Designs.hears_saved(mut s: Designs, mut d: web.Data) {
+    if !s.call.is_empty() {
+        match d.fate(s.call) {
+            .Goes | .Late => (),
+            .Done => {
+                s.call = ""
+                s.dirty = false
+                s.seen = s.sent.clone()
+                // What was written while that went is written over it.
+                if s.kit != s.sent { s.saves(mut d) }
+            },
+            // It never left, as when the tab was closed, so it leaves now.
+            .No { code: "late", .. } => { s.call = ""; s.saves(mut d) },
+            .No { why, code } => { s.call = ""; s.sorry = why.clone(); s.moved = code == "moved" },
+        }
+    }
+}
 /// What was written here before the page or the tab was left. The server is asked whether it arrived, and it goes on from there.
-fn Designs.looks_back(mut s: Designs, mut d: web.Data) {
-    if s.asked || s.kit.is_empty() || d.member.is_none() { return }
+fn Designs.looks_back(mut s: Designs, mut d: web.Data) -> bool {
+    if s.asked || s.kit.is_empty() || d.member.is_none() { return false }
     s.asked = true
-    let was = std.json.decode<UnsavedBrand>(d.kept("brand")) catch { std.json.Bad { .. } => return }
+    let was = std.json.decode<UnsavedBrand>(d.kept("brand")) catch { std.json.Bad { .. } => return false }
     s.coming = was.coming.clone()
-    if was.kit == s.kit { return }
+    if was.kit == s.kit { return false }
     s.kit = was.kit.clone()
     s.seen = was.seen.clone()
     // One that was refused is tried once more, and says why again.
-    if was.call.is_empty() { s.saves(mut d); return }
+    if was.call.is_empty() { s.saves(mut d); return false }
     s.sent = was.sent.clone()
     s.call = was.call.clone()
     s.dirty = true
     if s.step_of() is .Some(step) { d.asks_whether(s.call, [step]) }
+    true
 }
 /// Written over what was seen, so that nobody writes over a colleague's.
 fn Designs.step_of(s: Designs) -> Option<scope.Step> {
@@ -153,7 +158,7 @@ fn Designs.saves(mut s: Designs, mut d: web.Data) {
 const DESIGN_CARDS: web.Look = web.look("design-cards", [.Grow, .Scrolls, .Edge(.Top, .Line), .Back(.Well)])
 const DESIGN_CARDS_IN: web.Look = web.look("design-cards-in", [.Row(.S6), .Wrap, .Across(.Start), .Pad(.S6, .S6)])
 const DESIGN_CARD: web.Look = web.look("design-card", [.Stack(.S3), .Wide(.Menu), .Keep, .Narrow([.Wide(.Whole)])])
-const DESIGN_SEEN: web.Look = web.look("design-seen", [.High(.Menu), .Clips, .Round(.Large), .Tail(.Right), .Rim, .Back(.Well), .Hover([.Float])])
+const DESIGN_SEEN: web.Look = web.look("design-seen", [.High(.Name), .Clips, .Round(.Large), .Tail(.Right), .Rim, .Back(.Well), .Hover([.Float])])
 const DESIGN_FOOT: web.Look = web.look("design-foot", [.Row(.S2)])
 const DESIGN_NAMES: web.Look = web.look("design-names", [.Grow, .Stack(.None)])
 
