@@ -4,6 +4,8 @@ namespace page
 
 @derive(std.Json)
 pub struct Open {
+    mail: MailDesk = MailDesk {},
+    log: LogDesk = LogDesk {},
     pub whole: web.Asked<web.Record> = web.Asked.none(),
     /// The same, when it lies in the trash.
     pub gone: web.Asked<web.Record> = web.Asked.none(),
@@ -24,9 +26,18 @@ pub struct Open {
     pub texts: Texts = Texts {},
 }
 @derive(std.Json, web.Row)
-pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub happened: Option<str>, pub made_by: Option<web.Link>, pub about: Option<With> }
+pub struct Note { pub id: scope.Id, pub went: Option<str> = .None, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub happened: Option<str>, pub made_by: Option<web.Link>, pub about: Option<With> }
 /// What is written in it, as the server keeps it.
-fn Note.kept(n: Note) -> prose.Kept { prose.Kept { body: web.or_empty(n.body), blocks: web.or_empty(n.blocks) } }
+fn Note.kept(n: Note) -> prose.Kept {
+    let body = web.or_empty(n.body)
+    // Older notes described a sent mail even when the outcome was unknown.
+    // Replace only Scope's envelope, never a sentence in the letter.
+    if n.went.is_some() && n.went != .Some("sent") && (try body.split_once("\n\n---\n\n")).ok() is .Some(two) {
+        let head = two.before.replace("**Sent:**", "**Written:**").replace("Composed in the CRM and sent with Gmail", "Composed in Scope for Gmail")
+        body = "$head\n\n---\n\n${two.after}"
+    }
+    prose.Kept { body, blocks: web.or_empty(n.blocks) }
+}
 fn Note.read(n: Note, whole: bool = false) -> part.Text { if n.sort == .Some("email") { part.read_letter(web.or_empty(n.title), n.kept(), whole) } else { part.read_text(web.or_empty(n.title), n.kept(), whole) } }
 @derive(std.Json, web.Row)
 pub struct Step { pub id: scope.Id, pub title: Option<str>, pub due: Option<str>, pub state: Option<str>, pub owner: Option<web.Link> }
@@ -64,6 +75,7 @@ fn Way.id_(w: Way) -> Option<scope.Id> { (try scope.Id.parse(w.id)).ok() }
 
 @derive(std.Json)
 pub enum OpenSaid {
+    Mail(MailAction), Log(LogAction),
     /// `at` is when it was, as the server takes it, or nothing for now, and `with` whom it was with.
     Write { text: str, sort: str, at: str, with: Vec<web.Link> },
     /// Somebody whom a call or a meeting was with. `off` is what joins the two, when they are taken off it.
@@ -140,6 +152,8 @@ fn Open.laid_out(s: Open) -> Vec<str> {
 pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Data) {
     let .Some(id) = (try scope.Id.parse(open)).ok() else { return }
     match what {
+        .Mail(it) => s.mail.on(id, it, mut d),
+        .Log(it) => s.log.on(id, it, mut d),
         .Write { text, sort, at, with } => writes_down(mut d, id, text, sort, at, with),
         .Met { note, person, off } => d.change([if off is .Some(link) { web.trash("about", link) } else { web.make("about", d.fresh(), [web.put("item", note), web.put("target", person)]) }], t"Saved."),
         .Tick { id: task, done } => d.change([web.set("task", task, [web.put("state", if done { "done" } else { "todo" })])], if done { t"Done." } else { t"It is to be done again." }),
@@ -423,7 +437,7 @@ const WRITES: web.Look = web.look("writes", [.Stack(.S4), .Keep])
 @derive(std.Json)
 struct How_ { time: str = "", sort: str = "" }
 /// What it can be, in this order. Mail is another thing to write, and stands last.
-const SORTS: [(str, str); 3] = [("note", "Note"), ("call", "Call"), ("meeting", "Meeting")]
+const SORTS: [(str, str); 4] = [("note", "Note"), ("call", "Call"), ("meeting", "Meeting"), ("mail", "Mail")]
 const ABOUT_WHEN: web.Look = web.look("about-when", [.Row(.S3), .Wrap, .Keep])
 const TIME_OF: web.Look = web.look("time-of", [.High(.Button), .Pad(.None, .S3), .Round(.Corner), .Edge(.All, .Edge), .Back(.Near), .Keep])
 /// Whoever picks what it is has said so of what is written there.
@@ -434,11 +448,24 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
         let draft = part.draft(mut v, "note $id")
         let (picked, how) = (v.along("day $id", draft.text, ""), v.along("how $id", draft.text, How_ {}))
         // The address says what it is. That stays with the text from the first letter that is written so, or when it is picked here. A call that nobody answered leaves no trace, in this tab or in another.
-        if draft.is_new && !w.writing.is_empty() && how.now.sort != w.writing { how.now.sort = w.writing.clone(); v.becomes(how, how.now.clone()) }
-        let (writing, slot) = (if w.writing.is_empty() { how.now.sort.clone() } else { w.writing.clone() }, web.encoded(web.TYPED))
+        let can_mail = (w.kind is "company" | "person" | "deal") && v.letters.contains(if w.writing == "log" { "mail.log" } else { "mail.write" })
+        let mailing = (w.writing == "mail" || w.writing.starts_with("mail.") || w.writing == "log")
+        if mailing && !can_mail { part.empty(mut v, t"You do not have permission to use mail here."); return }
+        if draft.is_new && !mailing && !w.writing.is_empty() && how.now.sort != w.writing { how.now.sort = w.writing.clone(); v.becomes(how, how.now.clone()) }
+        let (writing, slot) = (if w.writing.is_empty() { how.now.sort.clone() } else if w.writing == "log" { "mail" } else { w.writing.clone() }, web.encoded(web.TYPED))
         let (sort, whom): (str, str) = if (try writing.split_once(".")).ok() is .Some(two) { (two.before.clone(), two.after.clone()) } else { (if SORTS.any({ one => one.0 == writing }) { writing.clone() } else { "note" }, "") }
+        let addressee = if (try scope.Id.parse(whom)).ok().is_some() { whom.clone() } else { "" }
         let goes_on = if whom.is_empty() { "" } else { ".$whom" }
-        part.tabs(mut v, t"What it is", [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else { "${one.0}$goes_on" }), does: is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }), on: one.0 == sort } for one in SORTS])
+        part.tabs(mut v, t"What it is", [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else if one.0 == "mail" && addressee.is_empty() { "mail" } else { "${one.0}$goes_on" }), does: if one.0 == "mail" { web.nothing() } else { is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }) }, on: one.0 == sort } for one in SORTS if one.0 != "mail" || can_mail])
+        if sort == "mail" && can_mail && w.id_() is .Some(key) {
+            let log = w.writes.replace(slot, "log")
+            if w.writing == "log" {
+                v.el("div", WRITES, [.Key("log $id"), .Label(t"Log mail")]) { v => s.log.draw(mut v, key, s.mail.begun, log) }
+                return
+            }
+            v.el("div", WRITES, [.Key("mail $id"), .Label(t"Write mail")]) { v => s.mail.draw(mut v, key, addressee, log) }
+            return
+        }
         let today = v.tongue.today()
         let day = web.day(picked.now) ?? today
         let (_, clock) = v.tongue.clock(web.Moment { ms: v.tongue.now })

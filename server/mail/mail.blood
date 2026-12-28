@@ -16,6 +16,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     // Only for what was sent from here. Nobody but a person can say how one that is `unsure` ended.
     let ends = "sending=Sending, sent=Sent, unsure=Nobody knows, not_sent=Not sent"
     b.field("went", "Send status", .Choice, choices: ends, program: true, beside: "mail")
+    b.field("same_mail", "Fingerprint of a personal mail", .Text, closed: true, program: true, beside: "mail")
+    b.index("note", "same_mail", "identical personal mails", only: "same_mail IS NOT NULL")
     b.field("went_why", "Why it was not sent", .Text, program: true, beside: "mail")
     b.rule("a-mail-thrown-away-was-not-sent", ["note"], ["trashed_at"], thrown_away)?
     // Those that nobody knows the end of are asked for each time that somebody begins to write.
@@ -41,10 +43,11 @@ priv fn writing(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.V
         "mail.begin", "What it takes to write a mail about a record, or to look for one: $what.",
         begin, see_senders, begun,
     )?
+    b.reads("mail.tracking", "What a personal letter will say about opens and clicks.", tracking, untried: "It needs an address.")?
     let how = "from your own Gmail with your signature there, and what to think of first"
     b.asks(
         "mail.review", "Shows exactly what would be sent, $how. Nothing is sent.",
-        plan, made_ready, reviewed, untried: "It needs a Gmail that is connected.",
+        to_review, made_ready, reviewed, untried: "It needs a Gmail that is connected.",
     )?
     let kept = "keeps it as a note on the records you choose. The note says how it went"
     b.writes(
