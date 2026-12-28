@@ -628,3 +628,155 @@ test "whoever can change and trash companies still needs the grant to merge" {
         }
     }
 }
+
+test "the name of one, the city of another and an empty domain are previewed and undone as one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            let (a, b, c, deal) = (new_id(), new_id(), new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("company", a, [to("name", "Acme"), to("domain", "acme.test"), to("city", "Malmö")]),
+                Change.make("company", b, [to("name", "Acme AB"), to("city", "Umeå")]),
+                Change.make("company", c, [to("name", "Acme & Co"), to("city", "Lund")]),
+                Change.make("deal", deal, [to("name", "One"), to("company", c)]),
+            ]))?
+            let ask = scope.many.Merge { kind: "company", into: a, from: [b, c], take: [
+                scope.many.Source { field: "name", record: b }, scope.many.Source { field: "city", record: c },
+                scope.many.Source { field: "domain", record: b },
+            ] }
+            for bad in [
+                scope.many.Source { field: "name", record: deal }, scope.many.Source { field: "address", record: b },
+                scope.many.Source { field: "merged_into", record: a }, scope.many.Source { field: "revenue", record: b },
+            ] {
+                assert (try tried(sven, "merge", scope.many.Merge { take: [bad.clone()], ..ask.clone() })) is .Err(_)
+            }
+            let check = asking("company", r#"{"fields":["name","domain","city"]}"#)
+            let call = Call { id: .Some(new_id()), steps: [step("merge", ask), step("find", check)] }
+            let look = calls(sven, Call { preview: true, ..call.clone() })?
+            assert at(look, "answers.1.rows.0.name") == "Acme AB" && at(look, "answers.1.rows.0.city") == "Lund"
+            assert Db.ask(sql"SELECT count(*) FROM company")? == "3"
+            let _ = tried(tove, "change", these_changes([Change.to("company", c, [to("city", "Kiruna")])]))?
+            assert (try calls(sven, Call { expect: .Some(at(look, "seen")), ..call.clone() })) is .Err(e) && e.code is .Moved
+            let again = calls(sven, Call { preview: true, ..call.clone() })?
+            let done = calls(sven, Call { expect: .Some(at(again, "seen")), ..call })?
+            assert Db.ask(sql"SELECT count(*) FROM company WHERE city = 'Kiruna' AND domain IS NULL AND name = 'Acme AB'")? == "1"
+            assert at(tried(sven, "find", asking("deal", r#"{"fields":["company"]}"#))?, "rows.0.company.id") == "$a"
+            assert refusal(sven, "undo", Undo { call: uuid(at(done, "id"))? }) == "done"
+            assert Db.ask(sql"SELECT count(*) FROM company WHERE city = 'Malmö' AND domain = 'acme.test' AND name = 'Acme'")? == "1"
+            assert at(tried(sven, "find", asking("deal", r#"{"fields":["company"]}"#))?, "rows.0.company.id") == "$c"
+        }
+    }
+}
+
+test "choosing a main e-mail address keeps all the others, even when the choice is Empty" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, a, b, c) = (hired("Sven", ["seller"])?, new_id(), new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("person", a, [to("given", "Eva"), to("email", "a@example.test")]),
+                Change.make("person", b, [to("given", "Eva"), to("email", "b@example.test"), to("not_measured", true)]),
+                Change.make("person", c, [to("given", "Eva")]),
+            ]))?
+            let override = scope.many.Merge { kind: "person", into: a, from: [b, c],
+                take: [scope.many.Source { field: "not_measured", record: a }] }
+            assert (try tried(sven, "merge", override)) is .Err(_)
+            for source in [b, c] {
+                let ask = scope.many.Merge { kind: "person", into: a, from: [b, c],
+                    take: [scope.many.Source { field: "email", record: source }] }
+                let done = called(sven, "merge", ask)?
+                let row = tried(sven, "find", asking("person", r#"{"fields":["email","more_emails"]}"#))?
+                let more = at(row, "rows.0.more_emails")
+                assert Db.ask(sql"SELECT count(*) FROM person WHERE not_measured")? == "1"
+                assert more.contains("a@example.test") && more.contains("b@example.test") == (source == c)
+                assert (at(row, "rows.0.email") == "b@example.test") == (source == b)
+                assert refusal(sven, "undo", Undo { call: uuid(at(done, "id"))? }) == "done"
+                assert Db.ask(sql"SELECT count(*) FROM person WHERE email IS NOT NULL")? == "2"
+            }
+        }
+    }
+}
+
+test "one press takes a whole address, a name or the text with its title, never pieces of two" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (a, b, ada, per, first, last) = (new_id(), new_id(), new_id(), new_id(), new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("company", a, [to("city", "Lund"), to("region", "Skåne")]),
+                Change.make("company", b, [to("street", "Kajen 4"), to("postcode", "111 22"), to("city", "Visby")]),
+                Change.make("person", ada, [to("given", "Ada"), to("family", "Lind")]),
+                Change.make("person", per, [to("given", "Per")]),
+                Change.make("note", first, [to("body", "First")]),
+                Change.make("note", last, [to("heading", "Last"), to("body", "Second"), to("blocks", "Kept")]),
+            ]))?
+            let ask = scope.many.Merge { kind: "company", into: a, from: [b], take: [scope.many.Source { field: "street", record: b }] }
+            let mixed = ask.clone()
+            mixed.take.push(scope.many.Source { field: "city", record: a })
+            assert (try tried(sven, "merge", mixed)) is .Err(_)
+            let _ = tried(sven, "merge", ask)?
+            assert Db.ask(sql"SELECT street || postcode || city FROM company WHERE id = $a AND region IS NULL")? == "Kajen 4111 22Visby"
+            let _ = tried(sven, "merge", scope.many.Merge { kind: "person", into: ada, from: [per],
+                take: [scope.many.Source { field: "given", record: per }] })?
+            assert Db.ask(sql"SELECT given FROM person WHERE id = $ada AND family IS NULL")? == "Per"
+            let notes = scope.many.Merge { kind: "note", into: first, from: [last] }
+            let call = at(called(sven, "merge", notes)?, "id")
+            assert Db.ask(sql"SELECT body FROM note JOIN note_text USING (id) WHERE id = $first AND heading IS NULL")? == "First"
+            let _ = tried(sven, "undo", Undo { call: uuid(call)? })?
+            let _ = tried(sven, "merge", scope.many.Merge { take: [scope.many.Source { field: "heading", record: last }], ..notes })?
+            assert Db.ask(sql"SELECT heading || body || blocks FROM note JOIN note_text USING (id) WHERE id = $first")? == "LastSecondKept"
+        }
+    }
+}
+
+test "merging tasks keeps the original time of completion or the absence of one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (a, b) = (new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("task", a, [to("title", "Call"), to("state", "todo")]),
+                Change.make("task", b, [to("title", "Called"), to("state", "done")]),
+            ]))?
+            let then = moment_after(Db.now(), "-1 month")
+            let _ = Db.ask(sql"UPDATE task_all SET finished_at = $then WHERE id = $b")?
+            let ask = scope.many.Merge { kind: "task", into: a, from: [b] }
+            let call = at(called(sven, "merge", ask)?, "id")
+            assert Db.ask(sql"SELECT state FROM task WHERE id = $a AND finished_at IS NULL")? == "todo"
+            let _ = tried(sven, "undo", Undo { call: uuid(call)? })?
+            let done = scope.many.Merge { take: [scope.many.Source { field: "state", record: b }], ..ask }
+            let call = at(called(sven, "merge", done)?, "id")
+            assert Db.ask(sql"SELECT finished_at FROM task WHERE id = $a AND state = 'done'")? == then
+            let _ = tried(sven, "undo", Undo { call: uuid(call)? })?
+            assert Db.ask(sql"SELECT count(*) FROM task WHERE state = 'todo' AND finished_at IS NULL")? == "1"
+            let _ = Db.ask(sql"UPDATE task_all SET finished_at = NULL WHERE id = $b")?
+            let _ = tried(sven, "merge", done)?
+            assert Db.ask(sql"SELECT state FROM task WHERE id = $a AND finished_at IS NULL")? == "done"
+        }
+    }
+}
+
+test "taking a closed stage does not start the time for keeping a case again" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (a, b) = (new_id(), new_id())
+            let _ = tried(by, "change", these_changes([
+                Change.make("application", a, [to("name", "Kim"), to("stage", "interview")]),
+                Change.make("application", b, [to("name", "Kim"), to("stage", "lost"), to("closed_on", "2025-02-01")]),
+            ]))?
+            let closed = "2025-02-01T10:00:00.000000Z"
+            let checked = "2025-03-01T10:00:00.000000Z"
+            let _ = Db.ask(sql"UPDATE application_all SET closed_at = $closed, confirmed_at = $checked WHERE id = $b")?
+            let ask = scope.many.Merge { kind: "application", into: a, from: [b],
+                take: [scope.many.Source { field: "stage", record: b }] }
+            let call = at(called(by, "merge", ask)?, "id")
+            assert Db.ask(sql"""
+                SELECT stage FROM application WHERE id = $a AND closed_at = $closed
+                  AND confirmed_at = $checked AND closed_on = '2025-02-01'
+                """)? == "lost"
+            let _ = tried(by, "undo", Undo { call: uuid(call)? })?
+            let _ = tried(by, "merge", scope.many.Merge { into: b, from: [a], take: [scope.many.Source { field: "stage", record: a }], ..ask })?
+            assert Db.ask(sql"SELECT stage FROM application WHERE id = $b AND closed_at IS NULL AND closed_on IS NULL")? == "interview"
+        }
+    }
+}
