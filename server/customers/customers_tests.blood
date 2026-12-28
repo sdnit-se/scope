@@ -188,3 +188,30 @@ test "a new deal, opening or application stands above all others in its column, 
         }
     }
 }
+
+test "the old spelling reaches the timeline and inbox after the release completes forty people at a time" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (wire, local) = ("n0@xn--lvsj-koa6i.example", "n0@älvsjö.example")
+            let (_, people) = listed_people(by, ["n$i@älvsjö.example" for i in 0..81])?
+            let old = new_id()
+            let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+            let _ = Db.ask(sql"DELETE FROM person_email WHERE email LIKE '%@xn--lvsj-koa6i.example'")?
+            let _ = Db.ask(sql"DELETE FROM once WHERE name = 'both spellings of old addresses'")?
+            let book = whole_book()?
+            book.mark = "old spelling"
+            settled(book)?
+            let rows = sql"SELECT 1 FROM person_email WHERE email LIKE '%@xn--lvsj-koa6i.example'"
+            assert count(rows)? == "0" && due_one(working_book()?)
+            assert count(rows)? == "40"
+            let _ = all_done()?
+            assert count(rows)? == "81"
+            assert count(sql"""
+                SELECT 1 FROM address_all a JOIN person_email e ON e.hash = lower(a.key)
+                  WHERE a.id = $old AND e.person = ${people[0]} AND e.email = $local
+                """)? == "1"
+            assert fields_of(by, "person", people[0], "email")? == local
+        }
+    }
+}

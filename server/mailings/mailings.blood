@@ -42,11 +42,11 @@ priv fn mailing(mut b: scope.Book) {
     b.field("stopped_by", "Stopped by", .Link, to: "member", program: true)
     // The words, the look and the brand as they were when somebody pressed.
     b.field("content", "What it says", .Data, closed: true, fixed: true, program: true)
-    b.field("state", "Status", .Choice, choices: "$STATES, never=Never sent", formula: STATE, reads: STATE_READS)
+    b.field("state", "Status", .Choice, choices: "$STATES, never=Never sent", formula: STATE, reads: "$STATE_READS address.*")
 }
 
 priv const GROUNDS: str = "newsletter=Newsletter, business=To business contacts"
-priv const STATES: str = "scheduled=Waits for its time, going=On its way, sent=Sent, stopped=Stopped"
+priv const STATES: str = "scheduled=Waits for its time, going=On its way, sent=Sent, unsure=Some copies may have gone, stopped=Stopped"
 priv const STATE_READS: str = "stopped_at goes_at mailed.* letter.* job.* clock.*"
 
 /// One of those that a mailing goes to, from when it leaves. It goes when the person is erased, with the letter that
@@ -63,7 +63,7 @@ priv fn copies(mut b: scope.Book) {
 }
 
 priv fn of_drafts(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
-    let reads = "mailing.draft mailing.test mailing.goes_at mailing.stopped_at mailed.* letter.* job.* clock.*"
+    let reads = "mailing.draft mailing.test mailing.goes_at mailing.stopped_at mailed.* letter.* job.* clock.* address.*"
     b.more("draft")
     b.field("state", "Status", .Choice, choices: "draft=Draft, $STATES", formula: STATE_OF_DRAFT, reads: reads)
     b.rule("mail-that-has-gone-stays", ["draft"], ["name", "content", "design", "list", "ground"], gone_stays)?
@@ -105,18 +105,38 @@ priv fn done(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vaul
 /// itself.
 priv const LEFT: str = "j.does = 'mailing.send' AND ${scope.JOB_STATE} <> 'unsure'"
 
+/// A queued retry of an uncertain handover remains uncertain while it waits for receipts.
+priv const NO_PRIOR_DOUBT: str = "j.input ->> '$$.uncertain_since' IS NULL"
+
+/// Only actual open letters count. The job may also name people who were skipped or whose receipt came first.
+priv const OPEN_COPY: str = """
+    mailed_all c JOIN letter_all l ON l.id = c.letter
+    WHERE c.mailing = t.id AND l.sent_at IS NULL AND l.held IS NULL
+    """
+
 /// How it stands with a mailing `t`. One that an older program sent has that written down.
 priv const STATE: str = """
-    coalesce((SELECT x.state FROM mailing_result x WHERE x.id = t.id), CASE WHEN t.stopped_at IS NOT NULL THEN 'stopped'
+    coalesce((SELECT x.state FROM mailing_result x WHERE x.id = t.id), CASE
+      WHEN t.stopped_at IS NOT NULL THEN iif(${leaving(false)} > 0, 'unsure', 'stopped')
       WHEN t.goes_at > :now THEN 'scheduled' WHEN EXISTS (SELECT 1 FROM job j WHERE j.record = t.id
         AND $LEFT) THEN 'going'
-      ELSE 'sent' END)
+      WHEN EXISTS (SELECT 1 FROM $OPEN_COPY) THEN 'unsure' ELSE 'sent' END)
+    """
+
+/// An open letter with a definite refusal waits for another try. If the mailing was stopped that try
+/// can only mark it held. From the moment of refusal it counts as unsent and cannot lock its draft.
+priv const MAY_HAVE_GONE: str = """
+    $OPEN_COPY AND c.address NOT IN (
+      SELECT a.id FROM job j CROSS JOIN json_each(j.input, '$$.to') k
+        CROSS JOIN address_all a ON lower(a.key) = k.value ->> 'key'
+      WHERE j.record = t.id AND j.does = 'mailing.send' AND j.began IS NULL AND $NO_PRIOR_DOUBT)
     """
 
 /// A mailing `m` that its mail is locked by: one that waits, is on its way, or has left for somebody.
 priv const LIVE: str = """
     NOT coalesce(m.test, false) AND (m.stopped_at IS NULL
-      OR EXISTS (SELECT 1 FROM mailed_all c WHERE c.mailing = m.id AND c.letter IS NOT NULL))
+      OR EXISTS (SELECT 1 FROM mailing_result x WHERE x.id = m.id AND x.gone > 0)
+      OR EXISTS (SELECT 1 FROM ${MAY_HAVE_GONE.replace("t.", "m.")}))
     """
 
 priv const STATE_OF_DRAFT: str = """
@@ -184,7 +204,7 @@ priv fn standing_now(_ask: scope.Nothing) -> Standing needs { scope.Records } fa
 
 /// Some of those that a mailing is still to go to.
 @derive(std.Json, scope.Row)
-priv struct Waits { job: str, mailing: scope.Id, to: Vec<Gets> }
+priv struct Waits { job: str, mailing: scope.Id, to: Vec<Gets>, uncertain: bool }
 
 /// The jobs of mailings `m` that a test holds for, in the order that they go.
 priv fn waits(of: sql.Query) -> Vec<Waits> needs { scope.Records } fails { scope.Refusal } { jobs_of(sql"${sql.frag(LEFT)} AND $of")? }
@@ -204,7 +224,8 @@ pub fn goes_twice(job: scope.Id) -> Option<str> needs { scope.Records } fails { 
 
 priv fn jobs_of(which: sql.Query) -> Vec<Waits> needs { scope.Records } fails { scope.Refusal } {
     scope.known_unseen("How many wait comes out of it, and of who they are what whoever asks may see.", sql"""
-        SELECT j.uid AS job, m.id AS mailing, j.input ->> '$$.to' AS "to" FROM job j
+        SELECT j.uid AS job, m.id AS mailing, j.input ->> '$$.to' AS "to",
+          NOT (${sql.frag(NO_PRIOR_DOUBT)}) AS uncertain FROM job j
           JOIN mailing_all m ON m.id = j.record
         WHERE $which ORDER BY j.id
         """)?
@@ -246,14 +267,19 @@ priv fn decided(due: Vec<Waits>, waiting: str) -> bool fails { scope.Refusal } {
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct MoveMailing { pub mailing: scope.Id, pub at: str }
+pub struct MoveMailing {
+    pub mailing: scope.Id,
+    /// The goes_at that was shown when the new time was chosen. Older pages are asked to reload.
+    @std.Json(omit_empty) pub from: Option<str> = .None,
+    pub at: str,
+}
 
-@derive(Copy, std.Json, scope.Row)
-priv struct Begun { ours: bool, stopped: bool, begun: bool }
+@derive(std.Json, scope.Row)
+priv struct Begun { ours: bool, stopped: bool, begun: bool, goes_at: str }
 
 priv fn standing(mailing: scope.Id) -> Begun needs { scope.Records } fails { scope.Refusal } {
     let found: Option<Begun> = scope.known_one(sql"""
-        SELECT coalesce(m.ours, false) AS ours, m.stopped_at IS NOT NULL OR EXISTS
+        SELECT m.goes_at, coalesce(m.ours, false) AS ours, m.stopped_at IS NOT NULL OR EXISTS
             (SELECT 1 FROM mailing_result x WHERE x.id = m.id AND x.state IS NOT NULL) AS stopped,
           EXISTS (SELECT 1 FROM mailed_all c WHERE c.mailing = m.id) AS begun
         FROM mailing m WHERE m.id = $mailing
@@ -265,6 +291,13 @@ priv fn move_mailing(ask: MoveMailing) -> scope.Nothing needs { scope.Records } 
     let now = standing(ask.mailing)?
     if !now.ours && !scope.Records.may("mailing.customers") { fail scope.Refusal.new(.Forbidden, said_of("customers")) }
     if now.stopped { fail scope.Refusal.new(.Moved, "That mailing has been stopped, or went long ago.") }
+    let .Some(from) = ask.from else {
+        fail scope.Refusal.on("from", "Reload the page to see the current time before moving the mailing.")
+    }
+    if (scope.moment_of(from) ?? "") != now.goes_at {
+        let why = "The mailing has moved to ${now.goes_at}, so reload the page and choose a new time."
+        fail scope.Refusal { code: .Moved, ..scope.Refusal.on("from", why) }
+    }
     let some = waits(sql"m.id = ${ask.mailing}")?
     if now.begun || some.is_empty() {
         let why = "The first copies have gone, so its time cannot be changed. It can still be stopped."
@@ -300,7 +333,7 @@ priv fn ended(mailing: scope.Id) needs { scope.Records } fails { scope.Refusal }
     ])])?
     for one in waits(sql"m.id = $mailing AND NOT ${sql.frag(UNDER_WAY)}")? {
         scope.Records.job(scope.uuid(one.job)?, false)?
-        kept_back(mailing, one.to, "ended")?
+        if !one.uncertain { kept_back(mailing, one.to, "ended")? }
     }
 }
 
