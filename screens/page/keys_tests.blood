@@ -45,12 +45,40 @@ test "a mailbox gets an address that nobody guesses, at the company's own domain
 test "work that has stopped is tried again or left, and a pause stands over every page until it is closed" {
     let p = doors_at("/settings/health")
     assert p.shows("Nobody knows how it ended, after 2 tries") && p.shows("3,530 records, 2.8 MB") && p.shows("Scope pauses")
+    // Some may have it already, and that is said before it goes to them once more.
+    p.refuses("It goes to 3 people once more, and some of them may have it already.")
     p.press("Try again")
-    assert last_of(p).contains("{\"do\":\"job.again\",\"with\":{\"job\":\"$A_KEY\"}}")
+    p.settles()
+    assert p.shows("It goes to 3 people once more")
+    p.press("Do it all the same")
+    assert last_of(p).contains("{\"do\":\"job.again\",\"with\":{\"job\":\"$A_KEY\",\"once_more\":true}}")
+    p.settles()
+    p.press("Try again")
+    p.settles()
+    p.press("Do it once more")
+    assert last_of(p).contains("\"do\":\"job.again\"") && !last_of(p).contains("\"once_more\":true")
     p.press("Close")
     assert !p.shows("Scope pauses")
     // It is closed for this person, and not for whoever sits down here next.
     let closed = false
     p.kept.for_each({ name, value => if name.starts_with("pause ") && value.contains(A_KEY) { closed = true } })
     assert closed
+}
+
+test "of two pauses that are planned each is closed for good" {
+    let p = doors_at("/settings/health")
+    let one = "\"ends_at\":\"2026-12-28T18:00:00.000000Z\",\"link\":null}"
+    p.becomes("pause", "[{\"id\":\"$A_KEY\",\"starts_at\":\"2026-12-28T17:00:00.000000Z\",$one,{\"id\":\"$KIM\",\"starts_at\":\"2026-12-28T16:00:00.000000Z\",$one]")
+    p.press("Close")
+    assert p.shows("Scope pauses")
+    p.press("Close")
+    assert !p.shows("Scope pauses")
+}
+
+test "a key that is asked for twice is made once" {
+    let p = doors_at("/keys/new")
+    p.types("What it is for", "Website")
+    p.press("Make it")
+    p.press("Make it")
+    assert p.sent.filter({ one => one.contains("key.make") }).len() == 1
 }
