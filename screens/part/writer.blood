@@ -120,6 +120,7 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
             .Keys("Mod+Enter", sends.clone()), .Keys("Mod+z", if steps is .Some(it) { it.back.clone() } else { h.tell(prose.Did.Undo) }), .Keys("Mod+Shift+z Mod+y", if steps is .Some(it) { it.on.clone() } else { h.tell(prose.Did.Redo) }),
             .Keys("Mod+b", marks(h, "bold")), .Keys("Mod+i", marks(h, "italic")), .Keys("Mod+u", marks(h, "underline")), .Keys("Mod+e", marks(h, "code")), .Keys("Mod+Shift+x", marks(h, "strike")),
             .Keys("Mod+Alt+0", turns(h, "paragraph")), .Keys("Mod+Alt+1", turns(h, "heading 1")), .Keys("Mod+Alt+2", turns(h, "heading 2")), .Keys("Mod+Alt+3", turns(h, "heading 3")),
+            .Keys("Alt+ArrowUp", does_block(h, "up")), .Keys("Alt+ArrowDown", does_block(h, "down")),
             .Keys("Mod+Alt+4", turns(h, "heading 4")), .Keys("Mod+Alt+5", turns(h, "heading 5")), .Keys("Mod+Alt+6", turns(h, "heading 6")),
             // While somebody looks for something the arrows go through what is found.
             if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 { .Keys("Enter Tab", picks) } else { .None },
@@ -161,14 +162,35 @@ fn over_words(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, li
         ("orderedList", line_item(h, back, sort, "orderedList", t"Numbered list", .Numbers, "1.")), ("taskList", line_item(h, back, sort, "taskList", t"To-do list", .Tasks, "[]")),
         ("indent", Item { words: t"Indent", act: h.tell(prose.Did.Deeper).and(back.clone()), key: "Tab", apart: true }), ("indent", Item { words: t"Indent less", act: h.tell(prose.Did.Out).and(back.clone()) }),
     ] if w.may(one.0)]
+    // A picture, a file or a line across that is marked has other things done to it than words have.
+    let whole = w.marked_whole() != 0
+    let block: Vec<Item> = [
+        Item { words: t"Move up", act: does_block(h, "up").and(back.clone()), sign: .Up, level: true, key: "Alt ↑", apart: true }, Item { words: t"Move down", act: does_block(h, "down").and(back.clone()), sign: .Down, level: true, key: "Alt ↓" },
+        Item { words: t"Duplicate", act: does_block(h, "copy").and(back.clone()), sign: .Copy, level: true }, Item { words: t"Delete", act: does_block(h, "gone").and(back.clone()), sign: .Trash, level: true, bad: true },
+    ]
     v.el("div", OVER_WORDS, [.Attr("popover", "manual"), .Attr("data-bar", ""), .Role("toolbar"), .Label(t"Formatting")]) { v => v.el("div", OVER_ROW, []) { v =>
+        if whole {
+            if w.picture() is .Some(set) { menu(mut v, "shape $name", t"Size and place", shapes(h, back, set), .Picture) }
+            for one in block { tool(mut v, one.words, one.act, one.sign, false) }
+            return
+        }
         tool(mut v, t"Bold", marks(h, "bold").and(back.clone()), .Bold, now.contains("bold"))
         tool(mut v, t"Italic", marks(h, "italic").and(back.clone()), .Italic, now.contains("italic"))
         if w.may("link") { link(mut v, h, w, name, now.any({ one => prose.mark_is(one, "link") }), about) }
         if lines.len() > 2 { menu(mut v, "lines $name", t"Text style", [one.clone() for one in lines if !one.apart], .Heading) }
         if w.may("bulletList") { tool(mut v, t"Bulleted list", turns(h, "bulletList").and(back.clone()), .List, sort == "bulletList") }
+        more.append_cloned(if w.may("blocks") { block } else { [] })
         if !more.is_empty() { menu(mut v, "letters $name", t"More formatting", more) }
     } }
+}
+fn does_block(h: web.Own<bool>, how: str) -> web.Act { h.tell(prose.Did.Block(how.clone())) }
+/// How wide a picture is, and where in the width of the text it stands.
+fn shapes(h: web.Own<bool>, back: web.Act, set: str) -> Vec<Item> {
+    let (wide, side) = (prose.held_number(set, "width"), prose.held_text(set, "align"))
+    let all: Vec<Item> = []
+    for (words, to) in [(t"Small", 160u64), (t"Medium", 320), (t"Full size", 0)] { all.push(Item { words: words.clone(), act: h.tell(prose.Did.Shapes { name: "width", value: if to == 0 { "null" } else { "$to" } }).and(back.clone()), on: wide == to, marks: .One }) }
+    for (words, to) in [(t"On the left", "left"), (t"Centre", "center"), (t"On the right", "right")] { all.push(Item { words: words.clone(), act: h.tell(prose.Did.Shapes { name: "align", value: std.json.encode(to) }).and(back.clone()), on: side == to || side.is_empty() && to == "left", marks: .One, apart: to == "left" }) }
+    all
 }
 /// What comes in where the caret is, behind one plus. The same comes after `/` at the front of a line.
 fn puts_in(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, puts: Vec<Item>, takes: bool) {

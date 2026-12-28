@@ -9,6 +9,9 @@ export const over_words = (root: HTMLElement) => {
     for (const bar of root.querySelectorAll<HTMLElement>('[data-bar]')) {
       const box = bar.closest('[data-text]')!, it = getSelection(), at = document.activeElement
       const words = it?.rangeCount && !it.isCollapsed && box.contains(it.anchorNode) && !bar.contains(it.anchorNode) ? [...it.getRangeAt(0).getClientRects()].filter((one) => one.width) : []
+      // A picture that is marked has the caret in it.
+      const whole = it?.isCollapsed && box.contains(it.anchorNode) ? (it.anchorNode instanceof Element ? it.anchorNode : it.anchorNode?.parentElement)?.closest('[data-line][contenteditable=false]') : undefined
+      if (whole) words.push(whole.getBoundingClientRect())
       // While something of it is open, such as where a link leads, it stays where it is.
       const stays = bar.contains(at) || !!bar.querySelector(':popover-open'), shows = box.contains(at) && (finger || stays || !!words.length && !down)
       if (bar.matches(':popover-open') !== shows) { if (shows) bar.showPopover(); else bar.hidePopover() }

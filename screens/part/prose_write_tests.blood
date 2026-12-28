@@ -317,3 +317,20 @@ test "a block changes places with its neighbours, comes twice or goes, with all 
         ("one\n\ntwo|", "up, down", "one\n\ntwo|"), ("one\n\ntwo|", "up, undo", "one\n\ntwo|"),
     ] { becomes(was, does, text(after).shown()) }
 }
+
+test "a picture that is marked gets a width and a side, and what else is set on it stays" {
+    let w = writing(read(Kept { body: "Look\n\n![Boat](/file/1)" }).lines)
+    let was = w.lines[1].set.clone()
+    w.marked = Marked { from: Place { line: w.lines[0].id, at: 0 }, to: Place { line: w.lines[0].id, at: 0 } }
+    w.does(.Shapes { name: "width", value: "160" })
+    assert w.lines[0].set.is_empty() && w.lines[1].set == was
+    let p = Place { line: w.lines[1].id, at: 0 }
+    w.marked = Marked { from: p, to: p }
+    w.does(.Shapes { name: "width", value: "160" })
+    w.does(.Shapes { name: "align", value: "\"right\"" })
+    assert held_number(w.lines[1].set, "width") == 160 && held_text(w.lines[1].set, "align") == "right" && held_text(w.lines[1].set, "src") == "/file/1" && held_text(w.lines[1].set, "alt") == "Boat"
+    assert w.picture() is .Some(_)
+    w.does(.Undo)
+    w.does(.Undo)
+    assert w.lines[1].set == was
+}

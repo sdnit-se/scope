@@ -60,6 +60,8 @@ pub enum Did {
     Rule,
     /// What the caret stands in, as a whole: `up`, `down`, `copy` or `gone`. See `Writing.block_at`.
     Block { how: str },
+    /// The picture that is marked has this for its `width` or its `align`, as JSON.
+    Shapes { name: str, value: str },
     /// What is marked as a whole, such as a picture, goes. And the line before it or after it is where one goes on.
     Remove, Before, After,
     /// Somebody goes on writing where a picture is marked, which gets an empty line under it for that.
@@ -168,6 +170,8 @@ pub fn Writing.marked_whole(w: Writing) -> u64 {
     let (a, _, b, _) = w.span()
     if a == b && !has_letters(w.lines[a].is) { w.lines[a].id } else { 0 }
 }
+/// What is set on the picture that is marked.
+pub fn Writing.picture(w: Writing) -> Option<str> { let (a, _, b, _) = w.span(); if a == b && w.lines[a].is == "image" { .Some(w.lines[a].set.clone()) } else { .None } }
 pub fn Writing.places(w: Writing) -> str { "${w.marked.from.line} ${w.marked.from.at} ${w.marked.to.line} ${w.marked.to.at}" }
 
 pub fn Writing.at(w: Writing, id: u64) -> Option<u64> { w.lines.find_index({ l => l.id == id }) }
@@ -257,6 +261,7 @@ fn Writing.is_done(mut w: Writing, what: Did) {
         .Turn(into) => { if w.may(into.split(" ")[0]) { w.turn(into) } },
         .Deeper => w.deeper(),
         .Block(how) => w.does_block(how),
+        .Shapes { name, value } => { let (i, _, _, _) = w.span(); if w.lines[i].is == "image" { w.lines[i].set = set_with("image", w.lines[i].set, name, value) } },
         .Out => w.out(),
         .Tick(point) => { for l in mut w.lines { for a in mut l.within { if a.id == point { a.set = if a.has("checked") == "true" { "" } else { "{\"checked\":true}" } } } } },
         .Link(to) => { if w.may("link") { w.links(to) } },
