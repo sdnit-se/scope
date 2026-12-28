@@ -10,7 +10,7 @@ pub struct Deed {
     pub sign: Sign, pub key: str = "", pub undo: Undo = .Nothing,
     /// It stands in the row itself, after a line in the menu, and in the colour of what is thrown away.
     pub quick: bool = false, pub apart: bool = false, pub bad: bool = false,
-    /// It is done with what lies in the trash, and all others with what does not. To open and to pick are for both.
+    /// It is done with what lies in the trash, and all others with what does not. To open, to pick and to see everything about somebody are for both.
     pub in_trash: bool = false,
     /// How it is done with this one, or nothing when it cannot be done now.
     pub how: fn(scope.Kind, On) -> Option<How>,
@@ -124,11 +124,12 @@ pub fn deeds() -> Vec<Deed> {
             let act = web.does(Do.Erase { ids })
             .Some(How { body: .Sure { sentence: t"$n [application goes|applications go] for good, with what was sent from the website. Nobody can bring [it|them] back.", act: if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } } })
         } },
-        Deed { name: "merge", words: t"Merge", says: t"Compare the records and choose which one stays.", sign: .Beside, undo: .Back, how: { k, on =>
+        Deed { name: "merge", words: t"Merge", says: t"Compare the records and choose which values to keep.", sign: .Beside, undo: .Back, how: { k, on =>
             if !may_merge(k) || on.ids.len() > 9 || !on.many() && on.leaves.is_empty() { return .None }
             let ids = if on.ids.is_empty() { on.r.id.clone() } else { std.text.join(on.ids, ",") }
             .Some(How { act: web.go("/doubles/${k.name}?ids=${web.encoded(ids)}"), words: if on.many() { .None } else { .Some(t"Merge with another") } })
         } },
+        Deed { name: "everything", words: t"Everything about this person", says: t"All that is kept about them, to read, to give to them, or to erase.", sign: .Files, apart: true, how: { k, on => if on.many() || k.name != "person" { .None } else { .Some(How { act: web.go("/everything/${on.r.id}") }) } } },
         Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. It can be fetched back from the trash.", sign: .Trash, undo: .Back, bad: true, apart: true, how: { k, on =>
             // A colleague leaves, and is not thrown away.
             if !k.may.contains("trash") || k.name == "member" { return .None }
@@ -149,7 +150,7 @@ pub fn deeds() -> Vec<Deed> {
     ]
 }
 
-fn Deed.fits(one: Deed, on: On) -> bool { one.in_trash == on.trashed || one.name is "open" | "pick" }
+fn Deed.fits(one: Deed, on: On) -> bool { one.in_trash == on.trashed || one.name is "open" | "pick" | "everything" }
 fn Deed.item(one: Deed, how: How) -> Item {
     Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, says: .Some(one.says.clone()), act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: one.key.clone(), quick: one.quick, apart: one.apart, bad: one.bad }
 }
@@ -258,7 +259,7 @@ pub fn keys_everywhere() -> Vec<(str, web.Words)> {
 }
 /// What a list hears besides, and Today.
 pub fn keys_in_lists() -> Vec<(str, web.Words)> {
-    [("↑ ↓", t"The row above or below"), ("Home End", t"The first row or the last"), ("← →", t"Along what stands in a row"), ("Alt ↑ ↓", t"The record before or after the open one"), ("J K", t"The next one in Today, or the one before")]
+    [("M", t"Only mine, or all again"), ("↑ ↓", t"The row above or below"), ("Home End", t"The first row or the last"), ("← →", t"Along what stands in a row"), ("Alt ↑ ↓", t"The record before or after the open one"), ("J K", t"The next one in Today, or the one before")]
 }
 /// The sign of what is not somebody and has no logo.
 pub fn sign_of(kind: str) -> Sign {

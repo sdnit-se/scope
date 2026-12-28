@@ -14,16 +14,20 @@ beside trial cloud/try; trial=$!
 # The import page adds 58 kB until pages can load separately.
 limit=62000
 bytes=$(wc -c cloud/build/next/{customers.first.br,*.host.js.br,*.screens.wasm.br,*.signs.svg.br,*.sv.txt.br,*.woff2} | awk 'END { print $1 }')
-# The pipeline puts the count of main in `first.bytes`, and nobody else does. This one goes beside it.
-mkdir -p .look; echo "$bytes" > .look/now.bytes
-if [ -s .look/first.bytes ]; then
-  before=$(cat .look/first.bytes)
-  awk -v was="$before" -v now="$bytes" -v limit="$limit" -v exact="${EXACT:-}" 'BEGIN {
-    if (exact == "true" && now-was > limit) printf "::warning::"
-    printf "First page compared with main  %+.1f KB (%+d bytes), now %.1f KB (%d bytes)\n", (now-was)/1000, now-was, now/1000, now
+program=$(wc -c < cloud/build/next/*.screens.wasm.br)
+# Only main leaves its counts in `first.bytes`. Older runs counted the first page alone.
+mkdir -p .look; echo "$bytes $program" > .look/now.bytes
+page_before= program_before=
+if [ -s .look/first.bytes ]; then read -r page_before program_before < .look/first.bytes; fi
+count() {
+  awk -v name="$1" -v now="$2" -v was="$3" -v limit="${4:-}" -v exact="${EXACT:-}" 'BEGIN {
+    if (was == "") { printf "%s  %d bytes. No earlier count.\n", name, now; exit }
+    if (limit != "" && exact == "true" && now-was > limit) printf "::warning::"
+    printf "%s compared with main  %+.1f KB (%+d bytes), now %.1f KB (%d bytes)\n", name, (now-was)/1000, now-was, now/1000, now
   }'
-else echo "First page  $bytes bytes. No earlier count."
-fi
+}
+count "First page" "$bytes" "$page_before" "$limit"
+count "The program" "$program" "$program_before"
 # Whether it sleeps when nobody asks, and a day of nine people, whose rows may not become more than budget.json says without somebody meaning it.
 export PROGRAM=$PWD/cloud/build/scope.wasm; counted=$PWD/cloud/build/counted.json
 beside quiet bun cloud/bill/quiet.ts "$PROGRAM"; quiet=$!
