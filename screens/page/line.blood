@@ -248,11 +248,11 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str,
     // Where the places stand beside it already they are not told once more.
     if sought.is_empty() {
         sections.push(makes(v, here, words))
-        if v.narrow { sections.push(goes(v, words, old, address)) }
+        if v.narrow { sections.push(goes(mut v, words, old, address)) }
         lays_out(mut out, sections)
         return (false, out)
     }
-    let places = goes(v, words, old, address)
+    let places = goes(mut v, words, old, address)
     // A company can itself be called Shared inbox. Its record stands after the place.
     // What is done with the open one by that name comes before a place: Restore, for one that lies in the trash.
     let is_deed = sections.any({ one => one.best() == 0 })
@@ -281,7 +281,7 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str,
     if out.is_empty() && !waits { out = guesses(v, here, words, "") }
     (waits, out)
 }
-fn goes(v: web.View, words: str, old: Vec<part.Before>, address: str) -> Section {
+fn goes(mut v: web.View, words: str, old: Vec<part.Before>, address: str) -> Section {
     let (out, meant, seen): (Section, str, Vec<str>) = (Section { head: t"Go to" }, part.gone_to(words), [])
     let sides: Vec<(str, web.Words, part.Sign)> = [("/${one.0}", one.1.clone(), one.2) for one in part.places(v)]
     sides.push(("/settings", t"Settings", .Settings))
@@ -310,6 +310,12 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>, address: str) -> Section
     }
     let was: Vec<part.Called> = [part.Called { name: "Copy link to page" }, part.Called { name: "Kopiera länk till sidan" }]
     if !meant.trim().is_empty() && !address.is_empty() { if fits_it(v, t"Copy link to this page", meant, was) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Copy link to this page", sign: .Link, act: web.copies_place(address).and(web.tells("The link is copied.")) } }) } }
+    // Where there is no room for more than the signs there is nothing to fold.
+    if !meant.trim().is_empty() && v.wide >= 1_200 {
+        let (own, words) = (v.kept("folded", false), if v.is_folded() { t"Unfold the menu" } else { t"Fold the menu away" })
+        let old: Vec<part.Called> = [part.Called { name: "Collapse sidebar" }, part.Called { name: "Fäll ihop sidofältet" }]
+        if fits_it(v, words, meant, old) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words, sign: .List, act: own.set(!own.now) } }) }
+    }
     if fits_it(v, t"Keys", meant, []) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
     out
 }
@@ -350,10 +356,14 @@ fn thing_of(v: web.View, to: web.Link, about: str, mark: Option<web.Link>, head:
     Offer { item: part.Item { words: t"$name", act: web.go(part.address_of(kind, "${to.id}")), to: .Some(to.clone()), sign: part.sign_of(kind) }, about: about.clone(), sort, head: head.clone(), mark: mark.clone(), thing: .Some(to.clone()) }
 }
 
-const LIES: web.Look = web.look("line-over", [.Stack(.None), .Wide(.Dialog), .AtMost(.Whole), .Back(.Near), .Ink(.Ink), .Type(.Text), .Weight(.Plain), .Round(.Large), .Float, .Clips, .Narrow([.Wide(.Whole), .High(.Screen), .Round(.None)])])
+const LIES: web.Look = web.look("line-over", [.Stack(.None), .Wide(.Dialog), .AtMost(.Whole), .Back(.Near), .Ink(.Ink), .Type(.Text), .Weight(.Plain), .Round(.Large), .Float, .Clips, .Is("two", [.Wide(.DialogTwo)]), .Narrow([.Wide(.Whole), .High(.Screen), .Round(.None)])])
 const ASKS: web.Look = web.look("line-asks", [.Row(.S5), .High(.Bar), .Pad(.None, .S6), .Edge(.Bottom, .Line), .Keep, .Type(.Read)])
 const KINDS: web.Look = web.look("line-kinds", [.Row(.S1), .Pad(.S2, .S5), .Edge(.Bottom, .Line), .Keep, .Scrolls])
-const OFFERS: web.Look = web.look("line-offers", [.Stack(.None), .Scrolls, .Pad(.S3, .S4), .LowAtMost(.Offers), .Narrow([.Grow, .LowAtMost(.Whole)])])
+const TWO: web.Look = web.look("line-two", [.Row(.None), .Across(.Stretch), .Shrink, .Narrow([.Grow])])
+const SEEN: web.Look = web.look("line-seen", [.Wide(.Beside), .Keep, .Stack(.S4), .Scrolls, .Pad(.S5, .S5), .LowAtMost(.Offers), .Edge(.Left, .Line)])
+const SEEN_NAME: web.Look = web.look("line-seen-name", [.Row(.S4), .Weight(.Strong), .Type(.Read), .Keep])
+const SEEN_FACT: web.Look = web.look("line-seen-fact", [.Stack(.None), .Keep])
+const OFFERS: web.Look = web.look("line-offers", [.Grow, .Stack(.None), .Scrolls, .Pad(.S3, .S4), .LowAtMost(.Offers), .Narrow([.Grow, .LowAtMost(.Whole)])])
 const OVER_SOME: web.Look = web.look("line-head", [.Pad(.S3, .S4), .Ink(.Soft), .Type(.Small), .Keep])
 const OFFER: web.Look = web.look("line-offer", [.Row(.S2), .Holds, .Keep, .Round(.Corner), .Is("on", [.Back(.Chosen)]), .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
 const DOES: web.Look = web.look("line-does", [.Row(.S4), .Grow, .High(.Row), .Pad(.None, .S4), .Hand, .NoMarking, .OneLine, .Narrow([.High(.Catch)])])
@@ -368,7 +378,7 @@ const NOTHING: web.Look = web.look("line-nothing", [.Pad(.S6, .S5), .Ink(.Soft)]
 const GUESS: web.Look = web.look("line-guess", [.Pad(.S4, .S6), .PadSide(.Bottom, .None), .Ink(.Soft), .Keep])
 
 fn drawn(mut v: web.View, s: Line, address: str) {
-    v.el("div", LIES, [.Popup(web.shuts()), .Attr("data-middle", ""), .Role("dialog"), .Label(t"Search")]) { v =>
+    v.el("div", LIES, [.Popup(web.shuts()), .Attr("data-middle", ""), .Role("dialog"), .Label(t"Search"), .IsIf("two", v.wide >= 1_200)]) { v =>
         let (typed, chosen, of, only) = (v.own("words", ""), v.own("chosen", NOBODY), v.own<Option<web.Link>>("of", .None), v.own("only", ""))
         let (waits, all) = offers(mut v, s, typed.now, of.now, only.now, address)
         let n = all.len()
@@ -394,6 +404,8 @@ fn drawn(mut v: web.View, s: Line, address: str) {
             for kind in BY_PRESS { if v.kind(kind) is .Some(k) { let words = web.Words { key: k.words.clone() }; part.choice(mut v, words, only.now == kind, only.set(if only.now == kind { "" } else { kind }).and(begins.clone()).and(web.focus("line"))) } }
         } }
         if n > 0 && !all[0].guess.is_empty() { v.el("p", GUESS, [.Role("status")]) { v => v.say(t"Nothing is called that. You can make it:") } }
+        let beside: Option<Offer> = if v.wide >= 1_200 && of.now.is_none() && now < n && all[now].thing.is_some() { .Some(all[now].clone()) } else { .None }
+        v.el("div", TWO, []) { v =>
         v.el("div", OFFERS, [.Attr("id", "offers"), .Role("grid"), .Label(t"Search")]) { v => for i in 0..n {
             let one = all[i]
             if one.head is .Some(head) { v.el("div", OVER_SOME, [.Key("head $i"), .Role("row")]) { v => v.el("span", web.PLAIN, [.Role("gridcell")]) { v => v.say(head) } } }
@@ -403,6 +415,9 @@ fn drawn(mut v: web.View, s: Line, address: str) {
                 part.bodied(mut v, "line", one.item)
             }
         } }
+        // It keeps its room when a place is chosen, so that nothing moves while one goes along.
+        if v.wide >= 1_200 && of.now.is_none() { v.el("aside", SEEN, [.Label(t"What is chosen")]) { v => if beside is .Some(one) { seen_beside(mut v, one) } } }
+        }
         if n == 0 { v.el("p", NOTHING, [.Role("status")]) { v => v.say(if waits { t"Looking ..." } else { t"Nothing is called that." }) } }
         if !v.touch { v.el("div", FOOT, [.Aria("hidden", "true")]) { v =>
             if now < n { hint(mut v, "Enter", if all[now].thing.is_none() { t"Do it" } else { t"Open" }) }
@@ -410,6 +425,31 @@ fn drawn(mut v: web.View, s: Line, address: str) {
         } }
     }
 }
+/// The one that is chosen, as much of it as tells whether it is the one that was meant. All of it is an Enter away.
+fn seen_beside(mut v: web.View, one: Offer) {
+    let to = one.thing ?? return
+    let known: Option<scope.Kind> = if v.kind(web.or_empty(to.kind)) is .Some(it) { .Some(it.to_owned()) } else { .None }
+    let .Some(k) = known else { return }
+    v.el("div", SEEN_NAME, [.Key("name ${to.id}")]) { v =>
+        if k.name is "company" | "person" | "member" { part.face(mut v, k.name, to, one.mark) } else { part.sign(mut v, one.item.sign) }
+        v.el("span", web.PLAIN, []) { v => v.text(web.or_empty(to.name)) }
+    }
+    let .Some(r) = whole(mut v, to) else { return }
+    let shown: u64 = 0
+    for f in k.fields {
+        if shown == SEEN_MOST || f.common || f.name == k.label || f.name is "logo" | "blocks" | "given" | "family" || f.holds is .Id | .Secret | .Data { continue }
+        let now = r.field(f.name)
+        if now is "null" | "\"\"" | "[]" { continue }
+        let text = part.said(v.tongue, f, now).trim().clone()
+        if text.is_empty() { continue }
+        shown += 1
+        v.el("div", SEEN_FACT, [.Key(f.name.clone())]) { v =>
+            v.el("span", part.QUIET, []) { v => v.text(v.tongue.word(f.words)) }
+            v.el("span", part.PROSE, []) { v => v.text(if text.len() > 280 { "${text[..text.floor_char_boundary(280)]} …" } else { text }) }
+        }
+    }
+}
+const SEEN_MOST: u64 = 9
 /// What can be done with this one, or back to all.
 fn to_one(of: web.Own<Option<web.Link>>, to: Option<web.Link>, typed: web.Own<str>, chosen: web.Own<u64>) -> web.Act { of.set(to.clone()).and(typed.set("")).and(chosen.set(NOBODY)) }
 fn does(one: Offer) -> web.Act { if one.waits { web.nothing() } else if !one.guess.is_empty() { web.opens("line does ${one.item.words.key}", one.guess) } else if one.item.opens() { one.item.does("line") } else { web.shuts().and(one.item.does("line")) } }
