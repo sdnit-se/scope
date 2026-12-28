@@ -637,10 +637,29 @@ test "all are picked by one key, and copied by another as they are read" {
     p.hits("Mod+a")
     assert p.shows("3 picked")
     p.hits("Mod+c")
-    assert p.copied == "Cameras\t\tMeeting\t9,000\u{a0}kr\t\nNetwork\tStenvik Energi\tWon\t85,000\u{a0}kr\tFri 8 Jan\nSwitches\t\tMeeting\t210,000\u{a0}kr\t" && p.shows("3 rows copied.")
+    assert p.copied == "Cameras\t\tMeeting\t9,000\u{a0}kr\t\nNetwork\tStenvik Energi\tWon\t85,000\u{a0}kr\t2027-01-08\nSwitches\t\tMeeting\t210,000\u{a0}kr\t" && p.shows("3 rows copied.")
     p.hits("Escape")
     p.hits("Mod+c")
     assert p.copied.starts_with("Cameras\t") && !p.copied.contains("\n") && p.shows("Copied.")
+    // What the page has filled in comes along, in the columns that stand there.
+    let customers = a_list("/customers")
+    customers.hits("Mod+a")
+    customers.hits("Mod+c")
+    assert customers.copied.starts_with("Stenvik Energi\tCould you be there at weekends too?\t2026-") && customers.copied.split("\n").len() == 3
+}
+
+test "the menu of a row that is not picked copies that row, and the key still copies those that are" {
+    let p = a_list("/deal?view=all")
+    p.hits("x")
+    let s = List { picked: [A] }
+    assert s.with_copy([], [], A)[0].key == "Ctrl C" && s.with_copy([], [], B)[0].key.is_empty()
+    p.hits("Mod+c")
+    assert p.copied.starts_with("Cameras\t") && !p.copied.contains("\n")
+    // The name stands where somebody has dragged it.
+    let dragged = opens("/customers?view=all", [("company-all.columns", "{\"order\":[\"city\",\"name\"]}")])
+    dragged.hits("Mod+a")
+    dragged.hits("Mod+c")
+    assert dragged.copied.starts_with("Sundsvall\tAlnö Bygg\t")
 }
 
 test "while some are picked a press on a name picks it too, and opens nothing" {

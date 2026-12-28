@@ -328,17 +328,19 @@ test "a note that waits is let go of when it is written in another tab" {
     p.writes("Write a note", "They want")
     p.press("Save")
     p.loses(401)
-    assert p.shows("Sign in") && p.shows("They want") && p.holds("Write a note") == ""
+    assert p.shows("They want") && p.holds("Write a note") == ""
     // The other tab begins with what is kept, and empties it when the server has it.
     p.happens(web.Happened { what: "kept", key: "note $B $ME", text: "\"They want\"" })
     assert p.shows("They want")
     p.happens(web.Happened { what: "kept", key: "note $B $ME", text: "\"\"" })
     assert !p.shows("They want") && p.holds("Write a note") == ""
-    p.waits(5_000)
+    p.loses(401)
+    assert p.shows("Sign in to Scope")
+    p.happens(web.Happened { what: "seen" })
     p.settles()
     let notes: u64 = 0
     for one in p.sent { if one.contains("They want") { notes += 1 } }
-    assert !p.shows("Sign in") && notes == 1
+    assert !p.shows("Sign in to Scope") && notes == 1
 }
 
 test "a day that is picked before the first letter stays, though another tab opens the same company or the program falls" {
@@ -364,13 +366,10 @@ test "only whoever writes the screens is shown what they are made of" {
     assert !opens("/customers").shows("Parts") && web.trial(site, "/customers", [], begins: web.Begins { builds: true }).shows("Parts")
 }
 
-test "the first signed in colleague keeps a note and its day from before drafts had owners, once" {
+test "signing in never gives a colleague a draft with no owner" {
     let p = opens("/customers/$B", [("note $B", "\"An unfinished offer\""), ("day $B", "\"2026-12-22\"")])
-    assert p.holds("Write a note") == "An unfinished offer" && p.shows("22 Dec")
-    assert p.kept.lookup("note $B $ME") == .Some("\"An unfinished offer\"") && p.kept.lookup("day $B $ME") == .Some("\"2026-12-22\"")
-    assert p.kept.lookup("drafts claimed") == .Some("true") && (p.kept.lookup("note $B") ?? "").is_empty()
-    let later = opens("/customers/$B", [("drafts claimed", "true"), ("note $B", "\"A draft from an old tab\"")])
-    assert later.holds("Write a note").is_empty()
+    assert p.holds("Write a note").is_empty() && p.shows("When: Today")
+    assert !p.kept.contains("note $B $ME") && !p.kept.contains("day $B $ME")
     let current = opens("/customers/$B", [("note $B $ME", "\"Already mine\""), ("note $B", "\"Older\"")])
     assert current.holds("Write a note") == "Already mine"
 }
