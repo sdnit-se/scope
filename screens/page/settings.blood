@@ -188,7 +188,7 @@ fn form_keys(mut v: web.View, s: Settings, at: SettingsAt) {
                 } else { v.el("span", part.PROSE, []) { v => if r.field("secret") != "true" { v.say(t"Has no word to sign with") } else { v.say(t"Signs its forms") } } }
                 part.bar(mut v) { v =>
                     part.surely(mut v, "anew ${r.id}", t"Make a new one", t"The one that $key signs with now is no good from then on. Its forms are turned away until the website has the new one.", web.chance(secret.set(web.TYPED).and(web.does(part.Do.Runs { said: part.Runs.FormKeyAnew { id: r.id.clone(), secret: web.TYPED } }))), false, .Some(t"Make a new one"))
-                    part.button(mut v, t"Take it away", web.does(part.Do.Trash { kind: "setting", ids: [r.id.clone()] }), kind: .Bare)
+                    part.button(mut v, t"Remove it", web.does(part.Do.Trash { kind: "setting", ids: [r.id.clone()] }), kind: .Bare)
                 }
             } }
         }
@@ -204,6 +204,8 @@ fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field
 
 fn set_filled(mut v: web.View, s: Settings, at: SettingsAt, name: web.Words, why: Option<web.Words>, all: Vec<Filled>) {
     part.settings_group(mut v, name, why) { v =>
+        // What there is to fill in is known before what somebody has filled in, so each has its row at once.
+        if s.filled.len() == 0 && s.filled.state() is .Waits { for one in all { part.setting(mut v, one.name, one.words, one.why, false) { _v => () } }; return }
         if s.filled.len() == 0 { part.stands(mut v, s.filled.state(), 0, t"Nothing can be filled in here."); return }
         for one in all { for i in 0..s.filled.len() { if text_in(s.filled.row(i), "name") == one.name {
             let r = s.filled.row(i).to_owned()
@@ -216,7 +218,7 @@ fn set_filled(mut v: web.View, s: Settings, at: SettingsAt, name: web.Words, why
                 if one.name == "logo" { if (try scope.Id.parse(r.id)).ok() is .Some(of) { part.picture(mut v, of, r.field("value") != "null") { v => part.our_logo(mut v, OUR_LOGO) } } } else if !one.alone { part.value(mut v, "setting", field, s.named(r, holds)) }
                 if one.secret is .Some(it) { part.setting_more(mut v, it) { v =>
                     part.value(mut v, "setting", scope.Field.plain("secret", it.key, .Secret), r)
-                    if r.field("secret") == "true" { part.surely(mut v, "take ${r.id}", t"Take ${v.tongue.says(one.words)} away", t"The secret goes for good, and what it opens stands still until there is a new one.", web.writes("setting", r.id, "secret", "", v.tongue.says(t"The secret is taken away.")).with_value("null", "null"), true) }
+                    if r.field("secret") == "true" { part.surely(mut v, "take ${r.id}", t"Remove ${v.tongue.says(one.words)}", t"The secret goes for good, and what it opens stands still until there is a new one.", web.writes("setting", r.id, "secret", "", v.tongue.says(t"The secret is removed.")).with_value("null", "null"), true) }
                 } }
             }
         } } }
