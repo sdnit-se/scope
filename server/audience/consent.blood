@@ -126,10 +126,31 @@ pub fn told(id: scope.Id, word: Word) needs { scope.Records, scope.Vault } fails
     }
     scope.Records.acting("consent")?
     if !scope.known<scope.One>(sql"SELECT id FROM consent_all WHERE id = $id")?.is_empty() { return }
-    let address = address_of([email])?[0]
+    let address = address_of([email.clone()])?[0]
     if word.about == "personal" { answered(address)? }
     let when = if word.happened.is_empty() { scope.moment() } else { word.happened.clone() }
-    let _ = scope.Records.put([said(id, address, Word { happened: when, ..word.clone() })])?
+    let made: Vec<scope.Change> = [said(id, address, Word { happened: when.clone(), ..word.clone() })]
+    // A mailbox from before may have a record for each spelling of its domain. A no withdraws what was agreed to under
+    // the other one too, as the page behind a letter does, whoever it is that writes it down.
+    if !word.yes {
+        for other in still_agreed(address, email, word.about)? {
+            let its = scope.Records.id_for("$id for ${other.id}")?
+            made.push(said(its, other.id, Word { happened: when.clone(), ..word.clone() }))
+        }
+    }
+    let _ = scope.Records.put(made)?
+}
+
+/// The records of the same mailbox under another spelling where the last word is still a yes.
+priv fn still_agreed(address: scope.Id, email: str, about: str) -> Vec<scope.One>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let keys = scope.address_keys(email)
+    if keys.len() < 2 { return [] }
+    scope.known(sql"""
+        SELECT t.id FROM address_all t WHERE t.id <> $address AND lower(t.key) IN ${scope.listed(keys)}
+          AND ${sql.frag(latest(about))} IS 'yes'
+        """)?
 }
 
 /// What somebody has said, as a record.

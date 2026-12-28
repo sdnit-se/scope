@@ -1,0 +1,78 @@
+namespace scope.prepared
+
+/// Only trusted endpoints take the sealed bearer. The account and regional model id are path components.
+@derive(Copy, Eq, std.Json)
+priv enum Provider {
+    @std.Json(rename: "cloudflare") Cloudflare,
+    @std.Json(rename: "bedrock") Bedrock,
+}
+
+priv fn configured(choice: Setup) -> bool {
+    if choice.model.trim().is_empty() || choice.model.len() > 200 { return false }
+    match choice.provider {
+        .Cloudflare => !choice.account.is_empty() && choice.account.len() <= 64 &&
+            std.bytes.of_str(choice.account).all({ c => std.text.is_ascii_alnum(c) || c == '-' || c == '_' }),
+        .Bedrock => {
+            // A regional id or an EU inference profile. Never a global profile or an ARN pointing elsewhere.
+            let name = choice.model
+            (choice.location is "eu-north-1" | "eu-central-1") &&
+                !name.starts_with("global.") && !name.starts_with("us.") && !name.starts_with("apac.") &&
+                !name.starts_with("arn:") && name != "." && name != ".." &&
+                std.bytes.of_str(name).all({ c => std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == ':' })
+        },
+    }
+}
+
+@derive(std.Json)
+priv struct Block { text: str }
+@derive(std.Json)
+priv struct Turn { role: str, content: Vec<Block> }
+@derive(std.Json)
+priv struct Limit { @std.Json(rename: "maxTokens") tokens: u64 }
+@derive(std.Json)
+priv struct Converse {
+    system: Vec<Block>, messages: Vec<Turn>, @std.Json(rename: "inferenceConfig") limit: Limit,
+}
+
+priv fn request(choice: Setup, system: str, data: str) -> (str, str) needs { scope.Records } fails { scope.Refusal } {
+    match choice.provider {
+        .Cloudflare => {
+            let at = scope.model_at(choice.account, "v1/chat/completions")?
+            let body = Request { model: choice.model.clone(), messages: [
+                Message { role: "system", content: system.clone() },
+                Message { role: "user", content: data.clone() },
+            ] }
+            (at, std.json.encode(body))
+        },
+        .Bedrock => {
+            let at = scope.outside("bedrock-runtime.${choice.location}.amazonaws.com/model/${choice.model}/converse")?
+            let body = Converse {
+                system: [Block { text: system.clone() }], messages: [Turn { role: "user", content: [Block { text: data.clone() }] }],
+                limit: Limit { tokens: 700 },
+            }
+            (at, std.json.encode(body))
+        },
+    }
+}
+
+@derive(std.Json)
+priv struct Output { message: Turn }
+@derive(std.Json)
+priv struct Answer { output: Output }
+
+priv fn wording(provider: Provider, got: scope.Got) -> str {
+    if !got.good() || got.body.len() > 64_000 { return "" }
+    match provider {
+        .Cloudflare => {
+            let .Ok(response) = try std.json.decode_bytes<Response>(got.body) else { return "" }
+            if response.choices.is_empty() { return "" }
+            response.choices[0].message.content.clone()
+        },
+        .Bedrock => {
+            let .Ok(response) = try std.json.decode_bytes<Answer>(got.body) else { return "" }
+            let message = response.output.message
+            if message.role != "assistant" || message.content.len() != 1 { return "" }
+            message.content[0].text.clone()
+        },
+    }
+}

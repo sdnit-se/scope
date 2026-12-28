@@ -28,8 +28,11 @@ priv fn replace(one: Saved) needs { scope.Records } fails { scope.Refusal } {
 }
 
 priv fn current(one: Plan) -> Proposal needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    if one.evidence.sources.is_empty() { return Proposal { state: "empty" } }
+    if one.evidence.facts.is_none() && one.evidence.sources.is_empty() { return Proposal { state: "empty" } }
     if saved(one.target.record)? is .Some(row) {
+        if one.target.kind == "day" && row.revisions.contains("read:${one.revision}") {
+            return Proposal { state: "empty", read: true, revision: one.revision.clone() }
+        }
         if row.revisions.contains(one.revision) { return Proposal { state: "empty", flagged: true, revision: one.revision.clone() } }
         for v in row.versions {
             if v.revision != one.revision || v.until <= scope.moment() { continue }
@@ -51,16 +54,24 @@ priv fn store(one: Plan, answer: Proposal) needs { scope.Records, scope.Vault } 
     replace(Saved { id: row.id, versions })?
 }
 
-priv fn target_of(ask: Ask) -> Target fails { scope.Refusal } {
-    let record = ask.record ?? fail scope.Refusal.on("record", "Give the record to prepare a proposal for.")
+priv fn target_of(ask: Ask) -> Target needs { scope.Records } fails { scope.Refusal } {
+    let record = if ask.kind == "day" {
+        let .Some(me) = scope.Records.by().member else { fail scope.Refusal.on("kind", "Sign in as a colleague to read your morning overview.") }
+        if ask.record.is_some() && ask.record != .Some(me) { fail scope.Refusal.on("record", "Only a colleague sees their own overview.") }
+        me
+    } else { ask.record ?? fail scope.Refusal.on("record", "Give the record to prepare a proposal for.") }
     Target { kind: ask.kind.clone(), record }
 }
 
 priv fn read(ask: Ask) -> Proposal needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let .Some(choice) = setup() else { return Proposal { state: "off" } }
-    let target = target_of(ask)?
-    let found = current(plan(target, choice)?)?
-    Proposal { rests: ["setting", "proposals", target.kind.clone(), "note", "task", "message", "thread", "about"], ..found }
+    if ask.kind == "customers" { return customers()? }
+    let one = plan(target_of(ask)?, choice)?
+    let found = current(one)?
+    let rests: Vec<str> = ["setting", "proposals", "note", "task", "message", "thread", "about", "company", "person", "deal", "clock.*"]
+    if found.flagged || found.read { return Proposal { rests, ..found } }
+    let revision = if one.target.kind == "day" { one.revision.clone() } else { found.revision.clone() }
+    Proposal { rests, revision, facts: one.evidence.facts.clone(), ..found }
 }
 
 priv fn prepare(ask: Ask) -> State needs { scope.Records, scope.Vault } fails { scope.Refusal } {
@@ -79,7 +90,7 @@ priv fn notify_reader() needs { scope.Records } fails { scope.Refusal } {
 /// An exact revision stays dismissed after the sealed copy expires, without retaining its text.
 priv fn mark(id: scope.Id, revision: str, undo: bool) needs { scope.Records } fails { scope.Refusal } {
     let .Some(row) = saved(id)? else { return }
-    let revisions = row.revisions.filter { one => one != revision }
+    let revisions = row.revisions.filter { one => one != revision && !(revision.starts_with("read:") && one.starts_with("read:")) }
     if !undo { revisions.push(revision.clone()) }
     let values: Vec<sql.Val> = [sql.int(row.id)]
     if !revisions.is_empty() { values.push(sql.text(std.json.encode(revisions))) }
@@ -94,7 +105,10 @@ priv fn wrong(ask: Wrong) -> State needs { scope.Records, scope.Vault } fails { 
         fail scope.Refusal.on("revision", "Read the current proposal before marking it wrong.")
     }
     if answer.flagged == ask.undo {
-        mark(target_of(what)?.record, ask.revision, ask.undo)?
+        if ask.kind == "customers" {
+            scope.Records.remember("customers flagged", if ask.undo { "" } else { ask.revision.clone() })?
+            notify_reader()?
+        } else { mark(target_of(what)?.record, ask.revision, ask.undo)? }
         if !ask.undo {
             let today = used()?
             today.wrong += 1
@@ -102,6 +116,7 @@ priv fn wrong(ask: Wrong) -> State needs { scope.Records, scope.Vault } fails { 
         }
     }
     State { state: if ask.undo { "restored" } else { "flagged" } }
+
 }
 
 priv fn expire(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
