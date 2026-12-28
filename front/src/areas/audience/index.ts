@@ -31,6 +31,11 @@ export default {
       beside: 'Automatic mailings',
     },
     {
+      address: '/audience/company-stop/:company',
+      page: lazy(() => import('./Stop')),
+      beside: 'Automatic mailings',
+    },
+    {
       address: '/audience/members/:id',
       page: lazy(() => import('./Members')),
       beside: 'Who is on the list',
@@ -59,6 +64,18 @@ export default {
       when: ({ kind, isSelectAll }) =>
         !isSelectAll && kind?.may.includes('change') === true,
       usePress: useStop,
+    },
+    {
+      name: 'audience.company-stop',
+      label: 'Stop automatic mailings',
+      text: 'Stop mailings',
+      Icon: IconMailOff,
+      kind: 'company',
+      place: 'records',
+      shown: true,
+      at: 7,
+      when: (here) => isOne(here) && here.kind?.may.includes('change') === true,
+      usePress: () => useBeside('/audience/company-stop'),
     },
     {
       name: 'audience.consent',

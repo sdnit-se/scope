@@ -9,12 +9,18 @@ pub const TOP_NAME: web.Look = web.look("top-name", [.Type(.Read), .Weight(.Stro
 /// Where there is no room for it, it is its sign alone, and lies over all of the head once somebody writes in it.
 pub const FINDS: web.Look = web.look("finds", [.Row(.None), .Grow, .AtLeast(.Column), .AtMost(.Name), .Narrow([.Keep, .AtMost(.Whole), .Pad(.None, .Line)]), .Is("alone", [.Keep, .AtLeast(.Field), .Wide(.Field), .Clips, .Within([.Over(.All), .AtMost(.Whole), .Wide(.Whole), .Pad(.None, .Line), .Back(.Sheet), .Above])]), .Is("on", [.Round(.Corner), .Ring(.ActInk), .Within([.Flat])])])
 /// How wide a list is, beside the pages and what is open.
-pub fn list_wide(v: web.View, has_panel: bool) -> i64 {
-    let (side, panel): (i64, i64) = if v.narrow { (0, 0) } else if v.wide < 1_200 { (76, 340) } else if v.is_folded() { (76, 420) } else { (232, 420) }
-    v.wide.to_i64() - side - (if has_panel { panel } else { 0 })
+pub fn list_wide(mut v: web.View, has_panel: bool) -> i64 { v.wide.to_i64() - side_wide(v) - (if has_panel && !v.narrow { panel_px(mut v).0 } else { 0 }) }
+fn side_wide(v: web.View) -> i64 { if v.narrow { 0 } else { (if v.wide < 1_200 || v.is_folded() { 76 } else { 232i64 }) * v.tongue.likes.scale() / 100 } }
+/// How wide what is open is beside its list, and the most that it may be: as somebody has made it in this browser, or as wide as usual. A list keeps room for its names.
+fn panel_px(mut v: web.View) -> (i64, i64) {
+    let own = v.kept("panel", "")
+    let most = std.num.max(LEAST, v.wide.to_i64() - side_wide(v) - LEAST)
+    let px = std.num.parse_i64(own.now) ?? 0
+    (if px == 0 { (if v.wide < 1_200 { 340 } else { 420i64 }) * v.tongue.likes.scale() / 100 } else { std.num.max(LEAST, std.num.min(most, px)) }, most)
 }
+const LEAST: i64 = 300
 /// How wide what is open beside a list is within, and a page on a phone.
-pub fn panel_wide(v: web.View) -> i64 { if v.narrow { v.wide.to_i64() - 40 } else if v.wide < 1_200 { 299 } else { 379 } }
+pub fn panel_wide(mut v: web.View) -> i64 { if v.narrow { v.wide.to_i64() - 40 } else { panel_px(mut v).0 - 41 } }
 const PANEL: web.Look = web.look("panel", [.Wide(.Waits), .Keep, .Stack(.S5), .Pad(.S5, .S6), .Scrolls, .Edge(.Left, .Line), .Back(.Sheet), .Broad([.Wide(.Panel)]), .Is("reading", [.Grow]), .Narrow([.Over(.All), .Wide(.Whole)])])
 const BAR: web.Look = web.look("bar", [.Row(.S2), .Along(.Between), .Keep])
 const FACTS: web.Look = web.look("facts", [.Row(.S5), .Wrap, .Keep, .Ink(.Soft)])
@@ -47,9 +53,20 @@ pub fn pane(mut v: web.View, name: web.Words, count: u64, words: str, typed: web
 }
 
 /// What is open: the record with this id, called this. It is another panel for another record, so nothing that is typed or unfolded in one is there in the next. Escape closes it.
-/// Where it can stand by itself, `turns` is there, and Ctrl Enter leads to it.
+/// Where it can stand by itself, `turns` is there, and Ctrl Enter leads to it. The edge between it and the list is dragged, or moved by the arrows, and a press on it twice makes it as wide as usual.
 @inline
-pub fn panel_of_record(mut v: web.View, id: str, name: str, shuts: str, turns: str, body: (mut web.View) -> ()) { v.el("aside", PANEL, [.Key(id.clone()), .Called(name.clone()), .Keys("Escape", web.go(shuts)), if turns.is_empty() { .None } else { .Keys("Mod+Enter", web.go(turns)) }], body) }
+pub fn panel_of_record(mut v: web.View, id: str, name: str, shuts: str, turns: str, body: (mut web.View) -> ()) {
+    let style = panel_edge(mut v)
+    v.el("aside", PANEL, [.Attr("data-panel", ""), if style.is_empty() { .None } else { .Attr("style", style) }, .Key(id.clone()), .Called(name.clone()), .Keys("Escape", web.go(shuts)), if turns.is_empty() { .None } else { .Keys("Mod+Enter", web.go(turns)) }], body)
+}
+const EDGE_AT: web.Look = web.look("panel-edge", [.Holds, .Keep, .Above, .Narrow([.Gone])])
+const EDGE_IN: web.Look = web.look("panel-edge-in", [.Over(.Right), .Beyond(.S3), .Pad(.S3, .S3), .High(.Whole), .Widens, .StillUnderFinger, .NoMarking, .Hover([.Back(.Edge)]), .Focus([.Back(.Act)])])
+fn panel_edge(mut v: web.View) -> str {
+    if v.narrow { return "" }
+    let ((now, most), own) = (panel_px(mut v), v.kept("panel", ""))
+    v.el("div", EDGE_AT, [.Key("edge")]) { v => v.leaf("div", EDGE_IN, [web.widens(web.Widen { list: "panel", key: "open", now: now.to_u64(), least: LEAST.to_u64(), most: most.to_u64(), called: v.tongue.says(t"Width of what is open"), done: own.set(web.TYPED) })]) }
+    if own.now is "" | "0" { "" } else { "width:${now}px" }
+}
 @inline
 pub fn panel(mut v: web.View, id: str, name: str, shuts: str, body: (mut web.View) -> ()) { panel_of_record(mut v, id, name, shuts, "", body) }
 /// Beside a queue, the open item takes the remaining width.
@@ -89,6 +106,13 @@ pub fn empty(mut v: web.View, words: web.Words) { v.el("p", EMPTY, [.Role("statu
 const NOWHERE: web.Look = web.look("nowhere", [.Stack(.None), .Across(.Middle), .Keep, .PadSide(.Bottom, .S6)])
 /// What is not there, with a way on, so that nobody has to think of an address.
 pub fn nowhere(mut v: web.View, words: web.Words, way: web.Words, to: str) { v.el("div", NOWHERE, []) { v => { empty(mut v, words); button(mut v, way, web.go(to)) } } }
+const BEGIN: web.Look = web.look("begin-actions", [.Row(.S3), .Wrap, .Along(.Middle), .Pad(.None, .Line)])
+pub fn begin(mut v: web.View, words: web.Words, items: Vec<Item>) {
+    v.el("div", NOWHERE, []) { v =>
+        empty(mut v, words)
+        v.el("div", BEGIN, []) { v => actions(mut v, "begin", items) }
+    }
+}
 /// The same of a record that is erased, thrown away or closed to them, wherever that is, with the way back to where they came from.
 pub fn gone(mut v: web.View, back: str) { nowhere(mut v, t"This is not there any more, or closed to you.", t"Back to list", back) }
 const CHOICES_OF: web.Look = web.look("choices-of", [.Stack(.S3), .Across(.Start), .Pad(.S3, .Line)])
@@ -117,9 +141,18 @@ const PAGE: web.Look = web.look("page", [.Grow, .Row(.None), .Across(.Stretch), 
 
 /// The pages at the side, the one that is open, and what is said in passing.
 pub fn site(a: web.Around, mut v: web.View) {
-    if a.signed_out is .Some(back) { v.el("div", SITE, [.Attr("data-title", "Scope")]) { v => signed_out(mut v, back) }; return }
-    // What they were on their way to is not drawn, and there is nowhere to go.
-    if v.waits() { v.el("div", SITE, [.Attr("data-title", "Scope")]) { v => waiting(mut v); notices(mut v, a.notices) }; return }
+    // Whoever is not in stands at the door, and so does whoever has no role yet. What they were on their way to is not drawn.
+    // An agent's question is for somebody, so whoever is out signs in first and comes back to it.
+    let is_out = a.signed_out.is_some()
+    let at_door = a.page == "welcome" || a.page == "authorize" && !is_out
+    let waits_ = v.waits() && !is_out
+    if at_door || waits_ || is_out {
+        v.el("div", SITE, [.Attr("data-title", "Scope")]) { v =>
+            if waits_ { waiting(mut v) } else if !at_door { signed_out(mut v, a.signed_out ?? "") } else { v.el("div", PAGE, []) { v => v.here() } }
+            if !is_out { notices(mut v, a.notices) }
+        }
+        return
+    }
     v.character_keys = v.kept("character keys", true).now
     // A list has a search of its own on this key.
     let keys: Vec<web.Set> = [.IsIf("report", a.page == "figures"), .Keys("Mod+z", web.Act { steps: [.Undo] }), .Keys("Mod+k", if v.open == "line" { web.shuts() } else { web.opens("line") }), .Keys("/", web.opens("line")), .Keys("?", web.opens("keys").and(web.focus("shuts keys")))]
@@ -145,6 +178,11 @@ pub fn site(a: web.Around, mut v: web.View) {
             // Each has them in an order of their own, and leaves out what they never use.
             let s = side_of(mut v, all)
             let places = in_own_order(all, own)
+            places.retain({ one => own.contains(one.0) || match one.0 {
+                "assignment" => v.first.consulting,
+                "application" => v.first.hiring,
+                _ => true,
+            } })
             let here = s.here(a.address)
             if !v.narrow { finder(mut v) }
             if v.narrow {
@@ -237,7 +275,7 @@ fn menu_places(v: web.View, own: Vec<str>) -> Vec<(str, web.Words, Sign)> {
     if own.is_empty() && v.knows && !v.me.roles.contains("owner") && !v.me.roles.contains("admin") {
         if v.kind("deal").is_some() { first = ["today", "customers", "people", "deal", "note"] }
         else if v.letters.contains("mailing.write") && v.kind("mailing").is_some() { first = ["today", "mailings", "list", "people"] }
-        else if v.kind("application").is_some() { first = ["today", "application", "opening"] }
+        else if v.first.hiring && v.kind("application").is_some() { first = ["today", "application", "opening"] }
     }
     for key in (if own.is_empty() { first.clone() } else { own.clone() }) {
         let page = if key.starts_with("-") { key[1..].clone() } else { key.clone() }

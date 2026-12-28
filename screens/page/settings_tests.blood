@@ -45,6 +45,20 @@ test "light, dark and the language hold at once, and the server is told" {
     assert p.sent[p.sent.len() - 1].contains("{\"language\":\"sv-SE\"}")
 }
 
+test "how dates, times, numbers and the size of everything are lies with the colleague, and holds at once" {
+    let kinds = settings_kinds("\"see\"").replace("]}]", ",${field("dates", "Dates", "choice")},${field("times", "Times", "choice")},${field("size", "Text size", "choice")}]}]")
+    let site = web.Site { around: part.site, pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
+    let p = web.trial(site, "/settings/look", [("member", "[{\"id\":\"$SARA\",\"name\":\"Sara Lind\",\"dates\":null,\"times\":null,\"size\":null}]")], kinds: kinds)
+    assert p.shows("27 Dec 2025") && p.shows("Dec 27, 2025") && p.shows("2025-12-27") && !p.shows("A calendar begins on")
+    p.press("2:30 PM")
+    assert p.sent[p.sent.len() - 1].contains("{\"times\":\"12\"}")
+    p.settles()
+    p.press("Large")
+    assert p.sent[p.sent.len() - 1].contains("{\"size\":\"large\"}")
+    p.becomes("member", "[{\"id\":\"$SARA\",\"name\":\"Sara Lind\",\"dates\":\"month_first\",\"times\":\"12\",\"size\":\"large\"}]")
+    assert (p.kept.lookup("likes") ?? "").contains("\"dates\":\"month_first\"") && p.app.v.row == 40
+}
+
 test "a setting is found by what it does, and stands marked where it is" {
     let p = in_settings("/settings", "\"see\",\"change\"")
     p.types("Search settings", "phone num")
@@ -172,9 +186,12 @@ test "a key that was refused is not shown, though a colleague made one with that
 
 test "whoever likes a page of its own better has names in lists lead there" {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings"), web.page<Any, ListAt, ListSaid>("people")] }
-    let p = web.trial(site, "/settings/look", [("person", "[{\"id\":\"$SARA\",\"name\":\"Kim Lind\"}]")], kinds: "[${staff_kind("person", "People", "name", [field("name", "Name", "text")])}]")
+    let own = staff_kind("member", "Colleagues", "name", [field("name", "Name", "text"), field("places", "Places", "choices"), field("opens", "Records open", "choice")])
+    let p = web.trial(site.clone(), "/settings/look", [("person", "[{\"id\":\"$SARA\",\"name\":\"Kim Lind\"}]"), ("member", "[{\"id\":\"$SARA\",\"places\":null,\"opens\":null}]")], kinds: "[${staff_kind("person", "People", "name", [field("name", "Name", "text")])},$own]")
     p.press("On a page of their own")
     assert last_of(p).contains("{\"do\":\"profile.change\",\"with\":{\"opens\":\"page\"}}")
+    // The server has it, so it is the same in another browser.
+    p.becomes("member", "[{\"id\":\"$SARA\",\"places\":null,\"opens\":\"page\"}]")
     p.settles()
     p.happens(web.Happened { what: "go", text: "/people" })
     p.settles()
@@ -182,6 +199,15 @@ test "whoever likes a page of its own better has names in lists lead there" {
     // The keyboard opens it beside the list all the same.
     p.hits("Enter", SARA)
     assert p.address() == "/people/$SARA"
+    // A role that sees no colleague has it too, though it cannot read its own row.
+    let alone = web.trial(site, "/settings/look", [("person", "[{\"id\":\"$SARA\",\"name\":\"Kim Lind\"}]")], kinds: "[${staff_kind("person", "People", "name", [field("name", "Name", "text")])}]")
+    alone.press("On a page of their own")
+    alone.settles()
+    alone.happens(web.Happened { what: "go", text: "/people" })
+    alone.settles()
+    assert alone.has_attr("href", "/people/$SARA?full=yes")
+    // What somebody has chosen for themselves is nothing that they have begun.
+    assert !alone.app.v.has_begun()
 }
 
 test "character shortcuts can be turned off in this browser without losing search or the keys of writing" {

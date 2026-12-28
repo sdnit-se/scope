@@ -110,6 +110,8 @@ test "a press that is refused says that nothing was sent, and the time that was 
     p.press("When: now")
     p.press("Use this time")
     p.settles()
+    // Whoever signs out now is warned, since the mail would go at once if this were gone when they are back.
+    assert p.app.v.has_begun()
     p.press("Plan for 2")
     assert sent_with(p, "mailing.write").len() == 1
     p.answers_no("mailing.write", "Something has changed since you looked. Look again before you send.")
@@ -726,4 +728,13 @@ test "nobody is told that everybody gets it while the list is empty" {
     let empty = "{\"list\":\"$K\",\"name\":\"Customers\",\"people\":[],\"ground\":\"newsletter\",\"gets\":0,\"stops\":[],\"senders\":[{\"address\":\"sara@aspvik.example\",\"name\":\"Sara Lind\"}],\"tests\":[],\"most\":2000,\"subject\":\"Hi\",\"seen\":\"1798372860.ab\"}"
     let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", empty)
     assert p.shows("Nobody is on the list") && !p.shows("Everybody on the list gets it") && p.shows("Nobody on the list can get it.")
+}
+
+test "the mailing names the company that stopped the address only when the server does" {
+    let look = a_look().replace("\"no_consent\"", "\"company\",\"blocked_at_company\":\"North\"").replace("\"newsletter\":\"no_address\"", "\"newsletter\":\"company\",\"blocked_for_address\":\"Bay\"")
+    let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", look)
+    p.press("2 Company gets no mailings")
+    assert p.shows("Mailings blocked at North") && p.shows("Another record with this address has mailings blocked at Bay")
+    let hidden = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look().replace("no_consent", "closed"))
+    assert hidden.shows("Closed to you") && !hidden.shows("Company gets no mailings")
 }

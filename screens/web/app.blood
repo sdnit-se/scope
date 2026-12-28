@@ -59,7 +59,8 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json, M: std.Json>(n
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
 /// `does` hears what is said with `web.does`, whichever page is open. `over` is a page that lies over all others, such as the one that finds, and stands where the one around says `v.over()`. Its
 /// address is an `Over`. It has nothing that somebody would miss, so it begins anew with the program.
-pub struct Site { pub pages: Vec<PageOf>, pub aliases: Vec<(str, str)> = [], pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None, pub covers: str = "" }
+/// `door` is the page that stands before anybody is in. Nothing is asked there but who is here, and it is all that is drawn for whoever is out.
+pub struct Site { pub pages: Vec<PageOf>, pub aliases: Vec<(str, str)> = [], pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None, pub covers: str = "", pub door: str = "" }
 /// What the page that lies over the others knows of the rest: what is open, and where somebody is.
 @derive(std.Json)
 pub struct Over { pub open: str = "", pub address: str = "", pub cover: str = "", pub trashed: bool = false, pub under: str = "" }
@@ -88,6 +89,7 @@ pub struct Happened {
 /// What it says once, when it begins.
 @derive(std.Json)
 pub struct Begins {
+    pub hidden: bool = false,
     pub address: str = "/", pub mount: str = "", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub zone: str = "", pub touch: bool = false, pub pdf: bool = false, pub wide: u64 = 1_440,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
     /// The ids this tab was waiting for when it was reloaded.
@@ -141,7 +143,7 @@ pub struct App {
     /// What was known is forgotten, since whoever was here has been signed out, and which drawing was the last that they saw.
     forgot: bool = false, saw: u64 = 0,
     /// Which answer the kinds are from.
-    kinds_of: u64 = 0,
+    kinds_of: u64 = 0, likes_of: u64 = 0,
     ask_at: i64 = 0,
     out: Vec<Errand> = [],
     /// What waits for the browser to throw its dice.
@@ -157,8 +159,10 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.builds = b.builds
     a.v.home = b.home.clone()
     a.v.programs = b.programs.clone()
+    a.v.tongue = Tongue { language: b.language, ahead: b.ahead, there: b.zone.clone(), other: lines_of(b.words), likes: (try std.json.decode<Likes>(b.kept.lookup("likes") ?? "{}")).ok() ?? Likes {} }
+    // How high a row is goes by how large somebody wants everything.
     a.v.fits()
-    a.v.tongue = Tongue { language: b.language, ahead: b.ahead, there: b.zone.clone(), other: lines_of(b.words) }
+    a.d.likes = a.v.tongue.likes.clone()
     a.d.dice = b.dice
     a.v.dice = Dice { one: b.dice.two, two: b.dice.one }
     if b.was.is_none() { a.checking = b.checking.clone() }
@@ -195,6 +199,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
         } else { a.opens(site, b.address, "{}") }
     } else { a.opens(site, b.address, "{}") }
     a.d.mount = b.mount.clone()
+    a.d.hidden = b.hidden
     a.d.ahead = b.ahead
     a.address = b.address.clone()
     if !b.first.is_empty() { a.d.before(b.first, body) }
@@ -310,9 +315,10 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
         "hidden" => a.d.hidden = true,
         "gone" => a.v.pressed_for = "",
-        "seen" => { a.d.hidden = false; a.d.again = a.d.now },
+        "seen" => { if a.d.hidden { a.d.checking_changes = true }; a.d.hidden = false; a.d.again = a.d.now },
         "has" => { if !a.v.has(w.text) { a.v.programs.push(w.text.clone()) } },
         "newer" => a.d.newer = true,
+        "heard" => { a.d.heard.retain({ one => one.name != w.key }); a.d.heard.push(Heard { name: w.key.clone(), status: w.status, text: std.text.from_utf8_lossy(body) }) },
         "chance" => { if !a.chances.is_empty() { let act = a.chances[0].with(w.text); let _ = a.chances.try_remove(0); a.steps(site, act) } },
         "kept" => a.kept_elsewhere(w.key, w.text),
         "wide" => {
@@ -543,21 +549,20 @@ priv fn App.check_receipts(mut a: App, me: scope.Id) {
 }
 
 /// What everything rests on: which kinds and fields there are, and who sits here.
-priv fn App.knows(mut a: App) {
+priv fn App.knows(mut a: App, at_door: bool) {
     let (kinds, me, sends, house) = (step("kinds", scope.WhichKinds { merge: true }), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}), step("house", scope.Nothing {}))
-    uses(mut a.d.known, kinds, a.d.turn)
     uses(mut a.d.known, me, a.d.turn)
-    uses(mut a.d.known, sends, a.d.turn)
-    uses(mut a.d.known, house, a.d.turn)
+    if !at_door { for one in [kinds.clone(), sends.clone(), house.clone()] { uses(mut a.d.known, one, a.d.turn) } }
     let now = answered(a.d.known, kinds) + answered(a.d.known, me) + answered(a.d.known, sends) + answered(a.d.known, house)
     a.d.knows = answered(a.d.known, kinds) > 0
     a.v.knows = a.d.knows
-    if now == a.kinds_of { return }
+    if now == a.kinds_of { a.likes(); return }
     a.kinds_of = now
     // The same browser, and another person in it, who signed in elsewhere while nobody looked here.
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(it) && a.d.member.is_some() && it.member.is_some() && it.member != a.d.member { a.d.gives_way(); return }
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
+    a.likes()
     let mail = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1
     let writes_notes = a.v.kind("note") is .Some(notes) && notes.may.contains("make")
     a.d.letters = if mail is .Some(it) { [one.clone() for one in it.letters if writes_notes || one == "mailing.write"] } else { [] }
@@ -567,9 +572,33 @@ priv fn App.knows(mut a: App) {
     a.d.mail_open = mail is .Some(it) && it.sends
     a.v.mail_open = a.d.mail_open
     if looked<scope.files.House>(mut a.d.known, house, a.d.turn).1 is .Some(it) {
+        a.d.first = it.first
+        a.v.first = it.first
         a.v.house = House { name: or_empty(it.name), logo: if it.logo is .Some(file) { "$file" } else { "" } }
         for one in it.faces { a.v.house.faces.insert("${one.of}", one.file) }
     }
+}
+@derive(std.Json)
+struct Liked { rows: Vec<Record> = [] }
+priv fn liked_in(r: Record, name: str) -> str { (try std.json.decode<str>(r.field(name))).ok() ?? "" }
+/// How whoever sits here wants dates, numbers and the like. It is asked for once the server has said that a colleague has such, and what this browser has of it is good until then.
+priv fn App.likes(mut a: App) {
+    let .Some(me) = a.d.member else { return }
+    let fields: Vec<str> = if kind_of(a.v.kinds, "member") is .Some(k) { [f.name.clone() for f in k.fields if LIKES.any({ one => one == f.name })] } else { [] }
+    if fields.is_empty() { return }
+    let ask = step("find", scope.Find { kind: "member", fields: .Some(fields), limit: .Some(1), fits: .Some(is("id", me)) })
+    uses(mut a.d.known, ask, a.d.turn)
+    let version = answered(a.d.known, ask)
+    if version == a.likes_of { return }
+    a.likes_of = version
+    let .Some(all) = looked<Liked>(mut a.d.known, ask, a.d.turn).1 else { return }
+    if all.rows.is_empty() { return }
+    let likes = Likes { dates: liked_in(all.rows[0], "dates"), times: liked_in(all.rows[0], "times"), numbers: liked_in(all.rows[0], "numbers"), week: liked_in(all.rows[0], "week"), size: liked_in(all.rows[0], "size") }
+    if likes == a.v.tongue.likes { return }
+    a.v.tongue.likes = likes.clone()
+    a.d.likes = likes.clone()
+    a.v.fits()
+    a.out.push(.Keep { name: "likes", value: std.json.encode(likes), checking: "" })
 }
 /// Whoever was here has been signed out. What the server has told goes, and what they have written stays as it does for a program that begins anew: here until they are back, and what is kept in this
 /// browser also after that.
@@ -586,11 +615,14 @@ priv fn App.forgets(mut a: App, site: Site) {
     a.d.flights.retain({ f => f.asks.is_empty() })
     a.d.notices = []
     a.v.house = House {}
+    a.d.first = scope.menu.First {}
+    a.v.first = scope.menu.First {}
     a.d.kinds = []
     a.v.kinds = []
     a.v.knows = false
     a.d.knows = false
     a.kinds_of = 0
+    a.likes_of = 0
 }
 /// Whoever was signed out is back. What was half written, and what was picked before the first letter, stays until the rows are there again that it stands in, as in a program that begins anew. What
 /// stood on no page then is as it was: a choice from last week that nothing was written to is none.
@@ -613,10 +645,14 @@ priv fn App.lends(mut a: App) {
 
 priv fn App.draws(mut a: App, site: Site) -> str {
     a.v.offline = a.d.away
+    a.v.imports = a.d.importing is .Some(sheet) && sheet.busy
     a.v.tongue.now = a.d.now
     if !a.focus.is_empty() { a.v.has = a.focus.clone() }
-    if !a.d.ended { a.comes_back(); a.knows() }
-    if a.d.ended { a.forgets(site) }
+    let at_door = site.pages[a.page].name == site.door
+    if !a.d.ended { a.comes_back(); a.knows(at_door) }
+    // It can have become known just now that somebody else is here. What stands at the door is nobody's.
+    let shut = a.d.ended && !at_door
+    if shut { a.forgets(site) }
     if a.d.member is .Some(me) && !a.d.ended {
         if !a.checking.is_empty() { a.check_receipts(me) }
         if !a.d.kept("import").is_empty() {
@@ -644,14 +680,19 @@ priv fn App.draws(mut a: App, site: Site) -> str {
             a.d.tell(words.key, false, "", words.holds, "", now.to)
         }
     }
-    if !a.v.waits() && !a.d.ended { asks(a.state, a.at, mut a.d) }
+    if !a.v.waits() && !shut { asks(a.state, a.at, mut a.d) }
     // Where an answer leads, as to a copy that is there now, somebody is taken at once and not at their next press.
     if !a.d.steps.is_empty() {
         std.mem.swap(mut a.d.kinds, mut a.v.kinds)
         a.steps(site, Act {})
         return a.draws(site)
     }
-    for one in std.mem.take(mut a.d.keeps) { a.out.push(.Keep { name: one.name.clone(), value: one.value.clone(), checking: "" }) }
+    for one in std.mem.take(mut a.d.keeps) {
+        // The page is drawn from the slots, and so knows of it as of all else that is kept.
+        assert !a.v.strict || keeping(one.name).is_some()
+        a.v.slots.insert(mixed(7, one.name), Slot.read(one.name, one.value))
+        a.out.push(.Keep { name: one.name.clone(), value: one.value.clone(), checking: "" })
+    }
     // Complete the current address in place. Back should not reopen its incomplete form.
     let replace = !a.d.resolved.is_empty() && a.address == address(site.pages[a.page].name, a.at)
     if !a.d.resolved.is_empty() { a.at = std.mem.take(mut a.d.resolved) }
@@ -662,6 +703,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         if a.over == 0 { a.over = open("{}") }
         if !a.v.waits() && !a.d.ended { wants(a.over, lies, mut a.d) }
     }
+    a.d.caught_up(a.v.hears_turn)
     a.lends()
     let last = std.mem.take(mut a.v.question)
     a.v.begin()
@@ -677,9 +719,9 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         notices.push(Notice { id: std.u64.MAX, text: words.key, holds: words.holds, sheet: it.to.clone() })
     }
     if a.d.message() is .Some(words) { notices.push(Notice { id: 0, text: words.key.clone() }) }
-    around(Around { page: site.pages[a.page].name.clone(), address: under.clone(), notices, covered: !a.cover.is_empty(), is_up: a.d.line.up || a.d.line.heard == 0, signed_out: if a.d.ended { .Some("${a.d.mount}$now") } else { .None } }, mut a.v)
+    around(Around { page: site.pages[a.page].name.clone(), address: under.clone(), notices, covered: !a.cover.is_empty(), is_up: a.d.line.up || a.d.line.heard == 0, signed_out: if shut { .Some("${a.d.mount}$now") } else { .None } }, mut a.v)
     // Where the page may not be seen there is no place for it.
-    if !a.d.ended && a.v.into_hole() { view(a.state, a.at, mut a.v) }
+    if !shut && a.v.into_hole() { view(a.state, a.at, mut a.v); a.v.knows_foot() }
     if site.over is .Some(over) && !a.d.ended && a.v.into_over() { let draws = over.view; draws(a.over, lies, mut a.v) }
     for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.stored(), checking: "" }) } }
     a.lends()
@@ -733,6 +775,8 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.d.now_here.read = .None
     a.d.now_here.returned = false
     a.d.now_here.receipt = .None
+    // Whoever has signed out is at the door, and what they had begun in this browser is not left behind for the next one.
+    if a.d.hears("out") is .Some(it) { if it.status == 200 { a.d.leave("/welcome", .Some(if a.d.member is .Some(me) { a.v.goes_with("$me") } else { [] })) } else { a.d.tell(AWAY, true) } }
     a.d.sends(mut a.out)
     let due = std.num.min(a.d.due(), a.v.wake)
     if a.v.waiting_here { due = std.num.min(due, a.v.expires) }

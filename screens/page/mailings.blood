@@ -398,13 +398,15 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
             part.Column { key: "gone", words: t"Sent", px: 80, end: true, still: true, spot: .Foot }, part.Column { key: "delivered", words: t"Delivered", px: 70, end: true, still: true }, part.Column { key: "clicked", words: t"Clicked", px: 70, end: true, still: true },
         ]
         // The picture says it where there is no room for the name.
-        if part.list_wide(v, !at.open.is_empty()) < 900 { let _ = columns.try_remove(2) }
+        if part.list_wide(mut v, !at.open.is_empty()) < 900 { let _ = columns.try_remove(2) }
         // Beside what is open there is room for what it is called, and to whom and when.
         if !at.open.is_empty() && v.wide < 1_200 { columns.truncate(1); columns.push(part.Column { key: "when", words: t"When", px: 124, still: true }) }
         let kinds: Vec<scope.Kind> = [k.clone() for k in v.kinds if k.name is "draft" | "mailing"]
+        let first = v.first.no_customers && at.words.is_empty() && part.may(v, "list make") && s.lists.len() == 0
         let list = part.Table {
             name: "mailings", words: at.words.clone(), label: t"Mailings", columns, count: s.lines.all.len(), groups: [part.Group { at: g.at, words: heads[std.num.parse_u64(g.key) ?? 0].clone(), count: g.count, does: if g.key == "5" && at.words.is_empty() { .Some(part.Item { words: if s.lines.folded > 0 { t"Show them" } else { t"Fold them" }, act: web.say(MailingsSaid.Unfold), sign: if s.lines.folded > 0 { .Down } else { .Up } }) } else { .None } } for g in s.lines.groups],
-            state: if waits { .Waits } else { s.went.state() }, nothing: if at.words.is_empty() { t"No mail to many has been written yet." } else { t"Nothing here fits." }, chosen: s.place_of(at.open),
+            state: if waits { .Waits } else { s.went.state() }, start: if first { [part.Item { words: t"Lists", act: web.go("/list"), sign: .List }] } else { [] },
+            nothing: if first { t"Start with a list of the people you want to write to." } else if at.words.is_empty() { t"No mail to many has been written yet." } else { t"Nothing here fits." }, chosen: s.place_of(at.open),
             sort: if at.sort.is_empty() { "-when" } else { at.sort.clone() }, sorts: web.go(web.to("mailings", MailingsAt { sort: web.TYPED, ..at.clone() })), leads: web.to("mailings", MailingsAt { open: web.TYPED, ..at.clone() }), menu: true,
         }
         part.table(mut v, list, { i => s.lines.all[i].id.clone() }, { which =>
@@ -513,9 +515,9 @@ fn stands_in_it(mut v: web.View, s: Mailings, i: u64, key: str) {
         "design" => { let name = s.sketch_of(r, draft).name; if name.is_empty() { v.el("span", QUIET_IN, []) { v => v.say(t"Without a design") } } else { v.text(name) } },
         "list" => { if draft && part.field_of(v, "draft", "list") is .Some(f) { part.value(mut v, "draft", f, r, place: .Cell) } else { v.text(list_called(r)) } },
         // Of a mail that is written it says who wrote in it last, and of one that waits the time, which is what matters.
-        "when" => { if web.moment(read_in(r, if draft { "changed_at" } else { "goes_at" })) is .Some(when) { let (day, clock) = v.tongue.clock(when); v.el("span", QUIET_IN, []) { v =>
+        "when" => { if web.moment(read_in(r, if draft { "changed_at" } else { "goes_at" })) is .Some(when) { let (day, clock) = v.tongue.day_and_time(when); v.el("span", QUIET_IN, []) { v =>
             let who = web.name_of(link_in(r, "changed_by")).split(" ")[0].clone()
-            if state == "scheduled" { v.text("${without_weekday(v.tongue.day(day))} $clock") } else if draft && !who.is_empty() { v.say(t"$who, $when") } else if state == "stopped" { v.say(if mail_stopped(r) is .Leaving(_) { t"Stopping" } else { t"Stopped, $when" }) } else { v.say(t"$when") }
+            if state == "scheduled" { v.text("${v.tongue.day_alone(day)} $clock") } else if draft && !who.is_empty() { v.say(t"$who, $when") } else if state == "stopped" { v.say(if mail_stopped(r) is .Leaving(_) { t"Stopping" } else { t"Stopped, $when" }) } else { v.say(t"$when") }
         } } },
         _ if draft || state is "scheduled" | "never" => { if key == "gone" && state == "scheduled" { v.el("span", QUIET_IN, []) { v => v.say(t"${number_in(r, "people")}") } } },
         _ if is_uncounted(r) || reached_nobody(r) => (),
@@ -525,8 +527,6 @@ fn stands_in_it(mut v: web.View, s: Mailings, i: u64, key: str) {
         _ => v.say(t"${number_in(r, key)}"),
     }
 }
-/// `8 Jan` of `Fri 8 Jan`, where there is little room.
-fn without_weekday(day: str) -> str { let parts = day.split(" "); if parts.len() == 3 && std.bytes.of_str(parts[2]).any({ c => !std.text.is_ascii_digit(c) }) { "${parts[1]} ${parts[2]}" } else { day.clone() } }
 const QUIET_IN: web.Look = web.look("quiet-in", [.OneLine, .Ink(.Soft)])
 fn list_called(r: web.Record) -> str { let now = web.name_of(link_in(r, "list")); if now.is_empty() { read_in(r, "list_name") } else { now } }
 
@@ -564,7 +564,7 @@ fn mail_came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
             let (name, address) = (read_in(r, "sender_name"), read_in(r, "sender"))
             part.fact(mut v, t"From", if name.is_empty() { address.clone() } else { "$name\n$address" })
             part.fact(mut v, t"To", list_called(r))
-            if web.moment(read_in(r, "goes_at")) is .Some(when) { let (day, clock) = v.tongue.clock(when); part.fact(mut v, if state == "scheduled" { t"Goes" } else if none_yet { t"When" } else { t"Sent" }, v.tongue.says(t"$day $clock")) }
+            if web.moment(read_in(r, "goes_at")) is .Some(when) { let (day, clock) = v.tongue.day_and_time(when); part.fact(mut v, if state == "scheduled" { t"Goes" } else if none_yet { t"When" } else { t"Sent" }, v.tongue.says(t"$day $clock")) }
         }
         if s.got.now is .Some(got) {
             let who = if got.name is .Some(it) { it.clone() } else { got.email.clone() }
@@ -589,7 +589,7 @@ fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
         let when = web.moment(read_in(r, "goes_at"))
         match state {
             "scheduled" => if when is .Some(at) {
-                let (day, clock) = v.tongue.clock(at)
+                let (day, clock) = v.tongue.day_and_time(at)
                 let left = (at.ms - v.tongue.now + 999) / 1_000
                 v.el("p", part.STRONG, []) { v => if left <= 90 { v.say(t"It leaves in less than two minutes, to $people [person|people]") } else { v.say(t"It goes $day at $clock${mail_zone(v)}, to $people [person|people]") } }
                 v.el("p", part.PROSE, []) { v => v.say(t"Who may have it is asked once more as it leaves, so it can be a few fewer.") }
