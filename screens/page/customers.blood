@@ -5,7 +5,18 @@ namespace page
 pub struct Customers { list: List = List {}, standing: web.Learnt<Standing_> = web.Learnt.none() }
 /// What the server knows of one, as `customers.standing` gives it.
 @derive(std.Json)
-pub struct Stood { id: str, stands: str = "", heard: Option<Heard> = .None, placed: Vec<Placed> = [], months: Option<Vec<f64>> = .None }
+pub struct Stood { id: str, stands: str = "", heard: Option<Heard> = .None, placed: Vec<Placed> = [], months: Option<Vec<f64>> = .None,
+    /// The task there that has passed its day the longest, and whether nobody there has a number or an address.
+    late: Option<LateTask> = .None, no_contact: Option<bool> = .None }
+@derive(std.Json)
+pub struct LateTask { title: Option<str> = .None, due: Option<str> = .None }
+/// Under which heading it stands. Whoever waits for us is more than a task of our own, which its row says then.
+fn Stood.under(one: Stood) -> str { if one.late.is_some() && !(one.stands is "" | "our_turn") { "late" } else { one.stands.clone() } }
+/// What its row says and when that was: what is late under that heading, and else what was said last.
+fn Stood.says(one: Stood) -> (str, str) {
+    if one.under() == "late" && one.late is .Some(task) { return (web.or_empty(task.title), web.or_empty(task.due)) }
+    if one.heard is .Some(heard) { (heard.line.clone(), heard.at.clone()) } else { ("", "") }
+}
 @derive(std.Json)
 pub struct Heard { at: str, line: str, sort: Option<str> = .None, who: Option<web.Link> = .None }
 @derive(std.Json)
@@ -29,7 +40,8 @@ fn updated_standings(before: Option<Standing_>, change: Standing_) -> Option<Sta
 /// Each heading with what puts somebody there.
 fn headings() -> Vec<Head> {
     [
-        Head { key: "our_turn", words: t"Our turn", why: .Some(t"They wrote last") }, Head { key: "may_have_ended", words: t"May have ended", why: .Some(t"An assignment there has not been invoiced lately") },
+        Head { key: "our_turn", words: t"Our turn", why: .Some(t"They wrote last") }, Head { key: "late", words: t"Something is late", why: .Some(t"A task there has passed its day") },
+        Head { key: "may_have_ended", words: t"May have ended", why: .Some(t"An assignment there has not been invoiced lately") },
         Head { key: "ending", words: t"Assignment ending", why: .Some(t"Within two months") },
         Head { key: "their_turn", words: t"Their turn", why: .Some(t"We wrote last") }, Head { key: "out_of_touch", words: t"Out of touch", why: .Some(t"Consultants there, and nothing noted for two months") },
         Head { key: "in_touch", words: t"In touch", why: .Some(t"Something noted within two months") }, Head { key: "nobody_there", words: t"Nobody there now", why: .Some(t"Invoiced this year") },
@@ -50,7 +62,7 @@ fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>, grouped: bool) ->
     // Whoever may see no notes is told of nobody where we stand with them. Then it is a list by name.
     let headed = has_headings(at, kinds, grouped) && (all.is_empty() || all.any({ one => !one.stands.is_empty() }))
     let (heads, stands): (Vec<Head>, Map<str, Stand>) = (if headed { headings() } else { [] }, Map.new())
-    if headed { for one in all { stands.insert(one.id.clone(), Stand { head: heads.find_index({ head => head.key == one.stands }) ?? heads.len(), latest: if one.heard is .Some(heard) { heard.at.clone() } else { "" } }) } }
+    if headed { for one in all { stands.insert(one.id.clone(), Stand { head: heads.find_index({ head => head.key == one.under() }) ?? heads.len(), latest: one.says().1 }) } }
     let extra: Vec<part.Column> = [
         part.Column { key: "placed", words: t"Consultants", px: if all.any({ one => one.stands == "ending" }) { 150 } else { 104 }, sorts: false, still: true },
         owner,
@@ -106,10 +118,10 @@ impl web.Page<ListAt, ListSaid> for Customers {
         if match what { .Export { which, .. } => which != "one" && headed, .Copy { .. } => headed || s.standing.now.is_some(), _ => false } {
             let .Some(all) = s.standing.now else { d.tell(if what is .Copy { .. } { "Wait for the customer columns to load before copying." } else { "Wait for the customer columns to load before exporting." }, true); return }
             for one in all.customers {
-                let last = one.heard
+                let (line, at_) = one.says()
                 lay.for_file.insert(one.id.clone(), ExtraCells {
-                    heard: if last is .Some(h) { h.line.clone() } else { "" },
-                    latest: if last is .Some(h) { h.at.clone() } else { "" },
+                    heard: line,
+                    latest: at_,
                     placed: std.text.join([who.name.clone() for who in one.placed], ", "),
                     months: if one.months is .Some(sums) { std.text.fmt_f64_fixed(sums.fold(0.0, { total, amount => total + amount }), 2) } else { "" },
                 })
@@ -121,6 +133,9 @@ impl web.Page<ListAt, ListSaid> for Customers {
 
 const HEARD: web.Look = web.look("heard", [.Row(.S4), .Shrink])
 const OLD: web.Look = web.look("heard-line", [.OneLine, .Ink(.Soft), .Is("theirs", [.Ink(.Ink)])])
+const LATE_TASK: web.Look = web.look("late-task", [.OneLine, .Ink(.Late)])
+/// Beside what they said, where what is late is the lesser of the two.
+const LATE_DAY: web.Look = web.look("late-day", [.Row(.S1), .Keep, .Ink(.Late), .Type(.Small)])
 const UNTIL: web.Look = web.look("until", [.Row(.S2), .Is("apart", [.PadSide(.Left, .S4)])])
 fn placed(mut v: web.View, one: Placed) { part.colleague(mut v, web.Link { id: one.id, name: .Some(one.name.clone()) }, named: false) }
 /// The first of some days, or nothing.
@@ -132,14 +147,21 @@ fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
     match key {
         "last_said" => {
             // When that was which stands beside it, and nothing where nothing stands. Where nobody stands under headings it is when anything was.
-            let when: str = if one is .Some(it) { if it.heard is .Some(heard) { heard.at.clone() } else { "" } } else { (try std.json.decode<str>(r.field("last_said"))).ok() ?? "" }
+            let when: str = if one is .Some(it) { it.says().1 } else { (try std.json.decode<str>(r.field("last_said"))).ok() ?? "" }
             if web.moment(when) is .Some(moment) { v.el("span", OLD, []) { v => v.say(t"$moment") } }
         },
-        "heard" => { if one is .Some(it) && it.heard is .Some(heard) { v.el("div", HEARD, []) { v =>
+        "heard" => { if one is .Some(it) && it.under() == "late" { v.el("div", HEARD, []) { v =>
+            v.el("span", part.LEVEL, []) { v => part.sign(mut v, .Tasks) }
+            v.el("span", LATE_TASK, []) { v => v.text(it.says().0) }
+        } } else if one is .Some(it) && it.heard is .Some(heard) { v.el("div", HEARD, []) { v =>
             // A bubble says that somebody is known to have said it. An old letter of which nobody knows has an envelope.
             if heard.who is .Some(who) { if web.or_empty(who.kind) == "person" { part.contact(mut v, web.or_empty(who.name), named: false) } else { part.colleague(mut v, who, named: false) } } else { v.el("span", part.LEVEL, []) { v => part.sign(mut v, if heard.sort == .Some("email") { .Mail } else { .Note }) } }
             v.el("span", OLD, [.IsIf("theirs", it.stands == "our_turn")]) { v => v.text(part.plain(heard.line)) }
-        } } },
+            if it.late is .Some(task) && web.moment(web.or_empty(task.due)) is .Some(due) {
+                let (title, (day, _)) = (web.or_empty(task.title), v.tongue.clock(due))
+                v.el("span", LATE_DAY, [.Attr("title", v.tongue.says(t"Late: $title"))]) { v => part.sign(mut v, .Tasks); v.say(t"$day") }
+            }
+        } } else if one is .Some(it) && it.no_contact == .Some(true) { v.el("span", part.QUIET, []) { v => v.say(t"Nobody to call or write to") } } },
         "placed" => { if one is .Some(it) { v.el("div", WHOS, []) { v =>
             // Under that heading whoever ends first stands alone at the end, with the day.
             let ends: str = if it.stands == "ending" { first_day([web.or_empty(one.until) for one in it.placed]) } else { "" }
