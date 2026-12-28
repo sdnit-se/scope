@@ -2856,6 +2856,10 @@ const letter = async () => {
     for (let i = 0; i < 12 && await page.evaluate(() => !!document.activeElement?.matches('[data-writes] [role=textbox]')); i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(150) } is('and a new text goes with what was written in it', await again())
   })
   await tells(page, 'dragging', async () => {
+    // One writes on with Enter, and signs begin a heading. All of it goes back in as many steps.
+    await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.waitForFunction(() => document.activeElement?.matches('[data-writes] [role=textbox]')); await page.keyboard.press('End'); await page.keyboard.press('Enter'); await until(async () => (await order()) !== first); await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Text'); await page.keyboard.type('Written on'); await page.keyboard.press('Enter'); await page.keyboard.type('## '); await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Heading'); await page.keyboard.type('And a heading')
+    is('one writes on under a heading, and signs make the next one', await until(async () => /On site\s*Written on\s*And a heading\s*Within two hours/.test((await paper().locator('body').textContent()) ?? '')))
+    for (let n = 0; n < 14 && await order() !== first; n++) { await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); await page.waitForTimeout(120) } is('and all of that goes back', await until(async () => (await order()) === first && ((await paper().locator('h1').textContent()) ?? '') === 'On site'))
     // The press that chooses words puts the caret where it was made, though the letter gets smaller for the side.
     for (let n = 0; n < 4 && await page.getByRole('button', { name: 'Close', exact: true }).count(); n++) await page.getByRole('button', { name: 'Close', exact: true }).click()
     const wide = await box(/^Text: Within/); await page.mouse.click(wide.x + 40, wide.y + wide.height / 2); await page.waitForFunction(() => document.activeElement?.matches('[data-writes] [role=textbox]')); await page.waitForTimeout(150)
@@ -2879,9 +2883,9 @@ const letter = async () => {
     is('a section is dragged over another', await until(async () => (await order()).startsWith('left right'))); await page.keyboard.press('Control+z'); await until(async () => (await order()) === first)
   })
   await tells(page, 'a picture', async () => {
-    await page.getByRole('button', { name: 'Letter', exact: true }).click(); await page.getByRole('button', { name: 'Add a block' }).click(); await page.getByRole('dialog', { name: 'Add a block' }).getByRole('button', { name: 'Picture', exact: true }).click()
+    await page.getByRole('button', { name: 'Letter', exact: true }).click(); await page.getByRole('button', { name: 'Add a block' }).click()
     const file = await page.evaluate(async () => { const it = Object.assign(document.createElement('canvas'), { width: 1600, height: 800 }), paper = it.getContext('2d')!; paper.fillStyle = '#4549e8'; paper.fillRect(0, 0, 1600, 800); const blob = await new Promise<Blob>((go) => it.toBlob((one) => go(one!), 'image/jpeg')); return [...new Uint8Array(await blob.arrayBuffer())] })
-    const choosing = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'Upload a picture' }).click(); await (await choosing).setFiles({ name: 'blue.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(file) })
+    const choosing = page.waitForEvent('filechooser'); await page.getByRole('dialog', { name: 'Add a block' }).getByRole('button', { name: 'Picture', exact: true }).click(); await (await choosing).setFiles({ name: 'blue.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(file) })
     const size = () => paper().evaluate(() => { const it = document.querySelector('img')!; return `${it.naturalWidth} ${it.naturalHeight}` })
     is('one from this device is made as wide as letters need', await until(async () => (await size()) === '1440 720'))
     await page.getByRole('button', { name: 'Crop' }).click(); await page.getByRole('radio', { name: '1:1' }).click(); is('and is cut', await until(async () => { const [wide, high] = (await size()).split(' ').map(Number); return wide && Math.abs(wide - high!) < 3 }))

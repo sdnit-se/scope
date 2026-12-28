@@ -315,6 +315,26 @@ pub fn begun(sort: str) -> Bag {
     }
     Bag.read("{\"id\":\"\",\"type\":\"$sort\"${if set.is_empty() { "" } else { ",$set" }}}")
 }
+/// `heading 2` or `image` with what its bytes are called, which stands there at once.
+pub fn begun_as(what: str) -> Bag {
+    let words = what.split(" ")
+    let part = begun(words[0])
+    if words.len() < 2 { return part }
+    match words[0] { "heading" => part.with("level", words[1]), "image" => part.with("src", std.json.encode(words[1])), _ => part }
+}
+/// A line of a text that is only signs becomes this part, between what stands over it and what stands below.
+pub fn Letter.splits(mut l: Letter, id: str, new: Bag, mut ids: Ids) -> bool {
+    let .Some(f) = l.find(id) else { return false }
+    let blocks = each_in(f.part.at("text"))
+    let i = blocks.find_index({ one => !sign_in(std.text.join([r.text.clone() for r in all_runs("[$one]")], "")).is_empty() }) ?? return false
+    let c = f.section.cols[f.column].clone()
+    let next = if f.at + 1 < c.parts.len() { c.parts[f.at + 1].id() } else { "" }
+    let (over, below) = (list_of([one.clone() for one in blocks[..i]]), list_of([one.clone() for one in blocks[i + 1..]]))
+    l.places(new, .In { column: c.id.clone(), before: next.clone() }, mut ids)
+    if !is_unwritten(below) { l.places(f.part.with("text", below).with("id", std.json.encode(ids.next())), .In { column: c.id.clone(), before: next }, mut ids) }
+    if is_unwritten(over) { l.removes(id) } else { l.puts_part(f.part.with("text", over)) }
+    true
+}
 /// What of a part is words, a picture or a link, which a design has none of.
 const WORDS: Vec<str> = ["text", "label", "link", "src", "alt", "crop", "role", "skills", "when", "where", "seats", "who"]
 fn wordless(s: Section, mut ids: Ids) -> Section {

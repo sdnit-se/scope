@@ -84,7 +84,13 @@ fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool, waits: bo
         }
         part.menu(mut v, "letter", t"More", s.more(at, v, locked))
         // What comes after writing it. Where there is no room the arrow before the name leads there too.
-        if s.what == "draft" && v.wide >= 900 { part.button(mut v, t"Choose recipients", web.go("/mailings/${s.id}"), kind: .Main) }
+        if s.what == "draft" && v.wide >= 900 {
+            let there = web.go("/mailings/${s.id}")
+            if s.picks_lists(v, locked) && s.sending.row(0).link("list").is_none() {
+                let lines = if part.is_open(v, "recipients", t"Choose recipients") { s.lists_for(mut v, there) } else { [] }
+                part.actions(mut v, "recipients", [part.Item { words: t"Choose recipients", act: web.nothing(), body: .Lines, lines }], false, true)
+            } else { part.button(mut v, t"Choose recipients", there, kind: .Main) }
+        }
     }
 }
 /// Whoever sits at a phone sees it as a phone does, until they say otherwise.
@@ -170,10 +176,14 @@ fn Writes.envelope(s: Writes, mut v: web.View, l: letter.Letter, locked: bool) {
     v.el("div", ENVELOPES, [.Key("inbox")]) { v =>
         mail_line(mut v, t"To") { v =>
             let list: Option<web.Link> = if s.sending.len() > 0 { s.sending.row(0).link("list") } else { .None }
-            part.button(mut v, if list is .Some(to) { t"${web.or_empty(to.name)}" } else { t"Choose a list" }, web.go("/mailings/${s.id}"), sign: .List)
+            let words = if list is .Some(to) { t"${web.or_empty(to.name)}" } else { t"Choose a list" }
+            if s.picks_lists(v, locked) {
+                let lines = if part.is_open(v, "to", words) { s.lists_for(mut v, web.nothing()) } else { [] }
+                part.actions(mut v, "to", [part.Item { words, act: web.nothing(), sign: .List, body: .Lines, lines }])
+            } else { part.button(mut v, words, web.go("/mailings/${s.id}"), sign: .List) }
         }
         for (name, words, value) in [("subject", t"Subject", l.subject.clone()), ("preheader", t"Preview", l.preheader.clone())] { mail_line(mut v, words) { v =>
-            v.leaf("input", INBOX_IN, [.Name(name.clone()), .Label(words.clone()), .IsIf("strong", name == "subject"), .Value(value.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked || !s.here), .Type(sets(said, "", name, .Text))])
+            v.leaf("input", INBOX_IN, [.Name(name.clone()), .Label(words.clone()), .IsIf("strong", name == "subject"), .Value(value.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked || !s.here), .Type(sets(said, "", name, .Text)), .Keys("Enter", if name == "subject" { web.focus("preheader") } else if l.first_part().is_empty() { web.nothing() } else { presses(.On, l.first_part()).and(web.focus(if l.find(l.first_part()) is .Some(f) && f.part.sort() is "heading" | "text" | "quote" { "panel first" } else { "box ${l.first_part()}" })) })])
         } }
     }
 }
@@ -226,6 +236,7 @@ fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str, phone: boo
                     if letter.leads_nowhere(p) && !l.is_design { v.el("div", BESIDE_BOX, [.Key("warns $id"), .Attr("data-lies", id.clone())]) { v =>
                         v.el("button", WARNS, [.Attr("type", "button"), .Label(t"It leads nowhere yet. Write where."), .Attr("title", v.tongue.says(t"It leads nowhere yet. Write where.")), .Attr("style", "left:-24px;width:24px;transform-origin:100% 50%;$KEEPS"), .Press(presses(.On, id).and(web.focus("link")))]) { v => part.sign(mut v, .Warning, same: true) }
                     } }
+                    if !v.narrow { v.el("div", BESIDE_BOX, [.Key("gap $id"), .Attr("data-lies", id.clone())]) { v => gap_below(mut v, l, id) } }
                     if id == on {
                         let bar = BlockBar { id: id.clone(), sort: p.sort(), does: done_with(l, id), below: below(l, id) }
                         if p.sort() is "heading" | "text" | "quote" && in_letter(v, l) {
