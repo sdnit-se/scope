@@ -2,14 +2,14 @@ namespace page
 
 fn form_trial(state: str = "open") -> web.Trial {
     let site = web.Site { around: part.site, pages: [web.page<Today, TodayAt, TodaySaid>("today"), web.page<Any, ListAt, ListSaid>("*")] }
-    let fields: Vec<str> = [field("form", "Form", "link", ",\"links\":\"form\""), field("person", "Person", "link", ",\"links\":\"person\""), field("said", "What the visitor said", "data"), field("page", "Page on the website", "text"), field("state", "Status", "choice"), field("deal", "Deal", "link", ",\"links\":\"deal\"")]
+    let fields: Vec<str> = [field("received", "Received", "time"), field("form", "Form", "link", ",\"links\":\"form\""), field("person", "Person", "link", ",\"links\":\"person\""), field("said", "What the visitor said", "data"), field("page", "Page on the website", "text"), field("state", "Status", "choice"), field("deal", "Deal", "link", ",\"links\":\"deal\"")]
     let kinds: Vec<str> = []
     for name in ["submission", "member", "form", "deal"] {
         let columns = if name == "submission" { std.text.join(fields, ",") } else { field("name", "Name", "text") }
         kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[$columns]}")
     }
     kinds.push(contact_kinds())
-    let answer = "{\"id\":\"$A\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":{\"id\":\"$B\",\"name\":\"Eva Berg\"},\"state\":\"$state\",\"source\":\"contact\",\"said\":{\"Question\":\"Do you cover Stockholm?\"},\"body\":\"Private receipt\"}"
+    let answer = "{\"id\":\"$A\",\"sender\":\"Eva Berg\",\"received\":\"2025-05-14T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":{\"id\":\"$B\",\"name\":\"Eva Berg\"},\"state\":\"$state\",\"source\":\"contact\",\"said\":{\"Question\":\"Do you cover Stockholm?\"},\"body\":\"Private receipt\"}"
     let box = "{\"items\":[],\"missing\":[],\"rests\":[\"submission\"],\"unread\":0}"
     let forms = "[{\"id\":\"$C\",\"name\":\"Contact us\",\"owner\":{\"id\":\"$B\",\"name\":\"Sara\"}}]"
     let counts = "{\"groups\":[{\"key\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"count\":1}]}"
@@ -30,7 +30,10 @@ test "Today finds a website answer and can give it to a colleague or start its d
     assert p.sent.any({ q => q.contains("\"form.sort\"") && q.contains("\"application\"") && q.contains("\"message\"") && q.contains("\"Stockholm\"") })
     p.press("Eva Berg, Contact us")
     p.settles()
+    p.wide(390)
+    assert p.shows("14 May 2025")
     assert p.shows("Do you cover Stockholm?") && !p.shows("Private receipt")
+    for action in ["Assign to", "Create deal", "Mark as spam"] { assert before_today_heading(p, action) }
     p.press("Assign to")
     p.press("Sara")
     assert p.sent.any({ q => q.contains("\"form.assign\"") && q.contains("\"submission\":\"$A\"") && q.contains("\"to\":\"$B\"") })
