@@ -45,7 +45,7 @@ fn joined_by(k: scope.Kind, reads: Vec<str>, kinds: Vec<scope.Kind>) -> Option<(
 }
 fn side_words(k: scope.Kind, side: Side) -> web.Words { let _ = k; web.Words { key: side.words.clone() } }
 
-const SECTION: web.Look = web.look("section", [.Stack(.S2), .Keep, .Pad(.S5, .None), .Edge(.Bottom, .Line), .Final([.Edge(.Bottom, .None)])])
+const SECTION: web.Look = web.look("section", [.Stack(.S2), .Keep, .Pad(.S5, .None), .Edge(.Bottom, .Line), .Final([.Edge(.Bottom, .None)]), .Is("over", [.Edge(.Bottom, .None)])])
 const SECTION_TOP: web.Look = web.look("section-top", [.Row(.S4), .High(.Field), .Keep])
 const PILLS: web.Look = web.look("pills", [.Row(.S4), .Wrap])
 
@@ -228,7 +228,7 @@ fn detail(mut v: web.View, k: scope.Kind, name: str, r: web.Record, writes: str,
     } }
 }
 
-/// The fields that the company looks at, those with something in them first, and all others behind a press.
+/// The fields that the company looks at and that have something in them, and all others behind a press.
 fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet: Sheet) {
     // What is not here yet is not empty.
     if !s.has_come(w.id) { part.empty(mut v, t"Fetching ..."); return }
@@ -248,19 +248,25 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         said_once(v, r, first, mut fields)
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"Details") } }
         if k.name == "setting" && r.field("name").starts_with("\"form.key.") { part.told(mut v, k.name, "secret", r) }
+        // What is empty stands behind the press. But what was refused is seen until somebody lets it be, what was emptied while it is open stays where it is, and a record with nothing in these yet shows them all.
+        let filled = [f.name.clone() for f in fields if first.contains(f.name) && (r.field(f.name) != "null" || v.why(r.id, f.name).is_some() || f.name == "interests" && !interests.is_empty())]
+        let had = v.own("had", filled.clone())
+        let were = had.now.clone()
+        for name in filled { if !were.contains(name) { were.push(name.clone()) } }
+        if were.len() > had.now.len() { v.becomes(had, were.clone()) }
         let hidden: u64 = 0
         let writes = if k.may.contains("change") && part.may(v, "note make") { w.writes.replace(web.encoded(web.TYPED), "call") } else { "" }
         for g in groups {
             let its = [as_said(name, k) for name in g.fields]
             let shown: Vec<str> = []
-            for name in its { for f in fields { if f.name == name && (r.field(name) != "null" || f.sets || name == "interests" && !interests.is_empty()) { shown.push(name.clone()) } } }
+            for name in its { for f in fields { if f.name != name || !f.sets && !filled.contains(name) { continue }; if all.now || were.is_empty() || were.contains(name) { shown.push(name.clone()) } else { hidden += 1 } } }
             if shown.is_empty() { continue }
             if !g.title.trim().is_empty() { v.el("h3", GROUP_HEAD, [.Key("group ${g.key}")]) { v => v.text(v.tongue.word(g.title)) } }
             for name in shown { detail(mut v, k, name, r, writes, interests) }
         }
         for f in fields {
             if first.contains(f.name) || !f.sets && r.field(f.name) == "null" && !(f.name == "interests" && !interests.is_empty()) { continue }
-            if all.now { detail(mut v, k, f.name, r, writes, interests) } else { hidden += 1 }
+            if all.now || v.why(r.id, f.name).is_some() { detail(mut v, k, f.name, r, writes, interests) } else { hidden += 1 }
         }
         if hidden > 0 || all.now { part.unfold(mut v, t"All fields", t"Less", all) }
     }

@@ -196,9 +196,8 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
                 }
                 puts.push(web.put("content", std.json.decode<std.json.Value>("{\"subject\":\"\",\"preheader\":\"\",\"sections\":$begins}") ?? .Null))
                 d.change([web.make("draft", id, puts)], t"$name added.")
-                at.open = "$id"
-                // The first letter that is typed is the name of it.
-                d.focus("value $id name")
+                // It is written first, and is called by its subject until somebody calls it something else.
+                d.go(web.to("designer", LetterAt { open: "$id" }))
             },
             .Copy { of, name } => {
                 let there: Option<web.Record> = if s.draft.by(of) is .Some(it) { .Some(it.to_owned()) } else if s.source.by(of) is .Some(it) { .Some(it.to_owned()) } else { .None }
@@ -273,8 +272,8 @@ fn mail_new_ids(sections: str, from: str) -> str {
 }
 fn mail_begins(v: web.View, s: Mailings) -> Vec<part.Item> {
     let name = v.tongue.says(t"New mailing")
-    let out: Vec<part.Item> = [part.Item { words: t"No design", act: web.shuts().and(web.say(MailingsSaid.New { name: name.clone(), design: .None })) }]
-    for i in 0..s.designs.len() { let r = s.designs.row(i); if (try scope.Id.parse(r.id)).ok() is .Some(id) { out.push(part.Item { words: t"${read_in(r, "name")}", act: web.shuts().and(web.say(MailingsSaid.New { name: name.clone(), design: .Some(id) })) }) } }
+    let out: Vec<part.Item> = [part.Item { words: t"No design", sketch: .Some(part.Sketch {}), act: web.shuts().and(web.say(MailingsSaid.New { name: name.clone(), design: .None })) }]
+    for i in 0..s.designs.len() { let r = s.designs.row(i); if (try scope.Id.parse(r.id)).ok() is .Some(id) { out.push(part.Item { words: t"${read_in(r, "name")}", sketch: s.sketches.find({ one => one.of == r.id }), act: web.shuts().and(web.say(MailingsSaid.New { name: name.clone(), design: .Some(id) })) }) } }
     out
 }
 /// What is done with a mail besides sending it, wherever it stands.
