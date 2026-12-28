@@ -1232,6 +1232,19 @@ CREATE TABLE person_email (
 CREATE INDEX person_email_hash ON person_email (hash);
 CREATE INDEX person_email_person ON person_email (person);
 
+-- Dismissed revisions without their contents.
+CREATE TABLE "proposal_marks" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  revisions TEXT NOT NULL
+) STRICT;
+
+-- Short-lived sealed proposals by visible evidence.
+CREATE TABLE "proposals" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  versions TEXT NOT NULL,
+  expires TEXT NOT NULL
+) STRICT;
+
 -- How much has come of a file that somebody is sending.
 CREATE TABLE "sent" (
   id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
@@ -1267,6 +1280,13 @@ CREATE TABLE "thread_now" (
   letter INTEGER,
   letter_at TEXT,
   letter_words TEXT
+) STRICT;
+
+-- The last two visits of a colleague while proposals are on.
+CREATE TABLE "visits" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  latest TEXT NOT NULL,
+  previous TEXT
 ) STRICT;
 
 -- The links in mail by which somebody says no: a hash of each, and the address that it speaks for.
