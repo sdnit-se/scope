@@ -1137,8 +1137,22 @@ test "a column is as wide as what stands in it, and a name that would be cut get
 test "on a phone each row keeps as much room at its end as the widest there needs, so that all of them stand straight" {
     let p = a_list("/deal?view=all")
     p.wide(390)
-    assert !tracks_of(p).contains("max-content") && tracks_of(p).contains("px ")
+    let small = end_of(p)
+    assert !tracks_of(p).contains("max-content") && small > 40
+    // A larger sum that is written meanwhile is read whole, and a smaller one moves nothing back.
+    let sum = { amount: str => "[{\"id\":\"$A\",\"name\":\"Network\",\"stage\":\"meeting\",\"amount\":{\"amount\":$amount,\"currency\":\"SEK\"}}]" }
+    p.becomes("deal", sum("12500000"))
+    let large = end_of(p)
+    assert large > small
+    p.becomes("deal", sum("1"))
+    assert end_of(p) == large
+    // Larger letters take more room.
+    let (usual, larger) = (a_list_liked("/deal?view=all", "\"size\":\"\""), a_list_liked("/deal?view=all", "\"size\":\"larger\""))
+    usual.wide(390)
+    larger.wide(390)
+    assert end_of(larger) > end_of(usual)
 }
+fn end_of(p: web.Trial) -> u64 { let found: u64 = 0; for one in tracks_of(p).split(" ") { if !one.contains("(") && one.strip_suffix("px") is .Some(px) { found = std.num.parse_u64(px) ?? 0 } }; found }
 
 test "nothing at all has no headings over it, while a search that finds nothing keeps them" {
     let p = a_list("/note?view=all")
