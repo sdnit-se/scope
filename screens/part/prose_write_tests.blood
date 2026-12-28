@@ -525,3 +525,84 @@ test "a table with joined cells keeps what joining them has made" {
         assert w.lines.len() == 1
     }
 }
+
+test "a point may have a tab after its sign, and loses no letter by that" {
+    let lines = read(Kept { body: "-\tboat\n-\tåtta\n1.\tone" }).lines
+    std.test.assert_eq_str("the words", std.text.join([text_of(l.runs) for l in lines], "|"), "boat|åtta|one")
+    // What stands under it by a tab stands in it, with an empty line between and without.
+    for (body, seen) in [
+        ("-\tboat\n\tand oars", "2 boat\nand oars"),
+        ("-\tboat\n\n\tand oars", "2 boat|2 and oars"),
+        ("1.\tboat\n\n\tand oars", "2 boat|2 and oars"),
+        (" -\tboat\n\n\t-\toars", "2 boat|4 oars"),
+        ("-\tA\n\t-\tB\n\t\t-\tC\n-\tD", "2 A|4 B|6 C|2 D"),
+        ("10.\tA\n\t1.\tB\n\n\t\tb", "2 A|4 B|4 b"),
+        ("-\tboat\n\noars", "2 boat|0 oars"),
+    ] {
+        let lines = read(Kept { body: body.clone() }).lines
+        std.test.assert_eq_str(body, std.text.join(["${l.within.len()} ${text_of(l.runs)}" for l in lines], "|"), seen)
+        assert lines.all({ l => l.is == "paragraph" })
+        // Nor is it another when it has been kept.
+        std.test.assert_eq_str("$body, kept", document(read(kept(lines, Kept {})).lines), document(lines))
+    }
+}
+test "a picture that stands in a piece of code is what the code says" {
+    for (body, pictures) in [("see ``![x](/file/1)`` here", 0u64), ("see `![x](/file/1)` here", 0), ("see ` ![x](/file/1)", 1), ("`a` ![x](/file/1) `b`", 1)] {
+        let r = read(Kept { body: body.clone() })
+        std.test.assert_msg([l.id for l in r.lines if l.is == "image"].len() == pictures, "$body: ${document(r.lines)}")
+    }
+}
+test "an empty note that is made a heading is one when it is opened again" {
+    let w = text("|")
+    w.does(.Turn("heading 2"))
+    std.test.assert_eq_str("heading", document(read(kept(w.lines, Kept {})).lines), document(w.lines))
+}
+test "two who write in a long text find its lines in their order" {
+    let all: Vec<str> = ["para$i" for i in 0u64..201]
+    let base = read(Kept { body: std.text.join(all, "\n\n") }).lines
+    let mine = read(Kept { body: "first\n\n${std.text.join(all, "\n\n")}" }).lines
+    let theirs = read(Kept { body: "${std.text.join(all, "\n\n")} theirs" }).lines
+    let now = merged(base, mine, theirs)
+    assert text_of(now[0].runs) == "first" && now.len() == 202 && text_of(now[201].runs) == "para200 theirs"
+    // In the middle as well, while the other one writes before it and after it.
+    let (own, other): (Vec<str>, Vec<str>) = ([], [])
+    for i in 0u64..260 { own.push("para$i"); other.push(if i == 50 || i == 200 { "para$i theirs" } else { "para$i" }); if i == 100 { own.push("mine") } }
+    let both = merged(read(Kept { body: std.text.join(["para$i" for i in 0u64..260], "\n\n") }).lines, read(Kept { body: std.text.join(own, "\n\n") }).lines, read(Kept { body: std.text.join(other, "\n\n") }).lines)
+    let wants: Vec<str> = []
+    for one in other { wants.push(one.clone()); if one == "para100" { wants.push("mine") } }
+    std.test.assert_eq_str("in the middle", std.text.join([text_of(l.runs) for l in both], " "), std.text.join(wants, " "))
+}
+test "a word with two sorts of letters stays one when two write beside it" {
+    std.test.assert_eq_str("one word", text_of(merged(lines_of("hel**lo** world"), lines_of("hel**lo** world mine"), lines_of("Their hel**lo** world"))[0].runs), "Their hello world mine")
+}
+test "however many drafts lie under each other, each line has a number of its own" {
+    let one = std.json.encode(Line { id: 1, runs: [Run { text: "a" }], within: [Around { id: 2, is: "bulletList" }, Around { id: 3, is: "listItem" }] })
+    let lines = drafted("$one\n$one\n$one\n$one")
+    holds("four drafts", lines)
+    assert lines.len() == 4 && lines[3].id == 1
+    let bare = drafted("{}\n{}\n{}")
+    assert bare.len() == 3 && bare[0].id != bare[1].id && bare[1].id != bare[2].id && bare[0].id != bare[2].id
+}
+test "a link of which half is bold is one link" {
+    for (to, wants) in [("new.example", "[one **two** more](https://new.example) end"), ("", "one **two** more end")] {
+        for at in [1u64, 5, 9] {
+            let w = writing(read(Kept { body: "[one **two** more](https://old.example) end" }).lines)
+            let p = Place { line: w.lines[0].id, at }
+            w.marked = Marked { from: p, to: p }
+            w.does(.Link(to.clone()))
+            std.test.assert_eq_str("$to from $at", document(w.lines), document(read(Kept { body: wants.clone() }).lines))
+        }
+    }
+    // Two that stand close are two, also when they lead to the same place.
+    let w = writing(read(Kept { body: "[one](https://old.example \"first\")[two](https://old.example \"second\")" }).lines)
+    let p = Place { line: w.lines[0].id, at: 1 }
+    w.marked = Marked { from: p, to: p }
+    w.does(.Link(""))
+    std.test.assert_eq_str("the other", document(w.lines), document(read(Kept { body: "one[two](https://old.example \"second\")" }).lines))
+}
+test "a point that is done stays done when it moves out" {
+    let w = text("- [ ] a\n  - [x] b|\n- [ ] c")
+    w.does(.Out)
+    holds("moved out", w.lines)
+    std.test.assert_eq_str("moved out", words(w.lines), words(read(Kept { body: "- [ ] a\n- [x] b\n- [ ] c" }).lines))
+}
