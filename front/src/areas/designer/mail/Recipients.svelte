@@ -19,7 +19,7 @@
   import Notice from '../ui/Notice.svelte';
   import SearchField from '../ui/SearchField.svelte';
   import Skeleton from '../ui/Skeleton.svelte';
-  import { type Ground, type List, type Looked, type Outcome, type Reason, lists as everyList, look, reasonsIn, stopsIn } from './store.ts';
+  import { type Ground, type List, type Looked, type Outcome, type Reason, lists as everyList, look, reasonsIn, stopsIn, whyStopped } from './store.ts';
 
   const GROUNDS: Ground[] = ['newsletter', 'business'];
 
@@ -222,7 +222,7 @@
             <Notice icon="info-circle">{t('The list is empty. Add people or choose another list.')}</Notice>
           {:else if found}
             {#each stopsIn(found) as each (each)}
-              <Notice icon={each === 'only_tests' ? 'info-circle' : 'alert-triangle'}>{t(`stop.${each}`)}</Notice>
+              <Notice icon={each === 'only_tests' ? 'info-circle' : 'alert-triangle'}>{whyStopped(each, found)}</Notice>
             {/each}
             <div class="form-row">
               <span class="form-label">{t('What kind of mailing is it?')}</span>

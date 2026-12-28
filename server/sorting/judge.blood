@@ -233,14 +233,19 @@ pub fn fits(label: Label, mail: Envelope) -> bool {
     }
 }
 
-/// Keep both spellings of a domain and the trailing @ people use for a local part.
+/// Whether an address is meant by what somebody wrote in a rule: a whole address, `@example.com` or `example.com` with all below it, or the
+/// whole part before the @. Never a part of any of them. Both spellings of a domain, with å, ä and ö or in punycode, are one.
 priv fn address_matches(address: str, text: str) -> bool {
-    let lower = address.lower()
-    let parts = lower.split("@")
+    if text.contains("@") && !text.starts_with("@") && !text.ends_with("@") { return scope.same_mail(address, text) }
+    scope.mail_spellings(address).any({ one => meant_so(one.lower(), text) })
+}
+
+priv fn meant_so(address: str, text: str) -> bool {
+    let parts = address.split("@")
     if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return false }
+    // People write `anna@` for the part before the @.
     if text.ends_with("@") { return parts[0] == text[..text.len() - 1] }
     if !text.contains("@") && parts[0] == text { return true }
-    if text.contains("@") && !text.starts_with("@") { return lower == text }
     if !text.starts_with("@") && !text.contains(".") { return false }
     let domain = text.strip_prefix("@") ?? text
     !domain.is_empty() && (parts[1] == domain || parts[1].ends_with(".$domain"))
