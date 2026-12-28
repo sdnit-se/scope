@@ -1,0 +1,942 @@
+namespace scope
+
+priv fn permission_for_mail() -> Changes needs { Vault } {
+    these_changes([Change.to("setting", id_of("setting:mail.automatic"), [to("value", true)])])
+}
+
+priv fn automatic_box(desk: Desk) -> scope.mail.Automatic needs { Db } fails { Refusal } {
+    let member = desk.sven.member ?? fail Refusal.broken()
+    let id = uuid(Db.ask(sql"SELECT r.uid FROM connection c JOIN record r ON r.id = c.id WHERE c.member = $member AND c.purpose = 'read'")?)?
+    scope.mail.Automatic { on: true, connection: id }
+}
+
+priv fn prepared_box(desk: Desk) needs { Db, Vault, Outside, Posted, std.Log } fails { Refusal } {
+    let owner = olga()?
+    let _ = tried(owner, "change", permission_for_mail())?
+    Posted.answers("/profile", 200, r#"{"historyId":"100"}"#)
+    Posted.answers("/labels", 200, r#"{"labels":[{"id":"INBOX","name":"INBOX"},{"id":"SENT","name":"SENT"},{"id":"label7","name":"Work/Confidential","type":"user"},{"id":"CATEGORY_PERSONAL","name":"CATEGORY_PERSONAL","type":"system"}]}"#)
+    Posted.answers("/history?", 200, r#"{"historyId":"100"}"#)
+    let _ = tried(desk.sven, "mail.automatic", automatic_box(desk)?)?
+    let _ = worked_off()?
+}
+
+priv fn arrived_mail(id: str, message: str, from: str = "kim@boats.test", subject: str = "The visit", cc: str = "", labels: str = "INBOX", root: str = "")
+    needs { Db, Posted }
+{
+    let heads: Vec<str> = []
+    for (name, value) in [("Message-ID", "<$message>"), ("Subject", subject.clone()), ("From", from.clone()), ("To", "sven@example.test"), ("Cc", cc.clone()), ("References", if root.is_empty() { "" } else { "<$root>" })] {
+        if !value.is_empty() { heads.push("{\"name\":\"$name\",\"value\":${std.json.encode(value)}}") }
+    }
+    let raw = "{\"id\":\"$id\",\"threadId\":\"t$id\",\"internalDate\":\"${seconds_of(Db.now()) * 1000 + 1000}\",\"labelIds\":[\"$labels\"],\"payload\":{\"mimeType\":\"text/plain\",\"body\":{\"data\":\"SGVsbG8\"},\"headers\":[${std.text.join(heads, ",")}]}}"
+    Posted.answers("messages/$id?", 200, raw)
+}
+
+priv fn next_messages(ids: Vec<str>, place: str) needs { Db, Vault, Outside, Posted, std.Log } fails { Refusal } {
+    let news = ["{\"message\":{\"id\":\"$id\"}}" for id in ids]
+    Posted.answers("/history?", 200, "{\"historyId\":\"$place\",\"history\":[{\"id\":\"$place\",\"messagesAdded\":[${std.text.join(news, ",")}]}]}")
+    due_now()?
+    let _ = worked_off()?
+}
+
+test "automatic mail requires two choices and only the colleague's own read account" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let choice = automatic_box(desk)?
+            assert at(tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?, "allowed") == "false"
+            assert refusal(desk.sven, "mail.automatic", choice).starts_with("forbidden")
+            let admin = hired("Admin", ["admin"])?
+            assert refusal(admin, "change", permission_for_mail()).starts_with("forbidden")
+            let eva = hired("Eva", ["seller"])?
+            prepared_box(desk)?
+            assert refusal(eva, "mail.automatic", choice).starts_with("forbidden")
+            assert at(tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?, "on") == "true"
+            let before = Posted.posted().len()
+            next_messages([], "101")?
+            let calls = Posted.posted()
+            let gmail = [q.clone() for q in calls[before..] if q.contains("gmail.googleapis.com")]
+            std.test.assert_msg(gmail.len() == 1 && gmail[0].contains("/history?startHistoryId=100"), std.json.encode(gmail))
+            let _ = tried(desk.sven, "mail.automatic", scope.mail.Automatic { on: false, ..choice })?
+            let quiet = Posted.posted().len()
+            next_messages([], "103")?
+            assert Posted.posted().len() == quiet
+        }
+    }
+}
+
+test "only matches have bodies read and a private conversation cannot return" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let _ = tried(desk.sven, "change", these_changes([Change.to("person", desk.kim, [to("more_emails", worded_list("other@älvsjö.example somebody@gmail.com"))])]))?
+            arrived_mail("a", "m@boats.test", "other@xn--lvsj-koa6i.example", "Visit", "one@xn--lvsj-koa6i.example")
+            arrived_mail("b", "stranger@unknown.test", "new@unknown.test")
+            arrived_mail("c", "private@boats.test", "kim@boats.test", "Re: PRIVATE")
+            arrived_mail("d", "secret@boats.test", "kim@boats.test", "Visit", "", "label7")
+            arrived_mail("e", "unknown@boats.test", "kim@boats.test", "Visit", "other@unknown.test")
+            arrived_mail("f", "public@gmail.com", "somebody@gmail.com", "Visit", "another@gmail.com")
+            arrived_mail("g", "internal@example.test", "eva@example.test")
+            next_messages(["a", "b", "c", "d", "e", "f", "g"], "101")?
+            let fetched = [q.clone() for q in Posted.posted() if q.contains("format=full")]
+            std.test.assert_msg(fetched.len() == 1 && fetched[0].contains("messages/a?"), std.json.encode(fetched))
+            let note = note_of("m@boats.test")?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "1"
+            let mine = tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?
+            assert at(mine, "notes.0") == "$note"
+            assert finds(desk.sven, "note", r#"{"fields":["automatic"]}"#, "rows.0.automatic")? == "true"
+            let ask = scope.mail.RemoveAuto { note: .Some(note) }
+            let eva = hired("Eva", ["seller"])?
+            assert refusal(eva, "mail.remove", ask).starts_with("forbidden")
+            let ticket = tried(desk.sven, "mail.remove", ask)?
+            let back = scope.mail.Removal { ticket: uuid(at(ticket, "ticket"))? }
+            assert refusal(eva, "mail.restore", back) != "done"
+            let _ = tried(desk.sven, "mail.restore", back)?
+            next_messages(["a"], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "1"
+            let _ = tried(desk.sven, "mail.remove", ask)?
+            due_now()?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "0"
+            arrived_mail("aa", "new-reply@boats.test", "kim@boats.test", "Re: Visit", "", "INBOX", "m@boats.test")
+            next_messages(["a", "aa"], "103")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "0"
+        }
+    }
+}
+
+test "Stop wins even when Gmail has not yet answered the first yes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let owner = olga()?
+            let _ = tried(owner, "change", permission_for_mail())?
+            Posted.answers("/profile", 200, r#"{"historyId":"100"}"#)
+            let choice = automatic_box(desk)?
+            let book = working_book()?
+            let call = Call { steps: [step("mail.automatic", choice)] }
+            let .Away(start) = as_a_call({ => try taken_up(book, call, desk.sven, false) })? else { fail Refusal.broken() }
+            let _ = tried(desk.sven, "mail.automatic", scope.mail.Automatic { on: false, ..choice })?
+            let went = try went_out(start, book.reach)
+            assert (try as_a_call({ => try back_from_outside(book, start, went) })) is .Err(_)
+            assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
+        }
+    }
+}
+
+test "a preview has only known contacts, and an application between preview and import keeps the mail out" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            Posted.answers("messages?maxResults=", 200, r#"{"messages":[{"id":"a"},{"id":"b"}]}"#)
+            arrived_mail("a", "m@boats.test")
+            arrived_mail("b", "stranger@unknown.test", "somebody@unknown.test")
+            let page = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            assert at(page, "count") == "1"
+            assert at(page, "people.0") == "${desk.kim}"
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "0"
+            assert stands_where("somebody@unknown.test")?.is_empty()
+            let _ = as_scope([Change.to("person", desk.kim, [to("known_as", worded_list("recruitment"))])])?
+            let take = scope.sorting.Approved { approval: at(page, "approval") }
+            assert at(tried(desk.sven, "mail.import", take)?, "kept") == "0"
+            next_messages(["a"], "101")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "0"
+            assert stands_where("stranger@unknown.test")?.is_empty()
+        }
+    }
+}
+
+test "the owner can stop every reader and restoring permission does not restore a colleague's yes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let owner = olga()?
+            wrote(owner, [Change.to("setting", id_of("setting:mail.automatic"), [to("value", false)])])?
+            let _ = tried(owner, "change", permission_for_mail())?
+            assert at(tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?, "on") == "false"
+            let _ = tried(desk.sven, "mail.automatic", automatic_box(desk)?)?
+            let _ = as_scope([Change.to("connection", automatic_box(desk)?.connection, [to("ended_at", Db.now())])])?
+            assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
+        }
+    }
+}
+
+test "one notification goes round the account once, and only the inbox goes to sorting" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            gmail_tells()?
+            let _ = tried(box.sven, "sort.on", Nothing {})?
+            let _ = worked_off()?
+            let desk = Desk { sven: box.sven.clone(), company: new_id(), kim: new_id() }
+            wrote(box.sven, [
+                Change.make("company", desk.company, [to("name", "Boats Ltd")]),
+                contact_at(desk.kim, "Kim", "kim@boats.test", desk.company),
+            ])?
+            let _ = connected_to_gmail(box.sven, "read", "sven@example.test")?
+            prepared_box(desk)?
+            let history = asked_out("/history?")
+            arrived_mail("a", "m@boats.test")
+            arrived_mail("b", "sent@boats.test", "sven@example.test", "Sent", "kim@boats.test", "SENT")
+            Posted.answers("/history?", 200, r#"{"historyId":"110","history":[{"id":"110","messagesAdded":[{"message":{"id":"a"}},{"message":{"id":"b"}}]}]}"#)
+            assert gmail_calls(110)? == 204
+            let _ = worked_off()?
+            assert asked_out("/history?") == history + 1
+            assert asked_out("messages/a?format=metadata") == 1
+            assert asked_out("messages/b?format=metadata") == 1
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "2"
+            assert in_note(note_of("sent@boats.test")?, "x.direction")? == "sent"
+            assert Db.ask(sql"SELECT group_concat(message) FROM sorted")? == "a"
+            let before = Posted.posted().len()
+            assert gmail_calls(110)? == 204
+            assert Posted.posted().len() == before
+
+            // The read grant can expire while the independent sort grant still works.
+            Posted.answers("/token", 400, r#"{"error":"invalid_grant"}"#)
+            assert gmail_calls(111)? == 204
+            assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
+            Posted.answers("/token", 200, r#"{"access_token":"for sorting"}"#)
+            Posted.answers("/history?", 200, r#"{"historyId":"111"}"#)
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT p.place FROM sorting_place p JOIN connection c ON c.id = p.id WHERE c.sorts")? == "111"
+        }
+    }
+}
+
+test "withdrawal leaves a hand-kept message and another colleague's independent copy" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let eva = hired("Eva", ["seller"])?
+            let connection = connected_to_gmail(eva, "read", "eva@example.test")?
+            let _ = tried(eva, "mail.automatic", scope.mail.Automatic { connection, on: true })?
+            let _ = worked_off()?
+            arrived_mail("a", "first@boats.test", "kim@boats.test", "The visit", "eva@example.test")
+            arrived_mail("b", "second@boats.test", "kim@boats.test", "The visit", "eva@example.test")
+            next_messages(["a", "b"], "101")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "2"
+            assert Db.ask(sql"SELECT min(json_array_length(members)) FROM mail_sources")? == "2"
+            let opened = tried(desk.sven, "mail.open", scope.mail.Open { about: desk.kim, message: .Some("a") })?
+            let _ = tried(desk.sven, "mail.log", kept_mail(opened, [desk.kim], [])?)?
+            let _ = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { all: true })?
+            next_messages([], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "2"
+            assert Db.ask(sql"SELECT members ->> 0 FROM mail_sources")? == "${eva.member ?? fail Refusal.broken()}"
+            let _ = tried(eva, "mail.remove", scope.mail.RemoveAuto { all: true })?
+            next_messages([], "103")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "1"
+            assert Db.ask(sql"SELECT message_id FROM note_mail")? == "first@boats.test"
+        }
+    }
+}
+
+test "a former colleague's mail stays until somebody with erasure rights withdraws it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "prior@boats.test")
+            next_messages(["a"], "101")?
+            let owner = olga()?
+            let sven = desk.sven.member ?? fail Refusal.broken()
+            let all = scope.mail.RemoveAuto { member: .Some(sven), all: true }
+            assert refusal(owner, "mail.remove", all).starts_with("forbidden")
+            let _ = as_scope([Change.to("member", sven, [to("left_at", Db.now())])])?
+            let former = tried(owner, "mail.keeping", scope.mail.KeptPage { former: true })?
+            assert at(former, "former.0") == "$sven"
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "1"
+            let _ = tried(owner, "mail.remove", all)?
+            next_messages([], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "0"
+        }
+    }
+}
+
+test "a second notification does not read in parallel and Stop wins before a body returns" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            gmail_tells()?
+            prepared_box(desk)?
+            let choice = automatic_box(desk)?
+            let book = working_book()?
+            arrived_mail("a", "after-stop@boats.test")
+            arrived(["a"], "101")
+            let call = Call { steps: [step("sort.read", scope.sorting.Look { connection: choice.connection, picks: [] })] }
+            let first = as_a_call({ => try taken_up(book, call, Actor.scope(), true) })?
+            let before = Posted.posted().len()
+            assert gmail_calls(102)? == 204
+            assert Posted.posted().len() == before
+            let .Away(body) = sorting_continues(book, first)? else { fail Refusal.broken() }
+            let _ = tried(desk.sven, "mail.automatic", scope.mail.Automatic { on: false, ..choice })?
+            let _ = sorting_continues(book, .Away(body))?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "0"
+            assert stands_where("after-stop@boats.test")?.is_empty()
+        }
+    }
+}
+
+test "writing on a kept message or attaching a file protects the work even during withdrawal" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "edited@boats.test")
+            arrived_mail("b", "enclosed@boats.test")
+            next_messages(["a", "b"], "101")?
+            let (edited, enclosed) = (note_of("edited@boats.test")?, note_of("enclosed@boats.test")?)
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "2"
+            let _ = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { all: true })?
+            let eva = hired("Eva", ["seller"])?
+            wrote(eva, [Change.to("note", edited, [to("body", "We agreed on Thursday")])])?
+            let file = sent_in(eva, "details.txt", std.bytes.of_str("details"))?
+            let _ = tried(eva, "file.done", done_with(file, enclosed, 7))?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "0"
+            next_messages([], "102")?
+            assert Db.ask(sql"SELECT body FROM note_text WHERE id = $edited")? == "We agreed on Thursday"
+            assert Db.ask(sql"SELECT count(*) FROM file f JOIN note n ON n.id = f.\"on\" WHERE f.id = $file")? == "1"
+        }
+    }
+}
+
+test "Gmail can forget the position and a fresh yes starts at the new one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            Posted.answers("/history?", 404, "")
+            next_look()?
+            assert at(tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?, "stale") == "true"
+            Posted.answers("/profile", 200, r#"{"historyId":"200"}"#)
+            let _ = tried(desk.sven, "mail.automatic", automatic_box(desk)?)?
+            arrived_mail("a", "fresh@boats.test")
+            next_messages(["a"], "201")?
+            assert asked_out("history?startHistoryId=200") == 1
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "1"
+            assert at(tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?, "stale") == "false"
+        }
+    }
+}
+
+test "a stream of pushes leaves the model alone until its retry is due" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            gmail_tells()?
+            let _ = tried(box.sven, "sort.on", Nothing {})?
+            let _ = worked_off()?
+            let desk = Desk { sven: box.sven.clone(), company: new_id(), kim: new_id() }
+            let _ = connected_to_gmail(box.sven, "read", "sven@example.test")?
+            prepared_box(desk)?
+            arrived_mail("a", "model@boats.test")
+            Posted.answers("/run/@cf/cloudflare/clef", 503, "")
+            Posted.answers("/history?", 200, r#"{"historyId":"101","history":[{"id":"101","messagesAdded":[{"message":{"id":"a"}}]}]}"#)
+            assert gmail_calls(101)? == 204
+            let asked = asked_out("/run/@cf/cloudflare/clef")
+            assert asked > 0
+            Posted.answers("/history?", 200, r#"{"historyId":"102","history":[{"id":"102","messagesAdded":[{"message":{"id":"a"}}]}]}"#)
+            assert gmail_calls(102)? == 204
+            assert asked_out("/run/@cf/cloudflare/clef") == asked
+            assert Db.ask(sql"SELECT failures FROM connection WHERE sorts")? == "1"
+            assert Db.ask(sql"SELECT place FROM mail_reading")? == "102"
+            judges("newsletter", 0.95)
+            next_look()?
+            assert asked_out("/run/@cf/cloudflare/clef") > asked
+            assert Db.ask(sql"SELECT failures FROM connection WHERE sorts")? == "0"
+        }
+    }
+}
+
+test "a push records the colleague's local time and names the files in the usual attachment row" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            gmail_tells()?
+            prepared_box(desk)?
+            let now = seconds_of(Db.now()) * 1_000 + 1_000
+            let raw = r#"{"id":"a","internalDate":"WHEN","labelIds":["INBOX"],"payload":{"mimeType":"multipart/mixed","headers":[{"name":"From","value":"kim@boats.test"},{"name":"To","value":"sven@example.test"},{"name":"Message-ID","value":"<offer@boats.test>"}],"parts":[{"mimeType":"text/plain","body":{"data":"SGVsbG8"}},{"mimeType":"application/pdf","headers":[{"name":"Content-Disposition","value":"attachment; filename=Offer.pdf"}],"body":{"size":1000,"attachmentId":"apart"}}]}}"#
+            Posted.answers("messages/a?", 200, raw.replace("WHEN", "$now"))
+            Posted.answers("/history?", 200, r#"{"historyId":"101","history":[{"id":"101","messagesAdded":[{"message":{"id":"a"}}]}]}"#)
+            assert gmail_calls(101)? == 204
+            let body = Db.ask(sql"SELECT body FROM note_text")?
+            let clock = clock_in("Europe/Stockholm", Db.ask(sql"SELECT mailed_at FROM note_mail")?)
+            std.test.assert_msg(body.contains("**Sent:** ${clock[..10]} ${clock[11..16]}"), body)
+            std.test.assert_msg(body.contains("**Attachments (not stored):** 1 file in the mail: Offer"), body)
+            assert asked_out("/attachments/") == 0
+            assert Db.ask(sql"SELECT count(*) FROM file")? == "0"
+        }
+    }
+}
+
+priv fn from_gmail(id: str, now: str, more: Vec<(str, str)> = [], to: str = "sven@example.test", from: str = "kim@boats.test") -> scope.mail.GmailMessage {
+    let fields: Vec<(str, str)> = [("From", from.clone()), ("To", to.clone())]
+    if !id.is_empty() { fields.push(("Message-ID", "<$id@boats.test>")) }
+    fields.append_cloned(more)
+    let heads = [scope.mail.GmailHeader { name: k.clone(), value: v.clone() } for (k, v) in fields]
+    let part = scope.mail.GmailPart { kind: "text/plain", headers: heads, body: .Some(scope.mail.GmailBody { data: "SGVsbG8" }) }
+    scope.mail.GmailMessage { id: id.clone(), labels: ["INBOX"], came: now.clone(), payload: .Some(part) }
+}
+
+test "automatic mail takes only the new opening and no forwarded mail in any supported language" {
+    for old in ["> Old", "On Monday Kim wrote:", "Den 3 maj skrev Kim:", "Am Montag schrieb Kim:", "Le lundi Kim a écrit :", "From: Kim\nSubject: Old", "-----Ursprungligt meddelande-----"] {
+        let text = "Yes\n$old\n> PRIVATE\nSent from my phone"
+        std.test.assert_msg(scope.mailbox.opening(text, "Re: Monday") == .Some("Yes"), text)
+    }
+    for tag in ["Fwd", "FW", "VB", "WG", "Tr"] { assert scope.mailbox.opening("Hello", "Re: $tag: Look").is_none() }
+    for marker in ["---------- Forwarded message ---------", "---- Original forwarded message ----", "Begin forwarded message:", "Vidarebefordrat meddelande", "Weitergeleitete Nachricht"] {
+        assert scope.mailbox.opening("Hi\n$marker\nFrom: Kim\nSubject: personal", "Look").is_none()
+    }
+    assert scope.mailbox.opening("> Only the old mail", "Re: Hello").is_none()
+    assert scope.mailbox.cut("Yes\n> Old\nSignature").0.contains("Old")
+}
+
+test "private word prefixes and public mail services in both mailings and automatic mail" {
+    for word in ["Privat", "privé", "Personligt", "Personal", "Förtroligt", "Hemligt", "Vertraulich", "Confidentiel", "Konfidentiellt", "Sekretess", "confidential"] {
+        assert scope.mail.private_words("Project/$word") && scope.mail.private_words("Re: $word!")
+    }
+    assert !scope.mail.private_words("An impersonal offer")
+    assert !scope.mail.private_words("We are confident we can deliver Friday")
+    for d in ["bredband2.com", "telenor.se"] {
+        assert !scope.mail.is_public("contact@$d") && !scope.audience.is_private("contact@$d")
+    }
+    assert !scope.mail.is_public("contact@telia.se") && scope.mail.is_public("customer@telia.com")
+    for d in ["tele2.se", "comhem.se", "home.se", "passagen.se", "swipnet.se", "glocalnet.net", "chello.se", "ownit.se", "t-online.de", "ymail.com", "mail.ru", "duck.com", "tutanota.de", "posteo.de", "mailbox.org", "tuta.io", "zohomail.eu"] {
+        assert scope.mail.is_public("tove@$d") && scope.audience.is_private("tove@$d")
+    }
+}
+
+test "mail from lists, bulk senders, auto replies, hidden blasts, ambiguous names or without a stable id stays out" {
+    let now = "1798000000000"
+    assert scope.mail.safe_mail(from_gmail("a", now), [], ["INBOX"], "").is_some()
+    assert scope.mail.safe_mail(from_gmail("a", now, [], "\"sven@example.test\" <sven@example.test>"), [], ["INBOX"], "").is_some()
+    assert scope.mail.safe_mail(from_gmail("a", now, [], "\"'Sven@example.test'\" <sven@example.test>"), [], ["INBOX"], "").is_some()
+    for to in ["\"other@example.test\" <sven@example.test>", "\"'other@example.test'\" <sven@example.test>", "sven@example.test, sven@example.test"] {
+        assert scope.mail.safe_mail(from_gmail("a", now, [], to), [], ["INBOX"], "").is_none()
+    }
+    for (name, value) in [("List-Id", "Group"), ("List-Unsubscribe", "link"), ("Auto-Submitted", "auto-replied"), ("Precedence", "bulk"), ("Precedence", "list"), ("Subject", "Automatic reply: hello")] {
+        assert scope.mail.safe_mail(from_gmail("a", now, [(name.clone(), value.clone())]), [], ["INBOX"], "").is_none()
+    }
+    assert scope.mail.safe_mail(from_gmail("a", now, [], "undisclosed-recipients:;"), [], ["INBOX"], "").is_none()
+    assert scope.mail.safe_mail(from_gmail("a", now, [], "sven@example.test", "=?UTF-8?Q?stranger=40else.test?= <kim@boats.test>"), [], ["INBOX"], "").is_none()
+    for clock in [now.clone(), "1798000002000"] { assert scope.mail.safe_mail(from_gmail("", clock), [], ["INBOX"], "").is_none() }
+}
+
+test "the colleague must be visible and even a Reply-To or a trashed candidate's second address matters" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let (carl, other, next) = (new_id(), new_id(), new_id())
+            let _ = as_scope([
+                contact_at(carl, "Carl", "carl@boats.test", desk.company),
+                Change.to("person", carl, [to("more_emails", worded_list("shared@boats.test"))]),
+                Change.make("application", new_id(), [to("person", carl), to("stage", "application")]),
+                contact_at(other, "Tove", "tove@tele2.se", desk.company),
+            ])?
+            let now = "${seconds_of(Db.now()) * 1_000 + 1_000}"
+            for (id, reply) in [("a", "new@else.test"), ("b", "carl@boats.test")] {
+                Posted.answers("messages/$id?", 200, std.json.encode(from_gmail(id, now, [("Reply-To", reply.clone())])))
+            }
+            Posted.answers("messages/c?", 200, std.json.encode(from_gmail("c", now, [], "a-colleague@example.test")))
+            arrived_mail("d", "four@boats.test", "tove@tele2.se", "Visit", "one@tele2.se")
+            next_messages(["a", "b", "c", "d"], "101")?
+            let _ = as_scope([Change { kind: "person", id: .Some(carl), trash: .Some(true) }])?
+            let _ = as_scope([contact_at(next, "Chris", "shared@boats.test", desk.company)])?
+            arrived_mail("e", "five@boats.test", "shared@boats.test")
+            next_messages(["e"], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "0"
+            assert asked_out("format=full") == 0
+        }
+    }
+}
+
+test "a customer becoming a candidate takes automatic copies off both company and parent" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let parent = new_id()
+            let _ = as_scope([Change.make("company", parent, [to("name", "Parent")]), Change.to("company", desk.company, [to("parent", parent)])])?
+            arrived_mail("a", "a@boats.test")
+            next_messages(["a"], "101")?
+            let linked = sql"SELECT count(*) FROM about a JOIN company c ON c.id = a.target JOIN note n ON n.id = a.item"
+            assert Db.ask(linked)? == "2"
+            let _ = as_scope([Change.make("application", new_id(), [to("person", desk.kim), to("stage", "application")])])?
+            assert Db.ask(linked)? == "0"
+        }
+    }
+}
+
+test "one imported page and a push always credit the colleague from the first note to the last" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            gmail_tells()?
+            prepared_box(desk)?
+            let sven = desk.sven.member ?? fail Refusal.broken()
+            Posted.answers("messages?maxResults=", 200, r#"{"messages":[{"id":"a"},{"id":"b"}]}"#)
+            arrived_mail("a", "m@boats.test")
+            arrived_mail("b", "n@boats.test")
+            let page = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            let take = scope.sorting.Approved { approval: at(page, "approval") }
+            assert at(tried(desk.sven, "mail.import", take)?, "kept") == "2"
+            arrived_mail("c", "o@boats.test")
+            Posted.answers("/history?", 200, r#"{"historyId":"101","history":[{"id":"101","messagesAdded":[{"message":{"id":"c"}}]}]}"#)
+            assert gmail_calls(101)? == 204
+            assert Db.ask(sql"SELECT count(*) FROM note n JOIN record r ON n.id = r.id JOIN act a ON a.id = r.made WHERE a.by = $sven AND a.why IS NULL")? == "3"
+        }
+    }
+}
+
+test "permission to read customers alone cannot turn automatic mail on" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let _ = at_a_desk()?
+            let _ = tried(olga()?, "change", permission_for_mail())?
+            let by = hired("Read", ["readcustonly"])?
+            let connection = connected_to_gmail(by, "read", "read@example.test")?
+            let changes: Vec<Change> = []
+            for (kind, may) in [("person", "see"), ("company", "see"), ("note", "see make"), ("about", "see make"), ("mail.automatic", "do"), ("mail.log", "do")] {
+                changes.push(Change.make("rights", new_id(), [to("role", "readcustonly"), to("kind", kind), to("may", worded_list(may))]))
+            }
+            let _ = as_scope(changes)?
+            assert refusal(by, "mail.automatic", scope.mail.Automatic { connection, on: true }).starts_with("forbidden")
+            assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
+        }
+    }
+}
+
+test "a failed start, preview or import can be retried immediately" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let _ = tried(olga()?, "change", permission_for_mail())?
+            Posted.answers("/profile", 500, "{}")
+            assert refusal(desk.sven, "mail.automatic", automatic_box(desk)?) != "done"
+            assert Db.ask(sql"SELECT busy FROM mail_reading")? == ""
+            assert at(tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?, "on") == "false"
+            prepared_box(desk)?
+            assert at(tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?, "on") == "true"
+            Posted.answers("messages?maxResults=", 500, "{}")
+            assert refusal(desk.sven, "mail.month", scope.sorting.Past {}) != "done"
+            Posted.answers("messages?maxResults=", 200, r#"{"messages":[{"id":"a"}]}"#)
+            arrived_mail("a", "m@boats.test")
+            let page = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            let take = scope.sorting.Approved { approval: at(page, "approval") }
+            Posted.answers("messages/a?", 500, "{}")
+            assert refusal(desk.sven, "mail.import", take) != "done"
+            assert Db.ask(sql"SELECT busy FROM mail_reading")? == ""
+            arrived_mail("a", "m@boats.test")
+            assert at(tried(desk.sven, "mail.import", take)?, "kept") == "1"
+        }
+    }
+}
+
+test "one Undo cancels both requests, even from two notes on the same conversation" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "m1@boats.test")
+            arrived_mail("b", "m2@boats.test", "kim@boats.test", "Reply", "", "INBOX", "m1@boats.test")
+            next_messages(["a", "b"], "101")?
+            for all in [true, false] {
+                let one = scope.mail.RemoveAuto { all, note: if all { .None } else { .Some(note_of("m1@boats.test")?) } }
+                let two = scope.mail.RemoveAuto { all, note: if all { .None } else { .Some(note_of("m2@boats.test")?) } }
+                let _ = tried(desk.sven, "mail.remove", one)?
+                let got = tried(desk.sven, "mail.remove", two)?
+                let _ = tried(desk.sven, "mail.restore", scope.mail.Removal { ticket: uuid(at(got, "ticket"))? })?
+                next_messages([], if all { "102" } else { "103" })?
+                assert Db.ask(sql"SELECT count(*) FROM note")? == "2"
+                assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "1"
+            }
+        }
+    }
+}
+
+test "making private survives editing the anchor and a reply that names only the last erased message" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "m1@boats.test")
+            arrived_mail("b", "m2@boats.test", "kim@boats.test", "Reply", "", "INBOX", "m1@boats.test")
+            arrived_mail("c", "m3@boats.test", "kim@boats.test", "Reply", "", "INBOX", "m2@boats.test")
+            next_messages(["a", "b", "c"], "101")?
+            let note = note_of("m1@boats.test")?
+            let _ = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { note: .Some(note) })?
+            wrote(desk.sven, [Change.to("note", note, [to("body", "Keep this by hand")])])?
+            due_now()?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "1"
+            let now = "${seconds_of(Db.now()) * 1_000 + 1_000}"
+            Posted.answers("messages/d?", 200, std.json.encode(from_gmail("d", now, [("In-Reply-To", "<m3@boats.test>")])))
+            Posted.answers("messages/e?", 200, std.json.encode(from_gmail("e", now, [("References", "<unknown@boats.test> <m2@boats.test>")])))
+            next_messages(["d", "e"], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "1"
+            assert Db.ask(sql"SELECT body FROM note_text WHERE id = $note")? == "Keep this by hand"
+        }
+    }
+}
+
+test "a hold now and another during Undo protect just those copies while removal stops the reader" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            for id in ["a", "b", "c"] { arrived_mail(id, "$id@boats.test") }
+            next_messages(["a", "b", "c"], "101")?
+            let (a, b) = (note_of("a@boats.test")?, note_of("b@boats.test")?)
+            let _ = as_scope([Change.make("hold", new_id(), [to("held", a), to("why", "A case")])])?
+            let removed = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { all: true })?
+            assert at(removed, "held") == "1"
+            let _ = as_scope([Change.make("hold", new_id(), [to("held", b), to("why", "Another case")])])?
+            due_now()?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "2"
+            assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
+            assert at(tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?, "held") == "2"
+        }
+    }
+}
+
+test "a private label added afterwards removes only the automatic copy, without fetching a body" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            for id in ["a", "b", "c"] { arrived_mail(id, "$id@boats.test") }
+            next_messages(["a", "b", "c"], "101")?
+            let b = note_of("b@boats.test")?
+            wrote(desk.sven, [Change.to("note", b, [to("body", "Kept by hand")])])?
+            let before = asked_out("format=full")
+            Posted.answers("/history?", 200, r#"{"historyId":"102","history":[{"id":"102","labelsAdded":[{"message":{"id":"a"},"labelIds":["label7"]},{"message":{"id":"b"},"labelIds":["label7"]},{"message":{"id":"c"},"labelIds":["INBOX"]}]}]}"#)
+            due_now()?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "2"
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "1"
+            assert Db.ask(sql"SELECT body FROM note_text WHERE id = $b")? == "Kept by hand"
+            assert asked_out("format=full") == before
+            assert asked_out("historyTypes=labelAdded") > 0
+            let eva = hired("Eva", ["seller"])?
+            let connection = connected_to_gmail(eva, "read", "eva@example.test")?
+            let _ = tried(eva, "mail.automatic", scope.mail.Automatic { connection, on: true })?
+            let _ = worked_off()?
+            arrived_mail("other", "a@boats.test", "kim@boats.test", "Visit", "eva@example.test")
+            next_messages(["other"], "103")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "2"
+            assert asked_out("format=full") == before
+        }
+    }
+}
+
+test "private labels cover whole conversations through hand-kept replies and preserve held mail" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "first@boats.test")
+            arrived_mail("b", "bridge@boats.test", "kim@boats.test", "Reply", "", "INBOX", "FIRST@boats.test")
+            arrived_mail("c", "third@boats.test", "kim@boats.test", "Reply", "", "INBOX", "bridge@boats.test")
+            arrived_mail("d", "fourth@boats.test", "kim@boats.test", "Reply", "", "INBOX", "third@boats.test")
+            arrived_mail("e", "another@boats.test")
+            let opened = tried(desk.sven, "mail.open", scope.mail.Open { about: desk.kim, message: .Some("b") })?
+            let _ = tried(desk.sven, "mail.log", kept_mail(opened, [desk.kim], [])?)?
+            next_messages(["a", "b", "c", "d", "e"], "101")?
+            let held = note_of("first@boats.test")?
+            let _ = as_scope([Change.make("hold", new_id(), [to("held", held), to("why", "A case")])])?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "4"
+            arrived_mail("later", "future@boats.test", "kim@boats.test", "Reply", "", "INBOX", "fourth@boats.test")
+            Posted.answers("messages?maxResults=", 200, r#"{"messages":[{"id":"later"}]}"#)
+            let page = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            assert at(page, "count") == "1"
+            let before = asked_out("format=full")
+            Posted.answers("/history?", 200, r#"{"historyId":"102","history":[{"id":"102","labelsAdded":[{"message":{"id":"a"},"labelIds":["label7"]},{"message":{"id":"e"},"labelIds":["label7"]}]}]}"#)
+            due_now()?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "2"
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "1"
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources WHERE id = $held")? == "1"
+            let _ = note_of("bridge@boats.test")?
+            let eva = hired("Eva", ["seller"])?
+            let connection = connected_to_gmail(eva, "read", "eva@example.test")?
+            let _ = tried(eva, "mail.automatic", scope.mail.Automatic { connection, on: true })?
+            let _ = worked_off()?
+            arrived_mail("f", "last@boats.test", "kim@boats.test", "Reply", "eva@example.test", "INBOX", "FOURTH@boats.test")
+            arrived_mail("g", "next@boats.test", "kim@boats.test", "Reply", "eva@example.test", "INBOX", "another@boats.test")
+            next_messages(["f", "g"], "103")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "2"
+            assert asked_out("format=full") == before
+            let take = scope.sorting.Approved { approval: at(page, "approval") }
+            assert at(tried(desk.sven, "mail.import", take)?, "kept") == "0"
+            assert at(tried(desk.sven, "mail.month", scope.sorting.Past {})?, "count") == "0"
+        }
+    }
+}
+
+test "a label and Make private both continue past the first withdrawal batch" {
+    for labelled in [true, false] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let desk = at_a_desk()?
+                prepared_box(desk)?
+                let ids = ["mx$i" for i in 0..28]
+                for id in ids { arrived_mail(id, "$id@boats.test", "kim@boats.test", "Reply", "", "INBOX", "root@boats.test") }
+                next_messages(ids, "101")?
+                assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "28"
+                if labelled {
+                    Posted.answers("/history?", 200, r#"{"historyId":"102","history":[{"id":"102","labelsAdded":[{"message":{"id":"mx0"},"labelIds":["label7"]}]}]}"#)
+                } else {
+                    let _ = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { note: .Some(note_of("mx0@boats.test")?) })?
+                }
+                due_now()?
+                let _ = worked_off()?
+                assert Db.ask(sql"SELECT count(*) FROM note_all")? == "0"
+                assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "1"
+                assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'mail.withdraw'")? == "0"
+            }
+        }
+    }
+}
+
+test "the domain of a colleague who left cannot excuse a stranger in copy" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let ex = new_id()
+            let _ = as_scope([Change.make("member", ex, [to("given", "Former"), to("email", "ex@partner.test"), to("left_at", Db.now())])])?
+            prepared_box(desk)?
+            arrived_mail("a", "m@boats.test", "kim@boats.test", "A visit", "somebody@partner.test")
+            next_messages(["a"], "101")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "0"
+            assert asked_out("format=full") == 0
+        }
+    }
+}
+
+test "a hand-kept message can connect two parts of a private conversation without being erased" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "m1@boats.test")
+            arrived_mail("b", "m2@boats.test", "kim@boats.test", "Reply", "", "INBOX", "M1@BOATS.TEST")
+            arrived_mail("c", "m3@boats.test", "kim@boats.test", "Reply", "", "INBOX", "M2@boats.test")
+            let opened = tried(desk.sven, "mail.open", scope.mail.Open { about: desk.kim, message: .Some("b") })?
+            let _ = tried(desk.sven, "mail.log", kept_mail(opened, [desk.kim], [])?)?
+            next_messages(["a", "b", "c"], "101")?
+            let note = note_of("m1@boats.test")?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "2"
+            let _ = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { note: .Some(note) })?
+            due_now()?
+            let _ = worked_off()?
+            arrived_mail("d", "m4@boats.test", "kim@boats.test", "Reply", "", "INBOX", "m2@boats.test")
+            next_messages(["d"], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "1"
+            assert Db.ask(sql"SELECT message_id FROM note_mail")? == "m2@boats.test"
+        }
+    }
+}
+
+test "the monthly preview does not count a forward hidden in the body or a page where Gmail failed" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            Posted.answers("messages?maxResults=", 200, r#"{"messages":[{"id":"a"},{"id":"b"}]}"#)
+            arrived_mail("a", "m@boats.test")
+            arrived_mail("b", "n@boats.test")
+            Posted.answers("messages/b?format=full", 500, "{}")
+            let failed = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            assert at(failed, "retry") == "true" && at(failed, "approval").is_empty()
+            assert Db.ask(sql"SELECT busy FROM mail_reading")? == ""
+            let now = "${seconds_of(Db.now()) * 1_000 + 1_000}"
+            let hidden = std.enc.base64_str("Hi\n----- Forwarded message -----\nDo not share", .Standard)
+            Posted.answers("messages/b?format=full", 200, std.json.encode(from_gmail("b", now)).replace("SGVsbG8", hidden))
+            let page = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            assert at(page, "count") == "1"
+            let take = scope.sorting.Approved { approval: at(page, "approval") }
+            assert at(tried(desk.sven, "mail.import", take)?, "kept") == "1"
+            assert Db.ask(sql"SELECT message_id FROM note_mail")? == "m@boats.test"
+        }
+    }
+}
+
+test "the address changing and changing back never restores consent" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let member = desk.sven.member ?? fail Refusal.broken()
+            assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "1"
+            for address in ["new@example.test", "sven@example.test"] {
+                let _ = as_scope([Change.to("member", member, [to("email", address)])])?
+                assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
+            }
+            arrived_mail("a", "after-change@boats.test")
+            next_messages(["a"], "101")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "0"
+        }
+    }
+}
+
+test "a colleague's discarded contact card does not hide customer mail but a candidate still rules it out" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let (sven, eva, old, candidate) = (new_id(), new_id(), new_id(), new_id())
+            let _ = hired("Eva", ["seller"])?
+            let _ = as_scope([
+                contact_at(sven, "Sven", "sven@example.test", desk.company),
+                contact_at(eva, "Eva", "eva@example.test", desk.company),
+                contact_at(old, "Old", "old@boats.test", desk.company),
+                contact_at(candidate, "Applicant", "sven@other.test", desk.company),
+                Change.make("application", new_id(), [to("person", candidate), to("stage", "application")]),
+            ])?
+            let _ = as_scope([Change { kind: "person", id: .Some(id), trash: .Some(true) } for id in [sven, eva, old, candidate]])?
+            arrived_mail("a", "direct@boats.test")
+            arrived_mail("b", "copied@boats.test", "kim@boats.test", "Visit", "eva@example.test")
+            arrived_mail("c", "former@boats.test", "kim@boats.test", "Visit", "old@boats.test")
+            arrived_mail("d", "applicant@boats.test", "kim@boats.test", "Visit", "sven@other.test")
+            next_messages(["a", "b", "c", "d"], "101")?
+            let _ = note_of("direct@boats.test")?
+            let _ = note_of("copied@boats.test")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "2"
+            assert asked_out("format=full") == 2
+        }
+    }
+}
+
+test "only the living duplicate can receive a note after trashing or merging" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let (duplicate, second) = (new_id(), new_id())
+            let _ = as_scope([Change.make("person", duplicate, [to("given", "Twin"), to("more_emails", worded_list("kim@boats.test")), to("company", desk.company)])])?
+            arrived_mail("a", "ambiguous@boats.test")
+            next_messages(["a"], "101")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "0"
+            let _ = as_scope([Change { kind: "person", id: .Some(duplicate), trash: .Some(true) }])?
+            arrived_mail("b", "after-trash@boats.test")
+            next_messages(["b"], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "1"
+            let _ = as_scope([contact_at(second, "Double", "other@boats.test", desk.company)])?
+            let _ = tried(desk.sven, "merge", scope.many.Merge { kind: "person", into: desk.kim, from: [second] })?
+            arrived_mail("c", "after-merge@boats.test", "other@boats.test")
+            next_messages(["c"], "103")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "2"
+        }
+    }
+}
+
+test "privacy follows references to a second automatic message and then a hand-kept bridge" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "one@boats.test")
+            arrived_mail("b", "two@boats.test", "kim@boats.test", "Reply", "", "INBOX", "root@boats.test> <one@boats.test")
+            arrived_mail("c", "three@boats.test", "kim@boats.test", "Reply", "", "INBOX", "two@boats.test")
+            arrived_mail("d", "four@boats.test", "kim@boats.test", "Reply", "", "INBOX", "three@boats.test")
+            let opened = tried(desk.sven, "mail.open", scope.mail.Open { about: desk.kim, message: .Some("c") })?
+            let _ = tried(desk.sven, "mail.log", kept_mail(opened, [desk.kim], [])?)?
+            next_messages(["a", "b", "c", "d"], "101")?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "3"
+            let _ = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { note: .Some(note_of("one@boats.test")?) })?
+            due_now()?
+            let _ = worked_off()?
+            arrived_mail("e", "reply@boats.test", "kim@boats.test", "Reply", "", "INBOX", "four@boats.test")
+            next_messages(["e"], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "1"
+            assert Db.ask(sql"SELECT message_id FROM note_mail")? == "three@boats.test"
+        }
+    }
+}
+
+test "an owner can withdraw a trashed colleague's copies and see which have to stay" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "on-hold@boats.test")
+            arrived_mail("b", "remove@boats.test")
+            next_messages(["a", "b"], "101")?
+            let owner = olga()?
+            let member = desk.sven.member ?? fail Refusal.broken()
+            let _ = as_scope([Change.make("hold", new_id(), [to("held", note_of("on-hold@boats.test")?), to("why", "A case")])])?
+            let _ = as_scope([Change { kind: "member", id: .Some(member), trash: .Some(true) }])?
+            let ask = scope.mail.KeptPage { former: true }
+            let before = tried(owner, "mail.keeping", ask)?
+            assert at(before, "former.0") == "$member"
+            assert at(before, "former_mail.0.held") == "1" && at(before, "former_mail.0.removable") == "true"
+            let _ = tried(owner, "mail.remove", scope.mail.RemoveAuto { member: .Some(member), all: true })?
+            due_now()?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "1"
+            let after = tried(owner, "mail.keeping", ask)?
+            assert at(after, "former_mail.0.held") == "1" && at(after, "former_mail.0.removable") == "false"
+        }
+    }
+}
+
+test "Primary is a Gmail category, not a private label, both on arrival and when added later" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "primary@boats.test", "kim@boats.test", "The visit", "", "CATEGORY_PERSONAL")
+            arrived_mail("b", "moved@boats.test")
+            arrived_mail("c", "private@boats.test", "kim@boats.test", "The visit", "", "label7")
+            next_messages(["a", "b", "c"], "101")?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "2"
+            Posted.answers("/history?", 200, r#"{"historyId":"102","history":[{"id":"102","labelsAdded":[{"message":{"id":"b"},"labelIds":["CATEGORY_PERSONAL"]}]}]}"#)
+            due_now()?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "2"
+        }
+    }
+}
+
+test "a new message being checked lets the browser retry the same page of last month" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let _ = Db.ask(sql"UPDATE mail_reading SET busy = ${moment_after(Db.now(), "5 minutes")}")?
+            assert refusal(desk.sven, "mail.month", scope.sorting.Past {}).starts_with("busy:")
+        }
+    }
+}
+
+test "a customer hidden from the reader costs no body and other customers in the batch are kept" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let other = new_id()
+            let _ = as_scope([
+                Change.make("company", other, [to("name", "Nearby"), to("owner", olga()?.member)]),
+                contact_at(new_id(), "Sam", "sam@nearby.test", other),
+            ])?
+            arrived_mail("a", "hidden@nearby.test", "sam@nearby.test")
+            Posted.answers("messages?maxResults=", 200, r#"{"messages":[{"id":"a"}]}"#)
+            let page = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            assert at(page, "count") == "1"
+            let _ = as_scope([Change.to("kind", id_of("kind:company"), [to("mine", "owner")])])?
+            let before = asked_out("format=full")
+            let take = scope.sorting.Approved { approval: at(page, "approval") }
+            assert at(tried(desk.sven, "mail.import", take)?, "kept") == "0"
+            assert asked_out("format=full") == before
+            arrived_mail("b", "visible@boats.test")
+            next_messages(["a", "b"], "101")?
+            assert asked_out("format=full") == before + 1
+            let _ = note_of("visible@boats.test")?
+            assert Db.ask(sql"SELECT place FROM mail_reading")? == "101"
+        }
+    }
+}

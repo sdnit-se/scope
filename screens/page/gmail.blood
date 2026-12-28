@@ -8,6 +8,7 @@ pub struct Labelled { pub id: scope.Id, pub key: Option<str>, pub name: Option<s
 /// All that these pages know.
 @derive(std.Json)
 pub struct Mine {
+    keeping: MyMail = MyMail {},
     client: web.Asked<web.Record> = web.Asked.none(),
     ways: web.Asked<Connected> = web.Asked.none(), labels: web.Asked<Labelled> = web.Asked.none(), done: web.Learnt<scope.sorting.History> = web.Learnt.none(), many: u64 = 40,
     checks: str = "", checked_at: i64 = 0, read: web.Learnt<scope.gmail.There> = web.Learnt.none(), send: web.Learnt<scope.gmail.There> = web.Learnt.none(), sort: web.Learnt<scope.gmail.There> = web.Learnt.none(),
@@ -37,6 +38,7 @@ fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
     // Whoever may not sort and never has is not asked about any. Those whose mail is still sorted see by what, and can change it, whatever has become of their role.
     if at.open != "sorted" && (d.named.contains("sort.on") || m.way("sort").is_some()) { d.find(mut m.labels, scope.Find { kind: "label", order: .Some(["id"]), limit: .Some(2_000) }) }
     if m.way("sort").is_some() { let many = m.many; d.asks(mut m.done, "sort.history", Look_ { limit: many }); if m.done.now.is_some() || !m.done.sorry.is_empty() { m.seen = m.done.clone() } } else { m.seen = web.Learnt.none() }
+    if at.open != "sorted" { m.keeping.asks(mut d) }
     if at.open == "sorted" || !(m.ways.state() is .Here) { return }
     if m.way("read").is_none() && m.way("send").is_none() && d.first.alone && d.kind("setting") is .Some(k) && k.may.contains("change") {
         d.find(mut m.client, scope.Find { kind: "setting", fields: .Some(["name", "value", "secret"]), limit: .Some(2), fits: .Some(scope.Where { any: .Some([is_text("name", "gmail.client"), is_text("name", "google.client")]) }) })
@@ -88,6 +90,7 @@ fn set_mail(mut v: web.View, m: Mine, at: SettingsAt) {
                 connected(mut v, m, "send", t"Send mail as yourself", m.send, at)
             }
         }
+        kept_on_customers(mut v, m)
         // An existing connection stays visible even if the right to start one is taken away.
         if m.way("sort").is_some() || part.may(v, "sort.on do") && !m.needs_client("google.client") { sorting(mut v, m, at) }
         if m.way("sort").is_some() { gmail_labels(mut v, m, at) }
