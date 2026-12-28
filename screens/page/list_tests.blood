@@ -61,6 +61,14 @@ test "what somebody has made of a list is kept as a view" {
     assert p.sent.any({ one => one.contains("\"kind\":\"view\"") && one.contains("\"name\":\"By stage\"") && one.contains("\"ask\":{\"kind\":\"deal\",\"order\":[\"-amount\"]}") && one.contains("\"groups\":{\"by\":\"stage\"}") }) && p.address().starts_with("/deal?view=")
 }
 
+test "it is not filtered by what leads to records whose names are kept from whoever asks" {
+    let fields: Vec<str> = [field("name", "Name", "text"), field("mail", "What the address has said", "link", ",\"links\":\"address\""), field("firm", "Company", "link", ",\"links\":\"company\"")]
+    let p = a_list("/consent?view=all", "[]", "2026-12-25", ",{\"name\":\"address\",\"words\":\"Addresses\",\"single\":\"Address\",\"label\":\"key\",\"may\":[\"see\"],\"fields\":[${field("blocked", "Blocked", "flag")}]},{\"name\":\"consent\",\"words\":\"Consents\",\"single\":\"Consent\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${std.text.join(fields, ",")}]}")
+    p.press("Filter by")
+    // It stands over its column, and not among what the list can be filtered by.
+    assert p.reads().contains("Consents 0 Name Company Cancel") && p.reads().contains("What the address has said")
+}
+
 test "it is filtered by any field, and that stands in the address" {
     let p = a_list("/customers?view=all")
     p.press("Filter by")
@@ -299,6 +307,20 @@ test "the keyboard stays with the record that somebody has written in, wherever 
     p.keys("Amount", "Tab")
     p.settles()
     assert in_order(p, ["Network", "Switches", "Cameras"]) && p.focus == "cell $A closes"
+}
+
+test "going on along the row saves nothing of what was half written the last time" {
+    let p = a_list("/deal?view=all&sort=-amount")
+    p.press("85,000\u{a0}kr")
+    p.types("Amount", "900")
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/deal?view=all&sort=-amount" })
+    p.settles()
+    p.press("85,000\u{a0}kr")
+    assert p.holds("Amount") == "900" && p.shows("Begin again")
+    p.keys("Amount", "Tab")
+    assert !p.sent.any({ one => one.contains("\"do\":\"change\"") }) && p.focus == "cell $A closes"
 }
 
 test "what cannot be read keeps the keyboard, and says why" {
@@ -629,6 +651,10 @@ fn a_list_liked(address: str, likes: str) -> web.Trial {
 test "numbers and calendars are as whoever sits here wants them, and this browser keeps it for the first drawing" {
     let p = a_list_liked("/deal?view=all", "\"numbers\":\"dot_comma\",\"week\":\"sunday\",\"size\":\"large\"")
     assert p.shows("85.000\u{a0}kr") && (p.kept.lookup("likes") ?? "").contains("\"size\":\"large\"")
+    // Chosen in another tab it is so here at once, also while the server cannot be reached: the rows are as high as the letters need.
+    let high = p.app.v.row
+    p.happens(web.Happened { what: "kept", key: "likes", text: "{\"dates\":\"\",\"times\":\"\",\"numbers\":\"comma_dot\",\"week\":\"\",\"size\":\"smaller\"}" })
+    assert p.app.v.row < high && p.shows("85,000\u{a0}kr") && !p.shows("85.000")
 }
 
 test "what is open is made wider, and the list knows it" {
@@ -805,6 +831,39 @@ test "of all letters only F means everybody that is picked, and every other one 
     p.hits("r")
     let said = p.sent[p.sent.len() - 1].clone()
     assert said.contains("\"runs_on\":true") && said.contains(A) && !said.contains(B)
+}
+
+test "J and K go to the next one and the one before, along the rows and from one open record to another" {
+    // Cameras, Network, Switches.
+    let p = a_list("/deal?view=all")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "0 $C" })
+    p.hits("j")
+    assert p.focus == "row $A" && p.address() == "/deal?view=all"
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1 $A" })
+    p.hits("k")
+    assert p.focus == "row $C"
+    // Whoever has been on a row and has the keyboard nowhere comes back to it, and goes on from there.
+    let back = a_list("/deal?view=all")
+    back.hits_from_nowhere("j")
+    assert back.focus == "row $C"
+    back.happens(web.Happened { what: "enter", node: back.node_of("grid"), text: "1 $A" })
+    back.hits_from_nowhere("j")
+    assert back.focus == "row $A"
+    back.hits("j")
+    assert back.focus == "row $B"
+    // With one open they lead on, from the list and from the record.
+    for full in ["", "&full=yes"] {
+        let q = a_list("/deal/$C?view=all$full")
+        q.settles()
+        q.hits("j")
+        q.settles()
+        assert q.address() == "/deal/$A?view=all$full" && q.focus == "record"
+        q.hits("k")
+        q.settles()
+        assert q.address() == "/deal/$C?view=all$full"
+        q.hits("k")
+        assert q.address() == "/deal/$C?view=all$full"
+    }
 }
 
 test "what the browser did not copy is not said to be copied, and what it did is said once" {

@@ -240,6 +240,21 @@ pub fn Trial.settles_once(mut t: Trial) {
         t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}")
     }
 }
+/// A press on the picture or the file in this text whose address has this in it.
+pub fn Trial.press_at(mut t: Trial, name: str, has: str) needs { std.test.Asserts } {
+    let text = t.the("writes", name)
+    let node = NONE
+    for i in 0..t.app.drawn.nodes.len() { if (t.app.drawn.attr(i.to_u32(), "src") ?? "").contains(has) { node = i.to_u32() } }
+    while node != NONE && node != text && !(t.app.drawn.attr(node, "on") ?? "").contains("press") { node = t.app.drawn.nodes[node].parent }
+    assert node != NONE && node != text
+    t.tells("press", node, "", "")
+}
+/// Somebody has dropped or picked files in the text of this name.
+pub fn Trial.puts_files(mut t: Trial, name: str, files: str) needs { std.test.Asserts } {
+    let at = t.the("writes", name)
+    while at != NONE && !(t.app.drawn.attr(at, "on") ?? "").split(" ").contains("files") { at = t.app.drawn.nodes[at].parent }
+    t.tells("files", at, files, "")
+}
 /// Somebody has dropped or picked files on what takes them there, or on what is called this.
 pub fn Trial.drops_files(mut t: Trial, files: str, on: str = "") { for i in 0..t.app.drawn.nodes.len() { if (on.is_empty() || t.called(i.to_u32()) == on) && (t.app.drawn.attr(i.to_u32(), "on") ?? "").split(" ").contains("files") { t.tells("files", i.to_u32(), files, ""); return } } }
 pub fn Trial.poured(mut t: Trial, status: u64 = 200, said: str = "{}") { for id in std.mem.take(mut t.pours) { t.happens(Happened { what: "poured", text: id.clone(), status }, said) } }
@@ -308,7 +323,10 @@ pub fn Trial.reads_in(t: Trial, node: u32) -> str {
     out
 }
 /// What a line of a text says.
-priv fn Trial.letters_in(t: Trial, node: u32) -> str { std.text.join([one[0].clone() for one in std.json.decode<Vec<Vec<str>>>(t.app.drawn.attr(node, "letters") ?? "[]") ?? []], "") }
+priv fn Trial.letters_in(t: Trial, node: u32, counted: bool = false) -> str {
+    // What counts as one letter, such as a name after `@`, is one sign to whoever writes in the line.
+    std.text.join([if counted && !one[3].is_empty() { "\u{fffc}" } else { one[0].clone() } for one in std.json.decode<Vec<Vec<str>>>(t.app.drawn.attr(node, "letters") ?? "[]") ?? []], "")
+}
 /// The lines of the text that this is.
 priv fn Trial.lines_of(t: Trial, text: u32) -> Vec<u32> {
     let out: Vec<u32> = []
@@ -381,7 +399,7 @@ pub fn Trial.writes(mut t: Trial, name: str, letters: str, composes: bool = fals
         if c == 10 { t.asks(name, "insertParagraph"); continue }
         let line = NONE
         for i in t.lines_of(node) { if t.app.drawn.attr(i, "data-line") == .Some("${at[2]}") { line = i } }
-        let (now, one, n, out): (str, str, u64, str) = (t.letters_in(line), std.text.from_scalar(c), 0, "")
+        let (now, one, n, out): (str, str, u64, str) = (t.letters_in(line, true), std.text.from_scalar(c), 0, "")
         // A browser counts a picture sign as two.
         for d in now.chars() { if n == at[3] { out.push(one) }; n += if d > 0xffff { 2 } else { 1 }; out.push(std.text.from_scalar(d)) }
         if at[3] >= n { out.push(one) }
@@ -407,10 +425,10 @@ pub fn Trial.empties(mut t: Trial, name: str) needs { std.test.Asserts } {
     t.asks(name, "deleteContentBackward")
 }
 /// What a browser asks for itself there, by its own name for that: `deleteContentBackward`.
-pub fn Trial.asks(mut t: Trial, name: str, how: str, text: str = "") needs { std.test.Asserts } {
+pub fn Trial.asks(mut t: Trial, name: str, how: str, text: str = "", own: str = "") needs { std.test.Asserts } {
     let node = t.the("writes", name)
     let at = (t.app.drawn.attr(node, "marked") ?? "").split(" ")
-    t.tells("writes", node, "{\"Said\":{\"it\":{\"how\":\"$how\",\"text\":${std.json.encode(text)},\"own\":\"\",\"was\":\"${std.text.join(at, " ")}\",\"from\":{\"line\":${at[0]},\"at\":${at[1]}},\"to\":{\"line\":${at[2]},\"at\":${at[3]}},\"when\":${t.now.to_i64()}}}}", "")
+    t.tells("writes", node, "{\"Said\":{\"it\":{\"how\":\"$how\",\"text\":${std.json.encode(text)},\"own\":${std.json.encode(own)},\"was\":\"${std.text.join(at, " ")}\",\"from\":{\"line\":${at[0]},\"at\":${at[1]}},\"to\":{\"line\":${at[2]},\"at\":${at[3]}},\"when\":${t.now.to_i64()}}}}", "")
 }
 /// The same when whatever is called this may be gone, or not hear that key.
 pub fn Trial.keys_if(mut t: Trial, name: str, key: str) {
@@ -445,6 +463,10 @@ pub fn Trial.hits(mut t: Trial, key: str, row: str = "") {
     let node: Option<u32> = .None
     for one in t.app.v.deeds { if one.on == .Keys && one.keys.split(" ").contains(key) && !t.is_written_in(one.node) { node = .Some(one.node) } }
     if node is .Some(at) { t.tells("keys", at, row, key) }
+}
+/// The same when nothing on the page has the keyboard: what is around all of it hears the key, and no list in it does.
+pub fn Trial.hits_from_nowhere(mut t: Trial, key: str) {
+    for one in t.app.v.deeds { if one.on == .Keys && one.keys.split(" ").contains(key) && !t.is_written_in(one.node) { t.tells("keys", one.node, "", key); return } }
 }
 pub fn Trial.menu(mut t: Trial, name: str) needs { std.test.Asserts } {
     let node = t.the("menu", name)
