@@ -147,6 +147,8 @@ impl std.Json for Exchange {
 @derive(std.Json)
 pub struct Data {
     asks_to_stay: bool = false,
+    /// How far Scope's clock is ahead of this browser's, in milliseconds, once an answer has said it.
+    pub scope_ahead: Option<i64> = .None,
     /// Where this program stands on the company’s site, for links that leave and come back.
     @std.Json(omit_empty) pub mount: str = "",
     pub now_here: Exchange = Exchange {},
@@ -210,7 +212,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     let text = step("find", ask)
     if into.ask != text {
         let about = things(ask.fits)
-        if into.about != about { into.rows = [] }
+        if into.about != about { into.empties() }
         into.about = about
         into.ask = text.clone()
         into.version = 0
@@ -222,7 +224,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     into.sorry = k.sorry.clone()
     if k.version == 0 {
         // Nothing stands there that does not answer this.
-        if !k.sorry.is_empty() { into.rows = [] }
+        if !k.sorry.is_empty() { into.empties() }
         return
     }
     let since = into.turn
@@ -232,12 +234,12 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
             return
         } }
         into.rows = found.rows
-        into.touched = 0
+        into.stands = k.version * 1_000_000
         since = 0
     }
     for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.knows) {
         shows(p, mut into, ask)
-        into.touched = p.turn
+        into.stands = k.version * 1_000_000 + p.turn
     } }
     into.version = k.version
     into.turn = turn
@@ -523,8 +525,16 @@ const COUNTS: i64 = 60_000
 pub fn Data.sends_here(mut d: Data, steps: Vec<scope.Step>, says: Words, own: bool = false) -> str {
     let id = d.fresh()
     d.past.push("")
-    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone() }, "$id", d.turn, "") })
+    // The call says so itself from the beginning: one that is held up on its way may come after the one that takes it back. By Scope's clock, since a browser's may be wrong by anything.
+    let until: Option<str> = if d.scope_ahead is .Some(ahead) { .Some(std.time.format_rfc3339(std.time.Timestamp { ns: (d.now + ahead + COUNTS) * 1_000_000 })) } else { .None }
+    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until }, "$id", d.turn, "") })
     "$id"
+}
+/// Each answer says how far Scope's clock was from this one when it was given. That is too little by at most what the answer took and the part of a second that nobody says, so what is known already
+/// stands while it lies within that, and a slow answer does not move it.
+pub fn Data.hears_clock(mut d: Data, least: i64, took: i64) {
+    if d.scope_ahead is .Some(known) && known >= least && known <= least + took + 1_000 { return }
+    d.scope_ahead = .Some(least)
 }
 /// Where it was pressed is known when that page is drawn next.
 const HERE: str = "?"
@@ -823,7 +833,7 @@ pub enum Errand {
     OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
-    Language { is: str }, Copy { text: str }, CopyLink, Leave { to: str }, Chance,
+    Language { is: str }, Copy { text: str, is_place: bool = false }, CopyLink, Leave { to: str }, Chance,
     /// Loads the page anew, for whoever is signed in by now.
     Anew,
 }
