@@ -85,6 +85,20 @@ test "a rule for a sender says whom it is for and what comes of it, and is writt
     assert q.shows("Letters has that rule already.")
 }
 
+test "what somebody has written of a label is asked about once, and a model that is silent is said so" {
+    let own = HALDEN.replace("\"rules\":[{\"field\":\"subject\",\"contains\":\"invoice\"}],\"asks\":\"\"", "\"rules\":null,\"asks\":\"All about Halden\"")
+    let p = inbox_at("\"a1\"", looked("a1", "Hello"))
+    assert asked_for(p, "sort.decide") == 0 && !p.shows("The model did not answer")
+    p.answers.insert("sort.decide", "{\"mails\":[${looked("a1", "Hello")}],\"unread\":0}")
+    p.becomes("label", own)
+    assert p.shows("The model did not answer for all of them") && p.shows("Nobody can tell where it belongs.")
+    p.becomes("company", "[]")
+    assert asked_for(p, "sort.decide") == 1
+    // With an answer it goes there, and stays in the inbox since words are no proof.
+    let q = inbox_at("\"a1\"", looked("a1", "Hello").replace("\"scores\":[]", "\"scores\":[{\"asked\":\"All about Halden\",\"fits\":0.9}]"), own)
+    assert q.shows("Halden, still in the inbox. There is too little to go by to take it out.") && !q.shows("The model did not answer") && asked_for(q, "sort.decide") == 0
+}
+
 test "with another Gmail nothing stands that lies in the one before, and a refusal is asked about again" {
     let p = inbox_at("\"a1\"", looked("a1", "Invoice 7"))
     assert p.shows("Invoice 7")

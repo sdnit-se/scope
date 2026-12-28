@@ -37,7 +37,7 @@ fn Inbox.asks(mut i: Inbox, of: scope.Id, labels: Vec<scope.sorting.Label>, mut 
     // What has just come of it may be the end of what is on its way.
     i.hears(mut d)
     // Rules and what is on are decided here at once. Only what somebody has written of a label in their own words is asked about, once.
-    let words = std.json.encode([one.asks.clone() for one in labels if one.on])
+    let words = own_words(labels)
     if i.asked == words { return }
     let lacking: Vec<scope.sorting.Evidence> = []
     for one in i.mails() { if !scope.sorting.unasked(labels, one).is_empty() { lacking.push(one.clone()) } }
@@ -70,6 +70,8 @@ fn Inbox.hears(mut i: Inbox, mut d: web.Data) {
     }
     i.going = left
 }
+/// What somebody has written of their labels in their own words, which only the model can hold a mail against.
+fn own_words(labels: Vec<scope.sorting.Label>) -> str { std.json.encode([one.asks.clone() for one in labels if one.on]) }
 fn json_list(all: Vec<str>) -> Option<std.json.Value> { (try std.json.decode<std.json.Value>(std.json.encode(all))).ok() }
 fn Inbox.sorts(mut i: Inbox, ask: scope.sorting.SortMail, mut d: web.Data) {
     let new = [one.clone() for one in ask.mails if !i.goes(one.message)]
@@ -138,6 +140,8 @@ fn set_inbox(mut v: web.View, m: Mine) {
         part.sorry(mut v, i.why)
         part.sorry(mut v, i.there.sorry)
         part.sorry(mut v, i.again.sorry)
+        // A model that is silent is no refusal, so nothing else would tell of it.
+        if i.asked == own_words(labels) && mails.any({ one => !scope.sorting.unasked(labels, one).is_empty() }) { part.sorry(mut v, "The model did not answer for all of them, so what you have written of a label yourself does not count yet. Look again in a while.") }
         let (waits, unread) = (i.there.now.is_none() && i.there.sorry.is_empty(), 0u64)
         v.el("div", web.PLAIN, [.Key("all")]) { v =>
             for one in mails { mail_there(mut v, m, labels, one) }
