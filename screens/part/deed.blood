@@ -10,6 +10,8 @@ pub struct Deed {
     pub sign: Sign, pub key: str = "", pub undo: Undo = .Nothing,
     /// It stands in the row itself, after a line in the menu, and in the colour of what is thrown away.
     pub quick: bool = false, pub apart: bool = false, pub bad: bool = false,
+    /// It is done with what lies in the trash, and all others with what does not. To open and to pick are for both.
+    pub in_trash: bool = false,
     /// How it is done with this one, or nothing when it cannot be done now.
     pub how: fn(scope.Kind, On) -> Option<How>,
 }
@@ -28,6 +30,8 @@ pub struct On {
     pub writes: str = "",
     /// In a list it can be picked, or is.
     pub picks: web.Act = web.Act {}, pub picked: bool = false,
+    /// It lies in the trash. Then nothing else is done with it than what is done there.
+    pub trashed: bool = false,
     /// The kinds that whoever sits here may make something new of.
     pub makes: Vec<str> = [],
 }
@@ -35,6 +39,9 @@ pub fn may_make(kinds: Vec<scope.Kind>) -> Vec<str> { [k.name.clone() for k in k
 /// What is pressed, or what it has to know first. `words` when it is called something else just now.
 pub struct How { pub act: web.Act = web.Act {}, pub body: Body = .None, pub out: str = "", pub words: Option<web.Words> = .None }
 
+/// All that it is done with, and what follows when what is open goes with them.
+fn On.which(on: On) -> Vec<str> { if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() } }
+fn On.gone(on: On, move act: web.Act) -> web.Act { if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } }
 fn On.many(on: On) -> bool { on.ids.len() > 1 }
 /// Every record that it is done with, as the list has it, or none when some of them are not known.
 fn On.all(on: On) -> Vec<web.Record> { if on.ids.is_empty() { [on.r.clone()] } else if on.rows.len() < on.ids.len() { [] } else { on.rows.clone() } }
@@ -125,61 +132,78 @@ pub fn deeds() -> Vec<Deed> {
         Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. It can be fetched back from the trash.", sign: .Trash, undo: .Back, bad: true, apart: true, how: { k, on =>
             // A colleague leaves, and is not thrown away.
             if !k.may.contains("trash") || k.name == "member" { return .None }
-            let act = web.does(Do.Trash { kind: k.name.clone(), ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() } })
-            .Some(How { act: if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } })
+            .Some(How { act: on.gone(web.does(Do.Trash { kind: k.name.clone(), ids: on.which() })) })
+        } },
+        Deed { name: "restore", words: t"Restore", says: t"Puts it back where it was.", sign: .Reply, key: "B", quick: true, undo: .Back, in_trash: true, how: { k, on =>
+            if !k.may.contains("trash") { .None } else { .Some(How { act: on.gone(web.does(Do.Restore { kind: k.name.clone(), ids: on.which() })) }) }
+        } },
+        Deed { name: "erase_trashed", words: t"Erase for good", says: t"Nobody can bring it back.", sign: .Trash, undo: .Never, bad: true, apart: true, in_trash: true, how: { k, on =>
+            if !k.may.contains("erase") { return .None }
+            // One is called by its name, so that nobody erases another than they mean.
+            let (n, one) = (on.which().len(), text_in(on.r, k.label))
+            let what = if n == 1 && !one.is_empty() { t"$one" } else { t"$n [record|records]" }
+            // Of somebody more is known than what stands on them, and whoever erases them because they asked for it has to hear that.
+            let why = if k.name == "person" { t"$what will be gone for good, and nobody can bring that back. Letters, forms and notes with the name in them stay." } else { t"$what will be gone for good, with all that was ever changed there. Nobody can bring that back." }
+            .Some(How { body: .Sure { sentence: why, act: on.gone(web.does(Do.EraseTrashed { kind: k.name.clone(), ids: on.which() })) } })
         } },
     ]
 }
 
+fn Deed.fits(one: Deed, on: On) -> bool { one.in_trash == on.trashed || one.name is "open" | "pick" }
 fn Deed.item(one: Deed, how: How) -> Item {
     Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, says: .Some(one.says.clone()), act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: one.key.clone(), quick: one.quick, apart: one.apart, bad: one.bad }
 }
 /// What can be done with this now.
 pub fn can(k: scope.Kind, on: On) -> Vec<Item> {
     let out: Vec<Item> = []
-    for one in deeds() { let how = one.how; if how(k, on) is .Some(it) { out.push(one.item(it)) } }
+    for one in deeds() { let how = one.how; if one.fits(on) && how(k, on) is .Some(it) { out.push(one.item(it)) } }
     out
 }
 /// One of them, by its name.
 pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
-    for one in deeds() { if one.name == name { let how = one.how; if how(k, on) is .Some(it) { return .Some(one.item(it)) } } }
+    for one in deeds() { if one.name == name && one.fits(on) { let how = one.how; if how(k, on) is .Some(it) { return .Some(one.item(it)) } } }
     .None
 }
 
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
 pub enum Do {
-    Keeps { said: Keeps }, Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str },
+    Keeps { said: Keeps }, Trash { kind: str, ids: Vec<str> }, Restore { kind: str, ids: Vec<str> }, EraseTrashed { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str },
     /// What somebody has answered of something new, in the form that is open by this name.
     Give { form: str, new: Newly, field: str, value: std.json.Value, shown: std.json.Value },
     /// The day on which an application is looked at again, and what is said when one is closed.
     Review { id: str, day: str }, TurnDown { ids: Vec<str>, why: str }, Erase { ids: Vec<str> },
     /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
     Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
-    Access { said: Access }, Shape { said: Shape },
+    Access { said: Access }, Shape { said: Shape }, Runs { said: Runs },
     /// One's own name, also for whoever may see no colleague yet.
     Called { given: str, family: str },
 }
 
-/// All of it can be taken back, since each is one change.
+/// Each is one change and can be taken back, all but erasing.
 pub fn does(what: str, mut d: web.Data) {
     let said = std.json.decode<Do>(what) catch { std.json.Bad { .. } => return }
     match said {
         .Access(it) => does_access(it, mut d),
         .Keeps(it) => does_keeps(it, mut d),
         .Shape(it) => does_shape(it, mut d),
+        .Runs(it) => does_runs(it, mut d),
         .Called { given, family } => d.does("profile.change", scope.signin.ProfileChange { given: .Some(given.clone()), family: .Some(family.clone()) }, t"Your name is saved.", true),
         .Trash { kind, ids } => {
-            let writes: Vec<web.Write> = []
-            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.trash(kind, id)) } }
+            let writes = [web.trash(kind, id) for id in ids_of(ids)]
             let n = writes.len()
             if n > 0 { d.change(writes, if n == 1 { t"Moved to the trash." } else { t"$n moved to the trash." }) }
         },
+        .Restore { kind, ids } => {
+            let writes = [web.restore(kind, id, true) for id in ids_of(ids)]
+            let n = writes.len()
+            if n > 0 { d.change(writes, if n == 1 { t"It is back where it was." } else { t"$n are back where they were." }) }
+        },
+        .EraseTrashed { kind, ids } => d.erases(kind, ids_of(ids), t"Erased for good."),
         .Review { id, day } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("application", it, [web.put("review", "${day}T09:00")])], t"It is looked at again that day.") } },
         .Erase(ids) => {
             // A hundred at a time, and all of those or none, as when one is on hold. So each says how many it was.
-            let all: Vec<scope.Id> = []
-            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { all.push(id) } }
+            let all = ids_of(ids)
             let (n, from): (u64, u64) = (all.len(), 0)
             while from < n {
                 let to = std.num.min(n, from + 100)
