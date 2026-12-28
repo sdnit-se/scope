@@ -264,3 +264,32 @@ test "a column that is closed to whoever saves the list stays there for the othe
     p.press("Save")
     assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"name\",\"width\":240},{\"field\":\"margin\",\"width\":90},{\"field\":\"amount\",\"width\":120,\"total\":\"sum\"},{\"field\":\"closes\"}]}")
 }
+
+fn closing(id: str, name: str, closes: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"stage\":\"meeting\",\"closes\":$closes,\"starts\":\"2027-01-31T23:30:00Z\"}" }
+test "what is grouped by month stands under its months, each with its days" {
+    let p = with_saved("/deal?view=$MY_LIST")
+    p.becomes("deal", "[${closing(A, "Late", "\"2027-02-02\"")},${closing(B, "Early", "\"2027-01-08\"")},${closing(C, "Never", "null")},${closing(K, "Mid", "\"2027-01-29\"")}]")
+    let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}").replace("\"field\":\"stage\"}", "\"field\":\"closes\"}").replace("\"groups\":null", "\"groups\":{\"by\":\"closes\",\"per\":\"month\",\"compact\":true}")
+    p.becomes("view", "[$one]")
+    assert in_order(p, ["January 2027 2", "Early", "Fri 8 Jan", "Mid", "Fri 29 Jan", "February 2027 1", "Late", "Tue 2 Feb", "None 1", "Never"]) && !p.reads().contains("Save ")
+    // It stays so when something else of it is saved.
+    p.press("Take away")
+    p.press("Save")
+    assert !last_sent(p).contains("\"groups\":")
+    p.settles()
+    // Any list can be, by a day or by a moment, which is of the month that it is in where somebody sits.
+    p.press("Group by")
+    assert p.shows("Closes, by month")
+    p.press("Starts, by month")
+    assert p.address() == "/deal?view=$MY_LIST&by=${web.encoded("starts:month")}" && p.shows("February 2027 4")
+    p.press("Save")
+    assert last_sent(p).contains("\"set\":{\"groups\":{\"by\":\"starts\",\"per\":\"month\"}}")
+}
+
+test "quarters, weeks and years are said as what they are" {
+    let p = with_saved("/deal?view=$MY_LIST")
+    for (per, said) in [("quarter", "Q1 2027 1"), ("year", "2027 1"), ("week", "Week from Mon 4 Jan 1"), ("day", "Fri 8 Jan 1")] {
+        p.becomes("view", "[${a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}").replace("\"groups\":null", "\"groups\":{\"by\":\"closes\",\"per\":\"$per\"}")}]")
+        assert p.shows(said)
+    }
+}

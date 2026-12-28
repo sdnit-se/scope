@@ -145,12 +145,12 @@ fn List.finds_closed(mut s: List, at: ListAt, lay: Lay, kinds: Vec<scope.Kind>) 
     if s.closed_by == by { return }
     s.closed_by = by
     let (named, closed): (Vec<(str, str)>, Vec<str>) = ([(lay.kind.clone(), name.clone()) for name in lay.with], [])
-    named.append_move([(lay.kind.clone(), ordered_by(at.sort)), (lay.kind.clone(), at.by.clone())])
+    named.append_move([(lay.kind.clone(), ordered_by(at.sort)), (lay.kind.clone(), field_of_by(at.by))])
     for one in tests_of(at) { for name in named_by(one) { named.push((lay.kind.clone(), name.clone())) } }
     for one in s.all_tabs(lay, true) {
         let kind = lay.kind_of(one)
         if !kinds.any({ k => k.name == kind }) { closed.push("$kind.") }
-        named.append_move([(kind.clone(), ordered_by(one.order)), (kind.clone(), one.by.clone())])
+        named.append_move([(kind.clone(), ordered_by(one.order)), (kind.clone(), field_of_by(one.by))])
         if one.fits is .Some(fits) { for name in named_by(fits) { named.push((kind.clone(), name.clone())) } }
     }
     for (kind, name) in named { if !(name is "" | "none" | "id") && part.path_in(kinds, kind, name).is_none() { closed.push("$kind.$name") } }
@@ -167,7 +167,7 @@ fn List.opens_up(s: List, mut at: ListAt, mut lay: Lay) {
         if at.only.is_empty() && (try scope.Id.parse(at.view)).ok().is_some() { at.only = "[]" }
     }
     if s.shuts(kind, ordered_by(at.sort)) && !lay.fills.contains(ordered_by(at.sort)) { at.sort = "" }
-    if s.shuts(kind, at.by) { at.by = "" }
+    if s.shuts(kind, field_of_by(at.by)) { at.by = "" }
     lay.with.retain({ one => !s.shuts(kind, one) })
 }
 
@@ -178,7 +178,7 @@ pub fn List.tabs(s: List, lay: Lay) -> Vec<Tab> {
     for one in mut out {
         let kind = lay.kind_of(one)
         if s.shuts(kind, ordered_by(one.order)) && !lay.fills.contains(ordered_by(one.order)) { one.order = "" }
-        if s.shuts(kind, one.by) { one.by = "" }
+        if s.shuts(kind, field_of_by(one.by)) { one.by = "" }
     }
     if out.is_empty() { [Tab { key: "all", words: t"All" }] } else { out }
 }
@@ -208,8 +208,34 @@ pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
     }
     now
 }
-/// What the rows are grouped by. `none` in the address is by nothing, where the list by itself is by something.
-fn grouped_by(at: ListAt, tab: Tab) -> str { if at.by == "none" { "" } else if at.by.is_empty() { tab.by.clone() } else { at.by.clone() } }
+/// What the rows are grouped by. `none` in the address is by nothing, where the list by itself is by something. After a colon stands how: a day by its `month`, or which of the choices show, in their order.
+fn whole_by(at: ListAt, tab: Tab) -> str { if at.by == "none" { "" } else if at.by.is_empty() { tab.by.clone() } else { at.by.clone() } }
+fn grouped_by(at: ListAt, tab: Tab) -> str { field_of_by(whole_by(at, tab)) }
+fn field_of_by(by: str) -> str { by.split(":")[0].clone() }
+fn rest_of_by(by: str) -> str { if by.contains(":") { by[field_of_by(by).len() + 1..].clone() } else { "" } }
+/// How long a stretch a heading stands for, when it is by days.
+fn stretch(at: ListAt, tab: Tab, k: scope.Kind) -> str {
+    let by = whole_by(at, tab)
+    if named_in(k.fields, field_of_by(by)) is .Some(f) && f.holds is .Date | .Time { rest_of_by(by) } else { "" }
+}
+/// Which of the choices show, in the order that somebody has put them in, or none when all do. What is no choice any more is left out, since the server refuses to be asked for it.
+fn those_shown(at: ListAt, tab: Tab, k: scope.Kind) -> Vec<str> {
+    let by = whole_by(at, tab)
+    let (rest, f): (str, scope.Field) = (rest_of_by(by), named_in(k.fields, field_of_by(by)) ?? return [])
+    if rest.is_empty() || !(f.holds is .Choice | .Flag) { return [] }
+    [if one is "null" | "true" | "false" { one.clone() } else { std.json.encode(one) } for one in rest.split(",") if one == "null" || (if f.holds is .Flag { one is "true" | "false" } else { (f.choices ?? []).any({ it => it.value == one }) })]
+}
+/// What it asks for: all that it is filtered by, and only what stands where somebody can see it. So what is hidden is not counted either, nor picked with all the others.
+fn asked_by(at: ListAt, tab: Tab, k: Option<scope.Kind>) -> Vec<scope.Where> {
+    let out = all_tests(at, tab)
+    let shown: Vec<str> = if k is .Some(it) { those_shown(at, tab, it) } else { [] }
+    if shown.is_empty() { return out }
+    let field = grouped_by(at, tab)
+    let some: Vec<std.json.Value> = [value_of(one) for one in shown if one != "null"]
+    let one = scope.Where { field: .Some(field.clone()), equals: .Some(value_of(std.json.encode(some))) }
+    out.push(if some.len() == shown.len() { one } else { scope.Where { any: .Some([one, scope.Where { field: .Some(field.clone()), empty: .Some(true) }]) } })
+    out
+}
 /// The names of what shows, without those that whoever sits here may not see.
 fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<str> {
     // The first of these of which there is anything to see.
@@ -263,7 +289,7 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let sorted = ordered_by(sort)
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "owner" | "picked" | "stage" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
     for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) && (kind.is_some() || !lay.extra.any({ x => x.key == one })) { fields.push(one.clone()) } } }
-    let tests = all_tests(at, tab)
+    let tests = asked_by(at, tab, kind)
     let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: tab.trashed })
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
     let is_large = s.count > MOST
@@ -276,10 +302,10 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     s.shown.picks(s.rows, if is_large { "" } else { "$sort ${lay.stamp}" }, if is_large { "" } else { at.words }, { r, _name =>
         if is_large { "" } else if sorted == "last_said" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else if !lay.whose.is_empty() && sorted == label { part.applicant_name(r) } else { sorts_by(by, r) }
     }, { r => found_by(known, r, fields) })
-    s.stands(grouped, "$sort ${at.words} ${lay.stamp}", lay, known, d.member)
+    s.stands(grouped, if kind is .Some(k) { stretch(at, tab, k) } else { "" }, d.zone, "$sort ${at.words} ${lay.stamp}", lay, known, d.member)
     if board is .Some(f) {
         let money: Option<str> = if known.find_index({ one => one.holds is .Money }) is .Some(i) { .Some(known[i].name.clone()) } else { .None }
-        s.lays_lanes(lay, f, money, tests, mut d)
+        s.lays_lanes(lay, f, if kind is .Some(k) && f.name == grouped { those_shown(at, tab, k) } else { [] }, money, tests, mut d)
     }
     if !lay.own && !at.open.is_empty() { s.one.asks(lay.kind, at.open, mut d) }
 }
@@ -319,9 +345,22 @@ fn found_by(known: Vec<scope.Field>, r: web.Record, fields: Vec<str>) -> str {
     if out.is_empty() { r.raw.clone() } else { out }
 }
 
+/// The first day of the week, month, quarter or year that a day is in, or a moment where somebody sits.
+fn begins(raw: str, per: str, zone: str) -> str {
+    let text = (try std.json.decode<str>(raw)).ok() ?? return ""
+    let day = if text.len() > 10 && !zone.is_empty() { scope.day_in(zone, text) } else if text.len() < 10 { return "" } else { text[..10].clone() }
+    let on = web.day(day) ?? return ""
+    match per {
+        "month" => "${day[..7]}-01",
+        "quarter" => { let first = (on.month.to_u64() - 1) / 3 * 3 + 1; "${day[..5]}${if first < 10 { "0" } else { "" }}$first-01" },
+        "year" => "${day[..4]}-01-01",
+        "week" => { let n = std.time.days_from_civil(on); std.time.format_date(std.time.civil_from_days(n - std.i64.rem_floor(n + 3, 7))) },
+        _ => day,
+    }
+}
 /// Puts the rows under their headings. It is worked out again only when something of that has become another.
-fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field>, me: Option<scope.Id>) {
-    let stamp = "${s.rows.stamp()} $by $more ${known.len()} ${me.is_some()}"
+fn List.stands(mut s: List, by: str, per: str, zone: str, more: str, lay: Lay, known: Vec<scope.Field>, me: Option<scope.Id>) {
+    let stamp = "${s.rows.stamp()} $by $per $zone $more ${known.len()} ${me.is_some()}"
     if s.stamp == stamp { return }
     s.stamp = stamp
     // What is picked is changed all at once, so nothing is that is not in the list any more.
@@ -332,7 +371,7 @@ fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field
     if by.is_empty() && !own { s.order = s.shown.rows.clone(); return }
     // Under which each stands, and what says in which order these come.
     let (keys, field): (Vec<(str, str)>, Option<scope.Field>) = ([], named_in(known, by))
-    for i in s.shown.rows { let r = s.rows.row(i); keys.push(if own { let n = if lay.stands.get_view(r.id) is .Some(one) { one.head } else { lay.heads.len() }; ("${100 + n}", if n < lay.heads.len() { lay.heads[n].key.clone() } else { "" }) } else { (sorts_by(field, r), r.field(by)) }) }
+    for i in s.shown.rows { let r = s.rows.row(i); keys.push(if own { let n = if lay.stands.get_view(r.id) is .Some(one) { one.head } else { lay.heads.len() }; ("${100 + n}", if n < lay.heads.len() { lay.heads[n].key.clone() } else { "" }) } else if !per.is_empty() { let first = begins(r.field(by), per, zone); (first.clone(), first) } else { (sorts_by(field, r), r.field(by)) }) }
     let places: Vec<u64> = [i for i in 0..keys.len()]
     // What has nothing there comes last.
     places.sort_by { a, b => if keys[a].0.is_empty() != keys[b].0.is_empty() { keys[a].0.is_empty().cmp(keys[b].0.is_empty()) } else if keys[a].0 != keys[b].0 { keys[a].0.cmp(keys[b].0) } else { a.cmp(b) } }

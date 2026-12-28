@@ -9,7 +9,12 @@ struct Tallied { groups: Vec<std.json.Value> = [] }
 
 fn has_lanes(f: scope.Field) -> bool { f.holds is .Choice | .Flag || f.holds is .Link && !f.common }
 /// What it is a board by, when it is one.
-fn as_board(at: ListAt, tab: Tab, kind: Option<scope.Kind>) -> Option<scope.Field> { if (if at.looks.is_empty() { tab.looks } else { at.looks }) == "board" && kind is .Some(k) { lanes_by(at, tab, k) } else { .None } }
+fn as_board(at: ListAt, tab: Tab, kind: Option<scope.Kind>) -> Option<scope.Field> {
+    let .Some(k) = kind else { return .None }
+    // One that somebody has saved with months for lanes is a table under those months, and no board by something else.
+    if at.looks.is_empty() && !stretch(at, tab, k).is_empty() { return .None }
+    if (if at.looks.is_empty() { tab.looks } else { at.looks }) == "board" { lanes_by(at, tab, k) } else { .None }
+}
 fn lanes_by(at: ListAt, tab: Tab, k: scope.Kind) -> Option<scope.Field> {
     for name in [grouped_by(at, tab), "stage", "state"] { for f in k.fields { if f.name == name && has_lanes(f) { return .Some(f.clone()) } } }
     .None
@@ -30,18 +35,19 @@ fn lets(tests: Vec<scope.Where>, field: str, key: str, me: Option<scope.Id>) -> 
     true
 }
 
-/// Asks what there is in each lane, and says which lanes there are. Those that the list leaves out are closed.
-fn List.lays_lanes(mut s: List, lay: Lay, f: scope.Field, money: Option<str>, tests: Vec<scope.Where>, mut d: web.Data) {
+/// Asks what there is in each lane, and says which lanes there are. Those that the list leaves out are closed, and those that somebody has hidden are not there: `shown` are the others, or none when all are.
+fn List.lays_lanes(mut s: List, lay: Lay, f: scope.Field, shown: Vec<str>, money: Option<str>, tests: Vec<scope.Where>, mut d: web.Data) {
     let others = [one.clone() for one in part.each_of(tests) if !is_on(one, f.name)]
     let ask = scope.Total { kind: lay.kind.clone(), by: .Some(f.name.clone()), sum: if money is .Some(name) { .Some([name.clone()]) } else { .None }, fits: all_of(others) }
     let told: Vec<str> = if d.look<scope.Total, Tallied>("total", ask).1 is .Some(all) { [std.json.encode(one) for one in all.groups] } else { [] }
-    let stamp = "${s.stamp} ${std.text.join(told, ",")} ${std.json.encode(tests)} ${d.member.is_some()}"
+    let stamp = "${s.stamp} ${std.text.join(told, ",")} ${std.json.encode(tests)} ${std.text.join(shown, ",")} ${d.member.is_some()}"
     if s.laned == stamp { return }
     s.laned = stamp
     let out: Vec<Laned> = []
     if f.holds is .Flag { for key in ["true", "false"] { out.push(Laned { key: key.clone() }) } }
     for one in f.choices ?? [] { if one.retired != .Some(true) { out.push(Laned { key: std.json.encode(one.value) }) } }
     for g in s.groups { if !out.any({ one => one.key == g.key }) { out.push(Laned { key: g.key.clone() }) } }
+    if !shown.is_empty() { out = [Laned { key: key.clone() } for key in shown if out.any({ one => one.key == key })] }
     for n in 0..out.len() {
         let one = out[n].clone()
         one.shut = !lets(tests, f.name, one.key, d.member)
@@ -184,7 +190,7 @@ fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, 
     let out: Vec<part.Item> = [one.clone() for one in all if one.quick]
     // Where the lanes are the stages this is how one is changed, by the key that does it everywhere.
     let is_stage = by.name == "stage"
-    out.push(part.Item { words: t"Move to", says: .Some(t"Puts it in another lane. Alt and an arrow does the same."), act: web.nothing(), sign: .Board, key: if is_stage { "S" } else { "M" }, more: hint.clone(), body: .Lines, lines })
+    out.push(part.Item { words: t"Move to", says: .Some(t"Puts it in another lane. Alt and an arrow does the same."), act: web.nothing(), sign: .Board, key: if is_stage { "S" } else { "B" }, more: hint.clone(), body: .Lines, lines })
     for one in all { if !one.quick && !(is_stage && one.key == "S") { out.push(one.clone()) } }
     out
 }

@@ -182,11 +182,12 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     if alone { opened(mut v, s, at, lay, k); return }
     let tab = s.tab(at, lay)
     // What the rows stand under is not said once more in each of them, unless somebody has asked for that column.
-    let by = if at.columns.is_empty() { grouped_by(at, tab) } else { "" }
+    let by = if at.columns.is_empty() && stretch(at, tab, k).is_empty() { grouped_by(at, tab) } else { "" }
     let columns = columns_drawn([one.clone() for one in columns_of(at, tab, lay, .Some(k.clone())) if one != by], lay, k)
     let fields = k.fields.clone()
     let (before, after) = around(s, at, lay)
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
+    if has_owners(v, lay, k) { keys.push(.Keys("m", mine(is_mine(v, at, tab)))) }
     if !lay.own { keys.append_move(keys_between(before, after)) }
     part.beside(mut v, keys) { v =>
         v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }]) { v =>
@@ -262,7 +263,7 @@ fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads
 }
 
 fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) -> Vec<part.Group> {
-    let by = grouped_by(at, tab)
+    let (by, per) = (grouped_by(at, tab), stretch(at, tab, k))
     let out: Vec<part.Group> = []
     for g in s.groups {
         if by.is_empty() { for h in lay.heads { if h.key == g.key {
@@ -274,12 +275,21 @@ fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) ->
             }
             out.push(part.Group { at: g.at, words: h.words.clone(), count: g.count, why: h.why.clone(), does })
         } } } else { for f in k.fields { if f.name == by {
-            let name = part.said(v.tongue, f, g.key)
+            let name = if per.is_empty() { part.said(v.tongue, f, g.key) } else { stretch_said(v.tongue, g.key, per) }
             out.push(part.Group { at: g.at, words: if name.is_empty() { t"None" } else { t"$name" }, count: g.count })
         } } }
     }
     out
 }
+
+/// What the stretch that begins on this day is called.
+fn stretch_said(tongue: web.Tongue, first: str, per: str) -> str {
+    let on = web.day(first) ?? return ""
+    let (year, n, day) = ("${on.year}", (on.month.to_u64() - 1) / 3 + 1, tongue.day(on))
+    match per { "month" => tongue.month(on), "quarter" => tongue.says(t"Q$n $year"), "year" => year, "week" => tongue.says(t"Week from $day"), _ => day }
+}
+/// Whether there is anybody whose the rows are, and whoever sits here is one of those.
+fn has_owners(v: web.View, lay: Lay, k: scope.Kind) -> bool { !lay.own && named_in(k.fields, "owner").is_some() && v.me.member.is_some() }
 
 /// What the head has room for: how many of the lists, whose they are, the words on the button that makes a new one, all three ways to shape the list, and the filter as a field.
 struct Room { lists: u64, owners: u64, has_words: bool, has_shapes: bool, has_filter: bool, has_field: bool }
@@ -314,7 +324,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
     v.el("header", part.TOP, [.List("views")]) { v =>
         let all: Vec<part.Tab> = [part.Tab { words: one.words.clone(), to: lay.to(ListAt { kind: at.kind.clone(), view: one.key.clone(), open: if one.kind == tab.kind { at.open.clone() } else { "" }, looks: if lay.tabs.any({ own => own.key == one.key }) { at.looks.clone() } else { "" } }), on: one.key == tab.key, count: if one.key == tab.key { .Some(lay.count ?? s.order.len()) } else { .None }, key: if one.saved { one.key.clone() } else { "" } } for one in s.tabs(lay)]
         // On a phone, where the faces have no room, one's own are a list, so that they are a press away.
-        if v.narrow && !lay.own && lay.elsewhere.is_none() && named_in(k.fields, "owner").is_some() && v.me.member.is_some() {
+        if v.narrow && lay.elsewhere.is_none() && has_owners(v, lay, k) {
             let (key, only) = (if lay.mine.is_empty() { s.tabs(lay)[0].key.clone() } else { lay.mine.clone() }, kept_as([scope.Where { field: .Some("owner"), equals: .Some(.Str { value: "me" }) }]))
             let on = tab.key == key && at.only == only
             let mine_ = part.Tab { words: t"Mine", to: lay.to(ListAt { kind: at.kind.clone(), view: key, only }), on, count: if on { .Some(s.order.len()) } else { .None } }
@@ -359,7 +369,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         // Where it can be a board, that is a press away, and so is the list from there.
         let board = as_board(at, tab, .Some(k.clone())).is_some()
         let shapes: Vec<part.Item> = if lanes_by(at, tab, k).is_none() { [] } else { [part.Item { words: t"Board", act: web.go(lay.to(ListAt { looks: if !board { "board" } else if tab.looks == "board" { "table" } else { "" }, sort: "", ..at.clone() })), sign: .Board, on: board }] }
-        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(at, lay, k, names) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(at, lay, tab, k) } else { [] } }])
+        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(at, lay, k, names) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(s, at, lay, tab, k) } else { [] } }])
         // Those among the settings are short, and want none of it.
         // It stands there from the first drawing, so that nothing moves when the rows come.
         let files: Vec<part.Item> = []
@@ -399,7 +409,7 @@ fn owners(mut v: web.View, s: List, at: ListAt, tab: Tab, many: u64) {
         let who = s.owners[i].clone()
         if v.me.member == .Some(who.id) {
             let on = is_mine(v, at, tab)
-            v.el("button", OWNER, [.Key("mine"), .Is("mine"), .Attr("type", "button"), .IsIf("on", on), .Aria("pressed", "$on"), .Attr("title", web.or_empty(who.name)), .Press(mine(on))]) { v => { part.face(mut v, "member", who); v.say(t"Mine") } }
+            v.el("button", OWNER, [.Key("mine"), .Is("mine"), .Attr("type", "button"), .IsIf("on", on), .Aria("pressed", "$on"), .Attr("title", "${v.tongue.says(t"Only mine, or all again")} (M)"), .Press(mine(on))]) { v => { part.face(mut v, "member", who); v.say(t"Mine") } }
             continue
         }
         let on = tests_in(at, tab).any({ one => editable_on(one, "owner") && one.equals is .Some(it) && std.json.encode(it).contains("${who.id}") })
@@ -433,10 +443,37 @@ fn columns_offered(at: ListAt, lay: Lay, k: scope.Kind, names: Vec<str>) -> Vec<
     }
     out
 }
-/// What it can be grouped by: whatever has few enough values to be headings.
-fn groups_offered(at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) -> Vec<part.Item> {
-    let out: Vec<part.Item> = []
-    for f in k.fields { if f.holds is .Choice | .Flag || f.holds is .Link && !f.common { let on = grouped_by(at, tab) == f.name; out.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.go(lay.to(ListAt { by: if !on { f.name.clone() } else if tab.by.is_empty() { "" } else { "none" }, ..at.clone() })), on, marks: .Any }) } }
+/// What it can be grouped by: whatever has few enough values to be headings, and days by their month. Below it which of them show, where these are known beforehand.
+fn groups_offered(s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) -> Vec<part.Item> {
+    let (out, now, whole): (Vec<part.Item>, str, str) = ([], grouped_by(at, tab), whole_by(at, tab))
+    for f in k.fields {
+        let is_time = f.holds is .Date | .Time
+        if !(is_time || f.holds is .Choice | .Flag || f.holds is .Link && !f.common) { continue }
+        let (name, by) = (web.Words { key: f.words.clone() }, if is_time { "${f.name}:month" } else { f.name.clone() })
+        let on = if is_time { whole == by } else { now == f.name }
+        out.push(part.Item { words: if is_time { t"$name, by month" } else { name.clone() }, act: web.go(lay.to(ListAt { by: if !on { by.clone() } else if tab.by.is_empty() { "" } else { "none" }, ..at.clone() })), on, marks: .Any })
+    }
+    let board = as_board(at, tab, .Some(k.clone()))
+    let of: Option<scope.Field> = if board is .Some(it) { .Some(it.clone()) } else { named_in(k.fields, now) }
+    let f = of ?? return out
+    let every: Vec<str> = if f.holds is .Flag { ["true", "false"] } else { [one.value.clone() for one in f.choices ?? [] if one.retired != .Some(true)] }
+    if every.is_empty() || !(f.holds is .Choice | .Flag) { return out }
+    // What has nothing there is one of them, and is offered where there is any or it is hidden.
+    let shown: Vec<str> = if f.name == now { [if one.starts_with("\"") { web.or_empty((try std.json.decode<str>(one)).ok()) } else { one.clone() } for one in those_shown(at, tab, k)] } else { [] }
+    every.push("null")
+    let seen = if shown.is_empty() { every.clone() } else { shown.clone() }
+    for i in 0..every.len() {
+        let key = every[i].clone()
+        let on = seen.contains(key)
+        if key == "null" && on && !s.groups.any({ g => g.key == "null" }) { continue }
+        let next: Vec<str> = [one.clone() for one in seen if one != key]
+        if !on { next.push(key.clone()) }
+        let name = part.said(web.Tongue {}, f, if f.holds is .Flag || key == "null" { key.clone() } else { std.json.encode(key) })
+        let by = if every.all({ one => next.contains(one) }) || next.is_empty() { f.name.clone() } else { "${f.name}:${std.text.join(next, ",")}" }
+        // What the list is by itself needs no word in the address.
+        let said: str = if by == tab.by || tab.by.is_empty() && board is .Some(_) && by == f.name { "" } else { by }
+        out.push(part.Item { words: if name.is_empty() { t"None" } else { web.Words { key: name.clone() } }, act: web.go(lay.to(ListAt { by: said, ..at.clone() })), on, marks: .Any, apart: i == 0 })
+    }
     out
 }
 /// What a list can be filtered by. Each opens what it can be.
