@@ -1516,6 +1516,28 @@ const rooms = async () => {
   }))
 }
 
+/** What somebody does with an iPhone and an iPad, whose keyboard lies over the page and tells only `visualViewport` of it. */
+const apple = async () => {
+  for (const width of [390, 950]) {
+    const page = await opens('/customers?view=all', { width, touch: engine !== 'firefox', apple: true }), device = width < 500 ? 'an iPhone' : 'an iPad', press = (one: Locator) => engine === 'firefox' ? one.click() : one.tap()
+    const keyboard = (high: number) => page.evaluate((high) => { (globalThis as any).keyboard(high); return new Promise((done) => setTimeout(done, 150)) }, high), high = page.viewportSize()!.height
+    const above = async (one: Locator, over: number) => { const box = await one.boundingBox(); return !!box && box.y >= 0 && box.y + box.height <= high - over + 1 }
+    await tells(page, device, async () => {
+      is(`${device} does not make the page larger at a field`, await page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name=viewport]')!.content.includes('maximum-scale=1')))
+      is(`and marks no words of a row that is held, on ${device}`, await page.locator('[role=row] a').first().evaluate((one) => (getComputedStyle(one) as any).webkitUserSelect === 'none'))
+      await press(page.locator('[role=row] a').nth(2)); const note = page.getByRole('textbox', { name: 'Write a note' }), save = page.getByRole('button', { name: 'Save', exact: true }), line = `Trial of ${device} ${Date.now() % 100_000}`
+      await press(note); await keyboard(336); await page.keyboard.type(line); await save.waitFor()
+      is(`what is written on ${device} stands above the keyboard`, await above(note.getByText(line), 336)); is(`and so does Save, on ${device}`, await above(save, 336))
+      is(`the page of ${device} itself has not moved`, await page.evaluate(() => scrollY === 0 && document.documentElement.scrollHeight <= innerHeight))
+      await press(save); await page.locator('article', { hasText: line }).waitFor(); await page.evaluate(() => (document.activeElement as HTMLElement).blur()); await keyboard(0)
+      is(`and the page of ${device} is whole when the keyboard goes`, await page.evaluate(() => Math.abs(document.querySelector('main')!.parentElement!.getBoundingClientRect().height - innerHeight) < 2))
+      if (width > 500) return
+      await page.goto(`${at}/task?view=all`); await page.waitForSelector('[role=row][tabindex]'); await press(page.getByRole('button', { name: 'How it is shown' })); await press(page.getByRole('menuitem', { name: 'Keep this list' }))
+      const name = page.getByRole('textbox', { name: 'Keep this list' }); await press(name); await keyboard(336); is('what comes from below stands on the keyboard and not under it', await above(name, 336) && await above(page.locator('[data-sheet]'), 336))
+    })
+    await close(page.context())
+  }
+}
 const covered = async () => {
   const page = await opens('/deal?view=all', { width: 390 })
   const mark = crypto.randomUUID().slice(0, 8)
@@ -2388,6 +2410,7 @@ const named = Object.entries({
   board,
   days,
   narrow, covered,
+  apple,
   rollout,
   roles,
   makes,

@@ -169,14 +169,38 @@ const away = (node: Node) => {
 }
 const forget = (node: Node) => { if (node instanceof HTMLElement && node.popover) grows.unobserve(node); nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
 
+// An iPhone and an iPad, which says that it is a Mac.
+const apple = /iP(hone|ad)/.test(navigator.userAgent) || navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1, port = window.visualViewport
+// An iPhone makes the whole page larger when somebody comes to a field with letters below 16 px, and leaves it so. This keeps it from that, and two fingers still do it there. In other browsers they would not.
+if (apple) document.querySelector<HTMLMetaElement>('meta[name=viewport]')!.content += ',maximum-scale=1'
+const keyboard = () => apple && !!port && port.scale <= 1.01 && !!document.activeElement?.matches(writable)
+/** How much of the window one sees. The keyboard of an iPhone lies over the page, where others make the window lower. */
+const high = () => keyboard() ? Math.round(port!.height) : innerHeight
+let settling: ReturnType<typeof setTimeout> | undefined
+/** The page ends where the keyboard begins, so that what stands at its foot can be pressed. The browser has moved the page up under it by then, and it is moved back. */
+const settles = () => {
+  clearTimeout(settling)
+  settling = setTimeout(() => {
+    const its = document.documentElement.style, now = keyboard() ? `${high()}px` : ''
+    if (port!.scale <= 1.01) scrollTo(0, 0)
+    if (its.getPropertyValue('--high') === now) return
+    if (now) its.setProperty('--high', now); else its.removeProperty('--high')
+    dispatchEvent(new Event('resize'))
+    if (now) document.activeElement!.scrollIntoView({ block: 'nearest' })
+  }, 50)
+}
+if (apple && port) {
+  for (const one of ['resize', 'scroll']) port.addEventListener(one, settles)
+  for (const one of ['focusin', 'focusout']) addEventListener(one, settles)
+}
 /** What comes into one that is open may make it larger than the room that it was given. */
 const grows = new ResizeObserver((all) => { for (const { target } of all) {
   const it = target as HTMLElement, { height, right, bottom } = it.getBoundingClientRect()
   // From the edge it has all of the window to be as wide as it wants.
   if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
   // One that stands over what opened it grows upwards, so that it never comes to lie on that.
-  if (it.dataset.over) it.style.top = `${Math.max(4, Math.min(Number(it.dataset.over), innerHeight - 4) - height)}px`
-  else if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
+  if (it.dataset.over) it.style.top = `${Math.max(4, Math.min(Number(it.dataset.over), high() - 4) - height)}px`
+  else if (bottom > high() - 4) it.style.top = `${Math.max(4, high() - height - 4)}px`
 } })
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
@@ -187,12 +211,12 @@ const shows = (it: HTMLElement) => {
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
   const { width, height } = it.getBoundingClientRect()
   // One of the rail's stands beside it, wherever the pointer was a moment ago. From the lower half it goes upwards, since more may come into it.
-  if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > innerHeight / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
-  const under = by.bottom + 4 + height <= innerHeight || by.top < height
+  if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > high() / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
+  const under = by.bottom + 4 + height <= high() || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   // Held from the top either way, since the window becomes lower when the keyboard of a phone comes up.
   it.dataset.over = under ? '' : `${by.top - 4}`
-  it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
+  it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, high() - height - 4) : by.top - height - 4)}px`
   grows.observe(it)
 }
 
@@ -734,9 +758,9 @@ export const ahead = (revision: string): number | undefined => window.requestIdl
 }, { timeout: 5_000 })
 /** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
-const size = () => `${wide()} ${Math.floor(innerHeight / 50)}`
+const size = () => `${wide()} ${Math.floor(high() / 50)}`
 let was_size = size()
-addEventListener('resize', () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: innerHeight }) } })
+addEventListener('resize', () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high() }) } })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
