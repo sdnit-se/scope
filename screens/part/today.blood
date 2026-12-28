@@ -94,9 +94,19 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
 const RING_SPACE: web.Look = web.look("today-ring-space", [.Keep, .Row(.None), .Centered])
 const COMPLETE: web.Look = web.look("today-ring", [.Square(.Sign), .Round(.Full), .Edge(.All, .EdgeSeen), .Hand, .Catch, .Row(.None), .Centered,
     .Hover([.Ink(.ActInk), .Edge(.All, .ActInk)]), .Focus([.Ink(.ActInk)]), .Pressed([.Back(.Act), .Ink(.OnAct)])])
+priv fn task_letter(c: u8) -> bool { std.text.is_ascii_alnum(c) || c >= 128 }
 pub fn task_mentions(title: str, about: str) -> bool {
-    let name = about.strip_suffix(" AB") ?? about.clone()
-    name.is_empty() || title.lower().contains(name.lower())
+    if about.is_empty() { return true }
+    let name = (about.strip_suffix(" AB") ?? about.clone()).lower()
+    if name.is_empty() { return true }
+    let text = title.lower()
+    let from: u64 = 0
+    while from < text.len() {
+        let start = (try text.find_from(name, from)).ok() ?? return false
+        from = start + name.len()
+        if (start == 0 || !task_letter(text.byte(start - 1))) && (from == text.len() || !task_letter(text.byte(from))) { return true }
+    }
+    false
 }
 pub fn task_label(title: str, about: str) -> str {
     if task_mentions(title, about) { title.clone() } else { "$about · $title" }
