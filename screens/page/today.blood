@@ -233,15 +233,17 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                         for n in 0..threads.len() {
                             if threads.row(n).owner is .Some(owner) { owners.insert(threads.key(n), owner.clone()) }
                         }
+                        let all_mine = rows.all({ i => i.kind != "thread" || mine is .Some(me) && owners.get_view("${i.id}") is .Some(who) && who.id == me.id })
                         v.el("div", WAITING, list) { v =>
                             for i in rows {
-                                let owner: Option<web.Link> = if i.kind == "thread" { if owners.get_view("${i.id}") is .Some(who) { .Some(who.to_owned()) } else { .None } } else { mine.clone() }
+                                let owner: Option<web.Link> = if i.kind == "thread" { if owners.get_view("${i.id}") is .Some(who) { .Some(who.to_owned()) } else { .None } } else if i.kind is "task" | "deal" | "application" { mine.clone() } else { .None }
+                                let whose: part.Whose = if all_mine { .Mine } else if owner is .Some(who) { .Theirs(who) } else if i.kind == "thread" { .Nobody } else { .Mine }
                                 if i.kind == "contact" && here.is_none() && !overview && !outside {
                                     v.el("div", TODAY_CONTACT, [.Key(i.what.clone())]) { v =>
-                                        v.el("div", part.GAP, []) { v => part.waiting_row(mut v, i, false, open_waiting(i), owner) }
+                                        v.el("div", part.GAP, []) { v => part.waiting_row(mut v, i, false, open_waiting(i), whose) }
                                         v.el("div", ACTIONS, []) { v => contact_choices(mut v, i) }
                                     }
-                                } else { part.waiting_row(mut v, i, i.what == at.open, open_waiting(i), owner) }
+                                } else { part.waiting_row(mut v, i, i.what == at.open, open_waiting(i), whose) }
                             }
                             if !reviewing && !old.is_empty() {
                                 part.older_row(mut v, old.len(), overview, web.say(TodaySaid.Open("older")))
@@ -250,7 +252,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     }
                 }
             }
-            if overview { s.older.show(mut v, old, mine, preview, { move pile, move what => web.say(TodaySaid.Review(pile)).and(web.say(TodaySaid.Open(what))) }) }
+            if overview { s.older.show(mut v, old, preview, { move pile, move what => web.say(TodaySaid.Review(pile)).and(web.say(TodaySaid.Open(what))) }) }
             else if here is .Some(n) {
                 read_waiting(mut v, s, at, rows, n)
             } else if outside && s.team.thread(at) is .Some(id) {
