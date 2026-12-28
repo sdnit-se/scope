@@ -1,0 +1,93 @@
+namespace scope
+
+priv fn proposed(by: Actor) -> Vec<scope.inbox.Item> needs { Db, Vault, Outside } fails { Refusal } {
+    let box: scope.inbox.Contents = decoded(std.json.encode(tried(by, "inbox", scope.inbox.Inbox { contacts: .Some(true) })?))?
+    box.items.filter { one => one.kind == "contact" }
+}
+
+test "only the account owner can add a writer, and a refusal is remembered across a change of owner" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (by, other, company) = (hired("First", ["seller"])?, hired("Second", ["seller"])?, new_id())
+            let _ = shared_mailbox()?
+            wrote(by, [Change.make("company", company, [to("name", "Oak"), to("domain", "oak.test")])])?
+            let _ = arrives(plain_mail("Mira Lake <mira@oak.test>", "first@oak.test", "", "Hello"))?
+            assert proposed(by)?.is_empty()
+            let _ = arrives(plain_mail("Mira Lake <mira@oak.test>", "second@oak.test", "", "Again", 1))?
+            let here = proposed(by)?
+            assert here.len() == 1 && here[0].title == "Mira Lake" && here[0].about == "Oak"
+            assert here[0].email == .Some("mira@oak.test") && here[0].company == .Some(company)
+            assert proposed(other)?.is_empty() && count(sql"SELECT 1 FROM person")? == "0"
+            let no = scope.inbox.AnswerContact { proposal: here[0].id, add: false }
+            assert refusal(other, "person.answer", no).contains("no longer proposed")
+            let _ = tried(by, "person.answer", no)?
+            wrote(by, [Change.to("company", company, [to("owner", other.member)])])?
+            let _ = arrives(plain_mail("Mira Lake <mira@oak.test>", "third@oak.test", "", "Hello", 2))?
+            assert proposed(other)?.is_empty()
+            for who in ["info", "no-reply", "known", "fresh"] {
+                for n in 1..3 { let _ = arrives(plain_mail("New Writer <$who@oak.test>", "$who$n@oak.test", "", "Hello"))? }
+            }
+            wrote(by, [Change.make("person", new_id(), [to("given", "Old"), to("more_emails", worded_list("known@oak.test"))])])?
+            let left = proposed(other)?
+            assert left.len() == 1 && left[0].email == .Some("fresh@oak.test")
+            let add = scope.inbox.AnswerContact { proposal: left[0].id, add: true }
+            let _ = tried(other, "person.answer", add)?
+            assert count(sql"SELECT 1 FROM person WHERE given = 'New' AND family = 'Writer' AND email = 'fresh@oak.test' AND company = $company")? == "1"
+            assert proposed(other)?.is_empty() && refusal(other, "person.answer", add).contains("no longer proposed")
+        }
+    }
+}
+
+test "one reply on a customer's mail is enough, and a private address never is" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (by, company, mail) = (hired("Seller", ["seller"])?, new_id(), new_id())
+            wrote(by, [
+                Change.make("company", company, [to("name", "Oak"), to("domain", "oak.test")]),
+                Change.make("company", new_id(), [to("name", "Other"), to("domain", "gmail.com")]),
+            ])?
+            let _ = as_scope([
+                Change.make("note", mail, [to("heading", "Question"), to("direction", "sent"), to("thread_id", "abc"), to("mailed_at", hours(-2))]),
+                Change.make("about", new_id(), [to("item", mail), to("target", company)]),
+            ])?
+            for email in ["mira@oak.test", "somebody@gmail.com"] {
+                let body = "**From:** ${scope.mail.plain("Mira Lake <$email>")}\nHello"
+                let _ = as_scope([Change.make("note", new_id(), [
+                    to("body", body), to("sender", email), to("direction", "received"), to("thread_id", "abc"), to("mailed_at", hours(-1)),
+                ])])?
+            }
+            let here = proposed(by)?
+            assert here.len() == 1 && here[0].title == "Mira Lake" && here[0].email == .Some("mira@oak.test")
+            let _ = as_scope([Change { kind: "note", id: .Some(mail), trash: .Some(true) }])?
+            assert proposed(by)?.is_empty()
+        }
+    }
+}
+
+test "two customers with the same domain need the conversation to say which one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (by, other) = (hired("First", ["seller"])?, hired("Second", ["seller"])?)
+            let (one, two, mail, answer) = (new_id(), new_id(), new_id(), new_id())
+            wrote(by, [
+                Change.make("company", one, [to("name", "East"), to("domain", "oak.test")]),
+                Change.make("company", two, [to("name", "West"), to("domain", "other.test"), to("owner", other.member)]),
+            ])?
+            // A previous import kept the web prefix. New domains shed it before the uniqueness check.
+            let _ = Db.ask(sql"UPDATE company_all SET domain = 'www.oak.test' WHERE id = $two")?
+            let _ = shared_mailbox()?
+            for n in 1..3 { let _ = arrives(plain_mail("Mira Lake <mira@oak.test>", "mail$n@oak.test", "", "Again"))? }
+            assert proposed(by)?.is_empty() && proposed(other)?.is_empty()
+            let _ = as_scope([
+                Change.make("note", mail, [to("heading", "Question"), to("direction", "sent"), to("thread_id", "question"), to("mailed_at", hours(-2))]),
+                Change.make("about", new_id(), [to("item", mail), to("target", two)]),
+                Change.make("note", answer, [to("heading", "Answer"), to("direction", "received"), to("thread_id", "question"), to("mailed_at", hours(-1)), to("sender", "mira@oak.test")]),
+            ])?
+            let offered = proposed(other)?
+            assert proposed(by)?.is_empty() && offered.len() == 1 && offered[0].company == .Some(two)
+            wrote(by, [Change.to("company", two, [to("owner", by.member)])])?
+            let old = scope.inbox.AnswerContact { proposal: offered[0].id, add: true }
+            assert refusal(other, "person.answer", old).contains("no longer proposed") && proposed(by)?.len() == 1
+        }
+    }
+}

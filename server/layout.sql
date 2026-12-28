@@ -154,7 +154,8 @@ CREATE TABLE "address_all" (
   "stopped_at" TEXT,   -- Nothing is sent there since
   "stopped_why" TEXT,   -- Why nothing is sent there
   "blocked" INTEGER CHECK ("blocked" IN (0, 1)),   -- A colleague has stopped mailings
-  "asked_at" TEXT   -- Asked about personal mail, without an answer
+  "asked_at" TEXT,   -- Asked about personal mail, without an answer
+  "not_suggested" INTEGER CHECK ("not_suggested" IN (0, 1))   -- Declined as a contact
 ) STRICT;
 CREATE VIEW "address" AS SELECT * FROM "address_all" WHERE NOT trashed;
 CREATE UNIQUE INDEX "address.key: Hash of the address is the same as on another record." ON "address_all" (lower("key"));
@@ -772,6 +773,7 @@ CREATE TABLE "note_mail" (
 ) STRICT;
 CREATE UNIQUE INDEX "note.message_id: Email message ID is the same as on another record." ON "note_mail" (lower("message_id"));
 CREATE INDEX "note.same_mail" ON "note_mail" ("same_mail") WHERE same_mail IS NOT NULL;   -- identical personal mails
+CREATE INDEX "note.thread_id mailed_at" ON "note_mail" ("thread_id", "mailed_at") WHERE thread_id IS NOT NULL;   -- answers to a colleague’s mail
 CREATE INDEX "note.went" ON "note_mail" ("went") WHERE went IN ('sending', 'unsure');   -- the mails that nobody knows the end of
 
 -- Jobs
