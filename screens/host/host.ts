@@ -163,7 +163,10 @@ const shows = (it: HTMLElement) => {
 // ── What it is asked to do ──
 
 /** Light, dark, or as the computer has it. */
-const lights = () => { const is = JSON.parse(localStorage.getItem(kept + 'look') ?? '""') as string; if (is) document.documentElement.dataset.theme = is; else delete document.documentElement.dataset.theme }
+const lights = () => {
+  const size = (JSON.parse(localStorage.getItem(kept + 'likes') ?? '{}') as { size?: string }).size
+  if (size) document.documentElement.dataset.size = size; else delete document.documentElement.dataset.size
+  const is = JSON.parse(localStorage.getItem(kept + 'look') ?? '""') as string; if (is) document.documentElement.dataset.theme = is; else delete document.documentElement.dataset.theme }
 lights()
 
 const asks = (body: string) => fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: document.visibilityState === 'hidden' && body.length < 30_000 })
@@ -238,7 +241,7 @@ const errand = (one: Errand) => {
     const receipt = 'checking.' + one.name
     if (one.checking) sessionStorage.setItem(receipt, one.checking)
     else sessionStorage.removeItem(receipt)
-    if (one.name === 'look') lights()
+    if (one.name === 'look' || one.name === 'likes') lights()
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
   else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
@@ -454,7 +457,7 @@ addEventListener('resize', () => { for (const node of nodes.values()) if (hears.
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
 addEventListener('popstate', () => { if (document.activeElement?.matches(writable)) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
 // Another tab of this browser has kept something else.
-addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') lights()
+addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' || key === kept + 'likes') lights()
   if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 addEventListener('pagehide', () => tell({ what: 'gone' }))
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))

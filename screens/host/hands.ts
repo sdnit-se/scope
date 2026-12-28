@@ -9,11 +9,13 @@ const MOVED = 4, LIFTED = 350
 const named = (node: HTMLElement, what: 'drag' | 'widen') => { const [name = '', ...key] = (node.dataset[what] ?? '').split(' '); return { name, key: key.join(' '), list: node.closest<HTMLElement>(`[data-list="${CSS.escape(name)}"]`)! } }
 /** As wide as it is now, which may be more than was asked for, when it takes what the others leave. */
 const wide = (edge: HTMLElement) => Math.round(edge.closest('[data-rides]')!.getBoundingClientRect().width)
+/** What is open beside a list, whose left edge this is. */
+const beside = (edge: HTMLElement) => edge.dataset.widen === 'panel open' ? edge.closest('div:has(+[data-panel])')!.nextElementSibling as HTMLElement : undefined
 const within = (edge: HTMLElement, px: number) => `${Math.min(Number(edge.getAttribute('aria-valuemax')), Math.max(Number(edge.getAttribute('aria-valuemin')), Math.round(px)))}`
 const riders = (list: HTMLElement, name: string, key: string) => list.querySelectorAll<HTMLElement>(`[data-rides="${CSS.escape(`${name} ${key}`)}"]`)
 
 export const hands = (root: HTMLElement, number: (node: Node) => number, tell: Tell) => {
-  let held: Held | undefined, widens: { node: HTMLElement; step?: number; tracks: string[]; at: number; list: HTMLElement; name: string; x: number; from: number; now: number } | undefined
+  let held: Held | undefined, widens: { node: HTMLElement; step?: number; panel?: boolean; tracks: string[]; at: number; list: HTMLElement; name: string; x: number; from: number; now: number } | undefined
   let down: { node: HTMLElement; x: number; y: number; touch: boolean; timer?: ReturnType<typeof setTimeout> } | undefined, dropped = 0
   // How wide the columns are while one of them is made wider.
   const sheet = document.head.appendChild(document.createElement('style'))
@@ -71,7 +73,13 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (event.button || held || widens) return
     const target = event.target as Element, edge = target.closest<HTMLElement>('[data-widen]')
     if (edge) {
-      const { name, list } = named(edge, 'widen'), grid = gridWidth(edge, name)
+      const { name, list } = named(edge, 'widen'), panel = beside(edge)
+      if (panel) {
+        const from = Math.round(panel.getBoundingClientRect().width)
+        widens = { node: edge, panel: true, list: panel, name, tracks: [], at: 0, x: event.clientX, from, now: from }
+        return
+      }
+      const grid = gridWidth(edge, name)
       if (grid) {
         widens = { node: edge, list, name, tracks: [], at: 0, x: event.clientX, ...grid, now: grid.from }
         return
@@ -87,7 +95,10 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (down.touch) down.timer = setTimeout(() => { if (down) { lifts(down.node, down.x, down.y); navigator.vibrate?.(10) } }, LIFTED)
   })
   addEventListener('pointermove', (event) => {
-    if (widens) {
+    if (widens?.panel) {
+      widens.now = Number(within(widens.node, widens.from + widens.x - event.clientX))
+      sheet.textContent = `[data-panel]{width:${widens.now}px!important}`
+    } else if (widens) {
       widens.now = Number(within(widens.node, widens.from + (event.clientX - widens.x) / (widens.step ?? 1)))
       if (widens.step) {
         sheet.textContent = `[data-rides="${CSS.escape(widens.node.dataset.widen!)}"]{grid-column-end:span ${widens.now}!important}`
@@ -116,6 +127,7 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
   // Pressing twice on an edge makes the column as wide as what it holds.
   root.addEventListener('dblclick', (event) => {
     const edge = (event.target as Element).closest<HTMLElement>('[data-widen]')
+    if (edge && beside(edge)) { tell({ what: 'widened', node: number(edge), text: '0' }); return }
     if (!edge || gridWidth(edge, named(edge, 'widen').name)) return
     const { name, key, list } = named(edge, 'widen'), all = [...riders(list, name, key)]
     // For a moment each is as wide as what it holds.
@@ -129,7 +141,9 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (event.key === 'Escape' && (held || widens)) { ends(false); event.stopImmediatePropagation(); return }
     const way = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0, target = event.target as HTMLElement
     if (!way) return
-    if (target.dataset.widen !== undefined) {
+    if (beside(target)) {
+      tell({ what: 'widened', node: number(target), text: within(target, beside(target)!.getBoundingClientRect().width - way * (event.shiftKey ? 64 : 16)) })
+    } else if (target.dataset.widen !== undefined) {
       const grid = gridWidth(target, named(target, 'widen').name)
       tell({ what: 'widened', node: number(target), text: within(target, grid ? grid.from + way : wide(target) + way * (event.shiftKey ? 64 : 16)) })
     } else if (event.altKey && target.dataset.drag !== undefined) {
