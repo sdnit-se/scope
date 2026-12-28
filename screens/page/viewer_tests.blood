@@ -7,7 +7,7 @@ fn files_trial(address: str) -> web.Trial {
     }
     let kind = a_kind("file", "Files", "File", [field("name", "Name", "text"), field("type", "Type", "text")])
     let all = "[{\"id\":\"$A\",\"name\":\"A.png\",\"type\":\"image/png\"},{\"id\":\"$B\",\"name\":\"B.csv\",\"type\":\"text/csv\"}]"
-    web.trial(site, address, [("file", all)], kinds: "[$kind]", says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[\"file\"]}")])
+    web.trial(site, address, [("file", all.clone()), ("file trashed", all)], kinds: "[$kind]", says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[\"file\"]}")])
 }
 
 test "one entry in history for all files over a list, Escape and Back return to the same list" {
@@ -116,4 +116,19 @@ test "a PDF can always open separately and only uses a frame where the browser c
             if wide == 390 || !pdf { assert p.shows("Open in a tab") }
         }
     }
+}
+
+test "the trash stays under a file, also on a direct link, and Restore takes the file back" {
+    let p = files_trial("/files/$A?full=yes&trashed=yes")
+    assert p.shows("This lies in the trash.") && p.has_attr("src", "/file/$A")
+    assert p.sent.any({ q => q.contains("\"trashed\":true") && q.contains("$A") })
+    p.hits("Escape")
+    assert p.address() == "/files?trashed=yes"
+    p.happens(web.Happened { what: "go", text: "/files/$A?view=all&trashed=yes" })
+    p.settles()
+    assert p.address() == "/files/$A?full=yes&trashed=yes" && p.shows("Restore")
+    press_last(mut p, "Restore")
+    p.settles()
+    assert p.sent.any({ q => q.contains("\"kind\":\"file\",\"id\":\"$A\",\"make\":false,\"trash\":false") })
+    assert p.address() == "/files?trashed=yes" && !p.shows("This lies in the trash.")
 }

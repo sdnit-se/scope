@@ -4,16 +4,16 @@ namespace page
 
 @derive(std.Json)
 struct FileView {
-    id: str = "", info: web.Asked<Filed> = web.Asked.none(),
+    id: str = "", trashed: bool = false, info: web.Asked<Filed> = web.Asked.none(),
     reading: bool = false, asked: bool = false, failed: bool = false, large: bool = false, unavailable: bool = false,
     partial: bool = false,
     sheets: Vec<part.Sheet> = [], widths: Vec<Vec<u64>> = [], passages: Vec<part.Passage> = [],
 }
 
-fn FileView.asks(mut s: FileView, id: str, mut d: web.Data) {
-    if id != s.id { s = FileView { id: id.clone() } }
+fn FileView.asks(mut s: FileView, id: str, trashed: bool, mut d: web.Data) {
+    if id != s.id || trashed != s.trashed { s = FileView { id: id.clone(), trashed } }
     let key = scope.Id.parse(id) ?? return
-    d.find(mut s.info, scope.Find { kind: "file", fits: .Some(web.is("id", key)) })
+    d.find(mut s.info, scope.Find { kind: "file", trashed, fits: .Some(web.is("id", key)) })
     let .Some(file) = s.info.by(key) else { return }
     let name = web.or_empty(file.name)
     let low = name.lower()
@@ -81,9 +81,10 @@ const FILE_WORD_TABLE: web.Look = web.look("file-word-table", [.Wide(.Whole), .E
 const FILE_WORD_CELL: web.Look = web.look("file-word-cell", [.Pad(.S3, .S4), .Edge(.Right, .Line), .Edge(.Bottom, .Line), .Is("head", [.Weight(.Strong)])])
 
 fn FileView.draws(s: FileView, under: str, mut v: web.View) {
+    let suffix = if s.trashed { "&trashed=yes" } else { "" }
     let i = v.gallery.find_index({ it => it == s.id })
-    let back = if i is .Some(at) && at > 0 { web.go(part.address_of("file", v.gallery[at - 1])) } else { web.nothing() }
-    let next = if i is .Some(at) && at + 1 < v.gallery.len() { web.go(part.address_of("file", v.gallery[at + 1])) } else { web.nothing() }
+    let back = if i is .Some(at) && at > 0 { web.go("${part.address_of("file", v.gallery[at - 1])}$suffix") } else { web.nothing() }
+    let next = if i is .Some(at) && at + 1 < v.gallery.len() { web.go("${part.address_of("file", v.gallery[at + 1])}$suffix") } else { web.nothing() }
     let close = web.go(under)
     let file = s.info.at(s.id)
     let name = if file is .Some(f) { web.or_empty(f.name) } else { v.tongue.says(t"File") }
@@ -94,7 +95,7 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
         v.el("div", FILE_WINDOW, []) { v =>
             v.el("div", FILE_TOP, [.Attr("data-swipe", "")]) { v =>
                 v.el("div", FILE_NAME, [.Attr("title", name.clone()), .Role("heading"), .Aria("level", "2")]) { v =>
-                    if file is .Some(f) && part.field_of(v, "file", "name").is_some() {
+                    if !s.trashed && file is .Some(f) && part.field_of(v, "file", "name").is_some() {
                         part.title(mut v, "file", "name", web.Record { id: s.id.clone(), raw: std.json.encode(f.to_owned()) }, true)
                     } else { v.text(name) }
                 }
@@ -113,6 +114,16 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
                     ])
                 }
                 part.button(mut v, t"Close", close, sign: .Close, alone: true, kind: .Bare)
+            }
+            if s.trashed && file.is_some() {
+                v.el("div", TRASHED, [.Role("status")]) { v =>
+                    part.sign(mut v, .Trash)
+                    v.el("span", part.STRONG, []) { v => v.say(t"This lies in the trash.") }
+                    if part.may(v, "file trash") {
+                        let restore = web.does(part.Do.Restore { kind: "file", ids: [s.id.clone()] })
+                        part.button(mut v, t"Restore", restore.and(close.clone()), sign: .Reply)
+                    }
+                }
             }
             if details.now && file is .Some(f) {
                 v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>

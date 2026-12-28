@@ -346,7 +346,7 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
     const keys = hears.get(node)?.get(what)
     if (keys && (key === undefined || keys.includes(key))) return node as HTMLElement
     // A key or a press in what lies on top does nothing in the list under it. Taking back does, wherever one is.
-    if (key && (node as Element).getAttribute?.('role') === 'dialog') return undefined
+    if (key && !key.startsWith('Mod+') && (node as Element).getAttribute?.('role') === 'dialog') return undefined
     if ((key ? !key.startsWith('Mod+') : presses.includes(what)) && (node as Element).hasAttribute?.('popover')) return undefined
   }
   return undefined
@@ -454,15 +454,16 @@ root.addEventListener('contextmenu', (event) => menu(event, event.clientX, event
 // An iPhone says nothing of a finger that is held still. The menu comes when it is lifted, since a browser shuts whatever has opened under a finger that is down.
 let holds: ReturnType<typeof setTimeout> | undefined, held: { x: number; y: number } | undefined
 // On a surface that asks for it, a horizontal swipe acts like an arrow key.
+const zoomed = () => (window.visualViewport?.scale ?? 1) > 1
 let swipe: Touch | undefined
 root.addEventListener('touchcancel', () => { swipe = undefined }, { passive: true })
 root.addEventListener('touchstart', (event) => {
-  swipe = event.touches.length === 1 && (event.target as Element).closest('[data-swipe]') ? event.touches[0] : undefined
+  swipe = !zoomed() && event.touches.length === 1 && (event.target as Element).closest('[data-swipe]') ? event.touches[0] : undefined
 }, { passive: true })
 root.addEventListener('touchend', (event) => {
   const start = swipe, end = event.changedTouches[0]
   swipe = undefined
-  if (!start || !end || start.identifier !== end.identifier) return
+  if (!start || !end || zoomed() || start.identifier !== end.identifier) return
   const dx = end.clientX - start.clientX, dy = end.clientY - start.clientY
   if (Math.abs(dx) > Math.max(60, Math.abs(dy) * 2)) hears_it(event, 'writing', {}, dx < 0 ? 'ArrowRight' : 'ArrowLeft')
 }, { passive: true })

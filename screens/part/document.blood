@@ -4,6 +4,15 @@ namespace part
 
 const PREVIEW_LIMITS: zip.Options = zip.Options { max_entries: 512, max_archive_bytes: 8_000_000, max_entry_bytes: 5_000_000, max_inflated_bytes: 12_000_000 }
 
+/// A preview has smaller bounds than an import. A sound document can exceed them.
+fn office_archive(bytes: [u8], limits: zip.Options, mut large: bool) -> Option<zip.Archive> {
+    let archive = zip.Archive.from_bytes_with(bytes, limits) catch { why => {
+        large = why is .TooManyEntries { .. } | .ArchiveTooLarge { .. } | .EntryTooLarge { .. } | .AggregateTooLarge { .. } | .InflatedTooLarge { .. }
+        return .None
+    } }
+    .Some(archive)
+}
+
 @derive(std.Json)
 pub struct Passage {
     pub text: str = "", pub heading: bool = false, pub point: bool = false,
@@ -55,7 +64,7 @@ pub fn document(bytes: [u8]) -> Option<Vec<Passage>> {
     document_preview(bytes, mut more)
 }
 pub fn document_preview(bytes: [u8], mut more: bool) -> Option<Vec<Passage>> {
-    let book = (try zip.Archive.from_bytes_with(bytes, PREVIEW_LIMITS)).ok() ?? return .None
+    let book = office_archive(bytes, PREVIEW_LIMITS, mut more) ?? return .None
     let paths = media_in(book)
     let main = (try book.bytes("word/document.xml", PREVIEW_LIMITS)).ok() ?? return .None
     let scan = xml.Scanner.new()
@@ -109,7 +118,7 @@ pub fn document_preview(bytes: [u8], mut more: bool) -> Option<Vec<Passage>> {
                 if pictures > 16 { more = true; continue }
                 let data = (try book.bytes(path, PREVIEW_LIMITS)).ok() ?? continue
                 size += data.len()
-                if size > 4_000_000 { more = true; continue }
+                if data.len() > 2_000_000 || size > 4_000_000 { more = true; continue }
                 let kind = raster(data)
                 if !kind.is_empty() { out.push(Passage { picture: "data:$kind;base64,${std.enc.base64_str(data, .Standard)}" }) }
             },

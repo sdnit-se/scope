@@ -45,6 +45,21 @@ try {
       await page.goto(at + '/customers/' + company + '?full=yes')
       const card = page.getByRole('link', { name: /Cargo\.csv/ }).first()
       await card.waitFor()
+      if (width === 1440) {
+        const search = page.getByRole('dialog', { name: 'Search' })
+        await page.keyboard.press('ControlOrMeta+k')
+        await search.getByRole('combobox').waitFor()
+        await page.keyboard.press('ControlOrMeta+k')
+        await search.waitFor({ state: 'hidden' })
+        await page.keyboard.press('?')
+        const close = page.getByRole('dialog', { name: 'Keys' }).getByRole('button', { name: 'Close' })
+        await close.waitFor()
+        assert(await close.evaluate(el => !el.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'z', ctrlKey: true, bubbles: true, cancelable: true,
+        }))))
+        await page.keyboard.press('Escape')
+        await close.waitFor({ state: 'hidden' })
+      }
       const before = page.url()
       await card.click()
       await dialog.getByText('Boat 0', { exact: true }).waitFor()
@@ -66,7 +81,7 @@ try {
         assert(await page.evaluate(() => document.activeElement === document.body))
         await page.keyboard.press(key)
       } else {
-        await dialog.locator('[data-swipe]').first().evaluate((el, forward) => {
+        const swipe = () => dialog.locator('[data-swipe]').first().evaluate((el, forward) => {
           for (const start of [true, false]) {
             const point = { identifier: 1, clientX: start === forward ? 260 : 100, clientY: 40 }
             const e = new Event(start ? 'touchstart' : 'touchend', { bubbles: true })
@@ -74,6 +89,12 @@ try {
             el.dispatchEvent(e)
           }
         }, direction === 'Next')
+        await page.evaluate(() => Object.defineProperty(visualViewport!, 'scale', { configurable: true, value: 2 }))
+        await swipe()
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        assert(page.url().includes(csv))
+        await page.evaluate(() => Reflect.deleteProperty(visualViewport!, 'scale'))
+        await swipe()
       }
       await page.waitForURL(url => !url.href.includes(csv), { waitUntil: 'commit' }).catch(async error => {
         console.log(engine, width, direction, page.url(), await dialog.getByRole('heading').allTextContents(), errors)
