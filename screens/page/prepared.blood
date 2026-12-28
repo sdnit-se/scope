@@ -20,7 +20,7 @@ pub struct Short {
     knows: bool = false,
     /// The call that said that it is wrong, and what stood there. For as long as that stands nothing else comes in its place, and it comes back when that was refused or is undone.
     wrong: str = "", was: Option<Prepared> = .None,
-    /// That call said that it was read, and then it only comes back when that was refused.
+    /// That call said that it was read. Then it stays away here, also when the server knows of a newer one meanwhile and so did not take that.
     is_read: bool = false,
 }
 impl std.Json for Short {
@@ -52,7 +52,7 @@ pub fn Short.asks(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
     if !s.wrong.is_empty() {
         s.shown = .None
         if d.stands(s.wrong) { return }
-        if !s.is_read || d.fate(s.wrong) is .No { .. } { s.shown = s.was.clone() }
+        if !s.is_read { s.shown = s.was.clone() }
         s.wrong = ""
         s.is_read = false
     }
@@ -66,8 +66,10 @@ pub fn Short.asks(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
     if kind == "thread" && s.is_old() { s.shown = .None }
     // Of one that was called wrong the server says that it is empty.
     if now.flagged || now.state is "off" | "empty" { s.shown = .None; return }
-    if now.state == "ready" && s.shown.is_none() { s.shown = .Some(now.clone()) }
-    if now.state == "missing" && !s.asked && kind != "day" {
+    // A day is there from the beginning or not at all, since it stands over what somebody works with.
+    if now.state == "ready" && s.shown.is_none() && !(kind == "day" && s.asked) { s.shown = .Some(now.clone()) }
+    if kind == "day" { s.asked = true; return }
+    if now.state == "missing" && !s.asked {
         s.asked = true
         s.late = s.shown.is_none()
         let _ = d.sends_own([scope.Step { name: "prepare", input: std.json.encode(ask) }])
