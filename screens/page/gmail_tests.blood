@@ -25,6 +25,35 @@ test "Gmail is connected by a link to Google, and what is needed before sorting 
     assert std.text.join(q.sent, "").contains("\"do\":\"sort.on\"")
 }
 
+test "Google leads back to the screens and the setting that somebody left, and says which account was needed" {
+    let p = mail_at("/settings/mail", "[]")
+    p.app.d.mount = "/next"
+    p.happens(web.Happened { what: "go", text: "/settings/wrong" })
+    p.happens(web.Happened { what: "go", text: "/settings/mail" })
+    p.settles()
+    for one in ["read", "send", "sort"] { assert std.text.join(p.sent, "").contains("\"back\":\"/next/settings/mail?at=$one\"") }
+    let wrong = mail_at("/settings/mail?at=sort&gmail=wrong", sorting_way("\"sorts\":false"))
+    assert wrong.shows("Choose sara@aspvik.example, which is the one that is sorted.") && !wrong.shows("sign in with here")
+    let ended = mail_at("/settings/mail", sorting_way("\"sorts\":false").replace("\"ended_at\":null", "\"ended_at\":\"2026-12-27T10:00:00.000000Z\""))
+    assert ended.shows("Connect again") && !ended.shows("Let it change labels")
+}
+
+test "whoever may make no labels is not led to Google for a sorting that they cannot turn on" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
+    let kinds = "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email", ",\"sets\":false")])}]"
+    let p = web.trial(site, "/settings/mail", [("connection", "[]")], kinds: kinds, says: [("gmail.connect", "{\"url\":\"https://accounts.google.com/x\"}")])
+    assert p.shows("Find mail to keep") && !p.shows("Sort new mail") && !std.text.join(p.sent, "").contains("\"purpose\":\"sort\"")
+}
+
+test "what is being changed in Gmail says so, whether it is sorted or undone" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"state\":\"done\"", "\"state\":\"going\""))
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "sorted" })
+    p.settles()
+    assert p.shows("Finance, being changed in Gmail just now") && !p.shows("On its way to Finance") && p.shows("Nobody knows whether the change of Finance came through")
+}
+
 test "mail leaves the inbox only by a rule, and what nobody knows the end of comes first" {
     let p = mail_at("/settings/mail", sorting_way("\"sorts\":true,\"checked_at\":\"2026-12-27T10:00:00.000000Z\""), "[{\"id\":\"$LETTERS\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"All about Halden\"}]")
     assert p.shows("On, last looked") && p.shows("1 needs a look from you") && p.shows("All about Halden")
@@ -63,4 +92,24 @@ test "a label that is refused is there to be mended, with what belongs in it" {
     p.press("Make it")
     p.settles()
     assert p.holds("What it is called") == "Kunder/Halden" && p.holds("What belongs there, in your own words") == "All about Halden"
+}
+
+test "why something cannot be undone stands on its row, and then it can only be left as it is" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    // The one that nobody knows the end of comes first.
+    p.refuses("Scope cannot tell which labels were already there.")
+    p.press("Undo it")
+    p.settles()
+    assert std.text.join(p.sent, "").contains("\"do\":\"sort.settle\",\"with\":{\"sorted\":\"$SORTED\",\"undo\":true}")
+    assert p.shows("Scope cannot tell which labels were already there.") && p.app.d.notices.is_empty()
+    p.press("Leave as it is")
+    assert last_of(p).contains("\"undo\":false")
+}
+
+test "what is still being finished is told in place of what was asked for" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":true"), "[{\"id\":\"$LETTERS\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"All about Halden\"}]")
+    p.answers.insert("sort.off", "{\"finishing\":\"Sorting is paused. One change in Gmail is still finishing.\"}")
+    p.press("Pause")
+    p.settles()
+    assert p.shows("One change in Gmail is still finishing.") && !p.shows("New mail stays as it comes.")
 }
