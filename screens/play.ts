@@ -168,9 +168,10 @@ const finding = async (page: Page, selector: string, name: string) => {
 const mailings = async () => {
   const mine = await colleague(browser, { as: 'marketer', width: 950 }), [draft, list, design] = Array.from({ length: 3 }, () => crypto.randomUUID()), mark = `${Date.now() % 100_000}`, name = `Play ${mark}`
   const does = async (what: string, input: object) => { const said = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: what, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
+  const audience = name.padEnd(80, 'W')
   const person = { id: crypto.randomUUID(), email: `play-${mark}@trial.example` }
   const footer = { id: 'footer', cols: [{ id: 'footer-col', share: 1, parts: [{ id: 'footer-text', type: 'footer', align: 'center', size: 12 }] }] }
-  await does('change', { changes: [{ kind: 'list', id: list, make: true, set: { name } },
+  await does('change', { changes: [{ kind: 'list', id: list, make: true, set: { name: audience } },
     { kind: 'person', id: person.id, make: true, set: { given: 'Playa', family: mark, email: person.email } },
     { kind: 'listed', id: crypto.randomUUID(), make: true, set: { list, person: person.id } },
     { kind: 'design', id: design, make: true, set: { name: `Design ${mark}`, content: { page: {}, footer, starter: [{ id: 'one', cols: [{ id: 'two', share: 1, parts: [{ id: 'three', type: 'spacer', h: 20 }] }] }] } } },
@@ -185,6 +186,14 @@ const mailings = async () => {
     is('a mail says how many each kind of mailing reaches', (await page.getByRole('radio').count()) === 2 && (await page.getByRole('radio', { checked: true }).innerText()).includes('Newsletter'))
     await page.getByRole('button', { name: /Has not said yes/ }).click()
     is('and names those who are left out', (await page.locator('aside a[href^="/people/"]').count()) === 1)
+    await page.setViewportSize({ width: 320, height: 256 })
+    const recipient = page.getByRole('button', { name: audience, exact: true })
+    await recipient.waitFor()
+    is('a long list name fits the envelope and can be read in full', await recipient.evaluate((el, text) => {
+      const box = el.getBoundingClientRect()
+      return box.left >= 0 && box.right <= innerWidth && box.width >= 24 && el.getAttribute('title') === text
+    }, audience))
+    await page.setViewportSize({ width: 950, height: 900 })
     await reads(page, 'a mail to many')
     // Its subject where it stands, and all else of it where letters are written, and back.
     await page.getByRole('button', { name: 'Change the subject' }).click(); await page.getByRole('textbox', { name: 'Change the subject' }).fill(`Subject ${mark}`); await page.keyboard.press('Enter'); await page.getByText('The subject is saved.').waitFor()
