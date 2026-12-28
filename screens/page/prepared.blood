@@ -11,10 +11,11 @@ pub struct Short {
     asked: bool = false, late: bool = false,
     /// Whether there is any of this, which the record before this one knew already.
     pub is_on: bool = false,
-    /// The one that somebody has just called wrong, until the server says so too.
-    hid: str = "",
+    /// Whether an answer has come that is of now, since the record was opened.
+    knows: bool = false,
+    /// The one that somebody has called wrong, and whether the server says so too. Nothing else comes in its place while the record is open, and it comes back when that is undone.
+    hid: str = "", is_hid: bool = false,
 }
-
 /// What is prepared, by what it is about, and what is said of it.
 @derive(std.Json)
 struct Prepares { kind: str, record: scope.Id }
@@ -25,16 +26,26 @@ pub fn Short.asks(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
     if !(kind is "company" | "person" | "deal") { return }
     let ask = Prepares { kind: kind.clone(), record: id }
     d.asks(mut s.said, "prepared", ask)
+    if !s.said.sorry.is_empty() { s.knows = true; return }
+    // What was so the last time that somebody looked says nothing of now.
+    if !d.is_so(s.said) { return }
     let .Some(now) = s.said.now else { return }
+    s.knows = true
     s.is_on = now.state != "off"
-    if now.flagged || now.state is "off" | "empty" { s.shown = .None; s.hid = ""; return }
-    if now.state == "ready" && s.shown.is_none() && now.revision != s.hid { s.shown = .Some(now.clone()) }
+    if now.state is "off" | "empty" { s.shown = .None; return }
+    if now.flagged { s.shown = .None; if s.hid.is_empty() || s.hid == now.revision { s.hid = now.revision.clone(); s.is_hid = true }; return }
+    if now.state == "ready" && s.shown.is_none() && (s.hid.is_empty() || s.is_hid && s.hid == now.revision) { s.shown = .Some(now.clone()); s.hid = ""; s.is_hid = false }
     if now.state == "missing" && !s.asked {
         s.asked = true
         s.late = s.shown.is_none()
         let _ = d.sends_own([scope.Step { name: "prepare", input: std.json.encode(ask) }])
     }
 }
+/// The lines stand still under somebody's hands, also when something has been said since. Then there can be newer ones.
+fn Short.is_old(s: Short) -> bool { if s.said.now is .Some(now) && s.shown is .Some(it) { now.revision != it.revision } else { false } }
+fn Short.newer(mut s: Short) { if s.said.now is .Some(now) && now.state == "ready" && !now.flagged { s.shown = .Some(now.clone()) } }
+/// The next time that it is opened begins anew.
+pub fn Short.closes(mut s: Short) { s = Short { is_on: s.is_on } }
 pub fn Short.is_wrong(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
     let .Some(it) = s.shown else { return }
     let wrong = CalledWrong { kind: kind.clone(), record: id, revision: it.revision.clone() }
@@ -58,7 +69,7 @@ const SHORT_FROM: web.Look = web.look("in-short-from", [.Row(.S2), .Keep, .Ink(.
 fn in_short(mut v: web.View, s: Open, w: Way) {
     let it = s.short
     // Nothing is known yet, and something most likely comes.
-    if it.said.now.is_none() { if it.is_on { v.leaf("div", SHORT_PLACE, [.Key("short")]) }; return }
+    if !it.knows { if it.is_on { v.leaf("div", SHORT_PLACE, [.Key("short")]) }; return }
     let state: str = if it.said.now is .Some(now) && !now.flagged { now.state.clone() } else { "" }
     // Whoever has seen that it was being written still sees its row when nothing came of it, so that what is below stays where it is.
     if it.shown.is_none() && !(it.late && it.hid.is_empty() && state is "missing" | "limited" | "unavailable" | "empty") { return }
@@ -72,6 +83,8 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
             v.leaf("span", part.GAP, [])
             if lines.is_empty() { v.el("span", part.QUIET, [.Role("status")]) { v => if state == "missing" { v.say(t"Being written ...") } else { v.say(t"Nothing was written") } } }
             else if shut { let n = lines.len(); part.button(mut v, t"Show $n [line|lines]", opened.set(true), kind: .Bare) }
+            // What the server no longer has cannot be called wrong there.
+            else if it.is_old() { if state == "ready" { part.button(mut v, t"Show newer lines", one(.Newer), kind: .Bare) } else { v.el("span", part.QUIET, []) { v => v.say(t"Something has been said since") } } }
             else { v.el("button", MET, [.Attr("type", "button"), .Press(one(.IsWrong))]) { v => v.say(t"This is wrong") } }
         }
         if shut { return }

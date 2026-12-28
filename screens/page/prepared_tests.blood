@@ -59,3 +59,28 @@ test "one press says that it is wrong, and another takes that back" {
     answers_now(mut p, ready())
     assert p.shows("They asked about the harbor.")
 }
+/// The same customer when something more has been said, and the lines have been written anew.
+fn ready_anew() -> str { "{\"state\":\"ready\",\"revision\":\"r2\",\"lines\":[${short_line("The price has been sent.", "ring")}],\"flagged\":false,$PREPARED_RESTS}" }
+test "whoever opens a customer again reads what is so now" {
+    let p = with_short(ready(), "?view=all")
+    assert p.shows("They asked about the harbor.")
+    p.press("Close")
+    answers_now(mut p, ready_anew())
+    p.press("Stenvik Energi")
+    p.settles()
+    assert p.shows("The price has been sent.") && !p.shows("They asked about the harbor.")
+}
+test "lines that something has been said after stand still, say so, and are not called wrong" {
+    let p = with_short(ready())
+    answers_now(mut p, stands_as("missing").replace("r1", ""))
+    assert in_order(p, ["Something has been said since", "They asked about the harbor."]) && !p.shows("This is wrong")
+    answers_now(mut p, ready_anew())
+    assert p.shows("They asked about the harbor.") && !p.shows("The price has been sent.")
+    p.press("Show newer lines")
+    assert in_order(p, ["This is wrong", "The price has been sent."]) && !p.shows("They asked about the harbor.")
+    // Nothing else comes in the place of what somebody has called wrong.
+    let gone = with_short(ready())
+    gone.press("This is wrong")
+    answers_now(mut gone, ready_anew())
+    assert !gone.shows("In short")
+}
