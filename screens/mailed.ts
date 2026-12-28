@@ -63,7 +63,9 @@ const meanwhile = async () => {
   is('a press that was left behind is never done, and nobody is asked to stay for it', !(await mailings()).length && !(await asks_to_stay()))
 
   // Planned, and then sending from here is closed again.
-  await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Send to 3' }).waitFor(); await plans(); await page.getByText('It goes').waitFor()
+  // The time that was chosen has stayed with the mail, though somebody was elsewhere.
+  await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Plan for 3' }).waitFor(); is('from whom and when stays with the mail while one is elsewhere', (await page.getByRole('button', { name: /^When: / }).innerText()) !== 'When: now')
+  await page.getByRole('button', { name: 'Plan for 3' }).click(); await page.getByText('It goes').waitFor()
   await lets(null); await Bun.sleep(3_500)
   const was = (await mailings())[0]!.goes_at
   await page.getByRole('button', { name: 'Another time' }).click(); await page.getByRole('textbox', { name: /^A day/ }).fill('+3w'); await page.getByRole('button', { name: 'Use this time' }).click(); await page.getByText('Sending from here is not open yet.').waitFor()
