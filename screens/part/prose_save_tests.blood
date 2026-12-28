@@ -29,7 +29,7 @@ fn World.draws(mut w: World, i: u64) {
     w.now += 1
     win.s.sees(win.kept, w.now)
     win.s.knows(w.now.to_u64())
-    win.s.takes_over(w.now, win.coming)
+    win.s.takes_over(w.now, i == 0)
     if win.there is .Some(there) { win.s.hears(there.text, there.asked) }
     w.calls += 1
     if win.s.goes("call ${w.calls}", win.coming) is .Some(goes) { w.net.push(Sent { win: i, goes }) }
@@ -104,7 +104,8 @@ fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
         t.does(.Files { all: [NewFile { id: id.clone(), name: "p", size: 5, picture: true }] })
         w.stores[0] = left(w.text, t.lines, w.now)
         w.opens(0)
-        w.wins[0].coming.push(id)
+        // It may have come just before the note was there.
+        if seed_ % 2 == 0 { w.wins[0].coming.push(id) }
         w.draws(0)
     } else { w.opens(0) }
     w.opens(0)
@@ -152,6 +153,8 @@ fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
             22 => if !w.wins[i].coming.is_empty() { did.push("one of $i has come, "); let _ = w.wins[i].coming.try_remove(0); w.draws(i) },
             // Long enough for a window that says nothing to be taken for gone, with what each keeps told to the others as it comes.
             23 => {
+                // And sometimes nobody looks at any of them, and they get to do nothing for a minute.
+                if seed % 2 == 0 { w.now += 60_000 }
                 did.push("a while goes by, ")
                 for _step in 0..4 {
                     w.now += 2_000
