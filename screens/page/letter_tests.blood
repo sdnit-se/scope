@@ -30,12 +30,36 @@ test "a letter opens as it will look, and what is pressed in it is changed besid
     assert p.holds("Name") == "January" && p.holds("Subject") == "On call" && p.shows("Saved")
     p.press("Heading: On site")
     assert p.holds("Heading") == "On site"
-    p.types("Heading", "On site within **two** hours")
+    // The signs that one types become what they say, and none of them is in the letter.
+    p.writes("Heading", " within **two** hours")
     assert p.shows("Saving ...") && last_save(p).is_empty()
     p.waits(500)
-    assert last_save(p).contains("within ") && last_save(p).contains("\\\"bold\\\":true") || last_save(p).contains("\"bold\":true")
+    let sent = last_save(p)
+    assert sent.contains("On site within ") && sent.contains("\"text\":\"two\",\"marks\":{\"bold\":true") && sent.contains(" hours") && !sent.contains("**")
     p.settles()
     assert p.shows("Saved") && !p.shows("Saving")
+}
+
+test "the words of a text are written with the writer that notes have, and what is taken back outside of it is taken back in it" {
+    let p = designer()
+    p.press("Text")
+    p.writes("Text", "Hi ")
+    p.press("Insert")
+    p.press("First name")
+    p.writes("Text", ", see you")
+    p.waits(500)
+    let sent = last_save(p)
+    assert sent.contains("{\"t\":\"field\",\"field\":\"firstName\",\"fallback\":\"du\"") && sent.contains(", see you") && !sent.contains("{{")
+    p.settles()
+    p.types("First name, for whoever has none", "there")
+    p.waits(500)
+    assert last_save(p).contains("\"fallback\":\"there\"") && p.shows("see you")
+    p.settles()
+    // There is nothing to press for what a mail program does not show.
+    for one in ["Text style", "To-do list", "More formatting", "Picture or file", "Mention somebody"] { assert !p.shows(one) && !p.has_attr("title", one) }
+    for _ in 0..3 { p.press("Undo") }
+    p.waits(500)
+    assert !last_save(p).contains("see you") && !p.shows("see you")
 }
 
 test "parts are put in, moved, doubled, taken away and all of it taken back" {

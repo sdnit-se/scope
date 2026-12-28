@@ -459,7 +459,7 @@ fn Writing.fitting(w: Writing, lines: Vec<Line>) -> Vec<Line> {
         // A point goes with its list.
         for a in l.within { kept = if a.is is "listItem" | "taskItem" { kept } else { w.may(a.is) }; if kept { within.push(a.clone()) } }
         let runs: Vec<Run> = []
-        for r in l.runs { runs = joined(runs, [if r.thing.is_empty() { Run { text: r.text.clone(), marks: [m.clone() for m in r.marks if w.only.any({ one => mark_is(m, one) })] } } else if w.may("mention") { r.clone() } else { Run { text: held_text(held(r.thing, "attrs"), "label") } }]) }
+        for r in l.runs { runs = joined(runs, [if r.thing.is_empty() { Run { text: r.text.clone(), marks: [m.clone() for m in r.marks if w.only.any({ one => mark_is(m, one) })] } } else if w.may(if is_field(r.thing) { "field" } else { "mention" }) { r.clone() } else { Run { text: held_text(held(r.thing, "attrs"), "label") } }]) }
         if w.may(l.is) { out.push(Line { runs, within, ..l.clone() }); continue }
         if !has_letters(l.is) { runs = [Run { text: plain_text([Line { within: [], ..l.clone() }]) }]; if l.is == "divider" || runs[0].text.is_empty() { continue } }
         out.push(Line { id: l.id, runs, within })
@@ -673,6 +673,7 @@ fn Writing.deeper(mut w: Writing) {
             continue
         }
         let (list, first, end) = (w.lines[i].within[d - 1].clone(), i, block_end(w.lines, i, d))
+        if !w.may("points in points") { i = end; continue }
         while !w.is_first(first, d) { first -= 1 }
         if first == 0 || !stands_in(w.lines[first - 1], list.id) { i = end; continue }
         let before = w.lines[first - 1].within.clone()
@@ -909,6 +910,8 @@ fn Writing.mark(mut w: Writing, name: str) {
     if w.marked.from == w.marked.to { w.pen = .Some(marked_with(w.marks(), name, name, on)); return }
     w.marks_all(a, b, name, name, on)
 }
+/// Something of a page's own that stands for words, such as a name that is not known yet, and so looks as the words around it do.
+pub fn is_field(thing: str) -> bool { held_text(thing, "type") == "field" }
 /// A mark on the marked letters of these lines, or off.
 fn Writing.marks_all(mut w: Writing, a: u64, b: u64, name: str, mark: str, on: bool) {
     let (_, from, _, to) = w.span()
@@ -916,7 +919,7 @@ fn Writing.marks_all(mut w: Writing, a: u64, b: u64, name: str, mark: str, on: b
         if w.lines[i].is == "codeBlock" { continue }
         let (front, rest) = parted(w.lines[i].runs, if i == a { from } else { 0 })
         let (middle, end) = parted(rest, if i == b { to - (if i == a { from } else { 0 }) } else { std.u64.MAX })
-        for r in mut middle { if r.thing.is_empty() { r.marks = marked_with(r.marks, name, mark, on) } }
+        for r in mut middle { if r.thing.is_empty() || is_field(r.thing) { r.marks = marked_with(r.marks, name, mark, on) } }
         w.lines[i].runs = joined(joined(front, middle), end)
     }
 }
