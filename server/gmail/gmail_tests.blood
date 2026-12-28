@@ -100,6 +100,7 @@ test "for reading and sending it has to be the address that the person signs in 
             )? == "app-preferences?purpose=send&gmail=wrong&chose=private%40example.org&needed=sven%40example.test"
             assert Db.ask(sql"SELECT count(*) FROM connection WHERE over_at IS NULL")? == "0"
             // Google is told that nobody uses it.
+            a_minute_goes()
             assert worked_off()? == 1 && Posted.posted().any({ one => one.contains("/revoke token=r") })
                 && Db.ask(sql"SELECT count(*) FROM connection")? == "0"
             assert comes_back(
@@ -124,24 +125,37 @@ priv fn clients_are(mail: str, sign: str) needs { Db, Vault, Outside } fails { R
     let _ = as_scope([Change.to("setting", id_of("setting:$name"), [to("value", id.clone()), to("secret", "secret")]) for (name, id) in [("gmail.client", mail.clone()), ("google.client", sign.clone())]])?
 }
 
-/// Goes the whole way: the address that Scope gives, what somebody presses at Google, and back. `keeps` is what stays ticked, and nothing
+/// The way to Google and what somebody presses there. It gives what the browser brings home. `keeps` is what stays ticked, and nothing
 /// is that all does.
-priv fn goes_to_google(by: Actor, purpose: str, account: str, keeps: Vec<str> = []) -> str needs { Db, Vault, Outside } fails { Refusal } {
+priv fn at_google(by: Actor, purpose: str, account: str, keeps: Vec<str> = []) -> str needs { Db, Vault, Outside } fails { Refusal } {
     let ask = scope.gmail.Connect { purpose: purpose.clone(), changes: true, back: .Some("/settings/mail") }
     let (book, call) = (whole_book("https://scope.example.test")?, Call { steps: [step("gmail.connect", ask)] })
     let page = decoded(as_a_call({ => try done(book, call, by) })?)?
     let ticks = if keeps.is_empty() { "" } else { "&ticks=1&grant=openid&grant=https://www.googleapis.com/auth/userinfo.email${std.text.join(["&grant=https://www.googleapis.com/auth/gmail.$one" for one in keeps], "")}" }
-    let url = "${at(page, "answers.0.url").replace("/auth?", "/choose?")}&account=$account$ticks"
-    let led = Outside.web(Ask.get(url))?
+    let led = Outside.web(Ask.get("${at(page, "answers.0.url").replace("/auth?", "/choose?")}&account=$account$ticks"))?
     let query = (led.headers.get("location") ?? "").split("?")
     if query.len() < 2 { fail Refusal.new(.Broken, std.text.from_utf8_lossy(led.body)) }
-    let back = attended(book, by, "gmail.back", std.json.encode(Visit { method: "GET", names: [], query: query[1].clone(), head: "", content: "" }))?
-    let said = at(decoded(back)?, "head.0.value").split("gmail=")
+    std.json.encode(Visit { method: "GET", names: [], query: query[1].clone(), head: "", content: "" })
+}
+
+/// How it went, as the page is told that somebody is led back to.
+priv fn how_it_went(page: str) -> str fails { Refusal } {
+    let said = at(decoded(page)?, "head.0.value").split("gmail=")
     said[said.len() - 1].clone()
 }
 
+/// The whole way there and back.
+priv fn goes_to_google(by: Actor, purpose: str, account: str, keeps: Vec<str> = []) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let home = at_google(by, purpose, account, keeps)?
+    how_it_went(attended(whole_book("https://scope.example.test")?, by, "gmail.back", home)?)?
+}
+
+/// Nobody is on their way home from Google any more.
+priv fn a_minute_goes() needs { Db, Turned } { Turned.it_is(moment_after(Db.now(), "+61 seconds")) }
+
 /// The connections of somebody that go on, and of each whether Google still takes its key.
-priv fn those_that_work(by: Actor) -> str needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+priv fn those_that_work(by: Actor) -> str needs { Db, Turned, Vault, Outside, std.Log } fails { Refusal } {
+    a_minute_goes()
     // What was ended is told to Google first, and then each key is tried there.
     let _ = worked_off()?
     let _ = tried(by, "gmail.check", Nothing {})?
@@ -217,7 +231,7 @@ test "one trip gives what is ticked at Google, each with a key of its own, and n
                 let off = [one.clone() for one in all if !on.contains(one)]
                 let keeps = [match one { "read" => "readonly", "send" => "send", _ => "modify" } for one in on]
                 if keeps.is_empty() { keeps.push("nothing") }
-                assert goes_to_google(sven, "read send sort", "sven@example.test", keeps)? == (if on.is_empty() { "failed" } else if off.is_empty() { "connected" } else { "without_${std.text.join(off, "_")}" })
+                assert goes_to_google(sven, "read send sort", "sven@example.test", keeps)? == (if off.is_empty() { "connected" } else { "without_${std.text.join(off, "_")}" })
                 assert those_that_work(sven)? == std.text.join(on, ", ")
                 assert Db.ask(sql"SELECT count(DISTINCT key) FROM connection")? == "${on.len()}"
                 assert Db.ask(sql"SELECT count(*) FROM connection WHERE changes <> (purpose = 'sort') OR sorts")? == "0"
@@ -245,6 +259,36 @@ test "one more is one more trip, and leaves the keys of the others and what some
             // Google names it still, since it was given once. What is off and was not asked for stays off.
             assert goes_to_google(sven, "send", "sven@example.test")? == "connected" && those_that_work(sven)? == "send, sort"
             assert goes_to_google(sven, "read", "sven@example.test")? == "connected" && Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
+        }
+    }
+}
+
+test "whoever comes home from Google while it is told to take back what they gave tries again, and never has a key that is dead" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, book) = (hired("Sven", ["seller"])?, whole_book("https://scope.example.test")?)
+            clients_are("77-mail", "77-sign")?
+            assert goes_to_google(sven, "read send", "sven@example.test")? == "connected" && those_that_work(sven)? == "read, send"
+            // It is being told, and somebody has said yes at Google again.
+            for one in ["read", "send"] { ends(sven, one)? }
+            let home = at_google(sven, "read send", "sven@example.test")?
+            let _ = Db.ask(sql"UPDATE job SET trouble = $UNDER_WAY, due = ${moment_after(Db.now(), "+10 minutes")} WHERE does = 'gmail.end'")?
+            assert how_it_went(attended(book, sven, "gmail.back", home)?)? == "failed" && Db.ask(sql"SELECT count(*) FROM connection WHERE over_at IS NULL")? == "0"
+            let _ = Db.ask(sql"UPDATE job SET trouble = NULL WHERE does = 'gmail.end'")?
+            due_now()?
+            assert those_that_work(sven)? == "" && revoked() == 2
+            assert goes_to_google(sven, "read send", "sven@example.test")? == "connected" && those_that_work(sven)? == "read, send"
+            // They are on their way home first. Then it waits, and finds afterwards that it is in use again.
+            for one in ["read", "send"] { ends(sven, one)? }
+            let coming = opened_to(book, sven, "gmail.back", at_google(sven, "read send", "sven@example.test")?)?
+            let _ = worked_off()?
+            assert revoked() == 2
+            assert how_it_went(waited(book, coming)?)? == "connected"
+            due_now()?
+            assert those_that_work(sven)? == "read, send" && revoked() == 2
+            // And with the last one gone the old keys go too.
+            for one in ["read", "send"] { ends(sven, one)? }
+            assert those_that_work(sven)? == "" && revoked() == 6 && Db.ask(sql"SELECT count(*) FROM connection")? == "0"
         }
     }
 }

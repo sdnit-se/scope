@@ -390,12 +390,28 @@ priv fn back(visit: scope.Visit) -> Brought needs { scope.Records, scope.Vault }
         scope.signin.safe(scope.Vault.open(scope.Secret.found(hidden, "gmail back"))?)
     } else { "" }
     let code = visit.asked("code") ?? ""
-    let outcome = if !ours { "failed" } else if code.is_empty() { "cancelled" } else { "" }
+    // What is given while Google takes back all that this person gave would go with it.
+    let outcome = if !ours || being_told()? { "failed" } else if code.is_empty() { "cancelled" } else { "" }
+    if outcome.is_empty() { scope.Records.remember(COMES_HOME, scope.moment_after(scope.moment(), "1 minute"))? }
     Brought {
         purposes, back, changes, outcome, code, proof: proof(state), client: client(name)?,
         door: "${scope.Records.address()}${door(name)}",
         who: scope.outside("openidconnect.googleapis.com/v1/userinfo")?,
     }
+}
+
+/// Until when somebody may be on their way home from Google with a key that no row has yet. For so long Google is not
+/// told to take anything back, and nobody comes home while it is being told. An exchange takes half a minute at most.
+priv const COMES_HOME: str = "gmail comes home"
+
+@derive(std.Json, scope.Row)
+priv struct Telling { does: str }
+
+priv fn being_told() -> bool needs { scope.Records } fails { scope.Refusal } {
+    let now: Vec<Telling> = scope.known(sql"""
+        SELECT does FROM job WHERE does = 'gmail.end' AND ${sql.frag(scope.JOB_STATE)} = 'under way' LIMIT 1
+        """)?
+    !now.is_empty()
 }
 
 @derive(std.Json)
@@ -416,7 +432,8 @@ priv fn exchange(one: Brought) -> Came needs { scope.Outside, scope.Vault } {
         // Somebody can take away a tick at Google.
         let given = got.scope.split(" ")
         let purposes = [it.clone() for it in one.purposes if given.contains(needed(it, it == "sort" && one.changes))]
-        if got.refresh_token.is_empty() || got.access_token.is_empty() || purposes.is_empty() { return Came { outcome: "failed" } }
+        if got.refresh_token.is_empty() || got.access_token.is_empty() { return Came { outcome: "failed" } }
+        if purposes.is_empty() { return Came { outcome: if one.back.contains("/settings/") { "without" } else { "failed" } } }
         let gmail = Gmail { account: "", token: got.access_token.clone(), at: one.client.gmail.clone() }
         let account = if one.purposes == ["sort"] { gmail.get<Profile>("profile")?.address } else {
             Gmail { at: "", ..gmail }.get<Who>(one.who)?.email
@@ -427,6 +444,7 @@ priv fn exchange(one: Brought) -> Came needs { scope.Outside, scope.Vault } {
 }
 
 priv fn connected(one: Brought, came: Came) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
+    if came.outcome == "without" { return led_back(one, "without_${std.text.join(one.purposes, "_")}") }
     if came.outcome != "connected" { return led_back(one, came.outcome) }
     let member = scope.Records.by().member
     let all = held(member)?
@@ -583,6 +601,11 @@ priv struct Lost { id: scope.Id, key: Option<str> }
 priv struct Ends { at: str, ids: Vec<scope.Id>, keys: Vec<scope.Secret> }
 
 priv fn over(ask: Given) -> Ends needs { scope.Records } fails { scope.Refusal } {
+    let home = scope.remembered(COMES_HOME)? ?? ""
+    if home > scope.moment() {
+        scope.later("gmail.end", ask, "gmail.end:${ask.account}:${ask.client}:$home", .Some(home))?
+        return Ends { at: "", ids: [], keys: [] }
+    }
     let all: Vec<Lost> = scope.known(sql"""
         SELECT c.id, c.key ${sql.frag(UNUSED)} AND c.account = ${ask.account} AND coalesce(c.client, '') = ${ask.client}
         """)?
