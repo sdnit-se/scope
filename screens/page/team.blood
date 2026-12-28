@@ -21,7 +21,7 @@ struct Message {
 @derive(std.Json, web.Row)
 struct Reply {
     copies: Option<Vec<str>>, sender_name: Option<str>,
-    id: scope.Id, thread: web.Link, held: Option<str>, handed_at: Option<str>, body: str, state: str, recipient: Option<str>, sender: Option<str>, made_at: str, made_by: Option<web.Link>,
+    id: scope.Id, thread: web.Link, held: Option<str>, handed_at: Option<str>, body: str, state: str, recipient: Option<str>, sender: Option<str>, made_at: str, made_by: Option<web.Link>, automatic: Option<bool>,
 }
 
 @derive(std.Json, web.Row)
@@ -334,7 +334,7 @@ fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
         .Decide { id, reply, arrived } => {
             if !arrived && !id.is_empty() && !d.may_send() { d.tell(web.not_open().key, true); return }
             let .Some(r) = box.replies.by(reply) else { return }
-            if state != "unsure" || r.state != "unsure" || r.thread.id != thread { return }
+            if state != "unsure" && r.automatic != .Some(true) || r.state != "unsure" || r.thread.id != thread { return }
             let answer = scope.mailbox.SettleReply { reply, arrived, handed_at: r.handed_at.clone() }
             box.confirm(mut d, at, id, "reply.settle", answer, t"Reply updated.", t"This conversation has changed.")
         },
@@ -542,12 +542,14 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             let r = box.replies.row(n)
             if r.thread.id != id { continue }
             let resumed = source == "${r.id}" && !draft.now.text.is_empty()
+            // What a form answers by itself is nobody's reply, and is not sent again by hand.
+            let at_once = r.automatic == .Some(true)
             v.el("div", MAIL_BLOCK, [.Key("${r.id}"), .IsIf("follows", follows)]) { v =>
                 part.bar(mut v) { v =>
                     let who = web.name_of(r.made_by)
                     v.el("span", MAIL_HEADER, []) { v =>
                         if r.made_by is .Some(ours) { v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => part.colleague(mut v, ours, named: false) } }
-                        v.el("span", part.PROSE, []) { v => v.text(mail_address(if who.is_empty() { r.sender_name.clone() } else { .Some(who.clone()) }, r.sender.clone())) }
+                        v.el("span", part.PROSE, []) { v => if at_once { v.say(t"Scope, at once") } else { v.text(mail_address(if who.is_empty() { r.sender_name.clone() } else { .Some(who.clone()) }, r.sender.clone())) } }
                     }
                     if web.moment(r.made_at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
                 }
@@ -562,7 +564,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                     if r.state == "unsure" {
                         v.el("span", NOT_SENT, [.Role("status")]) { v => v.say(t"May not have arrived") }
                         v.el("p", part.PROSE, []) { v => v.say(t"Look for a copy in the shared mailbox.") }
-                        if c.state == "unsure" && !sending { decision(mut v, r.id, box.review, false, r.handed_at) }
+                        if (c.state == "unsure" || at_once) && !sending { decision(mut v, r.id, box.review, false, r.handed_at) }
                     } else if r.state is "waiting" | "sending" {
                         v.el("span", part.PROSE, []) { v => v.say(t"Sending to $to") }
                     } else if r.state == "sent" && to != web.or_empty(c.address) {
@@ -575,7 +577,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                             if !why.is_empty() { v.text(" · $why") }
                             else if r.state == "stopped" { v.text(" · "); v.say(t"Delivery stopped.") }
                         }
-                        if ready && !sending && c.state == "needs_reply" && draft.now.text.is_empty() {
+                        if ready && !sending && !at_once && c.state == "needs_reply" && draft.now.text.is_empty() {
                             part.bar(mut v) { v =>
                                 let restore = draft.set(box.held_draft(r, c.subject, draft.now.picked))
                                 part.button(mut v, t"Send again", restore.and(team_action(.Edit)).and(web.focus("write")), sign: .Mail)
