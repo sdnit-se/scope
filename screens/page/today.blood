@@ -59,7 +59,7 @@ priv fn TodayAt.closed(at: TodayAt) -> TodayAt { TodayAt { open: "", side: "", t
 priv fn Today.customer(s: Today, at: TodayAt) -> Option<(str, scope.Id)> {
     let .Some(two) = (try at.open.split_once(":")).ok() else { return .None }
     let .Some(r) = s.detail.at(two.after) else { return .None }
-    if two.before == "deal" && (try std.json.decode<web.Link>(r.field("company"))).ok() is .Some(company) { return .Some(("company", company.id)) }
+    if two.before == "deal" && r.link("company") is .Some(company) { return .Some(("company", company.id)) }
     if two.before == "task" && (try std.json.decode<With>(r.field("about"))).ok() is .Some(about) {
         for kind in ["company", "person"] {
             for link in about.first { if link.kind is .Some(of) && of == kind { return .Some((kind.clone(), link.id)) } }
@@ -287,7 +287,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                                 if i.kind == "contact" && here.is_none() && (!overview || preview) && !outside {
                                     v.el("div", TODAY_CONTACT, [.Key(i.what.clone())]) { v =>
                                         v.el("div", part.GAP, []) { v => part.waiting_row(mut v, i, false, open_waiting(i), whose, web.nothing(), false) }
-                                        v.el("div", ACTIONS, []) { v => contact_choices(mut v, i) }
+                                        v.el("div", part.WRAPS, []) { v => contact_choices(mut v, i) }
                                     }
                                 } else {
                                     let finish = finish_in(s, i.id, may_finish && i.kind == "task")
@@ -415,7 +415,6 @@ fn fits_today(i: scope.inbox.Item, at: TodayAt) -> bool {
 
 const TODAY: web.Look = web.look("today", [.Grow, .Holds, .Row(.None), .Across(.Stretch)])
 const HEAD_ACTIONS: web.Look = web.look("today-head-actions", [.Row(.S2), .Keep])
-const ACTIONS: web.Look = web.look("today-actions", [.Row(.S4), .Keep, .Wrap])
 const QUEUE: web.Look = web.look("today-queue", [.Grow, .Stack(.None)])
 const QUEUED: web.Look = web.look("queued", [.Grow, .Stack(.S4), .Pad(.None, .Line), .PadSide(.Bottom, .S5), .Narrow([.PadSide(.Top, .S3)])])
 const TODAY_CONTACT: web.Look = web.look("today-contact", [.Row(.S4), .Under, .Narrow([.Stack(.S2), .Across(.Stretch), .PadSide(.Bottom, .S4)])])
@@ -537,7 +536,7 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
                 if s.detail.by(i.id) is .Some(r) {
                     if kind == "submission" {
                         submission_details(mut v, r, "$title · $about")
-                        if s.submissions.colleagues.len() == 2000 && !(text_in(r, "state") is "spam" | "new") && part.may(v, "submission change") { part.empty(mut v, t"Showing the first 2,000 colleagues.") }
+                        if s.submissions.colleagues.len() == 2000 && !(r.text("state") is "spam" | "new") && part.may(v, "submission change") { part.empty(mut v, t"Showing the first 2,000 colleagues.") }
                     }
                     else { v.el("div", TODAY_FACTS, []) { v => detail_of(mut v, kind, r, "$title · $about") } }
                 }
@@ -583,7 +582,7 @@ priv fn customer_panel(mut v: web.View, s: Today, at: TodayAt, shuts: str, has_t
     let name = called(r, .Some(k))
     v.el("section", CUSTOMER_PANEL, [.Key("record $id"), .Called(name.clone())]) { v =>
         if !has_task {
-            let logo = (try std.json.decode<web.Link>(r.field("logo"))).ok()
+            let logo = r.link("logo")
             v.el("a", CUSTOMER_LINK, [.To(w.turns.clone()), .Attr("title", name.clone())]) { v =>
                 part.logo(mut v, name, logo)
                 part.named(mut v, name)
@@ -653,13 +652,13 @@ fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
     for name in today_fields(kind) {
         if name == "name" {
             // What somebody has written in it, where the heading does not say it already.
-            let left = scope.forms.beside((try std.json.decode<str>(r.field(name))).ok() ?? "", heading)
+            let left = scope.forms.beside(r.text(name), heading)
             if !left.is_empty() { v.texts("p", part.PROSE, left) }
             continue
         }
         if name == "about" || name == "company" && kind == "deal" || name == "said" || kind == "submission" && name is "answer_state" | "unanswered" | "thread" { continue }
         // The heading says the form, unless what the visitor wrote stands there.
-        if name == "form" && kind == "submission" && (try std.json.decode<web.Link>(r.field("form"))).ok() is .Some(form) && heading.contains(form.name ?? "") { continue }
+        if name == "form" && kind == "submission" && r.link("form") is .Some(form) && heading.contains(form.name ?? "") { continue }
         let raw = r.field(name)
         if name == "body" {
             if (try std.json.decode<str>(raw)).ok() is .Some(body) { v.texts("p", part.PROSE, body) }

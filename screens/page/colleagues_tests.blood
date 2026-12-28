@@ -23,8 +23,6 @@ fn staff_at(address: str, sees: bool = true) -> web.Trial {
         ("role", "[{\"id\":\"$ROLE\",\"name\":\"seller\",\"words\":\"Seller\"}]"), ("rights", "[{\"id\":\"$LINE\",\"role\":\"seller\",\"kind\":\"company\",\"may\":[\"see\"],\"opens\":null},{\"id\":\"$NEW\",\"role\":\"seller\",\"kind\":\"invitation\",\"may\":[\"see\",\"make\",\"do\"],\"opens\":null}]"), ("field", "[]"),
     ], kinds: if sees { "[${std.text.join(more, ",")}]" } else { "[${member.replace(",\"make\",\"change\",\"trash\"", "")}]" }, says: [("roles", roles), ("total", "{\"groups\":[{\"count\":3}]}")])
 }
-fn last_of(p: web.Trial) -> str { p.last() }
-
 test "whoever has just come in stands first, and is given a role where that shows" {
     let p = staff_at("/colleagues")
     assert in_order(p, ["Waiting for a role 1", "Ida Ek", "Colleagues 2", "Alma Ek", "Kim Ek"])
@@ -32,7 +30,7 @@ test "whoever has just come in stands first, and is given a role where that show
     p.settles()
     p.press("Give a role")
     p.press("Seller")
-    let sent = last_of(p)
+    let sent = p.last()
     // What she had goes in the same breath, unless somebody else was faster.
     assert sent.contains("\"id\":\"$NEW\"") && sent.contains("\"trash\":true") && sent.contains("\"from\":{\"trashed_at\":null}") && sent.contains("\"member\":\"$IDA\",\"role\":\"seller\"")
 }
@@ -59,7 +57,7 @@ test "whoever leaves hands over their work, and it says what comes of it" {
     p.types("Choose who takes over", "alma")
     p.settles()
     p.keys("Choose who takes over", "Enter")
-    assert last_of(p).contains("{\"do\":\"member.leave\",\"with\":{\"member\":\"$KIM\",\"to\":\"$ALMA\"}}")
+    assert p.last().contains("{\"do\":\"member.leave\",\"with\":{\"member\":\"$KIM\",\"to\":\"$ALMA\"}}")
 }
 
 test "many are invited at once, and what was written is there again when it is refused" {
@@ -94,7 +92,7 @@ test "the role that was picked stays with the addresses while somebody looks at 
     // The next ones begin anew.
     p.types("Email addresses", "eva@aspvik.example, bo@aspvik.example")
     p.press("Invite 2")
-    assert last_of(p).contains("\"email\":\"bo@aspvik.example\",\"role\":\"seller\"")
+    assert p.last().contains("\"email\":\"bo@aspvik.example\",\"role\":\"seller\"")
 }
 
 test "a role is changed kind by kind, and seeing comes and goes with the rest" {
@@ -102,14 +100,14 @@ test "a role is changed kind by kind, and seeing comes and goes with the rest" {
     assert p.shows("Companies Only see")
     p.press("Only see")
     p.press("Change")
-    assert last_of(p).contains("\"id\":\"$LINE\"") && last_of(p).contains("\"set\":{\"may\":[\"see\",\"change\"]}")
+    assert p.last().contains("\"id\":\"$LINE\"") && p.last().contains("\"set\":{\"may\":[\"see\",\"change\"]}")
     p.settles()
     p.press("See")
-    assert last_of(p).contains("\"set\":{\"may\":[]}")
+    assert p.last().contains("\"set\":{\"may\":[]}")
     p.settles()
     // An operation that has no line yet gets one.
     p.press("Merge duplicate records")
-    assert last_of(p).contains("\"may\":[\"do\"],\"role\":\"seller\",\"kind\":\"merge\"")
+    assert p.last().contains("\"may\":[\"do\"],\"role\":\"seller\",\"kind\":\"merge\"")
 }
 
 test "until it is known what a role may, it does not say that it may nothing" {
@@ -127,7 +125,7 @@ test "a tick takes nothing away that is not among the ticks" {
     let p = staff_at("/roles/$ROLE")
     p.press("See, Make")
     p.press("Change")
-    assert last_of(p).contains("\"set\":{\"may\":[\"see\",\"make\",\"change\",\"do\"]}")
+    assert p.last().contains("\"set\":{\"may\":[\"see\",\"make\",\"change\",\"do\"]}")
 }
 
 test "what is looked for stands there once, and goes when it is not looked for any more" {
@@ -158,10 +156,10 @@ test "what somebody who has left still lets others in by stands on them, and is 
     assert p.sent.any({ one => one.contains("\"kind\":\"invitation\"") && one.contains("\"field\":\"made_by\"") && one.contains(KIM) })
     p.press("Revoke key")
     p.press("Revoke")
-    assert last_of(p).contains("\"do\":\"key.end\"") && last_of(p).contains(ROLE)
+    assert p.last().contains("\"do\":\"key.end\"") && p.last().contains(ROLE)
     p.settles()
     p.press("Withdraw")
-    assert last_of(p).contains(LINE)
+    assert p.last().contains(LINE)
 }
 
 fn as_role(role: str) -> str { "{\"member\":\"$ALMA\",\"via\":null,\"roles\":[\"$role\"],\"zone\":\"UTC\"}" }
@@ -177,7 +175,7 @@ test "a recovery code belongs to the colleague that it was made for, and is show
     p.press("Make a code")
     assert !p.shows("Read once to")
     let hash = std.enc.hex_str(std.crypto.sha256("X".repeat(16)))
-    assert last_of(p).contains("\"hash\":\"$hash\",\"code\":\"123456\"") && !last_of(p).contains("XXXX")
+    assert p.last().contains("\"hash\":\"$hash\",\"code\":\"123456\"") && !p.last().contains("XXXX")
     p.settles()
     assert p.shows("Read once to Kim") && p.shows("XXXX-XXXX-XXXX-XXXX")
     // The next one has none yet, and a wrong code of one's own makes none.

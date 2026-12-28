@@ -6,7 +6,7 @@ fn consultants_at(address: str, may: str = "\"see\",\"change\",\"trash\"") -> we
     let states = ",\"sets\":false,\"choices\":[{\"is\":\"ongoing\",\"words\":\"Ongoing\"},{\"is\":\"ended\",\"words\":\"Ended\"}]"
     let fields: Vec<str> = [field("name", "Consultant", "text", ",\"sets\":false"), field("role", "Role", "text", ",\"sets\":false"), field("company", "Company", "link", ",\"sets\":false,\"links\":\"company\""), field("since", "Since", "date", ",\"sets\":false"), field("last", "Last invoiced", "date", ",\"sets\":false"), field("until", "Until", "date"), field("runs_on", "Runs on", "flag"), field("state", "Assignment state", "choice", states)]
     let kinds = "[{\"name\":\"assignment\",\"words\":\"Assignments\",\"single\":\"Assignment\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Consultants, ListAt, ListSaid>("assignment")] }
+    let site = a_site([web.page<Consultants, ListAt, ListSaid>("assignment")])
     web.trial(site, address, [("assignment", "[${works(A, "Elin Sand", A, "null")},${works(B, "Nils Falk", B, "\"2027-01-31\"")},${works(C, "Tove Ros", A, "null")}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
 }
 
@@ -52,7 +52,7 @@ test "until when is one press for each, the number falls, and the rows stay wher
     // Those of whom it was asked are asked for by their ids from then on, so that an answer does not take them away.
     assert p.sent.any({ one => one.contains("\"field\":\"id\",\"is\":[\"$A\",\"$C\"]") })
     p.press("Nils Falk: 31 Mar")
-    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$B\",\"make\":false,\"set\":{\"until\":\"2027-03-31\",\"runs_on\":null}")
+    assert p.last().contains("\"id\":\"$B\",\"make\":false,\"set\":{\"until\":\"2027-03-31\",\"runs_on\":null}")
     p.settles()
     assert p.shows("Wed 31 Mar") && !p.shows("Undo") && in_order(p, ["Until when? 2", "Nils Falk", "Elin Sand", "Tove Ros"])
     p.press("Nils Falk: 31 Mar")
@@ -62,14 +62,14 @@ test "until when is one press for each, the number falls, and the rows stay wher
     assert p.sent.any({ one => one.contains("\"set\":{\"until\":null,\"runs_on\":true}") }) && in_order(p, ["Until when? 2", "Nils Falk", "Runs on", "Elin Sand"])
     p.settles()
     p.hits("Mod+z")
-    assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
+    assert p.last().contains("\"do\":\"undo\"")
 }
 
 test "whoever runs on says so where the day would stand, and a key says it too" {
     let p = consultants_at("/assignment")
     p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1 $A" })
     p.hits("r")
-    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$A\",\"make\":false,\"set\":{\"until\":null,\"runs_on\":true}")
+    assert p.last().contains("\"id\":\"$A\",\"make\":false,\"set\":{\"until\":null,\"runs_on\":true}")
     p.settles()
     assert in_order(p, ["Elin Sand", "Runs on", "Tove Ros"]) && p.shows("Undo")
 }
@@ -82,7 +82,7 @@ test "several who are picked get the same last day at once" {
     // It is the next 30 June, also when the last one is nearer.
     p.types("A day, such as fri 8 or +2w", "30 jun")
     p.keys("A day, such as fri 8 or +2w", "Enter")
-    assert p.sent[p.sent.len() - 1].split("\"set\":{\"until\":\"2027-06-30\"}").len() == 3
+    assert p.last().split("\"set\":{\"until\":\"2027-06-30\"}").len() == 3
 }
 
 test "a list that is kept asks for those without an answer, and not for those who lacked one that day" {
@@ -149,7 +149,7 @@ test "each day stands once over the marks, and on a phone in a menu on the row" 
     p.press("Until when?")
     p.settles()
     assert times(p, "28 Feb") == 1
-    p.happens(web.Happened { what: "wide", text: "390" })
+    p.wide(390)
     assert p.app.v.row == 40 && !p.shows("Group by: Company") && !p.shows("28 Feb")
     p.press("Last day of Elin Sand")
     p.press("31 Mar")
@@ -164,5 +164,5 @@ test "the days stand in their order next spring too, for whoever has once dragge
     p.settles()
     assert in_order(p, ["Until", "Consultant", "Runs on", "31 Mar", "30 Apr", "31 May", "30 Jun", "30 Sep", "31 Dec"])
     p.press("Elin Sand: 31 May")
-    assert p.sent[p.sent.len() - 1].contains("\"until\":\"2027-05-31\"")
+    assert p.last().contains("\"until\":\"2027-05-31\"")
 }

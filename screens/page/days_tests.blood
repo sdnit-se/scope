@@ -10,7 +10,7 @@ fn work(address: str, views: str = "[]", begins: web.Begins = web.Begins {}) -> 
     let deals = "[${closes(A, "Network", "\"2026-12-28\"")},${closes(B, "Switches", "\"2026-12-30\"")},${closes(C, "Cameras", "\"2027-02-03\"")},${closes(K, "Phones", "null")}]"
     // The second is half past midnight in Stockholm, and still the day before in Greenwich.
     let tasks = "[{\"id\":\"$A\",\"title\":\"Call them\",\"due\":\"2026-12-28T08:30:00Z\"},{\"id\":\"$B\",\"title\":\"Late one\",\"due\":\"2026-12-28T23:30:00Z\"}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
     web.trial(site, address, [("deal", deals), ("task", tasks), ("view", views.clone())], kinds: kinds, begins: begins.clone())
 }
 
@@ -54,20 +54,20 @@ test "a list is a calendar, a month or a week of it" {
 test "what is let go on another day gets that day, and keeps its time" {
     let p = work("/deal?view=all&looks=calendar")
     p.happens(put_in(p, "Network", "\"2026-12-31\""))
-    assert p.sent[p.sent.len() - 1].contains("\"set\":{\"closes\":\"2026-12-31\"},\"from\":{\"closes\":\"2026-12-28\"}")
+    assert p.last().contains("\"set\":{\"closes\":\"2026-12-31\"},\"from\":{\"closes\":\"2026-12-28\"}")
     p.settles()
     assert p.shows("1 card moved to Thu 31 Dec. Undo")
     let t = work("/task?looks=calendar")
     assert t.shows("09:30") && t.shows("00:30")
     t.happens(put_in(t, "Call them", "\"2026-12-30\""))
-    assert t.sent[t.sent.len() - 1].contains("\"set\":{\"due\":\"2026-12-30T09:30\"}")
+    assert t.last().contains("\"set\":{\"due\":\"2026-12-30T09:30\"}")
     t.settles()
     // From its menu it goes to any day, also to one that does not show.
     t.happens(web.Happened { what: "menu", node: t.node_of("group"), text: B })
     t.press("Move to Alt ← →")
     t.types("A day, such as fri 8 or +2w", "2027-03-01")
     t.keys("A day, such as fri 8 or +2w", "Enter")
-    assert t.sent[t.sent.len() - 1].contains("\"set\":{\"due\":\"2027-03-01T00:30\"}") && !t.shows("Late one")
+    assert t.last().contains("\"set\":{\"due\":\"2027-03-01T00:30\"}") && !t.shows("Late one")
 }
 
 test "a new one is made on the day that it is asked for on" {
@@ -91,7 +91,7 @@ test "a card that is moved to a full day is seen there, and keeps the keyboard" 
 
 test "a phone says the days by their names, and a stretch of time can be kept" {
     let t = work("/task?looks=calendar")
-    t.happens(web.Happened { what: "wide", text: "350" })
+    t.wide(350)
     assert in_order(t, ["Today", "Mon 28 Dec 1", "Call them", "Tue 29 Dec 1"]) && !t.shows("2026-12-28")
     let p = work("/deal?view=$K&per=week", "[{\"id\":\"$K\",\"name\":\"By day\",\"looks\":\"calendar\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"closes\",\"per\":\"month\"}}]")
     p.press("Save as another list")

@@ -24,7 +24,6 @@ fn Open.move_applicant(s: Open, id: scope.Id, was: str, drop: str, mut d: web.Da
     d.change([web.set("application", id, [web.put("stage", to.zone).from(value_of(was))])], t"Saved.")
 }
 
-const BY_STAGE: web.Look = web.look("by-stage", [.Stack(.None), .Keep])
 const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Keep])
 const EMPTY_STAGES: web.Look = web.look("empty-stages", [.Scrolls, .MoreAcross, .Keep, .Pad(.S3, .None)])
 const EMPTY_ROW: web.Look = web.look("empty-row", [.Row(.S5)])
@@ -33,7 +32,6 @@ const APPLICANT_ROW: web.Look = web.look("applicant-row", [.Row(.S2), .LowAtLeas
 const APPLICANT: web.Look = web.look("applicant", [.Grow, .Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)])])
 const APPLICANT_GRIP: web.Look = web.look("applicant-grip", [.Square(.Button), .Row(.None), .Centered, .Round(.Corner), .Hand, .StillUnderFinger, .NoMarking, .Ink(.Faint), .Hover([.Back(.Press)])])
 const WHEN_DUE: web.Look = web.look("when-due", [.Grid(.S4), .Keep, .Ink(.Soft), .Type(.Small)])
-const STAGE_WORDS: web.Look = web.look("stage-words", [.OneLine])
 
 fn ended(stage: str) -> bool { stage is "hired" | "lost" }
 fn closed_here(side: Side) -> u64 {
@@ -67,7 +65,7 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
     let wide = room_in(mut v, w) >= 450
     // Somebody can be put into each of these.
     let takes: Vec<str> = if moves { [c.value.clone() for c in stages if c.retired != .Some(true)] } else { [] }
-    v.el("div", BY_STAGE, [.List("applicants")]) { v =>
+    v.el("div", part.LINES, [.List("applicants")]) { v =>
         // Stages with nobody in them that follow each other stand on one line.
         let empty: Vec<(str, str)> = []
         for key in keys {
@@ -79,7 +77,7 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
             if rows.is_empty() { empty.push((key.clone(), label)); continue }
             empty_stages(mut v, empty)
             empty = []
-            v.el("section", BY_STAGE, [.Key("stage $key"), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
+            v.el("section", part.LINES, [.Key("stage $key"), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
                 v.el("div", STAGE_HEAD, []) { v =>
                     v.el("h3", web.PLAIN, []) { v => if stage is .Some(f) && !key.is_empty() { part.shows(mut v, f, std.json.encode(key)) } else { v.text(label) } }
                     v.says("span", part.FAINT, t"${rows.len()}")
@@ -115,20 +113,20 @@ fn empty_stages(mut v: web.View, all: Vec<(str, str)>) {
 
 fn applicant_columns(mut v: web.View) {
     v.el("div", WHEN_DUE, [.Tracks([.Px(76), .Px(72), .Px(24)])]) { v =>
-        v.says("span", STAGE_WORDS, t"In this stage")
-        v.says("span", STAGE_WORDS, t"Next review")
+        v.says("span", part.ONE_LINE, t"In this stage")
+        v.says("span", part.ONE_LINE, t"Next review")
     }
 }
 
 fn applicant_dates(mut v: web.View, r: web.Record, since: Map<str, scope.recruitment.Move>, wide: bool) {
     v.el("div", WHEN_DUE, [.Tracks(if wide { [.Px(76), .Px(72), .Px(24)] } else { [.Px(72), .Px(24)] })]) { v =>
-        if wide { v.el("span", STAGE_WORDS, [.Attr("title", v.tongue.says(t"In this stage"))]) { v =>
+        if wide { v.el("span", part.ONE_LINE, [.Attr("title", v.tongue.says(t"In this stage"))]) { v =>
             if since.get_view(r.id) is .Some(step) && step.now == .Some(r.text("stage")) && web.moment(step.at) is .Some(when) {
                 let days = std.time.days_from_civil(v.tongue.today()) - std.time.days_from_civil(v.tongue.clock(when).0)
                 if days == 0 { v.say(t"Today") } else if days > 0 { v.say(t"$days [day|days]") }
             }
         } }
-        v.el("span", STAGE_WORDS, [.Attr("title", v.tongue.says(t"Next review"))]) { v =>
+        v.el("span", part.ONE_LINE, [.Attr("title", v.tongue.says(t"Next review"))]) { v =>
             if web.moment(r.text("review")) is .Some(when) { v.say(t"$when") }
         }
         if r.link("owner") is .Some(who) { part.colleague(mut v, who, named: false) }
