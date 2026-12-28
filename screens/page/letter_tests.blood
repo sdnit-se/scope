@@ -11,7 +11,7 @@ fn mail_kinds() -> str { "[${std.text.join(["{\"name\":\"$one\",\"words\":\"$one
 fn designer(kept: str = "", revision: u64 = 5, late: bool = false) -> web.Trial {
     let keeps: Map<str, str> = Map.new()
     if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT $ME", kept.clone()) }
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
     web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")], begins: web.Begins { kept: keeps }, says_no: if late { "It is too late for that." } else { "" }, says_code: if late { "late" } else { "" })
 }
 /// What this browser keeps of a letter that nobody has saved since version 5. With a `call` it was on its way when the tab was closed.
@@ -142,12 +142,12 @@ test "a letter that has gone is only read" {
 test "what was saved after somebody had left is not offered again as something that was lost" {
     let p = designer()
     p.types("Subject", "On call at weekends")
-    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.goes("/deal")
     p.waits(500)
     assert last_save(p).contains("weekends")
     p.settles()
     p.answers.insert("draft.open", opened_as(9, body_of().replace("On call", "Changed by somebody since")))
-    p.happens(web.Happened { what: "go", text: "/designer/$DRAFT" })
+    p.goes("/designer/$DRAFT")
     p.waits(10_000)
     p.settles()
     assert p.holds("Subject") == "Changed by somebody since" && !p.shows("never reached Scope")
@@ -184,7 +184,7 @@ test "of two cuts of a picture the last one counts, whichever comes first" {
     let p = designer()
     p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",\"type\":\"heading\",\"level\":1,", "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\"},{\"id\":\"a\",\"type\":\"heading\",\"level\":1,")))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "draft" })
+    p.hears("draft")
     p.settles()
     p.press("Picture: Winter")
     p.press("Cut the picture")
@@ -222,7 +222,7 @@ test "what was left from before is there until somebody has said what becomes of
     p.settles()
     assert (p.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").contains("February")
     // Somebody comes back another day, with what this browser kept.
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer")] }
+    let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer")])
     let q = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(9, body_of())), ("draft.draw", "{}"), ("draft.save", "{\"revision\":10}")], begins: web.Begins { kept: p.kept.clone() })
     q.press("Use it")
     q.waits(100)
@@ -233,7 +233,7 @@ test "a letter to business contacts says in its foot why they get it, as the one
     let p = designer()
     p.answers.insert("draft.open", opened_as(6, body_of()).replace("\"used_by\"", "\"ground\":\"business\",\"used_by\""))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "draft" })
+    p.hears("draft")
     p.settles()
     assert p.app.drawn.attrs.any({ one => one.name == "letter" && one.value.contains("\"business\":true") })
 }
@@ -266,7 +266,7 @@ test "a copy is there before anybody goes to it, keeps the kind of mailing, and 
     let p = designer()
     p.answers.insert("draft.open", opened_as(6, body_of()).replace("\"used_by\"", "\"ground\":\"business\",\"used_by\""))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "draft" })
+    p.hears("draft")
     p.settles()
     p.press("More")
     p.press("Make a copy")
@@ -324,7 +324,7 @@ test "a picture that was cut before keeps its shape when it is moved or brought 
     let picture = "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\",\"crop\":{\"of\":\"${"cd".repeat(32)}\",\"x\":219,\"y\":0,\"w\":563,\"h\":1000}},"
     p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",", "$picture{\"id\":\"a\",")))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "draft" })
+    p.hears("draft")
     p.settles()
     p.press("Picture: Winter")
     p.press("Cut the picture")
@@ -347,7 +347,7 @@ test "a number can be emptied and written anew" {
 }
 
 test "a design comes back as it was with its name, and one step takes both back" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
     let p = web.trial(site, "/designer/$DRAFT?what=design", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]")], kinds: mail_kinds(), says: [
         ("draft.open", "{\"id\":\"$DRAFT\",\"name\":\"Winter\",\"trashed\":false,\"revision\":5,\"content\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"design\"]}"), ("draft.save", "{\"revision\":6}"),
         ("design.history", "{\"versions\":[{\"revision\":4,\"name\":\"Autumn\",\"content\":$PAGE_OF_IT,\"until\":\"2026-12-27T10:00:00Z\"}],\"rests\":[\"design\"]}"),
@@ -387,7 +387,7 @@ test "a picture that is on its way is not lost to a cut of the one that stands t
     let picture = "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\"},"
     p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",", "$picture{\"id\":\"a\",")))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "draft" })
+    p.hears("draft")
     p.settles()
     p.press("Picture: Winter")
     assert p.shows("Cut the picture")
@@ -409,10 +409,10 @@ test "a picture that comes while somebody writes takes nothing from under their 
     let q = designer()
     q.drops_files("[{\"key\":\"k1\",\"name\":\"winter.png\",\"size\":10}]")
     let call = q.app.d.pictures[0].call.clone()
-    q.happens(web.Happened { what: "go", text: "/deal" })
+    q.goes("/deal")
     q.happens(web.Happened { what: "pictured", text: call, status: 200 }, "{\"src\":\"${"cd".repeat(32)}\"}")
     q.settles()
-    q.happens(web.Happened { what: "go", text: "/designer/$DRAFT" })
+    q.goes("/designer/$DRAFT")
     q.settles()
     q.waits(500)
     assert last_save(q).contains("cdcd") && (q.kept.lookup("unsaved letter pictures $DRAFT $ME") ?? "").is_empty()
