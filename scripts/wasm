@@ -1,0 +1,25 @@
+#!/bin/bash
+# Blood uses the newest Clang. A linker of another release cannot read what it made.
+set -euo pipefail
+of=$(printf '%s\n' /usr/bin/clang-* | grep -oP '^/usr/bin/clang-\K[0-9]+$' | sort -n | tail -1)
+if [[ ${1:-} == key ]]; then
+  echo "wasm-tools-$ImageOS-$(dpkg --print-architecture)-$of-1"
+  exit
+fi
+dir=$RUNNER_TEMP/wasm
+mkdir -p "$dir/bin" .look/debs
+cd .look/debs
+# Only main keeps a copy. Apt checks each download against the signed package list.
+if [[ ! -s SHA256SUMS ]]; then
+  sudo apt-get update -qq
+  apt-get download "lld-$of" binaryen brotli
+  sha256sum ./*.deb > SHA256SUMS
+fi
+sha256sum ./*.deb | cmp - SHA256SUMS
+for package in ./*.deb; do dpkg-deb -x "$package" "$dir"; done
+ln -sf "$dir/usr/bin/wasm-ld-$of" "$dir/bin/wasm-ld"
+export PATH="$dir/bin:$dir/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$dir/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+wasm-ld --version; wasm-opt --version; brotli --version
+printf '%s\n' "$dir/usr/bin" "$dir/bin" >> "$GITHUB_PATH"

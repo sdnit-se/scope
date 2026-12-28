@@ -58,12 +58,44 @@ jobs:
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
           printf '%s\n' "KEPT=${{ matrix.part }}-$sum-" "TURN=$(($(date +%s) / 1200))" >> "$GITHUB_ENV"
       - if: matrix.part == 'cloud' || matrix.part == 'screens'
-        # Of the same release as the compiler, or it cannot read what that has made. Blood takes the newest that is there.
+        run: echo "TOOLS=$(scripts/wasm key)" >> "$GITHUB_ENV"
+      - if: env.TOOLS
+        id: tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .look/debs
+          key: ${{ env.TOOLS }}
+      - if: env.TOOLS
+        run: scripts/wasm
+      - if: matrix.part == 'cloud' && github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .look/debs
+          key: ${{ env.TOOLS }}
+      # A screen change cannot affect the Worker, the client or the old front. Include every other file and all package manifests.
+      - if: matrix.part == 'cloud'
         run: |
-          of=$(printf '%s\n' /usr/bin/clang-* | grep -oP '^/usr/bin/clang-\K[0-9]+$' | sort -n | tail -1); sudo apt-get update -qq; sudo apt-get install -qq -y --no-install-recommends "lld-$of" binaryen brotli > /dev/null
-          sudo ln -sf "/usr/bin/wasm-ld-$of" /usr/local/bin/wasm-ld; wasm-ld --version
+          inputs=$({ git ls-files -s -z -- ':!screens'; git ls-files -s -z -- 'screens/*package.blood'; } | sha256sum | cut -d' ' -f1)
+          echo "PROOF=${KEPT}${TOOLS}-$inputs" >> "$GITHUB_ENV"
+      - if: matrix.screens
+        id: proof
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &proof |
+            cloud/build/scope.wasm
+            cloud/build/program.by
+            cloud/build/program.made
+            cloud/build/counted.json
+            cloud/build/types.made
+            server/client/scope.ts
+            cloud/build/front
+            cloud/build/front.list
+            cloud/build/front.made
+            .look/proved
+          key: ${{ env.PROOF }}
       # What Blood has worked out and compiled. All go on from what main has kept, which keeps a new one every twenty minutes.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: steps.proof.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &kept |
             ~/.cache/scope-stores
@@ -85,6 +117,12 @@ jobs:
           SCOPE_CI: ${{ matrix.part }}
           BLOOD_NO_VERDICT_CACHE: 1
           EXACT: ${{ steps.first.outputs.cache-hit }}
+          PROVED: ${{ steps.proof.outputs.cache-hit }}
+      - if: matrix.part == 'cloud' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *proof
+          key: ${{ env.PROOF }}
       - if: matrix.part == 'cloud' && github.ref == 'refs/heads/main'
         run: mv .look/now.bytes .look/first.bytes
       - if: matrix.part == 'cloud' && github.ref == 'refs/heads/main'
