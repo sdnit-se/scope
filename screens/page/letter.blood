@@ -70,7 +70,7 @@ struct Worded { text: str, from: str, to: str, joins: bool }
 /// What one press does: with what is chosen (`On` chooses a part, a section, or `page` for the letter as a whole), with the letter, with a design, or with what a colleague has saved meanwhile
 /// and what was left from before.
 @derive(Copy, std.Json)
-pub enum Press { On, Unset, Double, Remove, Keep, Follow, AsDesign, Header, Undo, Back, Redo, Untrash, Copy, Theirs, Mine, Use, Drop }
+pub enum Press { On, Unset, Double, Remove, Keep, Follow, AsDesign, Header, Next, Undo, Back, Redo, Untrash, Copy, Theirs, Mine, Use, Drop }
 
 /// There are few of these, since each costs everybody who opens Scope some hundred bytes.
 @derive(std.Json)
@@ -477,10 +477,16 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     let l = s.letter()
     let ids = letter.Ids { from: "n${"${d.fresh()}".replace("-", "")[..11]}-" }
     let on = s.on.clone()
-    let new: str = if what is .Put { what: it, .. } && it.starts_with("new ") { it[4..].clone() } else { "" }
+    let new: str = if what is .Put { what: it, .. } && it.starts_with("new ") { { let whole = it[4..].clone(); whole.split(" ")[0].clone() } } else { "" }
     match what {
         // What is cut is what stands there, so it waits for a picture that is about to.
         .Set { id, as_, .. } if as_ is .Cut && s.expects(id) => return,
+        // A new picture has its place at once, and one says what it shows while it comes.
+        .Set { id, name, as_, text } if as_ is .File && name.is_empty() && id.contains(" ") => {
+            let made = s.placed(mut l, "new image", id, mut ids)
+            if coming(l, made, "src", as_, text, mut d) is .Some(one) { s.becomes(l, "", mut d); s.on = made; s.coming.push(one); d.focus("panel first") }
+            return
+        },
         .Set { id, name, as_, text } if as_ is .File | .Cut => { if coming(l, id, name, as_, text, mut d) is .Some(one) {
             s.expects_none(id, name)
             s.coming.push(one)
@@ -495,6 +501,11 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
         },
         .Set { id, name, text, .. } if id.is_empty() => { s.names(name, text, mut d); return },
         .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { if name is "src" | "img" { s.expects_none(id, name) }; s.puts(id, name, json, mut d) }; return },
+        .Put { what, to } if to.starts_with("at ") => {
+            let part = letter.begun_as(what[4..].clone()).with("id", std.json.encode(ids.next()))
+            if !l.splits(to[3..].clone(), part, mut ids) { return }
+            on = part.id()
+        },
         .Put { what, to } => on = s.placed(mut l, what, to, mut ids),
         .Share { id, shares } => {
             if l.section(id) is .Some(one) { l.puts_section(one.in_columns(shares.len(), mut ids).shared(shares)) } else {
@@ -511,6 +522,14 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
             on = one.id.clone()
         },
         .Do { what: press, id } => match press {
+            // One goes on under it, in what is empty there already or in a new text.
+            .Next => {
+                let .Some(f) = l.find(id) else { return }
+                let c = f.section.cols[f.column].clone()
+                if f.at + 1 < c.parts.len() && c.parts[f.at + 1].sort() is "heading" | "text" && letter.is_unwritten(c.parts[f.at + 1].at("text")) { s.on = c.parts[f.at + 1].id(); d.focus("panel first"); return }
+                on = s.placed(mut l, "new text", below(l, id), mut ids)
+                new = "text"
+            },
             .Undo => { s.steps_back(mut d); return },
             // By a key, from the part itself or its words: when that part goes with it, the keyboard goes to what is chosen then, and the next step back is heard as well.
             .Back => {
@@ -565,7 +584,7 @@ fn Writes.placed(s: Writes, mut l: letter.Letter, what: str, to: str, mut ids: l
     let words = place.split(" ")
     let (first, second): (str, str) = (if words.len() > 1 { words[1].clone() } else { "" }, if words.len() > 2 { words[2].clone() } else { "" })
     if l.is_body(what) { if l.section(what) is .Some(one) { l.places_section(one, first) }; return what.clone() }
-    let part = if what.starts_with("new ") { letter.begun(what[4..]).with("id", std.json.encode(ids.next())) } else if l.find(what) is .Some(f) { f.part.clone() } else { return s.on.clone() }
+    let part = if what.starts_with("new ") { letter.begun_as(what[4..].clone()).with("id", std.json.encode(ids.next())) } else if l.find(what) is .Some(f) { f.part.clone() } else { return s.on.clone() }
     l.places(part, match words[0] { "over" => .Own { before: first }, "beside" => .Beside { section: first, at: std.num.parse_u64(second) ?? 0 }, _ => .In { column: first, before: second } }, mut ids)
     part.id()
 }

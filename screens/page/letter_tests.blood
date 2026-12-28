@@ -7,7 +7,7 @@ fn written_run(text: str) -> str { "{\"t\":\"text\",\"text\":\"$text\",\"marks\"
 fn body_of(more: str = "") -> str { "{\"subject\":\"On call\",\"preheader\":\"\",\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\",\"type\":\"heading\",\"level\":1,\"text\":[${written_run("On site")}]},{\"id\":\"b\",\"type\":\"button\",\"label\":\"Book a time\"}$more]}]}]}" }
 fn opened_as(revision: u64, content: str) -> str { "{\"id\":\"$DRAFT\",\"name\":\"January\",\"trashed\":false,\"revision\":$revision,\"content\":$content,\"look\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"draft\"]}" }
 /// What there is of mail to many, all of it open to whoever sits here.
-fn mail_kinds() -> str { "[${std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")}]}" for one in ["draft", "design", "brand", "mailing"]], ",")}]" }
+fn mail_kinds() -> str { "[${std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")}]}" for one in ["draft", "design", "brand", "mailing", "list"]], ",")}]" }
 fn designer(kept: str = "", revision: u64 = 5, late: bool = false) -> web.Trial {
     let keeps: Map<str, str> = Map.new()
     if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT $ME", kept.clone()) }
@@ -687,6 +687,114 @@ test "nothing can be typed over the letter before it has come" {
     assert p.has_attr("readonly", "")
     p.settles()
     assert !p.has_attr("readonly", "") && p.holds("Subject") == "On call"
+}
+
+/// What the sections of the last save have in them, by sort.
+fn sorts_of(p: web.Trial) -> str {
+    let out: Vec<str> = []
+    for one in last_save(p).split("\"type\":\"")[1..] { out.push(one.split("\"")[0].clone()) }
+    std.text.join(out, " ")
+}
+
+test "one writes on under a block with Enter, and the signs of a note begin a heading and a quote" {
+    let p = designer()
+    p.happens(web.Happened { what: "has", text: "letter" })
+    p.press("Heading: On site")
+    p.hits_in("Heading", "Enter")
+    assert p.has_attr("data-writes", "text") && p.focus == "panel first"
+    p.writes("Text", "First")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "## ")
+    p.waits(500)
+    assert p.has_attr("data-writes", "heading") && p.focus == "panel first" && sorts_of(p) == "heading text heading button" && !last_save(p).contains("#") && last_save(p).contains("\"level\":2")
+    p.settles()
+    // In a text that has nothing else it takes the place of that.
+    p.writes("Heading", "Next")
+    p.hits_in("Heading", "Enter")
+    p.writes("Text", "> ")
+    p.waits(10)
+    p.writes("Quote", "Well done")
+    p.hits_in("Quote", "Enter")
+    assert p.focus == "who"
+    p.types("By", "Eva")
+    p.hits_in("By", "Enter")
+    p.writes("Text", "Last")
+    p.waits(500)
+    assert sorts_of(p) == "heading text heading quote text button" && last_save(p).contains("Well done") && last_save(p).contains("\"who\":\"Eva\"")
+    p.settles()
+    // One step back is the signs as they were typed.
+    let q = designer()
+    q.happens(web.Happened { what: "has", text: "letter" })
+    q.press("Add a block")
+    q.press("Text")
+    q.writes("Text", "# ")
+    q.press("Undo")
+    q.waits(500)
+    assert last_save(q).contains("\"text\":\"# \"") || last_save(q).contains("\"text\":\"#\"")
+}
+
+test "Enter on a button leads to its link and from there on, and a heading that is empty below is where one goes" {
+    let p = designer()
+    p.press("Button: Book a time")
+    p.hits_in("Text", "Enter")
+    assert p.focus == "link"
+    p.types("Link", "example.se")
+    p.hits_in("Link", "Enter")
+    assert p.shows("Letter Section Text")
+    p.press("Heading: On site")
+    p.press("Add a block")
+    p.press("Heading")
+    p.press("Heading: On site")
+    p.waits(500)
+    p.settles()
+    let before = p.sent.len()
+    p.hits_in("Heading", "Enter")
+    p.waits(500)
+    assert p.focus == "panel first" && p.holds("Heading") == "" && p.sent.len() == before
+}
+
+test "the pictures of late are one press away where a block is put in" {
+    let p = designer()
+    p.has_now("picture", "[{\"id\":\"$OTHER_DESIGN\",\"sha\":\"${"ab".repeat(32)}\",\"name\":\"Winter night\"}]")
+    p.press("Heading: On site")
+    p.press("Add a block")
+    p.settles()
+    p.press("Winter night")
+    p.waits(500)
+    assert sorts_of(p) == "heading image button" && last_save(p).contains("\"src\":\"${"ab".repeat(32)}\"")
+}
+
+fn a_picture(i: u64) -> str { "{\"id\":\"0000000$i-0000-4000-8000-000000000000\",\"sha\":\"${"a$i".repeat(32)}\",\"name\":\"Picture $i\"}" }
+/// How many places between two blocks take a press.
+fn strips_in(p: web.Trial) -> u64 { let n = 0u64; for one in p.app.v.deeds { if one.on == .Press && p.app.drawn.attr(one.node, "aria-hidden") == .Some("true") && (p.app.drawn.attr(one.node, "class") ?? "").contains("letter-gap") { n += 1 } }; n }
+test "one of many pictures is found where a new one stands, and a line has nothing over it that takes its press" {
+    let p = designer()
+    p.has_now("picture", "[${std.text.join([a_picture(i) for i in 1u64..=6], ",")}]")
+    p.press("Heading: On site")
+    p.press("Add a block")
+    p.settles()
+    assert !p.shows("Picture 6")
+    p.press("All pictures")
+    p.settles()
+    p.press("Picture 6")
+    p.waits(500)
+    assert sorts_of(p) == "heading image button" && last_save(p).contains("a6a6a6")
+    p.settles()
+    let before = strips_in(p)
+    p.press("Heading: On site")
+    p.press("Add a block")
+    p.press("Line")
+    assert before == 3 && strips_in(p) == 2
+}
+
+test "the button that leads on asks for the list first, and goes there with it" {
+    let p = designer()
+    p.has_now("list", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Spring list\",\"view\":null,\"people\":{\"count\":12}}]")
+    p.happens(web.Happened { what: "wide", text: "1440", high: 900.0 })
+    p.press("Choose recipients")
+    p.settles()
+    p.press("Spring list 12")
+    assert p.address() == "/mailings/$DRAFT" && p.sent.any({ one => one.contains("\"list\":\"$OTHER_DESIGN\"") })
 }
 
 test "a letter with nothing in it takes the language of the design that it is given, and one that is written keeps its own" {
