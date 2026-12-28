@@ -28,6 +28,13 @@ const breaks = (page: Page) => page.addInitScript(() => {
   WebAssembly.instantiateStreaming = (async (...given: Parameters<typeof instantiateStreaming>) => { const it = await instantiateStreaming(...given); setTimeout(() => { (own as any).renewed = true }); return it }) as typeof instantiateStreaming
   // Where each key went, for whoever looks into a letter that is gone: what had the keyboard, whether the page was busy, and what stood there then.
   const went = ((globalThis as any).keys_went = [] as string[]), began = performance.now(), says = () => { const now = document.activeElement as HTMLInputElement | null, text = now?.isContentEditable ? now.textContent! : now?.value ?? ''; return `${Math.round(performance.now() - began)} ${now?.tagName}${now?.isConnected ? '' : ' away'}${document.querySelector('#page[aria-busy]') ? ' busy' : ''} …${text.slice(-8)}` }
+  const page_ = Math.random().toString(36).slice(2, 6), notes = (what: string) => { const all = Storage.prototype.getItem.call(localStorage, 'probe.log') ?? ''; keeps_.call(localStorage, 'probe.log', `${all}${page_} ${Math.round(performance.now())} ${what}; `) }
+  const keeps_ = Storage.prototype.setItem, takes_ = Storage.prototype.removeItem, gets_ = Storage.prototype.getItem
+  Storage.prototype.setItem = function (key: string, value: string) { if (key === 'scope.owed') notes(`writes ${value.length}`); keeps_.call(this, key, value) }
+  Storage.prototype.removeItem = function (key: string) { if (key === 'scope.owed') notes('takes out'); takes_.call(this, key) }
+  Storage.prototype.getItem = function (key: string) { const is = gets_.call(this, key); if (key === 'scope.owed') notes(`reads ${is?.length ?? 'nothing'}`); return is }
+  for (const what of ['pagehide', 'pageshow']) addEventListener(what, (event) => notes(`${what}${(event as PageTransitionEvent).persisted ? ' persisted' : ''}`))
+  addEventListener('error', (event) => notes(`error ${event.message.slice(0, 80)}`))
   addEventListener('keydown', (event) => went.push(`${event.key} ${says()}`), true)
   new MutationObserver((all) => { for (const one of all) if ([...one.removedNodes].some((node) => node instanceof Element && (node.matches('input,[contenteditable]') || node.querySelector('input,[contenteditable]')))) went.push(`-- a field goes from ${(one.target as Element).id || (one.target as Element).tagName} ${says()}`) }).observe(document, { subtree: true, childList: true })
   // What stood in every field when the page went, for whoever compares.
@@ -82,6 +89,7 @@ const judge = async (page: Page, what: string, typed: string, now: string) => {
   bad.push(what)
   // What the browser has of it, for whoever looks into it.
   const at_ = lost(typed, now).gone, keys = await page.evaluate(() => (globalThis as any).keys_went as string[])
+  said.push(`  the storage: ${await page.evaluate(() => localStorage.getItem('probe.log'))}`)
   said.push(`  the keys: ${keys.slice(Math.max(0, 28), 90).join(' | ')} (${at_.length})`)
   said.push('  ' + await page.evaluate(() => `the keyboard is in <${document.activeElement?.tagName} ${document.activeElement?.getAttribute('aria-label')}>; the texts say ${JSON.stringify([...document.querySelectorAll('[contenteditable=true]')].map((one) => one.textContent))}; kept: ${JSON.stringify(Object.entries(localStorage).filter(([key]) => /note|form|text |wrong/.test(key)).map(([key, value]) => [key.slice(0, 70), String(value).slice(0, 160)]))}; owed: ${sessionStorage.getItem('scope.owed')?.slice(0, 200)}; the page went with ${JSON.stringify(sessionStorage.getItem('went'))}; the program: ${(() => { try { const it = (globalThis as any).scope.state(); return JSON.stringify({ member: it.data.member, open: it.open, known: Object.keys(it.data.known).length, flights: it.data.flights.map((f: any) => [f.steps.slice(0, 80), f.out, f.wait]), slots: it.slots.filter((one: any) => /cabinet|Ring|early/.test(JSON.stringify(one))).map((one: any) => JSON.stringify(one).slice(0, 330)) }) } catch (e) { return String(e) } })()}`))
 }

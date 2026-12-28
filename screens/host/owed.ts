@@ -28,10 +28,11 @@ export const owes = (texts: { owes(here: HTMLElement): Pick<Owed, 'lines' | 'mar
     takes: (root: ParentNode) => {
       const me = who()
       for (const node of fields(root)) { const id = whose.get(node), it = id && one(node, me); if (it) all.set(id, it) }
-      typed.clear()
+      for (const node of typed) if (!node.isConnected) typed.delete(node)
     },
     /** `on` is whether there is still a program that hears it. One that falls on the same letters over and over is not told of them again: they stay in the field, and go with the next one that is typed. */
     pays: (root: ParentNode, on: () => boolean) => {
+      try {
       // It is theirs who wrote it. A colleague who has signed in here since never meets it, and until it is known who that is it waits.
       const me = who()
       for (const node of fields(root)) {
@@ -52,8 +53,9 @@ export const owes = (texts: { owes(here: HTMLElement): Pick<Owed, 'lines' | 'mar
         if (!on()) return
         tries.delete(id)
       }
+      } finally { if (!all.size) sessionStorage.removeItem(NAME) }
     },
-    /** The tab keeps what is owed when the page goes, but never a secret. */
+    /** The tab keeps what is owed, from the letter on that nobody has heard: at the end of a page it may be too late, since the next one may read before that has arrived. Never a secret. */
     keeps: () => {
       const some = [...all].filter(([, it]) => !it.secret && (it.typed || it.lines))
       try { if (some.length) sessionStorage.setItem(NAME, JSON.stringify(some)) } catch (e) { console.warn(e) }

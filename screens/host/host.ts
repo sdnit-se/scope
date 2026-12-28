@@ -578,6 +578,7 @@ root.addEventListener('compositionend', (event) => {
   composing = undefined
   if (now?.endsWith(was)) becomes(event.target as HTMLInputElement, was, now)
   owed.hears(event.target); hears_it(event, 'type', { text: typed(event) }); if (!gone()) owed.heard(event.target)
+  if (gone() && !stopped) { owed.takes(root); owed.keeps() }
   if (behind) setTimeout(looks_in)
 })
 let lastInput = -Infinity, writtenIn: EventTarget | null = null
@@ -586,6 +587,7 @@ root.addEventListener('input', (event) => {
   writtenIn = event.target
   owed.hears(event.target)
   if (!(event as InputEvent).isComposing) { hears_it(event, 'type', { text: typed(event) }); if (!gone()) owed.heard(event.target) }
+  if (gone() && !stopped) { owed.takes(root); owed.keeps() }
 })
 // A press gives the keyboard to what is pressed, and then does something. What it does comes first, so that nothing is drawn between the press and that.
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })

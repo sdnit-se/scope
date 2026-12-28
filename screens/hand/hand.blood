@@ -274,12 +274,21 @@ fn World.minds(mut w: World, s: Step, step: u64) {
     // A secret is kept nowhere, and that is meant.
     if w.focus != 0 && w.node(w.focus) is .Some(at) && w.attr(at, "type") == "password" { return }
     if word.is_empty() || ["search", "filter", "find", "sök", "code", "such as", "through", "what time", "width in pixels", "where it leads", "link address", "actions for", "name of the group", "at least", "at most"].any({ one => low.contains(one) }) || low == "from" || low == "until" { return }
-    if !record_in(w.app.address).is_empty() { w.wrote.push((word.clone(), record_in(w.app.address))) }
+    if w.focus != 0 && w.node(w.focus) is .Some(at) && !w.whose(at).is_empty() { w.wrote.push((word.clone(), w.whose(at))) }
     // What finds one of several in a list below it is no text of anybody's.
     if w.focus != 0 && w.node(w.focus) is .Some(at) && (w.attr(at, "role") == "combobox" || w.has(at, "aria-controls") || w.app.drawn.nodes[at].name == "words") { return }
     w.typed.push(Typed { word, on: s.what.clone(), name: s.name.clone(), step })
 }
 fn World.holds_word(w: World, all: str, word: str) -> bool { all.contains(word) || w.server.taken.contains(word) || w.kept.keys().any({ name => (w.kept.lookup(name) ?? "").contains(word) }) }
+/// Which record a field is about: the one whose row or block it stands in, such as a cell in the list beside an open record, or else the one that the page is about.
+fn World.whose(w: World, field: u32) -> str {
+    let at = field
+    while at != web.NONE {
+        for text in [w.app.drawn.nodes[at].name.clone(), w.attr(at, "data-key")] { for one in text.split(" ") { if (try scope.Id.parse(one)).ok().is_some() { return one.clone() } } }
+        at = w.app.drawn.nodes[at].parent
+    }
+    record_in(w.app.address)
+}
 /// The record that an address is about.
 fn record_in(address: str) -> str { for one in address.split("?")[0].split("/") { if one.len() == 36 { return one.clone() } }; "" }
 fn head(one: str) -> str { one.split(": ")[0].clone() }
@@ -295,10 +304,11 @@ fn World.looks(mut w: World, s: Step) {
         ids.insert(n.id, i)
     }
     // What is written about one record is never there at another.
-    let here = record_in(w.app.address)
-    if !here.is_empty() && !w.careless { for i in 0..w.app.drawn.nodes.len() { if w.is_field(i.to_u32()) {
+    if !w.careless { for i in 0..w.app.drawn.nodes.len() { if w.is_field(i.to_u32()) {
         let word = word_in(w.attr(i.to_u32(), "value"))
-        if !word.is_empty() && !w.server.taken.contains(word) && w.wrote.any({ one => one.0 == word && one.1 != here }) && !w.wrote.any({ one => one.0 == word && one.1 == here }) { w.says("what was typed at one record stands in \"${w.called(i.to_u32())}\" at another"); break }
+        if word.is_empty() || w.server.taken.contains(word) { continue }
+        let here = w.whose(i.to_u32())
+        if !here.is_empty() && w.wrote.any({ one => one.0 == word && one.1 != here }) && !w.wrote.any({ one => one.0 == word && one.1 == here }) { w.says("what was typed at one record stands in \"${w.called(i.to_u32())}\" at another"); break }
     } } }
     if w.typed.is_empty() || w.careless { return }
     w.typed.retain({ one => !one.word.is_empty() })
