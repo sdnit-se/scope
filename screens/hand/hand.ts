@@ -24,7 +24,8 @@ const run = async (args: string[], steps?: string[]): Promise<Ran> => {
   const why = all.find((one) => one.startsWith('BAD '))?.slice(4) ?? err.split('\n').find((one) => /trap|assert|failure/.test(one)) ?? (it.signalCode ? 'it does not end within a minute' : `it ended with ${code}: ${err.slice(0, 300)}`)
   // Typed words go by the field that they stood in and by what was done.
   const typed = /^what was typed in "([^":]*).*" is gone after (\w+)/.exec(why)
-  return { lines, why, sort: typed ? `typed ${typed[1]} ${typed[2]}` : why.replace(/"[^"]*"/g, '"."').replace(/zq\d+k|[0-9a-f-]{36}/g, '').replace(/\d+/g, 'N').replace(/ (shows|opens as) .*/, ' $1').replace(/^asks for (\S+), .*/, 'asks for $1').slice(0, 200) }
+  // Notes, tasks and mails are written in the same way, so what is lost there is one thing whatever the field is called.
+  return { lines, why, sort: typed ? (typed[2] === 'write' ? 'typed in a text' : `typed ${typed[1]} ${typed[2]}`) : why.replace(/"[^"]*"/g, '"."').replace(/zq\d+k|[0-9a-f-]{36}/g, '').replace(/\d+/g, 'N').replace(/ (shows|opens as) .*/, ' $1').replace(/^asks for (\S+), .*/, 'asks for $1').slice(0, 200) }
 }
 /** Takes parts out, large ones first, for as long as it breaks in the same way. */
 const cut = async (first: Ran) => {
