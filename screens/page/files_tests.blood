@@ -37,10 +37,10 @@ test "which names say nothing" {
     for (name, drawn) in [("Rack.png", true), ("20417.pdf", false), ("2026-12.xlsx", false), ("Image of the rack.png", true), ("defaced.pdf", false)] { assert !is_nameless(name, drawn) }
 }
 
-fn plain_list(address: str, kind: str, fields: Vec<str>, rows: str) -> web.Trial {
+fn plain_list(address: str, kind: str, fields: Vec<str>, rows: str, wide: u64 = 1_440) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
     let deals = a_kind("deal", "Deals", "Deal", [field("name", "Name", "text")])
-    web.trial(site, address, [(kind.clone(), rows.clone())], kinds: "[${a_kind(kind, "These", "This", fields, if kind is "note" | "task" { "title" } else { "name" })},$deals]", says: [("total", "{\"groups\":[{\"count\":1}],\"rests\":[\"$kind\"]}")])
+    web.trial(site, address, [(kind.clone(), rows.clone())], kinds: "[${a_kind(kind, "These", "This", fields, if kind is "note" | "task" { "title" } else { "name" })},$deals]", says: [("total", "{\"groups\":[{\"count\":1}],\"rests\":[\"$kind\"]}")], begins: web.Begins { wide })
 }
 
 test "a list that no page was made for begins with what one comes for, the latest or the next first" {
@@ -64,4 +64,13 @@ test "a saved list says of what it is in the words that people have for it" {
 test "a mailing list says how many are on it" {
     let p = plain_list("/list", "list", [field("name", "Name", "text"), field("people", "Members", "links", ",\"sets\":false")], "[{\"id\":\"$A\",\"name\":\"Newsletter\",\"people\":{\"count\":1204,\"first\":[{\"id\":\"$B\",\"name\":\"Ada Alm\"}]}}]")
     assert in_order(p, ["Members", "Newsletter", "1,204"]) && !p.shows("Ada Alm")
+}
+
+test "on a phone a note and a task say about whom they are" {
+    let about = ",\"about\":{\"count\":1,\"first\":[{\"id\":\"$B\",\"kind\":\"company\",\"name\":\"Stenvik Energi\"}]}"
+    let fields: Vec<str> = [field("title", "Title", "text"), field("sort", "Activity type", "choice"), field("said", "Said by somebody", "flag"), field("at", "When", "time"), field("state", "Status", "choice"), field("due", "Due date", "time"), field("about", "Relations", "links", ",\"sets\":false")]
+    for kind in ["note", "task"] {
+        let p = plain_list("/$kind", kind, fields, "[{\"id\":\"$A\",\"title\":\"Ten more\",\"state\":\"todo\"$about}]", 390)
+        assert in_order(p, ["Ten more", "Stenvik Energi"])
+    }
 }

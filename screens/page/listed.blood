@@ -165,7 +165,7 @@ fn columns_drawn(names: Vec<str>, lay: Lay, k: scope.Kind) -> Vec<part.Column> {
             let one = column(f, f.name == k.label)
             if one_grows { one.grows = false }
             if one.spot == .Nowhere {
-                let wants: part.Spot = match f.holds { .Date | .Time => .Corner, .Money => .Foot, .Link if f.links == .Some("member") => .Foot, .Text | .Link | .Choice | .Email => .Below, _ => .Nowhere }
+                let wants: part.Spot = match f.holds { .Date | .Time => .Corner, .Money => .Foot, .Link if f.links == .Some("member") => .Foot, .Text | .Link | .Links | .Choice | .Email => .Below, _ => .Nowhere }
                 if !spots.contains(wants) && !lay.extra.any({ x => x.spot == wants && names.contains(x.key) }) { one.spot = wants }
             }
             spots.push(one.spot)
@@ -284,8 +284,8 @@ fn summed(v: web.View, s: List, key: str) -> str {
 fn nothing_yet(lay: Lay) -> scope.Kind { scope.Kind { name: lay.kind.clone(), words: "", label: "name", may: [], fields: [] } }
 
 fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads: bool) {
-    // Whose it is says the face alone.
-    if !leads { part.value(mut v, kind, f, r, place: .Cell, short: f.name == "owner"); return }
+    // Whose it is says the face alone, and on a phone so does everybody of ours.
+    if !leads { part.value(mut v, kind, f, r, place: .Cell, short: f.name == "owner" || v.narrow && f.links == .Some("member")); return }
     let name = if kind == "file" { file_called(v.tongue, text_in(r, "name"), text_in(r, "type"), text_in(r, "made_at")) } else { part.said(v.tongue, f, r.field(f.name)) }
     if kind == "file" { file_mark(mut v, r) }
     if (try scope.Id.parse(r.id)).ok() is .Some(id) && kind is "company" | "person" | "member" { part.face(mut v, kind, web.Link { id, name: .Some(name.clone()) }, (try std.json.decode<web.Link>(r.field(if kind == "company" { "logo" } else { "picture" }))).ok()) }
