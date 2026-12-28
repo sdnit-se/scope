@@ -34,7 +34,11 @@ fn arranges(what: Arranges) -> web.Act { one(.Arrange { what: what.clone() }) }
 fn Open.layout(s: Open) -> std.json.Value { if s.arranging.on && !s.arranging.steps.is_empty() { s.arranging.steps[s.arranging.steps.len() - 1].clone() } else { s.everybodys() } }
 fn Open.everybodys(s: Open) -> std.json.Value { if s.laid.len() > 0 { s.laid.row(0).layout.clone() } else { .Null } }
 fn Open.sheet(s: Open) -> Sheet { sheet_of(s.layout()) ?? sheet_of(.Null) ?? Sheet { layout: Layout { whole: Map.new(), tabs: [] }, tabs: [], beside: Beside {} } }
-fn listed_in(sides: Vec<Side>) -> Vec<Listed> { [Listed { name: one.name.clone(), words: one.words.clone(), last: one.kind == "month" } for one in sides] }
+/// The lists that can stand at the side. Those who have applied for a job stand in the middle of its page, which nobody arranges.
+fn Open.lists(s: Open, k: scope.Kind) -> Vec<Listed> {
+    let middle: str = if s.applicants(k) is .Some(side) { side.name.clone() } else { "" }
+    [Listed { name: one.name.clone(), words: one.words.clone(), last: one.kind == "month" } for one in s.sides if one.name != middle]
+}
 /// Fields that can stand among the details. The name and the picture are over them, and some are only for the program.
 fn tellable(k: scope.Kind) -> Vec<scope.Field> {
     let owner: str = if owner_of(k) is .Some(f) { f.name.clone() } else { "" }
@@ -70,7 +74,7 @@ fn Open.keeps_arranging(s: Open, kind: str, mut d: web.Data) { d.keep("arrange $
 const MOST_STEPS: u64 = 40
 fn Open.arrange(mut s: Open, kind: str, what: Arranges, mut d: web.Data) {
     let .Some(k) = d.kind(kind) else { return }
-    let (k, kinds, lists) = (k.to_owned(), d.kinds.clone(), listed_in(s.sides))
+    let (k, kinds, lists) = (k.to_owned(), d.kinds.clone(), s.lists(k))
     let (usual, every) = (usual_fields(k), every_field(k))
     match what {
         .Begin => {
@@ -185,7 +189,7 @@ fn takes_off(mut v: web.View, words: web.Words, act: web.Act) { v.el("button", Q
 
 /// All that stands there as blocks that are as low as they can be, so that the whole page is seen at once. A list says what it has here, and each field has its value.
 fn arranging(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
-    let (sheet, lists, usual) = (s.sheet(), listed_in(s.sides), usual_fields(k))
+    let (sheet, lists, usual) = (s.sheet(), s.lists(k), usual_fields(k))
     let order = sheet.order(lists)
     v.el("div", ARRANGED_HERE, [.Key("arranging"), .List("arranged"), .Role("group"), .Label(t"What stands on the page"), .Keys("Escape", arranges(.Stop))]) { v =>
         for name in order {
@@ -205,7 +209,7 @@ fn arranging(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
             }
         }
         was_there(mut v, s, "")
-        v.el("div", web.PLAIN, [.Key("add")]) { v => part.actions(mut v, "arrange", [part.Item { words: t"Add block", act: web.nothing(), sign: .New, body: .Lines, lines: if part.is_open(v, "arrange", t"Add block") { blocks_to_add(mut v, s, order) } else { [] } }]) }
+        v.el("div", web.PLAIN, [.Key("add")]) { v => part.actions(mut v, "arrange", [part.Item { words: t"Add block", act: web.nothing(), sign: .New, body: .Lines, lines: if part.is_open(v, "arrange", t"Add block") { blocks_to_add(mut v, s, k, order) } else { [] } }]) }
         v.leaf("div", UNDER_BAR, [.Key("under bar")])
     }
 }
@@ -248,7 +252,7 @@ fn titled_in(mut v: web.View, k: scope.Kind, g: FieldsOf) -> Typed {
 fn typed_still(mut v: web.View, s: Open, k: scope.Kind) -> web.Act {
     let (sheet, out): (Sheet, web.Act) = (s.sheet(), web.nothing())
     for tab in sheet.tabs { for p in tab { if p.text("type") == "web" || p.text("type") == "text" && is_plain(p) { out = out.and(typed_in(mut v, k, "#${p.id}", p).saves.clone()) } } }
-    for g in sheet.groups(usual_fields(k), listed_in(s.sides)) { if g.key.contains(" ") { out = out.and(titled_in(mut v, k, g).saves.clone()) } }
+    for g in sheet.groups(usual_fields(k), s.lists(k)) { if g.key.contains(" ") { out = out.and(titled_in(mut v, k, g).saves.clone()) } }
     out
 }
 /// What is written in a text or an address is written where it stands. A chart and a list are what they are in Figures and among the lists.
@@ -307,9 +311,10 @@ fn group_head(mut v: web.View, k: scope.Kind, g: FieldsOf, n: u64) {
 @derive(std.Json)
 struct Charted { rows: Vec<Dashboard> = [] }
 /// What does not stand there: the lists that lead to it, a group for fields, the charts that Figures has, the lists that everybody has, a text and a page of the web.
-fn blocks_to_add(mut v: web.View, s: Open, order: Vec<str>) -> Vec<part.Item> {
+fn blocks_to_add(mut v: web.View, s: Open, k: scope.Kind, order: Vec<str>) -> Vec<part.Item> {
     let out: Vec<part.Item> = []
-    for one in s.sides { if !order.contains(one.name) { out.push(part.Item { words: web.Words { key: one.words.clone() }, act: arranges(.Add { name: one.name.clone() }).and(web.shuts()), sign: part.sign_of(one.kind) }) } }
+    let lists = s.lists(k)
+    for one in s.sides { if !order.contains(one.name) && lists.any({ it => it.name == one.name }) { out.push(part.Item { words: web.Words { key: one.words.clone() }, act: arranges(.Add { name: one.name.clone() }).and(web.shuts()), sign: part.sign_of(one.kind) }) } }
     out.push(part.Item { words: t"Group of fields", act: arranges(.NewGroup).and(web.shuts()), sign: .Columns })
     out.push(part.Item { words: t"Text", act: adds_own("text", "", "", ""), sign: .Words })
     if v.kind("dashboard").is_some() { if v.looks<scope.Find, Charted>("find", scope.Find { kind: "dashboard", fields: .Some(["name", "layout"]), order: .Some(["name"]), limit: .Some(100) }).1 is .Some(found) {

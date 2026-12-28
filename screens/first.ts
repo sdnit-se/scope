@@ -39,8 +39,6 @@ for (const name of ['signs.svg', 'more.svg']) {
   await Bun.write(`dist/${name}`, part)
 }
 await Bun.$`bun build host/begin.ts --minify --target browser --define ${'FIRST_SIGNS=' + JSON.stringify([...firstSigns])} --define ${'FIRST=' + JSON.stringify(first)} --outfile dist/host.js`.quiet()
-// Its name stays the same, since a browser asks for it by that name whenever it looks for a newer one.
-await Bun.$`bun build host/sw.ts --minify --target browser --outfile dist/sw.js`.quiet()
 
 // Each page names its own release's files, including those that this tab may first need tomorrow.
 const files: Record<string, string> = {}
@@ -50,7 +48,7 @@ const hash = new Bun.CryptoHasher('sha256').update(open).digest('base64')
 if (!(await Bun.file('../server/base/screens.blood').text()).includes(`'sha256-${hash}'`)) throw Error(`The hash of host/open.ts in server/base/screens.blood must be 'sha256-${hash}'`)
 let page = (await Bun.file('host/index.html').text()).replace('</script>', () => open + '</script>')
 if (release) {
-  for (const name of readdirSync('dist').sort().filter((name) => name !== 'sw.js' && /\.(wasm|js|woff2|txt|svg)$/.test(name))) {
+  for (const name of readdirSync('dist').sort().filter((name) => /\.(wasm|js|woff2|txt|svg)$/.test(name))) {
     const hash = new Bun.CryptoHasher('sha256').update(await Bun.file(`dist/${name}`).arrayBuffer()).digest('hex').slice(0, 20)
     files[name] = `${hash}.${name}`
     renameSync(`dist/${name}`, `dist/${files[name]}`)
