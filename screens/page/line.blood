@@ -208,16 +208,18 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>) -> (bool, 
         return (false, out)
     }
     let places = goes(v, words, old)
+    // Whoever writes the whole name of a page of settings means that, as with any other place. All else that is set stands below what the server finds.
+    let set = settings_in(v, words, places)
+    for one in set.all { if one.rank == 0 && one.about.is_empty() { places.all.push(one.clone()) } }
+    set.all.retain({ one => one.rank != 0 || !one.about.is_empty() })
     // A company can itself be called Shared inbox. Its record stands after the place.
     // What is done with the open one by that name comes before a place: Restore, for one that lies in the trash.
     let is_deed = sections.any({ one => one.best() == 0 })
     let exact = if is_deed { [] } else { [Offer { head: .Some(places.head.clone()), ..one.clone() } for one in places.all if one.rank == 0] }
     if !exact.is_empty() { places.all.retain({ one => one.rank != 0 }); let rest = std.mem.take(mut out); out = exact; out.append_move(rest) }
     let is_exact = !out.is_empty() && out[0].thing.is_none()
-    let set = settings_in(v, words, places)
     sections.push(places)
     sections.push(makes(v, here, words))
-    sections.push(set)
     // The whole name of a command that has nothing here yet is never taken for something else.
     let lacks = not_yet(v, words, old)
     if lacks.best() == 0 && !is_exact && !sections.any({ one => one.best() == 0 }) { out.append_cloned(lacks.all) }
@@ -233,6 +235,8 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>) -> (bool, 
         more += 1
         out.push(thing_of(v, web.Link { id: hit.id, name: .Some(hit.name.clone()), kind: .Some(hit.kind.clone()) }, "", .None, if more == 1 && above > 0 { .Some(t"Also found") } else { .None }))
     } }
+    // A note can have such a word in its title, and is what was looked for. So these wait for the answer, and nothing moves when it comes.
+    if !still || v.offline { lays_out(mut out, [set]) }
     if out.is_empty() { out = lacks.all.clone() }
     if out.is_empty() && !waits { out = guesses(v, here, words) }
     (waits, out)
@@ -267,12 +271,12 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>) -> Section {
     if fits_it(v, t"Keys", meant, []) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
     out
 }
-/// Settings, by their names and by what they do, each where it is set. They come after what an ordinary word leads to, and a few are enough.
+/// Settings, by their names and by what they do, each where it is set. A few are enough.
 fn settings_in(v: web.View, words: str, places: Section) -> Section {
     let out = Section { head: t"Settings" }
     for group in part.settings() { for one in group.all { if part.may(v, one.needs) {
-        if !places.all.any({ it => it.item.words.key == one.words.key }) { if fits_it(v, one.words, words, []) is .Some(rank) { out.all.push(Offer { rank: rank + 3, item: part.Item { words: one.words.clone(), sign: one.sign, act: web.go(one.to) } }) } }
-        for it in one.finds { if part.may(v, it.needs) && out.all.len() < AS_MANY { if fits_it(v, it.words, words, []) is .Some(rank) { out.all.push(Offer { rank: rank + 3, about: v.tongue.says(one.words), item: part.Item { words: it.words.clone(), sign: one.sign, act: web.go(it.to_from(one)) } }) } } }
+        if !places.all.any({ it => it.item.words.key == one.words.key }) { if fits_it(v, one.words, words, []) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: one.words.clone(), sign: one.sign, act: web.go(one.to) } }) } }
+        for it in one.finds { if part.may(v, it.needs) && out.all.len() < AS_MANY { if fits_it(v, it.words, words, []) is .Some(rank) { out.all.push(Offer { rank, about: v.tongue.says(one.words), item: part.Item { words: it.words.clone(), sign: one.sign, act: web.go(it.to_from(one)) } }) } } }
     } } }
     out
 }
