@@ -98,3 +98,19 @@ test "whoever is out is asked who they are, once, and nothing else until they do
     p.settles()
     assert p.sent.len() > 1 && !p.shows("Continue with Google")
 }
+
+test "whoever took too long to get an app begins again with a new square" {
+    let mine = "{\"id\":\"$SARA\",\"pass\":null,\"email\":\"sara@aspvik.example\",\"waits\":false,\"second\":false,\"second_needed\":false,\"told\":null,\"rests\":[]}"
+    let p = door_at("/settings/signing-in", [("profile", mine), ("ways", "{\"ways\":[],\"rests\":[]}"), ("second.begin", "{\"secret\":\"ABCDEFGH\",\"link\":\"otpauth://totp/x\",\"kept\":\"sealed\"}")])
+    p.press("Connect an app")
+    p.settles()
+    assert p.shows("ABCD EFGH") && !p.shows("Begin again")
+    p.types("Six digits from the app", "123456")
+    p.refuses("It took too long. Begin again.")
+    p.press("Continue")
+    p.settles()
+    p.answers.insert("second.begin", "{\"secret\":\"QRSTUVWX\",\"link\":\"otpauth://totp/y\",\"kept\":\"sealed-too\"}")
+    p.press("Begin again")
+    p.settles()
+    assert p.shows("QRST UVWX") && !p.shows("ABCD EFGH") && !p.shows("It took too long")
+}

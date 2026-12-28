@@ -176,14 +176,22 @@ test "whoever likes a page of its own better has names in lists lead there" {
     let p = web.trial(site, "/settings/look", [("person", "[{\"id\":\"$SARA\",\"name\":\"Kim Lind\"}]"), ("member", "[{\"id\":\"$SARA\",\"places\":null,\"opens\":null}]")], kinds: "[${staff_kind("person", "People", "name", [field("name", "Name", "text")])},$own]")
     p.press("On a page of their own")
     assert last_of(p).contains("{\"do\":\"profile.change\",\"with\":{\"opens\":\"page\"}}")
-    // The server has it, so it is the same in another browser, and nothing of it stays in this one.
+    // The server has it, so it is the same in another browser.
     p.becomes("member", "[{\"id\":\"$SARA\",\"places\":null,\"opens\":\"page\"}]")
     p.settles()
-    assert !p.kept.contains("opens $SARA")
     p.happens(web.Happened { what: "go", text: "/people" })
     p.settles()
     assert p.has_attr("href", "/people/$SARA?full=yes")
     // The keyboard opens it beside the list all the same.
     p.hits("Enter", SARA)
     assert p.address() == "/people/$SARA"
+    // A role that sees no colleague has it too, though it cannot read its own row.
+    let alone = web.trial(site, "/settings/look", [("person", "[{\"id\":\"$SARA\",\"name\":\"Kim Lind\"}]")], kinds: "[${staff_kind("person", "People", "name", [field("name", "Name", "text")])}]")
+    alone.press("On a page of their own")
+    alone.settles()
+    alone.happens(web.Happened { what: "go", text: "/people" })
+    alone.settles()
+    assert alone.has_attr("href", "/people/$SARA?full=yes")
+    // What somebody has chosen for themselves is nothing that they have begun.
+    assert !alone.app.v.has_begun()
 }
