@@ -1263,6 +1263,34 @@ const figures = async () => {
       const tests = JSON.parse(new URL(page.url()).searchParams.get('only')!)
       is('a bar leads to its own stage', tests.length === 1 && tests[0].field === 'stage')
     })
+    if (engine === 'chromium') {
+      const tablet = await opens('/customers', { width: 950, touch: true })
+      await tells(tablet, 'the edge between two blocks on a tablet', async () => {
+        await tablet.goto(at + '/figures/' + id)
+        await tablet.locator('.plot-mark').first().waitFor()
+        const cdp = await tablet.context().newCDPSession(tablet)
+        const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number, y?: number) =>
+          cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: y! }] })
+        const block = tablet.getByRole('article', { name: 'Deals by stage' })
+        const box = (await block.boundingBox())!
+        await touch('touchStart', box.x + 10, box.y + 12)
+        await tablet.waitForTimeout(650)
+        await touch('touchEnd')
+        const handle = '[role=separator][aria-label="Width of Deals by stage"]'
+        await tablet.locator(handle).waitFor()
+        const edge = await middle(tablet, handle)
+        await touch('touchStart', edge.x, edge.y)
+        for (let i = 1; i <= 8; i++) await touch('touchMove', edge.x - i * 10, edge.y)
+        await touch('touchEnd')
+        const undo = tablet.getByRole('button', { name: 'Undo', exact: true })
+        await undo.waitFor()
+        is('dragging the right edge narrows the first block', (await block.boundingBox())!.width < box.width - 40)
+        await undo.tap()
+        await tablet.locator(handle + '[aria-valuenow="6"]').waitFor({ state: 'attached' })
+        is('undo restores the width', (await block.boundingBox())!.width === box.width)
+      })
+      await close(tablet.context())
+    }
   } finally {
     await change({ trash: true })
     await close(page.context())
@@ -1701,6 +1729,10 @@ const settings = async () => {
     const opens_it = async () => { const said = await fetch(`${process.env.SCOPE_SERVER}/do`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) }); return said.ok ? JSON.stringify((await said.json()).answers[0]) : `${said.status}` }
     const said = await opens_it()
     is(`the key that is shown opens Scope with its role (${said})`, said.includes('"recruiter"') && said.includes(name))
+    // A browser that lets nobody at the clipboard, by neither way.
+    await admin.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); document.execCommand = () => false })
+    await beside.getByRole('button', { name: 'Copy the key' }).click(); await admin.getByText(/It is marked now: press Ctrl C/).first().waitFor()
+    is('where the browser refuses the clipboard the key is marked where it stands', (await admin.evaluate(() => getSelection()!.toString().trim())) === key)
     await admin.reload(); await admin.getByRole('textbox', { name: 'What it is for' }).waitFor()
     is('and it is not shown again', !(await admin.innerText('body')).includes(key))
     await admin.getByRole('gridcell', { name }).click(); await beside.getByRole('button', { name: 'End the key' }).click(); await admin.getByRole('button', { name: 'End it for good' }).click()

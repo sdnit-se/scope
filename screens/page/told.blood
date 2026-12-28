@@ -67,7 +67,8 @@ const YEAR: web.Look = web.look("year", [.Weight(.Strong), .PadSide(.Top, .S6), 
 const LINES_OF: web.Look = web.look("lines-of", [.Stack(.None), .Keep])
 
 fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
-    for one in v.files.clone() { if "${one.on}" == w.id { v.el("div", QUIET_LINE, [.Key("sends ${one.id}"), .Role("status")]) { v =>
+    // One that is to be its picture is told of where that stands.
+    for one in v.files.clone() { if "${one.on}" == w.id && !one.picture { v.el("div", QUIET_LINE, [.Key("sends ${one.id}"), .Role("status")]) { v =>
         v.el("span", part.LEVEL, []) { v => part.waits(mut v) }
         v.el("span", WHAT, []) { v => v.say(t"Sending ${one.name}") }
     } } }
@@ -194,6 +195,14 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
                 if web.moment(line.at) is .Some(when) { if !mail && part.field_of(v, "note", "happened") is .Some(f) { v.el("div", BY_IT, [.Key("when")]) { v => part.value(mut v, "note", scope.Field { needed: true, ..f }, has, place: .Among, instead: .Some(t"$when"), from: line.at.clone()) } } else { v.el("time", part.QUIET, []) { v => v.say(t"$when") } } }
                 let called = if read.title.is_empty() { v.tongue.says(t"Note") } else { read.title.clone() }
                 part.menu(mut v, "note ${n.id}", t"More for $called", [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }, part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }])
+            }
+            if mail {
+                let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
+                if went is "sending" | "unsure" | "not_sent" {
+                    v.el("p", part.STRONG, []) { v => v.say(match went {
+                        "sending" => t"Sending", "unsure" => t"Nobody knows whether it went", _ => t"Not sent",
+                    }) }
+                }
             }
             // A short name over more words is their heading, and one alone is all that was said.
             if !mail && !read.title.is_empty() { v.el("p", if read.title.char_count() < 80 && !read.lines.is_empty() { HEADING_OF } else { part.PROSE }, []) { v => v.text(read.title) } }
