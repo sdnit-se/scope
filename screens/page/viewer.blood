@@ -3,12 +3,20 @@
 /// contents are kept, independently of the records underneath.
 namespace page
 
-@derive(std.Json)
 struct FileView {
     id: str = "", trashed: bool = false, info: web.Asked<Filed> = web.Asked.none(),
     reading: bool = false, asked: bool = false, failed: bool = false, large: bool = false, unavailable: bool = false,
     partial: bool = false,
+    /// The turn in which it was waited for last. Whoever has been elsewhere meanwhile may have missed the answer.
+    waited: u64 = 0,
     sheets: Vec<scope.preview.Sheet> = [], widths: Vec<Vec<u64>> = [], passages: Vec<scope.preview.Passage> = [],
+}
+/// What is in a file is read once more after a fall, and not kept with the state, which is written down at every letter that somebody types beside it.
+impl std.Json for FileView {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; FileView {} }
+    fn absent() -> Self fails { std.json.Bad } { FileView {} }
 }
 
 fn FileView.asks(mut s: FileView, id: str, trashed: bool, mut d: web.Data) {
@@ -16,21 +24,32 @@ fn FileView.asks(mut s: FileView, id: str, trashed: bool, mut d: web.Data) {
     let key = scope.Id.parse(id) ?? return
     d.find(mut s.info, scope.Find { trashed, ..web.only("file", key) })
     let .Some(file) = s.info.by(key) else { return }
+    s.reads(file.to_owned(), mut d)
+}
+/// Whether it is one that is read here and drawn by us.
+fn is_ours_to_read(name: str) -> bool { let low = name.lower(); [".xlsx", ".docx", ".csv", ".tsv"].any({ end => low.ends_with(end) }) }
+fn FileView.is_read(s: FileView, file: Filed) -> bool { is_ours_to_read(web.or_empty(file.name)) && (s.reading || !s.failed) }
+fn FileView.reads(mut s: FileView, file: Filed, mut d: web.Data) {
+    let id = s.id.clone()
     let name = web.or_empty(file.name)
     let low = name.lower()
     let book = low.ends_with(".xlsx")
     let word = low.ends_with(".docx")
-    if !book && !word && !low.ends_with(".csv") && !low.ends_with(".tsv") { return }
+    if !is_ours_to_read(name) { return }
     let path = "/file/$id"
-    if !s.asked {
+    let is_here = d.now_here.read is .Some(it) && it.key == path
+    let missed = s.reading && s.waited + 1 < d.turn && !is_here
+    s.waited = d.turn
+    if !s.asked || missed {
         s.asked = true
         if (file.size ?? 0.0) > 8_000_000.0 { s.large = true; s.failed = true; return }
         s.reading = true
         d.now_here.local_files.push(.Read { key: path })
         return
     }
-    if !s.reading || !(d.now_here.read is .Some(it) && it.key == path) { return }
-    let file_read = std.mem.take(mut d.now_here.read) ?? return
+    if !s.reading || !is_here { return }
+    // A page and what lies over it can both wait for the same file, so nobody takes it from the other.
+    let .Some(file_read) = d.now_here.read else { return }
     s.reading = false
     s.failed = true
     if file_read.status != 200 { s.unavailable = true; return }
@@ -71,6 +90,8 @@ const FILE_CENTER: web.Look = web.look("file-center", [.Grow, .Stack(.S4), .Acro
 const FILE_FIT: web.Look = web.look("file-fit", [.AtMost(.Whole), .LowAtMost(.Whole)])
 const FILE_FRAME: web.Look = web.look("file-frame", [.Grow, .Wide(.Whole)])
 const FILE_READ: web.Look = web.look("file-read", [.Grow, .Scrolls, .Stack(.None), .Across(.Middle), .Pad(.S6, .S5)])
+/// Where the page around it scrolls.
+const FILE_FLOWS: web.Look = web.look("file-flows", [.Keep, .Stack(.None), .Pad(.S5, .S5)])
 const FILE_WORDS: web.Look = web.look("file-words", [.Keep, .Wide(.Whole), .AtMost(.Reading), .Stack(.S5), .Written, .Type(.Read)])
 const FILE_SECTION: web.Look = web.look("file-section", [.Weight(.Strong), .Type(.Large)])
 const FILE_LINE: web.Look = web.look("file-line", [.Over(.Top), .High(.Row), .Grid(.None), .Across(.Stretch)])
@@ -140,42 +161,49 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
             }
             v.el("div", FILE_BODY, [.Key(s.id.clone()), if s.sheets.is_empty() { .Attr("data-swipe", "") } else { .None }]) { v =>
                 let .Some(one) = file else { part.stands(mut v, s.info.state(), 0, t"This record is no longer available."); return }
-                if s.reading { part.waits(mut v); return }
-                if s.failed {
-                    v.el("div", FILE_CENTER, []) { v =>
-                        let size = size_of(v.tongue, one.size ?? 0.0)
-                        if s.large { v.say(t"Too large to show ($size)") }
-                        else if s.unavailable { v.say(t"Couldn’t read this file. Download it instead.") }
-                        else if name.lower().ends_with(".docx") { v.say(t"This file is damaged. It may open in Word.") }
-                        else { v.say(t"This file is damaged. It may open in Excel.") }
-                        download_file(mut v, src)
-                    }
-                    return
-                }
-                if !s.sheets.is_empty() { s.table(mut v); return }
-                if !s.passages.is_empty() { s.document(mut v); return }
-                let holds = web.or_empty(one.type)
-                if holds is "application/pdf" | "text/plain" {
-                    if holds == "application/pdf" && (v.narrow || !v.pdf) {
-                        v.el("div", FILE_CENTER, []) { v => open_tab(mut v, src, false) }
-                        return
-                    }
-                    v.leaf("iframe", FILE_FRAME, [.Attr("src", src), .Attr("title", name.clone())])
-                    return
-                }
-                v.el("div", FILE_CENTER, []) { v =>
-                    if is_drawn(holds) { v.leaf("img", FILE_FIT, [.Attr("src", src), .Called(name)]) }
-                    else if holds is "video/mp4" | "video/webm" { v.leaf("video", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name)]) }
-                    else if holds is "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/mp4" { v.leaf("audio", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name)]) }
-                    else {
-                        part.sign(mut v, .Files)
-                        v.text(what_and_how_large(v.tongue, one))
-                        if name.lower().ends_with(".pptx") || name.lower().ends_with(".ppt") { v.say(t"No preview") }
-                        else { v.say(t"No preview") }
-                        download_file(mut v, src)
-                    }
-                }
+                s.holds(mut v, one, name, false)
             }
+        }
+    }
+}
+
+/// What is in it, in the place that it is given.
+fn FileView.holds(s: FileView, mut v: web.View, one: Filed, name: str, within: bool) {
+    let src = "/file/${one.id}"
+    if s.reading { part.waits(mut v); return }
+    if s.failed {
+        v.el("div", FILE_CENTER, []) { v =>
+            let size = size_of(v.tongue, one.size ?? 0.0)
+            if s.large { v.say(t"Too large to show ($size)") }
+            else if s.unavailable { v.say(t"Couldn’t read this file. Download it instead.") }
+            else if name.lower().ends_with(".docx") { v.say(t"This file is damaged. It may open in Word.") }
+            else { v.say(t"This file is damaged. It may open in Excel.") }
+            download_file(mut v, src)
+        }
+        return
+    }
+    if !s.sheets.is_empty() { s.table(mut v); return }
+    if !s.passages.is_empty() { s.document(mut v, within); return }
+    let holds = web.or_empty(one.type)
+    if holds is "application/pdf" | "text/plain" {
+        if holds == "application/pdf" && (v.narrow || !v.pdf) {
+            v.el("div", FILE_CENTER, []) { v => open_tab(mut v, src, false) }
+            return
+        }
+        // Within a page it is as wide as its place, without the browser's own bar over it.
+        v.leaf("iframe", FILE_FRAME, [.Attr("src", if within && holds == "application/pdf" { "$src#toolbar=0&navpanes=0&view=FitH" } else { src.clone() }), .Attr("title", name.clone())])
+        return
+    }
+    v.el("div", FILE_CENTER, []) { v =>
+        if is_drawn(holds) { v.leaf("img", FILE_FIT, [.Attr("src", src), .Called(name.clone())]) }
+        else if holds is "video/mp4" | "video/webm" { v.leaf("video", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name.clone())]) }
+        else if holds is "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/mp4" { v.leaf("audio", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name.clone())]) }
+        else {
+            part.sign(mut v, .Files)
+            v.text(what_and_how_large(v.tongue, one))
+            if name.lower().ends_with(".pptx") || name.lower().ends_with(".ppt") { v.say(t"No preview") }
+            else { v.say(t"No preview") }
+            download_file(mut v, src)
         }
     }
 }
@@ -233,7 +261,7 @@ fn sheet_cells(mut v: web.View, row: scope.preview.SheetRow) {
     }
 }
 
-fn FileView.document(s: FileView, mut v: web.View) {
+fn FileView.document(s: FileView, mut v: web.View, within: bool) {
     if s.partial {
         v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
             let count = 0u64
@@ -243,7 +271,7 @@ fn FileView.document(s: FileView, mut v: web.View) {
             download_file(mut v, "/file/${s.id}")
         }
     }
-    v.el("div", FILE_READ, [.Attr("data-scroll-keys", ""), .Attr("tabindex", "-1")]) { v =>
+    v.el("div", if within { FILE_FLOWS } else { FILE_READ }, [if within { .None } else { .Attr("data-scroll-keys", "") }, .Attr("tabindex", "-1")]) { v =>
         v.el("article", FILE_WORDS, []) { v =>
             let i = 0u64
             while i < s.passages.len() {

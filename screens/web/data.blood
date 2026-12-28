@@ -43,6 +43,8 @@ pub struct Flight {
     pub own: bool = false, pub slot: u64 = 0,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
+    /// It waits for as long as somebody can still take it back, and holds nothing else up. Whoever leaves the page meanwhile has meant it.
+    held: bool = false,
     /// What it answers is kept under this name, for `d.hears`.
     pub name: str = "",
     /// The page that it was pressed on, when it counts only for as long as somebody is there, and for a minute at most.
@@ -60,6 +62,12 @@ pub struct Making { pub form: str = "", pub was_there: bool = false, pub given: 
 /// A change that shows before the server has said yes, and after that until a newer answer has it.
 @derive(std.Json)
 pub struct Pending { pub turn: u64, pub call: str, pub kind: str, pub id: str, pub set: str = "{}", pub beside: Vec<Pair> = [], pub make: bool = false, pub trash: bool = false, pub done: u64 = 0 }
+
+/// What somebody has said that the server never takes back, by the call that writes it down: what it is about, and what it says, which shows at once.
+@derive(std.Json)
+pub struct Held { pub call: str, pub about: str, pub value: str, until: i64 = 0,
+    /// What could be taken back before it, by its call. Whatever is done after it is taken back first.
+    before: str = "" }
 
 /// A file on its way to a record: first the server hears of it, then the browser sends what is in it, and then it is put there.
 @derive(std.Json)
@@ -223,6 +231,7 @@ pub struct Data {
     pub dice: Dice = Dice {},
     pub versions: u64 = 0,
     @std.Json(omit_empty) pub files: Vec<Sending> = [],
+    @std.Json(omit_empty) pub held: Vec<Held> = [],
     /// The full address when a page learns which record it opened only after asking.
     @std.Json(omit_empty) resolved: str = "",
     /// What a page wants done besides: the keyboard somewhere, another address.
@@ -635,6 +644,21 @@ pub fn Data.sends_own(mut d: Data, steps: Vec<scope.Step>, wait: i64 = 0, before
     d.flights.push(Flight { id: id.clone(), steps: std.json.encode(steps), turn: d.turn, wait: d.now + wait, own: true })
     id
 }
+/// For something that the server keeps for good. It shows at once and can be taken back for as long as that is offered, and only then goes. `about` and `value` are for whoever draws it, with `v.held_as`.
+pub fn Data.holds_back<I: std.Json>(mut d: Data, name: str, input: I, says: Words, about: str, value: str) {
+    let id = "${d.fresh()}"
+    let before = or_empty(d.latest())
+    d.flights.push(Flight { id: id.clone(), steps: "[${step(name, input)}]", says: std.json.encode(""), turn: d.turn, stays: true, held: true, wait: d.now + OFFERED })
+    d.held.push(Held { call: id.clone(), about: about.clone(), value: value.clone(), before })
+    d.tell(says.key, false, id, says.holds)
+}
+/// Nobody looks at it any more, so what waits for its Undo goes now. It goes once, and after that like anything else.
+pub fn Data.is_left(mut d: Data) {
+    d.hidden = true
+    for f in mut d.flights { if f.held && f.began == 0 { f.wait = std.num.min(f.wait, d.now) } }
+}
+/// For how long a notice stands, and so what it offers to take back.
+const OFFERED: i64 = 6_000
 /// For how long a press counts that has not reached the server.
 const COUNTS: i64 = 60_000
 /// What sends to others, or decides when that is done. It belongs to the page where it was pressed: whoever leaves that before it has arrived, or waits for a minute, has let go of it, and hears
@@ -921,7 +945,7 @@ pub fn Data.tells(mut d: Data, says: Words) { d.tell(says.key, false, "", says.h
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
 pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "", sheet: str = "") {
     d.versions += 1
-    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), sheet: sheet.clone(), return_to: return_to.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
+    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), sheet: sheet.clone(), return_to: return_to.clone(), until: d.now + (if bad { 12_000 } else { OFFERED }) })
     if d.notices.len() > 3 { let _ = d.notices.try_remove(0) }
 }
 
@@ -1079,10 +1103,13 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     for i in 0..d.flights.len() {
         let f = d.flights[i].clone()
         let looks = f.looks()
-        if !looks && writes { continue }
-        writes = writes || !looks
+        // Each of these stands for itself.
+        let waits_its_turn = !looks && !f.held
+        if waits_its_turn && writes { continue }
+        writes = writes || waits_its_turn
         if f.out || f.wait > now { continue }
         d.flights[i].out = true
+        if f.held { d.notices.retain({ one => one.undo != f.id }) }
         if f.began == 0 { d.flights[i].began = now }
         let extra = ""
         if !f.part_of.is_empty() { extra.push(",\"part_of\":\"${f.part_of}\",\"through\":\"import\"") }
@@ -1107,6 +1134,7 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     if d.known.len() > 100 { d.known.retain({ _ask, k => k.used + 200 > turn || k.flies }) }
     d.pending.retain({ p => p.done == 0 || p.done + 200 > turn })
     d.notices.retain({ n => n.until > now })
+    d.held.retain({ one => one.until == 0 || one.until > now })
 }
 
 priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
@@ -1320,6 +1348,8 @@ fn Data.left_out(mut d: Data, f: Flight, done: Finishing, names: Vec<Pair>) {
 fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "", done: Finishing = Finishing {}) {
     let (turn, moved) = (d.turn, code == "moved")
     d.files_go(f.id, refusal)
+    // What was refused shows no more, and all else until the answers have it.
+    if f.held { if refusal.is_empty() { for one in mut d.held { if one.call == f.id { one.until = d.now + 3_000 } } } else { d.held.retain({ one => one.call != f.id }) } }
     if f.own {
         let end = End { call: f.id.clone(), refusal: refusal.clone(), code: code.clone(), slot: f.slot }
         // Beside the text the key for it takes this back as the last thing that was done, and not what was done before.
@@ -1335,7 +1365,16 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
         for p in mut d.pending { if p.call == f.id { p.done = turn } }
         let group = d.groups.find_index({ one => one.call == f.id })
         let nothing = group.is_some() && done.touched == .Some(0)
-        if !f.back && !nothing { d.past.push(f.id.clone()) }
+        if !f.back && !nothing {
+            // What was done while this waited is still taken back before it.
+            let at = d.past.len()
+            if d.held.find_index({ one => one.call == f.id }) is .Some(n) {
+                let before = d.held[n].before.clone()
+                at = 0
+                for i in 0..d.past.len() { if d.past[i] == before { at = i + 1 } }
+            }
+            let _ = (try d.past.insert(at, f.id.clone())).ok()
+        }
         if !f.part_of.is_empty() {
             let sheet = "import ${f.part_of}"
             d.past.retain({ one => one != sheet })
@@ -1394,8 +1433,9 @@ pub fn Data.latest(d: Data) -> Option<str> {
     let last: Option<str> = if d.past.is_empty() { .None } else { .Some(d.past[d.past.len() - 1].clone()) }
     for f in d.flights {
         if !f.part_of.is_empty() { last = .Some("import ${f.part_of}") }
-        else if f.asks.is_empty() && !f.back && (!f.own || f.slot != 0) { last = .Some(f.id.clone()) }
+        else if f.asks.is_empty() && !f.back && !f.held && (!f.own || f.slot != 0) { last = .Some(f.id.clone()) }
     }
+    for one in d.held { if one.before == or_empty(last) && d.flights.any({ f => f.id == one.call }) { last = .Some(one.call.clone()) } }
     last
 }
 /// One that waits is forgotten, since somebody has gone on with it elsewhere. One that is on its way is left to the server.
@@ -1425,6 +1465,20 @@ pub fn Data.takes_back(mut d: Data, call: str) {
         // It is said once, and the next press goes on to what was done before.
         let n = d.past.len()
         if n > 0 && d.past[n - 1].is_empty() { let _ = d.past.try_remove(n - 1) }
+        return
+    }
+    // One that has gone without an answer may be written down already, and is asked for again.
+    if d.flights.any({ f => f.id == call && f.held && f.began > 0 }) { d.tell(t"This cannot be taken back.".key); return }
+    if d.flights.any({ f => f.id == call && f.held }) {
+        d.lets_go(call)
+        if d.held.find_index({ one => one.call == call }) is .Some(at) {
+            let gone = d.held[at].clone()
+            let _ = d.held.try_remove(at)
+            for one in mut d.held { if one.before == call { one.before = gone.before.clone() } }
+        }
+        d.notices.retain({ one => one.undo != call })
+        d.ends.push(End { call: call.clone(), refusal: "Undone.", code: "back" })
+        d.tell(t"Undone.".key)
         return
     }
     if d.flights.find_index({ f => f.id == call && f.asks.is_empty() && !f.back }) is .Some(at) {

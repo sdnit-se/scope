@@ -311,7 +311,12 @@ priv fn trial_world() -> std.sync.Mutex<stand.World> needs { std.sys.Clock, std.
     let senders = there.amazon.senders.clone()
     senders.append_cloned(["example.test", "other.example.test", "people.example.test", "boats.test"])
     let amazon = stand.AmazonSetup { senders, ..there.amazon.clone() }
-    std.sync.Mutex.new(stand.World.new(stand.Setup { amazon, ..there }, stand_time())?)
+    // Two clients of one Google project, and one of another, with people who have a Gmail there.
+    let google = there.google.clone()
+    let returns = ["https://scope.example.test$one" for one in ["/auth/apps/callback", "/rest/metadata/mail-sorting/google"]]
+    google.clients.append_move([stand.Client { id: id.clone(), secret: "secret", returns: returns.clone() } for id in ["77-mail", "77-sign", "88-sign"]])
+    google.accounts.append_move([stand.AccountSetup { email: "$who@example.test" } for who in ["sven", "eva", "own"]])
+    std.sync.Mutex.new(stand.World.new(stand.Setup { amazon, google, ..there }, stand_time())?)
 }
 
 priv fn stand_time() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }

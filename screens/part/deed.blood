@@ -282,9 +282,11 @@ pub fn does(what: str, mut d: web.Data) {
             if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
             d.change([web.make("task", task, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], if web.day(day) is .Some(on) { t"$name, $on" } else { t"$name" })
         },
-        // It is evidence, so nobody can take it back.
+        // It is evidence, and stays once it is written down. So whoever has pressed the wrong one takes it back before that.
         .Consent { person, email, about, yes, source, at } => {
-            d.does("consent.record", scope.audience.RecordConsent { person, email, about, yes, source, happened: if at.is_empty() { d.moment() } else { at.clone() } }, t"It is written down.", true)
+            let happened = if at.is_empty() { d.moment() } else { at.clone() }
+            let (held, shows) = ("consent $person $about", "${if yes { "yes" } else { "no" }} $happened")
+            d.holds_back("consent.record", scope.audience.RecordConsent { person, email, about, yes, source, happened }, if yes { t"Yes is written down." } else { t"No is written down." }, held, shows)
         },
         // The server adds those who are not on it yet, in one call.
         .Enlist { ids, list, name } => enlists(mut d, list, name, scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }, ids.len()),

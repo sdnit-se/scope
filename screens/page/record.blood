@@ -19,6 +19,8 @@ pub struct Open {
     pub notes: web.Asked<Note> = web.Asked.none(), pub tasks: web.Asked<Step> = web.Asked.none(), pub told: web.Learnt<scope.activity.Happenings> = web.Learnt.none(),
     /// What lies on it, and on the notes that are shown.
     pub files: web.Asked<Filed> = web.Asked.none(), pub enclosed: web.Asked<Filed> = web.Asked.none(),
+    /// What an applicant has sent, which is read where one decides.
+    sent_in: SentIn = SentIn {},
     /// Confidential notes, for the few who may read them.
     pub sealed: web.Learnt<scope.recruitment.Notes> = web.Learnt.none(),
     /// What an applicant wrote on the website, for the same few, the note that is on its way, and whether the last one came.
@@ -65,6 +67,8 @@ pub struct Way {
     pub writing: str = "", pub writes: str = "",
     /// By itself and not beside a list, and what leads from the one to the other.
     pub alone: bool, pub turns: str, pub has_task: bool = false,
+    /// What belongs to it is a text that one reads, and has as much room as the history.
+    pub halves: bool = false,
     /// Which part of what has happened is shown, and, where there is no room for two columns, which part of the record.
     pub told: str = "", pub tells: str = "", pub side: str = "", pub leads: str = "",
     /// The ones before and after it in the list, and how the list stands.
@@ -138,7 +142,7 @@ pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     }
     s.ticked = kept
     if d.kind("file").is_some() {
-        d.find(mut s.files, scope.Find { kind: "file", order: .Some(["-made_at"]), limit: .Some(500), fits: .Some(web.is("on", id)) })
+        d.find(mut s.files, files_on(id))
         let notes: Vec<std.json.Value> = [.Str { value: s.notes.key(i) } for i in 0..s.notes.len()]
         if notes.is_empty() { s.enclosed = web.Asked.none() } else { d.find(mut s.enclosed, scope.Find { kind: "file", order: .Some(["made_at"]), limit: .Some(500), fits: .Some(scope.Where { field: .Some("on"), equals: .Some((try std.json.decode<std.json.Value>(std.json.encode(notes))).ok() ?? .Null) }) }) }
     }
@@ -166,8 +170,8 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
     let .Some(id) = (try scope.Id.parse(open)).ok() else { return }
     match what {
         .InStage { application, was, drop } => s.move_applicant(application, was, drop, mut d),
-        .Mail(it) => s.mail.on(id, it, mut d),
-        .Log(it) => s.log.on(id, it, mut d),
+        .Mail(it) => { if s.mails_to(kind, open) is .Some(whom) { s.mail.on(whom, it, mut d) } },
+        .Log(it) => { if s.mails_to(kind, open) is .Some(whom) { s.log.on(whom, it, mut d) } },
         .Answer(it) => s.answers_form(id, it, mut d),
         .Private(note) => take_mail_back(scope.mail.RemoveAuto { note: .Some(note) }, mut d),
         .IsWrong => s.short.is_wrong(kind, id, mut d),
@@ -275,7 +279,7 @@ const COLUMNS: web.Look = web.look("columns", [.Grow, .Row(.None), .Across(.Stre
 const MIDDLE: web.Look = web.look("middle", [.Grow, .Scrolls, .Holds, .Stack(.S5), .Across(.Start), .Pad(.S2, .S6), .Is("pale", [.Faded])])
 const READS: web.Look = web.look("reads", [.Stack(.S5), .Keep, .Wide(.Whole), .AtMost(.Reading), .PadSide(.Bottom, .S7)])
 /// Twelve months that a finger can hit need all of this.
-const ASIDE: web.Look = web.look("aside", [.Wide(.Waits), .Keep, .Scrolls, .Stack(.None), .Edge(.Left, .Line), .Pad(.S2, .S6)])
+const ASIDE: web.Look = web.look("aside", [.Wide(.Waits), .Keep, .Scrolls, .Stack(.None), .Edge(.Left, .Line), .Pad(.S2, .S6), .Is("half", [.Grow])])
 const HEAD_OF: web.Look = web.look("head-of", [.Row(.S4), .Keep, .Pad(.S4, .S6), .Is("beside", [.Pad(.None, .None)])])
 const APPLIED: web.Look = web.look("applied", [.Pad(.S1, .None), .Type(.Large), .Weight(.Strong), .Lines, .Is("less", [.Type(.Read)])])
 /// A long name goes on below, since it is the one thing that is never cut.
@@ -320,6 +324,8 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
     if part.may(v, "page change") && s.laid.answers() && !trashed && r.raw != "{}" && !(w.kind is "note" | "task" | "file" | "message" | "reply" | "mailing" | "thread") {
         does.push(part.Item { words: if s.arranging.on { t"Stop arranging" } else if !s.arranging.steps.is_empty() { t"Continue arranging" } else { t"Arrange this page" }, act: arranges(if s.arranging.on { .Stop } else { .Begin }), sign: .Columns })
     }
+    // It stands over whatever the page is divided into, or a window that gets smaller would take what is half written.
+    let note = unsealed(mut v, w.id)
     if w.alone {
         let keys: Vec<web.Set> = [.Key(w.id.clone()), .Called(name.clone()), takes_files(v, k, trashed), .Keys("Escape", web.go(w.shuts))]
         keys.append_move(keys_between(w.before, w.after))
@@ -330,10 +336,17 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
             if nowhere { part.gone(mut v, w.shuts); return }
             opened_last(mut v, w, name, trashed)
             head(mut v, w, k, r, name, does, trashed)
-            if !has_two(v, w) { v.el("div", MIDDLE, [.Key("one")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }; if s.arranging.on { arrange_bar(mut v, s, k, true, true) }; return }
+            if !has_two(v, w) { v.el("div", MIDDLE, [.Key("one")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed, note) } }; if s.arranging.on { arrange_bar(mut v, s, k, true, true) }; return }
             v.el("div", COLUMNS, []) { v =>
-                v.el("div", MIDDLE, [.Key("said"), .IsIf("pale", s.arranging.on), if s.arranging.on { .Attr("inert", "") } else { .None }]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }
-                v.el("aside", ASIDE, [.Label(t"Related")]) { v => belongs(mut v, s, w, k, r) }
+                v.el("div", MIDDLE, [.Key("said"), .IsIf("pale", s.arranging.on), if s.arranging.on { .Attr("inert", "") } else { .None }]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed, note) } }
+                v.el("aside", ASIDE, [.IsIf("half", w.halves), .Label(t"Related")]) { v =>
+                    if k.name == "application" && !s.arranging.on {
+                        sent_files(mut v, s, w)
+                        written_there(mut v, s, r)
+                        fetches_ahead(mut v, s)
+                    }
+                    belongs(mut v, s, w, k, r)
+                }
             }
             if s.arranging.on { arrange_bar(mut v, s, k, false, true) }
         }
@@ -346,8 +359,8 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
         if nowhere { part.gone(mut v, w.shuts); return }
         opened_last(mut v, w, name, trashed)
         head(mut v, w, k, r, name, does, trashed)
-        if !s.arranging.on { in_turn(mut v, s, w, k, r, name, trashed); return }
-        v.el("div", ABOVE_BAR, [.Key("above bar")]) { v => in_turn(mut v, s, w, k, r, name, trashed) }
+        if !s.arranging.on { in_turn(mut v, s, w, k, r, name, trashed, note); return }
+        v.el("div", ABOVE_BAR, [.Key("above bar")]) { v => in_turn(mut v, s, w, k, r, name, trashed, note) }
         arrange_bar(mut v, s, k, true, false)
     } }
 }
@@ -375,10 +388,10 @@ const ABOVE_BAR: web.Look = web.look("above-bar", [.Grow, .Scrolls, .Stack(.S5)]
 fn takes_files(v: web.View, k: scope.Kind, trashed: bool) -> web.Set { if !trashed && k.name != "file" && k.may.contains("change") && v.kind("file") is .Some(files) && files.may.contains("make") { .Files(one(.Files { picked: web.TYPED })) } else { .None } }
 
 /// By itself it has what belongs to it at its side, where both have room for whole lines.
-/// Of an application there is too little besides what has happened, and that stands behind a tab.
-fn has_two(v: web.View, w: Way) -> bool { w.alone && w.kind != "application" && v.wide >= 820 }
+/// A CV takes half of it, and needs more for that.
+fn has_two(v: web.View, w: Way) -> bool { w.alone && v.wide >= (if w.kind == "application" { 950 } else { 820 }) }
 /// How wide the lines are at least, which the side, the paddings and the menu leave.
-fn room_in(mut v: web.View, w: Way) -> i64 { if !w.alone || v.narrow { part.panel_wide(mut v) } else { part.list_wide(mut v, false) - (if has_two(v, w) { 380 } else { 40i64 }) * v.tongue.likes.scale() / 100 } }
+fn room_in(mut v: web.View, w: Way) -> i64 { if !w.alone || v.narrow { part.panel_wide(mut v) } else { (if w.halves && has_two(v, w) { part.list_wide(mut v, false) / 2 } else { part.list_wide(mut v, false) }) - (if has_two(v, w) && !w.halves { 380 } else { 40i64 }) * v.tongue.likes.scale() / 100 } }
 
 /// To another record, or to this one in another place. The keyboard goes to its name, so that it is heard and the next key is for it.
 fn goes_to(to: str) -> web.Act { web.go(to).and(web.focus("record")) }
@@ -387,18 +400,19 @@ fn keys_between(before: str, after: str) -> Vec<web.Set> {
 }
 
 /// One column: what has happened, or one of the things that belong to it.
-fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool) {
-    let note = unsealed(mut v, w.id)
+fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool, note: Unsealed) {
     let two = has_two(v, w)
     // With one column it is arranged in the place of all of them.
     if s.arranging.on && !two { arranging(mut v, s, k, r); return }
     let applicants: Option<view Side> = if !trashed { s.applicants(k) } else { .None }
     if two && applicants.is_none() { happened(mut v, s, w, k, r, name, trashed, note); return }
     // A place that has nothing in it is no empty page.
-    let w = if w.side is "" | "history" | "details" | "applications" | "closed" || s.sides.any({ side => side.name == w.side && (side.rows.len() > 0 || !(side.rows.state() is .Here)) }) { w.clone() } else { Way { side: "", ..w.clone() } }
+    let w = if w.side is "" | "history" | "details" | "applications" | "closed" || is_cv(w.side) || s.sides.any({ side => side.name == w.side && (side.rows.len() > 0 || !(side.rows.state() is .Here)) }) { w.clone() } else { Way { side: "", ..w.clone() } }
     let slot = web.encoded(web.TYPED)
     let first = applicants.is_some()
-    let history = w.side == "history" || w.side.is_empty() && (!first || !w.writing.is_empty() || !w.told.is_empty())
+    let has_cv = k.name == "application" && !two && !s.sent().is_empty()
+    // The next one may have sent none.
+    let history = w.side == "history" || is_cv(w.side) && !has_cv || w.side.is_empty() && (!first || !w.writing.is_empty() || !w.told.is_empty())
     let tabs: Vec<part.Tab> = []
     let closed = w.side == "closed"
     let show = first && !history && (two || w.side.is_empty() || w.side == "applications" || closed)
@@ -415,6 +429,7 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
     tabs.push(part.Tab { words: narrowed ?? t"History", to: w.leads.replace(slot, if first { "history" } else { "" }), on: history, menu: "history",
         items: [part.Item { words: one.words.clone(), act: web.go(one.to), more: if one.count is .Some(n) { "$n" } else { "" }, on: one.on, marks: .One } for one in parts] })
     if !two {
+        if has_cv { tabs.push(part.Tab { words: t"CV", to: w.leads.replace(slot, CV), on: is_cv(w.side) }) }
         tabs.push(part.Tab { words: t"Details", to: w.leads.replace(slot, "details"), on: w.side == "details" })
         for one in s.sheet().order(s.lists(k)) { for side in s.sides { if side.name == one && side.rows.len() > 0 && side.kind != "month" { tabs.push(part.Tab { words: side_words(k, side), to: w.leads.replace(slot, side.name), count: .Some(side.rows.len()), on: w.side == side.name }) } } }
     }
@@ -430,6 +445,7 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
     }
     part.tabs(mut v, t"Sections", tabs, false, room_in(mut v, w))
     if history { happened(mut v, s, w, k, r, name, trashed, note); return }
+    if has_cv && is_cv(w.side) { sent_files(mut v, s, w); fetches_ahead(mut v, s); return }
     if w.side == "details" { told_together(mut v, s, w, k, r); return }
     for side in s.sides { if side.name == w.side { listed(mut v, w, k, r, side) } }
 }
@@ -542,7 +558,7 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         }
         if s.short.late { in_short(mut v, s, w) }
     }
-    written_there(mut v, s, r)
+    if !(k.name == "application" && has_two(v, w)) { written_there(mut v, s, r) }
     confidential(mut v, s, w.id, k, note)
     if !trashed && s.has_come(w.id) { makes_first(mut v, k, first_here(v, s, k)) }
     timeline(mut v, s, w, k)
@@ -577,7 +593,8 @@ fn composer(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         let draft = part.draft(mut v, "note $id")
         let (picked, how) = (v.along("day $id", draft.text, ""), v.along("how $id", draft.text, How_ {}))
         // The address says what it is. That stays with the text from the first letter that is written so, or when it is picked here. A call that nobody answered leaves no trace, in this tab or in another.
-        let can_mail = (w.kind is "company" | "person" | "deal") && v.letters.contains(if w.writing == "log" { "mail.log" } else { "mail.write" })
+        let mails = s.mails_to(w.kind, w.id)
+        let can_mail = mails.is_some() && v.letters.contains(if w.writing == "log" { "mail.log" } else { "mail.write" })
         let mailing = (w.writing == "mail" || w.writing.starts_with("mail.") || w.writing == "log")
         if mailing && !can_mail { part.empty(mut v, t"You can’t use mail here."); return }
         if draft.is_new && !mailing && !w.writing.is_empty() && how.now.sort != w.writing { how.now.sort = w.writing.clone(); v.becomes(how, how.now.clone()) }
@@ -592,7 +609,7 @@ fn composer(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         let sorts = [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else if one.0 == "mail" && addressee.is_empty() { "mail" } else { "${one.0}$goes_on" }), does: if one.0 == "mail" { web.nothing() } else { is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }).and(if open { web.nothing() } else { writes.clone() }) }, on: open && one.0 == sort } for one in SORTS if (one.0 != "mail" || can_mail) && (open || one.0 != "note")]
         let (today, day) = (v.tongue.today(), web.day(picked.now) ?? v.tongue.today())
         if open && sort == "mail" { v.el("div", WHAT_IT_IS, [.Key("what it is")]) { v => sort_signs(mut v, sorts); new_task(mut v, s, w, k, r) } }
-        if sort == "mail" && can_mail && w.id_() is .Some(key) {
+        if sort == "mail" && can_mail && mails is .Some(key) {
             let log = w.writes.replace(slot, "log")
             if w.writing == "log" {
                 v.el("div", WRITES, [.Key("log $id"), .Label(t"Log mail")]) { v => s.log.draw(mut v, key, s.mail.begun, log) }

@@ -13,6 +13,8 @@ pub struct Brand {
     /// Why somebody gets it, and what the two links out are called.
     pub why: str, pub unsub: str, pub prefs: str, pub preferences_url: str,
     pub social: std.json.Value = .Null,
+    /// The language that these words are in: `en`, or Swedish.
+    @std.Json(omit_empty) pub lang: Option<str> = .None,
 }
 
 @derive(std.Json)
@@ -26,6 +28,9 @@ pub const PLAIN_BRAND: str = """
     """
 
 priv const UNSUB: str = "Avregistrera dig"
+priv const PREFS: str = "Ändra vad du får"
+
+pub fn is_english(lang: Option<str>) -> bool { lang == .Some("en") }
 
 /// What stands in the fields for one of those who get it. A field that is empty has what the mail says instead.
 @derive(Eq, std.Json, scope.Ts)
@@ -77,32 +82,72 @@ pub const WAY_OUT: str = "https://unsubscribe.scope.invalid/"
 pub struct Drawn { pub subject: str, pub preheader: str, pub html: str, pub text: str }
 
 /// All that a part is drawn from.
-priv struct Sheet { page: Page, brand: Brand, values: Values, way: Way, marks: bool = false }
+priv struct Sheet { page: Page, brand: Brand, values: Values, way: Way, marks: bool = false, english: bool = false }
 
 /// With `marks` each section, column and part says which it is, and a part that nobody would see yet has a place, so
 /// that somebody can press it in the designer. No mail leaves like that.
 pub fn drawn(design: Design, mail: Mail, brand: Brand, values: Values, way: Way, marks: bool = false) -> Drawn {
     let ours = brand.clone()
+    let english = is_english(if way is .Sketch { design.lang.clone() } else { mail.lang.clone() })
+    ours = ours.said_in(english)
     // Nobody gets a mail in which the ways out have no words.
-    if ours.unsub.trim().is_empty() { ours.unsub = UNSUB }
-    if ours.prefs.trim().is_empty() { ours.prefs = "Ändra vad du får" }
+    if ours.unsub.trim().is_empty() { ours.unsub = if english { "Unsubscribe" } else { UNSUB } }
+    if ours.prefs.trim().is_empty() { ours.prefs = if english { "Choose what you get" } else { PREFS } }
     let s = Sheet {
-        page: design.page.clone(), brand: ours, values: if way is .Sketch { Values.sample() } else { values.clone() },
-        way, marks: marks && !(way is .Leaves),
+        page: design.page.clone(), brand: ours, way, marks: marks && !(way is .Leaves), english,
+        values: (if way is .Sketch { Values.sample() } else { values.clone() }).said_in(english),
     }
     let (subject, preheader) = (s.values.filled(mail.subject), s.values.filled(mail.preheader))
     let sections = if way is .Sketch { design.starter.clone() } else { mail.sections.clone() }
     Drawn { html: s.whole(design, sections, subject, preheader), text: s.plain(design, sections), subject, preheader }
 }
 
-/// The same brand for a mailing to people at companies, who have not asked for it: it says why they get it.
-pub fn Brand.to_contacts(b: Brand, company: Option<str>) -> Brand {
-    let at = if company is .Some(name) && name.char_count() <= 300 && !name.trim().is_empty() {
-        " på $name"
-    } else {
+priv fn Sheet.says(s: Sheet, swedish: str, english: str) -> str {
+    if s.english { english.clone() } else { swedish.clone() }
+}
+
+/// The brand for a letter in this language. Where its own words are in the other one, Scope's stand there.
+pub fn Brand.said_in(b: Brand, english: bool) -> Brand {
+    if is_english(b.lang) == english { return b.clone() }
+    let why = if b.why.trim().is_empty() {
         ""
+    } else if english {
+        "You get this email because you said yes to news from ${b.name}."
+    } else {
+        "Du får det här mejlet eftersom du har sagt ja till nyheter från ${b.name}."
     }
-    Brand { why: "Du får det här mejlet eftersom du är en av ${b.name}s kontakter$at.", unsub: UNSUB, ..b.clone() }
+    if english {
+        Brand { why, unsub: "Unsubscribe", prefs: "Choose what you get", lang: .Some("en"), ..b.clone() }
+    } else {
+        Brand { why, unsub: UNSUB, prefs: PREFS, lang: .None, ..b.clone() }
+    }
+}
+
+/// The same brand for a mailing to people at companies, who have not asked for it: it says why they get it.
+pub fn Brand.to_contacts(b: Brand, company: Option<str>, english: bool = false) -> Brand {
+    let known = if company is .Some(name) && name.char_count() <= 300 { name.trim().clone() } else { "" }
+    let ours = b.said_in(english)
+    if english {
+        let at = if known.is_empty() { "" } else { " at ${company ?? ""}" }
+        let why = "You get this email because you are one of ${b.name}'s contacts$at."
+        return Brand { why, unsub: "Unsubscribe", ..ours }
+    }
+    let at = if known.is_empty() { "" } else { " på ${company ?? ""}" }
+    Brand { why: "Du får det här mejlet eftersom du är en av ${b.name}s kontakter$at.", unsub: UNSUB, ..ours }
+}
+
+priv const MONTHS: Vec<(str, str)> = [
+    ("januari", "January"), ("februari", "February"), ("mars", "March"), ("april", "April"), ("maj", "May"),
+    ("juni", "June"), ("juli", "July"), ("augusti", "August"), ("september", "September"), ("oktober", "October"),
+    ("november", "November"), ("december", "December"),
+]
+
+/// The fields as a letter in this language has them. The month is the only one that Scope writes.
+pub fn Values.said_in(v: Values, english: bool) -> Values {
+    if english && v.month is .Some(month) {
+        for one in MONTHS { if one.0 == month { return Values { month: .Some(one.1.clone()), ..v.clone() } } }
+    }
+    v.clone()
 }
 
 // ── Colours, typefaces, fields and links ──
@@ -235,13 +280,14 @@ priv fn Sheet.whole(s: Sheet, design: Design, sections: Vec<Section>, subject: s
             """)
     }
     let label = if subject.is_empty() { "" } else { " aria-label=\"$named\"" }
+    let lang = s.says("sv", "en")
     unbroken("""
-        <!doctype html><html lang="sv" dir="auto" xmlns="http://www.w3.org/1999/xhtml"
+        <!doctype html><html lang="$lang" dir="auto" xmlns="http://www.w3.org/1999/xhtml"
          xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head>$title$HEAD
         <style type="text/css">@media only screen and (min-width:480px) { $wide }</style>
         <style media="screen and (min-width:480px)">$thunderbird</style>$NARROW</head>
         <body style="word-spacing:normal;background-color:$outer;">$hidden
-        <div$label aria-roledescription="email" role="article" lang="sv" dir="auto" style="background-color:$outer;">
+        <div$label aria-roledescription="email" role="article" lang="$lang" dir="auto" style="background-color:$outer;">
         ${body.into_str_lossy()}</div></body></html>
         """)
 }
@@ -478,7 +524,7 @@ priv fn Sheet.part(s: Sheet, part: Part, room: u64, behind: str) -> str {
         "text" => s.text(part),
         "image" => s.shown(
             part, part.frame, less(room, 2 * part.frame.px) * part.width / 100, part.width == 100,
-            part.align ?? "center", "Bild"
+            part.align ?? "center", s.says("Bild", "Picture")
         ),
         "button" => s.button(part, behind),
         "divider" => s.divider(part, room, behind),
@@ -496,8 +542,10 @@ priv fn Sheet.part(s: Sheet, part: Part, room: u64, behind: str) -> str {
 
 priv fn Sheet.heading(s: Sheet, part: Part) -> str {
     let (stand_in, usual): (str, u64) = match part.level { 1 =>
-        ("Rubriken står här", s.page.h1), 2 => ("En underrubrik", s.page.h2), _ => (
-            "En liten rubrik", (s.page.h2 * 82 + 50) / 100
+        (s.says("Rubriken står här", "The heading goes here"), s.page.h1), 2 => (
+            s.says("En underrubrik", "A smaller heading"), s.page.h2
+        ), _ => (
+            s.says("En liten rubrik", "A small heading"), (s.page.h2 * 82 + 50) / 100
         )
     }
     let words = s.said(part, stand_in)
@@ -529,7 +577,12 @@ priv fn Sheet.text(s: Sheet, part: Part) -> str {
     let none = !blocks.any({ one => !one.inline.is_empty() })
     if none && !(s.way is .Sketch) { return "" }
     let height = match part.lh ?? s.page.lh { "tight" => "1.35", "airy" => "1.8", _ => "1.55" }
-    let inner = if none {
+    let inner = if none && s.english {
+        unbroken("""
+            <p style="margin:0">The words of the email go here. They are written in each email. What you see is only an
+             example of how text looks with the typeface, size and colour of the design.</p>
+            """)
+    } else if none {
         unbroken("""
             <p style="margin:0">Här står mejlets text. Orden skrivs i varje mejl. Det du ser här är bara ett exempel på
              hur texten ser ut med designens typsnitt, storlek och färg.</p>
@@ -684,7 +737,7 @@ priv fn Sheet.video(s: Sheet, part: Part, room: u64) -> str {
     if picture.is_empty() { return "" }
     let words = pressed_on(
         s.href(part.link), "", "color:${s.color(s.page.link_color)};font-weight:700;text-decoration:none",
-        "&#9654; $WATCH"
+        "&#9654; ${s.watch()}"
     )
     let look = unbroken("""
         font-family:${s.face(s.page.text_font)};font-size:14px;line-height:1.55;text-align:center;
@@ -695,10 +748,10 @@ priv fn Sheet.video(s: Sheet, part: Part, room: u64) -> str {
     "$picture${s.words(Cell { align: "center", color, padding, look }, words)}"
 }
 
-priv const WATCH: str = "Se filmen"
+priv fn Sheet.watch(s: Sheet) -> str { s.says("Se filmen", "Watch the film") }
 
 priv fn Sheet.button(s: Sheet, part: Part, behind: str) -> str {
-    let label = s.or_sketch(part.label, "Knappens text")
+    let label = s.or_sketch(part.label, s.says("Knappens text", "The button"))
     if label.is_empty() { return "" }
     let (fill, ink) = (s.color(part.bg ?? s.page.btn_bg), s.color("@ink"))
     let look = part.look ?? s.page.btn_look
@@ -840,15 +893,16 @@ priv fn Sheet.card(s: Sheet, part: Part, padding: str, content: str) -> str {
     )
 }
 
-priv const BOOK: str = "Boka ett samtal"
-priv const SIGN_UP: str = "Anmäl dig"
+priv fn Sheet.book(s: Sheet) -> str { s.says("Boka ett samtal", "Book a call") }
+priv fn Sheet.sign_up(s: Sheet) -> str { s.says("Anmäl dig", "Sign up") }
 
 priv fn or_usual(line: str, usual: str) -> str { if line.is_empty() { usual.clone() } else { line.clone() } }
 
 priv fn Sheet.consultant(s: Sheet, part: Part) -> str {
     let (role, skills, when) = (
-        s.or_sketch(part.role, "Konsultens roll"), s.or_sketch(part.skills, "Kompetenser"),
-        s.or_sketch(part.when, "Ledig från")
+        s.or_sketch(part.role, s.says("Konsultens roll", "The consultant's role")),
+        s.or_sketch(part.skills, s.says("Kompetenser", "Skills")),
+        s.or_sketch(part.when, s.says("Ledig från", "Free from"))
     )
     if role.is_empty() && skills.is_empty() && when.is_empty() { return "" }
     let faded = over(s.color(s.page.text_color), CARD, 80)
@@ -873,23 +927,24 @@ priv fn Sheet.consultant(s: Sheet, part: Part) -> str {
     let href = s.href(part.link)
     if href.is_some() || s.way is .Sketch {
         let look = "color:${s.color(s.page.link_color)};text-decoration:none"
-        let link = pressed_on(href, "", look, "${html(or_usual(part.label, BOOK))} &rarr;")
+        let link = pressed_on(href, "", look, "${html(or_usual(part.label, s.book()))} &rarr;")
         out.push("<div style=\"margin-top:12px;font-size:14px;font-weight:700\">$link</div>")
     }
     s.card(part, "18px 18px 16px", out)
 }
 
 /// What an event says of itself, each with its name.
-priv fn event_lines(part: Part) -> Vec<(str, str, str)> {
+priv fn Sheet.event_lines(s: Sheet, part: Part) -> Vec<(str, str, str)> {
     [
-        ("När", part.when.clone(), "Dag och tid"), ("Var", part.place.clone(), "Plats"),
-        ("Platser", part.seats.clone(), "Antal platser"),
+        (s.says("När", "When"), part.when.clone(), s.says("Dag och tid", "Day and time")),
+        (s.says("Var", "Where"), part.place.clone(), s.says("Plats", "Place")),
+        (s.says("Platser", "Seats"), part.seats.clone(), s.says("Antal platser", "Number of seats")),
     ]
 }
 
 priv fn Sheet.event(s: Sheet, part: Part) -> str {
     let rows = ""
-    for (name, line, stand_in) in event_lines(part) {
+    for (name, line, stand_in) in s.event_lines(part) {
         let words = s.or_sketch(line, stand_in)
         if !words.is_empty() {
             rows.push(
@@ -913,7 +968,7 @@ priv fn Sheet.event(s: Sheet, part: Part) -> str {
                 color:${s.color(s.page.btn_color)};font-family:${s.face(s.page.head_font)};font-size:14px;
                 font-weight:700;text-decoration:none
                 """),
-            html(or_usual(part.label, SIGN_UP))
+            html(or_usual(part.label, s.sign_up()))
         )
         out.push(
             unbroken("""
@@ -927,9 +982,9 @@ priv fn Sheet.event(s: Sheet, part: Part) -> str {
 }
 
 priv fn Sheet.quote(s: Sheet, part: Part, behind: str) -> str {
-    let words = s.said(part, "Här står ett citat från en kund.")
+    let words = s.said(part, s.says("Här står ett citat från en kund.", "A quote from a customer goes here."))
     if words.is_empty() { return "" }
-    let who = s.or_sketch(part.who, "Namn, titel")
+    let who = s.or_sketch(part.who, s.says("Namn, titel", "Name, title"))
     let under = if who.is_empty() {
         ""
     } else {
@@ -1030,7 +1085,7 @@ priv fn Sheet.said_plainly(s: Sheet, part: Part) -> str {
             out
         },
         "image" => with_link(if part.alt.is_empty() { "" } else { "[${part.alt}]" }, href),
-        "video" => if href.is_some() { with_link(WATCH, href) } else { "" },
+        "video" => if href.is_some() { with_link(s.watch(), href) } else { "" },
         "button" => with_link(part.label, href),
         "divider" => "----",
         "social" => joined(
@@ -1041,22 +1096,23 @@ priv fn Sheet.said_plainly(s: Sheet, part: Part) -> str {
             if about.is_empty() || href.is_none() {
                 about
             } else {
-                "$about\n${with_link(or_usual(part.label, BOOK), href)}"
+                "$about\n${with_link(or_usual(part.label, s.book()), href)}"
             }
         },
         "event" => {
             let about = joined(
-                [if line.is_empty() { "" } else { "$name: $line" } for (name, line, _) in event_lines(part)]
+                [if line.is_empty() { "" } else { "$name: $line" } for (name, line, _) in s.event_lines(part)]
             )
             if about.is_empty() || href.is_none() {
                 about
             } else {
-                "$about\n${with_link(or_usual(part.label, SIGN_UP), href)}"
+                "$about\n${with_link(or_usual(part.label, s.sign_up()), href)}"
             }
         },
         "quote" => {
             let words = s.spoken(part.runs())
-            if words.is_empty() { "" } else if part.who.is_empty() { "”$words”" } else { "”$words”\n– ${part.who}" }
+            let said = "${s.says("”", "“")}$words”"
+            if words.is_empty() { "" } else if part.who.is_empty() { said } else { "$said\n– ${part.who}" }
         },
         "logo" => s.brand.name.upper(),
         "footer" => {

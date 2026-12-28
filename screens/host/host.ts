@@ -247,7 +247,9 @@ lights()
 
 /** With each answer goes how far Scope's clock (`Date`, whole seconds) was from this one as it came, and how long it took. Nothing took no time, so 0 is that nobody said. */
 const clocks = (date: string | null, began: number) => { const it = Date.parse(date ?? ''); return it ? { clock: it - Date.now(), took: Math.ceil(performance.now() - began) + 1 } : { clock: 0, took: 0 } }
-const asks = (body: string, began = performance.now()) => fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: document.visibilityState === 'hidden' && body.length < 30_000 })
+/** A page that goes says so before it is hidden, and the browser drops what it has just asked unless it is told to keep it. */
+let leaving = false
+const asks = (body: string, began = performance.now()) => fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: (leaving || document.visibilityState === 'hidden') && body.length < 30_000 })
   .then(async (answer) => ({ status: answer.status, ...clocks(answer.headers.get('date'), began), body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, clock: 0, took: 0, body: none }))
 export type First = {
   name: string; address: string; steps: string; call: string; began: number
@@ -322,7 +324,8 @@ const taken = (node: Node | undefined, all: Iterable<File>) => {
 
 let disconnected = false
 // A bounded read from the same file store as a picture. Never follow a redirect.
-let reading: AbortController | undefined
+/** The files that are being read, by where they are. What waits for one that is on its way already hears the same answer. */
+const reading = new Map<string, AbortController>()
 const readFile = async (path: string, controller: AbortController) => {
   const timeout = setTimeout(() => controller.abort(), 15000)
   try {
@@ -389,12 +392,14 @@ const errand = (one: Errand) => {
     picked.delete(one.key)
     const failed = () => tell({ what: 'read', text: one.key, status: 0 })
     if (/^\/file\/[a-f0-9-]{36}$/.test(one.key)) {
-      // A late answer from the first A must not finish the last read in A → B → A.
-      reading?.abort()
-      const current = reading = new AbortController()
-      void readFile(one.key, current).then(bytes => {
-        if (reading === current) tell({ what: 'read', text: one.key, status: 200 }, bytes)
-      }, () => { if (reading === current) failed() })
+      if (reading.has(one.key)) return
+      // The page and what lies over it may each wait for one. Whoever leafs through many does not wait for all of those.
+      const oldest = reading.size > 2 ? reading.keys().next().value : undefined
+      if (oldest) { reading.get(oldest)!.abort(); reading.delete(oldest); queueMicrotask(() => tell({ what: 'read', text: oldest, status: 0 })) }
+      const current = new AbortController()
+      reading.set(one.key, current)
+      const over = () => reading.get(one.key) === current && reading.delete(one.key)
+      void readFile(one.key, current).then((bytes) => { if (over()) tell({ what: 'read', text: one.key, status: 200 }, bytes) }, () => { if (over()) failed() })
     } else if (!file) queueMicrotask(failed)
     else void file.arrayBuffer().then((bytes) => tell({ what: 'read', text: one.key, status: 200 }, new Uint8Array(bytes)), failed)
   } else if (one.do === 'Download') {
@@ -546,6 +551,24 @@ root.addEventListener('dragover', (event) => {
 })
 for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
 root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); written.points(event); taken(near(event.target, 'files'), all) } })
+// What is dropped on a frame is for the page in it, and that would open the file in place of what is there. So a frame hears nothing while files are dragged, nor while
+// another window has the keyboard, since they may come from there straight onto it. The pointer alone lets it hear again, for as long as it moves.
+let frees: ReturnType<typeof setTimeout> | undefined, deaf = false
+const deafens = (on: boolean) => { deaf = on; for (const frame of root.querySelectorAll('iframe')) frame.style.pointerEvents = on ? 'none' : '' }
+for (const one of ['dragenter', 'dragover', 'drop'] as const) addEventListener(one, (event) => {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  deafens(true); clearTimeout(frees)
+  // They are dragged over something at least every half second.
+  frees = setTimeout(() => deafens(false), one === 'drop' ? 0 : 1_000)
+}, true)
+// The keyboard goes into a frame with a press there, and from there to another window without a word to this page.
+let looks: ReturnType<typeof setTimeout> | undefined
+const elsewhere = () => { clearTimeout(looks); if (!document.hasFocus()) deafens(true); else if (document.activeElement instanceof HTMLIFrameElement) looks = setTimeout(elsewhere, 500) }
+addEventListener('blur', elsewhere)
+for (const one of ['pointermove', 'pointerdown', 'focus'] as const) addEventListener(one, () => {
+  if (deaf) { clearTimeout(frees); deafens(false) }
+  if (!document.hasFocus()) { clearTimeout(looks); looks = setTimeout(elsewhere, 500) }
+}, { capture: true, passive: true })
 // Clear selection beside a place that takes files, one would be opened by the browser in place of Scope, with all that is half written there.
 for (const one of ['dragover', 'drop'] as const) addEventListener(one, (event) => {
   if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return
@@ -778,7 +801,7 @@ addEventListener('popstate', () => { if (document.activeElement?.matches(writabl
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' || key === kept + 'folded' || key === kept + 'likes') lights()
   if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
   else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
-addEventListener('pagehide', () => { writes_down(); if (!stopped) owed.keeps(); tell({ what: 'gone' }) })
+addEventListener('pagehide', () => { leaving = true; writes_down(); if (!stopped) owed.keeps(); tell({ what: 'gone' }) }); addEventListener('pageshow', () => { leaving = false })
 // Keep following the list in a visible window, even while somebody works beside it.
 const visibility = () => {
   hidden = document.hidden
@@ -800,7 +823,7 @@ const file = (name: string) => files[name] ?? name
 export const ahead = (revision: string): number | undefined => window.requestIdleCallback?.(() => {
   const key = 'scope-ahead', hour = 3_600_000, low = { ...programRequest, priority: 'low', redirect: 'error' } as const
   const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
-  const quiet = () => !asking && !under && (!reading || reading.signal.aborted) && !down && !hand.busy() && performance.now() - moved >= 150
+  const quiet = () => !asking && !under && !reading.size && !down && !hand.busy() && performance.now() - moved >= 150
   if (Date.now() - used >= (document.hidden ? 60_000 : hour) || connection?.saveData || (connection?.effectiveType && connection.effectiveType !== '4g')) return
   if (!quiet()) return setTimeout(() => ahead(revision), 1_000)
   void navigator.locks?.request(key, async () => {
