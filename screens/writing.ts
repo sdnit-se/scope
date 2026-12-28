@@ -391,6 +391,9 @@ const others = async () => {
     for (let i = 0; i < 40; i++) await keys.press('Enter'); await keys.type('low'); await page.waitForTimeout(150)
     is('no line that one writes in lies behind it', await page.evaluate(() => { const it = getSelection()!.focusNode!, line = (it instanceof Element ? it : it.parentElement)!.closest('[data-line]')!.getBoundingClientRect(); return line.bottom <= document.querySelector('[data-bar]')!.getBoundingClientRect().top + 1 }))
     await page.getByRole('button', { name: /^When/ }).tap(); await bar.waitFor({ state: 'hidden' }); good++; await keys.press('Escape')
+    const ends = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--high'))
+    await text(page).tap(); await bar.waitFor(); await page.waitForTimeout(60); is('the page ends where the bar begins', (await ends()) !== ''); await page.getByRole('button', { name: 'Save', exact: true }).tap(); await page.waitForSelector('text=Note saved.'); await page.waitForTimeout(120); is('and has all of its height again when that has gone', await ends(), '')
+    await page.getByRole('button', { name: 'Undo' }).last().tap(); await page.waitForTimeout(200)
   })
   await tells('what is pasted', async () => {
     await empties(page); await keys.type('one'); await keys.press('Enter'); await keys.type('two'); await keys.press('ControlOrMeta+a'); await keys.press('ControlOrMeta+c')
