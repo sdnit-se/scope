@@ -184,20 +184,20 @@ fn called(r: web.Record, kind: Option<view scope.Kind>) -> str {
 
 // ── Drawn ──
 
-fn column(f: scope.Field, leads: bool) -> part.Column {
+fn column(f: scope.Field, leads: bool, by: web.Tongue = web.Tongue {}) -> part.Column {
     let px: u64 = if leads { 200 } else { match f.holds {
-        .Number | .Flag => 80, .Money => 110, .Date | .Time => 100, .Phone => 110, .Email | .Web | .Emails => 180, .Link if f.name == "owner" => 60, .Link => 150, .Any | .Links | .Choices | .Prose => 180, .Choice => 120, _ => 140,
+        .Number | .Flag => 80, .Money => 110, .Date | .Time => 100, .Phone => 110, .Email | .Web | .Emails => 180, .Link if f.name == "owner" => 60, .Link => 150, .Any | .Links | .Choices | .Prose => 180, .Choice => std.num.max(120u64, part.stage_width(by, f)), _ => 140,
     } }
     part.Column { key: f.name.clone(), words: web.Words { key: f.words.clone() }, px, leads, grows: leads, gains: !leads && f.holds is .Link && f.links is .Some(to) && to != "member", end: f.holds is .Number | .Money, sorts: !(f.holds is .Prose | .Data | .Links | .Any), spot: if leads { .Name } else { .Nowhere } }
 }
-fn columns_drawn(names: Vec<str>, lay: Lay, k: scope.Kind) -> Vec<part.Column> {
+fn columns_drawn(names: Vec<str>, lay: Lay, k: scope.Kind, by: web.Tongue = web.Tongue {}) -> Vec<part.Column> {
     let (out, spots): (Vec<part.Column>, Vec<part.Spot>) = ([], [])
     // One of them takes what the others leave: the name, unless the page has one that says more.
     let one_grows = lay.extra.any({ x => x.grows && names.contains(x.key) })
     for name in names {
         for x in lay.extra { if x.key == name { out.push(x.clone()); spots.push(x.spot) } }
         for f in k.fields { if f.name == name && !lay.extra.any({ x => x.key == name }) {
-            let one = column(f, f.name == k.label)
+            let one = column(f, f.name == k.label, by)
             if one_grows { one.grows = false }
             if one.spot == .Nowhere {
                 let wants: part.Spot = match f.holds { .Date | .Time => .Corner, .Money => .Foot, .Link if f.links == .Some("member") => .Foot, .Text | .Link | .Links | .Choice | .Email => .Below, _ => .Nowhere }
@@ -230,7 +230,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let tab = s.tab(at, lay)
     // What the rows stand under is not said once more in each of them, unless somebody has asked for that column.
     let by = if at.columns.is_empty() && !(named_in(k.fields, grouped_by(at, tab)) is .Some(f) && is_day(f)) { grouped_by(at, tab) } else { "" }
-    let columns = columns_drawn([one.clone() for one in visible_columns(v, at, tab, lay, k) if one != by], lay, k)
+    let columns = columns_drawn([one.clone() for one in visible_columns(v, at, tab, lay, k) if one != by], lay, k, v.tongue)
     // In the order that somebody has dragged them into, as they stand here.
     let names = [one.key.clone() for one in part.arranged(columns, v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now)]
     let fields = k.fields.clone()
