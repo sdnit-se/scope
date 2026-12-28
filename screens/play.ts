@@ -2139,7 +2139,8 @@ const rollout = async () => {
     const home = await colleague(browser), today = seen(await home.newPage()), answer = Promise.withResolvers<void>()
     let visits = 0
     await today.route('**/do', async (route) => {
-      if (route.request().postData()?.includes('"do":"house"')) { visits++; await answer.promise }
+      const asked = route.request().postData() ?? ''
+      if (asked.includes('"do":"me"') && asked.includes('"do":"house"')) { visits++; await answer.promise }
       await route.continue().catch(() => {})
     })
     try {
@@ -2147,9 +2148,13 @@ const rollout = async () => {
       await today.waitForURL(at + '/next/today', { waitUntil: 'commit' })
     } finally { answer.resolve() }
     await today.waitForSelector('.today-row')
-    is('Today keeps the pending answer when the home address takes its name', visits === 1)
+    is(`Today keeps the pending answer when the home address takes its name (asked ${visits} times)`, visits === 1)
     await close(home)
     const slow = await colleague(browser, { width: 390 }), list = seen(await slow.newPage()), font = Promise.withResolvers<void>()
+    const start = await (await list.request.get(at + '/customers')).text()
+    await list.setContent(start.slice(0, start.lastIndexOf('<style media=')).replace(/<script[^>]*>[\s\S]*?<\/script>/, ''))
+    const desktop = list.locator('#waiting > .broad')
+    is('a phone never shows the desktop while its own frame is on the way', await desktop.count() === 1 && await desktop.isHidden())
     await list.route('**/*.scope.woff2', async (route) => { await font.promise; await route.continue().catch(() => {}) })
     await tells(list, 'the letters come after the first rows', async () => {
       await list.goto(at + '/customers', { waitUntil: 'commit' })
