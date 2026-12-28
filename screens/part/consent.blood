@@ -35,7 +35,7 @@ pub fn consents(mut v: web.View, r: web.Record) {
     let person = scope.Id.parse(r.id) catch { std.Malformed { .. } => return }
     let email = text_in(r, "email")
     v.el("section", CONSENT, [.Key("consent ${r.id}"), .Label(t"Mailings to them")]) { v =>
-        v.el("h2", web.PLAIN, []) { v => v.say(t"Mailings to them") }
+        v.says("h2", web.PLAIN, t"Mailings to them")
         let to = (try std.json.decode<web.Link>(r.field("address"))).ok()
         let address: Option<web.Record> = if to is .Some(it) { only_row(mut v, "address", it.id) } else { .None }
         // By the server's own rule for a mailbox, since either of two records can have the last word.
@@ -51,11 +51,11 @@ pub fn consents(mut v: web.View, r: web.Record) {
             let why = text_in(r, "blocked_why")
             v.say(if why.is_empty() { t"Mailings stopped $when" } else { t"Mailings stopped $when: $why" })
         } }
-        if email.is_empty() { v.el("p", QUIET, []) { v => v.say(t"No mail address") } } else { for about in ABOUTS {
+        if email.is_empty() { v.says("p", QUIET, t"No mail address") } else { for about in ABOUTS {
             let said_: str = if holds is .Some(it) { web.or_empty(match about { "newsletters" => it.newsletters.clone(), "measuring" => it.measuring.clone(), _ => it.personal.clone() }) } else { "" }
             v.el("div", CONSENT_LINE, [.Key(about.clone())]) { v =>
                 v.el("div", CONSENT_OF, [.Attr("title", v.tongue.says(about_words(about)))]) { v => v.say(about_short(about)) }
-                if said_ == "yes" { sign(mut v, .Done); v.say(t"Yes") } else if said_ == "no" { sign(mut v, .Close); v.say(t"No") } else { v.el("span", QUIET, []) { v => v.say(t"Nothing said") } }
+                if said_ == "yes" { sign(mut v, .Done); v.say(t"Yes") } else if said_ == "no" { sign(mut v, .Close); v.say(t"No") } else { v.says("span", QUIET, t"Nothing said") }
                 if may { writes_down(mut v, person, email, about) }
             }
         } }
@@ -82,8 +82,8 @@ fn writes_down(mut v: web.View, person: scope.Id, email: str, about: str) {
             let (yes, source) = (v.own("yes", ""), v.kept("consent $person $about", ""))
             // The day goes along with the source, or what somebody said long ago would be written down as said today.
             let day = v.along("consent day $person $about", source, "")
-            v.el("h3", web.PLAIN, []) { v => v.say(about_words(about)) }
-            v.el("span", QUIET, []) { v => v.text(email) }
+            v.says("h3", web.PLAIN, about_words(about))
+            v.texts("span", QUIET, email)
             v.el("div", CONSENT_LINE, [.Role("group"), .Label(t"What they said")]) { v =>
                 button(mut v, t"They say yes", yes.set("yes"), on: yes.now == "yes")
                 button(mut v, t"They say no", yes.set("no"), on: yes.now == "no")
@@ -125,14 +125,14 @@ fn told_before(mut v: web.View, addresses: Vec<scope.Id>) {
         for one in all.rows { v.el("div", SAID, [.Key("${one.id}")]) { v =>
             v.el("div", CONSENT_LINE, []) { v =>
                 sign(mut v, if one.said == .Some("yes") { .Done } else { .Close })
-                v.el("span", STRONG, []) { v => v.say(if one.said == .Some("yes") { t"Yes" } else { t"No" }) }
+                v.says("span", STRONG, if one.said == .Some("yes") { t"Yes" } else { t"No" })
                 v.say(about_words(web.or_empty(one.about)))
                 v.leaf("span", GAP, [])
-                if web.moment(web.or_empty(one.happened)) is .Some(when) { v.el("time", QUIET, []) { v => v.say(t"$when") } }
+                if web.moment(web.or_empty(one.happened)) is .Some(when) { v.says("time", QUIET, t"$when") }
             }
-            v.el("p", PROSE, []) { v => v.text(web.or_empty(one.source)) }
+            v.texts("p", PROSE, web.or_empty(one.source))
             let who = if web.or_empty(one.told_by).is_empty() { web.name_of(one.made_by) } else { told_by(v.tongue, web.or_empty(one.told_by)) }
-            if !who.is_empty() { v.el("p", QUIET, []) { v => v.say(t"Written down by $who") } }
+            if !who.is_empty() { v.says("p", QUIET, t"Written down by $who") }
         } }
     }
 }
@@ -149,7 +149,7 @@ fn stops(mut v: web.View, ids: Vec<str>, name: str, label: web.Words) {
         } else if n == 1 {
             if below > 0 { t"Stop mailings to one company and $below below it?" } else { t"Stop mailings to one company?" }
         } else if below > 0 { t"Stop mailings to $n companies and $below below them?" } else { t"Stop mailings to $n companies?" }
-        v.el("h3", web.PLAIN, []) { v => v.say(asks) }
+        v.says("h3", web.PLAIN, asks)
         // Who is picked can change while somebody writes, and that takes nothing from them.
         let path = v.own("path", v.path.clone()).now
         let why = begun(mut v, "${v.open} $path")
