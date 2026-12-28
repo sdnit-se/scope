@@ -340,7 +340,15 @@ fn Server.one(mut s: Server, call: str, name: str, input: str, writes: bool, mut
             let me = (try scope.Id.parse(s.me)).ok()
             return "{\"touched\":${s.changes(call, [scope.Change { kind: "member", id: me, set: .Some(std.json.decode<std.json.Value>(input) ?? .Null) }], mut told)?}}"
         },
-        "undo" => { let of = read_as<UndoOf>(input)?; s.undoes(of.call)?; for one in of.also { s.undoes(one)? }; return "{\"touched\":1}" },
+        "undo" => {
+            let of = read_as<UndoOf>(input)?
+            let all: Vec<str> = [of.call.clone()]
+            all.append_move(of.also.clone())
+            // All of them go back, or none does.
+            let (rows, past) = (s.rows.clone(), s.past.clone())
+            for one in all { if (try s.undoes(one)) is .Err(e) { s.rows = rows; s.past = past; fail e } }
+            return "{\"touched\":1}"
+        },
         "search" => {
             let words = text_at(std.json.decode<std.json.Value>(input) ?? .Null, "words").lower()
             let hits: Vec<str> = []
