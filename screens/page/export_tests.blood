@@ -12,7 +12,6 @@ test "formatted money, links, numbers and a secret in a file" {
 test "the file follows the filter, visible columns and order of the list" {
     let p = a_list("/deal?sort=-amount&columns=name,amount&words=c")
     p.press("Display")
-    assert p.shows("CSV uses commas, 2026-03-15 and 1250.50.")
     p.press("Export list as CSV")
     assert p.downloaded == "\u{feff}Id,Name,Amount / Amount,Amount / Currency\r\n$B,Switches,210000,SEK\r\n$C,Cameras,9000,SEK\r\n"
 }
@@ -21,7 +20,7 @@ test "a Swedish file for Excel has semicolons between columns and decimal commas
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
     let rows = "[{\"id\":\"$A\",\"name\":\"Åsa; Bo\",\"amount\":{\"amount\":1250.75,\"currency\":\"SEK\"},\"closes\":\"2026-03-15\"}]"
     let kinds: Vec<scope.Kind> = [k]
-    let p = web.trial(site, "/deal?view=all&columns=name,amount,closes", [("deal", rows)], kinds: std.json.encode(kinds), begins: web.Begins { language: .Swedish })
+    let p = web.trial(site.clone(), "/deal?view=all&columns=name,amount,closes", [("deal", rows.clone())], kinds: std.json.encode(kinds), begins: web.Begins { language: .Swedish })
     p.press("Display")
     p.press("Export list as CSV")
     if !(p.downloaded.starts_with("\u{feff}Id;")) { std.test.fail_msg(p.downloaded) }
@@ -29,6 +28,15 @@ test "a Swedish file for Excel has semicolons between columns and decimal commas
     let bytes = std.bytes.Bytes.new()
     bytes.push_str(p.downloaded)
     assert part.text_sheet("deal.csv", bytes.view_of()) is .Some(s) && s.rows[1].at(1) == "Åsa; Bo" && s.rows[1].at(2) == "1250,75"
+    let english = web.trial(site, "/deal?view=all&columns=name,amount,closes", [("deal", rows)], kinds: std.json.encode(kinds))
+    english.happens(web.Happened { what: "kept", key: "likes", text: "{\"numbers\":\"dot_comma\"}" })
+    english.press("Display")
+    english.press("Export list as CSV")
+    assert english.downloaded.contains("\r\n$A;\"Åsa; Bo\";1250,75;SEK;2026-03-15\r\n")
+    p.happens(web.Happened { what: "kept", key: "likes", text: "{\"numbers\":\"comma_dot\"}" })
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded.contains(",1250.75,SEK,2026-03-15\r\n")
     assert csv_number("124.375", true) == "124,3750"
     assert as_exported(scope.Field.plain("amount", "Amount", .Money), r#"{"amount":124.375,"currency":"EUR"}"#, "124,3750", "EUR")
     assert as_exported(scope.Field.plain("hours", "Hours", .Number), "124.375", "124,3750", "")

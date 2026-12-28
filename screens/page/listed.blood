@@ -6,7 +6,7 @@ pub enum ListSaid {
     /// All that the list shows are put on a mailing list, or on a new one of this name.
     EnlistAll { list: str, name: str },
     Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 }, Tie { index: u64 },
-    Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str, swedish: bool },
+    Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str, decimal_comma: bool },
     Pick { id: str }, Reach { id: str }, PickAll, LetGo, Copy { id: str, columns: Vec<str> }, Put { field: str, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
     One { said: OpenSaid },
 }
@@ -140,7 +140,7 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
         .Land { id, drop } => s.lands(at, lay, id, drop, mut d),
         .OnDay { id, day } => s.lands(at, lay, id, std.json.encode(web.Dropped { zone: std.json.encode(day), before: "" }), mut d),
         .More => s.cards += 40,
-        .Export { which, columns, amount, currency, swedish } => s.export_csv(lay, at, which, columns, amount, currency, swedish, mut d),
+        .Export { which, columns, amount, currency, decimal_comma } => s.export_csv(lay, at, which, columns, amount, currency, decimal_comma, mut d),
         .One(said) => s.one.on(lay.kind, at.open, said, mut d),
     }
 }
@@ -484,7 +484,7 @@ fn list_names(mut v: web.View, label: web.Words, all: Vec<part.Tab>, take: u64, 
         part.menu(mut v, "lists", t"More lists", more, .Down, list)
     }
 }
-fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, in_menu: bool = false) -> Vec<part.Item> {
+fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<part.Item> {
     let shapes: Vec<part.Item> = []
     let looks = looks_of(at, tab, k)
     if looks.is_empty() { return shapes }
@@ -495,7 +495,7 @@ fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, in_menu: bool = 
         let on = now == name
         let to = if on || name == "table" { table.clone() } else { name.clone() }
         let go = web.go(lay.to(ListAt { looks: to, sort: "", per: "", day: "", ..at.clone() }))
-        let act = if on && (in_menu || name == "table") { web.shuts() } else if in_menu { web.shuts().and(go) } else { go }
+        let act = if on && name == "table" { web.shuts() } else { go }
         shapes.push(part.Item { words: words.clone(), act, sign: look, on })
     }
     shapes
@@ -509,12 +509,12 @@ fn view_buttons(mut v: web.View, shapes: Vec<part.Item>) {
     } }
 }
 const DISPLAY_FILES: web.Look = web.look("display-files", [.Row(.S4), .Wrap, .Edge(.Top, .Line), .Pad(.S4, .S4)])
-const DISPLAY_AS: web.Look = web.look("display-as", [.Row(.S4), .Pad(.S4, .S4), .PadSide(.Bottom, .None)])
 const SEARCH_ROW: web.Look = web.look("search-row", [.Row(.S4), .Keep, .Pad(.None, .Line)])
 
 fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>, mine: part.Tab, press: web.Act) {
     let wide = part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 })
     let above = !v.narrow && wide < 300
+    let under = false
     v.el("header", if above { TWO_ROWS } else { part.TOP }, [.List("views")]) { v =>
         // A seller may start with every company of theirs, then narrow that set by status.
         // Leave saved views, their own tests and the trash alone.
@@ -584,7 +584,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         v.leaf("div", part.GAP, [])
         if room.owners > 0 { owners(mut v, people, at, tab, press, room.owners) }
         if !v.narrow { finds(mut v, at.words, web.say(ListSaid.Filter { words: web.TYPED }), room.has_field) }
-        let shapes = looks_offered(at, tab, lay, k, !room.has_shapes)
+        let shapes = looks_offered(at, tab, lay, k)
         let filter = part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, v, at, tab, k) } else { [] } }
         let open = room.has_shapes && v.open == "display"
         let display: Vec<part.Item> = [
@@ -606,13 +606,11 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             v.el("div", part.AROUND, []) { v =>
                 part.button(mut v, t"Display", if open { web.shuts() } else { web.opens("display") }, kind: .Bare, sign: .Columns, alone: true, opens: .Some(open))
                 if open { part.popup(mut v, t"Display", "dialog", web.shuts()) { v =>
-                    if !shapes.is_empty() { v.el("div", DISPLAY_AS, []) { v => part.actions(mut v, "shape", looks_offered(at, tab, lay, k, true), false, false, true) } }
                     part.side_by_side(mut v, display)
                     if !files.is_empty() {
                         v.el("div", DISPLAY_FILES, []) { v =>
                             part.actions(mut v, "files", [part.Item { act: web.shuts().and(it.act.clone()), ..it.clone() } for it in files], false, false, true)
                         }
-                        part.below_menu(mut v, files)
                     }
                 } }
             }
@@ -620,7 +618,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             v.sheet = true
             if room.has_filter { part.actions(mut v, "list", [filter.clone()], true) }
             let all: Vec<part.Item> = if !v.narrow || named_in(k.fields, "owner").is_none() || v.me.member.is_none() { [] } else { let on = is_mine(v, at, tab); [part.Item { words: t"Mine", act: press.clone(), sign: .People, marks: .Any, on }] }
-            for one in shapes { all.push(part.Item { marks: .One, ..one.clone() }) }
+            under = !v.narrow && !shapes.is_empty()
             if !room.has_filter { all.push(filter.clone()) }
             all.append_move(display)
             for one in files { all.push(one.clone()) }
@@ -639,6 +637,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         if lay.also is .Some(one) { part.actions(mut v, "also", [one.clone()], true) }
         if makes is .Some(it) { part.actions(mut v, "new", [it.clone()], !room.has_words, true) } else if awaited is .Some(words) { v.el("div", part.AROUND, []) { v => part.button(mut v, words, web.nothing(), kind: .Main, sign: .New, alone: !room.has_words, off: true) } }
     }
+    if under { v.el("div", SEARCH_ROW, []) { v => view_buttons(mut v, looks_offered(at, tab, lay, k)) } }
 }
 fn finds(mut v: web.View, words: str, typed: web.Act, has_field: bool = true) {
     v.el("div", part.FINDS, [.IsIf("alone", !has_field), .IsIf("on", !has_field && !words.is_empty())]) { v =>
@@ -714,7 +713,6 @@ fn columns_offered(at: ListAt, lay: Lay, s_tab: Tab, k: scope.Kind, names: Vec<s
     let on = sums_of(at, s_tab, k.fields).any({ one => now.contains(one.0) })
     let money = [(f.name.clone(), "sum") for f in k.fields if f.holds is .Money && summable(f) && now.contains(f.name)]
     let first: str = if money.is_empty() { "${k.label}=count" } else if s_tab.saved { sums_kept(money) } else { "" }
-    out.push(part.Item { words: t"Sums below", act: web.go(lay.to(ListAt { sums: if on { "none" } else { first }, ..at.clone() })), on, marks: .Any })
     for f in k.fields {
         if f.holds is .Data | .Id || f.name == k.label || is_inner(f) { continue }
         let on = now.contains(f.name)
@@ -724,6 +722,7 @@ fn columns_offered(at: ListAt, lay: Lay, s_tab: Tab, k: scope.Kind, names: Vec<s
         let words = if lay.extra.find_index({ x => x.key == f.name }) is .Some(i) { lay.extra[i].words.clone() } else { web.Words { key: f.words.clone() } }
         out.push(part.Item { words, act: web.go(lay.to(ListAt { columns: std.text.join(next, ","), ..at.clone() })), on, marks: .Any })
     }
+    out.push(part.Item { words: t"Sums below", act: web.go(lay.to(ListAt { sums: if on { "none" } else { first }, ..at.clone() })), on, marks: .Any, apart: !out.is_empty() })
     out
 }
 /// What it can be grouped by: whatever has few enough values to be headings. Below it which of them show, where these are known beforehand.
