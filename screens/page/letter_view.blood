@@ -7,8 +7,7 @@ const DESK_NAME: web.Look = web.look("desk-name", [.Grow, .AtMost(.Panel), .High
 const DESK_STANDS: web.Look = web.look("desk-stands", [.Grow, .OneLine, .Ink(.Soft), .Type(.Small)])
 const BENCH: web.Look = web.look("bench", [.Grow, .Row(.None), .Across(.Stretch), .Holds, .Edge(.Top, .Line), .Narrow([.Stack(.None)])])
 const STAGE: web.Look = web.look("desk-stage", [.Grow, .Scrolls, .Back(.Well), .Stack(.S4), .Pad(.S5, .S6), .Narrow([.Pad(.S4, .S4)])])
-const INBOX: web.Look = web.look("inbox", [.Stack(.None), .Keep])
-const INBOX_IN: web.Look = web.look("inbox-in", [.Wide(.Whole), .High(.Button), .Pad(.None, .S3), .Beyond(.S3), .Round(.Corner), .Ink(.Soft), .Hover([.Back(.Near)]), .Is("strong", [.Weight(.Strong), .Type(.Read), .Ink(.Ink)])])
+const INBOX_IN: web.Look = web.look("inbox-in", [.Grow, .High(.Button), .Pad(.None, .S3), .Beyond(.S3), .Round(.Corner), .Hover([.Back(.Point)]), .Is("strong", [.Weight(.Strong)])])
 const SHELL: web.Look = web.look("letter-shell", [.Keep])
 const LETTER_PAPER: web.Look = web.look("letter-paper", [.Holds])
 const SHEET: web.Look = web.look("letter-sheet", [.Lift])
@@ -20,8 +19,8 @@ const BOX: web.Look = web.look("letter-box", [.Over(.Top), .Hand, .NoMarking, .R
 const BETWEEN: web.Look = web.look("letter-between", [.Over(.Top), .High(.Sign)])
 /// What stands over a part and lets through every press but its own.
 const BESIDE_BOX: web.Look = web.look("letter-beside", [.Over(.Top), .Through, .Above])
-const PLUS: web.Look = web.look("letter-plus", [.Over(.Bottom), .Row(.None), .Along(.End), .Through])
-const PLUS_IN: web.Look = web.look("letter-plus-in", [.Solid, .Round(.Corner), .Back(.Near), .Float, .Row(.None)])
+/// What is done to the block that is chosen, over it.
+const BLOCK_BAR: web.Look = web.look("letter-bar", [.Over(.Top), .Solid, .Row(.None), .Pad(.S1, .S2), .Round(.Large), .Back(.Near), .Float])
 /// A letter is made smaller where there is little room, and what one presses on it is not.
 const KEEPS: str = "scale:var(--larger,1)"
 const BAND_GRIP: web.Look = web.look("letter-grip", [.Over(.Left), .Row(.None), .Square(.Button), .Centered, .Round(.Corner), .Back(.Near), .Float, .Hand, .NoMarking, .Above, .Apart(.All, .S1)])
@@ -54,9 +53,10 @@ fn Writes.draws(s: Writes, at: LetterAt, mut v: web.View) {
         v.el("h1", part.ONLY_SAID, []) { v => if s.name.trim().is_empty() { v.say(if s.what == "design" { t"Design" } else { t"Mailing" }) } else { v.text(s.name) } }
         s.head(at, mut v, locked, v.is_low() && !on.is_empty())
         s.told(mut v, locked)
+        if s.what == "draft" && !(v.narrow && !on.is_empty()) { s.envelope(mut v, l, locked) }
         v.el("div", BENCH, []) { v =>
             if s.here && !s.brand.is_empty() { s.stage(at, mut v, l, on, locked) } else { v.el("div", STAGE, [.Key("waits")]) { v => part.empty(mut v, t"Fetching ...") } }
-            if s.here && !locked && at.preview.is_empty() && (!v.narrow || !on.is_empty()) { s.panel(mut v, l, on) }
+            if s.here && !locked && at.preview.is_empty() && (!on.is_empty() || !v.narrow && s.what == "design") { s.panel(mut v, l, on) }
         }
     }
 }
@@ -75,17 +75,15 @@ fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool, waits: bo
         part.button(mut v, if s.what == "design" { t"Designs" } else { t"The mailing" }, web.go(if s.what == "design" { "/designs" } else { "/mailings/${s.id}" }), kind: .Bare, sign: .Left, alone: true)
         v.leaf("input", DESK_NAME, [.Label(t"Name"), .Value(s.name.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked || !s.here), .Type(sets(said, "", "name", .Text))])
         if !v.narrow { v.el("span", DESK_STANDS, [.Role("status")]) { v => v.say(s.stands_with(locked)) } }
-        if !locked && !v.narrow {
-            part.button(mut v, t"Undo", presses(.Undo), kind: .Bare, sign: .Undo, alone: true, off: s.done.is_empty())
-        }
-        v.el("div", part.TABS, [.Role("group"), .Label(t"How it is shown")]) { v =>
+        if !v.narrow {
             let phone = on_phone(at, v)
-            way_to_see(mut v, t"On a computer", .Computer, !phone, LetterAt { seen: "computer", ..at.clone() })
-            way_to_see(mut v, t"On a phone", .Phone, phone, LetterAt { seen: "phone", ..at.clone() })
-            way_to_see(mut v, t"In the dark", .Dark, !at.dark.is_empty(), LetterAt { dark: if at.dark.is_empty() { "yes" } else { "" }, ..at.clone() })
+            if !locked {
+                if s.what == "draft" { part.button(mut v, t"Insert", presses(.On, if s.on == "page" { "" } else { "page" }), kind: .Bare, sign: .New, alone: true, on: s.on == "page") }
+                part.button(mut v, t"Undo", presses(.Undo), kind: .Bare, sign: .Undo, alone: true, off: s.done.is_empty())
+            }
+            part.button(mut v, t"On a phone", web.go(web.to("designer", LetterAt { seen: if phone { "computer" } else { "phone" }, ..at.clone() })), kind: .Bare, sign: .Phone, alone: true, on: phone)
+            part.menu(mut v, "seen", t"Preview", s.seen_as(at), .Seen)
         }
-        // On a phone it is among the rest.
-        if !v.narrow { part.menu(mut v, "seen", t"See it as somebody gets it", s.seen_as(at), .People) }
         part.menu(mut v, "letter", t"More", s.more(at, v, locked))
         // What comes after writing it. Where there is no room the arrow before the name leads there too.
         if s.what == "draft" && v.wide >= 900 { part.button(mut v, t"Choose recipients", web.go("/mailings/${s.id}"), kind: .Main) }
@@ -93,13 +91,11 @@ fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool, waits: bo
 }
 /// Whoever sits at a phone sees it as a phone does, until they say otherwise.
 fn on_phone(at: LetterAt, v: web.View) -> bool { at.seen == "phone" || at.seen.is_empty() && v.narrow }
-fn way_to_see(mut v: web.View, words: web.Words, sign: part.Sign, on: bool, to: LetterAt) {
-    v.el("button", part.TAB, [.Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .IsIf("on", on), .Aria("pressed", "$on"), .Press(web.go(web.to("designer", to)))]) { v => part.sign(mut v, sign, same: true, meets: on) }
-}
 /// As text alone, only to look at, and as whom.
 fn Writes.seen_as(s: Writes, at: LetterAt) -> Vec<part.Item> {
     let out: Vec<part.Item> = []
     for (is, words) in [("", t"Edit"), ("yes", t"Preview"), ("words", t"Plain text")] { out.push(part.Item { words: words.clone(), act: web.go(web.to("designer", LetterAt { preview: is.clone(), ..at.clone() })), marks: .One, on: at.preview == is, apart: is.is_empty() }) }
+    out.push(part.Item { words: t"In the dark", act: web.go(web.to("designer", LetterAt { dark: if at.dark.is_empty() { "yes" } else { "" }, ..at.clone() })), marks: .Any, on: !at.dark.is_empty(), apart: true })
     if s.what == "draft" {
         out.push(part.Item { words: t"As Anna", act: web.go(web.to("designer", LetterAt { by: "", ..at.clone() })), marks: .One, on: at.by.is_empty(), apart: true })
         out.push(part.Item { words: t"As somebody without a name", act: web.go(web.to("designer", LetterAt { by: "nobody", ..at.clone() })), marks: .One, on: !at.by.is_empty() })
@@ -161,14 +157,24 @@ fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, on: 
     }
     let wide: u64 = if on_phone(at, v) { 375 } else { std.num.max(letter.page_of(l).width, 600) + 40 }
     v.el("div", STAGE, [.Key("stage"), .Name("stage"), if on.is_empty() || locked { .None } else { .Keys("Delete Backspace", presses(.Remove, on)) }]) { v =>
-        if s.what == "draft" && !(v.narrow && !on.is_empty()) { v.el("div", INBOX, [.Key("inbox")]) { v => for (name, words, value) in [("subject", t"Subject", l.subject.clone()), ("preheader", t"Preview text", l.preheader.clone())] {
-            v.leaf("input", INBOX_IN, [.Key(name.clone()), .Name(name.clone()), .Label(words.clone()), .Hint(words.clone()), .IsIf("strong", name == "subject"), .Value(value.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(sets(said, "", name, .Text))])
-        } } }
         if at.preview == "words" { v.el("pre", PLAIN_WORDS, []) { v => v.text(plain) }; return }
         if !v.has("letter") && !s.done.is_empty() { v.el("p", part.QUIET, [.Role("status")]) { v => v.say(t"Changes show after saving.") } }
         v.el("div", SHELL, [.Key("shell")]) { v => v.el("div", LETTER_PAPER, []) { v =>
             page_of_it(mut v, if looks && !page.is_empty() && at.dark.is_empty() { "" } else { ask }, wide, t"Preview", page)
             if at.preview.is_empty() && !locked { { let phone = on_phone(at, v); s.over(mut v, l, on, phone) } } else { v.leaf("div", OVER, []) }
+        } }
+    }
+}
+
+/// The lines that stand over the letter on the page of its mailing too, so that nothing moves between the two.
+fn Writes.envelope(s: Writes, mut v: web.View, l: letter.Letter, locked: bool) {
+    v.el("div", ENVELOPES, [.Key("inbox")]) { v =>
+        mail_line(mut v, t"To") { v =>
+            let list: Option<web.Link> = if s.sending.len() > 0 { s.sending.row(0).link("list") } else { .None }
+            part.button(mut v, if list is .Some(to) { t"${web.or_empty(to.name)}" } else { t"Choose a list" }, web.go("/mailings/${s.id}"), sign: .List)
+        }
+        for (name, words, value) in [("subject", t"Subject", l.subject.clone()), ("preheader", t"Preview", l.preheader.clone())] { mail_line(mut v, words) { v =>
+            v.leaf("input", INBOX_IN, [.Name(name.clone()), .Label(words.clone()), .IsIf("strong", name == "subject"), .Value(value.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(sets(said, "", name, .Text))])
         } }
     }
 }
@@ -221,9 +227,12 @@ fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str, phone: boo
                     if letter.leads_nowhere(p) && !l.is_design { v.el("div", BESIDE_BOX, [.Key("warns $id"), .Attr("data-lies", id.clone())]) { v =>
                         v.el("button", WARNS, [.Attr("type", "button"), .Label(t"It leads nowhere yet. Write where."), .Attr("title", v.tongue.says(t"It leads nowhere yet. Write where.")), .Attr("style", "left:-24px;width:24px;transform-origin:100% 50%;$KEEPS"), .Press(presses(.On, id).and(web.focus("link")))]) { v => part.sign(mut v, .Warning, same: true) }
                     } }
-                    if id == on { v.el("div", BESIDE_BOX, [.Key("beside $id"), .Attr("data-lies", id.clone())]) { v => v.el("div", PLUS, [.Attr("style", "top:calc(100% - 14px);bottom:auto;right:-31px;transform-origin:0 50%;$KEEPS")]) { v => v.el("div", PLUS_IN, []) { v =>
-                        part.menu(mut v, "plus", t"Put something under it", puts_in("in ${c.id} ${if k + 1 < c.parts.len() { c.parts[k + 1].id() } else { "" }}"), .New)
-                    } } } }
+                    if id == on { v.el("div", BESIDE_BOX, [.Key("beside $id"), .Attr("data-lies", id.clone())]) { v => v.el("div", BLOCK_BAR, [.Role("toolbar"), .Label(sort.clone()), .Attr("style", "inset:auto 0 calc(100% + 6px) auto;transform-origin:100% 100%;$KEEPS")]) { v =>
+                        if v.narrow { part.menu(mut v, "plus", t"Put something under it", puts_in("in ${c.id} ${if k + 1 < c.parts.len() { c.parts[k + 1].id() } else { "" }}"), .New) }
+                        let does = done_with(l, id)
+                        for it in does { if it.sign is .Up | .Down | .Copy | .Trash { part.button(mut v, it.words, it.act, kind: .Bare, sign: it.sign, alone: true) } }
+                        part.menu(mut v, "part", t"What can be done", does)
+                    } } }
                 }
                 if c.parts.is_empty() { v.el("div", EMPTY_LANE, []) { v => part.menu(mut v, "into ${c.id}", t"Put something here", puts_in("in ${c.id} "), .New) } }
                 if one.id == on && i + 1 < one.cols.len() && (!phone || one.set.is("keepMobile")) {
