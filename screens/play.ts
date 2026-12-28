@@ -869,18 +869,18 @@ const whole = async () => {
   await tells(page, 'a file', async () => {
     const name = `Trial ${Date.now()}.txt`, chooser = page.waitForEvent('filechooser')
     await page.getByRole('button', { name: 'Add a file' }).tap(); await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.alloc(1_500_000, 'network ') })
-    await page.waitForSelector(`a.card:has-text("${name}")`); good++
-    await page.locator(`a.card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
+    await page.waitForSelector(`a.file-card:has-text("${name}")`); good++
+    await page.locator(`a.file-card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
     is('what is in a file is shown on its page', (await page.frameLocator('iframe').locator('body').innerText()).includes('network network'))
-    await page.goBack(); await page.waitForSelector(`a.card:has-text("${name}")`)
+    await page.goBack(); await page.waitForSelector(`a.file-card:has-text("${name}")`)
     // Opened and closed twice it leaves one step ahead, and none that whoever goes back has to go through.
     const steps = () => page.evaluate(() => history.length), before = await steps(), there = page.url()
     for (const _ of [1, 2]) {
-      await page.locator(`a.card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
+      await page.locator(`a.file-card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
       await page.keyboard.press('Escape'); await page.waitForSelector('iframe', { state: 'detached' }); await page.waitForURL(there)
     }
     is(`a file that is closed leaves nothing to go back through (${before}, ${await steps()})`, (await steps()) <= before + 1)
-    await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.card:has-text("${name}")`, { state: 'detached' }); good++
+    await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.file-card:has-text("${name}")`, { state: 'detached' }); good++
   })
   await tells(page, 'cells out of a sheet', async () => {
     // They come as words with a picture of them beside, and the words are what is meant.
@@ -1228,7 +1228,8 @@ const finger = async () => {
 
 /** A list that somebody saves, changes where it stands, puts in order and throws away, with a finger and at half a screen. */
 const saved = async () => {
-  const page = await opens('/task?view=all', { width: 950, touch: true, as: 'recruiter' }), cdp = await page.context().newCDPSession(page)
+  // As wide as it takes for what is saved to stand beside To do, Done and All.
+  const page = await opens('/task?view=all', { width: 1190, touch: true, as: 'recruiter' }), cdp = await page.context().newCDPSession(page)
   const touch = (type: string, x?: number, y?: number) => cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: x === undefined ? [] : [{ x, y: y! }] })
   const lists = page.getByRole('navigation', { name: 'Lists' }), names = async () => (await lists.locator('[data-rides]').allInnerTexts()).map((one) => one.split('\n')[0]).join()
   await tells(page, 'a saved list', async () => {
@@ -1676,6 +1677,8 @@ const makes = async () => {
       await page.goto(`${at}/${{ company: 'customers', person: 'people', file: 'files' }[name] ?? name}?view=all`)
       await page.locator('header').first().waitFor(); await page.waitForFunction(() => !document.querySelector('main')!.innerText.includes('Fetching'))
       const button = page.locator('header').getByRole('button', { name: /^New / })
+      // It comes with the rights, which can be later than the head.
+      if (!without[as].split(' ').includes(name)) await button.first().waitFor().catch(() => {})
       if (!(await button.count())) { none.push(name); return }
       await button.first().click()
       for (let n = 0; n < 6 && !/[0-9a-f-]{36}/.test(page.url()); n++) {
