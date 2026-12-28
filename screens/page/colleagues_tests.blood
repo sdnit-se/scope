@@ -10,7 +10,7 @@ const LINE: str = "00000000-0000-4000-8000-000000000402"
 fn staff_kind(name: str, words: str, label: str, fields: Vec<str>) -> str { "{\"name\":\"$name\",\"words\":\"$words\",\"label\":\"$label\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}" }
 fn staff_member(id: str, given: str) -> str { "{\"id\":\"$id\",\"given\":\"$given\",\"family\":\"Ek\",\"name\":\"$given Ek\",\"title\":null,\"email\":\"${given.lower()}@aspvik.example\",\"zone\":null,\"left_at\":null}" }
 fn staff_holds(id: str, who: str, role: str) -> str { "{\"id\":\"$id\",\"member\":{\"id\":\"$who\",\"name\":\"x\"},\"role\":\"$role\"}" }
-fn staff_at(address: str, sees: bool = true, waits: bool = false) -> web.Trial {
+fn staff_at(address: str, sees: bool = true) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Staff, ListAt, ListSaid>("colleagues"), web.page<Staff, ListAt, ListSaid>("roles"), web.page<Settings, SettingsAt, str>("settings")] }
     let member = staff_kind("member", "Colleagues", "name", [field("given", "First name", "text"), field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("email", "E-mail", "email"), field("left_at", "Left", "time")])
     let more: Vec<str> = [
@@ -21,7 +21,7 @@ fn staff_at(address: str, sees: bool = true, waits: bool = false) -> web.Trial {
     web.trial(site, address, [
         ("member", "[${staff_member(ALMA, "Alma")},${staff_member(KIM, "Kim")},${staff_member(IDA, "Ida")}]"), ("holds", "[${staff_holds("00000000-0000-4000-8000-000000000300", ALMA, "admin")},${staff_holds(HOLDS_KIM, KIM, "seller")},${staff_holds(NEW, IDA, "newcomer")}]"),
         ("role", "[{\"id\":\"$ROLE\",\"name\":\"seller\",\"words\":\"Seller\"}]"), ("rights", "[{\"id\":\"$LINE\",\"role\":\"seller\",\"kind\":\"company\",\"may\":[\"see\"],\"opens\":null},{\"id\":\"$NEW\",\"role\":\"seller\",\"kind\":\"invitation\",\"may\":[\"see\",\"make\",\"do\"],\"opens\":null}]"), ("field", "[]"),
-    ], kinds: if sees { "[${std.text.join(more, ",")}]" } else { "[${member.replace(",\"make\",\"change\",\"trash\"", "")}]" }, says: [("roles", roles), ("total", "{\"groups\":[{\"count\":3}]}")], waits: waits)
+    ], kinds: if sees { "[${std.text.join(more, ",")}]" } else { "[${member.replace(",\"make\",\"change\",\"trash\"", "")}]" }, says: [("roles", roles), ("total", "{\"groups\":[{\"count\":3}]}")])
 }
 fn last_of(p: web.Trial) -> str { p.sent[p.sent.len() - 1].clone() }
 
@@ -112,9 +112,12 @@ test "a role is changed kind by kind, and seeing comes and goes with the rest" {
 }
 
 test "until it is known what a role may, it does not say that it may nothing" {
-    let p = staff_at("/roles/$ROLE", true, true)
-    for _ in 0..6 { assert !p.shows("Nothing"); p.settles_once() }
-    assert p.shows("May see and do")
+    // From the list the role itself is known at once, and its rights are asked for when it opens.
+    let p = staff_at("/roles")
+    p.press("Seller")
+    assert p.shows("Fetching ...") && !p.shows("Nothing")
+    p.settles()
+    assert p.shows("May see and do") && !p.shows("Fetching ...")
 }
 
 test "a tick takes nothing away that is not among the ticks" {
