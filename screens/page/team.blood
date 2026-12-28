@@ -40,6 +40,7 @@ struct SignatureBrand { id: scope.Id, name: Option<str> }
 
 @derive(std.Json)
 struct Team {
+    short: Short = Short {},
     brand: web.Asked<SignatureBrand> = web.Asked.none(),
     letters: web.Asked<Uncertain> = web.Asked.none(),
     waiting: web.Asked<Conversation> = web.Asked.none(),
@@ -67,6 +68,8 @@ pub enum TeamSaid {
     Decide { id: str, reply: scope.Id, arrived: bool },
     Letter { id: str, letter: scope.Id, arrived: bool },
     Edit,
+    /// The answer that a model has suggested is not right.
+    IsWrong,
     Close(scope.Id),
     Note { thread: scope.Id, text: str },
     Later { id: scope.Id, until: Option<str> },
@@ -115,11 +118,12 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
             }
         }
     }
-    let id = box.thread(at) ?? return
+    let .Some(id) = box.thread(at) else { box.short.closes(); return }
     d.find(mut box.opened, scope.Find { kind: "thread", fits: .Some(web.is("id", id)) })
     if box.opened.by(id) is .Some(c) && c.mailbox is .Some(m) && d.kind("mailbox").is_some() {
         d.find(mut box.mailbox, scope.Find { kind: "mailbox", fields: .Some(["address"]), fits: .Some(web.is("id", m.id)) })
     }
+    if box.opened.by(id) is .Some(c) && c.state == "needs_reply" { box.short.asks("thread", id, mut d) }
     let fits = web.is("thread", id)
     d.find(mut box.messages, scope.Find { kind: "message", fits: .Some(fits.clone()), order: .Some(["-at"]), limit: .Some(2000) })
     d.find(mut box.replies, scope.Find { kind: "reply", fits: .Some(fits), order: .Some(["-made_at"]), limit: .Some(2000) })
@@ -267,6 +271,7 @@ fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
         },
         .Remove(ids) => { d.discard_files(ids); box.review = web.Review.none() },
         .Edit => box.review = web.Review.none(),
+        .IsWrong => box.short.is_wrong("thread", thread, mut d),
         .Note { thread: wanted, text } => {
             if wanted != thread || text.trim().is_empty() { return }
             let about = if c.person is .Some(person) { person.id } else { thread }
@@ -580,6 +585,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                 part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: .Done, kind: .Bare)
             }
         }
+        if c.state == "needs_reply" && v.may_send() && !composed.open { suggested(mut v, box.short, draft, team_action(.IsWrong)) }
     } else if !send.is_nothing() && !composed.open { part.button(mut v, if composed.review { t"Review reply" } else { t"Send" }, send, kind: .Main) }
 }
 
