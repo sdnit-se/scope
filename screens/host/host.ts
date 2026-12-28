@@ -234,7 +234,9 @@ lights()
 
 /** With each answer goes how far Scope's clock (`Date`, whole seconds) was from this one as it came, and how long it took. Nothing took no time, so 0 is that nobody said. */
 const clocks = (date: string | null, began: number) => { const it = Date.parse(date ?? ''); return it ? { clock: it - Date.now(), took: Math.ceil(performance.now() - began) + 1 } : { clock: 0, took: 0 } }
-const asks = (body: string, began = performance.now()) => fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: document.visibilityState === 'hidden' && body.length < 30_000 })
+/** A page that goes says so before it is hidden, and the browser drops what it has just asked unless it is told to keep it. */
+let leaving = false
+const asks = (body: string, began = performance.now()) => fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: (leaving || document.visibilityState === 'hidden') && body.length < 30_000 })
   .then(async (answer) => ({ status: answer.status, ...clocks(answer.headers.get('date'), began), body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, clock: 0, took: 0, body: none }))
 export type First = {
   name: string; address: string; steps: string; call: string; began: number
@@ -761,7 +763,7 @@ addEventListener('popstate', () => { if (document.activeElement?.matches(writabl
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' || key === kept + 'folded' || key === kept + 'likes') lights()
   if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
   else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
-addEventListener('pagehide', () => tell({ what: 'gone' }))
+addEventListener('pagehide', () => { leaving = true; tell({ what: 'gone' }) }); addEventListener('pageshow', () => { leaving = false })
 // Keep following the list in a visible window, even while somebody works beside it.
 const visibility = () => {
   hidden = document.hidden

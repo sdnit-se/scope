@@ -73,6 +73,41 @@ test "what may have reached the server is not said to be undone" {
     assert recorded(p) == 2
 }
 
+test "nobody looks and there is no network: it goes once, and then only when its time has come" {
+    let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")
+    p.press("Yes")
+    p.happens(web.Happened { what: "hidden" })
+    assert recorded(p) == 1
+    p.loses()
+    p.happens(web.Happened { what: "hidden" })
+    assert recorded(p) == 1
+    p.waits(2_000)
+    assert recorded(p) == 2
+}
+
+test "two who are asked at the fair both go with whoever leaves, and Ctrl Z takes back what was done last" {
+    let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")
+    p.press("Yes")
+    p.press("Stop mailings")
+    p.press("Save")
+    p.settles()
+    let n = p.sent.len()
+    p.hits("Mod+z")
+    assert p.shows("Yes, 27 Dec") && p.sent.len() > n && p.sent[n].contains("\"do\":\"undo\"")
+    p.settles()
+    // Then the yes is the last that is left, and is taken back before it was ever written.
+    p.hits("Mod+z")
+    assert p.shows("Not asked") && recorded(p) == 0
+    for about in ["Tracking in mailings", "Tracking in mail"] {
+        if !p.shows("They say yes") { p.press("Not asked") }
+        p.press(about)
+        p.press("They say no")
+        p.press("Write it down")
+    }
+    p.happens(web.Happened { what: "gone" })
+    assert recorded(p) == 2
+}
+
 test "whoever leaves the page has meant it, and what the server does not take shows no more" {
     for goes in ["hidden", "gone"] {
         let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")

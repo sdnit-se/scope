@@ -65,7 +65,9 @@ pub struct Pending { pub turn: u64, pub call: str, pub kind: str, pub id: str, p
 
 /// What somebody has said that the server never takes back, by the call that writes it down: what it is about, and what it says, which shows at once.
 @derive(std.Json)
-pub struct Held { pub call: str, pub about: str, pub value: str, until: i64 = 0 }
+pub struct Held { pub call: str, pub about: str, pub value: str, until: i64 = 0,
+    /// What could be taken back before it, by its call. Whatever is done after it is taken back first.
+    before: str = "" }
 
 /// A file on its way to a record: first the server hears of it, then the browser sends what is in it, and then it is put there.
 @derive(std.Json)
@@ -645,9 +647,15 @@ pub fn Data.sends_own(mut d: Data, steps: Vec<scope.Step>, wait: i64 = 0, before
 /// For something that the server keeps for good. It shows at once and can be taken back for as long as that is offered, and only then goes. `about` and `value` are for whoever draws it, with `v.held_as`.
 pub fn Data.holds_back<I: std.Json>(mut d: Data, name: str, input: I, says: Words, about: str, value: str) {
     let id = "${d.fresh()}"
+    let before = or_empty(d.latest())
     d.flights.push(Flight { id: id.clone(), steps: "[${step(name, input)}]", says: std.json.encode(""), turn: d.turn, stays: true, held: true, wait: d.now + OFFERED })
-    d.held.push(Held { call: id.clone(), about: about.clone(), value: value.clone() })
+    d.held.push(Held { call: id.clone(), about: about.clone(), value: value.clone(), before })
     d.tell(says.key, false, id, says.holds)
+}
+/// Nobody looks at it any more, so what waits for its Undo goes now. It goes once, and after that like anything else.
+pub fn Data.is_left(mut d: Data) {
+    d.hidden = true
+    for f in mut d.flights { if f.held && f.began == 0 { f.wait = std.num.min(f.wait, d.now) } }
 }
 /// For how long a notice stands, and so what it offers to take back.
 const OFFERED: i64 = 6_000
@@ -1095,10 +1103,11 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     for i in 0..d.flights.len() {
         let f = d.flights[i].clone()
         let looks = f.looks()
-        if f.held && !f.out && f.wait > now && !hidden { continue }
-        if !looks && writes { continue }
-        writes = writes || !looks
-        if f.out || f.wait > now && !(f.held && hidden) { continue }
+        // Each of these stands for itself.
+        let waits_its_turn = !looks && !f.held
+        if waits_its_turn && writes { continue }
+        writes = writes || waits_its_turn
+        if f.out || f.wait > now { continue }
         d.flights[i].out = true
         if f.held { d.notices.retain({ one => one.undo != f.id }) }
         if f.began == 0 { d.flights[i].began = now }
@@ -1356,7 +1365,16 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
         for p in mut d.pending { if p.call == f.id { p.done = turn } }
         let group = d.groups.find_index({ one => one.call == f.id })
         let nothing = group.is_some() && done.touched == .Some(0)
-        if !f.back && !nothing { d.past.push(f.id.clone()) }
+        if !f.back && !nothing {
+            // What was done while this waited is still taken back before it.
+            let at = d.past.len()
+            if d.held.find_index({ one => one.call == f.id }) is .Some(n) {
+                let before = d.held[n].before.clone()
+                at = 0
+                for i in 0..d.past.len() { if d.past[i] == before { at = i + 1 } }
+            }
+            let _ = (try d.past.insert(at, f.id.clone())).ok()
+        }
         if !f.part_of.is_empty() {
             let sheet = "import ${f.part_of}"
             d.past.retain({ one => one != sheet })
@@ -1415,8 +1433,9 @@ pub fn Data.latest(d: Data) -> Option<str> {
     let last: Option<str> = if d.past.is_empty() { .None } else { .Some(d.past[d.past.len() - 1].clone()) }
     for f in d.flights {
         if !f.part_of.is_empty() { last = .Some("import ${f.part_of}") }
-        else if f.asks.is_empty() && !f.back && (!f.own || f.slot != 0) { last = .Some(f.id.clone()) }
+        else if f.asks.is_empty() && !f.back && !f.held && (!f.own || f.slot != 0) { last = .Some(f.id.clone()) }
     }
+    for one in d.held { if one.before == or_empty(last) && d.flights.any({ f => f.id == one.call }) { last = .Some(one.call.clone()) } }
     last
 }
 /// One that waits is forgotten, since somebody has gone on with it elsewhere. One that is on its way is left to the server.
@@ -1452,7 +1471,11 @@ pub fn Data.takes_back(mut d: Data, call: str) {
     if d.flights.any({ f => f.id == call && f.held && f.began > 0 }) { d.tell(t"This cannot be taken back.".key); return }
     if d.flights.any({ f => f.id == call && f.held }) {
         d.lets_go(call)
-        d.held.retain({ one => one.call != call })
+        if d.held.find_index({ one => one.call == call }) is .Some(at) {
+            let gone = d.held[at].clone()
+            let _ = d.held.try_remove(at)
+            for one in mut d.held { if one.before == call { one.before = gone.before.clone() } }
+        }
         d.notices.retain({ one => one.undo != call })
         d.ends.push(End { call: call.clone(), refusal: "Undone.", code: "back" })
         d.tell(t"Undone.".key)

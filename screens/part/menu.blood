@@ -93,18 +93,21 @@ const WHICH_DAY: web.Look = web.look("which-day", [.Weight(.Firm), .Pad(.S4, .S5
 /// Another day is asked for, where one was.
 const AGAIN: str = "again"
 /// What is to be done on a record, as far as somebody has written it. When it is `whole` they have given it a day before, and only want another one.
-struct Planning { on: str, words: Begun, day: web.Own<str>, whole: bool, asked: web.Own<bool> }
+struct Planning { on: str, words: Begun, day: web.Own<str>, kept: web.Own<str>, whole: bool, asked: web.Own<bool> }
+/// The day is kept with the words that are for it, and alone it is gone when this is shut.
+fn Planning.for_day(p: Planning, day: str) -> web.Act { p.day.set(day.clone()).and(p.kept.set(day.clone())) }
 /// Both are said, and nothing is left to ask. What the server does not take is there again.
-fn Planning.goes(p: Planning, words: str, day: str) -> web.Act { web.shuts().and(web.sends_along(p.day, "", p.words.goes(web.does(Do.Plan { id: p.on.clone(), name: words.trim().clone(), day: day.clone() })))) }
+fn Planning.goes(p: Planning, words: str, day: str) -> web.Act { web.shuts().and(web.sends_along(p.kept, "", p.words.goes(web.does(Do.Plan { id: p.on.clone(), name: words.trim().clone(), day: day.clone() })))) }
 fn Planning.asks_day(p: Planning) -> web.Act { p.asked.set(true) }
 fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
     popup(mut v, label, "dialog", web.shuts()) { v =>
-        // Whoever shuts it finds both there again.
-        let day = v.kept("form plan day $id", "")
+        // Whoever shuts it finds the words there again, and the day that they are for, unless it has passed.
+        let (day, kept) = (v.own("on", ""), v.kept("form plan day $id", ""))
         let what = begun(mut v, "plan $id", v.tongue.says(likely))
-        let it = Planning { on: id.clone(), whole: day.now == AGAIN, asked: v.own("asked", false), day, words: what }
+        let now = if !day.now.is_empty() || what.written().trim().is_empty() { day.now.clone() } else if web.day(kept.now) is .Some(was) && iso(was) < iso(v.tongue.today()) { AGAIN.clone() } else { kept.now.clone() }
+        let it = Planning { on: id.clone(), whole: now == AGAIN, asked: v.own("asked", false), day, kept, words: what }
         let what = it.words.clone()
-        let .Some(picked) = web.day(it.day.now) else {
+        let .Some(picked) = web.day(now) else {
             let begun = what.written().trim().clone()
             // The words stay in the field, where they can be written otherwise.
             if !begun.is_empty() && (it.whole || it.asked.now) { v.el("p", WHICH_DAY, [.Role("status")]) { v => v.say(t"$begun: on which day?") } }
@@ -118,12 +121,12 @@ fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
         v.el("div", FINDER, []) { v =>
             v.el("label", FIELD, []) { v =>
                 sign(mut v, .Tasks)
-                v.leaf("input", INNER, [.Label(t"What is to be done"), .Value(what.text.clone()), .Type(what.types()), if words.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off")])
+                v.leaf("input", INNER, [.Label(t"What is to be done"), .Value(what.text.clone()), .Type(what.types().and(it.kept.set(iso(picked)))), if words.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off")])
             }
             buttons(mut v) { v =>
                 button(mut v, t"Save", done, kind: .Main, off: words.is_empty())
-                button(mut v, t"$picked", what.puts(words).and(it.day.set(AGAIN)), kind: .Bare, sign: .Date)
-                begins_again(mut v, what.was_there, what.clears().and(it.day.set("")))
+                button(mut v, t"$picked", what.puts(words).and(it.for_day(AGAIN)), kind: .Bare, sign: .Date)
+                begins_again(mut v, what.was_there, what.clears().and(it.for_day("")))
             }
         }
     }
