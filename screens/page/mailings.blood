@@ -63,8 +63,8 @@ pub enum MailingsSaid {
 }
 
 /// The rows of both kinds under their headings, worked out from them and not kept with the state.
-pub struct Lines { pub all: Vec<OneLine_> = [], pub folded: u64 = 0, pub groups: Vec<Grouped> = [], pub stamp: str = "" }
-pub struct OneLine_ { pub id: str, pub draft: bool, pub at: u64, pub head: u64, pub by: str, pub text: str }
+pub struct Lines { pub all: Vec<MailingRow> = [], pub folded: u64 = 0, pub groups: Vec<Grouped> = [], pub stamp: str = "" }
+pub struct MailingRow { pub id: str, pub draft: bool, pub at: u64, pub head: u64, pub by: str, pub text: str }
 impl std.Json for Lines {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
@@ -76,8 +76,8 @@ const DRAFTED: str = "name list ground design changed_at changed_by"
 const WENT: str = "sender sender_name name subject state list list_name ground goes_at stopped_at people leaving unsure unsent counted gone delivered bounced clicked measured draft"
 /// From whom and when, while the mail has not gone.
 @derive(std.Json)
-struct Chosen_ { from: str = "", when: str = "" }
-fn Mailings.keeps_chosen(s: Mailings, mail: str, mut d: web.Data) { d.keep("mailing $mail", if s.from.is_empty() && s.when.is_empty() { "" } else { std.json.encode(Chosen_ { from: s.from.clone(), when: s.when.clone() }) }) }
+struct FromWhen { from: str = "", when: str = "" }
+fn Mailings.keeps_chosen(s: Mailings, mail: str, mut d: web.Data) { d.keep("mailing $mail", if s.from.is_empty() && s.when.is_empty() { "" } else { std.json.encode(FromWhen { from: s.from.clone(), when: s.when.clone() }) }) }
 /// What `mailing.look` is asked. The time and the sender are only for a server that ties what was seen to them.
 @derive(std.Json)
 pub struct Looks { pub draft: str = "", @std.Json(omit_empty) pub at: str = "", @std.Json(omit_empty) pub from: str = "" }
@@ -112,7 +112,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         if d.kind("mailing").is_some() { d.asks(mut s.standing, "mailings.standing", scope.Nothing {}) }
         if s.of != at.open { s.of = at.open.clone(); s.reader = 0; s.sends = ""; s.unsent = ""; s.late = false; s.from = ""; s.when = ""; s.unknown = ""; s.last = .None; s.reads = .None }
         // What somebody has chosen for a mail stays with it, also while they are in the designer to mend a word. Else it would go from another address, or at once, and nobody would be told.
-        if !at.open.is_empty() && d.member.is_some() { let chosen = (try std.json.decode<Chosen_>(d.kept("mailing ${at.open}"))).ok() ?? Chosen_ {}; s.from = chosen.from; s.when = chosen.when }
+        if !at.open.is_empty() && d.member.is_some() { let chosen = (try std.json.decode<FromWhen>(d.kept("mailing ${at.open}"))).ok() ?? FromWhen {}; s.from = chosen.from; s.when = chosen.when }
         if !s.sends.is_empty() { match d.fate(s.sends) { .Goes => (), .Late => s.late = true, .Done => { s.sends = ""; s.late = false }, .No { why, .. } => { s.sends = ""; s.late = false; s.unsent = why } } }
         let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
         if me { d.find(mut s.draft, web.only("draft", id)) }
@@ -348,7 +348,7 @@ fn Mailings.stands_elsewhere(s: Mailings, r: web.Record) -> bool {
 fn Mailings.arrange(mut s: Mailings, at: MailingsAt) {
     let stamp = "${s.drafts.stamp()} ${s.went.stamp()} ${s.drafts.len()} ${s.went.len()} ${at.words} ${at.sort} ${s.unfolds} ${at.open}"
     if s.lines.stamp == stamp { return }
-    let (all, words): (Vec<OneLine_>, Vec<str>) = ([], [one.clone() for one in at.words.lower().split(" ") if !one.is_empty()])
+    let (all, words): (Vec<MailingRow>, Vec<str>) = ([], [one.clone() for one in at.words.lower().split(" ") if !one.is_empty()])
     let (down, field): (bool, str) = if at.sort.is_empty() { (true, "when") } else { (at.sort.starts_with("-"), at.sort.replace("-", "")) }
     for draft in [true, false] { for i in 0..(if draft { s.drafts.len() } else { s.went.len() }) {
         let r = if draft { s.drafts.row(i) } else { s.went.row(i) }
@@ -361,7 +361,7 @@ fn Mailings.arrange(mut s: Mailings, at: MailingsAt) {
         let text = "${read_in(r, "name")} ${read_in(r, "subject")} $list ${read_in(r, "list_name")}".lower()
         if !words.all({ word => text.contains(word) }) { continue }
         let by = match field { "name" => part.sorts_as(read_in(r, "name")), "list" => part.sorts_as(list), "when" => read_in(r, if draft { "changed_at" } else { "goes_at" }), _ => "${1_000_000_000 + number_in(r, field)}" }
-        all.push(OneLine_ { id: r.id.clone(), draft, at: i, head, by, text })
+        all.push(MailingRow { id: r.id.clone(), draft, at: i, head, by, text })
     } }
     // What waits for its time comes in the order in which it goes.
     all.sort_by { a, b => if a.head != b.head { a.head.cmp(b.head) } else if down && !(at.sort.is_empty() && a.head == 1) { b.by.cmp(a.by) } else { a.by.cmp(b.by) } }

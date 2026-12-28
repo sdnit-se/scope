@@ -11,7 +11,7 @@ fn a_mailing(state: str, more: str = "") -> str { "{\"id\":\"$C\",\"name\":\"Oct
 fn mail_trial(address: str, drafts: str, mailings: str, look: str, kept: Map<str, str> = Map.new()) -> web.Trial {
     web.trial(mailing_site(), address, mailing_has(drafts, mailings), kinds: mailing_kinds(), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm", kept: kept.clone() }, says: mailing_says(look))
 }
-fn mailing_site() -> web.Site { web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")] } }
+fn mailing_site() -> web.Site { a_site([web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")]) }
 fn mailing_has(drafts: str, mailings: str) -> Vec<(str, str)> {
     let lists = "[{\"id\":\"$K\",\"name\":\"Customers\",\"view\":null,\"people\":{\"count\":4,\"first\":[]}},{\"id\":\"$B\",\"name\":\"Prospects\",\"view\":{\"id\":\"$C\",\"name\":\"All\"},\"people\":null}]"
     [("draft", drafts.clone()), ("mailing", mailings.clone()), ("list", lists)]
@@ -276,7 +276,7 @@ test "whoever comes back to a mail has the whole minute to stop it" {
     p.press("Mailings")
     p.waits(300_000)
     p.settles()
-    p.happens(web.Happened { what: "go", text: "/mailings/$A" })
+    p.goes("/mailings/$A")
     p.settles()
     p.happens(web.Happened { what: "say", text: std.json.encode(MailingsSaid.Send { draft: scope.Id.parse(A)?, from: "sara@aspvik.example", at: "", seen: "1798372860.abc" }) })
     // Scope's clock is a minute ahead of this one, and five have passed.
@@ -623,10 +623,10 @@ test "from whom and when stays with the mail while somebody is elsewhere to mend
     p.types("A day, such as fri 8 or +2w", "2027-01-08")
     p.press("Use this time")
     p.press("Mailings")
-    p.happens(web.Happened { what: "go", text: "/mailings/$B" })
+    p.goes("/mailings/$B")
     p.settles()
     assert p.shows("When: now") && p.shows("Sara Lind, sara@aspvik.example")
-    p.happens(web.Happened { what: "go", text: "/mailings/$A" })
+    p.goes("/mailings/$A")
     p.settles()
     assert p.shows("Aspvik, hello@aspvik.example") && p.shows("When: Fri 8 Jan 09:00") && !p.shows("Send to 2")
     p.press("Plan for 2")
@@ -730,8 +730,8 @@ test "whoever may see no letters that are being written still sees how many went
     let p = mail_trial("/mailings", "[]", "[${a_mailing("sent")}]", a_look())
     p.app.d.kinds.retain({ k => k.name != "draft" })
     p.app.v.kinds.retain({ k => k.name != "draft" })
-    p.happens(web.Happened { what: "go", text: "/person" })
-    p.happens(web.Happened { what: "go", text: "/mailings" })
+    p.goes("/person")
+    p.goes("/mailings")
     p.settles()
     assert p.shows("October news") && p.shows("Mailings 1")
 }
