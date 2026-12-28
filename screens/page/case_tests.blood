@@ -33,11 +33,14 @@ test "an application is called by who has applied, and says who it is asked of w
     let p = a_case("/application/$A?full=yes", application: applying("open", "application"))
     assert p.shows("Nora Nykund") && p.shows("Network engineer") && !p.shows("example.test") && !p.shows("Who is it?")
     let q = a_case("/application/$A?full=yes", application: applying("open", "application", "null"), sealed: false)
-    assert in_order(q, ["Nora N", "Who is it?", "Network engineer", "nora@example.test", "nobody has that address", "Create person"]) && !q.shows("Apply")
+    assert in_order(q, ["Nora N", "Network engineer", "nora@example.test", "Create person"]) && !q.shows("Apply") && !q.shows("Who is it?") && !q.shows("nobody has that address")
     let old = a_case("/application/$A?full=yes", application: applying("open", "application", "null").replace("nobody has that address · Apply", "ansökan 5f0c"), sealed: false)
     assert old.shows("nora@example.test") && !old.shows("5f0c")
-    // It stands there once, since the same value twice would open and shut at once.
-    assert !q.shows("Person Add")
+    // Whoever is known by another address is found among the details.
+    assert q.shows("Person Add")
+    // Where several have the address somebody has to choose, and none is made. That stands there once, since the same value twice would open and shut at once.
+    let several = a_case("/application/$A?full=yes", application: applying("open", "application", "null").replace("nobody has that address", "2 people have that address, choose one"), sealed: false)
+    assert in_order(several, ["Nora N", "Who is it?", "nora@example.test", "2 people have that address, choose one"]) && !several.shows("Create person") && !several.shows("Person Add")
     q.press("Create person")
     let sent = [one.clone() for one in q.sent if one.contains("\"do\":\"change\"")][0].clone()
     assert sent.contains("\"set\":{\"given\":\"Nora\",\"family\":\"N\",\"email\":\"nora@example.test\"}") && sent.contains("\"id\":\"$A\",\"make\":false,\"set\":{\"person\":")
@@ -167,11 +170,11 @@ test "the day of the next review stands over an application, and a sign to set i
 test "the letter of an applicant comes first, what the page says already is not said again, and the rest is a line each" {
     let said = "{\"name\":\"Nora Nykund\",\"form\":\"apply\",\"email\":\"nora@example.test\",\"phone\":\"070-123 45 67\",\"linkedin\":\"https://example.test/nora\",\"start\":\"In March\",\"why\":\"I like networks.\\nAnd people.\",\"message\":\"Hello, I have built networks for ten years and would like to go on with you.\"}"
     let p = a_case("/application/$A?full=yes", application: applying("open", "application"), said: said.clone())
-    assert in_order(p, ["What they wrote", "Apply", "Hello, I have built networks", "Why", "I like networks.", "Email", "nora@example.test", "Phone", "070-123 45 67", "Linkedin", "Start", "In March"])
+    assert in_order(p, ["What they wrote", "Apply", "070-123 45 67", "nora@example.test", "Hello, I have built networks", "Why", "I like networks.", "Linkedin", "Start", "In March"])
     assert !p.shows("Message") && !p.shows("Name Nora") && p.has_attr("href", "tel:0701234567") && p.has_attr("href", "mailto:nora@example.test")
-    // While nobody has said who it is the address stands over the page, and is not said twice.
+    // While nobody has said who it is the address stands over the page too, where it may be cut.
     let unknown = a_case("/application/$A?full=yes", application: applying("open", "application", "null"), said: said)
-    assert unknown.reads().split("nora@example.test").len() == 2
+    assert unknown.reads().split("nora@example.test").len() == 3
 }
 
 test "a confidential note that is half written is there again after a look at the details, and never in another application" {

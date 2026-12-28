@@ -81,15 +81,16 @@ const SAID_THERE: web.Look = web.look("said-there", [.Stack(.S1), .Keep])
 fn has_written(v: web.View, s: Open) -> bool { v.kind("sealed").is_some() && (if s.answers.now is .Some(all) { all.answers.is_some() } else { s.answers.sorry.is_empty() }) }
 /// What somebody filled in on the website, the letter first, since that is what is read. What the page says already is not said again, and the rest is a line each. Only
 /// those who may read confidential notes are told.
-fn written_there(mut v: web.View, s: Open, r: web.Record) {
+fn written_there(mut v: web.View, s: Open, r: web.Record, writes: str) {
     let .Some(all) = s.answers.now else { return }
     let .Some(it) = all.answers else { return }
     let form = web.or_empty(it.form)
     let (letters, lines): (Vec<(str, str)>, Vec<(str, str)>) = ([], [])
-    let known = [part.applicant_name(r), form.clone(), if r.field("person") == "null" && part.unknown(r.text("name")) is .Some(one) { one.email.clone() } else { "" }]
+    let known = [part.applicant_name(r), form.clone()]
+    let (phone, email) = reached_in(it.said)
     if it.said is .Object { keys, values } { for i in 0..keys.len() {
         let (key, text) = (keys.get(i).clone(), (if values.get(i) is .Str { value } { value.clone() } else { std.json.encode(values.get(i)) }).trim().clone())
-        if text.is_empty() || text == "null" || known.any({ one => one.lower() == text.lower() }) || part_of_name(key, text, known[0]) { continue }
+        if text.is_empty() || text == "null" || known.any({ one => one.lower() == text.lower() }) || part_of_name(key, text, known[0]) || text == phone || text == email { continue }
         if key.lower() is "message" | "motivation" | "letter" || text.contains("\n") || text.char_count() > 80 { letters.push((key, text)) } else { lines.push((key, text)) }
     } }
     // The longest is the letter, whatever the website calls it.
@@ -100,6 +101,9 @@ fn written_there(mut v: web.View, s: Open, r: web.Record) {
             v.says("h2", web.PLAIN, t"What they wrote")
             if web.moment(it.received) is .Some(when) { v.el("span", part.QUIET_LINES, []) { v => if form.is_empty() { v.say(t"$when") } else { v.say(t"$form, $when") } } }
         }
+        // Whoever reads the letter wants to call, and a letter is long.
+        if !phone.is_empty() { part.reached(mut v, true, phone, writes) }
+        if !email.is_empty() { part.reached(mut v, false, email) }
         for i in 0..letters.len() { v.el("div", SAID_THERE, [.Key(letters[i].0.clone())]) { v =>
             if i > 0 { v.texts("span", part.QUIET_LINES, as_label(letters[i].0)) }
             v.texts("p", part.PROSE, letters[i].1)
@@ -112,6 +116,27 @@ fn written_there(mut v: web.View, s: Open, r: web.Record) {
         part.fact(mut v, t"Answer at once", how_answered(v, web.or_empty(it.answer_state), web.or_empty(it.unanswered)))
     }
 }
+/// The first phone number and the first address that they gave, by whatever name the website has for them.
+fn reached_in(said: std.json.Value) -> (str, str) {
+    let (phone, email): (str, str) = ("", "")
+    if said is .Object { keys, values } { for i in 0..keys.len() { if values.get(i) is .Str { value } {
+        let (key, text) = (keys.get(i).lower(), value.trim().clone())
+        if email.is_empty() && !leads_out("email", text).is_empty() && !text.contains("/") && key.contains("mail") { email = text } else if phone.is_empty() && (key.contains("phone") || key is "tel" | "telefon" | "mobil" | "mobile") && !text.is_empty() && !leads_out("phone", text).is_empty() { phone = text }
+    } } }
+    (phone, email)
+}
+/// Whether that stands in what they wrote, which has its place right above the details where both halves are there.
+fn said_above(s: Open, phone: str, email: str) -> bool {
+    let .Some(all) = s.answers.now else { return false }
+    let .Some(it) = all.answers else { return false }
+    let (its_phone, its_email) = reached_in(it.said)
+    if !email.is_empty() { return email.lower() == its_email.lower() }
+    // `+46701749902` and `070-174 99 02` are the same number.
+    let (a, b) = (only_its_digits(phone), only_its_digits(its_phone))
+    let n = std.num.min(8, std.num.min(a.len(), b.len()))
+    n >= 6 && a[a.len() - n..] == b[b.len() - n..]
+}
+fn only_its_digits(text: str) -> str { std.text.join([std.text.from_scalar(c) for c in text.chars() if c >= 48 && c <= 57], "") }
 /// The first or the last name, of somebody whose whole name stands over the page.
 fn part_of_name(key: str, text: str, name: str) -> bool { key.lower() is "firstname" | "lastname" | "name" && " ${name.lower()} ".contains(" ${text.lower()} ") }
 /// The website names its fields in small letters.

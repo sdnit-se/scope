@@ -303,6 +303,15 @@ pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = f
         if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
     }
 }
+/// A phone number or an address that stands in what somebody wrote, and is no field of ours to change: with the same sign before it.
+pub fn reached(mut v: web.View, is_phone: bool, text: str, writes: str = "") {
+    let (name, holds): (str, scope.Holds) = if is_phone { ("phone", .Phone) } else { ("email", .Email) }
+    let f = scope.Field.plain(name, name, holds)
+    v.el("div", FACT, [.Key("reached $name")]) { v => v.el("div", TOLD_IN, []) { v =>
+        v.el("div", ITS_SIGN, []) { v => reached_by(mut v, "", name, f, web.Record { id: "", raw: "{}" }, text, writes) }
+        v.el("a", TOLD_VALUE, [.To(if is_phone { "tel:${text.replace(" ", "").replace("-", "").replace("(", "").replace(")", "")}" } else { "mailto:$text" })]) { v => v.text(if is_phone { said(v.tongue, f, std.json.encode(text)) } else { text.clone() }) }
+    } }
+}
 fn is_first_of_its_sort(v: web.View, kind: str, f: scope.Field) -> bool {
     let .Some(k) = v.kind(kind) else { return true }
     for one in k.fields { if one.holds == f.holds { return one.name == f.name } }

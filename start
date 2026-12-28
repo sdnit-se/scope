@@ -19,7 +19,7 @@
 // command. COMPANY=FILE begins with that database in place of the invented company, and with the files in FILE-files. START_PORT is the port, which each folder otherwise has one
 // of its own for.
 import { Database } from "bun:sqlite"
-import { createHash } from "node:crypto"
+import { createHash, createHmac } from "node:crypto"
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { at_hands, past_the_door } from "./stand/day/scope.ts"
@@ -186,6 +186,32 @@ const SETTINGS: [string, unknown, string?][] = [
   ["mail", "https://AKIAEXAMPLEQUEUE@email.eu-north-1.amazonaws.com", "queue-secret"], ["mail.from", "crm@scope.example.test"], ["mail.senders", ["scope.example.test"]], ["mail.set", "letters"],
   ["mailings.domains", ["scope.example.test"]], ["resend", "stand", "re_example"], ["resend.domain", "in.example.test"], ["delivery.key", "stand", "whsec_c2VjcmV0"], ["kleer", "4711", "kleer-key"],
 ]
+/** Two whom nobody knows yet apply on the website, as people really do: with a long letter, a long address and a phone. The second sends a CV as well. */
+const applies = async () => {
+  const letter = readFileSync(`${root}/stand/applied/letter.txt`, "utf8").trim(), at = Date.now()
+  const folk = [["Margita", "Lindqvist", "margita.lindqvist@example.test", "070-174 99 01"], ["Johannes", "Wallander", "johannes.wallander@example.test", "070-174 99 02"]]
+  for (const [n, [firstname, lastname, email, phone]] of folk.entries()) {
+    const body = JSON.stringify({
+      submissionId: `an-applicant-${n + 1}`, sourceFormId: "website:application", occurredAt: new Date(at - (folk.length - n) * 60_000).toISOString(), pageUrl: "https://www.scope.example.test/jobb",
+      fields: { firstname, lastname, email, phone, role: "Nätverkstekniker i Umeå", linkedin: `https://www.example.test/in/${firstname}-${lastname}`.toLowerCase(), message: `${letter}\n${firstname}` },
+    }), t = Math.floor(at / 1000)
+    const signed = `t=${t},v1=${createHmac("sha256", "start-website").update(`${t}.${body}`).digest("hex")}`
+    const came = await fetch(`${server}/marketing/intake/v1/submissions`, { method: "POST", body, headers: { "content-type": "application/json", "x-scope-key": "website", "x-scope-signature": signed } })
+    if (!came.ok) throw new Error(`The website could not send an application: ${came.status} ${await came.text()}`)
+  }
+  for (let tries = 0; ; tries++) {
+    const [one] = (await act("find", { kind: "application", fields: ["name"], where: { field: "name", has: folk[1]![2] }, limit: 1 })).rows
+    if (one) {
+      const id = "5c0be000-0000-4000-8000-000000000003", bytes = readFileSync(`${root}/stand/applied/cv.pdf`)
+      await act("change", { changes: [{ kind: "file", id, make: true, set: { name: "Johannes Wallander CV.pdf" } }] })
+      const put = await fetch(`${server}/file/${id}/0`, { method: "POST", body: bytes, headers: { authorization: `Bearer ${up.owner}` } })
+      if (!put.ok) throw new Error(`The CV could not be sent: ${put.status} ${await put.text()}`)
+      await act("file.done", { id, on: one.id, size: bytes.length, picture: false }); return
+    }
+    if (tries > 100) throw new Error("The applications from the website were not sorted within ten seconds.")
+    await wait(100)
+  }
+}
 type Colleague = { name: string; email: string }
 const colleagues = async (): Promise<Colleague[]> => (await act("find", { kind: "member", fields: ["name", "email"], where: { field: "left_at", empty: true }, order: ["made_at"], limit: 100 })).rows
 if (!begun) {
@@ -194,6 +220,7 @@ if (!begun) {
   await act("change", { changes: SETTINGS.map(([name, value, secret]) => ({ kind: "setting", id: there.get(name), set: { value, ...(secret && { secret }) } })) })
   // What the website signs with here: the key is called `website`, and its secret is `start-website`.
   if (!there.has("form.key.website")) await act("change", { changes: [{ kind: "setting", id: "5c0be000-0000-4000-8000-000000000001", make: true, set: { name: "form.key.website", secret: "start-website" } }] })
+  if (what === "company" && !process.env.COMPANY) await applies()
   // A company that comes along may have one already.
   if (!(await act("find", { kind: "mailbox", fields: ["name"], limit: 1 })).rows.length) await act("change", { changes: [{ kind: "mailbox", id: "5c0be000-0000-4000-8000-000000000002", make: true, set: { name: "Info", address: "info@scope.example.test", forwards_to: "ch_0123456789ab@in.example.test" } }] })
   // Everybody's way in is a session that is called after the beginning of their own address, which a company that comes along may have already.
