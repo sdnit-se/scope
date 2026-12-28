@@ -158,7 +158,27 @@ priv fn no_ends_it(lines: Vec<scope.Done>) needs { scope.Records, scope.Vault } 
           JOIN address_all a ON lower(a.key) = lower(e.hash)
           JOIN measured_all x ON x.address = a.id WHERE p.id IN $ids AND p.not_measured
         """)?
-    scope.Records.erase_all([one.id for one in theirs])?
+    let all = [one.id for one in theirs]
+    for one in under_another_spelling(ids)? { if !all.contains(one) { all.push(one) } }
+    scope.Records.erase_all(all)?
+}
+
+/// What is measured at the same address as its domain is spelled otherwise, which has a record of its own where it was known before the two were taken for one.
+priv fn under_another_spelling(said: sql.Query) -> Vec<scope.Id> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let known: Vec<Mailbox> = scope.known(sql"""
+        SELECT DISTINCT e.email FROM consent_all c JOIN address_all a ON a.id = c.address
+          JOIN person_email e ON e.hash = lower(a.key) WHERE c.id IN $said AND c.said = 'no'
+        """)?
+    let pairs = [scope.address_keys(one.email) for one in known].filter { both => both.len() > 1 }
+    if pairs.is_empty() { return [] }
+    let theirs: Vec<scope.One> = scope.known(sql"""
+        SELECT DISTINCT x.id FROM consent_all c JOIN address_all a ON a.id = c.address
+          JOIN json_each(${std.json.encode(pairs)}) k ON lower(a.key) IN (k.value ->> 0, k.value ->> 1)
+          CROSS JOIN address_all o ON lower(o.key) IN (k.value ->> 0, k.value ->> 1)
+          JOIN measured_all x ON x.address = o.id WHERE c.id IN $said AND c.said = 'no'
+          AND (c.about = 'personal' AND x.mailed IS NULL OR c.about = 'measuring' AND x.note IS NULL)
+        """)?
+    [one.id for one in theirs]
 }
 
 // ── The links ──

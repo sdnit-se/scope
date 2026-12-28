@@ -327,3 +327,24 @@ test "a refusal under the old spelling is respected in personal mail and clears 
         }
     }
 }
+
+test "a refusal also ends what is measured under the other spelling of the address" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+            let old = new_id()
+            let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+            let (_, people) = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+            // Both were known by the time that the two were taken for one.
+            let _ = as_scope([Change.make("address", new_id(), [to("key", address_key(local))])])?
+            let (theirs, all) = (sql"SELECT 1 FROM measured WHERE address = $old", sql"SELECT 1 FROM measured")
+            assert count(theirs)? == "1" && count(all)? == "2"
+            let _ = tried(by, "consent.record", scope.audience.RecordConsent {
+                person: people[0], email: local.clone(), about: "measuring", yes: false, source: "Said so",
+                happened: "2026-04-01T10:00:00Z",
+            })?
+            assert count(theirs)? == "0" && count(all)? == "1"
+        }
+    }
+}

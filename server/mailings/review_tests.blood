@@ -246,3 +246,23 @@ test "stopping an agreed retry leaves the first handover in doubt until its rece
         }
     }
 }
+
+test "giving up the next try of a mailing leaves nobody in doubt, since those surely did not get it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["anna@acme.example"])?
+            let draft = mail_to(by, list, "business")?
+            let mailing = uuid(pressed(by, draft))?
+            Posted.answers("outbound-bulk", 200, r#"{"BulkEmailEntryResults":[{"Status":"ACCOUNT_THROTTLED","Error":"Too fast"}]}"#)
+            assert all_done()? == 1 && copies("$mailing")? == "anna:waits"
+            let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE record = $mailing")?)?
+            let _ = tried(by, "job.drop", ThisJob { job })?
+            assert copies("$mailing")? == "anna:ended"
+            assert fields_of(by, "mailing", mailing, "gone unsure unsent")? == "0 0 1"
+            stopped(by, mailing)?
+            assert fields_of(by, "mailing", mailing, "state")? == "stopped" && fields_of(by, "draft", draft, "state")? == "draft"
+        }
+    }
+}

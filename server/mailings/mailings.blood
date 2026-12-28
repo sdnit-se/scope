@@ -337,6 +337,14 @@ priv fn ended(mailing: scope.Id) needs { scope.Records } fails { scope.Refusal }
     }
 }
 
+/// Somebody has given up a part of a mailing that waits for another try. Its letters have surely not gone, which nobody would know any more without the job.
+pub fn given_up(job: scope.Id) needs { scope.Records } fails { scope.Refusal } {
+    let some = waits(sql"j.uid = ${"$job"} AND NOT ${sql.frag(UNDER_WAY)}")?
+    if some.is_empty() { return }
+    scope.Records.acting("mailing-stopped")?
+    for one in some { if !one.uncertain { kept_back(one.mailing, one.to, "ended")? } }
+}
+
 priv const UNDER_WAY: str = "${scope.JOB_STATE} = 'under way'"
 
 /// Some may have a letter that the mail server did not want at first, and that waited to go once more.
