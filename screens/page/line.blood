@@ -104,6 +104,18 @@ struct Hit_ { id: scope.Id, kind: str, name: str }
 @derive(std.Json)
 struct Rows_ { rows: Vec<web.Record> = [] }
 
+@derive(std.Json)
+struct Looking { words: str = "", after: i64 = 0 }
+
+/// The names we have answer every letter. Ask for the rest once the person pauses.
+fn further(mut v: web.View, ask: scope.Search) -> (bool, Option<Hits_>) {
+    let last = v.own("more matches", Looking {})
+    let after = if last.now.words == ask.words { last.now.after } else { v.tongue.now + 220 }
+    if last.now.words != ask.words { v.becomes(last, Looking { words: ask.words.clone(), after }) }
+    if v.tongue.now < after { v.wakes(after); return (true, .None) }
+    v.looks<scope.Search, Hits_>("search", ask)
+}
+
 /// All of a record, as it is needed to know what can be done with it.
 fn whole(mut v: web.View, to: web.Link) -> Option<web.Record> {
     let (_, got) = v.looks<scope.Find, Rows_>("find", scope.Find { kind: web.or_empty(to.kind), limit: .Some(1), fits: .Some(web.is("id", to.id)) })
@@ -199,7 +211,7 @@ fn Line.of_kind(s: Line, mut v: web.View, kind: str, words: str, lately: Vec<sco
     let out: Vec<Offer> = [thing_of(v, s.things[i].to, s.things[i].about, s.things[i].mark, .None) for i in s.finds(words, lately, kind)]
     if !out.is_empty() || words.trim().is_empty() { return (false, out) }
     let sought = wanted(words)
-    let (still, got) = v.looks<scope.Search, Hits_>("search", scope.Search { words: words.trim().clone(), kinds: .Some([kind.clone()]), limit: .Some(AS_MANY_OF_ONE), lately: .Some(lately.clone()) })
+    let (still, got) = further(mut v, scope.Search { words: words.trim().clone(), kinds: .Some([kind.clone()]), limit: .Some(AS_MANY_OF_ONE), lately: .Some(lately.clone()) })
     if got is .Some(all) { for hit in all.hits { if hit.kind == kind && (!still || sought.all({ word => plainly(hit.name).contains(word) })) { out.push(thing_of(v, web.Link { id: hit.id, name: .Some(hit.name.clone()), kind: .Some(hit.kind.clone()) }, "", .None, .None)) } } }
     (still, out)
 }
@@ -209,12 +221,12 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str,
     if of is .Some(to) { let name = web.or_empty(to.name); return (false, [one.clone() for one in offers_on(mut v, to, t"$name", true) if says_so(v, one.item.words, sought)]) }
     let old = part.before()
     let lately = [one.id for one in part.lately(mut v)]
-    let (out, waits, held): (Vec<Offer>, bool, Vec<u64>) = ([], false, s.finds(words, lately))
     if !only.is_empty() {
         if sought.is_empty() { return (false, [Offer { head: .None, ..one.clone() } for one in s.recent(mut v) if one.thing is .Some(to) && to.kind == .Some(only.clone())]) }
         let (still, all) = s.of_kind(mut v, only, words, lately)
         return (still, if all.is_empty() && !still { [one.clone() for one in guesses(v, .None, words, only)] } else { all })
     }
+    let (out, waits, held): (Vec<Offer>, bool, Vec<u64>) = ([], false, s.finds(words, lately))
     let by_word = narrowed_by(v, words)
     if sought.is_empty() { out = s.recent(mut v) }
     else {
@@ -277,7 +289,7 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str,
     lays_out(mut out, sections)
     // What the server finds stands below all that is known here, since it also gives what is only nearly called that: whoever writes "deals" and presses Enter means the place, whether or not the
     // answer has come, and nothing moves under a finger when it does. What it found for the letters before stays only if it still fits.
-    let (still, got) = v.looks<scope.Search, Hits_>("search", scope.Search { words: words.trim().clone(), kinds: if held.is_empty() { .None } else { .Some([one.name.clone() for one in v.kinds if BESIDES_THESE.contains(one.name) || one.name.starts_with("c_")]) }, limit: .Some(12), lately: .Some(lately.clone()) })
+    let (still, got) = further(mut v, scope.Search { words: words.trim().clone(), kinds: if held.is_empty() { .None } else { .Some([one.name.clone() for one in v.kinds if BESIDES_THESE.contains(one.name) || one.name.starts_with("c_")]) }, limit: .Some(12), lately: .Some(lately.clone()) })
     waits = still
     let (above, more): (u64, u64) = (out.len(), 0)
     if got is .Some(all) { for hit in all.hits {
