@@ -102,7 +102,7 @@ pub fn deeds() -> Vec<Deed> {
             for f in k.fields { if f.name is "owner" | "picked" && f.sets { return .Some(How { body: .Value { field: f.clone(), now: on.r.field(f.name), writes: web.writes(k.name, on.r.id, f.name, on.r.field(f.name), "Saved.") } }) } }
             .None
         } },
-        Deed { name: "stage", words: t"Change stage", says: t"Says how far it has come.", sign: .Right, key: "S", undo: .Back, how: { k, on =>
+        Deed { name: "stage", words: t"Change stage", says: t"Says how far it has come.", sign: .Board, key: "S", undo: .Back, how: { k, on =>
             if on.many() || !(k.name is "application" | "deal") || !k.may.contains("change") { return .None }
             for f in k.fields { if f.name == "stage" && f.sets { return .Some(How { body: .Value { field: scope.Field { needed: true, ..f.clone() }, now: on.r.field("stage"), writes: web.writes(k.name, on.r.id, "stage", on.r.field("stage"), "Saved.") } }) } }
             .None
@@ -139,7 +139,7 @@ pub fn deeds() -> Vec<Deed> {
             let act = web.does(Do.Erase { ids })
             .Some(How { body: .Sure { sentence: t"$n [application goes|applications go] for good, with what was sent from the website. Nobody can bring [it|them] back.", act: if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } } })
         } },
-        Deed { name: "merge", words: t"Merge", says: t"Compare the records and choose which values to keep.", sign: .Beside, undo: .Back, how: { k, on =>
+        Deed { name: "merge", words: t"Merge", says: t"Compare the records and choose which values to keep.", sign: .Merge, undo: .Back, how: { k, on =>
             if !may_merge(k) || on.ids.len() > 9 || !on.many() && on.leaves.is_empty() { return .None }
             let ids = if on.ids.is_empty() { on.r.id.clone() } else { std.text.join(on.ids, ",") }
             .Some(How { act: web.go("/doubles/${k.name}?ids=${web.encoded(ids)}"), words: if on.many() { .None } else { .Some(t"Merge with another") } })
@@ -150,7 +150,7 @@ pub fn deeds() -> Vec<Deed> {
             if !k.may.contains("trash") || k.name == "member" { return .None }
             .Some(How { act: on.gone(web.does(Do.Trash { kind: k.name.clone(), ids: on.which() })) })
         } },
-        Deed { name: "restore", words: t"Restore", says: t"Puts it back where it was.", sign: .Reply, key: "B", quick: true, undo: .Back, in_trash: true, how: { k, on =>
+        Deed { name: "restore", words: t"Restore", says: t"Puts it back where it was.", sign: .Undo, key: "B", quick: true, undo: .Back, in_trash: true, how: { k, on =>
             if !k.may.contains("trash") { .None } else { .Some(How { act: on.gone(web.does(Do.Restore { kind: k.name.clone(), ids: on.which() })) }) }
         } },
         Deed { name: "erase_trashed", words: t"Erase for good", says: t"Nobody can bring it back.", sign: .Trash, undo: .Never, bad: true, apart: true, in_trash: true, how: { k, on =>
@@ -217,7 +217,7 @@ pub fn does(what: str, mut d: web.Data) {
         },
         .Called { given, family } => d.does("profile.change", scope.signin.ProfileChange { given: .Some(given.clone()), family: .Some(family.clone()) }, t"Your name is saved.", true),
         .Picture { of, picked } => d.sends_files(picked, of, true),
-        .Unpicture(of) => d.does("picture.drop", scope.files.DropPicture { of }, t"The picture is taken away.", true),
+        .Unpicture(of) => d.does("picture.drop", scope.files.DropPicture { of }, t"The picture is removed.", true),
         .StopFile(id) => d.stops_file(id),
         .Trash { kind, ids } => {
             let writes = [web.trash(kind, id) for id in ids_of(ids)]
@@ -287,7 +287,7 @@ pub fn keys_in_lists() -> Vec<(str, web.Words)> {
 }
 /// The sign of what is not somebody and has no logo.
 pub fn sign_of(kind: str) -> Sign {
-    match kind { "dashboard" => .Figures, "view" => .List, "company" => .Customers, "person" => .People, "deal" => .Deals, "task" => .Tasks, "note" => .Note, "file" => .Files, "mailing" | "letter" | "thread" | "message" => .Mail, "assignment" => .Consultants, "application" | "opening" => .Recruitment, _ => .Link }
+    match kind { "dashboard" => .Figures, "view" => .List, "list" => .Mailings, "member" | "role" => .People, "company" => .Customers, "person" => .People, "deal" => .Deals, "task" => .Tasks, "note" => .Note, "file" => .Files, "mailing" | "letter" | "thread" | "message" => .Mail, "assignment" => .Consultants, "application" | "opening" => .Recruitment, _ => .Link }
 }
 
 /// What a colleague has opened in this browser, the last one first. Only which it was is kept, and never what it is called: that is asked of the server each time, so what has been erased or closed
