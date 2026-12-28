@@ -78,6 +78,16 @@ const LITTLE: u64 = 5
 
 const LINES_OF: web.Look = web.look("lines-of", [.Stack(.None), .Keep])
 
+/// What one can look at alone, with how many there are. One sort of thing alone has nothing to be told from.
+fn parts_told(s: Open, w: Way, all: Vec<ToldLine>, person_mail: bool) -> Vec<part.Tab> {
+    let tabs: Vec<part.Tab> = [part.Tab { words: t"All", to: w.tells.replace(web.encoded(web.TYPED), ""), on: w.told.is_empty() }]
+    for it in PARTS_OF_IT {
+        // Those that lie on a note are files of it too.
+        let n = if it.0 == "files" { files_of(s).len() } else { all.fold(0u64, { n, line => if line.part == it.0 { n + 1 } else { n } }) }
+        if n > 0 || w.told == it.0 || person_mail && it.0 == "mail" { tabs.push(part.Tab { words: web.Words { key: it.1.clone() }, to: w.tells.replace(web.encoded(web.TYPED), it.0), count: if n == 0 { .None } else { .Some(n) }, on: w.told == it.0 }) }
+    }
+    if tabs.len() > 2 || person_mail { tabs } else { [] }
+}
 fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
     // One that is to be its picture is told of where that stands.
     for one in v.files.clone() { if "${one.on}" == w.id && !one.picture { v.el("div", QUIET_LINE, [.Key("sends ${one.id}"), .Role("status")]) { v =>
@@ -86,14 +96,9 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
     } } }
     let all = lines_told(s, w.id)
     let person_mail = k.name == "person" && s.whole.at(w.id) is .Some(r) && can_read_mail(v, r)
-    let tabs: Vec<part.Tab> = [part.Tab { words: t"All", to: w.tells.replace(web.encoded(web.TYPED), ""), on: w.told.is_empty() }]
-    for it in PARTS_OF_IT {
-        // Those that lie on a note are files of it too.
-        let n = if it.0 == "files" { files_of(s).len() } else { all.fold(0u64, { n, line => if line.part == it.0 { n + 1 } else { n } }) }
-        if n > 0 || w.told == it.0 || person_mail && it.0 == "mail" { tabs.push(part.Tab { words: web.Words { key: it.1.clone() }, to: w.tells.replace(web.encoded(web.TYPED), it.0), count: if n == 0 { .None } else { .Some(n) }, on: w.told == it.0 }) }
-    }
-    // One sort of thing alone has nothing to be told from.
-    if tabs.len() > 2 || person_mail { part.tabs(mut v, t"Show", tabs, true, room_in(mut v, w)) }
+    // Beside a list what is told of stands under the tab itself.
+    let tabs = parts_told(s, w, all, person_mail)
+    if has_two(v, w) && !tabs.is_empty() { part.tabs(mut v, t"Show", tabs, true, room_in(mut v, w)) }
     if person_mail && w.told == "mail" && s.whole.at(w.id) is .Some(r) { address_outcome(mut v, r) }
     if all.is_empty() && files_of(s).is_empty() {
         if person_mail && w.told == "mail" && s.told.sorry.is_empty() { return }
@@ -178,7 +183,7 @@ fn folded(mut v: web.View, s: Open, w: Way, k: scope.Kind, all: Vec<ToldLine>) {
         let (open, n, what) = (v.own("open", false), all.len(), all[0].part.clone())
         row_told(mut v, open.set(!open.now), .Some(open.now), false, { v =>
             v.el("span", part.LEVEL, []) { v => part.sign(mut v, if what == "changes" { .Time } else { all[0].sign }) }
-            v.el("span", TOLD_NAME, [.Is("quiet")]) { v => match what { "invoiced" => v.say(t"$n more months"), "began" => v.say(t"$n consultants started"), _ => v.say(t"$n changes") } }
+            v.el("span", TOLD_NAME, [.Is("quiet")]) { v => match what { "invoiced" => v.say(t"$n more months"), "began" => v.say(t"$n started"), _ => v.say(t"$n changes") } }
             for i in 0..std.num.min(FACES, n) { if all[i].whom is .Some(one) { part.colleague(mut v, one, named: false) } }
             if what == "changes" { when_told(mut v, all[0].at) } else if web.day(all[0].at[..10]) is .Some(day) { v.el("time", TOLD_WHEN, []) { v => v.text(v.tongue.month_of(day)) } }
         }) { _v => }
@@ -189,10 +194,17 @@ fn folded(mut v: web.View, s: Open, w: Way, k: scope.Kind, all: Vec<ToldLine>) {
 const TOLD: web.Look = web.look("told", [.Stack(.None), .Keep, .Is("open", [.PadSide(.Bottom, .S5)])])
 /// What is read once it is open begins where its name does.
 const TOLD_TEXT: web.Look = web.look("told-text", [.Stack(.S4), .PadSide(.Left, .S7)])
-const TOLD_DOES: web.Look = web.look("told-does", [.Row(.S2), .Beyond(.S3)])
-/// Whose it was, with whom and when, each put right where it stands.
-const BY_WHAT: web.Look = web.look("by-what", [.Row(.S4), .LowAtLeast(.Who), .Type(.Small), .Ink(.Soft)])
-const ABOUT_IT: web.Look = web.look("about-it", [.Ink(.Soft), .OneLine])
+const TOLD_DOES: web.Look = web.look("told-does", [.Row(.S4), .LowAtLeast(.Button)])
+/// Whom a letter came from or went to. All who had it, and their addresses, are said to whoever rests on that.
+fn mail_with(mut v: web.View, n: Note, read: part.Text) {
+    let is_theirs = n.direction != .Some("sent")
+    let who = if is_theirs || read.to.is_empty() { sent_by(n, read) } else { read.to.split(" <")[0].clone() }
+    let all = std.text.join([one.clone() for one in [if read.from.is_empty() { web.or_empty(n.sender) } else { read.from.clone() }, read.to.clone(), read.copy.clone()] if !one.is_empty()], "\n")
+    if !who.is_empty() { v.el("span", MAIL_WITH, [.Attr("title", all)]) { v => part.contact(mut v, who) } }
+}
+/// By name where the letter says it, and else by the address.
+fn sent_by(n: Note, read: part.Text) -> str { if read.from.is_empty() { web.or_empty(n.sender) } else { read.from.split(" <")[0].clone() } }
+const MAIL_WITH: web.Look = web.look("mail-with", [.Shrink])
 /// What somebody wrote or said.
 fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: bool) {
     let sort = web.or_empty(n.sort)
@@ -209,25 +221,24 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
             v.el("span", part.LEVEL, []) { v => part.sign(mut v, if mail { .Mail } else { sign_of_sort(sort) }) }
             v.el("span", TOLD_NAME, [.IsIf("open", open.now), .IsIf("new", unanswered)]) { v => v.text(called) }
             // You are nobody to be told of.
-            if mail { if n.direction == .Some("received") && !read.from.is_empty() { part.contact(mut v, read.from.split(" <")[0], named: false) } }
+            if mail { if n.direction == .Some("received") { part.contact(mut v, sent_by(n, read), named: false) } }
             else if n.made_by is .Some(it) && v.me.member != .Some(it.id) { part.colleague(mut v, it, named: false) }
             if went is "sending" | "unsure" | "not_sent" { v.el("span", UNSENT_, [.IsIf("stuck", stuck)]) { v => v.say(match went { "sending" => t"Sending", "unsure" => t"May not have been sent", _ => t"Not sent" }) } }
             else { when_told(mut v, line.at) }
         }) { v => does_told(mut v, w, n, mail, called) }
         if open.now { v.el("div", TOLD_TEXT, []) { v =>
-            let has = web.Record { id: "${n.id}", raw: "{\"sort\":${std.json.encode(n.sort)},\"happened\":${std.json.encode(n.happened)}}" }
-            v.el("div", BY_WHAT, []) { v => if mail {
-                v.el("span", ABOUT_IT, []) { v => if read.to.is_empty() { v.text(read.from) } else if read.from.is_empty() { v.say(t"To ${read.to}") } else if !read.copy.is_empty() { v.say(t"${read.from} to ${read.to}, copy to ${read.copy}") } else { v.say(t"${read.from} to ${read.to}") } }
-                if web.moment(line.at) is .Some(when) { v.el("time", TOLD_WHEN, []) { v => v.say(t"$when") } }
-            } else {
-                if part.field_of(v, "note", "sort") is .Some(f) { v.el("div", BY_IT, [.Key("sort")]) { v => part.value(mut v, "note", scope.Field { needed: true, choices: .Some([one.clone() for one in f.choices ?? [] if one.value != "email"]), ..f }, has, place: .Among, instead: .Some(t"Note")) } }
-                met(mut v, s, w, n, sort)
-                if web.moment(line.at) is .Some(when) { if part.field_of(v, "note", "happened") is .Some(f) { v.el("div", BY_IT, [.Key("when")]) { v => part.value(mut v, "note", scope.Field { needed: true, ..f }, has, place: .Among, instead: .Some(t"$when"), from: line.at.clone()) } } else { v.el("time", TOLD_WHEN, []) { v => v.say(t"$when") } } }
-            } }
             part.written_text(mut v, read.lines)
             if !read.files.is_empty() { v.el("p", part.QUIET, []) { v => if read.box.contains("@") { v.say(t"${read.files}, still in ${read.box}") } else { v.say(t"${read.files}, not kept") } } }
             cards(mut v, [s.enclosed.row(i).to_owned() for i in 0..s.enclosed.len() if s.enclosed.row(i).on is .Some(on) && on.id == n.id && !web.or_empty(n.body).contains("/file/${s.enclosed.row(i).id}")])
-            v.el("div", TOLD_DOES, []) { v => does_told(mut v, w, n, mail, called) }
+            // Who it was, and what one can do with it. What it was and when stand on the row, and are put right where it is open by itself.
+            v.el("div", TOLD_DOES, []) { v =>
+                if mail { mail_with(mut v, n, read) } else {
+                    if n.made_by is .Some(it) && v.me.member != .Some(it.id) { part.colleague(mut v, it) }
+                    met(mut v, s, w, n, sort)
+                }
+                v.leaf("span", part.GAP, [])
+                does_told(mut v, w, n, mail, called)
+            }
         } }
     }
 }
@@ -239,7 +250,6 @@ fn does_told(mut v: web.View, w: Way, n: Note, mail: bool, called: str) {
     if part.may(v, "note trash") { items.push(part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }) }
     part.menu(mut v, "note ${n.id}", t"More for $called", items)
 }
-const BY_IT: web.Look = web.look("by-it", [.Keep])
 const MET: web.Look = web.look("met", [.Hand, .Catch, .OneLine, .Shrink, .Round(.Small), .Pad(.S1, .S2), .Beyond(.S2), .Type(.Small), .Ink(.Soft), .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])])
 @derive(std.Json)
 struct Joins { rows: Vec<Joined> = [] }
