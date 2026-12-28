@@ -76,8 +76,9 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let (now, what, how) = (r.field(of.name), "${r.id} ${of.name}${if small { " cell" } else { "" }}", way(of))
     let called = if more.place == .Cell && !v.cell.is_empty() { v.cell.clone() } else { "value $what" }
     let wrong: Option<web.Wrong> = if v.why(r.id, of.name) is .Some(w) { .Some(w.to_owned()) } else { .None }
-    // On a phone a row opens its record, and what is in it is changed there.
-    let may = of.sets && changes && how != .Never && !(small && v.narrow)
+    // On a phone a row opens its record, and what is in it is changed there. By finger that goes everywhere for one that is nobody's, since nothing is seen there.
+    let unowned = now == "null" && of.links == .Some("member")
+    let may = of.sets && changes && how != .Never && !(small && (v.narrow || v.touch && unowned))
     let block = (kind is "person" | "company") && of.name == "blocked_at" && now != "null"
     let why = block && v.open == "allow $what"
     let (open, has) = (may && (v.open == what || why), !small || more.now || v.has == called)
@@ -86,7 +87,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     if !open && !has && wrong.is_none() && how != .Turns {
         let set: Vec<web.Set> = [.Name(called), .Attr("tabindex", "-1")]
         if may { set.push(.Is("may")); set.push(.Press(web.opens(what))) }
-        if now == "null" && !(small && more.short) && more.instead.is_none() { set.push(.Is("empty")) }
+        if now == "null" && (unowned || !(small && more.short)) && more.instead.is_none() { set.push(.Is("empty")) }
         if late { set.push(.Is("late")) }
         v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short) }; if late { v.el("span", LATE, []) { v => v.say(t"late") } } }
         return
@@ -185,10 +186,11 @@ fn refused(mut v: web.View, f: scope.Field, c: Change, w: web.Wrong, label: web.
         }
     } }
 }
-/// Nothing stands in a row where nothing is known, and on a record a word that leads to it. Only whom something belongs to is asked for everywhere.
+const UNTIL_NEAR: web.Look = web.look("until-near", [.WhenNear])
+/// Nothing stands in a row where nothing is known, and on a record a word that leads to it. In a row the ring for whom it belongs to is there once the pointer or the keyboard is.
 fn nothing(mut v: web.View, f: scope.Field, more: Valued, may: bool) {
     if more.setting { v.text("—"); return }
-    if more.instead is .Some(words) { v.say(words) } else if f.links is .Some(to) && to == "member" && may { nobody(mut v, more.place == .Card) } else if more.place == .Card && may { v.say(t"Add ${v.tongue.word(f.words).lower()}") } else if more.place != .Cell && may { v.say(t"Add") }
+    if more.instead is .Some(words) { v.say(words) } else if f.links is .Some(to) && to == "member" && may { if more.place is .Cell | .Card { v.el("span", UNTIL_NEAR, []) { v => nobody(mut v, more.place == .Card) } } else { nobody(mut v) } } else if more.place == .Card && may { v.say(t"Add ${v.tongue.word(f.words).lower()}") } else if more.place != .Cell && may { v.say(t"Add") }
 }
 
 fn why_not(v: web.View, kind: str, f: scope.Field) -> web.Words {
