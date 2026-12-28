@@ -529,9 +529,10 @@ test "nobody is an answer when one filters by whose they are" {
 
 // ── What the real company has, and the invented one had not ──
 
-fn with_note(title: str, body: str) -> web.Trial {
+fn with_note(title: str, body: str) -> web.Trial needs { std.test.Asserts } {
     let p = a_list("/customers/$A")
     p.becomes("note", "[{\"id\":\"$C\",\"title\":${std.json.encode(title)},\"body\":${std.json.encode(body)},\"at\":\"2026-12-24T10:00:00Z\"}]")
+    p.unfolds("Thu")
     p
 }
 
@@ -553,11 +554,10 @@ test "a note does not say its first line twice, and a long one opens" {
     assert times(with_note("Called them", "Called them"), "Called them") == 1
     let line = "They want two more consultants after New Year, both of whom know the network well enough to begin alone"
     let p = with_note("${line[..79]}…", "$line\n\nAnd a price.")
-    assert times(p, "They want two more") == 1 && p.shows(line) && p.shows("And a price.") && !p.shows("All of it")
+    assert times(p, "They want two more") == 1 && p.shows(line) && p.shows("And a price.")
     let long = with_note("Minutes", std.text.join(["Point number ${i} of many, with some words after it." for i in 0..60u64], "\n\n"))
-    assert long.shows("Point number 3 ") && !long.shows("Point number 59 ")
-    long.press("All of it")
-    assert long.shows("Point number 59 ")
+    // Once it is open all of it is there, however long.
+    assert long.shows("Point number 3 ") && long.shows("Point number 59 ")
     // Of a hundred letters the latest are drawn.
     long.becomes("note", "[${std.text.join(["{\"id\":\"00000000-0000-4000-8000-0000000001${10 + i}\",\"title\":\"Letter $i.\",\"body\":\"x\",\"at\":\"2026-12-24T10:00:00Z\"}" for i in 0..40u64], ",")}]")
     assert long.shows("Letter 23.") && !long.shows("Letter 24.")
