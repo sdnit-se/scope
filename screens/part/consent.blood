@@ -15,7 +15,7 @@ fn about_short(about: str) -> web.Words { match about { "newsletters" => t"Newsl
 fn about_words(about: str) -> web.Words { match about { "newsletters" => t"Newsletters", "measuring" => t"Opens and clicks in mailings", _ => t"Opens and clicks in personal mail" } }
 
 fn only_row(mut v: web.View, kind: str, id: scope.Id) -> Option<web.Record> {
-    let (_, found) = v.looks<scope.Find, Rows_>("find", scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
+    let (_, found) = v.looks<scope.Find, Rows>("find", scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
     let .Some(all) = found else { return .None }
     all.rows.get_cloned(0)
 }
@@ -66,7 +66,7 @@ pub fn consents(mut v: web.View, r: web.Record) {
 fn stands_in_way(mut v: web.View, of: Sign, body: (mut web.View) -> ()) { v.el("div", CONSENT_WAY, [.Role("status")]) { v => sign(mut v, of); v.el("span", PROSE, []) { v => body(mut v) } } }
 
 /// The last that was said about something, which can be on its way still: yes or no, and the day.
-fn said_last(v: web.View, person: scope.Id, about: str, holds: Option<str>, told: Vec<Consent_>) -> (str, Option<std.time.Date>) {
+fn said_last(v: web.View, person: scope.Id, about: str, holds: Option<str>, told: Vec<Consent>) -> (str, Option<std.time.Date>) {
     // What was said last holds, and not what was written down last.
     let newest: i64 = 0
     for one in told { if one.about == .Some(about.clone()) && web.moment(web.or_empty(one.happened)) is .Some(when) { newest = std.num.max(newest, when.ms) } }
@@ -87,7 +87,7 @@ fn yes_or_no(v: web.View, said: str, day: Option<std.time.Date>) -> (web.Words, 
     }
 }
 /// What holds for newsletters in one line, where a press writes down what they say today. The line itself opens the rest: how and when it was said, what else can be asked, and all that was written down.
-fn what_they_say(mut v: web.View, person: scope.Id, email: str, holds: scope.audience.Holding, told: Vec<Consent_>, may: bool) {
+fn what_they_say(mut v: web.View, person: scope.Id, email: str, holds: scope.audience.Holding, told: Vec<Consent>, may: bool) {
     let details = v.own("details", false)
     let (now, day) = said_last(v, person, "newsletters", holds.newsletters, told)
     let (words, of) = yes_or_no(v, now, day)
@@ -154,16 +154,16 @@ fn said_at(t: web.Tongue, day: std.time.Date, yes: bool) -> str {
 }
 
 @derive(std.Json)
-struct Consents { rows: Vec<Consent_> = [] }
+struct Consents { rows: Vec<Consent> = [] }
 @derive(std.Json)
-struct Consent_ { id: scope.Id, about: Option<str>, said: Option<str>, source: Option<str>, told_by: Option<str>, happened: Option<str>, made_by: Option<web.Link> }
+struct Consent { id: scope.Id, about: Option<str>, said: Option<str>, source: Option<str>, told_by: Option<str>, happened: Option<str>, made_by: Option<web.Link> }
 /// All of it that was written down, the latest first.
-fn said_before(mut v: web.View, addresses: Vec<scope.Id>) -> Vec<Consent_> {
+fn said_before(mut v: web.View, addresses: Vec<scope.Id>) -> Vec<Consent> {
     if addresses.is_empty() { return [] }
     let ask = scope.Find { kind: "consent", fields: .Some(["about", "said", "source", "told_by", "happened", "made_by"]), order: .Some(["-happened"]), limit: .Some(100), fits: .Some(scope.Where { any: .Some([web.is("address", one) for one in addresses]) }) }
     if v.looks<scope.Find, Consents>("find", ask).1 is .Some(all) { all.rows } else { [] }
 }
-fn told_before(mut v: web.View, told: Vec<Consent_>) {
+fn told_before(mut v: web.View, told: Vec<Consent>) {
     if told.is_empty() { return }
     v.el("div", web.PLAIN, [.Key("before")]) { v =>
         v.says("h3", web.PLAIN, t"History")

@@ -12,12 +12,12 @@ pub struct Welcome {
 @derive(std.Json)
 pub enum WelcomeSaid { Code { text: str }, Send, Lost, Phone }
 @derive(std.Json)
-struct Given_ { code: str = "", kept: str = "" }
+struct Given { code: str = "", kept: str = "" }
 @derive(std.Json)
-struct Entered_ { back: str = "/" }
+struct Entered { back: str = "/" }
 @derive(std.Json)
-struct Refused_ { sentence: str = "Scope cannot be reached. Try again." }
-fn why_of(text: str) -> str { (std.json.decode<Refused_>(text) catch { std.json.Bad { .. } => Refused_ {} }).sentence }
+struct Refused { sentence: str = "Scope cannot be reached. Try again." }
+fn why_of(text: str) -> str { (std.json.decode<Refused>(text) catch { std.json.Bad { .. } => Refused {} }).sentence }
 /// The same for an answer that can also be a no by itself, and "" when it is a yes.
 fn why_not(status: u64, text: str) -> str { if status != 200 { why_of(text) } else { (std.json.decode<scope.signin.Checked>(text) catch { std.json.Bad { .. } => scope.signin.Checked { sorry: .None } }).sorry ?? "" } }
 
@@ -36,7 +36,7 @@ impl web.Page<WelcomeAt, WelcomeSaid> for Welcome {
         if d.hears("new") is .Some(it) { if it.status == 200 { s.new = (try std.json.decode<scope.signin.NewSecond>(it.text)).ok() } else { s.sorry = why_of(it.text) } }
         if d.hears("code") is .Some(it) {
             s.waits = false
-            if it.status == 200 { d.leave((std.json.decode<Entered_>(it.text) catch { std.json.Bad { .. } => Entered_ {} }).back) } else { s.code = ""; s.sorry = why_of(it.text); d.focus("code") }
+            if it.status == 200 { d.leave((std.json.decode<Entered>(it.text) catch { std.json.Bad { .. } => Entered {} }).back) } else { s.code = ""; s.sorry = why_of(it.text); d.focus("code") }
         }
     }
     fn on(mut s: Self, mut at: WelcomeAt, what: WelcomeSaid, mut d: web.Data) {
@@ -62,7 +62,7 @@ impl web.Page<WelcomeAt, WelcomeSaid> for Welcome {
 }
 fn Welcome.sends(mut s: Welcome, at: WelcomeAt, mut d: web.Data) {
     s.waits = true
-    d.knock("code", if at.step == "enrol" { "/auth/enrol" } else { "/auth/second" }, std.json.encode(Given_ { code: s.code.trim().clone(), kept: if s.new is .Some(it) { it.kept.clone() } else { "" } }))
+    d.knock("code", if at.step == "enrol" { "/auth/enrol" } else { "/auth/second" }, std.json.encode(Given { code: s.code.trim().clone(), kept: if s.new is .Some(it) { it.kept.clone() } else { "" } }))
 }
 fn digits(text: str) -> str {
     let out: str = ""
