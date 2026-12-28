@@ -1,0 +1,36 @@
+/// How the columns of a list share its room.
+namespace part
+
+fn known(key: str, needs: u64, widest: u64) -> Column { Column { key: key.clone(), words: t"Name", px: 150, needs, widest } }
+fn people(title: u64) -> Vec<Column> {
+    [
+        Column { grows: true, leads: true, ..known("name", 170, 300) }, known("title", title, title + 60), known("company", 190, 300), known("email", 250, 300),
+        Column { whole: true, px: 118, ..known("phone", 105, 118) },
+    ]
+}
+fn px_of(all: Vec<Column>, key: str) -> u64 { if all.find({ one => one.key == key }) is .Some(it) { it.px } else { 0 } }
+
+test "what has no room for all of it ends at the edge, and what is cut is shared" {
+    let all = evened(people(220), 894)
+    assert wide(all) <= 894 && wide(all) > 885
+    // A number is never cut, and nobody loses all of it to somebody else.
+    assert px_of(all, "phone") == 118 && all.all({ one => one.px >= 118 })
+    // Nine names of ten are whole before a longer address gets more.
+    assert px_of(all, "name") >= 160 && px_of(all, "email") >= px_of(all, "name")
+}
+
+test "a column with some over gives it to those that are cut" {
+    let (few, many) = (evened(people(60), 894), evened(people(220), 894))
+    assert px_of(few, "title") < px_of(many, "title") && px_of(few, "company") > px_of(many, "company") && px_of(few, "email") > px_of(many, "email") && wide(few) <= 894
+}
+
+test "with room for all of it each has what it needs, and no more than that" {
+    let all = evened(people(60), 2_000)
+    for (key, px) in [("name", 300u64), ("title", 120), ("company", 300), ("email", 300), ("phone", 118)] { assert px_of(all, key) == px }
+}
+
+test "so many that nothing could be read in them scroll" {
+    let all: Vec<Column> = [known("column $i", 200, 300) for i in 0..14]
+    let out = evened(all, 894)
+    assert wide(out) > 894 && out.all({ one => one.px >= 150 })
+}
