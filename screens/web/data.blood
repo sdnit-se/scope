@@ -37,7 +37,12 @@ pub struct Flight {
     pub own: bool = false,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
+    /// It makes what the form of this name asks about, and leads there once it is made. See `Making`.
+    @std.Json(omit_empty) pub form: str = "", @std.Json(omit_empty) pub leads: str = "",
 }
+/// Something new that somebody is asked about, one thing after the other: what they have answered so far, the call that makes it, and at which field the server said no, and why.
+@derive(std.Json)
+pub struct Making { pub form: str = "", pub given: Vec<Put> = [], pub call: str = "", pub field: str = "", pub sorry: str = "" }
 
 /// A change that shows before the server has said yes, and after that until a newer answer has it.
 @derive(std.Json)
@@ -148,7 +153,7 @@ pub struct Data {
     @std.Json(omit_empty) pub pictures: Vec<Picturing> = [],
     /// What pages keep in this browser until the server has it, by name, and what of it has just become something else.
     @std.Json(omit_empty) pub unsaved: Vec<Pair> = [], @std.Json(omit_empty) pub keeps: Vec<Pair> = [],
-    pub wrong: Vec<Wrong> = [],
+    pub wrong: Vec<Wrong> = [], pub making: Making = Making {},
     /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
     @std.Json(omit_empty) pub kinds: Vec<scope.Kind> = [],
     /// Whether they have come. There may be none for somebody who has no role yet.
@@ -167,7 +172,10 @@ pub struct Data {
 }
 /// The steps that a page takes itself.
 @derive(std.Json)
-pub enum Said { Go(str), Focus(str) }
+pub enum Said { Go(str), Focus(str),
+    /// What the form of this name asked about is made.
+    Comes { form: str, to: str },
+}
 
 /// How often a question is asked again that has news all the time, in milliseconds.
 const TURN: i64 = 3_000
@@ -331,6 +339,7 @@ fn kind_of(kinds: Vec<scope.Kind>, name: str) -> Option<view scope.Kind> {
 pub fn is(field: str, id: scope.Id) -> scope.Where { scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: "$id" }) } }
 
 /// One value that is written, and how it shows until the server has it.
+@derive(std.Json)
 pub struct Put { field: str, value: std.json.Value, shown: str, from: Option<std.json.Value> = .None, sent: bool = true }
 pub fn put<T: std.Json>(field: str, value: T) -> Put {
     let shown = std.json.encode(value)
@@ -430,6 +439,14 @@ pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
 }
 @derive(std.Json)
 struct Changes_ { changes: Vec<scope.Change> }
+/// The same for what a form has asked about, which stands there until it is made.
+pub fn Data.makes_by(mut d: Data, move writes: Vec<Write>, says: Words, leads: str) {
+    d.change(writes, says)
+    let last = d.flights.len() - 1
+    d.flights[last].form = d.making.form.clone()
+    d.flights[last].leads = leads.clone()
+    d.making.call = d.flights[last].id.clone()
+}
 
 /// Sends these steps when nobody has asked for others in their place for so many milliseconds, and gives the call that they go as. `before` is the call that these take the place of, if it
 /// has not gone yet.
@@ -825,7 +842,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         if !f.part_of.is_empty() && !refusal.is_empty() { return }
     }
     if f.asks.is_empty() {
-        d.written(f, refusal, why.code)
+        d.written(f, refusal, why.code, or_empty(why.field))
         return
     }
     if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
@@ -891,7 +908,7 @@ priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bo
     } catch { std.json.Bad { .. } => false }
 }
 
-fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
+fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "") {
     let (turn, moved) = (d.turn, code == "moved")
     d.files_go(f.id, !refusal.is_empty())
     if f.own {
@@ -926,7 +943,18 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
         // There is nothing to take back then.
         d.other_ways.retain({ one => one.name != f.id })
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
-        d.tell(refusal, true)
+        // Whoever has shut the form since, or has begun another in it, is told as of anything else.
+        if f.form.is_empty() || d.making.call != f.id { d.tell(refusal, true) }
+    }
+    // The form that waits for this one, and no other that has the same name.
+    if !f.form.is_empty() && d.making.call == f.id {
+        if refusal.is_empty() { d.steps.push(.Comes { form: f.form.clone(), to: f.leads.clone() }); d.making = Making {} } else {
+            // It can be about something that nobody was asked for. Then it stands at what was asked last.
+            let last = d.making.given[d.making.given.len() - 1].field.clone()
+            d.making.call = ""
+            d.making.field = if d.making.given.any({ one => one.field == about }) { about.clone() } else { last }
+            d.making.sorry = refusal.clone()
+        }
     }
     d.ends.push(End { call: f.id.clone(), refusal: refusal.clone(), after: f.after.clone() })
     // Whoever does something sees at once what came of it.
