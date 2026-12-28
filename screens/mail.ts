@@ -48,16 +48,19 @@ try {
   const writes: string[] = []
   const receipt = Promise.withResolvers<void>()
   const accepted = Promise.withResolvers<void>()
-  let allow = false, lost = "", checking = true, pause = false
+  let allow = false, lost = "", checking = true, pause = false, signedOut = false
   const release = Promise.withResolvers<void>()
   await page.route('**/do', async (route) => {
     const call = route.request().postDataJSON()
     const steps = call.steps as { do: string }[]
+    // A refused write asks who is here before the sign-in page replaces the draft.
+    if (signedOut) return route.fulfill({ status: 401, json: { code: 'signed-out' } })
     if (pause && steps.some((one) => one.do === 'mail.review')) await release.promise
     if (steps.some((one) => one.do === 'mail.write') && !call.preview) {
       if (checking) {
         if (call.until !== '1970-01-01T00:00:00Z') {
           lost = call.id
+          signedOut = true
           // Block the write before acceptance. An aborted fetch can retry
           // while Chromium is shutting the old page down.
           return route.fulfill({ status: 401, json: { code: 'signed-out' } })
@@ -114,7 +117,9 @@ try {
     assert(!lost && !writes.length)
     await button('Send').click()
     await button('Take it back').waitFor()
-    await page.getByText('Sign in to Scope again in another tab. Keep this one open.').waitFor()
+    await page.getByRole('link', { name: 'Continue with Google' }).waitFor()
+    assert(!await field('Write mail').count())
+    signedOut = false
     await page.reload()
     await field('Subject').waitFor()
     assert(!checking && lost && !writes.length)

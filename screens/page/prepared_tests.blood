@@ -193,10 +193,19 @@ test "the day begins with what has come since, each number with its list, until 
     assert !p.shows("Mark as read") && p.sent.any({ one => one.contains("prepared.read") && one.contains("\"revision\":\"d1\"") })
     answers_now(mut p, a_day("empty"))
     assert !p.shows("Mark as read")
-    // The numbers have become others meanwhile, so the server knows another one. It stays read here, and nothing comes in over what somebody works with.
+    // Whoever comes back the same day is first shown what was known, and then the numbers of now in the same place.
+    let back = with_day(a_day("ready"))
+    back.happens(web.Happened { what: "go", text: "/task?view=all" })
+    back.answers.insert("prepared", a_day("ready", 9).replace("d1", "d6"))
+    back.happens(web.Happened { what: "go", text: "/today" })
+    answers_now(mut back, a_day("ready", 9).replace("d1", "d6"))
+    assert back.shows("9 customers in touch")
+    back.press("Mark as read")
+    assert !back.shows("Mark as read") && back.sent.any({ one => one.contains("prepared.read") && one.contains("\"revision\":\"d6\"") })
+    // The numbers become others while it is there. One that the server refuses all the same stays read here, and nothing comes in over what somebody works with.
     let late = with_day(a_day("ready"))
     answers_now(mut late, a_day("ready", 5).replace("d1", "d2"))
-    assert late.shows("4 customers in touch")
+    assert late.shows("5 customers in touch")
     late.refuses("Open your current morning overview before marking it read.")
     late.press("Mark as read")
     late.settles()
