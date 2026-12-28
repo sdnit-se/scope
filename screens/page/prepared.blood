@@ -176,6 +176,9 @@ pub fn Short.asks_day(mut s: Short, is_drawn: bool, mut d: web.Data) {
     let today = (d.now / 1_000 + d.ahead) / 86_400
     // Whoever is back here before the server has heard that it was read does not meet it again.
     let is_ready = s.said.now is .Some(now) && now.state == "ready" && !now.flagged && now.revision != d.kept("read day")
+    // What came on an earlier day says nothing of this one. The list is of then too, and is drawn anew with what comes now.
+    let is_of_today = (d.came_at(s.said) / 1_000 + d.ahead) / 86_400 == today
+    if s.on_day == 0 && s.said.now.is_some() && !is_of_today { s.on_day = 1 }
     if s.on_day == 0 {
         if s.said.now.is_none() && !is_drawn { return }
         s.on_day = today
@@ -185,7 +188,7 @@ pub fn Short.asks_day(mut s: Short, is_drawn: bool, mut d: web.Data) {
     // Whoever has left the page open overnight begins the next day with that one.
     if s.on_day != today {
         s.shown = .None
-        if is_ready && d.is_so(s.said) && s.said.now is .Some(now) && now.revision != s.about { s.on_day = today; s.shown = s.said.now.clone() }
+        if is_ready && is_of_today && d.is_so(s.said) && s.said.now is .Some(now) && now.revision != s.about { s.on_day = today; s.shown = s.said.now.clone() }
     } else if s.shown.is_some() && s.said.now is .Some(now) && d.is_so(s.said) && now.state is "off" | "empty" { s.shown = .None }
     if s.shown is .Some(it) { s.about = it.revision.clone() }
 }
