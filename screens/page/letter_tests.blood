@@ -329,3 +329,37 @@ test "a design comes back as it was with its name, and one step takes both back"
     p.waits(500)
     assert p.holds("Name") == "Winter" && last_save(p).contains("\"name\":\"Winter\"")
 }
+
+test "a colleague who saves while the design is changed is seen, and not written over without a word" {
+    for writes in [false, true] {
+        let p = designer()
+        p.has.insert("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")
+        p.press("None")
+        p.settles()
+        p.answers.insert("draft.open", opened_as(7, body_of().replace("On site", "Theirs")))
+        p.press("Winter")
+        if writes { p.types("Subject", "Mine") }
+        p.waits(500)
+        p.settles()
+        p.waits(500)
+        p.settles()
+        if writes { assert p.shows("Somebody has saved this since you opened it") && p.holds("Subject") == "Mine" && last_save(p).is_empty() }
+        else { p.types("Subject", "Next"); p.waits(500); assert last_save(p).contains("Theirs") && last_save(p).contains("\"revision\":7") }
+    }
+}
+
+test "a picture that is on its way is not lost to a cut of the one that stands there" {
+    let p = designer()
+    let picture = "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\"},"
+    p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",", "$picture{\"id\":\"a\",")))
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "draft" })
+    p.settles()
+    p.press("Picture: Winter")
+    assert p.shows("Cut the picture")
+    p.drops_files("[{\"key\":\"k1\",\"name\":\"summer.png\",\"size\":10}]", "Picture: Winter")
+    assert p.app.d.pictures.len() == 1 && !p.shows("Cut the picture")
+    p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 }, "{\"src\":\"${"cd".repeat(32)}\"}")
+    p.waits(500)
+    assert last_save(p).contains("cdcdcd") && p.shows("Cut the picture")
+}
