@@ -271,6 +271,7 @@ fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
     }
 }
 const IMPORT: web.Look = web.look("import", [.Grow, .Stack(.S5), .Pad(.None, .Line), .PadSide(.Bottom, .S5)])
+const IMPORT_NAME: web.Look = web.look("import-name", [.Ink(.Soft), .OneLine])
 const DROP_SHEET: web.Look = web.look("drop-sheet", [
     .Grow, .Stack(.S5), .Across(.Middle), .Centered, .Round(.Large), .Edge(.All, .Edge),
     .Dropped([.Back(.Chosen), .Edge(.All, .ActInk), .Ink(.ActInk)]), .Narrow([.Edge(.All, .None)]),
@@ -285,7 +286,7 @@ const SHEET_TOP: web.Look = web.look("sheet-top", [.Back(.Sheet), .Weight(.Firm)
 const SHEET_VALUE: web.Look = web.look("sheet-value", [.Row(.S3), .Wide(.Whole), .AtLeast(.Column), .High(.Field), .Round(.Small), .Pad(.None, .S4), .AtStart, .Is("amount", [.AtEnd, .Along(.End)]), .Hand, .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)]), .Is("bad", [.Ink(.Late), .Edge(.All, .Late)])])
 const SHEET_ROW: web.Look = web.look("sheet-row", [.Row(.S2), .High(.Field), .Keep, .OneLine])
 const SHEET_GROUP: web.Look = web.look("sheet-group", [.Back(.Well), .Weight(.Strong), .AtStart, .Pad(.S3, .S4), .Type(.Small)])
-const SHEET_WRONG: web.Look = web.look("sheet-wrong", [.Ink(.Late), .Type(.Small), .Lines, .Pad(.S2, .S3), .AtMost(.Menu)])
+const SHEET_WRONG: web.Look = web.look("sheet-wrong", [.Ink(.Late), .Type(.Small), .OneLine, .Pad(.S2, .S3), .AtMost(.Menu)])
 const SHEET_END: web.Look = web.look("sheet-end", [.Row(.S4), .Wrap, .Keep, .Edge(.Top, .Line), .PadSide(.Top, .S4)])
 fn sheet_drop() -> web.Set { .Files(importing(.File { picked: web.TYPED })) }
 fn sheet_pick(what: ImportSaid) -> web.Act { web.shuts().and(importing(what)) }
@@ -302,12 +303,12 @@ fn Import.heading_at(s: Import, mut v: web.View, row: part.SheetRow, col: u64) {
     let key = "map $col"
     let word = row.at(col)
     let selected = s.goes[col]
-    let name = if selected.is_empty() { v.tongue.says(t"Leave out") } else { selected.clone() }
+    let name = if selected.is_empty() { if word.is_empty() { v.tongue.says(t"Leave out") } else { word.clone() } } else { selected.clone() }
     let items: Vec<part.Item> = []
     for p in s.where_to {
         let label = p.label(v.tongue)
         if p.key == selected { name = label.clone() }
-        items.push(part.Item { words: t"$label", on: p.key == selected, act: sheet_pick(.MapTo { at: col, key: p.key.clone() }) })
+        items.push(part.Item { words: t"$label", more: if p.key == selected && !word.is_empty() && heading(word) != heading(label) { v.tongue.says(t"From $word") } else { "" }, on: p.key == selected, act: sheet_pick(.MapTo { at: col, key: p.key.clone() }) })
     }
     items.push(part.Item { words: t"Leave out", on: selected.is_empty(), apart: true, act: sheet_pick(.MapTo { at: col, key: "" }) })
     let amount = selected.ends_with(".amount")
@@ -315,7 +316,6 @@ fn Import.heading_at(s: Import, mut v: web.View, row: part.SheetRow, col: u64) {
         if !s.saving.whole.is_empty() { v.el("div", SHEET_FROM, []) { v => v.text(name) } }
         else { pick_heading(mut v, key, t"$name", items, !selected.is_empty(), !amount) }
     }
-    if !word.is_empty() && heading(word) != heading(name) { v.el("div", SHEET_FROM, [.IsIf("amount", amount)]) { v => v.say(t"From $word") } }
 }
 fn Import.cell(s: Import, mut v: web.View, k: scope.Kind, row: part.SheetRow, line: Planned, col: u64, name: str) {
     let field = s.goes[col]
@@ -355,6 +355,44 @@ fn Import.cell(s: Import, mut v: web.View, k: scope.Kind, row: part.SheetRow, li
         if bad { part.sign(mut v, .Warning) }
     }
 }
+/// Which sheet of the file it is, and which row of it has the headings.
+fn sheet_picks(mut v: web.View, s: Import) {
+    let sheet = s.sheets[s.which]
+    let rows = sheet.rows
+    if s.sheets.len() > 1 {
+        let name = sheet.name
+        let sheets: Vec<part.Item> = []
+        for i in 0..s.sheets.len() { let tab = s.sheets[i].name; sheets.push(part.Item { words: t"$tab", act: sheet_pick(.Sheet { which: "$i" }), on: i == s.which }) }
+        pick_heading(mut v, "sheet", t"$name", sheets)
+    }
+    if s.can_pick_head {
+        let choices: Vec<part.Item> = []
+        for i in 0..std.num.min(12, rows.len() - 1) {
+            let row = rows[i].nr
+            let sample = std.text.join(rows[i].cells, " · ")
+            choices.push(part.Item { words: t"Row $row · $sample", on: i == s.head, act: sheet_pick(.Head { row: "$i" }) })
+        }
+        let nr = rows[s.head].nr
+        pick_heading(mut v, "head", t"Headings: row $nr", choices)
+    }
+}
+const IMPORT_BAR: web.Look = web.look("import-bar", [.Grow, .Row(.S5), .LowAtLeast(.Button), .Narrow([.Wide(.Whole)])])
+/// What becomes of the rows, as pieces of one bar with their numbers. What there is none of is not there.
+fn import_bar(mut v: web.View, all: [(str, web.Words, u64)]) {
+    let (most, shares): (u64, Vec<web.Track>) = (0, [])
+    for one in all { most += one.2 }
+    if most == 0 { v.leaf("div", part.GAP, []); return }
+    for one in all { if one.2 > 0 { shares.push(.Share(std.num.max(one.2, most / 40 + 1))) } }
+    v.el("div", IMPORT_BAR, []) { v =>
+        for one in all { if one.2 > 0 { v.el("span", FIGURE_OF, [.Key(one.1.key.clone())]) { v =>
+            v.leaf("span", IMPORT_DOT, [.Attr("style", "background:var(--${one.0})")])
+            v.el("span", part.STRONG, []) { v => v.say(t"${one.2}") }
+            v.el("span", part.QUIET, []) { v => v.say(one.1) }
+        } } }
+        v.el("span", REACH_BAR, [.Aria("hidden", "true"), .Tracks(shares)]) { v => for one in all { if one.2 > 0 { v.leaf("span", REACH_PART, [.Attr("style", "background:var(--${one.0})")]) } } }
+    }
+}
+const IMPORT_DOT: web.Look = web.look("import-dot", [.Square(.Dot), .Round(.Full)])
 fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
     let title = v.tongue.word(k.words)
     let ready = s.saving.whole.is_empty()
@@ -362,10 +400,13 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
         v.el("header", part.INNER_TOP, []) { v =>
             part.button(mut v, t"Back to list", web.go(back), kind: .Bare, sign: .Left, alone: true)
             v.el("h1", part.TOP_NAME, []) { v => v.say(t"Import into $title") }
-            if !s.name.is_empty() { v.el("span", part.QUIET, []) { v => v.text(s.name) } }
+            // A file, its rows, and what was saved: how far it has come is seen and not told.
+            if !v.narrow { v.el("span", web.PLAIN, [.Key("steps")]) { v => part.steps(mut v, v.tongue.says(if s.sheets.is_empty() { t"Choose a file" } else if ready { t"Rows to import" } else { t"Rows saved" }), if s.sheets.is_empty() { 1 } else if ready { 2 } else { 3 }, 3, if s.saving.done { .Won } else { .Open }, false) } }
+            if !s.name.is_empty() { v.el("span", IMPORT_NAME, []) { v => v.text(s.name) } }
             v.leaf("div", part.GAP, [])
-            if s.sheets.is_empty() && !v.narrow { part.button(mut v, t"Download template", importing(.Template), kind: .Bare, sign: .Download) }
-            if !s.sheets.is_empty() && !s.saving.busy() { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Replace file", web.nothing(), kind: .Bare, sign: .Files) } }
+            if ready && s.which < s.sheets.len() { sheet_picks(mut v, s) }
+            if s.sheets.is_empty() && !v.narrow { part.button(mut v, t"Download template", importing(.Template), kind: .Bare, sign: .Download, alone: true) }
+            if !s.sheets.is_empty() && !s.saving.busy() { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Replace file", web.nothing(), kind: .Bare, sign: .Files, alone: true) } }
         }
         if !s.error.is_empty() {
             part.sorry(mut v, v.tongue.word(s.error))
@@ -377,7 +418,6 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
                 if !v.narrow {
                     part.sign(mut v, .Files, place: true, same: true)
                     v.el("strong", part.STRONG, []) { v => v.say(t"Drop an Excel or CSV file") }
-                    v.el("span", part.QUIET, []) { v => v.say(t"Up to 10,000 rows") }
                 }
                 v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Choose a file", web.nothing(), kind: .Main) }
             }
@@ -390,23 +430,7 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
         let restores = s.plan.any({ line => line.trashed })
         // Somebody who changes what is here would wonder whether an empty cell empties a value.
         let updates = s.plan.any({ line => line.change.is_some() && !line.existing.is_empty() })
-        if ready && (s.sheets.len() > 1 || s.can_pick_head || restores || updates) { v.el("div", SHEET_BAR, []) { v =>
-            if s.sheets.len() > 1 {
-                let name = sheet.name
-                let sheets: Vec<part.Item> = []
-                for i in 0..s.sheets.len() { let tab = s.sheets[i].name; sheets.push(part.Item { words: t"$tab", act: sheet_pick(.Sheet { which: "$i" }), on: i == s.which }) }
-                pick_heading(mut v, "sheet", t"$name", sheets)
-            }
-            if s.can_pick_head {
-                let choices: Vec<part.Item> = []
-                for i in 0..std.num.min(12, rows.len() - 1) {
-                    let row = rows[i].nr
-                    let sample = std.text.join(rows[i].cells, " · ")
-                    choices.push(part.Item { words: t"Row $row · $sample", on: i == s.head, act: sheet_pick(.Head { row: "$i" }) })
-                }
-                let nr = headings.nr
-                pick_heading(mut v, "head", t"Headings: row $nr", choices)
-            }
+        if ready && (restores || updates) { v.el("div", SHEET_BAR, []) { v =>
             if updates { v.el("span", part.QUIET, []) { v => v.say(t"Empty cells change nothing") } }
             if restores { part.button(mut v, t"Restore from trash", importing(.Restore), on: s.restore) }
         } }
@@ -466,7 +490,9 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
                                 s.cell(mut v, k, row, line, j, headings.at(j))
                                 if ready && line.revised && j == shown[0] { v.el("div", part.QUIET, []) { v => v.say(t"This row has changed.") } }
                                 let at = if !line.field.is_empty() { shown.find_index({ c => s.goes[c] == line.field }) ?? 0 } else { 0 }
-                                if !out && !line.why.is_empty() && j == shown[at] {
+                                // A choice that is not there is red, and offers those that are.
+                                let picks = ready && line.why == "Unknown choice"
+                                if !out && !picks && !line.why.is_empty() && j == shown[at] {
                                     v.el("div", SHEET_WRONG, []) { v =>
                                         let raw = row.at(j)
                                         if line.why == "Unknown choice" {
@@ -489,13 +515,13 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
             if end < all.len() { part.button(mut v, t"Next rows", importing(.Page { first: end }), sign: .Right, alone: true) }
             let bad = s.plan.fold(0u64, { total, row => total + if !row.why.is_empty() { 1 } else { 0 } })
             if !ready && (bad > 0 || s.errors) { part.button(mut v, t"Not saved", importing(.Errors), count: .Some(bad), on: s.errors, kind: .Bare) }
-            v.leaf("div", part.GAP, [])
+            if !ready { v.leaf("div", part.GAP, []) }
             let n = s.total()
             let count = n - bad
             if ready {
                 let known = s.plan.fold(0u64, { total, line => total + if line.change.is_some() && !line.existing.is_empty() { 1 } else { 0 } })
                 let add = count - known
-                if known == 1 { v.say(t"$add new, 1 updated") } else if known > 1 { v.say(t"$add new, $known updated") } else { v.say(t"$add new") }
+                import_bar(mut v, [("them", t"New", add), ("us", t"Updated", known), ("late", t"To fix", bad)])
                 let what = if count == 1 { v.tongue.word(part.one_called(k)).lower() } else { title.lower() }
                 part.button(mut v, t"Import $count $what", importing(.Save), kind: .Main, off: count == 0 || s.dirty)
             } else {

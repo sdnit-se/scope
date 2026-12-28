@@ -533,9 +533,9 @@ const SOME: web.Look = web.look("mailing-some", [.Stack(.S3), .Keep, .Pad(.S5, .
 const REASON_N: web.Look = web.look("reason-n", [.AtLeast(.Who), .AtEnd, .Weight(.Strong), .Keep])
 const LACKS: web.Look = web.look("lacks", [.Row(.S4), .Keep, .LowAtLeast(.Field), .Is("soft", [.Ink(.Soft)])])
 
-const FIGURES_OF: web.Look = web.look("mailing-figures", [.Grid(.S4), .Keep])
-const FIGURE_OF: web.Look = web.look("mailing-figure", [.Stack(.None)])
-const FIGURE_N: web.Look = web.look("mailing-figure-n", [.Type(.Large), .Weight(.Strong)])
+const FIGURES_OF: web.Look = web.look("mailing-figures", [.Row(.S5), .Keep, .LowAtLeast(.Button)])
+const FIGURE_OF: web.Look = web.look("mailing-figure", [.Row(.S2), .Keep])
+const REACH_BAR_ALONE: web.Look = web.look("reach-alone", [.Grid(.S1), .Tall(.Dot), .Keep])
 const LETTER_BESIDE: web.Look = web.look("mailing-letter", [.Wide(.Whole), .High(.Panel), .Keep, .Back(.Near), .Round(.Corner), .Lift])
 
 fn mail_came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
@@ -555,13 +555,13 @@ fn mail_came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
         // The list has not all of the figures, and none is shown that would be another one a moment later.
         // Nothing is said of what somebody got before it is known that anybody has.
         let none_yet = state is "stopped" | "unsure" && number_in(r, "gone") == 0 || is_uncounted(r) || reached_nobody(r)
-        if !(state is "scheduled" | "never") && !none_yet && s.live().is_some() { mail_figures(mut v, r) }
+        if !(state is "scheduled" | "never") && !none_yet && s.live().is_some() && ["delivered", "bounced", "complained", "left", "measured"].any({ of => number_in(r, of) > 0 }) { mail_figures(mut v, r) }
         v.el("div", web.PLAIN, [.Key("facts")]) { v =>
             part.fact(mut v, t"Subject", read_in(r, "subject"))
             let (name, address) = (read_in(r, "sender_name"), read_in(r, "sender"))
-            part.fact(mut v, t"From", if name.is_empty() { address.clone() } else { "$name\n$address" })
+            part.fact(mut v, t"From", if name.is_empty() { address.clone() } else { name.clone() })
             part.fact(mut v, t"To", list_called(r))
-            if web.moment(read_in(r, "goes_at")) is .Some(when) { let (day, clock) = v.tongue.day_and_time(when); part.fact(mut v, if state == "scheduled" { t"Goes" } else if none_yet { t"When" } else { t"Sent" }, v.tongue.says(t"$day $clock")) }
+            if state != "scheduled" && web.moment(read_in(r, "goes_at")) is .Some(when) { let (day, clock) = v.tongue.day_and_time(when); part.fact(mut v, if none_yet { t"When" } else { t"Sent" }, v.tongue.says(t"$day $clock")) }
         }
         if s.got.now is .Some(got) {
             let who = if got.name is .Some(it) { it.clone() } else { got.email.clone() }
@@ -609,15 +609,12 @@ fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
             "unsure" => { v.el("p", part.STRONG, []) { v => v.say(if read_in(r, "stopped_at").is_empty() { t"$gone of $people got it" } else { mail_ended(gone, number_in(r, "unsure")) }) } },
             // What a later server calls something else is not said to have been sent.
             _ if state != "sent" => { v.el("p", part.STRONG, []) { v => v.say(t"Status unknown") } },
-            _ => { v.el("p", part.STRONG, []) { v => v.say(if is_uncounted(r) { t"Sent. Number of recipients unknown" } else if reached_nobody(r) { t"Reached nobody" } else { t"Sent to $gone on $to" }) } },
+            _ => { v.el("p", part.STRONG, []) { v => v.say(if is_uncounted(r) { t"Sent. Number of recipients unknown" } else if reached_nobody(r) { t"Reached nobody" } else { t"Sent to $gone" }) } },
         }
         let unsure = number_in(r, "unsure")
         if unsure > 0 { v.el("div", LACKS, [.Key("unsure")]) { v => part.sign(mut v, .Warning); v.el("span", part.PROSE, []) { v => v.say(t"$unsure more may have got it. Check the mail server's reports before resending.") } } }
         let unsent = number_in(r, "unsent")
         if unsent > 0 { v.el("p", part.PROSE, []) { v => v.say(t"$unsent not sent") } }
-        if state is "stopped" | "never" && s.whole.now.is_some() && s.source.len() > 0 && (try scope.Id.parse(s.source.key(0))).ok() is .Some(mail) && v.kind("draft") is .Some(k) && k.may.contains("make") {
-            part.facts(mut v) { v => part.button(mut v, t"Make a copy", web.say(MailingsSaid.Copy { of: mail, name: v.tongue.says(t"Copy of ${read_in(r, "name")}") }), sign: .List) }
-        }
         if state is "scheduled" | "going" { part.facts(mut v) { v =>
             if s.may("mailing.stop") { part.button(mut v, if state == "going" { t"Stop the rest" } else { t"Stop it" }, web.say(MailingsSaid.Stop { mailing: id }), sign: .Close) }
             if state == "scheduled" && s.may("mailing.move") && (r.field("ours") == "true" || s.may("mailing.customers")) { v.el("div", AROUND_IT, []) { v =>
@@ -629,14 +626,24 @@ fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
 }
 
 fn mail_figures(mut v: web.View, r: web.Record) {
-    let all: Vec<(web.Words, u64)> = [(t"Delivered", number_in(r, "delivered")), (t"Bounced", number_in(r, "bounced")), (t"Spam", number_in(r, "complained")), (t"Unsubscribed", number_in(r, "left"))]
+    let (delivered, bounced, spam, left) = (number_in(r, "delivered"), number_in(r, "bounced"), number_in(r, "complained"), number_in(r, "left"))
     let measured = number_in(r, "measured")
     v.el("section", SOME, [.Key("figures")]) { v =>
-        v.el("div", FIGURES_OF, [.Tracks([.Share(1), .Share(1), .Share(1), .Share(1)])]) { v => for one in all { v.el("div", FIGURE_OF, [.Key(one.0.key.clone())]) { v =>
-            v.el("span", FIGURE_N, []) { v => v.say(t"${one.1}") }
+        // What came nowhere is seen beside what arrived, and what there was none of is not named.
+        let wrong = bounced + spam
+        let least = (delivered + wrong) / 40 + 1
+        if delivered + wrong > 0 {
+            let shares: Vec<web.Track> = [.Share(std.num.max(n, least)) for n in [delivered, wrong] if n > 0]
+            v.el("div", REACH_BAR_ALONE, [.Aria("hidden", "true"), .Tracks(shares)]) { v =>
+                if delivered > 0 { v.leaf("span", REACH_PART, [.Is("gets")]) }
+                if wrong > 0 { v.leaf("span", REACH_PART, [.Attr("style", "background:var(--late)")]) }
+            }
+        }
+        v.el("div", FIGURES_OF, []) { v => for one in [(t"Delivered", delivered), (t"Bounced", bounced), (t"Spam", spam), (t"Unsubscribed", left)] { if one.1 > 0 { v.el("span", FIGURE_OF, [.Key(one.0.key.clone())]) { v =>
+            v.el("span", part.STRONG, []) { v => v.say(t"${one.1}") }
             v.el("span", part.QUIET, []) { v => v.say(one.0) }
-        } } }
-        if measured == 0 { v.el("p", part.PROSE, []) { v => v.say(t"Opens and clicks not counted") }; return }
+        } } } }
+        if measured == 0 { return }
         v.el("p", part.PROSE, []) { v => v.say(t"Of $measured counted: ${number_in(r, "clicked")} clicked, ${number_in(r, "opened")} may have opened") }
         for one in (try std.json.decode<Vec<scope.mailings.Linked>>(r.field("links"))).ok() ?? [] { v.el("div", LACKS, [.Key(one.link.clone())]) { v =>
             v.el("span", REASON_N, []) { v => v.say(t"${one.people}") }

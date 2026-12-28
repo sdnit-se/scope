@@ -141,10 +141,12 @@ fn can_with_list(by: web.Tongue, kind: Option<scope.Kind>, r: web.Record, at: Li
     out
 }
 
-const MEMBER_OF: web.Look = web.look("member-of", [.Row(.S4), .Keep, .LowAtLeast(.Catch), .Pad(.S2, .None), .Edge(.Bottom, .Line)])
+const MEMBER_OF: web.Look = web.look("member-of", [.Row(.S4), .Keep, .LowAtLeast(.Row), .Edge(.Bottom, .Line)])
 const MEMBER_NAME: web.Look = web.look("member-name", [.Grow, .Stack(.None), .Weight(.Firm)])
-/// Below the name, so that neither is cut.
-const MEMBER_WHY: web.Look = web.look("member-why", [.Ink(.Soft), .Type(.Small), .Weight(.Plain), .PadSide(.Left, .S7)])
+/// Beside the name, and cut before that is. All of it is said to whoever rests on it, and stands in the mailing.
+const MEMBER_WHY: web.Look = web.look("member-why", [.Shrink, .OneLine, .Ink(.Soft), .Type(.Small)])
+const REACHES: web.Look = web.look("reaches", [.Row(.S4), .LowAtLeast(.Button), .Keep])
+const REACHES_KEY: web.Look = web.look("reaches-key", [.Ink(.Soft), .Wide(.Column), .Keep, .OneLine])
 
 fn on_the_list(mut v: web.View, s: Lists, at: ListsAt) {
     let r = if s.whole.at(at.open) is .Some(it) { it.to_owned() } else if s.lists.at(at.open) is .Some(it) { it.to_owned() } else { web.Record { id: at.open.clone(), raw: "{}" } }
@@ -169,7 +171,12 @@ fn on_the_list(mut v: web.View, s: Lists, at: ListsAt) {
         let (n, news, firms) = (all.people.len(), all.people.fold(0u64, { sum, one => if one.newsletter.is_none() { sum + 1 } else { sum } }), all.people.fold(0u64, { sum, one => if one.business.is_none() { sum + 1 } else { sum } }))
         v.el("section", SOME, [.Key("reach")]) { v =>
             v.el("p", part.STRONG, []) { v => v.say(t"$n [person|people]") }
-            if n > 0 { part.fact(mut v, t"Newsletter", v.tongue.says(t"$news get it, ${n - news} do not")); part.fact(mut v, t"To business contacts", v.tongue.says(t"$firms get it, ${n - firms} do not")) }
+            if n > 0 { for (words, gets) in [(t"Newsletter", news), (t"Business contacts", firms)] { v.el("div", REACHES, [.Key(words.key.clone()), .Role("group"), .Label(t"${v.tongue.says(words)}: $gets of $n")]) { v =>
+                v.el("span", REACHES_KEY, []) { v => v.say(words) }
+                v.el("span", REACH_N, []) { v => v.say(t"$gets") }
+                reach_bar(mut v, gets, [n - gets])
+                if n > gets { let left = n - gets; v.el("span", REACH_N, [.Is("out")]) { v => v.say(t"$left") } }
+            } } }
             if v.kind("draft") is .Some(k) && k.may.contains("make") && n > 0 { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Write to them", web.say(ListsSaid.WriteTo { list: id, name: name.clone() }), sign: .Mailings) } }
         }
         members(mut v, s, id, r, all)
@@ -220,9 +227,11 @@ fn members(mut v: web.View, s: Lists, list: scope.Id, r: web.Record, all: scope.
             v.el("div", MEMBER_OF, [.Key(if one.id is .Some(id) { "$id" } else { "closed $i" })]) { v =>
                 v.el("div", MEMBER_NAME, []) { v =>
                     if one.id is .Some(id) { v.el("a", web.PLAIN, [.To(part.beside_of("person", "$id"))]) { v => part.contact(mut v, name) } } else { v.text(name) }
-                    if one.newsletter is .Some(why) { v.el("span", MEMBER_WHY, []) { v => v.say(mail_why_not(why)) } }
-                    if one.business is .Some(why) && one.newsletter != one.business { v.el("span", MEMBER_WHY, []) { v => v.say(t"No business mailings: ${v.tongue.says(mail_why_not(why)).lower()}") } }
                 }
+                let whys: Vec<str> = []
+                if one.newsletter is .Some(why) { whys.push(v.tongue.says(mail_why_not(why))) }
+                if one.business is .Some(why) && one.newsletter != one.business { whys.push(v.tongue.says(t"No business mailings: ${v.tongue.says(mail_why_not(why)).lower()}")) }
+                if !whys.is_empty() { let all = std.text.join(whys, ", "); v.el("span", MEMBER_WHY, [.Attr("title", all.clone())]) { v => v.text(all) } }
                 // Only what a hand has put there can be taken away by one.
                 if may && one.id is .Some(id) && s.puts_there(id) is .Some(placed) { part.button(mut v, t"Remove $name", web.say(ListsSaid.TakeOff { placed }), kind: .Bare, sign: .Close, alone: true) }
             }

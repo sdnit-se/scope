@@ -26,6 +26,14 @@ fn case_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     } }
     if r.field("stage") == "\"hired\"" { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Share only terms and first day with HR.") } }
 }
+/// When it is looked at again: a sign until there is a day, and the day after that.
+fn next_review(mut v: web.View, k: scope.Kind, r: web.Record) {
+    let .Some(f) = part.field_of(v, "application", "review") else { return }
+    if r.raw == "{}" || is_over(r) || !f.sets || !k.may.contains("change") { return }
+    let when = web.moment(text_in(r, "review"))
+    let words = if when is .Some(at) { let (day, _) = v.tongue.clock(at); t"$day" } else { t"Next review" }
+    part.actions(mut v, "review", [part.Item { words, act: web.nothing(), sign: .Date, body: .Value { field: f, now: r.field("review"), writes: web.writes("application", r.id, "review", r.field("review"), v.tongue.says(t"Next review saved.")) } }], when.is_none())
+}
 const KEPT_FOR: web.Look = web.look("kept-for", [.Stack(.S4)])
 /// Keep it until then, because of that. The day may be left out.
 fn keeps_it(mut v: web.View, id: str) {
@@ -71,7 +79,7 @@ fn written_there(mut v: web.View, s: Open) {
             part.sign(mut v, .Lock)
             v.el("h2", web.PLAIN, []) { v => v.say(t"What they wrote") }
             let form = web.or_empty(it.form)
-            if web.moment(it.received) is .Some(when) { v.el("span", part.QUIET_LINES, []) { v => if form.is_empty() { v.say(t"On the website, $when") } else { v.say(t"On the website, $form, $when") } } }
+            if web.moment(it.received) is .Some(when) { v.el("span", part.QUIET_LINES, []) { v => if form.is_empty() { v.say(t"$when") } else { v.say(t"$form, $when") } } }
         }
         if it.said is .Object { keys, values } { for i in 0..keys.len() {
             let text = if values.get(i) is .Str { value } { value.clone() } else { std.json.encode(values.get(i)) }
@@ -80,7 +88,6 @@ fn written_there(mut v: web.View, s: Open) {
                 v.el("p", part.PROSE, []) { v => v.text(text) }
             } }
         } }
-        v.el("p", part.QUIET_LINES, []) { v => v.say(t"The website sends no files.") }
     }
 }
 
@@ -96,12 +103,15 @@ fn writes_sealed(mut v: web.View, s: Open, about: str) {
     let anew = if has_come { text.set(now.clone()).and(day.set("")).and(sent.set("")) } else { web.nothing() }
     let sends = if now.trim().is_empty() || waits { web.nothing() } else { anew.clone().and(sent.set(now.clone())).and(one(.Seal { text: now.trim(), day: on.clone() })) }
     v.el("div", WRITES, [.Key("seal $about")]) { v =>
-        v.el("p", part.QUIET_LINES, []) { v => v.say(t"Drafts aren't kept") }
-        v.leaf("textarea", part.WRITER, [.Label(t"Write a confidential note"), .Hint(t"Write a confidential note"), .Attr("rows", "2"), .Attr("autocomplete", "off"), .Value(now.clone()), .Type(anew.clone().and(text.set(web.TYPED))), .Keys("Mod+Enter", sends.clone()), .Name("seal")])
-        part.bar(mut v) { v =>
-            part.date(mut v, "sealed when", t"First written", web.day(on), anew.clone().and(day.set(web.TYPED)))
-            part.button(mut v, t"Save", sends, sign: .Lock, off: now.trim().is_empty(), waits: waits)
-        }
+        // At rest it is one line. What it was written and the press that saves it come with the first letter.
+        let begun = !now.trim().is_empty() || waits
+        v.leaf("textarea", part.WRITER, [.Label(t"Write a confidential note"), .Hint(t"Write a confidential note"), .Attr("rows", if begun { "3" } else { "1" }), .Attr("autocomplete", "off"), .Value(now.clone()), .Type(anew.clone().and(text.set(web.TYPED))), .Keys("Mod+Enter", sends.clone()), .Name("seal")])
+        if begun { part.bar(mut v) { v =>
+            part.date(mut v, "sealed when", t"First written", web.day(on), anew.clone().and(day.set(web.TYPED)), web.day(on).is_none())
+            v.el("span", part.QUIET, []) { v => v.say(t"Drafts aren't kept") }
+            v.leaf("span", part.GAP, [])
+            part.button(mut v, t"Save", sends, kind: .Main, sign: .Lock, waits: waits)
+        } }
     }
 }
 
