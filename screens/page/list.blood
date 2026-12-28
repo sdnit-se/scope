@@ -320,8 +320,23 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
         if s.rows.len() == 0 { s.order = []; s.groups = []; s.lanes = []; s.stamp = ""; s.laned = "" }
         return
     }
-    // One that somebody has saved says what is asked for, so that is waited for.
-    if s.views.state() is .Waits && !d.bars("view") && (try scope.Id.parse(at.view)).ok().is_some() { return }
+    // Ask for the saved list and its rows together. Only the confirmed list may put rows on the page.
+    // If it changed meanwhile, the question it gives next replaces the one from the menu.
+    if s.views.state() is .Waits && !d.bars("view") && (try scope.Id.parse(at.view)).ok().is_some() {
+        if kind.is_none() || !at.open.is_empty() || lay.elsewhere.is_some() { return }
+        let .Some(menu) = part.lists_at_side(d) else { return }
+        for one in d.remembers<Saved>(menu) { if "${one.id}" == at.view && kept_in<Asks>(one.ask) is .Some(what) && what.kind == lay.kind {
+            let ahead = List { views: web.Asked.one(one.clone()) }
+            ahead.finds_closed(at, lay, d.kinds)
+            if ahead.tab(at, lay).key == at.view { ahead.asks_for(asked, at, lay, kind, mut d) }
+            break
+        } }
+        return
+    }
+    s.asks_for(asked, at, lay, kind, mut d)
+}
+
+fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<scope.Kind>, mut d: web.Data) {
     let tab = s.tab(at, lay)
     if lay.kind_of(tab) != lay.kind { return }
     let label = if kind is .Some(k) { k.label.clone() } else { "name" }
