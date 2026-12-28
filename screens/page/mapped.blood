@@ -203,7 +203,7 @@ fn as_exported(f: scope.Field, before: str, cell: str, currency: str) -> bool {
     if f.holds is .Number && before != "null" { return csv_number(before, cell.contains(",")) == cell }
     exported_cell(f, before) == cell
 }
-fn name_changes(full: str, previous: Option<web.Record>, places: Vec<Mapped>, row: part.SheetRow, mut puts: Vec<(str, std.json.Value)>) {
+fn name_changes(full: str, previous: Option<web.Record>, places: Vec<Mapped>, row: scope.preview.SheetRow, mut puts: Vec<(str, std.json.Value)>) {
     let (given, family) = if previous is .Some(one) { (text_in(one, "given"), text_in(one, "family")) } else { ("", "") }
     let (first, last) = if !given.is_empty() && (full == given || full.starts_with("$given ")) {
         (given.clone(), full[given.len()..].trim().clone())
@@ -217,7 +217,7 @@ fn name_changes(full: str, previous: Option<web.Record>, places: Vec<Mapped>, ro
         if !value.is_empty() { puts.push(scope.to(key, value)) }
     }
 }
-fn plan_row(k: scope.Kind, i: u64, row: part.SheetRow, places: Vec<Mapped>, beside: Vec<u64>, found: Map<str, MatchRow>, mut seen: Map<str, u64>, restore: bool, mut d: web.Data) -> Planned {
+fn plan_row(k: scope.Kind, i: u64, row: scope.preview.SheetRow, places: Vec<Mapped>, beside: Vec<u64>, found: Map<str, MatchRow>, mut seen: Map<str, u64>, restore: bool, mut d: web.Data) -> Planned {
     let line = Planned { row: i }
     let previous: Option<web.Record> = .None
     let ids: Vec<str> = []
@@ -301,6 +301,7 @@ fn plan_row(k: scope.Kind, i: u64, row: part.SheetRow, places: Vec<Mapped>, besi
         if previous.is_none() { line.why = "Nothing to save." }
         return line
     }
+    if previous.is_none() && part.ordinary_deal(k, d) && !puts.any({ pair => pair.0 == "sort" }) { puts.push(scope.to("sort", "other")) }
     // Keep exactly what is sent. Neither a retry nor recovery parses and rewrites the values of a row.
     let id = if previous.is_some() { scope.Id.parse(line.existing) ?? return line } else { d.fresh() }
     let change = if previous.is_some() { scope.Change.to(k.name, id, puts) } else { scope.Change.make(k.name, id, puts) }

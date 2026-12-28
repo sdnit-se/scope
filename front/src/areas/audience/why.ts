@@ -3,13 +3,22 @@ import { plural, t } from '@lingui/core/macro';
 import { word } from '~/areas/word';
 
 /** Why somebody on a list gets no mailing, in the words of whoever looks. */
-export const whyNot = (why: string) =>
+export const whyNot = (
+  why: string,
+  company?: string | null,
+  shared?: string | null,
+) =>
   ({
     no_address: t`Has no mail address`,
     bad_address: t`Has an address that mail cannot go to`,
     twice: t`The same address is on the list already`,
     stopped: t`Mail to the address has bounced, or somebody complained`,
     blocked: t`A colleague has stopped mailings to them`,
+    company: shared
+      ? t`Another record with this address has mailings blocked at ${shared}`
+      : company
+        ? t`Mailings blocked at ${company}`
+        : t`Mailings blocked at their company`,
     no_consent: t`Has not said yes to newsletters`,
     said_no: t`Has said no to mailings`,
     private: t`Is a private address`,

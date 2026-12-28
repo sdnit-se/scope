@@ -141,3 +141,55 @@ test "addresses are read out of what people paste, and a name becomes a permanen
     assert std.text.join(all, " ") == "per@a.example eva@a.example"
     assert part.slug(" Säljare, norr 2! ") == "saljare_norr_2"
 }
+
+test "what somebody who has left still lets others in by stands on them, and is ended there" {
+    let p = staff_at("/colleagues/$KIM")
+    let pass = staff_kind("pass", "Ways in", "name", [field("name", "Name", "text"), field("used_at", "Used", "time")])
+    p.answers.insert("kinds", (p.answers.lookup("kinds") ?? "").replace("{\"kinds\":[", "{\"kinds\":[$pass,"))
+    p.happens(web.Happened { what: "said", text: "bye" })
+    p.settles()
+    p.becomes("pass", "[{\"id\":\"$ROLE\",\"name\":\"Website\",\"member\":null,\"role\":\"seller\",\"used_at\":null,\"ends_at\":null,\"made_by\":{\"id\":\"$KIM\",\"name\":\"Kim Ek\"}}]")
+    p.becomes("invitation", "[{\"id\":\"$LINE\",\"email\":\"new@aspvik.example\",\"role\":\"seller\",\"ends_at\":\"2030-01-01T00:00:00.000000Z\"}]")
+    p.becomes("member", "[${staff_member(KIM, "Kim").replace("\"left_at\":null", "\"left_at\":\"2026-12-20T10:00:00.000000Z\"")}]")
+    assert p.shows("Kim has left") && p.shows("Website") && p.shows("Invitations from Kim") && p.shows("new@aspvik.example")
+    assert p.sent.any({ one => one.contains("\"kind\":\"invitation\"") && one.contains("\"field\":\"made_by\"") && one.contains(KIM) })
+    p.press("End the key")
+    p.press("End it for good")
+    assert last_of(p).contains("\"do\":\"key.end\"") && last_of(p).contains(ROLE)
+    p.settles()
+    p.press("Withdraw")
+    assert last_of(p).contains(LINE)
+}
+
+fn as_role(role: str) -> str { "{\"member\":\"$ALMA\",\"via\":null,\"roles\":[\"$role\"],\"zone\":\"UTC\"}" }
+test "a recovery code belongs to the colleague that it was made for, and is shown when the server has it" {
+    let phones = "[${staff_member(KIM, "Kim").replace("\"left_at\":null", "\"left_at\":null,\"second\":true")},${staff_member(IDA, "Ida").replace("\"left_at\":null", "\"left_at\":null,\"second\":true")}]"
+    let p = staff_at("/colleagues/$KIM")
+    p.answers.insert("me", as_role("admin"))
+    p.answers.insert("second.recover", "{\"sorry\":null}")
+    p.becomes("member", phones)
+    p.happens(web.Happened { what: "said", text: "bye" })
+    p.settles()
+    p.types("Six digits from your own app", "123456")
+    p.press("Make a code")
+    assert !p.shows("Read this to")
+    p.settles()
+    assert p.shows("Read this to Kim")
+    // The next one has none yet, and a wrong code of one's own makes none.
+    p.happens(web.Happened { what: "go", text: "/colleagues/$IDA" })
+    p.settles()
+    p.answers.insert("second.recover", "{\"sorry\":\"That code is wrong, or has been used.\"}")
+    p.types("Six digits from your own app", "000000")
+    p.press("Make a code")
+    assert !p.shows("Read this to")
+    p.settles()
+    assert !p.shows("Read this to") && p.shows("That code is wrong")
+    p.happens(web.Happened { what: "go", text: "/colleagues/$KIM" })
+    p.settles()
+    assert !p.shows("That code is wrong") && !p.shows("Read this to")
+    // Whoever may not do that is not offered it, also when they may change colleagues.
+    p.answers.insert("me", as_role("seller"))
+    p.happens(web.Happened { what: "said", text: "bye" })
+    p.settles()
+    assert !p.shows("Lost the phone?")
+}
