@@ -96,8 +96,9 @@ fn left_texts(mut v: web.View) {
 fn fields_of(k: prose.Kept) -> Vec<web.Pair> { [web.Pair { name: "body", value: if k.body.is_empty() { "null" } else { std.json.encode(k.body) } }, web.Pair { name: "blocks", value: if k.blocks.is_empty() { "null" } else { std.json.encode(k.blocks) } }] }
 
 /// The text, and the row of tools under it, for whoever holds the text themselves: `let own = v.part<prose.Writing, prose.Did>("text", false, ..)`, and `h` is `web.Own { now: true, slot: own.slot }`.
-/// Only what `w` may hold has a tool. One that saves itself `says` how far it is, and `unsaved` counts what is not saved. `puts` is what a page of its own lets one put in, with `prose.Did.Puts`.
-pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None, foot: Foot = .None) {
+/// Only what `w` may hold has a tool. One that saves itself `says` how far it is, and `unsaved` counts what is not saved. `puts` is what a page of its own lets one put in, with `prose.Did.Puts`. `steps` is of a page
+/// that takes back what is written here together with all else on it, so that there is one order in which things were done.
+pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None, foot: Foot = .None, steps: Option<Steps> = .None) {
     let rests = foot is .Rests(_)
     let name = if more.name.is_empty() { "writer" } else { more.name.clone() }
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
@@ -113,7 +114,7 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
         v.el("div", TEXT, [
             .IsIf("rests", rests), if foot is .Rests(opens) { .Enter(opens.clone()) } else { .None }, if foot is .Rests(opens) { .Press(opens.clone()) } else { .None },
             .Name(name.clone()), .Role("textbox"), .Aria("multiline", "true"), .Label(label.clone()), .Attr("spellcheck", "true"), .Writes(h.hears()), if says.is_some() { .Rest(h.tell(prose.Did.Rests)) } else { .None }, if unsaved > 0 { .Attr("data-unsaved", "$unsaved") } else { .None }, .Marked(w.places()), if w.copied() is .Some(it) { .Copies { text: it.0, own: it.1 } } else { .None }, if more.first { .Last } else { .None },
-            .Keys("Mod+Enter", sends.clone()), .Keys("Mod+z", h.tell(prose.Did.Undo)), .Keys("Mod+Shift+z Mod+y", h.tell(prose.Did.Redo)),
+            .Keys("Mod+Enter", sends.clone()), .Keys("Mod+z", if steps is .Some(it) { it.back.clone() } else { h.tell(prose.Did.Undo) }), .Keys("Mod+Shift+z Mod+y", if steps is .Some(it) { it.on.clone() } else { h.tell(prose.Did.Redo) }),
             .Keys("Mod+b", marks(h, "bold")), .Keys("Mod+i", marks(h, "italic")), .Keys("Mod+u", marks(h, "underline")), .Keys("Mod+e", marks(h, "code")), .Keys("Mod+Shift+x", marks(h, "strike")),
             .Keys("Mod+Alt+0", turns(h, "paragraph")), .Keys("Mod+Alt+1", turns(h, "heading 1")), .Keys("Mod+Alt+2", turns(h, "heading 2")), .Keys("Mod+Alt+3", turns(h, "heading 3")),
             .Keys("Mod+Alt+4", turns(h, "heading 4")), .Keys("Mod+Alt+5", turns(h, "heading 5")), .Keys("Mod+Alt+6", turns(h, "heading 6")),
@@ -207,9 +208,9 @@ fn link(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, on: bool
                 sign(mut v, .Link)
                 v.leaf("input", INNER, [.Label(t"Link address"), .Hint(t"boats.example"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if leads.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off"), .Attr("inputmode", "url"), .Attr("spellcheck", "false")])
             }
-            bar(mut v) { v =>
-                if now.is_empty() { v.el("span", web.PLAIN, []) { _v => } } else { button(mut v, t"Remove link", web.shuts().and(h.tell(prose.Did.Link(""))).and(web.focus(name)), kind: .Bare) }
+            buttons(mut v) { v =>
                 button(mut v, t"Save", done, kind: .Main, off: leads.is_empty())
+                if !now.is_empty() { button(mut v, t"Remove link", web.shuts().and(h.tell(prose.Did.Link(""))).and(web.focus(name)), kind: .Bare) }
             }
         } } }
     }
@@ -218,9 +219,9 @@ fn link(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, on: bool
 /// Whom and what a text can name.
 const NAMED_KINDS: [str; 6] = ["person", "company", "deal", "opening", "task", "note"]
 @derive(std.Json)
-struct Colleagues_ { rows: Vec<Colleague_> = [] }
+struct Colleagues { rows: Vec<Colleague> = [] }
 @derive(std.Json)
-struct Colleague_ { id: scope.Id, name: Option<str> = .None }
+struct Colleague { id: scope.Id, name: Option<str> = .None }
 /// What is found for what somebody looks for in the middle of their text: colleagues and records after `@`, and what the line can be after `/`. The second is `true` while more is on its way.
 fn sought(mut v: web.View, h: web.Own<bool>, w: prose.Writing, lines: Vec<Item>, back: web.Act) -> (Vec<Item>, bool) {
     let .Some(it) = w.seeks() else { return ([], false) }
@@ -230,7 +231,7 @@ fn sought(mut v: web.View, h: web.Own<bool>, w: prose.Writing, lines: Vec<Item>,
         return (out, false)
     }
     // Colleagues are few and all here, and mostly it is one of them that is meant.
-    let (waits_1, all) = v.looks<scope.Find, Colleagues_>("find", scope.Find { kind: "member", fields: .Some(["name"]), order: .Some(["name"]), limit: .Some(200), fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }) })
+    let (waits_1, all) = v.looks<scope.Find, Colleagues>("find", scope.Find { kind: "member", fields: .Some(["name"]), order: .Some(["name"]), limit: .Some(200), fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }) })
     waits_ = waits_1 && all.is_none()
     if all is .Some(those) { for one in those.rows { if out.len() < 5 && sorts_as(web.or_empty(one.name)).contains(words) { out.push(named_item(h, back, web.Link { id: one.id, name: one.name.clone(), kind: .Some("member") }, "")) } } }
     if !words.is_empty() {
