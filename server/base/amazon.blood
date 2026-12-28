@@ -7,11 +7,13 @@ pub struct AmazonKey { pub id: str, pub secret: str, pub stamp: str }
 
 /// The question with a signature over all of it. Its address is `https://PLACE.ZONE.amazonaws.com/…` without anything
 /// after a `?`. `service` is what Amazon calls it when it signs, such as `sqs`.
-pub fn signed(move ask: Ask, service: str, key: AmazonKey) -> Ask fails { Refusal } {
+pub fn signed(move ask: Ask, service: str, key: AmazonKey) -> Ask needs { Vault } fails { Refusal } {
     let zone = amazon.zone_of(ask.url) ?? ""
     let head = [(one.name.clone(), one.value.clone()) for one in ask.head]
     let by = amazon.Key { id: key.id.clone(), secret: key.secret.clone(), stamp: key.stamp.clone() }
-    let lines = amazon.signed(http.method_name(ask.method), ask.url, head, ask.body, zone, service, by) ?? []
+    let lines = amazon.signed(
+        http.method_name(ask.method), ask.url, head, ask.body, zone, service, by, { text => Vault.hash(text) }, { word, text => Vault.hmac(.Sha256, word, text) },
+    ) ?? []
     if zone.is_empty() || lines.is_empty() || !ask.url.starts_with("https:") { fail Refusal.new(.Invalid, "${ask.url} is no address of Amazon's.") }
     Ask { head: [Header { name: one.0.clone(), value: one.1.clone() } for one in lines], ..ask }
 }
@@ -76,7 +78,7 @@ priv fn RawLetter.whole(move w: RawLetter) -> Vec<u8> {
 
 /// Hands a letter to Amazon. Gives what was said when it was taken, which is `250 Ok` and the id that Amazon gave it.
 pub fn hand_letter(server: str, password: str, stamp: str, move letter: RawLetter) -> str
-    needs { Outside } fails { Refusal }
+    needs { Outside, Vault } fails { Refusal }
 {
     let got = asked_of_amazon(server, password, stamp, "outbound-emails", RawLetter.whole(move letter))?
     if !got.good() { fail refused_letter(got) }
@@ -88,7 +90,7 @@ priv const SAID_ELSE: str = "Amazon said something else than whether it took the
 
 /// Asks Amazon's door for letters something, signed with the key that stands in the address of it.
 priv fn asked_of_amazon(server: str, password: str, stamp: str, what: str, move body: Vec<u8>) -> Got
-    needs { Outside } fails { Refusal }
+    needs { Outside, Vault } fails { Refusal }
 {
     let how = "Letters leave through Amazon: https://KEY@email.eu-north-1.amazonaws.com."
     let door = letters_door(server) ?? fail Refusal.new(.Unset, how)
@@ -110,7 +112,7 @@ priv struct AllHanded { bulk_email_entry_results: Vec<Handed> }
 /// Hands over many letters at once, as `SendBulkEmail` takes them, and gives what was said of each in their order.
 /// Nothing for a key that may only send one at a time.
 pub fn hand_many(server: str, password: str, stamp: str, move body: Vec<u8>) -> Option<Vec<Handed>>
-    needs { Outside } fails { Refusal }
+    needs { Outside, Vault } fails { Refusal }
 {
     let got = asked_of_amazon(server, password, stamp, "outbound-bulk-emails", move body)?
     if got.status == 403 && kind_of_no(got) == "AccessDeniedException" { return .None }

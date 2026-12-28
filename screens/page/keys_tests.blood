@@ -17,6 +17,8 @@ test "program keys have their own name, distinct from keyboard keys" {
     assert p.shows("API keys")
 }
 
+fn hash_of(text: str) -> str { std.enc.hex_str(std.crypto.sha256(text)) }
+
 test "a key is thrown in the browser, only what it comes to is sent, and it is shown once it is there" {
     let p = doors_at("/keys/new")
     p.types("Key name", "Website")
@@ -25,11 +27,11 @@ test "a key is thrown in the browser, only what it comes to is sent, and it is s
     p.press("Create key")
     let sent = std.text.join(p.sent, "")
     let secret = "x".repeat(43)
-    assert sent.contains("\"do\":\"key.make\"") && sent.contains("\"hash\":\"${part.hash_of("scope_$secret")}\"") && sent.contains("\"role\":\"recruiter\"") && !sent.contains(secret)
+    assert sent.contains("\"do\":\"key.make\"") && sent.contains("\"hash\":\"${hash_of("scope_$secret")}\"") && sent.contains("\"role\":\"recruiter\"") && !sent.contains(secret)
     // Until the server has it nothing is shown, or somebody would copy one that opens nothing.
     p.settles()
     assert !p.shows("scope_$secret")
-    p.becomes("pass", "[{\"id\":\"${part.key_id(secret)}\",\"name\":\"Website\",\"role\":\"recruiter\",\"ends_at\":null,\"used_at\":null}]")
+    p.becomes("pass", "[{\"id\":\"${part.key_id(hash_of("scope_$secret"))}\",\"name\":\"Website\",\"role\":\"recruiter\",\"ends_at\":null,\"used_at\":null}]")
     assert p.shows("scope_$secret")
     // The browser can refuse, and a key is shown just once. So it is marked, and it says how to take it.
     p.copies = 409
@@ -42,8 +44,21 @@ test "a key is thrown in the browser, only what it comes to is sent, and it is s
 
 test "what a key comes to is what the server works out too" {
     // From `printf scope_abc | sha256sum`.
-    assert part.hash_of("scope_abc") == "8fc3bd4e7743adc7460601e08d288a9b86816966155e7308062794d7b18309cd"
-    assert (try scope.Id.parse(part.key_id("abc"))).is_ok()
+    let hash = "8fc3bd4e7743adc7460601e08d288a9b86816966155e7308062794d7b18309cd"
+    assert hash_of(part.key_of("abc")) == hash && part.key_id(hash) == "8fc3bd4e-7743-4dc7-a606-01e08d288a9b"
+    assert part.key_id("").is_empty()
+}
+
+test "a browser without a library for it says so, sends nothing, and the key can be asked for again" {
+    let p = doors_at("/keys/new")
+    p.types("Key name", "Website")
+    p.digests = 409
+    p.press("Create key")
+    assert p.shows("This cannot be made in this browser. Open Scope at an address that begins with https.")
+    assert !p.sent.any({ one => one.contains("key.make") }) && !p.has_attr("aria-disabled", "true")
+    p.digests = 200
+    p.press("Create key")
+    assert p.sent.filter({ one => one.contains("key.make") }).len() == 1
 }
 
 test "a mailbox gets an address that nobody guesses, at the company's own domain" {

@@ -12,7 +12,7 @@ fn lists_trial(address: str, view: str = "null", follows: str = "", waits: bool 
 
 test "a list says who is on it, how many are reached and why the others are not, and lets a hand add and take off" {
     let p = lists_trial("/lists/$K")
-    assert in_order(p, ["Mailings", "Lists 1", "Customers", "Picked by hand", "3 people", "Newsletter", "1 get it, 2 do not", "To business contacts", "2 get it, 1 do not", "Nora Nykund", "Olle Myr", "No consent to newsletters", "Somebody closed to you", "Closed to you"])
+    assert in_order(p, ["Mailings", "Lists 1", "Customers", "3", "Picked by hand", "Newsletter", "1", "2", "Business", "2", "1", "Nora Nykund", "Olle Myr", "Somebody closed to you", "Closed to you"]) && !p.shows("No consent to newsletters")
     let all = lists_trial("/lists")
     assert in_order(all, ["Follows", "Changed", "Customers", "3", "20 Dec"])
     // Only what a hand put there is taken off by one.
@@ -118,12 +118,13 @@ test "each reason is said that somebody is left out for, and one is taken off a 
     let p = lists_trial("/lists/$K")
     p.answers.insert("audience", "{\"name\":\"Customers\",\"people\":[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"business\":\"private\"},{\"id\":\"$B\",\"name\":\"Olle Myr\",\"newsletter\":\"blocked\",\"business\":\"blocked\"}],\"rests\":[\"listed\"]}")
     p.becomes("listed", "[{\"id\":\"$C\",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"}}]")
-    assert in_order(p, ["Nora Nykund", "No business mailings: private address", "Olle Myr", "Stopped by a colleague"]) && p.reads().split("No business mailings").len() == 2
+    // Whoever is reached by one of the two has no reason beside them: the bars say how many, and the mailing who.
+    assert in_order(p, ["Newsletter", "1", "1", "Business", "0", "2", "Nora Nykund", "Olle Myr", "Stopped by a colleague"]) && !p.shows("Private address")
     let full = lists_trial("/lists/$K", "null", "", true)
     // The server says no to the whole question, as it does for more than 2,000.
     full.closed.push("audience")
     full.settles()
-    assert full.shows("It is gone, or closed to you.") && !full.shows("get it")
+    assert full.shows("It is gone, or closed to you.") && !full.shows("Business")
     full.press("Remove Nora Nykund")
     assert full.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"$C\"") && one.contains("\"trash\":true") })
     // Those who were picked before the list went by a view are not said to be on it.
