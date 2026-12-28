@@ -233,11 +233,14 @@ pub fn Gmail.has_done<I: std.Json, T: std.Json>(g: Gmail, method: http.Method, p
 
 priv fn Gmail.lets_in(g: Gmail) -> scope.Header { scope.Header { name: "authorization", value: "Bearer ${g.token}" } }
 
-/// A 403 says either that it goes too fast or that there is no access, and only the reason in it tells which.
+/// A 403 says that there is no access, that so much is not done in a while or a day, or that Gmail is off in the Google
+/// project. Only the reason in it tells which, and only the first has anything to do with this person.
 priv fn Gmail.refused(g: Gmail, status: u16, body: str) -> scope.Refusal {
+    let why = body.lower()
     match status {
         401 => ran_out(g.account),
-        403 if !body.lower().contains("ratelimitexceeded") => ran_out(g.account),
+        403 if why.contains("accessnotconfigured") => scope.Refusal.new(.Unset, "Gmail is turned off in the company's Google project."),
+        403 if !why.contains("limitexceeded") && !why.contains("quotaexceeded") => ran_out(g.account),
         404 => scope.Refusal.new(.Unknown, "That is not in Gmail any more."),
         400 | 409 | 413 => scope.Refusal.new(.Invalid, "Gmail does not take that."),
         _ => busy("Gmail has too much to do right now. Try again in a moment."),
