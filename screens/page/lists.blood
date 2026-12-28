@@ -141,10 +141,10 @@ fn can_with_list(by: web.Tongue, kind: Option<scope.Kind>, r: web.Record, at: Li
     out
 }
 
-const MEMBER_OF: web.Look = web.look("member-of", [.Row(.S4), .Keep, .LowAtLeast(.Row), .Edge(.Bottom, .Line)])
+const MEMBER_OF: web.Look = web.look("member-of", [.Row(.S4), .Keep, .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Edge(.Bottom, .Line)])
 const MEMBER_NAME: web.Look = web.look("member-name", [.Grow, .Stack(.None), .Weight(.Firm)])
-/// Beside the name, and cut before that is. All of it is said to whoever rests on it, and stands in the mailing.
-const MEMBER_WHY: web.Look = web.look("member-why", [.Shrink, .OneLine, .Ink(.Soft), .Type(.Small)])
+/// Why somebody is reached by neither kind of mailing. Who lacks one of them is seen in the mailing itself.
+const MEMBER_WHY: web.Look = web.look("member-why", [.Keep, .AtMost(.Column), .OneLine, .Ink(.Soft), .Type(.Small)])
 const REACHES: web.Look = web.look("reaches", [.Row(.S4), .LowAtLeast(.Button), .Keep])
 const REACHES_KEY: web.Look = web.look("reaches-key", [.Ink(.Soft), .Wide(.Column), .Keep, .OneLine])
 
@@ -161,7 +161,7 @@ fn on_the_list(mut v: web.View, s: Lists, at: ListsAt) {
         if r.raw == "{}" { part.stands(mut v, s.whole.state(), s.whole.len(), t"Gone, or closed to you"); return }
         let id = scope.Id.parse(r.id) catch { std.Malformed { .. } => return }
         v.el("div", web.PLAIN, [.Key("facts")]) { v => part.told(mut v, "list", "description", r) }
-        list_comes_from(mut v, s, id, r)
+        list_comes_from(mut v, s, id, r, if s.people.now is .Some(all) { .Some(all.people.len()) } else { .None })
         let .Some(all) = s.people.now else {
             part.empty(mut v, if s.people.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.people.sorry.clone() } })
             // Also of one with too many for a mailing somebody can be taken off, or it would never be smaller. Where a view decides, those who were picked before are not on it.
@@ -170,8 +170,7 @@ fn on_the_list(mut v: web.View, s: Lists, at: ListsAt) {
         }
         let (n, news, firms) = (all.people.len(), all.people.fold(0u64, { sum, one => if one.newsletter.is_none() { sum + 1 } else { sum } }), all.people.fold(0u64, { sum, one => if one.business.is_none() { sum + 1 } else { sum } }))
         v.el("section", SOME, [.Key("reach")]) { v =>
-            v.el("p", part.STRONG, []) { v => v.say(t"$n [person|people]") }
-            if n > 0 { for (words, gets) in [(t"Newsletter", news), (t"Business contacts", firms)] { v.el("div", REACHES, [.Key(words.key.clone()), .Role("group"), .Label(t"${v.tongue.says(words)}: $gets of $n")]) { v =>
+            if n > 0 { for (words, gets) in [(t"Newsletter", news), (t"Business", firms)] { v.el("div", REACHES, [.Key(words.key.clone()), .Role("group"), .Label(t"${v.tongue.says(words)}: $gets of $n")]) { v =>
                 v.el("span", REACHES_KEY, []) { v => v.say(words) }
                 v.el("span", REACH_N, []) { v => v.say(t"$gets") }
                 reach_bar(mut v, gets, [n - gets])
@@ -184,12 +183,13 @@ fn on_the_list(mut v: web.View, s: Lists, at: ListsAt) {
 }
 
 /// Picked by hand, or whoever one of the views of people shows.
-fn list_comes_from(mut v: web.View, s: Lists, list: scope.Id, r: web.Record) {
+fn list_comes_from(mut v: web.View, s: Lists, list: scope.Id, r: web.Record, many: Option<u64>) {
     let (now, closed) = (link_in(r, "view"), s.is_closed(list))
     let was: Option<scope.Id> = if now is .Some(to) { .Some(to.id) } else { .None }
     let words = if now is .Some(to) { t"From ${web.or_empty(to.name)}" } else if closed { t"A view closed to you" } else { t"Picked by hand" }
     v.el("div", LACKS, [.Key("from")]) { v =>
-        v.el("span", ENVELOPE_KEY, []) { v => v.say(t"People") }
+        v.el("span", REACHES_KEY, []) { v => v.say(t"People") }
+        if many is .Some(n) { v.el("span", REACH_N, []) { v => v.say(t"$n") } }
         if !(part.field_of(v, "list", "view") is .Some(f) && f.sets && v.kind("list") is .Some(k) && k.may.contains("change")) { v.say(words); return }
         let lines: Vec<part.Item> = []
         if part.is_open(v, "from", words) {
@@ -213,7 +213,7 @@ fn members(mut v: web.View, s: Lists, list: scope.Id, r: web.Record, all: scope.
     v.el("section", SOME, [.Key("members"), .Label(t"People")]) { v =>
         v.el("div", LACKS, []) { v =>
             if all.people.is_empty() { v.leaf("div", part.GAP, []) } else { v.el("div", MEMBER_NAME, []) { v => part.field(mut v, t"Search the list", s.words, web.say(ListsSaid.Among { words: web.TYPED }), sign: .Find) } }
-            if may { part.actions(mut v, "add", [part.Item { words: t"Add somebody", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { links: .Some("person"), needed: true, ..scope.Field.plain("person", "Person", .Link) }, now: "null", writes: web.does(part.Do.Enlist { ids: [web.TYPED], list: "$list", name: "" }) } }], v.narrow)
+            if may { part.actions(mut v, "add", [part.Item { words: t"Add somebody", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { links: .Some("person"), needed: true, ..scope.Field.plain("person", "Person", .Link) }, now: "null", writes: web.does(part.Do.Enlist { ids: [web.TYPED], list: "$list", name: "" }) } }], true)
                 part.actions(mut v, "from", [part.Item { words: t"Add from another list", act: web.nothing(), sign: .List, body: .Value { field: scope.Field { links: .Some("list"), needed: true, ..scope.Field.plain("list", "List", .Link) }, now: "null", writes: web.say(ListsSaid.AddFrom { list, from: web.TYPED }) } }], true) }
         }
         let (words, n, more): (Vec<str>, u64, u64) = ([one.clone() for one in part.sorts_as(s.words).split(" ") if !one.is_empty()], 0, 0)
@@ -228,10 +228,7 @@ fn members(mut v: web.View, s: Lists, list: scope.Id, r: web.Record, all: scope.
                 v.el("div", MEMBER_NAME, []) { v =>
                     if one.id is .Some(id) { v.el("a", web.PLAIN, [.To(part.beside_of("person", "$id"))]) { v => part.contact(mut v, name) } } else { v.text(name) }
                 }
-                let whys: Vec<str> = []
-                if one.newsletter is .Some(why) { whys.push(v.tongue.says(mail_why_not(why))) }
-                if one.business is .Some(why) && one.newsletter != one.business { whys.push(v.tongue.says(t"No business mailings: ${v.tongue.says(mail_why_not(why)).lower()}")) }
-                if !whys.is_empty() { let all = std.text.join(whys, ", "); v.el("span", MEMBER_WHY, [.Attr("title", all.clone())]) { v => v.text(all) } }
+                if one.newsletter.is_some() && one.business is .Some(why) { let words = v.tongue.says(mail_why_not(why)); v.el("span", MEMBER_WHY, [.Attr("title", words.clone())]) { v => v.text(words) } }
                 // Only what a hand has put there can be taken away by one.
                 if may && one.id is .Some(id) && s.puts_there(id) is .Some(placed) { part.button(mut v, t"Remove $name", web.say(ListsSaid.TakeOff { placed }), kind: .Bare, sign: .Close, alone: true) }
             }

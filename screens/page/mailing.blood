@@ -12,7 +12,7 @@ const ENVELOPES: web.Look = web.look("envelopes", [.Stack(.None), .Keep, .Pad(.N
 const MAIL_PAPER: web.Look = web.look("mailing-paper", [.Grow, .Scrolls, .Stack(.S3), .Pad(.S6, .S5), .Back(.Well), .Narrow([.Keep])])
 /// A press anywhere on the letter opens it where it is written.
 const MAIL_OPENS: web.Look = web.look("mailing-opens", [.Over(.All), .Hover([.Ring(.ActInk)])])
-const ENVELOPE: web.Look = web.look("envelope", [.Row(.S4), .Keep, .LowAtLeast(.Row), .Is("wraps", [.Narrow([.Wrap])])])
+const ENVELOPE: web.Look = web.look("envelope", [.Row(.S4), .Keep, .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Is("wraps", [.Narrow([.Wrap])])])
 const MAIL_CHOICE: web.Look = web.look("mail-choice", [.Shrink, .Row(.S2)])
 const ENVELOPE_KEY: web.Look = web.look("envelope-key", [.Ink(.Soft), .Keep, .AtLeast(.Bar)])
 const MAIL_KINDS: web.Look = web.look("mail-kinds", [.Row(.S2), .Keep])
@@ -83,7 +83,6 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
         let ready = !passed && !nothing_said && !address.is_empty() && s.may("mailing.write") && look is .Some(it) && it.ground == .Some(ground.clone()) && it.stops.is_empty() && it.refused.is_none() && gets > 0
         let short: Vec<web.Words> = if look is .Some(it) { mail_lacking(it, list.is_some(), ground, gets) } else { [] }
         if nothing_said && look is .Some(it) && !it.stops.contains("no_subject") && !it.stops.contains("empty_subject") { short.push(t"The subject is empty for some recipients.") }
-        if !s.may("mailing.write") { short.push(t"Your role can't send mailings.") }
         if sender.is_none() && !senders.is_empty() { short.push(t"You can't send from ${s.from}. Choose another sender.") }
         if passed { short.push(t"The chosen time has passed.") }
         let (writes, may_write) = ("/designer/${r.id}", v.kind("draft") is .Some(k) && k.may.contains("change"))
@@ -165,7 +164,7 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
                 mail_line(mut v, t"From", false) { v =>
                     // One that is chosen and gone is never another one without a word.
                     if !senders.is_empty() { v.el("div", MAIL_CHOICE, []) { v =>
-                        let words = if sender is .Some(one) { if one.name.is_empty() { t"${one.address}" } else { t"${one.name}, ${one.address}" } } else { t"Choose sender" }
+                        let words = if sender is .Some(one) { if v.narrow && !one.name.is_empty() { t"${one.name}" } else if one.name.is_empty() { t"${one.address}" } else { t"${one.name}, ${one.address}" } } else { t"Choose sender" }
                         if senders.len() == 1 && sender.is_some() { part.named(mut v, v.tongue.says(words)) } else { part.actions(mut v, "from", [part.Item { words, act: web.nothing(), sign: .Mail, body: .Lines, lines: [part.Item { words: t"${it.name}", more: it.address.clone(), act: web.shuts().and(web.say(MailingsSaid.From { address: it.address.clone() })), on: it.address == address, marks: .One } for it in senders] }]) }
                     } } else if look.is_some() { v.say(mail_stop_words("no_sender")) }
                     if look is .Some(it) && it.first is .Some(first) { v.leaf("div", part.GAP, []); mail_reader(mut v, s, it, first) }
@@ -197,7 +196,7 @@ fn mail_reader(mut v: web.View, s: Mailings, it: scope.mailings.Look, first: sco
     let all = if it.only_tests.is_some() { [] } else { mail_gets(it) }
     let now = if s.reader < all.len() { s.reader } else { 0 }
     let name: str = if now == 0 { if first.name is .Some(one) { one.clone() } else { first.email.clone() } } else { web.or_empty(if it.people[all[now]].name.is_some() { it.people[all[now]].name.clone() } else { it.people[all[now]].email.clone() }) }
-    part.contact(mut v, name)
+    part.contact(mut v, name, named: !v.narrow)
     if all.len() > 1 {
         part.button(mut v, t"The one before", web.say(MailingsSaid.Reads { by: (now + all.len() - 1) % all.len() }), kind: .Bare, sign: .Left, alone: true)
         part.button(mut v, t"The next one", web.say(MailingsSaid.Reads { by: (now + 1) % all.len() }), kind: .Bare, sign: .Right, alone: true)
@@ -296,7 +295,7 @@ struct HowMany { count: u64 = 0 }
 
 /// The two kinds of mailing with how many each would reach, so that the choice is seen before it is made.
 fn mail_grounds(mut v: web.View, r: web.Record, look: scope.mailings.Look, now: str) {
-    v.el("div", MAIL_KINDS, [.Role("radiogroup"), .Label(t"Kind of mailing")]) { v => for (ground, words) in [("newsletter", t"Newsletter"), ("business", t"Business contacts")] {
+    v.el("div", MAIL_KINDS, [.Role("radiogroup"), .Label(t"Kind of mailing")]) { v => for (ground, words) in [("newsletter", t"Newsletter"), ("business", t"Business")] {
         let on = ground == now
         v.el("button", MAIL_KIND, [.Key(ground.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "$on"), .IsIf("on", on), .Press(if on { web.nothing() } else { web.writes("draft", r.id, "ground", r.field("ground"), "Saved.").with(ground) })]) { v =>
             v.say(words)

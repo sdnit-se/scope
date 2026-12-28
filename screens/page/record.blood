@@ -258,7 +258,7 @@ struct This { application: scope.Id }
 
 const ALONE: web.Look = web.look("alone", [.Grow, .Stack(.None), .Back(.Sheet), .Dropped([.Ring(.ActInk), .Back(.Chosen)])])
 const COLUMNS: web.Look = web.look("columns", [.Grow, .Row(.None), .Across(.Stretch)])
-const MIDDLE: web.Look = web.look("middle", [.Grow, .Scrolls, .Holds, .Stack(.S5), .Across(.Middle), .Pad(.S2, .S6), .Is("pale", [.Faded])])
+const MIDDLE: web.Look = web.look("middle", [.Grow, .Scrolls, .Holds, .Stack(.S5), .Across(.Middle), .Pad(.S2, .S6), .Is("pale", [.Faded]), .Is("under", [.Across(.Start)])])
 const READS: web.Look = web.look("reads", [.Stack(.S5), .Keep, .Wide(.Whole), .AtMost(.Reading), .PadSide(.Bottom, .S7)])
 /// Twelve months that a finger can hit need all of this.
 const ASIDE: web.Look = web.look("aside", [.Wide(.Waits), .Keep, .Scrolls, .Stack(.None), .Edge(.Left, .Line), .Pad(.S2, .S6)])
@@ -314,7 +314,7 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
             if nowhere { part.gone(mut v, w.shuts); return }
             opened_last(mut v, w, name, trashed)
             head(mut v, w, k, r, name, does, trashed)
-            if !has_two(v, w) { v.el("div", MIDDLE, [.Key("one")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }; if s.arranging.on { arrange_bar(mut v, s, k, true, true) }; return }
+            if !has_two(v, w) { v.el("div", MIDDLE, [.Key("one"), .IsIf("under", w.kind == "application")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }; if s.arranging.on { arrange_bar(mut v, s, k, true, true) }; return }
             v.el("div", COLUMNS, []) { v =>
                 v.el("div", MIDDLE, [.Key("said"), .IsIf("pale", s.arranging.on), if s.arranging.on { .Attr("inert", "") } else { .None }]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }
                 v.el("aside", ASIDE, [.Label(t"Related")]) { v => belongs(mut v, s, w, k, r) }
@@ -352,6 +352,8 @@ fn takes_files(v: web.View, k: scope.Kind, trashed: bool) -> web.Set { if !trash
 /// By itself it has what belongs to it at its side, where both have room for whole lines.
 /// Of an application there is too little besides what has happened, and that stands behind a tab.
 fn has_two(v: web.View, w: Way) -> bool { w.alone && w.kind != "application" && v.wide >= 820 }
+/// A file on it and how one calls them stand over the page where there is room beside the name.
+fn signs_above(v: web.View, w: Way) -> bool { has_two(v, w) || w.alone && v.wide >= 820 }
 /// How wide the lines are at least, which the side, the paddings and the menu leave.
 fn room_in(mut v: web.View, w: Way) -> i64 { if !w.alone || v.narrow { part.panel_wide(mut v) } else { part.list_wide(mut v, false) - (if has_two(v, w) { 380 } else { 40i64 }) * v.tongue.likes.scale() / 100 } }
 
@@ -428,7 +430,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
                 part.button(mut v, t"Previous", goes_to(w.before), kind: .Bare, sign: .Up, alone: true, off: w.before.is_empty())
                 part.button(mut v, t"Next", goes_to(w.after), kind: .Bare, sign: .Down, alone: true, off: w.after.is_empty())
             }
-            if has_two(v, w) { does_with(mut v, w, k, trashed) }
+            if signs_above(v, w) { does_with(mut v, w, k, trashed) }
             if k.name == "application" && !trashed { next_review(mut v, k, r) }
             star(mut v, w, k, r, name, does)
             let more = [it.clone() for it in behind(does) if it.key != "F"]
@@ -457,7 +459,7 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does:
                 // What it leads to is opened from here, and changed among the details.
                 if leads_on(f) && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(to) { v.el("a", web.PLAIN, [.To(part.address_of(web.or_empty(f.links), "${to.id}"))]) { v => part.shows(mut v, f, r.field(name)) } } else { part.value(mut v, k.name, f, r, place: .Among) }
             } } }
-                if !has_two(v, w) { v.el("div", CALLS, [.Key("calls")]) { v => does_with(mut v, w, k, trashed) } }
+                if !signs_above(v, w) { v.el("div", CALLS, [.Key("calls")]) { v => does_with(mut v, w, k, trashed) } }
                 // The address that they gave, and why nobody was chosen by it.
                 if k.name == "application" && r.field("person") == "null" && part.unknown(text_in(r, "name")) is .Some(it) { v.el("div", UNDER, [.Key("unknown")]) { v =>
                     v.el("a", part.QUIET, [.To("mailto:${it.email}")]) { v => v.text(it.email) }

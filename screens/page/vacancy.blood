@@ -24,7 +24,9 @@ fn Open.move_applicant(s: Open, id: scope.Id, was: str, drop: str, mut d: web.Da
     d.change([web.set("application", id, [web.put("stage", to.zone).from(value_of(was))])], t"Saved.")
 }
 
-const BY_STAGE: web.Look = web.look("by-stage", [.Stack(.None), .Keep])
+/// The stages under each other, and those that nobody stands at beside each other between them.
+const BY_STAGE: web.Look = web.look("by-stage", [.Row(.S5), .Wrap, .Keep])
+const ONE_STAGE: web.Look = web.look("one-stage", [.Stack(.None), .Keep, .Wide(.Whole), .Is("empty", [.Wide(.Fit)])])
 const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Row), .Keep, .Is("empty", [.Ink(.Faint), .Type(.Small), .LowAtLeast(.Button)])])
 const APPLICANT_ROW: web.Look = web.look("applicant-row", [.Row(.S2), .LowAtLeast(.Row), .Edge(.Bottom, .Line), .Hover([.Back(.Point)]), .Within([.Back(.Point)])])
 const APPLICANT: web.Look = web.look("applicant", [.Grow, .Row(.S4), .LowAtLeast(.Row)])
@@ -69,10 +71,10 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
             let accepts = moves && stages.any({ c => c.value == key && c.retired != .Some(true) })
             if rows.is_empty() && !accepts { continue }
             let label = if stage is .Some(f) && !key.is_empty() { part.said(v.tongue, f, std.json.encode(key)) } else { v.tongue.says(t"Without a stage") }
-            v.el("section", BY_STAGE, [.Key("stage $key"), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
+            v.el("section", ONE_STAGE, [.Key("stage $key"), .IsIf("empty", rows.is_empty()), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
                 v.el("div", STAGE_HEAD, [.IsIf("empty", rows.is_empty())]) { v =>
-                    v.el("h3", web.PLAIN, []) { v => v.text(label) }
-                    v.el("span", part.FAINT, []) { v => v.say(t"${rows.len()}") }
+                    v.el("h3", web.PLAIN, []) { v => if stage is .Some(f) && !key.is_empty() && !rows.is_empty() { part.shows(mut v, f, std.json.encode(key)) } else { v.text(label) } }
+                    if !rows.is_empty() { v.el("span", part.FAINT, []) { v => v.say(t"${rows.len()}") } }
                 }
                 for i in rows {
                     let r = side.rows.row(i)
