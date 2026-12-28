@@ -66,6 +66,23 @@ fn much(more: str = "?full=yes&view=all") -> web.Trial {
 }
 fn nothing_told() -> str { "{\"entries\":[],\"more\":null,\"rests\":[]}" }
 
+test "whoever may set tasks and write no notes has a new task there, and the words of an open note are a text" {
+    let p = much()
+    for k in mut p.app.v.kinds { if k.name == "note" { k.may = ["see"] } }
+    p.goes("/customers/$A?full=yes")
+    p.goes("/customers/$B?full=yes&view=all")
+    p.settles()
+    assert p.holds("Write a note") == "there is no Write a note" && p.has_attr("aria-label", "New task")
+    // It is within reach also while somebody writes.
+    let q = much()
+    q.comes_to("Write a note")
+    assert q.shows("Save") && q.has_attr("aria-label", "New task")
+    q.unfolds("Went through the ring")
+    assert q.app.drawn.nodes.any({ one => one.tag == "p" && one.text.contains("Went through the ring") })
+    q.press("Show less")
+    assert !q.shows("The harbor is not connected")
+}
+
 test "a customer by itself says who it is, what is next, what has been said and what belongs to it" {
     let p = much()
     assert in_order(p, ["Stenvik Energi", "Send the price", "Sun 20 Dec", "Went through the ring", "People 1", "Nora Nykund", "Network manager", "Current customer"]) && !p.shows("The harbor is not connected") && p.sent.any({ one => one.contains("\"kind\":\"month\"") && one.contains("\"by\":\"month\"") })
