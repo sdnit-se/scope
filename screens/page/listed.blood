@@ -170,7 +170,7 @@ fn columns_drawn(names: Vec<str>, lay: Lay, k: scope.Kind) -> Vec<part.Column> {
 
 /// What a row is to the things that can be done with it. It opens where one writes, whatever part of another was open. When it is thrown away while it is open, that closes.
 fn on(s: List, at: ListAt, lay: Lay, r: web.Record) -> part.On {
-    part.On { r: r.clone(), opens: to_another(lay, at, r.id, ""), writes: if at.open == r.id { to_another(lay, at, r.id, at.full) } else { "" }, leaves: if at.open == r.id { closed(lay, at) } else { "" }, picks: web.say(ListSaid.Pick { id: r.id.clone() }), picked: s.picked.contains(r.id), makes: s.makes.clone() }
+    part.On { r: r.clone(), opens: to_another(lay, at, r.id, ""), writes: if at.open == r.id { to_another(lay, at, r.id, at.full) } else { "" }, leaves: if at.open == r.id { closed(lay, at) } else { "" }, picks: web.say(ListSaid.Pick { id: r.id.clone() }), picked: s.picked.contains(r.id), makes: s.makes.clone(), trashed: !at.trashed.is_empty() }
 }
 
 /// All of it: the lists beside each other, what it is filtered by, the rows, and what is open. `cell` draws the columns that the page has added.
@@ -239,9 +239,10 @@ fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
     }
     let first: Option<web.Record> = if s.rows.at(at.open) is .Some(it) { .Some(it.to_owned()) } else { .None }
     // One that is open may stand in another list than this.
-    let whole: Option<web.Record> = if s.one.whole.at(at.open) is .Some(it) { .Some(it.to_owned()) } else { first.clone() }
-    let does = if whole is .Some(r) { part.can(k, on(s, at, lay, r)) } else { [] }
-    if s.one.whole.at(at.open).is_some() { does.push(list_csv(mut v, lay, s.tab(at, lay), own_columns(k), "one")) }
+    // Whether it lies in the trash is asked of the record and not of the list: once it is taken back it is one like any other, and is never offered to be erased.
+    let (whole, trashed): (Option<web.Record>, bool) = if s.one.whole.at(at.open) is .Some(it) { (.Some(it.to_owned()), false) } else if s.one.gone.at(at.open) is .Some(it) { (.Some(it.to_owned()), true) } else { (first.clone(), !at.trashed.is_empty()) }
+    let does = if whole is .Some(r) { part.can(k, part.On { trashed, ..on(s, at, lay, r) }) } else { [] }
+    if s.one.whole.at(at.open).is_some() && at.trashed.is_empty() { does.push(list_csv(mut v, lay, s.tab(at, lay), own_columns(k), "one")) }
     w.calls = [it.clone() for it in does if it.sign == .Call]
     s.one.draws(w, first, [it.clone() for it in does if it.key != "Enter" && it.key != "X" && it.key != "N"], mut v)
 }
@@ -340,17 +341,19 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             all = []
             for one in others { all.push(one.clone()); if all.len() == 1 { all.push(mine_.clone()) } }
         }
+        // From the trash the others are a press away, and it stands among them for as long as one is there.
+        if !at.trashed.is_empty() { all.push(part.Tab { words: tab.words.clone(), to: lay.to(at), on: true, count: .Some(s.order.len()) }) }
         v.el("h1", HIDDEN, []) { v => v.text(v.tongue.word(k.words)) }
         let new = new_said(v, lay, k)
-        let makes: Option<part.Item> = if lay.makes is .Some(one) { .Some(one.clone()) } else if lay.own { .None } else { part.new_one(k, new, s.newly(at, lay, k, "", v.me.member, v.tongue)) }
+        let makes: Option<part.Item> = if !at.trashed.is_empty() { .None } else if lay.makes is .Some(one) { .Some(one.clone()) } else if lay.own { .None } else { part.new_one(k, new, s.newly(at, lay, k, "", v.me.member, v.tongue)) }
         // What somebody has made of a list can be kept: in the list itself when it is theirs to change, and as another one that is theirs.
-        let other = !lay.own && differs(at, tab, lay, k)
+        let other = !lay.own && at.trashed.is_empty() && differs(at, tab, lay, k)
         // How somebody has put the columns in order stays in their browser. In a list of their own it is a part of it, and in one that everybody sees they may make it one.
         let names = columns_of(at, tab, lay, .Some(k.clone()))
         let own = v.part<part.Columns, part.Shift>("${lay.kind}-${tab.key}.columns", true, part.Columns {})
         let order = part.in_order_of(names, own.now.order)
         let moved = tab.saved && order != names
-        other = other || !lay.own && moved && s.is_own(tab.key)
+        other = other || !lay.own && at.trashed.is_empty() && moved && s.is_own(tab.key)
         // What is saved for everybody leaves alone how somebody has the columns for themselves.
         let kept = if s.is_own(tab.key) { order.clone() } else { names.clone() }
         let saves = other && s.saved_one(tab.key) is .Some(one) && may_change(v.kind("view"), one)
@@ -383,14 +386,14 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         // Those among the settings are short, and want none of it.
         // It stands there from the first drawing, so that nothing moves when the rows come.
         let files: Vec<part.Item> = []
-        if !lay.own {
+        if !lay.own && at.trashed.is_empty() {
             if k.may.contains("make") || k.may.contains("change") { files.push(part.Item { words: t"Import a spreadsheet", sign: .Files, act: import_to(lay, at) }) }
             if (k.name is "person" | "company") && part.may_merge(k) { files.push(part.Item { words: t"Find doubles", sign: .Beside, act: web.go("/doubles/${k.name}") }) }
             files.push(list_csv(mut v, lay, tab, columns, "all"))
         }
         if lay.own { } else if room.has_shapes {
             part.actions(mut v, "list", shapes, true)
-            part.menu(mut v, "files", t"Files", files, .Files)
+            if !files.is_empty() { part.menu(mut v, "files", t"Files", files, .Files) }
         } else {
             // Where these have no room they stand behind one sign, and the filter beside it. On a phone all that a list can be is there.
             v.sheet = true
@@ -651,15 +654,15 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
     v.el("div", part.PICKED, [.Role("toolbar"), .Label(t"Picked")]) { v =>
         v.el("span", part.STRONG, [.Aria("live", "polite")]) { v => v.say(t"$n picked") }
         let items: Vec<part.Item> = []
-        if k.may.contains("change") { for f in k.fields { if f.sets && (f.name == "owner" || f.holds is .Choice | .Date) && items.len() < 3 {
+        if at.trashed.is_empty() && k.may.contains("change") { for f in k.fields { if f.sets && (f.name == "owner" || f.holds is .Choice | .Date) && items.len() < 3 {
             items.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.nothing(), sign: if f.name == "owner" { .Assign } else if f.holds is .Date { .Date } else { .None }, body: .Value { field: f.clone(), now: "null", writes: web.say(ListSaid.Put { field: f.name.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) } })
         } } }
         // All that are picked go, and what is open with them when it is one of those.
-        let all = part.On { r: web.Record { id: s.picked[0].clone(), raw: "{}" }, ids: s.picked.clone(), rows: [s.row(i).to_owned() for i in 0..s.order.len() if s.picked.contains(s.row(i).id)], opens: "", leaves: if s.picked.contains(at.open) { closed(lay, at) } else { "" } }
+        let all = part.On { r: web.Record { id: s.picked[0].clone(), raw: "{}" }, ids: s.picked.clone(), rows: [s.row(i).to_owned() for i in 0..s.order.len() if s.picked.contains(s.row(i).id)], opens: "", leaves: if s.picked.contains(at.open) { closed(lay, at) } else { "" }, trashed: !at.trashed.is_empty() }
         let tab = s.tab(at, lay)
-        items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked"))
+        if at.trashed.is_empty() { items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked")) }
         if n >= 2 && part.can_one("merge", k, all) is .Some(it) { items.push(it) }
-        for name in ["turn_down", "erase", "trash"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
+        for name in ["turn_down", "erase", "trash", "restore", "erase_trashed"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
         part.actions(mut v, "picked", items)
         part.button(mut v, t"Let go", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)
     }
