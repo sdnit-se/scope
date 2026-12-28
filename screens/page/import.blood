@@ -387,7 +387,9 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
         let n = rows.len() - s.head - 1
         let headings = rows[s.head]
         let restores = s.plan.any({ line => line.trashed })
-        if ready && (s.sheets.len() > 1 || s.can_pick_head || restores) { v.el("div", SHEET_BAR, []) { v =>
+        // Somebody who changes what is here would wonder whether an empty cell empties a value.
+        let updates = s.plan.any({ line => line.change.is_some() && !line.existing.is_empty() })
+        if ready && (s.sheets.len() > 1 || s.can_pick_head || restores || updates) { v.el("div", SHEET_BAR, []) { v =>
             if s.sheets.len() > 1 {
                 let name = sheet.name
                 let sheets: Vec<part.Item> = []
@@ -404,6 +406,7 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
                 let nr = headings.nr
                 pick_heading(mut v, "head", t"Headings: row $nr", choices)
             }
+            if updates { v.el("span", part.QUIET, []) { v => v.say(t"Empty cells change nothing") } }
             if restores { part.button(mut v, t"Restore from trash", importing(.Restore), on: s.restore) }
         } }
         if n > 10_000 { part.empty(mut v, t"Too many rows. The limit is 10,000."); return }
