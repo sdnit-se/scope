@@ -20,7 +20,7 @@ const IS_NEW: web.Look = web.look("today-new", [.Round(.Full), .Is("new", [.Back
 const TOPIC: web.Look = web.look("today-topic", [.Grid(.S4)])
 const TOPIC_NAME: web.Look = web.look("today-name", [.OneLine, .Is("new", [.Weight(.Strong)])])
 const SUBJECT: web.Look = web.look("today-subject", [.Row(.S4), .Shrink, .Is("new", [.Weight(.Strong)]), .Is("unsent", [.Ink(.Late)])])
-const AT_STAGE: web.Look = web.look("today-stage", [.Keep])
+const KIND_SIGN: web.Look = web.look("today-sign", [.Row(.None), .Centered])
 const TODAY_LABEL: web.Look = web.look("today-label", [.Row(.S4), .Grow])
 const TODAY_DATE: web.Look = web.look("today-date", [.AtEnd, .Ink(.Soft), .Type(.Small), .OneLine, .Is("late", [.Ink(.Late)])])
 pub const TODAY_HEAD: web.Look = web.look("today-heading", [.Type(.Large), .Lines, .Shrink])
@@ -61,7 +61,8 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
     else if i.kind == "submission" || i.title.is_empty() { v.tongue.word(i.state) } else { i.title.clone() }
     let (new, late) = (!i.read && i.kind != "contact", i.late || i.kind == "thread" && i.state == "needs_reply" && i.until.is_none() && has_waited(v.tongue, i.at))
     let (is_new, is_late) = (if new { ", ${v.tongue.says(t"Unread")}" } else { "" }, if late { ", ${v.tongue.says(t"late")}" } else { "" })
-    let tracks: Vec<web.Track> = [.Px(8), .Px(24), .Share(1)]
+    let at_stage: Option<scope.Field> = if i.kind == "deal" { field_of(v, "deal", "stage") } else { .None }
+    let tracks: Vec<web.Track> = if signs || at_stage.is_some() { [.Px(8), .Px(24), .Px(24), .Share(1)] } else { [.Px(8), .Px(24), .Share(1)] }
     if faces { tracks.push(.Px(24)) }
     tracks.push(.Px(60))
     v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen), .Tracks(tracks), .Attr("title", name.clone()),
@@ -70,12 +71,12 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
         v.leaf("span", IS_NEW, [.IsIf("new", new), .Attr("style", "width:8px;height:8px")])
         if i.kind == "deal" || i.kind == "task" && i.person.is_none() { logo(mut v, name, face_of(i)) }
         else { contact(mut v, name, named: false) }
+        if signs || at_stage.is_some() { v.el("span", KIND_SIGN, []) { v => if at_stage is .Some(f) { shows(mut v, f, std.json.encode(i.facts.split(" ")[0]), true) } else { sign(mut v, icon) } } }
         // A title that has the name in it says both, and beside a deal the logo stands for the company.
         let both = i.kind == "deal" || subject.lower().contains((name.strip_suffix(" AB") ?? name).lower())
         v.el("span", TOPIC, [.Tracks(if both { [.Share(1)] } else { [.Share(2), .Share(3)] })]) { v =>
             if !both { v.el("span", TOPIC_NAME, [.IsIf("new", new)]) { v => v.text(name) } }
             v.el("span", SUBJECT, [.IsIf("new", new && both), .IsIf("unsent", i.kind == "reply")]) { v =>
-                if i.kind == "deal" && field_of(v, "deal", "stage") is .Some(f) { v.el("span", AT_STAGE, []) { v => shows(mut v, f, std.json.encode(i.facts.split(" ")[0]), true) } } else if signs { sign(mut v, icon) }
                 named(mut v, subject)
             }
         }
