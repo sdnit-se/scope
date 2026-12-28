@@ -44,7 +44,7 @@ fn joined_by(k: scope.Kind, reads: Vec<str>, kinds: Vec<scope.Kind>) -> Option<(
 }
 fn side_words(k: scope.Kind, side: Side) -> web.Words { let _ = k; web.Words { key: side.words.clone() } }
 
-const SECTION: web.Look = web.look("section", [.Stack(.S2), .Keep, .Pad(.S5, .None), .Edge(.Bottom, .Line)])
+const SECTION: web.Look = web.look("section", [.Stack(.S2), .Keep, .Pad(.S5, .None), .Edge(.Bottom, .Line), .Final([.Edge(.Bottom, .None)])])
 const SECTION_TOP: web.Look = web.look("section-top", [.Row(.S4), .High(.Field), .Keep])
 const PILLS: web.Look = web.look("pills", [.Row(.S4), .Wrap])
 
@@ -113,7 +113,7 @@ fn listed(mut v: web.View, w: Way, k: scope.Kind, side: Side) {
             part.actions(mut v, "add ${side.name}", joins_here(v, side), true)
         }
         for i in 0..(if open.now || w.side == side.name { n } else { std.num.min(n, AT_FIRST) }) { belonging(mut v, w, side, side.rows.row(i)) }
-        if n > AT_FIRST && w.side != side.name { let more = n - AT_FIRST; v.el("div", web.PLAIN, []) { v => part.button(mut v, if open.now { t"Less" } else { t"$more more" }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down }) } }
+        if n > AT_FIRST && w.side != side.name { let more = n - AT_FIRST; part.unfold(mut v, t"$more more", t"Less", open) }
     }
 }
 
@@ -153,7 +153,7 @@ fn take_off(mut v: web.View, side: Side, k: scope.Kind, r: web.Record, name: str
     let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(to), sign: .Beside }]
     if k.name == "application" && part.can_one("stage", k, part.On { r: r.clone(), opens: to.clone() }) is .Some(change) { items.push(change) }
     if k.fields.any({ f => f.name == side.field && f.sets && !f.needed }) && (try scope.Id.parse(r.id)).ok() is .Some(id) {
-        items.push(part.Item { words: t"Take off here", act: one(.Part { kind: side.kind.clone(), field: side.field.clone(), id }), sign: .Close, apart: true })
+        items.push(part.Item { words: t"Remove from here", act: one(.Part { kind: side.kind.clone(), field: side.field.clone(), id }), sign: .Close, apart: true })
     }
     if items.len() > 1 { part.menu(mut v, "side ${side.name} ${r.id}", t"More for $name", items) }
 }
@@ -167,7 +167,7 @@ fn joined(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
             if kind is "person" | "company" | "member" { part.face(mut v, kind, to) }
             v.el("span", NAME_OF, []) { v => if name.is_empty() { v.say(t"Without a name") } else { v.text(name) } }
         }
-        if k.may.contains("trash") && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.button(mut v, t"Take $name off here", one(.Unlink { kind: side.kind.clone(), id }), kind: .Bare, sign: .Close, alone: true) }
+        if k.may.contains("trash") && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.button(mut v, t"Remove $name from here", one(.Unlink { kind: side.kind.clone(), id }), kind: .Bare, sign: .Close, alone: true) }
     }
 }
 const NAME_OF: web.Look = web.look("name-of", [.Weight(.Firm), .OneLine])
@@ -231,6 +231,6 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
             for name in shown { part.told(mut v, k.name, name, r, false, "", writes) }
         }
         for f in fields { if (!first.contains(f.name) || r.field(f.name) == "null" && !f.sets) { if all.now && (f.sets || r.field(f.name) != "null") && !first.contains(f.name) { part.told(mut v, k.name, f.name, r, false, "", writes) } else if f.sets || r.field(f.name) != "null" { hidden += 1 } } }
-        if hidden > 0 || all.now { v.el("div", web.PLAIN, []) { v => part.button(mut v, if all.now { t"Less" } else { t"All fields" }, all.set(!all.now), kind: .Bare, sign: if all.now { .Up } else { .Down }) } }
+        if hidden > 0 || all.now { part.unfold(mut v, t"All fields", t"Less", all) }
     }
 }

@@ -73,18 +73,21 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
         v.el("span", WHAT, []) { v => v.say(t"Sending ${one.name}") }
     } } }
     let all = lines_told(s, w.id)
-    if all.is_empty() && files_of(s).is_empty() {
-        if !s.told.sorry.is_empty() { part.empty(mut v, web.Words { key: s.told.sorry.clone() }) } else if s.told.now.is_none() { part.empty(mut v, t"Fetching ...") } else { part.empty(mut v, t"Nothing has been written here yet.") }
-        return
-    }
+    let person_mail = k.name == "person" && s.whole.at(w.id) is .Some(r) && can_read_mail(v, r)
     let tabs: Vec<part.Tab> = [part.Tab { words: t"All", to: w.tells.replace(web.encoded(web.TYPED), ""), on: w.told.is_empty() }]
     for it in PARTS_OF_IT {
         // Those that lie on a note are files of it too.
         let n = if it.0 == "files" { files_of(s).len() } else { all.fold(0u64, { n, line => if line.part == it.0 { n + 1 } else { n } }) }
-        if n > 0 || w.told == it.0 { tabs.push(part.Tab { words: web.Words { key: it.1.clone() }, to: w.tells.replace(web.encoded(web.TYPED), it.0), count: .Some(n), on: w.told == it.0 }) }
+        if n > 0 || w.told == it.0 || person_mail && it.0 == "mail" { tabs.push(part.Tab { words: web.Words { key: it.1.clone() }, to: w.tells.replace(web.encoded(web.TYPED), it.0), count: if n == 0 { .None } else { .Some(n) }, on: w.told == it.0 }) }
     }
     // One sort of thing alone has nothing to be told from.
-    if tabs.len() > 2 { part.tabs(mut v, t"Show", tabs, true, room_in(v, w)) }
+    if tabs.len() > 2 || person_mail { part.tabs(mut v, t"Show", tabs, true, room_in(v, w)) }
+    if person_mail && w.told == "mail" && s.whole.at(w.id) is .Some(r) { address_outcome(mut v, r) }
+    if all.is_empty() && files_of(s).is_empty() {
+        if person_mail && w.told == "mail" && s.told.sorry.is_empty() { return }
+        if !s.told.sorry.is_empty() { part.empty(mut v, web.Words { key: s.told.sorry.clone() }) } else if s.told.now.is_none() { part.empty(mut v, t"Fetching ...") } else { part.empty(mut v, t"Nothing has been written here yet.") }
+        return
+    }
     if w.told == "files" { cards(mut v, files_of(s)); return }
     // What is to be done stands above, and is told of here only to whoever asks.
     let shown = [line.clone() for line in all if if w.told.is_empty() { line.part != "tasks" } else { line.part == w.told }]
@@ -196,7 +199,9 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
                 }
                 if web.moment(line.at) is .Some(when) { if !mail && part.field_of(v, "note", "happened") is .Some(f) { v.el("div", BY_IT, [.Key("when")]) { v => part.value(mut v, "note", scope.Field { needed: true, ..f }, has, place: .Among, instead: .Some(t"$when"), from: line.at.clone()) } } else { v.el("time", part.QUIET, []) { v => v.say(t"$when") } } }
                 let called = if read.title.is_empty() { v.tongue.says(t"Note") } else { read.title.clone() }
-                part.menu(mut v, "note ${n.id}", t"More for $called", [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }, part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }])
+                let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }]
+                if part.may(v, "note trash") { items.push(part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }) }
+                part.menu(mut v, "note ${n.id}", t"More for $called", items)
             }
             if mail {
                 let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
@@ -211,7 +216,7 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
             if !read.from.is_empty() || !read.to.is_empty() { v.el("p", WHO_TO, []) { v => if read.to.is_empty() { v.say(t"From ${read.from}") } else if read.from.is_empty() { v.say(t"To ${read.to}") } else if !read.copy.is_empty() { v.say(t"${read.from} to ${read.to}, copy to ${read.copy}") } else { v.say(t"${read.from} to ${read.to}") } } }
             part.written_text(mut v, read.lines)
             if !read.files.is_empty() { v.el("p", part.QUIET, []) { v => if read.box.contains("@") { v.say(t"Came with ${read.files}, which is still in ${read.box}") } else { v.say(t"Came with ${read.files}, which was not kept") } } }
-            if first.is_cut { v.el("div", web.PLAIN, []) { v => part.button(mut v, if whole.now { t"Less" } else { t"All of it" }, whole.set(!whole.now), kind: .Bare, sign: if whole.now { .Up } else { .Down }) } }
+            if first.is_cut { part.unfold(mut v, t"All of it", t"Less", whole) }
             if mail { v.el("div", web.PLAIN, []) { v => reply_to_note(mut v, w, n) } }
             cards(mut v, [s.enclosed.row(i).to_owned() for i in 0..s.enclosed.len() if s.enclosed.row(i).on is .Some(on) && on.id == n.id])
         }
@@ -290,9 +295,9 @@ fn quiet(mut v: web.View, s: Open, w: Way, k: scope.Kind, e: scope.activity.Entr
                 if n > 1 { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(t"This was done to $n records at once, and all of them go back.") } }
                 v.el("div", PILLS, []) { v =>
                     if n > 1 {
-                        part.button(mut v, t"Take back all $n", one(.TakeBack { calls: e.calls.clone(), sure: true }), sign: .Reply)
+                        part.button(mut v, t"Take back all $n", one(.TakeBack { calls: e.calls.clone(), sure: true }), sign: .Undo)
                         part.button(mut v, t"Let it be", one(.TakeBack { calls: [], sure: false }), kind: .Bare)
-                    } else { part.button(mut v, t"Take this back", one(.TakeBack { calls: e.calls.clone(), sure: false }), sign: .Reply, waits: s.back == e.calls) }
+                    } else { part.button(mut v, t"Take this back", one(.TakeBack { calls: e.calls.clone(), sure: false }), sign: .Undo, waits: s.back == e.calls) }
                 }
             }
         } }
@@ -302,7 +307,7 @@ fn sign_for(e: scope.activity.Entry) -> part.Sign {
     if e.did is .Trashed { return .Trash }
     if e.did is .Clicked { return .Link }
     if e.logged == .Some(true) { return .Time }
-    match e.kind { "task" => .Tasks, "file" => .Attach, "message" => .Mail, "reply" => .Reply, "note" => .Note, "person" => .People, "company" => .Customers, "deal" => .Deals, "application" => .Recruitment, "assignment" => .Consultants, _ => .Time }
+    match e.kind { "file" => .Attach, "reply" => .Reply, kind => part.sign_of(kind) }
 }
 /// Who did what to what, in a sentence. Who is left out where nobody is known.
 fn sentence(v: web.View, k: scope.Kind, e: scope.activity.Entry, record: str) -> web.Words {
