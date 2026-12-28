@@ -12,7 +12,7 @@ fn lists_trial(address: str, view: str = "null", follows: str = "", waits: bool 
 
 test "a list says who is on it, how many are reached and why the others are not, and lets a hand add and take off" {
     let p = lists_trial("/lists/$K")
-    assert in_order(p, ["Mailings", "Lists 1", "Customers", "Picked by hand", "3 people are on the list", "A newsletter reaches 1 of them now and leaves out 2. A mailing to business contacts reaches 2 and leaves out 1.", "Nora Nykund", "Olle Myr", "Has not said yes to newsletters", "Somebody whom you may not see", "Closed to you"])
+    assert in_order(p, ["Mailings", "Lists 1", "Customers", "Picked by hand", "3 people are on the list", "Newsletter", "1 get it, 2 do not", "To business contacts", "2 get it, 1 do not", "Nora Nykund", "Olle Myr", "Has not said yes to newsletters", "Somebody whom you may not see", "Closed to you"])
     let all = lists_trial("/lists")
     assert in_order(all, ["Follows", "Changed", "Customers", "3", "20 Dec"])
     // Only what a hand put there is taken off by one.
@@ -123,7 +123,7 @@ test "each reason is said that somebody is left out for, and one is taken off a 
     // The server says no to the whole question, as it does for more than 2,000.
     full.closed.push("audience")
     full.settles()
-    assert full.shows("It is gone, or closed to you.") && !full.shows("A newsletter reaches")
+    assert full.shows("It is gone, or closed to you.") && !full.shows("get it")
     full.press("Take Nora Nykund off the list")
     assert full.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"$C\"") && one.contains("\"trash\":true") })
     // Those who were picked before the list went by a view are not said to be on it.
@@ -132,5 +132,22 @@ test "each reason is said that somebody is left out for, and one is taken off a 
         by_view.closed.push("audience")
         by_view.settles()
         assert by_view.shows("It is gone, or closed to you.") && !by_view.shows("Nora Nykund")
+    }
+}
+
+test "mailings are stopped to those who are picked, people and companies alike, and one press takes it back" {
+    for (kind, address, said) in [("person", "/people?view=all", "2 people get no more mailings."), ("company", "/company?view=all", "2 companies get no more mailings.")] {
+        let kinds = "[{\"name\":\"$kind\",\"words\":\"All\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("blocked_at", "Mailings blocked", "time")},${field("blocked_why", "Reason", "text")},${field("address", "What the address has said", "link", ",\"links\":\"address\"")}]}]"
+        let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+        let p = web.trial(site, address, [(kind, "[{\"id\":\"$A\",\"name\":\"North\",\"blocked_at\":null},{\"id\":\"$B\",\"name\":\"South\",\"blocked_at\":null}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
+        p.hits("Mod+a")
+        p.press("Stop mailings")
+        p.types("Stop mailings", "Asked by phone")
+        p.press("Save")
+        assert p.shows(said) && p.shows("Undo")
+        let sent = p.sent[p.sent.len() - 1].clone()
+        assert sent.contains("\"kind\":\"$kind\",\"id\":\"$A\"") && sent.contains(B) && sent.contains("\"blocked_at\":\"2026-12-27T") && sent.contains("Asked by phone")
+        // The number by which the server knows an address says nothing to anybody.
+        assert !p.shows("What the address has said")
     }
 }

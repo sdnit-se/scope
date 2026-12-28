@@ -12,7 +12,7 @@ impl web.Page<Nowhere, str> for Person_ {
     fn view(s: Self, at: Nowhere, mut v: web.View) { let _ = at; if s.r is .Some(r) { consents(mut v, r) } }
 }
 fn asked_of(person: str, address: str, may: str = "\"see\",\"change\"", holds: str = "\"newsletters\":\"yes\"") -> web.Trial {
-    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[$may],\"fields\":[{\"name\":\"address\",\"words\":\"Address\",\"type\":\"link\",\"one\":false,\"needed\":false,\"fixed\":false,\"common\":false,\"sets\":false}]},{\"name\":\"consent\",\"words\":\"Consent\",\"label\":\"source\",\"may\":[\"see\"],\"fields\":[]}]"
+    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[$may],\"fields\":[{\"name\":\"address\",\"words\":\"Address\",\"type\":\"link\",\"one\":false,\"needed\":false,\"fixed\":false,\"common\":false,\"sets\":false},{\"name\":\"blocked_at\",\"words\":\"Mailings blocked\",\"type\":\"time\",\"one\":false,\"needed\":false,\"fixed\":false,\"common\":false,\"sets\":true}]},{\"name\":\"consent\",\"words\":\"Consent\",\"label\":\"source\",\"may\":[\"see\"],\"fields\":[]}]"
     let site = web.Site { around: site, does: .Some(does), pages: [web.page<Person_, Nowhere, str>("one")] }
     web.trial(site, "/one", [("person", "[{\"id\":\"$NORA\",\"name\":\"Nora\",$person}]"), ("address", "[{\"id\":\"$HERS\",$address}]"), ("consent", "[{\"id\":\"$NORA\",\"about\":\"newsletters\",\"said\":\"yes\",\"source\":\"Signed up at the breakfast\",\"told_by\":\"website:newsletter\",\"happened\":\"2026-03-01T10:00:00Z\"}]")], kinds: kinds, says: [("consent.holds", "{$holds,\"addresses\":[\"$HERS\"],\"rests\":[\"consent\"]}")])
 }
@@ -20,30 +20,28 @@ const HAS: str = "\"email\":\"nora@stenvik.example\",\"address\":{\"id\":\"00000
 
 test "what somebody has said stands there with its proof, and another word is written down with where it comes from" {
     let p = asked_of(HAS, "\"newsletters\":\"yes\",\"stopped_at\":null")
-    assert p.shows("Newsletters Yes") && p.shows("Opens and clicks in mailings Nothing said") && !p.shows("Nothing is sent")
-    p.press("What they have said, 1 time")
+    assert p.shows("Newsletters Yes") && p.shows("Opens and clicks in mailings Nothing said") && !p.shows("No mail")
     assert p.shows("Signed up at the breakfast") && p.shows("Written down by the website")
     p.press("Write down a yes or a no")
-    // The one in question, whichever is pressed first, says for which address it is.
-    assert p.shows("It belongs to the address nora@stenvik.example")
+    assert p.shows("nora@stenvik.example")
     assert p.has_attr("aria-disabled", "true")
-    let source = "Where it comes from, such as a form, a mail or a call"
+    let source = "Source"
     p.types(source, "Called Kerstin")
     // Nothing is chosen for whoever writes.
     assert p.has_attr("aria-disabled", "true")
     p.press("They say no")
-    p.types("When, if not today", "+1")
+    p.types("Day", "+1")
     assert p.has_attr("aria-disabled", "true")
-    p.types("When, if not today", "yesterday")
+    p.types("Day", "yesterday")
     p.press("Write it down")
     assert p.sent.any({ one => one.contains("\"do\":\"consent.record\"") && one.contains("\"person\":\"$NORA\",\"email\":\"nora@stenvik.example\"") && one.contains("\"yes\":false,\"source\":\"Called Kerstin\",\"happened\":\"2026-12-26T12:00:00Z\"") })
 }
 
 test "what is not taken stands there again, and nobody may write who may not change people" {
     let p = asked_of(HAS, "\"stopped_at\":\"2026-11-01T10:00:00Z\",\"stopped_why\":\"bounced\"", "\"see\",\"change\"", "\"newsletters\":null")
-    assert p.shows("Nothing is sent to this address, since mail there has bounced.")
+    assert p.shows("No mail: bounced")
     p.press("Write down a yes or a no")
-    let source = "Where it comes from, such as a form, a mail or a call"
+    let source = "Source"
     p.types(source, "Said so at the fair")
     p.press("They say yes")
     p.press("Write it down")
@@ -51,20 +49,20 @@ test "what is not taken stands there again, and nobody may write who may not cha
     p.press("Write down a yes or a no")
     assert p.holds(source) == "Said so at the fair" && p.shows("The person has another address now.")
     let reads = asked_of(HAS, "\"newsletters\":\"yes\"", "\"see\"", "\"newsletters\":\"no\"")
-    assert reads.shows("Newsletters No") && !reads.shows("Write down a yes or a no") && !reads.shows("Stop mailings to them")
+    assert reads.shows("Newsletters No") && !reads.shows("Write down a yes or a no") && !reads.shows("Stop mailings")
     let bare = asked_of("\"email\":null,\"address\":null", "\"newsletters\":null")
-    assert bare.shows("They have no mail address")
+    assert bare.shows("No mail address")
 }
 
 test "a colleague's stop is lifted with a reason, and says who and why until then" {
     let p = asked_of("$HAS,\"blocked_at\":\"2026-12-07T10:00:00Z\",\"blocked_why\":\"Asked at the fair\"", "\"newsletters\":\"yes\"")
-    assert p.shows("A colleague stopped mailings to them Mon 7 Dec: Asked at the fair")
+    assert p.shows("Mailings stopped Mon 7 Dec: Asked at the fair")
     p.press("Allow mailings again")
     p.types("Allow mailings again", "Wants them after all")
     p.press("Save")
     assert p.sent.any({ one => one.contains("\"blocked_at\":null") && one.contains("\"blocked_why\":\"Wants them after all\"") })
     let free = asked_of(HAS, "\"newsletters\":\"yes\"")
-    free.press("Stop mailings to them")
+    free.press("Stop mailings")
     free.press("Save")
     assert free.sent.any({ one => one.contains("\"blocked_at\":\"2026-12-27T") && one.contains("\"blocked_why\":null") })
 }
