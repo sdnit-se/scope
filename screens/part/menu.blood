@@ -90,23 +90,31 @@ struct Reached { rows: Vec<Callee> = [] }
 struct Callee { id: scope.Id, name: Option<str>, phone: Option<str>, title: Option<str> }
 const WHICH_DAY: web.Look = web.look("which-day", [.Weight(.Firm), .Pad(.S4, .S5), .PadSide(.Bottom, .None)])
 /// Something to do on a day. `call Adam on Tuesday` says both, and so do some words and a press on a day. After a day alone it is asked what it is, which has a likely word that Enter takes and that goes when somebody types.
-/// What is to be done on a record: its id, what somebody has said already, and where that is kept.
-struct Planning { on: str, said: str, words: Begun }
-fn planned(what: Begun, id: str, words: str) -> web.Act { web.shuts().and(what.goes(web.does(Do.Plan { id: id.clone(), name: words.trim().clone(), day: web.TYPED }))) }
+/// Another day is asked for, where one was.
+const AGAIN: str = "again"
+/// What is to be done on a record, as far as somebody has written it. When it is `whole` they have given it a day before, and only want another one.
+struct Planning { on: str, words: Begun, day: web.Own<str>, whole: bool, asked: web.Own<bool> }
+/// Both are said, and nothing is left to ask. What the server does not take is there again.
+fn Planning.goes(p: Planning, words: str, day: str) -> web.Act { web.shuts().and(web.sends_along(p.day, "", p.words.goes(web.does(Do.Plan { id: p.on.clone(), name: words.trim().clone(), day: day.clone() })))) }
+fn Planning.asks_day(p: Planning) -> web.Act { p.asked.set(true) }
 fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
     popup(mut v, label, "dialog", web.shuts()) { v =>
-        let day = v.own("on", "")
+        // Whoever shuts it finds both there again.
+        let day = v.kept("form plan day $id", "")
         let what = begun(mut v, "plan $id", v.tongue.says(likely))
-        let .Some(picked) = web.day(day.now) else {
-            // Once somebody has said what it is, the day is asked for, and the words stay in the field where they can be written otherwise.
-            let is_said = !what.text.trim().is_empty() && what.text != v.tongue.says(likely)
-            if is_said { v.el("p", WHICH_DAY, [.Role("status")]) { v => v.say(t"${what.text}: on which day?") } }
+        let it = Planning { on: id.clone(), whole: day.now == AGAIN, asked: v.own("asked", false), day, words: what }
+        let what = it.words.clone()
+        let .Some(picked) = web.day(it.day.now) else {
+            let begun = what.written().trim().clone()
+            // The words stay in the field, where they can be written otherwise.
+            if !begun.is_empty() && (it.whole || it.asked.now) { v.el("p", WHICH_DAY, [.Role("status")]) { v => v.say(t"$begun: on which day?") } }
             sorry(mut v, what.sorry)
-            calendar(mut v, .None, day.set(web.TYPED), .None, true, .Some(Planning { on: id.clone(), said: if is_said { what.text.clone() } else { "" }, words: what }))
+            let picks = it.day.set(web.TYPED)
+            calendar(mut v, .None, picks, .None, true, .Some(it))
             return
         }
         let words = what.text.trim().clone()
-        let done = web.shuts().and(what.goes(web.does(Do.Plan { id: id.clone(), name: words.clone(), day: iso(picked) })))
+        let done = it.goes(words, iso(picked))
         v.el("div", FINDER, []) { v =>
             v.el("label", FIELD, []) { v =>
                 sign(mut v, .Tasks)
@@ -114,8 +122,8 @@ fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
             }
             buttons(mut v) { v =>
                 button(mut v, t"Save", done, kind: .Main, off: words.is_empty())
-                button(mut v, t"$picked", day.set(""), kind: .Bare, sign: .Date)
-                begins_again(mut v, what.was_there, what.clears())
+                button(mut v, t"$picked", what.puts(words).and(it.day.set(AGAIN)), kind: .Bare, sign: .Date)
+                begins_again(mut v, what.was_there, what.clears().and(it.day.set("")))
             }
         }
     }

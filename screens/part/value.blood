@@ -690,7 +690,10 @@ pub fn one_called(k: scope.Kind) -> str { if k.single is .Some(it) { it.clone() 
 struct Rows_ { rows: Vec<web.Record> = [] }
 /// The records that a link can lead to. Colleagues are few and are all there, and of all others those that were changed last until somebody looks for one.
 fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
-    let typed = v.own("finds ${c.what}", v.open_text.clone())
+    // Somebody new is written there, and what is written is there again. What one only looks for is not.
+    let writes = c.makes.is_some() && c.now == "null" && v.open_text.is_empty()
+    let typed = if writes { let place = v.path.split("?")[0].clone(); v.kept("form finds ${c.what} $place", "") } else { v.own("finds ${c.what}", v.open_text.clone()) }
+    let done = if writes { typed.set("") } else { web.nothing() }
     let (words, now) = (typed.now.trim().clone(), (try std.json.decode<web.Link>(c.now)).ok())
     let (found, waits_): (Vec<(web.Link, str)>, bool) = ([], false)
     if f.links is .Some(kind) {
@@ -719,14 +722,14 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     let items: Vec<Item> = []
     for one in found {
         let name = web.or_empty(one.0.name)
-        items.push(Item { words: t"$name", to: .Some(one.0.clone()), more: one.1.clone(), on: now is .Some(it) && it.id == one.0.id, marks: .One, act: c.puts(std.json.encode(one.0.id), std.json.encode(one.0)) })
+        items.push(Item { words: t"$name", to: .Some(one.0.clone()), more: one.1.clone(), on: now is .Some(it) && it.id == one.0.id, marks: .One, act: c.puts(std.json.encode(one.0.id), std.json.encode(one.0)).and(done.clone()) })
     }
     if words.is_empty() && !waits_ && !f.needed && c.now != "null" { items.push(Item { words: if f.links == .Some("member") { t"Nobody" } else { t"None" }, act: c.puts("null", "null"), sign: .Close, level: true }) }
     // Whoever is there already is looked for first, or Enter would make another of the same name.
     let is_person = f.links == .Some("person")
     if !words.is_empty() && !waits_ && c.makes is .Some(act) {
         let (called, (_, phone, email)) = (web.called_in(web.or_empty(f.links), words), if is_person { web.somebody(words) } else { ("", "", "") })
-        items.push(Item { words: t"New: $called", more: if phone.is_empty() || email.is_empty() { "$phone$email" } else { "$phone · $email" }, act: act.with(words).and(c.done.clone()), sign: .New, level: true })
+        items.push(Item { words: t"New: $called", more: if phone.is_empty() || email.is_empty() { "$phone$email" } else { "$phone · $email" }, act: (if writes { web.sends_along(typed, "", act.with(words)) } else { act.with(words) }).and(c.done.clone()), sign: .New, level: true })
     }
     items.append_move(c.begins())
     finds(mut v, label, typed, items, waits_, web.shuts(), c.sorry, c.many, if c.makes.is_none() || c.now != "null" { .None } else if is_person { .Some(t"Name, phone, email") } else { .Some(t"Search") })

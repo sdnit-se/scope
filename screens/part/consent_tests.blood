@@ -58,6 +58,21 @@ test "a yes at the fair is one press, which can be taken back until it is writte
     assert !p.shows("Undo")
 }
 
+test "what may have reached the server is not said to be undone" {
+    let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")
+    p.press("Yes")
+    p.happens(web.Happened { what: "tick" })
+    p.happens(web.Happened { what: "hidden" })
+    assert recorded(p) == 1
+    p.loses()
+    p.happens(web.Happened { what: "seen" })
+    p.hits("Mod+z")
+    assert p.shows("This cannot be taken back.") && !p.shows("Undone.") && p.shows("Yes, 27 Dec")
+    // It goes again, as the same call.
+    p.waits(2_000)
+    assert recorded(p) == 2
+}
+
 test "whoever leaves the page has meant it, and what the server does not take shows no more" {
     for goes in ["hidden", "gone"] {
         let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")
@@ -116,6 +131,17 @@ test "the day stays with its source while somebody looks something up, and today
     assert !p.shows("They say yes")
     p.press("Yes, 1 Mar")
     assert p.holds("Source") == "Called Kerstin" && p.holds("Day") == "2026-11-03"
+    // Taken back, it is all there again. A day without a source is kept too.
+    p.press("They say yes")
+    p.press("Write it down")
+    p.press("Undo")
+    p.press("Yes, 1 Mar")
+    assert p.holds("Source") == "Called Kerstin" && p.holds("Day") == "2026-11-03" && recorded(p) == 0
+    p.types("Source", "")
+    p.press("Yes, 1 Mar")
+    p.press("Yes, 1 Mar")
+    assert p.holds("Source") == "" && p.holds("Day") == "2026-11-03"
+    p.types("Source", "Called Kerstin")
     // Noon of today can be still to come, which the server takes from nobody.
     // The clock of a trial begins at noon itself.
     p.waits(90_000)
