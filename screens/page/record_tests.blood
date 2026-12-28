@@ -21,8 +21,8 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = f
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     if viewer { site.covers = "files"; site.over = .Some(web.page<Line, web.Over, str>("line")) }
     let kinds: Vec<str> = [
-        a_kind("company", "Companies", "Company", [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]"), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("people", "People", "links", leads_by("person", "person.company")), field("deal_list", "Deals", "links", leads_by("deal", "deal.company")), field("assignments", "Consultants", "links", leads_by("assignment", "assignment.company")), field("months", "Invoicing by month", "links", leads_by("month", "month.company"))]),
-        a_kind("person", "People", "Person", [field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone"), field("email", "E-mail", "email")]),
+        a_kind("company", "Companies", "Company", [field("name", "Name", "text"), field("city", "City", "text"), field("interests", "Areas of interest", "choices"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]"), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("people", "People", "links", leads_by("person", "person.company")), field("deal_list", "Deals", "links", leads_by("deal", "deal.company")), field("assignments", "Consultants", "links", leads_by("assignment", "assignment.company")), field("months", "Invoicing by month", "links", leads_by("month", "month.company"))]),
+        a_kind("person", "People", "Person", [field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("interests", "Areas of interest", "choices", ",\"choices\":[{\"is\":\"sea\",\"words\":\"Sailing\"}]"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone"), field("email", "E-mail", "email")]),
         a_kind("deal", "Deals", "Deal", [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("amount", "Amount", "money")]),
         a_kind("month", "Invoicing by month", "Invoiced month", [field("name", "Period", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("month", "Month", "date"), field("amount", "Invoiced", "money")]),
         a_kind("assignment", "Assignments", "Assignment", [field("name", "Consultant", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("role", "Role", "text"), field("since", "Since", "date"), field("last", "Last invoiced", "date"), field("state", "Assignment state", "text")]), a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("went", "Send status", "choice"), field("went_why", "Why it was not sent", "text")], "title"), a_kind("task", "Tasks", "Task", [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"todo\",\"words\":\"To do\"},{\"is\":\"done\",\"words\":\"Done\"}]"), field("trashed_at", "Thrown away", "time", ",\"sets\":false")], "title"), a_kind("page", "Pages", "Page", [field("name", "Name", "text")]), a_kind("file", "Files", "File", [field("name", "Name", "text")]),
@@ -190,6 +190,140 @@ test "Ctrl+Z after a file takes back the file, and not what was written before i
     // And once more goes on to the note.
     p.hits("Mod+z")
     assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
+}
+
+test "a picture and a file in a note stand where one writes, are sent at once, and are put on the note once that is saved" {
+    let p = much()
+    p.writes("Write a note", "Look")
+    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"},{\"key\":\"b\",\"name\":\"Plan.pdf\",\"size\":7,\"type\":\"application/pdf\"}]")
+    p.settles()
+    p.poured()
+    p.settles()
+    // The server keeps them, nobody else hears of them yet, and nothing is on the customer.
+    let kept = p.sent.filter({ one => one.contains("file.done") })
+    assert kept.len() == 2 && kept.all({ one => one.contains("\"draft\":true") })
+    assert p.shows("Plan.pdf") && p.app.drawn.attrs.any({ one => one.name == "src" && one.value.starts_with("/file/") }) && !p.shows("is there now")
+    p.press("Save")
+    p.settles()
+    let note = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })[0].clone()
+    assert note.contains("![Boat.png](/file/") && note.contains("[Plan.pdf](/file/") && !note.contains("\\\"sent\\\"")
+    let id = note.split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
+    // Both are put on it by the very call that makes it.
+    assert note.split("file.done").len() == 3 && note.split("\"on\":\"$id\"").len() == 3 && !note.contains("\"draft\":true")
+}
+
+test "a note that has just been written is called by its words and not by the signs that it is kept with" {
+    let p = much()
+    p.writes("Write a note", "**Call** Kim & Bo")
+    p.press("Save")
+    assert p.shows("Call Kim & Bo") && !p.shows("**") && !p.shows("\\&")
+}
+
+test "a file that the server does not take is said once, and has no place in the note" {
+    let p = much()
+    p.writes("Write a note", "Look")
+    p.puts_files("Write a note", "[{\"key\":\"b\",\"name\":\"Plan.pdf\",\"size\":7,\"type\":\"application/pdf\"}]")
+    p.settles()
+    assert p.shows("Plan.pdf")
+    p.refuses("Plan.pdf does not hold what its name says.")
+    p.poured()
+    p.settles()
+    assert p.shows("Plan.pdf does not hold what its name says.") && !p.app.drawn.attrs.any({ one => one.value.contains("/file/") })
+    p.writes("Write a note", "!")
+    p.press("Save")
+    p.settles()
+    let note = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })[0].clone()
+    assert !note.contains("Plan.pdf") && note.contains("Look")
+}
+
+test "a note is saved once, whatever becomes of a file in it that stands somewhere already" {
+    let p = much()
+    p.writes("Write a note", "Look")
+    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.settles()
+    p.poured()
+    p.settles()
+    p.press("Save")
+    // The note is taken, and after that the file is not.
+    p.settles_once()
+    p.refuses("All of that file is here already.", "taken")
+    p.settles()
+    assert p.holds("Write a note") == "" && !p.shows("All of that file is here already.") && p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") }).len() == 1
+}
+
+/// Somebody saves this with a photo that is still on its way. The id of the note, which the server has now.
+fn saves_with_photo(mut p: web.Trial, words: str, away: bool = false) -> str needs { std.test.Asserts } {
+    if !words.is_empty() { p.writes("Write a note", words) }
+    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.settles()
+    p.press("Save")
+    if away { p.happens(web.Happened { what: "hidden" }) }
+    let made = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })
+    assert made.len() == 1 && !made[0].contains("/file/") && !made[0].contains("file.done")
+    let id = made[0].split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
+    let set = std.text.from_utf8_lossy(std.json.Cursor.new(std.bytes.of_str(made[0].split("\"kind\":\"note\"")[1].split("\"make\":true,\"set\":")[1]).view_of()).raw() catch { std.json.Bad { .. } => std.bytes.of_str("{}").view_of() })
+    p.has_now("note", "[{\"id\":\"$id\",\"title\":\"Look\",\"at\":\"2026-12-26T10:00:00.000000Z\",${set[1..]}]")
+    p.settles()
+    id
+}
+fn saves_of(p: web.Trial, note: str) -> Vec<str> { p.sent.filter({ one => one.contains("\"id\":\"$note\",\"make\":false") && one.contains("\"set\"") }) }
+/// What this browser still keeps of that note.
+fn keeps_of(p: web.Trial, note: str) -> str { p.kept.lookup("text note $note 00000000-0000-4000-8000-0000000000ff") ?? "" }
+
+test "the words of a note wait for no picture, which is put on it when it has come" {
+    // Also of a tab that nobody looks at any more.
+    for (words, away) in [("Look", false), ("", false), ("Look", true)] {
+        let p = much()
+        let note = saves_with_photo(mut p, words, away)
+        assert p.holds("Write a note") == "" && p.shows("Sending Boat.png") && saves_of(p, note).is_empty()
+        let was = if words.is_empty() { "Boat.png" } else { words.clone() }
+        // However long it takes, and another window hears all the while that this one has it.
+        for _i in 0..4 { let before = keeps_of(p, note); p.waits(3_000); assert keeps_of(p, note) != before && !before.is_empty(); p.settles() }
+        assert saves_of(p, note).is_empty()
+        let last = p.app.d.latest()
+        p.poured()
+        p.settles()
+        let saved = saves_of(p, note)
+        assert saved.len() == 1 && saved[0].contains("![Boat.png](/file/") && saved[0].contains("\"from\":{\"body\":\"$was\"") && saved[0].contains("\"do\":\"file.done\"") && saved[0].contains("\"on\":\"$note\"")
+        assert keeps_of(p, note) is "" | "\"\"" && !p.shows("Sending Boat.png")
+        // Whoever takes back the last thing they did takes back the note, and not the picture alone.
+        assert last.is_some() && p.app.d.latest() == last
+    }
+}
+
+test "a note that is not taken comes back with its picture, and nothing else is left of it" {
+    let p = much()
+    p.writes("Write a note", "Look")
+    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.settles()
+    p.refuses("Write less.")
+    p.press("Save")
+    p.settles()
+    assert p.shows("Write less.") && p.holds("Write a note").starts_with("Look") && p.app.drawn.attrs.any({ one => one.value.contains("/file/") })
+    for name in p.kept.keys() { assert !name.starts_with("text note ") }
+}
+
+test "a picture that does not come after its note was saved is said, and the note stays as it is" {
+    let p = much()
+    let note = saves_with_photo(mut p, "Look")
+    p.poured(400, "{\"sentence\":\"The file is too large.\",\"code\":\"invalid\"}")
+    p.settles()
+    assert p.shows("The file is too large.") && p.shows("Look") && saves_of(p, note).is_empty() && keeps_of(p, note) is "" | "\"\""
+}
+
+test "of a note that is taken back its files stay on it, and one that comes later is put on it when it is there again" {
+    let p = much()
+    let note = saves_with_photo(mut p, "Look")
+    p.press("Undo")
+    assert p.sent.any({ one => one.contains("\"id\":\"$note\"") && one.contains("\"trash\":true") }) && !p.sent.any({ one => one.contains("\"do\":\"undo\"") })
+    let there = p.has.lookup("note") ?? ""
+    p.has_now("note", "[]")
+    p.settles()
+    p.poured()
+    p.settles()
+    assert saves_of(p, note).is_empty()
+    p.becomes("note", there)
+    assert saves_of(p, note).len() == 1 && saves_of(p, note)[0].contains("![Boat.png](/file/")
 }
 
 test "a note is not offered on a task, which has no place to write one" {
@@ -643,6 +777,63 @@ test "whoever calls from a page by itself stays on it" {
     assert p.address() == "/customers/$B?view=all&full=yes&write=call.$P1" && p.left == "tel:+46701234567"
 }
 
+test "the keyboard goes on to what is next when something is done, and back to it when that is undone" {
+    let p = much()
+    p.press("Done")
+    assert p.focus == "box $T2" && p.shows("Later")
+    p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
+    // The last one leads to where one more is added.
+    p.press("Done")
+    assert p.focus == "next does Set a date" && p.shows("Nothing is planned")
+    p.becomes("task", "[]")
+    p.press("Undo")
+    p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
+    assert p.focus == "box $T2"
+    // The same when it is taken back before the server has answered.
+    let quick = much()
+    quick.press("Done")
+    assert quick.focus == "box $T2"
+    quick.hits("Mod+z")
+    assert quick.focus == "box $T1"
+    // An answer from before says for a moment that it is done, and then the one that knows comes.
+    let only = "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}"
+    quick.has.insert("task", "$only]")
+    quick.happens(web.Happened { what: "said", text: "task" })
+    quick.settles()
+    quick.has.insert("task", "$only,{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]")
+    quick.focus = ""
+    quick.happens(web.Happened { what: "said", text: "task" })
+    quick.settles()
+    assert quick.focus == "box $T1"
+    // Two that are taken back, the last one first, are each found again.
+    let two = much()
+    two.press("Done")
+    two.settles()
+    two.press("Done")
+    two.settles()
+    for id in [T2, T1] {
+        two.focus = ""
+        two.hits("Mod+z")
+        two.settles()
+        two.becomes("task", if id == T2 { "$only]" } else { "$only,{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]" })
+        assert two.focus == "box $id"
+    }
+    // Whoever has closed it meanwhile, and comes back for something else, is left where they are.
+    let left = much("?view=all")
+    left.press("Done")
+    left.press("Close")
+    left.hits("Mod+z")
+    left.settles()
+    left.focus = ""
+    left.press("Stenvik Energi")
+    left.settles()
+    left.becomes("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]")
+    assert left.shows("Send the price") && left.focus != "box $T1"
+    // One key leads there from the history.
+    let far = much()
+    far.hits("w")
+    assert far.focus == "box $T1"
+}
 /// What the browser knows the first box by.
 fn box_of_first(p: web.Trial) -> str { for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == "Done" { return "${p.app.drawn.nodes[i].id}" } }; "" }
 test "where something is to be done one more is a press away, the same as where nothing is" {
@@ -704,11 +895,20 @@ test "a day that is set asks what is to be done, with a likely word, and a day i
     }
 }
 
+/// What takes the files that are let go on the thing of this name.
+fn takes_files_around(p: web.Trial, name: str) -> u32 {
+    for i in 0..p.app.drawn.nodes.len() { if p.called(i.to_u32()) == name {
+        let at = i.to_u32()
+        while at != web.NONE && !(p.app.drawn.attr(at, "on") ?? "").split(" ").contains("files") { at = p.app.drawn.nodes[at].parent }
+        if at != web.NONE { return p.app.drawn.nodes[at].dom }
+    } }
+    0
+}
 test "a customer has the logo that somebody gives it, which is stopped on its way, changed and taken off where it stands" {
     let p = a_record("/customers/$B?full=yes&view=all", nothing_told())
-    let there: Vec<u32> = [p.app.drawn.nodes[i].dom for i in 0..p.app.drawn.nodes.len() if (p.app.drawn.attr(i.to_u32(), "on") ?? "").split(" ").contains("files")]
+    let there = takes_files_around(p, "Choose a picture")
     let picked = "[{\"key\":\"k\",\"name\":\"mark.png\",\"size\":5},{\"key\":\"l\",\"name\":\"other.png\",\"size\":5}]"
-    p.happens(web.Happened { what: "files", node: there[there.len() - 1], text: picked.clone() })
+    p.happens(web.Happened { what: "files", node: there, text: picked.clone() })
     p.settles()
     // It has one, so only the first of those that were picked is sent.
     assert p.pours.len() == 1 && !p.sent.any({ one => one.contains("other.png") })
@@ -717,7 +917,7 @@ test "a customer has the logo that somebody gives it, which is stopped on its wa
     p.settles()
     assert p.app.d.files.is_empty() && !p.sent.any({ one => one.contains("file.done") })
     assert [p.called(i.to_u32()) for i in 0..p.app.drawn.nodes.len()].contains("Choose a picture")
-    p.happens(web.Happened { what: "files", node: there[there.len() - 1], text: picked.clone() })
+    p.happens(web.Happened { what: "files", node: there, text: picked.clone() })
     p.settles()
     p.poured()
     assert p.sent[p.sent.len() - 1].contains("\"on\":\"$B\",\"size\":5,\"picture\":true")
@@ -868,4 +1068,11 @@ test "what is late is seen in its row, and counted in the heading that it stands
     // A deal of recruitment closes when it does, as Today has it.
     let (due, now) = (part.due_in("deal") ?? return, web.Tongue { now: 1_798_329_600_000 })
     for (sort, is_late) in [("null", true), ("\"recruitment\"", false)] { assert due.late(now, web.Record { id: A, raw: "{\"closes\":\"2026-12-01\",\"stage\":\"meeting\",\"sort\":$sort}" }) == is_late }
+}
+
+test "on a company its people's interests stand by its own with the name of each" {
+    let p = a_record("/customers/$B?full=yes", nothing_told(), [("person", "[{\"id\":\"$P1\",\"name\":\"Alex\",\"interests\":[\"sea\"]},{\"id\":\"$A\",\"name\":\"Sam\",\"interests\":[\"sea\",\"Walking\"]}]")])
+    assert p.sent.any({ a => a.contains("\"kind\":\"person\"") && a.contains("\"interests\"") && a.contains("\"company\"") })
+    p.press("All fields")
+    assert in_order(p, ["Areas of interest", "Alex", "Sailing", "Sam", "Sailing, Walking"])
 }
