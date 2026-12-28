@@ -1713,7 +1713,10 @@ const board = async () => {
       const { duration, visible } = await seen.jsonValue()
       is('Won stays for a fifth of a second unless less motion is wanted', visible === !less && duration === (less ? 0 : 200))
       await won.waitFor({ state: 'hidden' })
-      await page.getByText('1 card moved to Won.', { exact: true }).waitFor(); await card.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).last().click(); await card.waitFor()
+      const notice = page.locator('.notice').filter({ hasText: '1 card moved to Won.' })
+      await notice.waitFor(); await card.waitFor({ state: 'detached' })
+      is('the way back leaves Won in sight', there.y + there.height <= (await notice.boundingBox())!.y)
+      await notice.getByRole('button', { name: 'Undo' }).click(); await card.waitFor()
       is('and what was won too soon is taken back', (await count(0)) === before[0])
     }
   })
