@@ -92,8 +92,9 @@ pub fn is_shared(address: str) -> bool needs { scope.Records } fails { scope.Ref
 pub fn is_stopped(address: str) -> bool needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let mine = scope.one_mailbox(address)
     if unreachable([address.clone(), mine.clone()])?.is_some() { return true }
+    let (low, high) = scope.first_letters(mine)
     scope.known<From>(sql"""
         SELECT DISTINCT l.recipient AS address FROM report p JOIN letter_all l ON l.id = p.letter
-        WHERE p.what IN ('bounced', 'complained') AND substr(l.recipient, 1, 1) = ${scope.first_letter(mine)}
+        WHERE p.what IN ('bounced', 'complained') AND ${sql.frag(scope.mailbox_begins("l.recipient"))} IN ($low, $high)
         """)?.any { one => scope.one_mailbox(one.address) == mine }
 }

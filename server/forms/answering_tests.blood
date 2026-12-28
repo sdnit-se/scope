@@ -325,6 +325,7 @@ test "a conversation that somebody gives to another is theirs, and is not done w
 test "all spellings of one mailbox are one, for how often it is written to, for what came back and for our own" {
     assert one_mailbox("Vic.Tim+1@GoogleMail.com") == "victim@gmail.com" && one_mailbox("kim.lund+x@kund.test") == "kim.lund@kund.test"
         && one_mailbox("a@xn--lvsj-koa6i.test") == one_mailbox("A+b@älvsjö.test") && one_mailbox("+x@kund.test") == "+x@kund.test"
+    assert first_letters(one_mailbox(".Dot.Lead@gmail.com")) == ("d", "D") && first_letters(one_mailbox("Åsa+1@nord.test")) == ("å", "Å") && first_letters("") == ("", "")
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, _, _) = answering_website()?
@@ -335,6 +336,9 @@ test "all spellings of one mailbox are one, for how often it is written to, for 
                 form_sent("visit-000$n", "site:contact", "{\"email\":\"$address\"}")?
                 assert of_submission(sven, "visit-000$n", "unanswered")? == "They have had an answer like this within a day."
             }
+            // A dot before it is no other mailbox at Gmail, whichever of the two came first.
+            for (n, address) in [("a", ".dotlead@gmail.com"), ("b", "dotlead@gmail.com"), ("c", ".dotlead+x@gmail.com")] { form_sent("visit-dot$n", "site:contact", "{\"email\":\"$address\"}")? }
+            assert gone_to("dotlead").len() == 1
             form_sent("visit-0005", "site:contact", r#"{"email":"info+loop@boats.test"}"#)?
             assert of_submission(sven, "visit-0005", "unanswered")? == "It came from one of our own shared addresses."
             // What came back from one spelling holds for the others, days after.
@@ -358,6 +362,11 @@ test "no more than ten forms in an hour are taken from one mailbox, however its 
             for n in 0..10 { assert visit_with(submission("visit-$n", "site:contact", "{\"email\":\"victim+$n@gmail.com\"}"))?.starts_with("202") }
             assert visit_with(submission("visit-more", "site:contact", r#"{"email":"v.ictim@gmail.com"}"#))?.starts_with("429")
                 && visit_with(submission("visit-other", "site:contact", r#"{"email":"vera@gmail.com"}"#))?.starts_with("202")
+            // The database knows no small letter for these, and a blank or a dot before an address hides none.
+            for n in 0..10 { assert visit_with(submission("visit-a$n", "site:contact", "{\"email\":\"${if n % 2 == 0 { "Åsa" } else { "åsa" }}+$n@nord.test\"}"))?.starts_with("202") }
+            assert visit_with(submission("visit-amore", "site:contact", r#"{"email":"ÅSA@nord.test"}"#))?.starts_with("429")
+            for n in 0..10 { assert visit_with(submission("visit-b$n", "site:contact", "{\"email\":\"\\t${if n % 2 == 0 { "." } else { "" }}dot@gmail.com\"}"))?.starts_with("202") }
+            assert visit_with(submission("visit-bmore", "site:contact", r#"{"email":"d.ot@gmail.com"}"#))?.starts_with("429")
         }
     }
 }
@@ -407,34 +416,76 @@ test "what waits for the mail server asks again as it leaves, for a form of eith
 /// Sven, who answers for the forms.
 priv fn hired_once() -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE m.email = 'sven@example.test'")? }
 
-test "who answers applicants is said by those who may read what they write, and a form that answers nobody is handed over as before" {
+test "nobody who may not read what applicants write changes how a form for applications answers, whose it is or what kind it is" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, greta) = (website()?, hired("Greta", ["recruiter", "confidential"])?)
             let (eva, mailbox, job, contact) = (hired("Eva", ["seller"])?, shared_mailbox()?, new_id(), the_only("form")?)
-            wrote(sven, [Change.make("form", job, [to("name", "Jobs"), to("source", "site:job"), to("sort", "application"), to("state", "active"), to("days", 5u64)])])?
-            let (his, hers, on) = (to("owner", sven.member), to("owner", eva.member), to("answers", true))
-            wrote(sven, [Change.to("form", job, [his.clone()])])?
-            wrote(sven, [Change.to("form", job, [hers.clone()])])?
-            let words: Vec<(str, std.json.Value)> = [to("answer_subject", "Thanks"), to("answer_text", "We have it.")]
-            wrote(eva, [Change.to("form", job, words)])?
+            let (hers, on) = (to("owner", eva.member), to("answers", true))
+            // Whoever sells may set one up, as long as it says nothing yet, and then it is no longer theirs to change.
+            wrote(sven, [Change.make("form", job, [to("name", "Jobs"), to("source", "site:job"), to("sort", "application"), to("state", "active"), to("days", 5u64), to("owner", sven.member)])])?
             let agent = Actor { via: .Some("Claude"), ..eva.clone() }
-            let refused = "Only somebody who may read what applicants write can say who answers them."
-            // An agent may do no more than its person, and neither turns that on to themselves.
-            for who in [eva.clone(), agent.clone()] { assert refusal(who, "change", these_changes([Change.to("form", job, [on.clone()])])).contains(refused) }
-            wrote(olga()?, [Change.to("form", job, [to("owner", greta.member), on.clone()])])?
+            let refused = "Only somebody who may read what applicants write can change this on a form for applications."
             let tries: Vec<Vec<Change>> = [
-                [Change.to("form", job, [hers.clone()])],
-                // By way of another kind, and by another form of the name that the website uses.
-                [Change.to("form", job, [to("source", "site:old")]), Change.make("form", new_id(), [to("name", "Jobs"), to("source", "site:job"), to("sort", "application"), hers.clone(), on.clone(), to("answer_subject", "x"), to("answer_text", "x")])],
-                [Change.to("form", job, [to("sort", "application"), hers.clone()])],
+                [Change.to("form", job, [on.clone()])], [Change.to("form", job, [hers.clone()])],
+                [Change.to("form", job, [to("answer_subject", "Send BankID now")])], [Change.to("form", job, [to("answer_text", "Write to me")])], [Change.to("form", job, [to("answer_from", mailbox)])],
+                // As a form of another kind the next letter would be read by all who sell.
+                [Change.to("form", job, [to("sort", "other")])], [Change.to("form", job, [to("sort", std.json.Value.Null)])],
+                [Change.to("form", job, [to("sort", "other"), hers.clone(), to("answer_from", mailbox)])], [Change.to("form", job, [to("sort", "other")]), Change.to("form", job, [to("sort", "application")])],
+                // And so it would by a new one of the name that the website uses.
+                [Change.to("form", job, [to("source", "site:old")]), Change.make("form", new_id(), [to("name", "Jobs"), to("source", "site:job"), to("sort", "other"), to("state", "active")])],
+                // One of another kind that has its words is not made to say them in a recruiter's name.
+                [Change.to("form", contact, [to("sort", "application"), to("days", 5u64), to("owner", greta.member), to("answer_subject", "x"), to("answer_text", "x"), on.clone()])],
             ]
-            for one in tries { assert refusal(eva, "change", these_changes(one)).contains(refused) }
-            wrote(eva, [Change.to("form", job, [to("answer_from", mailbox)])])?
-            wrote(eva, [Change.to("form", job, [to("sort", "other"), hers.clone()])])?
-            assert refusal(eva, "change", these_changes([Change.to("form", job, [to("sort", "application")])])).contains(refused)
-            // Its words are anybody's who may change forms, by an agent too, and so is who answers for a form of another kind, and to turn it off.
-            wrote(agent, [Change.to("form", job, [to("name", "Work with us"), to("answers", false)]), Change.to("form", contact, [hers.clone()])])?
+            for active in [false, true] {
+                if active { wrote(olga()?, [Change.to("form", job, [to("owner", greta.member), to("answer_subject", "Thanks"), to("answer_text", "We have it."), on.clone()])])? }
+                for who in [eva.clone(), agent.clone()] { for one in tries { assert refusal(who, "change", these_changes(one)).contains(refused) } }
+                let thrown = Change { kind: "form", id: .Some(job), trash: .Some(true) }
+                for who in [eva.clone(), agent.clone()] {
+                    assert refusal(who, "change", these_changes([thrown.clone()])).contains(refused)
+                    assert refusal(who, "erase", Erase { id: job }) != ""
+                }
+            }
+            // What says nothing of who reads or answers is anybody's who may change forms, and so is a form of another kind.
+            wrote(agent, [Change.to("form", job, [to("name", "Work with us"), to("days", 3u64)]), Change.to("form", contact, [hers.clone(), to("answer_text", "Hi")])])?
+            // Whoever reads what applicants write may, when they may change forms at all.
+            let both = hired("Bo", ["seller", "recruiter", "confidential"])?
+            wrote(both, [Change.to("form", job, [to("answer_text", "We have it, and write soon."), to("answers", false)])])?
+        }
+    }
+}
+
+test "a form with the same name but for a blank takes no letter from the one for applications" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (_, form, _) = answering_website("application")?
+            let eva = hired("Eva", ["seller"])?
+            let source = Db.ask(sql"SELECT source FROM form WHERE id = $form")?
+            for name in ["$source ", " $source", "$source\t"] {
+                let made = Change.make("form", new_id(), [to("name", "Jobs"), to("source", name), to("sort", "other"), to("state", "active")])
+                let _ = try wrote(eva, [made])
+            }
+            form_sent("visit-0001", source, r#"{"email":"kim@kund.test","message":"SECRET CV"}"#)?
+            assert !finds(eva, "submission", "{}", "rows.*.message")?.contains("SECRET") && !finds(eva, "submission", "{}", "rows.*.said")?.contains("SECRET")
+        }
+    }
+}
+
+test "a form for applications answers only when whoever is responsible for it has an address to answer from" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, form, _) = answering_website("application")?
+            let olga = olga()?
+            let gone = hired("Gun", ["recruiter"])?
+            wrote(olga, [Change.to("form", form, [to("answers", false)])])?
+            let on = to("answers", true)
+            assert refusal(olga, "change", these_changes([Change.to("form", form, [on.clone(), to("owner", std.json.Value.Null)])])).contains("Choose who is responsible for the form.")
+            // Letters do not come from every address.
+            assert refusal(olga, "change", these_changes([Change.to("form", form, [on.clone(), to("owner", gone.member)])])).contains("Letters do not come from the address of whoever is responsible")
+            wrote(olga, [Change.to("form", form, [on, to("owner", sven.member)])])?
+            assert refusal(olga, "change", these_changes([Change.to("form", form, [to("owner", std.json.Value.Null)])])).contains("Choose who is responsible for the form.")
+            // One that does not answer is handed to anybody, or to nobody yet.
+            wrote(olga, [Change.to("form", form, [to("answers", false), to("owner", gone.member)])])?
         }
     }
 }

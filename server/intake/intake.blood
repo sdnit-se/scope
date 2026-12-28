@@ -141,11 +141,12 @@ priv fn too_many(key: str, said: std.json.Value) -> bool needs { scope.Records }
     if many is .Some(one) && one.of_key >= 120 { return true }
     let email = if said.get_view("fields") is .Some(fields) && fields.get_view("email") is .Some(.Str { value }) { value.trim().lower() } else { return false }
     if email.is_empty() { return false }
-    let (mine, first) = (scope.one_mailbox(email), scope.first_letter(email))
+    let mine = scope.one_mailbox(email)
+    let (low, high) = scope.first_letters(mine)
     // All spellings of one mailbox begin alike, so only those are read.
     let gave: Vec<Gave> = scope.known(sql"""
         SELECT x.body ->> '$$.fields.email' AS email FROM submission_all s JOIN submission_said x ON x.id = s.id
-        WHERE s.received > ${scope.moment_after(now, "-1 hour")} AND substr(lower(trim(x.body ->> '$$.fields.email')), 1, 1) = $first
+        WHERE s.received > ${scope.moment_after(now, "-1 hour")} AND ${sql.frag(scope.mailbox_begins("x.body ->> '$$.fields.email'"))} IN ($low, $high)
         """)?
     gave.filter({ one => one.email is .Some(other) && scope.one_mailbox(other) == mine }).len() >= 10
 }

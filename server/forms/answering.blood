@@ -3,8 +3,8 @@
 namespace scope.forms
 
 priv fn answering(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
-    b.rule("a-form-that-answers-has-words", ["form"], ["answers", "answer_from", "answer_subject", "answer_text", "sort"], words_fit, checks: true)?
-    b.rule("who-answers-applicants", ["form"], ["owner", "source", "sort", "answers"], owner_fits, checks: true)?
+    b.rule("a-form-that-answers-has-words", ["form"], ["answers", "answer_from", "answer_subject", "answer_text", "sort", "owner"], words_fit, checks: true)?
+    b.rule("who-answers-applicants", ["form"], [one.clone() for one in FOR_APPLICANTS], for_applicants, checks: true)?
     b.rule("an-answer-that-did-not-leave", ["letter"], ["held"], did_not_leave)?
     b.reads("form.letter", "How the answer looks that whoever writes through a form gets at once, with these words. It sends nothing.", look_at_answer, open: .Granted,
         untried: "It takes a shared mailbox that letters may come from.")?
@@ -22,28 +22,47 @@ priv const LONGEST_SUBJECT: u64 = 200
 priv const LONGEST_ANSWER: u64 = 5_000
 
 @derive(std.Json, scope.Row)
-priv struct Words { id: scope.Id, subject: str, text: str, nowhere: bool }
+priv struct Words { id: scope.Id, subject: str, text: str, application: bool, nowhere: bool, owner: Option<scope.Id> }
 
 priv fn words_fit(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     let on: Vec<Words> = scope.known(sql"""
         SELECT id, coalesce(answer_subject, '') AS subject, coalesce(answer_text, '') AS text,
-          answer_from IS NULL AND sort IS NOT 'application' AS nowhere FROM form_all
+          sort IS 'application' AS application, answer_from IS NULL AND sort IS NOT 'application' AS nowhere, owner FROM form_all
         WHERE id IN ${scope.these([one.record for one in forms if one.rule != .Some("erased")])} AND answers
         """)?
     for one in on {
         if wrong_in(one.subject, one.text) is .Some(why) { fail scope.Refusal { record: .Some(one.id), ..why } }
         if one.nowhere { fail scope.Refusal { record: .Some(one.id), ..scope.Refusal.on("answer_from", "Choose which shared address it goes from.") } }
+        // Whoever answers applicants has an address that letters may come from, or nobody would be answered while the form says that they are.
+        if one.application {
+            let from = try scope.mailbox.at_once_from(one.owner, one.subject, one.text)
+            if from is .Err(why) { fail if why.code is .Busy { why.clone() } else { scope.Refusal { record: .Some(one.id), ..why.clone() } } }
+        }
     }
 }
 
-/// An applicant is answered from the address of whoever answers for the form, and writes back to them, a CV too. So on a form for applications that answers, who that is
-/// and whether it does are said by those who may read what applicants write, or who say what everybody may do. A form that answers nobody is handed over as before.
-priv fn owner_fits(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+/// What decides who reads applicants' letters and what is said to them in somebody's name.
+priv const FOR_APPLICANTS: [str; 8] = ["owner", "source", "sort", "answers", "answer_from", "answer_subject", "answer_text", "trashed_at"]
+
+@derive(Copy, std.Json, scope.Row)
+priv struct TakesThem { id: scope.Id, now: bool, answers: bool }
+
+/// An applicant is answered from the address of whoever answers for the form, and writes back to them, a CV too. So on a form for applications all of that is said by
+/// those who may read what applicants write, or who say what everybody may do. What the form was before counts as well: as one of another kind it would show the next
+/// letter to all who sell, and so would a new one of its name once it lies in the trash.
+priv fn for_applicants(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     if scope.Records.by().member.is_none() || scope.Records.may("application.answers") { return }
     if scope.Records.kinds()?.any({ kind => kind.name == "role" && kind.may.contains("change") }) { return }
-    let on: Option<scope.One> = scope.known_one(sql"SELECT id FROM form_all WHERE id IN ${scope.these([one.record for one in forms])} AND sort = 'application' AND answers LIMIT 1")?
-    if on is .Some(one) {
-        fail scope.Refusal { record: .Some(one.id), ..scope.Refusal.on("owner", "Only somebody who may read what applicants write can say who answers them.") }
+    let all: Vec<TakesThem> = scope.known(sql"SELECT id, sort IS 'application' AS now, coalesce(answers, false) AS answers FROM form_all WHERE id IN ${scope.these([one.record for one in forms])}")?
+    for line in forms {
+        let now = all.find({ one => one.id == line.record })
+        let takes = now is .Some(one) && one.now
+        let took = !line.is_new() && if line.touched("sort") { line.before("sort") == "application" } else { takes || line.before("sort") == "application" }
+        // One of another kind may become one for applications, as long as it says nothing in anybody's name yet.
+        if !took && !(takes && now is .Some(one) && one.answers) { continue }
+        let field = "sort"
+        for name in FOR_APPLICANTS { if line.touched(name) { field = name.clone(); break } }
+        fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.on(field, "Only somebody who may read what applicants write can change this on a form for applications.") }
     }
 }
 
@@ -171,10 +190,11 @@ priv fn answers(one: Sorting) needs { scope.Records, scope.Vault } fails { scope
     if form.had { return }
     if scope.mailbox.is_shared(email)? { return unanswered(one, "It came from one of our own shared addresses.", false)? }
     // Whoever has written with one spelling of their address has had it with all others too.
-    let (mine, first) = (scope.one_mailbox(email), scope.first_letter(email))
+    let mine = scope.one_mailbox(email)
+    let (low, high) = scope.first_letters(mine)
     let got: Vec<Got> = scope.known(sql"""
         SELECT l.recipient FROM submission_all s JOIN letter_all l ON l.id = s.answer JOIN record k ON k.id = l.id JOIN act a ON a.id = k.made
-        WHERE s.received > ${scope.moment_after(now, "-2 days")} AND a.at > ${scope.moment_after(now, "-1 day")} AND l.held IS NULL AND substr(l.recipient, 1, 1) = $first
+        WHERE s.received > ${scope.moment_after(now, "-2 days")} AND a.at > ${scope.moment_after(now, "-1 day")} AND l.held IS NULL AND ${sql.frag(scope.mailbox_begins("l.recipient"))} IN ($low, $high)
         """)?
     if got.any({ one => scope.one_mailbox(one.recipient) == mine }) { return unanswered(one, "They have had an answer like this within a day.", false)? }
     if !scope.letters.reaches(email) || scope.mailbox.is_stopped(email)? { return unanswered(one, NOT_REACHED, false)? }
