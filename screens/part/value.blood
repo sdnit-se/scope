@@ -284,20 +284,23 @@ pub fn sends_here(mut v: web.View) -> bool {
 pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "", compact: bool = false) {
     let .Some(f) = field_of(v, kind, name) else { return }
     v.el("div", FACT, [.Key("$kind $name"), .IsIf("compact", compact)]) { v =>
-        // How one reaches somebody is known by its sign, so that stands for the name, and an address has the whole line.
+        // How one reaches somebody is known by its sign, so that stands for the name of the first of each sort. Another number that a company has made a field for is told by its name.
         let text = if f.holds is .Phone | .Email | .Web { (try std.json.decode<str>(r.field(name))).ok() ?? "" } else { "" }
-        if !text.is_empty() {
-            v.el("div", ITS_SIGN, []) { v => reached_by(mut v, kind, name, f, r, text, writes) }
-            v.el("div", TOLD_VALUE, []) { v => value(mut v, kind, f, r, mine: mine) }
-            return
-        }
-        let is_long = !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
+        let by_sign = !text.is_empty() && is_first_of_its_sort(v, kind, f)
+        let is_long = !by_sign && !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
+        // The value has one place whether or not there is any, so that the keyboard stays in it when it is emptied.
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
-            v.el("span", FACT_KEY, []) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) }
-            v.el("div", TOLD_VALUE, [.IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine, short: compact && f.holds is .Date | .Time) }
+            if by_sign { v.el("div", ITS_SIGN, [.Key("name")]) { v => reached_by(mut v, kind, name, f, r, text, writes) } } else { v.el("span", FACT_KEY, [.Key("name")]) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) } }
+            v.el("div", TOLD_VALUE, [.Key("value"), .IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine, short: compact && f.holds is .Date | .Time) }
         }
+        if !by_sign && !text.is_empty() { reached_by(mut v, kind, name, f, r, text, writes) }
         if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
     }
+}
+fn is_first_of_its_sort(v: web.View, kind: str, f: scope.Field) -> bool {
+    let .Some(k) = v.kind(kind) else { return true }
+    for one in k.fields { if one.holds == f.holds { return one.name == f.name } }
+    true
 }
 const ITS_SIGN: web.Look = web.look("its-sign", [.Keep, .Beyond(.S3)])
 /// The sign that calls, writes or opens. The letter goes to their first address, so another one that a company has made a field for still opens the mail program.

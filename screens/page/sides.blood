@@ -135,7 +135,8 @@ fn belonging(mut v: web.View, w: Way, side: Side, r: web.Record, here: str) {
     v.el("div", web.PLAIN, [.Key(r.id.clone())]) { v =>
         let open = v.own("open", false)
         let opens = v.touch && side.kind == "person"
-        v.el("div", BELONGS, [if k.may.contains("change") { .Menu(web.opens(what)) } else { .None }]) { v =>
+        let (items, reached) = (behind_it(v, side, k, r), ["phone", "email"].any({ name => r.field(name) != "null" }))
+        v.el("div", BELONGS, [if items.is_empty() { .None } else { .Menu(web.opens(what)) }]) { v =>
             let leads: Vec<web.Set> = if opens { [.Attr("type", "button"), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now))] } else { [.To(to.clone())] }
             v.el(if opens { "button" } else { "a" }, BELONGS_TO, leads) { v =>
                 if (try scope.Id.parse(r.id)).ok() is .Some(id) { let it = web.Link { id, name: .Some(name.clone()) }; if side.kind == "assignment" { part.colleague(mut v, it, named: false) } else if side.kind is "person" | "company" { part.face(mut v, side.kind, it, (try std.json.decode<web.Link>(r.field(if side.kind == "company" { "logo" } else { "picture" }))).ok()) } }
@@ -143,9 +144,9 @@ fn belonging(mut v: web.View, w: Way, side: Side, r: web.Record, here: str) {
                 v.el("span", SECOND, []) { v => what_it_is(mut v, side, k, r, here) }
                 if (try std.json.decode<scope.Money>(r.field("amount"))).ok() is .Some(sum) { v.says("span", LAST_OF_IT, t"$sum") } else { since_when(mut v, side, r) }
             }
-            if !(opens && open.now) { v.el("div", BELONGS_DOES, [.IsIf("open", v.open == what)]) { v => reaches(mut v, w, side, r, name); take_off(mut v, side, k, r, name) } }
+            if !(opens && open.now) && (reached || !items.is_empty()) { v.el("div", BELONGS_DOES, [.IsIf("open", v.open == what)]) { v => reaches(mut v, w, side, r, name); if !items.is_empty() { part.menu(mut v, what, t"More for $name", items) } } }
         }
-        if opens && open.now { v.el("div", BELONGS_OPEN, []) { v => reaches(mut v, w, side, r, name); part.button(mut v, t"Open", web.go(to), kind: .Bare, sign: .Beside, alone: true); take_off(mut v, side, k, r, name) } }
+        if opens && open.now { v.el("div", BELONGS_OPEN, []) { v => reaches(mut v, w, side, r, name); part.button(mut v, t"Open", web.go(to), kind: .Bare, sign: .Beside, alone: true); if !items.is_empty() { part.menu(mut v, what, t"More for $name", items) } } }
     }
 }
 const BELONGS_OPEN: web.Look = web.look("belongs-open", [.Row(.S5), .PadSide(.Left, .S7), .PadSide(.Bottom, .S4)])
@@ -158,16 +159,16 @@ fn reaches(mut v: web.View, w: Way, side: Side, r: web.Record, name: str) {
     let to = if here { w.writes.replace(web.encoded(web.TYPED), "mail.${r.id}") } else { "mailto:$email" }
     v.el("a", part.WAY_THERE, [.Key("email"), .To(to), .Label(t"Write to $name"), .Attr("title", v.tongue.says(t"Write to $name"))]) { v => part.sign(mut v, .Mail) }
 }
-fn take_off(mut v: web.View, side: Side, k: scope.Kind, r: web.Record, name: str) {
-    // Who has come to the wrong place is taken off again. What only the program fills is not.
-    if !k.may.contains("change") { return }
+/// What stands behind its dots, or nothing where one could only open it. Who has come to the wrong place is taken off again. What only the program fills is not.
+fn behind_it(v: web.View, side: Side, k: scope.Kind, r: web.Record) -> Vec<part.Item> {
+    if !k.may.contains("change") { return [] }
     let to = part.address_of(side.kind, r.id)
     let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(to), sign: .Beside }]
     if k.name == "application" && part.can_one("stage", k, part.On { r: r.clone(), opens: to.clone() }) is .Some(change) { items.push(change) }
     if k.fields.any({ f => f.name == side.field && f.sets && !f.needed }) && (try scope.Id.parse(r.id)).ok() is .Some(id) {
         items.push(part.Item { words: t"Remove from here", act: one(.Part { kind: side.kind.clone(), field: side.field.clone(), id }), sign: .Close, apart: true })
     }
-    if items.len() > 1 { part.menu(mut v, "side ${side.name} ${r.id}", t"More for $name", items) }
+    if items.len() > 1 { items } else { [] }
 }
 /// One that a third record joins with this one: what it leads to, and a press that takes it off.
 fn joined(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
@@ -188,9 +189,9 @@ fn since_when(mut v: web.View, side: Side, r: web.Record) {
     if side.kind != "assignment" { return }
     let (since, last, until) = (web.day(text_in(r, "since")), web.day(text_in(r, "last")), web.day(text_in(r, "until")))
     v.el("span", LAST_OF_IT, []) { v =>
-        if until is .Some(day) { v.say(t"until $day") } else if r.field("state") is "\"may_have_ended\"" | "\"ended\"" && r.field("runs_on") != "true" {
+        if until is .Some(day) { v.say(t"until $day") } else if r.field("runs_on") == "true" { v.say(t"runs on") } else if r.field("state") is "\"may_have_ended\"" | "\"ended\"" {
             if last is .Some(day) { let month = v.tongue.month_of(day); v.say(t"last invoiced $month") }
-        } else if since is .Some(day) { let month = v.tongue.month_of(day); v.say(t"since $month") } else if r.field("runs_on") == "true" { v.say(t"runs on") }
+        } else if since is .Some(day) { let month = v.tongue.month_of(day); v.say(t"since $month") }
     }
 }
 /// A company with and without the letters that say what sort of one it is.
