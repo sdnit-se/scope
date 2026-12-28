@@ -65,7 +65,7 @@ fn Change.puts(c: Change, put: str, shown: str) -> web.Act { c.writes.with_value
 
 /// Clearing an imported call or meeting would make it a note on the server.
 pub fn needs_type(kind: str, field: str, r: web.Record) -> bool { kind == "note" && field == "sort" && r.field("origin") != "null" }
-pub fn type_needed() -> web.Words { t"An imported activity needs a type. Choose Note to keep it as a note." }
+pub fn type_needed() -> web.Words { t"An imported activity needs a type." }
 
 pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: Valued = Valued {}) {
     // What a record is called by is never emptied, or it would be nameless wherever something leads to it.
@@ -113,7 +113,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     if !open { return }
     // The reason for lifting a block goes with that very change. The old reason was for stopping mail.
     if why || block && c.wrong is .Some(w) && w.shown == "null" {
-        let label = t"Why they get mailings again"
+        let label = t"Reason"
         let reason = scope.Field { needed: true, ..scope.Field.plain("why", label.key, .Text) }
         let before = v.own("blocked $what", now.clone())
         let writes = web.does(Do.Unmute { kind: kind.clone(), id: r.id.clone(), why: web.TYPED, was: before.now.clone() })
@@ -168,7 +168,7 @@ fn refused(mut v: web.View, f: scope.Field, c: Change, w: web.Wrong, label: web.
         sorry(mut v, w.sentence)
         v.el("p", web.PLAIN, []) { v => if theirs.is_empty() { v.say(t"Nothing stands there now.") } else { v.say(t"Now it says $theirs") } }
         v.el("div", BAR, []) { v =>
-            button(mut v, t"Let it be", let_be.clone().and(c.done.clone()))
+            button(mut v, t"Discard mine", let_be.clone().and(c.done.clone()))
             button(mut v, if w.shown == "null" { t"Remove it" } else { t"Write $mine" }, c.writes.with_value(put, w.shown).and(c.done.clone()), kind: .Main)
         }
     } }
@@ -179,14 +179,14 @@ fn nothing(mut v: web.View, f: scope.Field, more: Valued, may: bool) {
 }
 
 fn why_not(v: web.View, kind: str, f: scope.Field) -> web.Words {
-    if f.common { return t"Scope keeps this by itself." }
-    if f.holds is .Links { return t"It comes from the records that lead here." }
+    if f.common { return t"Filled in by Scope." }
+    if f.holds is .Links { return t"Comes from linked records." }
     if f.reads is .Some(all) && !all.is_empty() && v.kind(kind) is .Some(k) {
         let others = std.text.join([v.tongue.word(one.words) for one in k.fields if all.contains(one.name)], ", ")
-        if !others.is_empty() { return t"It is worked out from $others." }
+        if !others.is_empty() { return t"Worked out from $others." }
     }
-    if v.kind(kind) is .Some(k) && !k.may.contains("change") { return t"You can see this, and not change it." }
-    t"It is filled in by itself."
+    if v.kind(kind) is .Some(k) && !k.may.contains("change") { return t"You can’t change this." }
+    t"Filled in by Scope."
 }
 
 /// A field as the server describes it. There is none while that is on its way, and none that somebody may not see.
@@ -388,7 +388,7 @@ fn linked(mut v: web.View, kind: str, to: web.Link, short: bool, any: bool = fal
             named(mut v, web.or_empty(to.name))
         },
         _ if any => v.el("span", PERSON, []) { v =>
-            v.el("span", LEVEL, []) { v => sign(mut v, sign_of(kind)) }
+            v.el("span", LEVEL, []) { v => { let its = sign_in(v, kind); sign(mut v, its) } }
             named(mut v, called_link(to))
         },
         _ => v.text(called_link(to)),
@@ -449,20 +449,20 @@ fn read(by: web.Tongue, f: scope.Field, text: str, before: str) -> Read {
     match f.holds {
         .Number if shown_as(f, "percent") => {
             let said: Option<str> = if number_said(bare) is .Some(n) { .Some(n) } else { digits_said(bare) }
-            if said is .Some(n) { .Is(scaled(n, 0.01)) } else { .Not(t"This has to be a percentage, such as 35 or 12.5.") }
+            if said is .Some(n) { .Is(scaled(n, 0.01)) } else { .Not(t"Enter a percentage, such as 12.5.") }
         },
         // What a sum is at least is a number to the server, and written as any other sum.
-        .Number if shown_as(f, "sum") => if sum_said(bare, "SEK", by.signs()) is .Some(sum) && sum.1 == "SEK" { .Is(sum.0) } else { .Not(t"This has to be a number, such as 1 250 or 0.5.") },
-        .Number => if number_said(bare) is .Some(n) { .Is(n) } else { .Not(t"This has to be a number, such as 1 250 or 0.5.") },
+        .Number if shown_as(f, "sum") => if sum_said(bare, "SEK", by.signs()) is .Some(sum) && sum.1 == "SEK" { .Is(sum.0) } else { .Not(t"Enter a number, such as 1 250 or 0.5.") },
+        .Number => if number_said(bare) is .Some(n) { .Is(n) } else { .Not(t"Enter a number, such as 1 250 or 0.5.") },
         // For several at once: which currency it is, each of them says itself unless the text does.
         .Money if shown_as(f, "each") => {
-            let .Some(sum) = sum_said(bare, "", by.signs()) else { return .Not(t"This has to be a sum, such as 12 500 kr or 40 EUR.") }
+            let .Some(sum) = sum_said(bare, "", by.signs()) else { return .Not(t"Enter a sum, such as 12 500 kr or 40 EUR.") }
             let follows = sum.1 == "SEK" && sum_said(bare, "NOK", by.signs()) is .Some(there) && there.1 == "NOK"
             .Is("{\"amount\":${sum.0},\"currency\":\"${if follows { "KR" } else { sum.1 }}\"}")
         },
         .Money => {
             let was = if (try std.json.decode<scope.Money>(before)).ok() is .Some(sum) { sum.currency.clone() } else { "SEK" }
-            if sum_said(bare, was, by.signs()) is .Some(sum) { .Is("{\"amount\":${sum.0},\"currency\":\"${sum.1}\"}") } else { .Not(t"This has to be a sum, such as 12 500 kr or 40 EUR.") }
+            if sum_said(bare, was, by.signs()) is .Some(sum) { .Is("{\"amount\":${sum.0},\"currency\":\"${sum.1}\"}") } else { .Not(t"Enter a sum, such as 12 500 kr or 40 EUR.") }
         },
         .Emails | .Phones | .Choices => .Is(std.json.encode([one.trim().clone() for one in bare.replace(",", "\n").replace(";", "\n").split("\n") if !one.trim().is_empty()])),
         .Prose | .Secret => .Is(std.json.encode(text)),
@@ -503,7 +503,7 @@ fn types(mut v: web.View, f: scope.Field, c: Change, id: str, place: Place, less
             if moved || !sorry.now.is_empty() || text.was_there { v.el("div", TROUBLE, [.Floats, .Role(if moved || !sorry.now.is_empty() { "alert" } else { "status" })]) { v =>
                 if moved {
                     let theirs = said(v.tongue, f, c.now)
-                    v.el("p", web.PLAIN, []) { v => if theirs.is_empty() { v.say(t"Somebody has emptied this meanwhile.") } else { v.say(t"Somebody has written this meanwhile: $theirs") } }
+                    v.el("p", web.PLAIN, []) { v => if theirs.is_empty() { v.say(t"Emptied by somebody else.") } else { v.say(t"Changed by somebody else: $theirs") } }
                     v.el("div", BAR, []) { v =>
                         button(mut v, t"Keep theirs", let_be.clone())
                         button(mut v, t"Write mine", saves.clone(), kind: .Main)
@@ -546,7 +546,7 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
             if w.moved { v.el("p", PROSE, []) { v => v.say(t"Now it says $theirs") } }
         }
         v.el("div", BAR, []) { v =>
-            if c.wrong.is_some() { button(mut v, t"Let it be", let_be.clone().and(lets.clone())) } else { v.el("span", QUIET, []) { v => if !(f.holds is .Prose) { v.say(t"One on each line") } } }
+            if c.wrong.is_some() { button(mut v, t"Discard mine", let_be.clone().and(lets.clone())) } else { v.el("span", QUIET, []) { v => if !(f.holds is .Prose) { v.say(t"One on each line") } } }
             if c.wrong.is_none() { button(mut v, t"Cancel", text.clears().and(c.anew.clone()).and(web.shuts()), kind: .Bare) }
             begins_again(mut v, (text.was_there || c.was_there) && c.wrong.is_none(), text.clears().and(c.anew.clone()))
             button(mut v, t"Save", saves, kind: .Main)
