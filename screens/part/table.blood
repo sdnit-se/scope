@@ -417,7 +417,7 @@ fn laid(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across: i64
         one.widest = std.num.max(std.num.max(one.widest, one.needs), if one.sum.is_empty() { 0 } else { ((letters_wide(one.sum) + 20) * scale / 100).to_u64() })
         if one.whole { one.px = one.widest }
     }
-    evened(if beside { within(shown, across) } else { shown }, across)
+    evened(if beside { within(shown, across, by) } else { shown }, across)
 }
 /// Which columns stay away until there is room: rather one less than several that are cut in more than a third of their rows. The last goes first, but never what a row is called, what it is sorted by, or one that somebody has made as wide as they want.
 /// Where that leaves as many that are cut, none goes.
@@ -470,17 +470,15 @@ fn evened(columns: Vec<Column>, across: i64) -> Vec<Column> {
     }
     out
 }
-/// As many of them from the first as have room beside those of faces, when each gives what it has over. The names are whole meanwhile, and what somebody has chosen may be cut.
-fn within(columns: Vec<Column>, px: i64) -> Vec<Column> {
+/// As many of them from the first as have room beside those of faces and what the list is sorted by, when each gives what it has over. The names are whole meanwhile, and what somebody has chosen may be cut.
+fn within(columns: Vec<Column>, px: i64, by: str) -> Vec<Column> {
+    let needs = [20 + (if one.needs == 0 || one.whole { one.px } else if one.leads { one.needs } else if one.stays { std.num.min(one.needs, 100) } else { std.num.min(one.fair, one.needs) }).to_i64() for one in columns]
     let (out, left, full): (Vec<Column>, i64, bool) = ([], px - 12, false)
-    for one in columns { if one.faces { left -= one.px.to_i64() + 20 } }
-    for one in columns {
-        if one.faces { out.push(one.clone()); continue }
-        if full { continue }
-        let least = if one.needs == 0 || one.whole { one.px } else if one.leads { one.needs } else if one.stays { std.num.min(one.needs, 100) } else { std.num.min(one.fair, one.needs) }
-        left -= least.to_i64() + 20
-        if left < 0 && !one.leads { full = true; continue }
-        out.push(one.clone())
+    for i in 0..columns.len() { if columns[i].faces || columns[i].leads || columns[i].key == by { left -= needs[i] } }
+    for i in 0..columns.len() {
+        if columns[i].faces || columns[i].leads || columns[i].key == by { out.push(columns[i].clone()); continue }
+        if !full { left -= needs[i]; full = left < 0 }
+        if !full { out.push(columns[i].clone()) }
     }
     out
 }
