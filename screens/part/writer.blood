@@ -87,6 +87,7 @@ fn fields_of(k: prose.Kept) -> Vec<web.Pair> { [web.Pair { name: "body", value: 
 pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None) {
     let name = if more.name.is_empty() { "writer" } else { more.name.clone() }
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
+    let has_tab = in_list && !w.lets_go
     // A press on a button in here leaves the keyboard in the text.
     let takes = v.kind("file") is .Some(files) && files.may.contains("make") && w.may("file")
     v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), if takes { .Files(web.encloses(h.slot, on)) } else { .None }]) { v =>
@@ -104,8 +105,9 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
             if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 { .Keys("Enter Tab", picks) } else { .None },
             if n > 0 && v.narrow { .Keys("Escape", h.tell(prose.Did.NotNow)) } else { .None },
             if n > 0 { .Aria("activedescendant", "sought-$now") } else { .None }, if n > 0 { .Aria("controls", "sought") } else { .None },
-            // Only a list takes Tab, so that whoever has no mouse comes out of here.
-            if in_list && n == 0 { .Keys("Tab", h.tell(prose.Did.Deeper)) } else { .None }, if in_list { .Keys("Shift+Tab", h.tell(prose.Did.Out)) } else { .None },
+            // Only a list takes Tab, and lets go of it after Escape.
+            if has_tab && n == 0 { .Keys("Tab", h.tell(prose.Did.Deeper)) } else { .None }, if has_tab { .Keys("Shift+Tab", h.tell(prose.Did.Out)) } else { .None },
+            if has_tab && n == 0 { .Keys("Escape", h.tell(prose.Did.LetsGo)) } else { .None }, if in_list { .Aria("description", v.tongue.says(t"Tab moves a point in. Escape and then Tab leaves the text.")) } else { .None },
             if whole { .Keys("Backspace Delete", h.tell(prose.Did.Remove)) } else { .None }, if whole { .Keys("ArrowUp ArrowLeft", h.tell(prose.Did.Before)) } else { .None }, if whole { .Keys("ArrowDown ArrowRight Enter", h.tell(prose.Did.After)) } else { .None },
         ]) { v => blocks(mut v, w.lines, 0, w.lines.len(), 0, Hand { own: .Some(web.Own { now: true, slot: h.slot }), marked: w.marked_whole(), open: w.open.clone() }) }
         if prose.is_empty(w.lines) { v.el("div", ASKS, [.Aria("hidden", "true")]) { v => v.say(label) } }
