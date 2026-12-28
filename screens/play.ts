@@ -2565,6 +2565,10 @@ const settings = async () => {
     const beside = admin.locator('aside'), name = `Website ${Date.now() % 100_000}`
     await admin.goto(`${at}/keys/new`); await admin.getByRole('textbox', { name: 'Key name' }).fill(name); await beside.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('radio', { name: '30 days' }).click()
     await reads(admin, 'a new key')
+    await admin.evaluate(() => Object.defineProperty(crypto, 'subtle', { configurable: true, value: undefined }))
+    await admin.getByRole('button', { name: 'Create key' }).click(); await admin.getByText('This cannot be made in this browser.').first().waitFor()
+    is('a browser without a library for it says so, and shows no key', !(await admin.getByText(/^scope_\w{43}$/).count()))
+    await admin.evaluate(() => { delete (crypto as { subtle?: unknown }).subtle })
     await admin.getByRole('button', { name: 'Create key' }).click()
     const key = (await beside.getByText(/^scope_\w{43}$/).textContent())!
     const opens_it = async () => { const said = await fetch(`${process.env.SCOPE_SERVER}/do`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) }); return said.ok ? JSON.stringify((await said.json()).answers[0]) : `${said.status}` }

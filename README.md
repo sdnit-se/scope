@@ -37,6 +37,7 @@ To try the [new screens](screens/README.md), sign in first, add your own sign-in
 Until you add an address, that page is closed.
 
 - **Keep `scope.word`** somewhere else too. What is secret in the database is sealed with it, and nobody can open that without it.
+- What is encrypted, with what, and what is not: [docs/cryptography.md](docs/cryptography.md).
 - Everything lies in the volume `scope`: the database, the files, and a copy of both each night in `copies`. `docker exec scope scope copy` makes one now,
   while people work, and says its name. Keep that folder on another machine too.
 - A new version is the same `docker build`, then `docker rm -f scope` and the same `docker run`. It brings its database along by itself.
