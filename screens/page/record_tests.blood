@@ -30,7 +30,7 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = []) -> web.Trial {
     for one in has { if one.0 == "nine" { kinds[9] = kinds[9].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
     if has.any({ one => one.0 == "stages" }) { kinds[2] = kinds[2].replace(field("amount", "Amount", "money"), "${field("amount", "Amount", "money")},${field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Signed\"}]")}") }
     if has.any({ one => one.0 == "sealed" }) { kinds.push(a_kind("application", "Applications", "Application", [field("name", "Name", "text")])); kinds.push(a_kind("sealed", "Confidential notes", "Confidential note", [field("written", "First written", "time")], "written")) }
-    if has.any({ one => one.0 == "about" }) { kinds[5] = a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("sort", "Sort", "choice", ",\"choices\":[{\"is\":\"note\",\"words\":\"Note\"},{\"is\":\"call\",\"words\":\"Call\"},{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"email\",\"words\":\"Email\"}]"), field("happened", "Happened", "time")], "title"); kinds.push(a_kind("about", "About", "About", [field("item", "Note", "link", ",\"links\":\"note\""), field("target", "Of", "link")], "item")) }
+    if has.any({ one => one.0 == "about" }) { kinds[5] = a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("sort", "Sort", "choice", ",\"choices\":[{\"is\":\"note\",\"words\":\"Note\"},{\"is\":\"call\",\"words\":\"Call\"},{\"is\":\"meeting\",\"words\":\"Met them\"},{\"is\":\"email\",\"words\":\"Email\"}]"), field("happened", "Happened", "time")], "title"); kinds.push(a_kind("about", "About", "About", [field("item", "Note", "link", ",\"links\":\"note\""), field("target", "Of", "link")], "item")) }
     if has.any({ one => one.0 == "only seen" }) { kinds[0] = kinds[0].replace("\"may\":[\"see\",\"make\",\"change\",\"trash\"]", "\"may\":[\"see\"]") }
     let rows: Vec<(str, str)> = [("company", companies()), ("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"long\":12}]")]
     for one in has { rows.push((one.0.clone(), one.1.clone())) }
@@ -408,7 +408,7 @@ test "a call says when it was and with whom by itself, and takes no more to save
     p.writes("Write a note", "She wants")
     // What is written stays when it turns out to be a call.
     p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&view=all&write=call" })
-    assert p.address().ends_with("&write=call") && p.holds("Write a note") == "She wants" && stands_on(p, "Nora")
+    assert p.address().ends_with("&write=call") && p.holds("Write a note") == "She wants" && stands_on(p, "Nora 1")
     p.press("Save")
     let sent = last_made(p)
     assert sent.contains("\"sort\":\"call\"") && sent.contains("\"target\":\"$B\"") && sent.contains("\"target\":\"$P1\"") && !sent.contains("happened")
@@ -437,10 +437,10 @@ fn four(more: str, with: str = "") -> web.Trial {
 test "whom a call was with is asked, and never guessed" {
     let p = four("&write=call")
     // Whoever was last in touch stands first, and nobody is chosen.
-    assert in_order(p, ["Ida", "Ola", "Eva"]) && !stands_on(p, "Ida") && !p.has("Kim")
+    assert in_order(p, ["Ida", "Ola", "Eva"]) && !stands_on(p, "Ida 1") && !p.shows("Kim 1")
     // Whom the words name comes first and is marked, and is still to be pressed.
     p.writes("Write a note", "Kim asked for a Friday installation")
-    assert in_order(p, ["Kim", "Ida", "Ola"]) && !stands_on(p, "Kim")
+    assert in_order(p, ["Kim", "Ida", "Ola"]) && !stands_on(p, "Kim 1")
     p.press("Save")
     assert !last_made(p).contains("\"target\":\"$P1\"") && !last_made(p).contains("\"target\":\"$P4\"")
     assert in_order(p, ["Call", "With nobody named", "Kim asked for a Friday installation"])
@@ -448,21 +448,24 @@ test "whom a call was with is asked, and never guessed" {
 test "one press or a number says whom it was with, another press lets go, and all others are one press away" {
     let p = four("&write=call")
     p.writes("Write a note", "Kims price")
-    p.press("Kim")
-    assert stands_on(p, "Kim") && p.address().ends_with("&write=call.$P4")
-    p.press("Kim")
-    assert !stands_on(p, "Kim") && p.address().ends_with("&write=call")
-    p.keys("Save", "2")
-    assert stands_on(p, "Ida")
+    p.press("Kim 1")
+    assert stands_on(p, "Kim 1") && p.address().ends_with("&write=call.$P4")
+    p.press("Kim 1")
+    assert !stands_on(p, "Kim 1") && p.address().ends_with("&write=call")
+    // In the text a number is a number.
+    p.hits_in("Write a note", "2")
+    assert !stands_on(p, "Ida 2")
+    p.hits("2")
+    assert stands_on(p, "Ida 2")
     p.press("Somebody else")
     p.press("Eva Holm")
-    assert stands_on(p, "Eva") && !stands_on(p, "Ida")
+    assert stands_on(p, "Eva 3") && !stands_on(p, "Ida 2")
     p.press("Save")
     assert last_made(p).contains("\"target\":\"$P3\"") && p.shows("With Eva Holm")
     // Whose phone it was is sure.
     let rung = four("")
     rung.press("Call Kim Sund")
-    assert stands_on(rung, "Kim") && rung.left == "tel:+46701234567"
+    assert stands_on(rung, "Kim 3") && rung.left == "tel:+46701234567"
 }
 test "what a call was, with whom and when are put right where they stand" {
     let p = four("")
@@ -480,7 +483,7 @@ test "what a call was, with whom and when are put right where they stand" {
     let sort = four("")
     sort.press("Sort: Call")
     assert !sort.shows("Email")
-    sort.press("Meeting")
+    sort.press("Met them")
     assert sort.sent.any({ one => one.contains("\"sort\":\"meeting\"") && one.contains("$N1") })
 }
 
@@ -488,8 +491,8 @@ test "a meeting began when the last hour did, unless somebody says otherwise, an
     let p = much()
     p.press("Meeting")
     p.writes("Write a note", "Met")
-    p.press("Nora")
-    assert !stands_on(p, "Nora")
+    p.press("Nora 1")
+    assert !stands_on(p, "Nora 1")
     p.types("What time", "09:30")
     p.press("Save")
     let sent = last_made(p)
@@ -502,13 +505,13 @@ test "a meeting began when the last hour did, unless somebody says otherwise, an
     p.press("Save")
     assert !p.address().contains("write")
     p.settles()
-    assert p.holds("Write a note") == "Met again" && p.has_attr("aria-label", "What time") && stands_on(p, "Nora")
+    assert p.holds("Write a note") == "Met again" && p.has_attr("aria-label", "What time") && stands_on(p, "Nora 1")
 }
 
 test "the phone beside somebody has a note of the call ready before it rings, and keeps nothing by itself" {
     let p = much()
     p.press("Call Nora Nykund")
-    assert p.left == "tel:+46701234567" && p.address().ends_with("&write=call.$P1") && stands_on(p, "Nora") && !p.sent.any({ one => one.contains("\"make\":true") })
+    assert p.left == "tel:+46701234567" && p.address().ends_with("&write=call.$P1") && stands_on(p, "Nora 1") && !p.sent.any({ one => one.contains("\"make\":true") })
 }
 
 test "a call that nobody saved is no call about the next one, and what is written stays a call wherever one looks meanwhile" {
@@ -525,11 +528,11 @@ test "a call that nobody saved is no call about the next one, and what is writte
     one.writes("Write a note", "She wants")
     one.press("Details")
     one.press("History")
-    assert one.has_attr("aria-label", "What time") && stands_on(one, "Nora")
+    assert one.has_attr("aria-label", "What time") && stands_on(one, "Nora 1")
     one.press("Alnö Bygg")
     assert !one.has_attr("aria-label", "What time")
     one.press("Stenvik Energi")
-    assert !one.address().contains("write=") && one.holds("Write a note") == "She wants" && one.has_attr("aria-label", "What time") && stands_on(one, "Nora")
+    assert !one.address().contains("write=") && one.holds("Write a note") == "She wants" && one.has_attr("aria-label", "What time") && stands_on(one, "Nora 1")
     one.press("Save")
     assert last_made(one).contains("\"sort\":\"call\"") && last_made(one).contains("\"target\":\"$P1\"")
 }
