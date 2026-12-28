@@ -166,6 +166,16 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   addEventListener('pagehide', all_rest)
   const watching = new MutationObserver((all) => heard(all))
 
+  /** Nobody can write in a picture, and a browser that finds the caret there lets go of the letter. So the text makes a line under it first, and the browser goes on in that. */
+  const makes_room = (here?: HTMLElement) => { const it = here && ends(); if (it && it[0].line === it[1].line && shut(here, it[1])) tell({ what: 'writes', node: number(here), text: '"Below"' }) }
+  const shut = (here: HTMLElement, at: Place) => here.querySelector<HTMLElement>(`[data-line="${at.line}"]`)?.contentEditable === 'false'
+  root.addEventListener('keydown', (event) => {
+    // The keyboard of an Android phone does not say which key it was, and that can be the one that takes the picture away. There it is the word that begins.
+    // Safari pastes nothing where nobody can write, and says nothing of it either.
+    const writes = event.key === 'Process' || event.key === 'Dead' || [...event.key].length === 1 && (event.getModifierState('AltGraph') || !event.ctrlKey && !event.metaKey || !event.altKey && event.key.toLowerCase() === 'v')
+    if (writes && !event.isComposing) makes_room(text_of(event.target as Node))
+  }, true)
+  root.addEventListener('paste', (event) => makes_room(text_of(event.target as Node)), true)
   root.addEventListener('beforeinput', (event) => {
     const here = text_of(event.target as Node)
     if (!here) return
@@ -180,7 +190,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     const line = here.querySelector<HTMLElement>(`[data-line="${from.line}"]`), whole = line ? says(line) : '', takes = how.startsWith('delete')
     const caret = it[0].line === it[1].line && it[0].at === it[1].at, edge = takes && caret && (how.endsWith('Forward') ? it[0].at >= whole.length : it[0].at === 0)
     const letters = /^insert(Text|ReplacementText|CompositionText|FromComposition)$/.test(how) || takes && how !== 'deleteByCut' && how !== 'deleteByDrag'
-    if (letters && from.line === to.line && !edge && !text.includes('\n') && !whole.slice(Math.min(from.at, to.at), Math.max(from.at, to.at)).includes(THING)) return
+    if (letters && from.line === to.line && !edge && !shut(here, from) && !text.includes('\n') && !whole.slice(Math.min(from.at, to.at), Math.max(from.at, to.at)).includes(THING)) return
     // Nobody can stop what comes from an IME. What becomes of it is heard afterwards.
     if (!event.cancelable || letters && !takes && event.isComposing) return
     event.preventDefault(); asked = undefined
@@ -200,7 +210,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     const here = event.keyCode === 229 && !event.isComposing ? text_of(event.target as Node) : undefined, it = here && ends()
     if (here && it && it[0].line !== it[1].line) asks(here, { how: 'deleteContentBackward', text: '', own: '', was: marked(), from: it[0], to: it[1], when: Date.now() })
   }, true)
-  root.addEventListener('compositionstart', (event) => { if (text_of(event.target as Node)) composing = line_of(getSelection()?.focusNode) })
+  root.addEventListener('compositionstart', (event) => { makes_room(text_of(event.target as Node)); if (text_of(event.target as Node)) composing = line_of(getSelection()?.focusNode) })
   root.addEventListener('compositionend', (event) => {
     const here = text_of(event.target as Node), line = composing
     if (!here) return
