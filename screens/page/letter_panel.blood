@@ -176,6 +176,7 @@ fn inserts_menu(mut v: web.View, l: letter.Letter, on: str) {
 /// What holds for all of it, and on a phone what can be put in.
 fn Writes.of_all(s: Writes, mut v: web.View, l: letter.Letter) {
     if s.what == "draft" { s.design_of(mut v) }
+    part.dial_row(mut v, "lang") { v => part.pictures(mut v, t"Language", l.lang, letter.languages("", "en"), said(.Set { id: "", name: "lang", as_: .Text, text: web.TYPED })) }
     if v.narrow { inserts(mut v, l, "over ") }
     if l.is_design {
         if s.used_by > 0 { v.el("p", part.QUIET, []) { v => v.say(t"${s.used_by} [letter follows|letters follow] this") } }
@@ -202,31 +203,33 @@ const DESIGN_ROW: web.Look = web.look("design-row", [.Holds, .Row(.S3), .Keep])
 // ── One thing to change ──
 
 /// `says` is how the page that it stands on hears it.
-fn Writes.steps_here(s: Writes) -> Option<part.Steps> { .Some(part.Steps { back: presses(.Back), on: presses(.Redo), at: s.caret.clone() }) }
-fn Writes.group(s: Writes, mut v: web.View, g: letter.Dials, id: str, bag: letter.Bag) { group_of(mut v, g, "${s.id} $id", id, bag, s.paints(), said, s.steps_here()) }
-fn group_of(mut v: web.View, g: letter.Dials, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, steps: Option<part.Steps>) {
-    if g.folded { part.dials_folded(mut v, g.words) { v => dial_rows_of(mut v, g, whose, id, bag, paints, says, steps) } } else { part.dials(mut v, g.words, g.named) { v => dial_rows_of(mut v, g, whose, id, bag, paints, says, steps) } }
+/// How a page takes back what is typed in it, and whether what comes in by itself is in English.
+struct Here { steps: Option<part.Steps> = .None, english: bool = false }
+fn Writes.here_now(s: Writes) -> Here { Here { steps: .Some(part.Steps { back: presses(.Back), on: presses(.Redo), at: s.caret.clone() }), english: s.letter().lang == "en" } }
+fn Writes.group(s: Writes, mut v: web.View, g: letter.Dials, id: str, bag: letter.Bag) { group_of(mut v, g, "${s.id} $id", id, bag, s.paints(), said, s.here_now()) }
+fn group_of(mut v: web.View, g: letter.Dials, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, here: Here) {
+    if g.folded { part.dials_folded(mut v, g.words) { v => dial_rows_of(mut v, g, whose, id, bag, paints, says, here) } } else { part.dials(mut v, g.words, g.named) { v => dial_rows_of(mut v, g, whose, id, bag, paints, says, here) } }
 }
-fn dial_rows_of(mut v: web.View, g: letter.Dials, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, steps: Option<part.Steps>) {
+fn dial_rows_of(mut v: web.View, g: letter.Dials, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, here: Here) {
     let written = g.all.find_index({ one => one.how is .Line { .. } | .Prose { .. } }) ?? 0
     let i: u64 = 0
     while i < g.all.len() {
         let to = i + 1
         while to < g.all.len() && g.all[to].joins { to += 1 }
         let (from, alone) = (i, g.all[i].how is .Line { .. } | .Prose { .. } | .Link { .. } | .Cut | .Nets)
-        if alone { change(mut v, from == written, g.all[from], whose, id, bag, paints, says, steps) } else { part.dial_row(mut v, g.all[from].name) { v => for k in from..to { change(mut v, k == written, g.all[k], whose, id, bag, paints, says, steps) } } }
+        if alone { change(mut v, from == written, g.all[from], whose, id, bag, paints, says, here) } else { part.dial_row(mut v, g.all[from].name) { v => for k in from..to { change(mut v, k == written, g.all[k], whose, id, bag, paints, says, here) } } }
         i = to
     }
 }
 fn sets(says: fn(LetterSaid) -> web.Act, id: str, name: str, as_: As) -> web.Act { says(.Set { id: id.clone(), name: name.clone(), as_, text: web.TYPED }) }
-/// `first` is whether Enter on what is chosen leads here, and `steps` go back and on in what the page has done.
-fn change(mut v: web.View, first: bool, d: letter.Dial, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, steps: Option<part.Steps>) {
+/// `first` is whether Enter on what is chosen leads here, and `here` is what holds for the page.
+fn change(mut v: web.View, first: bool, d: letter.Dial, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, here: Here) {
     let (now, name) = (bag.deep(d.name), d.name.clone())
     let text = web.text_in(now)
     match d.how {
-        .Line { hint } => part.lined(mut v, d.words, d.of, text, sets(says, id, d.name, .Text), hint, if first { "panel first" } else { "" }, steps),
+        .Line { hint } => part.lined(mut v, d.words, d.of, text, sets(says, id, d.name, .Text), hint, if first { "panel first" } else { "" }, here.steps),
         .Prose { .. } if !v.narrow && v.has("letter") => fallbacks(mut v, id, now, says),
-        .Prose { lines } => prose_of(mut v, d.words, id, now, lines, says, steps),
+        .Prose { lines } => prose_of(mut v, d.words, id, now, lines, says, here),
         .Link { books } => link_of(mut v, d.words, d.of, whose, name, text, sets(says, id, d.name, .Link), books, letter.leads_nowhere(bag)),
         .Number { least, most, usual, step } => { let n = std.num.parse_u64(now) ?? usual; part.slide(mut v, d.words, if d.of is .Corner(_) { .Corner(n) } else { d.of.clone() }, n, least, most, sets(says, id, d.name, .Number { least, most }), step) },
         .Turn(usual) => part.toggle(mut v, d.words, d.of, if now == "null" { usual } else { now == "true" }, sets(says, id, d.name, .Json)),
@@ -247,16 +250,16 @@ fn change(mut v: web.View, first: bool, d: letter.Dial, whose: str, id: str, bag
 struct Agreed { text: str, edits: u64 = 0, astray: bool = false }
 /// Words with what is bold, links and fields in them, in the writer that notes have. What is written there is the letter's at once, and what the letter becomes otherwise, as when a step is taken back, is the writer's.
 /// With a `bar` it lies over the letter, where the words themselves stand, and `now` is told to the browser as what it is among the parts, so that it can look the same.
-fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, says: fn(LetterSaid) -> web.Act, steps: Option<part.Steps>, bar: Option<BlockBar> = .None) {
+fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, says: fn(LetterSaid) -> web.Act, here: Here, bar: Option<BlockBar> = .None) {
     v.el("div", if bar.is_some() { WORDS_OVER } else { part.LINED }, [.Key("prose")]) { v =>
-        let called: Vec<(str, str)> = [(one.0.clone(), v.tongue.says(one.2)) for one in fields()]
+        let called: Vec<(str, str)> = [(one.0.clone(), v.tongue.says(one.2)) for one in fields(here.english)]
         let own = v.part<prose.Writing, prose.Did>("writing", false, letter.written(now, lines, called))
         let agreed = v.own("agreed", Agreed { text: now.clone() })
         let w = own.now.clone()
         if now != agreed.now.text {
             if now != letter.text_of(w.lines, lines) {
                 // Where it stood before that step, or in the same place when something else has changed the words.
-                let at = if steps is .Some(it) && !it.at.is_empty() { it.at.clone() } else { w.caret(w.marked) }
+                let at = if here.steps is .Some(it) && !it.at.is_empty() { it.at.clone() } else { w.caret(w.marked) }
                 w = letter.written(now, lines, called)
                 w.puts_caret(at)
                 v.becomes(own, w)
@@ -279,23 +282,23 @@ fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, s
             if !act.is_nothing() { v.then(act) }
         }
         let back = web.focus("panel first")
-        let items = [part.Item { words: one.2.clone(), act: own.tell(prose.Did.Puts { thing: letter.field(one.0, one.1, called) }).and(back.clone()), sign: .Mention } for one in fields()]
+        let items = [part.Item { words: one.2.clone(), act: own.tell(prose.Did.Puts { thing: letter.field(one.0, one.1, called) }).and(back.clone()), sign: .Mention } for one in fields(here.english)]
         // Only words that are there lead somewhere.
         if w.copied().is_some() || w.link().is_some() { items.push(part.Item { words: t"Link to booking", act: own.tell(prose.Did.Link { to: letter.BOOKING }).and(back.clone()), sign: .Date, apart: true }) }
         if bar is .Some(it) {
-            v.el("div", WORDS_AT, [.Attr("data-writes", it.sort.clone())]) { v => part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, [], .None, .Over, steps) }
+            v.el("div", WORDS_AT, [.Attr("data-writes", it.sort.clone())]) { v => part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, [], .None, .Over, here.steps) }
             block_bar(mut v, it, items)
             if agreed.now.astray { v.el("div", WORDS_SORRY, []) { v => part.sorry(mut v, "Links go to a web page or an email address.") } }
             return
         }
-        part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, items, .None, .None, steps)
+        part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, items, .None, .None, here.steps)
         if agreed.now.astray { part.sorry(mut v, "Links go to a web page or an email address.") }
         fallbacks(mut v, id, now, says)
     }
 }
 /// What stands in the place of a field for whoever has none.
 fn fallbacks(mut v: web.View, id: str, now: str, says: fn(LetterSaid) -> web.Act) {
-    for (name, fallback) in letter.fields_in(now) { if fields().find({ one => one.0 == name }) is .Some(it) { let called = v.tongue.says(it.2); part.lined(mut v, t"$called if missing", .None, fallback, sets(says, id, "fallback $name", .Text), "", "", .None, .Some(it.2.clone())) } }
+    for (name, fallback) in letter.fields_in(now) { if fields(false).find({ one => one.0 == name }) is .Some(it) { let called = v.tongue.says(it.2); part.lined(mut v, t"$called if missing", .None, fallback, sets(says, id, "fallback $name", .Text), "", "", .None, .Some(it.2.clone())) } }
 }
 const WORDS_OVER: web.Look = web.look("letter-words", [.Over(.All)])
 const WORDS_AT: web.Look = web.look("letter-words-at", [.Over(.Top), .Solid])
@@ -317,7 +320,7 @@ fn block_bar(mut v: web.View, b: BlockBar, fields: Vec<part.Item>) {
     }
 }
 /// What is known of whoever gets the letter: its name, what stands there for whoever has none, and what it is called.
-fn fields() -> Vec<(str, str, web.Words)> { [("firstName", "du", t"First name"), ("company", "ert företag", t"Company"), ("title", "", t"Title"), ("ownerName", "", t"Account owner"), ("month", "", t"Month")] }
+fn fields(english: bool) -> Vec<(str, str, web.Words)> { [("firstName", if english { "there" } else { "du" }, t"First name"), ("company", if english { "your company" } else { "ert företag" }, t"Company"), ("title", "", t"Title"), ("ownerName", "", t"Account owner"), ("month", "", t"Month")] }
 
 fn link_of(mut v: web.View, label: web.Words, of: part.Glyph, whose: str, name: str, now: str, puts: web.Act, books: bool, lacks: bool = false) {
     v.el("div", part.LINED, [.Key(name.clone())]) { v =>
