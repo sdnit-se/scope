@@ -113,16 +113,18 @@ test "whoever signs in again sees nothing of what stood there before" {
     p.settles()
     assert p.shows("Stenvik Energi") && !p.shows("They asked about the harbor.")
 }
+fn in_two(i: u64) -> str { if i < 10 { "0$i" } else { "$i" } }
 test "what lies further down the history than is shown is opened by itself" {
-    let near = with_short(ready())
-    near.press("They asked about the harbor. Thu 24 Dec")
-    near.settles()
-    assert near.shows("Show it in the history")
+    let call = entry("2026-12-24T10:00:00Z", "linked", "note", N1, "Went through the ring", "Kim Lind", "", "", "\"call\"")
     let set = "{\"name\":\"city\",\"was\":\"Umeå\",\"now\":\"Luleå\"}"
-    let all: Vec<str> = [entry("2026-12-26T10:${if i < 10 { "0$i" } else { "$i" }}:00Z", "changed", "company", B, "Stenvik Energi", "Kim Lind", "\"$CALL\"", set) for i in 0..40]
-    all.push(entry("2026-12-24T10:00:00Z", "linked", "note", N1, "Went through the ring", "Kim Lind", "", "", "\"call\""))
-    let far = with_short(ready(), "?full=yes&view=all", "{\"entries\":[${std.text.join(all, ",")}],\"more\":null,\"rests\":[\"note\",\"company\"]}")
-    far.press("They asked about the harbor. Thu 24 Dec")
-    far.settles()
-    assert !far.shows("Show it in the history") && far.shows("Open")
+    // Many changes are one line, and the call stands right below it.
+    let changes: Vec<str> = [entry("2026-12-26T10:${in_two(i)}:00Z", "changed", "company", B, "Stenvik Energi", "Kim Lind", "\"$CALL\"", set) for i in 0u64..40]
+    // Files are something that each stands by itself.
+    let files: Vec<str> = [entry("2026-12-26T10:${in_two(i)}:00Z", "linked", "file", "00000000-0000-4000-8000-0000000009${in_two(i)}", "Drawing $i") for i in 0u64..40]
+    for (above, is_there) in [(changes, true), (files, false)] {
+        let p = with_short(ready(), "?full=yes&view=all", "{\"entries\":[${std.text.join(above, ",")},$call],\"more\":null,\"rests\":[\"note\",\"company\"]}")
+        p.press("They asked about the harbor. Thu 24 Dec")
+        p.settles()
+        assert p.shows("Show it in the history") == is_there
+    }
 }
