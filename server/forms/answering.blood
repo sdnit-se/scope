@@ -53,18 +53,25 @@ priv fn somebody_answers(forms: Vec<scope.Done>) needs { scope.Records } fails {
 @derive(std.Json, scope.Row)
 priv struct OfApplicants { id: scope.Id, subject: str, text: str, owner: Option<scope.Id> }
 
-/// Whether a form went to somebody else because whoever had it has left.
+/// Whether a form went to a colleague because whoever had it leaves in this very call, and nothing else of it was changed.
 priv fn handed_on(form: scope.Id, forms: Vec<scope.Done>) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let (handed, more) = (false, false)
     for line in forms {
-        if line.record != form || line.is_new() || !line.touched("owner") || line.touched("answers") { continue }
-        let was = scope.Id.parse(line.before("owner")) catch { std.Malformed { .. } => continue }
-        if !scope.known<scope.One>(sql"SELECT id FROM member_all WHERE id = $was AND left_at IS NOT NULL")?.is_empty() { return true }
+        if line.record != form { continue }
+        if line.is_new() || !line.touched("owner") || line.value("owner").is_empty() || line.touched("answers") || line.touched("sort") { more = true; continue }
+        let was = scope.Id.parse(line.before("owner")) catch { std.Malformed { .. } => { more = true; continue } }
+        let leaves: Vec<scope.One> = scope.known(sql"""
+            SELECT m.id FROM member_all m JOIN change c ON c.record = m.id JOIN act a ON a.id = c.act JOIN json_each(c.was) w ON w.key = 'left_at'
+            WHERE m.id = $was AND m.left_at IS NOT NULL
+              AND coalesce(a.call, a.id) = (SELECT coalesce(b.call, b.id) FROM change d JOIN act b ON b.id = d.act WHERE d.id = ${line.n}) LIMIT 1
+            """)?
+        if leaves.is_empty() { more = true } else { handed = true }
     }
-    false
+    handed && !more
 }
 
 /// What decides who reads applicants' letters and what is said to them in somebody's name.
-priv const FOR_APPLICANTS: [str; 8] = ["owner", "source", "sort", "answers", "answer_from", "answer_subject", "answer_text", "trashed_at"]
+priv const FOR_APPLICANTS: [str; 9] = ["owner", "source", "sort", "state", "answers", "answer_from", "answer_subject", "answer_text", "trashed_at"]
 
 @derive(Copy, std.Json, scope.Row)
 priv struct TakesThem { id: scope.Id, now: bool, answers: bool }

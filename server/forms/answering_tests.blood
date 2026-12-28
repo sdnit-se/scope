@@ -432,6 +432,9 @@ test "nobody who may not read what applicants write changes how a form for appli
                 // As a form of another kind the next letter would be read by all who sell.
                 [Change.to("form", job, [to("sort", "other")])], [Change.to("form", job, [to("sort", std.json.Value.Null)])],
                 [Change.to("form", job, [to("sort", "other"), hers.clone(), to("answer_from", mailbox)])], [Change.to("form", job, [to("sort", "other")]), Change.to("form", job, [to("sort", "application")])],
+                // What is not active answers nobody, and nobody hears of who applies.
+                [Change.to("form", job, [to("state", "retired")])], [Change.to("form", job, [to("state", "draft")])],
+                [Change.to("form", job, [to("state", "retired")]), Change.make("form", new_id(), [to("name", "Jobs"), to("source", " site:job "), to("sort", "other"), to("state", "active"), hers.clone()])],
                 // And so it would by a new one of the name that the website uses.
                 [Change.to("form", job, [to("source", "site:old")]), Change.make("form", new_id(), [to("name", "Jobs"), to("source", "site:job"), to("sort", "other"), to("state", "active")])],
                 // One of another kind that has its words is not made to say them in a recruiter's name.
@@ -441,7 +444,11 @@ test "nobody who may not read what applicants write changes how a form for appli
                 if active { wrote(olga()?, [Change.to("form", job, [to("owner", greta.member), to("answer_subject", "Thanks"), to("answer_text", "We have it."), on.clone()])])? }
                 // The other way round once it answers: neither on nor off is theirs to say.
                 tries[0] = [Change.to("form", job, [to("answers", !active)])]
-                for who in [eva.clone(), agent.clone()] { for one in tries { assert refusal(who, "change", these_changes(one)).contains(refused) } }
+                for who in [eva.clone(), agent.clone()] { for one in tries {
+                    // Another of the same name is refused for that, whatever else stands in the call.
+                    let why = refusal(who, "change", these_changes(one))
+                    assert why.contains(refused) || why.contains("Another form has that name on the website already")
+                } }
                 let thrown = Change { kind: "form", id: .Some(job), trash: .Some(true) }
                 for who in [eva.clone(), agent.clone()] {
                     assert refusal(who, "change", these_changes([thrown.clone()])).contains(refused)
@@ -457,18 +464,50 @@ test "nobody who may not read what applicants write changes how a form for appli
     }
 }
 
-test "a form with the same name but for a blank takes no letter from the one for applications" {
+/// One that anybody who sells may make, and that takes what it can get.
+priv fn a_form_called(name: str) -> Change needs { Db, Vault } { Change.make("form", new_id(), [to("name", "Jobs"), to("source", name), to("sort", "other"), to("state", "active")]) }
+
+test "no two forms have the same name on the website, whichever came first and whatever blanks stand around it" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (_, form, _) = answering_website("application")?
-            let eva = hired("Eva", ["seller"])?
+            let (eva, olga) = (hired("Eva", ["seller"])?, olga()?)
             let source = Db.ask(sql"SELECT source FROM form WHERE id = $form")?
-            for name in ["$source ", " $source", "$source\t"] {
-                let made = Change.make("form", new_id(), [to("name", "Jobs"), to("source", name), to("sort", "other"), to("state", "active")])
-                let _ = try wrote(eva, [made])
-            }
+            let already = "Another form has that name on the website already"
+            for name in ["$source ", " $source", "  ${source.upper()}  "] { assert refusal(eva, "change", these_changes([a_form_called(name)])).contains(already) }
+            // One that was there first is in the way of the form for applications, and whoever makes that hears of it.
+            wrote(eva, [a_form_called(" site:jobs ")])?
+            assert refusal(olga, "change", these_changes([Change.make("form", new_id(), [to("name", "Work here"), to("source", "site:jobs"), to("sort", "application"), to("state", "active")])])).contains(already)
+            // Two that are there from before are not told apart by the website. What comes is then taken for an application, which few may read.
+            let late = new_id()
+            wrote(eva, [Change.make("form", late, [to("name", "Jobs"), to("source", "site:late"), to("sort", "other"), to("state", "active")])])?
+            let _ = Db.ask(sql"UPDATE form_all SET source = ${"$source "} WHERE id = (SELECT id FROM record WHERE uid = ${"$late"})")?
             form_sent("visit-0001", source, r#"{"email":"kim@kund.test","message":"SECRET CV"}"#)?
             assert !finds(eva, "submission", "{}", "rows.*.message")?.contains("SECRET") && !finds(eva, "submission", "{}", "rows.*.said")?.contains("SECRET")
+        }
+    }
+}
+
+test "a form is handed to somebody who cannot answer only when a colleague leaves, and with nothing else changed" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, form, _) = answering_website()?
+            let olga = olga()?
+            let (gun, his) = (hired("Gun", ["recruiter"])?.member ?? new_id(), sven.member ?? new_id())
+            let _ = as_scope([Change.to("member", gun, [to("email", "gun@elsewhere.test")]), Change.to("form", form, [to("owner", his)])])?
+            // He has left long ago, and the form is still his.
+            let _ = as_scope([Change.to("member", his, [to("left_at", moment_after(Db.now(), "-1 day"))])])?
+            for owner in [to("owner", std.json.Value.Null), to("owner", gun)] {
+                assert refusal(olga, "change", these_changes([Change.to("form", form, [to("sort", "application"), owner.clone()])])).starts_with("invalid")
+            }
+            // Nor by having him leave in the same call and leaving it to nobody.
+            let leo = hired("Leo", ["seller"])?.member ?? new_id()
+            wrote(olga, [Change.to("form", form, [to("sort", "application"), to("owner", leo)])])?
+            assert refusal(olga, "change", these_changes([Change.to("form", form, [to("owner", std.json.Value.Null)]), Change.to("member", leo, [to("left_at", Db.now())])])).starts_with("invalid")
+            let _ = tried(olga, "member.leave", scope.colleagues.Leave { member: leo, to: gun })?
+            assert Db.ask(sql"SELECT r.uid FROM form f JOIN record r ON r.id = f.owner WHERE f.id = $form AND f.answers")? == "$gun"
+            // And afterwards nothing of it is allowed that was not before.
+            assert refusal(olga, "change", these_changes([Change.to("form", form, [to("owner", std.json.Value.Null)])])).starts_with("invalid")
         }
     }
 }

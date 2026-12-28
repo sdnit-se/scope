@@ -70,6 +70,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
 
     b.rule("what-may-be-read-of-it", ["submission", "form"], ["body", "form", "application", "sort"], shown_kept,
         checks: true, keeps: true)?
+    b.rule("a-website-form-has-a-name-of-its-own", ["form"], ["source", "trashed_at"], named_alone, checks: true)?
     b.rule("new-submission-is-sorted", ["submission"], ["state"], sort_later)?
     b.rule("task-goes-with-its-submission", ["submission"], ["state"], task_goes_along)?
     b.rule("submission-goes-with-its-task", ["task"], ["state", "owner"], submission_goes_along)?
@@ -89,6 +90,19 @@ priv const SORTS: str = std.text.join([
 ], ", ")
 priv const DEAL_STAGES: str =
     "qualification=Qualification, meeting=Meeting, proposal=Proposal, negotiation=Negotiation"
+
+/// The website says by which form something comes, and blanks around that name are passed over. So two that differ in nothing else would be one to it, and what is written to the
+/// one could come to whoever has the other.
+priv fn named_alone(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let twice: Option<scope.One> = scope.known_one(sql"""
+        SELECT f.id FROM form f WHERE f.id IN ${scope.these([one.record for one in forms])} AND trim(coalesce(f.source, '')) <> ''
+          AND EXISTS (SELECT 1 FROM form_all g WHERE g.id <> f.id AND lower(trim(g.source)) = lower(trim(f.source))) LIMIT 1
+        """)?
+    if twice is .Some(one) {
+        let why = scope.Refusal.new(.Taken, "Another form has that name on the website already, also when one of them has a blank before or after it.")
+        fail scope.Refusal { record: .Some(one.id), field: .Some("source"), ..why }
+    }
+}
 
 // ── What may be read of it ──
 
