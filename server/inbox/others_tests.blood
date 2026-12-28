@@ -155,6 +155,23 @@ priv fn folded_titles(by: Actor) -> str needs { Db, Vault, Outside } fails { Ref
     std.text.join([one.title.clone() for one in folded(by)?.items if !one.dismissed && one.until.is_none()], "|")
 }
 
+test "a task about a customer brings their logo to whoever asks for all of it together" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (fjall, task) = (a_company(sven, "Fjäll")?, new_id())
+            let bytes = std.bytes.of_str("GIF89a logo")
+            let logo = sent_in(sven, "logo.gif", bytes)?
+            let _ = tried(sven, "file.done", done_with(logo, fjall, bytes.len(), true))?
+            wrote(sven, [
+                Change.make("task", task, [to("title", "Ring them"), to("owner", sven.member), to("due", hours(1))]), about_it(task, fjall)?,
+            ])?
+            assert folded_item(sven, "Ring them")?.face == .Some(logo) && folded_item(sven, "Ring them")?.about == "Fjäll"
+            assert !std.json.encode(tried(sven, "inbox", Nothing {})?).contains("face")
+        }
+    }
+}
+
 test "the website application and its review task wait once under the applicant's name" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

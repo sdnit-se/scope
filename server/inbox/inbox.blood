@@ -77,6 +77,8 @@ pub struct Item {
     pub dismissed: bool,
     /// What an answer said that did not leave, so that it can be sent now. Then `about` says why it did not.
     @std.Json(omit_empty) pub text: Option<str> = .None,
+    /// The file with the logo of the company that it is about, for whoever asks for all of it together.
+    @std.Json(omit_empty) pub face: Option<scope.Id> = .None,
     /// The company of a proposed contact.
     @std.Json(omit_empty) pub company: Option<scope.Id> = .None,
     /// The address of an applicant or proposed contact.
@@ -211,7 +213,7 @@ priv fn Asked.rows(mut a: Asked, asks: Asks) -> Vec<Row> needs { scope.Records }
     let (away, zone, about) = (a.put_away(asks.kind), a.by.zone.clone(), sql"NULL")
     if !asks.about.is_empty() {
         let link = kind.field(asks.about)?
-        about = link.told()
+        about = link.told(a.together)
         a.rests_on(link.links ?? "")
     }
     let (person, email, task) = (sql"NULL", sql"NULL", sql"NULL")
@@ -260,7 +262,7 @@ priv fn Asked.worded(a: Asked, kind: str, field: str, value: Option<str>) -> str
 // ── What it gives ──
 
 @derive(std.Json)
-priv struct Led { id: scope.Id, name: Option<str> = .None }
+priv struct Led { id: scope.Id, name: Option<str> = .None, face: Option<scope.Id> = .None }
 
 priv fn named(led: Option<Led>) -> str { if led is .Some(one) { said(one.name) } else { "" } }
 
@@ -278,7 +280,7 @@ priv struct Row {
 }
 
 @derive(std.Json, scope.Row)
-priv struct About { item: str, id: scope.Id, kind: str, name: Option<str>, company: Option<Led> }
+priv struct About { item: str, id: scope.Id, kind: str, name: Option<str>, face: Option<scope.Id>, company: Option<Led> }
 
 @derive(std.Json, scope.Row)
 priv struct JobRow { uid: str, does: str, state: str, trouble: Option<str>, at: str }
@@ -318,7 +320,7 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
     for one in tasks(mut a)? { if !came.contains(one.id) { items.push(one.clone()) } }
     for one in a.rows(DEALS)? {
         let state = a.worded("deal", "stage", one.state)
-        items.push(Item { about: named(one.about), state, late: true, ..of("deal", one)? })
+        items.push(Item { about: named(one.about), face: if one.about is .Some(to) { to.face } else { .None }, state, late: true, ..of("deal", one)? })
     }
     let pairs: Vec<(u64, scope.Id)> = []
     for one in a.rows(APPLICATIONS)? {
@@ -622,7 +624,10 @@ priv fn tasks(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.R
             works_at = named(links[at].company)
         }
         // Where the task says no company, it is the one that the person works at.
-        if links.find_index({ link => link.kind == "company" }) is .Some(at) { works_at = said(links[at].name) }
+        if links.find_index({ link => link.kind == "company" }) is .Some(at) {
+            works_at = said(links[at].name)
+            if item.person.is_none() { item.face = links[at].face }
+        }
         if item.about.is_empty() && links.find_index({ link => link.kind == "application" }) is .Some(at) {
             item.about = scope.forms.applicant(said(links[at].name)).sender
         }
@@ -643,8 +648,9 @@ priv fn whom(mut a: Asked, tasks: Vec<str>) -> Vec<About> needs { scope.Records 
         sql"('person', 'company', 'application')"
     } else { sql"('person', 'company')" }
     let target = link.field("target")?
+    let face = if a.together && !target.face.is_empty() { sql.frag(target.face) } else { sql"NULL" }
     scope.known_unseen(SEEN, sql"""
-        SELECT i.uid AS item, o.id, o.kind, ${sql.frag(target.called)} AS name,
+        SELECT i.uid AS item, o.id, o.kind, ${sql.frag(target.called)} AS name, $face AS face,
           (SELECT $works_at FROM person t WHERE t.id = o.id) AS company
         FROM record i CROSS JOIN about l CROSS JOIN record o
         WHERE i.uid IN ${scope.listed(tasks)} AND l.item = i.id AND o.id = l.target AND o.kind IN $kinds
