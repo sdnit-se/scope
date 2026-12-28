@@ -764,10 +764,11 @@ fn Writing.deeper(mut w: Writing) {
     }
 }
 
-/// What a line stands in that is moved, copied and thrown away as one: a point with all that is under it, a table, a quote, a part that folds when the line is its name, or the line alone. From which line to
-/// before which, and how deep it stands.
+/// What a line stands in that is moved, copied and thrown away as one: a point with all that is under it, a table, a quote, a part that folds when the line is its name, or the line alone, as a picture always is.
+/// From which line to before which, and how deep it stands.
 fn Writing.block_at(w: Writing, i: u64) -> (u64, u64, u64) {
     let deep = w.lines[i].within.len()
+    if !has_letters(w.lines[i].is) { return (i, i + 1, deep) }
     for d in 0..deep {
         let at = deep - 1 - d
         let is = w.lines[i].within[at].is.clone()
@@ -782,7 +783,9 @@ fn Writing.block_at(w: Writing, i: u64) -> (u64, u64, u64) {
 fn is_in(l: Line, around: Vec<Around>) -> bool { l.within.len() >= around.len() && [a.id for a in l.within.slice(0, around.len())] == [a.id for a in around] }
 /// The marked blocks change places with the one before or after them in what they stand in, come once more after themselves, or go.
 fn Writing.does_block(mut w: Writing, how: str) {
-    let (a, _, b, _) = w.span()
+    let (a, _, b, end_at) = w.span()
+    // A line of which not a letter is marked is not meant.
+    if b > a && end_at == 0 && has_letters(w.lines[b].is) { b -= 1 }
     let (from, to, deep) = w.block_at(a)
     // More than one goes along when they stand in the same.
     while to <= b && w.block_at(to).2 == deep && w.block_at(to).0 == to { to = w.block_at(to).1 }
@@ -791,6 +794,8 @@ fn Writing.does_block(mut w: Writing, how: str) {
     match how {
         "up" => if from > 0 && is_in(w.lines[from - 1], around) {
             let first = if w.lines[from - 1].within.len() > deep { let k = from - 1; while !w.is_first(k, deep) { k -= 1 }; k } else { from - 1 }
+            // A point begins with its words and a part that folds with its name, whatever comes after those.
+            if deep > 0 && around[deep - 1].is is "listItem" | "taskItem" | "toggle" && w.is_first(first, deep - 1) { return }
             let over = w.lines.slice(first, from)
             its.append_move(over)
             w.puts(first, to - first, its)
