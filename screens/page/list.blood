@@ -17,6 +17,8 @@ pub struct ListAt {
     pub write: str = "",
     /// `board` or `table`, when that is another than the list has by itself.
     pub looks: str = "",
+    /// A board can add a field of its own, even when it is not on the cards.
+    pub sum: str = "",
 }
 
 /// One of the lists of a kind: one that somebody has saved, or one that a page is made with.
@@ -90,7 +92,9 @@ pub struct List {
     pub count: u64 = 0,
 }
 @derive(std.Json)
-pub struct Grouped { pub key: str, pub at: u64, pub count: u64 }
+pub struct Grouped { pub key: str, pub at: u64, pub count: u64, pub totals: Vec<GroupSum> = [] }
+@derive(std.Json)
+pub struct GroupSum { pub key: str, pub amounts: Vec<web.Pair> }
 
 /// The notes as they are read, worked out from them once and not kept with the state.
 pub struct Texts { pub all: Vec<part.Text> = [], pub stamp: u64 = 0 }
@@ -268,6 +272,8 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let fields: Vec<str> = if kind is .Some(k) && named_in(k.fields, label).is_none() { [] } else { [label.clone()] }
     for one in lay.with { if !fields.contains(one) { fields.push(one.clone()) } }
     let board = as_board(at, tab, kind)
+    let amount: Option<str> = if board.is_some() && kind is .Some(k) { lane_amount(at, k, columns_of(at, tab, lay, kind)) } else { .None }
+    if amount is .Some(name) && !fields.contains(name) { fields.push(name.clone()) }
     let is_placed = board.is_some() && kind is .Some(k) && by_places(at, tab, k)
     let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if !tab.order.is_empty() { tab.order.clone() } else { label.clone() }
     let grouped: str = if board is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
@@ -287,10 +293,14 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     s.shown.picks(s.rows, if is_large { "" } else { "$sort ${lay.stamp}" }, if is_large { "" } else { at.words }, { r, _name =>
         if is_large { "" } else if sorted == "last_said" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else if !lay.whose.is_empty() && sorted == label { part.applicant_name(r) } else { sorts_by(by, r) }
     }, { r => found_by(known, r, fields) })
-    s.stands(grouped, "$sort ${at.words} ${lay.stamp}", lay, known, d.member, at.trashed.is_empty())
+    let visible = columns_of(at, tab, lay, kind)
+    // A group must never give the sum of just the first page. The board
+    // has totals by lane from the server. Rows alone cannot say as much.
+    let partial = is_large || s.rows.len() == MOST && counted.is_none()
+    let totals: Vec<scope.Field> = if partial || board.is_some() || grouped.is_empty() && lay.heads.is_empty() { [] } else { [f.clone() for f in known if summable(f) && visible.contains(f.name)] }
+    s.stands(grouped, "$sort ${at.words} ${lay.stamp}", lay, known, d.member, totals, at.trashed.is_empty())
     if board is .Some(f) {
-        let money: Option<str> = if known.find_index({ one => one.holds is .Money }) is .Some(i) { .Some(known[i].name.clone()) } else { .None }
-        s.lays_lanes(lay, f, money, tests, mut d)
+        s.lays_lanes(lay, f, amount, tests, mut d)
     }
     if !lay.own && !at.open.is_empty() { s.one.asks(lay.kind, at.open, mut d) }
 }
@@ -331,8 +341,8 @@ fn found_by(known: Vec<scope.Field>, r: web.Record, fields: Vec<str>) -> str {
 }
 
 /// Puts the rows under their headings. It is worked out again only when something of that has become another.
-fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field>, me: Option<scope.Id>, headed: bool) {
-    let stamp = "${s.rows.stamp()} $by $more ${known.len()} ${me.is_some()} $headed"
+fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field>, me: Option<scope.Id>, totals: Vec<scope.Field>, headed: bool) {
+    let stamp = "${s.rows.stamp()} $by $more ${known.len()} ${me.is_some()} ${std.text.join([f.name.clone() for f in totals], ",")} $headed"
     if s.stamp == stamp { return }
     s.stamp = stamp
     // What is picked is changed all at once, so nothing is that is not in the list any more.
@@ -354,11 +364,17 @@ fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field
         let many = s.groups.len()
         if many > 0 && s.groups[many - 1].key == key { s.groups[many - 1].count += 1 } else { s.groups.push(Grouped { key, at: n, count: 1 }) }
     }
+    for i in 0..s.groups.len() {
+        for f in totals {
+            let amounts = s.subtotal(s.groups[i].at, s.groups[i].count, f.name)
+            if !amounts.is_empty() { s.groups[i].totals.push(GroupSum { key: f.name.clone(), amounts }) }
+        }
+    }
 }
 /// Sums in one currency each, since nobody adds two of them, and the five who own most of the rows, with whoever looks before the others.
 fn List.adds_up(mut s: List, known: Vec<scope.Field>, me: Option<scope.Id>) {
     let (sums, owners): (Vec<(str, str, f64)>, Vec<(web.Link, u64)>) = ([], [])
-    let money = [f.name.clone() for f in known if f.holds is .Money]
+    let money = [f.name.clone() for f in known if f.holds is .Money && summable(f)]
     let owned = known.any({ f => f.name == "owner" })
     if !owned && money.is_empty() { s.sums = []; s.owners = []; return }
     for i in s.shown.rows {
