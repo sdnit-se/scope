@@ -221,6 +221,27 @@ test "a sorted mail opens in the mailbox that it lies in, and the last 500 are t
     assert last_of(p).contains("\"limit\":500") && !p.shows("Show earlier") && p.shows("Latest 500 messages")
 }
 
+test "each sorted mail says why it has its label" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    let first = p.answers.lookup("sort.history") ?? ""
+    for (more, says) in [
+        ("\"why\":{\"what\":\"invoice\",\"by\":[{\"key\":\"ekonomi\",\"by\":\"kind\"}]}", "Finance, still in the inbox. About a payment"),
+        ("\"why\":{\"by\":[{\"key\":\"ekonomi\",\"by\":\"rule\"}]}", "Finance, still in the inbox. Matches your rule"),
+        ("\"why\":{\"by\":[]},\"source\":\"correction\"", "Finance, still in the inbox. You chose the label"),
+        // A customer who sells something has the customers' label for who they are, and one of somebody's own beside it.
+        ("\"why\":{\"who\":\"customer\",\"what\":\"pitch\",\"by\":[{\"key\":\"kunder\",\"by\":\"kind\"},{\"key\":\"own\",\"by\":\"ask\"}]},\"keys\":[\"kunder\",\"own\"],\"labels\":[\"Customers\",\"Halden\"]", "Customers: From a customer. Halden: Matches your description"),
+    ] {
+        let told = first.clone()
+        if more.contains("\"source\"") { told = told.replace("\"source\":\"incoming\",", "") }
+        if more.contains("\"keys\"") { told = told.replace("\"labels\":[\"Finance\"],\"keys\":[\"ekonomi\"],", "") }
+        p.answers.insert("sort.history", told.replace("\"known\":\"\"", "$more,\"known\":\"\""))
+        p.waits(10_000)
+        p.hears("sorted")
+        p.settles()
+        assert p.shows(says)
+    }
+}
+
 test "whoever has lost the right to it still sees by what their mail is sorted, and can change that" {
     let p = mail_at("/settings/mail", sorting_way("\"sorts\":true"), "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":true,\"rules\":[{\"field\":\"from\",\"contains\":\"@halden.example\"}],\"asks\":\"All about Halden\"}]")
     p.answers.insert("screens.sends", "{\"sends\":true,\"letters\":[],\"may\":[],\"rests\":[\"role\"]}")
