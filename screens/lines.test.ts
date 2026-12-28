@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { places, type Line } from './host/lines.ts'
+import { cut_at, places, steps, THING, type Line } from './host/lines.ts'
 
 const one = (nth: number, was: string, now: string, id = String(nth + 1)): Line => ({ id, nth, was, now })
 /** What the text says once all of it is back. A line of its own begins with a plus. */
@@ -39,4 +39,20 @@ test('a new line comes after the one that it was made under, wherever that stand
   expect(back(mine, ['Call Adam', 'Bring the key'])).toEqual(['Call Adam', '+and Kim', '+', 'Bring the key'])
   expect(back(mine, ['New', 'Call Adam', 'Bring the key'], ['9', '1', '2'])).toEqual(['New', 'Call Adam', '+and Kim', '+', 'Bring the key'])
   expect(back(mine, ['Bring the key'], ['2'])).toEqual(['Bring the key', '+and Kim', '+'])
+})
+test('a sign of two halves is never cut', () => {
+  expect(back([one(1, 'Call 😀', 'Call 😁')], ['Bring the key'])).toEqual(['Bring the key', '+😁'])
+  expect(back([one(0, '😀 Adam', '😁 Adam and Kit')], ['Hello'], ['9'])).toEqual(['Hello', '+😁 Adam and Kit'])
+})
+test('a name that stands in a line is never among the letters that are told', () => {
+  const [was, now] = [`Call ${THING} on Friday`, `Please call ${THING} on Friday at 9`]
+  expect(steps(was, now)).toEqual([{ text: `Please call ${THING} on Friday`, at: 12 }, { text: now, at: now.length }])
+  expect(steps('Call', 'Call Adam')).toEqual([{ text: 'Call Adam', at: 9 }])
+})
+test('a line is cut before the name that has gone to the next one', () => {
+  expect(cut_at(`Call ${THING} on Friday`, 'Call ', `${THING} on Friday`)).toBe(5)
+  expect(cut_at(`Call ${THING} on Friday`, 'Ca', `ll ${THING} on Friday!`)).toBe(5)
+  expect(cut_at(`${THING} and ${THING}`, `${THING} and`, ` ${THING}`)).toBe(6)
+  expect(cut_at('First Second', 'First ', 'Second')).toBe(6)
+  expect(cut_at('First', 'First', 'Second')).toBeUndefined()
 })

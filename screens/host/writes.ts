@@ -1,6 +1,6 @@
 // A text of many lines that is written in where it stands. Letters are put in by the browser itself, since no script can do that for an IME, for what mends a spelling or for the keyboard of a
 // phone, and what the line says afterwards is told. Before the browser would do anything else, such as a new line or taking away across two, it is stopped, and Blood does it.
-import { places, same, THING, type Line } from './lines.ts'
+import { cut_at, places, same, steps, THING, type Line } from './lines.ts'
 type Letters = [text: string, looks: string, to: string, thing: string]
 type Place = { line: number; at: number }
 export type Asked = { how: string; text: string; own: string; was: string; from: Place; to: Place; when: number }
@@ -154,7 +154,8 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   const lines_of = (here: HTMLElement) => [...here.querySelectorAll<HTMLElement>('[data-line]')]
   /** What a line is to say now, as if the browser had put it there. */
   const says_so = (here: HTMLElement, line: HTMLElement, text: string, at: number) => tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: { text, was: marked(), to: { line: Number(line.dataset.line), at }, composes: false, when: Date.now() } } }) })
-  const heard_of = (line: HTMLElement) => (wanted.get(line) ?? []).map(([text, , , thing]) => (thing ? THING : text)).join('')
+  /** What the program has said there. A picture has no letters, and nobody writes in it. */
+  const heard_of = (line: HTMLElement) => is_shut(line) ? says(line) : (wanted.get(line) ?? []).map(([text, , , thing]) => (thing ? THING : text)).join('')
   /** An empty line, and one that ends with a break, need something after that, or there is no place for a caret. */
   const opens_up = (line: HTMLElement) => { line.normalize(); const text = says(line); if ((!text || text.endsWith('\n')) && line.lastChild?.nodeName !== 'BR') line.append(document.createElement('br')) }
   const puts_text = (line: HTMLElement, text: string) => { line.textContent = text; opens_up(line) }
@@ -389,28 +390,60 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
       if (nth > 3) return
       telling = true
       try {
+        /** Enter in that line, and the line that came of it. */
+        const enters = (one: HTMLElement, at: number) => {
+          const known = new Set(lines_of(here).map((it) => it.dataset.line)), place = { line: Number(one.dataset.line), at }
+          tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: { how: 'insertParagraph', text: '', own: '', was: `${place.line} ${at} ${place.line} ${at}`, from: place, to: place, when: Date.now() } } }) })
+          return lines_of(here).find((it) => !known.has(it.dataset.line))
+        }
+        /** All of it stands on the page before each piece is told, since the program draws no more of it than it has heard. */
+        const tells = (line: HTMLElement, text: string, caret = text.length) => {
+          const all = steps(heard_of(line), text)
+          for (const [i, one] of all.entries()) {
+            if (says(line) !== text) { puts_text(line, text); watching.takeRecords() }
+            says_so(here, line, one.text, all.length > 1 ? one.at : caret)
+            if (!on()) return
+          }
+        }
+        // Where a line was cut, what stood in its end goes along: a name that leads somewhere, and how the letters look.
+        for (let i = 0, all = lines_of(here); i + 1 < all.length; i++) {
+          const line = all[i]!, kept = says(line)
+          if (is_new(line) || line.tagName === 'PRE' || kept === heard_of(line)) continue
+          let j = i + 1
+          while (j < all.length && is_new(all[j]!) && !says(all[j]!).includes(THING) && all[j + 1] && is_new(all[j + 1]!)) j++
+          const end = all[j]!
+          if (!is_new(end)) continue
+          const text = says(end), cut = cut_at(heard_of(line), kept, text)
+          if (cut === undefined) continue
+          const now = enters(line, cut)
+          if (!on()) return
+          puts_text(line, kept)
+          if (now) { puts_text(now, text); becomes(end, now, 0); end.remove(); all[j] = now }
+          watching.takeRecords()
+        }
         for (const line of lines_of(here)) if (!is_new(line) && says(line) !== heard_of(line)) {
           const text = says(line)
-          says_so(here, line, text, at && is[at[2]] === line ? Math.min(at[3] + (moved[at[2]] ?? 0), text.length) : text.length)
+          tells(line, text, at && is[at[2]] === line ? Math.min(at[3] + (moved[at[2]] ?? 0), text.length) : text.length)
           if (!on()) return
         }
         for (const line of lines_of(here).filter(is_new)) {
-          const before = lines_of(here), known = new Set(before.map((one) => one.dataset.line)), one = before[before.indexOf(line) - 1]
+          const before = lines_of(here), one = before[before.indexOf(line) - 1]
           if (!one) continue
-          const place = { line: Number(one.dataset.line), at: is_shut(one) ? 0 : says(one).length }
-          tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: { how: 'insertParagraph', text: '', own: '', was: `${place.line} ${place.at} ${place.line} ${place.at}`, from: place, to: place, when: Date.now() } } }) })
+          const made = enters(one, is_shut(one) ? 0 : says(one).length)
           if (!on()) return
           // Enter makes no other line in a piece of code, nor where an empty point leaves its list. Then one goes on in that.
-          const now = lines_of(here).find((it) => !known.has(it.dataset.line)) ?? one, front = now === one ? says(one).length : 0, text = says(now === one ? one : line)
+          const now = made ?? one, front = now === one ? says(one).length : 0, text = says(now === one ? one : line)
           if (now !== one && says(now)) continue
           const whole = now === one ? text + says(line) : text
           if (says(now) !== whole) puts_text(now, whole)
           becomes(line, now, front); line.remove(); watching.takeRecords()
-          if (whole !== heard_of(now)) says_so(here, now, whole, whole.length)
+          if (whole !== heard_of(now)) tells(now, whole)
           if (!on()) return
         }
-      } finally { telling = false }
-      stands()
+      } finally {
+        // Also when this one has fallen: whoever writes on does so where they were.
+        telling = false; stands()
+      }
     },
     /** What the program fell on is done to the page, before all else that is written there. The letters of a line stand there already. Says whether that is all, or the next one has to be asked. */
     fell: (here: HTMLElement, text: string) => {

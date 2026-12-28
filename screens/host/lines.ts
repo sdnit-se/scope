@@ -7,7 +7,23 @@ export const same = (was: string, now: string): [number, number] => {
   let front = 0, back = 0
   while (front < was.length && front < now.length && was[front] === now[front]) front++
   while (back < was.length - front && back < now.length - front && was.at(-1 - back) === now.at(-1 - back)) back++
+  // Half of a sign is none, such as of two faces that begin alike.
+  if (front && /[\ud800-\udbff]/.test(was[front - 1]!) && (front < was.length || front < now.length)) front--
+  if (back && /[\udc00-\udfff]/.test(was.at(-back)!) && (back < was.length || back < now.length)) back--
   return [front, back]
+}
+/** How a line comes from one to the other, piece by piece between what stands in it, such as a name that leads somewhere. That stays only where the letters beside it are not all told at once. Each with where the caret is. */
+export const steps = (was: string, now: string): { text: string; at: number }[] => {
+  const a = was.split(THING), b = now.split(THING), out: { text: string; at: number }[] = []
+  if (a.length < 2 || a.length !== b.length) return [{ text: now, at: now.length }]
+  for (const [i, part] of b.entries()) if (part !== a[i]) { a[i] = part; out.push({ text: a.join(THING), at: a.slice(0, i + 1).join(THING).length }) }
+  return out
+}
+/** Where a line that somebody has cut is to be cut for what stands in its end to go along: `kept` is what it says now, and `end` what the new line says. */
+export const cut_at = (was: string, kept: string, end: string): number | undefined => {
+  const next = was.split(THING).slice(0, kept.split(THING).length).join(THING).length, back = same(was, end)[1]
+  if (end.includes(THING)) return next < was.length ? next : undefined
+  return back && kept.length < was.length ? was.length - back : undefined
 }
 /** What somebody wrote in a line that has become another one meanwhile, beside what a colleague did there. Nothing when it has no place there. */
 const beside = (was: string, now: string, there: string): string | undefined => {

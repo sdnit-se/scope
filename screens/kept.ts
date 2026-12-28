@@ -257,6 +257,23 @@ for (const [what, begins, how, does, is] of [
   await page.keyboard.type(begins); await ruins(page, how); await does(page); await settled(page)
   await judge(page, `lines: ${what}, ${place.name}`, is, await stands(page))
 }, NOTES)
+// What stands in a text and is no letter: a line across it, and a name that leads somewhere. Held against what the server has afterwards.
+const KIM = '[[record:person:0a0b0c0d-0000-4000-8003-000000000001:Kim Lund]]', WITH = `Call ${KIM} on Friday\n\n---\n\nLast`
+for (const [what, does, is] of [
+  ['nobody writes', async (page) => { await ruins(page, { any: 1 }); await page.evaluate(() => dispatchEvent(new Event('focus'))); await page.waitForFunction(() => (globalThis as any).ruin.fell === 1) }, WITH],
+  ['somebody writes on both sides of a name', async (page) => { await ruins(page, { any: 1, slow: 900 }); await page.keyboard.type('Do '); await presses(page, 'End'); await page.keyboard.type(' at 9') }, `Do ${WITH.replace('Friday', 'Friday at 9')}`],
+  ['a line is cut before a name', async (page) => { for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight'); await ruins(page, { any: 1, slow: 900 }); await page.keyboard.type('up '); await presses(page, 'Enter'); await page.keyboard.type('our ') }, `Call up\n\nour ${WITH.slice(5)}`],
+] as [string, (page: Page) => Promise<void>, string][]) each(`things: ${what}`, async (page) => {
+  const its = crypto.randomUUID(), does_ = async (step: object) => (await page.context().request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [step] } })).json()
+  await does_({ do: 'change', with: { changes: [{ kind: 'note', id: its, make: true, set: { body: WITH } }] } })
+  await page.goto(`${at}/note/${its}?full=yes`); await text(page, 'Text').waitFor(); await text(page, 'Text').getByText('Friday').waitFor()
+  const read = async () => ((await does_({ do: 'find', with: { kind: 'note', fields: ['body'], where: { field: 'id', is: its } } })).answers[0].rows[0].body as string).split('\n').map((one) => one.trimEnd()).join('\n').trim(), was = await read()
+  await page.locator('[data-line]').first().click({ position: { x: 2, y: 8 } }); await presses(page, 'Home'); await does(page); await settled(page)
+  for (let i = 0; i < 40 && (await read()) !== is; i++) await page.waitForTimeout(250)
+  await page.waitForTimeout(2_000)
+  const now = await read()
+  said.push(`things: ${what}: ${now === is ? 'the server has it as it is to be' : `${JSON.stringify(now)} and not ${JSON.stringify(is)}, from ${JSON.stringify(was)}`}`); if (now === is) good++; else bad.push(`things: ${what}`)
+}, PLACES.filter(({ name }) => name === 'a note that saves itself'))
 each('falls again and again', async (page, place) => {
   const doing = (async () => { for (let i = 0; i < 3; i++) { await page.waitForTimeout(60 + i * 90); await ruins(page, { any: 1, slow: i % 2 ? 120 : 0 }) } })()
   let all = ''
