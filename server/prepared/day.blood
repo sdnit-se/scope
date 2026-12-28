@@ -1,9 +1,19 @@
 namespace scope.prepared
 
 /// A visit continues while the colleague is here. Browser calls update pass_used at most every five minutes.
-/// Do not let a background integration or a sign-in on a second device erase the previous visit.
+/// Do not let a background integration or a sign-in on a second device erase the previous visit. SQLite knows no time zones, so when
+/// a visit ended is kept for each. They are half an hour apart, and a day has room for 48, so of 50 one is of an earlier day.
 priv fn visits(mut b: scope.Book) {
     b.works_out("visits", "latest TEXT NOT NULL, previous TEXT", "The last two visits of a colleague while proposals are on")
+    b.works_out("visit_ends", "ends TEXT NOT NULL", "When the last visits of a colleague ended")
+    b.once("a visit has ended", """
+        CREATE TRIGGER visit_ended AFTER UPDATE OF previous ON visits WHEN NEW.previous IS NOT OLD.previous
+        BEGIN
+          INSERT INTO visit_ends (id, ends) VALUES (NEW.id, json_array(NEW.previous))
+          ON CONFLICT (id) DO UPDATE SET ends = (SELECT json_group_array(e.value) FROM (
+            SELECT value FROM json_each(json_insert(visit_ends.ends, '$$[#]', NEW.previous)) ORDER BY value DESC LIMIT 50) e);
+        END;
+        """)
     for event in ["INSERT", "UPDATE"] {
         b.once("previous visit on $event", """
             CREATE TRIGGER visit_$event AFTER $event ON pass_used
@@ -33,15 +43,23 @@ pub struct Facts {
 }
 
 @derive(std.Json, scope.Row)
-priv struct Visit { latest: str, previous: Option<str> }
+priv struct Visits { zone: str, latest: Option<str>, previous: Option<str>, ends: Vec<str> }
 
-priv fn since(id: scope.Id) -> str needs { scope.Records } fails { scope.Refusal } {
+/// The day it is where a colleague is, and from when it counts: when they were last here on an earlier day. So a break moves nothing.
+priv struct Today { date: str, since: str }
+
+priv fn today_of(id: scope.Id) -> Today needs { scope.Records } fails { scope.Refusal } {
     let now = scope.moment()
-    let visits: Vec<Visit> = scope.known_unseen("Only the colleague sees their own visit, also when a timer gets the morning ready.",
-        sql"SELECT latest, previous FROM visits WHERE id = $id")?
-    if visits.is_empty() { return scope.start_of("UTC", now, "day", "-1 day") }
-    if visits[0].latest <= scope.moment_after(now, "-30 minutes") { return visits[0].latest.clone() }
-    visits[0].previous.clone() ?? scope.start_of("UTC", now, "day", "-1 day")
+    let found: Vec<Visits> = scope.known_unseen("Only the colleague sees their own visits, also when a timer gets the morning ready.", sql"""
+        SELECT coalesce(m.zone, (SELECT value ->> '$$' FROM setting WHERE lower(name) = 'zone'), 'UTC') AS zone, v.latest, v.previous, coalesce(e.ends, '[]') AS ends
+        FROM member m LEFT JOIN visits v ON v.id = m.id LEFT JOIN visit_ends e ON e.id = m.id WHERE m.id = $id
+        """)?
+    let one = found.get_cloned(0) ?? Visits { zone: "UTC", latest: .None, previous: .None, ends: [] }
+    let begins = scope.start_of(one.zone, now, "day", "0 days")
+    let last = ""
+    for end in one.ends { if end < begins && end > last { last = end.clone() } }
+    for end in [one.latest ?? "", one.previous ?? ""] { if end < begins && end > last { last = end.clone() } }
+    Today { date: scope.day_in(one.zone, now), since: if last.is_empty() { scope.start_of(one.zone, now, "day", "-1 day") } else { last } }
 }
 
 @derive(Copy, std.Json)
@@ -62,7 +80,7 @@ priv fn count_for(member: scope.Id, kind: str, filters: Vec<scope.Where>) -> (u6
 }
 
 priv fn morning(member: scope.Id) -> Evidence needs { scope.Records } fails { scope.Refusal } {
-    let start = since(member)?
+    let start = today_of(member)?.since
     let (changed, touched) = count_for(member, "company", [equal("customer", "current"),
         scope.Where { field: .Some("last_said"), from: .Some(.Str(start.clone())) }])?
     let (waiting, replies) = count_for(member, "thread", [equal("state", "needs_reply")])?
@@ -107,12 +125,14 @@ priv fn mornings(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } f
 @std.Json(deny_unknown_fields)
 pub struct Seen { pub kind: str, pub revision: str }
 
+/// It is read for the day, also when a number has changed since it was drawn.
 priv fn seen(ask: Seen) -> State needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let day = Ask { kind: "day" }
     let answer = read(day)?
-    if ask.kind != "day" || ask.revision.is_empty() || ask.revision != answer.revision || answer.flagged {
+    if ask.kind != "day" || ask.revision.is_empty() || answer.state == "off" {
         fail scope.Refusal.on("revision", "Open your current morning overview before marking it read.")
     }
-    if !answer.read { mark(target_of(day)?.record, "read:${ask.revision}", false)? }
+    let me = target_of(day)?.record
+    if !answer.read { mark(me, "read:${today_of(me)?.date}", false)? }
     State { state: "read" }
 }

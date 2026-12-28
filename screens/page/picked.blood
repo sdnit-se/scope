@@ -1,0 +1,87 @@
+/// What somebody has picked in a list: how one more is picked, what is done with all of them, and how they are copied.
+namespace page
+
+/// More than this is a file, and not something to paste.
+const COPIES: u64 = 300
+/// Among what can be done with a row, before what is apart from the rest: it is copied as it stands here, or all that are picked.
+fn List.with_copy(s: List, move items: Vec<part.Item>, names: Vec<str>, id: str) -> Vec<part.Item> {
+    let at = items.find_index({ one => one.apart }) ?? items.len()
+    let out = items[..at].to_vec()
+    out.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: id.clone(), columns: names.clone() }), sign: .Files, key: if s.picked.is_empty() || s.picked.contains(id) { "Ctrl C" } else { "" } })
+    out.append_cloned(items[at..].to_vec())
+    out
+}
+const TAB: str = "\u{9}"
+/// Row by row in the order of the list, with a tab between the values, so that it can be pasted into a spreadsheet. All of it is as somebody reads it, but a day, which has its year.
+fn List.as_text(s: List, by: web.Tongue, k: scope.Kind, lay: Lay, names: Vec<str>, ids: Vec<str>) -> str {
+    let rows: Vec<str> = []
+    for at in s.order { if ids.contains(s.rows.key(at)) {
+        let r = s.rows.row(at).to_owned()
+        let cells: Vec<str> = if names.contains(k.label) { [] } else { [called(r, .Some(k))] }
+        for name in names {
+            if name == k.label { cells.push(called(r, .Some(k))); continue }
+            // What the page has filled in, as a file has it too.
+            if lay.fills.contains(name) {
+                if lay.page == "customers" { let one = lay.for_file.lookup(r.id) ?? ExtraCells {}; cells.push(match name { "heard" => part.plain(one.heard), "placed" => one.placed.clone(), "months" => if one.months.is_empty() { "" } else { by.whole(one.months, "SEK") }, _ => day_and_time(by, one.latest) }) }
+            } else if named_in(k.fields, name) is .Some(f) {
+                let raw = r.field(name)
+                // An assignment that runs on has that where its last day would stand.
+                cells.push(if raw == "null" && k.name == "assignment" && name == "until" && r.field("runs_on") == "true" { by.says(t"Runs on") } else if f.holds is .Date | .Time { day_and_time(by, web.text_in(raw)) } else { part.said(by, f, raw) })
+            }
+        }
+        rows.push(std.text.join([one.replace(TAB, " ").replace("\u{a}", " ") for one in cells], TAB))
+    } }
+    std.text.join(rows, "\u{a}")
+}
+/// As a spreadsheet knows it: `2026-03-15`, or `2026-03-15 14:30` by the clock of whoever copies it.
+fn day_and_time(by: web.Tongue, text: str) -> str { if web.moment(text) is .Some(at) { let (day, time) = by.clock(at); "${std.time.format_date(day)} $time" } else { text.clone() } }
+
+/// What a press and a key do with a row or a card, which opens as `full` says.
+fn List.presses(s: List, at: ListAt, lay: Lay, k: scope.Kind, full: str) -> part.Presses {
+    part.Presses {
+        leads: lay.to(ListAt { open: web.TYPED, write: "", full: full.clone(), ..at.clone() }), enters: lay.to(ListAt { open: web.TYPED, write: "", ..at.clone() }),
+        picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),
+        // Of what a letter does only a favorite is for all of them: any other would do to several, unasked, what it does to one, and not even the same.
+        many: if s.picked.len() > 1 && part.can_one("favorite", k, s.together(at, lay)) is .Some(it) { [it] } else { [] },
+    }
+}
+/// All that are picked, for what can be done with them at once.
+fn List.together(s: List, at: ListAt, lay: Lay) -> part.On {
+    part.On { r: web.Record { id: s.picked[0].clone(), raw: "{}" }, ids: s.picked.clone(), rows: [s.row(i).to_owned() for i in 0..s.order.len() if s.picked.contains(s.row(i).id)], opens: "", leaves: if s.picked.contains(at.open) { closed(lay, at) } else { "" }, trashed: !at.trashed.is_empty() }
+}
+/// What is done with all that somebody has picked, over the foot of the list.
+fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: Vec<str>) {
+    let n = s.picked.len()
+    if n == 0 { return }
+    v.about.foot = true
+    v.el("div", part.PICKED, [.Role("toolbar"), .Label(t"Picked")]) { v =>
+        v.el("span", part.STRONG, [.Aria("live", "polite")]) { v => v.say(t"$n picked") }
+        part.button(mut v, t"Clear selection", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)
+        // What is half written for these is never there for others.
+        let path = v.path.clone()
+        v.path = "$path ${std.crypto.siphash13(1, 2, std.bytes.of_str(std.text.join(s.picked, " ")))}"
+        let items: Vec<part.Item> = []
+        // A sum only where it is seen what each of them has.
+        if at.trashed.is_empty() && k.may.contains("change") { for sums in [false, true] { for f in k.fields { if f.sets && !f.one && (if sums { f.holds is .Money && s.picked.all({ one => s.rows.at(one) is .Some(r) && r.has(f.name) }) } else { (f.name == "owner" || f.holds is .Choice | .Date) && items.len() < 3 }) {
+            items.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.nothing(), sign: if f.name == "owner" { .Assign } else if f.holds is .Date { .Date } else { .None }, body: .Value { field: if sums { part.for_each(f) } else { f.clone() }, now: "null", writes: web.say(ListSaid.Put { field: f.name.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) } })
+        } } } }
+        // All that are picked go, and what is open with them when it is one of those.
+        let all = s.together(at, lay)
+        let tab = s.tab(at, lay)
+        if at.trashed.is_empty() { items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked")) }
+        if n >= 2 && part.can_one("merge", k, all) is .Some(it) { items.push(it) }
+        items.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: names.clone() }), sign: .Copy })
+        for name in ["favorite", "turn_down", "erase", "enlist", "mute", "restore", "erase_trashed", "trash"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
+        // On a phone they would take a fifth of the screen from the rows, so they stand behind one press.
+        if v.narrow { part.menu(mut v, "picked", t"Actions", items) }
+        else {
+            let room = part.list_wide(mut v, !at.open.is_empty()) * 100 / v.tongue.likes.scale()
+            let full = items.fold(144i64, { total, it => total + 24 + (if it.sign == .None { 0 } else { 22 }) + 7 * v.tongue.says(it.words).len().to_i64() })
+            for it in items {
+                let alone = full > room && it.sign is .Assign | .Merge | .Copy | .Favorite | .Trash
+                part.actions(mut v, "picked", [it.clone()], alone)
+            }
+        }
+        v.path = path
+    }
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Only the stand's file store. No document is allowed to phone home.
 import assert from 'node:assert/strict'
-import { zipped } from './host/pack.ts'
+import { read, zipped } from './host/pack.ts'
 import { at, colleague, ends_by, starts, engine, pictures } from './stage.ts'
 
 assert(process.env.SCREENS_TRIAL === '1' && process.env.CONTROL?.startsWith('http://localhost:') && at.startsWith('http://localhost:'))
@@ -29,17 +29,17 @@ try {
   }
   const csv = await put('Cargo.csv', Buffer.from('Boat identification,Count,Port of departure,Delivery date,Order status,Colour,Shipping company,Description of load,Regional depot\n' + Array.from({ length: 2000 }, (_, i) => 'Boat ' + i + ',' + i + ',Oslo,Monday,Ordered,Blue,AB,Herrings,West').join('\n')))
   const large = await put('Tall.csv', Buffer.from('One\n'.repeat(1_000_000)))
-  const word = await put('Report.docx', await Bun.file('screens/samples/view.docx').bytes().then(data => Buffer.from(data)))
-  const book = await put('Offers.xlsx', await Bun.file('screens/samples/view.xlsx').bytes().then(data => Buffer.from(data)))
+  const word = await put('Report.docx', await Bun.file('screens/samples/view.docx').bytes().then((data: Uint8Array) => Buffer.from(data)))
+  const book = await put('Offers.xlsx', await Bun.file('screens/samples/view.xlsx').bytes().then((data: Uint8Array) => Buffer.from(data)))
   // There is a sheet for every month. At phone width the names still have to be readable.
   const months = 'January February March April May June July August September October November December'.split(' ')
-  const xml = (name: string, text: string) => ({ name, bytes: new TextEncoder().encode(text) })
+  const xml = (name: string, text: string) => read(name, new TextEncoder().encode(text))
   const year = zipped([
     xml('xl/workbook.xml', '<workbook><sheets>' + months.map(m => `<sheet name="${m}" r:id="${m}"/>`).join('') + '</sheets></workbook>'),
     xml('xl/_rels/workbook.xml.rels', '<Relationships>' + months.map(m => `<Relationship Id="${m}" Target="worksheets/${m}.xml"/>`).join('') + '</Relationships>'),
     ...months.map((m, i) => xml(`xl/worksheets/${m}.xml`, `<worksheet><sheetData><row r="1"><c r="A1"><v>${i + 1}</v></c></row></sheetData></worksheet>`)),
   ])
-  await put('Year.xlsx', Buffer.concat(year))
+  await put('Year.xlsx', Buffer.from(await new Blob(year).arrayBuffer()))
   const phone = await colleague(browser, { width: 375 })
   const sheets = await phone.newPage()
   await sheets.goto(at + '/customers/' + company + '?full=yes')
@@ -156,7 +156,7 @@ try {
       assert(page.url().includes(book))
       await button('Close').click()
       await page.getByRole('link', { name: /Tall\.csv/ }).first().click()
-      await dialog.getByText(/Only the first 10,012 rows/).waitFor({ timeout: 30000 })
+      await dialog.getByText('First 10,012 rows', { exact: true }).waitFor({ timeout: 30000 })
       await dialog.getByRole('cell', {name:'One', exact:true}).first().waitFor()
       await dialog.getByText('Download', {exact:true}).waitFor()
       assert(page.url().includes(large))

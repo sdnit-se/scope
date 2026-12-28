@@ -4,7 +4,7 @@ const WAY: str = "00000000-0000-4000-8000-000000000801"
 const A_LABEL: str = "00000000-0000-4000-8000-000000000802"
 const SORTED: str = "00000000-0000-4000-8000-000000000803"
 fn mail_at(address: str, ways: str, labels: str = "[]") -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
+    let site = a_site([web.page<Settings, SettingsAt, SettingsSaid>("settings")])
     let kinds = "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email", ",\"sets\":false")])},${staff_kind("label", "Labels in Gmail", "name", [field("name", "Name", "text"), field("asks", "What belongs there", "prose"), field("on", "In use", "flag")])}]"
     let entry = "{\"id\":\"$SORTED\",\"at\":\"2026-12-27T08:00:00.000000Z\",\"sender\":\"PayFlow\",\"subject\":\"Receipt\",\"thread\":\"18a\",\"labels\":[\"Finance\"],\"keys\":[\"ekonomi\"],\"left\":false,\"source\":\"incoming\",\"state\":\"unsure\",\"known\":\"\",\"undoable\":false}"
     let done = entry.replace(SORTED, WAY).replace("unsure", "done").replace("Receipt", "Offer").replace("\"undoable\":false", "\"undoable\":true")
@@ -34,8 +34,8 @@ test "disconnecting sorting distinguishes Gmail labels from what Scope deletes" 
 test "Google leads back to the screens and the setting that somebody left, and says which account was needed" {
     let p = mail_at("/settings/mail", "[]")
     p.app.d.mount = "/next"
-    p.happens(web.Happened { what: "go", text: "/settings/wrong" })
-    p.happens(web.Happened { what: "go", text: "/settings/mail" })
+    p.goes("/settings/wrong")
+    p.goes("/settings/mail")
     p.settles()
     for one in ["read", "send", "sort"] { assert std.text.join(p.sent, "").contains("\"back\":\"/next/settings/mail?at=$one\"") }
     let wrong = mail_at("/settings/mail?at=sort&gmail=wrong", sorting_way("\"sorts\":false"))
@@ -45,7 +45,7 @@ test "Google leads back to the screens and the setting that somebody left, and s
 }
 
 test "whoever may not have mail sorted is not led to Google for it, though they may make labels" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
+    let site = a_site([web.page<Settings, SettingsAt, SettingsSaid>("settings")])
     let kinds = "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email", ",\"sets\":false")])},${staff_kind("label", "Labels in Gmail", "name", [field("name", "Name", "text")])}]"
     let p = web.trial(site, "/settings/mail", [("connection", "[]")], kinds: kinds, says: [("gmail.connect", "{\"url\":\"https://accounts.google.com/x\"}"), ("screens.sends", "{\"sends\":true,\"letters\":[],\"may\":[],\"rests\":[\"role\"]}")])
     let sent = std.text.join(p.sent, "")
@@ -64,7 +64,7 @@ test "what is being changed in Gmail says so, whether it is sorted or undone" {
     let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
     p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"state\":\"done\"", "\"state\":\"going\""))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "sorted" })
+    p.hears("sorted")
     p.settles()
     assert p.shows("Finance, being changed in Gmail just now") && !p.shows("On its way to Finance") && p.shows("Change to Finance unconfirmed. Check Gmail first.")
 }
@@ -122,7 +122,7 @@ test "an undo that is refused for now can be tried once more, and what can never
     assert p.sent.filter({ one => one.contains("sort.settle") }).len() == 2
     p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"state\":\"unsure\"", "\"state\":\"unsure\",\"unchecked\":true").replace("\"undoable\":true", "\"undoable\":false"))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "sorted" })
+    p.hears("sorted")
     p.settles()
     assert p.shows("Original labels unknown.") && !p.shows("Undo it")
     p.press("Leave as it is")
@@ -158,7 +158,7 @@ test "what is read stands while earlier ones are on their way" {
     let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
     p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"more\":false", "\"more\":true"))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "sorted" })
+    p.hears("sorted")
     p.settles()
     p.press("Show earlier")
     assert last_of(p).contains("\"limit\":120") && p.shows("Receipt") && p.shows("Undo all 1") && !p.shows("Fetching")
@@ -189,6 +189,8 @@ test "rules are changed over nobody else's, and a switch that nobody has set is 
     assert p.shows("Somebody has changed Rules since you opened it.") && p.shows("From @halden.example")
     p.press("Archive matching mail")
     assert last_of(p).contains("\"from\":{\"leaves\":null}")
+    p.becomes("label", "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":true,\"rules\":${kept.replace("}", ",\"careful\":true}")},\"asks\":\"\"}]")
+    assert p.shows("From @halden.example. Known senders stay in the inbox.")
 }
 
 fn checks_asked(p: web.Trial) -> u64 { p.sent.filter({ one => one.contains("gmail.check") }).len() }
@@ -201,7 +203,7 @@ test "Google is asked again whether it still lets Scope in, and its way in is fe
     p.settles()
     assert checks_asked(p) == 2
     p.answers.insert("gmail.connect", "{\"url\":\"https://accounts.google.com/first\",\"rests\":[\"connection\",\"clock:${std.time.format_rfc3339(std.time.Timestamp { ns: (p.now.to_i64() + 1_200_000) * 1_000_000 })}\"]}")
-    p.happens(web.Happened { what: "said", text: "connection" })
+    p.hears("connection")
     p.settles()
     assert p.has_attr("href", "https://accounts.google.com/first")
     p.answers.insert("gmail.connect", "{\"url\":\"https://accounts.google.com/second\",\"rests\":[\"connection\"]}")
@@ -215,7 +217,7 @@ test "a sorted mail opens in the mailbox that it lies in, and the last 500 are t
     assert p.has_attr("href", "https://mail.google.com/mail/u/?authuser=sara%40aspvik.example#all/18a")
     p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"more\":false", "\"more\":true"))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "sorted" })
+    p.hears("sorted")
     p.settles()
     for _ in 0..6 { p.press("Show earlier"); p.settles() }
     assert last_of(p).contains("\"limit\":500") && !p.shows("Show earlier") && p.shows("Latest 500 messages")
@@ -225,9 +227,9 @@ test "whoever has lost the right to it still sees by what their mail is sorted, 
     let p = mail_at("/settings/mail", sorting_way("\"sorts\":true"), "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":true,\"rules\":[{\"field\":\"from\",\"contains\":\"@halden.example\"}],\"asks\":\"All about Halden\"}]")
     p.answers.insert("screens.sends", "{\"sends\":true,\"letters\":[],\"may\":[],\"rests\":[\"role\"]}")
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "member" })
+    p.hears("member")
     p.settles()
-    assert p.shows("Only disconnecting can stop sorting") && p.node_called("button", "Pause") == 0 && !p.shows("Look now") && !p.shows("Make the labels") && p.shows("All about Halden") && p.shows("Disconnect")
+    assert p.shows("Only disconnecting can stop sorting") && p.node_called("button", "Pause") == 0 && !p.shows("Look now") && !p.shows("Make the labels") && p.shows("All about Halden") && p.has_attr("aria-label", "Disconnect")
     p.press("Rules")
     p.press("Archive matching mail")
     assert last_of(p).contains("\"set\":{\"leaves\":false}")

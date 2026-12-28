@@ -43,7 +43,7 @@ fn On.gone(on: On, move act: web.Act) -> web.Act { if on.leaves.is_empty() { act
 fn On.many(on: On) -> bool { on.ids.len() > 1 }
 /// Every record that it is done with, as the list has it, or none when some of them are not known.
 fn On.all(on: On) -> Vec<web.Record> { if on.ids.is_empty() { [on.r.clone()] } else if on.rows.len() < on.ids.len() { [] } else { on.rows.clone() } }
-fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
+fn text_in(r: web.Record, field: str) -> str { r.text(field) }
 
 pub fn mail_at(to: str) -> str { if to.contains("?") { "$to&write=mail" } else { "$to?write=mail" } }
 pub fn may_merge(k: scope.Kind) -> bool { k.may.contains("merge") }
@@ -60,8 +60,8 @@ pub fn rings(note: str, phone: str) -> web.Act { web.go(note).and(web.focus("wri
 fn note_of_call(address: str, whom: str = "") -> str { "$address${if address.contains("?") { "&" } else { "?" }}write=call${if whom.is_empty() { "" } else { ".$whom" }}" }
 /// What one most likely wants to do on a day that is set.
 pub fn likely_for(k: scope.Kind, r: web.Record) -> web.Words {
-    let first = text_in(r, k.label).split(" ")[0].clone()
-    if k.name == "person" && !text_in(r, "phone").is_empty() && !first.is_empty() { t"Call $first" } else { t"Follow up" }
+    let first = r.text(k.label).split(" ")[0].clone()
+    if k.name == "person" && !r.text("phone").is_empty() && !first.is_empty() { t"Call $first" } else { t"Follow up" }
 }
 
 /// What stands among the settings. Nobody writes notes about these, or picks several.
@@ -82,7 +82,7 @@ pub fn deeds() -> Vec<Deed> {
             else { .Some(How { act: web.go(mail_at(where_one_writes(on)).replace("write=mail", "write=log")) }) }
         } },
         Deed { name: "call", words: t"Call now", sign: .Call, key: "C", quick: true, how: { k, on =>
-            let phone = text_in(on.r, "phone")
+            let phone = on.r.text("phone")
             if on.many() { .None } else if k.name == "company" { .Some(How { body: .Calls { company: on.r.id.clone(), writes: where_one_writes(on) } }) } else if phone.is_empty() { .None } else { .Some(How { act: rings(note_of_call(where_one_writes(on)), phone) }) }
         } },
         Deed { name: "date", words: t"Set a date", sign: .Date, key: "D", quick: true, undo: .Back, how: { k, on =>
@@ -93,7 +93,7 @@ pub fn deeds() -> Vec<Deed> {
         } },
         Deed { name: "deal", words: t"New deal", sign: .Deals, undo: .Back, how: { k, on =>
             if on.many() || !(k.name is "person" | "company") || !on.makes.contains("deal") { return .None }
-            .Some(How { body: .New(Newly { kind: "deal", of: k.name.clone(), on: on.r.id.clone(), called: text_in(on.r, k.label) }) })
+            .Some(How { body: .New(Newly { kind: "deal", of: k.name.clone(), on: on.r.id.clone(), called: on.r.text(k.label) }) })
         } },
         Deed { name: "assign", words: t"Assign", sign: .Assign, key: "A", quick: true, undo: .Back, how: { k, on =>
             if on.many() || !k.may.contains("change") { return .None }
@@ -120,13 +120,13 @@ pub fn deeds() -> Vec<Deed> {
         Deed { name: "open", words: t"Open beside", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
         Deed { name: "link", words: t"Copy link", sign: .Link, how: { k, on => if on.many() || SETTLED.contains(k.name) { .None } else { .Some(How { act: web.copies_place(address_of(k.name, on.r.id)) }) } } },
         Deed { name: "list", words: t"Open the list", sign: .List, quick: true, how: { k, on =>
-            let kind = text_in(on.r, "kind")
+            let kind = on.r.text("kind")
             if on.many() || k.name != "view" || kind.is_empty() { .None } else { .Some(How { act: web.go(kept_list_of(kind, on.r.id)) }) }
         } },
         Deed { name: "favorite", words: t"Favorite", sign: .Favorite, key: "F", undo: .Back, how: { k, on =>
             if SETTLED.contains(k.name) { return .None }
             if on.many() { let rows = on.all(); return if rows.is_empty() { .None } else { .Some(How { act: keeps_all(k.name, k.label, rows) }) } }
-            .Some(How { act: keeps_it(k.name, on.r.id, text_in(on.r, k.label)) })
+            .Some(How { act: keeps_it(k.name, on.r.id, on.r.text(k.label)) })
         } },
         Deed { name: "pick", words: t"Select", sign: .Done, key: "X", how: { k, on =>
             if on.many() || on.picks.is_nothing() || SETTLED.contains(k.name) { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Deselect") } else { .None } }) }
@@ -143,6 +143,15 @@ pub fn deeds() -> Vec<Deed> {
         Deed { name: "enlist", words: t"Add to a mailing list", sign: .Mailings, undo: .Back, apart: true, how: { k, on =>
             if k.name != "person" || !k.may.contains("change") { return .None }
             .Some(How { body: .Value { field: scope.Field { links: .Some("list"), needed: true, ..scope.Field.plain("list", "List", .Link) }, now: "null", writes: web.does(Do.Enlist { ids: on.which(), list: web.TYPED, name: "" }), makes: .Some(web.does(Do.Enlist { ids: on.which(), list: "", name: web.TYPED })) } })
+        } },
+        Deed { name: "mute", words: t"Stop mailings", sign: .Lock, undo: .Back, how: { k, on =>
+            if !(k.name is "person" | "company") || !k.fields.any({ f => f.name == "blocked_at" && f.sets }) || !k.may.contains("change") { return .None }
+            // One that is stopped already keeps its day, its reason and who did it.
+            let rows = on.all()
+            let ids = if rows.is_empty() { on.which() } else { [r.id.clone() for r in rows if r.text("blocked_at").is_empty()] }
+            if ids.is_empty() { return .None }
+            if k.name == "company" { return .Some(How { body: .Stops { ids, name: if ids.len() > 1 || rows.is_empty() { "" } else if rows.find({ r => r.id == ids[0] }) is .Some(r) { r.text(k.label) } else { "" } } }) }
+            .Some(How { body: .Value { field: scope.Field.plain("why", "Reason", .Text), now: "null", writes: web.does(Do.Mute { kind: k.name.clone(), ids, why: .Some(web.TYPED) }) } })
         } },
         Deed { name: "merge", words: t"Merge", sign: .Merge, undo: .Back, how: { k, on =>
             if !may_merge(k) || on.ids.len() > 9 || !on.many() && on.leaves.is_empty() { return .None }
@@ -161,7 +170,7 @@ pub fn deeds() -> Vec<Deed> {
         Deed { name: "erase_trashed", words: t"Erase for good", sign: .Trash, undo: .Never, bad: true, apart: true, in_trash: true, how: { k, on =>
             if !k.may.contains("erase") { return .None }
             // One is called by its name, so that nobody erases another than they mean.
-            let (n, one) = (on.which().len(), text_in(on.r, k.label))
+            let (n, one) = (on.which().len(), on.r.text(k.label))
             let what = if n == 1 && !one.is_empty() { t"$one" } else { t"$n [record|records]" }
             // Of somebody more is known than what stands on them, and whoever erases them because they asked for it has to hear that.
             .Some(How { body: .Sure { asks: t"Erase $what for good?", stays: if k.name == "person" { .Some(t"Letters, forms and notes with the name in them stay.") } else { .None }, act: on.gone(web.does(Do.EraseTrashed { kind: k.name.clone(), ids: on.which() })) } })
@@ -188,7 +197,7 @@ pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
 pub enum Do {
-    Enlist { ids: Vec<str>, list: str, name: str },
+    Enlist { ids: Vec<str>, list: str, name: str }, Mute { kind: str, ids: Vec<str>, why: Option<str> }, Consent { person: scope.Id, email: str, about: str, yes: bool, source: str, at: str },
     Keeps { said: Keeps }, Trash { kind: str, ids: Vec<str> }, Restore { kind: str, ids: Vec<str> }, EraseTrashed { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str },
     /// What somebody has answered of something new, in the form that is open by this name.
     Give { form: str, new: Newly, field: str, value: std.json.Value, shown: std.json.Value },
@@ -273,8 +282,18 @@ pub fn does(what: str, mut d: web.Data) {
             if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
             d.change([web.make("task", task, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], if web.day(day) is .Some(on) { t"$name, $on" } else { t"$name" })
         },
+        // It is evidence, so nobody can take it back.
+        .Consent { person, email, about, yes, source, at } => {
+            d.does("consent.record", scope.audience.RecordConsent { person, email, about, yes, source, happened: if at.is_empty() { d.moment() } else { at.clone() } }, t"It is written down.", true)
+        },
         // The server adds those who are not on it yet, in one call.
         .Enlist { ids, list, name } => enlists(mut d, list, name, scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }, ids.len()),
+        .Mute { kind, ids, why } => {
+            let (writes, now): (Vec<web.Write>, str) = ([], d.moment())
+            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set(kind, id, [web.put("blocked_at", now), web.put("blocked_why", why)]).only_if("blocked_at", std.json.Value.Null)) } }
+            let n = writes.len()
+            if n > 0 { d.change(writes, if n == 1 { t"They get no more mailings." } else if kind == "company" { t"$n companies get no more mailings." } else { t"$n people get no more mailings." }) }
+        },
         .Give { form, new, field, value, shown } => is_given(form, new, field, value, shown, mut d),
         .Anew { form } => is_begun_again(form, mut d),
     }
@@ -351,7 +370,7 @@ pub fn lately_known(mut v: web.View) -> Vec<Opened> {
         let ids: Vec<std.json.Value> = [.Str { value: "${one.id}" } for one in own if one.kind == kind]
         let fields = [f.name.clone() for f in k.fields if f.name == k.label || HELD.any({ one => one.0 == kind && (f.name == one.1 || f.name == one.2) })]
         let (_, got) = v.looks<scope.Find, OpenedRows>("find", scope.Find { kind: kind.clone(), fields: .Some(fields), limit: .Some(20), fits: .Some(scope.Where { field: .Some("id"), equals: .Some((try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() ?? .Null) }) })
-        if got is .Some(all) { for r in all.rows { rows.push((kind.clone(), text_in(r, k.label), r.clone())) } } else { late.push(kind.clone()) }
+        if got is .Some(all) { for r in all.rows { rows.push((kind.clone(), r.text(k.label), r.clone())) } } else { late.push(kind.clone()) }
     }
     let out: Vec<Opened> = []
     for one in own {

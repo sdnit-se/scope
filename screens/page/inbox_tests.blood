@@ -27,7 +27,7 @@ test "mail that is there already is shown with where it would go, and is sorted 
     p.happens(web.Happened { what: "came", text: "nobody", status: 200, clock: 1_000, took: 20 }, "{}")
     p.press("Sort these 1")
     let said = last_of(p)
-    assert said.contains("\"shown\":{\"labels\":[\"own\"],\"leaves\":false}") && said.contains("\"labels\":[{\"key\":\"own\"") && said.contains("\"connection\":\"$WAY\"") && !said.contains("Invoice 7")
+    assert said.contains("\"shown\":{\"labels\":[\"own\"],\"leaves\":false,\"names\":[\"Halden\"]}") && said.contains("\"labels\":[{\"key\":\"own\"") && said.contains("\"connection\":\"$WAY\"") && !said.contains("Invoice 7")
     // It has a time by which it is done or never is.
     assert said.contains("\"until\":") && p.shows("On its way") && !p.shows("Sort these 1")
     p.settles()
@@ -35,7 +35,7 @@ test "mail that is there already is shown with where it would go, and is sorted 
     assert p.shows("Is in Halden") && !p.shows("On its way") && asked_for(p, "sort.list") == 1 && asked_for(p, "sort.preview") == 1
 }
 
-test "each state of a mail is said as it is, and what was taken back can be sorted at once" {
+test "each state of a mail is said as it is, and what was taken back is sorted again only by itself" {
     let p = inbox_at("\"a1\"", looked("a1", "Invoice 7"))
     p.press("Sort it")
     p.settles()
@@ -44,12 +44,51 @@ test "each state of a mail is said as it is, and what was taken back can be sort
         assert p.shows(says) && !p.shows("Is in Halden") && !p.shows("Another label")
     }
     is_now(mut p, "undone")
-    assert p.shows("Halden, out of the inbox") && p.shows("Sort these 1") && !p.shows("On its way")
+    assert p.shows("Halden, out of the inbox") && !p.shows("Sort these") && !p.shows("On its way")
+    // Nor does one that somebody has moved back in Gmail, so that undoing it changed nothing.
+    is_now(mut p, "kept", ",\"held\":\"known\"")
+    assert p.shows("Halden, out of the inbox") && !p.shows("Sort these") && !p.shows("Not sorted")
     // The server had it otherwise by then, and did nothing.
     p.press("Sort it")
     p.settles()
     is_now(mut p, "kept", ",\"held\":\"changed\"", A_LABEL)
     assert p.shows("Not sorted, since something had changed.") && p.shows("Sort these 1")
+}
+
+test "what stops a mail is said at once, and where only another look helps that is what is offered" {
+    for (held, says, past) in [("paused", "since sorting was stopped.", false), ("unread", "since it could not be read.", false), ("renamed", "since its label has another name in Gmail now.", true), ("outside", "since it has left the inbox.", true)] {
+        let p = inbox_at("\"a1\"", looked("a1", "Invoice 7"))
+        // One from another day is nobody's question today.
+        is_now(mut p, "kept", ",\"held\":\"$held\"")
+        assert !p.shows("Not sorted") && p.shows("Sort these 1")
+        p.press("Sort it")
+        p.settles()
+        is_now(mut p, "kept", ",\"held\":\"$held\"", A_LABEL)
+        assert p.shows(says) && !p.shows("On its way") && p.shows("Sort these 1") != past && p.shows("Another label") != past
+        assert p.reads().split("Look again").len() == (if past { 3 } else { 2 })
+        p.press("Look again")
+        p.settles()
+        assert !p.shows("Not sorted") && p.shows("Sort these 1")
+    }
+}
+
+test "another look finds other labels and another Gmail too, and a refusal stands until then" {
+    let p = inbox_at("\"a1\"", looked("a1", "Invoice 7"))
+    // Nothing tells this tab of what another has done.
+    p.has_now("label", HALDEN.replace("Halden", "Harbour"))
+    p.press("Sort it")
+    p.answers_no("sort.mail", "Another Gmail is connected by now. Look again.")
+    p.has_now("connection", sorting_way("\"sorts\":false").replace(WAY, SORTED))
+    p.becomes("connection", sorting_way("\"sorts\":false").replace(WAY, SORTED))
+    assert p.shows("Another Gmail is connected by now.")
+    p.press("Look again")
+    p.settles()
+    assert p.shows("Harbour, out of the inbox") && !p.shows("Another Gmail is connected by now.")
+    // Where the new one has no labels yet it is said as well.
+    p.press("Sort it")
+    p.answers_no("sort.mail", "Another Gmail is connected by now. Look again.")
+    p.becomes("label", "[]")
+    assert p.shows("Make the labels first.") && p.shows("Another Gmail is connected by now.")
 }
 
 test "a refusal says why and gives the mail back, and what nobody tells the end of is offered again and said so" {
@@ -83,6 +122,13 @@ test "a rule for a sender says whom it is for and what comes of it, and is writt
     assert q.shows("Letters, still in the inbox. You know who wrote it.") && asked_for(q, "sort.preview") == 1 && asked_for(q, "sort.decide") == 0
     q.press("Always from them")
     assert q.shows("Letters has that rule already.")
+    // It leaves those one knows in the inbox, and can be made to take them too.
+    q.press("Letters, and out of the inbox")
+    assert last_of(q).contains("\"set\":{\"rules\":[{\"field\":\"from\",\"contains\":\"pay@halden.example\"}]}")
+    q.settles()
+    assert q.shows("Letters, out of the inbox")
+    q.press("Always from them")
+    assert q.shows("Letters has that rule already.") && !q.shows("Letters, and out of the inbox")
 }
 
 test "what somebody has written of a label is asked about once, and a model that is silent is said so" {

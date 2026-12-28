@@ -483,19 +483,52 @@ priv fn write_down(one: Reading, found: Found, mails: Vec<Evidence>) -> scope.No
     let .Some(box) = now else { return scope.Nothing {} }
     let incoming = one.picks.is_empty()
     // Somebody has turned it off meanwhile, or off and on again.
-    if box.run != before.run || box.ending || incoming && (!box.sorts || number(box.place) < number(before.place)) { return scope.Nothing {} }
-    if found.outcome == "shut" { scope.gmail.ended(box.id)? }
+    let paused = box.run != before.run
+    if box.ending || incoming && (paused || !box.sorts || number(box.place) < number(before.place)) { return scope.Nothing {} }
+    if !paused && found.outcome == "shut" { scope.gmail.ended(box.id)? }
     scope.Records.acting("sorting")?
-    if found.outcome != "read" {
-        if incoming { went_wrong(box, found.outcome)? }
+    if paused || found.outcome != "read" {
+        if incoming { went_wrong(box, found.outcome)? } else {
+            left_alone(box, one.picks, mails, if paused { "paused" } else { "unread" })?
+        }
         return scope.Nothing {}
     }
     let done = done_with(box.member, [mail.mail.id.clone() for mail in mails])?
     let new = mails.filter { mail => mail.mail.inbox && !done.any({ each => each.message == mail.mail.id }) }
     let changes = meant(box, one.picks, new)?
     if !changes.is_empty() { let _ = scope.Records.put(changes)?; apply_later(box.id)? }
-    if incoming { come_so_far(box, found)? }
+    if incoming { come_so_far(box, found)? } else {
+        left_alone(box, one.picks.filter({ pick => !new.any({ mail => mail.mail.id == pick.message }) }), mails, "unread")?
+    }
     scope.Nothing {}
+}
+
+/// What somebody asked to have sorted and is not, with why, so that nobody waits for it.
+priv fn left_alone(box: Box, picks: Vec<Pick>, mails: Vec<Evidence>, why: str)
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let done = done_with(box.member, [pick.message.clone() for pick in picks])?
+    let out: Vec<scope.Change> = []
+    for pick in picks {
+        if done.any({ each => each.message == pick.message }) { continue }
+        let (at, held) = (mails.find_index({ mail => mail.mail.id == pick.message }), why.clone())
+        let set: Vec<(str, std.json.Value)> = [scope.to("member", box.member), scope.to("message", pick.message)]
+        if at is .Some(i) { set = about(box, mails[i]); if !mails[i].mail.inbox { held = "outside" } }
+        set.append_move([scope.to("source", "inbox"), scope.to("state", "kept"), scope.to("held", held)])
+        out.push(scope.Change.make("sorted", scope.Records.fresh()?, set))
+    }
+    if out.is_empty() { return }
+    scope.Records.acting("sorting")?
+    let _ = scope.Records.put(out)?
+}
+
+/// Whose mail it is and which, with who wrote and about what.
+priv fn about(box: Box, one: Evidence) -> Vec<(str, std.json.Value)> {
+    [
+        scope.to("member", box.member), scope.to("message", one.mail.id), scope.to("thread", one.mail.thread),
+        scope.to("sender", shown_sender(one.mail.from)), scope.to("subject", cut(one.mail.subject)),
+        scope.to("known", one.sender),
+    ]
 }
 
 priv fn went_wrong(box: Box, how: str) needs { scope.Records } fails { scope.Refusal } {
@@ -536,22 +569,22 @@ priv fn meant(box: Box, picks: Vec<Pick>, mails: Vec<Evidence>) -> Vec<scope.Cha
         let verdict = if by_hand is .Some(keys) { by_hand_to(keys) } else { decide(labels, one) }
         // It goes where somebody saw that it would, or nowhere: a label may have changed on the way, or the mail itself. Then
         // it is written down as left alone, so that they hear of it.
-        let (shown, moved): (Option<Shown>, bool) = (if pick is .Some(at) { picks[at].shown.clone() } else { .None }, false)
-        if by_hand.is_none() && shown is .Some(said) && (said.labels != verdict.labels || said.leaves != verdict.leaves) {
-            moved = true
-            verdict = Verdict { labels: said.labels.clone(), leaves: false, held: .Some("changed"), ..verdict }
-        }
         let on = labels.filter { label => label.on && verdict.labels.contains(label.key) }
+        let (names, moved) = ([label.name.clone() for label in on], pick.is_some() && on.is_empty())
+        if pick is .Some(at) && picks[at].shown is .Some(said)
+            && (said.labels != verdict.labels || said.leaves != verdict.leaves || !said.names.is_empty() && said.names != names)
+        { moved = true; names = said.names.clone() }
         if on.is_empty() && !moved { continue }
+        if moved { verdict.leaves = false; verdict.held = .Some("changed") }
         let source = if picks.is_empty() { "incoming" } else if by_hand.is_some() { "correction" } else { "inbox" }
-        out.push(scope.Change.make("sorted", scope.Records.fresh()?, [
-            scope.to("member", box.member), scope.to("message", one.mail.id), scope.to("thread", one.mail.thread),
-            scope.to("sender", shown_sender(one.mail.from)), scope.to("subject", cut(one.mail.subject)),
+        let set = about(box, one)
+        set.append_move([
             scope.to("keys", verdict.labels.filter({ key => on.any({ label => label.key == key }) })),
-            scope.to("names", [label.name.clone() for label in on]), scope.to("leaves", verdict.leaves),
-            scope.to("held", verdict.held), scope.to("why", verdict.why), scope.to("known", one.sender),
-            scope.to("source", source), scope.to("state", if moved { "kept" } else { "meant" }),
-        ]))
+            scope.to("names", names), scope.to("leaves", verdict.leaves), scope.to("held", verdict.held),
+            scope.to("why", verdict.why), scope.to("source", source),
+            scope.to("state", if moved { "kept" } else { "meant" }),
+        ])
+        out.push(scope.Change.make("sorted", scope.Records.fresh()?, set))
     }
     out
 }

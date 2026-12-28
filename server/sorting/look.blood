@@ -430,7 +430,11 @@ pub struct Pick {
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct Shown { pub labels: Vec<str>, pub leaves: bool }
+pub struct Shown {
+    pub labels: Vec<str>, pub leaves: bool,
+    /// What they were called, in the order of the labels.
+    @std.Json(omit_empty) pub names: Vec<str> = [],
+}
 
 /// Without `picks` it is new mail.
 @derive(std.Json, scope.Ts)
@@ -461,7 +465,8 @@ priv struct Sifted { outcome: str, judged: Judged = Judged { mails: [] } }
 priv fn begin(ask: Look) -> Reading needs { scope.Records } fails { scope.Refusal } {
     let found: Option<Box> = scope.known_one(boxes(sql"c.id = ${ask.connection}"))?
     let .Some(box) = found else { return Reading {} }
-    if box.ending || !ask.picks.is_empty() && ask.run != box.run { return Reading {} }
+    if box.ending { return Reading {} }
+    if !ask.picks.is_empty() && ask.run != box.run { left_alone(box, ask.picks, [], "paused")?; return Reading {} }
     // One that waits for access, or that was left when a server ended, has another try.
     if waits_there(box.member)? { apply_later(box.id)? }
     let done = [one.message.clone() for one in done_with(box.member, [pick.message.clone() for pick in ask.picks])?]

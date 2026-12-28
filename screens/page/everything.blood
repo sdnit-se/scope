@@ -109,7 +109,7 @@ impl web.Page<EverythingAt, EverythingSaid> for Everything {
                 if !s.all.sorry.is_empty() { part.sorry(mut v, s.all.sorry) } else if s.all.now.is_none() { part.empty(mut v, t"Fetching ...") }
                 for one in s.opened { part.sorry(mut v, if one.notes.sorry.is_empty() { one.wrote.sorry } else { one.notes.sorry }) }
                 if s.all.now is .Some(all) {
-                    v.el("p", TELLS, []) { v => v.say(t"Restricted records are erased too. A complete export requires full access.") }
+                    v.el("p", web.PLAIN, []) { v => v.say(t"Restricted records are erased too. A complete export requires full access.") }
                     let may = if v.kind("person") is .Some(k) { k.may.contains("erase") } else { false }
                     for (ends, title) in endings() { if all.parts.any({ one => one.ends == ends }) { ending(mut v, s, all, ends, title, may && is_asked(ends)) } }
                     if may && s.call.is_empty() { last(mut v, s, name) }
@@ -169,7 +169,6 @@ fn last(mut v: web.View, s: Everything, name: str) {
     let left = asked.filter({ id => s.verdict(id).is_none() }).len()
     let goes = s.ids(false).len() + asked.filter({ id => s.verdict(id) == .Some(true) }).len()
     v.el("section", LAST, [.Key("last"), .Label(t"Erase for good")]) { v =>
-        v.el("h2", web.PLAIN, []) { v => v.say(t"Erase for good") }
         if left > 0 { v.el("p", TELLS, [.Aria("live", "polite")]) { v => v.say(t"$left [record|records] awaiting review") } } else {
             v.el("p", TELLS, [.Aria("live", "polite")]) { v => v.say(t"$goes [record|records] and history of retained records will be erased.") }
             erases(mut v, "erase the person", t"Erase personal data for $name? This can't be undone.", web.say(EverythingSaid.Erase))
@@ -183,7 +182,7 @@ fn Everything.called(s: Everything, kinds: Vec<scope.Kind>, id: str) -> str { if
 /// What it is called: its name, what it leads to beside the person when it is only a link, or the day on which it was made.
 fn called_in(by: web.Tongue, k: scope.Kind, r: web.Record) -> str {
     for f in k.fields { if (if k.label == "id" { f.holds is .Link && f.links != .Some("person") && !f.common } else { f.name == k.label }) { let text = part.said(by, f, r.field(f.name)); if !text.is_empty() { return text } } }
-    let made = (try std.json.decode<str>(r.field("made_at"))).ok() ?? ""
+    let made = r.text("made_at")
     if web.moment(made) is .Some(when) { by.says(t"$when") } else { by.word(part.one_called(k)) }
 }
 /// Field by field, `named` with what it is called by, which on the page stands over them already. Without what is empty, what the editor keeps beside the text that it shows, and secrets. What is confidential stands last.
@@ -204,7 +203,7 @@ fn Everything.facts(s: Everything, by: web.Tongue, k: scope.Kind, r: web.Record,
 }
 
 fn in_full(by: web.Tongue, f: scope.Field, now: str) -> str {
-    let text = (try std.json.decode<str>(now)).ok() ?? ""
+    let text = web.text_in(now)
     match f.holds {
         .Date => text,
         .Time => if web.moment(text) is .Some(at) { let (day, clock) = by.clock(at); "${std.time.format_date(day)} $clock" } else { text },

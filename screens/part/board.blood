@@ -38,11 +38,11 @@ const LANE_WORDS: web.Look = web.look("lane-words", [.Shrink, .OneLine])
 const CARDS: web.Look = web.look("cards", [.Stack(.S3), .Grow, .Scrolls, .Pad(.S2, .S4), .PadSide(.Bottom, .S6), .Is("sheet", [.Stack(.S1), .Pad(.None, .S2)]), .Is("week", [.Pad(.None, .S2)]), .Is("agenda", [.Keep, .Pad(.None, .Line), .PadSide(.Bottom, .S4)])])
 const CARD: web.Look = web.look("card", [
     .Stack(.S2), .Keep, .Holds, .Pad(.S4, .S5), .Round(.Corner), .Back(.Near), .Edge(.All, .Edge), .Lift, .Hand, .NoMarking, .Hover([.Back(.Point), .Edge(.All, .Edge), .Lift]),
-    .Is("week", [.Pad(.S3, .S3)]), .Is("line", [.Row(.S3), .LowAtLeast(.Who), .Pad(.S1, .S3), .Round(.Small), .Type(.Small), .Back(.UsGround), .Flat, .Hover([.Back(.Press), .Flat])]),
+    .Is("week", [.Pad(.S3, .S3)]), .Is("line", [.Row(.S3), .LowAtLeast(.Who), .Pad(.S1, .S3), .Round(.Small), .Type(.Small), .Back(.Sheet), .Flat, .Hover([.Back(.Press), .Flat])]),
     .Is("chosen", [.Back(.Chosen), .Edge(.All, .Edge)]), .Is("picked", [.Back(.Chosen), .Ring(.ActInk)]),
 ])
 const SHUT: web.Look = web.look("lane-shut", [.Stack(.S3), .Across(.Middle), .Hand, .Wide(.Whole), .Type(.Small), .Round(.Corner), .Pad(.S2, .None), .Hover([.Back(.Point)])])
-const CARD_DOTS: web.Look = web.look("card-dots", [.Over(.Right), .Pad(.S2, .S2), .WhenNear, .Is("open", [])])
+const CARD_DOTS: web.Look = web.look("card-dots", [.Over(.Right), .High(.Hug), .Pad(.S2, .S2), .WhenNear, .Is("open", [])])
 
 const LANE_TOTAL: web.Look = web.look("lane-total", [.Row(.S2), .Hand, .Ink(.Soft), .Round(.Small), .Hover([.Back(.Point)]), .Is("name", [.Ink(.Ink)]), .Is("count", [.Ink(.Faint)])])
 
@@ -64,7 +64,7 @@ fn lane_total(mut v: web.View, of: Board, lane: Lane, totals: LaneTotals) {
 /// What one reads of a lane.
 fn is_sheet(of: Board) -> bool { of.shape == .Month }
 fn lane_called(v: web.View, of: Board, lane: Lane) -> str {
-    if of.shape != .Lanes && web.day((try std.json.decode<str>(lane.key)).ok() ?? "") is .Some(on) { return v.tongue.day(on) }
+    if of.shape != .Lanes && web.day(web.text_in(lane.key)) is .Some(on) { return v.tongue.day(on) }
     let said = said(v.tongue, of.by, lane.key); if said.is_empty() { v.tongue.word("None") } else { said }
 }
 fn lane_named(mut v: web.View, of: Board, lane: Lane) { if of.shape != .Lanes { v.text(lane_called(v, of, lane)) } else if said(v.tongue, of.by, lane.key).is_empty() { v.say(t"None") } else { shows(mut v, of.by, lane.key) } }
@@ -93,20 +93,20 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
             if lane.shut {
                 v.el("button", SHUT, [.Attr("type", "button"), .Press(lane.opens.clone())]) { v =>
                     if stages(of.by) > 0 { shows(mut v, of.by, lane.key, true) }
-                    v.el("span", LANE_WORDS, []) { v => v.text(called) }
-                    if !(of.totals is .Some(t) && t.hidden) { v.el("span", FAINT, []) { v => v.say(t"${lane.count}") } }
+                    v.texts("span", LANE_WORDS, called)
+                    if !(of.totals is .Some(t) && t.hidden) { v.says("span", FAINT, t"${lane.count}") }
                 }
             } else {
                 v.el("div", LANE_HEAD, [.IsIf("sheet", sheet)]) { v =>
                     v.el("div", LANE_NAME, [.IsIf("today", lane.is.contains("today")), .IsIf("other", lane.is.contains("other"))]) { v =>
                         v.el("h2", LANE_WORDS, [if of.shape != .Lanes { .Called(called.clone()) } else { .None }]) { v => if sheet || of.shape == .Week { v.text(day_short(v.tongue, lane.key, sheet)) } else if of.totals is .Some(t) && t.hidden { lane_total(mut v, of, lane, t) } else { lane_named(mut v, of, lane) } }
-                        if lane.week > 0 { v.el("span", FAINT, []) { v => v.say(t"w. ${lane.week}") } }
+                        if lane.week > 0 { v.says("span", FAINT, t"w. ${lane.week}") }
                         if of.totals is .Some(t) && !t.sums { if !t.hidden { lane_total(mut v, of, lane, t) } } else if !sheet && (lane.count > 0 || of.shape == .Lanes) { v.el("span", FAINT, [.Attr("data-count", "${lane.count}")]) { v => v.say(t"${lane.count}") } }
                         if lane.new is .Some(new) { v.el("div", LANE_NEW, [.IsIf("sheet", sheet)]) { v => actions(mut v, "new ${lane.key}", [new.clone()], true) } }
                     }
                     if of.totals is .Some(t) {
                         if t.sums { lane_total(mut v, of, lane, t) }
-                    } else if of.lanes.any({ one => !one.sum.is_empty() }) { v.el("div", QUIET, []) { v => v.text(if lane.sum.is_empty() { "\u{a0}" } else { lane.sum }) } }
+                    } else if of.lanes.any({ one => !one.sum.is_empty() }) { v.texts("div", QUIET, if lane.sum.is_empty() { "\u{a0}" } else { lane.sum }) }
                 }
                 v.el("div", CARDS, [.IsIf("sheet", sheet), .IsIf("week", of.shape == .Week), .IsIf("agenda", of.shape == .Agenda)]) { v =>
                     // The Tab key goes from lane to lane: to the one that has the keyboard, or to the first.
@@ -129,7 +129,7 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
 }
 /// The number of a day where the day of the week stands over it, with its month on the first, and else with that before it.
 fn day_short(by: web.Tongue, key: str, sheet: bool) -> str {
-    let on = web.day((try std.json.decode<str>(key)).ok() ?? "") ?? return ""
+    let on = web.day(web.text_in(key)) ?? return ""
     let n = on.day.to_u64()
     if !sheet { return "${by.word(web.WEEKDAYS[weekday(on).to_u64()])} $n" }
     if n == 1 { "1 ${by.month(on).split(" ")[0]}" } else { "$n" }
