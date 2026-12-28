@@ -1,0 +1,62 @@
+/// The list of all files, and the others that no page was made for.
+namespace page
+
+const FILE_ONE: str = "00000000-0000-4000-8000-0000000000f1"
+fn a_file(id: str, name: str, type: str, size: u64, more: str = "") -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"type\":\"$type\",\"size\":$size,\"made_at\":\"2026-12-14T10:00:00Z\",\"made_by\":{\"id\":\"$SARA\",\"name\":\"Sara Lind\"},\"on\":{\"id\":\"$C\",\"kind\":\"deal\",\"name\":\"New network\"}$more}" }
+fn list_of_files(address: str, rows: Vec<str>, narrow: bool = false) -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("files"), web.page<Any, ListAt, ListSaid>("*")] }
+    let common = ",\"common\":true,\"sets\":false"
+    let kind = a_kind("file", "Files", "File", [field("name", "Name", "text"), field("on", "Is on", "any", ",\"sets\":false"), field("type", "What it is", "text", ",\"sets\":false"), field("size", "Size in bytes", "number", ",\"sets\":false"), field("picture", "Is the picture of its record", "flag", ",\"sets\":false"), field("made_at", "Creation date", "time", common), field("made_by", "Created by", "link", "$common,\"links\":\"member\"")])
+    web.trial(site, address, [("file", "[${std.text.join(rows, ",")}]")], kinds: "[$kind]", says: [("total", "{\"groups\":[{\"count\":${rows.len()}}],\"rests\":[\"file\"]}")], begins: web.Begins { wide: if narrow { 390 } else { 1_440 } })
+}
+
+test "a file is said as people say it: what it is, how large, on what, by whom and when" {
+    let p = list_of_files("/files", [a_file(A, "Agreement.pdf", "application/pdf", 888_888), a_file(B, "Hours.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 1_200_000), a_file(C, "Letter.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 400)])
+    assert in_order(p, ["All", "Documents", "Pictures", "Mine", "Size", "Agreement.pdf", "New network", "PDF", "889 KB", "Sara Lind", "Mon 14 Dec", "Hours.xlsx", "Excel", "1.2 MB", "Letter.docx", "Word", "400 B"])
+    assert !p.shows("application/pdf") && !p.shows("888") && !p.shows("Size in bytes")
+    // The newest first, and nobody's face among them.
+    let asked = p.sent[p.sent.len() - 1]
+    assert p.sent.any({ q => q.contains("\"kind\":\"file\"") && q.contains("{\"field\":\"picture\",\"not\":true}") }) && asked.contains("made_at")
+}
+
+test "a picture that was pasted is called by what it is and its day, and is seen before its name" {
+    let p = list_of_files("/files", [a_file(A, "178342995511.png", "image/png", 5_000), a_file(B, "image (3).png", "image/png", 5_000), a_file(FILE_ONE, "Rack.jpg", "image/jpeg", 9_000_000), a_file(C, "20417.pdf", "application/pdf", 5_000)])
+    assert in_order(p, ["Picture, 14 Dec", "Picture, 14 Dec", "Rack.jpg", "20417.pdf"]) && !p.shows("178342995511") && !p.shows("image (3)")
+    assert p.has_attr("src", "/file/$A") && !p.has_attr("src", "/file/$FILE_ONE")
+}
+
+test "documents, pictures and one's own are lists beside each other" {
+    for (view, test_) in [("documents", "{\"none\":[{\"field\":\"type\",\"has\":\"image/\"}]}"), ("pictures", "{\"field\":\"type\",\"has\":\"image/\"}"), ("mine", "{\"field\":\"made_by\",\"is\":\"me\"}")] {
+        let p = list_of_files("/files?view=$view", [a_file(A, "Agreement.pdf", "application/pdf", 5_000)])
+        assert p.sent.any({ q => q.contains(test_) })
+    }
+}
+
+test "which names say nothing" {
+    for (name, drawn) in [("178342995511.png", true), ("image.png", true), ("image001.png", true), ("IMG_2041.jpg", true), ("", false), ("178342995511.pdf", false), ("5f2c1d3e-9a7b-4c21-8d10-0aa0be11f7c2.pdf", false)] { assert is_nameless(name, drawn) }
+    for (name, drawn) in [("Rack.png", true), ("20417.pdf", false), ("2026-12.xlsx", false), ("Image of the rack.png", true), ("defaced.pdf", false)] { assert !is_nameless(name, drawn) }
+}
+
+fn plain_list(address: str, kind: str, fields: Vec<str>, rows: str) -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let deals = a_kind("deal", "Deals", "Deal", [field("name", "Name", "text")])
+    web.trial(site, address, [(kind, rows.clone())], kinds: "[${a_kind(kind, "These", "This", fields, if kind is "note" | "task" { "title" } else { "name" })},$deals]", says: [("total", "{\"groups\":[{\"count\":1}],\"rests\":[\"$kind\"]}")])
+}
+
+test "a list that no page was made for begins with what one comes for, the latest or the next first" {
+    let fields: Vec<str> = [field("title", "Title", "text"), field("sort", "Activity type", "choice"), field("said", "Said by somebody", "flag"), field("at", "When", "time"), field("state", "Status", "choice"), field("due", "Due date", "time"), field("finished_at", "Finished at", "time")]
+    let notes = plain_list("/note", "note", fields, "[{\"id\":\"$A\",\"title\":\"They want ten more\"}]")
+    assert in_order(notes, ["Notes", "Calls", "Meetings", "Emails", "All", "They want ten more"])
+    // Not what a system once logged of itself.
+    assert notes.sent.any({ q => q.contains("{\"field\":\"said\",\"is\":true}") })
+    notes.press("All")
+    notes.settles()
+    assert !notes.sent[notes.sent.len() - 1].contains("\"field\":\"said\"")
+    let tasks = plain_list("/task", "task", fields, "[{\"id\":\"$A\",\"title\":\"Later\",\"due\":\"2027-02-01T10:00:00Z\"},{\"id\":\"$B\",\"title\":\"Sooner\",\"due\":\"2027-01-02T10:00:00Z\"}]")
+    assert in_order(tasks, ["To do", "Done", "All", "Sooner", "Later"]) && tasks.sent.any({ q => q.contains("{\"field\":\"state\",\"not\":[\"done\"]}") })
+}
+
+test "a saved list says of what it is in the words that people have for it" {
+    let p = plain_list("/view", "view", [field("name", "Name", "text"), field("kind", "Kind", "text")], "[{\"id\":\"$A\",\"name\":\"Large ones\",\"kind\":\"deal\"}]")
+    assert in_order(p, ["Large ones", "Deals"])
+}
