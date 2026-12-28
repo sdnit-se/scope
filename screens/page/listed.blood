@@ -251,7 +251,8 @@ fn to_another(lay: Lay, at: ListAt, open: str, full: str) -> str { lay.to(ListAt
 /// What a column comes to, when it has sums and more than one row.
 fn summed(v: web.View, s: List, key: str) -> str {
     let out: Vec<str> = []
-    if s.order.len() > 1 { for one in s.sums { if one.name == key { let two = one.value.split(" "); out.push(v.tongue.sum(two[0], two[1])) } } }
+    // A sum of what has been fetched so far would look like the sum of all.
+    if s.order.len() > 1 && s.count <= MOST { for one in s.sums { if one.name == key { let two = one.value.split(" "); out.push(v.tongue.sum(two[0], two[1])) } } }
     std.text.join(out, " + ")
 }
 /// What there is to draw with before the server has said what a kind has.
@@ -271,6 +272,7 @@ fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) ->
     let by = grouped_by(at, tab)
     let out: Vec<part.Group> = []
     for g in s.groups {
+        let sums = [web.Pair { name: one.key.clone(), value: amount_said(v.tongue, one.amounts) } for one in g.totals]
         if by.is_empty() { for h in lay.heads { if h.key == g.key {
             let does: Option<part.Item> = .None
             if !h.deed.is_empty() && g.count > 0 {
@@ -278,10 +280,10 @@ fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) ->
                 let leaves: str = if ids.contains(at.open) { closed(lay, at) } else { "" }
                 if part.can_one(h.deed, k, part.On { r: s.row(g.at).to_owned(), ids, rows: [s.row(i).to_owned() for i in g.at..g.at + g.count], opens: "", leaves }) is .Some(it) { let words = v.tongue.says(it.words); does = .Some(part.Item { words: if n == 1 { it.words.clone() } else { t"$words these $n" }, ..it.clone() }) }
             }
-            out.push(part.Group { at: g.at, words: h.words.clone(), count: g.count, why: h.why.clone(), does })
+            out.push(part.Group { at: g.at, sums: sums.clone(), words: h.words.clone(), count: g.count, why: h.why.clone(), does })
         } } } else { for f in k.fields { if f.name == by {
             let name = if is_day(f) { if g.key == "null" { "" } else { part.key_said(v.tongue, .None, .Some(per_of(at, tab)), value_of(g.key)) } } else { part.said(v.tongue, f, g.key) }
-            out.push(part.Group { at: g.at, words: if name.is_empty() { t"None" } else { t"$name" }, count: g.count })
+            out.push(part.Group { at: g.at, sums: sums.clone(), words: if name.is_empty() { t"None" } else { t"$name" }, count: g.count })
         } } }
     }
     out

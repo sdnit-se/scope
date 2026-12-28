@@ -71,13 +71,18 @@ fn list_settings(mut v: web.View, key: str, draft: web.Own<Option<OtherBlock>>, 
 
 const BLOCK_TEXT: web.Look = web.look("block-text", [.Wide(.Whole), .Pad(.S4, .S4), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Focus([.Ring(.ActInk)])])
 
-fn other_form(mut v: web.View, page: str, original: Piece, close: web.Act) {
+fn other_form(mut v: web.View, page: str, original: Piece, close: web.Act, picked: Option<web.Own<str>> = .None) {
     let key = "block $page ${original.id} ${original.text("type")}"
     let draft = v.kept<Option<OtherBlock>>(key, .None)
     let b = draft.now.clone() ?? original.other()
     let moved = !original.id.is_empty() && b.saw != std.json.encode(original.whole)
     let cancel = draft.set(.None).and(close.clone())
     let save = web.sends_along(draft, .None, web.say(FiguresSaid.Block { id: original.id.clone(), settings: b.clone() })).and(close.clone())
+    // If a new block comes back with a refusal its kind must come back too.
+    if picked is .Some(choice) {
+        cancel = cancel.and(choice.set("chart"))
+        save = web.sends_along(choice, "chart", save)
+    }
     v.el("div", FORM, [.Key(key.clone()), .Keys("Escape", cancel.clone())]) { v =>
         let missing = b.missing()
         part.field(mut v, t"Block title", b.title, draft.set(.Some(OtherBlock { title: web.TYPED, ..b.clone() })), first: true, says: if b.what == "text" { .Some(t"Optional") } else { .None })
