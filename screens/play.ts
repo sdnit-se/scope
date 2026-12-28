@@ -1604,6 +1604,33 @@ const apple = async () => {
     await close(page.context())
   }
 }
+/** What a seller does every day, with an iPhone and an iPad: something in Today is done, a call is written down, and a deal goes on to another stage. */
+const daily = async () => {
+  for (const width of [390, 950]) {
+    const page = await opens('/today', { width, touch: engine !== 'firefox', apple: true }), device = width < 500 ? 'an iPhone' : 'an iPad', press = (one: Locator) => engine === 'firefox' ? one.click() : one.tap()
+    const keyboard = (high: number) => page.evaluate((high) => { (globalThis as any).keyboard(high); return new Promise((done) => setTimeout(done, 150)) }, high), fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+    await tells(page, `Today on ${device}`, async () => {
+      const row = page.locator('.today-row', { hasText: 'Task' }).first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
+      await press(row); await page.waitForURL(/today\/task/); await press(page.getByRole('button', { name: 'Done', exact: true }).first()); await page.getByText(/done/i).first().waitFor()
+      is(`Today fits ${device} with something open (${words})`, await fits())
+      await page.goto(`${at}/today`); await all.first().waitFor(); await page.waitForFunction((n) => document.querySelectorAll('.today-row').length < n, before); good++
+    })
+    await tells(page, `a call on ${device}`, async () => {
+      const line = `Trial call on ${device} ${Date.now() % 100_000}`
+      await page.goto(`${at}/customers?view=all`); await press(page.locator('[role=row] a').nth(4)); await press(page.getByRole('navigation', { name: 'Activity type' }).getByRole('button', { name: 'Call' })); await page.getByLabel('What time').waitFor()
+      const note = page.getByRole('textbox', { name: 'Write a note' }), save = page.getByRole('button', { name: 'Save', exact: true }); await press(note); await keyboard(336); await page.keyboard.type(line)
+      await save.scrollIntoViewIfNeeded(); const box = (await save.boundingBox())!; is(`a call is saved over the keyboard of ${device} (${Math.round(box.y + box.height)})`, box.y + box.height <= page.viewportSize()!.height - 336 + 1)
+      await press(save); await page.getByText('Call saved.').waitFor(); await page.evaluate(() => (document.activeElement as HTMLElement).blur()); await keyboard(0)
+      is(`and stands there as a call, on ${device}`, (await page.locator('article', { hasText: line }).innerText()).includes('Call') && await fits())
+    })
+    await tells(page, `a deal on ${device}`, async () => {
+      await page.goto(`${at}/deal?view=all`); await press(page.locator('[role=row] a').nth(width < 500 ? 2 : 3)); await press(page.locator('aside').getByRole('link', { name: 'Details' })); const stage = value(page, 'Sales stage'); await stage.waitFor()
+      const was = await holds(page, 'Sales stage'); await press(stage); const other = page.getByRole('menuitemradio').filter({ hasNotText: was }).filter({ hasText: /Negotiation|Qualification|Meeting/ }).first(), words = (await other.innerText()).trim()
+      await page.waitForTimeout(460); await press(other); await gone(page, '[role=menuitemradio]'); is(`a deal goes on to another stage on ${device} (${was}, ${words}, ${await holds(page, 'Sales stage')})`, (await holds(page, 'Sales stage')).includes(words) && await fits())
+    })
+    await close(page.context())
+  }
+}
 const covered = async () => {
   const page = await opens('/deal?view=all', { width: 390 })
   const mark = crypto.randomUUID().slice(0, 8)
@@ -2501,7 +2528,7 @@ const named = Object.entries({
   board,
   days,
   narrow, covered,
-  apple,
+  apple, daily,
   rollout,
   roles,
   makes,
