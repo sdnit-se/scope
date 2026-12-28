@@ -52,7 +52,9 @@ priv fn begun_with(book: Book, errand: Errand) -> First needs { Db, Vault, Outsi
         undone_by(e)
         // An agent that is not let in yet finds out here where to ask for that.
         let where = "Bearer resource_metadata=\"${book.address}/.well-known/oauth-protected-resource\", scope=\"api profile\""
-        First.Replied(Reply { head: if e.code is .SignedOut { [("www-authenticate", where)] } else { [] }, ..refused_with(e) })
+        First.Replied(Reply { head: if e.code is .SignedOut { [("www-authenticate", where)] } else if said.what is "file.download" | "file.part" {
+            [("cache-control", "private, no-store"), ("referrer-policy", "no-referrer")]
+        } else { [] }, ..refused_with(e) })
     } }
     if first is .Replied(_) && !said.what.is_empty() { said.logged() }
     first
@@ -116,6 +118,8 @@ priv fn as_text(came: Outcome) -> First { match came { .Ended(said) => .Replied(
 /// Goes on with an errand when the world has answered.
 priv fn gone_on_with(book: Book, away: Away, went: Result<str, Refusal>) -> First needs { Db, Vault, Outside, std.Log } {
     let said = Said { what: away.does.clone(), who: named_caller(away.by), id: "${away.call}" }
+    // That the part never came is written down, and stays though this is refused. Nothing else has been written then.
+    let gives_back = away.does == "file.put" && went.is_err()
     let reply = try {
         match back_from_outside(book, away, went)? {
             .Ended(answer) => if away.door { as_page(away.does, answer)? } else { ok(answer) },
@@ -123,7 +127,7 @@ priv fn gone_on_with(book: Book, away: Away, went: Result<str, Refusal>) -> Firs
         }
     } catch { e => {
         said.outcome = std.text.show(e.code)
-        Db.ends(.Goes)
+        if !gives_back { Db.ends(.Goes) }
         refused_with(e)
     } }
     said.logged()

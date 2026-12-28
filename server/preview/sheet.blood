@@ -1,5 +1,5 @@
 /// One kind of sheet for text files and workbooks. A row keeps its number even when the file begins with a title or has empty lines.
-namespace part
+namespace scope.preview
 
 @derive(std.Json)
 pub struct Sheet { pub name: str, pub frozen: bool = false, pub more_rows: bool = false, pub more_columns: bool = false, pub rows: Vec<SheetRow> = [] }
@@ -29,20 +29,25 @@ pub fn text_sheet(name: str, bytes: [u8], preview: bool = false) -> Option<Sheet
     read_sheet(name, bytes, preview, mut large)
 }
 pub fn read_sheet(name: str, bytes: [u8], preview: bool, mut large: bool) -> Option<Sheet> {
+    let words = Words {}
+    sheet_or_words(name, bytes, preview, mut large, mut words)
+}
+
+fn sheet_or_words(name: str, bytes: [u8], preview: bool, mut large: bool, mut words: Words) -> Option<Sheet> {
     // Excel also writes tab-separated Unicode text and CSV in the old Windows alphabet.
     // Pick the encoding once, even when some of the cells happen to be valid in both.
     if bytes.len() >= 2 && bytes[0] == 255 && bytes[1] == 254 {
         if bytes.len() % 2 != 0 { return .None }
         let units = [std.bytes.load_u16_le(bytes, i * 2) for i in 1..bytes.len() / 2]
         let text = (try std.utf16.utf16_to_utf8_strict(units)).ok() ?? return .None
-        return csv_sheet(name, std.bytes.of_str(text), preview, mut large)
+        return csv_sheet(name, std.bytes.of_str(text), preview, mut large, mut words)
     }
     let data = if bytes.len() >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 { bytes[3..] } else { bytes }
-    if std.bytes.is_valid_utf8(data) { return csv_sheet(name, data, preview, mut large) }
+    if std.bytes.is_valid_utf8(data) { return csv_sheet(name, data, preview, mut large, mut words) }
     let text = std.text.from_windows_1252(data)
-    csv_sheet(name, std.bytes.of_str(text), preview, mut large)
+    csv_sheet(name, std.bytes.of_str(text), preview, mut large, mut words)
 }
-fn csv_sheet(name: str, data: [u8], preview: bool, mut large: bool) -> Option<Sheet> {
+fn csv_sheet(name: str, data: [u8], preview: bool, mut large: bool, mut words: Words) -> Option<Sheet> {
     let opts = csv.Options { delimiter: if name.lower().ends_with(".tsv") { '\t' } else { delimiter(data) }, strict_quotes: true, max_fields_per_row: 1024 }
     let sheet = Sheet { name: name.clone() }
     let rec = csv.OwnedRecord.new()
@@ -63,10 +68,15 @@ fn csv_sheet(name: str, data: [u8], preview: bool, mut large: bool) -> Option<Sh
             if preview && i >= 128 { sheet.more_columns = true; break }
             if preview && rec.field(i).len() > 64_000 { large = true; return .None }
             let text = unguard((try std.text.from_utf8_slice(rec.field(i))).ok() ?? return .None)
-            if preview && !text.is_empty() && (try std.num.parse_f64(text.trim().replace(",", "."))).ok().is_some() { one.numbers.push(i) }
+            if preview && !words.brief && !text.is_empty() && (try std.num.parse_f64(text.trim().replace(",", "."))).ok().is_some() { one.numbers.push(i) }
             one.cells.push(text)
         }
-        if one.cells.any({ s => !s.trim().is_empty() }) { sheet.rows.push(one) }
+        if one.cells.any({ s => !s.trim().is_empty() }) {
+            if words.brief {
+                words.row(one.cells)
+                if words.full { large = true; break }
+            } else { sheet.rows.push(one) }
+        }
         if sheet.rows.len() > 10_012 { break }
     }
     .Some(sheet)

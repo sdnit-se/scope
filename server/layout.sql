@@ -1177,6 +1177,12 @@ CREATE TABLE "deal_books" (
   invoiced_since_won_in TEXT AS (iif(invoiced_since_won IS NULL, NULL, 'SEK'))
 ) STRICT;
 
+-- Recent single-use transfers of this file.
+CREATE TABLE "file_used" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  uses TEXT NOT NULL
+) STRICT;
+
 -- When somebody last said something about each contact, company and deal, as `latest` but without finished tasks and
 -- without what a system logged by itself.
 CREATE TABLE "last_said" (
