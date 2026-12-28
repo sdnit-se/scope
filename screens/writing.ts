@@ -165,6 +165,7 @@ const composed = async () => {
 /** Lists, marks and links: by what one types, by a key and by a button, with the keyboard in the text all the while. */
 const tools = async () => {
   const page = await opens(3), keys = page.keyboard, looks = () => page.evaluate(() => document.querySelector('[contenteditable=true]')!.innerHTML.replace(/ (class|data-[a-z]+|type|style|contenteditable|role|aria-[a-z]+)="[^"]*"/g, '').replace(/<svg.*?<\/svg>|<br>/g, ''))
+  const box = page.getByRole('listbox', { name: 'Results' })
   const bar = page.getByRole('toolbar', { name: 'Formatting' }), has = () => page.evaluate(() => document.activeElement?.getAttribute('contenteditable')), press = async (name: string) => { await page.getByRole('button', { name, exact: true }).click(); await page.waitForTimeout(40) }
   await tells('what one types makes something of a line', async () => {
     await text(page).click(); await keys.type('# Head'); await keys.press('Enter'); await keys.type('- one'); await keys.press('Enter'); await keys.type('two'); await keys.press('Tab'); await keys.press('Enter'); await keys.press('Enter'); await keys.press('Enter'); await keys.type('and **bold** too')
@@ -175,6 +176,21 @@ const tools = async () => {
     await empties(page); await keys.type('one'); await keys.press('Enter'); await keys.type('two'); await keys.press('Enter'); await keys.type('three'); await keys.press('Alt+ArrowUp'); await stands_now(page, 'Alt and an arrow move it, and the caret goes along', ['one', 'three|', 'two'])
     await keys.press('Alt+ArrowDown'); await keys.press('Shift+Home'); await press('More formatting'); await page.getByRole('menuitem', { name: 'Duplicate' }).click(); await stands_now(page, 'and it is copied from the menu', ['one', 'two', 'three', '|three'])
     await keys.press('ControlOrMeta+z'); await keys.press('ControlOrMeta+z'); await keys.press('ControlOrMeta+z'); await page.waitForTimeout(40); is('and all of it is taken back', (await now(page)).map((one) => one.replaceAll('|', '')), ['one', 'two', 'three'])
+  })
+  await tells('a table', async () => {
+    const cells = () => page.evaluate(() => [...document.querySelectorAll('[contenteditable=true] tr')].map((row) => [...row.children].map((one) => one.textContent).join(',')))
+    await empties(page); await keys.type('/table'); await page.getByRole('option', { name: 'Table' }).waitFor(); await keys.press('Enter'); await page.waitForTimeout(60); await keys.type('Place'); await keys.press('Tab'); await keys.type('Masts')
+    for (let i = 0; i < 2; i++) await keys.press('Tab'); await keys.type('Quay'); await keys.press('Tab'); await keys.type('3'); await page.waitForTimeout(60); is('comes after a stroke, and Tab goes through its cells', await cells(), ['Place,Masts,', 'Quay,3,', ',,'])
+    await press('Insert'); await page.getByRole('menuitem', { name: 'Row below' }).click(); await page.waitForTimeout(60); await keys.type('School'); await press('Insert'); await page.getByRole('menuitem', { name: 'Column after' }).click(); await page.waitForTimeout(60); await keys.type('x')
+    is('it gets a row and a column', await cells(), ['Place,,Masts,', 'Quay,,3,', 'School,x,,', ',,,']); await page.screenshot({ path: `${pictures}/table-${engine}.png` })
+    const cell = () => page.evaluate(() => { const at = getSelection()!.focusNode!, it = (at instanceof Element ? at : at.parentElement)!.closest('td,th') as HTMLTableCellElement | null; return it ? [(it.parentElement as HTMLTableRowElement).rowIndex, it.cellIndex] : [] })
+    await keys.press('ArrowUp'); await page.waitForTimeout(40); is('the arrow up goes to the cell above', await cell(), [1, 1]); await keys.press('ArrowDown'); await page.waitForTimeout(40); is('and the arrow down back', await cell(), [2, 1])
+    // A long table goes with the caret, and a picture in a cell leads to the line under it.
+    is('and what it goes to is seen', await page.evaluate(() => { const box = (getSelection()!.focusNode as Node).parentElement!.closest('td')!.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight }))
+    await keys.type(' @'); await box.waitFor(); const chosen = () => box.locator('[aria-selected=true]').getAttribute('id'), first = await chosen(); await keys.press('ArrowDown'); await page.waitForTimeout(60); is('but through what is found while somebody is looked for', [await cell(), (await chosen()) !== first], [[2, 1], true]); await keys.press('Escape'); await keys.press('Backspace'); await keys.press('Backspace')
+    await press('Insert'); await page.getByRole('menuitem', { name: 'Remove column' }).click(); await page.waitForTimeout(80); await keys.press('ArrowDown'); await page.waitForTimeout(80); await press('Insert'); await page.getByRole('menuitem', { name: 'Remove row' }).click(); await page.waitForTimeout(60); is('and loses them', await cells(), ['Place,Masts,', 'Quay,3,', 'School,,'])
+    await keys.press('Escape'); await keys.press('Tab'); is('Escape and then Tab leaves it', await page.evaluate(() => (document.activeElement as HTMLElement).contentEditable !== 'true')); await text(page).locator('td').first().click()
+    await press('Insert'); await page.getByRole('menuitem', { name: 'Remove table' }).click(); await page.waitForTimeout(60); is('and it goes as a whole', await cells(), [])
   })
   await tells('one press takes one letter', async () => {
     await empties(page); await keys.type('- abc'); await keys.press('Enter'); await keys.type('de'); await keys.press('ArrowUp'); await keys.press('Home'); await keys.press('ArrowRight'); await keys.press('Delete')
