@@ -468,8 +468,8 @@ priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
 }
 /// An empty text empties it.
 fn own_step(field: str, value: std.json.Value) -> str { "[{\"do\":\"profile.change\",\"with\":{${std.json.encode(field)}:${if value is .Null { "\"\"" } else { std.json.encode(value) }}}}]" }
-/// Several values of one record, for somebody who keeps them until they are there. Nobody else is told, whether they were taken or not. It goes as this `call`, so whoever does not know what became of it says the same again, and it is done once.
-pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str>, files: Vec<Pair>) {
+/// Several values of one record, for somebody who keeps them until they are there. Nobody else is told, whether they were taken or not. It goes as this `call`, so whoever does not know what became of it says the same again, and it is done once. What is saved `by_itself`, such as a picture that has come at last, is not the last thing that somebody did.
+pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str>, files: Vec<Pair>, by_itself: bool = false) {
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
     let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in from])
     let change = scope.Change { from: scope.Change.to(kind, at, was).set, ..scope.Change.to(kind, at, now) }
@@ -479,7 +479,7 @@ pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pai
         let these = scope.Where { all: .Some([scope.Where { field: .Some("id"), equals: .Some(std.json.decode(std.json.encode(ids)) ?? .Null) }, is("on", at)]) }
         changes.push(scope.Change { kind: "file", fits: .Some(these), trash: .Some(trash) })
     } }
-    d.flights.push(Flight { id: call.clone(), steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]", turn: d.turn, own: true, slot })
+    d.flights.push(Flight { id: call.clone(), steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]", turn: d.turn, own: true, slot, back: by_itself })
     d.puts_on([(scope.Id.parse(one.name) ?? at, std.num.parse_u64(one.value) ?? 1) for one in files], at)
 }
 /// One thing is wrong with a value at a time, and without a sentence nothing is.
