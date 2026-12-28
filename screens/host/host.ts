@@ -9,7 +9,7 @@ type Errand =
   | { do: 'Aside'; sheet: string }
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
-  | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
+  | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Chance' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
@@ -190,21 +190,26 @@ const chance = () => {
 const picked = new Map<string, File>()
 let under = 0
 const PART = 1_048_576
+const pouring = new Map<string, AbortController>()
 const pours = async (id: string, file: File) => {
+  const controller = new AbortController()
+  pouring.set(id, controller)
   let next = 0, status = 200, said = none
   under++
   warn()
   const part = async (n: number) => {
     for (const wait of [300, 1_500, 0]) {
-      const answer = await fetch(`/file/${id}/${n}`, { method: 'POST', body: file.slice(n * PART, (n + 1) * PART) }).catch(() => undefined)
-      if (answer?.ok) return
+      const answer = await fetch(`/file/${id}/${n}`, { method: 'POST', signal: controller.signal, body: file.slice(n * PART, (n + 1) * PART) }).catch(() => undefined)
+      if (controller.signal.aborted || answer?.ok) return
       if (!wait || (answer && answer.status < 500)) { status = answer?.status ?? 0; said = answer ? new Uint8Array(await answer.arrayBuffer()) : none; return }
       await new Promise((go) => setTimeout(go, wait))
     }
   }
-  await Promise.all([0, 1, 2].map(async () => { while (status === 200 && next * PART < file.size) await part(next++) }))
+  await Promise.all([0, 1, 2].map(async () => { while (!controller.signal.aborted && status === 200 && next * PART < file.size) await part(next++) }))
   under--
   warn()
+  pouring.delete(id)
+  if (controller.signal.aborted) return
   if (status === 200) for (const [key, one] of picked) if (one === file) picked.delete(key)
   tell({ what: 'poured', text: id, status }, said)
 }
@@ -229,6 +234,9 @@ const errand = (one: Errand) => {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
     early = undefined
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
+  } else if (one.do === 'StopPour') {
+    picked.delete(one.key)
+    pouring.get(one.id)?.abort()
   } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
   else if (one.do === 'Read') {
     const file = picked.get(one.key)

@@ -24,7 +24,7 @@ export const WORKS: Record<string, string[]> = {
   'Send mail to many customers': [TO_CUSTOMERS],
   'Write down a yes or a no to mailings': ['consent.record'],
   'Save mail designs and their pictures': ['draft.save', 'picture.add'],
-  'Upload files and pictures': ['file.done', 'picture.drop'],
+  'Upload files and pictures': ['file.done', 'file.discard', 'picture.drop'],
   'Change the views that everybody sees': ['view'],
   'Merge records that are the same': ['merge'],
   'See everything that is kept about a person': ['person.all'],
