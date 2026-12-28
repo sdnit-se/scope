@@ -48,11 +48,11 @@ pub struct Flight {
     /// The page that it was pressed on, when it counts only for as long as somebody is there, and for a minute at most.
     @std.Json(omit_empty) here: str = "", pressed: i64 = 0,
     /// It makes what the form of this name asks about, and leads there once it is made. See `Making`.
-    @std.Json(omit_empty) pub form: str = "", @std.Json(omit_empty) pub leads: str = "",
+    @std.Json(omit_empty) pub form: str = "", @std.Json(omit_empty) pub leads: str = "", @std.Json(omit_empty) path: str = "",
 }
 /// Something new that somebody is asked about, one thing after the other: what they have answered so far, the call that makes it, and at which field the server said no, and why.
 @derive(std.Json)
-pub struct Making { pub form: str = "", pub given: Vec<Put> = [], pub call: str = "", pub field: str = "", pub sorry: str = "" }
+pub struct Making { pub form: str = "", pub was_there: bool = false, pub given: Vec<Put> = [], pub call: str = "", pub field: str = "", pub sorry: str = "" }
 
 /// A change that shows before the server has said yes, and after that until a newer answer has it.
 @derive(std.Json)
@@ -179,6 +179,8 @@ pub struct Data {
     pub named: Vec<str> = [],
     /// `signed_out` is that the server has once said so, and `ended` that it said it again when it was asked who is here, or that somebody else is. Then nothing of what was here is shown any more.
     pub signed_out: bool = false, pub ended: bool = false, anew: bool = false, pub again: i64 = 0, pub newer: bool = false, pub away: bool = false, wonders: bool = false,
+    /// The address of the page that is open.
+    @std.Json(omit_empty) path: str = "",
     pub notices: Vec<Notice> = [],
     @std.Json(omit_empty) pub importing: Option<Importing> = .None,
     /// The calls that saved something, the last one last. What only concerns this browser, such as letters and the width of a column, is not among them.
@@ -558,7 +560,18 @@ pub fn Data.makes_by(mut d: Data, move writes: Vec<Write>, says: Words, leads: s
     d.flights[last].form = d.making.form.clone()
     d.flights[last].leads = leads.clone()
     d.making.call = d.flights[last].id.clone()
+    d.flights[last].path = d.path.clone()
 }
+
+/// What was given in this form, on this page, before it was shut. On the page of another record it is a form of that one's.
+fn Data.made_before(d: Data, form: str) -> Making {
+    let given = std.json.decode<Vec<Put>>(d.kept("form given $form ${d.path}")) catch { std.json.Bad { .. } => return Making {} }
+    // What is on its way is made by itself, and whoever opens the form meanwhile begins the next one.
+    if d.flights.any({ f => f.form == form }) { return Making {} }
+    Making { form: form.clone(), was_there: true, given }
+}
+/// The answers in a form stay in this browser until what they make is there, or somebody begins again.
+pub fn Data.keeps_given(mut d: Data) { if !d.making.form.is_empty() { d.keep("form given ${d.making.form} ${d.path}", if d.making.given.is_empty() { "" } else { std.json.encode(d.making.given) }) } }
 
 /// Sends these steps when nobody has asked for others in their place for so many milliseconds, and gives the call that they go as. `before` is the call that these take the place of, if it
 /// has not gone yet.
@@ -1208,6 +1221,7 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
         // What a page hears by a name it says itself, where it was asked for.
         if f.name.is_empty() && (f.form.is_empty() || d.making.call != f.id) { d.tell(refusal, true) }
     }
+    if !f.form.is_empty() && refusal.is_empty() && (d.making.form != f.form || d.making.call == f.id) { d.keep("form given ${f.form} ${f.path}", "") }
     // The form that waits for this one, and no other that has the same name.
     if !f.form.is_empty() && d.making.call == f.id {
         if refusal.is_empty() { d.steps.push(.Comes { form: f.form.clone(), to: f.leads.clone() }); d.making = Making {} } else {

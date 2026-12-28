@@ -92,7 +92,7 @@ fn to_copy(mut v: web.View, words: web.Words, text: str) {
 fn new_key(mut v: web.View, s: Doors, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"New key"), shuts) { v =>
         shape_top(mut v, v.tongue.says(t"New key"), shuts, .None)
-        let (secret, name, role, lasts, asked) = (v.own("secret", ""), v.own("name", ""), v.own("role", "seller"), v.own("lasts", 365i64), v.own("asked", ""))
+        let (secret, name, role, lasts, asked) = (v.own("secret", ""), part.begun(mut v, "key"), v.own("role", "seller"), v.own("lasts", 365i64), v.own("asked", ""))
         if !secret.now.is_empty() && s.list.rows.at(part.key_id(secret.now)).is_some() {
             v.el("div", SHOWN_ONCE, [.Key("made"), .Role("status")]) { v =>
                 v.el("p", web.PLAIN, []) { v => v.say(t"This is the key. Copy it now: it is not shown again, and nobody can find it.") }
@@ -101,15 +101,15 @@ fn new_key(mut v: web.View, s: Doors, shuts: str) {
             return
         }
         v.el("p", part.PROSE, []) { v => v.say(t"For a program of the company's own. What it does stands in the history under its name.") }
-        v.el("div", ASKED, []) { v => part.field(mut v, t"What it is for", name.now, name.set(web.TYPED), first: true) }
+        v.el("div", ASKED, []) { v => part.field(mut v, t"What it is for", name.text, name.types(), first: true); part.sorry(mut v, name.sorry) }
         section_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, role.now, role.set(web.TYPED)) } }
         section_of(mut v, t"Lasts") { v => part.either(mut v, t"Lasts", [part.Item { words: one.1.clone(), act: lasts.set(one.0), on: lasts.now == one.0 } for one in [(30i64, t"30 days"), (90i64, t"90 days"), (365i64, t"A year"), (0i64, t"Always")]]) }
         // Pressed twice it is made once, or one of the two would open Scope for a year without anybody having it.
-        let this = "${name.now} ${role.now} ${lasts.now}"
+        let this = "${name.text} ${role.now} ${lasts.now}"
         let ends = if lasts.now == 0 { "" } else { std.time.format_rfc3339(std.time.Timestamp { ns: (v.tongue.now + lasts.now * 86_400_000) * 1_000_000 }) }
         part.bar(mut v) { v =>
             v.leaf("span", part.GAP, [])
-            part.button(mut v, t"Make it", web.chance(secret.set(web.TYPED).and(runs(.Key { secret: web.TYPED, name: name.now.clone(), role: role.now.clone(), ends: ends.clone() })).and(asked.set(this))), kind: .Main, off: name.now.trim().is_empty() || asked.now == this)
+            part.button(mut v, t"Make it", web.chance(secret.set(web.TYPED).and(name.goes(runs(.Key { secret: web.TYPED, name: name.text.clone(), role: role.now.clone(), ends: ends.clone() }))).and(asked.set(this))), kind: .Main, off: name.text.trim().is_empty() || asked.now == this)
         }
     }
 }
@@ -158,11 +158,11 @@ fn new_mailbox(mut v: web.View, s: Doors, shuts: str) {
             part.bar(mut v) { v => part.button(mut v, t"Set it up", web.go("/settings/connections?at=resend.domain")) }
             return
         }
-        let address = v.own("address", "")
-        v.el("div", ASKED, []) { v => part.field(mut v, t"Address that customers write to", address.now, address.set(web.TYPED), first: true) }
+        let address = part.begun(mut v, "mailbox")
+        v.el("div", ASKED, []) { v => part.field(mut v, t"Address that customers write to", address.text, address.types(), first: true); part.sorry(mut v, address.sorry) }
         part.bar(mut v) { v =>
             v.leaf("span", part.GAP, [])
-            part.button(mut v, t"Make it", web.chance(runs(.Mailbox { address: address.now.clone(), domain: domain.clone(), chance: web.TYPED })).and(address.set("")).and(web.go("/mailboxes")), kind: .Main, off: !address.now.contains("@"))
+            part.button(mut v, t"Make it", web.chance(address.goes(runs(.Mailbox { address: address.text.clone(), domain: domain.clone(), chance: web.TYPED }))).and(web.go("/mailboxes")), kind: .Main, off: !address.text.contains("@"))
         }
     }
 }
