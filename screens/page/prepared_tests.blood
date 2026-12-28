@@ -80,9 +80,24 @@ test "lines that something has been said after stand still, say so, and are not 
     assert p.shows("They asked about the harbor.") && !p.shows("The price has been sent.")
     p.press("Show newer lines")
     assert in_order(p, ["This is wrong", "The price has been sent."]) && !p.shows("They asked about the harbor.")
+    // One that has become older while somebody pressed is refused, and then the lines are there again.
+    let refused = with_short(ready())
+    refused.refuses("Read the current proposal before marking it wrong.")
+    refused.press("This is wrong")
+    assert !refused.shows("In short")
+    refused.settles()
+    assert refused.shows("Read the current proposal before marking it wrong.") && refused.shows("They asked about the harbor.")
     // Nothing else comes in the place of what somebody has called wrong.
     let gone = with_short(ready())
     gone.press("This is wrong")
     answers_now(mut gone, ready_anew())
     assert !gone.shows("In short")
+}
+test "a kind that nothing is prepared for keeps no place for it" {
+    let p = a_record("/customers/$B?full=yes", all_told(), [("prepared", ready())])
+    assert p.shows("In short")
+    p.happens(web.Happened { what: "go", text: "/boat/$A?full=yes" })
+    p.settles()
+    assert p.shows("Saltkråkan") && !p.shows("In short")
+    for i in 0..p.app.drawn.nodes.len() { assert !(p.app.drawn.attr(i.to_u32(), "class") ?? "").contains("in-short") }
 }

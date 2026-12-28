@@ -13,8 +13,8 @@ pub struct Short {
     pub is_on: bool = false,
     /// Whether an answer has come that is of now, since the record was opened.
     knows: bool = false,
-    /// The one that somebody has called wrong, and whether the server says so too. Nothing else comes in its place while the record is open, and it comes back when that is undone.
-    hid: str = "", is_hid: bool = false,
+    /// The call that said that it is wrong, and what stood there. For as long as that stands nothing else comes in its place, and it comes back when that was refused or is undone.
+    wrong: str = "", was: Option<scope.prepared.Proposal> = .None,
 }
 /// What is prepared, by what it is about, and what is said of it.
 @derive(std.Json)
@@ -23,9 +23,15 @@ struct Prepares { kind: str, record: scope.Id }
 struct CalledWrong { kind: str, record: scope.Id, revision: str, undo: bool = false }
 
 pub fn Short.asks(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
-    if !(kind is "company" | "person" | "deal") { return }
+    if !(kind is "company" | "person" | "deal") { s.knows = true; return }
     let ask = Prepares { kind: kind.clone(), record: id }
     d.asks(mut s.said, "prepared", ask)
+    if !s.wrong.is_empty() {
+        s.shown = .None
+        if d.stands(s.wrong) { return }
+        s.shown = s.was.clone()
+        s.wrong = ""
+    }
     if !s.said.sorry.is_empty() { s.knows = true; return }
     // What was so the last time that somebody looked says nothing of now.
     if !d.is_so(s.said) { return }
@@ -33,9 +39,8 @@ pub fn Short.asks(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
     s.knows = true
     s.is_on = now.state != "off"
     // Of one that was called wrong the server says that it is empty.
-    if now.flagged { s.shown = .None; if s.hid.is_empty() || s.hid == now.revision { s.hid = now.revision.clone(); s.is_hid = true }; return }
-    if now.state is "off" | "empty" { s.shown = .None; return }
-    if now.state == "ready" && s.shown.is_none() && (s.hid.is_empty() || s.is_hid && s.hid == now.revision) { s.shown = .Some(now.clone()); s.hid = ""; s.is_hid = false }
+    if now.flagged || now.state is "off" | "empty" { s.shown = .None; return }
+    if now.state == "ready" && s.shown.is_none() { s.shown = .Some(now.clone()) }
     if now.state == "missing" && !s.asked {
         s.asked = true
         s.late = s.shown.is_none()
@@ -50,9 +55,10 @@ pub fn Short.closes(mut s: Short) { s = Short { is_on: s.is_on } }
 pub fn Short.is_wrong(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
     let .Some(it) = s.shown else { return }
     let wrong = CalledWrong { kind: kind.clone(), record: id, revision: it.revision.clone() }
-    s.hid = it.revision.clone()
+    s.was = .Some(it.clone())
     s.shown = .None
     d.does("prepared.wrong", wrong, t"Thank you. It is gone.", false, .Some(CalledWrong { undo: true, ..wrong.clone() }))
+    s.wrong = d.flights[d.flights.len() - 1].id.clone()
 }
 
 const SHORT: web.Look = web.look("in-short", [.Stack(.None), .Keep])
@@ -73,7 +79,7 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
     if !it.knows { if it.is_on { v.leaf("div", SHORT_PLACE, [.Key("short")]) }; return }
     let state: str = if it.said.now is .Some(now) && !now.flagged { now.state.clone() } else { "" }
     // Whoever has seen that it was being written still sees its row when nothing came of it, so that what is below stays where it is.
-    if it.shown.is_none() && !(it.late && it.hid.is_empty() && state is "missing" | "limited" | "unavailable" | "empty") { return }
+    if it.shown.is_none() && !(it.late && it.wrong.is_empty() && state is "missing" | "limited" | "unavailable" | "empty") { return }
     v.el("section", SHORT, [.Key("short ${w.id}"), .Label(t"In short")]) { v =>
         let (opened, all) = (v.own("opened", false), v.own("all", false))
         let lines: Vec<scope.prepared.Line> = if it.shown is .Some(has) { [one.clone() for one in has.lines if !part.plain(one.text).is_empty()] } else { [] }
