@@ -576,7 +576,7 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
 const WRITES: web.Look = web.look("writes", [.Stack(.S4), .Keep])
 /// What stays with a call or a meeting beside its day until it is saved: the time, and what it was saved as, for one that comes back since the server did not take it.
 @derive(std.Json)
-struct How_ { time: str = "", sort: str = "" }
+struct HowMet { time: str = "", sort: str = "" }
 /// What it can be, in this order. Mail is another thing to write, and stands last.
 const SORTS: [(str, str); 4] = [("note", "Note"), ("call", "Call"), ("meeting", "Meeting"), ("mail", "Mail")]
 const ABOUT_WHEN: web.Look = web.look("about-when", [.Row(.S3), .Wrap, .Keep])
@@ -586,7 +586,7 @@ const WHAT_IT_IS: web.Look = web.look("what-it-is", [.Row(.S3), .Along(.Between)
 const TO_WRITE: web.Look = web.look("to-write", [.Stack(.S4), .Keep, .Is("rests", [.Row(.S4)])])
 const TIME_OF: web.Look = web.look("time-of", [.High(.Button), .Pad(.None, .S3), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Keep])
 /// Whoever picks what it is has said so of what is written there.
-fn is_said_as(how: web.Own<How_>, what: str) -> web.Act { how.set(How_ { sort: what.clone(), ..how.now.clone() }) }
+fn is_said_as(how: web.Own<HowMet>, what: str) -> web.Act { how.set(HowMet { sort: what.clone(), ..how.now.clone() }) }
 fn sort_sign(words: str) -> part.Sign { match words { "Call" => .Called, "Meeting" => .People, "Mail" => .Mail, _ => .Note } }
 /// What it can be, each by its sign.
 fn sort_signs(mut v: web.View, all: Vec<part.Tab>) {
@@ -600,7 +600,7 @@ fn composer(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     let id = w.id.clone()
     v.el("section", WRITES, [.Key("write $id"), .Label(t"Write a note")]) { v =>
         let draft = part.draft(mut v, "note $id")
-        let (picked, how) = (v.along("day $id", draft.text, ""), v.along("how $id", draft.text, How_ {}))
+        let (picked, how) = (v.along("day $id", draft.text, ""), v.along("how $id", draft.text, HowMet {}))
         // The address says what it is. That stays with the text from the first letter that is written so, or when it is picked here. A call that nobody answered leaves no trace, in this tab or in another.
         let mails = s.mails_to(w.kind, w.id)
         let can_mail = mails.is_some() && v.letters.contains(if w.writing == "log" { "mail.log" } else { "mail.write" })
@@ -634,7 +634,7 @@ fn composer(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         let whoms = whom_with(s, w, r, whom, if sort == "note" { "" } else { draft.words() })
         let with: Vec<web.Link> = if sort == "note" { [] } else if whoms.sure is .Some(it) { [it.clone()] } else { [] }
         let sends = if draft.is_empty() { web.nothing() } else {
-            web.sends(draft.text, "", web.sends_along(picked, "", web.sends_along(how, How_ {}, one(.Write { text: draft.text.now.clone(), sort: sort.clone(), at: at.clone(), with: with.clone() }))))
+            web.sends(draft.text, "", web.sends_along(picked, "", web.sends_along(how, HowMet {}, one(.Write { text: draft.text.now.clone(), sort: sort.clone(), at: at.clone(), with: with.clone() }))))
                 .and(if w.writing.is_empty() { web.nothing() } else { web.go(w.writes.replace(slot, "")) })
         }
         // Once it is saved it is one line again, and the keyboard is on the record itself, where its letters are keys. Ctrl Enter saves it too, and there one goes on writing.
@@ -643,14 +643,14 @@ fn composer(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         v.el("div", WRITES, if sort == "note" { [] } else { whom_by_number(w, how, sort, slot, whoms) }) { v =>
             if sort != "note" { v.el("div", ABOUT_WHEN, []) { v =>
                 part.date(mut v, "when", t"When", .Some(day), picked.set(web.TYPED))
-                v.leaf("input", TIME_OF, [.Attr("type", "time"), .Label(t"What time"), .Value(time.clone()), .Type(how.set(How_ { time: web.TYPED, ..how.now.clone() }))])
+                v.leaf("input", TIME_OF, [.Attr("type", "time"), .Label(t"What time"), .Value(time.clone()), .Type(how.set(HowMet { time: web.TYPED, ..how.now.clone() }))])
                 asks_whom(mut v, w, how, sort, slot, whoms)
             } }
             // A task is within reach also while somebody writes.
             let kinds: Vec<part.Item> = [part.Item { words: one.words.clone(), act: if one.to.is_empty() { one.does.clone() } else { web.go(one.to).and(one.does.clone()) }, sign: sort_sign(one.words.key), on: one.on, marks: .One } for one in sorts]
             if task_item(v, s, w, k, r) is .Some(it) { kinds.push(part.Item { apart: true, ..it.clone() }) }
             v.el("div", TO_WRITE, [.Key("to write"), .IsIf("rests", !open)]) { v =>
-                part.writer(mut v, t"Write a note", draft, goes_on_, w.id_(), if open { .Sends(part.Sends_ { act: saves, day: if sort == "note" { .Some(day) } else { .None }, picks: picked.set(web.TYPED), today: day == today, kinds, called: "next does New task", kind: match sort { "call" => .Called, "meeting" => .People, _ => .Note } }) } else { .Rests(opens.set(true)) }, name: "write")
+                part.writer(mut v, t"Write a note", draft, goes_on_, w.id_(), if open { .Sends(part.Sends { act: saves, day: if sort == "note" { .Some(day) } else { .None }, picks: picked.set(web.TYPED), today: day == today, kinds, called: "next does New task", kind: match sort { "call" => .Called, "meeting" => .People, _ => .Note } }) } else { .Rests(opens.set(true)) }, name: "write")
                 if !open { sort_signs(mut v, sorts); new_task(mut v, s, w, k, r) }
             }
         }
@@ -690,7 +690,7 @@ fn whole_named(said: str, name: str) -> bool { let whole = name.trim().lower(); 
 /// How many of them have a press of their own.
 const NEAREST: u64 = 3
 /// The likeliest stand there to be pressed, by 1, 2 and 3 as well, and the others behind one more press. Another press on whoever is chosen lets go of them.
-fn asks_whom(mut v: web.View, w: Way, how: web.Own<How_>, sort: str, slot: str, of: Whoms) {
+fn asks_whom(mut v: web.View, w: Way, how: web.Own<HowMet>, sort: str, slot: str, of: Whoms) {
     if of.all.is_empty() { return }
     let nobody = if of.all.len() == 1 { "nobody" } else { "" }
     v.el("div", WHOM, [.Role("group"), .Label(t"With whom")]) { v =>
@@ -709,9 +709,9 @@ fn asks_whom(mut v: web.View, w: Way, how: web.Own<How_>, sort: str, slot: str, 
     }
 }
 const WHOM: web.Look = web.look("whom", [.Row(.S2), .Wrap, .Shrink])
-fn with_them(w: Way, how: web.Own<How_>, sort: str, slot: str, whom: str) -> web.Act { let what = if whom.is_empty() { sort.clone() } else { "$sort.$whom" }; is_said_as(how, what).and(web.go(w.writes.replace(slot, what))) }
+fn with_them(w: Way, how: web.Own<HowMet>, sort: str, slot: str, whom: str) -> web.Act { let what = if whom.is_empty() { sort.clone() } else { "$sort.$whom" }; is_said_as(how, what).and(web.go(w.writes.replace(slot, what))) }
 /// The numbers of those who stand there, for wherever the keyboard is but in the text.
-fn whom_by_number(w: Way, how: web.Own<How_>, sort: str, slot: str, of: Whoms) -> Vec<web.Set> { [.Keys("${i + 1}", with_them(w, how, sort, slot, "${of.near[i].id}")) for i in 0..of.near.len()] }
+fn whom_by_number(w: Way, how: web.Own<HowMet>, sort: str, slot: str, of: Whoms) -> Vec<web.Set> { [.Keys("${i + 1}", with_them(w, how, sort, slot, "${of.near[i].id}")) for i in 0..of.near.len()] }
 
 const NEXT_STEPS: web.Look = web.look("next-steps", [.Stack(.S2), .Keep])
 const NEXT_STEP: web.Look = web.look("next-step", [.Row(.S4), .Keep, .LowAtLeast(.Button)])

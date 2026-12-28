@@ -284,7 +284,7 @@ pub fn told_as(mut v: web.View, kind: str, f: scope.Field, r: web.Record) {
 pub fn sends_here(mut v: web.View) -> bool {
     if !v.may_send() || !v.letters.contains("mail.write") { return false }
     let ask = scope.Find { kind: "connection", fields: .Some(["purpose", "ended_at", "over_at"]), fits: .Some(scope.Where { field: .Some("over_at"), empty: .Some(true) }) }
-    if v.answer<scope.Find, Rows_>("find", ask) is .Here(all) {
+    if v.answer<scope.Find, Rows>("find", ask) is .Here(all) {
         return all.rows.any({ r => r.field("purpose") == "\"send\"" && r.field("ended_at") == "null" && r.field("over_at") == "null" })
     }
     false
@@ -706,7 +706,7 @@ fn picks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
 pub fn one_called(k: scope.Kind) -> str { if k.single is .Some(it) { it.clone() } else { k.words.clone() } }
 
 @derive(std.Json)
-struct Rows_ { rows: Vec<web.Record> = [] }
+struct Rows { rows: Vec<web.Record> = [] }
 /// The records that a link can lead to. Colleagues are few and are all there, and of all others those that were changed last until somebody looks for one.
 fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     // Somebody new is written there, and what is written is there again. What one only looks for is not.
@@ -720,7 +720,7 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
         let fields: Vec<str> = if with { [name.clone(), "company"] } else { [name.clone()] }
         // Whoever is there already is found by their name, also when a number and an address stand behind it.
         let ask = if kind == "member" { scope.Find { kind: kind.clone(), fields: .Some(fields), order: .Some([name.clone()]), limit: .Some(200), fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }) } } else { scope.Find { kind: kind.clone(), fields: .Some(fields), order: .Some([if words.is_empty() { "-changed_at" } else { name.clone() }]), limit: .Some(9), fits: if words.is_empty() { .None } else { .Some(scope.Where { words: .Some(web.called_in(kind, words)) }) } } }
-        let (waits__, answer) = v.looks<scope.Find, Rows_>("find", ask)
+        let (waits__, answer) = v.looks<scope.Find, Rows>("find", ask)
         waits_ = waits__
         if answer is .Some(all) { for one in all.rows {
             let called = (try std.json.decode<str>(one.field(name))).ok() ?? ""
