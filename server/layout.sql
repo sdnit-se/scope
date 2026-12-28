@@ -1228,6 +1228,12 @@ CREATE TABLE person_email (
 CREATE INDEX person_email_hash ON person_email (hash);
 CREATE INDEX person_email_person ON person_email (person);
 
+-- Dismissed revisions without their contents.
+CREATE TABLE "proposal_marks" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  revisions TEXT NOT NULL
+) STRICT;
+
 -- Short-lived sealed proposals by visible evidence.
 CREATE TABLE "proposals" (
   id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
