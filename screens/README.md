@@ -78,7 +78,7 @@ Nobody here says how it looks. `letter/` is a small program, `letter.wasm`, whos
 
 ## A page
 
-Most pages are a list. One of any kind is there without a line of ours: `/deal`, `/task`, or a kind that a company has made itself (`page/any.blood`). It has the server's fields as columns, saved views as its first line, and grouping, filters, sums, picking several, what one does with a row and the record beside it. All that somebody does with it stands in its address (`ListAt`).
+Most pages are a list. One of any kind is there without a line of ours: `/deal`, `/task`, or a kind that a company has made itself (`page/any.blood`). It has the server's fields as columns, saved views as its first line, and grouping, filters of which all or any one has to fit (`page/rules.blood`), sums, picking several, what one does with a row and the record beside it. All that somebody does with it stands in its address (`ListAt`).
 
 A page with more to say gives a `Lay` to the same list. `page/customers.blood` is one, with headings from `customers.standing`, columns that are no fields, and lists of its own:
 

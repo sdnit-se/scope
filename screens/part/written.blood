@@ -2,7 +2,7 @@
 namespace part
 
 /// What it is called, and the lines below that. Of a long one these are the first, until somebody wants all of it.
-pub struct Text { pub title: str = "", pub from: str = "", pub to: str = "", pub lines: Vec<prose.Line> = [], pub is_cut: bool = false }
+pub struct Text { pub title: str = "", pub from: str = "", pub to: str = "", pub copy: str = "", pub files: str = "", pub box: str = "", pub lines: Vec<prose.Line> = [], pub is_cut: bool = false }
 
 /// Reads a text as the server keeps it. What it is called is often its first line, and is not said twice.
 pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
@@ -37,7 +37,13 @@ pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
     t
 }
 /// The name of a note as the server has it, which has no marks in it but for the sign of a row that ended there.
-pub fn plain(name: str) -> str { let said = name.trim(); if said.ends_with("\\") { said[..said.len() - 1].trim().clone() } else { said.clone() } }
+pub fn plain(name: str) -> str {
+    let said = name.trim().clone()
+    if said.ends_with("\\") { said = said[..said.len() - 1].trim().clone() }
+    // The signs of a point and of a box that begins it are no letters.
+    for sign in ["- ", "[ ]", "[x]"] { if "$said ".starts_with(sign) { said = said[std.num.min(sign.len(), said.len())..].trim().clone() } }
+    said
+}
 fn said_in(l: prose.Line) -> str {
     let out: str = ""
     for r in l.runs { if r.thing.is_empty() { out.push(r.text) } else { out.push(prose.held_text(prose.held(r.thing, "attrs"), "label")) } }
@@ -70,18 +76,25 @@ fn tidy(runs: Vec<prose.Run>) -> Vec<prose.Run> {
     out
 }
 /// The same of a letter. Those that came along from the system before this one begin with what they are about, from whom and to whom, as rows of text. What it is about is its name already, and who
-/// is said on one line. Any other row, such as the day or who had a copy, stands where it stood, with all that follows.
+/// is said on one line. Any other row, such as the day or who had a copy, stands where it stood, with all that follows. One that Scope has logged itself (`server/mail/log.blood`) has a head of more rows, and none
+/// of it is drawn before what somebody wrote. When it was stands beside it. From which mailbox it came matters for the files, which lie there still.
 pub fn read_letter(title: str, k: prose.Kept, whole: bool = false) -> Text {
     let t = read_text(title, k, whole)
     let short = if t.title.ends_with("…") { t.title[..t.title.len() - 3].clone() } else { "" }
     let (lines, rows, last): (Vec<prose.Line>, u64, str) = (t.lines.clone(), 0, "")
     let (from, to, goes_on): (str, str, bool) = ("", "", false)
+    let logged = k.body.starts_with("**From:** ") && (try k.body.split_once("\n\n---\n\n")).ok() is .Some(two) && two.before.contains("\n**Logged from:** ")
+    let (copy, files, box): (str, str, str) = ("", "", "")
     while !lines.is_empty() && lines[0].within.is_empty() && prose.has_letters(lines[0].is) {
         let row = said_in(lines[0]).split("\n")[0].trim().clone()
         let (key, rest): (str, str) = if (try row.split_once(":")).ok() is .Some(two) { (two.before.trim().lower(), two.after.trim().clone()) } else { ("", "") }
         match key {
             "from" | "från" if from.is_empty() => { from = who_of(rest); last = "from" },
             "to" | "till" if to.is_empty() => { to = who_of(rest); last = "to" },
+            "cc" if logged => { copy = who_of(rest); last = "" },
+            "attachments (not stored)" if logged => { files = rest.replace("\\", ""); last = "" },
+            "logged from" if logged => { box = rest.replace("\\", ""); last = "" },
+            "sent" if logged => last = "",
             "subject" | "ämne" if rest.is_empty() || t.title.contains(rest) || !short.is_empty() && rest.starts_with(short) => last = "",
             // The address stands on the row below its name, in the same paragraph. In the next one it is what somebody wrote.
             _ => if last.is_empty() || !goes_on || !row.contains("@") || row.contains(" ") { break } else { if last == "from" && from.is_empty() { from = who_of(row) } else if last == "to" && to.is_empty() { to = who_of(row) }; last = "" },
@@ -94,7 +107,7 @@ pub fn read_letter(title: str, k: prose.Kept, whole: bool = false) -> Text {
     // One row alone can be the beginning of what somebody wrote.
     if rows < 2 || from.is_empty() && to.is_empty() { return t }
     if !lines.is_empty() && lines[0].is == "divider" { let _ = lines.try_remove(0) }
-    Text { lines, from, to, ..t }
+    Text { lines, from, to, copy, files, box, ..t }
 }
 /// By name, and by the address only where no name is given.
 fn who_of(text: str) -> str {

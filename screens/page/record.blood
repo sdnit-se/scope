@@ -245,7 +245,7 @@ const READS: web.Look = web.look("reads", [.Stack(.S5), .Keep, .Wide(.Whole), .A
 /// Twelve months that a finger can hit need all of this.
 const ASIDE: web.Look = web.look("aside", [.Wide(.Waits), .Keep, .Scrolls, .Stack(.None), .Edge(.Left, .Line), .Pad(.S2, .S6)])
 const HEAD_OF: web.Look = web.look("head-of", [.Row(.S5), .Keep, .Pad(.S5, .S6), .Across(.Start), .Is("beside", [.Pad(.None, .None)])])
-const APPLIED: web.Look = web.look("applied", [.Type(.Large), .Weight(.Strong), .Lines, .Is("less", [.Type(.Read)])])
+const APPLIED: web.Look = web.look("applied", [.Pad(.S1, .None), .Type(.Large), .Weight(.Strong), .Lines, .Is("less", [.Type(.Read)])])
 const NAMES: web.Look = web.look("names", [.Grow, .Stack(.None), .AtLeast(.Name)])
 const UNDER: web.Look = web.look("under", [.Row(.S6), .Ink(.Soft), .Wrap])
 const AS_WIDE: web.Look = web.look("as-wide", [.Keep, .AtMost(.Whole)])
@@ -283,9 +283,9 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, does: Vec<part.Ite
         keys.append_move(keys_between(w.before, w.after))
         keys.append_move(part.keys_of("record", behind(does)))
         v.el("section", ALONE, keys) { v =>
+            if nowhere { part.gone(mut v, w.shuts); return }
             opened_last(mut v, w, name, trashed)
             head(mut v, w, k, r, name, does)
-            if nowhere { part.empty(mut v, t"This is not there any more, or closed to you."); return }
             if !has_two(v, w) { v.el("div", MIDDLE, [.Key("one")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }; return }
             v.el("div", COLUMNS, []) { v =>
                 v.el("div", MIDDLE, [.Key("said")]) { v => v.el("div", READS, []) { v => happened(mut v, s, w, k, r, name, trashed) } }
@@ -295,9 +295,9 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, does: Vec<part.Ite
         return
     }
     part.panel(mut v, w.id, name, w.shuts) { v => v.el("div", DROPS, heard_beside(v, k, does)) { v =>
+        if nowhere { part.gone(mut v, w.shuts); return }
         opened_last(mut v, w, name, trashed)
         head(mut v, w, k, r, name, does)
-        if nowhere { part.empty(mut v, t"This is not there any more, or closed to you."); return }
         in_turn(mut v, s, w, k, r, name, trashed)
     } }
 }
@@ -348,7 +348,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
             v.el("h1", web.PLAIN, [.Name("record"), .Attr("tabindex", "-1")]) { v =>
                 // An application is called by who has applied, whatever the website wrote there.
                 // One that somebody has made by hand without a person has a name that is written there.
-                if k.name == "application" && (r.field("person") != "null" || part.unknown(text_in(r, "name")).is_some()) { v.el("span", APPLIED, [.IsIf("less", !w.alone)]) { v => v.text(name) } } else if r.raw != "{}" { part.title(mut v, k.name, k.label, r, !w.alone) }
+                if k.name == "application" && (r.field("person") != "null" || part.unknown(text_in(r, "name")).is_some()) { v.el("div", APPLIED, [.IsIf("less", !w.alone)]) { v => v.text(name) } } else if r.raw != "{}" { part.title(mut v, k.name, k.label, r, !w.alone) }
             }
             if w.alone { under(mut v, w, k, r, name, does) }
         }
@@ -414,6 +414,8 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
     if k.name == "task" && !trashed && k.may.contains("change") && w.id_() is .Some(id) {
         let done = r.field("state") == "\"done\""
         v.el("div", NEXT_STEP, [.Key("state")]) { v =>
+            // A list need not have its day, and what is not known yet is not said.
+            if !s.has_come(w.id) { return }
             part.sign(mut v, if done { .Done } else { .Date })
             v.el("div", NEXT_WORDS, []) { v => if done { v.say(t"This is done") } else if web.moment((try std.json.decode<str>(r.field("due"))).ok() ?? "") is .Some(when) { let (day, _) = v.tongue.clock(when); v.el("span", DUE, [.IsIf("late", day < v.tongue.today())]) { v => v.say(t"$day") } } else { v.say(t"Without a day") } }
             part.button(mut v, if done { t"Do it again" } else { t"Done" }, one(.Tick { id, done: !done }), sign: if done { .Reply } else { .Done })
