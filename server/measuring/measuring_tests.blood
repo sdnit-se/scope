@@ -369,3 +369,54 @@ priv fn told_by_sven(by: Actor, person: Id, email: str, about: str, yes: bool, h
         person, email: email.clone(), about: about.clone(), yes, source: "On the phone", happened: happened.clone(),
     })
 }
+
+test "what a mailbox said last is what holds, under whichever spelling it was said and in whatever kind of mail" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (by, desk) = (olga()?, at_a_desk()?)
+            let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+            let (old, now) = (new_id(), new_id())
+            let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+            old_link("former")?
+            let (_, people) = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+            let _ = as_scope([Change.make("address", now, [to("key", address_key(local))])])?
+            let list = the_only("list")?
+            let page = page_in(mail_for(wire)?)
+            let clicked = sql"SELECT 1 FROM measured_all WHERE address = $old AND clicks IS NOT NULL"
+            // As it was written before a no was carried along to the other spelling.
+            for about in ["newsletters", "measuring", "personal"] { as_it_stood(now, about, "no", "2026-04-01T10:00:00Z")? }
+            assert followed_link(leads_to(page, "/marketing/e/c/"))?.starts_with("302") && count(clicked)? == "0"
+            assert !at_way_out("GET", "former")?.contains("Sluta mäta")
+            assert !at_way_out("GET", "former", "", "", "personal")?.contains("Sluta mäta")
+            // And whoever changes their mind does so for the mailbox, whichever way round: on the old record, and then on the new.
+            for (where_, other, day) in [(old, now, "02"), (now, old, "04")] {
+                for (said, at_) in [("yes", "2026-04-${day}T10:00:00Z"), ("no", "2026-04-${day}T11:00:00Z"), ("yes", "2026-04-${day}T12:00:00Z")] {
+                    for about in ["newsletters", "measuring", "personal"] { as_it_stood(if said == "no" { other } else { where_ }, about, said, at_)? }
+                    let is_yes = said == "yes"
+                    assert at(reviewed_mail(desk.sven, a_draft(people[0], local))?, "counted") == said
+                    assert left_out(by, list, "newsletter")?.contains("one:gets it") == is_yes
+                    assert at_way_out("GET", "former")?.contains("Sluta mäta") == is_yes
+                    let before = count(sql"SELECT 1 FROM measured_all")?
+                    if is_yes {
+                        assert pressed(by, mail_to(by, list, "newsletter")?).len() == 36
+                        let _ = all_done()?
+                        assert count(sql"SELECT 1 FROM measured_all")? != before
+                    }
+                }
+                // What they got before is counted again as well, until a no on that record itself has it forgotten.
+                if day == "02" { assert followed_link(leads_to(page, "/marketing/e/c/"))?.starts_with("302") }
+                assert count(clicked)? == (if day == "02" { "1" } else { "0" })
+            }
+            // The page takes a yes from whoever had said no since under the other spelling.
+            as_it_stood(now, "personal", "no", "2026-04-05T10:00:00Z")?
+            assert at_way_out("POST", "former", "action=yes", "application/x-www-form-urlencoded", "personal")?.starts_with("200")
+            assert at(reviewed_mail(desk.sven, a_draft(people[0], local))?, "counted") == "yes"
+        }
+    }
+}
+/// A word on one record of a mailbox and on no other.
+priv fn as_it_stood(address: Id, about: str, said: str, happened: str) needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    let _ = as_scope([Change.make("consent", new_id(), [
+        to("address", address), to("about", about), to("said", said), to("source", "Asked"), to("happened", happened),
+    ])])?
+}

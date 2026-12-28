@@ -75,16 +75,9 @@ priv fn left_alone(keys: sql.Query) -> sql.Query {
     """
 }
 
-priv fn may(about: str) -> sql.Query {
-    sql"${sql.frag(scope.audience.latest(about, "a.id"))} IS 'yes' AND NOT ${left_alone(sql"(lower(a.key))")}"
-}
-
-/// What a mailbox said last, whichever of its records that stands on, as for newsletters: a later yes counts too.
-priv fn last_word(keys: sql.Query, about: str) -> sql.Query {
-    sql"""
-    (SELECT c.said FROM address_all x JOIN consent_all c ON c.address = x.id WHERE lower(x.key) IN $keys
-      AND c.about = $about ORDER BY c.happened DESC, c.said LIMIT 1)
-    """
+/// Whether the mailbox with these keys may be measured in this kind of mail, by its last word under either spelling.
+priv fn may(keys: sql.Query, about: str) -> sql.Query {
+    sql"${scope.audience.last_word(keys, about)} IS 'yes' AND NOT ${left_alone(keys)}"
 }
 
 /// How it stands with mail from a colleague to one address: `yes`, `no`, `ask` when nobody has said anything, or
@@ -100,28 +93,22 @@ pub fn standing(email: str, about: scope.Id) -> Standing needs { scope.Records, 
     if !is_on()? || !scope.known_unseen<scope.One>(TOLD, recruits)?.is_empty() { return Standing {} }
     let keys = scope.listed(scope.address_keys(email))
     let chosen = scope.audience.keys_for([email.clone()])?[0].clone()
-    let last = sql.frag(scope.audience.latest("personal", "a.id"))
     let left = left_alone(keys)
     let found: Vec<Standing> = scope.known_unseen(TOLD, sql"""
         SELECT CASE WHEN EXISTS (SELECT 1 FROM person_email e JOIN person p ON p.id = e.person WHERE e.hash IN $keys)
-          AND NOT $left THEN CASE WHEN ${last_word(keys, "personal")} IS 'no' THEN 'no' ELSE coalesce($last, 'ask') END
-          END AS says, a.asked_at
+          AND NOT $left THEN coalesce(${scope.audience.last_word(keys, "personal")}, 'ask') END AS says, a.asked_at
         FROM (SELECT $chosen AS key) k LEFT JOIN address_all a ON lower(a.key) = k.key
         """)?
     found.get_cloned(0) ?? fail scope.Refusal.broken()
 }
 
-/// Those of these addresses that may be measured in what goes to many.
+/// Those of these addresses that may be measured in what goes to many. `keys` has the keys of each mailbox.
 pub fn agreed(addresses: Vec<scope.Id>, keys: Vec<Vec<str>>) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
     if !is_on()? { return [] }
-    let denied: Vec<scope.One> = if !keys.any({ both => both.len() > 1 }) { [] } else { scope.known(sql"""
-        SELECT a.id FROM json_each(${std.json.encode(keys)}) k
-          CROSS JOIN address_all a ON lower(a.key) IN (k.value ->> 0, k.value ->> 1)
-          WHERE ${last_word(sql"(k.value ->> 0, k.value ->> 1)", "measuring")} IS 'no'
-        """)? }
+    let both = sql"(k.value ->> 0, k.value ->> 1)"
     let asks = sql"""
-        SELECT id FROM address_all a WHERE id IN ${scope.these(addresses)}
-          AND id NOT IN ${scope.these([one.id for one in denied])} AND ${may("measuring")}
+        SELECT DISTINCT a.id FROM json_each(${std.json.encode(keys)}) k CROSS JOIN address_all a ON lower(a.key) IN $both
+          WHERE a.id IN ${scope.these(addresses)} AND ${may(both, "measuring")}
         """
     [one.id for one in scope.known<scope.One>(asks)?]
 }
@@ -299,7 +286,9 @@ priv fn is_program(agent: str) -> bool {
 priv struct Click { @std.Json(omit_empty) link: Option<str> = .None, at: str }
 
 @derive(std.Json, scope.Row)
-priv struct Counts { id: scope.Id, opened: bool, clicks: Vec<Click>, scanned_at: Option<str> }
+priv struct Counts {
+    id: scope.Id, address: scope.Id, personal: bool, opened: bool, clicks: Vec<Click>, scanned_at: Option<str>,
+}
 
 /// So many different links in so few seconds are more than a person clicks on.
 priv const TOO_MANY: u64 = 3
@@ -307,23 +296,26 @@ priv const SO_FEW: str = "-5 seconds"
 
 /// The mail that a link says, if whoever got it has agreed to that still. What comes within a minute after it has gone
 /// is a program that looks it through.
-priv fn measured_as(id: scope.Id) -> Option<Counts> needs { scope.Records } fails { scope.Refusal } {
+priv fn measured_as(id: scope.Id) -> Option<Counts> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let before = scope.moment_after(scope.moment(), "-1 minute")
-    scope.known_one(sql"""
-        SELECT x.id, x.opened_at IS NOT NULL AS opened, coalesce(x.clicks, '[]') AS clicks, x.scanned_at
+    let found: Option<Counts> = scope.known_one(sql"""
+        SELECT x.id, x.address, x.note IS NOT NULL AS personal, x.opened_at IS NOT NULL AS opened,
+          coalesce(x.clicks, '[]') AS clicks, x.scanned_at
         FROM (SELECT id, note, address, opened_at, clicks, scanned_at, (SELECT n.mailed_at FROM note_mail n
               WHERE n.id = m.note AND n.went = 'sent') AS went FROM measured_all m WHERE m.id = $id
                 AND m.note IS NOT NULL
             UNION ALL SELECT m.id, NULL, m.address, m.opened_at, m.clicks, m.scanned_at, l.sent_at FROM letter_all l
               JOIN mailed_all c ON c.letter = l.id JOIN measured_all m ON m.mailed = c.id WHERE l.id = $id) x
-          JOIN address_all a ON a.id = x.address
-        WHERE x.went < $before AND CASE WHEN x.note IS NULL THEN ${may("measuring")}
-          ELSE ${may("personal")} END
+        WHERE x.went < $before
         """)?
+    let .Some(one) = found else { return .None }
+    let keys = scope.listed(scope.audience.keys_of(one.address)?)
+    let asks = sql"SELECT x.id FROM measured_all x WHERE x.id = ${one.id} AND ${may(keys, if one.personal { "personal" } else { "measuring" })}"
+    if scope.known<scope.One>(asks)?.is_empty() { .None } else { .Some(one.clone()) }
 }
 
 /// Writes down the first open, and the first click on each link.
-priv fn count(mail: str, link: Option<str>, visit: scope.Visit) needs { scope.Records } fails { scope.Refusal } {
+priv fn count(mail: str, link: Option<str>, visit: scope.Visit) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     if is_program(visit.header("user-agent") ?? "") { return }
     // A colleague who looks at what they sent, or at what a customer answered below it, is no customer.
     if visit.cookie(scope.SESSION).is_some() || !is_on()? { return }
