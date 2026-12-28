@@ -122,7 +122,7 @@ fn liked(mut v: web.View, at: SettingsAt, field: str, words: web.Words, now: str
 /// This browser has it at once. The server is told too, since letters and the older screens go by that.
 fn also(v: web.View, field: str, is: str) -> web.Act { if v.me.member is .Some(me) { web.writes("member", "$me", field, "").with(is) } else { web.nothing() } }
 
-/// What a company has filled in: its name on the server, what it is called here, and what comes of it.
+/// The name on the server, its label here and any separate secret.
 struct Filled {
     name: str, words: web.Words, secret: Option<web.Words> = .None,
     /// Nothing but the secret is asked for.
@@ -201,12 +201,12 @@ fn form_keys(mut v: web.View, s: Settings, at: SettingsAt) {
                 if !secret.now.is_empty() && text_in(r, "words") == part.signs_with(secret.now) {
                     v.el("div", SHOWN_ONCE, [.Key("made"), .Role("status")]) { v =>
                         v.el("p", web.PLAIN, []) { v => v.say(t"Copy it now. It is not shown again.") }
-                        to_copy(mut v, t"Copy it", secret.now)
+                        to_copy(mut v, t"Copy key", secret.now)
                     }
                 } else { v.el("span", part.PROSE, []) { v => if r.field("secret") != "true" { v.say(t"No signing key") } else { v.say(t"Signing key set") } } }
                 part.bar(mut v) { v =>
                     part.surely(mut v, "anew ${r.id}", t"Replace key", t"Replace the key for $key? Forms signed with the old key will be rejected.", web.chance(secret.set(web.TYPED).and(web.does(part.Do.Runs { said: part.Runs.FormKeyAnew { id: r.id.clone(), secret: web.TYPED } }))), false, .Some(t"Replace key"))
-                    part.button(mut v, t"Remove it", web.does(part.Do.Trash { kind: "setting", ids: [r.id.clone()] }), kind: .Bare)
+                    part.button(mut v, t"Remove key", web.does(part.Do.Trash { kind: "setting", ids: [r.id.clone()] }), kind: .Bare)
                 }
             } }
         }
@@ -215,7 +215,7 @@ fn form_keys(mut v: web.View, s: Settings, at: SettingsAt) {
             let there = full == "form.key." || (for i in 0..s.filled.len() { if text_in(s.filled.row(i), "name") == full { break true } } else { false })
             part.field(mut v, t"Website name", name.text, name.types())
             part.sorry(mut v, name.sorry)
-            part.button(mut v, t"Make it", web.chance(secret.set(web.TYPED).and(name.goes(web.does(part.Do.Runs { said: part.Runs.FormKey { name: name.text.clone(), secret: web.TYPED } })))), off: there)
+            part.button(mut v, t"Create key", web.chance(secret.set(web.TYPED).and(name.goes(web.does(part.Do.Runs { said: part.Runs.FormKey { name: name.text.clone(), secret: web.TYPED } })))), off: there)
         } }
     }
 }
@@ -228,7 +228,8 @@ fn set_filled(mut v: web.View, s: Settings, at: SettingsAt, name: web.Words, all
         if s.filled.len() == 0 { part.stands(mut v, s.filled.state(), 0, t"No settings available"); return }
         for one in all { for i in 0..s.filled.len() { if text_in(s.filled.row(i), "name") == one.name {
             let r = s.filled.row(i).to_owned()
-            part.setting(mut v, one.name, one.words, .None, at.at == one.name) { v =>
+            let fact: Option<web.Words> = if one.name == "recruitment.months" { .Some(if r.field("value") == "null" { t"No automatic deletion. Check legal requirements first." } else { t"Check legal requirements before changing retention." }) } else { .None }
+            part.setting(mut v, one.name, one.words, fact, at.at == one.name) { v =>
                 let holds: scope.Holds = (try std.json.decode<scope.Holds>(r.field("type"))).ok() ?? .Text
                 let field = scope.Field { links: if holds is .Link { .Some("member") } else { .None }, ..scope.Field.plain("value", one.words.key, holds) }
                 if one.name == "logo" { if (try scope.Id.parse(r.id)).ok() is .Some(of) { part.picture(mut v, of, r.field("value") != "null") { v => part.our_logo(mut v, part.OUR_LOGO) } } } else if !one.alone { part.value(mut v, "setting", field, s.named(r, holds)) }
