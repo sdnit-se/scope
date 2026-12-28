@@ -644,6 +644,23 @@ const lists = async () => {
     await page.getByRole('option', { name: 'City' }).click(); await page.waitForSelector('[popover] input'); await page.keyboard.type('umeå'); await page.keyboard.press('Enter')
     await page.waitForFunction(() => document.querySelectorAll('[role=row][tabindex]').length < 25); is('a filter stands as a chip and in the address', (await page.getByRole('group', { name: 'Filter by' }).innerText()).includes('City: umeå') && page.url().includes('only='))
   })
+  await tells(page, 'all of a list', async () => {
+    await page.goto(`${at}/deal?view=won`); await row(0).waitFor(); await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { document.body.dataset.copied = text } })
+    const many = Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')) - 1, copied = async () => ((await page.evaluate(() => document.body.dataset.copied)) ?? '').split('\n')
+    // Nothing has the keyboard yet, as after a page that one has opened with the mouse.
+    await page.keyboard.press('ControlOrMeta+a'); await page.waitForSelector('[role=toolbar]')
+    is(`one key picks all of a list (${await picked()} of ${many})`, many > 1 && (await picked()) === `${many} picked`)
+    await page.keyboard.press('ControlOrMeta+c'); await page.getByText(`${many} rows copied.`).first().waitFor()
+    is(`and another copies them, with a tab between the values (${(await copied())[0]})`, (await copied()).length === many && (await copied()).every((one) => one.split('\t').length > 3))
+    await page.keyboard.press('Escape'); await gone(page, '[role=toolbar]')
+    // A press on a value or a name leaves the keyboard there, and what is copied is still what is picked.
+    const cell = (n: number) => row(n).locator('[role=gridcell]').nth(1); await cell(0).click({ modifiers: ['ControlOrMeta'] }); await cell(2).click({ modifiers: ['Shift'] }); await page.getByText('3 picked', { exact: true }).waitFor(); await page.keyboard.press('ControlOrMeta+c'); await page.getByText('3 rows copied.').first().waitFor()
+    is(`those that a hand has picked too, wherever it pressed (${(await copied()).length})`, (await copied()).length === 3); await page.keyboard.press('Escape'); await gone(page, '[role=toolbar]')
+    await row(1).focus(); await page.keyboard.press('ControlOrMeta+c'); await page.getByText('Copied.', { exact: true }).first().waitFor()
+    is('of a row that nobody has picked it copies that one', (await copied()).length === 1)
+    const finds = page.getByRole('textbox', { name: 'Search' }); await finds.fill('net'); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('x'); await painted(page)
+    is(`in a field the same keys are its own (${await finds.inputValue()})`, (await finds.inputValue()) === 'x' && !(await picked()))
+  })
   await tells(page, 'two rules', async () => {
     const rules = page.getByRole('group', { name: 'Filter by' }), many = async () => Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')), two = JSON.stringify([{ field: 'stage', is: ['won'] }, { field: 'stage', is: ['meeting'] }])
     await page.goto(`${at}/deal?view=all&only=${encodeURIComponent(two)}`); await rules.getByRole('button', { name: 'and', exact: true }).waitFor(); await page.waitForFunction(() => !document.querySelector('[role=row][tabindex]'))
@@ -896,6 +913,28 @@ const keys = async () => {
   await close(page.context())
 }
 
+/** A fresh tab without a line, and one whose line comes back. What stands between the browser and Scope here is switched off and on, since the browsers' own way of being without a line does not reach what a worker fetches in each of them. */
+const offline = async () => {
+  for (const sv of [false, true]) {
+    const between = (port: number) => Bun.serve({ port, hostname: '127.0.0.1', idleTimeout: 0, async fetch(request) {
+      const { pathname, search } = new URL(request.url), headers = new Headers(request.headers); headers.delete('host')
+      if (pathname === '/live') return new Response('', { status: 400 })
+      return fetch(`${at}${pathname}${search}`, { method: request.method, headers, decompress: false, redirect: 'manual', ...(request.method === 'POST' && { body: await request.arrayBuffer() }) })
+    } })
+    let line = between(0)
+    const port = line.port!, there = `http://localhost:${port}`, mine = await colleague(browser, { sv, worker: true }), page = seen(await mine.newPage())
+    await tells(page, `a fresh tab without a line${sv ? ', in Swedish' : ''}`, async () => {
+      await page.goto(`${there}/people`); await page.waitForSelector('[role=row][tabindex]'); is('something looks after the page from then on', await page.evaluate(() => Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise((done) => setTimeout(() => done(false), 5000))])))
+      const fresh = seen(await mine.newPage()), says = async () => fresh.locator('h1').first().innerText({ timeout: 5000 }).catch(() => 'nothing'); await line.stop(true)
+      await fresh.goto(`${there}/customers?view=all`).catch(() => {}); const said = await says()
+      is(`it says so in Scope's own words (${said})`, said === (sv ? 'Scope går inte att nå' : 'Scope cannot be reached')); await reads(fresh, 'a page without a line'); if (!sv) await fresh.screenshot({ path: `${pictures}/no-line-${engine}.png` })
+      line = between(port); is('and is there by itself once the line is', await fresh.waitForSelector('[role=row][tabindex]', { timeout: 20_000 }).then(() => new URL(fresh.url()).search === '?view=all', () => false))
+      await fresh.reload(); await fresh.waitForSelector('[role=row][tabindex]'); is('with a line it comes as ever', true)
+    })
+    await close(mine); await line.stop(true)
+  }
+}
+
 /** What is half written stays with what it was written on, and nothing of it is lost. */
 const halves = async () => {
   const page = await opens('/customers?view=all&words=granlunda'), said: string[] = []
@@ -965,6 +1004,9 @@ const finger = async () => {
     await touch('touchStart', row.x, row.y); await page.waitForTimeout(700); await touch('touchEnd')
     await page.locator('[role=menuitem]').first().waitFor()
     is('a row that is held opens its menu, and that is seen', /Move to trash$/.test((await page.locator('[role=menuitem]').allTextContents()).join()) && (await page.locator('[role=menuitem]').first().isVisible()))
+    // Once one is picked a tap picks another, wherever on the row it is, and opens nothing.
+    await page.getByRole('menuitem', { name: 'Pick', exact: true }).tap(); await page.waitForSelector('[role=toolbar]'); await page.locator('[role=row] a').nth(2).tap(); await page.getByText('2 picked', { exact: true }).waitFor()
+    is('after one is picked by holding, a tap picks another and opens nothing', new URL(page.url()).pathname === '/customers' && !(await page.$('aside article'))); await page.getByRole('button', { name: 'Let go' }).tap(); await gone(page, '[role=toolbar]')
     // A card that is held a moment goes along with the finger. One that is only brushed scrolls its lane.
     await page.goto(`${at}/deal?looks=board`); await page.waitForSelector('article')
     const lane = (n: number) => page.locator('section[data-zone]').nth(n), card = await middle(page, 'section[data-zone] article'), id = await lane(0).locator('article').first().getAttribute('data-key'), to = (await lane(1).locator('article').first().boundingBox())!
@@ -1892,6 +1934,7 @@ const named = Object.entries({
   trash,
   forgotten,
   keys,
+  offline,
   record,
   whole,
   logged,
