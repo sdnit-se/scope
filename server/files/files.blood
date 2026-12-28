@@ -11,7 +11,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside } fails { sc
     // Whoever has just come in gives themselves a face.
     b.right("newcomer", "file", "see make change")
     for role in ["seller", "recruiter", "newcomer"] {
-        for one in ["file.done", "picture.drop"] { b.right(role, one, "do") }
+        for one in ["file.done", "file.discard", "picture.drop"] { b.right(role, one, "do") }
     }
 
     b.kind("file", "Files", single: "File", on: "on")
@@ -42,6 +42,11 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside } fails { sc
         "file.done", "Puts a file whose parts have all been sent on a record, or makes it the record's picture.",
         finish, open: .Granted, untried: "It takes the id of a file whose bytes were just sent.",
         knows: "It asks how much has come only of a file that `find` has shown."
+    )?
+    b.writes(
+        "file.discard", "Erases the caller's own unattached uploads, even those still on the way.",
+        discard, open: .Granted,
+        knows: "Only the creator can discard an upload and only until it is attached."
     )?
     b.writes(
         "picture.drop", "Takes the picture of a person, of yourself or of the company away.", drop_picture,
@@ -148,11 +153,16 @@ pub struct Finish {
     pub size: u64,
     /// Whether it becomes the picture of that record, or the logo when that is the setting `logo`.
     pub picture: bool = false,
+    /// For a reply, validate the conversation now but keep the file private until reply.write.
+    pub draft: bool = false,
 }
 
 priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     let file = begun(ask.id)?
     let kind = on_record(ask.on)?
+    if ask.draft && (kind != "thread" || ask.picture || scope.Records.by().member.is_none()) {
+        fail scope.Refusal.on("draft", "Only a reply can keep a file for later.")
+    }
     let parts = file.parts ?? []
     if parts.is_empty() { fail scope.Refusal.new(.Invalid, "${file.name} is empty.") }
     let size: u64 = 0
@@ -169,10 +179,11 @@ priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { sco
         fail scope.Refusal.new(.Invalid, "A picture is a PNG, JPEG, GIF or WebP of 10 MB at most.")
     }
     scope.Records.acting("file")?
+    let on: Option<scope.Id> = if ask.draft { .None } else { .Some(ask.on) }
     let _ = scope.Records.put([
         scope.Change.to(
             "file", ask.id,
-            [scope.to("on", ask.on), scope.to("type", type), scope.to("size", size), scope.to("picture", ask.picture)]
+            [scope.to("on", on), scope.to("type", type), scope.to("size", size), scope.to("picture", ask.picture)]
         ),
     ])?
     scope.Records.keep("sent", ["id"], [[sql.int(file.nr)]])?
@@ -223,6 +234,19 @@ priv struct On { on: scope.Id }
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
 pub struct Gone { pub files: Vec<scope.Id> }
+
+/// Removing a pick can race another tab's Send. Once attached, a file does
+/// not belong to this draft any more. Neither case says who else has it.
+priv fn discard(ask: Gone) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let me = scope.it(scope.Records.by().member)
+    let mine: Vec<Row> = scope.known_unseen("Only my unlinked uploads.", sql"""
+        SELECT f.id FROM file f JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made
+        WHERE f.id IN ${scope.these(ask.files)} AND f."on" IS NULL AND m.by = $me
+        """)?
+    scope.Records.acting("discard-upload")?
+    scope.Records.erase_all([one.id for one in mine])?
+    scope.Nothing {}
+}
 
 /// How many files one job takes away.
 priv const GO_AT_ONCE: u64 = 100
