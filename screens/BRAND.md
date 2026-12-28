@@ -28,7 +28,7 @@ The roles stand in `web/css.blood`, once by day and once by night, and no other 
 
 ## Letters
 
-Mona Sans, in 12, 14, 16 and 20 pixels, 400 for text, 500 for what is pressed and 600 for names and headings. 11 is for initials alone. Never capitals for effect.
+Inter, in 12, 14, 16 and 20 pixels, 400 for text, 500 for what is pressed and 600 for names and headings. Keep normal spacing at 12 pixels. At 14, 16 and 20 pixels use −0.006, −0.011 and −0.017 em respectively. Only numbers aligned at the right of a column use tabular figures. 11 is for initials alone. Never capitals for effect.
 
 ## Shape and room
 

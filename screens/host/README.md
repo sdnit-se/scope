@@ -22,9 +22,9 @@ If a reply is lost, the call goes again with the same id. Writes wait in order i
 
 The host asks for the variable font when it starts. A preload in the head can hold the first drawing back for 100 ms in Chromium. The waiting frame uses the system letters while the font and the program are on the way. The rows use the font when it is ready in time. If it comes later the browser keeps what it has drawn for that visit.
 
-The two subsets of [Mona Sans](https://github.com/github/mona-sans) are called Scope Sans in keeping with the [font licence](mona-sans-OFL.txt). Their source is `screens/host/mona-sans.woff2` at `c5896597`. The two files together have all 257 characters of the original. `scope.woff2` has the 95 printable ASCII characters and ` £©«®°·»ÄÅÉÖ×äåéö–—‘’“”•…€↑↓−`, beginning with a non-breaking space. `latin.woff2` has the rest. The extended Latin file is unchanged. The ranges in `index.html` let a name such as Łukasz bring in the letters it needs.
+The screens use [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) under the name Scope Sans. The [licence](inter-OFL.txt) is also in both files. `scope.woff2` carries printable ASCII and ` £©«®°·»ÄÅÉÖ×äåéö–—‘’“”•…€←↑→↓−`, beginning with a non-breaking space. `latin.woff2` carries the other 289 characters of the Latin set. The ranges in `index.html` let a name such as Łukasz bring in the letters it needs.
 
-To divide the font again, use FontTools 4.68 with the layout features `ccmp liga locl tnum kern mark`. Keep the weight axis, the copyright and the licence in each file. Update the ranges from the character maps. The release and development builds use the same files.
+To divide [the source](https://github.com/rsms/inter/blob/v4.1/docs/font-files/InterVariable.woff2) again, use FontTools 4.68. Keep the weight axis and set optical size to 14. Keep `ccmp liga locl tnum kern mark mkmk rlig calt` and the copyright. Update the ranges from the character maps. Measure `letters_wide` in tenths of a pixel with `hb-shape --font-size=140 --variations=wght=500` on the uncompressed font, one letter at a time. At 14 px allow for −0.084 px of letter spacing per letter. At 12 px scale the advances without extra spacing.
 
 ## Two faults in Safari
 
