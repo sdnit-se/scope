@@ -33,8 +33,9 @@ test "documents, pictures and one's own are lists beside each other" {
 }
 
 test "which names say nothing" {
-    for (name, drawn) in [("178342995511.png", true), ("image.png", true), ("image001.png", true), ("", false), ("178342995511.pdf", false), ("5f2c1d3e-9a7b-4c21-8d10-0aa0be11f7c2.pdf", false)] { assert is_nameless(name, drawn) }
-    for (name, drawn) in [("Rack.png", true), ("IMG_2041.jpg", true), ("20417.pdf", false), ("2026-12.xlsx", false), ("Image of the rack.png", true), ("defaced.pdf", false)] { assert !is_nameless(name, drawn) }
+    for (name, drawn) in [("178342995511.png", true), ("178342995511 (1).png", true), ("image.png", true), ("image001.png", true), ("image (3).png", true), ("", false), ("178342995511.pdf", false), ("5f2c1d3e-9a7b-4c21-8d10-0aa0be11f7c2.pdf", false)] { assert is_nameless(name, drawn) }
+    // What a phone calls a photo by its day and time says something, and so does a number that somebody has given it.
+    for (name, drawn) in [("Rack.png", true), ("IMG_2041.jpg", true), ("20261214_101500.jpg", true), ("2026-12-14-10-15-00.png", true), ("1.jpg", true), ("4711.png", true), ("20417.pdf", false), ("2026-12.xlsx", false), ("Image of the rack.png", true), ("defaced.pdf", false)] { assert !is_nameless(name, drawn) }
 }
 
 fn plain_list(address: str, kind: str, fields: Vec<str>, rows: str, wide: u64 = 1_440) -> web.Trial {
@@ -73,4 +74,12 @@ test "on a phone a note and a task say about whom they are" {
         let p = plain_list("/$kind", kind, fields, "[{\"id\":\"$A\",\"title\":\"Ten more\",\"state\":\"todo\"$about}]", 390)
         assert in_order(p, ["Ten more", "Stenvik Energi"])
     }
+}
+
+test "whoever filters notes by what they are asks all of them, and not only the notes" {
+    let fields: Vec<str> = [field("title", "Title", "text"), field("sort", "Activity type", "choice", ",\"choices\":[{\"is\":\"note\",\"words\":\"Note\"},{\"is\":\"call\",\"words\":\"Call\"}]"), field("said", "Said by somebody", "flag"), field("at", "When", "time")]
+    let calls = web.encoded("[{\"field\":\"sort\",\"is\":[\"call\"]}]")
+    let p = plain_list("/note?only=$calls", "note", fields, "[{\"id\":\"$A\",\"title\":\"Rang them\",\"sort\":\"call\"}]")
+    let asked = [q.clone() for q in p.sent if q.contains("\"do\":\"find\"") && q.contains("\"kind\":\"note\"")]
+    assert !asked.is_empty() && asked[asked.len() - 1].contains("call") && !asked[asked.len() - 1].contains("\"field\":\"said\"")
 }
