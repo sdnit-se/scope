@@ -87,3 +87,23 @@ test "the files of a stopped reply can go with its replacement and no earlier" {
         }
     }
 }
+
+test "finished reply drafts expire after a month while a sent attachment stays" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let draft = sent_in(sven, "draft.txt", b"Hi")?
+            let sent = sent_in(sven, "sent.txt", b"Hi")?
+            for id in [draft, sent] {
+                let _ = tried(sven, "file.done", scope.files.Finish { id, on: thread, size: 2, draft: true })?
+            }
+            let _ = tried(sven, "reply.write", scope.mailbox.WriteReply { files: [sent], ..reply_to(thread, "sven@boats.test", "Hi") })?
+            for days in ["-29 days", "-31 days"] {
+                let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), days)} WHERE id IN (SELECT made FROM record WHERE uid IN (${"$draft"}, ${"$sent"}))")?
+                scope_does("files.tidy", Nothing {})?
+                assert fetched(sven, sent).bytes == b"Hi"
+                assert (fetched(sven, draft).status == 200) == (days == "-29 days")
+            }
+        }
+    }
+}

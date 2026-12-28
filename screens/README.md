@@ -36,7 +36,7 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 - **A page that saves by itself**, such as one with a letter, sends with `s.call = d.sends_own(steps, 400, s.call)`: letters that follow each other go as one, and `d.fate(s.call)` says in `asks` what became of it. `d.keep(name, text)` has the browser keep something until it is kept as `""`, also when the tab is closed, and `d.kept(name)` reads it.
 - **Files** are dropped or pasted in an element that has `.Files(web.say(Msg.Files { picked: web.TYPED }))`, or picked by a press on something in it that `.Chooses`. `d.sends_files(picked, record)` in `on` does the rest, and `v.files` are those on their way.
 - **A picture for a letter** comes in the same way, and `d.brings(picked)` has the browser make one of it that all mail programs show, or cut one that is there anew (`host/picture.ts`). `d.fate(call)` says how it goes, and `d.brought(call)` what it has become.
-- **Dragging, widening and menus** are set on an element (`web.drags`, `web.widens`, `.Menu`), and work by mouse, finger and keyboard.
+- **Dragging, widening and menus** are set on an element (`web.drags`, `web.widens`, `.Menu`), and work by mouse, finger and keyboard. A finger holds still for a moment before it drags, but for what has `data-grip`: that is held at the touch, and the arrows alone move what it is on.
 - Whatever takes a body is `@inline`, and calls it in one place.
 - `sorry_shown` puts it on the page `/parts`, by day and by night, at rest, under the pointer, pressed and with the keyboard.
 
@@ -63,6 +63,8 @@ part.writer(mut v, t"Write a note", draft, sends)
 ```
 
 In `on`, `prose.kept(prose.drafted(text), prose.Kept {})` is the `body` and the `blocks` that the server gets. All that a hand does in it is data (`prose.Did`), and `part/prose_write.blood` says what becomes of the text. In a test `p.writes("Write a note", "Called\nand more")` types, `p.asks("Write a note", "deleteContentBackward")` is what a browser asks, and `p.holds` is what stands there.
+
+A text that is there already is `part.text_of(mut v, "note", r, t"Text")`, where `r` has its `body` and `blocks`. It is written in where it stands and saves itself when somebody rests, without a word to the page. What has not been saved lies in the browser, so it is there without a line, when the tab was closed and in another window. When a colleague has written in the same text, both are kept (`prose.merged`), and only where two wrote other words in the same place do both stand after each other. In a test `p.rests("Text")` is when somebody has not written for a second.
 
 The browser puts letters into a line by itself, since that is what an IME, a mended spelling and the keyboard of a phone need, and `host/writes.ts` tells what the line says afterwards. Before anything else, such as a new line or a paste, the browser is stopped and Blood does it. Where a browser does more than letters without asking, it is taken back. A line in which a word is being composed is not touched.
 

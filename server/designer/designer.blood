@@ -237,7 +237,7 @@ priv fn may_see(kind: Written, id: scope.Id) needs { scope.Records } fails { sco
 @derive(std.Json, scope.Row)
 priv struct ADraft {
     name: str, trashed: bool, content: std.json.Value, ground: Option<str>, list: Option<scope.Id>,
-    design: Option<scope.Id>, design_name: Option<str>, look: std.json.Value, used_by: u64,
+    design: Option<scope.Id>, design_name: Option<str>, look: std.json.Value,
 }
 
 @derive(std.Json, scope.Row)
@@ -259,16 +259,23 @@ priv fn open_mail(ask: OpenMail) -> Opened needs { scope.Records } fails { scope
     }
     let found: Option<ADraft> = scope.known_one(sql"""
         SELECT t.name, t.trashed <> 0 AS trashed, t.content, t.ground, t.list, t.design, d.name AS design_name,
-          json_remove(coalesce(d.content, $BLANK), '$$.starter') AS look,
-          (SELECT count(*) FROM draft o WHERE o.design = t.design AND ${sql.frag(FOLLOWS)}) AS used_by
+          json_remove(coalesce(d.content, $BLANK), '$$.starter') AS look
         FROM draft_all t LEFT JOIN design_all d ON d.id = t.design WHERE t.id = ${ask.id}
         """)?
     let one = found ?? fail scope.Refusal.broken()
     Opened {
         id: ask.id, name: one.name, trashed: one.trashed, revision, content: one.content,
-        followers: [], used_by: one.used_by,
+        followers: [], used_by: if one.design is .Some(id) { following(id)?.len() } else { 0 },
         design: one.design, design_name: one.design_name, look: .Some(one.look), ground: one.ground, list: one.list,
     }
+}
+
+/// Only the lock depends on private delivery details. The draft contents are read with the caller's rights.
+priv fn following(design: scope.Id) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    let ids: Vec<scope.One> = scope.known_unseen("Only the count or the drafts that still follow come out.", sql"""
+        SELECT o.id FROM draft o WHERE o.design = $design AND ${sql.frag(FOLLOWS)}
+        """)?
+    [one.id for one in ids]
 }
 
 /// The mails that follow a design, for whoever may see mails at all.
@@ -276,7 +283,7 @@ priv fn followers(design: scope.Id) -> Vec<Followed> needs { scope.Records } fai
     if !scope.Records.sights(scope.Records.by())?.any({ one => one.kind == "draft" }) { return [] }
     scope.known(sql"""
         SELECT name, coalesce(content -> 'sections', '[]') AS sections FROM draft o
-        WHERE design = $design AND ${sql.frag(FOLLOWS)} ORDER BY ${scope.sorted_as(sql"name")}
+        WHERE o.id IN ${scope.these(following(design)?)} ORDER BY ${scope.sorted_as(sql"name")}
         """)?
 }
 

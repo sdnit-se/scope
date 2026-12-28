@@ -40,7 +40,9 @@ clock() {
 made_of() { { echo "$version"; git ls-files -z --cached --others --exclude-standard -- "$@" try workspace.blood package.lock blood-lint.json | xargs -0 sha256sum 2>&1; } | sha256sum | cut -c1-40; }
 
 once() {
+  # The queue already chose the checks. A stamp from another run could miss a file read by a test (such as rights.txt).
   local paths=() key; while [ "$1" != -- ]; do paths+=("$1"); shift; done; shift
+  if [ -n "${SCOPE_CI:-}" ]; then "$@"; return; fi
   key=$(sha1sum <<< "$*" | cut -c1-8)-$(made_of "${paths[@]}")
   if [ -e "$kept/$key" ]; then echo "ok: held already: $*"; return; fi
   "$@"
@@ -99,16 +101,20 @@ store() {
 # much, as after taking in main, the whole is checked and accepted once more. That makes the next test work out everything, so it is not done sooner.
 tests() {
   local now much='' bad=0; store tests
-  now=$(git ls-files -z --cached --others --exclude-standard '*.blood' | sort -zu | xargs -0 sha1sum 2>/dev/null)
-  if [ "$(diff <(echo "$now") "$BLOOD_DB.at" 2>/dev/null | grep -c '^[<>]')" -gt "${MUCH:-80}" ] || [ ! -e "$BLOOD_DB.at" ]; then
-    # What does not hold is said by the test itself, if it is any of it, and is not looked for again each time.
-    echo "$now" > "$BLOOD_DB.at"; if blood check &> "$BLOOD_DB.said"; then much=yes; fi
+  # Only main leaves its work for the next run. In the queue, use the baseline it left even when many files have changed.
+  # A cold store still gets one, and lint and the selected tests always see the current checkout.
+  if [[ -z ${SCOPE_CI:-} || ${GITHUB_REF:-} == refs/heads/main || ! -e $BLOOD_DB.at ]]; then
+    now=$(git ls-files -z --cached --others --exclude-standard '*.blood' | sort -zu | xargs -0 sha1sum 2>/dev/null)
+    if [ "$(diff <(echo "$now") "$BLOOD_DB.at" 2>/dev/null | grep -c '^[<>]')" -gt "${MUCH:-80}" ] || [ ! -e "$BLOOD_DB.at" ]; then
+      # What does not hold is said by the test itself, if it is any of it, and is not looked for again each time.
+      echo "$now" > "$BLOOD_DB.at"; if blood check &> "$BLOOD_DB.said"; then much=yes; fi
+    fi
   fi
   # With 1 it also gets ready the tests that stand beside these.
   BLOOD_TEST_COHORT=${much:+1} "${moved[@]}" blood test "$@" || bad=$?
   # Without this file, which Blood only writes for a test that runs alone, it trusts nothing here once more has been accepted.
   if [ -d "$BLOOD_DB/k2-tests/bundle" ]; then [ -e "$BLOOD_DB/k2-tests/bundle/HEAD" ] || : > "$BLOOD_DB/k2-tests/bundle/HEAD"; fi
-  if [ -n "$much" ] && [ $bad = 0 ]; then keep tests || true; fi
+  if [ -z "${SCOPE_CI:-}" ] && [ -n "$much" ] && [ $bad = 0 ]; then keep tests || true; fi
   return $bad
 }
 
@@ -131,7 +137,7 @@ fi
 version=$(blood --version)
 if [ "${1:-}" = made_of ]; then "$@"; exit; fi
 if [ "${1:-}" = types ]; then
-  types=$kept/types/$(made_of 'server/*.blood' ':!*_tests.blood').ts
+  types=$kept/types/$(made_of 'server/*.blood' 'own/*.blood' 'copies/*.blood' 'cloud/host/*.blood' 'amazon/*.blood' sqlite ':!*_tests.blood').ts
   if cmp --quiet "$types" server/client/scope.ts; then exit; fi
   echo "server/client/scope.ts is out of date and is made again"
   if [ -e "$types" ]; then cp "$types" server/client/scope.ts; exit; fi
@@ -145,7 +151,10 @@ case "${1:-}" in
   program)
     entry=$(grep -oP '^ *entry: "\K[^"]+' "$2/package.blood"); of=("$2/*.blood"); [ "$2" != own ] || of=('*.blood' 'sqlite/*' ':!stand' ':!screens')
     as_it_is() { echo "$built/$2-$(made_of "${of[@]}" ':!*_tests.blood')"; }; one=$(as_it_is "$@")
-    if [ ! -e "$one" ]; then store builds; fi
+    # While the cloud program builds for Wasm, the native program that writes the client needs a store of its own.
+    if [ ! -e "$one" ]; then
+      if [[ ${SCOPE_CI:-} == cloud ]]; then store native; else store builds; fi
+    fi
     if [ ! -e "$one" ]; then
       blood build --dev "$entry" -o "$one.$$"
       # Somebody may have gone on writing meanwhile.

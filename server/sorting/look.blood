@@ -85,7 +85,7 @@ priv fn senders(member: scope.Id, mails: Vec<Envelope>) -> Vec<str> needs { scop
 /// Of several who have the same address it is the one that weighs most.
 priv fn rank(may: May, address: str) -> u64 needs { scope.Records } fails { scope.Refusal } {
     if address.is_empty() { return 0 }
-    let ours: Option<scope.One> = scope.known_one(sql"SELECT id FROM member WHERE lower(email) = $address")?
+    let ours: Option<scope.One> = scope.known_one(sql"SELECT id FROM member WHERE lower(email) IN ${scope.listed(scope.mail_spellings(address))} LIMIT 1")?
     if ours.is_some() { return 1 }
     if !may.person { return 0 }
     let open = "d.sort IS NOT 'recruitment' AND d.stage NOT IN ('won', 'lost')"
@@ -97,7 +97,7 @@ priv fn rank(may: May, address: str) -> u64 needs { scope.Records } fails { scop
           EXISTS (SELECT 1 FROM deal d WHERE d.company = p.company AND ${sql.frag(open)}) AS company_deal,
           EXISTS (SELECT 1 FROM deal d WHERE d.contact = p.id AND ${sql.frag(open)}) AS own_deal
         FROM person_email e JOIN person p ON p.id = e.person LEFT JOIN company c ON c.id = p.company
-          WHERE e.email = $address
+          WHERE e.email IN ${scope.listed(scope.mail_spellings(address))}
         """)?
     let least: u64 = 0
     for one in all {
@@ -222,7 +222,7 @@ priv fn written_to(way: scope.gmail.Way, mails: Vec<Evidence>) -> Vec<Evidence>
             // When it cannot be known, it stays.
             .Err(e) => if scope.gmail.is_shut(e) { fail e.clone() },
         }
-        for one in mut out { if one.mail.from.address == address { one.sender = "correspondent" } }
+        for one in mut out { if scope.same_mail(one.mail.from.address, address) { one.sender = "correspondent" } }
     }
     out
 }
@@ -408,7 +408,7 @@ pub struct Pick {
 /// Without `picks` it is new mail.
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct Look { pub connection: scope.Id, pub picks: Vec<Pick> }
+pub struct Look { pub connection: scope.Id, pub picks: Vec<Pick>, pub run: str = "" }
 
 /// What a look goes out with. Without a `box` there is nothing to look at, and without a `way` nobody gets there.
 @derive(std.Json)
@@ -434,6 +434,7 @@ priv struct Sifted { outcome: str, judged: Judged = Judged { mails: [] } }
 priv fn begin(ask: Look) -> Reading needs { scope.Records } fails { scope.Refusal } {
     let found: Option<Box> = scope.known_one(boxes(sql"c.id = ${ask.connection}"))?
     let .Some(box) = found else { return Reading {} }
+    if box.ending || !ask.picks.is_empty() && ask.run != box.run { return Reading {} }
     // One that waits for access, or that was left when a server ended, has another try.
     if waits_there(box.member)? { apply_later(box.id)? }
     let done = [one.message.clone() for one in done_with(box.member, [pick.message.clone() for pick in ask.picks])?]
