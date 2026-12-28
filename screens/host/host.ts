@@ -7,6 +7,7 @@ import { names } from './names.ts'
 import { packs, type Part } from './pack.ts'
 import { closing } from './rows.ts'
 import { takes, type Kind } from './taken.ts'
+import { is_field, owes } from './owed.ts'
 import { writes } from './writes.ts'
 import { over_words } from './over.ts'
 import { pictured, sha256, type Cut } from './picture.ts'
@@ -33,7 +34,8 @@ interface Program {
 const mount = location.pathname.startsWith('/next/') ? '/next' : ''
 const here = () => location.pathname.slice(mount.length) + location.search
 visited(here())
-const root = document.getElementById('page')!, sheet = document.head.appendChild(document.createElement('style'))
+const root = document.getElementById('page')!, sheet_ = () => document.head.appendChild(document.createElement('style'))
+let sheet = sheet_()
 const nodes = new Map<number, Node>([[0, root]]), numbers = new WeakMap<Node, number>([[root, 0]]), hears = new WeakMap<Node, Map<string, string[]>>()
 const encoder = new TextEncoder(), decoder = new TextDecoder(), kept = 'scope.', svg = 'http://www.w3.org/2000/svg'
 let program: Program | undefined, app = 0n, line: WebSocket | undefined, clock: ReturnType<typeof setTimeout> | undefined, composing: { node: Node; was: string; now?: string } | undefined
@@ -60,9 +62,15 @@ const where = (it: Program, node: number) => BigInt.asUintN(64, it.screens_where
 const none = new Uint8Array()
 /** All that somebody would miss, as it was after the last thing that held, and what has the keyboard. */
 let spare = '', aside = '', returns = 0n
+/** Where the page is drawn while the one before it still stands, since somebody writes in that and the field has not come in the new one: out of sight, with the looks of the old one and what is to be done once it is shown. */
+let behind: { ground: HTMLElement; looks: HTMLStyleElement; then: Errand[]; until: number; timer?: ReturnType<typeof setInterval> } | undefined
+/** Whether nobody hears now of what is done on the page that one sees. */
+const gone = () => !program || !!behind
 export const tell = (what: Happened, body = none) => {
   // While it is begun anew nothing is heard. What comes from the server then is asked for again.
   if (!program) return
+  // What is pressed on a page that is about to go is a thing that the new program does not know by that number. To go elsewhere is always heard.
+  if (behind) { if (what.what === 'go' || what.what === 'back') swaps(); else if (what.node) return }
   // Whoever goes elsewhere has written all that they will here.
   // Ctrl Z beside a text takes back the last thing that was done, which may be a point that was ticked in it just now.
   if (what.what === 'go' || what.what === 'back' || what.key === 'Escape' || what.key === 'Mod+z' && (document.activeElement as HTMLElement | null)?.contentEditable !== 'true') written.all_rest()
@@ -70,11 +78,12 @@ export const tell = (what: Happened, body = none) => {
   try {
     if (what.what === 'back') visited(here())
     if (what.node) about = where(program, what.node)
-    const head = lent(program, encoder.encode(JSON.stringify({ ...what, report: here().startsWith('/settings/wrong') ? context(file('screens.wasm')) : undefined, focus: numbers.get(document.activeElement ?? root) ?? 0, marked: written.marked(), now: Date.now() }))), rest = lent(program, body)
+    const head = lent(program, encoder.encode(JSON.stringify({ ...what, report: here().startsWith('/settings/wrong') ? context(file('screens.wasm')) : undefined, focus: behind ? 0 : numbers.get(document.activeElement ?? root) ?? 0, marked: behind ? '' : written.marked(), now: Date.now() }))), rest = lent(program, body)
     const size = program.screens_happened(app, ...head, ...rest)
     back(program, head); back(program, rest)
     does(said(program, app, size))
     if (program) spare = said(program, app, program.screens_saves(app, 1))
+    if (behind) looks_in(); else if (owed.all.size) queueMicrotask(pays)
   } catch (e) { void falls(e, what, about) }
 }
 
@@ -113,7 +122,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   if (name === 'marked') { written.marks(node as HTMLElement, value ?? ''); return }
   if (name === 'data-unsaved') { written.unsaved(node as HTMLElement, value); return }
   if (name === 'copies') { written.copies(node as HTMLElement, value ?? '[]'); return }
-  if (name === 'contenteditable') written.opens(node as HTMLElement)
+  if (name === 'contenteditable') { written.opens(node as HTMLElement); fresh.push(node as HTMLElement) }
   // A sign leads to its drawing in the page, and all else to an address.
   if (name === 'href' && value !== undefined) {
     if (node.tagName === 'use') void drawings(firstSigns.has(value.slice(1)) ? 'signs.svg' : 'more.svg')
@@ -123,11 +132,14 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 /** Texts of many lines that are written in where they stand. */
-const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to))
+const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to), gone, () => writes_down())
+const owed = owes(written, (node, text) => tell({ what: 'type', node: numbers.get(node)!, text, again: true }), () => stood, () => (spare ? (JSON.parse(spare) as { data: { member?: string } }).data.member ?? undefined : undefined)), fresh: HTMLElement[] = []
 carets((target, clientX, clientY) => written.points({ target, clientX, clientY }))
 const bars = over_words(root, () => settles())
 let changing = false
-const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); bars(); changing = false } }
+/** The page that stands there. The address is another one already when somebody has gone back and it has not been drawn. */
+let stood = location.pathname
+const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { if (behind) written.drawn(); else { stood = location.pathname; written.settles(); bars() } changing = false; for (const one of fresh.splice(0)) { const id = program && where(program, numbers.get(one)!); if (id) owed.whose.set(one, String(id)) } } }
 const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
@@ -141,6 +153,7 @@ const changes = (text: string) => {
       const tag = page[i + 2] as string
       const node = tag === '#' ? document.createTextNode('') : ['svg', 'use', 'path', 'circle', 'rect', 'text'].includes(tag) ? document.createElementNS(svg, tag) : document.createElement(tag)
       nodes.set(dom, node); numbers.set(node, dom); i += 3
+      if (tag === 'input' || tag === 'textarea') fresh.push(node as HTMLElement)
     } else if (what === 1) { nodes.get(dom)!.textContent = page[i + 2] as string; i += 3 }
     else if (what === 2) {
       const node = nodes.get(dom) as HTMLElement, name = page[i + 2] as string
@@ -162,9 +175,9 @@ const changes = (text: string) => {
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
   lays()
   if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
-  for (const one of then) errand(one)
+  for (const one of then) if (behind && (one.do === 'Focus' || one.do === 'Again' || one.do === 'Scroll')) behind.then.push(one); else errand(one)
   // Go must put the new page in history before it gets its name.
-  const title = (mail ? '✉ ' : '') + (root.firstElementChild?.getAttribute('data-title') ?? 'Scope')
+  const title = (mail ? '✉ ' : '') + ((nodes.get(0) as HTMLElement).firstElementChild?.getAttribute('data-title') ?? 'Scope')
   if (document.title !== title) document.title = title
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // Follow a newly chosen row without taking focus from its reader or undoing a later scroll by hand.
@@ -416,7 +429,7 @@ const errand = (one: Errand) => {
     else history[one.push ? 'pushState' : 'replaceState'](one.push ? { from: here() } : history.state, '', mount + one.to)
     visited(here())
   }
-  else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; if (!(one.gently && document.activeElement?.matches(writable))) node?.focus(); if (one.back && node) goes_on(node, one.node) }
+  else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; if (!(one.gently && document.activeElement?.matches(writable))) node?.focus() }
   else if (one.do === 'Insert') {
     // Let the browser own the selection and undo. Input is heard once the patch has finished.
     const field = nodes.get(one.node)
@@ -430,7 +443,7 @@ const errand = (one: Errand) => {
       }
     })
   }
-  else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
+  else if (one.do === 'Again') { const what = again; again = undefined; if (what) queueMicrotask(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Aside') aside = one.sheet
   else if (one.do === 'OnClose') { onClose = one; warn() }
@@ -461,7 +474,7 @@ const errand = (one: Errand) => {
       // What the screens before these kept of whom somebody had opened, by name.
       localStorage.removeItem('scope-lately')
       // Nor is anything written down on the way out.
-      onClose = undefined; warn()
+      onClose = undefined; warn(); owed.forgets()
     }
     location.assign(one.to)
   }
@@ -583,13 +596,17 @@ root.addEventListener('compositionend', (event) => {
   const { was = '', now } = composing ?? {}
   composing = undefined
   if (now?.endsWith(was)) becomes(event.target as HTMLInputElement, was, now)
-  hears_it(event, 'type', { text: typed(event) })
+  owed.hears(event.target); hears_it(event, 'type', { text: typed(event) }); if (!gone()) owed.heard(event.target)
+  writes_down()
+  if (behind) setTimeout(looks_in)
 })
 let lastInput = -Infinity, writtenIn: EventTarget | null = null
 root.addEventListener('input', (event) => {
   lastInput = performance.now()
   writtenIn = event.target
-  if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) })
+  owed.hears(event.target)
+  if (!(event as InputEvent).isComposing) { hears_it(event, 'type', { text: typed(event) }); if (!gone()) owed.heard(event.target) }
+  writes_down()
 })
 // A press gives the keyboard to what is pressed, and then does something. What it does comes first, so that nothing is drawn between the press and that.
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
@@ -761,7 +778,7 @@ addEventListener('popstate', () => { if (document.activeElement?.matches(writabl
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' || key === kept + 'folded' || key === kept + 'likes') lights()
   if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
   else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
-addEventListener('pagehide', () => tell({ what: 'gone' }))
+addEventListener('pagehide', () => { writes_down(); if (!stopped) owed.keeps(); tell({ what: 'gone' }) })
 // Keep following the list in a visible window, even while somebody works beside it.
 const visibility = () => {
   hidden = document.hidden
@@ -772,7 +789,7 @@ const visibility = () => {
 addEventListener('focus', () => { if (!document.hidden) tell({ what: 'seen' }) })
 // A page that has slept, or that one goes back to, may have been told nothing of what was kept meanwhile.
 const wakes = () => { for (const key of Object.keys(localStorage)) if (key.startsWith(kept + 'text ')) differs(key.slice(kept.length)) }
-addEventListener('pageshow', (event) => { if (event.persisted) wakes() })
+addEventListener('pageshow', (event) => { if (event.persisted) { owed.again(); wakes() } })
 document.addEventListener('visibilitychange', () => { if (!document.hidden) wakes(); visibility() })
 
 // ── Beginning, and beginning again with a new version ──
@@ -863,12 +880,63 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   does(page, () => {
     if (!was) { document.getElementById('waiting')?.replaceChildren(); return }
     // The new one brings its own looks, and draws the page itself unless it has been told how that is.
-    sheet.textContent = ''; composing = undefined
-    if (light) { nodes.clear(); nodes.set(0, root); root.replaceChildren() }
+    if (!light) { sheet.textContent = ''; composing = undefined; return }
+    nodes.clear()
+    if (behind || writes_now()) {
+      // Whoever writes goes on in the field where they are, with its looks, until the new page has it too.
+      const ground = document.createElement('div')
+      ground.dataset.behind = ''
+      if (behind) sheet.remove()
+      behind = { ground, looks: behind?.looks ?? sheet, then: [], until: behind?.until ?? performance.now() + 15_000, timer: behind?.timer ?? setInterval(looks_in, 1_000) }
+      sheet = sheet_(); numbers.set(ground, 0); nodes.set(0, ground)
+    } else { owed.takes(root); sheet.textContent = ''; composing = undefined; nodes.set(0, root); root.replaceChildren() }
   })
+  if (behind) looks_in(); else { root.ariaBusy = null; if (owed.all.size) queueMicrotask(pays) }
 }
+const writes_now = () => { const now = document.activeElement; return now instanceof HTMLElement && root.contains(now) && (is_field(now) || now.contentEditable === 'true') }
+/** The new page comes as soon as it has the field that somebody writes in, but not into a word that is being composed. Where it does not come for long, as without a line, it is shown when they rest. */
+const looks_in = () => {
+  if (!behind || !program) return
+  const now = document.activeElement as HTMLElement, id = owed.whose.get(now)
+  if (writes_now() && ((composing || written.is_composed()) || ![...owed.fields(behind.ground)].some((one) => id !== undefined && owed.whose.get(one) === id)) && (performance.now() < behind.until || performance.now() - lastInput < 5_000)) return
+  swaps()
+}
+const swaps = () => {
+  if (!behind) return
+  const { ground, looks, then, timer } = behind, on = owed.whose.get(document.activeElement ?? root), was = stood
+  clearInterval(timer); owed.takes(root)
+  const writing = writes_now()
+  behind = undefined; composing = undefined; changing = true; root.ariaBusy = null
+  try {
+    nodes.set(0, root); root.replaceChildren(...ground.childNodes); looks.remove()
+    for (const one of root.querySelectorAll<HTMLElement>('[popover]:not([data-bar])')) shows(one)
+    lays()
+    for (const one of then) errand(one)
+    for (const [node, top] of places) node.scrollTop = top
+    stood = location.pathname
+    // They may have gone on to another field while nobody heard of it.
+    const to = writing && stood === was ? [...owed.fields(root)].find((one) => owed.whose.get(one) === on) : undefined
+    if (to && to !== document.activeElement) to.focus({ preventScroll: true })
+    misses = writing && stood === was && !to ? on : undefined
+  } finally { written.settles(); bars(); changing = false }
+  for (const one of nodes.values()) if (hears.get(one)?.has('scroll')) queueMicrotask(() => { if ((one as HTMLElement).isConnected) measured(one as HTMLElement) })
+  queueMicrotask(pays)
+}
+/** The tab has what nobody has heard yet, for when the page goes before anybody does. */
+const writes_down = () => { if (gone() && !stopped) { owed.takes(root); owed.keeps() } }
+/** What was written while nobody heard of it is told as if it had just been typed. */
+const pays = () => {
+  if (gone()) return
+  // The field comes later than the page where its record was long on its way. The keyboard is still theirs then, unless they have gone elsewhere meanwhile.
+  const to = misses === undefined ? undefined : [...owed.fields(root)].find((one) => owed.whose.get(one) === misses)
+  if (document.activeElement !== document.body) misses = undefined
+  else if (to) { misses = undefined; to.focus({ preventScroll: true }) }
+  if (!gone()) owed.pays(root, () => !gone())
+}
+/** The field that somebody wrote in, when the page that came has it not yet. */
+let misses: string | undefined
 
-let falling: number[] = [], again: Happened | undefined, half: { value: string; from: number | null; to: number | null } | undefined
+let falling: number[] = [], again: Happened | undefined, stopped = false
 /** What comes by itself and will come again. All else is somebody's doing. */
 const BY_ITSELF = ['came', 'pictured', 'has', 'up', 'down', 'said', 'tick', 'scroll', 'kept']
 /** The program has ended where it stood, by a mistake of ours or of the browser. It is begun anew from the last state that held, and hears once more what somebody did when it fell. When it
@@ -879,18 +947,23 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
   const now = Date.now(), done = !!what && !BY_ITSELF.includes(what.what)
   falling = falling.filter((at) => now - at < 10_000)
   if (!done) falling.push(now)
-  program = undefined; clearTimeout(clock)
+  program = undefined; clearTimeout(clock); root.ariaBusy = 'true'
+  // What is asked in a text is asked of the next one in its turn, with all that is written there meanwhile.
+  const text_ = what?.what === 'writes' && what.node && !behind ? nodes.get(what.node) : undefined, stands = text_ instanceof HTMLElement && text_.isConnected && written.fell(text_, what!.text ?? '""')
   if (line) { line.onclose = null; line.close(); line = undefined }
   if (falling.length > 3) {
+    owed.takes(root); owed.keeps(); stopped = true
+    if (behind) { clearInterval(behind.timer); behind = undefined }
+    root.ariaBusy = null
+    // What stands there can be read and copied, and nothing more is written that would be lost.
+    for (const one of owed.fields(root)) if (is_field(one)) one.readOnly = true; else written.ends(one)
+    // The form in which somebody tells of it stands outside of the page, and can be written in.
     recovered(true); return
   }
   // Letters stand in the field, and are heard from there.
-  again = done && !what.again && what.what !== 'type' ? what : undefined
+  again = done && !what.again && what.what !== 'type' && !stands ? what : undefined
   try {
     const next = await WebAssembly.instantiate(await prepare(), {}), text = await words(document.documentElement.lang)
-    // Letters may have come until now.
-    const field = document.activeElement
-    half = !what?.again && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ? { value: field.value, from: field.selectionStart, to: field.selectionEnd } : undefined
     // Only on recovery do the two need to go together. JSON.parse would round the ids in the copy.
     const saved = aside && spare ? `${spare.slice(0, -1)},"sheet":${JSON.stringify(aside)}}` : spare
     begins(next, text, here(), saved, { fell: Math.max(1, falling.length), about: again ? about : 0n })
@@ -898,14 +971,7 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
     if (again && !about) { const it = again; again = undefined; tell({ ...it, again: true }) }
   } catch (e) { void falls(e) }
 }
-/** What was being written goes on where the caret was. */
-const goes_on = (node: HTMLElement, number: number) => {
-  if (!half || !(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) return
-  const { value, from, to } = half; half = undefined
-  if (node.value !== value) { node.value = value; setTimeout(() => tell({ what: 'type', node: number, text: value, again: true })) }
-  if (from !== null) node.setSelectionRange(from, to)
-}
-root.addEventListener('focusin', (event) => { try { if (program) returns = where(program, numbers.get(event.target as Node) ?? 0) } catch (e) { void falls(e) } })
+root.addEventListener('focusin', (event) => { try { if (program && !behind) returns = where(program, numbers.get(event.target as Node) ?? 0) } catch (e) { void falls(e) } })
 
 /** A new version goes on with all of the state of the one before, and touches nothing on the page. */
 export const renew = async (address: string) => {
@@ -935,6 +1001,7 @@ export const start = async (first?: First) => {
   }
   void drawings('signs.svg')
   const [module, text] = await Promise.all([prepare(), words(document.documentElement.lang)])
+  owed.again()
   try { begins(await WebAssembly.instantiate(module, {}), text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }
 /** For an agent in the browser, and for the tools of one: what is said is what a button would say. */

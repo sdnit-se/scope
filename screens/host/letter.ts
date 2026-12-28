@@ -95,6 +95,8 @@ export const lays = () => {
   for (const one of hidden) one.style.visibility = ''
   hidden = []
   for (const frame of letters.keys()) {
+    // One that is drawn out of sight comes into the page soon, and is laid then.
+    if (frame.closest('[data-behind]')) continue
     if (!frame.isConnected) { clearTimeout(letters.get(frame)!.timer); letters.delete(frame); continue }
     const page = frame.contentDocument, paper = frame.parentElement!, around = shell(frame), wide = Number(frame.dataset.wide)
     if (page?.URL !== 'about:srcdoc' || !page.body) continue
