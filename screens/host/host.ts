@@ -438,8 +438,8 @@ document.addEventListener('keydown', (event) => {
   // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
   const mod = event.ctrlKey || event.metaKey, named = event.key === ' ' ? 'Space' : mod ? event.key.replace(/^.$/, (one) => one.toLowerCase()) : event.key
   const key = `${mod ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && (mod || event.key.length > 1) ? 'Shift+' : ''}${named}`
-  // Whoever has marked some words means those.
-  if (key === 'Mod+c' && getSelection()?.isCollapsed === false) return
+  // In a field these are its own, and whoever has marked some words means those.
+  if ((key === 'Mod+a' || key === 'Mod+c') && in_field(event) || key === 'Mod+c' && getSelection()?.isCollapsed === false) return
   // The line takes the place of what is open. A value that is written there is saved first, as whenever one leaves it. A box says that it was shut only a moment later. A note keeps each letter
   // by itself, and is left as it is, or nobody would find the way back to where they were in it.
   const boxes = key === 'Mod+k' ? [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')] : []

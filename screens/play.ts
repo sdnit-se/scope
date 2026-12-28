@@ -637,6 +637,19 @@ const lists = async () => {
     await page.getByRole('option', { name: 'City' }).click(); await page.waitForSelector('[popover] input'); await page.keyboard.type('umeå'); await page.keyboard.press('Enter')
     await page.waitForFunction(() => document.querySelectorAll('[role=row][tabindex]').length < 25); is('a filter stands as a chip and in the address', (await page.getByRole('group', { name: 'Filter by' }).innerText()).includes('City: umeå') && page.url().includes('only='))
   })
+  await tells(page, 'all of a list', async () => {
+    await page.goto(`${at}/deal?view=won`); await row(0).waitFor(); await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { document.body.dataset.copied = text } })
+    const many = Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')) - 1, copied = async () => ((await page.evaluate(() => document.body.dataset.copied)) ?? '').split('\n')
+    // Nothing has the keyboard yet, as after a page that one has opened with the mouse.
+    await page.keyboard.press('ControlOrMeta+a'); await page.waitForSelector('[role=toolbar]')
+    is(`one key picks all of a list (${await picked()} of ${many})`, many > 1 && (await picked()) === `${many} picked`)
+    await row(1).focus(); await page.keyboard.press('ControlOrMeta+c'); await page.getByText(`${many} rows copied.`).first().waitFor()
+    is(`and another copies them, with a tab between the values (${(await copied())[0]})`, (await copied()).length === many && (await copied()).every((one) => one.split('\t').length > 3))
+    await page.keyboard.press('Escape'); await gone(page, '[role=toolbar]'); await page.keyboard.press('ControlOrMeta+c'); await page.getByText('Copied.', { exact: true }).first().waitFor()
+    is('of a row that nobody has picked it copies that one', (await copied()).length === 1)
+    const finds = page.getByRole('textbox', { name: 'Search' }); await finds.fill('net'); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('x'); await painted(page)
+    is(`in a field the same keys are its own (${await finds.inputValue()})`, (await finds.inputValue()) === 'x' && !(await picked()))
+  })
   await tells(page, 'two rules', async () => {
     const rules = page.getByRole('group', { name: 'Filter by' }), many = async () => Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')), two = JSON.stringify([{ field: 'stage', is: ['won'] }, { field: 'stage', is: ['meeting'] }])
     await page.goto(`${at}/deal?view=all&only=${encodeURIComponent(two)}`); await rules.getByRole('button', { name: 'and', exact: true }).waitFor(); await page.waitForFunction(() => !document.querySelector('[role=row][tabindex]'))
@@ -921,6 +934,9 @@ const finger = async () => {
     await touch('touchStart', row.x, row.y); await page.waitForTimeout(700); await touch('touchEnd')
     await page.locator('[role=menuitem]').first().waitFor()
     is('a row that is held opens its menu, and that is seen', /Move to trash$/.test((await page.locator('[role=menuitem]').allTextContents()).join()) && (await page.locator('[role=menuitem]').first().isVisible()))
+    // Once one is picked a tap picks another, wherever on the row it is, and opens nothing.
+    await page.getByRole('menuitem', { name: 'Pick', exact: true }).tap(); await page.waitForSelector('[role=toolbar]'); await page.locator('[role=row] a').nth(2).tap(); await page.getByText('2 picked', { exact: true }).waitFor()
+    is('after one is picked by holding, a tap picks another and opens nothing', new URL(page.url()).pathname === '/customers' && !(await page.$('aside article'))); await page.getByRole('button', { name: 'Let go' }).tap(); await gone(page, '[role=toolbar]')
     // A card that is held a moment goes along with the finger. One that is only brushed scrolls its lane.
     await page.goto(`${at}/deal?looks=board`); await page.waitForSelector('article')
     const lane = (n: number) => page.locator('section[data-zone]').nth(n), card = await middle(page, 'section[data-zone] article'), id = await lane(0).locator('article').first().getAttribute('data-key'), to = (await lane(1).locator('article').first().boundingBox())!

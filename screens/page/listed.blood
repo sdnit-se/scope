@@ -212,8 +212,11 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let (before, after) = around(s, at, lay)
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
     if !lay.own { keys.append_move(keys_between(before, after)) }
+    let all: web.Set = if lay.own { .None } else { .Keys("Mod+a", web.say(ListSaid.PickAll)) }
+    // With one open beside it the keyboard may be in that, where these are not meant.
+    if at.open.is_empty() { keys.push(all.clone()) }
     part.beside(mut v, keys) { v =>
-        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }, if lay.own { .None } else { .Keys("Mod+a", web.say(ListSaid.PickAll)) }]) { v =>
+        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }, all.clone()]) { v =>
             top(mut v, s, at, lay, k, tab, columns)
             for one in mut columns { one.sum = summed(v, s, one.key) }
             if v.narrow { finds(mut v, at) }
@@ -232,7 +235,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                 if lay.extra.any({ x => x.key == key }) { cell(mut v, r, key) } else { for f in fields { if f.name == key { stands_there(mut v, lay.kind, f, r, f.name == k.label) } } }
             } }
             outside(mut v, s, at, lay)
-            chosen(mut v, s, at, lay, k)
+            chosen(mut v, s, at, lay, k, names)
         }
         if !at.open.is_empty() && !lay.own { opened(mut v, s, at, lay, k) }
     }
@@ -696,7 +699,7 @@ fn tested(mut v: web.View, f: scope.Field, asked: scope.Where, index: u64, field
 }
 
 /// What is done with all that somebody has picked, over the foot of the list.
-fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
+fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: Vec<str>) {
     let n = s.picked.len()
     if n == 0 { return }
     v.el("div", part.PICKED, [.Role("toolbar"), .Label(t"Picked")]) { v =>
@@ -711,7 +714,7 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
         if at.trashed.is_empty() { items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked")) }
         if n >= 2 && part.can_one("merge", k, all) is .Some(it) { items.push(it) }
         for name in ["turn_down", "erase", "trash", "restore", "erase_trashed"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
-        items.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: columns_of(at, tab, lay, .Some(k.clone())) }), sign: .Files })
+        items.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: names.clone() }), sign: .Files })
         part.actions(mut v, "picked", items)
         part.button(mut v, t"Let go", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)
     }
