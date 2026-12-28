@@ -133,7 +133,7 @@ test "a colleague who was first is not written over without a word" {
 test "a letter that has gone is only read" {
     let p = designer()
     p.becomes("draft", "[{\"id\":\"$DRAFT\",\"state\":\"sent\"}]")
-    assert p.shows("so its words stay as they are") && !p.shows("Put in")
+    assert p.shows("so its words stay as they are") && !p.shows("A new section")
     p.types("Subject", "Other")
     p.waits(500)
     assert last_save(p).is_empty()
@@ -453,4 +453,34 @@ test "a name that a colleague gives the letter while its design is changed is no
         assert p.shows("Somebody has saved this since you opened it") == theirs && last_save(p).is_empty() == theirs
         assert p.holds("Subject") == "Mine"
     }
+}
+
+test "a letter that is only begun has the keyboard in its subject, is called by that, and one step takes back both" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let empty = body_of().replace("On call", "")
+    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, empty).replace("January", "New mailing")), ("draft.save", "{\"revision\":6}")])
+    assert p.focus == "subject"
+    p.types("Subject", "Three things")
+    p.types("Subject", "Three things from January")
+    p.waits(500)
+    assert p.holds("Name") == "Three things from January" && last_save(p).contains("\"name\":\"Three things from January\"")
+    p.settles()
+    p.press("Undo")
+    assert p.holds("Name") == "New mailing" && p.holds("Subject") == ""
+    p.types("Name", "February news")
+    p.types("Subject", "Three things")
+    assert p.holds("Name") == "February news"
+}
+
+test "a press on words leads into them, a new part is written in at once, and Escape leads back to the part" {
+    let p = designer()
+    p.press("Heading: On site")
+    assert p.focus == "panel first"
+    p.hits_in("Heading", "Escape")
+    assert p.focus == "box a"
+    // Under what is chosen the next is one press away, and says what it waits for.
+    p.press("Quote")
+    assert p.focus == "panel first" && p.shows("Write the quote")
+    p.press("Line")
+    assert p.focus.starts_with("box ")
 }

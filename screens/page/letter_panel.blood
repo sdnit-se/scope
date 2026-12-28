@@ -29,7 +29,9 @@ fn Writes.panel(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
     let whole = if l.is_design { t"Design" } else { t"Letter" }
     // On a phone the letter stays over it, so that one sees what one writes, also in the little that the keyboard leaves.
     let under = v.narrow && !(on.is_empty() || on is "page" | "history")
-    v.el("aside", if under { DESK_UNDER } else { part.PANEL }, [.Key("panel $on"), .Label(t"What is chosen"), if under { .Attr("style", "max-height:${if v.is_low() { "calc(100% - 92px)" } else { "62%" }}") } else { .None }]) { v =>
+    v.el("aside", if under { DESK_UNDER } else { part.PANEL }, [
+        // From its words back to the part itself, where a key moves it or takes it away.
+        if l.find(on).is_some() { .Keys("Escape", web.focus("box $on")) } else { .None }, .Key("panel $on"), .Label(t"What is chosen"), if under { .Attr("style", "max-height:${if v.is_low() { "calc(100% - 92px)" } else { "62%" }}") } else { .None }]) { v =>
         part.bar(mut v) { v =>
             v.el("nav", CRUMBS, [.Label(t"Where this stands")]) { v =>
                 let here = whole.clone()
@@ -59,6 +61,8 @@ fn Writes.panel(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
             for group in letter.look_dials(f.part, l) { if group.all[0].how is .Cut && s.expects(on) { continue }; s.group(mut v, group, on, if f.part.sort() == "image" { f.part.with("cutting", std.json.encode(s.cut_of(on, f.part))) } else { f.part }) }
             if !letter.strays(f.part).is_empty() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Look like the rest of the letter", presses(.Unset, on), kind: .Bare, sign: .Undo) } }
             if f.part.sort() is "logo" | "footer" | "social" { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Change it in the brand", web.go("/designs?show=brand"), kind: .Bare, sign: .Settings) } }
+            let c = f.section.cols[f.column]
+            if !v.narrow { part_tiles(mut v, t"Insert below", "in ${c.id} ${if f.at + 1 < c.parts.len() { c.parts[f.at + 1].id() } else { "" }}") }
         } else if l.section(on) is .Some(one) {
             if l.is_fixed(on) { s.elsewhere(mut v); return }
             columns(mut v, one)
@@ -135,15 +139,20 @@ fn columns(mut v: web.View, one: letter.Section) {
     } }
 }
 
-/// While nothing is chosen: what can be put in, and of a design how all of it looks.
-fn Writes.of_all(s: Writes, mut v: web.View, l: letter.Letter) {
-    if s.what == "draft" { s.design_of(mut v) }
-    part.dials(mut v, t"Put in") { v => v.el("div", TILES, [web.zone("parts", "new")]) { v => for sort in letter.SORTS {
-        v.el("button", TILE, [.Key(sort.clone()), .Attr("type", "button"), .Press(puts("new $sort", "over ")), .Rides { list: "parts", key: "new $sort" }, web.drags(list: "parts", key: "new $sort", called: v.tongue.says(letter.called(sort)), drop: said(.Put { what: "new $sort", to: web.TYPED }))]) { v =>
+/// What can be put in, each with one press or dragged to where it goes.
+fn part_tiles(mut v: web.View, words: web.Words, to: str) {
+    part.dials(mut v, words) { v => v.el("div", TILES, [web.zone("parts", "new")]) { v => for sort in letter.SORTS {
+        v.el("button", TILE, [.Key(sort.clone()), .Attr("type", "button"), .Press(puts("new $sort", to)), .Rides { list: "parts", key: "new $sort" }, web.drags(list: "parts", key: "new $sort", called: v.tongue.says(letter.called(sort)), drop: said(.Put { what: "new $sort", to: web.TYPED }))]) { v =>
             part.sign(mut v, sign_of(sort))
             v.say(letter.called(sort))
         }
     } } }
+}
+
+/// While nothing is chosen: what can be put in, and of a design how all of it looks.
+fn Writes.of_all(s: Writes, mut v: web.View, l: letter.Letter) {
+    if s.what == "draft" { s.design_of(mut v) }
+    part_tiles(mut v, t"Insert", "over ")
     part.dials(mut v, t"A new section") { v =>
         v.el("div", TILES, []) { v => for (shares, words) in layouts() { layout(mut v, shares, words, false, said(.Share { id: "", shares: shares.clone() })) } }
         if l.is_design && l.header.is_none() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"A header with the logo", presses(.Header), sign: .New) } }

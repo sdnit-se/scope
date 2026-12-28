@@ -192,7 +192,7 @@ pub fn Writing.marks(w: Writing) -> Vec<str> {
     for i in a..=b {
         let runs = parted(parted(w.lines[i].runs, if i == b { to } else { std.u64.MAX }).0, if i == a { from } else { 0 }).1
         for r in runs {
-            if !r.thing.is_empty() { continue }
+            if !r.thing.is_empty() && !is_field(r.thing) { continue }
             if first { out = r.marks.clone(); first = false } else { out.retain({ one => r.marks.contains(one) }) }
         }
     }
@@ -476,6 +476,8 @@ fn Writing.fitting(w: Writing, lines: Vec<Line>) -> Vec<Line> {
         let (within, kept): (Vec<Around>, bool) = ([], false)
         // A point goes with its list.
         for a in l.within { kept = if a.is is "listItem" | "taskItem" { kept } else { w.may(a.is) }; if kept { within.push(a.clone()) } }
+        // Where points stand in one step, one that stood further in is a point of the outermost list.
+        if within.len() > 2 && !w.may("points in points") { within = [within[0].clone(), within[within.len() - 1].clone()] }
         let runs: Vec<Run> = []
         for r in l.runs { runs = joined(runs, [if r.thing.is_empty() { Run { text: r.text.clone(), marks: [m.clone() for m in r.marks if w.only.any({ one => mark_is(m, one) })] } } else if w.may(if is_field(r.thing) { "field" } else { "mention" }) { r.clone() } else { Run { text: held_text(held(r.thing, "attrs"), "label") } }]) }
         if w.may(l.is) { out.push(Line { runs, within, ..l.clone() }); continue }

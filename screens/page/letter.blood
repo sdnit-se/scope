@@ -161,6 +161,8 @@ fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
         if !s.here || it.name != s.called() { s.name = it.name.clone() }
         s.known_as = it.name.clone()
         s.base = it.revision
+        // One that is only begun is begun with its subject.
+        if !s.here && s.what == "draft" && s.letter().subject.is_empty() && !s.trashed { d.focus("subject") }
         s.here = true
     }
 }
@@ -320,11 +322,20 @@ fn Writes.steps_on(mut s: Writes, mut d: web.Data) {
 }
 
 /// What the letter is called and what the inbox shows of it, which takes no room in it.
+/// What a letter is called when it begins, in both languages.
+const UNNAMED: Vec<str> = ["New mailing", "Nytt utskick", "New letter"]
 fn Writes.names(mut s: Writes, name: str, text: str, mut d: web.Data) {
     if name == "name" { s.name = text.clone(); s.saves(400, mut d); return }
     let l = s.letter()
-    if name == "subject" { l.subject = text.clone() } else { l.preheader = text.clone() }
+    if name != "subject" { l.preheader = text.clone(); s.stands(l.content(), name, mut d); return }
+    // Until somebody gives it a name of its own, a letter is called by its subject. One step back takes both.
+    let (before, last) = (s.name.clone(), if s.done.is_empty() { "" } else { s.done[s.done.len() - 1].name.clone() })
+    let steps = s.done.len()
+    if s.what == "draft" && (before.trim() == l.subject.trim() || UNNAMED.contains(before)) { s.name = text.clone() }
+    l.subject = text.clone()
     s.stands(l.content(), name, mut d)
+    let n = s.done.len()
+    if n > 0 && s.name != before { s.done[n - 1].name = if n == steps && !last.is_empty() { last } else { before } }
 }
 /// `name` of the thing with this id becomes `value`, as JSON.
 fn Writes.puts(mut s: Writes, id: str, name: str, value: str, mut d: web.Data) {
@@ -438,10 +449,16 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     let l = s.letter()
     let ids = letter.Ids { from: "n${"${d.fresh()}".replace("-", "")[..11]}-" }
     let on = s.on.clone()
+    let new: str = if what is .Put { what: it, .. } && it.starts_with("new ") { it[4..].clone() } else { "" }
     match what {
         // What is cut is what stands there, so it waits for a picture that is about to.
         .Set { id, as_, .. } if as_ is .Cut && s.expects(id) => return,
-        .Set { id, name, as_, text } if as_ is .File | .Cut => { if coming(l, id, name, as_, text, mut d) is .Some(one) { s.expects_none(id, name); s.coming.push(one) }; return },
+        .Set { id, name, as_, text } if as_ is .File | .Cut => { if coming(l, id, name, as_, text, mut d) is .Some(one) {
+            s.expects_none(id, name)
+            s.coming.push(one)
+            // While it comes one says what it shows.
+            if as_ is .File && name == "src" && id == s.on { d.focus("panel first") }
+        }; return },
         .Set { id, name, text, .. } if id.is_empty() => { s.names(name, text, mut d); return },
         .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { if name is "src" | "img" { s.expects_none(id, name) }; s.puts(id, name, json, mut d) }; return },
         .Put { what, to } => on = s.placed(mut l, what, to, mut ids),
@@ -483,7 +500,7 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     }
     let before = s.text.clone()
     s.becomes(l, "", mut d)
-    if s.text != before { s.on = on.clone(); d.focus("box $on") }
+    if s.text != before { s.on = on.clone(); d.focus(if new is "heading" | "text" | "quote" | "button" | "event" | "consultant" && !l.is_design { "panel first" } else { "box $on" }) }
 }
 /// The letter follows another design, none, or one that is made of itself.
 fn Writes.follows(mut s: Writes, press: Press, design: str, l: letter.Letter, mut ids: letter.Ids, mut d: web.Data) {
