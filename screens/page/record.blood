@@ -424,7 +424,8 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
         }
         v.el("div", HEAD_DOES, []) { v =>
             // Beside a list the name has the room, and what does not fit is behind the dots or among the details.
-            if has_two(v, w) && owner_of(k) is .Some(f) && is_theirs(v, r, f) { v.el("div", web.PLAIN, [.Key("owner")]) { v => part.value(mut v, k.name, f, r, short: true) } }
+            // Whose it is stands there as a face, and is changed among the details, since one field has one place where it opens.
+            if has_two(v, w) && owner_of(k) is .Some(f) && theirs(v, r, f) is .Some(who) { part.colleague(mut v, who, named: false) }
             if w.alone && w.count > 1 && !v.narrow {
                 v.el("span", PLACED, []) { v => v.say(t"${w.place + 1} of ${w.count}") }
                 part.button(mut v, t"Previous", goes_to(w.before), kind: .Bare, sign: .Up, alone: true, off: w.before.is_empty())
@@ -445,7 +446,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
     under(mut v, w, k, r)
 }
 /// Somebody else has it. That it is your own is known.
-fn is_theirs(v: web.View, r: web.Record, f: scope.Field) -> bool { (try std.json.decode<web.Link>(r.field(f.name))).ok() is .Some(who) && v.me.member != .Some(who.id) }
+fn theirs(v: web.View, r: web.Record, f: scope.Field) -> Option<web.Link> { let who = (try std.json.decode<web.Link>(r.field(f.name))).ok()?; if v.me.member == .Some(who.id) { .None } else { .Some(who) } }
 /// Keeps it at the side with a press, or no more.
 fn star(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>) {
     if r.raw != "{}" && does.any({ it => it.key == "F" }) { part.button(mut v, t"Favorite", part.keeps_it(k.name, w.id, name), kind: .Bare, sign: .Favorite, alone: true, on: part.is_kept(mut v, w.id)) }
