@@ -154,7 +154,8 @@ pub struct Data {
     /// Whether they may send mail from here, which the server says.
     pub mail_open: bool = false,
     pub letters: Vec<str> = [],
-    pub signed_out: bool = false, pub again: i64 = 0, pub newer: bool = false, pub away: bool = false,
+    /// `signed_out` is that the server has once said so, and `ended` that it said it again when it was asked who is here, or that somebody else is. Then nothing of what was here is shown any more.
+    pub signed_out: bool = false, pub ended: bool = false, anew: bool = false, pub again: i64 = 0, pub newer: bool = false, pub away: bool = false, wonders: bool = false,
     pub notices: Vec<Notice> = [],
     @std.Json(omit_empty) pub importing: Option<Importing> = .None,
     /// The calls that saved something, the last one last. What only concerns this browser, such as letters and the width of a column, is not among them.
@@ -558,14 +559,17 @@ const UNSAVED: str = "unsaved "
 
 /// Files that somebody has picked or dropped, as `.Files` gives them, on a record, or as its picture. Nobody else sees one before all of it is there.
 pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = false, draft: bool = false) {
-    for one in (try std.json.decode<Vec<Picked>>(picked)).ok() ?? [] {
+    let all = (try std.json.decode<Vec<Picked>>(picked)).ok() ?? []
+    for one in all {
         // It has one picture: the first that was picked, in the place of one that is still on its way.
         if picture { for f in d.files.clone() { if f.picture && f.on == on { d.stops_file(f.id) } } }
         let (id, call) = (d.fresh(), "${d.fresh()}")
         d.files.push(Sending { id, key: one.key.clone(), name: one.name.clone(), size: one.size, on, picture, draft, call: call.clone() })
         d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [scope.Change.make("file", id, [scope.to("name", one.name)])] })}}]", turn: d.turn, back: true })
-        if picture { return }
+        if picture { break }
     }
+    // The browser lets go of the others that were picked with it.
+    if picture { for one in all { if !d.files.any({ f => f.key == one.key }) { d.now_here.local_files.push(.StopPour { id: "", key: one.key.clone() }) } } }
 }
 /// What a hand has picked: the browser knows it by its `key`.
 @derive(std.Json)
@@ -771,6 +775,8 @@ pub enum Errand {
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
     Language { is: str }, Copy { text: str }, CopyLink, Leave { to: str }, Chance,
+    /// Loads the page anew, for whoever is signed in by now.
+    Anew,
 }
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
@@ -778,13 +784,12 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     out.append_move(std.mem.take(mut d.now_here.local_files))
     d.reviewed = .None
     if d.signed_out {
-        if !d.hidden && d.now >= d.again {
-            d.again = d.now + 5_000
-            let me = step("me", scope.Nothing {})
-            out.push(.Fetch { id: "resume", body: "{\"id\":\"${d.fresh()}\",\"steps\":[$me]}" })
-        }
+        if d.anew { d.anew = false; out.push(.Anew); return }
+        // Once it is certain nobody is asked until somebody looks at the page again.
+        if d.now >= d.again { d.again = if d.ended { std.i64.MAX } else { d.now + 5_000 }; out.push(d.asks_who()) }
         return
     }
+    if d.wonders { d.wonders = false; out.push(d.asks_who()) }
     let (turn, now, hidden, asks): (u64, i64, bool, Vec<str>) = (d.turn, d.now, d.hidden, [])
     d.known.for_each_mut({ ask, mut k =>
         for rest in k.rests { if rest == "clock" && now - k.came >= 60_000 || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms { k.old = true } }
@@ -842,9 +847,16 @@ priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
     d.flights.push(Flight { id, steps: "[${std.text.join(asks, ",")}]", asks, turn: d.turn })
 }
 
+fn Data.asks_who(mut d: Data) -> Errand {
+    let me = step("me", scope.Nothing {})
+    .Fetch { id: "resume", body: "{\"id\":\"${d.fresh()}\",\"steps\":[$me]}" }
+}
+/// Somebody else is signed in here by now. Nothing that stands here is theirs, and nothing that waits here is sent in their name.
+pub fn Data.gives_way(mut d: Data) { d.signed_out = true; d.ended = true; d.anew = true; d.again = std.i64.MAX }
+
 /// When there is something to do though nothing happens, in milliseconds since 1970.
 pub fn Data.due(d: Data) -> i64 {
-    if d.signed_out { return if d.hidden { std.i64.MAX } else { d.again } }
+    if d.signed_out { return d.again }
     let (at, turn): (i64, u64) = (std.i64.MAX, d.turn)
     for f in d.flights { if !f.out && f.wait > d.now { at = std.num.min(at, f.wait) } }
     for n in d.notices { at = std.num.min(at, n.until) }
@@ -870,14 +882,18 @@ fn Flight.looks(f: Flight) -> bool { !f.asks.is_empty() || f.checked is .Some(ca
 /// The answer to a call. A status of 0 is that none came.
 pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     if id == "resume" {
-        // Never send this person's queued writes with another person's session.
-        let answers: Vec<str> = []
-        if d.signed_out && status == 200 && read_answers(body, mut answers) && !answers.is_empty()
-            && (try std.json.decode<scope.Me>(answers[0])).ok() is .Some(me)
-            && me.member.is_some() && me.via.is_none() && (d.member == me.member || d.member.is_none() && d.pending.is_empty()) {
-            d.signed_out = false
-            d.touched(["*"])
+        // One that says no can have been on its way while somebody signed in, so it is certain when the next one says it too.
+        if status == 401 {
+            if d.signed_out { d.ended = true; d.again = std.i64.MAX } else { d.signed_out = true; d.again = d.now }
+            return
         }
+        let answers: Vec<str> = []
+        if status != 200 || !read_answers(body, mut answers) || answers.is_empty() { return }
+        let .Some(me) = (try std.json.decode<scope.Me>(answers[0])).ok() else { return }
+        if me.member.is_none() || !me.via.is_none() { return }
+        // Never send this person's queued writes with another person's session.
+        if d.member.is_some() && d.member != me.member || d.member.is_none() && !d.pending.is_empty() { d.gives_way(); return }
+        if d.signed_out { d.signed_out = false; d.ended = false; d.touched(["*"]) }
         return
     }
     let .Some(at) = d.flights.find_index({ f => f.id == id }) else { return }
@@ -890,8 +906,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     }
     if status == 401 {
         d.flights[at].out = false
-        d.signed_out = true
-        d.again = d.now + 5_000
+        if !d.signed_out { d.signed_out = true; d.again = d.now }
         return
     }
     // What is written waits for as long as Scope is away. When it is there and fails each time, that is said after half a minute, since all that was written later waits behind it.
@@ -1131,8 +1146,8 @@ pub fn Data.line_opened(mut d: Data) {
     d.line.next = d.now + 20_000
 }
 pub fn Data.line_closed(mut d: Data) {
-    // Whoever has been signed out is told so by the answers to what they have open.
-    if !d.line.up { d.away = true; d.touched(["*"]) }
+    // Whoever has been signed out is told so by the answers to what they have open. A tab that nobody looks at asks for nothing else, so that nothing stands there when somebody does.
+    if !d.line.up { d.wonders = d.hidden && !d.away; d.away = true; d.touched(["*"]) }
     d.line.next = d.now + (if d.line.up { 500 } else { 5_000 })
     d.line.up = false
     d.line.begun = false
@@ -1153,7 +1168,7 @@ pub fn Data.line_said(mut d: Data, text: str) -> bool {
 
 /// Only one line, for as long as it is true. Its stable key keeps it quiet while the page changes underneath.
 pub fn Data.message(d: Data) -> Option<Words> {
-    if d.signed_out { return .Some(t"Sign in to Scope again in another tab. Keep this one open.") }
+    if d.signed_out { return .None }
     if d.away || d.flights.any({ f => f.asks.is_empty() && f.tries >= 2 }) { return .Some(t"Reconnecting to Scope. Keep this tab open.") }
     if d.newer { return .Some(t"A new version is ready. Finish writing here, then reload.") }
     .None
