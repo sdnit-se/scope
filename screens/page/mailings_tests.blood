@@ -12,7 +12,7 @@ fn mail_trial(address: str, drafts: str, mailings: str, look: str) -> web.Trial 
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let ground = ",\"choices\":[{\"is\":\"newsletter\",\"words\":\"Newsletter\"},{\"is\":\"business\",\"words\":\"To business contacts\"}]"
     let draft = std.text.join([field("name", "Name", "text"), field("list", "Goes to", "link", ",\"links\":\"list\""), field("ground", "Kind of mailing", "choice", ground)], ",")
-    let kinds = "[{\"name\":\"draft\",\"words\":\"Mails to many\",\"label\":\"name\",$may,\"fields\":[$draft]},{\"name\":\"mailing\",\"words\":\"Mailings\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}]"
+    let kinds = "[{\"name\":\"draft\",\"words\":\"Mails to many\",\"label\":\"name\",$may,\"fields\":[$draft]},{\"name\":\"mailing\",\"words\":\"Mailings\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")},${field("email", "E-mail", "email")}]}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")] }
     let lists = "[{\"id\":\"$K\",\"name\":\"Customers\",\"view\":null,\"people\":{\"count\":4,\"first\":[]}},{\"id\":\"$B\",\"name\":\"Prospects\",\"view\":{\"id\":\"$C\",\"name\":\"All\"},\"people\":null}]"
     web.trial(site, address, [("draft", drafts.clone()), ("mailing", mailings.clone()), ("list", lists)], kinds: kinds, begins: web.Begins { ahead: 3_600 }, says: [
@@ -564,4 +564,19 @@ test "a time is given only by whoever may send to those that it goes to" {
         p.becomes("setting", "[]")
         assert p.shows("Stop it") && p.shows("Another time") == may
     }
+}
+
+test "what is being written for one who lacks an address stays with them when another has got theirs" {
+    let two = a_look().replace("{\"name\":\"Ida Ek\",", "{\"id\":\"$K\",\"name\":\"Ida Ek\",").replace("\"business\":\"no_address\"}]", "\"business\":\"no_address\"},{\"id\":\"00000000-0000-4000-8000-0000000000b7\",\"name\":\"Ove Berg\",\"newsletter\":\"no_address\",\"business\":\"no_address\"}]")
+    let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", two)
+    p.press("2 No mail address")
+    // The second of the two, whose field is called what the first one's is.
+    let fields: Vec<u64> = [i for i in 0..p.app.drawn.nodes.len() if (p.app.drawn.attr(i.to_u32(), "aria-label") ?? "").starts_with("E-mail") && p.app.drawn.attr(i.to_u32(), "role") == .Some("button")]
+    assert fields.len() == 2
+    p.happens(web.Happened { what: "press", node: p.app.drawn.nodes[fields[1]].dom })
+    p.types("E-mail", "ove@sten")
+    // Ida has got hers meanwhile, so the list is one shorter and Ove stands where she stood.
+    p.answers.insert("mailing.look", a_look().replace("{\"name\":\"Ida Ek\",", "{\"id\":\"00000000-0000-4000-8000-0000000000b7\",\"name\":\"Ove Berg\","))
+    p.becomes("draft", "[${a_draft()}]")
+    assert p.shows("1 No mail address") && !p.shows("Ida Ek") && p.holds("E-mail") == "ove@sten"
 }
