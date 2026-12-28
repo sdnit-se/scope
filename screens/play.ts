@@ -891,7 +891,7 @@ const logged = async () => {
     is('what is written stays when it turns out to be a call', (await text.innerText()).includes(line)); await reads(page, 'a call that is written')
     is('nothing of it stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.writes,.about-when')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
     await page.getByRole('button', { name: 'Save', exact: true }).tap(); await page.waitForSelector('text=Call saved.')
-    const there = page.locator('article', { hasText: line }); await there.waitFor(); is('it stands there as a call, on one line', (await there.getByRole('button', { name: line }).first().getAttribute('aria-description')) === 'Call' && (await there.boundingBox())!.height <= 44)
+    const there = page.locator('article', { hasText: line }); await there.waitFor(); await page.waitForTimeout(460); is('it stands there as a call, on one line', (await there.getByRole('button', { name: line }).first().getAttribute('aria-description')) === 'Call' && (await there.boundingBox())!.height <= 44)
     await there.getByRole('button', { name: line }).first().tap()
     is('and says whom it was with, or that nobody is named', (await there.getByRole('button', { name: /^With / }).count()) === 1)
     // Whom it was with is said afterwards, and taken back, by one press each once it is open.
@@ -909,8 +909,8 @@ const logged = async () => {
     await page.keyboard.press('Escape'); await list.waitFor({ state: 'detached' })
   })
   await tells(page, 'the phone', async () => {
-    const parts = page.getByRole('navigation', { name: 'Sections' }); await page.waitForTimeout(460); await parts.getByRole('link', { name: /^People/ }).tap(); const phone = page.locator('aside').getByRole('button', { name: /^Call (?!now)/ }).first(), whom = (await phone.getAttribute('aria-label'))!.slice(5)
-    await phone.tap(); await page.getByRole('group', { name: 'With whom' }).locator('[aria-pressed=true]', { hasText: whom.split(' ')[0]! }).waitFor(); is('a note of the call is ready when one is back', page.url().includes('write=call.') && await page.getByRole('textbox', { name: 'Write a note' }).isVisible())
+    const parts = page.getByRole('navigation', { name: 'Sections' }); await page.waitForTimeout(460); await parts.getByRole('link', { name: /^People/ }).tap(); await page.locator('aside button[aria-expanded=false]:not([aria-haspopup])').first().tap(); const phone = page.locator('aside').getByRole('button', { name: /^Call (?!now)/ }).first(), whom = (await phone.getAttribute('aria-label'))!.slice(5)
+    await page.waitForTimeout(460); await phone.tap(); await page.getByRole('group', { name: 'With whom' }).locator('[aria-pressed=true]', { hasText: whom.split(' ')[0]! }).waitFor(); is('a note of the call is ready when one is back', page.url().includes('write=call.') && await page.getByRole('textbox', { name: 'Write a note' }).isVisible())
   })
   await page.context().close()
 }
@@ -1047,7 +1047,7 @@ const whole = async () => {
     const name = `Trial Person${Date.now() % 100_000}`
     await aside.getByRole('button', { name: 'Add to people' }).tap(); await page.getByRole('combobox').fill(name); await page.getByRole('option', { name: `New: ${name}` }).tap()
     await painted(page); is('somebody new stands there at once', (await aside.innerText()).includes(name))
-    await page.waitForSelector(`text=${name} added.`); await aside.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Remove from here' }).tap()
+    await page.waitForSelector(`text=${name} added.`); await aside.locator('button[aria-expanded=false]:not([aria-haspopup])', { hasText: name }).tap(); await page.waitForTimeout(460); await aside.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Remove from here' }).tap()
     await page.waitForFunction((name) => !document.querySelector<HTMLElement>('.aside')!.innerText.includes(name), name); good++
   })
   await tells(page, 'a file', async () => {
@@ -1127,7 +1127,7 @@ const line = async () => {
     const city = `Linby ${Date.now() % 100_000}`; await page.locator('aside').getByRole('link', { name: 'Details' }).click(); await written(page, 'City', city); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); is('Ctrl K in the middle of a value saves it', (await holds(page, 'City')) === city)
     await page.keyboard.press('ControlOrMeta+k'); await gone(page, '#offers'); is('and the same key closes the line', !(await page.$('#offers')))
     // Whoever looks something up in the middle of a note goes on where they were in it.
-    const note = page.getByRole('textbox', { name: 'Write a note' }); await note.click(); await page.keyboard.type('before after'); for (let n = 0; n < 5; n++) await page.keyboard.press('ArrowLeft')
+    await page.locator('aside').getByRole('link', { name: 'History' }).click(); const note = page.getByRole('textbox', { name: 'Write a note' }); await note.click(); await page.keyboard.type('before after'); for (let n = 0; n < 5; n++) await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape'); await gone(page, '#offers'); await page.keyboard.type('and ')
     is(`after the line one writes on where one was (${await wrote(note)})`, (await wrote(note)) === 'before and after'); await note.fill('')
     const mail = `a${Date.now()}@example.test`; await page.goto(`${at}/people?columns=name,more_emails`); await page.locator('[role=row][tabindex]').nth(7).focus(); for (const key of ['ArrowRight', 'ArrowRight', 'Enter']) await page.keyboard.press(key)
