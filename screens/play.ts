@@ -1585,7 +1585,8 @@ const apple = async () => {
       const small = () => page.evaluate(() => [...document.querySelectorAll('input:not([type=checkbox],[type=radio]),textarea,select,[contenteditable=true]')].filter((one) => one.getClientRects().length && parseFloat(getComputedStyle(one).fontSize) < 16).map((one) => one.getAttribute('aria-label') ?? one.className))
       const enough = async (where: string) => { const all = await small(); is(`no field makes the page of ${device} larger, ${where} (${all.join(', ')})`, !all.length) }
       await enough('in a list')
-      is(`and marks no words of a row that is held, on ${device}`, await page.locator('[role=row] a').first().evaluate((one) => (getComputedStyle(one) as any).webkitUserSelect === 'none'))
+      // Firefox has no finger here, and is on no iPhone.
+      if (engine !== 'firefox') is(`and marks no words of a row that is held, on ${device}`, await page.locator('[role=row] a').first().evaluate((one) => (getComputedStyle(one) as any).webkitUserSelect === 'none'))
       await press(page.locator('[role=row] a').nth(2)); const note = page.getByRole('textbox', { name: 'Write a note' }), save = page.getByRole('button', { name: 'Save', exact: true }), line = `Trial of ${device} ${Date.now() % 100_000}`
       await enough('at a customer'); await press(note); await keyboard(336); await page.keyboard.type(line); await save.waitFor()
       is(`what is written on ${device} stands above the keyboard`, await above(note.getByText(line), 336)); is(`and so does Save, on ${device}`, await above(save, 336))
@@ -1594,8 +1595,8 @@ const apple = async () => {
       is(`and the page of ${device} is whole when the keyboard goes`, await page.evaluate(() => Math.abs(document.querySelector('main')!.parentElement!.getBoundingClientRect().height - innerHeight) < 2))
       // What one looks for is found and pressed with the keyboard up.
       await page.goto(`${at}/today`); await page.locator('.today-row').first().waitFor(); await press(page.getByRole('button', { name: 'Search', exact: true }).first()); const looks = page.getByRole('combobox', { name: 'Search Scope' }); await looks.waitFor(); await enough('in the search'); await keyboard(336); await looks.fill('solgården')
-      const hit = page.locator('#offers [role=option]').first(); await page.locator('#offers [role=option]', { hasText: 'Solgården' }).first().waitFor(); is(`what is found on ${device} ends above the keyboard`, await above(hit, 336) && await page.evaluate((low) => document.querySelector('#offers')!.getBoundingClientRect().bottom <= low + 1, high - 336))
-      await press(page.locator('#offers [role=option]', { hasText: 'Solgården' }).first()); await page.waitForURL(/customers/); await keyboard(0)
+      const hit = page.locator('#offers [role=row][id]').first(); await page.locator('#offers [role=row][id]', { hasText: 'Solgården' }).first().waitFor(); is(`what is found on ${device} ends above the keyboard`, await above(hit, 336) && await page.evaluate((low) => document.querySelector('#offers')!.getBoundingClientRect().bottom <= low + 1, high - 336))
+      await press(page.locator('#offers [role=row][id]', { hasText: 'Solgården' }).first()); await page.waitForURL(/customers/); await keyboard(0)
       if (width > 500) return
       await page.goto(`${at}/task?view=all&sort=title`); await page.waitForSelector('[role=row][tabindex]'); await press(page.getByRole('button', { name: 'How it is shown' })); await page.waitForTimeout(460); await press(page.getByRole('menuitem', { name: 'Keep this list' }))
       const name = page.getByRole('textbox', { name: 'Keep this list' }); await press(name); await keyboard(336); is('what comes from below stands on the keyboard and not under it', await above(name, 336) && await above(page.locator('[data-sheet]'), 336))
@@ -2158,12 +2159,13 @@ const interrupted = async () => {
     await text.fill('')
   })
   await tells(page, 'an import over which somebody else signs in', async () => {
-    let batches = 0, other = false
+    let batches = 0, other = false; const whoever = crypto.randomUUID()
+    page.on('framenavigated', () => { other = false })
     // Nothing of it comes into the company: the first five hundred are said to be saved, and then the session is another's, until the page is loaded anew.
-    await page.unroute('**/do'); await page.route('**/do', (route) => {
+    await page.unroute('**/do'); await page.route('**/do', async (route) => {
       const said = JSON.parse(route.request().postData() ?? '{}')
       if (said.through === 'import') { if (++batches === 1) return route.fulfill({ json: { id: said.id, answers: [{}], changes: [] } }); other = true; return route.fulfill({ status: 401, body: '' }) }
-      if (other && said.steps?.[0]?.do === 'me') { other = false; return route.fulfill({ json: { id: said.id, answers: [{ member: crypto.randomUUID(), via: null, roles: ['seller'], zone: 'Europe/Stockholm' }], changes: [] } }) }
+      if (other && said.steps?.[0]?.do === 'me') { const answer = await (await route.fetch()).json(); answer.answers[0].member = whoever; return route.fulfill({ json: answer }).catch(() => {}) }
       return route.continue()
     })
     await page.goto(page.url().replace(/\/customers.*/, '/import/deal'))
