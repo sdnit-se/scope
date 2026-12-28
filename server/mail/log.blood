@@ -225,7 +225,7 @@ priv fn everybody(mail: Message) -> Vec<Person> {
 // ── Who is one of us ──
 
 /// The addresses and the domains that are the company's own.
-pub struct Ours { addresses: Vec<str>, domains: Vec<str> }
+pub struct Ours { addresses: Vec<str>, domains: Vec<str>, own: Vec<str> = [] }
 
 pub fn Ours.has(o: Ours, address: str) -> bool {
     scope.mail_spellings(address).any { one => o.addresses.contains(one) || o.domains.contains(domain_of(one)) }
@@ -243,25 +243,19 @@ priv struct Named { name: str }
 /// A colleague's every address counts: the one they sign in with, any at a domain that colleagues have, and `more`,
 /// which are the caller's own in Gmail. A domain where anybody can have an address is nobody's.
 pub fn ours(more: Vec<str> = []) -> Ours needs { scope.Records } fails { scope.Refusal } {
-    let every = sql"SELECT email AS name FROM member_all"
+    let every = sql"SELECT email AS name FROM member WHERE left_at IS NULL"
     let all: Vec<Named> = scope.known_unseen("It only says who is one of us.", every)?
     let addresses = [one.name.clone() for one in all]
     let domains = scope.once_each([domain_of(one) for one in addresses if !is_public(one)])
+    let proven: Vec<Named> = scope.known_unseen("Only domains the company has proved.", sql"SELECT lower(name) AS name FROM domain WHERE proven_at IS NOT NULL")?
+    for one in proven {
+        for spelling in scope.mail_spellings("x@${one.name}") { if !is_public(spelling) { domains.push(domain_of(spelling)) } }
+    }
     addresses.append_cloned(more)
-    Ours { addresses, domains }
+    Ours { addresses, domains, own: more.clone() }
 }
 
-priv const PUBLIC: Vec<str> = [
-    "gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "pm.me", "aol.com",
-    "myyahoo.com", "hey.com", "zoho.com", "yandex.com", "yandex.ru", "mail.com", "msn.com", "comcast.net", "tuta.com",
-    "tutanota.com", "web.de", "telia.com", "telia.se", "bredband.net", "comhem.net", "bahnhof.se", "spray.se",
-]
-
-/// Whether anybody can have an address there.
-pub fn is_public(address: str) -> bool {
-    let domain = domain_of(address)
-    PUBLIC.contains(domain) || domain.split(".")[0] is "hotmail" | "outlook" | "live" | "yahoo" | "gmx" | "fastmail"
-}
+pub fn is_public(address: str) -> bool { scope.audience.is_private(address) }
 
 pub fn direction(mail: Message, ours: Ours) -> str {
     let .Some(from) = mail.from else { return "received" }
@@ -279,11 +273,11 @@ priv const ONLY_SEEN: str = "Of what is found only what the caller may see is sh
 priv struct Called { id: scope.Id, name: Option<str> = .None, email: Option<str> = .None, more_emails: Option<Vec<str>> = .None }
 
 /// The records of a kind that fit a test, as far as the caller may see them. To whom the kind is closed there are none.
-priv fn found(kind: str, fields: Vec<str>, which: scope.Where, order: Vec<str> = []) -> Vec<Called>
+priv fn found(kind: str, fields: Vec<str>, which: scope.Where, order: Vec<str> = [], trashed: bool = false) -> Vec<Called>
     needs { scope.Records }
 {
     let ask = scope.Find {
-        kind: kind.clone(), fields: .Some(fields.clone()), fits: .Some(which.clone()), order: .Some(order.clone()),
+        kind: kind.clone(), fields: .Some(fields.clone()), fits: .Some(which.clone()), order: .Some(order.clone()), trashed,
         limit: .Some(500),
     }
     try { scope.Records.find(ask)?.each<Called>()? } catch { scope.Refusal { .. } => [] }
@@ -547,6 +541,10 @@ priv fn kept_before(id: str) -> Option<Before> needs { scope.Records } fails { s
 
 /// The same mail is kept once in the whole company. Keeping it again adds the links that it lacks.
 priv fn log(ask: Log) -> Logged needs { scope.Records } fails { scope.Refusal } {
+    log_in(ask, scope.Records.by().zone)?
+}
+
+priv fn log_in(ask: Log, zone: str) -> Logged needs { scope.Records } fails { scope.Refusal } {
     if ask.mails.is_empty() || ask.mails.len() > LONGEST_THREAD {
         fail scope.Refusal.on("mails", "Pick between one mail and $LONGEST_THREAD.")
     }
@@ -565,18 +563,15 @@ priv fn log(ask: Log) -> Logged needs { scope.Records } fails { scope.Refusal } 
         if id.is_empty() { fail scope.Refusal.on("mails", "A mail is kept as it was opened, with its id.") }
         if kept_before(id)? is .Some(there) {
             out.linked += kept_again(there, one.mail, links)?
+            by_hand(there.id)?
             out.again += 1
             continue
         }
-        let note = kept_now(one.mail, ask.found_in, links)?
+        let note = kept_now(one.mail, ask.found_in, links, zone)?
         out.kept += 1
         let said = one.direction is "received" | "sent" | "internal"
         let way = if said { one.direction.clone() } else { direction(one.mail, ours) }
-        facts.push(scope.Change.to("note", note, [
-            scope.to("sender", if one.mail.from is .Some(from) { from.address.clone() } else { "" }),
-            scope.to("direction", way), scope.to("message_id", id), scope.to("mailed_at", one.mail.at),
-            scope.to("thread_id", if one.mail.thread.is_empty() { id.clone() } else { one.mail.thread.clone() }),
-        ]))
+        facts.push(scope.Change.to("note", note, mail_fields(one.mail, id, way)))
     }
     if !facts.is_empty() { scope.Records.acting("mail-kept")?; let _ = scope.Records.put(facts)? }
     out
@@ -620,22 +615,34 @@ priv fn kept_again(there: Before, mail: Message, links: Vec<scope.Id>) -> u64
     more.len()
 }
 
+priv fn mail_fields(mail: Message, id: str, way: str) -> Vec<(str, std.json.Value)> {
+    [
+        scope.to("sender", if mail.from is .Some(from) { from.address.clone() } else { "" }),
+        scope.to("direction", way), scope.to("message_id", id), scope.to("mailed_at", mail.at),
+        scope.to("thread_id", if mail.thread.is_empty() { id.clone() } else { mail.thread.clone() }),
+    ]
+}
+
+priv fn note_fields(mail: Message, found_in: str, zone: str) -> Vec<(str, std.json.Value)> needs { scope.Records } {
+    [
+        scope.to("heading", heading(without_own_links(mail.subject))), scope.to("body", kept_text(mail, found_in, false, zone)),
+        scope.to("sort", "email"), scope.to("happened", mail.at),
+    ]
+}
+
 /// The note and its links, which are the colleague's own. Only what makes it a mail is Scope's.
-priv fn kept_now(mail: Message, found_in: str, links: Vec<scope.Id>) -> scope.Id
+priv fn kept_now(mail: Message, found_in: str, links: Vec<scope.Id>, zone: str) -> scope.Id
     needs { scope.Records } fails { scope.Refusal }
 {
     let note = scope.Records.fresh()?
-    let changes: Vec<scope.Change> = [scope.Change.make("note", note, [
-        scope.to("heading", heading(without_own_links(mail.subject))), scope.to("body", kept_text(mail, found_in)),
-        scope.to("sort", "email"), scope.to("happened", mail.at),
-    ])]
+    let changes: Vec<scope.Change> = [scope.Change.make("note", note, note_fields(mail, found_in, zone))]
     changes.append_move(linked(note, links)?)
     let _ = scope.Records.put(changes)?
     note
 }
 
 /// A mail as a note says it: who, whom and when, and then the text.
-priv fn kept_text(mail: Message, found_in: str, writing: bool = false) -> str needs { scope.Records } {
+priv fn kept_text(mail: Message, found_in: str, writing: bool = false, zone: str = "") -> str needs { scope.Records } {
     let lines: Vec<str> = [
         "**From:** ${if mail.from is .Some(from) { called(from) } else { "Unknown" }}",
         "**To:** ${all_called(mail.to)}",
@@ -643,10 +650,13 @@ priv fn kept_text(mail: Message, found_in: str, writing: bool = false) -> str ne
     if !mail.cc.is_empty() { lines.push("**Cc:** ${all_called(mail.cc)}") }
     // A letter composed here already has its time on the note. Putting a
     // formatted clock in its body would change the review every minute.
-    if !writing { lines.push("**Sent:** ${shown_there(mail.at)}") }
+    if !writing { lines.push("**Sent:** ${shown_there(mail.at, zone)}") }
     if !mail.files.is_empty() {
         let files = [plain("${one.name} (${size(one.bytes)})") for one in mail.files]
-        lines.push("**Attachments (not stored):** ${std.text.join(files, ", ")}")
+        if found_in == "Gmail" && !writing {
+            let what = if mail.files.len() == 1 { "1 file" } else { "${mail.files.len()} files" }
+            lines.push("**Attachments (not stored):** $what in the mail: ${std.text.join([plain(one.name) for one in mail.files], ", ")}")
+        } else { lines.push("**Attachments (not stored):** ${std.text.join(files, ", ")}") }
     }
     lines.push("**Logged from:** ${plain(scope.shortly(found_in))}")
     let text = without_own_links(mail.text)
@@ -663,9 +673,9 @@ priv fn kept_text(mail: Message, found_in: str, writing: bool = false) -> str ne
 }
 
 /// When it was, as a clock shows it where the caller is.
-priv fn shown_there(at: Option<str>) -> str needs { scope.Records } {
+priv fn shown_there(at: Option<str>, zone: str = "") -> str needs { scope.Records } {
     let moment = scope.moment_of(at ?? "") catch { std.Malformed { .. } => return "Unknown" }
-    let clock = scope.clock_in(scope.Records.by().zone, moment)
+    let clock = scope.clock_in(if zone.is_empty() { scope.Records.by().zone.clone() } else { zone.clone() }, moment)
     "${clock[..10]} ${clock[11..16]}"
 }
 

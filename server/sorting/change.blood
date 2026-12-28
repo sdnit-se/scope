@@ -491,10 +491,14 @@ priv fn night(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fail
         """)?
     scope.Records.erase_all([one.id for one in left])?
     if left.len() == AT_ONCE { scope.later("sort.night", scope.Nothing {}, "sort.night:${scope.moment()}")? }
+    let reading = scope.mail.readers(sql"true")?
+    for r in reading {
+        if !r.place.is_empty() && r.failed < MOST_FAILURES { look_later(r.id, "")? }
+    }
     for box in scope.known<Box>(boxes(sql"true"))? {
         forget(box.member)?
         // What Gmail did not call about, and for the watch, which ends after a week.
-        if box.sorts { look_later(box.id, "")? }
+        if box.sorts && !reading.any({ r => r.member == box.member && r.account == box.account && !r.place.is_empty() && r.failed < MOST_FAILURES }) { look_later(box.id, "")? }
     }
     scope.Nothing {}
 }

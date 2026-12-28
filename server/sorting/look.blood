@@ -411,6 +411,7 @@ pub struct Look { pub connection: scope.Id, pub picks: Vec<Pick>, pub run: str =
 /// What a look goes out with. Without a `box` there is nothing to look at, and without a `way` nobody gets there.
 @derive(std.Json)
 priv struct Reading {
+    collecting: Option<Collect> = .None,
     picks: Vec<Pick> = [],
     box: Option<Box> = .None,
     way: Option<scope.gmail.Way> = .None,
@@ -420,16 +421,35 @@ priv struct Reading {
 /// `outcome` is `read`, `failed`, `shut` when Google does not let Scope in, or `forgotten` when Gmail has forgotten the
 /// position. `until` is how long Gmail tells of new mail by itself, and `more` that there is more than this.
 @derive(std.Json)
-priv struct Found { outcome: str, place: str = "", until: str = "", more: bool = false, heads: Heads = Heads {} }
+priv struct Found { outcome: str, place: str = "", until: str = "", more: bool = false, heads: Heads = Heads {}, customer: CheckedMail = CheckedMail {}, private_ids: Vec<str> = [] }
 
 /// What was found, on its way to be judged.
 @derive(std.Json)
-priv struct Sifting { reading: Reading, found: Found, judging: Judging }
+priv struct Sifting { reading: Reading, found: Found, judging: Option<Judging> = .None, matched: Vec<Matched> = [] }
 
 @derive(std.Json)
-priv struct Sifted { outcome: str, judged: Judged = Judged { mails: [] } }
+priv struct Sifted { outcome: str, judged: Judged = Judged { mails: [] }, kept: Option<CheckedMail> = .None }
 
 priv fn begin(ask: Look) -> Reading needs { scope.Records } fails { scope.Refusal } {
+    if ask.picks.is_empty() {
+        let all = scope.mail.readers(sql"""
+            c.id = ${ask.connection} OR EXISTS (
+                SELECT 1 FROM connection s WHERE s.id = ${ask.connection} AND s.purpose = 'sort'
+                  AND s.sorts AND s.account = c.account AND s.member = c.member AND s.over_at IS NULL)
+            """)?
+        if all.get_view(0) is .Some(r) && !r.place.is_empty() && r.failed < MOST_FAILURES {
+            // Notifications and the read grant's own checks respect sorting's
+            // retry interval. Only its scheduled retry may judge again.
+            if r.current()? {
+                if r.busy > scope.moment() && ask.connection != r.id {
+                    look_later(ask.connection, "5 minutes")?
+                    return Reading {}
+                }
+                return collect(r, ask.connection != r.id)?
+            }
+            scope.mail.stop_reading(r.nr)?
+        }
+    }
     let found: Option<Box> = scope.known_one(boxes(sql"c.id = ${ask.connection}"))?
     let .Some(box) = found else { return Reading {} }
     if box.ending || !ask.picks.is_empty() && ask.run != box.run { return Reading {} }
@@ -455,13 +475,19 @@ priv struct Changes {
 priv struct Turn {
     @std.Json(omit_empty) id: str = "",
     @std.Json(rename: "messagesAdded", omit_empty) added: Vec<Added> = [],
+    @std.Json(rename: "labelsAdded", omit_empty) labelled: Vec<Labelled> = [],
 }
 @derive(std.Json)
 priv struct Added { message: scope.mail.GmailMessage }
 @derive(std.Json)
+priv struct Labelled { message: scope.mail.GmailMessage, @std.Json(rename: "labelIds") labels: Vec<str> }
+@derive(std.Json)
 priv struct Position { @std.Json(rename: "historyId", omit_empty) place: str = "" }
 
 priv fn read(one: Reading) -> Found needs { scope.Outside, scope.Vault } {
+    if one.collecting is .Some(plan) {
+        return together(one, plan) catch { e => Found { outcome: if scope.gmail.is_shut(e) { "shut" } else if e.code is .Unknown { "forgotten" } else { "failed" } } }
+    }
     let (.Some(box), .Some(way)) = (one.box.clone(), one.way.clone()) else { return Found { outcome: "failed" } }
     try {
         let gmail = scope.gmail.opened(way)?
@@ -508,23 +534,38 @@ priv fn since(
 @derive(std.Json)
 priv struct Watch {
     @std.Json(rename: "topicName") topic: str,
-    @std.Json(rename: "labelIds") labels: Vec<str>,
-    @std.Json(rename: "labelFilterBehavior") how: str,
+    @std.Json(rename: "labelIds", omit_empty) labels: Vec<str> = [],
+    @std.Json(rename: "labelFilterBehavior", omit_empty) how: str = "",
 }
 @derive(std.Json)
 priv struct Watching { expiration: std.json.Value }
 
 /// Has Gmail tell of new mail by itself, which it does for a week. Where it does not, somebody goes on looking.
-priv fn watched(gmail: scope.gmail.Gmail, topic: str, until: str) -> str needs { scope.Outside } {
+priv fn watched(gmail: scope.gmail.Gmail, topic: str, until: str, all: bool = false) -> str needs { scope.Outside } {
     if topic.is_empty() || !until.is_empty() { return until.clone() }
-    let ask = Watch { topic: topic.clone(), labels: ["INBOX"], how: "INCLUDE" }
+    let ask = Watch { topic: topic.clone(), labels: if all { [] } else { ["INBOX"] }, how: if all { "" } else { "INCLUDE" } }
     let .Ok(said) = (try gmail.has_done<Watch, Watching>(.Post, "watch", ask)) else { return "" }
     scope.moment_of(scope.mail.came_at(scope.text_of(said.expiration)) ?? "") ?? ""
 }
 
 /// Who wrote what was found is known here, and then it goes out to be judged. When there is nothing to judge this is
 /// the end.
-priv fn sift(
+priv fn sift(one: Reading, found: Found) -> scope.Then<Sifting, scope.Nothing> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let .Some(plan) = one.collecting else { return sort_only(one, found)? }
+    let matched = if found.outcome == "read" && plan.reader.current()? { matches_for(plan.reader.member, found.customer)? } else { [] }
+    let short = Found { customer: CheckedMail { own: found.customer.own.clone() }, ..found.clone() }
+    // Failure of the read connection says nothing about the sorting connection.
+    // Retry from both positions, or fall back to sorting alone when reading ends.
+    let turn: scope.Then<Sifting, scope.Nothing> = if found.outcome == "read" { sort_only(one, short)? } else { .End(scope.Nothing {}) }
+    if turn is .Out(work) { return .Out(Sifting { matched, ..work.clone() }) }
+    if matched.is_empty() {
+        finished_reading(plan, short, [], .Some(CheckedMail {}))?
+        return .End(scope.Nothing {})
+    }
+    .Out(Sifting { reading: one.clone(), found: short, matched })
+}
+
+priv fn sort_only(
     one: Reading, found: Found
 ) -> scope.Then<Sifting, scope.Nothing> needs { scope.Records } fails { scope.Refusal } {
     let (.Some(box), .Some(way)) = (one.box.clone(), one.way.clone()) else { return .End(write_down(one, found, [])?) }
@@ -537,7 +578,7 @@ priv fn sift(
     let picks = [Pick { seen: .Some((pick.seen ?? nothing_seen()).clone()), ..pick.clone() } for pick in one.picks]
     let (mails, of) = (found.heads.mails.clone(), senders(box.member, found.heads.mails)?)
     let judging = Judging { bench, mails, senders: of, picks, unread: found.heads.unread }
-    .Out(Sifting { reading: one.clone(), found: Found { heads: Heads {}, ..found.clone() }, judging })
+    .Out(Sifting { reading: one.clone(), found: Found { heads: Heads {}, ..found.clone() }, judging: .Some(judging) })
 }
 
 priv fn nothing_seen() -> Seen {
@@ -548,11 +589,20 @@ priv fn nothing_seen() -> Seen {
 }
 
 /// After so many failures in a row it stops, and says so.
-priv const MOST_FAILURES: u64 = 12
+pub const MOST_FAILURES: u64 = 12
 priv const PATIENT: u64 = 6
 
 priv fn sifted(one: Sifting) -> Sifted needs { scope.Outside, scope.Vault } {
-    let judged = judged(one.judging) catch { e =>
+    let done = sorted_mail(one)
+    if one.reading.collecting is .Some(plan) {
+        done.kept = try bodies(plan.way, one.matched, plan.reader.since)
+    }
+    done
+}
+
+priv fn sorted_mail(one: Sifting) -> Sifted needs { scope.Outside, scope.Vault } {
+    let .Some(judging) = one.judging else { return Sifted { outcome: "read" } }
+    let judged = judged(judging) catch { e =>
         return Sifted { outcome: if scope.gmail.is_shut(e) { "shut" } else { "failed" } }
     }
     // One that the model never takes would keep all the others waiting, so after half an hour it stays in the inbox as
@@ -562,6 +612,10 @@ priv fn sifted(one: Sifting) -> Sifted needs { scope.Outside, scope.Vault } {
     Sifted { outcome: if passes { "read" } else { "failed" }, judged }
 }
 
-priv fn as_sifted(one: Sifting, said: Sifted) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+priv fn as_sifted(one: Sifting, said: Sifted) -> scope.Nothing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if one.reading.collecting is .Some(plan) {
+        finished_reading(plan, one.found, one.matched, said.kept)?
+    }
+    if one.judging.is_none() { return scope.Nothing {} }
     write_down(one.reading, Found { outcome: said.outcome.clone(), ..one.found.clone() }, said.judged.mails)?
 }
