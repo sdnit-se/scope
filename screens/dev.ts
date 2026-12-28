@@ -58,7 +58,7 @@ if (!still) {
   if (!(await makes())) process.exit(1)
   let waits: ReturnType<typeof setTimeout> | undefined, busy = Promise.resolve()
   watch(here, { recursive: true }, (_, name) => {
-    if (!name || /^(dist|page\/every|\.every)/.test(name) || !/\.(blood|ts|txt|html|svg)$/.test(name)) return
+    if (!name || /^(dist|page\/every)/.test(name) || !/\.(blood|ts|txt|html|svg)$/.test(name)) return
     clearTimeout(waits)
     waits = setTimeout(() => { busy = busy.then(async () => { if (await makes()) for (const tell of listeners) tell(/\.(blood|txt)$/.test(name) ? 'program' : 'page') }) }, 30)
   })
