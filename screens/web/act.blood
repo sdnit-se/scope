@@ -5,6 +5,7 @@ namespace web
 pub const TYPED: str = "\u{1}"
 /// And this is where it stands as it shows until the server has it, which for a link is not its id alone.
 pub const SHOWN: str = "\u{2}"
+pub const HASHED: str = "\u{3}"
 
 pub enum Step {
     /// A press for this draft, valid only while its preview is being fetched.
@@ -55,6 +56,8 @@ pub enum Step {
     Speak(str),
     /// 43 letters and digits that nobody can guess come where `TYPED` stands in this.
     Chance(Vec<Step>),
+    Code(Vec<Step>),
+    Digest { of: str, then: Vec<Step>, otherwise: Vec<Step> },
 }
 
 pub struct Act { pub steps: Vec<Step> = [] }
@@ -85,6 +88,8 @@ pub fn tells(said: str) -> Act { Act { steps: [.Tells(said.clone())] } }
 pub fn takes_back(call: str) -> Act { Act { steps: [.TakeBack(call.clone())] } }
 /// Does this with 43 letters and digits in the place of `TYPED`, which the browser throws and nobody can guess, such as for a key.
 pub fn chance(move act: Act) -> Act { Act { steps: [.Chance(act.steps)] } }
+pub fn code(move act: Act) -> Act { Act { steps: [.Code(act.steps)] } }
+pub fn digest(of: str, move act: Act, otherwise: Act = Act {}) -> Act { Act { steps: [.Digest { of: of.clone(), then: act.steps, otherwise: otherwise.steps.clone() }] } }
 pub fn Act.awaits_preview(a: Act) -> bool { a.steps.any({ step => step is .AwaitPreview(_) }) }
 pub fn nothing() -> Act { Act {} }
 pub fn Act.and(move a: Act, move b: Act) -> Act {
@@ -100,8 +105,12 @@ pub fn Act.with(a: Act, text: str) -> Act {
 }
 
 /// The same with a value of any sort in the place of `TYPED`, as JSON. A link is sent by its id and shown with its name, so the two may differ.
-pub fn Act.with_value(a: Act, put: str, shown: str) -> Act {
-    let hole = std.json.encode(TYPED)
+pub fn Act.with_value(a: Act, put: str, shown: str) -> Act { a.filled(TYPED, put, shown) }
+
+fn Act.with_digest(a: Act, hash: str) -> Act { a.filled(HASHED, std.json.encode(hash), std.json.encode(hash)) }
+
+fn Act.filled(a: Act, gap: str, put: str, shown: str) -> Act {
+    let hole = std.json.encode(gap)
     let text = std.json.decode<str>(put) ?? put
     let steps: Vec<Step> = []
     for one in a.steps {
@@ -111,10 +120,11 @@ pub fn Act.with_value(a: Act, put: str, shown: str) -> Act {
             .Tell { slot, what } => .Tell { slot, what: what.replace(hole, put) },
             .Own { slot, value } => .Own { slot, value: value.replace(hole, put) },
             .Write { kind, id, field, value, shown: seen, from, says } => .Write { kind: kind.clone(), id: id.clone(), field: field.clone(), value: value.replace(hole, put), shown: seen.replace(hole, shown), from: from.clone(), says: says.clone() },
-            .Make { kind, id, field, from, to, name } => .Make { kind: kind.clone(), id: id.clone(), field: field.clone(), from: from.clone(), to: to.clone(), name: name.replace(TYPED, text) },
-            .Open { what, text: first } => .Open { what: what.clone(), text: first.replace(TYPED, text) },
-            .Go(to) => .Go(to.replace(encoded(TYPED), encoded(text))),
-            .Encloses { slot, picked, on } => .Encloses { slot, picked: picked.replace(TYPED, text), on },
+            .Make { kind, id, field, from, to, name } => .Make { kind: kind.clone(), id: id.clone(), field: field.clone(), from: from.clone(), to: to.clone(), name: name.replace(gap, text) },
+            .Open { what, text: first } => .Open { what: what.clone(), text: first.replace(gap, text) },
+            .Go(to) => .Go(to.replace(encoded(gap), encoded(text))),
+            .Encloses { slot, picked, on } => .Encloses { slot, picked: picked.replace(gap, text), on },
+            .Digest { of, then, otherwise } => .Digest { of: of.replace(gap, text), then: Act { steps: then.clone() }.filled(gap, put, shown).steps, otherwise: otherwise.clone() },
             other => other.clone(),
         })
     }

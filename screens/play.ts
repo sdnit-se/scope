@@ -181,21 +181,21 @@ const people_lists = async () => {
   const page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   await tells(page, 'a list of people', async () => {
-    await page.goto(`${at}/lists/${list}`); await page.getByText('1 person', { exact: true }).waitFor()
+    await page.goto(`${at}/lists/${list}`); await page.getByRole('group', { name: /^Newsletter: \d+ of 1$/ }).waitFor()
     await page.getByRole('button', { name: 'Add from another list' }).click(); await page.getByRole('combobox').fill(`Other ${mark}`); await page.getByRole('option', { name: `Other ${mark}` }).click()
-    await page.getByText('3 people', { exact: true }).waitFor(); good++
-    await page.getByRole('button', { name: `Remove Some0 ${mark}` }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
+    await page.getByRole('group', { name: /^Newsletter: \d+ of 3$/ }).waitFor(); good++
+    await page.getByRole('button', { name: `Remove Some0 ${mark}` }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor(); good++
     await reads(page, 'a list of people')
     // From a view, and by hand again, with those who were picked still there.
     await does('change', { changes: [{ kind: 'view', id: view, make: true, set: { name: `View ${mark}`, looks: 'table', ask: { kind: 'person', where: { field: 'family', is: mark } } } }] })
-    await page.reload(); await page.getByText('2 people', { exact: true }).waitFor()
-    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people', { exact: true }).waitFor()
+    await page.reload(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor()
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 3$/ }).waitFor()
     is('nobody is taken off by hand from a list that follows a view', !(await page.getByRole('button', { name: /^Remove Some/ }).count()))
-    await page.getByRole('button', { name: `From View ${mark}` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
+    await page.getByRole('button', { name: `From View ${mark}` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor(); good++
     // Somebody throws the view away that it goes by, and it is given other people here.
-    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 3$/ }).waitFor()
     await does('change', { changes: [{ kind: 'view', id: view, trash: true }] }); await page.reload()
-    await page.getByRole('button', { name: 'A view closed to you' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
+    await page.getByRole('button', { name: 'A view closed to you' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByRole('group', { name: /^Newsletter: \d+ of 2$/ }).waitFor(); good++
   })
   await tells(page, 'what somebody has said', async () => {
     await page.goto(`${at}/people/${person.id}?full=yes`); const said = page.getByRole('region', { name: 'Mailings to them' }); await said.waitFor()
@@ -261,8 +261,8 @@ const mailings = async () => {
     await reads(page, 'the list of mailings')
     await page.getByRole('link', { name, exact: true }).click(); await page.getByRole('radio', { name: /Newsletter/ }).waitFor()
     is('a mail says how many each kind of mailing reaches', (await page.getByRole('radio').count()) === 2 && (await page.getByRole('radio', { checked: true }).innerText()).includes('Newsletter'))
-    await page.getByRole('button', { name: /No consent/ }).click()
-    is('and names those who are left out', (await page.locator('aside a[href^="/people/"]').count()) === 1)
+    await page.getByRole('button', { name: /get it, \d+ do not$/ }).click(); await page.getByRole('button', { name: /No consent/ }).click()
+    is('and names those who are left out', (await page.getByRole('group', { name: 'Left out' }).locator('a[href^="/people/"]').count()) === 1)
     await page.setViewportSize({ width: 320, height: 256 })
     const recipient = page.getByRole('button', { name: audience, exact: true })
     await recipient.waitFor()
@@ -1713,7 +1713,10 @@ const board = async () => {
       const { duration, visible } = await seen.jsonValue()
       is('Won stays for a fifth of a second unless less motion is wanted', visible === !less && duration === (less ? 0 : 200))
       await won.waitFor({ state: 'hidden' })
-      await page.getByText('1 card moved to Won.', { exact: true }).waitFor(); await card.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).last().click(); await card.waitFor()
+      const notice = page.locator('.notice').filter({ hasText: '1 card moved to Won.' })
+      await notice.waitFor(); await card.waitFor({ state: 'detached' })
+      is('the way back leaves Won in sight', there.y + there.height <= (await notice.boundingBox())!.y)
+      await notice.getByRole('button', { name: 'Undo' }).click(); await card.waitFor()
       is('and what was won too soon is taken back', (await count(0)) === before[0])
     }
   })
@@ -1811,7 +1814,7 @@ const apple = async () => {
       await enough('in a list')
       // Firefox has no finger here, and is on no iPhone.
       if (engine !== 'firefox') is(`and marks no words of a row that is held, on ${device}`, await page.locator('[role=row] a').first().evaluate((one) => (getComputedStyle(one) as any).webkitUserSelect === 'none'))
-      if (width < 500) is(`an owner stands whole at the end of a row, on ${device}`, await page.locator('[role=row][tabindex] [data-is~=corner] .ours').first().evaluate((one) => { const cell = one.closest('[data-is~=corner]')!.getBoundingClientRect(), face = one.getBoundingClientRect(); return Math.abs(cell.right - face.right) <= 1 && face.top >= cell.top && face.bottom <= cell.bottom }))
+      if (width < 500) is(`what stands at the end of a row is whole and at its end, on ${device}`, await page.locator('[role=row][tabindex] [data-is~=corner]').evaluateAll((all) => { const full = all.filter((one) => one.textContent!.trim()); return full.length > 3 && full.every((one) => { const cell = one.getBoundingClientRect(), words = document.createRange(); words.selectNodeContents(one); const its = words.getBoundingClientRect(); return Math.abs(cell.right - its.right) <= 4.5 && its.bottom <= cell.bottom + 1 }) }))
       await press(page.locator('[role=row] a').nth(2)); const note = page.getByRole('textbox', { name: 'Write a note' }), save = page.getByRole('button', { name: 'Save', exact: true }), line = `Trial of ${device} ${Date.now() % 100_000}`
       await enough('at a customer'); await press(note); await keyboard(336); await page.keyboard.type(line); await save.waitFor()
       is(`what is written on ${device} stands above the keyboard`, await above(note.getByText(line), 336)); is(`and so does Save, on ${device}`, await above(save, 336))
@@ -2503,19 +2506,19 @@ const settings = async () => {
     await seller.getByRole('button', { name: 'Undo' }).click(); await seller.getByText('Undone.').waitFor(); await seller.reload(); await title.getByText(text).waitFor()
     is('a seller takes back what they have said of themselves', true)
     await reads(seller, 'one\'s own profile')
-    await seller.getByRole('link', { name: 'Look and language' }).click(); await seller.getByRole('radio', { name: 'Dark' }).click()
+    await seller.getByRole('link', { name: 'Look and language' }).click(); const look = seller.getByRole('group', { name: 'Light or dark' }); await look.getByRole('button').click(); await seller.getByRole('menuitemradio', { name: 'Dark' }).click(); await look.getByText('Dark', { exact: true }).waitFor()
     await seller.setViewportSize({ width: 640, height: 512 })
     await painted(seller)
-    is('language and appearance fit beside the settings menu at double size', await seller.getByRole('radio').evaluateAll(all => all.length > 0 && all.every(el => {
+    is('language and appearance fit beside the settings menu at double size', await seller.locator('main [role=group] button').evaluateAll(all => all.length > 0 && all.every(el => {
       const box = el.getBoundingClientRect()
       return box.left >= 0 && box.right <= innerWidth && box.width >= 24
     })))
     await seller.setViewportSize({ width: 950, height: 900 })
     const ground = () => seller.evaluate(() => getComputedStyle(document.querySelector('main')!).backgroundColor)
     is('dark is dark at once', (await ground()) === 'rgb(13, 17, 23)')
-    await seller.reload(); await seller.getByRole('radio', { name: 'Dark' }).waitFor()
+    await seller.reload(); await look.getByText('Dark', { exact: true }).waitFor()
     is('and is so when the page comes back', (await ground()) === 'rgb(13, 17, 23)')
-    await seller.keyboard.press('Tab'); await seller.getByRole('radio', { name: 'Dark' }).focus(); await seller.keyboard.press('ArrowRight')
+    await seller.setViewportSize({ width: 1100, height: 900 }); await seller.getByRole('radio', { name: 'Dark' }).waitFor(); await seller.keyboard.press('Tab'); await seller.getByRole('radio', { name: 'Dark' }).focus(); await seller.keyboard.press('ArrowRight')
     is('the arrows go through what one of a few can be', (await ground()) === 'rgb(255, 255, 255)' && (await seller.evaluate(() => document.activeElement!.textContent)) === 'As the computer')
   })
   await tells(admin, 'the company\'s settings', async () => {
@@ -2523,13 +2526,13 @@ const settings = async () => {
     await admin.waitForURL(/at=country/); await admin.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Country')
     is('what is looked for has the keyboard where it is set', true)
     await reads(admin, 'the settings of the company')
-    await admin.getByRole('link', { name: 'Connections' }).click(); await admin.getByRole('group', { name: 'Mail server' }).waitFor()
-    is('no secret is shown', !(await admin.innerText('main')).includes('"') && (await admin.getByRole('group', { name: 'Mail server' }).innerText()).includes('Filled in'))
+    await admin.getByRole('link', { name: 'Connections' }).click(); const server = admin.getByRole('region', { name: 'Outgoing mail' }); await server.getByRole('button', { name: 'Outgoing mail' }).click(); await server.getByRole('group').first().waitFor()
+    is('no secret is shown', !(await admin.innerText('main')).includes('"') && (await server.innerText()).includes('Filled in'))
     await reads(admin, 'the connections')
   })
   await tells(admin, 'colleagues and roles', async () => {
     await admin.goto(`${at}/colleagues`); await admin.getByText('Kerstin Kollega').click()
-    await admin.getByText(/transfer all work, including \d+ customers/).waitFor()
+    await admin.locator('aside').getByText(/^\d+ customers?$/).waitFor(); await admin.getByText('Sign out and transfer everything').waitFor()
     await reads(admin, 'a colleague')
     const reader = admin.getByRole('switch', { name: 'Read confidential notes about candidates' }), was = await reader.getAttribute('aria-checked')
     await reader.click(); await admin.getByText(was === 'true' ? 'The role is removed.' : 'The role is given.').waitFor()
@@ -2571,6 +2574,10 @@ const settings = async () => {
     const beside = admin.locator('aside'), name = `Website ${Date.now() % 100_000}`
     await admin.goto(`${at}/keys/new`); await admin.getByRole('textbox', { name: 'Key name' }).fill(name); await beside.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('radio', { name: '30 days' }).click()
     await reads(admin, 'a new key')
+    await admin.evaluate(() => Object.defineProperty(crypto, 'subtle', { configurable: true, value: undefined }))
+    await admin.getByRole('button', { name: 'Create key' }).click(); await admin.getByText('This cannot be made in this browser.').first().waitFor()
+    is('a browser without a library for it says so, and shows no key', !(await admin.getByText(/^scope_\w{43}$/).count()))
+    await admin.evaluate(() => { delete (crypto as { subtle?: unknown }).subtle })
     await admin.getByRole('button', { name: 'Create key' }).click()
     const key = (await beside.getByText(/^scope_\w{43}$/).textContent())!
     const opens_it = async () => { const said = await fetch(`${process.env.SCOPE_SERVER}/do`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) }); return said.ok ? JSON.stringify((await said.json()).answers[0]) : `${said.status}` }
@@ -2588,11 +2595,11 @@ const settings = async () => {
     await admin.goto(`${at}/mailboxes/new`); await admin.getByRole('textbox', { name: 'Mailbox address' }).fill(`post.${Date.now()}@scope.example.test`); await admin.getByRole('button', { name: 'Create mailbox' }).click()
     await admin.getByText('The mailbox is there now.').waitFor(); await admin.getByRole('gridcell', { name: /^post\./ }).first().click(); await beside.getByText(/^ch_\w{12}@/).waitFor()
     await reads(admin, 'a shared mailbox')
-    await admin.goto(`${at}/settings/health`); await admin.getByText('Data size').waitFor()
+    await admin.goto(`${at}/settings/health`); await admin.getByRole('button', { name: 'Storage' }).click(); await admin.getByText('Data size').waitFor()
     await reads(admin, 'how Scope stands')
     await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send report' }).click(); await seller.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor()
-    await admin.getByText('The list is empty').first().waitFor(); const many = await admin.getByRole('button', { name: 'I have looked' }).count()
-    await admin.getByRole('button', { name: 'I have looked' }).first().click(); await admin.waitForFunction((many) => [...document.querySelectorAll('button')].filter((one) => one.textContent === 'I have looked').length === many - 1, many)
+    await admin.getByRole('button', { name: 'Problem reports' }).click(); await admin.getByText('The list is empty').first().waitFor(); const many = await admin.getByRole('button', { name: 'I have looked' }).count()
+    await admin.getByRole('button', { name: 'I have looked' }).first().click(); await admin.waitForFunction((many) => document.querySelectorAll('button[aria-label="I have looked"]').length === many - 1, many)
     is('what a colleague says is wrong is there at once, and goes when somebody has looked', true)
   })
   await Promise.all([close(seller.context()), close(admin.context())])
@@ -2642,7 +2649,7 @@ const door = async () => {
     await page.keyboard.type(await shows(secret)); await page.waitForURL(/customers/); await page.goto(`${at}/settings/signing-in`); await page.getByRole('button', { name: 'Remove authenticator' }).waitFor()
     is('the sixth digit leads in, to where they were on their way', true)
     await page.getByText('This browser').waitFor()
-    await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, 1)); await page.getByRole('button', { name: 'Remove authenticator' }).click(); await page.getByRole('button', { name: 'Connect an app' }).waitFor()
+    await page.getByRole('button', { name: 'Remove authenticator' }).click(); await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, 1)); await page.getByRole('button', { name: 'Remove authenticator' }).last().click(); await page.getByRole('button', { name: 'Connect an app' }).waitFor()
   })
 }
 

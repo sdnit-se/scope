@@ -26,7 +26,7 @@ export default {
     try { return await met(request, env, ctx) } catch (e) {
       console.error(JSON.stringify({ msg: "the door broke", path: new URL(request.url).pathname, why: e.stack }))
       // Whoever has the word for a trial builds it.
-      return no(500, "broken", `Something went wrong on the server. It has been logged.${env.GATE && request.headers.get("x-gate") === env.GATE ? ` ${e.stack}` : ""}`)
+      return no(500, "broken", `Something went wrong on the server. It has been logged.${env.GATE && same(request.headers.get("x-gate"), env.GATE) ? ` ${e.stack}` : ""}`)
     }
   },
 }
@@ -48,7 +48,7 @@ const met = async (request, env, ctx) => {
   if (url.pathname === "/next") return new Response(null, { status: 302, headers: { location: `/next/${url.search}`, "cache-control": "no-store" } })
   if (url.pathname === "/in") return comes_in(url, env, ctx)
   // A phone asks for the name and the sign on its home screen without saying who it is, and where the world is open, so do Amazon and a website, each with a word of its own.
-  if (env.GATE && !opened(request, env) && !(env.SCOPE_OUTSIDE !== "nowhere" && /^\/(webhooks|marketing)\//.test(url.pathname)) && !/^\/(manifest\.json|images\/scope\/[\w-]+\.(png|svg))$/.test(url.pathname)) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
+  if (env.GATE && !opened(request, env) && !(env.SCOPE_OUTSIDE !== "nowhere" && /^\/(webhooks|marketing)\//.test(url.pathname)) && !/^\/(manifest\.json|images\/scope\/[\w-]+\.(png|svg))$/.test(url.pathname)) return same(url.pathname, `/gate/${env.GATE}`) ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
   if (/^\/hands(\/|$)/.test(url.pathname)) return by_hand(url, request, env, ctx)
   // Nobody meets a company that is on its way here, or back in time.
   if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, blood: env.BLOOD, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : waits(request)
@@ -135,16 +135,18 @@ const cookie = (env, name, value, seconds) => `${env.SCOPE_ADDRESS?.startsWith("
 const goes_to_the_page = (...cookies) => new Response(null, { status: 303, headers: [["location", "/"], ["cache-control", "no-store"], ["referrer-policy", "no-referrer"], ...cookies.map((one) => ["set-cookie", one])] })
 
 // A trial has a word before it. Whoever comes by the address with the word in it has it as a cookie from then on.
-const opened = (request, env) => new RegExp(`(^|; )(__Host-)?gate=${env.GATE}(;|$)`).test(request.headers.get("cookie") ?? "") || request.headers.get("x-gate") === env.GATE
+const opened = (request, env) => [request.headers.get("x-gate"), ...[...(request.headers.get("cookie") ?? "").matchAll(/(?:^|; )(?:__Host-)?gate=([^;]*)/g)].map(([, word]) => word)].some((word) => same(word, env.GATE))
 const let_in = (env) => goes_to_the_page(cookie(env, "gate", env.GATE, YEAR))
+
+const same = (given, ours) => {
+  // One letter may be several bytes, and then the two are not of one length.
+  const [one, other] = [given ?? "", ours].map((text) => Buffer.from(text))
+  return one.length === other.length && timingSafeEqual(one, other)
+}
 
 /** What only somebody can know who has the word that Scope was put here with. The word itself never travels. */
 const signs = (env, what, given) => {
-  if (!given) return false
-  const word = createHmac("sha256", env.SCOPE_SECRET).update(`scope: ${what}`).digest("hex")
-  // One letter may be several bytes, and then the two are not of one length.
-  const [one, other] = [given ?? "", word].map((text) => Buffer.from(text))
-  return one.length === other.length && timingSafeEqual(one, other)
+  return !!given && same(given, createHmac("sha256", env.SCOPE_SECRET).update(`scope: ${what}`).digest("hex"))
 }
 
 /**
