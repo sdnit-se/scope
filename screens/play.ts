@@ -666,7 +666,7 @@ const record = async () => {
     const today = await page.evaluate(() => document.activeElement?.textContent)
     is(`an arrow goes from there to the day itself (${today})`, today === `${new Date(Date.now()).toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm', day: 'numeric' })}`)
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Enter')
-    is('a day that is picked closes it, and the keyboard is back where it was', !(await page.$('[popover=auto]')) && /^When/.test((await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent)) ?? ''))
+    is('a day that is picked closes it, and the keyboard is back where it was', !(await page.$('[popover=auto]')) && await page.evaluate(() => !!document.activeElement?.closest('[role=group][aria-label=When]')))
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     is('a note stands there at once, and the field is empty', (await page.innerText('aside')).includes(`${line.slice(0, -3)}日本`) && (await wrote(text)) === '')
     await page.waitForSelector('text=Note saved.')
