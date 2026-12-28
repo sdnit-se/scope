@@ -34,6 +34,8 @@ fn Inbox.asks(mut i: Inbox, of: scope.Id, labels: Vec<scope.sorting.Label>, mut 
         if i.looks[n].now.is_none() { once(mut d, mut i.looks[n], "sort.preview", scope.sorting.Preview { ids: ids.slice(n * FEW, std.num.min((n + 1) * FEW, ids.len())), own: there.own.clone(), labels: i.by.clone(), connection: .Some(of) }) }
     }
     d.find(mut i.put, scope.Find { kind: "sorted", fields: .Some(["message", "names", "state", "held"]), order: .Some(["-made_at"]), limit: .Some(500), fits: .Some(scope.Where { field: .Some("message"), equals: json_list(ids) }) })
+    // What has just come of it may be the end of what is on its way.
+    i.hears(mut d)
     // Rules and what is on are decided here at once. Only what somebody has written of a label in their own words is asked about, once.
     let words = std.json.encode([one.asks.clone() for one in labels if one.on])
     if i.asked == words { return }
@@ -172,6 +174,7 @@ fn mail_there(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: s
             v.el("span", part.QUIET_LINES, []) { v => if web.moment(mail.at) is .Some(when) { v.say(t"$who, $when") } else { v.text(who) } }
             v.el("span", part.QUIET_LINES, [.Role("status")]) { v =>
                 if i.goes(mail.id) { v.say(t"On its way"); return }
+                let before = ""
                 if last is .Some(it) {
                     let names = std.text.join([v.tongue.word(name) for name in it.names.clone() ?? []], ", ")
                     match web.or_empty(it.state) {
@@ -181,9 +184,9 @@ fn mail_there(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: s
                         "unsure" => { v.say(t"Nobody knows whether the change of $names came through. Look in Gmail first."); return },
                         _ => (),
                     }
-                    if it.held == .Some("changed") { v.text(v.tongue.says(t"Something had changed since it was shown, so nothing was done with it.")); v.text(" ") }
-                } else if i.nothing.contains(mail.id) { v.text(v.tongue.says(t"Nothing was done with it. It may have left the inbox.")); v.text(" ") }
-                v.text(verdict_said(v, labels, said))
+                    if it.held == .Some("changed") { before = "${v.tongue.says(t"Something had changed since it was shown, so nothing was done with it.")} " }
+                } else if i.nothing.contains(mail.id) { before = "${v.tongue.says(t"Nothing was done with it. It may have left the inbox.")} " }
+                v.text("$before${verdict_said(v, labels, said)}")
             }
         }
         if last is .Some(it) && it.state == .Some("unsure") && !i.goes(mail.id) { part.button(mut v, t"What sorting has done", web.go("/settings/sorted")) }

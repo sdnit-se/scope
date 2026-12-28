@@ -23,6 +23,8 @@ test "mail that is there already is shown with where it would go, and is sorted 
     assert p.address() == "/settings/inbox" && p.shows("Halden, pay@halden.example") && p.shows("Halden, still in the inbox. It is about money.") && p.shows("Nobody can tell where it belongs.")
     // Only the inbox is asked for, and what has left it since is not offered.
     assert p.sent.any({ one => one.contains("sort.list") && one.contains("\"inbox\":true") && one.contains(WAY) }) && !p.shows("Invoice gone") && asked_for(p, "sort.mail") == 0
+    // By the clock of Scope, which each answer tells.
+    p.happens(web.Happened { what: "came", text: "nobody", status: 200, clock: 1_000, took: 20 }, "{}")
     p.press("Sort these 1")
     let said = last_of(p)
     assert said.contains("\"shown\":{\"labels\":[\"own\"],\"leaves\":false}") && said.contains("\"by\":[{\"key\":\"own\"") && said.contains("\"connection\":\"$WAY\"") && !said.contains("Invoice 7")
@@ -42,6 +44,7 @@ test "each state of a mail is said as it is, and what was taken back can be sort
         assert p.shows(says) && !p.shows("Is in Halden") && !p.shows("Another label")
     }
     is_now(mut p, "undone")
+    std.test.assert_msg(p.shows("Halden, out of the inbox") && p.shows("Sort these 1"), p.reads())
     assert p.shows("Halden, out of the inbox") && p.shows("Sort these 1") && !p.shows("On its way")
     // The server had it otherwise by then, and did nothing.
     p.press("Sort it")
@@ -62,7 +65,7 @@ test "a refusal says why and gives the mail back, and what nobody tells the end 
     assert p.shows("On its way")
     p.waits(61_000)
     p.settles()
-    assert p.shows("Nothing was done with it. It may have left the inbox.") && p.shows("Sort these 1")
+    std.test.assert_msg(p.shows("Nothing was done with it. It may have left the inbox.") && p.shows("Sort these 1"), p.reads())
 }
 
 test "a rule for a sender says whom it is for and what comes of it, and is written once" {
