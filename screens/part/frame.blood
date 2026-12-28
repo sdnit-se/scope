@@ -24,6 +24,7 @@ pub const STRONG: web.Look = web.look("strong", [.Weight(.Strong), .Shrink])
 pub const QUIET: web.Look = web.look("quiet", [.Ink(.Soft), .Type(.Small), .Keep])
 /// The same where it can take more than one line.
 pub const QUIET_LINES: web.Look = web.look("quiet-lines", [.Ink(.Soft), .Type(.Small)])
+pub const LINES_CLOSE: web.Look = web.look("lines-close", [.Stack(.S3), .Keep])
 pub const PROSE: web.Look = web.look("prose", [.Lines, .Shrink])
 
 /// A list and what is open, beside each other. On a phone what is open covers the list. Its keys are heard from a row, from what is open and when nothing has the keyboard.
@@ -136,6 +137,7 @@ pub fn site(a: web.Around, mut v: web.View) {
         }
         v.el("main", MAIN, [.IsIf("report", a.page == "figures")]) { v =>
             notices(mut v, a.notices)
+            paused(mut v)
             // Another page is another thing, with a place of its own that it was scrolled to.
             v.el("div", PAGE, [.IsIf("report", a.page == "figures"), .Key(a.page.clone()), .Attr("data-page", a.page.clone())]) { v => if v.bars(if a.page == "*" { first_of(a) } else { kind_at(a.page) }) { shut(mut v, first_of(a)) } else { v.here() } }
         }
@@ -166,6 +168,35 @@ fn finder(mut v: web.View) {
         sign(mut v, .Find, place: true)
         v.el("span", web.PLAIN, []) { v => v.say(t"Search") }
         v.el("kbd", FINDER_KEY, []) { v => v.text("Ctrl K") }
+    }
+}
+@derive(std.Json)
+struct Pauses { rows: Vec<Paused> = [] }
+@derive(std.Json)
+struct Paused { id: scope.Id, starts_at: Option<str>, ends_at: Option<str>, link: Option<str> }
+const PAUSED: web.Look = web.look("paused", [.Over(.Top), .Above, .Row(.S4), .Along(.Middle), .Pad(.S2, .S5), .Back(.Message), .Ink(.MessageInk)])
+/// A pause that is planned, or goes on, until somebody has closed it. One that is changed is shown again.
+fn paused(mut v: web.View) {
+    if v.kind("pause").is_none() { return }
+    // Asked by the day, so that the question stays the same.
+    let today = iso(v.tongue.today())
+    let .Some(all) = v.looks<scope.Find, Pauses>("find", scope.Find { kind: "pause", fields: .Some(["starts_at", "ends_at", "link"]), order: .Some(["starts_at"]), limit: .Some(3), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: today }) }) }).1 else { return }
+    for one in all.rows {
+        let (.Some(from), .Some(to)) = (web.moment(web.or_empty(one.starts_at)), web.moment(web.or_empty(one.ends_at))) else { continue }
+        let (seen, this): (web.Own<Vec<str>>, str) = (v.kept("pause", []), "${one.id} ${from.ms} ${to.ms}")
+        if to.ms <= v.tongue.now || seen.now.contains(this) { continue }
+        // All that were closed, or two that are planned would bring each other back. Older ones are over.
+        let closed = [it.clone() for it in seen.now]
+        closed.push(this.clone())
+        if closed.len() > 20 { let _ = closed.try_remove(0) }
+        v.el("div", PAUSED, [.Role("status"), .Key(this.clone())]) { v =>
+            sign(mut v, .Time, same: true)
+            v.say(t"Scope pauses $from to $to")
+            let link = web.or_empty(one.link)
+            if !link.is_empty() { v.el("a", NOTICE_ACT, [.To(link), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Read more") } }
+            v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(seen.set(closed))]) { v => v.say(t"Close") }
+        }
+        return
     }
 }
 /// `beaten` is when something that is kept is what one is at. Then that has the ground, and the place only its colour.
