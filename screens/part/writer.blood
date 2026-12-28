@@ -132,8 +132,9 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
         ]) { v => blocks(mut v, w.lines, 0, w.lines.len(), 0, Hand { own: .Some(web.Own { now: true, slot: h.slot }), marked: w.marked_whole(), open: w.open.clone() }) }
         if prose.is_empty(w.lines) { v.el("div", ASKS, [.Aria("hidden", "true"), .IsIf("rests", rests)]) { v => v.say(label) } }
         if n > 0 || waits__ { finds_here(mut v, found, now, waits__, h.tell(prose.Did.NotNow)) }
-        if rests || foot is .Reads(_) { return }
-        over_words(mut v, h, w, name, lines)
+        if rests { return }
+        over_words(mut v, h, w, name, lines, if on is .Some(id) { "$id" } else { v.path.split("?")[0].clone() })
+        if foot is .Reads(_) { return }
         v.el("div", UNDER_TEXT, []) { v =>
             puts_in(mut v, h, w, name, puts, takes)
             if says is .Some(words) { v.el("span", SAYS, [.Role("status")]) { v => v.say(words) } }
@@ -154,7 +155,7 @@ fn turns(h: web.Own<bool>, into: str) -> web.Act { h.tell(prose.Did.Turn(into.cl
 /// as well, or signs that one types: `# `, `- `, `1. `, `[] `, `> `, and `**bold**`.
 const OVER_WORDS: web.Look = web.look("writer-over", [.AsPage, .Back(.Near), .Ink(.Ink), .Round(.Large), .Float, .Pad(.S1, .S2)])
 const OVER_ROW: web.Look = web.look("writer-over-row", [.Row(.None), .Scrolls])
-fn over_words(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, lines: Vec<Item>) {
+fn over_words(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, lines: Vec<Item>, about: str) {
     let (now, sort, back) = (w.marks(), w.sort(), web.focus(name))
     let more: Vec<Item> = [one.1.clone() for one in [
         ("underline", letter_item(h, back, now, "underline", t"Underline", "Ctrl U")), ("strike", letter_item(h, back, now, "strike", t"Strikethrough", "")), ("code", letter_item(h, back, now, "code", t"Code", "Ctrl E")),
@@ -164,7 +165,7 @@ fn over_words(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, li
     v.el("div", OVER_WORDS, [.Attr("popover", "manual"), .Attr("data-bar", ""), .Role("toolbar"), .Label(t"Formatting")]) { v => v.el("div", OVER_ROW, []) { v =>
         tool(mut v, t"Bold", marks(h, "bold").and(back.clone()), .Bold, now.contains("bold"))
         tool(mut v, t"Italic", marks(h, "italic").and(back.clone()), .Italic, now.contains("italic"))
-        if w.may("link") { link(mut v, h, w, name, now.any({ one => prose.mark_is(one, "link") })) }
+        if w.may("link") { link(mut v, h, w, name, now.any({ one => prose.mark_is(one, "link") }), about) }
         if lines.len() > 2 { menu(mut v, "lines $name", t"Text style", [one.clone() for one in lines if !one.apart], .Heading) }
         if w.may("bulletList") { tool(mut v, t"Bulleted list", turns(h, "bulletList").and(back.clone()), .List, sort == "bulletList") }
         if !more.is_empty() { menu(mut v, "letters $name", t"More formatting", more) }
@@ -203,15 +204,15 @@ fn line_item(h: web.Own<bool>, back: web.Act, sort: str, into: str, words: web.W
 fn letter_item(h: web.Own<bool>, back: web.Act, now: Vec<str>, name: str, words: web.Words, key: str) -> Item { Item { words: words.clone(), act: marks(h, name).and(back.clone()), key: key.clone(), on: now.contains(name), marks: .Any } }
 
 /// Where the marked letters lead, or an address that comes in where the caret is.
-fn link(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, on: bool) {
+fn link(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, on: bool, about: str) {
     v.el("div", AROUND, []) { v =>
         let what = "link $name"
         let open = v.open == what
         let now = if w.link() is .Some(it) { it.2.clone() } else { "" }
         button(mut v, t"Link", if open { web.shuts() } else { web.opens(what) }, kind: .Bare, sign: .Link, alone: true, on: on, opens: .Some(open))
         if open { popup(mut v, t"Link", "dialog", web.shuts()) { v => v.el("div", FINDER, []) { v =>
-            // What was begun stands there again on the same page, for the same link or for a new one.
-            let typed = begun(mut v, "$what ${v.path} $now".trim().clone(), now.clone())
+            // What was begun stands there again in the same text, for the same link or for a new one, also when the window has become another.
+            let typed = begun(mut v, "$what $about $now".trim().clone(), now.clone())
             let leads = prose.led_to(typed.text)
             let done = web.shuts().and(h.tell(prose.Did.Link(typed.text.clone()))).and(typed.clears()).and(web.focus(name))
             v.el("label", FIELD, [.IsIf("wrong", leads.is_empty() && typed.text.trim().len() > 12)]) { v =>
