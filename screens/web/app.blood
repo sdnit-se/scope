@@ -495,10 +495,11 @@ priv fn App.knows(mut a: App) {
 }
 @derive(std.Json)
 struct Liked { rows: Vec<Record> = [] }
+priv fn liked_in(r: Record, name: str) -> str { (try std.json.decode<str>(r.field(name))).ok() ?? "" }
 /// How whoever sits here wants dates, numbers and the like. It is asked for once the server has said that a colleague has such, and what this browser has of it is good until then.
 priv fn App.likes(mut a: App) {
     let .Some(me) = a.d.member else { return }
-    let fields: Vec<str> = if kind_of(a.v.kinds, "member") is .Some(k) { [f.name.clone() for f in k.fields if LIKES.contains(f.name)] } else { [] }
+    let fields: Vec<str> = if kind_of(a.v.kinds, "member") is .Some(k) { [f.name.clone() for f in k.fields if LIKES.any({ one => one == f.name })] } else { [] }
     if fields.is_empty() { return }
     let ask = step("find", scope.Find { kind: "member", fields: .Some(fields), limit: .Some(1), fits: .Some(is("id", me)) })
     uses(mut a.d.known, ask, a.d.turn)
@@ -507,8 +508,7 @@ priv fn App.likes(mut a: App) {
     a.likes_of = version
     let .Some(all) = looked<Liked>(mut a.d.known, ask, a.d.turn).1 else { return }
     if all.rows.is_empty() { return }
-    let said = { name: str => (try std.json.decode<str>(all.rows[0].field(name))).ok() ?? "" }
-    let likes = Likes { dates: said("dates"), times: said("times"), numbers: said("numbers"), week: said("week"), size: said("size"), opens: said("opens") }
+    let likes = Likes { dates: liked_in(all.rows[0], "dates"), times: liked_in(all.rows[0], "times"), numbers: liked_in(all.rows[0], "numbers"), week: liked_in(all.rows[0], "week"), size: liked_in(all.rows[0], "size"), opens: liked_in(all.rows[0], "opens") }
     if likes == a.v.tongue.likes { return }
     a.v.tongue.likes = likes.clone()
     a.v.fits()
