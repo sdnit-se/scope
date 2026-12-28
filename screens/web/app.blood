@@ -88,6 +88,7 @@ pub struct Happened {
 /// What it says once, when it begins.
 @derive(std.Json)
 pub struct Begins {
+    pub hidden: bool = false,
     pub address: str = "/", pub mount: str = "", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub zone: str = "", pub touch: bool = false, pub pdf: bool = false, pub wide: u64 = 1_440,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
     /// The ids this tab was waiting for when it was reloaded.
@@ -195,6 +196,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
         } else { a.opens(site, b.address, "{}") }
     } else { a.opens(site, b.address, "{}") }
     a.d.mount = b.mount.clone()
+    a.d.hidden = b.hidden
     a.d.ahead = b.ahead
     a.address = b.address.clone()
     if !b.first.is_empty() { a.d.before(b.first, body) }
@@ -310,7 +312,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
         "hidden" => a.d.hidden = true,
         "gone" => a.v.pressed_for = "",
-        "seen" => { a.d.hidden = false; a.d.again = a.d.now },
+        "seen" => { if a.d.hidden { a.d.checking_changes = true }; a.d.hidden = false; a.d.again = a.d.now },
         "has" => { if !a.v.has(w.text) { a.v.programs.push(w.text.clone()) } },
         "newer" => a.d.newer = true,
         "chance" => { if !a.chances.is_empty() { let act = a.chances[0].with(w.text); let _ = a.chances.try_remove(0); a.steps(site, act) } },
@@ -666,6 +668,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         if a.over == 0 { a.over = open("{}") }
         if !a.v.waits() && !a.d.ended { wants(a.over, lies, mut a.d) }
     }
+    a.d.caught_up(a.v.hears_turn)
     a.lends()
     let last = std.mem.take(mut a.v.question)
     a.v.begin()

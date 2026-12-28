@@ -1847,6 +1847,48 @@ const fallen = async () => {
   await close(mine)
 }
 
+const beside = async () => {
+  const mine = await colleague(browser), page = seen(await mine.newPage())
+  await tells(page, 'news in another window', async () => {
+    let tell: ((text: string) => void) | undefined
+    await page.routeWebSocket('**/live?*', (line) => { tell = (text) => line.send(text) })
+    await page.goto(at + '/customers')
+    await page.locator('[role=row][tabindex]').first().waitFor()
+    const title = await page.title()
+    // Somebody works beside Scope with both windows in view.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false })
+      dispatchEvent(new Event('blur'))
+    })
+    const calls: string[] = []
+    page.on('request', (request) => { if (request.url().endsWith('/do')) calls.push(request.postData() ?? '') })
+    if (!tell) throw Error('Scope has no line')
+    const refreshed = () => page.waitForResponse((response) => response.request().postData()?.includes('customers.standing') ?? false)
+    const visible = refreshed()
+    tell('note about')
+    await (await visible).finished()
+    is('a visible window follows the list without the keyboard', calls.some((one) => one.includes('customers.standing')))
+    calls.length = 0
+    // Chromium can leave out the event that would have told the program the tab was hidden.
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }) })
+    tell('note about')
+    tell('note about')
+    tell('message')
+    await page.waitForFunction(() => document.title.startsWith('✉'))
+    is('mail is announced without asking for the list', !calls.length)
+    const back = refreshed()
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, 'hidden')
+      Reflect.deleteProperty(document, 'hasFocus')
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await back
+    await page.getByText('This page may be out of date.').waitFor({ state: 'hidden' })
+    is('the list comes back once and the envelope goes', calls.filter((one) => one.includes('customers.standing')).length === 1 && await page.title() === title)
+  })
+  await close(mine)
+}
+
 const interrupted = async () => {
   const page = await opens('/customers', { width: 950, dark: true })
   await tells(page, 'losing a reply and signing in again', async () => {
@@ -2191,6 +2233,7 @@ const named = Object.entries({
   areas,
   ids,
   fallen,
+  beside,
   interrupted,
   light,
   dark,
