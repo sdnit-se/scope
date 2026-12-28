@@ -1438,9 +1438,9 @@ pub fn Data.latest(d: Data) -> Option<str> {
     for one in d.held { if one.before == or_empty(last) && d.flights.any({ f => f.id == one.call }) { last = .Some(one.call.clone()) } }
     last
 }
-/// One that waits is forgotten, since somebody has gone on with it elsewhere. One that is on its way is left to the server.
+/// One that waits is forgotten, since somebody has gone on with it elsewhere. One that is on its way is left to the server, and so is one that waits only for its Undo: that was said.
 pub fn Data.lets_go(mut d: Data, call: str) {
-    if !d.flights.any({ f => f.id == call && !f.out }) { return }
+    if !d.flights.any({ f => f.id == call && !f.out && !f.held }) { return }
     d.flights.retain({ f => f.id != call })
     d.hides(call)
 }
@@ -1470,7 +1470,7 @@ pub fn Data.takes_back(mut d: Data, call: str) {
     // One that has gone without an answer may be written down already, and is asked for again.
     if d.flights.any({ f => f.id == call && f.held && f.began > 0 }) { d.tell(t"This cannot be taken back.".key); return }
     if d.flights.any({ f => f.id == call && f.held }) {
-        d.lets_go(call)
+        d.flights.retain({ f => f.id != call })
         if d.held.find_index({ one => one.call == call }) is .Some(at) {
             let gone = d.held[at].clone()
             let _ = d.held.try_remove(at)
