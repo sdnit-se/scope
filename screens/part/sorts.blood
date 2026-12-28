@@ -7,7 +7,8 @@ pub enum Sorts {
     /// The eight that everybody has. They stand there once somebody has sorting, and are changed like all others.
     /// `names` are what they are called in the language of whoever makes them, since Gmail shows them so, and one that is there already by that name is used.
     Begin { names: Vec<str> }, Label { name: str, says: str },
-    Rule { label: str, field: str, contains: str, was: Vec<scope.sorting.Rule> }, Unrule { label: str, at: u64, was: Vec<scope.sorting.Rule> },
+    /// `was` is what stood there, letter by letter, so that nobody writes over what they have done in another tab.
+    Rule { label: str, field: str, contains: str, was: std.json.Value }, Unrule { label: str, at: u64, was: std.json.Value },
 }
 /// Each with what belongs under it, as whoever judges the mail is told it.
 pub fn labels_given() -> Vec<(str, web.Words, web.Words)> {
@@ -37,11 +38,12 @@ pub fn does_sorts(said: Sorts, mut d: web.Data) {
             d.change([web.make("label", id, [web.put_link("member", web.Link { id: me, name: .Some("") }), web.put("key", "$id"), web.put("name", name.trim()), web.put("asks", says.trim()), web.put("on", true), web.put("leaves", false)])], t"${name.trim()} is there now.")
         },
         .Rule { label, field, contains, was } => {
-            let now = was.clone()
+            let now = rules_in(was)
             now.push(scope.sorting.Rule { field: field.clone(), contains: contains.trim().clone() })
             rules(mut d, label, now, was)
         },
-        .Unrule { label, at, was } => rules(mut d, label, [was[i].clone() for i in 0..was.len() if i != at], was),
+        .Unrule { label, at, was } => { let all = rules_in(was); rules(mut d, label, [all[i].clone() for i in 0..all.len() if i != at], was) },
     }
 }
-fn rules(mut d: web.Data, label: str, now: Vec<scope.sorting.Rule>, was: Vec<scope.sorting.Rule>) { if (try scope.Id.parse(label)).ok() is .Some(id) { d.change([web.set("label", id, [web.put("rules", now)])], t"The rules are saved."); let _ = was } }
+fn rules(mut d: web.Data, label: str, now: Vec<scope.sorting.Rule>, was: std.json.Value) { if (try scope.Id.parse(label)).ok() is .Some(id) { d.change([web.set("label", id, [web.put("rules", now).from(was)])], t"The rules are saved.") } }
+pub fn rules_in(raw: std.json.Value) -> Vec<scope.sorting.Rule> { (try std.json.decode<Vec<scope.sorting.Rule>>(std.json.encode(raw))).ok() ?? [] }

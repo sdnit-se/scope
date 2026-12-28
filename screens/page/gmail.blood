@@ -4,12 +4,12 @@ namespace page
 @derive(std.Json, web.Row)
 pub struct Connected { pub id: scope.Id, pub purpose: Option<str>, pub account: Option<str>, pub changes: Option<bool>, pub ended_at: Option<str>, pub sorts: Option<bool>, pub checked_at: Option<str>, pub failures: Option<f64>, pub stopped: Option<str> }
 @derive(std.Json, web.Row)
-pub struct Labelled { pub id: scope.Id, pub key: Option<str>, pub name: Option<str>, pub on: Option<bool>, pub leaves: Option<bool>, pub rules: Option<Vec<scope.sorting.Rule>>, pub asks: Option<str> }
+pub struct Labelled { pub id: scope.Id, pub key: Option<str>, pub name: Option<str>, pub on: Option<bool>, pub leaves: Option<bool>, pub rules: Option<std.json.Value>, pub asks: Option<str> }
 /// All that these pages know.
 @derive(std.Json)
 pub struct Mine {
     ways: web.Asked<Connected> = web.Asked.none(), labels: web.Asked<Labelled> = web.Asked.none(), done: web.Learnt<scope.sorting.History> = web.Learnt.none(), many: u64 = 40,
-    checks: str = "", read: web.Learnt<scope.gmail.There> = web.Learnt.none(), send: web.Learnt<scope.gmail.There> = web.Learnt.none(), sort: web.Learnt<scope.gmail.There> = web.Learnt.none(),
+    checks: str = "", checked_at: i64 = 0, read: web.Learnt<scope.gmail.There> = web.Learnt.none(), send: web.Learnt<scope.gmail.There> = web.Learnt.none(), sort: web.Learnt<scope.gmail.There> = web.Learnt.none(),
     /// What nobody knows the end of and somebody wants undone: the call, and why it was refused.
     tried: Vec<Tried> = [],
     /// How it went at Google, and for what. It is told until somebody does the next thing.
@@ -36,8 +36,8 @@ fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
     if at.open != "sorted" { d.find(mut m.labels, scope.Find { kind: "label", order: .Some(["id"]), limit: .Some(100) }) }
     if m.way("sort").is_some() { let many = m.many; d.asks(mut m.done, "sort.history", Look_ { limit: many }); if m.done.now.is_some() || !m.done.sorry.is_empty() { m.seen = m.done.clone() } } else { m.seen = web.Learnt.none() }
     if at.open == "sorted" || !(m.ways.state() is .Here) { return }
-    // Google may have ended one meanwhile, and nobody says so unasked. It is asked once each time that somebody comes here, and says nothing when it does not answer.
-    if m.checks.is_empty() && m.ways.len() > 0 { m.checks = d.sends_own([scope.Step { name: "gmail.check", input: "{}" }], 0, "") }
+    // Google may have ended one meanwhile, and nobody says so unasked. It is asked when somebody comes here, and again when something is done after ten minutes, and says nothing when it does not answer.
+    if m.ways.len() > 0 && (m.checks.is_empty() || d.now - m.checked_at >= 600_000) { m.checked_at = d.now; m.checks = d.sends_own([scope.Step { name: "gmail.check", input: "{}" }], 0, "") }
     // The way to Google is there before it is pressed, for what is not connected or has run out.
     for purpose in ["read", "send", "sort"] {
         let one = m.way(purpose)
@@ -137,6 +137,8 @@ fn gmail_labels(mut v: web.View, m: Mine, at: SettingsAt) {
         }
     }
 }
+/// As the server has it: one that nobody has set is not the same there as one that is off.
+fn flag_kept(now: Option<bool>) -> str { if now is .Some(it) { "$it" } else { "null" } }
 fn label_row(mut v: web.View, one: Labelled, at: SettingsAt) {
     let (id, key, name) = ("${one.id}", web.or_empty(one.key), v.tongue.word(web.or_empty(one.name)))
     let given: Option<web.Words> = .None
@@ -147,11 +149,12 @@ fn label_row(mut v: web.View, one: Labelled, at: SettingsAt) {
         let open = v.own("open", false)
         let r = web.record_of(one)
         v.el("div", WHOS, []) { v =>
-            part.switch(mut v, t"Use $name", one.on == .Some(true), web.writes("label", id, "on", "${one.on == .Some(true)}", "Saved.").with_value("${one.on != .Some(true)}", "${one.on != .Some(true)}"))
+            part.switch(mut v, t"Use $name", one.on == .Some(true), web.writes("label", id, "on", flag_kept(one.on), "Saved.").with_value("${one.on != .Some(true)}", "${one.on != .Some(true)}"))
             part.button(mut v, if open.now { t"Less" } else { t"Rules" }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down })
         }
         if !open.now { return }
-        let rules = one.rules.clone() ?? []
+        let was = one.rules.clone() ?? .Null
+        let rules = part.rules_in(was)
         v.el("div", RULES, []) { v =>
             part.told(mut v, "label", "name", r)
             if own { part.told(mut v, "label", "asks", r) }
@@ -159,15 +162,15 @@ fn label_row(mut v: web.View, one: Labelled, at: SettingsAt) {
                 v.el("span", LINE_WORDS, []) { v => v.say(t"Take it out of the inbox") }
                 // Only an exact rule may do that, or one of the two that are never written to somebody alone.
                 let may = !rules.is_empty() || key is "nyhetsbrev" | "aviseringar"
-                part.switch(mut v, t"Take it out of the inbox", one.leaves == .Some(true), web.writes("label", id, "leaves", "${one.leaves == .Some(true)}", "Saved.").with_value("${one.leaves != .Some(true)}", "${one.leaves != .Some(true)}"), !may && one.leaves != .Some(true))
+                part.switch(mut v, t"Take it out of the inbox", one.leaves == .Some(true), web.writes("label", id, "leaves", flag_kept(one.leaves), "Saved.").with_value("${one.leaves != .Some(true)}", "${one.leaves != .Some(true)}"), !may && one.leaves != .Some(true))
             }
             v.el("p", part.QUIET_LINES, []) { v => v.say(t"Always here, whatever the model says. Any one of them is enough.") }
             for i in 0..rules.len() { v.el("div", FIELD_CHOICE, [.Key("rule $i")]) { v =>
                 let text = rules[i].contains.clone()
                 v.el("span", LINE_WORDS, []) { v => match rules[i].field { "from" => v.say(t"From $text"), "to" => v.say(t"To $text"), _ => v.say(t"Subject has $text") } }
-                part.button(mut v, t"Take the rule away", sorts(.Unrule { label: id.clone(), at: i, was: rules.clone() }), kind: .Bare, sign: .Close, alone: true)
+                part.button(mut v, t"Take the rule away", sorts(.Unrule { label: id.clone(), at: i, was: was.clone() }), kind: .Bare, sign: .Close, alone: true)
             } }
-            v.el("div", WHOS, []) { v => part.actions(mut v, "rule $id", [part.Item { words: it.1.clone(), act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("contains", "Such as @example.com", .Text) }, now: "null", writes: sorts(.Rule { label: id.clone(), field: it.0.clone(), contains: web.TYPED, was: rules.clone() }) } } for it in [("from", t"Sender"), ("to", t"Recipient"), ("subject", t"Subject")]]) }
+            v.el("div", WHOS, []) { v => part.actions(mut v, "rule $id", [part.Item { words: it.1.clone(), act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("contains", "Such as @example.com", .Text) }, now: "null", writes: sorts(.Rule { label: id.clone(), field: it.0.clone(), contains: web.TYPED, was: was.clone() }) } } for it in [("from", t"Sender"), ("to", t"Recipient"), ("subject", t"Subject")]]) }
             if own { part.bar(mut v) { v => part.button(mut v, t"Take the label away", web.does(part.Do.Trash { kind: "label", ids: [id.clone()] }), sign: .Trash, wrong: true) } }
         }
     }
@@ -189,13 +192,14 @@ fn set_sorted(mut v: web.View, m: Mine) {
         all.sort_by { a, b => (b.state == "unsure").cmp(a.state == "unsure") }
         v.el("div", web.PLAIN, [.Key("all")]) { v =>
             if all.is_empty() { part.stands(mut v, if m.seen.now.is_some() { .Here } else if m.ways.state() is .Here && m.way("sort").is_none() { .Here } else if m.seen.sorry.is_empty() { .Waits } else { .Sorry(m.seen.sorry.clone()) }, 0, if h.entries.is_empty() { t"Nothing has been sorted yet." } else { t"Nothing here fits." }) }
-            for e in all { let why: str = ""; for one in m.tried { if one.sorted == "${e.id}" { why = one.why.clone() } }; sorted_one(mut v, e, why) }
+            for e in all { let why: str = ""; for one in m.tried { if one.sorted == "${e.id}" { why = one.why.clone() } }; sorted_one(mut v, e, why, if m.way("sort") is .Some(it) { web.or_empty(it.account) } else { "" }) }
         }
-        if h.more { part.bar(mut v) { v => part.button(mut v, t"Show earlier", web.say(SettingsSaid.Earlier)) } }
+        // The server gives no more than these.
+        if h.more { if m.many >= 500 { v.el("p", part.QUIET_LINES, []) { v => v.say(t"These are the latest 500. Older ones stay as they are in Gmail.") } } else { part.bar(mut v) { v => part.button(mut v, t"Show earlier", web.say(SettingsSaid.Earlier)) } } }
     }
 }
-/// `why` it could not be undone, when somebody has tried. Then it can only be left as it is.
-fn sorted_one(mut v: web.View, e: scope.sorting.Entry, why: str) {
+/// `account` is the mailbox that it lies in, which need not be the one that a browser opens by itself. `why` it could not be undone, when somebody has tried. Then it can only be left as it is.
+fn sorted_one(mut v: web.View, e: scope.sorting.Entry, why: str, account: str) {
     v.el("article", STOPPED, [.Key("${e.id}")]) { v =>
         v.el("div", JOB_WORDS, []) { v =>
             v.el("span", part.STRONG, []) { v => if e.subject.is_empty() { v.say(t"Without a subject") } else { v.text(e.subject) } }
@@ -208,7 +212,7 @@ fn sorted_one(mut v: web.View, e: scope.sorting.Entry, why: str) {
                 match e.state { "unsure" => v.say(t"Nobody knows whether the change of $names came through. Look in Gmail first."), "undone" => v.say(t"Undone"), "kept" => v.say(t"Left as it is"), "undoing" => v.say(t"Being undone"), "meant" => v.say(t"On its way to $names"), "going" => v.say(t"$names, being changed in Gmail just now"), _ => if e.left { v.say(t"$names, out of the inbox") } else { v.say(t"$names, still in the inbox") } }
             }
         }
-        if !e.thread.is_empty() { v.el("a", part.BUTTON, [.Is("bare"), .To("https://mail.google.com/mail/#all/${e.thread}"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Open in Gmail") } }
+        if !e.thread.is_empty() { v.el("a", part.BUTTON, [.Is("bare"), .To("https://mail.google.com/mail/u/?authuser=${web.encoded(account)}#all/${web.encoded(e.thread)}"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Open in Gmail") } }
         if e.state == "unsure" {
             part.sorry(mut v, why)
             part.button(mut v, t"Leave as it is", sorts(.Keep { sorted: "${e.id}" }))

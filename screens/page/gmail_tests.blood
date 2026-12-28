@@ -150,3 +150,50 @@ test "how it went at Google is told until the next thing is done, and not after 
     p.settles()
     assert !p.shows("Gmail is connected.")
 }
+
+test "rules are changed over nobody else's, and a switch that nobody has set is said to be so" {
+    let kept = "[{\"field\":\"from\",\"contains\":\"@halden.example\"}]"
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":true"), "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":null,\"leaves\":null,\"rules\":$kept,\"asks\":\"All about Halden\"}]")
+    p.press("Use Halden")
+    assert last_of(p).contains("\"from\":{\"on\":null}") && last_of(p).contains("\"set\":{\"on\":true}")
+    p.settles()
+    p.press("Rules")
+    p.press("Take the rule away")
+    assert last_of(p).contains("\"set\":{\"rules\":[]}") && last_of(p).contains("\"from\":{\"rules\":$kept}")
+    // The other tab was first. Then nothing of either is lost, and it is said.
+    p.refuses("Somebody has changed Rules since you opened it.", "moved")
+    p.settles()
+    assert p.shows("Somebody has changed Rules since you opened it.") && p.shows("From @halden.example")
+    p.press("Take it out of the inbox")
+    assert last_of(p).contains("\"from\":{\"leaves\":null}")
+}
+
+fn checks_asked(p: web.Trial) -> u64 { p.sent.filter({ one => one.contains("gmail.check") }).len() }
+test "Google is asked again whether it still lets Scope in, and its way in is fetched anew before it is over" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":true"))
+    assert checks_asked(p) == 1
+    p.waits(60_000)
+    assert checks_asked(p) == 1
+    p.waits(600_000)
+    p.settles()
+    assert checks_asked(p) == 2
+    p.answers.insert("gmail.connect", "{\"url\":\"https://accounts.google.com/first\",\"rests\":[\"connection\",\"clock:${std.time.format_rfc3339(std.time.Timestamp { ns: (p.now.to_i64() + 1_200_000) * 1_000_000 })}\"]}")
+    p.happens(web.Happened { what: "said", text: "connection" })
+    p.settles()
+    assert p.has_attr("href", "https://accounts.google.com/first")
+    p.answers.insert("gmail.connect", "{\"url\":\"https://accounts.google.com/second\",\"rests\":[\"connection\"]}")
+    p.waits(1_260_000)
+    p.settles()
+    assert p.has_attr("href", "https://accounts.google.com/second")
+}
+
+test "a sorted mail opens in the mailbox that it lies in, and the last 500 are the end of it" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    assert p.has_attr("href", "https://mail.google.com/mail/u/?authuser=sara%40aspvik.example#all/18a")
+    p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"more\":false", "\"more\":true"))
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "sorted" })
+    p.settles()
+    for _ in 0..6 { p.press("Show earlier"); p.settles() }
+    assert last_of(p).contains("\"limit\":500") && !p.shows("Show earlier") && p.shows("These are the latest 500.")
+}
