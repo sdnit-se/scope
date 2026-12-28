@@ -24,6 +24,7 @@ const server = {
   entries: [] as Record<string, unknown>[],
   mails: [] as Record<string, unknown>[],
   refuses: '',
+  finishing: '',
   asked: [] as { name: string; input: unknown }[],
   turn: 0,
   heard: new Set<() => void>(),
@@ -37,6 +38,8 @@ const server = {
 
 const answers: Record<string, (input: never) => unknown> = {
   me: () => ({ member: 'sven' }),
+  'sort.off': () => ({ finishing: server.finishing }),
+  'gmail.disconnect': () => ({ finishing: server.finishing }),
   'gmail.connect': () => ({ url: 'https://google.test/' }),
   'sort.list': () => ({
     ids: server.mails.map((one) => one.id),
@@ -212,6 +215,7 @@ beforeEach(() => {
       mail('a3', 'who@else.test', 'Somebody', 'Hello there'),
     ],
     refuses: '',
+    finishing: '',
     asked: [],
   });
 });
@@ -382,7 +386,7 @@ it('lets a label of one’s own leave the inbox only with an exact rule, and sav
   expect(leaves()).toHaveAttribute('aria-disabled', 'true');
   await user.type(panel.getByRole('textbox', { name: 'Label name' }), 'Boats');
   await user.type(
-    panel.getByRole('textbox', { name: 'Contains' }),
+    panel.getByRole('textbox', { name: 'Address or domain' }),
     '@boats.test',
   );
   await waitFor(() => expect(leaves()).not.toHaveAttribute('aria-disabled'));
@@ -450,4 +454,27 @@ it('pauses, disconnects, and says what the server refuses', async () => {
   await user.click(await screen.findByRole('button', { name: 'Disconnect Gmail' }));
   expect(await screen.findByText('It is under way right now.')).toBeVisible();
   server.refuses = '';
+});
+
+it('shows what is still finishing when pausing and disconnecting', async () => {
+  server.connection = { ...connected, sorts: true };
+  const user = visit();
+
+  server.finishing = 'One change is still finishing.';
+  await user.click(button('Pause'));
+  await user.click(await screen.findByRole('button', { name: 'Pause sorting' }));
+  expect(await screen.findByText(server.finishing)).toBeVisible();
+
+  server.finishing = 'Gmail will disconnect after this change.';
+  await user.click(button(/sven@example.test/));
+  await user.click(await screen.findByText('Disconnect Gmail'));
+  await user.click(await screen.findByRole('button', { name: 'Disconnect Gmail' }));
+  expect(await screen.findByText(server.finishing)).toBeVisible();
+  expect(screen.queryByText(/Gmail disconnected/)).toBeNull();
+  act(() => {
+    server.connection = { ...connected, stopped: 'disconnect' };
+    server.says();
+  });
+  expect(screen.getByText('Waiting for the last change before disconnecting')).toBeVisible();
+  expect(screen.queryByText('Stopped after a problem')).toBeNull();
 });
