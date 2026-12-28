@@ -30,12 +30,15 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = f
     ]
     for one in has { if one.0 == "nine" { kinds[9] = kinds[9].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
     if has.any({ one => one.0 == "stages" }) { kinds[2] = kinds[2].replace(field("amount", "Amount", "money"), "${field("amount", "Amount", "money")},${field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Signed\"}]")}") }
+    if has.any({ one => one.0 == "phrase" }) { kinds.push(a_kind("phrase", "Saved texts", "Saved text", [field("name", "Name", "text"), field("subject", "Subject", "text"), field("text", "Text", "prose")])) }
     if has.any({ one => one.0 == "sealed" }) { kinds.push(a_kind("application", "Applications", "Application", [field("name", "Name", "text")])); kinds.push(a_kind("sealed", "Confidential notes", "Confidential note", [field("written", "First written", "time")], "written")) }
     if has.any({ one => one.0 == "about" }) { kinds[5] = a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("sort", "Sort", "choice", ",\"choices\":[{\"is\":\"note\",\"words\":\"Note\"},{\"is\":\"call\",\"words\":\"Call\"},{\"is\":\"meeting\",\"words\":\"Met them\"},{\"is\":\"email\",\"words\":\"Email\"}]"), field("happened", "Happened", "time")], "title"); kinds.push(a_kind("about", "About", "About", [field("item", "Note", "link", ",\"links\":\"note\""), field("target", "Of", "link")], "item")) }
     if has.any({ one => one.0 == "only seen" }) { kinds[0] = kinds[0].replace("\"may\":[\"see\",\"make\",\"change\",\"trash\"]", "\"may\":[\"see\"]") }
     let rows: Vec<(str, str)> = [("company", companies()), ("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"long\":12}]")]
     for one in has { rows.push((one.0.clone(), one.1.clone())) }
-    web.trial(site, address, rows, kinds: "[${std.text.join(kinds, ",")}]", says: [("sealed.read", "{\"notes\":[{\"id\":\"$N1\",\"text\":\"Asked for a quiet room\",\"made_at\":\"2026-12-24T10:00:00Z\",\"by\":\"Rut Ek\",\"written\":null}],\"rests\":[]}"), ("timeline", told.clone()), ("customers.standing", "{\"customers\":[],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
+    let says: Vec<(str, str)> = [("sealed.read", "{\"notes\":[{\"id\":\"$N1\",\"text\":\"Asked for a quiet room\",\"made_at\":\"2026-12-24T10:00:00Z\",\"by\":\"Rut Ek\",\"written\":null}],\"rests\":[]}"), ("timeline", told.clone()), ("customers.standing", "{\"customers\":[],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")]
+    for one in has { if one.0 == "prepared" { says.push((one.0.clone(), one.1.clone())) } }
+    web.trial(site, address, rows, kinds: "[${std.text.join(kinds, ",")}]", says: says)
 }
 fn much(more: str = "?full=yes&view=all") -> web.Trial {
     a_record("/customers/$B$more", all_told(), [
@@ -178,8 +181,8 @@ test "a picture and a file in a note stand where one writes, are sent at once, a
     let note = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })[0].clone()
     assert note.contains("![Boat.png](/file/") && note.contains("[Plan.pdf](/file/") && !note.contains("\\\"sent\\\"")
     let id = note.split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
-    let done = p.sent.filter({ one => one.contains("file.done") && one.contains("\"on\":\"$id\"") })
-    assert done.len() == 2 && done.all({ one => one.contains("\"draft\":false") })
+    // Both are put on it by the very call that makes it.
+    assert note.split("file.done").len() == 3 && note.split("\"on\":\"$id\"").len() == 3 && !note.contains("\"draft\":true")
 }
 
 test "a note that has just been written is called by its words and not by the signs that it is kept with" {
@@ -221,18 +224,62 @@ test "a note is saved once, whatever becomes of a file in it that stands somewhe
     assert p.holds("Write a note") == "" && !p.shows("All of that file is here already.") && p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") }).len() == 1
 }
 
-test "one that is still on its way when the note is saved is put on it when it has come" {
-    let p = much()
-    p.writes("Write a note", "Look")
+/// Somebody saves this with a photo that is still on its way. The id of the note, which the server has now.
+fn saves_with_photo(mut p: web.Trial, words: str) -> str needs { std.test.Asserts } {
+    if !words.is_empty() { p.writes("Write a note", words) }
     p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
     p.settles()
     p.press("Save")
+    let made = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })
+    assert made.len() == 1 && !made[0].contains("/file/") && !made[0].contains("file.done")
+    let id = made[0].split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
+    let set = std.text.from_utf8_lossy(std.json.Cursor.new(std.bytes.of_str(made[0].split("\"kind\":\"note\"")[1].split("\"make\":true,\"set\":")[1]).view_of()).raw() catch { std.json.Bad { .. } => std.bytes.of_str("{}").view_of() })
+    p.has_now("note", "[{\"id\":\"$id\",\"title\":\"Look\",\"at\":\"2026-12-26T10:00:00.000000Z\",${set[1..]}]")
     p.settles()
-    assert !p.sent.any({ one => one.contains("file.done") })
+    id
+}
+fn saves_of(p: web.Trial, note: str) -> Vec<str> { p.sent.filter({ one => one.contains("\"id\":\"$note\",\"make\":false") && one.contains("\"set\"") }) }
+/// What this browser still keeps of that note.
+fn keeps_of(p: web.Trial, note: str) -> str { p.kept.lookup("text note $note 00000000-0000-4000-8000-0000000000ff") ?? "" }
+
+test "the words of a note wait for no picture, which is put on it when it has come" {
+    for words in ["Look", ""] {
+        let p = much()
+        let note = saves_with_photo(mut p, words)
+        assert p.holds("Write a note") == "" && p.shows("Sending Boat.png") && saves_of(p, note).is_empty()
+        let was = if words.is_empty() { "Boat.png" } else { words.clone() }
+        // However long it takes.
+        for _i in 0..4 { p.waits(3_000); p.settles() }
+        assert saves_of(p, note).is_empty()
+        p.poured()
+        p.settles()
+        let saved = saves_of(p, note)
+        assert saved.len() == 1 && saved[0].contains("![Boat.png](/file/") && saved[0].contains("\"from\":{\"body\":\"$was\"") && saved[0].contains("\"do\":\"file.done\"") && saved[0].contains("\"on\":\"$note\"")
+        assert keeps_of(p, note) is "" | "\"\"" && !p.shows("Sending Boat.png")
+    }
+}
+
+test "a picture that does not come after its note was saved is said, and the note stays as it is" {
+    let p = much()
+    let note = saves_with_photo(mut p, "Look")
+    p.poured(400, "{\"sentence\":\"The file is too large.\",\"code\":\"invalid\"}")
+    p.settles()
+    assert p.shows("The file is too large.") && p.shows("Look") && saves_of(p, note).is_empty() && keeps_of(p, note) is "" | "\"\""
+}
+
+test "of a note that is taken back its files stay on it, and one that comes later is put on it when it is there again" {
+    let p = much()
+    let note = saves_with_photo(mut p, "Look")
+    p.press("Undo")
+    assert p.sent.any({ one => one.contains("\"id\":\"$note\"") && one.contains("\"trash\":true") }) && !p.sent.any({ one => one.contains("\"do\":\"undo\"") })
+    let there = p.has.lookup("note") ?? ""
+    p.has_now("note", "[]")
+    p.settles()
     p.poured()
     p.settles()
-    let done = p.sent.filter({ one => one.contains("file.done") })
-    assert done.len() == 1 && done[0].contains("\"draft\":false") && !done[0].contains("\"on\":\"$B\"")
+    assert saves_of(p, note).is_empty()
+    p.becomes("note", there)
+    assert saves_of(p, note).len() == 1 && saves_of(p, note)[0].contains("![Boat.png](/file/")
 }
 
 test "a note is not offered on a task, which has no place to write one" {
@@ -684,6 +731,34 @@ test "whoever calls from a page by itself stays on it" {
     p.settles()
     p.press("Nora Nykund 070-123 45 67")
     assert p.address() == "/customers/$B?view=all&full=yes&write=call.$P1" && p.left == "tel:+46701234567"
+}
+
+/// What the browser knows the first box by.
+fn box_of_first(p: web.Trial) -> str { for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == "Done" { return "${p.app.drawn.nodes[i].id}" } }; "" }
+test "where something is to be done one more is a press away, the same as where nothing is" {
+    let p = much()
+    assert in_order(p, ["Send the price", "1 more to do"])
+    p.press("Set a date")
+    p.press("Thu 31 Dec")
+    p.types("What is to be done", "Book a visit")
+    p.press("Save")
+    assert last_made(p).contains("Book a visit") && last_made(p).contains("\"target\":\"$B\"")
+    // What somebody writes there stays when a colleague does the first of them meanwhile, or all.
+    let slow = much()
+    slow.press("Set a date")
+    slow.press("Thu 31 Dec")
+    slow.types("What is to be done", "Book a visit")
+    slow.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
+    assert slow.shows("Later") && slow.holds("What is to be done") == "Book a visit"
+    // The box of another task is another one, so that a double press on the one before does nothing to it.
+    assert box_of_first(slow) != box_of_first(much())
+    slow.becomes("task", "[]")
+    assert slow.holds("What is to be done") == "Book a visit"
+    slow.press("Save")
+    assert last_made(slow).contains("Book a visit")
+    // Nobody adds to what they may only see.
+    let seen = a_record("/customers/$B?full=yes", all_told(), [("only seen", ""), ("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")])
+    assert seen.shows("Send the price") && !seen.has_attr("aria-label", "Set a date")
 }
 
 test "a day that was picked stands whatever the words say, and where the day is asked the words can say both" {

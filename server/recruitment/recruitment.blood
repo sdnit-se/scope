@@ -79,7 +79,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.rule("task-has-its-review", ["task"], ["state", "due"], task_moved)?
     b.rule("what-is-held-stays", ["application", "sealed", "submission"], ["person"], held_stays, checks: true)?
     b.rule("goes-with-its-person", ["application", "submission"], ["person", "application"], gone_along)?
-    b.reads("application.moves", "The latest changes of stage, of every application.", moves)?
+    b.reads("application.moves", "The latest changes of stage, or the last one per application for a job.", moves)?
 
     b.kind("sealed", "Confidential notes", single: "Confidential note", label: "made_at", on: "about")
     // It follows when two people turn out to be one, and nobody has the right to change it.
@@ -524,6 +524,10 @@ priv fn answers(ask: ThisCase) -> Answers needs { scope.Records } fails { scope.
 }
 
 @derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct ChangesOfStage { @std.Json(omit_empty) pub opening: Option<scope.Id> = .None }
+
+@derive(std.Json, scope.Ts)
 pub struct Moves { pub moves: Vec<Move>, pub rests: Vec<str> }
 
 @derive(std.Json, scope.Ts, scope.Row)
@@ -535,25 +539,34 @@ pub struct Move {
 /// History is read from its beginning, so the latest of it takes a question of its own. Whoever may not see a stage
 /// gets nothing. A line says what stood there before, so what came instead is what the next one of that application
 /// says, or what stands there now, and its first stage is what the first one says.
-priv fn moves(_ask: scope.Nothing) -> Moves needs { scope.Records } fails { scope.Refusal } {
-    let (seen, colleagues): (Vec<str>, bool) = ([], false)
+priv fn moves(ask: ChangesOfStage) -> Moves needs { scope.Records } fails { scope.Refusal } {
+    let (seen, colleagues, jobs): (Vec<str>, bool, bool) = ([], false, false)
     for kind in scope.Records.kinds()? {
         if kind.name == "application" { for field in kind.fields { seen.push(field.name.clone()) } }
         if kind.name == "member" { colleagues = true }
+        if kind.name == "opening" { jobs = true }
     }
     if !seen.contains("stage") || !seen.contains("name") { return Moves { moves: [], rests: ["application"] } }
+    // A long-running case can be missing from the last 200 moves of the company.
+    let all = ask.opening.is_none()
+    if !all && (!jobs || !seen.contains("opening")) { return Moves { moves: [], rests: ["application"] } }
+    let here = if ask.opening is .Some(job) { sql"a.opening = $job" } else { sql"true" }
+    let limit: i64 = if all { 200 } else { 2_000 }
     let why = "Whoever sees the name and the stage sees what it was."
     Moves { rests: ["application"], moves: scope.known_unseen(why, sql"""
         WITH line AS (SELECT r.id AS n, r.made AS act, a.id AS record, NULL AS was
-            FROM application a JOIN record r ON r.id = a.id
+            FROM application a JOIN record r ON r.id = a.id WHERE $here
           UNION ALL SELECT c.id, c.act, a.id, c.was ->> '$$.stage' FROM application a CROSS
             JOIN change c ON c.record = a.id
-            WHERE json_type(c.was, '$$.stage') IS NOT NULL),
+            WHERE $here AND json_type(c.was, '$$.stage') IS NOT NULL),
           step AS (SELECT l.*, a.name, iif(lead(l.n) OVER w IS NULL, a.stage, lead(l.was) OVER w) AS now
-            FROM line l JOIN application a ON a.id = l.record WINDOW w AS (PARTITION BY l.record ORDER BY l.act, l.n))
+            FROM line l JOIN application a ON a.id = l.record WINDOW w AS (PARTITION BY l.record ORDER BY l.act, l.n)),
+          changed AS (SELECT *, row_number() OVER (PARTITION BY record ORDER BY act DESC, n DESC) AS position
+            FROM step WHERE was IS NOT now)
         SELECT s.n, m.at, s.record AS application, s.name, s.was, s.now,
           coalesce((SELECT name FROM record WHERE id = m.by AND $colleagues), m.via) AS who
-        FROM step s CROSS JOIN act m ON m.id = s.act WHERE s.was IS NOT s.now ORDER BY s.act DESC, s.n DESC LIMIT 200
+        FROM changed s CROSS JOIN act m ON m.id = s.act WHERE $all OR s.position = 1
+        ORDER BY s.act DESC, s.n DESC LIMIT $limit
         """)? }
 }
 

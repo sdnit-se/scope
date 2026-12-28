@@ -47,6 +47,8 @@ pub fn merged(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> 
         y = end + 1
         if n == mine.len() { break }
         out.push(if (if was_mine[n].is_some() { was_mine[n] } else { was_theirs[end] }) is .Some(at) { line_of_both(base[at], mine[n], others[end]) } else { Line { runs: words_of_both([], mine[n].runs, others[end].runs), ..mine[n].clone() } })
+        // Where one of them has a file that is there, it is there for both.
+        if held_number(others[end].set, "sent") == 0 { let last = out.len() - 1; let _ = sent_with(mut out[last]) }
     }
     // What the server asks of a text holds for this one too, and each may have thrown away what the other left.
     let w = Writing { lines: out, next: 1 }
@@ -120,7 +122,7 @@ fn pairs(mut out: Vec<Option<u64>>, rows: u64, others: u64, near: (u64, u64) -> 
 /// How much of one line is in another, from 1 to 100, or 0 when they are two lines.
 fn nearness(a: Line, b: Line) -> u64 {
     if has_letters(a.is) != has_letters(b.is) { return 0 }
-    if !has_letters(a.is) { return if a.is == b.is && a.set == b.set { 100 } else { 0 } }
+    if !has_letters(a.is) { return if is_same_thing(a, b) { 100 } else { 0 } }
     let (one, two) = (text_of(a.runs), text_of(b.runs))
     if one == two { return if one.is_empty() { 1 } else { 100 } }
     if one.is_empty() || two.is_empty() { return 0 }
@@ -132,6 +134,8 @@ fn nearness(a: Line, b: Line) -> u64 {
     let much = std.num.min(100, std.num.max(kept, words))
     if much >= 50 { much } else { 0 }
 }
+/// Whether two lines without letters show the same. A picture is itself, however wide it is and whether or not one of them still notes that it is on its way.
+fn is_same_thing(a: Line, b: Line) -> bool { let of = if a.is == "image" { "src" } else { "url" }; a.is == b.is && (a.set == b.set || a.is is "image" | "file" && held_text(a.set, of) == held_text(b.set, of)) }
 /// A line that both still have.
 fn line_of_both(b: Line, m: Line, t: Line) -> Line {
     let out = m.clone()
@@ -165,7 +169,7 @@ fn shares(a: Line, b: Line) -> u64 {
 /// Whether two new lines are one: one has all the words of the other in their order, or half of both has left the same line, as when both have parted that.
 fn is_one_line(moved: Vec<str>, a: Line, b: Line) -> bool {
     let (one, two) = (text_of(a.runs), text_of(b.runs))
-    if !has_letters(a.is) || !has_letters(b.is) { return a.is == b.is && a.set == b.set }
+    if !has_letters(a.is) || !has_letters(b.is) { return is_same_thing(a, b) }
     if one.is_empty() || two.is_empty() { return one == two }
     if one.contains(two) || two.contains(one) { return true }
     let (these, those) = (word_pieces(a.runs), word_pieces(b.runs))

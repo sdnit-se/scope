@@ -86,7 +86,7 @@ pub struct Happened {
 /// What it says once, when it begins.
 @derive(std.Json)
 pub struct Begins {
-    pub address: str = "/", pub mount: str = "", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub touch: bool = false, pub pdf: bool = false, pub wide: u64 = 1_440,
+    pub address: str = "/", pub mount: str = "", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub zone: str = "", pub touch: bool = false, pub pdf: bool = false, pub wide: u64 = 1_440,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
     /// The ids this tab was waiting for when it was reloaded.
     pub checking: Vec<str> = [],
@@ -156,7 +156,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.home = b.home.clone()
     a.v.programs = b.programs.clone()
     a.v.fits()
-    a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
+    a.v.tongue = Tongue { language: b.language, ahead: b.ahead, there: b.zone.clone(), other: lines_of(b.words) }
     a.d.dice = b.dice
     a.v.dice = Dice { one: b.dice.two, two: b.dice.one }
     if b.was.is_none() { a.checking = b.checking.clone() }
@@ -396,19 +396,22 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 }
             },
             .Own { slot, value } => a.puts(slot, value),
+            .Swap { slot, value, sorry } => a.puts(slot, value, .Some(sorry.clone())),
             .Tell { slot, what } => { if a.v.slots.lookup(slot) is .Some(s) {
                 s.heard.push(what.clone())
                 a.v.slots.insert(slot, s)
             } },
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
             .Focus(name) => a.focus = name.clone(),
-            .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
-            .Saves { kind, id, set, from, slot, call, gone, back, files } => {
-                a.d.saves(kind, id, set, from, slot, call, gone, back)
-                if (try scope.Id.parse(id)).ok() is .Some(on) { a.d.puts_on([(scope.Id.parse(one.name) ?? on, std.num.parse_u64(one.value) ?? 1) for one in files], on) }
+            .Insert { name, text } => {
+                for node in a.drawn.nodes {
+                    if node.name == name && node.tag == "textarea" { a.out.push(.Insert { node: node.dom, text: text.clone() }); break }
+                }
             },
+            .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
+            .Saves { kind, id, set, from, slot, call, gone, back, files } => a.d.saves(kind, id, set, from, slot, call, gone, back, files),
             .Encloses { slot, picked, on } => {
-                let all = a.d.encloses(picked, on, slot)
+                let all = a.d.encloses(picked, on)
                 if a.v.slots.lookup(slot) is .Some(s) { s.heard.push("{\"Files\":{\"all\":${std.json.encode(all)}}}"); a.v.slots.insert(slot, s) }
             },
             .Make { kind, id, field, from, to, name } => { std.mem.swap(mut a.d.kinds, mut a.v.kinds); a.d.makes(kind, id, field, from, to, name); std.mem.swap(mut a.d.kinds, mut a.v.kinds) },
@@ -442,11 +445,11 @@ priv fn App.follows(mut a: App, site: Site) {
     } }
 }
 
-priv fn App.puts(mut a: App, slot: u64, value: str) {
+priv fn App.puts(mut a: App, slot: u64, value: str, sorry: Option<str> = .None) {
     let s = a.v.slots.lookup(slot) ?? Slot { value: "" }
     s.value = value.clone()
     // Why something came back stands there until it is sent again or thrown away, since whoever writes just then would never see it.
-    if value == "\"\"" { s.sorry = "" }
+    if sorry is .Some(why) { s.sorry = why.clone() } else if value == "\"\"" { s.sorry = "" }
     s.turn = a.v.turn
     a.keeps(slot, s)
 }
@@ -494,7 +497,17 @@ priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: 
 }
 /// Whatever was sent with a call that has ended is forgotten now, or stands where it was written again.
 priv fn App.hears_ends(mut a: App, site: Site) {
-    for one in std.mem.take(mut a.d.lost) { if a.v.slots.lookup(one.slot) is .Some(s) { s.heard.push("{\"Lost\":{\"id\":\"${one.id}\"}}"); a.v.slots.insert(one.slot, s) } }
+    let (lost, leaves) = (std.mem.take(mut a.d.lost), std.mem.take(mut a.d.leaves))
+    for id in lost {
+        let its: Vec<u64> = []
+        a.v.slots.for_each({ slot, s => if s.kept.is_empty() && s.value.contains("/file/$id") { its.push(slot) } })
+        for slot in its { if a.v.slots.lookup(slot) is .Some(s) { s.heard.push("{\"Lost\":{\"id\":\"$id\"}}"); a.v.slots.insert(slot, s) } }
+    }
+    for one in leaves { if a.d.member is .Some(me) {
+        let (name, value) = ("${one.name} $me", std.json.encode(one.value))
+        a.kept_elsewhere(name, value)
+        a.out.push(.Keep { name, value, checking: "" })
+    } }
     for end in std.mem.take(mut a.d.ends) {
         if end.slot != 0 && a.v.slots.lookup(end.slot) is .Some(s) {
             // One that was done long ago is refused by that name.
@@ -553,7 +566,8 @@ priv fn App.knows(mut a: App) {
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
     let mail = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1
-    a.d.letters = if mail is .Some(it) && a.v.kind("note") is .Some(notes) && notes.may.contains("make") { it.letters.clone() } else { [] }
+    let writes_notes = a.v.kind("note") is .Some(notes) && notes.may.contains("make")
+    a.d.letters = if mail is .Some(it) { [one.clone() for one in it.letters if writes_notes || one == "mailing.write"] } else { [] }
     a.v.letters = a.d.letters.clone()
     a.d.mail_open = mail is .Some(it) && it.sends
     a.v.mail_open = a.d.mail_open
@@ -621,6 +635,8 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     }
     let (asks, view, address) = (site.pages[a.page].asks, site.pages[a.page].view, site.pages[a.page].address)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+    let stands = address(site.pages[a.page].name, a.at).clone()
+    a.d.is_at(stands.split("?")[0])
     if a.behind is .Some(b) && a.d.importing is .Some(it) && it.busy {
         let more = site.pages[b.page].asks
         more(b.state, b.at, mut a.d)

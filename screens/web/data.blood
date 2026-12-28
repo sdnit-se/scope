@@ -39,6 +39,8 @@ pub struct Flight {
     pub own: bool = false, pub slot: u64 = 0,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
+    /// The page that it was pressed on, when it counts only for as long as somebody is there, and for a minute at most.
+    @std.Json(omit_empty) here: str = "", pressed: i64 = 0,
     /// It makes what the form of this name asks about, and leads there once it is made. See `Making`.
     @std.Json(omit_empty) pub form: str = "", @std.Json(omit_empty) pub leads: str = "",
 }
@@ -53,8 +55,8 @@ pub struct Pending { pub turn: u64, pub call: str, pub kind: str, pub id: str, p
 /// A file on its way to a record: first the server hears of it, then the browser sends what is in it, and then it is put there.
 @derive(std.Json)
 pub struct Sending { pub id: scope.Id, pub key: str, pub name: str, pub size: u64, pub on: scope.Id, pub picture: bool = false, pub draft: bool = false, pub call: str = "", pub pours: bool = false, pub out: bool = false,
-    /// It stands in a text, which shows it, so nobody is told of it. The part with this slot hears when it does not come.
-    pub quiet: bool = false, pub slot: u64 = 0,
+    /// It stands in a text, which shows it, so nobody is told of it.
+    pub quiet: bool = false,
 }
 
 /// The line on which the server says what was touched.
@@ -145,6 +147,7 @@ impl std.Json for Exchange {
 }
 @derive(std.Json)
 pub struct Data {
+    asks_to_stay: bool = false,
     /// Where this program stands on the company’s site, for links that leave and come back.
     @std.Json(omit_empty) pub mount: str = "",
     pub now_here: Exchange = Exchange {},
@@ -167,8 +170,10 @@ pub struct Data {
     @std.Json(omit_empty) pub other_ways: Vec<Pair> = [],
     @std.Json(omit_empty) pub ends: Vec<End> = [],
     @std.Json(omit_empty) pub fates: Vec<End> = [],
-    /// Files that a text shows and that did not come, each with the slot of the text.
-    pub lost: Vec<Lost> = [],
+    /// Files that did not come. Every text that shows one hears of it.
+    pub lost: Vec<str> = [],
+    /// What parts that keep something in this browser go on from, as if another tab had left it there.
+    pub leaves: Vec<Pair> = [],
     @std.Json(omit_empty) pub pictures: Vec<Picturing> = [],
     /// What pages keep in this browser until the server has it, by name, and what of it has just become something else.
     @std.Json(omit_empty) pub unsaved: Vec<Pair> = [], @std.Json(omit_empty) pub keeps: Vec<Pair> = [],
@@ -355,6 +360,8 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     into.now = (try std.json.decode<T>(k.text)).ok()
 }
 
+/// Whether the answer that stands is still so, as far as is known. One that something has been done to since is asked for anew, and stands until that comes.
+pub fn Data.is_so<T>(d: Data, answer: Learnt<T>) -> bool { if d.known.get_view(answer.ask) is .Some(k) { k.version > 0 && !k.old && !k.flies } else { false } }
 /// A list that groups or sorts by this answer has to do so again when the answer changes.
 pub fn Learnt.stamp<T>(answer: Learnt<T>) -> u64 { answer.version }
 
@@ -462,19 +469,18 @@ priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
 /// An empty text empties it.
 fn own_step(field: str, value: std.json.Value) -> str { "[{\"do\":\"profile.change\",\"with\":{${std.json.encode(field)}:${if value is .Null { "\"\"" } else { std.json.encode(value) }}}}]" }
 /// Several values of one record, for somebody who keeps them until they are there. Nobody else is told, whether they were taken or not. It goes as this `call`, so whoever does not know what became of it says the same again, and it is done once.
-pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str>) {
+pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str>, files: Vec<Pair>) {
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
     let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in from])
     let change = scope.Change { from: scope.Change.to(kind, at, was).set, ..scope.Change.to(kind, at, now) }
     let changes: Vec<scope.Change> = [change]
-    // One that is still on its way is put nowhere when it comes.
-    for f in mut d.files { if gone.contains("${f.id}") { f.draft = true } }
     // A file goes into the trash with the place where it stood, and comes back with that. One that is on another record stays there.
     for (ids, trash) in [(gone.clone(), true), (back.clone(), false)] { if !ids.is_empty() {
         let these = scope.Where { all: .Some([scope.Where { field: .Some("id"), equals: .Some(std.json.decode(std.json.encode(ids)) ?? .Null) }, is("on", at)]) }
         changes.push(scope.Change { kind: "file", fits: .Some(these), trash: .Some(trash) })
     } }
     d.flights.push(Flight { id: call.clone(), steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]", turn: d.turn, own: true, slot })
+    d.puts_on([(scope.Id.parse(one.name) ?? at, std.num.parse_u64(one.value) ?? 1) for one in files], at)
 }
 /// One thing is wrong with a value at a time, and without a sentence nothing is.
 pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence: str, moved: bool = false) {
@@ -505,6 +511,8 @@ pub fn Data.erases(mut d: Data, kind: str, ids: Vec<scope.Id>, says: Words) {
 }
 @derive(std.Json)
 struct Changes_ { changes: Vec<scope.Change> }
+/// What has just been changed is taken back by changing this, and not by undoing it.
+pub fn Data.goes_back_by(mut d: Data, writes: Vec<Write>) { d.other_ways.push(Pair { name: d.flights[d.flights.len() - 1].id.clone(), value: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [w.change.clone() for w in writes] })}}]" }) }
 /// The same for what a form has asked about, which stands there until it is made.
 pub fn Data.makes_by(mut d: Data, move writes: Vec<Write>, says: Words, leads: str) {
     d.change(writes, says)
@@ -521,6 +529,37 @@ pub fn Data.sends_own(mut d: Data, steps: Vec<scope.Step>, wait: i64 = 0, before
     let id = "${d.fresh()}"
     d.flights.push(Flight { id: id.clone(), steps: std.json.encode(steps), turn: d.turn, wait: d.now + wait, own: true })
     id
+}
+/// For how long a press counts that has not reached the server.
+const COUNTS: i64 = 60_000
+/// What sends to others, or decides when that is done. It belongs to the page where it was pressed: whoever leaves that before it has arrived, or waits for a minute, has let go of it, and hears
+/// what became of it. Nothing of it is ever begun later by itself. `own` is for a page that asks with `d.fate` while somebody is there. Ctrl Z takes back nothing in its place.
+pub fn Data.sends_here(mut d: Data, steps: Vec<scope.Step>, says: Words, own: bool = false) -> str {
+    let id = d.fresh()
+    d.past.push("")
+    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone() }, "$id", d.turn, "") })
+    "$id"
+}
+/// Where it was pressed is known when that page is drawn next.
+const HERE: str = "?"
+/// Lets go of what was pressed on another page than this one, or too long ago. The same call goes once more with a time that is over, so that the server says whether it was done, and never
+/// begins it any more.
+pub fn Data.is_at(mut d: Data, path: str) {
+    let lost: Vec<(str, bool)> = []
+    for f in mut d.flights {
+        if f.here == HERE { f.here = path.clone() }
+        if f.here.is_empty() || f.withdrawing { continue }
+        let (left, over) = (f.here != path, d.now >= f.pressed + COUNTS)
+        // It counts from the press and not from when it went: it may stand behind something else that does not arrive.
+        // Whoever goes on at once hears of it all the same, and the first answer is awaited.
+        if left { f.own = false }
+        if over || left && !(f.out && f.tries == 0) { lost.push((f.id.clone(), left)) }
+    }
+    for (id, left) in lost {
+        let told = d.flights.any({ f => f.id == id && f.began > 0 && !f.own })
+        d.withdraw(id)
+        if told { d.tell(if left { t"You left before Scope had answered. Nothing is done later by itself.".key } else { t"Scope has not answered for a minute. Nothing is done later by itself.".key }, true) }
+    }
 }
 pub fn Data.fate(d: Data, call: str) -> Fate {
     for f in d.flights { if f.id == call { return if f.tries >= 2 { .Late } else { .Goes } } }
@@ -587,8 +626,6 @@ pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = 
 /// What a hand has picked: the browser knows it by its `key`.
 @derive(std.Json)
 pub struct Picked { pub key: str, pub name: str, pub size: u64, pub type: str = "" }
-@derive(std.Json)
-pub struct Lost { pub slot: u64, pub id: str }
 /// A file that has come to stand in a text.
 @derive(std.Json)
 pub struct Enclosed { id: str, name: str, size: u64, picture: bool }
@@ -615,34 +652,31 @@ pub fn Data.discard_files(mut d: Data, ids: Vec<scope.Id>) {
 
 /// What the browser says of one when all of it is sent, or why it was not.
 /// Files that come to stand in a text on this record or about it. They are drafts that nobody else sees until the text is saved with them, and `puts_on` puts them there.
-pub fn Data.encloses(mut d: Data, picked: str, on: scope.Id, slot: u64) -> Vec<Enclosed> {
+pub fn Data.encloses(mut d: Data, picked: str, on: scope.Id) -> Vec<Enclosed> {
     let (out, before): (Vec<Enclosed>, u64) = ([], d.files.len())
     d.sends_files(picked, on, false, true)
     let all = (try std.json.decode<Vec<Picked>>(picked)).ok() ?? []
     for i in before..d.files.len() {
         d.files[i].quiet = true
-        d.files[i].slot = slot
         let one = all[i - before].clone()
         out.push(Enclosed { id: "${d.files[i].id}", name: one.name, size: std.num.max(1, one.size), picture: one.type is "image/png" | "image/jpeg" | "image/gif" | "image/webp" })
     }
     out
 }
-/// The text is written now that these stand in, each with its size, so they are put on it. One that is still on its way is when it has come.
+/// What has just been written has these files in it, each with its size. All of them have come, and they are put on that in the same call, so that neither is there without the other.
 pub fn Data.puts_on(mut d: Data, files: Vec<(scope.Id, u64)>, on: scope.Id) {
-    for (id, size) in files {
-        if d.files.find_index({ one => one.id == id && !one.is_told(d.flights) }) is .Some(at) { d.files[at].on = on; d.files[at].draft = false; continue }
-        d.flights.push(Flight { id: "${d.fresh()}", steps: "[${step("file.done", Finish_ { id, on, size, picture: false, draft: false })}]", turn: d.turn, own: true })
-    }
+    if d.flights.is_empty() { return }
+    let last = d.flights.len() - 1
+    for (id, size) in files { d.flights[last].steps = "${d.flights[last].steps[..d.flights[last].steps.len() - 1]},${step("file.done", Finish_ { id, on, size, picture: false, draft: false })}]" }
 }
-/// Whether the server has been told that all of it is there.
-fn Sending.is_told(one: Sending, flights: Vec<Flight>) -> bool { one.out && flights.any({ f => f.id == one.call }) }
 pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     let .Some(at) = d.files.find_index({ one => "${one.id}" == id }) else { return }
     let one = d.files[at].clone()
     if status != 200 {
-        if one.slot != 0 { d.lost.push(Lost { slot: one.slot, id: "${one.id}" }) }
         let _ = d.files.try_remove(at)
-        d.tell((std.json.decode<Refused>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence, true)
+        let why = (std.json.decode<Refused>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence
+        d.lost.push("${one.id}")
+        d.tell(why, true)
         return
     }
     let call = "${d.fresh()}"
@@ -651,12 +685,13 @@ pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     d.flights.push(Flight { id: call, steps: "[${step("file.done", Finish_ { id: one.id, on: one.on, size: one.size, picture: one.picture, draft: one.draft })}]", turn: d.turn, back: true })
 }
 /// The first of its two calls has come back, or the last.
-priv fn Data.files_go(mut d: Data, call: str, refused: bool) {
+priv fn Data.files_go(mut d: Data, call: str, refusal: str) {
+    let refused = !refusal.is_empty()
     let .Some(at) = d.files.find_index({ one => one.call == call }) else { return }
     let one = d.files[at].clone()
     if !refused && !one.out { d.files[at].pours = true; return }
     let _ = d.files.try_remove(at)
-    if refused && one.slot != 0 { d.lost.push(Lost { slot: one.slot, id: "${one.id}" }) }
+    if refused { d.lost.push("${one.id}") }
     if refused || one.quiet || one.draft { return }
     // The way back from a file is the trash. It is the last thing that was done, and nothing before it is taken back instead.
     let back = if one.picture { "" } else { "$FILE${one.id}" }
@@ -667,10 +702,12 @@ priv fn Data.files_go(mut d: Data, call: str, refused: bool) {
 const FILE: str = "file "
 
 /// An operation that does something, by its name. What it did is taken back like any other change, unless it is for good.
-pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for_good: bool = false) {
+/// One that has a way back of its own is given that as `undoes`.
+pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for_good: bool = false, undoes: Option<I> = .None) {
     // Whoever wants this one back is not given the one before it.
     if for_good { d.past.push("") }
     let id = "${d.fresh()}"
+    if undoes is .Some(back) { d.other_ways.push(Pair { name: id.clone(), value: "[${step(name, back)}]" }) }
     d.flights.push(Flight { id, steps: "[${step(name, input)}]", says: std.json.encode(says), turn: d.turn, back: for_good })
 }
 /// A full name in a list or a spreadsheet. The first word is the given name.
@@ -704,6 +741,8 @@ pub fn Data.packs(mut d: Data, name: str, parts: Vec<Packs>) { d.steps.push(.Pac
 pub fn Data.may_send(d: Data) -> bool { d.mail_open }
 pub fn not_open() -> Words { t"Sending from here is not open yet." }
 
+/// Whether what a call did stands, or is on its way to. It does not when it was refused, or has been taken back.
+pub fn Data.stands(d: Data, call: str) -> bool { d.past.contains(call) || d.flights.any({ f => f.id == call }) }
 /// This moment as the server writes one.
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
 pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
@@ -803,12 +842,15 @@ pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
     Pour { id: str, key: str }, StopPour { id: str, key: str },
+    /// Whether the browser asks whoever closes the page, since nobody knows yet what became of something that was pressed there.
+    Stays { on: bool },
     Read { key: str },
     Download { name: str, @std.Json(rename: "type") mime: str, body: str },
     /// Brings a picture, as `Data.brings` has it.
     Picture { call: str, key: str, of: str, name: str, cut: Option<Cut> },
     Line { to: str }, Ping, Hang,
     Go { to: str, push: bool },
+    Insert { node: u32, text: str },
     /// `back` is to what had the keyboard when the program was begun anew.
     Focus { node: u32, back: bool }, Scroll { node: u32, top: f64 },
     /// What it fell on is told again, about this.
@@ -836,6 +878,8 @@ fn Known.ask_at(k: Known, after: i64) -> i64 { std.num.max(k.paid - 3 * TURN, if
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     out.append_move(std.mem.take(mut d.now_here.local_files))
+    let stays = d.flights.any({ f => !f.here.is_empty() })
+    if stays != d.asks_to_stay { d.asks_to_stay = stays; out.push(.Stays { on: stays }) }
     d.reviewed = .None
     if d.signed_out {
         if d.anew { d.anew = false; out.push(.Anew); return }
@@ -915,6 +959,7 @@ pub fn Data.due(d: Data) -> i64 {
     let after = d.after_write()
     let (at, turn): (i64, u64) = (std.i64.MAX, d.turn)
     for f in d.flights { if !f.out && f.wait > d.now { at = std.num.min(at, f.wait) } }
+    for f in d.flights { if !f.here.is_empty() && !f.withdrawing { at = std.num.min(at, f.pressed + COUNTS) } }
     for n in d.notices { at = std.num.min(at, n.until) }
     if !d.line.begun && d.line.next > 0 { at = std.num.min(at, d.line.next) }
     d.known.for_each({ _ask, k =>
@@ -1063,10 +1108,8 @@ priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bo
 
 fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "") {
     let (turn, moved) = (d.turn, code == "moved")
-    d.files_go(f.id, !refusal.is_empty())
+    d.files_go(f.id, refusal)
     if f.own {
-        // One that stands somewhere already, as when a half-written note was copied, stays there, and is shown here too.
-        if !refusal.is_empty() && f.slot == 0 && f.steps.starts_with("[{\"do\":\"file.done\"") && code != "taken" { d.tell(refusal, true) }
         let end = End { call: f.id.clone(), refusal: refusal.clone(), code: code.clone(), slot: f.slot }
         // Beside the text the key for it takes this back as the last thing that was done, and not what was done before.
         if f.slot != 0 { if refusal.is_empty() && !f.back { d.past.push(f.id.clone()) }; d.ends.push(end) } else { d.fates.push(end) }
@@ -1087,7 +1130,7 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
         }
         // One that was written before this version said its sentence alone.
         let says = std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" }
-        if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds) }
+        if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds, f.here) }
     } else {
         for p in d.pending { if p.call == f.id && !p.make && !p.trash {
             let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())

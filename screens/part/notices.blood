@@ -9,13 +9,32 @@ pub fn notices(mut v: web.View, all: Vec<web.Notice>) {
     v.el("div", NOTICES, [.Role("status"), .Aria("live", "polite")]) { v => for one in all {
         v.el("div", NOTICE, [.Key("${one.id}")]) { v =>
             if one.bad { sign(mut v, .Warning, same: true) }
-            v.el("span", web.PLAIN, []) { v => if one.holds.is_empty() { v.text(v.tongue.word(one.text)) } else { v.say(web.Words { key: one.text.clone(), holds: one.holds.clone() }) } }
-            if !one.return_to.is_empty() { v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.go(one.return_to))]) { v => v.say(t"Back to draft") } }
+            v.el("span", web.PLAIN, []) { v => if one.holds.is_empty() { v.text(v.tongue.word(if one.bad { mail_warning(v.tongue, one.text) } else { one.text.clone() })) } else { v.say(web.Words { key: one.text.clone(), holds: one.holds.clone() }) } }
+            if !one.return_to.is_empty() { v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.go(one.return_to))]) { v => v.say(if one.bad { t"Back to draft" } else { t"Look at it" }) } }
             if !one.undo.is_empty() { v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.takes_back(one.undo))]) { v => v.say(t"Undo") } }
             if !one.sheet.is_empty() { v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.go(one.sheet))]) { v => v.say(t"Show import") } }
         }
     } }
 }
+/// A refusal appears both in the draft and in a notice, even after leaving the record.
+pub fn mail_warning(tongue: web.Tongue, sentence: str) -> str {
+    let rest = sentence.strip_prefix("You already asked to send this mail at ") ?? return answered_words(tongue, sentence)
+    let when = rest.strip_suffix(". Check Sent in Gmail before sending it again.") ?? return sentence.clone()
+    tongue.says(t"You already asked to send this mail at $when. Check Sent in Gmail before sending it again.")
+}
+
+/// The server gives the time in the reader's zone, as a sentence.
+fn answered_words(tongue: web.Tongue, sentence: str) -> str {
+    let line = sentence.strip_suffix(".") ?? return sentence.clone()
+    if (try line.strip_prefix("You sent the same text at ")).ok() is .Some(time) { return tongue.says(t"You sent the same text at $time.") }
+    let parts = line.split_once(" answered this ") ?? return sentence.clone()
+    let who = if parts.before == "You" { tongue.says(t"You") } else if parts.before == "Somebody" { tongue.says(t"Somebody") } else { parts.before.clone() }
+    if (try parts.after.strip_prefix("at ")).ok() is .Some(time) { return tongue.says(t"$who answered this at $time.") }
+    let dated = parts.after.strip_prefix("on ") ?? return sentence.clone()
+    let when = dated.split_once(" at ") ?? return sentence.clone()
+    tongue.says(t"$who answered this on ${when.before} at ${when.after}.")
+}
+
 fn notices_shown(mut v: web.View) {
     let all: Vec<web.Notice> = [web.Notice { id: 1, text: "Note saved.", undo: "x" }, web.Notice { id: 4, text: "{} [record|records] changed.", holds: [.Number(12)], undo: "x" }, web.Notice { id: 2, text: "Scope cannot be reached. Try again.", bad: true }]
     let after: u64 = 5

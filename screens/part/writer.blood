@@ -59,18 +59,21 @@ fn saves_itself(mut v: web.View, kind: str, id: scope.Id, first: Option<prose.Ke
     let there: Option<prose.Kept> = if found is .Some(it) && it.rows.len() == 1 { .Some(prose.Kept { body: web.or_empty(it.rows[0].body), blocks: web.or_empty(it.rows[0].blocks) }) } else { .None }
     let own = v.stays<prose.Saving, prose.Did>(name, prose.saving(if there is .Some(now) { now.clone() } else { first.clone()? }, kept.now))
     let s = own.now.clone()
-    if first.is_none() { s.is_out_of_sight() }
+    let coming = on_their_way(v)
+    if first.is_none() { let why = s.is_out_of_sight(); if !why.is_empty() { v.then(web.tells(why)) } }
     s.sees(kept.now, v.tongue.now)
-    s.takes_over(v.tongue.now)
-    v.wakes(s.takes_over_at())
+    s.takes_over(v.tongue.now, coming)
     s.knows(v.now_at())
     if there is .Some(now) { s.hears(now, v.asked_at("find", asks)) }
     let throws = v.kind("file") is .Some(files) && files.may.contains("trash")
-    if s.goes(v.fresh()) is .Some(it) { v.then(web.saves(kind, "$id", fields_of(it.now), fields_of(it.from), own.slot, it.call, if throws { [one.clone() for one in prose.files_in(it.from) if !prose.files_in(it.now).contains(one) && !s.w.cut.contains(one)] } else { [] }, if throws { [one.clone() for one in prose.files_in(it.now) if !prose.files_in(it.from).contains(one)] } else { [] }, [web.Pair { name: "${one.0}", value: "${one.1}" } for one in it.files])) }
+    if s.goes(v.fresh(), coming) is .Some(it) { v.then(web.saves(kind, "$id", fields_of(it.now), fields_of(it.from), own.slot, it.call, if throws { [one.clone() for one in prose.files_in(it.from) if !prose.files_in(it.now).contains(one) && !s.w.cut.contains(one)] } else { [] }, if throws { [one.clone() for one in prose.files_in(it.now) if !prose.files_in(it.from).contains(one)] } else { [] }, it.files)) }
     if s.keeps(v.tongue.now) is .Some(now) { v.becomes(kept, now) }
+    v.wakes(s.wakes_at())
     v.becomes(own, s)
     .Some(web.Own { now: s, ..own })
 }
+/// The files that this window is sending for a text.
+fn on_their_way(v: web.View) -> Vec<str> { ["${f.id}" for f in v.files if f.quiet] }
 /// Texts that somebody left before they were saved, a moment ago or when this browser was last open, go on being saved wherever one is.
 fn left_texts(mut v: web.View) {
     for name in v.all_kept("text ") {
@@ -80,8 +83,9 @@ fn left_texts(mut v: web.View) {
         let here = v.stayed<prose.Saving>(name)
         // The page has it, or did a moment ago, or it is another window's.
         if here is .Some(it) && it.1 { continue }
-        let left = prose.is_left_at(v.kept(name, "").now)
-        if !(here is .Some(it) && it.0.is_ours()) && v.tongue.now < left { v.wakes(left); continue }
+        let kept = v.kept(name, "").now
+        let left = prose.is_left_at(kept)
+        if !(here is .Some(it) && it.0.is_ours()) && v.tongue.now < left && !prose.is_left_for(kept, on_their_way(v)) { v.wakes(left); continue }
         v.el("div", web.PLAIN, [.Key(name.clone()), .Attr("hidden", "")]) { v => let _ = saves_itself(mut v, of[1], id, .None) }
     }
 }

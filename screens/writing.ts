@@ -268,8 +268,9 @@ const puts = async () => {
     await text(page).click(); await keys.type('Before'); await gives(page, 'paste', 'Boat.png', 'image/png')
     const picture = text(page).locator('img'); await picture.waitFor(); await page.waitForFunction(() => (document.querySelector('[contenteditable=true] img') as HTMLImageElement)?.naturalWidth === 40); good++
     await keys.type('After'); await reads(page, 'one writes on below it', ['Before', '', 'After|'])
+    const plans = () => page.locator('aside article').filter({ hasText: 'Plan.txt' }).count(), before = await plans()
     await gives(page, 'drop', 'Plan.txt', 'text/plain'); await text(page).getByText('Plan.txt').waitFor(); good++
-    is('nothing of it is on the customer yet', await page.locator('aside article').filter({ hasText: 'Plan.txt' }).count(), 0)
+    is('nothing of it is on the customer yet', await plans(), before)
     await page.waitForTimeout(600); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
     const note = page.locator('aside article').filter({ hasText: 'After' }).first(); await note.locator('img').waitFor()
     await page.screenshot({ path: `${pictures}/puts-${engine}.png` })
@@ -278,6 +279,17 @@ const puts = async () => {
     const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); const there = theirs.locator('aside article').filter({ hasText: 'After' }).first(); await there.locator('img').waitFor()
     is('and a colleague sees the picture', await there.locator('img').evaluate(async (it) => { const one = it as HTMLImageElement; if (!one.complete) await new Promise((done) => { one.onload = done; one.onerror = done }); return one.naturalWidth }), 40); await theirs.context().close()
     await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
+  })
+  await tells('a photo that is long on its way', async () => {
+    let go = () => {}; const held = new Promise<void>((done) => { go = done }), pour = /\/file\/[^/]+\/\d+$/, note = (page: Page) => page.locator('aside article').filter({ hasText: 'Quay' }).first()
+    await page.route(pour, async (one) => { await held; await one.continue() })
+    await empties(page); await keys.type('Quay'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
+    // Another window of whoever wrote it takes a text over from one that says nothing for five seconds, and this one goes on saying that it has it.
+    const other = await page.context().newPage(); await other.goto(page.url())
+    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); await note(theirs).waitFor(); is('a colleague has the words meanwhile', await note(theirs).locator('img').count(), 0)
+    await page.waitForTimeout(7_000); is('it is still said to be on its way', await page.getByText('Sending Quay.png').count(), 1); go()
+    for (const [who, one] of [['whoever wrote it', page], ['their other window', other], ['a colleague', theirs]] as const) is(`then ${who} sees it`, await note(one).locator('img').waitFor({ timeout: 10_000 }).then(() => true, () => false))
+    await page.unroute(pour); await theirs.context().close(); await other.close(); await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
   })
   await tells('somebody named', async () => {
     await empties(page); await keys.type('Ask @'); await box.waitFor(); const first = (await box.getByRole('option').first().innerText()).trim().split('\n').at(-1)!
