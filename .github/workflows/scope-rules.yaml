@@ -5,27 +5,49 @@ on:
   push:
     branches-ignore: [main, 'gh-readonly-queue/**', 'try/**']
   workflow_call:
+    outputs:
+      checks:
+        value: ${{ jobs.holds.outputs.checks }}
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: rules-${{ github.workflow }}-${{ github.ref }}
+  group: rules-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   holds:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      checks: ${{ steps.plan.outputs.checks }}
     env:
       # What main has was looked at before it came there.
       SINCE: ${{ github.event.merge_group.base_sha || 'origin/main' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The scan reads old files in every commit, including merges. Fetch them together.
           fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
+      # The queue compares the whole entry with its actual base. Keep this in the job that already has the history.
+      - id: plan
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B -m doctest scripts/checks.py
+          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/scope-ci.yaml/runs?event=schedule&status=success&per_page=1"
+            if last=$(gh api "$runs" --jq '.workflow_runs[0].head_sha') && [[ $last == "$GITHUB_SHA" ]]; then
+              echo "The last hourly run already checked $last."
+              exit 0
+            fi
+          fi
+          checks=$(python3 scripts/checks.py)
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.14
@@ -35,6 +57,8 @@ jobs:
       - run: mise run secrets:check "$SINCE"
       # Most of what fell out of the queue lacked a word in Swedish, or had two for the same. This is seen in seconds, without the program.
       - name: Every text has its Swedish
+        # In Scope CI the same two commands run with the rest of front.
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/try/')
         working-directory: front
         run: |
           if git diff --quiet "$SINCE...HEAD" -- . ../server; then exit; fi
