@@ -198,6 +198,45 @@ test "a file has the rights of its record on every road, and is gone with it" {
     }
 }
 
+test "what an applicant has sent reaches nobody who may not open the application, by any address" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            // At the front desk they see people and files, and no applications.
+            let desk = hired("Dag", ["desk"])?
+            let _ = as_scope([
+                Change.make("rights", new_id(), [to("role", "desk"), to("kind", "person"), to("may", worded_list("see"))]),
+                Change.make("rights", new_id(), [to("role", "desk"), to("kind", "file"), to("may", worded_list("see"))]),
+            ])?
+            let (nora, application) = (new_id(), new_id())
+            wrote(rut, [
+                Change.make("person", nora, [to("given", "Nora")]),
+                Change.make("application", application, [to("person", nora), to("stage", "application")]),
+            ])?
+            let bytes = std.bytes.of_str("%PDF-1.7 Noras hemliga meriter")
+            let cv = sent_in(rut, "Nora CV.pdf", bytes)?
+            let _ = tried(rut, "file.done", done_with(cv, application, bytes.len()))?
+            // Whoever recruits gets it, also when the browser asks once more for the one that it was given ahead.
+            assert finds(rut, "file", "{}", "rows.*.name")? == "Nora CV.pdf" && fetched(rut, cv).bytes == bytes
+                && fetched(rut, cv).head.contains("private, no-cache") && fetched(rut, cv, "If-None-Match: \"$cv\"\r\n").status == 304
+            let sellers = hired("Sven", ["seller"])?
+            for (who, by) in [("desk", desk.clone()), ("newcomer", hired("Nils", ["newcomer"])?), ("nobody", Actor.nobody("x"))] {
+                for (head, query) in [("", ""), ("", "save"), ("Range: bytes=0-9\r\n", ""), ("If-None-Match: \"$cv\"\r\n", "")] {
+                    let came = fetched(by, cv, head, query)
+                    std.test.assert_msg(came.status == 404 && came.bytes.is_empty() && !came.head.contains("Nora"), "$who $head $query ${came.status}")
+                }
+                assert refusal(by, "file.read", scope.files.Read { id: cv }) != "done" && refusal(by, "file.read", scope.files.Read { id: cv, link: true }) != "done"
+            }
+            assert finds(desk, "file", "{}", "rows.*.name")? == "" && finds(desk, "person", "{}", "rows.*.name")? == "Nora"
+                && at(tried(desk, "search", Search { words: "nora cv" })?, "hits.*.name").contains("CV") == false
+            // One that lies on the person is for whoever sees them. As soon as somebody may not see applications, they have none.
+            assert fetched(sellers, cv).status == 200
+            let _ = as_scope([Change.to("rights", id_of("rights:seller.application"), [to("may", worded_list(""))])])?
+            assert fetched(sellers, cv, "If-None-Match: \"$cv\"\r\n").status == 404 && finds(sellers, "file", "{}", "rows.*.name")? == ""
+        }
+    }
+}
+
 /// A picture on a record, with all of it here.
 priv fn a_gif(by: Actor, on: Id, says: str) -> Id needs { Db, Vault, Outside } fails { Refusal } {
     let bytes = std.bytes.of_str("GIF89a $says")
