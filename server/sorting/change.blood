@@ -7,7 +7,11 @@ pub struct Apply { pub connection: scope.Id }
 
 /// A change that was written down, or one to undo.
 @derive(std.Json, scope.Row)
-priv struct Step { id: scope.Id, message: str, keys: Vec<str>, leaves: bool, back: bool, added: Vec<str>, left: bool }
+priv struct Step {
+    id: scope.Id, message: str, keys: Vec<str>, leaves: bool, back: bool, added: Vec<str>, left: bool,
+    /// Nobody knew how it had ended when somebody asked to have it undone.
+    doubt: bool,
+}
 
 @derive(std.Json)
 priv struct Work {
@@ -43,7 +47,8 @@ priv fn take(ask: Apply) -> Work needs { scope.Records } fails { scope.Refusal }
     let .Some(way) = way_to_change(box)? else { return none }
     let step: Option<Step> = scope.known_one(sql"""
         SELECT id, message, coalesce(keys, '[]') AS keys, coalesce(leaves, false) AS leaves, state = 'undoing' AS back,
-          coalesce(added, '[]') AS added, coalesce("left", false) AS "left"
+          coalesce(added, '[]') AS added, coalesce("left", false) AS "left",
+          pending IS NOT NULL AS doubt
         FROM sorted WHERE +member = ${box.member} AND ${sql.frag(UNDER_WAY)} AND state <> 'going'
           AND (state = 'undoing' OR source IS NOT 'incoming' OR ${box.sorts})
         ORDER BY state = 'undoing' DESC, id LIMIT 1
@@ -163,7 +168,7 @@ priv fn relabel(gmail: scope.gmail.Gmail, message: str, add: Vec<str>, remove: V
 }
 
 @derive(std.Json)
-priv struct Sending { connection: scope.Id, way: scope.gmail.Way, step: Step }
+priv struct Sending { connection: scope.Id, way: scope.gmail.Way, step: Step, run: str }
 
 /// A stop can have come while Gmail was read. Commit the exact change before it leaves, even for a lost reply.
 priv fn checked(work: Work, plan: Plan) -> scope.Then<Sending, scope.Nothing> needs { scope.Records } fails { scope.Refusal } {
@@ -186,7 +191,7 @@ priv fn checked(work: Work, plan: Plan) -> scope.Then<Sending, scope.Nothing> ne
     }
     if plan.how == "shut" || plan.how == "wait" || plan.how == "gone" {
         let _ = scope.Records.put(changes)?
-        finish(box, step, plan.how)?
+        finish(box, step, plan.how, false)?
         return end
     }
     let set: Vec<(str, std.json.Value)> = [scope.to("state", plan.how)]
@@ -199,7 +204,7 @@ priv fn checked(work: Work, plan: Plan) -> scope.Then<Sending, scope.Nothing> ne
     let _ = scope.Records.put(changes)?
     if plan.how != "going" { next_change(box)?; return end }
     let send = Step { added: plan.added.clone(), left: plan.left, ..step.clone() }
-    .Out(Sending { connection: box.id, way: way.clone(), step: send })
+    .Out(Sending { connection: box.id, way: way.clone(), step: send, run: box.run.clone() })
 }
 
 priv fn apply(send: Sending) -> str needs { scope.Outside, scope.Vault } {
@@ -225,20 +230,24 @@ priv fn applied(send: Sending, how: str) -> scope.Nothing needs { scope.Records 
     if box.ending {
         said_of(box.id, [scope.to("over_at", scope.moment())])?
     } else if on_its_way(box.member, "going")?.any({ one => one.id == send.step.id }) {
-        finish(box, send.step, how)?
+        finish(box, send.step, how, box.run != send.run)?
     }
     scope.Nothing {}
 }
 
-priv fn finish(box: Box, step: Step, how: str) needs { scope.Records } fails { scope.Refusal } {
+/// `stopped` when sorting was stopped after this had left. That also takes back what somebody asked for by hand, while
+/// what they ask for as it is paused goes again.
+priv fn finish(box: Box, step: Step, how: str, stopped: bool) needs { scope.Records } fails { scope.Refusal } {
     let reverse = scope.known_one<One>(sql"SELECT id FROM sorted WHERE id = ${step.id} AND pending = 'reverse'")?.is_some()
     let wait = how == "wait" || how == "shut"
-    if how == "gone" || wait && !step.back && (reverse || !box.sorts) {
+    if how == "gone" || wait && !step.back && (reverse || stopped && !box.sorts) {
         scope.Records.erase(step.id)?
     } else {
         let state = if reverse { "undoing" } else if !wait { how.clone() } else if step.back { "undoing" } else { "meant" }
         let set: Vec<(str, std.json.Value)> = [scope.to("state", state)]
-        if state is "done" | "meant" | "undone" | "kept" { set.push(scope.to("pending", "")) }
+        // Gmail surely did not undo it, so it stands as certain as it was.
+        let stands = step.back && wait && !step.doubt
+        if stands || state is "done" | "meant" | "undone" | "kept" { set.push(scope.to("pending", "")) }
         let _ = scope.Records.put([scope.Change.to("sorted", step.id, set)])?
     }
     if how == "shut" {
