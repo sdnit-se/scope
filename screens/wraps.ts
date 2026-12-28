@@ -2,7 +2,7 @@
 // What takes more room than it should, on every page: `screens/play --built --wraps [ONLY]`. Some five minutes for 390, 950 and 1440 pixels in both languages; `WIDTHS=950 LANGS=en` is less.
 //
 // `line` takes more than one line, `rows` is a bar whose things stand in several rows, `high` a row above its measure, `button` one with words that stands more than twice, `cut` a name of which
-// fewer than five letters are left, and `long` a text of ours of more than five words. A note, a mail and a question that are open may be long.
+// fewer than five letters are left, `over` a list that goes past the edge of its page, `crooked` a word in a menu that begins further in or out than the others, and `long` a text of ours of more than five words. A note, a mail and a question that are open may be long.
 //
 // What is left stands in `wraps.txt`, a line for each cause with the pages that show it. More than that falls, and what is gone is taken out there, so it only becomes less. Each finding is in
 // `.look/wraps.tsv`, and a picture of each page in `.look/wraps/`.
@@ -103,6 +103,8 @@ const measure = (page: Page, may: { reads: boolean; touch: boolean }) => page.ev
     const s = getComputedStyle(e); if (s.display !== 'flex' || s.flexWrap === 'nowrap' || s.flexDirection.startsWith('column') || e.matches('.tiles') || e.closest(long) || !seen(e)) continue
     const n = rows([...e.children].filter(seen).map((c) => c.getBoundingClientRect())); if (n > 1) tell('rows', e, n, clean(e.textContent ?? '').slice(0, 120))
   }
+  // A list that goes past the edge of its page, with the columns that it comes with.
+  for (const e of root.querySelectorAll('.list')) if (seen(e) && e.scrollWidth > e.clientWidth + 1) tell('over', e, e.scrollWidth - e.clientWidth, clean([...e.querySelectorAll('[role=columnheader]')].map((h) => h.textContent).join(' ')))
   const most = touch ? 40 : 36
   for (const e of root.querySelectorAll('[role=row][tabindex], [role=menuitem], [role=option], [role=tab], button, a.button, li, article, nav a')) {
     if (!seen(e) || e.closest(long) || e.querySelector('article, [role=row], [role=listitem]') || e.matches('article.dash-block:has(figure.chart)') || e.matches('li') && e.closest('article') || e.closest('.card, .dash-block') || e.matches('button') && !e.textContent!.trim()) continue
@@ -113,6 +115,19 @@ const measure = (page: Page, may: { reads: boolean; touch: boolean }) => page.ev
     let clip: Element = e; while (clip !== its && getComputedStyle(clip).overflowX === 'visible') clip = clip.parentElement!
     const there = clip.getBoundingClientRect(), text = ranges[0]!.getBoundingClientRect(), left = Math.floor(words.length * (Math.min(there.right, text.right) - Math.max(there.left, text.left)) / text.width)
     if (getComputedStyle(clip).overflowX !== 'visible' && text.width > there.width + 2 && left < 6) tell('cut', e, Math.max(0, left - 1), words, words)
+  }
+  // Among those of one look that stand below each other with a sign first, the words of each begin where those of the others do.
+  const begins = new Map<Element, [Element, number, string][]>()
+  for (const e of root.querySelectorAll('nav a, nav button, aside a, aside button, [popover] a, [popover] button, [role=menuitem]')) {
+    const first = e.firstElementChild, words = clean(e.textContent ?? ''); if (!first || !words || !seen(e) || !(first.matches('svg') || first.querySelector(':scope > svg') || first.matches('.level'))) continue
+    const range = document.createRange(), text = document.createTreeWalker(e, NodeFilter.SHOW_TEXT, (n) => n.textContent!.trim() && !n.parentElement!.closest('.only-said, .level, svg') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP).nextNode(); if (!text) continue
+    range.selectNodeContents(text); const it = range.getBoundingClientRect(), box = e.getBoundingClientRect(); if (it.width < 2 || it.top > first.getBoundingClientRect().bottom) continue
+    const around = e.closest('nav, aside, [popover]')!, near = `${Math.round(box.left)} ${look(e)}`
+    begins.set(around, [...(begins.get(around) ?? []), [e, it.left - box.left, `${near} ${words}`]])
+  }
+  for (const all of begins.values()) for (const kind of new Set(all.map(([, , n]) => n.split(' ').slice(0, 2).join(' ')))) {
+    const its = all.filter(([, , n]) => n.startsWith(`${kind} `)), usual = its.map(([, x]) => x).sort((a, b) => a - b)[Math.floor(its.length / 2)]!
+    for (const [e, x, n] of its) if (Math.abs(x - usual) > 1) tell('crooked', e, Math.round(Math.abs(x - usual)), n.split(' ').slice(2).join(' '))
   }
   const same = new Map<string, Element[]>()
   for (const e of root.querySelectorAll('button:not([role]), a.button, [role=button]')) { const words = clean(e.textContent ?? ''); if (/\p{L}{2}/u.test(words) && seen(e) && !e.closest(long)) same.set(words, [...(same.get(words) ?? []), e]) }
@@ -150,7 +165,7 @@ const own = (one: Line) => langs.length < 2 || !!says.get(`${one.page} ${one.wid
 // The same thing on a second page counts there no more: it is written at the first, with how many pages have it.
 const once = new Map<string, Line & { pages: Set<string> }>()
 for (const one of kept.sort((a, b) => states.findIndex((s) => s[0] === a.page) - states.findIndex((s) => s[0] === b.page))) { const key = [one.what, one.look, one.width, one.lang, one.words].join('\t'), was = once.get(key); if (was) was.pages.add(one.page); else once.set(key, { ...one, pages: new Set([one.page]) }) }
-const all = [...once.values()], size = (one: Line) => one.what === 'high' ? `${one.lines} px` : one.what === 'long' ? `${one.lines} words` : one.what === 'cut' ? `${one.lines} letters` : `${one.lines}`
+const all = [...once.values()], size = (one: Line) => one.what === 'high' || one.what === 'over' || one.what === 'crooked' ? `${one.lines} px` : one.what === 'long' ? `${one.lines} words` : one.what === 'cut' ? `${one.lines} letters` : `${one.lines}`
 writeFileSync(`${pictures}/wraps.tsv`, ['page\twidth\twhat\tlines\twords\tlanguage\tlook\ttimes\tpages', ...all.map((one) => [one.page, one.width, one.what, size(one), one.words.slice(0, 160), one.lang, one.look, one.times, one.pages.size].join('\t'))].join('\n') + '\n')
 // One cause is one look that does one thing wrong, however many pages, widths and languages show it.
 const causes = new Map<string, { of: Line; pages: Set<string>; widths: Set<number> }>()
