@@ -11,7 +11,7 @@ fn staff_kind(name: str, words: str, label: str, fields: Vec<str>) -> str { "{\"
 fn staff_member(id: str, given: str) -> str { "{\"id\":\"$id\",\"given\":\"$given\",\"family\":\"Ek\",\"name\":\"$given Ek\",\"title\":null,\"email\":\"${given.lower()}@aspvik.example\",\"zone\":null,\"left_at\":null}" }
 fn staff_holds(id: str, who: str, role: str) -> str { "{\"id\":\"$id\",\"member\":{\"id\":\"$who\",\"name\":\"x\"},\"role\":\"$role\"}" }
 fn staff_at(address: str, sees: bool = true) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Staff, ListAt, ListSaid>("colleagues"), web.page<Staff, ListAt, ListSaid>("roles"), web.page<Settings, SettingsAt, str>("settings")] }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Staff, ListAt, ListSaid>("colleagues"), web.page<Staff, ListAt, ListSaid>("roles"), web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
     let member = staff_kind("member", "Colleagues", "name", [field("given", "First name", "text"), field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("email", "E-mail", "email"), field("left_at", "Left", "time")])
     let more: Vec<str> = [
         member.clone(), staff_kind("holds", "Roles held", "role", [field("role", "Role", "text")]), staff_kind("role", "Roles", "words", [field("name", "Permanent name", "text"), field("words", "Name", "text"), field("program", "Only for Scope", "flag", ",\"sets\":false")]),
@@ -111,6 +111,15 @@ test "a role is changed kind by kind, and seeing comes and goes with the rest" {
     assert last_of(p).contains("\"may\":[\"do\"],\"role\":\"seller\",\"kind\":\"merge\"")
 }
 
+test "until it is known what a role may, it does not say that it may nothing" {
+    // From the list the role itself is known at once, and its rights are asked for when it opens.
+    let p = staff_at("/roles")
+    p.press("Seller")
+    assert p.shows("Fetching ...") && !p.shows("Nothing")
+    p.settles()
+    assert p.shows("May see and do") && !p.shows("Fetching ...")
+}
+
 test "a tick takes nothing away that is not among the ticks" {
     let p = staff_at("/roles/$ROLE")
     p.press("See, Make")
@@ -131,4 +140,37 @@ test "addresses are read out of what people paste, and a name becomes a permanen
     let all = part.addresses("Per Ö <Per@A.example>; eva@a.example, x\nper@a.example")
     assert std.text.join(all, " ") == "per@a.example eva@a.example"
     assert part.slug(" Säljare, norr 2! ") == "saljare_norr_2"
+}
+
+fn as_role(role: str) -> str { "{\"member\":\"$ALMA\",\"via\":null,\"roles\":[\"$role\"],\"zone\":\"UTC\"}" }
+test "a recovery code belongs to the colleague that it was made for, and is shown when the server has it" {
+    let phones = "[${staff_member(KIM, "Kim").replace("\"left_at\":null", "\"left_at\":null,\"second\":true")},${staff_member(IDA, "Ida").replace("\"left_at\":null", "\"left_at\":null,\"second\":true")}]"
+    let p = staff_at("/colleagues/$KIM")
+    p.answers.insert("me", as_role("admin"))
+    p.answers.insert("second.recover", "{\"sorry\":null}")
+    p.becomes("member", phones)
+    p.happens(web.Happened { what: "said", text: "bye" })
+    p.settles()
+    p.types("Six digits from your own app", "123456")
+    p.press("Make a code")
+    assert !p.shows("Read this to")
+    p.settles()
+    assert p.shows("Read this to Kim")
+    // The next one has none yet, and a wrong code of one's own makes none.
+    p.happens(web.Happened { what: "go", text: "/colleagues/$IDA" })
+    p.settles()
+    p.answers.insert("second.recover", "{\"sorry\":\"That code is wrong, or has been used.\"}")
+    p.types("Six digits from your own app", "000000")
+    p.press("Make a code")
+    assert !p.shows("Read this to")
+    p.settles()
+    assert !p.shows("Read this to") && p.shows("That code is wrong")
+    p.happens(web.Happened { what: "go", text: "/colleagues/$KIM" })
+    p.settles()
+    assert !p.shows("That code is wrong") && !p.shows("Read this to")
+    // Whoever may not do that is not offered it, also when they may change colleagues.
+    p.answers.insert("me", as_role("seller"))
+    p.happens(web.Happened { what: "said", text: "bye" })
+    p.settles()
+    assert !p.shows("Lost the phone?")
 }

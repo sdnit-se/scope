@@ -12,15 +12,30 @@ fn in_own_order(places: Vec<(str, web.Words, Sign)>, own: Vec<str>) -> Vec<(str,
     out
 }
 @derive(std.Json, web.Row)
-struct Placing { id: scope.Id, places: Option<Vec<str>> = .None }
+struct Placing { id: scope.Id, @std.Json(omit_empty) places: Option<Vec<str>> = .None, @std.Json(omit_empty) opens: Option<str> = .None }
+/// What whoever is here has chosen for themselves, as the server has it. Only what is open to them is asked for.
+fn own_choices(mut v: web.View) -> Option<Placing> {
+    let me = v.me.member?
+    let fields = [name.clone() for name in web.Row.names<Placing>() if field_of(v, "member", name).is_some()]
+    if fields.is_empty() { return .None }
+    let rows = v.rows<Placing>(scope.Find { kind: "member", fields: .Some(fields), fits: .Some(web.is("id", me)), limit: .Some(1) })?
+    if rows.is_empty() { .None } else { .Some(rows[0].clone()) }
+}
+/// Whether a press on a name in a list opens it on a page of its own.
+pub fn opens_whole(mut v: web.View) -> bool {
+    // A role that sees no colleague cannot read its own row either, and has what this browser knows.
+    let was = v.kept("opens", "").now == "page"
+    if field_of(v, "member", "opens").is_none() { return was }
+    let .Some(own) = own_choices(mut v) else { return was }
+    own.opens == .Some("page")
+}
 /// How they stand for whoever sits here. This browser has them from the last time, so that nothing moves when the server has said it.
 fn own_places(mut v: web.View) -> Vec<str> {
-    let .Some(me) = v.me.member else { return [] }
+    if v.me.member.is_none() { return [] }
     let was = v.kept<Vec<str>>("places", []).now
     if field_of(v, "member", "places").is_none() { return was }
-    let .Some(rows) = v.rows<Placing>(scope.Find { kind: "member", fields: .Some(web.Row.names<Placing>()), fits: .Some(web.is("id", me)), limit: .Some(1) }) else { return was }
-    if rows.is_empty() { return was }
-    let now = rows[0].places.clone() ?? []
+    let .Some(own) = own_choices(mut v) else { return was }
+    let now = own.places ?? []
     // Once for each order that the server gives, since two tabs that keep what they know whenever they are drawn would wake each other for ever.
     if v.is_new("places ${std.json.encode(now)}") && now != was { v.keeps("places", now) }
     now
@@ -34,7 +49,7 @@ fn placed(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)>, ow
         let (said, what) = (v.tongue.says(one.1), "page ${one.0}")
         place(mut v, a, one.0, one.1, one.2, [.Attr("draggable", "false"), .Menu(web.opens(what)), web.drags(list: "pages", key: one.0.clone(), called: said.clone(), drop: keeps(.Put { which: one.0.clone(), to: web.TYPED, now: now.clone() }))], beaten, shown.any({ it => it.0 == "list" }))
         if v.open == what {
-            let items: Vec<Item> = [Item { words: t"Hide $said", act: keeps(.Hide { which: one.0.clone(), now: now.clone() }), sign: .Close }]
+            let items: Vec<Item> = [Item { words: t"Hide $said", act: keeps(.Hide { which: one.0.clone(), now: now.clone() }), sign: .Unseen }]
             if now.len() > shown.len() { items.push(Item { words: t"Show all places", act: keeps(.ShowPlaces { now: now.clone() }), sign: .List }) }
             items.push(Item { words: t"Arrange the menu", act: arranges.clone(), sign: .Grip, apart: true })
             menu_of(mut v, what, t"More for $said", items, .None)
@@ -125,6 +140,8 @@ pub enum Keeps {
     Put { which: str, to: str, now: Vec<str> }, Hide { which: str, now: Vec<str> }, Show { which: str, now: Vec<str> }, ShowPlaces { now: Vec<str> },
     /// A record or a saved list comes there, or goes when it is there already.
     Turn { id: str, kind: str, name: str },
+    /// The same of several at once: those that are not there come, and all go when every one of them is.
+    TurnAll { all: Vec<web.Link> },
     Away { id: str }, Folder { name: str, everybody: bool }, Call { id: str, name: str }, Everybody { id: str },
     /// Something that is everybody's goes for oneself alone, and comes back, or all of those do.
     HideShared { id: str }, ShowOne { id: str }, ShowShared,
@@ -160,6 +177,17 @@ pub fn does_keeps(said: Keeps, mut d: web.Data) {
             for one in all { if one.member.is_some() && one.target is .Some(to) && to.id == target { found = .Some(one.id) } }
             if found is .Some(one) { d.change([web.trash("entry", one)], t"$name is no favorite any more."); return }
             d.change([web.make("entry", d.fresh(), [web.put_link("target", web.Link { id: target, name: .Some(name.clone()), kind: .Some(kind.clone()) }), its_owner(me), web.put("place", last), web.shows_as("sort", "record")])], t"$name is a favorite, at the side.")
+        },
+        .TurnAll(all) => {
+            let entries = entries_now(mut d) ?? return
+            let there: Vec<(scope.Id, scope.Id)> = []
+            for one in entries { if one.member.is_some() && one.target is .Some(to) && all.any({ it => it.id == to.id }) { there.push((one.id, to.id)) } }
+            let anew = [it.clone() for it in all if !there.any({ one => one.1 == it.id })]
+            let n = all.len()
+            if anew.is_empty() { d.change([web.trash("entry", one.0) for one in there], t"$n are no favorites any more."); return }
+            let (writes, last): (Vec<web.Write>, f64) = ([], last_of(entries, true))
+            for it in anew { writes.push(web.make("entry", d.fresh(), [web.put_link("target", it), its_owner(me), web.put("place", last), web.shows_as("sort", "record")])); last += 1.0 }
+            d.change(writes, t"$n are favorites, at the side.")
         },
         .Away(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash("entry", it)], t"It does not stand there any more.") } },
         .Folder { name, everybody } => {
@@ -221,7 +249,7 @@ fn hidden_are(mut d: web.Data, me: scope.Id, more: Option<str>, back: str) {
 
 // ── Drawn ──
 
-const SIDE_PAGES: web.Look = web.look("side-pages", [.Stack(.S1), .Keep, .Broad([.Stack(.None)])])
+const SIDE_PAGES: web.Look = web.look("side-pages", [.Stack(.S1), .Keep, .Unfolded([.Stack(.None)])])
 /// What is above the settings scrolls when there is much of it.
 const SIDE_IN: web.Look = web.look("side-in", [.Grow, .Stack(.None), .Scrolls, .FadesBelow, .Beyond(.S3), .Pad(.S1, .S3), .PadSide(.Bottom, .S6)])
 const SIDE_HEAD: web.Look = web.look("side-head", [.Row(.S2), .Holds, .Keep, .High(.Button), .PadSide(.Left, .S4), .Ink(.Faint), .Type(.Small), .Weight(.Firm), .Apart(.Top, .S4)])
@@ -288,8 +316,8 @@ fn side_part(mut v: web.View, s: Side, own: bool, does: bool, here: str, shuts: 
                 v.el("button", SIDE_ONE, [.Attr("type", "button"), .Aria("expanded", "${!shut.now}"), .Press(shut.set(!shut.now)), .Menu(web.opens("kept ${f.key}"))]) { v => { v.el("span", LEVEL, []) { v => sign(mut v, if shut.now { .Right } else { .Down }) }; named(mut v, f.name) } }
                 let items: Vec<Item> = []
                 if may { items.push(Item { words: t"Call it something else", act: web.nothing(), sign: .Note, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: std.json.encode(f.name), writes: keeps(.Call { id: f.key.clone(), name: web.TYPED }) } }) }
-                if !own { items.push(Item { words: t"Hide it for me", act: keeps(.HideShared { id: f.key.clone() }), sign: .Close }) }
-                if may { items.push(Item { words: t"Take the folder away", act: keeps(.Away { id: f.key.clone() }), sign: .Trash, bad: true, apart: true }) }
+                if !own { items.push(Item { words: t"Hide it for me", act: keeps(.HideShared { id: f.key.clone() }), sign: .Unseen }) }
+                if may { items.push(Item { words: t"Remove the folder", act: keeps(.Away { id: f.key.clone() }), sign: .Trash, bad: true, apart: true }) }
                 side_dots(mut v, f.key, f.name, items)
             }
             if !shut.now { for one in all { side_one(mut v, one, here, shuts, may, does, true) } }
@@ -314,8 +342,8 @@ fn Leading.items(one: Leading, may: bool, does: bool) -> Vec<Item> {
     let items: Vec<Item> = []
     if may { items.push(Item { words: t"Call it something else", act: web.nothing(), sign: .Note, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: std.json.encode(one.name), writes: keeps(.Call { id: one.id.clone(), name: web.TYPED }) } }) }
     if one.own && does { items.push(Item { words: t"Put it there for everybody", act: keeps(.Everybody { id: one.id.clone() }), sign: .People }) }
-    if !one.own { items.push(Item { words: t"Hide it for me", act: keeps(.HideShared { id: one.id.clone() }), sign: .Close }) }
-    if may { items.push(Item { words: if one.own { t"Take it away from the side" } else { t"Take it away for everybody" }, act: keeps(.Away { id: one.id.clone() }), sign: if one.own { .Close } else { .Trash }, bad: !one.own, apart: true }) }
+    if !one.own { items.push(Item { words: t"Hide it for me", act: keeps(.HideShared { id: one.id.clone() }), sign: .Unseen }) }
+    if may { items.push(Item { words: if one.own { t"Remove it from the side" } else { t"Remove it for everybody" }, act: keeps(.Away { id: one.id.clone() }), sign: if one.own { .Close } else { .Trash }, bad: !one.own, apart: true }) }
     items
 }
 /// The last five that somebody has had open, but for those that they keep, and the one that is open.
@@ -344,7 +372,7 @@ fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, shown: Vec<(st
         v.el("div", web.PLAIN, [.Key(one.id.clone()), .Rides { list: "kept", key: one.id.clone() }]) { v =>
             v.el("a", RAIL_ONE, [.To(one.to.clone()), .Attr("title", one.name.clone()), .IsIf("here", is_here), if is_here { .Aria("current", "page") } else { .None }, .Attr("draggable", "false"), .Menu(web.opens("kept ${one.id}")), web.drags(list: "kept", key: one.id.clone(), called: one.name.clone(), drop: keeps(.Move { id: one.id.clone(), to: web.TYPED, next }))]) { v =>
                 tile(mut v, one)
-                v.el("span", TWO_WORDS, []) { v => v.text(one.name) }
+                v.el("span", TWO_WORDS, []) { v => v.text(web.soft(one.name)) }
             }
             if !open.now { menu_of(mut v, "kept ${one.id}", t"More for ${one.name}", one.items(true, does), .None) }
         }
@@ -365,6 +393,12 @@ pub fn is_kept(mut v: web.View, id: str) -> bool {
     if v.kind("entry").is_none() { return false }
     let .Some(rows) = v.rows<Kept>(entries_ask(v.kinds)) else { return false }
     rows.any({ one => one.member.is_some() && one.target is .Some(to) && "${to.id}" == id })
+}
+/// All of these, as records of one kind called by this field.
+pub fn keeps_all(kind: str, label: str, rows: Vec<web.Record>) -> web.Act {
+    let all: Vec<web.Link> = []
+    for r in rows { if (try scope.Id.parse(r.id)).ok() is .Some(id) { all.push(web.Link { id, name: .Some((try std.json.decode<str>(r.field(label))).ok() ?? ""), kind: .Some(kind.clone()) }) } }
+    keeps(.TurnAll { all })
 }
 pub fn keeps_it(kind: str, id: str, name: str) -> web.Act { keeps(.Turn { id: id.clone(), kind: kind.clone(), name: name.clone() }) }
 
@@ -417,12 +451,19 @@ fn in_order_all(mut v: web.View, shown: Vec<(str, web.Words, Sign)>, all: Vec<(s
 fn arranged_lines(mut v: web.View, shown: Vec<(str, web.Words, Sign)>, all: Vec<(str, web.Words, Sign)>, own: Vec<str>) {
     // Where each place stands, those that are hidden with their `-`.
     let now: Vec<str> = [one.clone() for one in own if all.any({ it => it.0 == one || "-${it.0}" == one })]
-    for one in all { if !now.contains(one.0) && !now.contains("-${one.0}") { now.push(one.0.clone()) } }
-    v.el("div", SIDE_PAGES, [.Key("arrange pages"), .List("pages"), web.zone("pages", "all")]) { v => for key in now {
+    for one in shown { if !now.contains(one.0) { now.push(one.0.clone()) } }
+    // A place waiting for its first record can be shown, but has no saved position or minus sign yet.
+    let lines = now.clone()
+    for one in all { if !now.contains(one.0) && !now.contains("-${one.0}") { lines.push("-${one.0}") } }
+    v.el("div", SIDE_PAGES, [.Key("arrange pages"), .List("pages"), web.zone("pages", "all")]) { v => for key in lines {
         let (gone, name) = (key.starts_with("-"), if key.starts_with("-") { key[1..].clone() } else { key.clone() })
         for one in all { if one.0 == name {
-            let act = if gone { keeps(.Show { which: name.clone(), now: now.clone() }) } else { keeps(.Hide { which: name.clone(), now: now.clone() }) }
-            arranged_one(mut v, Arranged { list: "pages", key: key.clone(), name: v.tongue.says(one.1), sign: one.2, gone, drop: .Some(keeps(.Put { which: key.clone(), to: web.TYPED, now: now.clone() })), turns: .Some(act) })
+            let placed = now.contains(key)
+            let chosen = now.clone()
+            if !placed { chosen.push(key.clone()) }
+            let act = if gone { keeps(.Show { which: name.clone(), now: chosen }) } else { keeps(.Hide { which: name.clone(), now: chosen }) }
+            let drop: Option<web.Act> = if placed { .Some(keeps(.Put { which: key.clone(), to: web.TYPED, now: now.clone() })) } else { .None }
+            arranged_one(mut v, Arranged { list: "pages", key: key.clone(), name: v.tongue.says(one.1), sign: one.2, gone, rides: placed, drop, turns: .Some(act) })
         } }
     } }
     // A place that is hidden is a place all the same, and what is everybody's that leads to it is left out as in the menu itself.

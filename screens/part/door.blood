@@ -4,31 +4,57 @@ namespace part
 const DOOR: web.Look = web.look("door", [.Grow, .Scrolls, .Stack(.S6), .Across(.Middle), .Along(.Middle), .Pad(.S6, .S5), .Back(.Ground)])
 const DOOR_SHEET: web.Look = web.look("door-sheet", [.Stack(.S5), .Keep, .Wide(.Waits), .AtMost(.Whole), .Pad(.S7, .S6), .Back(.Sheet), .Round(.Large), .Rim, .Lift])
 const DOOR_SIGN: web.Look = web.look("door-sign", [.Square(.LogoLarge), .Keep, .Is("drawn", [.Fits, .Round(.Corner)])])
-const DOOR_NAME: web.Look = web.look("door-name", [.Type(.Large), .Weight(.Strong)])
+pub const DOOR_NAME: web.Look = web.look("door-name", [.Type(.Large), .Weight(.Strong)])
+pub const DOOR_MORE: web.Look = web.look("door-more", [.Row(.S4), .Wrap, .Beyond(.S4)])
+const DOOR_FOOT: web.Look = web.look("door-foot", [.Row(.S5), .Keep, .Ink(.Soft), .Type(.Small)])
+pub const DOOR_CODE: web.Look = web.look("code", [.High(.Place), .Wide(.Whole), .Pad(.None, .S5), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Type(.Large), .Focus([.Ring(.ActInk)]), .Is("wrong", [.Ring(.Late)])])
 
 @inline
-fn door(mut v: web.View, body: (mut web.View) -> ()) {
+pub fn door(mut v: web.View, policy: bool, body: (mut web.View) -> ()) {
     v.el("main", DOOR, []) { v =>
         // Nobody has said who they are yet, or what the company is called, and anybody is given its logo, or the mark of Scope where it has none.
         if v.house.logo.is_empty() { v.leaf("img", DOOR_SIGN, [.Attr("src", "/logo"), .Attr("alt", "Scope"), .Attr("style", "object-fit:contain")]) } else { our_logo(mut v, DOOR_SIGN) }
         v.el("div", DOOR_SHEET, []) { v => body(mut v) }
+        v.el("footer", DOOR_FOOT, []) { v =>
+            if policy { v.el("a", web.PLAIN, [.To("/privacy"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Privacy policy") } }
+            v.el("a", web.PLAIN, [.To("https://github.com/sdnit-se/scope"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Source code") }
+        }
     }
 }
+/// The one way in. `back` is where they were on their way to, and `beside` that it opens in a tab of its own.
+pub fn with_google(mut v: web.View, back: str, why: str, beside: bool = false) {
+    v.el("h1", DOOR_NAME, []) { v => v.say(t"Sign in to Scope") }
+    sorry(mut v, why)
+    v.el("a", BUTTON, [.Is("main"), .To(if back.is_empty() { "/auth/google" } else { "/auth/google?back=${web.encoded(back)}" }), if beside { .Attr("target", "_blank") } else { .None }, if beside { .Attr("rel", "noopener") } else { .None }]) { v => v.say(t"Continue with Google") }
+}
+/// A new second factor: a square for the camera, and the same in letters for whoever sits at the phone itself.
+pub fn for_phone(mut v: web.View, link: str, secret: str) {
+    square(mut v, t"A square for the camera of a phone", link)
+    v.el("p", QUIET_LINES, []) { v => v.say(t"Or write this in the app:") }
+    v.el("p", PROSE, []) { v =>
+        // In fours, since somebody reads it from here and writes it there.
+        let at: u64 = 0
+        let out: str = ""
+        while at < secret.len() { let to = std.num.min(at + 4, secret.len()); if at > 0 { out.push(" ") }; out.push(secret[at..to]); at = to }
+        v.text(out)
+    }
+    bar(mut v) { v => button(mut v, t"Copy it", web.copies(secret), sign: .Files) }
+}
 
-/// What stands where the page was when whoever was here has been signed out. Nothing of theirs is drawn any more. `back` is where they were.
+/// What stands where the page was for whoever is not in, or not any more. Nothing of theirs is drawn. `back` is where they were.
 fn signed_out(mut v: web.View, back: str) {
-    door(mut v) { v =>
-        v.el("h1", DOOR_NAME, []) { v => v.say(t"Sign in to Scope") }
-        // All that is half written, or waits to be sent, is in this tab and nowhere else. So one signs in in another, and this one goes on when somebody comes back to it.
-        v.el("p", PROSE, []) { v => v.say(t"It opens in a new tab. What you were doing is here when you come back to this one.") }
-        v.el("a", BUTTON, [.Is("main"), .To("/auth/google?back=${web.encoded(back)}"), .Attr("target", "_blank"), .Attr("rel", "noopener")]) { v => v.say(t"Continue with Google") }
+    // All that is half written, or waits to be sent, is in this tab and nowhere else. So whoever was in signs in in another, and this one goes on when they come back to it.
+    let was_in = v.me.member.is_some()
+    door(mut v, false) { v =>
+        with_google(mut v, back, "", was_in)
+        if was_in { v.el("p", PROSE, []) { v => v.say(t"It opens in a new tab. What you were doing is here when you come back to this one.") } }
     }
 }
 
 /// What stands at every address for whoever waits for a role. The page that they came for opens by itself when somebody gives them one. All of it comes from `profile`, since they may see no colleague, not
 /// even themselves.
 fn waiting(mut v: web.View) {
-    door(mut v) { v =>
+    door(mut v, false) { v =>
         v.el("h1", DOOR_NAME, []) { v => v.say(t"You are in, and wait for a role") }
         let .Some(me) = v.looks<scope.Nothing, scope.signin.Profile>("profile", scope.Nothing {}).1 else { waits(mut v); return }
         let email = me.email.clone()
@@ -44,6 +70,7 @@ fn waiting(mut v: web.View) {
             a_name(mut v, t"Last name", family)
             if !is_same { bar(mut v) { v => button(mut v, t"Save", saves.clone(), kind: .Main, off: given.now.trim().is_empty()) } }
         }
+        bar(mut v) { v => button(mut v, t"Sign out", web.does(Do.Entry { said: Entry.Out }), kind: .Bare) }
     }
 }
 fn a_name(mut v: web.View, words: web.Words, own: web.Own<str>) { v.el("div", NAME_PART, []) { v =>

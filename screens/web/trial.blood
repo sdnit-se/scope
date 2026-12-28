@@ -8,6 +8,8 @@ pub struct Trial {
     has: Map<str, str> = Map.new(),
     /// What the operations answer that only look.
     pub answers: Map<str, str> = Map.new(),
+    /// How far Scope's clock is ahead of the browser's, when its answers say so.
+    pub scope_ahead: Option<i64> = .None,
     /// Operations that the server refuses from now on, as when what they are about is gone.
     pub closed: Vec<str> = [],
     pub downloaded: str = "",
@@ -18,6 +20,8 @@ pub struct Trial {
     pub would: str = "[]",
     /// Files whose bytes the browser is to send. `t.poured()` has sent them.
     pub pours: Vec<str> = [],
+    /// What was said to other doors than `/do`.
+    pub knocked: Vec<str> = [],
     fetches: Vec<(str, str)> = [],
     /// Every call that was sent, the last one last.
     pub sent: Vec<str> = [],
@@ -52,7 +56,7 @@ pub fn trial(move site: Site, address: str, has: Vec<(str, str)>, more: Tried = 
     t.answers.insert("kinds", "{\"kinds\":${more.kinds},\"rests\":[\"kind\",\"field\",\"role\",\"rights\",\"holds\",\"pass\",\"setting\"]}")
     t.answers.insert("me", more.me.clone())
     // In a trial mail may be sent, unless it says otherwise.
-    t.answers.insert("screens.sends", "{\"sends\":true,\"letters\":[\"mail.write\",\"mail.log\"],\"rests\":[\"setting\",\"member\"]}")
+    t.answers.insert("screens.sends", "{\"sends\":true,\"letters\":[\"mail.write\",\"mail.log\"],\"may\":[\"sort.on\",\"second.recover\"],\"rests\":[\"setting\",\"member\"]}")
     t.answers.insert("house", "{\"name\":null,\"logo\":null,\"faces\":[],\"rests\":[\"setting\",\"member\"]}")
     for one in more.says { t.answers.insert(one.0.clone(), one.1.clone()) }
     t.says_no = more.says_no.clone()
@@ -74,8 +78,10 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
                 t.fetches.push((id.clone(), body.clone()))
                 t.sent.push(body.clone())
             },
+            .Knock { name, to, body } => { t.knocked.push("$to $body"); if t.answers.lookup(to) is .Some(said) { t.happens(Happened { what: "heard", key: name.clone(), status: if said.contains("\"sentence\"") { 400 } else { 200 } }, said) } },
+            .Sent { to, forgets } => { t.left = to.clone(); for name in forgets ?? [] { let _ = t.kept.remove(name) } },
             .Chance => t.happens(Happened { what: "chance", text: "x".repeat(43) }),
-            .Copy { text } => { if t.copies == 200 { t.copied = text.clone() }; t.happens(Happened { what: "copied", status: t.copies }) }, .Leave { to } => t.left = to.clone(), .Anew => t.left = "anew",
+            .Copy { text, .. } => { if t.copies == 200 { t.copied = text.clone() }; t.happens(Happened { what: "copied", status: t.copies }) }, .Leave { to } => t.left = to.clone(), .Anew => t.left = "anew",
             .Pack { name, parts } => { t.packed = name.clone(); t.packs = parts.clone() },
             .Download { body, .. } => t.downloaded = body.clone(),
             .Pour { id, .. } => t.pours.push(id.clone()),
@@ -179,6 +185,8 @@ fn tests_in(all: Vec<scope.Where>) -> Vec<str> {
 }
 
 pub fn Trial.happens(mut t: Trial, move w: Happened, body: str = "") {
+    // An answer says what Scope's clock shows, where the trial has one.
+    if w.what == "came" && w.took == 0 && w.status != 0 && t.scope_ahead is .Some(ahead) { w.clock = ahead - 400; w.took = 300 }
     let said = t.app.happened(t.site, Happened { now: t.now, ..w }, std.bytes.of_str(body))
     t.takes(said)
 }
