@@ -614,18 +614,6 @@ fn reviewed_text(mut v: web.View, text: str, draft: str, editable: bool) -> str 
     ""
 }
 
-/// The server gives the time in the reader's zone, as a sentence.
-fn answered_words(tongue: web.Tongue, sentence: str) -> str {
-    let line = sentence.strip_suffix(".") ?? return sentence.clone()
-    if (try line.strip_prefix("You sent the same text at ")).ok() is .Some(time) { return tongue.says(t"You sent the same text at $time.") }
-    let parts = line.split_once(" answered this ") ?? return sentence.clone()
-    let who = if parts.before == "You" { tongue.says(t"You") } else if parts.before == "Somebody" { tongue.says(t"Somebody") } else { parts.before.clone() }
-    if (try parts.after.strip_prefix("at ")).ok() is .Some(time) { return tongue.says(t"$who answered this at $time.") }
-    let dated = parts.after.strip_prefix("on ") ?? return sentence.clone()
-    let when = dated.split_once(" at ") ?? return sentence.clone()
-    tongue.says(t"$who answered this on ${when.before} at ${when.after}.")
-}
-
 fn Team.held_draft(box: Team, r: Reply, subject: Option<str>, picked: Vec<Enclosure>) -> LetterDraft {
     let files = box.enclosed(r.id)
     LetterDraft { text: r.body.clone(), began_on: box.latest_for(r.thread.id), from: r.sender.clone(), to: web.or_empty(r.recipient),
@@ -822,7 +810,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     if letter is .Some(it) {
         if changed && (!required || open) {
             v.el("section", part.SAID, [.Label(t"Review reply")]) { v =>
-                if it.answered is .Some(said) { v.el("p", part.STRONG, []) { v => v.text(answered_words(v.tongue, said)) } }
+                if it.answered is .Some(said) { v.el("p", part.STRONG, []) { v => v.text(part.mail_warning(v.tongue, said)) } }
                 v.el("div", ADDRESS, []) { v =>
                     envelope(mut v, t"From", it.from.address)
                     envelope(mut v, t"To", it.to.address)
@@ -848,7 +836,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
         return ReplyControls { send, quote: reviewed_text(mut v, it.text, reply.text, true), review: required, open }
     } else if matching && (review.ready() || !review.sorry.is_empty()) {
         if review.ready() { part.empty(mut v, t"Couldn’t read this preview. Review the reply again.") }
-        part.sorry(mut v, answered_words(v.tongue, review.sorry))
+        part.sorry(mut v, part.mail_warning(v.tongue, review.sorry))
         if refused { reply.once_more = true }
         part.button(mut v, if refused { t"Review another reply" } else { t"Review reply" }, team_action(.Look(reply)), kind: .Bare)
     }

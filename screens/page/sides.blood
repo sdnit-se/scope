@@ -26,8 +26,10 @@ fn sides_of(k: scope.Kind, laid: Vec<str>, kinds: Vec<scope.Kind>) -> Vec<Side> 
         let fields: Vec<str> = [there.label.clone()]
         for name in usual_of(there) { if !fields.contains(name) { fields.push(name.clone()) } }
         for name in ["logo", "picture", "phone", "email", "last_said", "amount", "month"] { if !fields.contains(name) && there.fields.any({ one => one.name == name }) { fields.push(name.clone()) } }
+        let job = k.name == "opening" && f.name == "applications" && to == "application"
+        if job && !fields.contains("owner") { fields.push("owner") }
         fields.retain({ name => name != field && there.fields.any({ one => one.name == name }) })
-        out.push(Side { name: f.name.clone(), words: f.words.clone(), kind: to.clone(), field, fields, order: if to == "month" { "-month" } else { "-made_at" } })
+        out.push(Side { name: f.name.clone(), words: f.words.clone(), kind: to.clone(), field, fields, order: if job && fields.contains("review") { "review" } else if to == "month" { "-month" } else { "-made_at" } })
     }
     // Money last, since it is a picture and no list.
     out.sort_by { a, b => a.place(laid).cmp(b.place(laid)) }
@@ -52,7 +54,8 @@ const PILLS: web.Look = web.look("pills", [.Row(.S4), .Wrap])
 fn belongs(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     // They come together, or each would push down the one below it.
     if !s.has_come(w.id) || s.sides.any({ side => side.rows.state() is .Waits }) { part.empty(mut v, t"Fetching ..."); return }
-    for side in s.sides { if side.rows.len() > 0 && side.kind != "month" { listed(mut v, w, k, side) } }
+    let job = s.applicants(k).is_some() && s.gone.at(w.id).is_none()
+    for side in s.sides { if !(job && side.name == "applications") && side.rows.len() > 0 && side.kind != "month" { listed(mut v, w, k, side) } }
     money(mut v, s, w, k, r)
     details(mut v, s, w, k, r)
     adds(mut v, s, k, r)
@@ -68,7 +71,8 @@ fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
     if k.name == "application" && s.has_come(r.id) && !is_over(r) { keeping(mut v, s, k, r) }
     if k.name == "person" && s.has_come(r.id) { in_the_pool(mut v, r) }
     // What there is nothing of is no empty box, but a press that makes the first.
-    let lacks = [side.clone() for side in s.sides if side.rows.len() == 0 && side.rows.state() is .Here && !joins_here(v, side).is_empty()]
+    let job = s.applicants(k).is_some() && s.gone.at(r.id).is_none()
+    let lacks = [side.clone() for side in s.sides if !(job && side.name == "applications") && side.rows.len() == 0 && side.rows.state() is .Here && !joins_here(v, side).is_empty()]
     if !lacks.is_empty() { v.el("section", SECTION, [.Key("add")]) { v =>
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"Add") } }
         v.el("div", PILLS, []) { v => for side in lacks { part.actions(mut v, "add ${side.name}", [part.Item { words: if side.kind != k.name && side.other.is_empty() && v.kind(side.kind) is .Some(it) { web.Words { key: part.one_called(it) } } else { web.Words { key: side.words.clone() } }, sign: .New, ..it.clone() } for it in joins_here(v, side)]) } }
@@ -132,11 +136,19 @@ fn belonging(mut v: web.View, w: Way, side: Side, r: web.Record) {
             let to = if here { w.writes.replace(web.encoded(web.TYPED), "mail.${r.id}") } else { "mailto:$email" }
             v.el("a", part.WAY_THERE, [.Key("email"), .To(to), .Label(t"Write to $name"), .Attr("title", v.tongue.says(t"Write to $name"))]) { v => part.sign(mut v, .Mail) }
         }
-        // Who has come to the wrong place is taken off again. What only the program fills is not.
-        if k.may.contains("change") && k.fields.any({ f => f.name == side.field && f.sets && !f.needed }) && (try scope.Id.parse(r.id)).ok() is .Some(id) {
-            part.menu(mut v, "side ${side.name} ${r.id}", t"More for $name", [part.Item { words: t"Open", act: web.go(part.address_of(side.kind, r.id)), sign: .Beside }, part.Item { words: t"Remove from here", act: one(.Part { kind: side.kind.clone(), field: side.field.clone(), id }), sign: .Close, apart: true }])
-        }
+        take_off(mut v, side, k, r, name)
     }
+}
+fn take_off(mut v: web.View, side: Side, k: scope.Kind, r: web.Record, name: str) {
+    // Who has come to the wrong place is taken off again. What only the program fills is not.
+    if !k.may.contains("change") { return }
+    let to = part.address_of(side.kind, r.id)
+    let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(to), sign: .Beside }]
+    if k.name == "application" && part.can_one("stage", k, part.On { r: r.clone(), opens: to.clone() }) is .Some(change) { items.push(change) }
+    if k.fields.any({ f => f.name == side.field && f.sets && !f.needed }) && (try scope.Id.parse(r.id)).ok() is .Some(id) {
+        items.push(part.Item { words: t"Remove from here", act: one(.Part { kind: side.kind.clone(), field: side.field.clone(), id }), sign: .Close, apart: true })
+    }
+    if items.len() > 1 { part.menu(mut v, "side ${side.name} ${r.id}", t"More for $name", items) }
 }
 /// One that a third record joins with this one: what it leads to, and a press that takes it off.
 fn joined(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {

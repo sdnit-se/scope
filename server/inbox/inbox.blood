@@ -5,7 +5,7 @@
 /// index leads to what is mine and not done, and which brings all that the inbox shows of it.
 namespace scope.inbox
 
-pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     for role in ["seller", "recruiter"] { b.right(role, "mark", "see make change") }
 
     b.kind("mark", "Marks in the inbox", single: "Mark in the inbox", label: "what", mine: "member", whose: "nobody")
@@ -22,6 +22,13 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.index("submission", "state", "the forms that still wait for somebody", only: "state IN ('held', 'new', 'open')")
     // One that began with the link would take the place of the link's own, which has all.
     b.index("measured", "trashed note", "the mails that somebody clicked in", only: CLICKED)
+
+    writers_book(mut b)?
+    b.more("address")
+    b.field("not_suggested", "Declined as a contact", .Flag, program: true)
+    b.right("seller", "person.answer", "do")
+    b.writes("person.answer", "Adds a contact proposed in the inbox, or declines this address for everyone.",
+        answer_contact, open: .Granted, untried: "It takes a contact proposed to the account owner.")?
 
     b.reads("inbox", std.text.join([
         "What waits for you: website forms, tasks, conversations assigned to you, deals that should have closed, applications,",
@@ -70,7 +77,9 @@ pub struct Item {
     pub dismissed: bool,
     /// What an answer said that did not leave, so that it can be sent now. Then `about` says why it did not.
     @std.Json(omit_empty) pub text: Option<str> = .None,
-    /// The address to find this applicant by.
+    /// The company of a proposed contact.
+    @std.Json(omit_empty) pub company: Option<scope.Id> = .None,
+    /// The address of an applicant or proposed contact.
     @std.Json(omit_empty) pub email: Option<str> = .None,
     /// The name as it was written, where the title is another: the application's own, or that of the form. It can be found by that too.
     @std.Json(omit_empty) pub written: Option<str> = .None,
@@ -285,11 +294,18 @@ priv struct MarkRow { what: str, read_at: Option<str>, until: Option<str>, dismi
 pub struct Inbox {
     /// Group a review with its task, and use the applicant or visitor and the job or form as their names.
     @std.Json(omit_empty) pub together: Option<bool> = .None,
+    /// Ask separately for just the people who might be contacts of yours.
+    @std.Json(omit_empty) pub contacts: Option<bool> = .None,
 }
 
-priv fn waiting(ask: Inbox) -> Contents needs { scope.Records } fails { scope.Refusal } {
+priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let by = scope.Records.by()
     let together = ask.together ?? false
+    if ask.contacts == .Some(true) {
+        let a = Asked { by, together, now: scope.moment(), open: scope.Records.kinds()?, marks: [], rests: [] }
+        let items = contacts(mut a)?
+        return Contents { items, unread: items.len(), missing: [], rests: scope.once_each(a.rests) }
+    }
     let mine = sql"member = ${scope.it(by.member)}"
     let marks: Vec<MarkRow> = scope.known_unseen(
         MINE, sql"SELECT what, read_at, until, dismissed_as FROM mark WHERE $mine"
@@ -351,6 +367,28 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records } fails { scope.Re
     if a.changes_at(items) is .Some(moment) { a.rests.push("clock:$moment") }
     Contents { items, unread, missing: scope.once_each(a.missing), rests: scope.once_each(a.rests) }
 }
+
+priv fn contacts(mut a: Asked) -> Vec<Item> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if !scope.Records.may("person.answer") { return [] }
+    let .Some(p) = a.sees("person", "email more_emails given family company") else { return [] }
+    if !p.may.contains("make") || a.sees("about", "item target").is_none() { return [] }
+    let .Some(c) = a.sees("company", "owner name domain") else { return [] }
+    let domains = owned(c, a.by.member)?
+    if domains.is_empty() { return [] }
+    let since = scope.moment_after(a.now, "-90 days")
+    a.rests_on("address")
+    let writers: Vec<Writer> = []
+    if a.sees("message", "thread direction machine sender sender_name answer_to answer_name at") is .Some(m)
+        && a.sees("thread", "about").is_some() && a.sees("reply", "thread handed_at").is_some() {
+        a.rests_on("letter")
+        writers.append_move(shared_writers(m, domains, since)?)
+    }
+    if a.sees("note", "thread_id direction mailed_at went sender body") is .Some(n) {
+        writers.append_move(replies_to_us(n, domains, since)?)
+    }
+    proposals(c, a.by.member, move writers)?
+}
+
 
 /// What stands in the row of a record, whatever its kind.
 priv fn of(kind: str, one: Row) -> Item fails { scope.Refusal } {
