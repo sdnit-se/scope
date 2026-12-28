@@ -897,13 +897,29 @@ fn Writing.block_at(w: Writing, i: u64) -> (u64, u64, u64) {
     }
     (i, i + 1, deep)
 }
-/// The same for one end of what is marked. When the other one is outside of its cell that is all of the table.
-fn Writing.end_block(w: Writing, i: u64, other: u64) -> (u64, u64) {
-    if w.cell_of(i) != 0 && w.cell_of(i) != w.cell_of(other) && w.table_at(i) is .Some(t) { return (t.from, t.to) }
-    let (from, to, _) = w.block_at(i)
-    (from, to)
+/// How deep two lines stand in the same. Two cells of a table share all of the table and none of its rows.
+fn Writing.shared(w: Writing, a: u64, b: u64) -> u64 {
+    let (one, two, deep): (Vec<Around>, Vec<Around>, u64) = (w.lines[a].within.clone(), w.lines[b].within.clone(), 0)
+    while deep < one.len() && deep < two.len() && one[deep].id == two[deep].id { deep += 1 }
+    while deep > 0 && one[deep - 1].is is "table" | "tableRow" { deep -= 1 }
+    deep
+}
+/// What a line stands in that far down: from which line to before which.
+fn Writing.unit(w: Writing, i: u64, deep: u64) -> (u64, u64) {
+    if w.lines[i].within.len() <= deep { return (i, i + 1) }
+    let from = i
+    while !w.is_first(from, deep) { from -= 1 }
+    (from, block_end(w.lines, i, deep))
+}
+/// The block at one end of what is marked, where both ends stand so deep in the same: a point of a list, but not the point that both lines are in, and no part of a table.
+fn Writing.end_block(w: Writing, i: u64, shared: u64) -> (u64, u64) {
+    if w.table_at(i) is .Some(t) && t.deep >= shared { return (t.from, t.to) }
+    let (from, to, deep) = w.block_at(i)
+    if deep < shared { w.unit(i, shared) } else { (from, to) }
 }
 fn is_in(l: Line, around: Vec<Around>) -> bool { l.within.len() >= around.len() && [a.id for a in l.within.slice(0, around.len())] == [a.id for a in around] }
+/// Whether its first line is its own words, as of a point, or its name, as of a part that folds.
+fn its_name(a: Around) -> bool { a.is is "listItem" | "taskItem" | "toggle" }
 /// These lines go, which stand so deep in the same.
 fn Writing.throws_away(mut w: Writing, from: u64, to: u64, deep: u64) {
     let l = w.lines[from].clone()
@@ -923,17 +939,16 @@ fn Writing.does_block(mut w: Writing, how: str) {
         b -= 1
     }
     let (from, to, deep) = w.block_at(a)
-    // When more is marked, what goes or comes twice is that and no more. To another place it takes along all that both ends stand in, such as the list after a heading. No table is taken apart by either.
-    let (one_end, other_end) = (w.end_block(a, b), w.end_block(b, a))
-    let (first_of, last_of) = (std.num.min(one_end.0, other_end.0), std.num.max(one_end.1, other_end.1))
-    if to <= b {
-        let (one, two, shared): (Vec<Around>, Vec<Around>, u64) = (w.lines[a].within.clone(), w.lines[b].within.clone(), 0)
-        while shared < one.len() && shared < two.len() && one[shared].id == two[shared].id { shared += 1 }
-        while shared > 0 && one[shared - 1].is is "table" | "tableRow" { shared -= 1 }
-        deep = std.num.min(deep, shared)
-        from = a
-        while one.len() > deep && !w.is_first(from, deep) { from -= 1 }
-        to = if two.len() > deep { block_end(w.lines, b, deep) } else { b + 1 }
+    let (first_of, last_of) = (from, to)
+    // When more is marked, what goes or comes twice is that and no more. To another place it takes along all that both ends stand in, such as the list after a heading.
+    if b > a {
+        deep = w.shared(a, b)
+        first_of = w.end_block(a, deep).0
+        last_of = std.num.max(w.end_block(a, deep).1, w.end_block(b, deep).1)
+        from = w.unit(a, deep).0
+        to = w.unit(b, deep).1
+        // With the words that a point begins with, or the name of a part, all of that goes to another place.
+        while deep > 0 && its_name(w.lines[from].within[deep - 1]) && w.is_first(from, deep - 1) { deep -= 1; from = w.unit(a, deep).0; to = std.num.max(to, w.unit(a, deep).1) }
     }
     let its: Vec<Line> = w.lines.slice(from, to)
     let around = its[0].within.slice(0, deep)
@@ -941,7 +956,7 @@ fn Writing.does_block(mut w: Writing, how: str) {
         "up" => if from > 0 && is_in(w.lines[from - 1], around) {
             let first = if w.lines[from - 1].within.len() > deep { let k = from - 1; while !w.is_first(k, deep) { k -= 1 }; k } else { from - 1 }
             // A point begins with its words and a part that folds with its name, whatever comes after those.
-            if deep > 0 && around[deep - 1].is is "listItem" | "taskItem" | "toggle" && w.is_first(first, deep - 1) { return }
+            if deep > 0 && its_name(around[deep - 1]) && w.is_first(first, deep - 1) { return }
             let over = w.lines.slice(first, from)
             its.append_move(over)
             w.puts(first, to - first, its)

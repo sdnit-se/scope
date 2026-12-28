@@ -142,6 +142,28 @@ test "a rule goes before the model, and one's own words never move a mail" {
     }
 }
 
+test "a careful rule keeps in the inbox whom the reader knows, and one written without that does not" {
+    let says = Signals { from_own_domain: true, ..QUIET }
+    for (careful, sender, own, goes) in [
+        (true, "unknown", false, "leaves"), (true, "correspondent", false, "known"), (true, "unknown", true, "internal"),
+        (false, "correspondent", false, "leaves"), (false, "unknown", true, "leaves"),
+    ] {
+        let labels = usual()
+        for at in 0..labels.len() { if labels[at].key == "nyhetsbrev" { labels[at].rules = [a_rule(careful)] } }
+        let one = decide(labels, Evidence {
+            mail: a_mail(if own { says } else { QUIET }), sender: sender.clone(), seen: saw("vendor", "pitch"), scores: [],
+        })
+        assert one.labels == ["nyhetsbrev"] && (if one.leaves { "leaves" } else { (one.held ?? "").clone() }) == goes
+    }
+    // With both of them the one without care counts.
+    let labels = usual()
+    for at in 0..labels.len() { if labels[at].key == "nyhetsbrev" { labels[at].rules = [a_rule(true), a_rule(false)] } }
+    assert decide(labels, Evidence { mail: a_mail(), sender: "customer", seen: saw("vendor", "pitch"), scores: [] }).leaves
+}
+priv fn a_rule(careful: bool) -> Rule {
+    Rule { field: "from", contains: "avsandare@example.se", careful: if careful { .Some(true) } else { .None } }
+}
+
 test "from and to match whole addresses, domains and local parts, never a display name" {
     let mail = Envelope {
         from: scope.mail.Person { name: "example.com", address: "johanna@notexample.com" },
