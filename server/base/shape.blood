@@ -26,8 +26,8 @@ pub fn Shape.kind(s: Shape, name: str) -> Option<view AKindHere> { s.kinds.get_v
 pub struct AKindHere {
     name: str, words: str, single: Option<str>, icon: Option<str>, description: Option<str>, opens: Option<str>, label: str,
     mine: Option<str>, @std.Json(rename: "on") seen_with: Option<str>, whose: Option<str>, stays: Option<str>, trashed: bool = false,
-    /// What only the book says: the fields that make up its name, when they are more than the one that it is called by.
-    called: Vec<str> = [],
+    /// What only the book says: the fields that make up its name and the flag that decides whether it is found.
+    called: Vec<str> = [], found_when: str = "",
     /// Where its fields stand in the shape.
     at: u64 = 0, many: u64 = 0,
 }
@@ -433,7 +433,7 @@ priv struct Otherwise { shape: Shape = Shape {}, gone: Vec<str> = [], country: s
 priv fn shape_there() -> Shape needs { Db } fails { Refusal } {
     Shape {
         kinds: rows(sql"""
-            SELECT name, words, single, icon, description, opens, label, mine, "on", whose, stays, trashed <> 0 AS trashed, '[]' AS called, 0 AS at, 0 AS many
+            SELECT name, words, single, icon, description, opens, label, mine, "on", whose, stays, trashed <> 0 AS trashed, '[]' AS called, '' AS found_when, 0 AS at, 0 AS many
             FROM kind_all ORDER BY id
             """)?,
         fields: rows(sql"""
@@ -449,7 +449,7 @@ priv fn shape_there() -> Shape needs { Db } fails { Refusal } {
 
 /// All that a shape says that stands in a row, each with what it is called by: two that have the same here are the same.
 pub fn Shape.lines(s: Shape) -> Vec<(str, str)> {
-    let all = [("kind ${one.name}", std.json.encode(AKindHere { called: [], at: 0, many: 0, ..one.clone() })) for one in s.kinds]
+    let all = [("kind ${one.name}", std.json.encode(AKindHere { called: [], found_when: "", at: 0, many: 0, ..one.clone() })) for one in s.kinds]
     for one in s.fields { all.push(("field ${one.kind}.${one.name}", std.json.encode(AFieldHere { beside: "", given: "", ..one.clone() }))) }
     for one in s.roles { all.push(("role ${one.name}", std.json.encode(one))) }
     for one in s.rights { all.push(("right ${one.role}.${one.kind}", std.json.encode(one))) }
@@ -488,7 +488,7 @@ priv fn Shape.with(s: Shape, here: Otherwise) -> Shape {
     out.rights.retain({ one => !here.gone.contains("right ${one.role}.${one.kind}") })
     for one in own.kinds {
         let .Some(at) = out.kinds.find_index({ k => k.name == one.name }) else { out.kinds.push(one.clone()); continue }
-        out.kinds[at] = AKindHere { called: out.kinds[at].called.clone(), ..one.clone() }
+        out.kinds[at] = AKindHere { called: out.kinds[at].called.clone(), found_when: out.kinds[at].found_when.clone(), ..one.clone() }
     }
     for one in own.fields {
         let .Some(at) = out.fields.find_index({ f => f.kind == one.kind && f.name == one.name }) else { out.fields.push(one.clone()); continue }

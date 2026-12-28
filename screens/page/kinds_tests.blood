@@ -1,0 +1,115 @@
+namespace page
+
+const KIND: str = "00000000-0000-4000-8000-000000000501"
+const A_STAGE: str = "00000000-0000-4000-8000-000000000502"
+const OWN: str = "00000000-0000-4000-8000-000000000503"
+fn shapes_at(address: str) -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Shapes, ListAt, ListSaid>("kinds"), web.page<Settings, SettingsAt, str>("settings")] }
+    let kinds = "[${staff_kind("kind", "Kinds", "name", [field("name", "Permanent name", "text"), field("words", "Name", "text"), field("single", "Name of one", "text")])},${staff_kind("field", "Fields", "name", [field("words", "Name", "text"), field("description", "Description", "text")])}]"
+    let stages = "[{\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true},{\"is\":\"offer\",\"color\":\"sky\",\"words\":\"Offer\"},{\"is\":\"won\",\"words\":\"Won\"}]"
+    let fields = "[{\"id\":\"$A_STAGE\",\"kind\":\"deal\",\"name\":\"stage\",\"words\":\"Stage\",\"type\":\"choice\",\"choices\":$stages,\"needed\":true},{\"id\":\"$OWN\",\"kind\":\"deal\",\"name\":\"c_colour\",\"words\":\"Colour\",\"type\":\"text\",\"searched\":true}]"
+    web.trial(site, address, [("kind", "[{\"id\":\"$KIND\",\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\"}]"), ("field", fields), ("rights", "[{\"id\":\"$OWN\",\"role\":\"seller\",\"kind\":\"company\",\"may\":[\"see\",\"make\"]}]")], kinds: kinds, says: [
+        ("choice.drop", "{\"records\":3000,\"changed\":[],\"private\":0}"),
+        ("uses", "{\"records\":200,\"fields\":[{\"field\":\"stage\",\"filled\":200,\"used_in\":[\"My deals\"],\"private\":1,\"choices\":[{\"is\":\"offer\",\"records\":12}]},{\"field\":\"c_colour\",\"filled\":3,\"used_in\":[],\"private\":0,\"choices\":[]}],\"links\":[]}"),
+    ])
+}
+
+test "the list says how many fields each kind has" {
+    let p = shapes_at("/kinds")
+    assert in_order(p, ["Name", "Fields", "Deals", "2"])
+}
+
+test "a kind shows its fields, and says which of them are hardly used" {
+    let p = shapes_at("/kinds/$KIND")
+    assert p.shows("200 records of this kind") && p.shows("Colour Text, mostly empty") && p.shows("Stage One of several")
+    p.press("Stage One of several")
+    p.settles()
+    assert p.address() == "/kinds/$A_STAGE" && p.shows("My deals") && p.shows("And 1 of somebody's own") && p.shows("Offer 12") && p.shows("Meeting New ones get it")
+    // And there is a way back to its kind.
+    assert p.has_attr("href", "/kinds/$KIND")
+}
+
+test "choices are moved, called something else, added and no longer offered, each at once and over nobody else's" {
+    let p = shapes_at("/kinds/$A_STAGE")
+    p.drops("Move Won", "{\"zone\":\"all\",\"before\":\"meeting\"}")
+    assert last_of(p).contains("\"set\":{\"choices\":[{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"meeting\"") 
+    // What stood there goes back letter by letter, since the server holds the two against each other so.
+    assert last_of(p).contains("\"from\":{\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true},{\"is\":\"offer\",\"color\":\"sky\",\"words\":\"Offer\"}")
+    p.settles()
+    p.press("New choice")
+    p.types("New choice", "Offer")
+    p.keys("New choice", "Enter")
+    // Another one with that name is another one.
+    assert last_of(p).contains("{\"is\":\"offer_2\",\"words\":\"Offer\"}")
+    p.settles()
+    p.press("More for Offer")
+    p.press("Do not offer it any more")
+    assert last_of(p).contains("\"retired\":true") && p.shows("Not offered, 12")
+    p.settles()
+    p.press("More for Won")
+    p.press("Give it to new ones")
+    assert !last_of(p).contains("\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true}],") && last_of(p).contains("\"is\":\"won\",\"words\":\"Won\",\"usual\":true")
+}
+
+test "before a choice goes somebody says what the records that have it are to be" {
+    let p = shapes_at("/kinds/$A_STAGE")
+    p.press("More for Offer")
+    // A colleague gave it to two more since this page was opened. The server is asked when the question comes, and nothing is offered before it has answered.
+    p.press("Take it away")
+    assert p.shows("Counting those that have it") && !p.shows("Make them Won") && last_of(p).contains("\"preview\":true")
+    p.settles()
+    // Nobody can leave a field empty that has to have something.
+    assert p.shows("3,000 records have it, with those in the trash. What are they to be instead?") && !p.shows("Leave it empty")
+    p.press("Make them Won")
+    assert last_of(p).contains("{\"do\":\"choice.drop\",\"with\":{\"kind\":\"deal\",\"field\":\"stage\",\"is\":\"offer\",\"becomes\":\"won\"}}")
+}
+
+test "a choice that Scope goes by says why it stays, and offers nothing" {
+    let p = shapes_at("/kinds/$A_STAGE")
+    p.press("More for Won")
+    p.refuses("Sales stage needs the choice Won. A deal that is won makes its company a customer.")
+    p.press("Take it away")
+    p.settles()
+    assert p.shows("Sales stage needs the choice Won.") && !p.shows("Counting") && !p.shows("Make them Offer")
+}
+
+test "a field of one's own is made, and a kind is there for whoever sees customers" {
+    let p = shapes_at("/kinds/new-$KIND")
+    p.types("What it is called", "Win chance")
+    p.press("Percentage 35 %")
+    p.press("Make it")
+    let sent = std.text.join(p.sent, "")
+    assert sent.contains("\"kind\":\"deal\",\"name\":\"c_win_chance\",\"words\":\"Win chance\",\"type\":\"number\",\"closed\":false,\"searched\":false,\"shown\":{\"as\":\"percent\"}")
+    let q = shapes_at("/kinds/new")
+    q.types("What many are called, such as Contracts", "Avtal")
+    q.types("What one is called, such as Contract", "Avtal")
+    q.press("Make it")
+    let made = std.text.join(q.sent, "")
+    assert made.contains("\"name\":\"c_avtal\",\"words\":\"Avtal\",\"single\":\"Avtal\",\"label\":\"c_name\"") && made.contains("\"role\":\"seller\",\"kind\":\"c_avtal\",\"may\":[\"see\",\"make\"]")
+}
+
+test "a name that something has already, also what is off, becomes another permanent name" {
+    let p = shapes_at("/kinds/new-$KIND")
+    p.types("What it is called", "Colour")
+    p.press("Make it")
+    assert std.text.join(p.sent, "").contains("\"name\":\"c_colour_2\",\"words\":\"Colour\"")
+    p.refuses("There is no room for more fields.")
+    p.settles()
+    // It is refused, and what somebody wrote is there still.
+    let q = shapes_at("/kinds/new-$KIND")
+    q.types("What it is called", "Something that takes far more letters than fifty to say")
+    q.press("Make it")
+    assert std.text.join(q.sent, "").contains("\"name\":\"c_something_that_takes_far_more_letters_th\"")
+    q.refuses("There is no room for more fields.")
+    q.settles()
+    q.happens(web.Happened { what: "go", text: "/kinds/new-$KIND" })
+    q.settles()
+    assert q.holds("What it is called") == "Something that takes far more letters than fifty to say"
+}
+
+test "what is on is turned off first, and only then can it go for good" {
+    let p = shapes_at("/kinds/$OWN")
+    assert !p.shows("Erase") && p.shows("Turned off, Colour is nowhere to be seen, and what is in it stays.")
+    p.press("Turn Colour off")
+    assert last_of(p).contains("\"trash\":true") && last_of(p).contains("\"id\":\"$OWN\"")
+}

@@ -49,9 +49,10 @@ priv struct Does {
 /// A record that comes with a release: a setting, a list, or anything else worth beginning with.
 priv struct Brought { pub kind: str, pub path: str, pub set: Values }
 
-/// SQL that is run once in each database, and what is made anew when its words are others: a view or an index.
+/// What a release does once in each database.
 @derive(std.Json)
-priv struct Once { pub name: str, pub text: str, pub breaks: bool, pub floor: bool = false, pub takes: str = "" }
+priv struct Once { pub name: str, pub text: str, pub breaks: bool, pub floor: bool = false, pub takes: str = "", job: bool = false }
+
 @derive(std.Json, Row)
 /// `why` is the question that an index is there for.
 priv struct Drawn { pub what: str, pub name: str, pub text: str, pub why: str = "" }
@@ -171,6 +172,9 @@ priv fn fault_in(book: Book) -> Option<str> {
     for one in book.brings { if !there.insert("${one.kind} ${one.path}") { return .Some("the ${one.kind} ${one.path} is in it twice") } }
     for one in book.shape.rights { if one.kind != "*" && !there.contains("kind ${one.kind}") && book.operation(one.kind).is_none() { return .Some("${one.role}.${one.kind} is a right to nothing") } }
     for kind in book.shape.kinds {
+        if !kind.found_when.is_empty() && !book.shape.fields.any({ f => f.kind == kind.name && f.name == kind.found_when && f.holds is .Flag && f.formula.is_some() && f.sources().all({ read => !read.contains(".") }) }) {
+            return .Some("${kind.name} is found by ${kind.found_when}, which is no flag worked out from its own fields")
+        }
         // A record that is called by a field that is not there has no name in a link and is not found.
         for (what, fields) in [("label", worded_list(kind.label)), ("mine", worded_list(kind.mine ?? "")), ("on", kind.on()), ("whose", if (kind.whose ?? "") is "nobody" | "about" { [] } else { worded_list(kind.whose ?? "") })] {
             for field in fields { if !is_field(there, "${kind.name}.$field") { return .Some("the kind ${kind.name} has $field as its $what, which is no field") } }
@@ -241,6 +245,8 @@ pub struct AKind {
     pub single: str = "",
     /// The field that a record is called by.
     pub label: str = "name",
+    /// A flag worked out from this row. Only records for which it holds have words in the search.
+    pub found_when: str = "",
     /// The link to the colleague whose a row is. Nobody else sees it.
     pub mine: str = "",
     /// The link to the record that decides who sees a row, such as the person a file is about. When both ends of something decide, both.
@@ -262,7 +268,7 @@ pub fn Book.kind(mut b: Book, name: str, words: str, more: AKind = AKind {}) {
     b.kind = name.clone()
     b.adds = false
     if !(b.page is .List | .Names) { return }
-    b.shape.kinds.push(AKindHere { name: name.clone(), words: words.clone(), single: some_text(more.single), icon: some_text(more.icon), description: .None, opens: some_text(more.opens), label: more.label.clone(), mine: some_text(more.mine), seen_with: some_text(more.on), whose: some_text(more.whose), stays: some_text(more.stays) })
+    b.shape.kinds.push(AKindHere { name: name.clone(), words: words.clone(), single: some_text(more.single), icon: some_text(more.icon), description: .None, opens: some_text(more.opens), label: more.label.clone(), found_when: more.found_when.clone(), mine: some_text(more.mine), seen_with: some_text(more.on), whose: some_text(more.whose), stays: some_text(more.stays) })
 }
 
 /// The lines after this name fields of a kind that another area has, such as `b.more("company")`.
@@ -362,10 +368,10 @@ pub fn Book.bring(mut b: Book, kind: str, path: str, set: Vec<(str, std.json.Val
     if b.page is .List | .Names { b.brings.push(Brought { kind: kind.clone(), path: path.clone(), set: Values.of(set) }) }
 }
 
-/// What a line cannot say, in SQL, done once in each database in the order of the book. It is never edited afterwards and
-/// never removed.
+/// SQL done once in each database in the order of the book, or a job left once where there is data to bring up to date.
+/// It is never edited afterwards and never removed.
 pub fn Book.once(mut b: Book, name: str, text: str, more: AOnce = AOnce {}) {
-    if b.page is .List | .Names { b.onces.push(Once { name: name.clone(), text: text.clone(), breaks: more.breaks }) }
+    if b.page is .List | .Names { b.onces.push(Once { name: name.clone(), text: text.clone(), breaks: more.breaks, job: more.job }) }
 }
 
 /// What a release does before all else in an existing company. A new one gets the result from FLOOR. See server/LAYOUT.md.
@@ -423,6 +429,8 @@ priv fn quoted(fields: str) -> str { std.text.join(["\"$one\"" for one in worded
 
 @derive(Copy)
 pub struct AOnce {
+    /// The name of an operation instead of SQL. A release leaves it for an existing company, with its usual rules and history.
+    pub job: bool = false,
     /// An older program cannot work on the result, so it steps aside.
     pub breaks: bool = false,
 }

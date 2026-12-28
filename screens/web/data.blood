@@ -8,8 +8,8 @@ pub struct Known {
     pub text: str = "", pub sorry: str = "",
     /// Every answer has a number of its own. 0 is none yet.
     pub version: u64 = 0,
-    /// When it was asked, by the count of what has happened, and when it came, by the clock.
-    pub asked: u64 = 0, pub came: i64 = 0,
+    /// When it was asked last, by the count of what has happened, and when the answer that stands here was, which knows of nothing that was done later. `came` is by the clock.
+    pub asked: u64 = 0, pub knows: u64 = 0, pub came: i64 = 0,
     pub rests: Vec<str> = [],
     pub old: bool = true, pub flies: bool = false, pub used: u64 = 0,
     /// Until when it has asked ahead of its turn.
@@ -163,7 +163,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
         into.touched = 0
         since = 0
     }
-    for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.asked) {
+    for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.knows) {
         shows(p, mut into, ask)
         into.touched = p.turn
     } }
@@ -324,13 +324,13 @@ pub fn trash(kind: str, id: scope.Id) -> Write {
     let w = write(kind, id, [], false)
     Write { change: scope.Change { trash: .Some(true), set: .None, ..w.change }, shown: Pending { trash: true, ..w.shown } }
 }
-/// Refused when this is not so any more.
-pub fn Write.only_if(move w: Write, field: str, was: std.json.Value) -> Write { Write { change: scope.Change { from: scope.Change.to(w.shown.kind, w.change.id ?? return w, [(field.clone(), was.clone())]).set, ..w.change }, shown: w.shown } }
 /// Out of the trash again.
 pub fn restore(kind: str, id: scope.Id) -> Write {
     let w = write(kind, id, [], false)
     Write { change: scope.Change { trash: .Some(false), set: .None, ..w.change }, shown: w.shown }
 }
+/// Refused when this is not so any more.
+pub fn Write.only_if(move w: Write, field: str, was: std.json.Value) -> Write { Write { change: scope.Change { from: scope.Change.to(w.shown.kind, w.change.id ?? return w, [(field.clone(), was.clone())]).set, ..w.change }, shown: w.shown } }
 /// A new record shows at once in a list that is asked for by this too, though it stands in another record that is made with it.
 pub fn Write.beside(move w: Write, field: str, id: scope.Id) -> Write {
     w.shown.beside.push(Pair { name: field.clone(), value: "$id" })
@@ -766,7 +766,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         for one in f.asks { d.asks_for([one.clone()]) }
         return
     }
-    if whole && f.preview { answers = [touches(body)] }
+    if whole && f.preview { answers = [touches(body, answers)] }
     d.heard(f.asks, answers, whole, status, refusal)
 }
 
@@ -782,14 +782,15 @@ priv fn Data.heard(mut d: Data, asks: Vec<str>, answers: Vec<str>, whole: bool, 
     for i in 0..asks.len() {
         d.versions += 1
         let (version, now, text) = (d.versions, d.now, if whole { answers[i].clone() } else { "" })
-        // Who somebody is says nothing of what it rests on, and is asked for by every page.
-        let rests: Vec<str> = if asks[i].starts_with("{\"do\":\"me\"") { ["member", "holds", "role"] } else { (std.json.decode<Rests>(text) catch { std.json.Bad { .. } => Rests {} }).rests }
+        // Who somebody is says nothing of what it rests on, and is asked for by every page. What goes by a field reads all that there is of a kind, so it is not asked anew for each thing that is saved.
+        let rests: Vec<str> = if asks[i].starts_with("{\"do\":\"me\"") { ["member", "holds", "role"] } else if asks[i].starts_with("{\"do\":\"uses\"") { ["field", "view", "page", "dashboard"] } else { (std.json.decode<Rests>(text) catch { std.json.Bad { .. } => Rests {} }).rests }
         let _ = d.known.modify(asks[i], { mut k =>
             k.flies = false
             k.sorry = refusal.clone()
             if whole {
                 k.text = text.clone()
                 k.version = version
+                k.knows = k.asked
                 k.came = now
                 k.rests = rests.clone()
             } else {
@@ -804,11 +805,12 @@ priv fn Data.heard(mut d: Data, asks: Vec<str>, answers: Vec<str>, whole: bool, 
 struct Would { changes: Vec<Touched_> = [] }
 @derive(std.Json)
 struct Touched_ { kind: str, id: str }
-/// The records that a preview would change, each once. What only joins two of them is none that anybody knows of.
-fn touches(body: [u8]) -> str {
+/// The records that a preview would change, each once, and what the operation itself says, which counts all where the server lists no more than a thousand.
+/// What only joins two of them is none that anybody knows of.
+fn touches(body: [u8], answers: Vec<str>) -> str {
     let ids: Vec<str> = []
     for one in (std.json.decode_bytes<Would>(body) catch { std.json.Bad { .. } => Would {} }).changes { if one.kind != "about" && !ids.contains(one.id) { ids.push(one.id.clone()) } }
-    "{\"records\":${ids.len()}}"
+    "{\"records\":${ids.len()},\"says\":${if answers.is_empty() { "null" } else { answers[0] }}}"
 }
 /// What is said to a person of a refusal, whoever refused, and what sort it is.
 @derive(std.Json)

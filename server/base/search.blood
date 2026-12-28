@@ -25,9 +25,16 @@ priv const LONG: u64 = 40
 
 // ── What is kept ──
 
+priv fn found_when(s: Shape, kind: str) -> sql.Query {
+    let .Some(it) = s.kind(kind) else { return sql"true" }
+    if it.found_when.is_empty() { return sql"true" }
+    for f in s.of(it) { if f.name == it.found_when { return sql.frag(f.formula ?? "false") } }
+    sql"false"
+}
+
 /// Writes down the words of a record that has just been written, for whoever searches.
 priv fn words_kept(kind: str, record: i64) needs { Db } fails { Refusal } {
-    let (name_at, fields) = on_shape({ s => (name_in(s, kind), searched_in(s, kind)) })?
+    let (name_at, fields, keep) = on_shape({ s => (name_in(s, kind), searched_in(s, kind), found_when(s, kind)) })?
     // A month of the bookkeeping is found by no word, so it takes no room here.
     if fields.is_empty() { return }
     let read: Vec<sql.Query> = [name_at]
@@ -35,8 +42,11 @@ priv fn words_kept(kind: str, record: i64) needs { Db } fails { Refusal } {
         let at = if one.beside.is_empty() { sql"t.${sql.ident(one.name)}" } else { sql"(SELECT x.${sql.ident(one.name)} FROM ${sql.ident(one.beside)} x WHERE x.id = t.id)" }
         read.push(if one.holds is .Link { sql"(SELECT o.name FROM record o WHERE o.id = $at AND o.trashed = 0)" } else { at })
     }
-    let said = Db.ask(sql"SELECT json_array(${sql.join_queries([sql"coalesce($one, '')" for one in read], ", ")}) FROM ${sql.ident("${kind}_all")} t JOIN record r ON r.id = t.id WHERE t.id = $record")?
-    if said.is_empty() { return }
+    let said = Db.ask(sql"SELECT json_array(${sql.join_queries([sql"coalesce($one, '')" for one in read], ", ")}) FROM ${sql.ident("${kind}_all")} t JOIN record r ON r.id = t.id WHERE t.id = $record AND ($keep)")?
+    if said.is_empty() {
+        for table in ["search", "search_long"] { let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)} WHERE rowid = $record")? }
+        return
+    }
     let texts: Vec<str> = decoded(said)?
     let name = plain(texts[0])
     let (reach, short, long, marked, company, person): (str, str, str, str, str, str) = ("", "", "", "", "", "")
@@ -61,11 +71,16 @@ priv fn words_kept(kind: str, record: i64) needs { Db } fails { Refusal } {
     let _ = Db.ask(if long.is_empty() { sql"DELETE FROM search_long WHERE rowid = $record" } else { sql"INSERT OR REPLACE INTO search_long (rowid, brief, text, company, person, marked) VALUES ($record, $brief, $long, $company, $person, $marked)" })?
 }
 
-/// Takes the words of these records away for good. A row that is deleted there is only marked so, until the index is put in order.
-priv fn words_gone(records: Vec<i64>) needs { Db } fails { Refusal } {
+/// A deletion only marks a row until SQLite puts the index in order. Erasure must finish that work at once.
+/// SQLite counts each deletion towards an automatic merge of 64 pages per level. During a release give it
+/// one page instead, restoring the usual four segments before the transaction ends.
+priv fn words_gone(records: Vec<i64>, erased: bool = true) needs { Db } fails { Refusal } {
+    let ids = std.json.encode(records)
     for table in ["search", "search_long"] {
-        let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)} WHERE rowid IN (SELECT value FROM json_each(${std.json.encode(records)}))")?
-        let _ = Db.ask(sql"INSERT INTO ${sql.ident(table)} (${sql.ident(table)}) VALUES ('optimize')")?
+        let at = sql.ident(table)
+        if !erased { let _ = Db.ask(sql"INSERT INTO $at ($at, rank) VALUES ('automerge', 0)")? }
+        let _ = Db.ask(sql"DELETE FROM $at WHERE rowid IN (SELECT value FROM json_each($ids))")?
+        let _ = Db.ask(if erased { sql"INSERT INTO $at ($at) VALUES ('optimize')" } else { sql"INSERT INTO $at ($at, rank) VALUES ('merge', 1), ('automerge', 4)" })?
     }
 }
 
