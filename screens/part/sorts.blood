@@ -1,0 +1,49 @@
+/// What somebody does with their own Gmail: the connections, the sorting of new mail, and its labels, as things that are done.
+namespace part
+
+@derive(std.Json)
+pub enum Sorts {
+    Leave { connection: str, sorting: bool }, On, Off, Now, UndoAll, Undo { sorted: str }, Keep { sorted: str },
+    /// The eight that everybody has. They stand there once somebody has sorting, and are changed like all others.
+    /// `names` are what they are called in the language of whoever makes them, since Gmail shows them so, and one that is there already by that name is used.
+    Begin { names: Vec<str> }, Label { name: str, says: str },
+    /// `was` is what stood there, letter by letter, so that nobody writes over what they have done in another tab.
+    Rule { label: str, field: str, contains: str, was: std.json.Value }, Unrule { label: str, at: u64, was: std.json.Value },
+}
+/// Each with what belongs under it, as whoever judges the mail is told it.
+pub fn labels_given() -> Vec<(str, web.Words, web.Words)> {
+    [
+        ("kunder", t"Customers", t"Written to you by a customer or somebody who may become one"), ("uppdrag", t"Assignments", t"Who asks for consultants, brokers and procurement"), ("kandidater", t"Candidates", t"From or about applicants, and consultants that are offered"), ("moten", t"Meetings", t"Invitations, answers and changes"),
+        ("ekonomi", t"Finance", t"Invoices, receipts, reminders, payroll and banks"), ("aviseringar", t"Notifications", t"What services and tools send by themselves"), ("nyhetsbrev", t"Newsletters", t"Letters, offers and events sent to many"), ("saljmail", t"Sales pitches", t"Somebody you do not know who wants to sell something"),
+    ]
+}
+pub fn does_sorts(said: Sorts, mut d: web.Data) {
+    let me = d.member ?? return
+    match said {
+        .Leave { connection, sorting } => { if (try scope.Id.parse(connection)).ok() is .Some(id) { d.does("gmail.disconnect", scope.gmail.Disconnect { connection: id }, if sorting { t"Gmail is disconnected. Your mail is as it was." } else { t"Gmail is disconnected. What is kept here stays." }, true) } },
+        .On => d.does("sort.on", scope.Nothing {}, t"New mail is sorted from now on.", true),
+        .Off => d.does("sort.off", scope.Nothing {}, t"New mail stays as it comes.", true),
+        .Now => d.does("sort.now", scope.Nothing {}, t"Scope looks for new mail.", true),
+        .UndoAll => d.does("sort.undo", scope.sorting.UndoSorting {}, t"All of it is being undone, and sorting has stopped.", true),
+        .Undo(sorted) => { if (try scope.Id.parse(sorted)).ok() is .Some(id) { d.does("sort.undo", scope.sorting.UndoSorting { sorted: .Some(id) }, t"It is being undone.", true) } },
+        .Keep(sorted) => { if (try scope.Id.parse(sorted)).ok() is .Some(id) { d.does("sort.settle", scope.sorting.SettleSorted { sorted: id, undo: false }, t"It stays as it is.", true) } },
+        .Begin(names) => {
+            let all: Vec<web.Write> = []
+            let given = labels_given()
+            for i in 0..given.len() { let one = given[i]; let name = if i < names.len() { names[i].clone() } else { one.1.key.clone() }; all.push(web.make("label", d.fresh(), [web.put_link("member", web.Link { id: me, name: .Some("") }), web.put("key", one.0), web.put("name", name), web.put("on", true), web.put("leaves", false)])) }
+            d.change(all, t"The labels are there now.")
+        },
+        .Label { name, says } => {
+            let id = d.fresh()
+            d.change([web.make("label", id, [web.put_link("member", web.Link { id: me, name: .Some("") }), web.put("key", "$id"), web.put("name", name.trim()), web.put("asks", says.trim()), web.put("on", true), web.put("leaves", false)])], t"${name.trim()} is there now.")
+        },
+        .Rule { label, field, contains, was } => {
+            let now = rules_in(was)
+            now.push(scope.sorting.Rule { field: field.clone(), contains: contains.trim().clone() })
+            rules(mut d, label, now, was)
+        },
+        .Unrule { label, at, was } => { let all = rules_in(was); rules(mut d, label, [all[i].clone() for i in 0..all.len() if i != at], was) },
+    }
+}
+fn rules(mut d: web.Data, label: str, now: Vec<scope.sorting.Rule>, was: std.json.Value) { if (try scope.Id.parse(label)).ok() is .Some(id) { d.change([web.set("label", id, [web.put("rules", now).from(was)])], t"The rules are saved.") } }
+pub fn rules_in(raw: std.json.Value) -> Vec<scope.sorting.Rule> { (try std.json.decode<Vec<scope.sorting.Rule>>(std.json.encode(raw))).ok() ?? [] }
