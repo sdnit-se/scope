@@ -1095,6 +1095,8 @@ const firsts = async () => {
     await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); is('and the customers', await fits())
     await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
     is('beside a customer no column is cut', await fits())
+    await value(page, 'Name').click(); const field = (await page.getByRole('textbox', { name: 'Name', exact: true }).boundingBox())!, star = (await page.locator('aside').getByRole('button', { name: 'Favorite' }).boundingBox())!
+    is(`the field for its name ends before the star (${Math.round(field.x + field.width)}, ${Math.round(star.x)})`, field.x + field.width <= star.x); await page.keyboard.press('Escape')
   })
   await close(page.context())
 }
@@ -1412,13 +1414,15 @@ const rollout = async () => {
     for (const width of [390, 950, 1440]) {
       const mine = await colleague(browser, { width }), tab = seen(await mine.newPage())
       const release = Promise.withResolvers<void>()
-      await tab.route('**/*.screens.wasm', async (route) => { await release.promise; await route.continue().catch(() => {}) })
+      let requests = 0
+      await tab.route('**/*.screens.wasm', async (route) => { requests++; await release.promise; await route.continue().catch(() => {}) })
       await tab.goto(at + '/customers', { waitUntil: 'commit' })
       try {
         await tab.waitForSelector('#waiting nav:visible', { timeout: 4_000 })
         is(`the menu, head and quiet rows precede the program at ${width}`, await tab.locator('#waiting header:visible').count() > 0 && await tab.locator('#waiting .many:visible').count() === 1 && !await tab.$('#page > *'))
       } finally { release.resolve() }
       await tab.waitForSelector('[role=row][tabindex]')
+      is('the host uses the copy already on its way', requests === 1)
       is('the frame leaves when the page is ready', !await tab.$('#waiting'))
       await close(mine)
     }
@@ -1591,42 +1595,54 @@ const interrupted = async () => {
     let version = 'one', checks = 0
     await page.route('**/version', (route) => { checks++; return route.fulfill({ json: { revision: version } }) })
     await Promise.all([page.waitForResponse((r) => r.url().endsWith('/version')), page.reload()])
-    const calls: string[] = []
+    const calls: string[] = []; let gone_ = false
     const note = `One note ${Date.now()}`, text = page.getByRole('textbox', { name: 'Write a note' })
     await page.locator('[role=row] a').first().click()
     await text.fill(note)
     await page.route('**/do', async (route) => {
       const body = route.request().postData()!
-      if (!body.includes(note)) return route.continue()
-      calls.push(body)
-      if (calls.length === 1) { await route.fetch(); return route.abort() }
-      if (calls.length === 2) return route.fulfill({ status: 401, body: '' })
+      if (body.includes(note)) {
+        calls.push(body)
+        if (calls.length === 1) { await route.fetch(); return route.abort() }
+        if (calls.length === 2) gone_ = true
+      }
+      if (gone_) return route.fulfill({ status: 401, body: '' })
       return route.continue()
     })
     await page.getByRole('button', { name: 'Save', exact: true }).click()
-    const again = page.getByText('Sign in to Scope again', { exact: false })
-    await again.waitFor()
     await text.fill('Next draft')
+    const again = page.getByRole('link', { name: 'Continue with Google' })
+    await again.waitFor()
+    is('of whoever is signed out nothing is left on the page', !(await page.innerText('body')).includes(note) && !(await page.innerText('body')).includes('Next draft') && !(await page.locator('[role=row]').count()))
+    gone_ = false
     is('opening the line needs no second version check', checks === 1)
+    const next = 'fedcba9876543210abcd.screens.wasm'
+    await page.route('**/next/index.html', (route) => route.fulfill({ contentType: 'text/html', body: `<html data-files='{"screens.wasm":"${next}"}'>` }))
+    await page.route('**/next/' + next, (route) => route.fulfill({ contentType: 'application/wasm', body: 'never run' }))
+    const kept = engine !== 'webkit' && page.waitForResponse((response) => response.url().endsWith(next))
     version = 'two'
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await again.waitFor({ state: 'hidden' })
     await page.getByText('Note saved.', { exact: true }).waitFor()
     await page.getByText('A new version is ready.', { exact: false }).waitFor()
+    if (kept) is('the new program is fetched while the old one keeps the draft', (await kept).ok())
     is('the release is announced just once', (await page.getByText('A new version is ready.', { exact: false }).count()) === 1)
     is('a lost answer and a sign-in keep the call id', calls.length === 3 && new Set(calls).size === 1)
-    is('one note was made and the next draft is still here', (await page.locator('article', { hasText: note }).count()) === 1 && await wrote(text) === 'Next draft')
+    // All that the page knows is asked for anew.
+    await page.locator('article', { hasText: note }).first().waitFor()
+    is('one note was made', (await page.locator('article', { hasText: note }).count()) === 1)
+    is(`and the next draft is still here (${await wrote(text)})`, await wrote(text) === 'Next draft')
     await page.getByRole('button', { name: 'Undo' }).click()
     await page.locator('article', { hasText: note }).waitFor({ state: 'hidden' })
     // Signed out again. This time the note is written in the tab that one signs in with.
-    const twice = `In the other tab ${Date.now()}`; let out = true
-    await page.unroute('**/do'); await page.route('**/do', (route) => out ? route.fulfill({ status: 401, body: '' }) : route.continue())
+    const twice = `In the other tab ${Date.now()}`; let out = false, back = false
+    await page.unroute('**/do'); await page.route('**/do', (route) => { if (!back && (route.request().postData() ?? '').includes(twice)) out = true; return out ? route.fulfill({ status: 401, body: '' }) : route.continue() })
     await text.fill(twice); await page.getByRole('button', { name: 'Save', exact: true }).click(); await again.waitFor()
     const other = seen(await page.context().newPage()); await other.goto(page.url())
     const there = other.getByRole('textbox', { name: 'Write a note' }); await there.waitFor()
     is('what waits in one tab stands in the next one', (await wrote(there)) === twice)
     await other.getByRole('button', { name: 'Save', exact: true }).click(); await other.getByText('Note saved.', { exact: true }).waitFor()
-    out = false; await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await again.waitFor({ state: 'hidden' }); await page.locator('article', { hasText: twice }).waitFor()
+    out = false; back = true; await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await again.waitFor({ state: 'hidden' }); await page.locator('article', { hasText: twice }).waitFor()
     is('and is written once, though both had it', (await page.locator('article', { hasText: twice }).count()) === 1 && (await other.locator('article', { hasText: twice }).count()) === 1)
     // It leaves the company as it was: whose turn it is there hangs on what was noted last.
     await other.getByRole('button', { name: 'Undo' }).click(); await other.locator('article', { hasText: twice }).waitFor({ state: 'hidden' })
