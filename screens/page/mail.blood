@@ -102,7 +102,7 @@ fn MailDesk.check(mut mail: MailDesk, mut d: web.Data) {
 
 fn MailDesk.asks(mut mail: MailDesk, id: scope.Id, writing: str, back: str, mut d: web.Data) {
     if writing.starts_with("mail.") && (try scope.Id.parse(writing[5..])).ok() is .Some(who) {
-        d.find(mut mail.named, scope.Find { kind: "person", fields: .Some(["name", "email"]), fits: .Some(web.is("id", who)) })
+        d.find(mut mail.named, scope.Find { fields: .Some(["name", "email"]), ..web.only("person", who) })
     }
     if !mail.settling.is_empty() && !d.flights.any({ f => f.id == mail.settling }) {
         mail.settling = ""
@@ -262,7 +262,7 @@ fn MailDesk.status(mail: MailDesk, mut v: web.View, box: scope.mail.Begun, lette
     for old in box.unsure { uncertain_mail(mut v, old.note, old.subject) }
     let id = if queued.now is .Some(copy) { copy.note } else { mail.last ?? return }
     if box.unsure.any({ it => it.note == id }) { return }
-    let ask = scope.Find { kind: "note", fields: .Some(["went", "went_why", "title"]), fits: .Some(web.is("id", id)) }
+    let ask = scope.Find { fields: .Some(["went", "went_why", "title"]), ..web.only("note", id) }
     let .Here(all) = v.answer<scope.Find, Deliveries>("find", ask) else { return }
     let .Some(last) = all.rows.find({ note => note.id == id }) else { return }
     match last.went ?? "" {
@@ -385,7 +385,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
         } else if v.elsewhere(letter) is .Some(it) {
             if it.step.name == "mail.write" && (try std.json.decode<scope.mail.Write>(it.step.input)).ok() is .Some(write) && write.mail.draft.about == id {
                 let note = write.mail.note
-                let ask = scope.Find { kind: "note", fields: .Some(["went"]), fits: .Some(web.is("id", note)) }
+                let ask = scope.Find { fields: .Some(["went"]), ..web.only("note", note) }
                 let committed = v.answer<scope.Find, Rows_>("find", ask) is .Here(all) && all.rows.any({ r => r.id == "$note" && r.field("went") != "null" })
                 v.check_receipt(it, committed)
             }

@@ -63,7 +63,7 @@ fn address_outcome(mut v: web.View, person: web.Record) {
         if link_in(person, "address") is .Some(link) {
             let fields = stop_fields(v)
             if !fields.is_empty() {
-                let ask = scope.Find { kind: "address", fields: .Some(fields), fits: .Some(web.is("id", link.id)), limit: .Some(1) }
+                let ask = scope.Find { fields: .Some(fields), ..web.only("address", link.id) }
                 for r in delivery_rows(mut v, ask, mut waiting) {
                     let stopped = text_in(r, "stopped_at")
                     if !stopped.is_empty() {
@@ -72,7 +72,8 @@ fn address_outcome(mut v: web.View, person: web.Record) {
                         shown = true
                     }
                     if r.field("blocked") == "true" && blocked.is_empty() { delivery_line(mut v, t"Mailings blocked", "", ""); shown = true }
-                    if text_in(r, "newsletters") == "no" { delivery_line(mut v, t"Declined mailings", "", ""); shown = true }
+                    // By the word that holds for the mailbox, which can stand on another record than this one.
+                    if part.field_of(v, "address", "newsletters").is_some() && part.has_declined(mut v, person.id) { delivery_line(mut v, t"Declined mailings", "", ""); shown = true }
                 }
             }
             if sees_reports(v) {
