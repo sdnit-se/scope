@@ -36,6 +36,7 @@ else
   wait "$install"
 fi
 bun cloud/prove/screens.ts
+bun cloud/prove/hands.ts
 mkdir -p .look
 if [[ ${PROVED:-} == true ]]; then held | cmp - .look/proved; else held > .look/proved; fi
 # A first visit to Customers in Swedish, including the words and the typeface. Only the files of the release count here.
