@@ -269,10 +269,20 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             }
             let compact = as_list(at, tab)
             if compact && !columns.any({ one => one.leads || one.spot == .Name }) && named_in(k.fields, k.label) is .Some(f) { columns.push(column(f, true)) }
+            let sort = if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }
+            if v.narrow && k.name == "deal" && at.trashed.is_empty() {
+                let show = if ordered_by(sort) == "closes" { "closes" } else { "amount" }
+                if columns.any({ one => one.key == show }) {
+                    for i in 0..columns.len() {
+                        if columns[i].key == show { columns[i].spot = .Corner }
+                        else if columns[i].spot == .Corner { columns[i].spot = .Nowhere }
+                    }
+                }
+            }
             let list = part.Table {
                 compact,
                 name: "${lay.kind}-${tab.key}", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing, start, icon: part.sign_in(v, k.name),
-                chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
+                chosen: s.place_of(at.open), sort, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
                 presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(mut v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
             }
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
