@@ -5,7 +5,7 @@ pub fn today_kind(kind: str) -> (web.Words, Sign) {
     match kind {
         "reply" => (t"Not sent", .Warning), "letter" => (t"Check delivery", .Mail), "thread" => (t"Mail", .Mail), "task" => (t"Tasks", .Tasks), "submission" => (t"Website forms", .Web),
         "deal" => (t"Deals", .Deals), "application" => (t"Applications", .Recruitment),
-        "contact" => (t"New contacts", .People),
+        "contact" => (t"New contacts", .People), "wrong" => (t"Mended", .Done),
         "click" => (t"Clicks", .Link), "connection" => (t"Mail sorting", .Mail),
         _ => (t"Needs attention", .Warning),
     }
@@ -33,7 +33,7 @@ pub fn older_row(mut v: web.View, count: u64, chosen: bool, act: web.Act) {
     }
 }
 
-priv fn day_here(by: web.Tongue, day: std.time.Date) -> str {
+pub fn day_here(by: web.Tongue, day: std.time.Date) -> str {
     let days = std.time.days_from_civil(by.today()) - std.time.days_from_civil(day)
     if days == 1 || days < 0 && days > -7 { return by.word(web.WEEKDAYS[weekday(day).to_u64()]) }
     if days > 183 || days < -183 { return by.month_of(day) }
@@ -135,14 +135,17 @@ pub fn task_label(title: str, about: str) -> str {
 }
 pub fn task_ring(mut v: web.View, key: str, task: str, act: web.Act, now: bool = true, doing: bool = false) {
     let label = t"Mark $task done"
-    v.el("span", RING_SPACE, [.Attr("style", "color:transparent")]) { v =>
-        v.el("button", COMPLETE, [
-            .Key(key.clone()), .Attr("type", "button"), .Attr("tabindex", if now { "0" } else { "-1" }), .Label(label.clone()), .Press(act.clone()),
-            .Attr("title", if doing { "${v.tongue.says(t"In progress")} · ${v.tongue.says(label)}" } else { v.tongue.says(label) }),
-            if doing { .Aria("description", v.tongue.says(t"In progress")) } else { .None },
-            if doing { .Attr("style", "background-image:linear-gradient(to right,var(--soft) 50%,transparent 50%)") } else { .None },
-        ]) { v => sign(mut v, .Done, same: true) }
-    }
+    ring(mut v, [
+        .Key(key.clone()), .Attr("tabindex", if now { "0" } else { "-1" }), .Label(label.clone()), .Press(act.clone()),
+        .Attr("title", if doing { "${v.tongue.says(t"In progress")} · ${v.tongue.says(label)}" } else { v.tongue.says(label) }),
+        if doing { .Aria("description", v.tongue.says(t"In progress")) } else { .None },
+        if doing { .Attr("style", "background-image:linear-gradient(to right,var(--soft) 50%,transparent 50%)") } else { .None },
+    ])
+}
+/// What is to be done has this before it wherever it stands, and a press on it says that it is done.
+pub fn ring(mut v: web.View, move sets: Vec<web.Set>) {
+    sets.push(.Attr("type", "button"))
+    v.el("span", RING_SPACE, [.Attr("style", "color:transparent")]) { v => v.el("button", COMPLETE, move sets) { v => sign(mut v, .Done, same: true) } }
 }
 const WAIT_NEW: web.Look = web.look("today-new", [.Square(.Sign), .Row(.None), .Centered])
 const NEW_DOT: web.Look = web.look("today-dot", [.Keep, .Round(.Full), .Back(.Act)])

@@ -15,6 +15,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.field("until", "Set aside until", .Time)
     b.field("dismissed_as", "Dismissed as", .Text)
     b.unique("mark", "member what", "There is one mark for each thing.")
+    b.rule("tell-the-reporter", ["wrong"], ["answer"], answered)?
     b.index("task", "owner state", "what somebody still has to do")
     b.index("deal", "owner stage", "the open deals of a seller")
     b.index("application", "owner stage", "the open applications of a recruiter")
@@ -371,14 +372,47 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
         }
         items.retain({ one => one.kind == kind })
     }
+    if together && ask.kind.is_none() {
+        let fixed: Vec<Fixed> = scope.known_unseen(MINE, sql"""
+            SELECT r.uid AS id, coalesce(nullif(w.words, ''), w.page) AS words, w.answer, a.at FROM wrong w
+            JOIN record r ON r.id = w.id JOIN act c ON c.id = r.made JOIN act a ON a.id = r.changed
+            WHERE w.answer IS NOT NULL AND c.by = ${scope.it(a.by.member)}
+              AND NOT EXISTS (SELECT 1 FROM mark m WHERE m.member = c.by AND m.what = 'wrong:' || r.uid AND m.read_at IS NOT NULL)
+            ORDER BY r.changed DESC LIMIT 20
+            """)?
+        for one in fixed {
+            items.push(Item { at: .Some(one.at.clone()), text: .Some(one.answer.clone()), ..item("wrong", one.id, .Some(one.words.clone()))? })
+        }
+    }
     items.sort_by { one, other =>
         if one.late != other.late { return other.late.cmp(one.late) }
-        if one.due != other.due { return (one.due ?? "~").cmp(other.due ?? "~") }
+        let first = if one.kind == "wrong" { one.at } else { one.due }
+        let second = if other.kind == "wrong" { other.at } else { other.due }
+        if first != second { return (first ?? "~").cmp(second ?? "~") }
         (other.at ?? "").cmp(one.at ?? "")
     }
     let unread = items.filter({ one => !one.read && !one.dismissed && one.until.is_none() }).len()
     if a.changes_at(items) is .Some(moment) { a.rests.push("clock:$moment") }
     Contents { items, unread, missing: scope.once_each(a.missing), rests: scope.once_each(a.rests) }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Fixed { id: str, words: str, answer: str, at: str }
+
+/// The reporter's open windows hear of their own mark, even after a disconnection. The report stays private.
+priv fn answered(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for line in lines {
+        if line.value("answer").is_empty() { continue }
+        let what = "wrong:${line.record}"
+        let who: Vec<scope.One> = scope.known(sql"""
+            SELECT c.by AS id FROM record r JOIN act c ON c.id = r.made
+            WHERE r.id = ${line.record} AND c.by IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM mark WHERE member = c.by AND what = $what)
+            """)?
+        if !who.is_empty() {
+            let _ = scope.Records.put([scope.Change.make("mark", scope.Records.fresh()?, [scope.to("member", who[0].id), scope.to("what", what)])])?
+        }
+    }
 }
 
 priv fn contacts(mut a: Asked) -> Vec<Item> needs { scope.Records, scope.Vault } fails { scope.Refusal } {

@@ -174,7 +174,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let display: Vec<part.Item> = [
             part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if open || part.is_open(v, "list", t"Columns") { columns_offered(at, lay, tab, k, s.columns_shown(at, tab, lay, k)) } else { [] } },
             part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if open || part.is_open(v, "list", t"Group by") { groups_offered(s, at, lay, tab, k) } else { [] } },
-            part.Item { words: t"Sort by", act: web.nothing(), sign: if at.sort.starts_with("-") { .Down } else { .Up }, body: .Lines, lines: if open || part.is_open(v, "list", t"Sort by") { sorts_offered(at, lay, tab, k, columns) } else { [] } },
+            part.Item { words: t"Sort by", act: web.nothing(), sign: if at.sort.starts_with("-") { .Down } else { .Up }, body: .Lines, lines: if open || part.is_open(v, "list", t"Sort by") { sorts_offered(if s.goes_instead(at, tab, lay, k) { ListAt { sort: tab.instead.clone(), ..at.clone() } } else { at.clone() }, lay, tab, k, columns) } else { [] } },
         ]
         // Those among the settings are short, and want none of it.
         // It stands there from the first drawing, so that nothing moves when the rows come.
@@ -182,7 +182,9 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         if !lay.own && at.trashed.is_empty() {
             if k.may.contains("make") || k.may.contains("change") { files.push(part.Item { words: t"Import a spreadsheet", sign: .Files, act: import_to(lay, at) }) }
             if (k.name is "person" | "company") && part.may_merge(k) { files.push(part.Item { words: t"Find doubles", sign: .Merge, act: web.go("/doubles/${k.name}") }) }
-            files.push(list_csv(mut v, lay, tab, columns, "all"))
+            // No heading comes along into a file, so what the rows stand under is a column there.
+            let whole = columns_drawn(visible_columns(v, s, at, tab, lay, k), lay, k, v.tongue)
+            files.push(list_csv(mut v, lay, tab, whole, "all"))
         }
         if !lay.own && room.has_filter { part.actions(mut v, "list", [filter.clone()], true) }
         if lay.own { } else if open || !v.narrow {
@@ -220,9 +222,10 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         if makes is .Some(it) { part.actions(mut v, "new", [it.clone()], !room.has_words, true) } else if awaited is .Some(words) { v.el("div", part.AROUND, []) { v => part.button(mut v, words, web.nothing(), kind: .Main, sign: .New, alone: !room.has_words, off: true) } }
     }
 }
-fn finds(mut v: web.View, words: str, typed: web.Act, has_field: bool = true) {
+const SEARCH: web.Words = t"Search"
+fn finds(mut v: web.View, words: str, typed: web.Act, has_field: bool = true, label: web.Words = SEARCH) {
     v.el("div", part.FINDS, [.IsIf("alone", !has_field), .IsIf("on", !has_field && !words.is_empty())]) { v =>
-        part.field(mut v, t"Search", words, typed, sign: .Find, name: "words")
+        part.field(mut v, label, words, typed, sign: .Find, name: "words")
     }
 }
 /// Whose they are: a press on somebody shows only theirs, and another one all of them again.
