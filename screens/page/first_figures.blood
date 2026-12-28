@@ -6,11 +6,12 @@ fn Figures.starter(s: Figures, at: FiguresAt, kinds: Vec<scope.Kind>, by: web.To
     let sale = part.due_in("deal") ?? return .None
     let open = scope.Where { field: .Some(sale.stands.clone()), differs: .Some(as_value(sale.done)) }
     let blocks: Vec<Piece> = []
-    for (id, title, from, until) in [("won", t"Won this quarter", "quarter", "quarter+3m"), ("previous", t"Won last quarter", "quarter-3m", "quarter")] {
-        let span = scope.Where { field: .Some("closes"), from: .Some(as_value(from)), before: .Some(as_value(until)) }
-        let ask = scope.Total { kind: "deal", fits: all_of([mine.clone(), is_text("stage", "won"), span]) }
-        first_chart(mut blocks, kinds, id, part.Question { title: by.says(title), looks: .Number, ask, fixed_period: true })
-    }
+    let money = scope.Where { field: .Some("amount"), has: .Some("SEK") }
+    let value = scope.Total { kind: "deal", sum: .Some(["amount"]), fits: all_of([mine.clone(), open.clone(), money]) }
+    first_chart(mut blocks, kinds, "value", part.Question { title: by.says(t"Open deals"), looks: .Number, ask: value })
+    let span = scope.Where { field: .Some("closes"), from: .Some(as_value("quarter")), before: .Some(as_value("quarter+3m")) }
+    let won = scope.Total { kind: "deal", fits: all_of([mine.clone(), is_text("stage", "won"), span]) }
+    first_chart(mut blocks, kinds, "won", part.Question { title: by.says(t"Won this quarter"), looks: .Number, ask: won })
     for (kind, title) in [("deal", t"Late deals"), ("task", t"Late tasks")] {
         let .Some(due) = part.due_in(kind) else { continue }
         let rules: Vec<scope.Where> = [mine.clone(), scope.Where { field: .Some(due.day.clone()), before: .Some(as_value("today")) }, scope.Where { field: .Some(due.stands.clone()), differs: .Some(as_value(due.done)) }, empty_field(due.stands, false)]
