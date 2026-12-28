@@ -1,25 +1,33 @@
-/// How something looks, one thing on each line: what it is to the left, and what changes it to the right. What is changed holds at once.
+/// How something looks, each thing as a small picture of what it does, and what changes it beside that. What is changed holds at once.
 namespace part
 
-const DIAL: web.Look = web.look("dial", [.Row(.S4), .LowAtLeast(.Field), .Keep, .Touch([.LowAtLeast(.Catch)])])
-const DIAL_NAME: web.Look = web.look("dial-name", [.Grow, .Ink(.Soft)])
-@inline
-pub fn dial(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
-    v.el("div", DIAL, [.Key("dial ${words.key}"), .Role("group"), .Label(words.clone())]) { v =>
-        v.el("span", DIAL_NAME, []) { v => v.say(words) }
-        body(mut v)
+pub enum Glyph { None, Of(Sign), Letters { text: str, size: u64, weight: u64 }, Drawn(str), Filled(str), Corner(u64) }
+pub fn lettered(text: str, size: u64 = 13, weight: u64 = 600) -> Glyph { .Letters { text: text.clone(), size, weight } }
+
+const GLYPH: web.Look = web.look("glyph", [.Square(.Sign), .Ink(.Same)])
+const GLYPH_LETTERS: web.Look = web.look("glyph-letters", [.Keep, .Centered, .AtLeast(.Sign), .Ink(.Same)])
+pub fn glyph(mut v: web.View, of: Glyph) {
+    match of {
+        .None => (),
+        .Of(one) => sign(mut v, one, same: true),
+        .Letters { text, size, weight } => v.el("span", GLYPH_LETTERS, [.Aria("hidden", "true"), .Attr("style", "font-size:calc(${size}px*var(--scale));font-weight:$weight;line-height:1")]) { v => v.text(text) },
+        .Drawn(path) => drawn(mut v, path, "none"),
+        .Filled(path) => drawn(mut v, path, "currentColor"),
+        .Corner(much) => { let r = std.num.min(much, 28) * 11 / 28; drawn(mut v, "M2.5 14V${2 + r}${if r == 0 { "" } else { "a$r $r 0 0 1 $r-$r" }}H14", "none") },
     }
 }
-const DIALS: web.Look = web.look("dials", [.Stack(.S1), .Keep, .PadSide(.Top, .S5), .Edge(.Top, .Line)])
-/// Some of them that belong together, under a name.
+fn drawn(mut v: web.View, path: str, fill: str) {
+    v.el("svg", GLYPH, [.Aria("hidden", "true"), .Attr("viewBox", "0 0 16 16")]) { v => v.leaf("path", web.PLAIN, [.Attr("d", path.clone()), .Attr("fill", fill.clone()), .Attr("stroke", "currentColor"), .Attr("stroke-width", "1.6"), .Attr("stroke-linecap", "round"), .Attr("stroke-linejoin", "round")]) }
+}
+
+const DIALS: web.Look = web.look("dials", [.Stack(.S3), .Keep, .PadSide(.Top, .S5), .Edge(.Top, .Line)])
 @inline
-pub fn dials(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
+pub fn dials(mut v: web.View, words: web.Words, named: bool, body: (mut web.View) -> ()) {
     v.el("section", DIALS, [.Key("dials ${words.key}"), .Label(words.clone())]) { v =>
-        v.el("h3", TOGETHER, []) { v => v.say(words) }
+        if named { v.el("h3", TOGETHER, []) { v => v.say(words) } }
         body(mut v)
     }
 }
-/// The same, folded until somebody wants them.
 @inline
 pub fn dials_folded(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
     v.el("section", DIALS, [.Key("dials ${words.key}"), .Label(words.clone())]) { v =>
@@ -28,68 +36,92 @@ pub fn dials_folded(mut v: web.View, words: web.Words, body: (mut web.View) -> (
         if open.now { body(mut v) }
     }
 }
+const DIAL_ROW: web.Look = web.look("dial-row", [.Row(.S5), .LowAtLeast(.Field), .Keep, .Touch([.LowAtLeast(.Catch)])])
+@inline
+pub fn dial_row(mut v: web.View, key: str, body: (mut web.View) -> ()) { v.el("div", DIAL_ROW, [.Key("row $key")], body) }
 
-const STEPS: web.Look = web.look("steps", [.Row(.None), .Round(.Corner), .Back(.Near), .Edge(.All, .EdgeSeen), .Keep, .Within([.Ring(.ActInk)])])
-const STEPS_IN: web.Look = web.look("steps-in", [.Wide(.Place), .High(.Button), .Centered, .Ring(.None)])
-/// Nobody has typed there yet, which is something else than that it is empty.
+const SLIDE: web.Look = web.look("slide", [.Row(.S4), .Grow, .Ink(.Soft)])
+const SLIDE_LINE: web.Look = web.look("slide-line", [.Grow, .Hand, .Touch([.High(.Catch)])])
+const SLIDE_NUMBER: web.Look = web.look("slide-number", [.Wide(.LogoLarge), .High(.Button), .Round(.Corner), .Centered, .Ink(.Ink), .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)])])
 pub const UNTYPED: str = "\u{0}"
-/// A whole number between two others. `act` has `TYPED` for the new one.
-pub fn number(mut v: web.View, words: web.Words, now: u64, least: u64, most: u64, act: web.Act, step: u64 = 1) {
-    dial(mut v, words) { v => v.el("div", STEPS, []) { v =>
+pub fn slide(mut v: web.View, words: web.Words, of: Glyph, now: u64, least: u64, most: u64, act: web.Act, step: u64 = 1) {
+    v.el("div", SLIDE, [.Key("dial ${words.key}"), .Attr("title", v.tongue.says(words))]) { v =>
         let text = v.own("text", UNTYPED.clone())
         let (down, up) = (if now > least + step { now - step } else { least }, std.num.min(now + step, most))
-        button(mut v, t"Less", text.set(UNTYPED.clone()).and(act.with("$down")), kind: .Bare, sign: .Down, alone: true, off: now <= least)
-        v.leaf("input", STEPS_IN, [
+        glyph(mut v, of)
+        v.leaf("input", SLIDE_LINE, [.Attr("type", "range"), .Attr("style", "accent-color:var(--soft)"), .Aria("hidden", "true"), .Attr("tabindex", "-1"), .Attr("min", "$least"), .Attr("max", "$most"), .Attr("step", "$step"), .Value("$now"), .Type(text.set(UNTYPED.clone()).and(act.clone()))])
+        v.leaf("input", SLIDE_NUMBER, [
             .Label(words.clone()), .Value(if text.now == UNTYPED { "$now" } else { text.now.clone() }), .Attr("inputmode", "numeric"), .Attr("autocomplete", "off"), .Type(text.set(web.TYPED).and(act.clone())), .Leave(text.set(UNTYPED.clone())),
             .Keys("ArrowUp", text.set(UNTYPED.clone()).and(act.with("$up"))), .Keys("ArrowDown", text.set(UNTYPED.clone()).and(act.with("$down"))), .Keys("Enter", text.set(UNTYPED.clone())),
         ])
-        button(mut v, t"More", text.set(UNTYPED.clone()).and(act.with("$up")), kind: .Bare, sign: .Up, alone: true, off: now >= most)
+    }
+}
+
+const PICTURES: web.Look = web.look("pictures", [.Row(.S1), .Keep])
+const DRAWN: web.Look = web.look("picture-button", [
+    .Row(.None), .Centered, .High(.Button), .AtLeast(.Button), .Pad(.None, .S2), .Keep, .Round(.Corner), .Ink(.Soft), .Hand, .NoMarking, .Catch, .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)]),
+    .Is("on", [.Back(.Press), .Ink(.Ink), .Hover([.Back(.Press), .Ink(.Ink)])]), .Is("lacks", [.Ring(.Late)]),
+])
+pub struct Pick { pub is: str, pub words: web.Words, pub of: Glyph = .None }
+pub fn pictures(mut v: web.View, words: web.Words, now: str, all: Vec<Pick>, act: web.Act) {
+    let called = v.tongue.says(words)
+    v.el("div", PICTURES, [.Key("dial ${words.key}"), .Role("radiogroup"), .Label(words.clone())]) { v => for i in 0..all.len() {
+        let one = all[i]
+        let (next, before, on) = ((i + 1) % all.len(), (i + all.len() - 1) % all.len(), one.is == now)
+        v.el("button", DRAWN, [
+            .Attr("type", "button"), .Role("radio"), .Name("$called $i"), .Label(one.words.clone()), .Attr("title", v.tongue.says(one.words)), .IsIf("on", on), .Aria("checked", "$on"), .Attr("tabindex", if on || i == 0 && !all.any({ it => it.is == now }) { "0" } else { "-1" }), .Press(act.with(one.is)),
+            .Keys("ArrowRight ArrowDown", act.with(all[next].is).and(web.focus("$called $next"))), .Keys("ArrowLeft ArrowUp", act.with(all[before].is).and(web.focus("$called $before"))),
+        ]) { v => glyph(mut v, one.of) }
     } }
 }
-
-const TURN: web.Look = web.look("turn", [.Row(.None), .Wide(.Catch), .High(.Who), .Pad(.S1, .S1), .Round(.Full), .Back(.EdgeSeen), .Hand, .Keep, .Catch, .Is("on", [.Back(.Us), .Along(.End)])])
-const TURN_DOT: web.Look = web.look("turn-dot", [.Square(.SignPlace), .Round(.Full), .Back(.Near)])
-/// On or off.
-pub fn turn(mut v: web.View, words: web.Words, on: bool, act: web.Act) {
-    let to = if on { "false" } else { "true" }
-    dial(mut v, words) { v => v.el("button", TURN, [.Attr("type", "button"), .Role("switch"), .Aria("checked", "$on"), .Label(words.clone()), .IsIf("on", on), .Press(act.with(to))]) { v => v.leaf("span", TURN_DOT, []) } }
+pub fn toggle(mut v: web.View, words: web.Words, of: Glyph, on: bool, act: web.Act) {
+    v.el("button", DRAWN, [.Key("dial ${words.key}"), .Attr("type", "button"), .Role("switch"), .Aria("checked", "$on"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .IsIf("on", on), .Press(act.with(if on { "false" } else { "true" }))]) { v => glyph(mut v, of) }
 }
 
-/// One of a few. Each is what stands there, and what it is called.
-pub fn one_of_these(mut v: web.View, words: web.Words, now: str, all: Vec<(str, web.Words)>, act: web.Act) {
-    let items = [Item { words: one.1.clone(), act: act.with(one.0), on: one.0 == now } for one in all]
-    // More than three words have no room beside their name.
-    if all.len() > 4 {
-        dial(mut v, words) { v =>
-            let at = items.find_index({ it => it.on }) ?? 0
-            let what = "choice ${words.key}"
-            v.el("div", AROUND, []) { v =>
-                button(mut v, items[at].words, web.opens(what), sign: .Down, opens: .Some(v.open == what))
-                if v.open == what { popup(mut v, words, "menu", web.shuts()) { v => items_of(mut v, [Item { marks: .One, ..it.clone() } for it in items], web.shuts()) } }
-            }
+const SELECT: web.Look = web.look("choice-of", [.Row(.S4), .Grow, .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Hand, .Catch, .Hover([.Back(.Point)])])
+const CHOICE_AROUND: web.Look = web.look("choice-around", [.Holds, .Row(.None), .Grow])
+const CHOICE_NAME: web.Look = web.look("choice-name", [.Grow, .OneLine])
+fn typeface(words: str) -> str { "font-family:'${words.split(" or ")[0]}'" }
+pub fn picks_one(mut v: web.View, words: web.Words, of: Glyph, now: str, all: Vec<Pick>, act: web.Act, faces: bool = false) {
+    let (at, what) = (all.find_index({ one => one.is == now }) ?? 0, "choice ${words.key}")
+    let said = v.tongue.says(all[at].words)
+    v.el("div", CHOICE_AROUND, [.Key("dial ${words.key}")]) { v =>
+        v.el("button", SELECT, [.Attr("type", "button"), .Called("${v.tongue.says(words)}: $said"), .Attr("title", v.tongue.says(words)), .Aria("haspopup", "menu"), .Aria("expanded", "${v.open == what}"), .Press(web.opens(what))]) { v =>
+            glyph(mut v, of)
+            v.el("span", CHOICE_NAME, [if faces { .Attr("style", typeface(said)) } else { .None }]) { v => v.text(said) }
+            sign(mut v, .Down)
         }
-        return
+        if v.open == what { popup(mut v, words, "menu", web.shuts()) { v => items_of(mut v, [Item { words: one.words.clone(), act: act.with(one.is), marks: .One, on: one.is == now } for one in all], web.shuts()) } }
     }
-    dial(mut v, words) { v => either(mut v, words, items) }
 }
+
 const SWATCH: web.Look = web.look("swatch", [.Square(.Who), .Round(.Small), .Edge(.All, .EdgeSeen), .Hand, .Catch, .Is("on", [.Ring(.ActInk)])])
 const SWATCHES: web.Look = web.look("swatches", [.Stack(.S5), .Pad(.S5, .S5), .Wide(.Menu)])
 const SWATCH_ROW: web.Look = web.look("swatch-row", [.Row(.S5), .Wrap])
-const PAINT: web.Look = web.look("paint", [.Row(.S4), .High(.Button), .Pad(.None, .S3), .Round(.Corner), .Back(.Near), .Edge(.All, .Edge), .Lift, .Hand, .Keep, .Catch, .Hover([.Back(.Point)])])
-const DROP: web.Look = web.look("drop", [.Square(.Sign), .Round(.Small), .Edge(.All, .EdgeSeen)])
+const TINT: web.Look = web.look("tint", [.Square(.SignPlace), .Ink(.Ink)])
 /// A colour that a company has, by what stands for it, how it looks and what it is called.
 pub struct Paint { pub is: str, pub hex: str, pub words: web.Words }
+@derive(Copy, Eq)
+pub enum Tint { Ground, Letters, Frame, Line, Press, Beside }
+fn tint(mut v: web.View, of: Tint, hex: str) {
+    let (x, y, wide, high, round): (u64, u64, u64, u64, u64) = match of { .Ground => (1, 1, 18, 18, 5), .Letters => (2, 15, 16, 4, 1), .Frame => (3, 3, 14, 14, 4), .Line => (1, 8, 18, 4, 2), .Press => (1, 5, 18, 10, 5), .Beside => (2, 2, 4, 16, 1) }
+    v.el("svg", TINT, [.Aria("hidden", "true"), .Attr("viewBox", "0 0 20 20")]) { v =>
+        if of == .Letters { v.leaf("path", web.PLAIN, [.Attr("d", "M5.5 12L10 2l4.5 10M7 9h6"), .Attr("fill", "none"), .Attr("stroke", "currentColor"), .Attr("stroke-width", "1.8"), .Attr("stroke-linecap", "round"), .Attr("stroke-linejoin", "round")]) }
+        if of == .Beside { v.leaf("path", web.PLAIN, [.Attr("d", "M10 5h8M10 10h8M10 15h5"), .Attr("fill", "none"), .Attr("stroke", "currentColor"), .Attr("stroke-width", "1.8"), .Attr("stroke-linecap", "round")]) }
+        if of == .Frame { v.leaf("rect", web.PLAIN, [.Attr("x", "1"), .Attr("y", "1"), .Attr("width", "18"), .Attr("height", "18"), .Attr("rx", "6"), .Attr("fill", "none"), .Attr("stroke", "var(--edge-seen)")]) }
+        v.leaf("rect", web.PLAIN, [.Attr("x", "$x"), .Attr("y", "$y"), .Attr("width", "$wide"), .Attr("height", "$high"), .Attr("rx", "$round"), .Attr("fill", if of == .Frame || hex.is_empty() { "none" } else { hex.clone() }), .Attr("stroke", if of == .Frame && !hex.is_empty() { hex.clone() } else { "var(--edge-seen)" }), .Attr("stroke-width", if of == .Frame { "3" } else { "1" })])
+        if hex.is_empty() { v.leaf("path", web.PLAIN, [.Attr("d", "M4 16L16 4"), .Attr("stroke", "var(--edge-seen)"), .Attr("stroke-width", "1.5")]) }
+    }
+}
 /// A colour: one of the company's, or any other by its code or from what the browser has for that. `act` has `TYPED` for it, and with `none` there may be none.
-pub fn paint(mut v: web.View, words: web.Words, now: str, paints: Vec<Paint>, act: web.Act, none: bool = false) {
+pub fn paint(mut v: web.View, words: web.Words, of: Tint, now: str, paints: Vec<Paint>, act: web.Act, none: bool = false, lacks: bool = false) {
     let known = paints.find_index({ one => one.is == now })
     let hex = if known is .Some(i) { paints[i].hex.clone() } else { now.clone() }
-    dial(mut v, words) { v => v.el("div", AROUND, []) { v =>
+    v.el("div", AROUND, [.Key("dial ${words.key}")]) { v =>
         let what = "paint ${words.key}"
         let said = if known is .Some(i) { v.tongue.says(paints[i].words) } else if now.is_empty() { v.tongue.says(t"None") } else { now.upper() }
-        v.el("button", PAINT, [.Attr("type", "button"), .Called("${v.tongue.says(words)}: $said"), .Aria("haspopup", "dialog"), .Aria("expanded", "${v.open == what}"), .Press(web.opens(what))]) { v =>
-            v.leaf("span", DROP, [.Attr("style", "background:${if hex.is_empty() { "transparent" } else { hex }}")])
-            v.text(said)
-        }
+        let called = "${v.tongue.says(words)}: $said"
+        v.el("button", DRAWN, [.Attr("type", "button"), .Called(called.clone()), .Attr("title", called), .IsIf("lacks", lacks), .Aria("haspopup", "dialog"), .Aria("expanded", "${v.open == what}"), .Press(web.opens(what))]) { v => tint(mut v, of, hex) }
         if v.open == what { popup(mut v, words, "dialog", web.shuts()) { v => v.el("div", SWATCHES, []) { v =>
             if !paints.is_empty() { v.el("div", SWATCH_ROW, []) { v => for one in paints {
                 v.leaf("button", SWATCH, [.Key(one.is.clone()), .Attr("type", "button"), .Label(one.words.clone()), .Attr("title", v.tongue.says(one.words)), .Aria("pressed", "${one.is == now}"), .IsIf("on", one.is == now), .Attr("style", "background:${one.hex}"), .Press(act.with(one.is).and(web.shuts()))])
@@ -98,10 +130,10 @@ pub fn paint(mut v: web.View, words: web.Words, now: str, paints: Vec<Paint>, ac
             v.el("div", FIELD, []) { v =>
                 v.leaf("input", INNER, [.Label(t"Code of a colour"), .Hint(web.Words { key: "#1a5f7a" }), .Value(text.now.clone()), .Type(text.set(web.TYPED).and(act.clone())), .Keys("Enter", web.shuts()), .Attr("autocomplete", "off"), .Attr("spellcheck", "false")])
                 v.leaf("input", SWATCH, [.Attr("type", "color"), .Label(t"Pick any colour"), .Value(if hex.is_empty() { "#ffffff" } else { hex.clone() }), .Type(text.set(web.TYPED).and(act.clone()))])
+                if none && !now.is_empty() { button(mut v, t"No colour", act.with("").and(web.shuts()), kind: .Bare, sign: .Close, alone: true) }
             }
-            if none && !now.is_empty() { v.el("div", web.PLAIN, []) { v => button(mut v, t"No colour", act.with("").and(web.shuts()), kind: .Bare, sign: .Close) } }
         } } }
-    } }
+    }
 }
 /// A colour as somebody types it, `#1a5f7a`, `1A5F7A` or one of the company's, or nothing while it is none.
 pub fn paint_said(text: str) -> Option<str> {
@@ -115,21 +147,27 @@ const LINED: web.Look = web.look("lined", [.Stack(.S1), .Keep])
 /// What Ctrl Z and Ctrl Shift Z do in a field whose page takes back what is typed in it.
 /// `at` is where the caret stood in the words that the last of them brought back.
 pub struct Steps { pub back: web.Act, pub on: web.Act, pub at: str = "" }
-/// Something to write in with its name over it, which stays there while it is full.
-pub fn lined(mut v: web.View, label: web.Words, value: str, typed: web.Act, hint: str = "", name: str = "", steps: Option<Steps> = .None) {
-    v.el("label", LINED, [.Key("lined ${label.key}")]) { v =>
-        v.el("span", QUIET_LINES, []) { v => v.say(label) }
-        v.el("div", FIELD, []) { v => v.leaf("input", INNER, [.Label(label.clone()), .Attr("placeholder", v.tongue.word(hint)), .Value(value.clone()), .Type(typed.clone()), .Attr("autocomplete", "off"), .Name(name.clone()), if steps is .Some(it) { .Keys("Mod+z", it.back.clone()) } else { .None }, if steps is .Some(it) { .Keys("Mod+Shift+z Mod+y", it.on.clone()) } else { .None }]) }
+pub const FIELD_NAME: web.Look = web.look("field-name", [.OneLine, .Keep, .AtMost(.Column), .Ink(.Faint)])
+pub const FIELD_GLYPH: web.Look = web.look("field-glyph", [.Row(.None), .Keep, .Ink(.Soft)])
+pub fn field_begins(mut v: web.View, words: web.Words, of: Glyph) {
+    if of is .None { v.el("span", FIELD_NAME, []) { v => v.say(words) } } else { v.el("span", FIELD_GLYPH, []) { v => glyph(mut v, of) } }
+}
+pub fn lined(mut v: web.View, label: web.Words, of: Glyph, value: str, typed: web.Act, hint: str = "", name: str = "", steps: Option<Steps> = .None) {
+    v.el("label", FIELD, [.Key("lined ${label.key}"), .Attr("title", v.tongue.says(label))]) { v =>
+        field_begins(mut v, label, of)
+        v.leaf("input", INNER, [.Label(label.clone()), .Attr("placeholder", if hint.is_empty() { v.tongue.says(label) } else { v.tongue.word(hint) }), .Value(value.clone()), .Type(typed.clone()), .Attr("autocomplete", "off"), .Name(name.clone()), if steps is .Some(it) { .Keys("Mod+z", it.back.clone()) } else { .None }, if steps is .Some(it) { .Keys("Mod+Shift+z Mod+y", it.on.clone()) } else { .None }])
     }
 }
 
 fn dials_shown(mut v: web.View) {
     let paints: Vec<Paint> = [Paint { is: "@ink", hex: "#222222", words: t"Text and frames" }, Paint { is: "@accent", hex: "#1a5f7a", words: t"Accent" }]
     v.el("div", SWATCHES, []) { v =>
-        number(mut v, t"Size", 16, 12, 24, web.nothing())
-        turn(mut v, t"Capitals", true, web.nothing())
-        one_of_these(mut v, t"Alignment", "left", [("left", t"Left"), ("right", t"Right")], web.nothing())
-        paint(mut v, t"Colour", "@accent", paints, web.nothing())
-        lined(mut v, t"Description", "A house in the snow", web.nothing())
+        slide(mut v, t"Size", lettered("A"), 16, 12, 24, web.nothing())
+        dial_row(mut v, "shown") { v =>
+            toggle(mut v, t"Capitals", lettered("AA", 12), true, web.nothing())
+            pictures(mut v, t"Alignment", "left", [Pick { is: "left", words: t"Left", of: .Drawn("M2 4h12M2 8h8M2 12h10") }, Pick { is: "right", words: t"Right", of: .Drawn("M2 4h12M6 8h8M4 12h10") }], web.nothing())
+            for one in [Tint.Ground, .Letters, .Frame, .Line, .Press, .Beside] { paint(mut v, t"Colour", one, "@accent", paints, web.nothing()) }
+        }
+        lined(mut v, t"Description", .Of(.Picture), "A house in the snow", web.nothing())
     }
 }
