@@ -2,7 +2,7 @@ namespace page
 
 fn form_trial(state: str = "open") -> web.Trial {
     let site = web.Site { around: part.site, pages: [web.page<Today, TodayAt, TodaySaid>("today"), web.page<Any, ListAt, ListSaid>("*")] }
-    let fields: Vec<str> = [field("received", "Received", "time"), field("form", "Form", "link", ",\"links\":\"form\""), field("person", "Person", "link", ",\"links\":\"person\""), field("said", "What the visitor said", "data"), field("page", "Page on the website", "text"), field("state", "Status", "choice"), field("deal", "Deal", "link", ",\"links\":\"deal\"")]
+    let fields: Vec<str> = [field("received", "Received", "time"), field("form", "Form", "link", ",\"links\":\"form\""), field("person", "Person", "link", ",\"links\":\"person\""), field("said", "What the visitor said", "data"), field("page", "Page on the website", "text"), field("state", "Status", "choice"), field("deal", "Deal", "link", ",\"links\":\"deal\""), field("answer_state", "How the answer at once stands", "choice"), field("unanswered", "Why no answer went at once", "text"), field("thread", "Conversation", "link", ",\"links\":\"thread\"")]
     let kinds: Vec<str> = []
     for name in ["submission", "member", "form", "deal"] {
         let columns = if name == "submission" { std.text.join(fields, ",") } else { field("name", "Name", "text") }
@@ -82,4 +82,26 @@ test "a visitor's name is said once and only new information stands beside it" {
     p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"state\":\"open\",\"said\":{\"name\":\"Eva Berg\",\"firstname\":\"Eva Maria\",\"lastname\":\"Berg\"}}]")
     p.settles()
     assert p.shows("First name") && p.shows("Eva Maria") && !p.shows("Last name")
+}
+
+test "what somebody sent says that it was answered at once, or why not, and leads to the conversation" {
+    let p = form_trial()
+    archive_of_forms(mut p)
+    p.press("Eva Berg, Contact us")
+    p.settles()
+    assert !p.shows("Answer at once") && !p.shows("Open the conversation")
+    let row = "{\"id\":\"$A\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":null,\"state\":\"open\",\"source\":\"contact\",\"said\":{}"
+    p.becomes("submission", "[$row,\"answer_state\":\"sent\",\"thread\":{\"id\":\"$B\",\"name\":\"Contact us\"}}]")
+    assert p.shows("It has gone")
+    p.press("Open the conversation")
+    std.test.assert_msg(p.address().contains("tray=team") && p.address().contains(B), p.address())
+}
+
+test "what could not leave says why where it stands" {
+    let p = form_trial()
+    p.becomes("submission", "[{\"id\":\"$A\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":null,\"state\":\"open\",\"source\":\"contact\",\"said\":{},\"unanswered\":\"The shared address that it goes from is gone.\"}]")
+    archive_of_forms(mut p)
+    p.press("Eva Berg, Contact us")
+    p.settles()
+    assert p.shows("Answer at once") && p.shows("The shared address that it goes from is gone.")
 }
