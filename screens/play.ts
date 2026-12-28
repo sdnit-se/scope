@@ -1732,7 +1732,7 @@ const interrupted = async () => {
     await page.unroute('**/do'); await page.route('**/do', (route) => {
       const said = JSON.parse(route.request().postData() ?? '{}')
       if (said.through === 'import') { if (++batches === 1) return route.fulfill({ json: { id: said.id, answers: [{}], changes: [] } }); other = true; return route.fulfill({ status: 401, body: '' }) }
-      if (other && said.steps?.[0]?.do === 'me') { other = false; return route.fulfill({ json: { id: said.id, answers: [{ member: crypto.randomUUID(), name: 'Somebody', roles: [], may: [] }], changes: [] } }) }
+      if (other && said.steps?.[0]?.do === 'me') { other = false; return route.fulfill({ json: { id: said.id, answers: [{ member: crypto.randomUUID(), via: null, roles: ['seller'], zone: 'Europe/Stockholm' }], changes: [] } }) }
       return route.continue()
     })
     await page.goto(page.url().replace(/\/customers.*/, '/import/deal'))
