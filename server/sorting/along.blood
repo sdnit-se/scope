@@ -24,10 +24,6 @@ priv fn collect(r: scope.mail.Reader, retry: bool = false) -> Reading needs { sc
     Reading { collecting: .Some(Collect { reader, way }), topic: scope.setting<str>("gmail.topic") ?? "", ..base }
 }
 
-pub fn read_later(connection: scope.Id, wait: str) needs { scope.Records } fails { scope.Refusal } {
-    look_later(connection, wait)?
-}
-
 /// An expired read grant must not cost somebody their separate sorting grant.
 /// Resume its own history position, including when there is no push topic.
 pub fn resume_sorting(nr: i64) needs { scope.Records } fails { scope.Refusal } {
@@ -36,7 +32,7 @@ pub fn resume_sorting(nr: i64) needs { scope.Records } fails { scope.Refusal } {
         JOIN connection s ON s.member = c.member AND s.account = r.account
         WHERE r.id = $nr AND s.purpose = 'sort' AND s.sorts AND s.over_at IS NULL AND s.ended_at IS NULL
         """)?
-    for way in ways { look_later(way.id, "")? }
+    for way in ways { look_later(way.id)? }
 }
 
 @derive(std.Json)
@@ -47,7 +43,7 @@ priv struct Matched { id: str, on: scope.mail.CustomerMail }
 priv struct CheckedMail { own: Vec<str> = [], check: Vec<CheckMail> = [] }
 
 priv fn allowed_mail(one: scope.mail.GmailMessage, names: GmailLabels, since: str) -> Option<scope.mail.SafeMail> {
-    let excluded = [it.id.clone() for it in names.labels if it.name.is_empty() || it.kind != "system" && scope.mail.private_words(it.name)]
+    let excluded = [it.id.clone() for it in names.labels if it.name.is_empty() || is_private_label(it)]
     scope.mail.safe_mail(one, excluded, [it.id.clone() for it in names.labels], since)
 }
 
@@ -143,7 +139,7 @@ priv fn together(one: Reading, plan: Collect) -> Found needs { scope.Outside, sc
     let heads = Heads {}
     let own = if all.is_empty() { [] } else { own_in(gmail, r.account) }
     let names = if all.is_empty() && labelled.is_empty() { GmailLabels {} } else { gmail.get<GmailLabels>("labels")? }
-    let private_labels = [label.id.clone() for label in names.labels if label.kind != "system" && scope.mail.private_words(label.name)]
+    let private_labels = [label.id.clone() for label in names.labels if is_private_label(label)]
     let private_ids = [change.message.id.clone() for change in labelled if change.labels.any({ id => private_labels.contains(id) })]
     let customer = checked_mail(gmail, scope.once_each(all), r.since, own, sorting, mut heads, names)?
     customer.check = customer.check.filter({ m => !private_ids.contains(m.id) })
@@ -178,6 +174,6 @@ priv fn finished_reading(
         resume_sorting(r.nr)?
         return
     }
-    if next.failed == 0 && (found.more || !latest.asked.is_empty()) { read_later(r.id, "")? }
-    else if next.failed > 0 || next.watched.is_empty() { read_later(r.id, "5 minutes")? }
+    if next.failed == 0 && (found.more || !latest.asked.is_empty()) { look_later(r.id)? }
+    else if next.failed > 0 || next.watched.is_empty() { look_later(r.id, "5 minutes")? }
 }
