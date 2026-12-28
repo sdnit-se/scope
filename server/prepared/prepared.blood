@@ -1,0 +1,142 @@
+/// Proposals only. A call to prepare leaves just a target. The job gathers the evidence afresh as whoever asked.
+namespace scope.prepared
+
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
+    b.setting("prepared", "Prepared for you, with the key as the secret value", .Data)
+    b.rule("an-owner-chooses-what-leaves", ["setting"], [], chosen, checks: true)?
+    b.works_out("proposal_marks", "revisions TEXT NOT NULL", "Dismissed revisions without their contents")
+    b.works_out("proposals", "versions TEXT NOT NULL, expires TEXT NOT NULL", "Short-lived sealed proposals by visible evidence")
+    b.rule("proposals-follow-their-sources", ["setting", "person", "company", "deal", "note", "task", "about", "message", "thread"], [], discarded)?
+    b.reads("prepared.status", "Whether proposals are on, with today's limits and use for an owner.", status)?
+    b.reads("prepared", "What is ready from what you can see of this record, with its sources.", read)?
+    b.writes("prepare", "Prepares a proposal if the evidence has changed. Read it with prepared.", prepare)?
+    b.writes("prepared.wrong", "Hide this revision as wrong, or take it back with undo.", wrong,
+        untried: "It takes the revision of a proposal.")?
+    b.sends("prepared.make", "Prepares a proposal from the visible evidence.", take, send, keep, open: .Inside, harmless: true)?
+    b.writes("prepared.expire", "Discards old proposals.", expire, every: "03:30", open: .Inside)?
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Target {
+    /// company, person or deal
+    pub kind: str,
+    pub record: scope.Id,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Citation {
+    pub kind: str, pub id: scope.Id, pub at: str, pub quote: str,
+    @std.Json(omit_empty) pub sort: Option<str> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Line { pub text: str, pub sources: Vec<Citation> }
+
+@derive(std.Json, scope.Ts)
+pub struct Proposal {
+    /// off, empty, missing, ready, limited or unavailable
+    pub state: str,
+    pub revision: str = "",
+    pub lines: Vec<Line> = [],
+    pub flagged: bool = false,
+    pub rests: Vec<str> = ["setting"],
+}
+
+@derive(std.Json, scope.Ts)
+pub struct State { pub state: str }
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Wrong { pub kind: str, pub record: scope.Id, pub revision: str, pub undo: bool = false }
+
+/// Daily cost is counted in millionths of a US dollar. The owner chooses an upper price for a bounded request,
+/// including its answer. A lost answer costs just as much.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Setup {
+    on: bool = false, account: str = "", model: str = "", calls: u64 = 0, budget: u64 = 0, price: u64 = 0,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Use {
+    pub day: str, pub calls: u64 = 0, pub cost: u64 = 0, pub wrong: u64 = 0,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Status {
+    pub on: bool,
+    @std.Json(omit_empty) pub used: Option<Use> = .None,
+    @std.Json(omit_empty) pub calls: Option<u64> = .None,
+    @std.Json(omit_empty) pub budget: Option<u64> = .None,
+    @std.Json(omit_empty) pub price: Option<u64> = .None,
+}
+
+priv fn owner() -> bool needs { scope.Records } {
+    let by = scope.Records.by()
+    by.roles.contains("owner") && by.narrow.is_none()
+}
+
+priv fn ours(line: scope.Done) -> bool needs { scope.Records } fails { scope.Refusal } {
+    if line.kind != "setting" { return false }
+    if line.before("name").lower() == "prepared" { return true }
+    let found: Vec<Total> = scope.known_unseen("Only checks which setting was changed.", sql"SELECT lower(name) AS value FROM setting_all WHERE id = ${line.record}")?
+    !found.is_empty() && found[0].value == "prepared"
+}
+
+priv fn chosen(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for line in lines {
+        if !ours(line)? || line.is_new() && line.value("value").is_empty() && line.value("secret").is_empty() { continue }
+        if !owner() || !scope.Records.by().in_person() {
+            fail scope.Refusal.new(.Forbidden, "Ask an owner to set up proposals in person.")
+        }
+        let choice = scope.setting_or("prepared", Setup {}) catch {
+            _ => {
+                fail scope.Refusal.on("value", "Give an account, model, on, calls, budget and price for proposals.")
+            }
+        }
+        if !choice.on { continue }
+        if line.touched("secret") && line.value("secret").is_empty() && (try scope.secret_of("prepared")).is_err() {
+            // Giving it another key later must not start sending data again.
+            let off = Setup { on: false, ..choice.clone() }
+            let _ = scope.Records.put([scope.Change.to("setting", line.record, [scope.to("value", off)])])?
+            continue
+        }
+        if choice.account.is_empty() || choice.account.len() > 64 || !std.bytes.of_str(choice.account).all({ c => std.text.is_ascii_alnum(c) || c == '-' || c == '_' })
+            || choice.model.trim().is_empty() || choice.model.len() > 200 || (try scope.secret_of("prepared")).is_err() {
+            fail scope.Refusal.on("value", "Fill in the account, model and sealed key before turning proposals on.")
+        }
+        if choice.price == 0 || choice.budget < choice.price || choice.budget > 1_000_000_000 || choice.calls == 0 || choice.calls > 100_000 {
+            fail scope.Refusal.on("value", "Set positive daily limits for calls and cost and a price per request within the budget.")
+        }
+    }
+}
+
+priv fn setup() -> Option<Setup> needs { scope.Records } {
+    let .Ok(one) = try scope.setting<Setup>("prepared") else { return .None }
+    if !one.on || one.model.trim().is_empty() || one.price == 0 || (try scope.secret_of("prepared")).is_err() { return .None }
+    .Some(one)
+}
+
+@derive(std.Json, scope.Row)
+priv struct Total { value: str }
+
+priv fn used() -> Use needs { scope.Records } fails { scope.Refusal } {
+    let day = scope.day_in("UTC", scope.moment())
+    let found: Vec<Total> = scope.known_unseen("Only owners see the totals.", sql"SELECT value FROM self WHERE name = 'prepared today'")?
+    if !found.is_empty() {
+        let one = scope.decoded<Use>(found[0].value)?
+        if one.day == day { return one }
+    }
+    Use { day }
+}
+
+priv fn limited(one: Setup, today: Use) -> bool {
+    today.calls >= one.calls || today.cost >= one.budget || one.price > one.budget - today.cost
+}
+
+priv fn status(_ask: scope.Nothing) -> Status needs { scope.Records } fails { scope.Refusal } {
+    let .Some(one) = setup() else { return Status { on: false } }
+    if !owner() { return Status { on: true } }
+    Status { on: true, used: .Some(used()?), calls: .Some(one.calls), price: .Some(one.price), budget: .Some(one.budget) }
+}
