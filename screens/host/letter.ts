@@ -68,6 +68,7 @@ export const letter = (frame: HTMLIFrameElement, name: string, value: string) =>
   soon(frame, it)
 }
 
+const AIR = 6
 /** The letter and what lies over it stand in one thing, as wide as the letter, and that in another, which is as wide as there is room. */
 const shell = (frame: HTMLIFrameElement) => frame.parentElement!.parentElement!
 export const lays = () => {
@@ -79,7 +80,7 @@ export const lays = () => {
     const high = Math.ceil(page.body.getBoundingClientRect().height), scale = Math.min(1, around.clientWidth / wide)
     frame.style.height = `${high}px`
     Object.assign(paper.style, { width: `${wide}px`, height: `${high}px`, transformOrigin: '0 0', transform: scale < 1 ? `scale(${scale})` : '', marginInlineStart: `${Math.max(0, (around.clientWidth - wide * scale) / 2)}px` })
-    around.style.height = `${high * scale}px`
+    around.style.height = `${high * scale}px`; paper.style.setProperty('--larger', `${1 / scale}`)
     const at = new Map<Element, DOMRect>()
     for (const one of paper.querySelectorAll<HTMLElement>('[data-lies]')) {
       const box = page.querySelector(`[data-id="${CSS.escape(one.dataset.lies!)}"]`)?.getBoundingClientRect(), outer = at.get(one.parentElement!.closest('[data-lies]')!)
@@ -87,7 +88,9 @@ export const lays = () => {
       one.style.display = box?.height ? '' : 'none'
       if (!box) continue
       at.set(one, box)
-      Object.assign(one.style, { left: `${box.left - (outer?.left ?? 0)}px`, top: `${box.top - (outer?.top ?? 0)}px`, width: `${box.width}px`, height: `${box.height}px` })
+      // The line around a part stands a little beside its words, and not on the first letter of each line.
+      const air = one.matches('[aria-pressed]') ? AIR : 0
+      Object.assign(one.style, { left: `${box.left - (outer?.left ?? 0) - air}px`, top: `${box.top - (outer?.top ?? 0)}px`, width: `${box.width + 2 * air}px`, height: `${box.height}px` })
     }
   }
   follows()
