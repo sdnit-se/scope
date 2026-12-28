@@ -17,7 +17,7 @@ test "what is gone says so in one way everywhere, and leads back to its list" {
     assert page.address() == "/figures" && page.shows("No dashboards")
 }
 
-fn at_a_letter(address: str) -> web.Trial { web.trial(web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer")] }, address, [], kinds: mail_kinds()) }
+fn at_a_letter(address: str) -> web.Trial { web.trial(web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Mailings, MailingsAt, MailingsSaid>("mailings")] }, address, [], kinds: mail_kinds()) }
 test "a letter that is no letter does not say that it is on its way" {
     for address in ["/designer", "/designer/cut-off"] {
         let p = at_a_letter(address)
@@ -31,23 +31,18 @@ test "a letter that is no letter does not say that it is on its way" {
 test "an import and a search for doubles ask of what when the address does not say" {
     let p = a_list("/import")
     assert in_order(p, ["Import a spreadsheet", "Companies", "Deals"]) && !p.shows("Fetching")
-    p.press("Deals")
+    // The places at the side have the same names.
+    p.happens(web.Happened { what: "press", node: dom_named(p, "Deals") })
     assert p.address() == "/import/deal"
     let two = alike_trial("/doubles")
     assert in_order(two, ["Likely doubles", "Companies"])
-    two.press("Companies")
+    two.happens(web.Happened { what: "press", node: dom_named(two, "Companies") })
     assert two.address() == "/doubles/company"
 }
 
-test "nothing is counted before it has come, and a task has no day that nobody knows" {
-    let p = web.trial(web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }, "/deal", [("deal", "[]")], kinds: "[{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}]")
-    p.settles()
-    assert p.shows("Open 0")
-    // The other list has not come.
-    p.press("All")
-    assert !p.shows("All 0") && p.shows("Fetching")
-    p.settles()
-    assert p.shows("All 0")
+test "nothing is counted before it has come" {
+    let (s, lay) = (List {}, Lay { page: "*", kind: "deal" })
+    assert s.many(lay).is_none() && s.many(Lay { count: .Some(3), ..lay }) == .Some(3)
 }
 
 test "the calendar behind the name of a month opens at that month" {
