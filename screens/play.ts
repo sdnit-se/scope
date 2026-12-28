@@ -1132,9 +1132,19 @@ const side = async () => {
     } else { await second.getByRole('button', { name: 'Move' }).focus(); await rail.keyboard.press('ArrowUp') }
     await rail.waitForFunction((name) => document.querySelector('[popover] [data-rides^="kept "]')!.textContent!.trim() === name, name)
     await reads(rail, 'the menu put in order beside the rail'); await press(all.getByRole('button', { name: 'Done' }))
-    await press(all.getByRole('link').first()); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
+    await press(all.locator('[data-rides^="kept "]').first().getByRole('link')); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
     for (let n = await kept.count(); n; n--) { await asks(kept.nth(0)); await press(rail.getByRole('menuitem', { name: 'Take it away from the side' })); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
-    is('without any the rail is as it was', !(await nav.getByRole('button', { name: 'All', exact: true }).count()))
+    await press(opens_all)
+    await press(all.getByRole('link', { name: 'Something is wrong' }))
+    await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
+    is('a problem can be reported with nothing kept', rail.url().endsWith('/settings/wrong'))
+    await rail.setViewportSize({ width: 390, height: 844 })
+    await rail.goto(`${at}/`)
+    await nav.getByRole('link', { name: 'Today', exact: true }).waitFor()
+    await press(nav.getByRole('button', { name: 'More', exact: true }))
+    await press(rail.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Something is wrong' }))
+    await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
+    is('the same report is under More on a phone', rail.url().endsWith('/settings/wrong'))
   })
   await close(rail.context())
 }
