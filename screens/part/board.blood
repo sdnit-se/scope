@@ -22,11 +22,9 @@ pub struct Board {
     pub name: str, pub label: web.Words, pub by: scope.Field, pub shape: Spread = .Lanes, pub lanes: Vec<Lane>,
     /// Whether whoever sits here may move the cards.
     pub moves: bool = true,
-    /// Where a card leads, with `TYPED` for its key, and the one that is open.
-    /// What can be done with all that are picked by a key. On one of them the key means them all.
-    pub many: Vec<Item> = [],
-    pub leads: str, pub enters: str = "", pub open: str = "", pub shows_more: web.Act = web.Act {},
-    pub picked: Vec<str> = [], pub picks: web.Act = web.Act {}, pub reaches: web.Act = web.Act {}, pub lets_go: web.Act = web.Act {},
+    pub presses: Presses,
+    /// The one that is open.
+    pub open: str = "", pub shows_more: web.Act = web.Act {},
 }
 
 const BOARD: web.Look = web.look("board", [.Grid(.None), .Across(.Stretch), .Grow, .Scrolls, .Holds, .Edge(.Top, .Line), .Is("lanes", [.Narrow([.Apart(.Top, .S4)])]), .Is("sheet", [.EvenRows(.DaySheet)]), .Is("agenda", [.Stack(.None)])])
@@ -80,18 +78,13 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
     for id in [now.clone(), near.now.clone(), menu.now.clone(), if v.open.contains(" does ") { v.open.split(" ")[0].clone() } else { "" }] { if !id.is_empty() && !does.any({ it => it.0 == id }) { does.push((id.clone(), items(id))) } }
     let sets: Vec<web.Set> = [
         .List(of.name.clone()), .Role("group"), .Label(of.label.clone()), .Tracks([if one.shut { .Px(60) } else { .Least(if of.shape == .Week { 116 } else if v.narrow { 264 } else { 176 }) } for one in of.lanes]),
-        .Press(if of.picked.is_empty() { web.go(of.leads) } else { of.picks.clone() }), .Pick(of.picks.clone()), .Reach(of.reaches.clone()),
-        .Menu(menu.set(web.TYPED)), .Near(near.set(web.TYPED)), .Enter(at.set(web.TYPED)), .Keys("Enter", web.go(if of.enters.is_empty() { of.leads } else { of.enters })), if now.is_empty() { .None } else { .Keys("Mod+Enter", web.go(if of.enters.is_empty() { of.leads } else { of.enters }).with(now)) }, if of.picks.is_nothing() || now.is_empty() { .None } else { .Keys("X", of.reaches.with(now)) },
+        .Menu(menu.set(web.TYPED)), .Near(near.set(web.TYPED)), .Enter(at.set(web.TYPED)),
     ]
     for (key, to) in of.goes(x, y) { if !to.is_empty() {
         let keys = if of.open.is_empty() && key == "ArrowDown" { "ArrowDown j" } else if of.open.is_empty() && key == "ArrowUp" { "ArrowUp k" } else { key }
         sets.push(.Keys(keys.clone(), at.set("0 $to").and(web.focus("card $to"))))
     } }
-    if v.has.starts_with("card ") && !does.is_empty() { for item in does[0].1 { if !item.hears().is_empty() {
-        let act = if of.picked.contains(does[0].0) && of.many.find_index({ one => one.key == item.key }) is .Some(n) { of.many[n].does("picked") } else { item.does(does[0].0) }
-        sets.push(.Keys(item.hears(), act))
-    } } }
-    if !of.picked.is_empty() { sets.push(.Keys("Escape", of.lets_go.clone())) }
+    sets.append_move(of.presses.hears(now, if v.has.starts_with("card ") && !does.is_empty() { does[0].1.clone() } else { [] }))
     if of.shape == .Month { sets.push(.Tracks([.Share(1) for _ in 0..7])); sets.push(.Is("sheet")); sets.push(.Attr("data-across", "7")) } else { sets.push(.Is(if of.shape == .Agenda { "agenda" } else { "lanes" })) }
     let sheet = is_sheet(of)
     v.el("div", BOARD, sets) { v => for lane in of.lanes {
@@ -122,7 +115,7 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
                         let is_now = id == now
                         v.el("article", CARD, [
                             .Key(id.clone()), .Name("card $id"), .Attr("data-key", id.clone()), .Attr("data-at", "0"), .Attr("tabindex", if id == stops { "0" } else { "-1" }), .Flag("data-now", is_now), .Rides { list: of.name.clone(), key: id.clone() },
-                            if of.moves { web.drags(list: of.name.clone(), key: id.clone(), drop: drops(id).and(web.focus("card $id"))) } else { .None }, .IsIf("line", sheet), .IsIf("week", of.shape == .Week), .IsIf("chosen", id == of.open), .IsIf("picked", of.picked.contains(id)),
+                            if of.moves { web.drags(list: of.name.clone(), key: id.clone(), drop: drops(id).and(web.focus("card $id"))) } else { .None }, .IsIf("line", sheet), .IsIf("week", of.shape == .Week), .IsIf("chosen", id == of.open), .IsIf("picked", of.presses.picked.contains(id)),
                         ]) { v =>
                             card(mut v, id, is_now)
                             for one in does { if one.0 == id { v.el("div", CARD_DOTS, [.Key("dots"), .IsIf("open", menu.now == id || v.open.starts_with("$id does "))]) { v => dots(mut v, menu, id, one.1) } } }
@@ -158,7 +151,7 @@ fn Board.goes(b: Board, x: u64, y: u64) -> Vec<(str, str)> {
 fn board_shown(mut v: web.View) {
     let stages: Vec<scope.Choice> = [scope.Choice.of(one) for one in ["qualification=Qualification", "meeting=Meeting", "won=Won", "lost=Lost"]]
     let of = Board {
-        name: "shown-board", label: t"Deals", by: scope.Field { choices: .Some(stages), ..scope.Field.plain("stage", "Stage", .Choice) }, leads: "/parts", picked: ["b"],
+        name: "shown-board", label: t"Deals", by: scope.Field { choices: .Some(stages), ..scope.Field.plain("stage", "Stage", .Choice) }, presses: Presses { leads: "/parts", picked: ["b"] },
         lanes: [Lane { key: "\"qualification\"", count: 14, sum: "105,000 kr", cards: ["a", "b"], more: 12 }, Lane { key: "\"meeting\"" }, Lane { key: "\"won\"", count: 64, shut: true }, Lane { key: "\"lost\"", count: 61, shut: true }],
     }
     v.el("div", BOARD_SHOWN, []) { v => board(mut v, of, { _id => web.nothing() }, { _id => [] }) { v, id, _now => named(mut v, if id == "a" { "Cameras at the gate" } else { "On-call work" }) } }

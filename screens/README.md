@@ -52,6 +52,7 @@ The first line of each file says what is in it: `head -1 screens/page/*.blood`.
 
 ## What holds everywhere
 
+- **A page explains nothing.** [BRAND.md](BRAND.md) says how Scope looks and speaks.
 - **`t"..."` is words of ours**, and a test says what lacks its Swedish. A name from the database is a `str`. One does not pass for the other.
 - **What somebody writes is never lost**: not by a closed tab, a refusal or a line that is away. `part/README.md` says how that comes by itself.
 - **Nothing is offered that whoever sits there may not do.** `k.may` and `v.bars(kind)` say so.
@@ -78,6 +79,7 @@ And now and then:
 | `./start company -- screens/letters.ts` | mail to many: a design, mails that are written, one that waits and six that went |
 | `./start company -- screens/mailed.ts` | presses a mailing through as its owner does, and counts the letters that the pretended outside took |
 | `screens/play --built` | the same with the release already in `screens/dist`. Give the names of parts to play those alone, as in `screens/play --built record halves` |
+| `screens/play --heads` | the heads of fifty pages at 950 pixels, one below the other in `.look/HEADS-950.png`. Use `screens/play --built --heads` to reuse the release. |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
 | `./start company -- screens/writing.ts` | writes as people do, with a word that is composed, what is copied and a colleague who changes something meanwhile, in the engine that `BROWSER` says |
 | `screens/play --built --keys` | after `screens/make`, 32 keys each in Customers, Today, a record and a note, with 1,261 people and 6,452 notes in a fresh company. From keydown to the painted frame, at a quarter of the processor |
