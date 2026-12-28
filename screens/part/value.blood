@@ -78,7 +78,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let called = if more.place == .Cell && !v.cell.is_empty() { v.cell.clone() } else { "value $what" }
     let wrong: Option<web.Wrong> = if v.why(r.id, of.name) is .Some(w) { .Some(w.to_owned()) } else { .None }
     // On a phone a row opens its record, and what is in it is changed there.
-    let may = of.sets && changes && how != .Never && !(small && v.narrow)
+    let may = of.sets && changes && how != .Never && !(small && v.narrow) && !was_said(kind, of.name, r)
     // Whom nobody owns has a ring once a pointer or the keyboard is in its cell. The browser says who has only a finger: nothing is there then, and a tap is for the row.
     let unowned = small && may && now == "null" && of.links == .Some("member") && more.instead.is_none()
     let block = (kind is "person" | "company") && of.name == "blocked_at" && now != "null"
@@ -104,7 +104,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     // A refused clearing must still show what is there.
     let text = if c.wrong is .Some(w) && w.shown != "null" { written(v.tongue, f, w.shown) } else { said(v.tongue, f, now) }
     let clear = if block { web.opens("allow $what") } else if imported { web.tells(v.tongue.says(type_needed())) } else { c.writes.with_value("null", "null") }
-    let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
+    let does = if !may { web.tells(v.tongue.says(if was_said(kind, f.name, r) { t"A mail can’t be changed." } else { why_not(v, kind, f) })) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
         .Name(called.clone()), .IsIf("setting", more.setting), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("late", late), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", !more.setting && more.place == .Fact && !(f.holds is .Web)), if f.holds is .Web && !text.is_empty() { .Attr("title", text.clone()) } else { .None }, .IsIf("unowned", unowned && !open),
@@ -196,6 +196,9 @@ fn nothing(mut v: web.View, f: scope.Field, more: Valued, may: bool) {
     if more.setting { v.text("—"); return }
     if more.instead is .Some(words) { v.say(words) } else if f.links is .Some(to) && to == "member" && may { nobody(mut v, more.place == .Card) } else if more.place == .Card && may { v.say(t"Add ${v.tongue.word(f.words).lower()}") } else if more.place != .Cell && may { v.say(t"Add") }
 }
+
+/// A mail that was sent, received or logged is what was said. Scope knows which way it went, and that is asked for only on its page. One that somebody has written down as a note has none, and stays as other notes do.
+pub fn was_said(kind: str, name: str, r: web.Record) -> bool { kind == "note" && name is "title" | "heading" | "body" | "sort" | "at" | "happened" && r.field("direction") != "null" }
 
 fn why_not(v: web.View, kind: str, f: scope.Field) -> web.Words {
     if f.common { return t"Filled in by Scope." }

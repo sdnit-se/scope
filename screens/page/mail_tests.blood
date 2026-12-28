@@ -818,6 +818,19 @@ test "a letter that did not go, or may not have, is said on every visit until so
     }
 }
 
+test "what was said in a mail stays as it was on its page, and one that somebody wrote down is a note like others" {
+    for (way, body, writes) in [("\"received\"", "Can you come at ten?", false), ("\"sent\"", "Tuesday at ten?", false), ("null", "They wrote that ten is fine", true)] {
+        let row = "{\"id\":\"$N1\",\"title\":\"Visit\",\"body\":${std.json.encode(body)},\"blocks\":null,\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"email\",\"direction\":$way,\"made_by\":null}"
+        let p = a_record("/note/$N1?full=yes&view=all", nothing_told(), [("note", "[$row]")])
+        p.settles()
+        assert p.shows("Visit") && (if writes { p.holds("Text") == body } else { p.shows(body) })
+        assert p.has_attr("contenteditable", "true") == writes
+        for (name, stays) in [("title", !writes), ("at", !writes), ("sort", !writes), ("about", false)] { std.test.assert_msg(part.was_said("note", name, web.Record { id: N1.clone(), raw: row.clone() }) == stays, "$name, $way") }
+    }
+    // Nor is it changed in the line of its title.
+    assert !part.was_said("company", "title", web.Record { id: N1, raw: "{\"direction\":\"sent\"}" })
+}
+
 fn writes_as(mut p: web.Trial, what: str) needs { std.test.Asserts } {
     if !p.has_attr("aria-label", what) { p.press("Activity type") }
     p.press(what)
