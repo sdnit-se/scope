@@ -10,12 +10,40 @@ priv fn figures(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal
     b.works_out("mailing_result", "state TEXT, $columns, links TEXT", "What each mailing came to")
     b.more("mailing")
     figure(mut b, "gone", "Sent", "letter.*")
+    b.field("leaving", "On their way", .Number, formula: leaving(true), reads: "$STATE_READS address.*")
+    b.field("unsure", "May have gone", .Number, formula: leaving(false), reads: "$STATE_READS address.*")
+    b.field("waiting", "Still waiting", .Number, formula: WAITING, reads: "people $STATE_READS address.*")
+    b.field("unsent", "Did not go", .Number, formula: UNSENT, reads: "people $STATE_READS address.*")
     figure(mut b, "delivered", "Delivered", "letter.*")
     figure(mut b, "bounced", "Bounced", "report.*")
     figure(mut b, "complained", "Complaints", "report.*")
     figure(mut b, "left", "Said no afterwards", "consent.*")
     b.rule("a-mailing-is-counted", ["letter", "report", "consent"], ["sent_at", "what", "said"], counted)?
 }
+
+/// Only the batch in hand has letters leaving. After a restart its job says unsure immediately. An individual
+/// unknown answer can also outlive its job. A known refusal waiting to be tried again is neither.
+priv fn leaving(now: bool) -> str {
+    let which = if now { "j.began IS NOT NULL AND $UNDER_WAY" } else { "$LEFT AND (j.began IS NOT NULL OR $NO_PRIOR_DOUBT)" }
+    let how = if now { "IN" } else { "NOT IN" }
+    """
+    (SELECT count(*) FROM $OPEN_COPY AND c.address $how (
+      SELECT a.id FROM job j CROSS JOIN json_each(j.input, '$$.to') k
+        CROSS JOIN address_all a ON lower(a.key) = k.value ->> 'key'
+      WHERE j.record = t.id AND j.does = 'mailing.send' AND $which))
+    """
+}
+
+/// Before the last batch, only definite refusals count. At the end this includes the cancelled batches for which
+/// no copy was made. The number that went survives erasure.
+priv const ACTIVE: str = "t.stopped_at IS NULL AND EXISTS (SELECT 1 FROM job j WHERE j.record = t.id AND $LEFT)"
+priv const HELD: str = "(SELECT count(*) FROM mailed_all c WHERE c.mailing = t.id AND c.held IS NOT NULL)"
+priv const NOT_GONE: str = """
+    max(0, t.people - coalesce((SELECT x.gone FROM mailing_result x WHERE x.id = t.id), 0)
+      - (SELECT count(*) FROM $MAY_HAVE_GONE))
+    """
+priv const UNSENT: str = "CASE WHEN $ACTIVE THEN $HELD ELSE $NOT_GONE END"
+priv const WAITING: str = "CASE WHEN $ACTIVE THEN max(0, $NOT_GONE - $HELD) ELSE 0 END"
 
 priv fn figure(mut b: scope.Book, name: str, words: str, reads: str) {
     b.field(name, words, .Number, formula: "coalesce(${result(name)}, 0)", reads: "mailed.* $reads")

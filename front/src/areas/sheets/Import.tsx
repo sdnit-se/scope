@@ -252,17 +252,22 @@ const Steps = ({ kind, onClose }: ImportProps) => {
   const many = word(kind.words);
   const all = useMemo(() => placesIn(kind, kinds), [kind, kinds]);
   const places = goes.map((id) => all.find((place) => idOf(place) === id));
-  const called = ({ field, part, by }: Place) => {
-    const name = word(field.words);
+  // A sheet may be in Swedish though whoever brings it in reads English.
+  const [inSwedish, setInSwedish] = useState<(english: string) => string>(
+    () => word,
+  );
+  const calledIn = (say: typeof word, { field, part, by }: Place) => {
+    const name = say(field.words);
     if (part === 'amount') return `${name} / ${t`Amount`}`;
     if (part === 'currency') return `${name} / ${t`Currency`}`;
 
     return by
-      ? `${name} ${by.name === 'id' ? 'Id' : `(${word(by.words)})`}`
+      ? `${name} ${by.name === 'id' ? 'Id' : `(${say(by.words)})`}`
       : field.name === 'id'
         ? 'Id'
         : name;
   };
+  const called = (place: Place) => calledIn(word, place);
   const go = async (work: () => Promise<void> | void) => {
     setSorry(undefined);
     setBusy(true);
@@ -292,6 +297,8 @@ const Steps = ({ kind, onClose }: ImportProps) => {
         setSorry(t`There is nothing under the headings in this file.`);
         return;
       }
+      const { swedish } = await import('~/areas/swedish');
+      setInSwedish(() => swedish);
       setSheets(found);
       setSheet(names[0]);
       setHead(0);
@@ -311,7 +318,11 @@ const Steps = ({ kind, onClose }: ImportProps) => {
     setSorry(undefined);
     setData({ headings, rows, nrs: under.map(({ nr }) => nr) });
     setLeft(new Set());
-    setGoes(meantBy(headings, all, called, rows));
+    setGoes(
+      meantBy(headings, all, called, rows, (place) =>
+        calledIn(inSwedish, place),
+      ),
+    );
     setChoices({});
     setStep('match');
   };
@@ -329,13 +340,19 @@ const Steps = ({ kind, onClose }: ImportProps) => {
             : [(row[column] ?? '').trim()],
         ),
       ),
-    ].filter((one) => one !== '' && !choiceIn(one, field.choices ?? [], word));
+    ].filter(
+      (one) =>
+        one !== '' && !choiceIn(one, field.choices ?? [], word, inSwedish),
+    );
   };
 
   /** One after the other, or the answer for a cell that was corrected first would put back what another held before. */
   const check = (sheetNow = data, leftNow = left) => {
     const next = async () => {
-      const read = readRows(sheetNow, places, choices, { word });
+      const read = readRows(sheetNow, places, choices, {
+        word,
+        also: inSwedish,
+      });
       setLines(
         await matched(
           kind,

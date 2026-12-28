@@ -216,6 +216,20 @@ priv fn between(body: [u8], mark: str) -> Vec<(u64, u64)> {
     out
 }
 
+/// A submitted form part has a full set of headers of its own, in any order.
+pub fn form_part(kind: str, body: [u8], name: str) -> str {
+    let mark = asked_of(kind, "boundary")
+    if mark.is_empty() { return "" }
+    for (start, end) in between(body, "--$mark") {
+        let (heads, skip) = heads_of(body[start..end])
+        let field = head_in(heads, "content-disposition")
+        if field.split(";")[0].trim().lower() == "form-data" && asked_of(field, "name") == name {
+            return std.text.from_utf8_lossy(body[start + skip..end]).trim().clone()
+        }
+    }
+    ""
+}
+
 pub fn from_base64(text: [u8]) -> Vec<u8> {
     let signs: Vec<u8> = []
     for c in text { if in_base64(c) is .Some(sign) { signs.push(sign) } }

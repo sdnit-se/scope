@@ -16,6 +16,8 @@ pub struct Valued {
     pub short: bool = false,
     /// What is known though the field is empty, and stands there instead.
     pub instead: Option<web.Words> = .None,
+    /// The moment that its calendar opens at while it is empty.
+    pub from: str = "",
     /// It is their own, and theirs to change whatever their role may do.
     pub mine: bool = false,
 }
@@ -49,6 +51,8 @@ struct Change { what: str, now: str, writes: web.Act, wrong: Option<web.Wrong> =
     sorry: str = "",
     /// It is asked about something new. Whoever shuts it has given no answer, while a value that is there already is saved by leaving it.
     is_new: bool = false,
+    /// The moment that its calendar opens at while it is empty.
+    from: str = "",
 }
 fn Change.puts(c: Change, put: str, shown: str) -> web.Act { c.writes.with_value(put, shown).and(c.done.clone()) }
 
@@ -80,7 +84,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let imported = needs_type(kind, of.name, r)
     let f = if (names || imported) && !of.needed { scope.Field { needed: true, ..of.clone() } } else { of.clone() }
     let label = v.tongue.word(f.words)
-    let c = Change { what: what.clone(), now: now.clone(), writes: web.writes(kind, r.id, f.name, if f.holds is .Secret { "" } else { now.clone() }, v.tongue.says(t"$label is saved.")), wrong, done: web.shuts().and(web.focus(called)), makes: made_here(v, kind, r.id, f, now) }
+    let c = Change { what: what.clone(), now: now.clone(), writes: web.writes(kind, r.id, f.name, if f.holds is .Secret { "" } else { now.clone() }, v.tongue.says(t"$label is saved.")), wrong, done: web.shuts().and(web.focus(called)), makes: made_here(v, kind, r.id, f, now), from: more.from.clone() }
     if open && how == .Types { types(mut v, f, c, r.id, more.place, more.short); return }
     // A refused clearing must still show what is there.
     let text = if c.wrong is .Some(w) && w.shown != "null" { written(v.tongue, f, w.shown) } else { said(v.tongue, f, now) }
@@ -229,8 +233,8 @@ pub fn list_of(kind: str) -> str { let all = address_of(kind, ""); "${all.replac
 pub const WAY_THERE: web.Look = web.look("way-there", [.Row(.None), .Centered, .Square(.Button), .Round(.Corner), .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
 /// What a record is called, over it, and `less` large where there is little room.
 pub fn title(mut v: web.View, kind: str, name: str, r: web.Record, less: bool = false) { if field_of(v, kind, name) is .Some(f) { v.el("div", TOLD_VALUE, [.Key("title $kind")]) { v => value(mut v, kind, f, r, place: .Title, short: less) } } }
-/// A field of a record on a line of its own, called what the server calls it, with the way to where it leads.
-pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "") {
+/// A field of a record on a line of its own, called what the server calls it, with the way to where it leads. From a phone number that is the note of a call at `writes`, and then the call.
+pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "") {
     let .Some(f) = field_of(v, kind, name) else { return }
     v.el("div", TOLD, [.Key("$kind $name")]) { v =>
         let is_long = !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
@@ -241,7 +245,8 @@ pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = f
         if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
         let text = (try std.json.decode<str>(r.field(name))).ok() ?? ""
         let (sign_, to, words) = match f.holds { .Phone => (Sign.Call, "tel:$text", t"Call"), .Email => (Sign.Mail, "mailto:$text", t"Write to"), .Web => (Sign.Web, "https://$text", t"Open"), _ => (Sign.None, "", t"") }
-        if !text.is_empty() && !to.is_empty() { v.el("a", WAY_THERE, [.To(to), .Label(t"$words $text"), .Attr("target", if f.holds is .Web { "_blank" } else { "_self" }), .Attr("rel", "noreferrer")]) { v => sign(mut v, sign_) } }
+        if f.holds is .Phone && !text.is_empty() && !writes.is_empty() { v.el("button", WAY_THERE, [.Attr("type", "button"), .Press(rings(writes, text)), .Label(t"Call $text"), .Attr("title", v.tongue.says(t"Call $text"))]) { v => sign(mut v, .Call) } }
+        else if !text.is_empty() && !to.is_empty() { v.el("a", WAY_THERE, [.To(to), .Label(t"$words $text"), .Attr("target", if f.holds is .Web { "_blank" } else { "_self" }), .Attr("rel", "noreferrer")]) { v => sign(mut v, sign_) } }
     }
 }
 
@@ -426,7 +431,7 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
 /// A last day, a review and what is due are days to come, so `30 jun` said in December is the next one and not the one that is nearest.
 fn lies_ahead(f: scope.Field) -> bool { f.name is "until" | "due" | "review" | "closes" | "goes_at" }
 fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words, clear: Option<web.Act> = .None) {
-    let text = (try std.json.decode<str>(c.now)).ok() ?? ""
+    let text = (try std.json.decode<str>(c.now)).ok() ?? c.from
     let empties: Option<web.Act> = if f.needed || c.now == "null" { .None } else if clear.is_some() { clear.clone() } else { .Some(c.puts("null", "null")) }
     if f.holds is .Date {
         popup(mut v, label, "dialog", web.shuts()) { v => sorry(mut v, c.sorry); calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties, lies_ahead(f)) }
