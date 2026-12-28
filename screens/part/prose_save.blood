@@ -99,7 +99,10 @@ pub fn is_nobodys(kept: str) -> bool { if (try std.json.decode<Unsaved>(kept)).o
 /// `there` is what the server has, and `kept` what this browser has kept, if something was not saved.
 pub fn saving(there: Kept, kept: str) -> Saving {
     let s = Saving { w: writing(read(there).lines), from: there.clone(), seal: seal_of("") }
-    s.sees(kept, if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) { it.when } else { 0 })
+    let had = (try std.json.decode<Unsaved>(kept)).ok()
+    s.sees(kept, if had is .Some(it) { it.when } else { 0 })
+    // One goes on where one was. Later the caret is this window's own, wherever somebody stands in another.
+    if had is .Some(it) && it.marked.to.line != 0 { s.w.marked = it.marked }
     s
 }
 pub fn Saving.is_unsaved(s: Saving) -> bool { s.shows || s.is_ours() }
@@ -141,7 +144,6 @@ pub fn Saving.sees(mut s: Saving, kept_: str, now: i64) {
         if document(now) != document(it.lines) { s.w.takes(now); s.saved = std.u64.MAX; s.wants = true; return }
     }
     s.w.takes(it.lines)
-    if it.marked.to.line != 0 { s.w.marked = it.marked }
     s.again = it.sent.is_some()
     s.from = it.from
     s.since = NOW
