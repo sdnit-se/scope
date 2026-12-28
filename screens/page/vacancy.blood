@@ -24,10 +24,10 @@ fn Open.move_applicant(s: Open, id: scope.Id, was: str, drop: str, mut d: web.Da
     d.change([web.set("application", id, [web.put("stage", to.zone).from(value_of(was))])], t"Saved.")
 }
 
-/// The stages under each other, and those that nobody stands at beside each other between them.
-const BY_STAGE: web.Look = web.look("by-stage", [.Row(.S5), .Wrap, .Keep])
-const ONE_STAGE: web.Look = web.look("one-stage", [.Stack(.None), .Keep, .Wide(.Whole), .Is("empty", [.Wide(.Fit)])])
-const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Keep, .Is("empty", [.Ink(.Faint), .Type(.Small), .LowAtLeast(.Button)])])
+const BY_STAGE: web.Look = web.look("by-stage", [.Stack(.None), .Keep])
+const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Keep])
+const EMPTY_STAGES: web.Look = web.look("empty-stages", [.Row(.S5), .Wrap, .Keep, .Pad(.S3, .None)])
+const EMPTY_STAGE: web.Look = web.look("empty-stage", [.Row(.None), .LowAtLeast(.Button), .Ink(.Faint), .Type(.Small), .Keep])
 const APPLICANT_ROW: web.Look = web.look("applicant-row", [.Row(.S2), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Edge(.Bottom, .Line), .Hover([.Back(.Point)]), .Within([.Back(.Point)])])
 const APPLICANT: web.Look = web.look("applicant", [.Grow, .Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)])])
 const APPLICANT_GRIP: web.Look = web.look("applicant-grip", [.Square(.Button), .Row(.None), .Centered, .Round(.Corner), .Hand, .StillUnderFinger, .NoMarking, .Ink(.Faint), .Hover([.Back(.Press)])])
@@ -65,16 +65,21 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
     }
     let wide = room_in(mut v, w) >= 450
     v.el("div", BY_STAGE, [.List("applicants")]) { v =>
+        // Stages with nobody in them that follow each other stand on one line. Somebody can be put into each of them there.
+        let empty: Vec<(str, str)> = []
         for key in keys {
             if closed && !ended(key) { continue }
             let rows = groups.lookup(key) ?? []
             let accepts = moves && stages.any({ c => c.value == key && c.retired != .Some(true) })
             if rows.is_empty() && !accepts { continue }
             let label = if stage is .Some(f) && !key.is_empty() { part.said(v.tongue, f, std.json.encode(key)) } else { v.tongue.says(t"Without a stage") }
-            v.el("section", ONE_STAGE, [.Key("stage $key"), .IsIf("empty", rows.is_empty()), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
-                v.el("div", STAGE_HEAD, [.IsIf("empty", rows.is_empty())]) { v =>
-                    v.el("h3", web.PLAIN, []) { v => if stage is .Some(f) && !key.is_empty() && !rows.is_empty() { part.shows(mut v, f, std.json.encode(key)) } else { v.text(label) } }
-                    if !rows.is_empty() { v.el("span", part.FAINT, []) { v => v.say(t"${rows.len()}") } }
+            if rows.is_empty() { empty.push((key.clone(), label)); continue }
+            empty_stages(mut v, empty)
+            empty = []
+            v.el("section", BY_STAGE, [.Key("stage $key"), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
+                v.el("div", STAGE_HEAD, []) { v =>
+                    v.el("h3", web.PLAIN, []) { v => if stage is .Some(f) && !key.is_empty() { part.shows(mut v, f, std.json.encode(key)) } else { v.text(label) } }
+                    v.el("span", part.FAINT, []) { v => v.say(t"${rows.len()}") }
                 }
                 for i in rows {
                     let r = side.rows.row(i)
@@ -91,7 +96,14 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
                 }
             }
         }
+        empty_stages(mut v, empty)
     }
+}
+fn empty_stages(mut v: web.View, all: Vec<(str, str)>) {
+    if all.is_empty() { return }
+    v.el("div", EMPTY_STAGES, []) { v => for one in all {
+        v.el("section", EMPTY_STAGE, [.Key("stage ${one.0}"), .Called(one.1.clone()), web.zone("applicants", one.0)]) { v => v.el("h3", web.PLAIN, []) { v => v.text(one.1) } }
+    } }
 }
 
 fn applicant_columns(mut v: web.View) {

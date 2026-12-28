@@ -37,7 +37,9 @@ The first line of each file says what is in it: `head -1 screens/page/*.blood`.
 | what a list of a kind shows when nobody has said anything | `USUAL` in `page/list.blood` |
 | what a list asks for, its headings and its order | `page/list.blood` |
 | how a list looks and what it hears | `page/listed.blood`, and its rows `part/table.blood` |
-| filters, saved lists, figures below columns, a file of a list | `page/rules.blood`, `page/saved.blood`, `page/sums.blood`, `page/export.blood` |
+| the head of a list: tabs, whose, search, what is offered | `page/list_head.blood` |
+| what is picked, and how it is copied | `page/picked.blood` |
+| filters, saved lists, figures below columns, a file of a list | `page/filtered.blood` and `page/rules.blood`, `page/saved.blood`, `page/sums.blood`, `page/export.blood` |
 | a board, a calendar | `page/board.blood` and `part/board.blood`, `page/days.blood` |
 | the page of a record | `page/record.blood`. What has happened: `page/told.blood`. What stands at its side: `page/sides.blood`. How a company has laid it out: `page/arranged.blood` |
 | what somebody is asked for when they make something new | `part/newly.blood` |

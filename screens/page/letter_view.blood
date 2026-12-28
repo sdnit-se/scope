@@ -48,7 +48,7 @@ fn Writes.draws(s: Writes, at: LetterAt, mut v: web.View) {
     let on = if !s.on.is_empty() && (s.on is "page" | "history" || l.find(s.on).is_some() || l.section(s.on).is_some()) { s.on.clone() } else { "" }
     let part_on = l.find(on).is_some()
     v.el("section", DESK, [
-        .Key(s.id.clone()), .Called(s.name.clone()), .List("parts"), .Keys("Mod+z", if locked { web.nothing() } else { presses(.Undo) }), .Keys("Mod+Shift+z Mod+y", if locked { web.nothing() } else { presses(.Redo) }),
+        .Key(s.id.clone()), .Called(s.name.clone()), .List("parts"), .Keys("Mod+z", if locked { web.nothing() } else { presses(.Back) }), .Keys("Mod+Shift+z Mod+y", if locked { web.nothing() } else { presses(.Redo) }),
         if on.is_empty() || locked { .None } else { .Keys("Mod+d", presses(.Double, on)) },
         if on.is_empty() { .None } else { .Keys("Escape", presses(.On, if part_on { if l.find(on) is .Some(f) { f.section.id.clone() } else { "" } } else { "" })) },
     ]) { v =>
@@ -88,6 +88,8 @@ fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool, waits: bo
         // On a phone it is among the rest.
         if !v.narrow { part.menu(mut v, "seen", t"See it as somebody gets it", s.seen_as(at), .People) }
         part.menu(mut v, "letter", t"More", s.more(at, v, locked))
+        // What comes after writing it. Where there is no room the arrow before the name leads there too.
+        if s.what == "draft" && v.wide >= 900 { part.button(mut v, t"Choose recipients", web.go("/mailings/${s.id}"), kind: .Main) }
     }
 }
 /// Whoever sits at a phone sees it as a phone does, until they say otherwise.
@@ -213,11 +215,13 @@ fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str, phone: boo
                     let at = order.find_index({ it => it == id }) ?? 0
                     v.el("div", BOX, [
                         .Key(id.clone()), .Name("box $id"), .Attr("data-lies", id.clone()), .Role("button"), .Attr("tabindex", if id == first { "0" } else { "-1" }), .Called(if words.is_empty() { v.tongue.says(sort) } else { "${v.tongue.says(sort)}: $words" }),
-                        if p.sort() is "image" | "video" && !l.is_design { .Files(sets(said, id, "src", .File)) } else { .None }, .Aria("pressed", "${id == on}"), .IsIf("on", id == on), .IsIf("lacks", lacks), .Press(presses(.On, id).and(web.focus("box $id"))), .Rides { list: "parts", key: id.clone() },
+                        if p.sort() is "image" | "video" && !l.is_design { .Files(sets(said, id, "src", .File)) } else { .None }, .Aria("pressed", "${id == on}"), .IsIf("on", id == on), .IsIf("lacks", lacks),
+                        // Whoever presses words means to write in them.
+                        .Press(presses(.On, id).and(web.focus(if p.sort() is "heading" | "text" | "quote" && !l.is_design { "panel first" } else { "box $id" }))), .Rides { list: "parts", key: id.clone() },
                         web.drags(list: "parts", key: id.clone(), called: v.tongue.says(sort), drop: puts(id, web.TYPED)),
                         .Keys("Enter Space", presses(.On, id).and(web.focus("panel first"))), .Menu(presses(.On, id).and(web.opens("part"))),
                         .Keys("ArrowDown ArrowRight", web.focus("box ${order[(at + 1) % order.len()]}")), .Keys("ArrowUp ArrowLeft", web.focus("box ${order[(at + order.len() - 1) % order.len()]}")),
-                    ]) { _ => () }
+                    ]) { v => if letter.is_unwritten(p.at("text")) && !l.is_design { empty_says(mut v, p, l) } }
                     if letter.leads_nowhere(p) && !l.is_design { v.el("div", BESIDE_BOX, [.Key("warns $id"), .Attr("data-lies", id.clone())]) { v =>
                         v.el("button", WARNS, [.Attr("type", "button"), .Label(t"It leads nowhere yet. Write where."), .Attr("title", v.tongue.says(t"It leads nowhere yet. Write where.")), .Attr("style", "left:-24px;width:24px;transform-origin:100% 50%;$KEEPS"), .Press(presses(.On, id).and(web.focus("link")))]) { v => part.sign(mut v, .Warning, same: true) }
                     } }
@@ -231,10 +235,20 @@ fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str, phone: boo
                     v.el("div", LINE_AT, [web.widens(list: "lines", key: "${one.id} $i", now: now[i], least: 1, most: now[i] + now[i + 1] - 1, called: v.tongue.says(t"Width of column ${i + 1}"), done: sets(said, one.id, "line $i", .Number { least: 1, most: 11 }))]) { v => v.leaf("div", LINE_IN, []) }
                 }
             } }
-            if holds && body { v.el("button", BAND_GRIP, [.Attr("type", "button"), .Attr("style", "transform-origin:0 0;$KEEPS"), .Label(t"The section"), .Attr("title", v.tongue.says(t"Drag the section, or press for how it looks")), .Name("box ${one.id}"), .Press(presses(.On, one.id)), web.drags(list: "sections", key: one.id.clone(), called: v.tongue.says(name), drop: puts(one.id, web.TYPED))]) { v => part.sign(mut v, .Grip) } }
+            if holds && body { v.el("button", BAND_GRIP, [.Attr("type", "button"), .Attr("style", "transform-origin:0 0;$KEEPS"), .Label(t"The section"), .Attr("title", v.tongue.says(t"The section")), .Name("box ${one.id}"), .Press(presses(.On, one.id)), web.drags(list: "sections", key: one.id.clone(), called: v.tongue.says(name), drop: puts(one.id, web.TYPED))]) { v => part.sign(mut v, .Grip) } }
         }
     } }
 }
+/// What is to stand where nothing is written yet, as large as that will be. A letter is on its own paper, whatever the page around it looks like, and so has a colour of its own for this.
+fn empty_says(mut v: web.View, p: letter.Bag, l: letter.Letter) {
+    let page = letter.page_of(l)
+    let (says, size, weight): (web.Words, u64, u64) = match p.sort() {
+        "heading" => (t"Write a heading", if p.number("level", 1) == 1 { page.h1 } else { page.h2 }, 700), "text" => (t"Write your text", page.text, 400), "quote" => (t"Write the quote", page.text, 400), _ => return,
+    }
+    v.el("span", web.PLAIN, [.Attr("style", "display:block;padding:${page.part_y}px ${EMPTY_IN}px;font:$weight ${size}px/1.25 Arial,sans-serif;color:#6b6f7a;white-space:nowrap;overflow:hidden")]) { v => v.say(says) }
+}
+/// A box stands so far beside its words (`host/letter.ts`).
+const EMPTY_IN: u64 = 6
 /// Everything that can be put in there.
 fn puts_in(to: str) -> Vec<part.Item> { [part.Item { words: letter.called(sort), sign: sign_of(sort), act: puts("new $sort", to) } for sort in letter.SORTS] }
 fn sign_of(sort: str) -> part.Sign {

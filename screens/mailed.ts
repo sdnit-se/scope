@@ -139,7 +139,7 @@ const alone = async () => {
   await sends()
   await page.getByText('within two minutes').waitFor()
   is(`all three have it after its minute (${await until(4, 90)})`, (await came()).length === 4)
-  await page.getByText(/^Sent to 3 on/).waitFor({ timeout: 15_000 })
+  await page.getByText(/^Sent to 3$/).waitFor({ timeout: 15_000 })
   await page.screenshot({ path: `${pictures}/went.png` })
   await Bun.sleep(3_000)
   const to = (await came()).slice(1).map((one) => one.to[0]).sort()

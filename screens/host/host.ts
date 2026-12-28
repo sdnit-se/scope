@@ -144,6 +144,8 @@ const changes = (text: string) => {
     else { away(nodes.get(dom)!); i += 2 }
   }
   for (const one of opened) if (one.isConnected) shows(one)
+  // Safari does not say that one has grown when it becomes larger right after it was opened, such as a list whose names come a moment later.
+  for (const one of root.querySelectorAll<HTMLElement>(PLACED)) in_sight(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
   lays()
   if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
@@ -174,6 +176,8 @@ const forget = (node: Node) => { if (node instanceof HTMLElement && node.popover
 const apple = /iP(hone|ad)/.test(navigator.userAgent) || navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1
 // An iPhone makes the whole page larger when somebody comes to a field with letters below 16 px, and leaves it so. The look has them larger by this.
 if (apple) document.documentElement.dataset.apple = ''
+/** What is open beside what opened it. One in the middle, from below or beside the rail has its place from its look. */
+const PLACED = '[popover]:popover-open:not([data-middle],[data-sheet],[data-beside])'
 /** What comes into one that is open may make it larger than the room that it was given. */
 const grows = new ResizeObserver((all) => { for (const { target } of all) in_sight(target as HTMLElement) })
 /** All of it stays in sight. */
@@ -781,7 +785,7 @@ const settles = () => {
   if (now) its.setProperty('--high', now); else its.removeProperty('--high')
   dispatchEvent(new Event('resize'))
   // What is open had its place before the keyboard came, such as a calendar with Save at its foot.
-  if (now) for (const one of document.querySelectorAll<HTMLElement>('[popover]:popover-open:not([data-middle],[data-sheet])')) in_sight(one)
+  if (now) for (const one of root.querySelectorAll<HTMLElement>(PLACED)) in_sight(one)
   if (now) document.activeElement!.scrollIntoView({ block: 'nearest' })
 }
 visualViewport?.addEventListener('resize', settles)
