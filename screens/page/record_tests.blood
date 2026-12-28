@@ -30,13 +30,18 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = f
     ]
     for one in has { if one.0 == "nine" { kinds[9] = kinds[9].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
     if has.any({ one => one.0 == "stages" }) { kinds[2] = kinds[2].replace(field("amount", "Amount", "money"), "${field("amount", "Amount", "money")},${field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Signed\"}]")}") }
+    if has.any({ one => one.0 == "home" }) { kinds[1] = kinds[1].replace(field("email", "E-mail", "email"), "${field("email", "E-mail", "email")},${field("berth", "E-mail at home", "email")}") }
     if has.any({ one => one.0 == "phrase" }) { kinds.push(a_kind("phrase", "Saved texts", "Saved text", [field("name", "Name", "text"), field("subject", "Subject", "text"), field("text", "Text", "prose")])) }
     if has.any({ one => one.0 == "sealed" }) { kinds.push(a_kind("application", "Applications", "Application", [field("name", "Name", "text")])); kinds.push(a_kind("sealed", "Confidential notes", "Confidential note", [field("written", "First written", "time")], "written")) }
+    for one in has { if one.0 == "page may" { kinds[7] = kinds[7].replace("\"may\":[\"see\",\"make\",\"change\",\"trash\"]", "\"may\":[${one.1}]") } }
     if has.any({ one => one.0 == "about" }) { kinds[5] = a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("sort", "Sort", "choice", ",\"choices\":[{\"is\":\"note\",\"words\":\"Note\"},{\"is\":\"call\",\"words\":\"Call\"},{\"is\":\"meeting\",\"words\":\"Met them\"},{\"is\":\"email\",\"words\":\"Email\"}]"), field("happened", "Happened", "time")], "title"); kinds.push(a_kind("about", "About", "About", [field("item", "Note", "link", ",\"links\":\"note\""), field("target", "Of", "link")], "item")) }
+    if has.any({ one => one.0 == "dashboard" }) { kinds.push(a_kind("dashboard", "Dashboards", "Dashboard", [field("name", "Name", "text"), field("layout", "Layout", "data")])) }
     if has.any({ one => one.0 == "only seen" }) { kinds[0] = kinds[0].replace("\"may\":[\"see\",\"make\",\"change\",\"trash\"]", "\"may\":[\"see\"]") }
     let rows: Vec<(str, str)> = [("company", companies()), ("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"long\":12}]")]
     for one in has { rows.push((one.0.clone(), one.1.clone())) }
-    web.trial(site, address, rows, kinds: "[${std.text.join(kinds, ",")}]", says: [("sealed.read", "{\"notes\":[{\"id\":\"$N1\",\"text\":\"Asked for a quiet room\",\"made_at\":\"2026-12-24T10:00:00Z\",\"by\":\"Rut Ek\",\"written\":null}],\"rests\":[]}"), ("timeline", told.clone()), ("customers.standing", "{\"customers\":[],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
+    let says: Vec<(str, str)> = [("sealed.read", "{\"notes\":[{\"id\":\"$N1\",\"text\":\"Asked for a quiet room\",\"made_at\":\"2026-12-24T10:00:00Z\",\"by\":\"Rut Ek\",\"written\":null}],\"rests\":[]}"), ("timeline", told.clone()), ("customers.standing", "{\"customers\":[],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")]
+    for one in has { if one.0 == "prepared" { says.push((one.0.clone(), one.1.clone())) } }
+    web.trial(site, address, rows, kinds: "[${std.text.join(kinds, ",")}]", says: says)
 }
 fn much(more: str = "?full=yes&view=all") -> web.Trial {
     a_record("/customers/$B$more", all_told(), [
@@ -327,7 +332,7 @@ test "a note is written from a row whatever part of a record was open" {
 
 test "every field that the company has laid out is there, however many they are" {
     let nine: Vec<str> = [field("f$i", "Field $i", "text") for i in 0..9]
-    let p = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(nine, ",")), ("page", "[{\"id\":\"$C\",\"layout\":{\"tabs\":[{\"blocks\":[{\"groups\":[{\"fields\":[${std.text.join(["\"f$i\"" for i in 0..9], ",")}]}]}]}]}}]")])
+    let p = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(nine, ",")), ("page", "[{\"id\":\"$C\",\"layout\":{\"tabs\":[{\"blocks\":[{\"type\":\"fields\",\"groups\":[{\"fields\":[${std.text.join(["\"f$i\"" for i in 0..9], ",")}]}]}]}]}}]")])
     assert p.shows("Field 0") && p.shows("Field 8")
 }
 
@@ -359,7 +364,7 @@ test "a file is not made by its name, as other things are from their list" {
 
 test "what a third record joins stands with the newest first, and all of it is counted" {
     let kinds = (try std.json.decode<Vec<scope.Kind>>("[${a_kind("person", "People", "Person", [field("name", "Name", "text"), field("lists", "Lists", "links", ",\"links\":\"list\",\"sets\":false,\"reads\":[\"listed.person\",\"listed.list\"]")])},${a_kind("listed", "Listed", "Listed", [field("person", "Person", "link", ",\"links\":\"person\""), field("list", "List", "link", ",\"links\":\"list\"")])}]")).ok() ?? []
-    let sides = sides_of(kinds[0], [], kinds)
+    let sides = sides_of(kinds[0], kinds)
     assert sides.len() == 1 && sides[0].order == "-made_at" && sides[0].other == "list"
     assert much().sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("\"limit\":2000") })
 }
