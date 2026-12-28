@@ -935,7 +935,7 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
   if (!done) falling.push(now)
   program = undefined; clearTimeout(clock); root.ariaBusy = 'true'
   // What is asked in a text is asked of the next one in its turn, with all that is written there meanwhile.
-  if (what?.what === 'writes' && what.node && !behind) { const here = nodes.get(what.node); if (here instanceof HTMLElement && here.isConnected) written.fell(here, what.text ?? '""') }
+  const text_ = what?.what === 'writes' && what.node && !behind ? nodes.get(what.node) : undefined, stands = text_ instanceof HTMLElement && text_.isConnected && written.fell(text_, what!.text ?? '""')
   if (line) { line.onclose = null; line.close(); line = undefined }
   if (falling.length > 3) {
     owed.takes(root); owed.keeps(); stopped = true
@@ -949,7 +949,7 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
     root.before(sorry); return
   }
   // Letters stand in the field, and are heard from there.
-  again = done && !what.again && what.what !== 'type' && what.what !== 'writes' ? what : undefined
+  again = done && !what.again && what.what !== 'type' && !stands ? what : undefined
   try {
     const next = await WebAssembly.instantiate(await prepare(), {}), text = await words(document.documentElement.lang)
     // Only on recovery do the two need to go together. JSON.parse would round the ids in the copy.
