@@ -779,6 +779,15 @@ pub enum Errand {
     Anew,
 }
 
+/// The line often tells us of our own change just before its answer. The answer refreshes what is open, so give it
+/// one turn to come. A new question never waits for a write, nor does a write that is waiting to be tried again hold anything up.
+fn Data.after_write(d: Data) -> i64 {
+    for f in d.flights { if f.out && !f.looks() && !f.preview { return f.began + TURN } }
+    0
+}
+
+fn Known.ask_at(k: Known, after: i64) -> i64 { std.num.max(k.paid - 3 * TURN, if k.version > 0 { after } else { 0 }) }
+
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     out.append_move(std.mem.take(mut d.now_here.local_files))
@@ -790,10 +799,11 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         return
     }
     if d.wonders { d.wonders = false; out.push(d.asks_who()) }
+    let after = d.after_write()
     let (turn, now, hidden, asks): (u64, i64, bool, Vec<str>) = (d.turn, d.now, d.hidden, [])
     d.known.for_each_mut({ ask, mut k =>
         for rest in k.rests { if rest == "clock" && now - k.came >= 60_000 || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms { k.old = true } }
-        if k.used == turn && k.old && !k.flies && !(hidden && k.version > 0) && k.paid - now <= 3 * TURN {
+        if k.used == turn && k.old && !k.flies && !(hidden && k.version > 0) && k.ask_at(after) <= now {
             k.flies = true
             k.old = false
             k.asked = turn
@@ -857,13 +867,14 @@ pub fn Data.gives_way(mut d: Data) { d.signed_out = true; d.ended = true; d.anew
 /// When there is something to do though nothing happens, in milliseconds since 1970.
 pub fn Data.due(d: Data) -> i64 {
     if d.signed_out { return d.again }
+    let after = d.after_write()
     let (at, turn): (i64, u64) = (std.i64.MAX, d.turn)
     for f in d.flights { if !f.out && f.wait > d.now { at = std.num.min(at, f.wait) } }
     for n in d.notices { at = std.num.min(at, n.until) }
     if !d.line.begun && d.line.next > 0 { at = std.num.min(at, d.line.next) }
     d.known.for_each({ _ask, k =>
-        if k.used == turn && k.old && !k.flies && !d.hidden { at = std.num.min(at, k.paid - 3 * TURN) }
-        if k.used == turn { for rest in k.rests { if rest == "clock" { at = std.num.min(at, k.came + 60_000) } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now { at = std.num.min(at, m.ms) } } }
+        if k.used == turn && k.old && !k.flies && !d.hidden { at = std.num.min(at, k.ask_at(after)) }
+        if k.used == turn && !k.old && !k.flies { for rest in k.rests { if rest == "clock" { at = std.num.min(at, k.came + 60_000) } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now { at = std.num.min(at, m.ms) } } }
     })
     std.num.max(at, d.now + 1)
 }

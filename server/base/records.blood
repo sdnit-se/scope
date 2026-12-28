@@ -8,6 +8,8 @@ pub service Records {
     fn find(ask: Find) -> Found fails { Refusal };
     fn beside(ask: Beside) -> Neighbours fails { Refusal };
     fn total(ask: Total) -> Totals fails { Refusal };
+    /// A timer can count as a colleague. A caller can count only as themselves, including any narrower role.
+    fn total_for(member: Id, ask: Total) -> Totals fails { Refusal };
     fn search(ask: Search) -> Hits fails { Refusal };
     fn tidy_search(kind: str, after: u64) -> Option<u64> fails { Refusal };
     /// History the caller may see.
@@ -281,6 +283,14 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn find(ask: Find) -> Found fails { Refusal } { let w = at_home()?; rows_found(hand(w), w.by, ask)? }
     fn beside(ask: Beside) -> Neighbours fails { Refusal } { let w = at_home()?; neighbours(hand(w), w.by, ask)? }
     fn total(ask: Total) -> Totals fails { Refusal } { let w = at_home()?; added_up(hand(w), w.by, ask)? }
+    fn total_for(member: Id, ask: Total) -> Totals fails { Refusal } {
+        let w = at_home()?
+        let by = if is_scope(w.by) { colleague(member, "later")? } else {
+            if w.by.member != .Some(member) { fail Refusal.new(.Forbidden, "Only a colleague sees their own overview.") }
+            w.by.clone()
+        }
+        added_up(by, by, ask)?
+    }
     fn search(ask: Search) -> Hits fails { Refusal } { searched(at_home()?.by, ask)? }
     fn tidy_search(kind: str, after: u64) -> Option<u64> fails { Refusal } { let _ = at_home()?; words_tidied(kind, after)? }
     fn told(ask: Since) -> Vec<Told> fails { Refusal } { recalled(at_home()?.by, ask)? }
