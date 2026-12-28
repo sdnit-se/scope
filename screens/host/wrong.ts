@@ -51,7 +51,7 @@ export const recovered = (stopped: boolean) => {
     receipt.textContent = sv ? 'Skickar …' : 'Sending …'
     const id = crypto.randomUUID(), body = JSON.stringify({ id, steps: [{ do: 'wrong.tell', with: report }] })
     const tryAgain = async () => {
-      const answer = await fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true }).catch(() => undefined)
+      const answer = await fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: new TextEncoder().encode(body).length < 60_000 }).catch(() => undefined)
       if (!answer || answer.status >= 500) {
         receipt.textContent = sv ? 'Rapporten väntar. Låt fliken vara öppen.' : 'Waiting to send. Keep this tab open.'
         if (!navigator.onLine) addEventListener('online', tryAgain, { once: true })
@@ -71,7 +71,8 @@ export const recovered = (stopped: boolean) => {
   title.textContent = sv ? 'Den här sidan har stannat.' : 'This page has stopped.'
   again.textContent = sv ? 'Ladda om sidan' : 'Reload page'
   again.onclick = () => location.reload()
-  panel.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:Canvas;color:CanvasText;padding:20px;overflow:auto'
+  const top = (document.activeElement?.getBoundingClientRect().top ?? 0) > innerHeight / 2
+  panel.style.cssText = `position:fixed;${top ? 'top' : 'bottom'}:0;left:0;right:0;max-height:45vh;box-sizing:border-box;z-index:2147483647;background:Canvas;color:CanvasText;padding:12px;overflow:auto;border:1px solid`
   const words = document.createElement('textarea'), add = document.createElement('button'), receipt = document.createElement('p')
   receipt.role = 'status'
   words.setAttribute('aria-label', sv ? 'Vad hände?' : 'What happened?')
@@ -87,5 +88,4 @@ export const recovered = (stopped: boolean) => {
   for (const button of [add, again]) button.style.cssText = 'padding:12px;margin:4px;border:1px solid;border-radius:6px'
   panel.append(title, state, again, words, add, receipt)
   document.body.append(panel)
-  again.focus()
 }

@@ -2,7 +2,7 @@
 namespace page
 
 @derive(std.Json, web.Row)
-pub struct Told_ { pub id: scope.Id, pub page: Option<str>, pub presses: Option<str>, pub stopped: Option<str>, pub words: Option<str>, pub version: Option<str>, pub browser: Option<str>, pub made_at: Option<str>, pub made_by: Option<web.Link>, pub looked_at: Option<str> }
+pub struct Told_ { pub id: scope.Id, pub page: Option<str>, pub presses: Option<str>, pub stopped: Option<str>, pub words: Option<str>, pub version: Option<str>, pub browser: Option<str>, pub made_at: Option<str>, pub made_by: Option<web.Link> }
 @derive(std.Json, web.Row)
 pub struct Pause_ { pub id: scope.Id, pub starts_at: Option<str>, pub ends_at: Option<str>, pub link: Option<str> }
 
@@ -20,9 +20,9 @@ fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
                 let who = web.name_of(one.made_by)
                 v.el("span", part.QUIET_LINES, []) { v => if web.moment(web.or_empty(one.made_at)) is .Some(when) { v.say(t"$who, $when") } }
             }
-            if one.looked_at.is_none() { part.button(mut v, t"I have looked", runs(.Looked { wrong: "${one.id}" }), sign: .Done) }
-            let answer = v.own("fix ${one.id}", "")
-            let send = runs(.Fixed { wrong: "${one.id}", answer: answer.now.clone() })
+            let answer = v.kept("fix ${one.id}", "")
+            let send = web.sends(answer, "", runs(.Fixed { wrong: "${one.id}", answer: answer.now.clone() }))
+            part.button(mut v, t"I have looked", runs(.Looked { wrong: "${one.id}" }), off: !answer.now.trim().is_empty(), sign: .Done)
             part.field(mut v, t"What was fixed", answer.now, answer.set(web.TYPED))
             part.button(mut v, t"Reply and close", send, off: answer.now.trim().is_empty(), sign: .Done)
         } } } }
@@ -104,7 +104,7 @@ fn pause(mut v: web.View, s: Settings, at: SettingsAt) {
 /// Somebody says that something is wrong here, in their own words.
 fn set_wrong(mut v: web.View) {
     part.settings_page(mut v, "/settings/wrong", t"Something is wrong") { v => part.settings_group(mut v, t"What happened?") { v =>
-        v.el("p", part.QUIET_LINES, []) { v => v.say(t"The page, button names and browser go along. You’ll get a reply in Today.") }
+        v.el("p", part.QUIET_LINES, []) { v => v.say(t"We include the page, recent buttons and browser. Look for a reply in Today.") }
         let draft = v.kept("wrong", "")
         let sends = if draft.now.trim().is_empty() { web.nothing() } else { web.sends(draft, "", runs(.Wrong { words: draft.now.clone() })) }
         part.text(mut v, t"What happened?", draft, sends, first: true)
