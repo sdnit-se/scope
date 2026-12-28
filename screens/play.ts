@@ -1115,12 +1115,12 @@ const forgotten = async () => {
       { kind: 'note', id: shared, make: true, set: { body: 'Lunch with the two of them' } }, about(shared, nora), about(shared, bo), { kind: 'note', id: named, make: true, set: { body: `Ask nora${stamp}@example.test` } }, about(named, bo),
     ] })
     await page.keyboard.press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type(`borta${stamp}`); await page.locator('#offers [role=row][id]', { hasText: 'Nora' }).waitFor(); await page.keyboard.press('Tab')
-    await page.getByText('Everything about this person').first().click(); await page.waitForURL(/everything/); await page.getByText('Say first of 2 more records').waitFor(); await reads(page, 'everything about somebody')
-    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Take it as a file' }).click()])
+    await page.getByText('Everything about this person').first().click(); await page.waitForURL(/everything/); await page.getByText('2 records awaiting review').waitFor(); await reads(page, 'everything about somebody')
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download file' }).click()])
     is('all of it is one file', file.suggestedFilename() === `Nora Borta${stamp}.zip` && !(await file.failure()))
     is('nobody is erased before all is said', !(await page.getByRole('button', { name: 'Erase', exact: true }).count()))
     await page.getByRole('group', { name: 'Lunch with the two of them' }).getByRole('button', { name: 'Stays' }).click(); await page.getByRole('group', { name: `Ask nora${stamp}@example.test` }).getByRole('button', { name: 'Goes with them' }).click()
-    await page.getByRole('button', { name: 'Erase', exact: true }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Erase for good' }).click(); await page.getByText('This person is erased for good').waitFor()
+    await page.getByRole('button', { name: 'Erase', exact: true }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Erase for good' }).click(); await page.getByText('Person permanently erased').waitFor()
     const left = async (kind: string, ids: string[]) => (await does('find', { kind, fields: [], where: { field: 'id', is: ids } })).rows.map((one: { id: string }) => one.id)
     is('they are gone, and what only named them', JSON.stringify([await left('person', [nora, bo]), await left('note', [shared, named])]) === JSON.stringify([[bo], [shared]]))
   })
@@ -1264,12 +1264,12 @@ const liked = async () => {
     await page.waitForSelector('[data-widen="panel open"][aria-valuenow="414"]')
     is('a number sets the width without dragging', Math.abs(await wide() - 414) < 2)
     await edge.dblclick()
-    await likes('Records open', 'On a page of their own'); await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').first().click(); is('a press opens a record by itself for whoever wants that', await page.waitForURL(/full=yes/).then(() => true, () => false)); await likes('Records open', 'Beside the list')
+    await likes('Records open', 'On a separate page'); await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').first().click(); is('a press opens a record by itself for whoever wants that', await page.waitForURL(/full=yes/).then(() => true, () => false)); await likes('Records open', 'Beside the list')
     await page.goto(`${at}/customers?view=all`); await page.getByRole('gridcell').filter({ hasText: /^(?:[A-Z][a-z]{2} )?\d{1,2} [A-Z][a-z]{2}(?: 20\d\d)?$/ }).first().waitFor(); await likes('Dates', (await page.goto(`${at}/settings/look`), (await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').nth(2).innerText())))
     await page.goto(`${at}/customers?view=all`); is('dates are written as they want them', await page.getByRole('gridcell').filter({ hasText: /^(?:[A-Z][a-z]{2} |20\d\d-)\d\d-\d\d$/ }).first().waitFor().then(() => true, () => false))
     await page.goto(`${at}/settings/look`); await likes('Dates', await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').first().innerText())
     for (const [size, high] of [['Larger', 45], ['Smaller', 32], ['As usual', 36]] as const) {
-      await likes('Size of everything', size); await page.goto(`${at}/customers?view=all`); await row().waitFor(); await page.keyboard.press('Tab'); await row().focus(); await page.keyboard.press('End'); await page.waitForTimeout(400)
+      await likes('Display size', size); await page.goto(`${at}/customers?view=all`); await row().waitFor(); await page.keyboard.press('Tab'); await row().focus(); await page.keyboard.press('End'); await page.waitForTimeout(400)
       const [tall, seen] = await page.evaluate(() => { const one = document.activeElement!.getBoundingClientRect(), list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return [one.height, one.top >= list.top && one.bottom <= list.bottom + 1] })
       is(`${size}: a row is ${high} high, and the last one is where the list ends (${tall} ${seen})`, tall === high && seen); await page.screenshot({ path: `${pictures}/size-${size.replace(' ', '-')}.png` })
       if (size === 'Smaller') {
@@ -1796,7 +1796,7 @@ const waiting = async () => {
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && known) refused.push((await one.text().catch(() => '')).slice(0, 160)) })
   await tells(page, 'whoever waits for a role', async () => {
     for (const address of ['/people', '/settings/you', '/customers']) {
-      known = false; await page.goto(at + address); await page.getByRole('heading', { name: 'You are in, and wait for a role' }).waitFor(); await page.getByText(email).waitFor(); known = true
+      known = false; await page.goto(at + address); await page.getByRole('heading', { name: 'Waiting for a role' }).waitFor(); await page.getByText(email).waitFor(); known = true
       is(`nothing else is offered at ${address}`, !(await page.locator('nav[aria-label=Pages]').count()) && !(await page.getByRole('button', { name: 'Search Scope' }).count()))
     }
     await reads(page, 'the page of whoever waits for a role')
@@ -2265,7 +2265,7 @@ const settings = async () => {
   })
   await tells(admin, 'colleagues and roles', async () => {
     await admin.goto(`${at}/colleagues`); await admin.getByText('Kerstin Kollega').click()
-    await admin.getByText(/Somebody takes over \d+ customers/).waitFor()
+    await admin.getByText(/transfer all work, including \d+ customers/).waitFor()
     await reads(admin, 'a colleague')
     const reader = admin.getByRole('switch', { name: 'Read confidential notes about candidates' }), was = await reader.getAttribute('aria-checked')
     await reader.click(); await admin.getByText(was === 'true' ? 'The role is removed.' : 'The role is given.').waitFor()
@@ -2273,7 +2273,7 @@ const settings = async () => {
     await admin.getByRole('button', { name: 'Undo' }).first().click(); await admin.getByText('Undone.').waitFor()
     await admin.waitForFunction((was) => document.querySelector('aside [role=switch]')?.getAttribute('aria-checked') === was, was)
     is('and is taken back', true)
-    await admin.goto(`${at}/colleagues/new`); await admin.getByRole('textbox', { name: /e-mail addresses/ }).fill(`new.${Date.now()}@aspvik.example`)
+    await admin.goto(`${at}/colleagues/new`); await admin.getByRole('textbox', { name: /Email addresses/ }).fill(`new.${Date.now()}@aspvik.example`)
     await admin.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('button', { name: 'Invite', exact: true }).last().click()
     await admin.getByText('The invitation is on its way.').waitFor()
     await admin.waitForURL(/view=invited/); await admin.locator('aside').getByRole('button', { name: 'Close' }).click(); await admin.getByText('Send again').first().waitFor()
@@ -2281,16 +2281,16 @@ const settings = async () => {
     const many = await admin.getByRole('button', { name: 'Withdraw' }).count()
     await admin.getByRole('button', { name: 'Withdraw' }).first().click(); await admin.getByText('The invitation is withdrawn.').waitFor()
     is('an invitation is withdrawn', (await admin.getByRole('button', { name: 'Withdraw' }).count()) === many - 1)
-    await admin.goto(`${at}/roles`); await admin.getByRole('gridcell', { name: 'Seller' }).click(); await admin.getByText('Merge records that are the same').waitFor()
+    await admin.goto(`${at}/roles`); await admin.getByRole('gridcell', { name: 'Seller' }).click(); await admin.getByText('Merge duplicate records').waitFor()
     await reads(admin, 'a role')
   })
   await tells(admin, 'kinds and fields', async () => {
     const name = `Contracts ${Date.now() % 100_000}`, beside = admin.locator('aside')
-    await admin.goto(`${at}/kinds/new`); await admin.getByRole('textbox', { name: /What many are called/ }).fill(name); await admin.getByRole('textbox', { name: /What one is called/ }).fill('Contract')
-    await admin.getByRole('button', { name: 'Make it' }).click(); await beside.getByRole('heading', { name }).waitFor()
-    await beside.getByRole('button', { name: 'New field' }).click(); await admin.getByRole('textbox', { name: 'What it is called' }).fill('State'); await admin.getByRole('radio', { name: /^One of several/ }).click()
+    await admin.goto(`${at}/kinds/new`); await admin.getByRole('textbox', { name: /Plural name/ }).fill(name); await admin.getByRole('textbox', { name: /Singular name/ }).fill('Contract')
+    await admin.getByRole('button', { name: 'Create kind' }).click(); await beside.getByRole('heading', { name }).waitFor()
+    await beside.getByRole('button', { name: 'New field' }).click(); await admin.getByRole('textbox', { name: 'Field name' }).fill('State'); await admin.getByRole('radio', { name: /^One of several/ }).click()
     await reads(admin, 'a new field')
-    await admin.getByRole('button', { name: 'Make it' }).click(); await beside.getByRole('heading', { name: 'State' }).waitFor()
+    await admin.getByRole('button', { name: 'Create field' }).click(); await beside.getByRole('heading', { name: 'State' }).waitFor()
     for (const one of ['Draft', 'Signed', 'Ended']) { await beside.getByRole('button', { name: 'New choice' }).click(); await admin.getByRole('textbox', { name: 'New choice' }).fill(one); await admin.keyboard.press('Enter'); await beside.getByRole('button', { name: `Move ${one}` }).waitFor() }
     const order = () => beside.locator('[data-rides^="choices "]').evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.rides!.split(' ')[1]).join())
     const [from, to] = [await middle(admin, 'aside [aria-label="Move Ended"]'), await middle(admin, 'aside [aria-label="Move Draft"]')]
@@ -2305,9 +2305,9 @@ const settings = async () => {
   })
   await tells(admin, 'keys, mailboxes and how Scope stands', async () => {
     const beside = admin.locator('aside'), name = `Website ${Date.now() % 100_000}`
-    await admin.goto(`${at}/keys/new`); await admin.getByRole('textbox', { name: 'What it is for' }).fill(name); await beside.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('radio', { name: '30 days' }).click()
+    await admin.goto(`${at}/keys/new`); await admin.getByRole('textbox', { name: 'Key name' }).fill(name); await beside.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('radio', { name: '30 days' }).click()
     await reads(admin, 'a new key')
-    await admin.getByRole('button', { name: 'Make it' }).click()
+    await admin.getByRole('button', { name: 'Create key' }).click()
     const key = (await beside.getByText(/^scope_\w{43}$/).textContent())!
     const opens_it = async () => { const said = await fetch(`${process.env.SCOPE_SERVER}/do`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) }); return said.ok ? JSON.stringify((await said.json()).answers[0]) : `${said.status}` }
     const said = await opens_it()
@@ -2316,17 +2316,17 @@ const settings = async () => {
     await admin.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); document.execCommand = () => false })
     await beside.getByRole('button', { name: 'Copy the key' }).click(); await admin.getByText(/It is marked now: press Ctrl C/).first().waitFor()
     is('where the browser refuses the clipboard the key is marked where it stands', (await admin.evaluate(() => getSelection()!.toString().trim())) === key)
-    await admin.reload(); await admin.getByRole('textbox', { name: 'What it is for' }).waitFor()
+    await admin.reload(); await admin.getByRole('textbox', { name: 'Key name' }).waitFor()
     is('and it is not shown again', !(await admin.innerText('body')).includes(key))
-    await admin.getByRole('gridcell', { name }).click(); await beside.getByRole('button', { name: 'End the key' }).click(); await admin.getByRole('button', { name: 'End it for good' }).click()
+    await admin.getByRole('gridcell', { name }).click(); await beside.getByRole('button', { name: 'Revoke key' }).click(); await admin.getByRole('button', { name: 'Revoke', exact: true }).click()
     await admin.getByText('The key has ended.').waitFor()
     is('one that has ended opens nothing', (await opens_it()) === '401')
-    await admin.goto(`${at}/mailboxes/new`); await admin.getByRole('textbox', { name: 'Address that customers write to' }).fill(`post.${Date.now()}@scope.example.test`); await admin.getByRole('button', { name: 'Make it' }).click()
+    await admin.goto(`${at}/mailboxes/new`); await admin.getByRole('textbox', { name: 'Mailbox address' }).fill(`post.${Date.now()}@scope.example.test`); await admin.getByRole('button', { name: 'Create mailbox' }).click()
     await admin.getByText('The mailbox is there now.').waitFor(); await admin.getByRole('gridcell', { name: /^post\./ }).first().click(); await beside.getByText(/^ch_\w{12}@/).waitFor()
     await reads(admin, 'a shared mailbox')
-    await admin.goto(`${at}/settings/health`); await admin.getByText('How much there is').waitFor()
+    await admin.goto(`${at}/settings/health`); await admin.getByText('Data size').waitFor()
     await reads(admin, 'how Scope stands')
-    await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send it' }).click(); await seller.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor()
+    await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send report' }).click(); await seller.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor()
     await admin.getByText('The list is empty').first().waitFor(); const many = await admin.getByRole('button', { name: 'I have looked' }).count()
     await admin.getByRole('button', { name: 'I have looked' }).first().click(); await admin.waitForFunction((many) => [...document.querySelectorAll('button')].filter((one) => one.textContent === 'I have looked').length === many - 1, many)
     is('what a colleague says is wrong is there at once, and goes when somebody has looked', true)
@@ -2355,7 +2355,7 @@ const door = async () => {
     await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, -1)); await page.getByRole('button', { name: 'Continue' }).click(); await page.getByText('Your phone is a second key now.').first().waitFor()
     const me = await page.evaluate(async () => (await (await fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) })).json()).answers[0].member as string)
     await page.evaluate((me) => { localStorage.setItem(`scope.note x ${me}`, '"Half written"'); localStorage.setItem('scope.note x another', '"A colleague\'s"') }, me); await page.reload(); await page.getByRole('button', { name: 'Sign out here' }).click()
-    await page.getByText(/It goes when you sign out/).waitFor(); await page.getByRole('button', { name: 'Sign out', exact: true }).last().click()
+    await page.getByText(/discard unsent drafts/).waitFor(); await page.getByRole('button', { name: 'Sign out', exact: true }).last().click()
     await page.waitForURL(/welcome/); await page.getByRole('link', { name: 'Continue with Google' }).waitFor()
     is('nothing that they had begun is left for the next one', (await page.evaluate((me) => localStorage.getItem(`scope.note x ${me}`), me)) === null)
     is('and what a colleague has begun in this browser stays', (await page.evaluate(() => localStorage.getItem('scope.note x another'))) !== null)
@@ -2365,7 +2365,7 @@ const door = async () => {
     await page.getByRole('link', { name: 'Continue with Google' }).click(); await page.getByText('Rut Rekryterare').click(); await page.waitForURL(/step=second/)
     await page.goto(`${at}/welcome?step=second`); await page.getByRole('textbox', { name: 'Code' }).waitFor()
     const field = page.getByRole('textbox', { name: 'Code', exact: true })
-    const notice = page.getByText('It goes by itself after the sixth digit.', { exact: true })
+    const notice = page.getByText('Submits after six digits', { exact: true })
     is('the code field tells when it sends', await notice.isVisible() && !!await notice.getAttribute('id') && await field.getAttribute('aria-describedby') === await notice.getAttribute('id'))
     await reads(page, 'the page for the code')
     await page.getByRole('button', { name: 'Lost your phone?' }).click()
@@ -2375,10 +2375,10 @@ const door = async () => {
     await page.getByRole('button', { name: 'I have my phone' }).click()
     await field.waitFor()
     // Each code counts once. That of the last half minute and that of the next are good as well.
-    await page.keyboard.type(await shows(secret)); await page.waitForURL(/customers/); await page.goto(`${at}/settings/signing-in`); await page.getByRole('button', { name: 'Take it away' }).waitFor()
+    await page.keyboard.type(await shows(secret)); await page.waitForURL(/customers/); await page.goto(`${at}/settings/signing-in`); await page.getByRole('button', { name: 'Remove authenticator' }).waitFor()
     is('the sixth digit leads in, to where they were on their way', true)
     await page.getByText('This browser').waitFor()
-    await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, 1)); await page.getByRole('button', { name: 'Take it away' }).click(); await page.getByRole('button', { name: 'Connect an app' }).waitFor()
+    await page.getByRole('textbox', { name: 'Six digits from the app' }).fill(await shows(secret, 1)); await page.getByRole('button', { name: 'Remove authenticator' }).click(); await page.getByRole('button', { name: 'Connect an app' }).waitFor()
   })
 }
 
