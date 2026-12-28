@@ -20,7 +20,7 @@ fn one_of<T: std.Copy>(word: str, among: [(str, T)]) -> Option<T> {
 /// `2027-01-08`, `8 jan`, `8 jan 2027`, `8/1`, `fri`, `fri 8`, `8`, `today`, `tomorrow`, `+3`, `+2w` and `+1m`. A weekday and a number alone are the next one there is, and a day without a year is
 /// the one that is nearest, or with `ahead` the next one.
 pub fn day_said(text: str, today: std.time.Date, ahead: bool = false) -> Option<std.time.Date> {
-    let low = text.trim().lower()
+    let low = day_alone(text)
     if (try std.time.parse_date(low)).ok() is .Some(day) { return .Some(day) }
     match low { "today" | "idag" | "i dag" => return .Some(today), "tomorrow" | "imorgon" | "i morgon" => return .Some(after(today, 1)), "yesterday" | "igår" | "i går" => return .Some(after(today, -1)), _ => () }
     if low.starts_with("+") {
@@ -104,6 +104,20 @@ pub fn sum_said(text: str, before: str) -> Option<(str, str)> {
     .Some((number_said(number) ?? return .None, currency))
 }
 
+/// `tuesday` of `on Tuesday`, as somebody answers who is asked for a day.
+fn day_alone(text: str) -> str {
+    let low = text.trim().lower()
+    for one in ["on ", "på ", "den "] { if low.starts_with(one) { return low[one.len()..].trim().clone() } }
+    low
+}
+/// Whether there is nothing in it but what days are said with, also when it is no day yet: `next week`, `30 feb`, `8 j`.
+fn like_a_day(text: str) -> bool {
+    let words = [one.clone() for one in text.lower().replace("/", " ").replace(".", " ").replace(",", " ").split(" ") if !one.is_empty()]
+    !words.is_empty() && words.all({ one =>
+        one.starts_with("+") || std.text.is_ascii_digit(std.bytes.of_str(one)[0]) || " next this in on the day days week weeks month months nästa på om den dag dagar vecka veckan veckor månad månaden månader ".contains(" $one ")
+            || DAYS_SAID.any({ day => day.0.starts_with(one) }) || MONTHS_SAID.any({ month => month.0.starts_with(one) })
+    })
+}
 /// Words that may end with the day that they are for: `ring Adam på tisdag`, `skicka priset imorgon`. A name can be the beginning of a day, as Tor is, so a short one counts only after `on`.
 pub fn parted(text: str, today: std.time.Date) -> (str, Option<std.time.Date>) {
     let words = [one.clone() for one in text.trim().split(" ") if !one.is_empty()]

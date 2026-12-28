@@ -30,6 +30,7 @@ pub const STRONG: web.Look = web.look("strong", [.Weight(.Strong), .Shrink])
 pub const QUIET: web.Look = web.look("quiet", [.Ink(.Soft), .Type(.Small), .Keep])
 /// The same where it can take more than one line.
 pub const QUIET_LINES: web.Look = web.look("quiet-lines", [.Ink(.Soft), .Type(.Small)])
+pub const LINES_CLOSE: web.Look = web.look("lines-close", [.Stack(.S3), .Keep])
 pub const PROSE: web.Look = web.look("prose", [.Lines, .Shrink])
 
 /// A list and what is open, beside each other. On a phone what is open covers the list. Its keys are heard from a row, from what is open and when nothing has the keyboard.
@@ -53,7 +54,7 @@ pub fn pane(mut v: web.View, name: web.Words, count: u64, words: str, typed: web
 /// What is open: the record with this id, called this. It is another panel for another record, so nothing that is typed or unfolded in one is there in the next. Escape closes it.
 /// Where it can stand by itself, `turns` is there, and Ctrl Enter leads to it. The edge between it and the list is dragged, or moved by the arrows, and a press on it twice makes it as wide as usual.
 @inline
-pub fn panel(mut v: web.View, id: str, name: str, shuts: str, turns: str, body: (mut web.View) -> ()) {
+pub fn panel_of_record(mut v: web.View, id: str, name: str, shuts: str, turns: str, body: (mut web.View) -> ()) {
     let style = panel_edge(mut v)
     v.el("aside", PANEL, [.Attr("data-panel", ""), if style.is_empty() { .None } else { .Attr("style", style) }, .Key(id.clone()), .Called(name.clone()), .Keys("Escape", web.go(shuts)), if turns.is_empty() { .None } else { .Keys("Mod+Enter", web.go(turns)) }], body)
 }
@@ -65,6 +66,8 @@ fn panel_edge(mut v: web.View) -> str {
     v.el("div", EDGE_AT, [.Key("edge")]) { v => v.leaf("div", EDGE_IN, [web.widens(web.Widen { list: "panel", key: "open", now: now.to_u64(), least: LEAST.to_u64(), most: most.to_u64(), called: v.tongue.says(t"Width of what is open"), done: own.set(web.TYPED) })]) }
     if own.now is "" | "0" { "" } else { "width:${now}px" }
 }
+@inline
+pub fn panel(mut v: web.View, id: str, name: str, shuts: str, body: (mut web.View) -> ()) { panel_of_record(mut v, id, name, shuts, "", body) }
 /// Beside a queue, the open item takes the remaining width.
 @inline
 pub fn reading(mut v: web.View, id: str, name: str, shuts: str, body: (mut web.View) -> ()) {
@@ -116,6 +119,8 @@ const PAGE: web.Look = web.look("page", [.Grow, .Row(.None), .Across(.Stretch), 
 
 /// The pages at the side, the one that is open, and what is said in passing.
 pub fn site(a: web.Around, mut v: web.View) {
+    // What they were on their way to is not drawn, and there is nowhere to go.
+    if v.waits() { v.el("div", SITE, []) { v => waiting(mut v); notices(mut v, a.notices) }; return }
     // A list has a search of its own on this key.
     let keys: Vec<web.Set> = [.IsIf("report", a.page == "figures"), .Keys("Mod+z", web.Act { steps: [.Undo] }), .Keys("Mod+k", if v.open == "line" { web.shuts() } else { web.opens("line") }), .Keys("/", web.opens("line")), .Keys("?", web.opens("keys").and(web.focus("shuts keys")))]
     for one in jumps(v) { keys.push(.Keys("g>${one.letter.lower()}", web.go(one.to))) }
@@ -127,28 +132,32 @@ pub fn site(a: web.Around, mut v: web.View) {
             }
             let places = places(v)
             if v.builds { places.push(("parts", t"Parts", .Board)) }
+            // Each has them in an order of their own, and leaves out what they never use.
+            let (own, s) = (own_places(mut v), side_of(mut v, places))
+            places = in_own_order(places, own)
+            let here = s.here(a.address)
             if !v.narrow { finder(mut v) }
-            // A phone has room for three beside Search, and the rest is behind the fifth.
-            for i in 0..places.len() { if !v.narrow || i < 3 { place(mut v, a, places[i].0, places[i].1, places[i].2) } }
             if v.narrow {
+                // A phone has room for three beside Search, and the rest is behind the fifth.
+                for i in 0..std.num.min(3, places.len()) { place(mut v, a, places[i].0, places[i].1, places[i].2) }
                 finder(mut v)
-                let open = v.open == "places"
-                v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "$open"), .Aria("haspopup", "menu"), .Press(if open { web.nothing() } else { web.opens("places") })]) { v =>
-                    sign(mut v, .More, place: true)
-                    v.say(t"More")
-                }
-                if open {
-                    let items = [Item { words: places[i].1.clone(), sign: places[i].2, act: web.go("/${places[i].0}") } for i in 3..places.len()]
-                    items.push(Item { words: t"Settings", sign: .Settings, act: web.go("/settings"), apart: true })
-                    popup(mut v, t"More", "menu", web.shuts()) { v => items_of(mut v, items, web.shuts()) }
-                }
+                behind_more(mut v, a, [places[i].clone() for i in 3..std.num.max(3, places.len())], s, here)
+            } else if v.wide >= 1_200 {
+                v.el("div", SIDE_IN, []) { v => {
+                    placed(mut v, a, places, own, !here.is_empty())
+                    side_lists(mut v, s, a.address, here, web.nothing())
+                } }
+                place(mut v, a, "settings", t"Settings", .Settings)
             } else {
+                placed(mut v, a, places, own, !here.is_empty())
+                on_the_rail(mut v, s, a.address, here, places.len())
                 v.leaf("div", SIDE_GAP, [])
                 place(mut v, a, "settings", t"Settings", .Settings)
             }
         }
         v.el("main", MAIN, [.IsIf("report", a.page == "figures")]) { v =>
             notices(mut v, a.notices)
+            paused(mut v)
             // Another page is another thing, with a place of its own that it was scrolled to.
             v.el("div", PAGE, [.IsIf("report", a.page == "figures"), .Key(a.page.clone()), .Attr("data-page", a.page.clone())]) { v => if v.bars(if a.page == "*" { first_of(a) } else { kind_at(a.page) }) { shut(mut v, first_of(a)) } else { v.here() } }
         }
@@ -181,9 +190,41 @@ fn finder(mut v: web.View) {
         v.el("kbd", FINDER_KEY, []) { v => v.text("Ctrl K") }
     }
 }
-fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign) {
-    let here = first_of(a) == page || page == "settings" && AMONG_SETTINGS.contains(a.page)
-    v.el("a", PLACE, [.To("/$page"), .IsIf("here", here), if here { .Aria("current", "page") } else { .None }]) { v =>
+@derive(std.Json)
+struct Pauses { rows: Vec<Paused> = [] }
+@derive(std.Json)
+struct Paused { id: scope.Id, starts_at: Option<str>, ends_at: Option<str>, link: Option<str> }
+const PAUSED: web.Look = web.look("paused", [.Over(.Top), .Above, .Row(.S4), .Along(.Middle), .Pad(.S2, .S5), .Back(.Message), .Ink(.MessageInk)])
+/// A pause that is planned, or goes on, until somebody has closed it. One that is changed is shown again.
+fn paused(mut v: web.View) {
+    if v.kind("pause").is_none() { return }
+    // Asked by the day, so that the question stays the same.
+    let today = iso(v.tongue.today())
+    let .Some(all) = v.looks<scope.Find, Pauses>("find", scope.Find { kind: "pause", fields: .Some(["starts_at", "ends_at", "link"]), order: .Some(["starts_at"]), limit: .Some(3), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: today }) }) }).1 else { return }
+    for one in all.rows {
+        let (.Some(from), .Some(to)) = (web.moment(web.or_empty(one.starts_at)), web.moment(web.or_empty(one.ends_at))) else { continue }
+        let (seen, this): (web.Own<Vec<str>>, str) = (v.kept("pause", []), "${one.id} ${from.ms} ${to.ms}")
+        if to.ms <= v.tongue.now || seen.now.contains(this) { continue }
+        // All that were closed, or two that are planned would bring each other back. Older ones are over.
+        let closed = [it.clone() for it in seen.now]
+        closed.push(this.clone())
+        if closed.len() > 20 { let _ = closed.try_remove(0) }
+        v.el("div", PAUSED, [.Role("status"), .Key(this.clone())]) { v =>
+            sign(mut v, .Time, same: true)
+            v.say(t"Scope pauses $from to $to")
+            let link = web.or_empty(one.link)
+            if !link.is_empty() { v.el("a", NOTICE_ACT, [.To(link), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Read more") } }
+            v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(seen.set(closed))]) { v => v.say(t"Close") }
+        }
+        return
+    }
+}
+/// `beaten` is when something that is kept is what one is at. Then that has the ground, and the place only its colour.
+fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign, move more: Vec<web.Set> = [], beaten: bool = false) {
+    let here = first_of(a) == page || page == "settings" && AMONG_SETTINGS.contains(a.page) || page == "mailings" && first_of(a) is "designer" | "designs" | "list"
+    let set: Vec<web.Set> = [.To("/$page"), .IsIf("here", here && !beaten), if here && !beaten { .Aria("current", "page") } else { .None }]
+    set.append_move(more)
+    v.el("a", PLACE, set) { v =>
         sign(mut v, of, place: true, meets: here)
         v.say(words)
     }

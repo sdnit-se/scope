@@ -167,20 +167,24 @@ pub fn Tongue.word(t: Tongue, english: str) -> str { t.says(Words { key: english
 pub fn Tongue.month(t: Tongue, of: std.time.Date) -> str { "${t.word(LONG_MONTHS[of.month.to_u64() - 1]).replace(" (month)", "")} ${of.year}" }
 
 /// A sheet may cover many years. Include the year even for a day near today.
-pub fn Tongue.full_day(t: Tongue, date: std.time.Date) -> str { "${date.day.to_u64()} ${t.word(MONTHS[date.month.to_u64() - 1])} ${date.year}" }
+pub fn Tongue.full_day(t: Tongue, date: std.time.Date) -> str {
+    match t.likes.dates { "year_first" => std.time.format_date(date), "month_first" => "${t.date(date)}, ${date.year}", _ => "${t.date(date)} ${date.year}" }
+}
 
 /// The one way to write a day: `Today`, `Mon 28 Dec`, and `14 May 2025` when that is more than half a year from now.
 pub fn Tongue.day(t: Tongue, date: std.time.Date) -> str {
+    if date == t.today() { t.word("Today") } else { t.dated(date) }
+}
+/// The same where today is a day like any other, such as the first and the last of a week.
+pub fn Tongue.dated(t: Tongue, date: std.time.Date) -> str {
     let (one, today) = (std.time.days_from_civil(date), std.time.days_from_civil(t.today()))
-    if one == today { return t.word("Today") }
     if one - today > 183 || today - one > 183 { t.day_alone(date) } else { "${t.word(WEEKDAYS[std.i64.rem_floor(one + 3, 7).to_u64()])} ${t.date(date)}" }
 }
 /// The same without the day of the week, where there is little room.
 pub fn Tongue.day_alone(t: Tongue, date: std.time.Date) -> str {
     let (one, today) = (std.time.days_from_civil(date), std.time.days_from_civil(t.today()))
     if one == today { return t.word("Today") }
-    if one - today <= 183 && today - one <= 183 { return t.date(date) }
-    match t.likes.dates { "year_first" => std.time.format_date(date), "month_first" => "${t.date(date)}, ${date.year}", _ => "${t.date(date)} ${date.year}" }
+    if one - today <= 183 && today - one <= 183 { t.date(date) } else { t.full_day(date) }
 }
 
 /// The day and its month alone, where many stand beside each other and nobody asks which day of the week.

@@ -10,13 +10,13 @@ fn company_kind() -> str {
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", choices)]
     "{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]}"
 }
-fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str = "") -> web.Trial {
+fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str = "", count: u64 = 3) -> web.Trial {
     let deal: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"), field("amount", "Amount", "money"), field("closes", "Closes", "date"), field("starts", "Starts", "time"), field("others", "Others", "emails")]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[${if more.contains("\"name\":\"view\"") { "" } else { "$A_VIEW," }}${company_kind()},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}$more]"
     let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Import, ImportAt, ImportSaid>("import"), web.page<Any, ListAt, ListSaid>("*")] }
-    web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
+    web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":$count}],\"rests\":[]}")])
 }
 
 test "customers stand under headings that say why, in the order that matters" {
@@ -448,13 +448,19 @@ test "a filter by what a list is made by asks all of them, and a list can stand 
     let grouped = a_list("/deal?view=all", "[{\"id\":\"$K\",\"name\":\"By stage\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"stage\"}}]")
     grouped.press("By stage")
     grouped.settles()
-    assert grouped.shows("Meeting 2 Cameras")
+    assert in_order(grouped, ["Meeting 2", "219,000\u{a0}kr", "Cameras"])
     grouped.press("Group by")
     grouped.press("Sales stage")
-    assert !grouped.shows("Meeting 2 Cameras") && grouped.address().contains("by=none")
+    assert !grouped.shows("219,000\u{a0}kr") && grouped.address().contains("by=none")
     grouped.press("Group by")
     grouped.press("Sales stage")
-    assert grouped.shows("Meeting 2 Cameras")
+    assert in_order(grouped, ["Meeting 2", "219,000\u{a0}kr", "Cameras"])
+}
+
+test "a phone puts the name of the amount with the sum under its group" {
+    let p = a_list("/deal?view=all&by=stage")
+    p.happens(web.Happened { what: "wide", text: "390" })
+    assert in_order(p, ["Meeting 2", "Amount 219,000\u{a0}kr", "Cameras"])
 }
 
 test "the exact time on a dashboard stays on the server and is removable beside a list" {
@@ -615,17 +621,6 @@ fn a_list_liked(address: str, likes: str) -> web.Trial {
         kinds: "[$member,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(deal, ",")}]}]", says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
 }
 
-test "a record opens by itself for whoever wants that, and Ctrl Enter still opens it beside its list" {
-    for (likes, address) in [("\"opens\":null", "/deal/$A?view=all"), ("\"opens\":\"beside\"", "/deal/$A?view=all"), ("\"opens\":\"page\"", "/deal/$A?view=all&full=yes")] {
-        let p = a_list_liked("/deal?view=all", likes)
-        p.happens(web.Happened { what: "keys", node: p.node_of("grid"), text: A, key: "Enter" })
-        assert p.address() == address
-        let q = a_list_liked("/deal?view=all", likes)
-        q.happens(web.Happened { what: "keys", node: q.node_of("grid"), text: A, key: "Mod+Enter" })
-        assert q.address() == "/deal/$A?view=all"
-    }
-}
-
 test "numbers and calendars are as whoever sits here wants them, and this browser keeps it for the first drawing" {
     let p = a_list_liked("/deal?view=all", "\"numbers\":\"dot_comma\",\"week\":\"sunday\",\"size\":\"large\"")
     assert p.shows("85.000\u{a0}kr") && (p.kept.lookup("likes") ?? "").contains("\"size\":\"large\"")
@@ -639,4 +634,10 @@ test "what is open is made wider, and the list knows it" {
     // Pressed twice it is as wide as usual.
     p.widens("Width of what is open", 0)
     assert !p.has_attr("style", "width:610px")
+}
+
+test "a heading never gives a sum of only the rows that fit in the first request" {
+    let p = a_list("/deal?view=all&by=stage&columns=name,amount", "[]", "2026-12-25", "", 2_001)
+    assert p.shows("Meeting") && p.shows("Cameras") && p.shows("Switches")
+    assert !p.shows("219,000\u{a0}kr")
 }

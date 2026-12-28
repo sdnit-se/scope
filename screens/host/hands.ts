@@ -16,6 +16,7 @@ const riders = (list: HTMLElement, name: string, key: string) => list.querySelec
 
 export const hands = (root: HTMLElement, number: (node: Node) => number, tell: Tell) => {
   let held: Held | undefined, widens: { node: HTMLElement; step?: number; panel?: boolean; tracks: string[]; at: number; list: HTMLElement; name: string; x: number; from: number; now: number } | undefined
+  let stirred = false
   let down: { node: HTMLElement; x: number; y: number; touch: boolean; timer?: ReturnType<typeof setTimeout> } | undefined, dropped = 0
   // How wide the columns are while one of them is made wider.
   const sheet = document.head.appendChild(document.createElement('style'))
@@ -50,6 +51,7 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     }
     held!.before = to === at ? undefined : (all[to > at ? to + 1 : to]?.key ?? '')
   }
+  const stirs = (x: number, y: number) => { stirred ||= !down || Math.hypot(x - down.x, y - down.y) > MOVED; follows(x, y) }
   const ends = (drops: boolean) => {
     if (held) {
       const { list, node } = held, before = held.travel ? held.travel.end() : held.before
@@ -92,6 +94,7 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     // In a field one marks words, and what lies over a card is not the card.
     if (!node || node.contains(target.closest('input,textarea,[popover]'))) return
     down = { node, x: event.clientX, y: event.clientY, touch: event.pointerType !== 'mouse' }
+    stirred = false
     if (down.touch) down.timer = setTimeout(() => { if (down) { lifts(down.node, down.x, down.y); navigator.vibrate?.(10) } }, LIFTED)
   })
   addEventListener('pointermove', (event) => {
@@ -106,18 +109,24 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
       }
       const tracks = widens.tracks.map((one, i) => (i === widens!.at ? `${widens!.now}px` : one))
       sheet.textContent = `[data-list="${CSS.escape(widens.name)}"] [role=row]{grid-template-columns:${tracks.join(' ')}!important}`
-    } else if (held) follows(event.clientX, event.clientY)
+    } else if (held) stirs(event.clientX, event.clientY)
     else if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > (down.touch ? 2 * MOVED : MOVED)) {
       // A finger that moves before it has been held still scrolls the page.
       if (down.touch) lets_go(); else { lifts(down.node, down.x, down.y); follows(event.clientX, event.clientY) }
     }
   })
-  addEventListener('pointerup', () => ends(true))
+  // What is held and let go where it was is not put anywhere: it is asked what can be done with it.
+  const lets_off = () => {
+    const still = held && !stirred && down?.touch ? down : undefined
+    ends(!still)
+    if (still) setTimeout(() => still.node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: still.x, clientY: still.y })))
+  }
+  addEventListener('pointerup', lets_off)
   // A browser takes the pointer away from a finger that it has begun to do something with. What is lifted goes on with the finger itself.
   addEventListener('pointercancel', () => { if (!held && !widens) lets_go() })
-  root.addEventListener('touchmove', (event) => { const one = event.touches[0]!; if (held) follows(one.clientX, one.clientY); if (held || widens) event.preventDefault() }, { passive: false })
+  root.addEventListener('touchmove', (event) => { const one = event.touches[0]!; if (held) stirs(one.clientX, one.clientY); if (held || widens) event.preventDefault() }, { passive: false })
   root.addEventListener('touchcancel', () => ends(false))
-  root.addEventListener('touchend', () => ends(true))
+  root.addEventListener('touchend', lets_off)
   // The press that ends a drag is no press.
   root.addEventListener('click', (event) => { if (performance.now() - dropped < 50) { event.stopImmediatePropagation(); event.preventDefault() } }, true)
   // A lifted thing is not a menu, and a link that is dragged is not a file.

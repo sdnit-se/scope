@@ -8,7 +8,7 @@ fn settings_kinds(may: str) -> str {
 }
 fn setting_row(n: u64, name: str, holds: str, value: str, secret: str = "null") -> str { "{\"id\":\"00000000-0000-4000-8000-00000000010$n\",\"name\":\"$name\",\"words\":\"What $name is\",\"type\":\"$holds\",\"value\":$value,\"secret\":$secret}" }
 fn in_settings(address: str, may: str = "\"see\"", narrow: bool = false) -> web.Trial {
-    let site = web.Site { around: part.site, pages: [web.page<Settings, SettingsAt, str>("settings"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, str>("settings"), web.page<Any, ListAt, ListSaid>("*")] }
     let all = "[${setting_row(1, "company", "text", "\"Aspvik\"")},${setting_row(2, "mail", "text", "null", "true")},${setting_row(3, "kleer.member", "link", "\"$SARA\"")},${setting_row(4, "signin.second", "flag", "false")},${setting_row(5, "new.one", "text", "null", "false")},${setting_row(6, "kleer.makes_tasks", "flag", "true")},${setting_row(7, "form.key.website", "text", "null", "true")},${setting_row(8, "their.own", "text", "null", "true")}]"
     web.trial(site, address, [("member", "[{\"id\":\"$SARA\",\"given\":\"Sara\",\"family\":\"Lind\",\"name\":\"Sara Lind\",\"title\":null,\"email\":\"sara@aspvik.example\",\"zone\":null}]"), ("setting", all)], kinds: settings_kinds(may), begins: web.Begins { wide: if narrow { 390 } else { 1_440 } })
 }
@@ -140,4 +140,42 @@ test "whoever looks for Kleer comes to its number, on the page of the bookkeepin
     let all: Vec<str> = []
     for group in part.settings() { for one in group.all { for it in one.finds { if it.words.key == bookkeeping.words.key { all.push(it.to_from(one)) } } } }
     assert std.text.join(all, " ") == "/bookkeeping?at=kleer"
+}
+
+test "a website gets a key to sign its forms with, which is shown once" {
+    let p = in_settings("/settings/connections?at=forms", "\"see\",\"make\",\"change\",\"trash\"")
+    assert in_order(p, ["Website forms", "website", "New key for a website"]) && !p.shows("Copy it now")
+    p.types("What the website is called", "Our Shop")
+    p.press("Make it")
+    let sent = std.text.join(p.sent, "")
+    assert sent.contains("\"name\":\"form.key.our-shop\"") && sent.contains("\"secret\":\"xxxx")
+    assert p.shows("The website sends our-shop as its key, and signs with this.")
+    p.happens(web.Happened { what: "go", text: "/settings/you" })
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/settings/connections" })
+    assert !p.shows("Copy it now")
+}
+
+test "a key that was refused is not shown, though a colleague made one with that name at the same moment" {
+    let p = in_settings("/settings/connections?at=forms", "\"see\",\"make\",\"change\",\"trash\"")
+    p.types("What the website is called", "shop")
+    p.press("Make it")
+    p.refuses("Another record already has that permanent name.")
+    p.settles()
+    p.becomes("setting", "[${setting_row(9, "form.key.shop", "text", "null", "true")}]")
+    assert p.shows("Signs its forms") && !p.shows("Copy it now")
+}
+
+test "whoever likes a page of its own better has names in lists lead there" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, str>("settings"), web.page<Any, ListAt, ListSaid>("people")] }
+    let p = web.trial(site, "/settings/look", [("person", "[{\"id\":\"$SARA\",\"name\":\"Kim Lind\"}]")], kinds: "[${staff_kind("person", "People", "name", [field("name", "Name", "text")])}]")
+    p.press("On a page of their own")
+    assert last_of(p).contains("{\"do\":\"profile.change\",\"with\":{\"opens\":\"page\"}}")
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/people" })
+    p.settles()
+    assert p.has_attr("href", "/people/$SARA?full=yes")
+    // The keyboard opens it beside the list all the same.
+    p.hits("Enter", SARA)
+    assert p.address() == "/people/$SARA"
 }

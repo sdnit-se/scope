@@ -94,6 +94,8 @@ pub struct Begins {
     pub first: str = "", pub high: f64 = 900.0,
     /// Somebody writes the screens here.
     pub builds: bool = false, pub programs: Vec<str> = [],
+    /// Where Scope stands, such as `https://scope.example.com`.
+    pub home: str = "",
     /// The state of the program before, when there was one, and what had the keyboard there.
     pub was: Option<Saved> = .None, pub returns: u64 = 0,
     /// What the event was about that it fell on, which is to be told again.
@@ -138,6 +140,8 @@ pub struct App {
     kinds_of: u64 = 0, likes_of: u64 = 0,
     ask_at: i64 = 0,
     out: Vec<Errand> = [],
+    /// What waits for the browser to throw its dice.
+    chances: Vec<Act> = [],
 }
 
 pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = []) -> str {
@@ -146,9 +150,11 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.wide = b.wide
     a.v.high = b.high
     a.v.builds = b.builds
+    a.v.home = b.home.clone()
     a.v.programs = b.programs.clone()
     a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words), likes: (try std.json.decode<Likes>(b.kept.lookup("likes") ?? "{}")).ok() ?? Likes {} }
     a.v.fits()
+    a.d.likes = a.v.tongue.likes.clone()
     a.d.dice = b.dice
     if b.was.is_none() { a.checking = b.checking.clone() }
     for name in b.kept.keys() { a.v.slots.insert(mixed(7, name), Slot.read(name, b.kept.lookup(name) ?? "")) }
@@ -278,9 +284,11 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "seen" => { a.d.hidden = false; a.d.again = a.d.now },
         "has" => { if !a.v.has(w.text) { a.v.programs.push(w.text.clone()) } },
         "newer" => a.d.newer = true,
+        "chance" => { if !a.chances.is_empty() { let act = a.chances[0].with(w.text); let _ = a.chances.try_remove(0); a.steps(site, act) } },
         "kept" => a.kept_elsewhere(w.key, w.text),
         "wide" => {
             a.v.wide = std.num.parse_u64(w.text) ?? a.v.wide
+            if w.high > 0.0 { a.v.high = w.high }
             a.v.fits()
         },
         "words" => {
@@ -384,6 +392,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Leave(to) => a.out.push(.Leave { to: to.clone() }),
             .Copy(text) => a.out.push(.Copy { text: text.clone(), is_place: false }),
             .CopyPlace(to) => a.out.push(.Copy { text: to.clone(), is_place: true }),
+            .Chance(steps) => { a.chances.push(Act { steps: steps.clone() }); a.out.push(.Chance) },
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
             .TakeBack(call) => a.d.takes_back(call),
@@ -519,7 +528,7 @@ priv fn App.check_receipts(mut a: App, me: scope.Id) {
 
 /// What everything rests on: which kinds and fields there are, and who sits here.
 priv fn App.knows(mut a: App) {
-    let (kinds, me, sends) = (step("kinds", scope.Nothing {}), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}))
+    let (kinds, me, sends) = (step("kinds", scope.WhichKinds { merge: true }), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}))
     uses(mut a.d.known, kinds, a.d.turn)
     uses(mut a.d.known, me, a.d.turn)
     uses(mut a.d.known, sends, a.d.turn)
@@ -529,7 +538,7 @@ priv fn App.knows(mut a: App) {
     if now == a.kinds_of { a.likes(); return }
     a.kinds_of = now
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
-    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
+    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
     a.likes()
     a.d.mail_open = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1 is .Some(it) && it.sends
     a.v.mail_open = a.d.mail_open
@@ -552,6 +561,7 @@ priv fn App.likes(mut a: App) {
     let likes = Likes { dates: liked_in(all.rows[0], "dates"), times: liked_in(all.rows[0], "times"), numbers: liked_in(all.rows[0], "numbers"), week: liked_in(all.rows[0], "week"), size: liked_in(all.rows[0], "size"), opens: liked_in(all.rows[0], "opens") }
     if likes == a.v.tongue.likes { return }
     a.v.tongue.likes = likes.clone()
+    a.d.likes = likes.clone()
     a.v.fits()
     a.out.push(.Keep { name: "likes", value: std.json.encode(likes), checking: "" })
 }
@@ -560,6 +570,7 @@ priv fn App.lends(mut a: App) {
     std.mem.swap(mut a.d.known, mut a.v.answers)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     std.mem.swap(mut a.d.wrong, mut a.v.wrong)
+    std.mem.swap(mut a.d.pending, mut a.v.pending)
     std.mem.swap(mut a.d.making, mut a.v.making)
     std.mem.swap(mut a.d.files, mut a.v.files)
     a.v.hears_turn = a.d.turn
@@ -596,7 +607,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
             a.d.tell(words.key, false, "", words.holds, "", now.to)
         }
     }
-    asks(a.state, a.at, mut a.d)
+    if !a.v.waits() { asks(a.state, a.at, mut a.d) }
     // Where an answer leads, as to a copy that is there now, somebody is taken at once and not at their next press.
     if !a.d.steps.is_empty() {
         std.mem.swap(mut a.d.kinds, mut a.v.kinds)
@@ -611,7 +622,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     if site.over is .Some(over) {
         let (open, wants) = (over.open, over.asks)
         if a.over == 0 { a.over = open("{}") }
-        wants(a.over, lies, mut a.d)
+        if !a.v.waits() { wants(a.over, lies, mut a.d) }
     }
     a.lends()
     let last = std.mem.take(mut a.v.question)
