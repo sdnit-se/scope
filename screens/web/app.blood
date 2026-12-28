@@ -94,6 +94,8 @@ pub struct Begins {
     pub first: str = "", pub high: f64 = 900.0,
     /// Somebody writes the screens here.
     pub builds: bool = false, pub programs: Vec<str> = [],
+    /// Where Scope stands, such as `https://scope.example.com`.
+    pub home: str = "",
     /// The state of the program before, when there was one, and what had the keyboard there.
     pub was: Option<Saved> = .None, pub returns: u64 = 0,
     /// What the event was about that it fell on, which is to be told again.
@@ -138,6 +140,8 @@ pub struct App {
     kinds_of: u64 = 0,
     ask_at: i64 = 0,
     out: Vec<Errand> = [],
+    /// What waits for the browser to throw its dice.
+    chances: Vec<Act> = [],
 }
 
 pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = []) -> str {
@@ -146,6 +150,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.wide = b.wide
     a.v.high = b.high
     a.v.builds = b.builds
+    a.v.home = b.home.clone()
     a.v.programs = b.programs.clone()
     a.v.fits()
     a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
@@ -278,6 +283,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "seen" => { a.d.hidden = false; a.d.again = a.d.now },
         "has" => { if !a.v.has(w.text) { a.v.programs.push(w.text.clone()) } },
         "newer" => a.d.newer = true,
+        "chance" => { if !a.chances.is_empty() { let act = a.chances[0].with(w.text); let _ = a.chances.try_remove(0); a.steps(site, act) } },
         "kept" => a.kept_elsewhere(w.key, w.text),
         "wide" => {
             a.v.wide = std.num.parse_u64(w.text) ?? a.v.wide
@@ -379,6 +385,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             },
             .Leave(to) => a.out.push(.Leave { to: to.clone() }),
             .Copy(text) => a.out.push(.Copy { text: text.clone() }),
+            .Chance(steps) => { a.chances.push(Act { steps: steps.clone() }); a.out.push(.Chance) },
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
             .TakeBack(call) => a.d.takes_back(call),
@@ -513,7 +520,7 @@ priv fn App.check_receipts(mut a: App, me: scope.Id) {
 
 /// What everything rests on: which kinds and fields there are, and who sits here.
 priv fn App.knows(mut a: App) {
-    let (kinds, me, sends) = (step("kinds", scope.Nothing {}), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}))
+    let (kinds, me, sends) = (step("kinds", scope.WhichKinds { merge: true }), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}))
     uses(mut a.d.known, kinds, a.d.turn)
     uses(mut a.d.known, me, a.d.turn)
     uses(mut a.d.known, sends, a.d.turn)
