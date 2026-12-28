@@ -94,6 +94,8 @@ impl web.Page<BooksAt, BooksSaid> for Bookkeeping {
         part.settings_page(mut v, "/bookkeeping", t"Bookkeeping") { v =>
             v.el("p", part.PROSE, []) { v => v.say(t"Every night at half past four the bookkeeping in Kleer is read, and what each customer has been invoiced is brought here. Nothing is ever written in Kleer.") }
             if v.kind("night").is_none() { if !v.kinds.is_empty() { part.empty(mut v, t"This is closed to you.") }; return }
+            // What a night brings stands over the rest, so the rest waits for it and does not have to move.
+            if s.night.len() == 0 && s.night.state() is .Waits { part.stands(mut v, .Waits, 0, t"Fetching ..."); return }
             last_night(mut v, s)
             if s.night.len() > 0 {
                 let night = s.night.row(0).to_owned()
@@ -139,7 +141,7 @@ fn last_night(mut v: web.View, s: Bookkeeping) {
             part.sign(mut v, if late { .Warning } else { .Invoice })
             v.el("span", part.STRONG, []) { v => if when is .Some(at) { let (day, clock) = v.tongue.clock(at); v.say(t"Last read: $day $clock") } else { v.say(t"Kleer has not been read yet") } }
             v.leaf("span", part.GAP, [])
-            part.button(mut v, t"See what it would change", web.say(BooksSaid.Read { trial: true }), sign: .Find)
+            part.button(mut v, t"See what it would change", web.say(BooksSaid.Read { trial: true }), sign: .Seen)
             part.button(mut v, t"Read it now", web.say(BooksSaid.Read { trial: false }), kind: .Main)
         }
         if late { v.el("p", web.PLAIN, []) { v => v.say(t"It should have been read since then. Why it was not stands in Today of whoever takes care of Scope.") } }
@@ -233,7 +235,7 @@ fn names_there(mut v: web.View, s: Bookkeeping, unknown: Vec<str>) {
     }
     let areas = if part.field_of(v, "company", "buys") is .Some(f) { f.choices ?? [] } else { [] }
     let tags = v.own("tags", false)
-    v.el("div", web.PLAIN, [.Key("tags opens")]) { v => part.button(mut v, t"Tags and names in Kleer", tags.set(!tags.now), kind: .Bare, sign: if tags.now { .Up } else { .Down }, opens: .Some(tags.now)) }
+    v.el("div", web.PLAIN, [.Key("tags opens")]) { v => part.unfold(mut v, t"Tags and names in Kleer", t"Tags and names in Kleer", tags) }
     if !tags.now { return }
     section(mut v, "tags", t"Tags that stand for a business area", .None) { v =>
         for name in meant.areas.keys() { part.setting(mut v, "tag $name", t"$name", .None, false) { v => v.el("div", NIGHT_LINE, []) { v =>
@@ -245,7 +247,7 @@ fn names_there(mut v: web.View, s: Bookkeeping, unknown: Vec<str>) {
             part.actions(mut v, "tag $name", [part.Item { words: t"${part.said(v.tongue, f, is)}", act: web.nothing(), body: .Value { field: f, now: is, writes: writes.with_value(put, put) } }])
             let without = Meant { ..meant.clone() }
             let _ = without.areas.remove(name)
-            part.button(mut v, t"Take $name away", writes.with_value(std.json.encode(without), std.json.encode(without)), kind: .Bare, sign: .Close, alone: true)
+            part.button(mut v, t"Remove $name", writes.with_value(std.json.encode(without), std.json.encode(without)), kind: .Bare, sign: .Close, alone: true)
         } } }
         // The area first, so that no tag stands for one that nobody has chosen.
         let area = v.own("new tag", "")
@@ -279,7 +281,7 @@ fn told_there(mut v: web.View, key: str, words: web.Words, why: web.Words, is: s
         part.actions(mut v, "meant $key", [part.Item { words: if is.is_empty() { t"Add" } else { t"$is" }, act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain(key, words.key, holds) }, now: if is.is_empty() { "null" } else { now.clone() }, writes: writes.with_value(put, put) } }])
         // Emptied it is nothing at all, which a night understands.
         let none = put.replace(std.json.encode(web.TYPED), if holds is .Text { "\"\"" } else { "[]" })
-        if !is.is_empty() { part.button(mut v, t"Take $is away", writes.with_value(none, none), kind: .Bare, sign: .Close, alone: true) }
+        if !is.is_empty() { part.button(mut v, t"Remove $is", writes.with_value(none, none), kind: .Bare, sign: .Close, alone: true) }
     } }
 }
 
@@ -305,7 +307,7 @@ fn held_back(mut v: web.View, s: Bookkeeping, night: Night) {
                 }
                 if open.now {
                     for i in 0..these.len() { if more.now || i < HELD_FIRST { held_row(mut v, called, these[i]) } }
-                    if these.len() > HELD_FIRST { let rest = these.len() - HELD_FIRST; part.button(mut v, if more.now { t"Less" } else { t"$rest more" }, more.set(!more.now), kind: .Bare, sign: if more.now { .Up } else { .Down }) }
+                    if these.len() > HELD_FIRST { let rest = these.len() - HELD_FIRST; part.unfold(mut v, t"$rest more", t"Less", more) }
                 }
             }
         }
@@ -400,5 +402,5 @@ fn each_night(mut v: web.View, s: Bookkeeping) {
             if one.trial == .Some(true) { v.el("span", part.QUIET, []) { v => v.say(t"Only to see") } } else { v.el("span", web.PLAIN, []) { v => v.say(t"$changed [record|records] changed") } }
         }
     } } }
-    if n > 5 { v.el("div", web.PLAIN, []) { v => part.button(mut v, if all.now { t"Less" } else { t"All of them" }, all.set(!all.now), kind: .Bare, sign: if all.now { .Up } else { .Down }) } }
+    if n > 5 { part.unfold(mut v, t"All of them", t"Less", all) }
 }

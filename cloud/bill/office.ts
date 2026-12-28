@@ -23,9 +23,10 @@ const rounds = async () => {
     const names = async (more = "") => (await own.sql(`SELECT does FROM job WHERE every IS NOT NULL ${more}`))[0]!.map((one) => `job ${one.does}`), all = await names(), old = "AND due < '2026-01-02'"
     await own.sql("UPDATE job SET due = '2026-01-01T00:00:00.000000Z' WHERE every IS NOT NULL"); await own.bill(); await wakes("Natt")
     for (let n = 0; n < 600 && (await names(old)).length; n++) await Bun.sleep(100)
-    const late = await names(old), { bill: { change: _, ...ran } } = await own.bill(), missed = all.filter((one) => late.includes(one) || !ran[one])
+    const late = await names(old), { bill: { change: _, ...ran }, requests } = await own.bill(), missed = all.filter((one) => late.includes(one) || !ran[one])
     if (!all.length || missed.length) { console.log(`NOT EVERY ROUND OF A NIGHT RAN: ${missed.join(", ") || "there is none"}`); process.exitCode = 1 }
-    return Object.fromEntries(Object.entries(ran).map(([what, one]) => [all.includes(what) ? what : `the rounds of a night (${what})`, one]))
+    // One of them is what woke it.
+    return { requests: requests - 1, bill: Object.fromEntries(Object.entries(ran).map(([what, one]) => [all.includes(what) ? what : `the rounds of a night (${what})`, one])) }
   } finally { await own.ends() }
 }
 try {
@@ -81,7 +82,8 @@ try {
   day.bill["the copy of a night"] = night; day.back = back; day.files.a += files.a; day.files.b += files.b; day.requests += requests
   console.log(`The copy of a night: ${made.ended ? `${(made.bytes / 1e6).toFixed(1)} MB in ${made.pages} pages` : "never ended"}, and ${made.tried ? "it could be put back" : `IT COULD NOT BE PUT BACK: ${made.trouble}`}.`)
   if (!made.tried) process.exitCode = 1
-  Object.assign(day.bill, await ran)
+  const nightly = await ran
+  Object.assign(day.bill, nightly.bill); day.requests += nightly.requests
   await Bun.write(out, JSON.stringify(day))
   await Bun.write(out.replace(".json", "-begun.json"), JSON.stringify(begun))
   console.log(`${asked} questions of the day asked.${left.length ? ` Not there yet: ${left.join(", ")}.` : ""}`)
