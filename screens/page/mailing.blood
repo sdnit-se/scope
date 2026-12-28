@@ -76,7 +76,7 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
         let below = v.wide < 900
         let (writes, may_write) = ("/designer/${r.id}", v.kind("draft") is .Some(k) && k.may.contains("change"))
         let is_empty = web.Record { id: "", raw: r.field("content") }.field("sections") == "[]"
-        if is_empty { short.insert(0, t"Nothing is written in it yet.") }
+        if is_empty { let rest = std.mem.take(mut short); short.push(t"Nothing is written in it yet."); short.append_move(rest) }
         v.el("header", HEAD_OF_IT, []) { v =>
             part.button(mut v, t"Mailings", web.go(shuts), kind: .Bare, sign: .Left, alone: true)
             if !below { part.title(mut v, "draft", "name", r) }
@@ -121,10 +121,10 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
             v.el("div", MAIL_PAPER, []) { v =>
                 let subject = if s.letter.now is .Some(it) { it.subject.clone() } else { "" }
                 mail_line(mut v, t"Subject") { v =>
-                    let words = if subject.is_empty() { t"No subject yet" } else { t"$subject" }
-                    if !may_write { v.el("span", part.STRONG, []) { v => v.say(words) } } else {
+                    if subject.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"No subject yet") } } else { v.el("span", part.STRONG, []) { v => v.text(subject) } }
+                    if may_write {
                         // It is read as somebody gets it, and changed as it is written, with its fields.
-                        part.actions(mut v, "subject", [part.Item { words, act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("subject", "Subject", .Text) }, now: web.Record { id: "", raw: r.field("content") }.field("subject"), writes: web.say(MailingsSaid.Subject { draft: id, text: web.TYPED }) } }])
+                        part.actions(mut v, "subject", [part.Item { words: t"Change the subject", act: web.nothing(), sign: .Words, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("subject", "Subject", .Text) }, now: web.Record { id: "", raw: r.field("content") }.field("subject"), writes: web.say(MailingsSaid.Subject { draft: id, text: web.TYPED }) } }], true)
                         v.leaf("div", part.GAP, [])
                         if !is_empty { part.button(mut v, t"Write", web.go(writes), sign: .Note) }
                     }

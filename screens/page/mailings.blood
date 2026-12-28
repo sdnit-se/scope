@@ -449,8 +449,8 @@ fn stands_in_it(mut v: web.View, s: Mailings, i: u64, key: str) {
             if state == "scheduled" { v.text("${without_weekday(v.tongue.day(day))} $clock") } else if draft && !who.is_empty() { v.say(t"$who, $when") } else if state == "stopped" { v.say(if stopped(r) is .Leaving(_) { t"Stopping" } else { t"Stopped, $when" }) } else { v.say(t"$when") }
         } } },
         _ if draft || state is "scheduled" | "never" => { if key == "gone" && state == "scheduled" { v.el("span", QUIET_IN, []) { v => v.say(t"${number_in(r, "people")}") } } },
-        "clicked" => { let of = number_in(r, "measured"); if of > 0 { v.say(t"${number_in(r, "clicked")} of $of") } },
         _ if is_uncounted(r) || reached_nobody(r) => (),
+        "clicked" => { let of = number_in(r, "measured"); if of > 0 { v.say(t"${number_in(r, "clicked")} of $of") } },
         // Those that nobody knows of are missed here, or somebody would think that all of them had it.
         "gone" if state == "unsure" || number_in(r, "unsure") > 0 => v.say(t"${number_in(r, "gone")} of ${number_in(r, "people")}"),
         _ => v.say(t"${number_in(r, key)}"),
@@ -536,6 +536,8 @@ fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
             },
             "never" => { v.el("p", part.STRONG, []) { v => v.say(t"It was never sent") } },
             "unsure" => { v.el("p", part.STRONG, []) { v => v.say(t"$gone of $people got it") } },
+            // What a later server calls something else is not said to have been sent.
+            _ if state != "sent" => { v.el("p", part.STRONG, []) { v => v.say(t"How it stands is not known here") } },
             _ => { v.el("p", part.STRONG, []) { v => v.say(if is_uncounted(r) { t"Sent, and nobody has kept how many got it" } else if reached_nobody(r) { t"It reached nobody" } else { t"Sent to $gone on $to" }) } },
         }
         let unsure = number_in(r, "unsure")
