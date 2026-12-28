@@ -10,8 +10,6 @@ pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body:
 
 pub struct Item {
     pub words: web.Words, pub act: web.Act,
-    /// What one has to do first, below the menu.
-    pub foot: Option<web.Words> = .None,
     pub sign: Sign = .None, pub sign_last: bool = false, pub key: str = "", pub bad: bool = false, pub on: bool = false,
     /// Whom or what it leads to, which is drawn before it, and something small at its end.
     pub to: Option<web.Link> = .None, pub more: str = "",
@@ -178,7 +176,6 @@ fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot:
     if v.open == what { popup(mut v, label, "menu", web.shuts()) { v =>
         items_of(mut v, [Item { act: one.does(what), ..one.clone() } for one in items], web.shuts(), list)
         if foot is .Some(words) { v.el("p", MENU_FOOT, []) { v => v.say(words) } }
-        for item in items { if item.foot is .Some(words) { v.el("p", MENU_FOOT, []) { v => v.say(words) } } }
     } }
     for one in items { bodied(mut v, what, one) }
 }
@@ -229,30 +226,68 @@ const FINDER: web.Look = web.look("finder", [.Stack(.S2), .Wide(.Beside), .Pad(.
 const FOUND: web.Look = web.look("found", [.Stack(.None), .Scrolls, .LowAtMost(.Waits)])
 /// What can be picked under a field that one looks for it with. The keyboard stays in the field, and the arrows go through what is there.
 pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, shuts: web.Act, why: str = "") {
-    // While the answer to what is typed is on its way, what stands there answers something else, and Enter would take the first of that.
-    let is_old = waits_ && !typed.now.trim().is_empty()
     popup(mut v, label, "dialog", shuts) { v => v.el("div", FINDER, [.Key("finds ${label.key}")]) { v =>
         sorry(mut v, why)
-        let n = found.len()
-        let at = v.own("at", 0u64)
-        let now = if at.now < n { at.now } else { 0 }
-        v.el("label", FIELD, []) { v =>
-            sign(mut v, .Find)
-            v.leaf("input", INNER, [
-                .Role("combobox"), .Label(label.clone()), .Hint(t"Search"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(at.set(0))), .Aria("expanded", "true"), .Aria("controls", "found"), if n > 0 { .Aria("activedescendant", "found-$now") } else { .None },
-                if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 && !is_old { .Keys("Enter", found[now].act.clone()) } else { .None },
-                // By finger the keyboard would cover what can be picked, so it waits until it is asked for.
-                if !v.open_text.is_empty() { .Last } else if v.touch { .None } else { .First }, .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
-            ])
-            if waits_ { waits(mut v) }
+        let now = find_among(mut v, label, typed, found, waits_)
+        v.el("div", FOUND, [.Attr("id", "found"), .Role("listbox"), .Label(label.clone())]) { v =>
+            for i in 0..found.len() { option_at(mut v, found[i], i, i == now, i == now) }
         }
-        v.el("div", FOUND, [.Attr("id", "found"), .Role("listbox"), .Label(label.clone())]) { v => for i in 0..n {
-            if found[i].apart { v.el("div", APART, [.Key("before $i"), .Aria("hidden", "true")]) { v => v.leaf("div", APART_LINE, []) } }
-            v.el("div", ITEM, [.Role("option"), .Key("$i"), .Attr("id", "found-$i"), .Aria("selected", "${i == now}"), .IsIf("on", i == now), .Press(found[i].act.clone())]) { v => inside(mut v, found[i]) }
-        } }
-        if n == 0 && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing found") } }
+        if found.is_empty() && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing found") } }
         button(mut v, t"Cancel", shuts, kind: .Bare)
     } }
+}
+
+fn find_among(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, together: bool = false) -> u64 {
+    // While the answer to what is typed is on its way, what stands there answers something else, and Enter would take the first of that.
+    let is_old = waits_ && !typed.now.trim().is_empty()
+    let n = found.len()
+    let at = v.own("at", 0u64)
+    let now = if at.now < n { at.now } else { 0 }
+    v.el("label", FIELD, []) { v =>
+        sign(mut v, .Find)
+        v.leaf("input", INNER, [
+            .Role("combobox"), .Label(label.clone()), .Hint(if together { label.clone() } else { t"Search" }), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(at.set(0))), .Aria("expanded", "true"), .Aria("controls", "found"), if n > 0 { .Aria("activedescendant", "found-$now") } else { .None },
+            if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 && !is_old { .Keys("Enter", found[now].act.clone()) } else { .None },
+            // By finger the keyboard would cover what can be picked, so it waits until it is asked for.
+            if together { .First } else if !v.open_text.is_empty() { .Last } else if v.touch { .None } else { .First }, .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
+        ])
+        if waits_ { waits(mut v) }
+    }
+    now
+}
+fn option_at(mut v: web.View, item: Item, i: u64, active: bool, selected: bool) {
+    if item.apart { v.el("div", APART, [.Key("before $i"), .Aria("hidden", "true")]) { v => v.leaf("div", APART_LINE, []) } }
+    v.el("div", ITEM, [.Role("option"), .Key("$i"), .Attr("id", "found-$i"), .Aria("selected", "$selected"), .IsIf("on", active), .Press(item.act.clone())]) { v => inside(mut v, item) }
+}
+
+const FIELD_CHOICES: web.Look = web.look("field-choices", [.Stack(.S4), .Wide(.Dialog), .AtMost(.Whole), .Pad(.S4, .S4)])
+const CHOICES_BESIDE: web.Look = web.look("choices-beside", [.Row(.S4), .Across(.Start)])
+const ONE_CHOICE: web.Look = web.look("one-choice", [.Stack(.S2), .Grow])
+pub fn side_by_side(mut v: web.View, choices: Vec<Item>) {
+    v.el("div", FIELD_CHOICES, []) { v =>
+        let typed = v.own("finds", "")
+        let words = sorts_as(typed.now.trim())
+        let found: Vec<Item> = []
+        let ranges: Vec<(u64, u64)> = []
+        for one in choices {
+            let from = found.len()
+            for it in one.lines { if sorts_as(v.tongue.says(it.words)).contains(words) {
+                let act = if it.marks == .Any { it.act.clone() } else { web.shuts().and(it.act.clone()) }
+                found.push(Item { act, apart: it.apart && found.len() > from, ..it.clone() })
+            } }
+            ranges.push((from, found.len()))
+        }
+        let now = find_among(mut v, t"Find a field", typed, found, false, true)
+        v.el("div", CHOICES_BESIDE, [.Attr("id", "found"), .Role("listbox"), .Label(t"Find a field"), .Aria("multiselectable", "true")]) { v => for i in 0..choices.len() {
+            let (from, to) = ranges[i]
+            let label = choices[i].words.clone()
+            v.el("div", ONE_CHOICE, [.Key(label.key.clone()), .Role("presentation")]) { v =>
+                v.el("span", STRONG, [.Aria("hidden", "true")]) { v => v.say(label) }
+                v.el("div", FOUND, [.Role("group"), .Label(label.clone()), if from < to { .Attr("tabindex", "0") } else { .None }]) { v => for j in from..to { option_at(mut v, found[j], j, j == now, found[j].on) } }
+            }
+        } }
+        if found.is_empty() { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing found") } }
+    }
 }
 fn item_goes(at: web.Own<u64>, to: u64) -> web.Act { at.set(to).and(web.focus("item $to")) }
 

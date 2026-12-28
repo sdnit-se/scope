@@ -69,7 +69,7 @@ fn Writes.is_gone(s: Writes, mut v: web.View) -> bool {
     v.answer<scope.designer.OpenMail, scope.designer.Opened>("draft.open", ask) is .Sorry(_)
 }
 fn Writes.stands_with(s: Writes, locked: bool) -> web.Words {
-    if locked { t"Locked" } else if !s.sorry.is_empty() || s.moved { t"Not saved" } else if s.late { t"Waiting for the line" } else if s.dirty { t"Saving ..." } else if s.here { t"Saved" } else { t"Fetching ..." }
+    if locked { t"Locked" } else if !s.sorry.is_empty() || s.moved { t"Not saved" } else if s.late { t"Offline" } else if s.dirty { t"Saving ..." } else if s.here { t"Saved" } else { t"Fetching ..." }
 }
 fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool, waits: bool) {
     v.el("header", part.TOP, [if waits { .Attr("style", "display:none") } else { .None }]) { v =>
@@ -98,10 +98,10 @@ fn way_to_see(mut v: web.View, words: web.Words, sign: part.Sign, on: bool, to: 
 /// As text alone, only to look at, and as whom.
 fn Writes.seen_as(s: Writes, at: LetterAt) -> Vec<part.Item> {
     let out: Vec<part.Item> = []
-    for (is, words) in [("", t"Write in it"), ("yes", t"Only look at it"), ("words", t"In plain words, without pictures")] { out.push(part.Item { words: words.clone(), act: web.go(web.to("designer", LetterAt { preview: is.clone(), ..at.clone() })), marks: .One, on: at.preview == is, apart: is.is_empty() }) }
+    for (is, words) in [("", t"Edit"), ("yes", t"Preview"), ("words", t"Plain text")] { out.push(part.Item { words: words.clone(), act: web.go(web.to("designer", LetterAt { preview: is.clone(), ..at.clone() })), marks: .One, on: at.preview == is, apart: is.is_empty() }) }
     if s.what == "draft" {
-        out.push(part.Item { words: t"As Anna gets it, who has a name", act: web.go(web.to("designer", LetterAt { by: "", ..at.clone() })), marks: .One, on: at.by.is_empty(), apart: true })
-        out.push(part.Item { words: t"As somebody without a name gets it", act: web.go(web.to("designer", LetterAt { by: "nobody", ..at.clone() })), marks: .One, on: !at.by.is_empty() })
+        out.push(part.Item { words: t"As Anna", act: web.go(web.to("designer", LetterAt { by: "", ..at.clone() })), marks: .One, on: at.by.is_empty(), apart: true })
+        out.push(part.Item { words: t"As somebody without a name", act: web.go(web.to("designer", LetterAt { by: "nobody", ..at.clone() })), marks: .One, on: !at.by.is_empty() })
     }
     out
 }
@@ -113,31 +113,31 @@ fn Writes.more(s: Writes, at: LetterAt, v: web.View, locked: bool) -> Vec<part.I
     }
     if !locked { out.push(part.Item { words: t"Do it again", act: presses(.Redo), sign: .Redo, key: "Ctrl Shift Z" }) }
     if v.narrow { out.append_move(s.seen_as(at)) }
-    if s.what == "design" { out.push(part.Item { words: t"How it was before", act: presses(.On, "history"), sign: .Time, apart: true }) }
+    if s.what == "design" { out.push(part.Item { words: t"Earlier versions", act: presses(.On, "history"), sign: .Time, apart: true }) }
     out.push(part.Item { words: t"Make a copy", act: presses(.Copy), sign: .Copy, apart: true })
     out
 }
 
 /// What somebody has to know or decide, with what they can do about it.
 fn Writes.told(s: Writes, mut v: web.View, locked: bool) {
-    if s.copy.is_some() { v.el("div", TOLD_BAR, [.Role("status"), .Key("copying")]) { v => v.el("span", TOLD_WORDS, []) { v => v.say(t"A copy is being made.") } } }
+    if s.copy.is_some() { v.el("div", TOLD_BAR, [.Role("status"), .Key("copying")]) { v => v.el("span", TOLD_WORDS, []) { v => v.say(t"Copying ...") } } }
     else if s.moved {
-        tells(mut v, t"Somebody has saved this since you opened it. What you wrote is still here, and is not saved.") { v =>
+        tells(mut v, t"Somebody else saved this. Your changes aren't saved.") { v =>
             part.button(mut v, t"Show theirs", presses(.Theirs))
-            part.button(mut v, t"Keep mine as a copy", presses(.Copy))
+            part.button(mut v, t"Save mine as a copy", presses(.Copy))
             part.button(mut v, t"Save mine", presses(.Mine), kind: .Main)
         }
-    } else if !s.sorry.is_empty() { tells(mut v, t"This was not saved: ${v.tongue.word(s.sorry)}") { v => part.button(mut v, t"Undo", presses(.Undo)) } }
-    if !s.no_copy.is_empty() { tells(mut v, t"There is no copy: ${v.tongue.word(s.no_copy)}") { v => part.button(mut v, t"Try again", presses(.Copy)) } }
+    } else if !s.sorry.is_empty() { tells(mut v, t"Couldn't save: ${v.tongue.word(s.sorry)}") { v => part.button(mut v, t"Undo", presses(.Undo)) } }
+    if !s.no_copy.is_empty() { tells(mut v, t"Couldn't copy: ${v.tongue.word(s.no_copy)}") { v => part.button(mut v, t"Try again", presses(.Copy)) } }
     if !s.left.is_empty() {
         let was = s.left[s.left.len() - 1].clone()
-        tells(mut v, t"Something that was written here in ${was.name} never reached Scope, and somebody has saved the letter since.") { v =>
-            part.button(mut v, t"Throw it away", presses(.Drop))
-            part.button(mut v, t"Use it", presses(.Use), kind: .Main)
+        tells(mut v, t"Unsaved changes in ${was.name}. The letter has changed since.") { v =>
+            part.button(mut v, t"Discard", presses(.Drop))
+            part.button(mut v, t"Use them", presses(.Use), kind: .Main)
         }
     }
-    if s.trashed { tells(mut v, t"This lies in the trash.") { v => part.button(mut v, t"Take it back", presses(.Untrash), kind: .Main) } }
-    else if s.is_locked() { tells(mut v, t"This letter waits to go or has gone, so its words stay as they are.") { v => part.button(mut v, t"Make a copy", presses(.Copy), kind: .Main) } }
+    if s.trashed { tells(mut v, t"In the trash") { v => part.button(mut v, t"Restore", presses(.Untrash), kind: .Main) } }
+    else if s.is_locked() { tells(mut v, t"Already sent or planned.") { v => part.button(mut v, t"Make a copy", presses(.Copy), kind: .Main) } }
 }
 @inline
 fn tells(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
@@ -160,16 +160,16 @@ fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, on: 
     }
     let wide: u64 = if on_phone(at, v) { 375 } else { std.num.max(letter.page_of(l).width, 600) + 40 }
     v.el("div", STAGE, [.Key("stage"), .Name("stage"), if on.is_empty() || locked { .None } else { .Keys("Delete Backspace", presses(.Remove, on)) }]) { v =>
-        if s.what == "draft" && !(v.narrow && !on.is_empty()) { v.el("div", web.PLAIN, [.Key("inbox")]) { v => for (name, words, hint, value) in [("subject", t"Subject", t"What they see first", l.subject.clone()), ("preheader", t"Preview", t"The line after it in the inbox", l.preheader.clone())] {
+        if s.what == "draft" && !(v.narrow && !on.is_empty()) { v.el("div", web.PLAIN, [.Key("inbox")]) { v => for (name, words, value) in [("subject", t"Subject", l.subject.clone()), ("preheader", t"Preview text", l.preheader.clone())] {
             v.el("label", INBOX, [.Key(name.clone())]) { v =>
                 v.el("span", INBOX_WORD, []) { v => v.say(words) }
-                v.leaf("input", INBOX_IN, [.Name(name.clone()), .Label(words.clone()), .Hint(hint.clone()), .IsIf("strong", name == "subject"), .Value(value.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(sets(said, "", name, .Text))])
+                v.leaf("input", INBOX_IN, [.Name(name.clone()), .Label(words.clone()), .IsIf("strong", name == "subject"), .Value(value.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(sets(said, "", name, .Text))])
             }
         } } }
         if at.preview == "words" { v.el("pre", PLAIN_WORDS, []) { v => v.text(plain) }; return }
-        if !v.has("letter") && !s.done.is_empty() { v.el("p", part.QUIET, [.Role("status")]) { v => v.say(t"What you change shows in the letter once it is saved.") } }
+        if !v.has("letter") && !s.done.is_empty() { v.el("p", part.QUIET, [.Role("status")]) { v => v.say(t"Changes show after saving.") } }
         v.el("div", SHELL, [.Key("shell")]) { v => v.el("div", LETTER_PAPER, []) { v =>
-            page_of_it(mut v, if looks && !page.is_empty() && at.dark.is_empty() { "" } else { ask }, wide, t"The letter as it looks", page)
+            page_of_it(mut v, if looks && !page.is_empty() && at.dark.is_empty() { "" } else { ask }, wide, t"Preview", page)
             if at.preview.is_empty() && !locked { { let phone = on_phone(at, v); s.over(mut v, l, on, phone) } } else { v.leaf("div", OVER, []) }
         } }
     }
