@@ -189,6 +189,8 @@ pub struct View {
     pub wide: u64 = 1_440,
     /// Somebody writes the screens here, and is shown what they are made of.
     pub builds: bool = false,
+    /// Where Scope stands, as a program outside is told it.
+    pub home: str = "",
     /// Small programs that the browser has beside this one, such as `letter`, which draws a letter to many.
     pub programs: Vec<str> = [],
     /// The looks that the browser has, and those that it has to get.
@@ -218,6 +220,8 @@ pub struct View {
 fn nobody() -> scope.Me { scope.Me { member: .None, via: .None, roles: [], zone: "" } }
 /// After `touch` or `wide` has become another.
 pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = if v.narrow { 60 } else if v.touch { 40 } else { 36 } }
+/// Whether they are in and nobody has given them a role that sees anything. Then no page asks for what is closed to them, and `site` says it.
+pub fn View.waits(v: View) -> bool { v.me.member.is_some() && v.me.roles.all({ one => one == "newcomer" }) }
 pub fn View.has(v: View, program: str) -> bool { v.programs.contains(program) }
 pub fn View.may_send(v: View) -> bool { v.mail_open }
 pub fn View.kind(v: View, name: str) -> Option<view scope.Kind> { kind_of(v.kinds, name) }
@@ -270,11 +274,11 @@ pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I, 
 /// the first one is `true`. An answer that is only asked for anew stands meanwhile, or what somebody is about to press would come and go.
 pub fn View.looks<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (bool, Option<T>) { v.looks_at(step(name, input)) }
 /// The same for what an operation would do, which does nothing. It is asked while it is drawn, such as in a question that is open. Whoever opens that begins with `d.forgets_before`.
-/// It gives what the operation itself would answer, or the sentence with which it would refuse. Until either is there, both are empty.
-pub fn View.looks_before<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (Option<T>, str) {
+/// It gives what the operation itself would answer, or the sentence with which it would refuse and what for. Until either is there, all are empty.
+pub fn View.looks_before<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (Option<T>, str, str) {
     let ask = "$WOULD${step(name, input)}"
-    if v.looks_at<Before<T>>(ask).1 is .Some(it) { return (.Some(it.says), "") }
-    (.None, if v.answers.get_view(ask) is .Some(known) { known.sorry.clone() } else { "" })
+    if v.looks_at<Before<T>>(ask).1 is .Some(it) { return (.Some(it.says), "", "") }
+    if v.answers.get_view(ask) is .Some(known) { (.None, known.sorry.clone(), known.sorry_for.clone()) } else { (.None, "", "") }
 }
 @derive(std.Json)
 struct Before<T> { says: T }
