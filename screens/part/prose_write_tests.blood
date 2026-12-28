@@ -451,3 +451,36 @@ test "what is marked from a picture in a table to elsewhere takes all of the tab
     w.does(.Block("down"))
     std.test.assert_eq_str("the marking goes along", w.shown(), text("two\n\n|one|\n\nthree").shown())
 }
+
+test "letters get a colour and a ground, each by itself, and lose them again as they were" {
+    let w = text("one |two| three")
+    let was = document(w.lines)
+    w.does(.Colour { behind: false, hue: "red" })
+    assert w.colour(false) == "red" && w.colour(true) == "" && w.lines[0].runs.len() == 3
+    w.does(.Colour { behind: true, hue: "yellow" })
+    w.does(.Mark("bold"))
+    std.test.assert_eq_str("as the old editor keeps it", w.lines[0].runs[1].marks[0], "{\"type\":\"textStyle\",\"attrs\":{\"textColor\":\"red\",\"backgroundColor\":\"yellow\"}}")
+    // It is more than words can say, so the blocks say it, and it is read as the same.
+    let kept = kept(w.lines, Kept {})
+    assert !kept.blocks.is_empty() && document(read(kept).lines) == document(w.lines)
+    w.does(.Colour { behind: false, hue: "" })
+    assert w.colour(false) == "" && w.colour(true) == "yellow"
+    w.does(.Colour { behind: true, hue: "" })
+    w.does(.Mark("bold"))
+    std.test.assert_eq_str("without any", document(w.lines), was)
+    while !w.done.is_empty() { w.does(.Undo) }
+    std.test.assert_eq_str("and all is taken back", document(w.lines), was)
+    // What one types next has it too.
+    let next = text("one |")
+    next.does(.Colour { behind: false, hue: "blue" })
+    next.types("x")
+    assert next.lines[0].runs[1].text == "x" && next.lines[0].runs[1].marks.len() == 1
+}
+test "marked lines stand in the middle, on the right, or as usual, and a list has no side" {
+    let w = text("|one\n\n# two|\n\nthree")
+    let was = document(w.lines)
+    w.does(.Side("center"))
+    assert w.side() == "center" && held_text(w.lines[1].set, "textAlign") == "center" && held_number(w.lines[1].set, "level") == 1 && held_text(w.lines[2].set, "textAlign") == ""
+    w.does(.Side("left"))
+    std.test.assert_eq_str("as usual", document(w.lines), was)
+}
