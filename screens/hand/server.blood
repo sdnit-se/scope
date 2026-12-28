@@ -16,6 +16,8 @@ pub struct Server {
     kinds: Vec<scope.Kind> = [], said: Map<str, str> = Map.new(),
     rows: Map<str, Vec<std.json.Value>> = Map.new(),
     past: Map<str, Vec<Was>> = Map.new(), done: Map<str, str> = Map.new(),
+    /// The calls whose time was over before they were begun.
+    over: Vec<str> = [],
     /// What was asked for and nobody has written down, and what a page asked for that no server has.
     pub lacks: Vec<str> = [], pub wrong: Vec<str> = [],
     /// All that was taken, for whoever looks for a word in it.
@@ -274,7 +276,7 @@ fn Server.takes_back(mut s: Server, call: str) {
 }
 
 @derive(std.Json)
-struct Call_ { id: str = "", steps: Vec<Step_>, preview: bool = false, @std.Json(omit_empty) expect: str = "" }
+struct Call_ { id: str = "", steps: Vec<Step_>, preview: bool = false, @std.Json(omit_empty) expect: str = "", @std.Json(omit_empty) until: str = "" }
 @derive(std.Json)
 struct Step_ { @std.Json(rename: "do") name: str, @std.Json(rename: "with") input: std.json.Value = .Null }
 
@@ -283,6 +285,11 @@ pub fn Server.answers(mut s: Server, body: str, writes: bool) -> Reply {
     let call = std.json.decode<Call_>(body) catch { bad => { s.wrong.push("a call that cannot be read: ${bad.format()}"); return Reply { status: 400, body: "{\"code\":\"invalid\",\"sentence\":\"This cannot be read.\"}" } } }
     // One that was done answers as it did.
     if s.done.lookup(call.id) is .Some(before) { return Reply { status: 200, body: before } }
+    // What came too late is never begun, however often it is asked for again.
+    if s.over.contains(call.id) || web.moment(call.until) is .Some(last) && last.ms < s.now {
+        if writes && !call.preview && !s.over.contains(call.id) { s.over.push(call.id.clone()) }
+        return Reply { status: 409, body: "{\"code\":\"late\",\"sentence\":\"Its time is over.\"}" }
+    }
     let (answers, told): (Vec<str>, Vec<str>) = ([], [])
     for one in call.steps {
         let input = std.json.encode(one.input)
@@ -295,7 +302,7 @@ pub fn Server.answers(mut s: Server, body: str, writes: bool) -> Reply {
             },
         }
     }
-    let reply = "{\"id\":\"${call.id}\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":[${std.text.join(told, ",")}],\"later\":[]${if call.preview { ",\"seen\":\"seen\"" } else { "" }}}"
+    let reply = "{\"id\":\"${call.id}\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":[${std.text.join(told, ",")}],\"later\":[]${if call.preview { ",\"seen\":\"seen\",\"at\":\"${moment_of(s.now)}\"" } else { "" }}}"
     if call.preview { s.takes_back(call.id) } else { s.done.insert(call.id.clone(), reply.clone()); if writes { s.taken.push(body); s.taken.push("\n") } }
     Reply { status: 200, body: reply }
 }
@@ -305,6 +312,11 @@ fn Server.one(mut s: Server, call: str, name: str, input: str, writes: bool, mut
         "find" => return s.find(read_as<scope.Find>(input)?),
         "total" => return s.total(read_as<scope.Total>(input)?),
         "change" => { let n = s.changes(call, read_as<Changes_>(input)?.changes, mut told)?; return "{\"touched\":$n}" },
+        // What somebody says of themselves is on their own record.
+        "profile.change" => {
+            let me = (try scope.Id.parse(s.me)).ok()
+            return "{\"touched\":${s.changes(call, [scope.Change { kind: "member", id: me, set: .Some(std.json.decode<std.json.Value>(input) ?? .Null) }], mut told)?}}"
+        },
         "undo" => { let of = read_as<UndoOf>(input)?; s.takes_back(of.call); for one in of.also { s.takes_back(one) }; return "{\"touched\":1}" },
         "search" => {
             let words = text_at(std.json.decode<std.json.Value>(input) ?? .Null, "words").lower()
