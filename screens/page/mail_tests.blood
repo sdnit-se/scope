@@ -651,13 +651,21 @@ test "a letter that Gmail refuses after queuing can be edited without replacing 
         shows_review(mut p, "$here,$nora")?
         p.press("Nora")
         let key = looked_at(mut p, "{}")?
+        let there = p.address()
         p.press("Send")
+        // It stands as it was written until it has gone, with nothing in it to write in.
+        assert p.shows("Take it back") && p.shows("Tuesday at ten?") && p.shows("dee@example.test") && p.address() == there
         p.happens(web.Happened { what: "came", text: key.clone(), status: 200 }, "{\"id\":\"$key\",\"answers\":[{\"id\":\"$N1\"}]}")
         p.settles()
-        assert p.holds("Subject").is_empty()
-        if newer { p.types("Subject", "Another visit") }
+        // Then the place to write is one line, and the keyboard is on the record.
+        assert p.has_attr("aria-label", "Write a note") && !p.has_attr("aria-label", "Subject") && !p.shows("Take it back") && p.focus == "record" && !p.address().contains("write=")
+        if newer { writes_as(mut p, "Mail"); p.settles(); assert p.holds("Subject").is_empty(); p.types("Subject", "Another visit") }
         p.becomes("note", "[{\"id\":\"$N1\",\"title\":\"Visit\",\"went\":\"not_sent\",\"went_why\":\"Try again in a moment.\"}]")
-        assert p.shows("Not sent") && p.shows("Try again in a moment.")
+        p.settles()
+        // Whoever is not at the letter any more is told, and led back to it.
+        p.press("Back to draft")
+        p.settles()
+        assert p.address() == there && p.shows("Not sent") && p.shows("Try again in a moment.")
         if newer {
             assert p.holds("Subject") == "Another visit" && !p.has("edit failed mail")
         } else {
