@@ -119,9 +119,9 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
         }
     }
     let .Some(id) = box.thread(at) else { box.short.closes(); return }
-    d.find(mut box.opened, scope.Find { kind: "thread", fits: .Some(web.is("id", id)) })
+    d.find(mut box.opened, web.only("thread", id))
     if box.opened.by(id) is .Some(c) && c.mailbox is .Some(m) && d.kind("mailbox").is_some() {
-        d.find(mut box.mailbox, scope.Find { kind: "mailbox", fields: .Some(["address"]), fits: .Some(web.is("id", m.id)) })
+        d.find(mut box.mailbox, scope.Find { fields: .Some(["address"]), ..web.only("mailbox", m.id) })
     }
     if box.opened.by(id) is .Some(c) && c.state == "needs_reply" { box.short.asks("thread", id, mut d) }
     let fits = web.is("thread", id)
@@ -316,7 +316,7 @@ fn team_action(what: TeamSaid) -> web.Act { web.say(TodaySaid.Team(what.clone())
 
 const MAIL_HEADER: web.Look = web.look("today-sender", [.Row(.S4), .Grow])
 const MAIL_TEXT: web.Look = web.look("today-mail", [.Stack(.S3), .Shrink, .PadSide(.Left, .S7)])
-const MAIL_BLOCK: web.Look = web.look("today-message", [.Stack(.S3), .Keep])
+const MAIL_BLOCK: web.Look = web.look("today-message", [.Stack(.S3), .Keep, .Is("follows", [.PadSide(.Top, .S5), .Edge(.Top, .Line)])])
 const MAIL_TO: web.Look = web.look("today-address", [.Row(.S4), .Wrap, .Keep, .Ink(.Soft)])
 
 fn mail_address(name: Option<str>, email: Option<str>) -> str {
@@ -419,6 +419,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
     for n in 0..box.messages.len() { lines.push((box.messages.row(n).at.clone(), true, n)) }
     for n in 0..box.replies.len() { lines.push((box.replies.row(n).made_at.clone(), false, n)) }
     lines.sort_by { a, b => a.0.cmp(b.0) }
+    let follows = false
     for (_, incoming, n) in lines {
         if incoming {
             let m = box.messages.row(n)
@@ -426,7 +427,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             let answered = m.direction == "received" && m.answer_to.is_some()
             let sender = if answered && (m.answer_name.is_some() || m.answer_to != m.sender) { m.answer_name.clone() } else { m.sender_name.clone() }
             let from = mail_address(sender, if answered { m.answer_to.clone() } else { m.sender.clone() })
-            v.el("div", MAIL_BLOCK, [.Key("${m.id}")]) { v =>
+            v.el("div", MAIL_BLOCK, [.Key("${m.id}"), .IsIf("follows", follows)]) { v =>
                 if m.automatic {
                     let open = v.own("automatic", false)
                     let label = v.tongue.says(t"Automatic answer")
@@ -466,7 +467,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                     }
                     if m.quoted is .Some(quote) && !quote.is_empty() {
                         let show = v.own("quoted", false)
-                        part.bar(mut v) { v => part.button(mut v, if show.now { t"Hide earlier text" } else { t"Show earlier text" }, show.set(!show.now), kind: .Bare) }
+                        part.unfold(mut v, t"Show earlier text", t"Hide earlier text", show)
                         if show.now { v.el("p", part.PROSE, []) { v => v.text(quote.clone()) } }
                     }
                 }
@@ -475,45 +476,50 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             let r = box.replies.row(n)
             if r.thread.id != id { continue }
             let resumed = source == "${r.id}" && !draft.now.text.is_empty()
-            v.el("div", part.SAID, [.Key("${r.id}")]) { v =>
+            v.el("div", MAIL_BLOCK, [.Key("${r.id}"), .IsIf("follows", follows)]) { v =>
                 part.bar(mut v) { v =>
                     let who = web.name_of(r.made_by)
-                    v.el("span", part.STRONG, []) { v => v.text(if who.is_empty() { web.or_empty(r.sender) } else { who.clone() }) }
+                    v.el("span", MAIL_HEADER, []) { v =>
+                        if r.made_by is .Some(ours) { v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => part.colleague(mut v, ours, named: false) } }
+                        v.el("span", part.PROSE, []) { v => v.text(mail_address(if who.is_empty() { r.sender_name.clone() } else { .Some(who.clone()) }, r.sender.clone())) }
+                    }
                     if web.moment(r.made_at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
                 }
-                if r.sender.is_some() && r.made_by.is_some() {
-                    v.el("span", part.PROSE, []) { v => v.text(mail_address(r.sender_name, r.sender)) }
-                }
-                if !resumed {
-                    v.el("p", part.PROSE, []) { v => v.text(r.body.clone()) }
-                    mail_files(mut v, box.files, by, r.id)
-                }
-                let recipients: Vec<str> = [web.or_empty(r.recipient)]
-                if r.copies is .Some(copies) { recipients.append_cloned(copies) }
-                let to = std.text.join(recipients, ", ")
-                if r.state == "unsure" {
-                    v.el("span", NOT_SENT, [.Role("status")]) { v => v.say(t"May not have arrived") }
-                    v.el("p", part.PROSE, []) { v => v.say(t"Look for a copy in the shared mailbox.") }
-                    if c.state == "unsure" && !sending { decision(mut v, r.id, box.review, false, r.handed_at) }
-                } else if r.state is "waiting" | "sending" | "sent" {
-                    v.el("span", part.PROSE, []) { v => v.say(if r.state == "sent" { t"Sent to $to" } else { t"Sending to $to" }) }
-                }
-                if r.state is "held" | "stopped" {
-                    let why = v.tongue.word(web.or_empty(r.held))
-                    v.el("span", NOT_SENT, [.Role("alert")]) { v =>
-                        v.say(t"Not sent")
-                        if !why.is_empty() { v.text(" · $why") }
-                        else if r.state == "stopped" { v.text(" · "); v.say(t"Delivery stopped.") }
+                v.el("div", MAIL_TEXT, []) { v =>
+                    if !resumed {
+                        v.el("p", part.PROSE, []) { v => v.text(r.body.clone()) }
+                        mail_files(mut v, box.files, by, r.id)
                     }
-                    if ready && !sending && c.state == "needs_reply" && draft.now.text.is_empty() {
-                        part.bar(mut v) { v =>
-                            let restore = draft.set(box.held_draft(r, c.subject, draft.now.picked))
-                            part.button(mut v, t"Send again", restore.and(team_action(.Edit)).and(web.focus("write")), sign: .Mail)
+                    let recipients: Vec<str> = [web.or_empty(r.recipient)]
+                    if r.copies is .Some(copies) { recipients.append_cloned(copies) }
+                    let to = std.text.join(recipients, ", ")
+                    if r.state == "unsure" {
+                        v.el("span", NOT_SENT, [.Role("status")]) { v => v.say(t"May not have arrived") }
+                        v.el("p", part.PROSE, []) { v => v.say(t"Look for a copy in the shared mailbox.") }
+                        if c.state == "unsure" && !sending { decision(mut v, r.id, box.review, false, r.handed_at) }
+                    } else if r.state is "waiting" | "sending" {
+                        v.el("span", part.PROSE, []) { v => v.say(t"Sending to $to") }
+                    } else if r.state == "sent" && to != web.or_empty(c.address) {
+                        v.el("span", part.PROSE, []) { v => v.say(t"Sent to $to") }
+                    }
+                    if r.state is "held" | "stopped" {
+                        let why = v.tongue.word(web.or_empty(r.held))
+                        v.el("span", NOT_SENT, [.Role("alert")]) { v =>
+                            v.say(t"Not sent")
+                            if !why.is_empty() { v.text(" · $why") }
+                            else if r.state == "stopped" { v.text(" · "); v.say(t"Delivery stopped.") }
+                        }
+                        if ready && !sending && c.state == "needs_reply" && draft.now.text.is_empty() {
+                            part.bar(mut v) { v =>
+                                let restore = draft.set(box.held_draft(r, c.subject, draft.now.picked))
+                                part.button(mut v, t"Send again", restore.and(team_action(.Edit)).and(web.focus("write")), sign: .Mail)
+                            }
                         }
                     }
                 }
             }
         }
+        follows = true
     }
     if sending {
         box.pending(mut v, at)

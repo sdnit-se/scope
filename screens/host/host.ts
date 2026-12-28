@@ -144,6 +144,8 @@ const changes = (text: string) => {
     else { away(nodes.get(dom)!); i += 2 }
   }
   for (const one of opened) if (one.isConnected) shows(one)
+  // Safari does not say that one has grown when it becomes larger right after it was opened, such as a list whose names come a moment later.
+  for (const one of root.querySelectorAll<HTMLElement>(PLACED)) in_sight(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
   lays()
   if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
@@ -170,15 +172,23 @@ const away = (node: Node) => {
 }
 const forget = (node: Node) => { if (node instanceof HTMLElement && node.popover) grows.unobserve(node); nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
 
+// An iPhone and an iPad, which says that it is a Mac.
+const apple = /iP(hone|ad)/.test(navigator.userAgent) || navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1
+// An iPhone makes the whole page larger when somebody comes to a field with letters below 16 px, and leaves it so. The look has them larger by this.
+if (apple) document.documentElement.dataset.apple = ''
+/** What is open beside what opened it. One in the middle, from below or beside the rail has its place from its look. */
+const PLACED = '[popover]:popover-open:not([data-middle],[data-sheet],[data-beside])'
 /** What comes into one that is open may make it larger than the room that it was given. */
-const grows = new ResizeObserver((all) => { for (const { target } of all) {
-  const it = target as HTMLElement, { height, right, bottom } = it.getBoundingClientRect()
+const grows = new ResizeObserver((all) => { for (const { target } of all) in_sight(target as HTMLElement) })
+/** All of it stays in sight. */
+const in_sight = (it: HTMLElement) => {
+  const { height, right, bottom } = it.getBoundingClientRect()
   // From the edge it has all of the window to be as wide as it wants.
   if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
   // One that stands over what opened it grows upwards, so that it never comes to lie on that.
-  if (it.dataset.over) it.style.top = `${Math.max(4, Math.min(Number(it.dataset.over), innerHeight - 4) - height)}px`
-  else if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
-} })
+  if (it.dataset.over) it.style.top = `${Math.max(4, Math.min(Number(it.dataset.over), high() - 4) - height)}px`
+  else if (bottom > high() - 4) it.style.top = `${Math.max(4, high() - height - 4)}px`
+}
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
   const line = it.dataset.caret === undefined ? undefined : getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined
@@ -188,12 +198,12 @@ const shows = (it: HTMLElement) => {
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
   const { width, height } = it.getBoundingClientRect()
   // One of the rail's stands beside it, wherever the pointer was a moment ago. From the lower half it goes upwards, since more may come into it.
-  if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > innerHeight / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
-  const under = by.bottom + 4 + height <= innerHeight || by.top < height
+  if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > high() / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
+  const under = by.bottom + 4 + height <= high() || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   // Held from the top either way, since the window becomes lower when the keyboard of a phone comes up.
   it.dataset.over = under ? '' : `${by.top - 4}`
-  it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
+  it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, high() - height - 4) : by.top - height - 4)}px`
   grows.observe(it)
 }
 
@@ -672,6 +682,8 @@ document.addEventListener('keydown', (event) => {
   if (key === 'Mod+Enter') {
     const by = near(event.target, 'keys', key)
     if (by && by !== event.target && (in_field(event) || [...by.querySelectorAll<HTMLInputElement>('textarea,input:not([type=checkbox],[type=radio])')].some((one) => one.value))) return event.preventDefault()
+    // Firefox presses the button that has the keyboard as well. On Cancel that would throw away what somebody has typed.
+    if (!by && (event.target as Element).matches('button')) return event.preventDefault()
   }
   const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(keyTarget(event), 'keys', both)
   if (to) {
@@ -764,7 +776,19 @@ const size = () => `${wide()} ${Math.floor(high() / 50)} ${is_typed()}`
 let was_size = size()
 const sized = () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high(), key: is_typed() ? 'typed' : '' }) } }
 addEventListener('resize', sized)
-visualViewport?.addEventListener('resize', () => { sized(); if (is_typed() && high() < innerHeight) scrollTo(0, 0) })
+/** The page ends where a keyboard begins that lies over it, so that what stands at its foot can be pressed. The browser has moved the page up under it by then, and it is moved back. */
+const settles = () => {
+  sized()
+  const its = document.documentElement.style, now = is_typed() && high() < innerHeight ? `${high()}px` : ''
+  if (now) scrollTo(0, 0)
+  if (its.getPropertyValue('--high') === now) return
+  if (now) its.setProperty('--high', now); else its.removeProperty('--high')
+  dispatchEvent(new Event('resize'))
+  // What is open had its place before the keyboard came, such as a calendar with Save at its foot.
+  if (now) for (const one of root.querySelectorAll<HTMLElement>(PLACED)) in_sight(one)
+  if (now) document.activeElement!.scrollIntoView({ block: 'nearest' })
+}
+visualViewport?.addEventListener('resize', settles)
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
   if (!r.ok) throw Error(r.statusText)

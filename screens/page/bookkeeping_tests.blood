@@ -13,7 +13,7 @@ fn books_trial(nights: str, more: BooksTried = BooksTried {}) -> web.Trial {
     for (name, fields) in [("company", company), ("night", night), ("setting", setting)] { kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}") }
     let companies = "[{\"id\":\"$A\",\"name\":\"Stenvik Energi\",\"kleer_numbers\":[\"7\"]},{\"id\":\"$B\",\"name\":\"Kvast Sverige\",\"kleer_numbers\":${more.numbers}}]"
     let settings = "[{\"id\":\"$C\",\"name\":\"kleer.names\",\"words\":\"Names\",\"type\":\"data\",\"value\":${more.names},\"secret\":null},{\"id\":\"$NIGHT_TWO\",\"name\":\"kleer\",\"words\":\"Number\",\"type\":\"text\",\"value\":\"4711\",\"secret\":null},{\"id\":\"$K\",\"name\":\"kleer.member\",\"words\":\"Who\",\"type\":\"link\",\"value\":\"$A\",\"secret\":null}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Bookkeeping, BooksAt, BooksSaid>("bookkeeping")] }
+    let site = a_site([web.page<Bookkeeping, BooksAt, BooksSaid>("bookkeeping")])
     web.trial(site, "/bookkeeping", [("night", nights.clone()), ("company", companies), ("setting", settings), ("member", "[{\"id\":\"$A\",\"name\":\"Sara Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]", waits: more.waits)
 }
 fn a_night(id: str, trial: bool, held: str = "[]", at: str = "2026-12-27T03:30:00Z") -> str {
@@ -24,7 +24,7 @@ test "it says when it was last read and what that came to, and reads it again at
     let p = books_trial("[${a_night(NIGHT_ONE, false)}]")
     assert in_order(p, ["Bookkeeping", "Last read: Today 04:30", "1,200 invoices", "45 of 46 customers linked", "2 unmatched references", "3 records changed"])
     p.press("Read Kleer now")
-    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"kleer.night\",\"with\":{\"trial\":false}}")
+    assert p.last().contains("{\"do\":\"kleer.night\",\"with\":{\"trial\":false}}")
     p.press("Preview changes")
     // One that is kept by an id has a name.
     assert p.shows("Sara Lind") && !p.shows("Scheduled import overdue")
@@ -46,21 +46,21 @@ test "a customer that is no company here is one with a press, and is not again w
     let p = books_trial("[${a_night(NIGHT_ONE, false)}]")
     assert in_order(p, ["1 unlinked customer", "Kvast AB", "Number 12, last invoiced Mon 30 Nov", "Link Kvast Sverige", "Find company", "Make the company"])
     p.press("Link Kvast Sverige")
-    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$B\",\"make\":false,\"set\":{\"kleer_numbers\":[\"12\"]},\"from\":{\"kleer_numbers\":null}")
+    assert p.last().contains("\"id\":\"$B\",\"make\":false,\"set\":{\"kleer_numbers\":[\"12\"]},\"from\":{\"kleer_numbers\":null}")
     p.settles()
     assert p.shows("All customers linked") && !p.shows("Find company")
     p.press("Unlink Kvast Sverige")
-    assert p.sent[p.sent.len() - 1].contains("\"set\":{\"kleer_numbers\":[]}")
+    assert p.last().contains("\"set\":{\"kleer_numbers\":[]}")
     let q = books_trial("[${a_night(NIGHT_ONE, false)}]")
     q.press("Make the company")
-    assert q.sent[q.sent.len() - 1].contains("\"make\":true,\"set\":{\"name\":\"Kvast AB\",\"kleer_numbers\":[\"12\"]}")
+    assert q.last().contains("\"make\":true,\"set\":{\"name\":\"Kvast AB\",\"kleer_numbers\":[\"12\"]}")
 }
 
 test "a product that means nothing yet is hours, software or passed on, and nobody writes JSON" {
     let p = books_trial("[${a_night(NIGHT_ONE, false)}]")
     assert in_order(p, ["1 uncategorized product", "Licence", "Hours", "Software", "Passed on", "Hours"])
     p.press("Software")
-    let sent = p.sent[p.sent.len() - 1]
+    let sent = p.last()
     assert sent.contains("\"products\":{\"Hours\":\"consulting\",\"Licence\":\"software\"}") && sent.contains("\"endings\":[\"ab\"]") && sent.contains("\"from\":{\"value\":{\"products\":{\"Hours\":\"consulting\"}")
 }
 
@@ -79,7 +79,7 @@ test "a number that two companies have is nobody's until it is taken from one of
     let p = books_trial("[${a_night(NIGHT_ONE, false).replace("\"number\":12", "\"number\":7")}]", numbers: "[\"7\"]")
     assert in_order(p, ["1 unlinked customer", "Duplicate customer number", "Stenvik Energi", "Kvast Sverige"])
     p.press("Unlink Stenvik Energi")
-    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$A\",\"make\":false,\"set\":{\"kleer_numbers\":[]},\"from\":{\"kleer_numbers\":[\"7\"]}")
+    assert p.last().contains("\"id\":\"$A\",\"make\":false,\"set\":{\"kleer_numbers\":[]},\"from\":{\"kleer_numbers\":[\"7\"]}")
     assert p.shows("All customers linked")
 }
 
@@ -97,19 +97,19 @@ test "a tag is given an area by somebody and never by itself" {
     p.press("Tag for Nets")
     p.types("Tag for Nets", "Network")
     p.keys("Tag for Nets", "Enter")
-    assert p.sent[p.sent.len() - 1].contains("\"areas\":{\"Network\":\"nets\"}")
+    assert p.last().contains("\"areas\":{\"Network\":\"nets\"}")
 }
 
 test "the arrows go among the answers of one product, and what was filled in can be taken away" {
     let p = books_trial("[${a_night(NIGHT_ONE, false)}]", names: "{\"products\":{\"Hours\":\"consulting\",\"Travel\":\"cost\"},\"resold\":\"Resold\",\"endings\":[\"ab\"]}")
     // The first is Licence, which means nothing yet.
     p.keys("Hours", "ArrowRight")
-    assert p.focus == "Category for Licence 1" && p.sent[p.sent.len() - 1].contains("\"Hours\":\"consulting\",\"Travel\":\"cost\",\"Licence\":\"software\"")
+    assert p.focus == "Category for Licence 1" && p.last().contains("\"Hours\":\"consulting\",\"Travel\":\"cost\",\"Licence\":\"software\"")
     p.settles()
     p.press("Tags and names in Kleer")
     assert p.shows("Ignored company suffixes (lowercase)")
     p.press("Remove Resold")
-    assert p.sent[p.sent.len() - 1].contains("\"resold\":\"\"")
+    assert p.last().contains("\"resold\":\"\"")
     p.settles()
     p.press("Remove ab")
     assert p.sent.any({ one => one.contains("\"endings\":[]") })

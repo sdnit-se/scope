@@ -64,7 +64,7 @@ fn chart_form(mut v: web.View, page: str, id: str, original: part.Question, clos
         }
         let missing: Option<web.Words> = if q.title.trim().is_empty() { .Some(t"Enter a chart title.") }
             else if !ready { .Some(t"Choose a field to group by.") }
-            else if !q.available(v) { .Some(t"Choose available records and fields.") }
+            else if !q.available(v.kinds) { .Some(t"Choose available records and fields.") }
             else { .None }
         if missing is .Some(why) { v.el("span", part.QUIET, []) { v => v.say(why) } }
         part.bar(mut v) { v =>
@@ -250,7 +250,7 @@ fn test_label(mut v: web.View, kind: str, rule: scope.Where) -> str {
     if f.holds is .Link && f.links is .Some(to) && rule.equals is .Some(held) {
         if v.kind(to) is .Some(k) && (try scope.Id.parse(held.as_str() ?? "")).ok() is .Some(id) {
             let name = k.label.clone()
-            let ask = scope.Find { kind: to.clone(), fields: .Some([name.clone()]), fits: .Some(web.is("id", id)), limit: .Some(1) }
+            let ask = scope.Find { fields: .Some([name.clone()]), ..web.only(to, id) }
             let age = web.Age {}
             if v.refresh<scope.Find, MatchingNames>("find", ask, mut age) is .Here(result) && !result.rows.is_empty() {
                 let text = std.json.decode<str>(result.rows[0].field(name)) ?? ""
@@ -363,11 +363,14 @@ fn in_span(w: scope.Where, p: Period) -> scope.Where {
     if w.none is .Some(tests) { next.none = .Some([in_span(one, p) for one in tests]) }
     next
 }
-fn in_period(q: part.Question, period: str) -> part.Question {
+fn in_period(q: part.Question, period: str, by: web.Tongue = web.Tongue {}) -> part.Question {
     if period.is_empty() { return q.clone() }
     let copy = q.clone()
     for p in periods() {
         if p.key != period { continue }
+        if p.key != "this_quarter" && q.title == by.says(t"Won this quarter") && q.compares_quarters() {
+            copy.title = "${by.says(t"Won")} · ${by.says(p.name)}"
+        }
         if q.ask.fits is .Some(rule) { copy.ask.fits = .Some(in_span(rule, p)) }
         if q.share is .Some(rule) { copy.share = .Some(in_span(rule, p)) }
     }
