@@ -295,6 +295,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         a.d.tell(not_sent().key, true)
     }
     a.hears_ends(site)
+    a.follows(site)
     let out = a.draws(site)
     // What comes from elsewhere between two letters makes no step of its own.
     if w.what == "type" { a.typed = true } else if w.what is "press" | "keys" | "go" | "back" | "say" | "do" { a.typed = false }
@@ -369,6 +370,8 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
             .Open { what, text } => {
+                // A form that is shut or opened begins anew.
+                if a.v.open != what { a.d.making = Making {} }
                 a.v.open = what.clone()
                 a.opened = a.d.turn
                 a.v.open_text = text.clone()
@@ -381,8 +384,14 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Sends { slot, empty, along, call } => a.lends_out(slot, empty, along, call),
         }
     }
-    let more = std.mem.take(mut a.d.steps)
-    for one in more { match one { .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone() } }
+    a.follows(site)
+}
+priv fn App.follows(mut a: App, site: Site) {
+    for one in std.mem.take(mut a.d.steps) { match one {
+        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(),
+        // Whoever has gone on to something else is not taken from there.
+        .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
+    } }
 }
 
 priv fn App.puts(mut a: App, slot: u64, value: str) {
@@ -522,6 +531,7 @@ priv fn App.lends(mut a: App) {
     std.mem.swap(mut a.d.known, mut a.v.answers)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     std.mem.swap(mut a.d.wrong, mut a.v.wrong)
+    std.mem.swap(mut a.d.making, mut a.v.making)
     std.mem.swap(mut a.d.files, mut a.v.files)
     a.v.hears_turn = a.d.turn
 }
