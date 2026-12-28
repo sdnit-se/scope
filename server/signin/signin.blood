@@ -180,7 +180,7 @@ priv fn came_of(visit: scope.Visit) -> Came {
 priv fn back_from_google(visit: scope.Visit) -> Asked needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let sealed = visit.cookie(WAY) ?? ""
     let .Some(way) = way_of(visit) else { return Asked { no: LOST } }
-    if visit.asked("state") != .Some(of_way("state", sealed)) { return Asked { no: LOST } }
+    if !scope.Vault.same(visit.asked("state") ?? "", of_way("state", sealed)) { return Asked { no: LOST } }
     let .Some(code) = visit.asked("code") else { return Asked { no: "You chose no Google account." } }
     Asked {
         server: scope.outside("oauth2.googleapis.com/token")?, client: scope.setting("google.client")?,
@@ -229,7 +229,7 @@ priv fn ask_google(one: Asked) -> Told needs { scope.Outside, scope.Vault } fail
         std.json.decode_bytes(std.enc.base64_decode_vec(tokens.id_token.split(".")[1], .UrlNoPad)?)?
     } catch { std.json.Bad { .. } | std.Malformed { .. } => return Told { no: WOULD_NOT } }
     let from_google = vouched.iss is "https://accounts.google.com" | "accounts.google.com"
-    if !from_google || vouched.aud != one.client || vouched.nonce != one.nonce { return Told { no: WOULD_NOT } }
+    if !from_google || vouched.aud != one.client || !scope.Vault.same(vouched.nonce, one.nonce) { return Told { no: WOULD_NOT } }
     if !vouched.email_verified {
         return Told { no: "Google has not made sure that the address is yours. Do that at Google first." }
     }

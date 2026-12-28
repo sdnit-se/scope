@@ -357,7 +357,8 @@ const ABOVE_BAR: web.Look = web.look("above-bar", [.Grow, .Scrolls, .Stack(.S5)]
 fn takes_files(v: web.View, k: scope.Kind, trashed: bool) -> web.Set { if !trashed && k.name != "file" && k.may.contains("change") && v.kind("file") is .Some(files) && files.may.contains("make") { .Files(one(.Files { picked: web.TYPED })) } else { .None } }
 
 /// By itself it has what belongs to it at its side, where both have room for whole lines.
-fn has_two(v: web.View, w: Way) -> bool { w.alone && v.wide >= 820 }
+/// Of an application there is too little besides what has happened, and that stands behind a tab.
+fn has_two(v: web.View, w: Way) -> bool { w.alone && w.kind != "application" && v.wide >= 820 }
 /// How wide the lines are at least, which the side, the paddings and the menu leave.
 fn room_in(mut v: web.View, w: Way) -> i64 { if !w.alone || v.narrow { part.panel_wide(mut v) } else { part.list_wide(mut v, false) - (if has_two(v, w) { 380 } else { 40i64 }) * v.tongue.likes.scale() / 100 } }
 
@@ -369,11 +370,12 @@ fn keys_between(before: str, after: str) -> Vec<web.Set> {
 
 /// One column: what has happened, or one of the things that belong to it.
 fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool) {
+    let note = unsealed(mut v, w.id)
     let two = has_two(v, w)
     // With one column it is arranged in the place of all of them.
     if s.arranging.on && !two { arranging(mut v, s, k, r); return }
     let applicants: Option<view Side> = if !trashed { s.applicants(k) } else { .None }
-    if two && applicants.is_none() { happened(mut v, s, w, k, r, name, trashed); return }
+    if two && applicants.is_none() { happened(mut v, s, w, k, r, name, trashed, note); return }
     let slot = web.encoded(web.TYPED)
     let first = applicants.is_some()
     let history = w.side == "history" || w.side.is_empty() && (!first || !w.writing.is_empty() || !w.told.is_empty())
@@ -407,7 +409,7 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
         return
     }
     part.tabs(mut v, t"Sections", tabs, false, room_in(mut v, w))
-    if history { happened(mut v, s, w, k, r, name, trashed); return }
+    if history { happened(mut v, s, w, k, r, name, trashed, note); return }
     if w.side == "details" { told_together(mut v, s, w, k, r); return }
     for side in s.sides { if side.name == w.side { listed(mut v, w, k, side) } }
 }
@@ -437,6 +439,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
                 part.button(mut v, t"Next", goes_to(w.after), kind: .Bare, sign: .Down, alone: true, off: w.after.is_empty())
             }
             if has_two(v, w) { part.actions(mut v, "head", w.calls, true) }
+            if k.name == "application" && !trashed { next_review(mut v, k, r) }
             // All else is behind the dots. By itself the page has room for two of them.
             let (wide, more): (bool, Vec<part.Item>) = (has_two(v, w), [])
             if wide { star(mut v, w, k, r, name, does) } else { more.append_cloned(w.calls) }
@@ -475,7 +478,7 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
 }
 
 /// What is next, a place to write, and what has been.
-fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool) {
+fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool, note: Unsealed) {
     if trashed { v.el("div", TRASHED, [.Role("status")]) { v =>
         part.sign(mut v, .Trash)
         // The sign and what can be done say it already where there is little room.
@@ -504,13 +507,14 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         let closed_ = k.name == "application" && is_over(r)
         in_short(mut v, s, w)
         if closed_ { case_step(mut v, s, w, k, r) } else if !w.has_task { next_step(mut v, s, w, k, r, may) }
+        if k.name == "application" && !closed_ { held(mut v, s, r) }
         if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, k, r) } else if !closed_ {
             // Whoever may write no notes here can still say what is to be done.
             v.el("div", TASK_ALONE, []) { v => new_task(mut v, s, w, k, r) }
         }
     }
     written_there(mut v, s)
-    confidential(mut v, s, w.id, k)
+    confidential(mut v, s, w.id, k, note)
     timeline(mut v, s, w, k)
 }
 

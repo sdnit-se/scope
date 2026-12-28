@@ -60,6 +60,23 @@ test "what an errand wrote stays or goes, it is done again, goes on by itself, a
     }
 }
 
+priv fn came(who: str, until: str, given: str) -> u16
+    needs { host.Crypto, host.Settings, std.sys.Clock, Program, Turn, Later, Windows, sqlite.Around, std.Log }
+{ comes_in("who=$who&until=$until&proof=$given").status }
+
+test "a link lets somebody in with its whole proof, for that person, until that moment, and in no other way" {
+    provide { std.sys.Host, std.Log.Null, sqlite.Kept, scope.Libcrypto } {
+        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, scope.Crypto.OpenSsl, Settings.Here([("SCOPE_SECRET", "a word for trials that is long enough")]) } {
+            let (soon, past) = ("${now() + 60_000}", "${now() - 1}")
+            let good = proof("kim@example.test", soon)
+            assert came("kim@example.test", soon, good) == 303
+            for wrong in ["", good[..63].clone(), "${good}0", "x${good[1..]}", "${good[..63]}x", good.upper(), proof("bo@example.test", soon)] { assert came("kim@example.test", soon, wrong) == 403 }
+            assert came("bo@example.test", soon, good) == 403 && came("kim@example.test", "${soon}0", good) == 403
+            assert came("kim@example.test", past, proof("kim@example.test", past)) == 403
+        }
+    }
+}
+
 test "the moment that is set wakes one lane, and a closed server wakes nobody" {
     provide { std.sys.Host, std.Log.Null, sqlite.Kept } {
         provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial } {
