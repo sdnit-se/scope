@@ -84,7 +84,7 @@ pub enum OpenSaid {
     Link { kind: str, field: str, other: str, id: std.json.Value, shown: std.json.Value }, Unlink { kind: str, id: scope.Id },
     Join { kind: str, field: str, id: std.json.Value, shown: std.json.Value }, Part { kind: str, field: str, id: scope.Id }, Make { kind: str, field: str, name: str },
     /// Files that a hand has picked or dropped, and one that goes.
-    Files { picked: str }, Picture { picked: str }, Throw { file: scope.Id },
+    Files { picked: str }, Throw { file: scope.Id },
     /// Nothing of it can be erased while it is held, and what is erased never comes back.
     Hold { why: str }, LetGo { hold: scope.Id }, Confirm, Erase, EraseNote { note: scope.Id }, Seal { text: str, day: str }, Keep { why: str, day: str }, IsNew { name: str, email: str },
     /// Asked for first, and done at once when it is about this record alone. `sure` is said when it is about more.
@@ -167,7 +167,6 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
             d.change([web.make(other, new, puts)], t"${name.trim()} is there now.")
         },
         .Files(picked) => d.sends_files(picked, id),
-        .Picture(picked) => d.sends_files(picked, id, true),
         .Hold(why) => d.change([web.make("hold", d.fresh(), [web.put("held", id), web.put("why", why.trim())]).beside("held", id)], t"It is held now."),
         // It is held for the reason, and looked at again that day, which stands in Today then.
         .Keep { why, day } => {
@@ -244,7 +243,6 @@ const READS: web.Look = web.look("reads", [.Stack(.S5), .Keep, .Wide(.Whole), .A
 const ASIDE: web.Look = web.look("aside", [.Wide(.Waits), .Keep, .Scrolls, .Stack(.None), .Edge(.Left, .Line), .Pad(.S2, .S6)])
 const HEAD_OF: web.Look = web.look("head-of", [.Row(.S5), .Keep, .Pad(.S5, .S6), .Across(.Start), .Is("beside", [.Pad(.None, .None)])])
 const APPLIED: web.Look = web.look("applied", [.Type(.Large), .Weight(.Strong), .Lines, .Is("less", [.Type(.Read)])])
-const FACE: web.Look = web.look("face", [.Hand, .Keep, .Round(.Corner), .Hover([.Back(.Press)])])
 const NAMES: web.Look = web.look("names", [.Grow, .Stack(.None), .AtLeast(.Name)])
 const UNDER: web.Look = web.look("under", [.Row(.S6), .Ink(.Soft), .Wrap])
 const AS_WIDE: web.Look = web.look("as-wide", [.Keep, .AtMost(.Whole)])
@@ -339,10 +337,9 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
     v.el("div", HEAD_OF, [.IsIf("beside", !w.alone)]) { v =>
         if k.name is "company" | "person" | "member" && w.id_() is .Some(id) {
             let mark = (try std.json.decode<web.Link>(r.field(if k.name == "company" { "logo" } else { "picture" }))).ok()
-            // A press on it puts another picture there, and so does one that is dropped on it.
-            let may = k.may.contains("change") && k.name != "company" && v.kind("file") is .Some(files) && files.may.contains("make")
+            let may = k.may.contains("change") && v.kind("file") is .Some(files) && files.may.contains("make") && r.raw != "{}"
             let to = web.Link { id, name: .Some(name.clone()) }
-            if may { v.el("div", web.PLAIN, [.Files(one(.Picture { picked: web.TYPED }))]) { v => v.el("button", FACE, [.Attr("type", "button"), .Chooses, .Label(t"Another picture"), .Attr("title", v.tongue.says(t"Another picture"))]) { v => part.face(mut v, k.name, to, mark, true) } } } else { part.face(mut v, k.name, to, mark, true) }
+            if may { part.picture(mut v, id, mark.is_some()) { v => part.face(mut v, k.name, to, mark, true) } } else { part.face(mut v, k.name, to, mark, true) }
         }
         v.el("div", NAMES, []) { v =>
             v.el("h1", web.PLAIN, [.Name("record"), .Attr("tabindex", "-1")]) { v =>
@@ -398,7 +395,10 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does:
 fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool) {
     if trashed { v.el("div", TRASHED, [.Role("status")]) { v =>
         part.sign(mut v, .Trash)
-        v.el("span", part.STRONG, []) { v => v.say(t"This lies in the trash.") }
+        v.el("span", part.STRONG, []) { v =>
+            v.say(t"This lies in the trash.")
+            if k.name == "assignment" { v.text(" "); v.say(t"Kleer leaves this assignment alone until you take it back.") }
+        }
         v.leaf("span", part.GAP, [])
         if k.may.contains("trash") { part.button(mut v, t"Take it back", one(.Restore)) }
         if k.may.contains("erase") && k.name != "person" { erases(mut v, "erase", t"$name and all of its history go for good, and nobody can bring them back.", one(.Erase).and(web.go(w.shuts))) }
