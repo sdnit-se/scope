@@ -44,10 +44,11 @@ priv fn owner_fits(forms: Vec<scope.Done>) needs { scope.Records } fails { scope
     if scope.Records.kinds()?.any({ kind => kind.name == "role" && kind.may.contains("change") }) { return }
     let took = "(o.sort IS 'application' OR EXISTS (SELECT 1 FROM change c WHERE c.record = o.id AND c.was ->> '$$.sort' = 'application'))"
     for one in forms {
-        // A form that takes applications under the name of another one that did is that one in the hands of somebody else.
+        // A form that takes applications under the name that another one has or had, which did, is that one in the hands of somebody else.
         let of: Vec<scope.One> = scope.known(sql"""
-            SELECT o.id FROM form_all n JOIN form_all o ON o.id = n.id AND ${!one.is_new() && (one.touched("owner") || one.touched("source"))}
-              OR o.id <> n.id AND n.sort = 'application' AND trim(o.source) = trim(n.source)
+            SELECT o.id FROM form_all n JOIN form_all o ON o.id = n.id AND ${!one.is_new() && one.touched("owner")}
+              OR o.id <> n.id AND n.sort = 'application' AND (trim(o.source) = trim(n.source)
+                OR EXISTS (SELECT 1 FROM change h WHERE h.record = o.id AND trim(h.was ->> '$$.source') = trim(n.source)))
             WHERE n.id = ${one.record} AND ${sql.frag(took)}
             """)?
         if !of.is_empty() {
