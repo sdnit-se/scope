@@ -26,16 +26,16 @@ fn headings() -> Vec<Head> {
 }
 
 /// Only those who are customers now stand under a heading. Of the others it is only known when anything was.
-fn has_headings(at: ListAt, kinds: Vec<scope.Kind>, consulting: bool) -> bool { (at.view == "active" || consulting && at.view.is_empty()) && at.trashed.is_empty() && !tests_of(at).any({ one => speaks_of(one, "customer") }) && (kinds.is_empty() || part.path_in(kinds, "company", "customer").is_some()) }
-fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>, consulting: bool) -> Lay {
+fn has_headings(at: ListAt, kinds: Vec<scope.Kind>, grouped: bool) -> bool { (at.view == "active" || grouped && at.view.is_empty()) && at.trashed.is_empty() && !tests_of(at).any({ one => speaks_of(one, "customer") }) && (kinds.is_empty() || part.path_in(kinds, "company", "customer").is_some()) }
+fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>, grouped: bool) -> Lay {
     let owner = part.Column { key: "owner", words: t"Owner", px: 54, spot: .Foot }
-    if !consulting && !(at.view is "active" | "prospects" | "former") {
+    if !grouped && !(at.view is "active" | "prospects" | "former") {
         return Lay { page: "customers", kind: "company", mine: "all", new: .Some(t"New company"),
             usual: ["name", "city", "domain", "last_said", "owner"], extra: [owner], tabs: [Tab { key: "all", words: t"All" }] }
     }
     let all: Vec<Stood> = if s.standing.now is .Some(it) { it.customers.clone() } else { [] }
     // Whoever may see no notes is told of nobody where we stand with them. Then it is a list by name.
-    let headed = has_headings(at, kinds, consulting) && (all.is_empty() || all.any({ one => !one.stands.is_empty() }))
+    let headed = has_headings(at, kinds, grouped) && (all.is_empty() || all.any({ one => !one.stands.is_empty() }))
     let (heads, stands): (Vec<Head>, Map<str, Stand>) = (if headed { headings() } else { [] }, Map.new())
     if headed { for one in all { stands.insert(one.id.clone(), Stand { head: heads.find_index({ head => head.key == one.stands }) ?? heads.len(), latest: if one.heard is .Some(heard) { heard.at.clone() } else { "" } }) } }
     let extra: Vec<part.Column> = [
@@ -51,7 +51,7 @@ fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>, consulting: bool)
     } else { with.push("last_said") }
     let first: Vec<str> = if headed { ["name", "heard", "last_said"] } else { ["name", "city", "domain"] }
     if headed || all.any({ one => !one.placed.is_empty() }) { first.push("placed") }
-    if has_headings(at, kinds, consulting) && all.any({ one => one.months.is_some() }) {
+    if has_headings(at, kinds, grouped) && all.any({ one => one.months.is_some() }) {
         extra.push(part.Column { key: "months", words: t"Invoiced", px: 60, sorts: false, still: true })
         first.push("months")
         fills.push("months")
@@ -77,18 +77,18 @@ fn Customers.of(s: Customers, id: str) -> Option<view Stood> {
 impl web.Page<ListAt, ListSaid> for Customers {
     fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
         if d.bars("company") { return }
-        if has_headings(at, d.kinds, d.first.consulting) { d.asks(mut s.standing, "customers.standing", scope.Nothing {}) }
-        let lay = customers(s, at, d.kinds, d.first.consulting)
+        if has_headings(at, d.kinds, d.first.groups()) { d.asks(mut s.standing, "customers.standing", scope.Nothing {}) }
+        let lay = customers(s, at, d.kinds, d.first.groups())
         s.list.asks(at, lay, mut d)
     }
     fn view(s: Self, at: ListAt, mut v: web.View) {
-        let lay = customers(s, at, v.kinds, v.first.consulting)
+        let lay = customers(s, at, v.kinds, v.first.groups())
         let headed = !lay.heads.is_empty()
         s.list.draws(at, lay, mut v) { v, r, key => let one: Option<view Stood> = if !headed { .None } else { s.of(r.id) }; cell_of(mut v, one, r, key) }
     }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) {
-        let lay = customers(s, at, d.kinds, d.first.consulting)
-        let headed = has_headings(at, d.kinds, d.first.consulting)
+        let lay = customers(s, at, d.kinds, d.first.groups())
+        let headed = has_headings(at, d.kinds, d.first.groups())
         if match what { .Export { which, .. } => which != "one" && headed, .Copy { .. } => headed || s.standing.now.is_some(), _ => false } {
             let .Some(all) = s.standing.now else { d.tell(if what is .Copy { .. } { "Wait for the customer columns to load before copying." } else { "Wait for the customer columns to load before exporting." }, true); return }
             for one in all.customers {

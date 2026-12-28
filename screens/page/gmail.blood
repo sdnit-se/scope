@@ -37,9 +37,9 @@ fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
     if at.open != "sorted" { d.find(mut m.labels, scope.Find { kind: "label", order: .Some(["id"]), limit: .Some(100) }) }
     if m.way("sort").is_some() { let many = m.many; d.asks(mut m.done, "sort.history", Look_ { limit: many }); if m.done.now.is_some() || !m.done.sorry.is_empty() { m.seen = m.done.clone() } } else { m.seen = web.Learnt.none() }
     if at.open == "sorted" || !(m.ways.state() is .Here) { return }
-    if m.ways.len() == 0 && d.first.alone && d.kind("setting") is .Some(k) && k.may.contains("change") {
-        d.find(mut m.client, scope.Find { kind: "setting", fields: .Some(["value", "secret"]), limit: .Some(1), fits: .Some(is_text("name", "gmail.client")) })
-        if !(m.client.state() is .Here) || m.needs_client() { return }
+    if m.way("read").is_none() && m.way("send").is_none() && d.first.alone && d.kind("setting") is .Some(k) && k.may.contains("change") {
+        d.find(mut m.client, scope.Find { kind: "setting", fields: .Some(["name", "value", "secret"]), limit: .Some(2), fits: .Some(scope.Where { any: .Some([is_text("name", "gmail.client"), is_text("name", "google.client")]) }) })
+        if !(m.client.state() is .Here) { return }
     }
     // Google may have ended one meanwhile, and nobody says so unasked. It is asked when somebody comes here, and again when something is done after ten minutes, and says nothing when it does not answer.
     if m.ways.len() > 0 && (m.checks.is_empty() || d.now - m.checked_at >= 600_000) { m.checked_at = d.now; m.checks = d.sends_own([scope.Step { name: "gmail.check", input: "{}" }], 0, "") }
@@ -47,7 +47,7 @@ fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
     for purpose in ["read", "send", "sort"] {
         let one = m.way(purpose)
         let whole = one is .Some(it) && it.ended_at.is_none() && (purpose != "sort" || it.changes == .Some(true))
-        if whole { continue }
+        if whole || m.needs_client(if purpose == "sort" { "google.client" } else { "gmail.client" }) { continue }
         // A sort that somebody may not do is not connected for either.
         if purpose == "sort" && !d.kinds.any({ k => k.name == "label" && k.may.contains("make") }) { continue }
         // Google leads back to the screens that somebody left, and to the setting that they pressed in.
@@ -55,9 +55,13 @@ fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
         if purpose == "read" { d.asks(mut m.read, "gmail.connect", ask) } else if purpose == "send" { d.asks(mut m.send, "gmail.connect", ask) } else { d.asks(mut m.sort, "gmail.connect", ask) }
     }
 }
-fn Mine.needs_client(m: Mine) -> bool {
-    m.ways.len() == 0 && m.client.state() is .Here &&
-        (m.client.len() == 0 || m.client.row(0).field("value") == "null" || m.client.row(0).field("secret") != "true")
+fn Mine.needs_client(m: Mine, name: str) -> bool {
+    if !(m.client.state() is .Here) || m.way("read").is_some() || m.way("send").is_some() { return false }
+    for i in 0..m.client.len() {
+        let r = m.client.row(i)
+        if r.field("name") == std.json.encode(name) { return r.field("value") == "null" || r.field("secret") != "true" }
+    }
+    true
 }
 fn Mine.way(m: Mine, purpose: str) -> Option<Connected> {
     for i in 0..m.ways.len() { if m.ways.row(i).purpose == .Some(purpose.clone()) { return .Some(m.ways.row(i).to_owned()) } }
@@ -74,17 +78,17 @@ fn came_back(m: Mine) -> Option<web.Words> {
 
 fn set_mail(mut v: web.View, m: Mine, at: SettingsAt) {
     part.settings_page(mut v, "/settings/mail", t"Your Gmail") { v =>
-        if v.first.alone && part.may(v, "setting change") && m.needs_client() {
-            part.nowhere(mut v, t"Connect your account to read and send mail from a customer’s page.", t"Set up Gmail", "/settings/connections?at=gmail.client")
-            return
-        }
         if came_back(m) is .Some(words) { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(words) } }
-        part.settings_group(mut v, t"Connected to", .Some(t"Each for itself. Scope never reads more than it says here.")) { v =>
-            connected(mut v, m, "read", t"Find mail to keep", t"Scope looks for what you search for, when you do, to put it on a customer", m.read, at)
-            connected(mut v, m, "send", t"Send mail as yourself", t"What you write in Scope leaves from your own address", m.send, at)
+        if v.first.alone && part.may(v, "setting change") && m.needs_client("gmail.client") {
+            part.nowhere(mut v, t"Connect your account to read and send mail from a customer’s page.", t"Set up Gmail", "/settings/connections?at=gmail.client")
+        } else {
+            part.settings_group(mut v, t"Connected to", .Some(t"Each for itself. Scope never reads more than it says here.")) { v =>
+                connected(mut v, m, "read", t"Find mail to keep", t"Scope looks for what you search for, when you do, to put it on a customer", m.read, at)
+                connected(mut v, m, "send", t"Send mail as yourself", t"What you write in Scope leaves from your own address", m.send, at)
+            }
         }
         // Whoever may make no labels cannot turn it on, and is not led to Google for nothing. What they have stands there still.
-        if m.way("sort").is_some() || part.may(v, "label make") { sorting(mut v, m, at) }
+        if m.way("sort").is_some() || part.may(v, "label make") && !m.needs_client("google.client") { sorting(mut v, m, at) }
         if m.way("sort").is_some() { gmail_labels(mut v, m, at) }
     }
 }
