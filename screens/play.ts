@@ -1740,13 +1740,21 @@ const rollout = async () => {
   }
   await close(page.context())
 
-  const swedish = await colleague(browser, { sv: true }), retry = seen(await swedish.newPage())
+  const swedish = await colleague(browser, { locale: 'sv-SE' }), retry = seen(await swedish.newPage())
   await tells(retry, 'the first attempt to bring the Swedish words fails', async () => {
     let attempts = 0
     await retry.route('**/*sv.txt', (route) => ++attempts === 1 ? route.abort() : route.continue())
     await retry.goto(at + '/customers')
     await retry.waitForSelector('[role=row][tabindex]')
     is('Swedish comes through on the second attempt', attempts === 2 && await retry.locator('html').getAttribute('lang') === 'sv' && await retry.getByRole('link', { name: 'Företag', exact: true }).isVisible())
+  })
+  await tells(retry, 'the language chosen here, in today’s Scope, or by the browser', async () => {
+    await retry.evaluate(() => localStorage.setItem('scope-language', 'en'))
+    await retry.reload()
+    await retry.getByRole('link', { name: 'Companies', exact: true }).waitFor()
+    await retry.evaluate(() => localStorage.setItem('scope.language', 'sv'))
+    await retry.reload()
+    await retry.getByRole('link', { name: 'Företag', exact: true }).waitFor()
   })
   await close(swedish)
 
