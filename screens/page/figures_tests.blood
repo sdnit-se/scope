@@ -1,7 +1,7 @@
 namespace page
 
 fn dashboard(may: Vec<str>, filter: str = "null") -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")])
     let kinds: Vec<scope.Kind> = [
         scope.Kind { name: "entry", words: "Menu", label: "name", may: ["see", "make", "trash"], fields: [scope.Field.plain("target", "Leads to", .Any), scope.Field.plain("member", "Only for", .Link)] },
         scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: may.clone(), fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
@@ -56,7 +56,7 @@ test "emptying the old name leaves an empty field until somebody types a new one
 }
 
 fn figures_with_list() -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")])
     let kinds: Vec<scope.Kind> = [
         scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
         scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see", "change"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("city", "City", .Text), scope.Field { choices: .Some([scope.Choice { value: "Requested" }, scope.Choice { value: "meeting" }, scope.Choice { value: "won" }, scope.Choice { value: "lost" }]), ..scope.Field.plain("stage", "Stage", .Choice) }] },
@@ -88,11 +88,11 @@ test "the sort, series and table stay while totals are asked again and no old nu
     p.press("Show table")
     assert p.shows("Won 11") && !p.shows("Won 22")
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "deal" })
+    p.hears("deal")
     assert !p.shows("Won 11") && p.shows("Lund")
     p.settles()
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "view" })
+    p.hears("view")
     p.settles()
     assert p.shows("Won 11") && !p.shows("Won 22")
     assert p.has_attr("aria-sort", "ascending")
@@ -129,7 +129,7 @@ test "the address and rename keep the dashboard and tab that opened even when a 
     p.press("Save")
     p.settles()
     assert p.sent.any({ sent => sent.contains("\"change\"") && sent.contains("00000000-0000-4000-8000-000000000057") && sent.contains("Pipeline") })
-    p.happens(web.Happened { what: "go", text: "/figures/00000000-0000-4000-8000-000000000058" })
+    p.goes("/figures/00000000-0000-4000-8000-000000000058")
     let old = "00000000-0000-4000-8000-000000000057"
     let before = p.sent.len()
     for stale in [FiguresSaid.Trash { id: old.clone() }, FiguresSaid.Rename { id: old.clone(), name: "Changed" }] {
@@ -142,7 +142,7 @@ test "a saved list keeps its rows during both refreshes and dates them when disc
     let p = figures_with_list()
     for kind in ["deal", "view"] {
         p.waits(10_000)
-        p.happens(web.Happened { what: "said", text: kind.clone() })
+        p.hears(kind)
         assert p.shows("Switches") && p.has_attr("aria-busy", "true")
         p.settles()
     }
@@ -343,7 +343,7 @@ test "the saved text stands beside a draft when a colleague changes the same blo
 test "on a phone the chosen tab keeps its title and the others open by name" {
     let p = dashboard(["see", "change"])
     p.becomes("dashboard", r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"Summary"},{"title":"People"},{"title":"By week"},{"title":"Invoicing"}]}}]"#)
-    p.happens(web.Happened { what: "wide", text: "390" })
+    p.wide(390)
     assert p.shows("Summary") && !p.shows("+3") && !p.shows("Invoicing")
     p.press("More parts")
     p.press("Invoicing")
@@ -351,7 +351,7 @@ test "on a phone the chosen tab keeps its title and the others open by name" {
     assert p.address().contains("tab=tab-3")
     assert p.shows("Invoicing")
     assert !p.shows("Summary")
-    p.happens(web.Happened { what: "wide", text: "1400" })
+    p.wide(1400)
     assert p.shows("Summary") && p.shows("By week") && !p.shows("More parts")
 }
 
@@ -441,7 +441,7 @@ test "the axes and their limits are saved with the chart, without changing its q
 test "the sales stage still says its name in a narrow dashboard list" {
     let p = figures_with_list()
     p.becomes("view", r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Current","ask":{"kind":"deal","fields":["name","stage"]}}]"#)
-    p.happens(web.Happened { what: "wide", text: "390" })
+    p.wide(390)
     p.settles()
     // The print table also has the stage. Only its cell in the live grid counts here.
     let says = false
@@ -495,7 +495,7 @@ test "moving a tab keeps its blocks and selection" {
 }
 
 fn with_chances(address: str, first: str = "") -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")])
     let chance = scope.Field { shown: (try std.json.decode<std.json.Value>(r#"{"as":"percent"}"#)).ok(), ..scope.Field.plain("chance", "Chance", .Number) }
     let kinds: Vec<scope.Kind> = [
         scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
