@@ -608,7 +608,12 @@ const words = async (language: string) => language === 'sv' ? swedish ??= fetch(
 }).catch((e) => { swedish = undefined; throw e }) : ''
 let compiled: Promise<WebAssembly.Module> | undefined
 draws(() => fetch(file('letter.wasm')), () => tell({ what: 'has', text: 'letter' }))
-const prepare = () => compiled ??= WebAssembly.compileStreaming(fetch(file('screens.wasm'))).catch((e) => { compiled = undefined; throw e })
+// Match the preload without crossorigin. WebKit downloads a CORS preload twice and remembers even a failed preload.
+let retries = 0
+const prepare = () => {
+  const name = file('screens.wasm') + (retries ? `?again=${retries}` : '')
+  return compiled ??= WebAssembly.compileStreaming(fetch(name, { mode: 'no-cors', credentials: 'include' })).catch((e) => { retries++; compiled = undefined; throw e })
+}
 /** Nothing waits between the copy of the old one and the new one, or a reply could get lost there. Until the new one has said how the page looks, the old one is the program. */
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
   const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
