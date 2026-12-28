@@ -115,6 +115,8 @@ What a deed needs to know first, it opens: `How { body: .Days(act) }` is a calen
 
 **A list is a board** with `looks=board` in its address, in a saved view, or with `Tab { looks: "board", .. }` for one that begins as one. It is by what the list is grouped by, or by the kind's `stage` or `state`. What the tab's test leaves out, such as won and lost, stands as closed lanes at the side. A card shows the name, the first column that says more, a sum or a day, and the owner. Where the kind has a `place` that can be set, cards keep the places that they are put in.
 
+**And a calendar** with `looks=calendar`, a month or with `per=week` a week of it, by what the list is grouped by when that is a day, or by the day that the kind has something to do on (`days_by` in `page/days.blood`). A list that is grouped by a day has headings for as long as `per` says: `day`, `week`, `month`, `quarter` or `year`.
+
 ## A test
 
 Without a browser, in milliseconds. `page/customers_tests.blood` has them all.

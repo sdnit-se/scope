@@ -167,15 +167,17 @@ test "a picture and a file in a note stand where one writes, are sent at once, a
     p.settles()
     p.poured()
     p.settles()
-    // Nobody else hears of them yet, and nothing is on the customer.
-    assert p.shows("Plan.pdf") && p.app.drawn.attrs.any({ one => one.name == "src" && one.value.starts_with("/file/") }) && !p.sent.any({ one => one.contains("file.done") }) && !p.shows("is there now")
+    // The server keeps them, nobody else hears of them yet, and nothing is on the customer.
+    let kept = p.sent.filter({ one => one.contains("file.done") })
+    assert kept.len() == 2 && kept.all({ one => one.contains("\"draft\":true") })
+    assert p.shows("Plan.pdf") && p.app.drawn.attrs.any({ one => one.name == "src" && one.value.starts_with("/file/") }) && !p.shows("is there now")
     p.press("Save")
     p.settles()
     let note = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })[0].clone()
     assert note.contains("![Boat.png](/file/") && note.contains("[Plan.pdf](/file/") && !note.contains("\\\"sent\\\"")
     let id = note.split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
-    let done = p.sent.filter({ one => one.contains("file.done") })
-    assert done.len() == 2 && done[0].contains("\"on\":\"$id\",\"size\":5") && done[1].contains("\"on\":\"$id\",\"size\":7")
+    let done = p.sent.filter({ one => one.contains("file.done") && one.contains("\"on\":\"$id\"") })
+    assert done.len() == 2 && done.all({ one => one.contains("\"draft\":false") })
 }
 
 test "one that is still on its way when the note is saved is put on it when it has come" {
@@ -188,7 +190,8 @@ test "one that is still on its way when the note is saved is put on it when it h
     assert !p.sent.any({ one => one.contains("file.done") })
     p.poured()
     p.settles()
-    assert p.sent[p.sent.len() - 1].contains("file.done") || p.sent[p.sent.len() - 2].contains("file.done")
+    let done = p.sent.filter({ one => one.contains("file.done") })
+    assert done.len() == 1 && done[0].contains("\"draft\":false") && !done[0].contains("\"on\":\"$B\"")
 }
 
 test "a note is not offered on a task, which has no place to write one" {

@@ -23,8 +23,8 @@ const WRITES: web.Look = web.look("writer-box", [.Holds, .Stack(.S4), .Pad(.S5, 
 const TEXT: web.Look = web.look("writer-text", [.Spaced(.S4), .LowAtLeast(.Bar), .Ring(.None), .Shrink])
 const ASKS: web.Look = web.look("writer-asks", [.Over(.Top), .Pad(.S5, .S5), .Ink(.Faint), .Through, .NoMarking])
 /// Something to write in. `sends` is done with Ctrl and Enter.
-pub fn writer(mut v: web.View, label: web.Words, d: Draft, sends: web.Act, more: Field = Field {}) {
-    written_in(mut v, label, web.Own { now: true, slot: d.own.slot }, d.own.now, sends, more)
+pub fn writer(mut v: web.View, label: web.Words, d: Draft, sends: web.Act, about: Option<scope.Id> = .None, more: Field = Field {}) {
+    written_in(mut v, label, web.Own { now: true, slot: d.own.slot }, d.own.now, sends, more, .None, 0, [], about, true)
     sorry(mut v, d.text.sorry)
 }
 
@@ -63,7 +63,8 @@ fn saves_itself(mut v: web.View, kind: str, id: scope.Id, first: Option<prose.Ke
     v.wakes(s.takes_over_at())
     s.knows(v.now_at())
     if there is .Some(now) { s.hears(now, v.asked_at("find", asks)) }
-    if s.goes(v.fresh()) is .Some(it) { v.then(web.saves(kind, "$id", fields_of(it.now), fields_of(it.from), own.slot, it.call, [one.clone() for one in prose.files_in(it.from) if !prose.files_in(it.now).contains(one)], [one.clone() for one in prose.files_in(it.now) if !prose.files_in(it.from).contains(one)])) }
+    let throws = v.kind("file") is .Some(files) && files.may.contains("trash")
+    if s.goes(v.fresh()) is .Some(it) { v.then(web.saves(kind, "$id", fields_of(it.now), fields_of(it.from), own.slot, it.call, if throws { [one.clone() for one in prose.files_in(it.from) if !prose.files_in(it.now).contains(one) && !s.w.cut.contains(one)] } else { [] }, if throws { [one.clone() for one in prose.files_in(it.now) if !prose.files_in(it.from).contains(one)] } else { [] })) }
     if s.keeps(v.tongue.now) is .Some(now) { v.becomes(kept, now) }
     v.becomes(own, s)
     .Some(web.Own { now: s, ..own })
@@ -88,15 +89,15 @@ fn fields_of(k: prose.Kept) -> Vec<web.Pair> { [web.Pair { name: "body", value: 
 
 /// The text, and the row of tools under it, for whoever holds the text themselves: `let own = v.part<prose.Writing, prose.Did>("text", false, ..)`, and `h` is `web.Own { now: true, slot: own.slot }`.
 /// Only what `w` may hold has a tool. One that saves itself `says` how far it is, and `unsaved` counts what is not saved. `puts` is what a page of its own lets one put in, with `prose.Did.Puts`.
-pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None) {
+pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None, draft: bool = false) {
     let name = if more.name.is_empty() { "writer" } else { more.name.clone() }
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
     let has_tab = in_list && !w.lets_go
     // A press on a button in here leaves the keyboard in the text.
-    let takes = v.kind("file") is .Some(files) && files.may.contains("make") && w.may("file")
-    v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), if takes { .Files(web.encloses(h.slot, on)) } else { .None }]) { v =>
+    let takes = v.kind("file") is .Some(files) && files.may.contains("make") && w.may("file") && on.is_some()
+    v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), if on is .Some(id) && takes { .Files(web.encloses(h.slot, id, draft)) } else { .None }]) { v =>
         let lines = lines_for(h, web.focus(name), w)
-        let (found, waits__) = sought(mut v, h, w, lines)
+        let (found, waits__) = sought(mut v, h, w, lines, web.focus(name))
         let at = v.own("found", 0u64)
         let (n, now) = (found.len(), if at.now < found.len() { at.now } else { 0 })
         let picks = if n > 0 { at.set(0).and(found[now].act.clone()) } else { web.nothing() }
@@ -192,7 +193,7 @@ struct Colleagues_ { rows: Vec<Colleague_> = [] }
 @derive(std.Json)
 struct Colleague_ { id: scope.Id, name: Option<str> = .None }
 /// What is found for what somebody looks for in the middle of their text: colleagues and records after `@`, and what the line can be after `/`. The second is `true` while more is on its way.
-fn sought(mut v: web.View, h: web.Own<bool>, w: prose.Writing, lines: Vec<Item>) -> (Vec<Item>, bool) {
+fn sought(mut v: web.View, h: web.Own<bool>, w: prose.Writing, lines: Vec<Item>, back: web.Act) -> (Vec<Item>, bool) {
     let .Some(it) = w.seeks() else { return ([], false) }
     let (words, out, waits_): (str, Vec<Item>, bool) = (sorts_as(it.words.trim()), [], false)
     if it.sign == "/" {
@@ -202,23 +203,23 @@ fn sought(mut v: web.View, h: web.Own<bool>, w: prose.Writing, lines: Vec<Item>)
     // Colleagues are few and all here, and mostly it is one of them that is meant.
     let (waits_1, all) = v.looks<scope.Find, Colleagues_>("find", scope.Find { kind: "member", fields: .Some(["name"]), order: .Some(["name"]), limit: .Some(200), fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }) })
     waits_ = waits_1 && all.is_none()
-    if all is .Some(those) { for one in those.rows { if out.len() < 5 && sorts_as(web.or_empty(one.name)).contains(words) { out.push(named_item(h, web.Link { id: one.id, name: one.name.clone(), kind: .Some("member") }, "")) } } }
+    if all is .Some(those) { for one in those.rows { if out.len() < 5 && sorts_as(web.or_empty(one.name)).contains(words) { out.push(named_item(h, back, web.Link { id: one.id, name: one.name.clone(), kind: .Some("member") }, "")) } } }
     if !words.is_empty() {
         let kinds: Vec<str> = [one.clone() for one in NAMED_KINDS]
         let (waits_2, answer) = v.looks<scope.Search, scope.Hits>("search", scope.Search { words: it.words.trim(), kinds: .Some(kinds), limit: .Some(8) })
         waits_ = waits_ || waits_2 && answer.is_none()
         if answer is .Some(hits) { for one in hits.hits {
             let sort: str = if v.kind(one.kind) is .Some(k) { one_called(k) } else { "" }
-            if out.len() < 9 { out.push(named_item(h, web.Link { id: one.id, name: .Some(one.name.clone()), kind: .Some(one.kind.clone()) }, v.tongue.word(sort))) }
+            if out.len() < 9 { out.push(named_item(h, back, web.Link { id: one.id, name: .Some(one.name.clone()), kind: .Some(one.kind.clone()) }, v.tongue.word(sort))) }
         } }
     }
     // A name has a blank in it. When nothing is called what stands there it was no name.
     if out.is_empty() && it.words.contains(" ") { waits_ = false }
     (out, waits_)
 }
-fn named_item(h: web.Own<bool>, to: web.Link, more: str) -> Item {
+fn named_item(h: web.Own<bool>, back: web.Act, to: web.Link, more: str) -> Item {
     let name = web.or_empty(to.name)
-    Item { words: t"$name", to: .Some(to.clone()), more: more.clone(), act: h.tell(prose.Did.Names { kind: web.or_empty(to.kind), id: "${to.id}", name }) }
+    Item { words: t"$name", to: .Some(to.clone()), more: more.clone(), act: h.tell(prose.Did.Names { kind: web.or_empty(to.kind), id: "${to.id}", name }).and(back.clone()) }
 }
 const FOUND_HERE: web.Look = web.look("found-here", [.Stack(.None), .Wide(.Beside), .Pad(.S2, .S2), .Scrolls, .LowAtMost(.Waits)])
 const FOUND_ROW: web.Look = web.look("found-row", [.Row(.S3), .Scrolls, .Beyond(.S3), .Pad(.S1, .S3)])

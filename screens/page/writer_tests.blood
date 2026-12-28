@@ -164,6 +164,32 @@ test "a point that is ticked before one goes elsewhere at once is saved" {
     assert saves(p) == 1 && last_saved(p).contains("- [x] call") && !is_kept(p)
 }
 
+test "the key that takes back the last thing takes back a point that was ticked, and nothing from before it" {
+    let p = a_text("- [ ] call")
+    p.press("Done")
+    p.rests("Text")
+    p.settles()
+    let call = last_saved(p)[7..43].clone()
+    p.hits("Mod+z")
+    let sent = p.sent[p.sent.len() - 1].clone()
+    assert sent.contains("\"do\":\"undo\"") && sent.contains(call)
+    p.settles()
+    p.becomes("note", in_note("- [ ] call"))
+    assert saves(p) == 1 && !p.app.drawn.attrs.any({ one => one.name == "aria-checked" && one.value == "true" })
+}
+
+test "one that is taken back while it is on its way is taken back once" {
+    let p = a_text("- [ ] call")
+    p.press("Done")
+    p.rests("Text")
+    p.hits("Mod+z")
+    p.settles()
+    let many = p.sent.filter({ one => one.contains("\"do\":\"undo\"") }).len()
+    p.hits("Mod+z")
+    p.settles()
+    assert many == 1 && p.sent.filter({ one => one.contains("\"do\":\"undo\"") }).len() == 1
+}
+
 test "whoever closes the tab before the answer came asks once more as the same call, and a colleague's words stay as they are" {
     let p = a_text("Called Kim")
     p.writes("Text", ". He wants two")
@@ -363,6 +389,26 @@ fn hears_in_text(p: web.Trial) -> str {
     for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.attr(i.to_u32(), "contenteditable") == .Some("true") { return p.app.drawn.attr(i.to_u32(), "on") ?? "" } }
     ""
 }
+test "a price or a date with a stroke in it asks for nothing, and Enter after it is a new line" {
+    let p = a_text("")
+    p.writes("Text", "100 kr /st")
+    assert !p.shows("Bulleted list")
+    p.writes("Text", "\nx")
+    assert p.holds("Text") == "100 kr /st\nx"
+}
+
+test "a picture that is cut out stays on its note, for whoever puts it in elsewhere, and one that is taken away goes" {
+    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    for (how, goes) in [("deleteByCut", false), ("deleteContentBackward", true)] {
+        let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("![Boat](/file/$A)\n\nLook"))], kinds: kinds.clone())
+        p.press_at("Text", "$A")
+        p.asks("Text", how)
+        p.rests("Text")
+        p.settles()
+        assert last_saved(p).contains("\"body\":\"Look\"") && last_saved(p).contains("\"trash\":true") == goes
+    }
+}
+
 test "Tab moves a point in, and leaves the text after Escape" {
     let p = a_text("- one\n- two")
     p.keys("Text", "Tab")
@@ -393,10 +439,10 @@ test "whom or what one names after @ is found and stands there, and what a line 
     p.writes("Text", "kim@x")
     p.settles()
     assert !p.shows("Kim Lind")
-    p.writes("Text", " /he")
+    p.writes("Text", "\n/he")
     assert p.shows("Heading 1") && p.shows("Heading 2")
     p.keys("Text", "Enter")
-    assert p.holds("Text") == "Ask Kimberly Ek kim@x " && !p.shows("Heading 2")
+    assert p.holds("Text") == "Ask Kimberly Ek kim@x\n" && !p.shows("Heading 2")
     p.rests("Text")
     p.settles()
     p.rests("Text")

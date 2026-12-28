@@ -23,6 +23,8 @@ pub struct Writing {
     @std.Json(omit_empty) pub only: Vec<str> = [],
     /// The last thing that was done was to write, and here nobody looks for anything though there is a sign.
     writes: bool = false, shut: Option<Place> = .None,
+    /// Files whose place was cut out, to be put in elsewhere, so they are not thrown away with it.
+    @std.Json(omit_empty) pub cut: Vec<str> = [],
     /// Tab is a list's own until somebody has hit Escape in it, so that whoever has no mouse comes out of here. It is that again with the next thing that they do.
     pub lets_go: bool = false,
     /// How many of them are in the draft, and what that was then. When it is another one, somebody else has written it: it was sent, came back, or was changed in another tab.
@@ -347,6 +349,9 @@ fn Writing.input(mut w: Writing, how: str, text: str, own: str, from: Place, to:
             if how == "insertParagraph" { w.splits() } else { w.adds_letters("\n") }
         },
         _ if how.starts_with("delete") => {
+            if how == "deleteByCut" { let (one, _, last, _) = w.span(); for id in files_in(kept(w.lines.slice(one, last + 1), Kept {})) { w.cut.push(id.clone()) } }
+            // What is marked as a whole goes as one.
+            if w.marked_whole() != 0 { w.does(.Remove); return }
             let (i, at, last, _) = w.span()
             // From the front of a line one goes out of what it stands in first, whatever the browser takes for the way back.
             let caret = w.marked.from == w.marked.to
@@ -390,6 +395,7 @@ fn Writing.adds_all(mut w: Writing, lines: Vec<Line>) {
 /// What is marked, as words for any other program and as a draft of ours, or nothing where nothing is.
 pub fn Writing.copied(w: Writing) -> Option<(str, str)> {
     let (a, from, b, to) = w.span()
+    if w.marked_whole() != 0 { let one = w.lines.slice(a, a + 1); one[0].within = []; return .Some((plain_text(one), std.json.encode(one[0]))) }
     if a == b && from == to { return .None }
     let lines = w.lines.slice(a, b + 1)
     lines[b - a].runs = parted(lines[b - a].runs, to).0
@@ -951,6 +957,8 @@ pub fn Writing.seeks(w: Writing) -> Option<Seek> {
         if !w.may(if sign == "@" { "mention" } else { "/" }) { continue }
         let .Some(from) = last_of(text, sign) else { continue }
         let (before, words) = (text[..from].clone(), text[from + 1..].clone())
+        // What a line can be is asked for where it begins, since `/` is in prices and dates.
+        if sign == "/" && !before.is_empty() { continue }
         // It stands in front of a word, and names have two of those, but what a line can become has one.
         if !(before.is_empty() || before.ends_with(" ") || before.ends_with("\n") || before.ends_with("(")) || words.contains("\n") || words.starts_with(" ") || words.len() > 40 || words.split(" ").len() > (if sign == "@" { 3 } else { 1 }) { continue }
         let place = units(before)
