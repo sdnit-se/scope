@@ -1661,7 +1661,8 @@ const drawings = (page: Page) => page.waitForFunction(() => [...document.querySe
 const moreDrawings = (page: Page) => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('more.svg')).length)
 const firstDrawings = async (page: Page) => {
   await drawings(page)
-  is('a list needs only the first drawings', await moreDrawings(page) === 0)
+  const others = await page.evaluate(() => { const first = document.getElementById('find')?.closest('svg'); return [...new Set([...document.querySelectorAll('use')].map((one) => one.getAttribute('href')!.slice(1)))].filter((id) => document.getElementById(id)?.closest('svg') !== first) })
+  is(`a list needs only the first drawings (${others.join(', ')})`, await moreDrawings(page) === 0)
 }
 
 /** Nothing makes the page itself wider than the screen. */
