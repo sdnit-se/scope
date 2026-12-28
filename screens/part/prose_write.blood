@@ -56,6 +56,8 @@ pub enum Did {
     Remove, Before, After,
     /// `@` or `/` comes in where the caret is, what was looked for after one goes, and one looks no further. And what was found after `@` takes its place.
     Seeks { sign: str }, Sought, NotNow, Names { kind: str, id: str, name: str },
+    /// Files come to stand where the caret is, a picture as one and any other by its name.
+    Files { all: Vec<NewFile> },
     /// Something of the page's own that counts as one letter comes in where the caret is, as JSON: `{"type":"field","attrs":{"label":"First name"}}`. The text shows its `label`.
     Puts { thing: str },
     /// Whoever wrote has not for a moment. And how it went with what was saved.
@@ -66,6 +68,10 @@ pub enum Did {
 /// the names that browsers have for that (`insertParagraph`, `deleteContentBackward`). `was` is what was marked before, since that is where one step back leads.
 @derive(std.Json)
 pub struct Said { pub how: str = "", pub text: str = "", pub own: str = "", pub was: str = "", pub from: Place = Place {}, pub to: Place = Place {}, pub composes: bool = false, pub when: f64 = 0.0 }
+
+/// A file on its way to the server. Of one in a note that is still being written its `size` is noted in the text, for whoever puts it on the note.
+@derive(std.Json)
+pub struct NewFile { pub id: str, pub name: str, pub size: u64 = 0, pub picture: bool = false }
 
 impl web.On<Did> for Writing { fn on(mut w: Self, what: Did) { w.does(what) } }
 
@@ -237,12 +243,15 @@ pub fn Writing.does(mut w: Writing, what: Did) {
         .Names { kind, id, name } => { let _ = w.gives_up(); w.adds_thing(mention(kind, id, name)); w.adds_letters(" ") },
         .Puts(thing) => { let (a, from, b, to) = w.span(); w.cuts(a, from, b, to); w.adds_thing(thing) },
         .Rule if w.may("divider") => {
-            w.splits()
-            let (i, _, _, _) = w.span()
-            let id = w.fresh()
-            let rule = Line { id, is: "divider", within: w.lines[i].within.clone() }
-            // It takes the place of an empty line.
-            if i > 0 && w.lines[i - 1].runs.is_empty() && w.lines[i - 1].is == "paragraph" { w.lines[i - 1] = rule } else { w.puts(i, 0, [rule]); w.stands(i + 1, 0) }
+            w.puts_line("divider", "")
+        },
+        .Files(all) => {
+            let (a, from, b, to) = w.span()
+            if a != b || from != to { w.cuts(a, from, b, to) }
+            for one in all {
+                let (is, set): (str, str) = if one.picture { ("image", set_with("image", set_with("image", "", "src", "\"/file/${one.id}\""), "alt", std.json.encode(one.name))) } else { ("file", set_with("file", set_with("file", "", "url", "\"/file/${one.id}\""), "name", std.json.encode(one.name))) }
+                if w.may(is) { w.puts_line(is, if one.size > 0 { set_with(is, set, "sent", "${one.size}") } else { set }) }
+            }
         },
         .Remove => { let (i, _, _, _) = w.span(); if !has_letters(w.lines[i].is) { w.gone(i) } },
         _ => (),
@@ -408,6 +417,13 @@ pub fn number_of(lines: Vec<Line>, i: u64, d: u64) -> u64 {
         if lines[k].within[d].id != last { n += 1; last = lines[k].within[d].id }
     }
     n
+}
+/// A line without letters, where the caret stands. It takes the place of an empty one, and one goes on below it.
+fn Writing.puts_line(mut w: Writing, is: str, set: str) {
+    w.splits()
+    let (i, _, _, _) = w.span()
+    let new = Line { id: w.fresh(), is: is.clone(), set: set.clone(), within: w.lines[i].within.clone() }
+    if i > 0 && w.lines[i - 1].runs.is_empty() && w.lines[i - 1].is == "paragraph" { w.lines[i - 1] = new } else { w.puts(i, 0, [new]); w.stands(i + 1, 0) }
 }
 /// Whether it may hold this: a sort of line or list, or a mark.
 pub fn Writing.may(w: Writing, what: str) -> bool { w.only.is_empty() || what == "paragraph" || w.only.contains(what) }

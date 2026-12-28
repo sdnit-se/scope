@@ -295,6 +295,29 @@ test "what the server refuses is said, stays in this browser and goes again with
     assert last_saved(p).contains("\"body\":\"abc\"") && !p.shows("Your role may not") && p.shows("Saved")
 }
 
+test "a picture in a text that is there is put on it at once, and goes into the trash with its place" {
+    let k: Map<str, str> = Map.new()
+    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("Look"))], kinds: kinds, begins: web.Begins { kept: k })
+    p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.settles()
+    p.poured()
+    p.settles()
+    assert p.sent.any({ one => one.contains("file.done") && one.contains("\"on\":\"$K\"") })
+    p.rests("Text")
+    p.settles()
+    assert last_saved(p).contains("![Boat.png](/file/")
+    let id = last_saved(p).split("/file/")[1][..36].clone()
+    p.keys("Text", "Mod+z")
+    p.rests("Text")
+    p.settles()
+    assert last_saved(p).contains("\"trash\":true") && last_saved(p).contains(id) && last_saved(p).contains("\"body\":\"Look\"")
+    p.keys("Text", "Mod+y")
+    p.rests("Text")
+    p.settles()
+    assert last_saved(p).contains("\"trash\":false") && last_saved(p).contains(id)
+}
+
 test "whom or what one names after @ is found and stands there, and what a line can be comes after /" {
     let site = web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }
     let p = web.trial(site, "/text", [("note", in_note("Ask")), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[]}]", says: [("search", "{\"hits\":[{\"id\":\"$C\",\"kind\":\"person\",\"name\":\"Kimberly Ek\"}]}")])

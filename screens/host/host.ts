@@ -78,6 +78,8 @@ const becomes = (node: HTMLInputElement | HTMLTextAreaElement, was: string, now:
   node.value = before === undefined ? now : before + value
   if (document.activeElement === node && selectionStart !== null) { const at = selectionStart + (before?.length ?? 0); node.setSelectionRange(at, at) }
 }
+/** Pictures that somebody has put in a text here, by the address that they get. */
+const own = new Map<string, string>()
 const attribute = (node: Element, name: string, value: string | undefined) => {
   if (name === 'on') {
     const all = new Map<string, string[]>()
@@ -101,6 +103,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     if (node.tagName === 'use') void drawings(firstSigns.has(value.slice(1)) ? 'signs.svg' : 'more.svg')
     else value = href(mount, value)
   }
+  if (name === 'src' && value !== undefined) value = own.get(value) ?? value
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 /** Texts of many lines that are written in where they stand. */
@@ -201,7 +204,7 @@ const pours = async (id: string, file: File) => {
 /** The browser asks whoever leaves while something is on its way that would be lost with the page. */
 const stays = (event: Event) => event.preventDefault()
 const taken = (node: Node | undefined, all: Iterable<File>) => {
-  const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size } })
+  const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size, type: file.type } })
   if (node && some.length) tell({ what: 'files', node: numbers.get(node)!, text: JSON.stringify(some) })
 }
 
@@ -218,7 +221,12 @@ const errand = (one: Errand) => {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
     early = undefined
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
-  } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
+  } else if (one.do === 'Pour') {
+    // A picture in a text that is still being written is nobody's to give but this browser's, which has it.
+    const file = picked.get(one.key)!, at = `/file/${one.id}`
+    if (file.type.startsWith('image/')) { own.set(at, URL.createObjectURL(file)); for (const it of root.querySelectorAll(`img[src="${at}"]`)) it.setAttribute('src', own.get(at)!) }
+    void pours(one.id, file)
+  }
   else if (one.do === 'Download') {
     const link = document.createElement('a')
     link.download = one.name
@@ -308,7 +316,7 @@ root.addEventListener('dragover', (event) => {
   if (node) { event.preventDefault(); node.setAttribute('data-drops', '') }
 })
 for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
-root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); taken(near(event.target, 'files'), all) } })
+root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); written.points(event); taken(near(event.target, 'files'), all) } })
 // The first press may have replaced what was under the pointer. Browsers
 // start counting clicks at one again on a new element, as do two taps.
 let lastPress: { on: Element; x: number; y: number; at: number; touch: boolean } | undefined

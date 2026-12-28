@@ -25,7 +25,9 @@ pub enum Step {
     Write { kind: str, id: str, field: str, value: str, shown: str, from: str, says: str },
     /// Written to several fields of a record at once, as JSON, and said nowhere: whoever has this slot hears `Saved` with how it went, and shows until then what they have. `from` is what was
     /// seen there before.
-    Saves { kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str },
+    Saves { kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str> },
+    /// Files that a hand has picked come to stand in the text with this slot, which hears `Files` of them.
+    Encloses { slot: u64, picked: str, on: Option<scope.Id> },
     /// A new record of the kind `to`, called `name`, which this field leads to from then on.
     Make { kind: str, id: str, field: str, from: str, to: str, name: str },
     /// What somebody wrote and what cannot be taken as it is stands beside that field, with why. Without a sentence it is forgotten.
@@ -60,7 +62,8 @@ pub fn shuts() -> Act { opens("") }
 pub fn copies(text: str) -> Act { Act { steps: [.Copy(text.clone())] } }
 /// The value is `TYPED` until `with_value` says which. `from` is what was seen there, as JSON, or nothing for what nobody can see, such as a secret.
 pub fn writes(kind: str, id: str, field: str, from: str, says: str = "") -> Act { Act { steps: [.Write { kind: kind.clone(), id: id.clone(), field: field.clone(), value: std.json.encode(TYPED), shown: std.json.encode(TYPED), from: from.clone(), says: says.clone() }] } }
-pub fn saves(kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str) -> Act { Act { steps: [.Saves { kind: kind.clone(), id: id.clone(), set: set.clone(), from: from.clone(), slot, call: call.clone() }] } }
+pub fn saves(kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str>) -> Act { Act { steps: [.Saves { kind: kind.clone(), id: id.clone(), set: set.clone(), from: from.clone(), slot, call: call.clone(), gone: gone.clone(), back: back.clone() }] } }
+pub fn encloses(slot: u64, on: Option<scope.Id>) -> Act { Act { steps: [.Encloses { slot, picked: TYPED, on }] } }
 pub fn stands_wrong(id: str, field: str, shown: str, sentence: str) -> Act { Act { steps: [.Wrong { id: id.clone(), field: field.clone(), shown: shown.clone(), sentence: sentence.clone() }] } }
 /// Makes what a link is to lead to: `TYPED` is what it is called.
 pub fn makes(kind: str, id: str, field: str, from: str, to: str) -> Act { Act { steps: [.Make { kind: kind.clone(), id: id.clone(), field: field.clone(), from: from.clone(), to: to.clone(), name: TYPED }] } }
@@ -97,6 +100,7 @@ pub fn Act.with_value(a: Act, put: str, shown: str) -> Act {
             .Make { kind, id, field, from, to, name } => .Make { kind: kind.clone(), id: id.clone(), field: field.clone(), from: from.clone(), to: to.clone(), name: name.replace(TYPED, text) },
             .Open { what, text: first } => .Open { what: what.clone(), text: first.replace(TYPED, text) },
             .Go(to) => .Go(to.replace(encoded(TYPED), encoded(text))),
+            .Encloses { slot, picked, on } => .Encloses { slot, picked: picked.replace(TYPED, text), on },
             other => other.clone(),
         })
     }

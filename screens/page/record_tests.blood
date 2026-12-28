@@ -159,6 +159,37 @@ test "Ctrl+Z after a file takes back the file, and not what was written before i
     assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
 }
 
+test "a picture and a file in a note stand where one writes, are sent at once, and are put on the note once that is saved" {
+    let p = much()
+    p.writes("Write a note", "Look")
+    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"},{\"key\":\"b\",\"name\":\"Plan.pdf\",\"size\":7,\"type\":\"application/pdf\"}]")
+    p.settles()
+    p.poured()
+    p.settles()
+    // Nobody else hears of them yet, and nothing is on the customer.
+    assert p.shows("Plan.pdf") && p.app.drawn.attrs.any({ one => one.name == "src" && one.value.starts_with("/file/") }) && !p.sent.any({ one => one.contains("file.done") }) && !p.shows("is there now")
+    p.press("Save")
+    p.settles()
+    let note = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })[0].clone()
+    assert note.contains("![Boat.png](/file/") && note.contains("[Plan.pdf](/file/") && !note.contains("\\\"sent\\\"")
+    let id = note.split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
+    let done = p.sent.filter({ one => one.contains("file.done") })
+    assert done.len() == 2 && done[0].contains("\"on\":\"$id\",\"size\":5") && done[1].contains("\"on\":\"$id\",\"size\":7")
+}
+
+test "one that is still on its way when the note is saved is put on it when it has come" {
+    let p = much()
+    p.writes("Write a note", "Look")
+    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.settles()
+    p.press("Save")
+    p.settles()
+    assert !p.sent.any({ one => one.contains("file.done") })
+    p.poured()
+    p.settles()
+    assert p.sent[p.sent.len() - 1].contains("file.done") || p.sent[p.sent.len() - 2].contains("file.done")
+}
+
 test "a note is not offered on a task, which has no place to write one" {
     let p = a_record("/task", nothing_told(), [("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")])
     assert p.shows("Send the price") && !p.app.drawn.attrs.any({ one => one.value == "Write a note" })

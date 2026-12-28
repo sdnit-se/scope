@@ -198,7 +198,9 @@ fn write_note(mut d: web.Data, id: scope.Id, text: str, day: str) { writes_down(
 fn noon(day: str) -> str { if day.is_empty() { "" } else { "${day}T12:00:00.000000Z" } }
 /// What somebody has written, about this record and about whom it was with.
 fn writes_down(mut d: web.Data, about: scope.Id, text: str, sort: str, at: str, with: Vec<web.Link>) {
-    let (note, k, when) = (d.fresh(), prose.kept(prose.drafted(text), prose.Kept {}), if at.is_empty() { d.moment() } else { at.clone() })
+    let lines = prose.drafted(text)
+    let files = prose.sent_with(mut lines)
+    let (note, k, when) = (d.fresh(), prose.kept(lines, prose.Kept {}), if at.is_empty() { d.moment() } else { at.clone() })
     let puts: Vec<web.Put> = [web.put("body", k.body), web.put("sort", sort), web.shows_as("title", k.body.split("\n")[0]), web.shows_as("at", when), web.shows_as("said", true)]
     if !with.is_empty() { puts.push(web.shows_as("about", With { first: with.clone() })) }
     if !k.blocks.is_empty() { puts.push(web.put("blocks", k.blocks)) }
@@ -207,6 +209,7 @@ fn writes_down(mut d: web.Data, about: scope.Id, text: str, sort: str, at: str, 
     let all: Vec<web.Write> = [web.make("note", note, puts).beside("about", about), web.make("about", d.fresh(), [web.put("item", note), web.put("target", about)])]
     for one in with { if one.id != about { all.push(web.make("about", d.fresh(), [web.put("item", note), web.put("target", one.id)])) } }
     d.change(all, match sort { "call" => t"Call saved.", "meeting" => t"Meeting saved.", _ => t"Note saved." })
+    d.puts_on(files, note)
 }
 /// The records that something is about, as the server gives the first of them.
 @derive(std.Json)
@@ -437,7 +440,8 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
         } }
         part.bar(mut v) { v =>
             if sort == "note" { part.date(mut v, "when", t"When", .Some(day), picked.set(web.TYPED)) }
-            if puts_files { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Add a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true) } }
+            // On the customer itself. While somebody writes a file goes where they write.
+            if puts_files && draft.is_empty() { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Add a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true) } }
             if !w.alone || v.narrow { part.actions(mut v, "head", w.calls, true) }
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Save", sends, kind: .Main, off: draft.is_empty())

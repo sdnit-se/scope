@@ -222,6 +222,14 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
 
   return {
     marked, settles, all_rest,
+    /** What is dropped in a text comes to stand where it was let go. */
+    points: ({ target, clientX: x, clientY: y }: DragEvent) => {
+      const here = text_of(target as Node), at = here && (document.caretPositionFromPoint?.(x, y) ?? document.caretRangeFromPoint?.(x, y))
+      if (!here || !at) return
+      here.focus({ preventScroll: true })
+      if ('offsetNode' in at) getSelection()!.collapse(at.offsetNode, at.offset); else { getSelection()!.removeAllRanges(); getSelection()!.addRange(at) }
+      tell({ what: 'marked' })
+    },
     /** `count` is another one with each change that is not saved. */
     unsaved: (here: HTMLElement, count: string | undefined) => { clearTimeout(unsaved.get(here)); if (count) unsaved.set(here, setTimeout(() => rests(here), 1_000)); else unsaved.delete(here) },
     letters: (line: HTMLElement, all: string) => { wanted.set(line, (JSON.parse(all) as Letters[]).map(([text, looks, to, thing]) => [text, looks, to && (way(to) ?? ''), thing])); draws(line) },
