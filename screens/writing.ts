@@ -171,6 +171,11 @@ const tools = async () => {
     is('a heading, a list in a list, and bold', await looks(), '<h3>Head</h3><ul><li><p>one</p><ul><li><p>two</p></li></ul></li></ul><p>and <span>bold</span> too</p>')
     is('and Blood holds the same', await held(page), await now(page))
   })
+  await tells('a block that is moved', async () => {
+    await empties(page); await keys.type('one'); await keys.press('Enter'); await keys.type('two'); await keys.press('Enter'); await keys.type('three'); await keys.press('Alt+ArrowUp'); await stands_now(page, 'Alt and an arrow move it, and the caret goes along', ['one', 'three|', 'two'])
+    await keys.press('Alt+ArrowDown'); await keys.press('Shift+Home'); await press('More formatting'); await page.getByRole('menuitem', { name: 'Duplicate' }).click(); await stands_now(page, 'and it is copied from the menu', ['one', 'two', 'three', '|three'])
+    await keys.press('ControlOrMeta+z'); await keys.press('ControlOrMeta+z'); await keys.press('ControlOrMeta+z'); await page.waitForTimeout(40); is('and all of it is taken back', (await now(page)).map((one) => one.replaceAll('|', '')), ['one', 'two', 'three'])
+  })
   await tells('one press takes one letter', async () => {
     await empties(page); await keys.type('- abc'); await keys.press('Enter'); await keys.type('de'); await keys.press('ArrowUp'); await keys.press('Home'); await keys.press('ArrowRight'); await keys.press('Delete')
     await stands_now(page, 'Delete in a line leaves the next one', ['a|c', 'de']); await keys.press('Backspace'); await stands_now(page, 'and Backspace on the first letter', ['|c', 'de'])
@@ -307,6 +312,10 @@ const puts = async () => {
     await clears(); await keys.type('word'); await keys.press('Shift+Home'); await keys.press('ControlOrMeta+c')
     await alone(); await keys.press('ControlOrMeta+v'); await reads(page, 'what is pasted does too', ['', 'word|'])
     await alone(); await keys.press('Enter'); await keys.type('x'); await reads(page, 'and Enter makes one', ['', 'x|'])
+    // What is done to a picture stands over it while it is marked.
+    await alone(); const bar = page.getByRole('toolbar', { name: 'Formatting' }); await bar.waitFor(); await bar.getByRole('button', { name: 'Size and place' }).click(); await page.getByRole('menuitemradio', { name: 'Small' }).click(); await page.waitForTimeout(60)
+    is('it gets a size', await text(page).locator('img').getAttribute('width'), '160'); is('and stays marked', await bar.isVisible()); await page.screenshot({ path: `${pictures}/picture-${engine}.png` })
+    await bar.getByRole('button', { name: 'Delete' }).click(); await reads(page, 'and goes by its own sign', ['|'])
     await alone(); await keys.press('Backspace'); await reads(page, 'and Backspace takes it away', ['|'])
     for (const [what, words, wants] of [['at its end', 'some words', ['|some words', '']], ['at its front', '', ['', 'under|']]] as [string, string, string[]][]) for (const key of ['Backspace', 'y', 'z']) {
       await clears(); await keys.type(words); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); if (words) await keys.press('Backspace'); else await keys.type('under')
