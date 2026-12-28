@@ -220,24 +220,42 @@ test "another address and another project end by themselves, and leave the other
     }
 }
 
-test "keys that waited for Google to be told are erased by the release, and nothing is left to do" {
+test "a key that the version before has left is erased at night, and nothing waits for Google to be told" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
-            let _ = connected_to_gmail(sven, "read", "sven@example.test")?
-            let _ = connected_to_gmail(sven, "send", "sven@example.test")?
-            // As the version before left one.
+            for purpose in ["read", "send", "sort"] { let _ = connected_to_gmail(sven, purpose, "sven@example.test")? }
             let _ = Db.ask(sql"UPDATE connection_all SET over_at = :now WHERE purpose = 'read'")?
+            let _ = Db.ask(sql"UPDATE connection_all SET trashed = 1 WHERE purpose = 'sort'")?
             let _ = Db.ask(sql"INSERT INTO job (uid, does, input, due) VALUES (${"${new_id()}"}, 'gmail.end', '{}', :now)")?
-            assert those_that_are_over()? == "read WITH ITS KEY"
-            let _ = Db.ask(sql"DELETE FROM once WHERE name = 'keys of Gmail that nobody uses'")?
+            let _ = Db.ask(sql"DELETE FROM once WHERE name = 'Google is told of nothing'")?
             let book = whole_book()?
             let before = book.clone()
-            before.onces.retain({ one => one.name != "keys of Gmail that nobody uses" })
+            before.onces.retain({ one => one.name != "Google is told of nothing" })
             settled(before)?
             settled(book)?
-            assert those_that_are_over()? == "read" && Db.ask(sql"SELECT count(*) FROM job WHERE does = 'gmail.end'")? == "0"
-            assert Db.ask(sql"SELECT count(*) FROM connection WHERE purpose = 'send' AND key IS NOT NULL")? == "1"
+            assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'gmail.end'")? == "0" && those_that_are_over()? == "read WITH ITS KEY"
+            let _ = tried_inside("sort.night")?
+            assert those_that_are_over()? == "read, sort" && Db.ask(sql"SELECT purpose FROM connection_all WHERE key IS NOT NULL")? == "send"
+        }
+    }
+}
+
+test "a connection in the trash has no key either, also when an undo put it there, and it does not come back as one that works" {
+    for by_undo in [false, true] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let eva = hired("Eva", ["owner"])?
+                clients_are("77-mail", "77-sign")?
+                assert goes_to_google(eva, "read", "eva@example.test")? == "connected"
+                let id = uuid(Db.ask(sql"SELECT r.uid FROM connection c JOIN record r ON r.id = c.id")?)?
+                if by_undo { let _ = tried(eva, "undo", Undo { call: uuid(last_call(id)?)? })? } else {
+                    let _ = tried(eva, "change", these_changes([Change { trash: .Some(true), ..Change.to("connection", id, []) }]))?
+                }
+                assert Db.ask(sql"SELECT count(*) FROM connection")? == "0" && those_that_are_over()? == "read"
+                let _ = refusal(eva, "change", these_changes([Change { trash: .Some(false), ..Change.to("connection", id, []) }]))
+                assert those_that_are_over()? == "read" && those_that_work(eva)? == "" && !google_heard()
+            }
         }
     }
 }

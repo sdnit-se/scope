@@ -54,11 +54,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
         disconnect, open: .Granted, untried: "It takes a connection of your own.",
     )?
     b.rule("leaver-has-no-gmail", ["member"], ["left_at", "trashed_at"], left)?
-    b.rule("no-key-is-left", ["connection"], ["over_at"], without_key)?
-    b.once("keys of Gmail that nobody uses", """
-        UPDATE connection_all SET key = NULL WHERE over_at IS NOT NULL;
-        DELETE FROM job WHERE does = 'gmail.end';
-        """)
+    b.rule("no-key-is-left", ["connection"], ["over_at", "trashed_at"], over, checks: true)?
+    b.once("Google is told of nothing", "DELETE FROM job WHERE does = 'gmail.end'")
 }
 
 // ── The way to Gmail ──
@@ -504,7 +501,7 @@ priv fn marked(_all: Ways, said: Shut) -> scope.Nothing needs { scope.Records } 
 
 /// Writes a time into every connection that `which` fits, or takes it out again when there is none.
 priv fn marks(which: sql.Query, field: str, at: str) needs { scope.Records } fails { scope.Refusal } {
-    let all: Vec<scope.One> = scope.known(sql"SELECT id FROM connection WHERE $which")?
+    let all: Vec<scope.One> = scope.known(sql"SELECT id FROM connection_all WHERE $which")?
     let _ = scope.Records.put([scope.Change.to("connection", one.id, [scope.to(field, at)]) for one in all])?
 }
 
@@ -550,9 +547,19 @@ priv fn left(members: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
     marks(sql"$theirs AND over_at IS NULL", "over_at", scope.moment())?
 }
 
+priv fn over(connections: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    without_key(sql"id IN ${scope.these([one.record for one in connections])}")?
+}
+
 /// The key goes in the same moment, and what stays is that there was one. Google is not told: it would end all that this
-/// person has given the same Google project, also for other tools of the company.
-priv fn without_key(connections: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let ended = scope.these([one.record for one in connections])
-    marks(sql"id IN $ended AND over_at IS NOT NULL AND key IS NOT NULL", "key", "")?
+/// person has given the same Google project, also for other tools of the company. One in the trash is over as well.
+priv fn without_key(which: sql.Query) needs { scope.Records } fails { scope.Refusal } {
+    marks(sql"$which AND trashed AND over_at IS NULL", "over_at", scope.moment())?
+    marks(sql"$which AND over_at IS NOT NULL AND key IS NOT NULL", "key", "")?
+}
+
+/// The version before this one leaves the keys, and it may have been at work again for a while.
+pub fn no_key_is_left() needs { scope.Records } fails { scope.Refusal } {
+    scope.Records.acting("gmail-disconnected")?
+    without_key(sql"true")?
 }
