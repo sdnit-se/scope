@@ -2,25 +2,27 @@
 namespace page
 
 fn applied_for(id: str, name: str, stage: str, more: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"stage\":\"$stage\",\"opening\":{\"id\":\"$B\",\"name\":\"Network engineer\"},\"made_at\":\"2026-12-20T09:00:00Z\"$more}" }
-fn recruits(address: str) -> web.Trial {
+fn recruits(address: str, wide: u64 = 1440, may_change: bool = true) -> web.Trial {
     let stages = ",\"choices\":[{\"is\":\"application\",\"words\":\"Application\"},{\"is\":\"interview\",\"words\":\"Interview 1\"},{\"is\":\"hired\",\"words\":\"Hired\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"
     let keeping = ",\"sets\":false,\"choices\":[{\"is\":\"kept\",\"words\":\"Kept as evidence\"},{\"is\":\"over\",\"words\":\"Its time is over: erase it\"}]"
     let why = ",\"choices\":[{\"is\":\"not_a_fit\",\"words\":\"Not a fit\"},{\"is\":\"declined\",\"words\":\"Declined\"}]"
     let application: Vec<str> = [field("name", "Name", "text"), field("person", "Person", "link", ",\"links\":\"person\""), field("opening", "Job", "link", ",\"links\":\"opening\""), field("stage", "Stage", "choice", stages), field("review", "Next review", "time"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("why_not", "Why not?", "choice", why), field("keeping", "Retention", "choice", keeping), field("kept_until", "Evidence kept until", "date", ",\"sets\":false"), field("closed_at", "Case closed", "time", ",\"sets\":false"), field("made_at", "Made", "time", ",\"sets\":false")]
     let person: Vec<str> = [field("name", "Name", "text"), field("pool", "Talent pool", "choice", ",\"sets\":false,\"choices\":[{\"is\":\"in\",\"words\":\"In the talent pool\"},{\"is\":\"expired\",\"words\":\"The year is over: ask again or erase\"}]"), field("pool_consent", "Talent pool consent given", "date"), field("pool_until", "Talent pool consent expires", "date", ",\"sets\":false")]
-    let opening: Vec<str> = [field("name", "Name", "text"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"open\",\"words\":\"Open now\"}]"), field("applications", "Applications", "links", ",\"sets\":false,\"links\":\"application\"")]
+    let opening: Vec<str> = [field("name", "Name", "text"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"open\",\"words\":\"Open now\"}]"), field("applications", "Applications", "links", ",\"sets\":false,\"links\":\"application\",\"reads\":[\"application.opening\"]")]
     let kinds: Vec<str> = []
     for (name, words, fields) in [("application", "Applications", application), ("person", "People", person), ("opening", "Jobs", opening)] { kinds.push("{\"name\":\"$name\",\"words\":\"$words\",\"single\":\"$name\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"erase\"],\"fields\":[${std.text.join(fields, ",")}]}") }
+    if !may_change { kinds[0] = kinds[0].replace("\"change\",", "") }
     let kim = applied_for(A, "Kim Ek <kim@example.test> · nobody has that address · Apply", "application", ",\"person\":null,\"keeping\":\"kept\",\"kept_until\":\"2027-03-01\"")
     let nora = applied_for(B, "Nora N · Apply", "interview", ",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"},\"keeping\":\"over\"")
     let people = "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"pool\":\"in\",\"pool_consent\":\"2026-12-01\",\"pool_until\":\"2027-12-01\"},{\"id\":\"$C\",\"name\":\"Bo Alm\",\"pool\":\"expired\",\"pool_consent\":\"2025-11-01\",\"pool_until\":\"2026-11-01\"}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Recruitment, ListAt, ListSaid>("application"), web.page<Any, ListAt, ListSaid>("*")] }
-    web.trial(site, address, [("application", "[$kim,$nora]"), ("person", people), ("opening", "[{\"id\":\"$B\",\"name\":\"Network engineer\",\"state\":\"open\",\"applications\":{\"count\":2,\"first\":[]}}]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
+    let moved = "{\"moves\":[{\"n\":1,\"at\":\"2026-12-24T11:00:00Z\",\"application\":\"$A\",\"name\":null,\"was\":null,\"now\":\"application\",\"who\":null}],\"rests\":[\"application\"]}"
+    web.trial(site, address, [("application", "[$kim,$nora]"), ("person", people), ("opening", "[{\"id\":\"$B\",\"name\":\"Network engineer\",\"state\":\"open\",\"applications\":{\"count\":2,\"first\":[]}}]")], kinds: "[${std.text.join(kinds, ",")}]", begins: web.Begins { wide }, says: [("application.moves", moved), ("timeline", "{\"entries\":[],\"more\":null,\"rests\":[\"note\"]}"), ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
 }
 
 test "applications stand under their stages, by who has applied and for what, and never by what a machine called them" {
     let p = recruits("/application")
-    assert in_order(p, ["Open 2", "Closed", "Jobs", "Talent pool", "All", "Application 1", "Kim Ek", "Who is it?", "Network engineer", "Interview 1 1", "Nora Nykund"])
+    assert in_order(p, ["Open 2", "Closed 2", "Jobs", "Talent pool", "All", "Application 1", "Kim Ek", "Who is it?", "Network engineer", "Interview 1 1", "Nora Nykund"])
     assert !p.shows("example.test") && !p.shows("Apply") && !p.shows("Nora N ·")
     // What the page draws itself is asked for too.
     assert p.sent.any({ one => one.contains("\"person\"") && one.contains("\"opening\"") && one.contains("\"made_at\"") })
@@ -50,7 +52,9 @@ test "what is closed stands under what somebody has to do with it" {
 test "the talent pool says of whom to ask again, and jobs are a list beside" {
     let p = recruits("/application?view=pool")
     assert in_order(p, ["The year is over 1", "Bo Alm", "In the talent pool 1", "Nora Nykund"]) && p.sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("{\"field\":\"pool\",\"empty\":false}") })
-    p.press("Jobs")
+    // The Jobs tab keeps the recruitment view. Jobs at the side opens the full list.
+    assert p.has_attr("href", "/application?view=jobs")
+    p.happens(web.Happened { what: "go", text: "/application?view=jobs" })
     p.settles()
     assert in_order(p, ["New job", "Open now 1", "Network engineer", "2"]) && !p.shows("Bo Alm")
     // The number leads to those that it counts.
@@ -78,7 +82,9 @@ test "several whose time is over are erased at once, and it says how many go bef
 test "a list of jobs that is kept stands with the lists of jobs, and what is open closes among those of another kind" {
     let p = recruits("/application/$A?view=closed")
     assert p.shows("Kim Ek")
-    p.press("Jobs")
+    // The Jobs tab keeps the recruitment view. Jobs at the side opens the full list.
+    assert p.has_attr("href", "/application?view=jobs")
+    p.happens(web.Happened { what: "go", text: "/application?view=jobs" })
     p.settles()
     assert p.address() == "/application?view=jobs" && !p.shows("This is not there any more")
     p.press("Name")
@@ -194,4 +200,52 @@ test "a lane asks who applies too, and whoever is new is made with it, at that s
     q.settles()
     q.press("New: Ada Ny")
     assert q.sent.any({ one => one.contains("\"given\":\"Ada\",\"family\":\"Ny\"") && one.contains("\"stage\":\"interview\"") && one.contains("\"person\":") })
+}
+
+test "opening a job shows all its applicants by stage, the time in that stage and a way to its history" {
+    let p = recruits("/application/$B?view=jobs&full=yes", 950)
+    assert in_order(p, ["Applications 2", "Closed 0", "History", "Application 1", "Kim Ek", "3 days", "Interview 1 1", "Nora Nykund"])
+    assert !p.shows("example.test") && !p.shows("Apply")
+    assert p.sent.any({ q => q.contains("application.moves") && q.contains("\"opening\":\"$B\"") })
+    p.press("History")
+    p.settles()
+    assert !p.shows("Kim Ek")
+    p.press("Applications 2")
+    p.settles()
+    assert p.shows("Kim Ek")
+    provide { std.sys.Host } { p.with_server()? }
+}
+
+test "a job beside the list or on a phone begins with the applicants and keeps the empty list there" {
+    for width in [390u64, 950u64] {
+        let p = recruits("/opening/$B", width)
+        assert in_order(p, ["Applications 2", "Closed 0", "History", "Details", "Kim Ek", "Nora Nykund"])
+        p.becomes("application", "[]")
+        assert p.shows("Nobody has applied yet.") && !p.shows("Kim Ek")
+        p.press("Details")
+        p.settles()
+        assert !p.shows("Nobody has applied yet.")
+    }
+}
+
+test "a row moves to another stage with the old stage as seen and a reader cannot drag it" {
+    let p = recruits("/application/$B?view=jobs&full=yes", 950)
+    assert p.has_attr("data-drag", "applicants $A")
+    p.happens(put_in(p, "Kim Ek", "interview"))
+    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$A\",\"make\":false,\"set\":{\"stage\":\"interview\"},\"from\":{\"stage\":\"application\"}")
+    let q = recruits("/opening/$B", 950, false)
+    assert q.shows("Kim Ek") && !q.has_attr("data-drag", "applicants $A")
+}
+
+test "Closed stays in sight from Recruitment and shows who was turned down for just this job" {
+    let list = recruits("/application", 390)
+    assert list.shows("Closed 2")
+    let p = recruits("/application/$B?view=jobs&full=yes", 950)
+    let kim = applied_for(A, "Kim Ek", "application", "")
+    let bo = applied_for(C, "Bo Alm", "lost", "")
+    p.becomes("application", "[$kim,$bo]")
+    assert in_order(p, ["Applications 2", "Closed 1", "Kim Ek", "Lost 1", "Bo Alm"])
+    p.press("Closed 1")
+    p.settles()
+    assert p.shows("Bo Alm") && !p.shows("Kim Ek")
 }

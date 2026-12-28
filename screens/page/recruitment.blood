@@ -64,7 +64,16 @@ impl web.Page<ListAt, ListSaid> for Recruitment {
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = s.lay(at); s.list.on(mut at, lay, what, mut d) }
     fn view(s: Self, at: ListAt, mut v: web.View) {
         let kind = kind_there(at.view)
-        s.list.draws(at, s.lay(at), mut v) { v, r, key =>
+        let lay = s.lay(at)
+        // Someone who was turned down has left Open. Show where to look for them.
+        if at.view != "closed" && part.field_of(v, "application", "stage").is_some() {
+            for tab in mut lay.tabs {
+                if tab.key == "closed" && v.answer<scope.Total, Counts>("total", scope.Total { kind: "application", fits: tab.fits.clone() }) is .Here(all) {
+                    tab.count = .Some(if all.groups.is_empty() { 0 } else { all.groups[0].count })
+                }
+            }
+        }
+        s.list.draws(at, lay, mut v) { v, r, key =>
             match key {
                 "name" => part.applicant(mut v, r),
                 "made_at" => { if web.moment((try std.json.decode<str>(r.field(key))).ok() ?? "") is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } } },

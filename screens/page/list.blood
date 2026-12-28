@@ -28,6 +28,8 @@ pub struct Tab {
     /// When it is a list of another kind than the page is of.
     pub kind: str = "",
     pub key: str, pub words: web.Words, pub fits: Option<scope.Where> = .None, pub order: str = "", pub columns: Vec<str> = [], pub by: str = "", pub per: str = "", pub looks: str = "", pub sums: str = "", pub saved: bool = false,
+    /// When a list is called for even from another one, it keeps its number and its place.
+    pub count: Option<u64> = .None,
     /// It has what lies in the trash, or is turned off.
     pub trashed: bool = false,
 }
@@ -74,7 +76,8 @@ fn Lay.kind_of(lay: Lay, tab: Tab) -> str {
 pub struct List {
     outgoing: Export = Export {},
     pub rows: web.Asked<web.Record> = web.Asked.none(), pub views: web.Asked<Saved> = web.Asked.none(), pub shown: part.Shown = part.Shown.none(),
-    pub origin_for_type: bool = false,
+    /// The fields that a search sees, by which it is worked out anew.
+    pub searched: str = "",
     /// The record that is open.
     pub one: Open = Open {},
     /// The rows as they stand under their headings, and what that was worked out from.
@@ -324,15 +327,15 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let sorted = ordered_by(sort)
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "picture" | "owner" | "picked" | "stage" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
     for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) && (kind.is_some() || !lay.extra.any({ x => x.key == one })) { fields.push(one.clone()) } } }
-    // What tells whether something is late, also where that is no column.
-    if part.due_in(lay.kind) is .Some(due) && kind is .Some(k) { for name in due.fields() { if named_in(k.fields, name).is_some() && !fields.contains(name) { fields.push(name.clone()) } } }
-    // The type can also be changed on picked rows without a type column.
-    // Fetch its rule's input separately from the fields that a search sees.
+    // What only a rule goes by is fetched as well, and no search sees it: whether something is late, and where a note came from, since its type can be changed on picked rows.
     let wanted = fields.clone()
-    let rule = lay.kind == "note" && !wanted.contains("origin") && kind is .Some(k) && k.may.contains("change") && named_in(k.fields, "origin").is_some() && named_in(k.fields, "sort").is_some()
-    if rule { wanted.push("origin") }
-    // Showing or hiding the origin column can leave the question to the server unchanged.
-    if rule != s.origin_for_type { s.origin_for_type = rule; s.shown = part.Shown.none() }
+    if kind is .Some(k) {
+        let rules: Vec<str> = if part.due_in(lay.kind) is .Some(due) { due.fields() } else if lay.kind == "note" && k.may.contains("change") && named_in(k.fields, "sort").is_some() { ["origin"] } else { [] }
+        for name in rules { if named_in(k.fields, name).is_some() && !wanted.contains(name) { wanted.push(name.clone()) } }
+    }
+    // Showing or hiding one of these columns can leave the question to the server unchanged.
+    let searched = std.text.join(fields, ",")
+    if searched != s.searched { s.searched = searched; s.shown = part.Shown.none() }
     let tests = asked_by(at, tab, kind)
     let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: tab.trashed })
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
@@ -357,14 +360,18 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     let totals: Vec<scope.Field> = if partial || board.is_some() || calendar.is_some() || grouped.is_empty() && lay.heads.is_empty() { [] } else { [f.clone() for f in known if summable(f) && visible.contains(f.name)] }
     s.stands(grouped, if calendar.is_some() { .Day } else { per_of(at, tab) }, sort.starts_with("-"), "$sort ${at.words} ${lay.stamp}", lay, known, d, totals, at.trashed.is_empty(), if partial { .None } else { part.due_in(lay.kind) })
     if calendar.is_some() { s.lays_days(from, many) }
-    let sums = sums_of(at, tab, known)
-    if is_large { s.sums = if d.look<scope.Total, Tallied>("total", asks_sums(scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: tab.trashed }, sums)).1 is .Some(all) && !all.groups.is_empty() { std.json.encode(all.groups[0]) } else { "" } } else if board.is_none() && calendar.is_none() {
-        let stamp = "${s.stamp} ${sums_kept(sums)}"
-        if s.summed != stamp { s.sums = s.sums_here(sums, known); s.summed = stamp }
+    if board.is_none() && calendar.is_none() {
+        let sums = sums_of(at, tab, known)
+        // What has not come whole is worked out by the server.
+        let answer: Option<Tallied> = if is_large { d.look<scope.Total, Tallied>("total", asks_sums(scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: tab.trashed }, sums)).1 } else { .None }
+        let stamp = if is_large { "" } else { "${s.stamp} ${sums_kept(sums)}" }
+        if is_large { s.sums = if answer is .Some(all) && !all.groups.is_empty() { std.json.encode(all.groups[0]) } else { "" } } else if s.summed != stamp { s.sums = s.sums_here(sums, known) }
+        s.summed = stamp
     }
     if board is .Some(f) {
         s.lays_lanes(lay, f, if kind is .Some(k) && f.name == grouped { those_shown(at, tab, k) } else { [] }, amount, tests, mut d)
     }
+    if at.open.is_empty() { s.one.short.closes() }
     if !lay.own && !at.open.is_empty() {
         s.one.asks(lay.kind, at.open, mut d)
         if lay.kind is "person" | "company" | "deal" && (try scope.Id.parse(at.open)).ok() is .Some(id) {
