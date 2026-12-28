@@ -1,3 +1,4 @@
+/// A file, seen where it is: a picture, a PDF, a text, a sheet or a Word document.
 /// An address for the file over the page that led to it. Only this file's
 /// contents are kept, independently of the records underneath.
 namespace page
@@ -13,7 +14,7 @@ struct FileView {
 fn FileView.asks(mut s: FileView, id: str, trashed: bool, mut d: web.Data) {
     if id != s.id || trashed != s.trashed { s = FileView { id: id.clone(), trashed } }
     let key = scope.Id.parse(id) ?? return
-    d.find(mut s.info, scope.Find { kind: "file", trashed, fits: .Some(web.is("id", key)) })
+    d.find(mut s.info, scope.Find { trashed, ..web.only("file", key) })
     let .Some(file) = s.info.by(key) else { return }
     let name = web.or_empty(file.name)
     let low = name.lower()
@@ -101,7 +102,7 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
                 }
                 if i.is_some() && v.gallery.len() > 1 {
                     part.button(mut v, t"Previous file", back, sign: .Left, alone: true, kind: .Bare, off: back.is_nothing())
-                    if i is .Some(at) { v.el("span", PLACED, []) { v => v.say(t"${at + 1} of ${v.gallery.len()}") } }
+                    if i is .Some(at) { v.says("span", PLACED, t"${at + 1} of ${v.gallery.len()}") }
                     part.button(mut v, t"Next file", next, sign: .Right, alone: true, kind: .Bare, off: next.is_nothing())
                 }
                 if file.is_some() {
@@ -118,7 +119,7 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
             if s.trashed && file.is_some() {
                 v.el("div", TRASHED, [.Role("status")]) { v =>
                     part.sign(mut v, .Trash)
-                    v.el("span", part.STRONG, []) { v => v.say(t"This lies in the trash.") }
+                    v.says("span", part.STRONG, t"In the trash")
                     if part.may(v, "file trash") {
                         let restore = web.does(part.Do.Restore { kind: "file", ids: [s.id.clone()] })
                         part.button(mut v, t"Restore", restore.and(close.clone()), sign: .Reply)
@@ -127,9 +128,9 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
             }
             if details.now && file is .Some(f) {
                 v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
-                    v.el("span", part.QUIET, []) { v => v.text(what_and_how_large(v.tongue, f)) }
+                    v.texts("span", part.QUIET, what_and_how_large(v.tongue, f))
                     if f.on is .Some(on) && on.kind is .Some(kind) {
-                        v.el("span", web.PLAIN, []) { v => v.say(t"Is on") }
+                        v.says("span", web.PLAIN, t"Is on")
                         let who = web.or_empty(on.name)
                         v.el("a", part.BUTTON, [.Is("bare"), .To(part.address_of(kind, "${on.id}"))]) { v =>
                             v.text(if who.is_empty() { "${on.id}" } else { who })
@@ -143,10 +144,10 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
                 if s.failed {
                     v.el("div", FILE_CENTER, []) { v =>
                         let size = size_of(v.tongue, one.size ?? 0.0)
-                        if s.large { v.say(t"This file is larger than what can be shown here ($size).") }
-                        else if s.unavailable { v.say(t"This file could not be read. Download it to open it.") }
-                        else if name.lower().ends_with(".docx") { v.say(t"This file is damaged, so it can't be shown. It may open in Word.") }
-                        else { v.say(t"This file is damaged, so it can't be shown. It may open in Excel.") }
+                        if s.large { v.say(t"Too large to show ($size)") }
+                        else if s.unavailable { v.say(t"Couldn’t read this file. Download it instead.") }
+                        else if name.lower().ends_with(".docx") { v.say(t"This file is damaged. It may open in Word.") }
+                        else { v.say(t"This file is damaged. It may open in Excel.") }
                         download_file(mut v, src)
                     }
                     return
@@ -169,8 +170,8 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
                     else {
                         part.sign(mut v, .Files)
                         v.text(what_and_how_large(v.tongue, one))
-                        if name.lower().ends_with(".pptx") || name.lower().ends_with(".ppt") { v.say(t"Download the presentation to see its slides.") }
-                        else { v.say(t"Download this file to open it.") }
+                        if name.lower().ends_with(".pptx") || name.lower().ends_with(".ppt") { v.say(t"No preview") }
+                        else { v.say(t"No preview") }
                         download_file(mut v, src)
                     }
                 }
@@ -204,9 +205,9 @@ fn FileView.table(s: FileView, mut v: web.View) {
     let sheet = s.sheets[which]
     if sheet.more_rows || sheet.more_columns || s.large {
         v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
-            if sheet.more_rows { v.el("span", web.PLAIN, []) { v => v.say(t"Only the first ${sheet.rows.len()} rows are shown.") } }
-            if sheet.more_columns { v.el("span", web.PLAIN, []) { v => v.say(t"Only the first 128 columns are shown.") } }
-            if s.large { v.el("span", web.PLAIN, []) { v => v.say(t"Only part of this workbook is shown.") } }
+            if sheet.more_rows { v.says("span", web.PLAIN, t"First ${sheet.rows.len()} rows") }
+            if sheet.more_columns { v.says("span", web.PLAIN, t"First 128 columns") }
+            if s.large { v.says("span", web.PLAIN, t"Part of the workbook") }
             download_file(mut v, "/file/${s.id}")
         }
     }
@@ -237,8 +238,8 @@ fn FileView.document(s: FileView, mut v: web.View) {
         v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
             let count = 0u64
             for line in s.passages { if !line.picture.is_empty() { count += 1 } }
-            if count == 16 { v.say(t"Only the first 16 pictures are shown.") }
-            else { v.say(t"Only part of this document is shown.") }
+            if count == 16 { v.say(t"First 16 pictures") }
+            else { v.say(t"Part of the document") }
             download_file(mut v, "/file/${s.id}")
         }
     }
@@ -260,9 +261,9 @@ fn FileView.document(s: FileView, mut v: web.View) {
                     continue
                 }
                 if !line.picture.is_empty() { v.leaf("img", FILE_FIT, [.Attr("src", line.picture.clone()), .Attr("alt", "")]) }
-                else if line.heading { v.el("h3", FILE_SECTION, []) { v => v.text(line.text) } }
-                else if line.point { v.el("ul", WORD_POINTS, []) { v => v.el("li", web.PLAIN, []) { v => v.text(line.text) } } }
-                else { v.el("p", web.PLAIN, []) { v => v.text(line.text) } }
+                else if line.heading { v.texts("h3", FILE_SECTION, line.text) }
+                else if line.point { v.el("ul", WORD_POINTS, []) { v => v.texts("li", web.PLAIN, line.text) } }
+                else { v.texts("p", web.PLAIN, line.text) }
                 i += 1
             }
         }

@@ -1,0 +1,372 @@
+/// A hand that presses at random. It opens a page of the new screens with the invented company behind it, does what people do in any order, and looks after each step whether what always has to hold
+/// still does. `hand.ts` starts many of them, and when something breaks it leaves steps out until only those are left that it takes.
+///
+///     hand 4711 300            300 steps by this number, which is the same each time
+///     hand again < STEPS       these steps, one to a line as they were written
+///
+/// Each step is said before it is done, so that a program which stops there has said on what.
+namespace hand
+
+/// How it begins.
+@derive(std.Json)
+struct Start { who: str, address: str, wide: u64 }
+/// One thing that is done, in words, so that it can be done again where others before it are left out. `nth` of those that are called so.
+@derive(std.Json)
+struct Step { what: str, @std.Json(omit_empty) name: str = "", nth: u64 = 0, @std.Json(omit_empty) key: str = "", @std.Json(omit_empty) text: str = "", n: u64 = 0 }
+
+struct Dice_ { now: u64 }
+@overflow(wrap)
+fn Dice_.next(mut d: Dice_) -> u64 {
+    d.now += 0x9e37_79b9_7f4a_7c15
+    let z = d.now
+    z = (z ^ (z >> 30)) * 0xbf58_476d_1ce4_e5b9
+    z = (z ^ (z >> 27)) * 0x94d0_49bb_1331_11eb
+    z ^ (z >> 31)
+}
+fn Dice_.of(mut d: Dice_, many: u64) -> u64 { if many == 0 { 0 } else { d.next() % many } }
+
+// ── What can be done ──
+
+fn World.does_hear(w: World, at: u32, what: str) -> bool {
+    match what {
+        "press" => w.hears(at, "press") || w.has(at, "href") || w.has(at, "data-key") && w.near(at, "press") != web.NONE || w.is_field(at),
+        "type" => w.is_field(at) && w.hears(at, "type") && !w.has(at, "readonly") && !w.has(at, "disabled") && !(w.attr(at, "type") is "color" | "time" | "date" | "range" | "checkbox" | "radio"),
+        "write" => w.is_text(at),
+        "menu" | "pick" | "reach" | "near" => w.hears(at, what) || w.has(at, "data-key") && w.near(at, what) != web.NONE,
+        "files" => w.hears(at, "files"),
+        "drop" => w.hears(at, "drop"), "widen" => w.hears(at, "widened"), "scroll" => w.hears(at, "scroll"),
+        _ => false,
+    }
+}
+fn World.those(w: World, what: str) -> Vec<u32> { [i.to_u32() for i in 0..w.app.drawn.nodes.len() if w.does_hear(i.to_u32(), what) && w.is_open(i.to_u32())] }
+fn World.find(w: World, s: Step) -> Option<u32> {
+    let left = s.nth
+    for at in w.those(s.what) { if w.called(at) == s.name { if left == 0 { return .Some(at) }; left -= 1 } }
+    .None
+}
+fn World.named(w: World, what: str, at: u32) -> Step {
+    let (name, nth) = (w.called(at), 0u64)
+    for one in w.those(what) { if one == at { break }; if w.called(one) == name { nth += 1 } }
+    Step { what: what.clone(), name, nth }
+}
+const WORDS: Vec<str> = ["Åsa Öberg", "12", "0", "-3", "1 250,50", "2027-02-30", "in 3 days", "friday", "<b>&amp;</b>", "🙂👩‍👩‍👧", "nora@example.test", "070-123 45 67", "\\ \" ' {} [] $$", "http://a.example", "   ", "%2F?&=#", "null"]
+fn World.words(w: World, mut d: Dice_, step: u64) -> str {
+    let _ = w
+    let word = "zq${step}k"
+    match d.of(8) {
+        0 => "", 1 => "$word ${"långt ".repeat(1 + d.of(300))}", 2 | 3 => "${WORDS[d.of(WORDS.len())]} $word", 4 => WORDS[d.of(WORDS.len())].clone(), _ => word,
+    }
+}
+fn World.picks(w: World, mut d: Dice_, step: u64) -> Step {
+    let turn = d.of(100)
+    if turn < 30 {
+        // What the world does meanwhile.
+        return match d.of(26) {
+            0 | 1 | 2 | 3 | 4 | 5 => Step { what: "answer", n: d.of(4) }, 6 | 7 | 8 | 9 => Step { what: "settle" },
+            10 => Step { what: "answer", n: d.of(4), key: ["lost", "never", "broken", "invalid", "moved", "unknown", "late"][d.of(7)].clone() }, 11 => if d.of(3) == 0 { Step { what: "answer", n: d.of(4), key: "out" } } else { Step { what: "answer" } },
+            12 | 13 => Step { what: "wait", n: [100u64, 500, 1_100, 3_000, 12_000, 70_000, 700_000][d.of(7)] }, 14 | 15 => Step { what: "colleague", n: d.next() % 100_000 },
+            16 => Step { what: "wide", n: [390u64, 700, 950, 1_250, 1_600][d.of(5)] }, 17 => Step { what: if d.of(2) == 0 { "hidden" } else { "seen" } }, 18 => Step { what: "line" },
+            19 | 20 | 21 => Step { what: "back" }, 22 => Step { what: "forward" }, 23 => Step { what: "load" }, 24 => Step { what: "fall" }, _ => Step { what: "signin" },
+        }
+    }
+    let top = w.top()
+    if top != web.NONE && d.of(12) == 0 { return Step { what: "shut" } }
+    let what: str = if turn < 58 { "press" } else if turn < 70 { "type" } else if turn < 78 { "write" } else if turn < 88 { "key" } else { ["menu", "pick", "reach", "near", "files", "drop", "widen", "scroll", "tab"][d.of(9)].clone() }
+    if what == "tab" { return Step { what, n: d.of(10_000) } }
+    if what == "key" {
+        let some = [i for i in 0..w.app.v.deeds.len() if w.app.v.deeds[i].on == .Keys && w.is_open(w.app.v.deeds[i].node) && (top == web.NONE || w.is_in(w.app.v.deeds[i].node, top))]
+        if some.is_empty() { return Step { what: "settle" } }
+        let one = w.app.v.deeds[some[d.of(some.len())]].clone()
+        let keys = one.keys.split(" ")
+        let key = keys[d.of(keys.len())].clone()
+        let name = w.called(one.node)
+        return Step { what, name, key: key.clone(), text: if key == "Letter" { w.words(mut d, step) } else { "" } }
+    }
+    let all = w.those(what)
+    // What lies on top is what one is at. A press beside it shuts it first.
+    if top != web.NONE { let inside = [at for at in all if w.is_in(at, top)]; if inside.is_empty() { return Step { what: "shut" } }; all = inside }
+    if all.is_empty() { return Step { what: "answer" } }
+    let at = all[d.of(all.len())]
+    let s = w.named(what, at)
+    match what {
+        "type" => s.text = w.words(mut d, step),
+        "write" => { s.text = w.words(mut d, step); s.key = ["", "", "", "", "deleteContentBackward", "insertParagraph", "historyUndo", "formatBold"][d.of(8)].clone() },
+        "files" | "drop" | "widen" | "scroll" => s.n = d.of(1_000),
+        _ => (),
+    }
+    s
+}
+
+// ── Doing it ──
+
+/// A press on this says that what is written goes.
+const THROWS: Vec<str> = ["Cancel", "Discard", "Throw", "Take", "Remove", "Delete", "Clear", "Undo", "Let it be", "Keep theirs", "Drop", "Erase", "Trash", "Move to trash", "Start over", "Show theirs", "Close", "Back", "Reset", "Edit", "Begin again", "Link"]
+fn World.press(mut w: World, at: u32) {
+    let dom = w.app.drawn.nodes[at].dom
+    let keeps = w.app.drawn.nodes[at].tag == "button" && (w.near(at, "leave") != web.NONE || {
+        let (i, found) = (at, false)
+        while i != web.NONE { if w.has(i, "data-text") { found = true }; i = w.app.drawn.nodes[i].parent }
+        found
+    })
+    if !keeps { w.turns_to(if w.app.drawn.nodes[at].tag is "button" | "a" | "input" | "textarea" || w.has(at, "tabindex") || w.is_text(at) { at } else { web.NONE }) }
+    let .Some(now) = w.node(dom) else { return }
+    if w.is_field(now) { return }
+    let on = w.near(now, "press")
+    let link = now
+    while link != web.NONE && !w.has(link, "href") { link = w.app.drawn.nodes[link].parent }
+    if link != web.NONE && (on == web.NONE || !w.is_in(on, link)) {
+        let to = w.attr(link, "href")
+        if to.starts_with("/") && !to.starts_with("/auth") && !to.starts_with("/file/") && w.attr(link, "target") != "_blank" { w.tells(web.Happened { what: "go", text: to }) }
+        return
+    }
+    if on != web.NONE { w.at_row("press", now, on) }
+}
+/// A list hears it for its rows, and is told which of them it was.
+fn World.at_row(mut w: World, what: str, at: u32, on: u32) {
+    let key = w.key_of(at)
+    let row = at
+    while row != web.NONE && !w.has(row, "data-key") { row = w.app.drawn.nodes[row].parent }
+    let of_row = row != web.NONE && row != on && w.is_in(row, on)
+    if !of_row && w.has(on, "data-list") && what != "menu" { return }
+    let node = w.app.drawn.nodes[on].dom
+    w.tells(web.Happened { what: what.clone(), node, text: if of_row { key } else { "" } })
+}
+
+fn World.does_step(mut w: World, s: Step, step: u64) {
+    w.now += 40
+    match s.what {
+        "settle" => { let _ = w.settles_all(); return },
+        "answer" => { w.lets(s.n, s.key); return },
+        "wait" => { w.now += s.n.to_i64(); w.tells(web.Happened { what: "tick" }); return },
+        "wide" => { w.wide = s.n; w.tells(web.Happened { what: "wide", text: "${s.n}", high: 844.0 }); return },
+        "hidden" | "seen" => { w.tells(web.Happened { what: s.what.clone() }); return },
+        "line" => { w.up = !w.up; w.tells(web.Happened { what: if w.up { "up" } else { "down" } }); return },
+        "signin" => { w.out = false; w.tells(web.Happened { what: "seen" }); return },
+        "back" | "forward" => {
+            if s.what == "back" && w.at == 0 || s.what == "forward" && w.at + 1 >= w.past.len() { return }
+            w.turns_to(web.NONE)
+            if s.what == "back" { if w.at > 0 { w.at -= 1 } } else if w.at + 1 < w.past.len() { w.at += 1 }
+            w.tells(web.Happened { what: "back", text: w.past[w.at].clone() })
+            return
+        },
+        "load" => { w.tells(web.Happened { what: "gone" }); w.sheet = ""; w.begins(.None, 0); return },
+        "fall" => { let was = std.json.decode<web.Saved>(w.app.save(w.site, true)) catch { bad => { w.says("what is kept for a fall cannot be read: ${bad.format()}"); return } }; was.sheet = w.sheet.clone()
+            // The page stays as it is, with the keyboard where it was.
+            let had = if w.focus != 0 && w.node(w.focus) is .Some(at) && w.is_field(at) { w.called(at) } else { "" }
+            w.begins(.Some(was), 1)
+            // Known: a cell of a sheet that is half written just as the program falls has lost the keyboard, and so is not heard when one goes on.
+            w.typed.retain({ one => !one.name.starts_with("Row ") })
+            if !had.is_empty() { for i in 0..w.app.drawn.nodes.len() { if w.is_field(i.to_u32()) && w.called(i.to_u32()) == had { w.focus = w.app.drawn.nodes[i].dom; break } } }
+            return
+        },
+        "colleague" => { w.colleague(s.n); return },
+        "shut" => { let top = w.top(); if top != web.NONE { let node = w.app.drawn.nodes[top].dom; w.turns_to(web.NONE); w.tells(web.Happened { what: "shut", node }) }; return },
+        "tab" => {
+            let all = [i.to_u32() for i in 0..w.app.drawn.nodes.len() if w.is_open(i.to_u32()) && (w.app.drawn.nodes[i].tag is "button" | "a" | "input" | "textarea" || w.attr(i.to_u32(), "tabindex") == "0" || w.is_text(i.to_u32()))]
+            if !all.is_empty() { w.turns_to(all[s.n % all.len()]) }
+            return
+        },
+        "key" => {
+            // The browser takes the keyboard out of a field before it opens the line, and what begins with a letter begins anew.
+            if s.key == "Mod+k" && w.focus != 0 && w.node(w.focus) is .Some(at) && w.near(at, "leave") != web.NONE { w.turns_to(web.NONE) }
+            if s.key == "Letter" { w.typed.retain({ one => !s.name.starts_with(one.name) }) }
+            for one in w.app.v.deeds.clone() {
+                if one.on != .Keys || !one.keys.split(" ").contains(s.key) || !w.is_open(one.node) || w.called(one.node) != s.name { continue }
+                let dom = w.app.drawn.nodes[one.node].dom
+                // Whoever hits a key is somewhere in what hears it.
+                let here = if w.focus != 0 { w.node(w.focus) ?? web.NONE } else { web.NONE }
+                if here == web.NONE || !w.is_in(here, one.node) { w.turns_to(one.node) } else if here != one.node && (w.is_field(here) || w.is_text(here)) {
+                    // In a field a letter, Home and the like are its own, so whoever means the page has left it first.
+                    let is_its = !s.key.starts_with("Mod+") && !(s.key is "Escape" | "Enter" | "Tab") || w.attr(one.node, "on").split(" ").any({ one => one.starts_with("writing:") && one[8..].clone().split(",").contains(s.key) })
+                    if is_its { w.turns_to(web.NONE) }
+                }
+                if w.node(dom).is_none() { return }
+                // The page may have been drawn anew when the keyboard left something.
+                here = if w.focus != 0 { w.node(w.focus) ?? web.NONE } else { web.NONE }
+                let text = if s.key == "Letter" { s.text.clone() } else if here != web.NONE && !w.key_of(here).is_empty() { w.key_of(here) } else { w.holds.clone() }
+                if s.key is "Mod+z" | "Escape" { w.typed = [] }
+                w.tells(web.Happened { what: "keys", node: dom, key: s.key.clone(), text })
+                return
+            }
+            return
+        },
+        _ => (),
+    }
+    let .Some(at) = w.find(s) else { return }
+    let dom = w.app.drawn.nodes[at].dom
+    match s.what {
+        "press" => w.press(at),
+        "type" => {
+            w.turns_to(at)
+            if w.node(dom).is_none() { return }
+            w.minds(s, step)
+            w.holds = s.text.clone()
+            w.tells(web.Happened { what: "type", node: dom, text: s.text.clone() })
+        },
+        "write" => {
+            w.turns_to(at)
+            if !s.key.is_empty() { w.typed.retain({ one => one.on != "write" }) }
+            if s.key.is_empty() { if w.node(dom).is_some() { w.typed.push(Typed { word: word_in(s.text), on: s.what.clone(), name: s.name.clone(), step }) }; w.writes(dom, s.text[..s.text.floor_char_boundary(std.num.min(s.text.len(), 60))].clone()) } else { w.asks_text(dom, s.key) }
+        },
+        "menu" | "pick" | "reach" | "near" => { if s.what == "menu" { w.turns_to(if w.app.drawn.nodes[at].tag is "button" | "a" | "input" | "textarea" || w.has(at, "tabindex") { at } else { web.NONE }) }; if w.node(dom) is .Some(still) { let on = w.near(still, s.what); if on != web.NONE { w.at_row(s.what, still, on) } } },
+        "files" => w.tells(web.Happened { what: "files", node: dom, text: "[{\"key\":\"k$step\",\"name\":\"${["list.csv", "Bild å.png", "a.pdf"][s.n % 3]}\",\"size\":${s.n * 1_000}}]" }),
+        "widen" => w.tells(web.Happened { what: "widened", node: dom, text: "${s.n}" }),
+        "scroll" => w.tells(web.Happened { what: "scroll", node: dom, top: (s.n * 7).to_f64(), high: 600.0 }),
+        "drop" => {
+            let list = w.attr(at, "data-drag").split(" ")[0].clone()
+            let (zones, others): (Vec<str>, Vec<str>) = ([], [""])
+            for i in 0..w.app.drawn.nodes.len() {
+                let one = i.to_u32()
+                if (try std.json.decode<std.json.Value>(w.attr(one, "data-zone"))).ok() is .Some(z) && text_at(z, "list") == list { zones.push(text_at(z, "key")) }
+                if w.attr(one, "data-drag").starts_with("$list ") { others.push(w.attr(one, "data-drag")[list.len() + 1..].clone()) }
+            }
+            let before = others[s.n / 7 % others.len()].clone()
+            let text = if zones.is_empty() { before } else { std.json.encode(web.Dropped { zone: zones[s.n % zones.len()].clone(), before }) }
+            w.tells(web.Happened { what: "drop", node: dom, text })
+        },
+        _ => (),
+    }
+}
+fn World.settles_all(mut w: World) -> bool { if w.out { return false }; for _ in 0..30 { if w.waits.is_empty() { return true }; w.lets(0, "") }; false }
+/// Somebody else has done something with a record that may be open here, and the line tells of it.
+fn World.colleague(mut w: World, n: u64) {
+    let kinds = [k.name.clone() for k in w.server.kinds if w.server.rows.get_view(k.name) is .Some(all) && !all.is_empty() && !(k.name is "field" | "kind" | "role" | "setting" | "member")]
+    if kinds.is_empty() { return }
+    let name = kinds[n % kinds.len()].clone()
+    let rows = w.server.those(name, false, .None)
+    let row = rows[n / 100 % rows.len()].clone()
+    let id = scope.Id.parse(text_at(row, "id")) catch { std.Malformed { .. } => return }
+    let .Some(k) = w.server.kind(name) else { return }
+    let told: Vec<str> = []
+    if n % 5 == 0 { let _ = try w.server.changes("colleague $n", [scope.Change { kind: name.clone(), id: .Some(id), trash: .Some(true) }], mut told) } else {
+        let texts = [f.name.clone() for f in k.fields if f.holds is .Text | .Prose && f.sets]
+        if texts.is_empty() { return }
+        let set = std.json.decode<std.json.Value>("{\"${texts[n / 7 % texts.len()]}\":\"By a colleague $n\"}") ?? return
+        let _ = try w.server.changes("colleague $n", [scope.Change { kind: name.clone(), id: .Some(id), set: .Some(set) }], mut told)
+    }
+    if w.up { w.tells(web.Happened { what: "said", text: name }) }
+}
+
+// ── What has to hold ──
+
+fn word_in(text: str) -> str { for one in text.split(" ") { if one.starts_with("zq") && one.ends_with("k") { return one.clone() } }; "" }
+/// What is typed there is for keeps, unless it only looks for something.
+fn World.minds(mut w: World, s: Step, step: u64) {
+    w.typed.retain({ one => !(one.on == s.what && one.name == s.name) })
+    let word = word_in(s.text)
+    let low = s.name.lower()
+    // A secret is kept nowhere, and that is meant.
+    if w.focus != 0 && w.node(w.focus) is .Some(at) && w.attr(at, "type") == "password" { return }
+    if word.is_empty() || ["search", "filter", "find", "sök", "code", "such as", "through", "what time", "width in pixels", "where it leads", "name of the group", "at least", "at most"].any({ one => low.contains(one) }) || low == "from" || low == "until" { return }
+    if !record_in(w.app.address).is_empty() { w.wrote.push((word.clone(), record_in(w.app.address))) }
+    // What finds one of several in a list below it is no text of anybody's.
+    if w.focus != 0 && w.node(w.focus) is .Some(at) && (w.attr(at, "role") == "combobox" || w.has(at, "aria-controls") || w.app.drawn.nodes[at].name == "words") { return }
+    w.typed.push(Typed { word, on: s.what.clone(), name: s.name.clone(), step })
+}
+fn World.holds_word(w: World, all: str, word: str) -> bool { all.contains(word) || w.server.taken.contains(word) || w.kept.keys().any({ name => (w.kept.lookup(name) ?? "").contains(word) }) }
+/// The record that an address is about.
+fn record_in(address: str) -> str { for one in address.split("?")[0].split("/") { if one.len() == 36 { return one.clone() } }; "" }
+fn head(one: str) -> str { one.split(": ")[0].clone() }
+fn World.looks(mut w: World, s: Step) {
+    let ids: Map<u64, u64> = Map.new()
+    for i in 0..w.app.drawn.nodes.len() {
+        let n = w.app.drawn.nodes[i]
+        if ids.lookup(n.id) is .Some(first) {
+            let (one, other) = (w.app.drawn.nodes[first].clone(), w.called(i.to_u32()))
+            w.says("two things have one key: <${n.tag}> \"${n.name} $other\" in <${w.app.drawn.nodes[n.parent].tag}> \"${w.called(n.parent)}\" and <${one.tag}> \"${one.name} ${w.called(first.to_u32())}\" in \"${w.called(one.parent)}\"")
+            break
+        }
+        ids.insert(n.id, i)
+    }
+    // What is written about one record is never there at another.
+    let here = record_in(w.app.address)
+    if !here.is_empty() && !w.careless { for i in 0..w.app.drawn.nodes.len() { if w.is_field(i.to_u32()) {
+        let word = word_in(w.attr(i.to_u32(), "value"))
+        if !word.is_empty() && !w.server.taken.contains(word) && w.wrote.any({ one => one.0 == word && one.1 != here }) && !w.wrote.any({ one => one.0 == word && one.1 == here }) { w.says("what was typed at one record stands in \"${w.called(i.to_u32())}\" at another"); break }
+    } } }
+    if w.typed.is_empty() || w.careless { return }
+    w.typed.retain({ one => !one.word.is_empty() })
+    // A sheet that waits beside another page is kept with all of it.
+    let all = w.app.save(w.site)
+    let gone = [one.clone() for one in w.typed if !w.holds_word(all, one.word)]
+    if gone.is_empty() { return }
+    // Who opens a form with other words has said what is to stand in it.
+    let says_so = s.what == "press" && s.name.contains("zq") || s.what == "key" && s.key is "Mod+z" | "Escape" | "Delete" | "Backspace" || s.what == "press" && THROWS.any({ one => s.name.contains(one) }) || s.what == "write" && !s.key.is_empty()
+    // The browser asks before a page goes while a sheet is being put in.
+    for one in gone { if !says_so && !(s.what is "load" | "files" && one.name.starts_with("Row ")) && !(s.what == "load" && w.app.d.member.is_none()) { w.says("what was typed in \"${one.name}\" is gone after ${s.what} ${s.name}${s.key}") } }
+    let words = [one.word.clone() for one in gone]
+    w.typed.retain({ one => !words.contains(one.word) })
+}
+/// The values that stand on the page with what they are called, such as `City: Umeå`.
+fn World.values(w: World) -> Vec<str> { [w.attr(i.to_u32(), "aria-label") for i in 0..w.app.drawn.nodes.len() if w.app.drawn.nodes[i].tag == "button" && w.attr(i.to_u32(), "aria-label").contains(": ")] }
+/// When all is answered, the same address opened anew shows the same, and what is shown as saved is what the server has.
+fn World.rests(mut w: World) {
+    // A tab that nobody looks at asks for nothing, so somebody looks at it now.
+    w.out = false
+    w.tells(web.Happened { what: "seen" })
+    if !w.up { w.up = true; w.tells(web.Happened { what: "up" }) }
+    w.turns_to(web.NONE)
+    w.tells(web.Happened { what: "said", text: "*" })
+    w.settles()
+    if !w.bad.is_empty() { return }
+    let address = w.app.address.clone()
+    if w.past[w.at] != address { w.says("the bar of the browser says ${w.past[w.at]} and the page ${address}") }
+    let other = World { site: w.site.clone(), now: w.now, server: w.server.clone(), wide: w.wide, past: [address.clone()], kept: w.kept.clone() }
+    other.begins(.None, 0)
+    other.settles()
+    for one in other.bad { w.says("opened anew: $one") }
+    if other.app.address != address { w.says("$address opens as ${other.app.address}") }
+    if !w.app.v.open.is_empty() || !w.app.v.wrong.is_empty() { return }
+    let (here, there) = (w.values(), other.values())
+    for one in here { if !there.contains(one) {
+        let (mine, theirs) = ([it.clone() for it in here if head(it) == head(one)], [it.clone() for it in there if head(it) == head(one)])
+        if mine.len() == theirs.len() { w.says("${head(one)} shows ${one[..one.floor_char_boundary(std.num.min(one.len(), 80))]} and opened anew ${theirs[0][..theirs[0].floor_char_boundary(std.num.min(theirs[0].len(), 80))]}"); return }
+    } }
+}
+
+// ── The program ──
+
+const PAGES: Vec<str> = ["/today", "/today?only=task", "/customers", "/customers?view=all", "/people", "/deal?looks=board", "/deal?view=all", "/task?looks=calendar", "/note?view=all", "/files", "/assignment", "/application", "/opening", "/mailings", "/designs", "/designs?show=brand", "/figures", "/trash", "/import/deal", "/doubles", "/bookkeeping", "/settings", "/settings/you", "/settings/mail", "/settings/health", "/colleagues", "/roles", "/kinds", "/keys", "/keys/new", "/mailboxes", "/list", "/form", "/submission"]
+fn begins_at(server: Server, mut d: Dice_) -> str {
+    if d.of(2) == 0 { return PAGES[d.of(PAGES.len())].clone() }
+    let kinds = [k.name.clone() for k in server.kinds if server.rows.get_view(k.name) is .Some(all) && !all.is_empty()]
+    if kinds.is_empty() { return "/today" }
+    let kind = kinds[d.of(kinds.len())].clone()
+    let rows = server.those(kind, false, .None)
+    let id = text_at(rows[d.of(rows.len())], "id")
+    match kind { "draft" | "design" => "/designer/$id${if kind == "design" { "?what=design" } else { "" }}", "field" | "kind" => "/kinds/$id", "member" => "/colleagues/$id", _ => if d.of(2) == 0 { part.address_of(kind, id) } else { part.beside_of(kind, id) } }
+}
+priv fn said(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$text\n") }
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let company = std.sys.Fs.read_text(std.sys.Env.var("COMPANY") ?? "screens/hand/company.json") catch { std.sys.IoError { .. } | std.Malformed { .. } => { std.sys.Stdio.eprintln("company.json cannot be read."); return 2 } }
+        let (steps, d): (Vec<Step>, Dice_) = ([], Dice_ { now: std.num.parse_u64(args.get(0) ?? "") ?? 1 })
+        let again = (args.get(0) ?? "") == "again"
+        let start = Start { who: "", address: "", wide: 1_440 }
+        if again {
+            let lines = (std.sys.Stdio.read_all_bytes(std.u64.MAX) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("The steps cannot be read."); return 2 } }).to_str() catch { std.Malformed { .. } => return 2 }
+            for line in lines.lines() { if start.who.is_empty() { start = std.json.decode<Start>(line) catch { std.json.Bad { .. } => return 2 } } else if line.starts_with("{\"what\"") { steps.push(std.json.decode<Step>(line) catch { std.json.Bad { .. } => return 2 }) } }
+        } else { start.who = ["admin", "admin", "seller", "seller", "recruiter"][d.of(5)].clone(); start.wide = [390u64, 950, 950, 1_440, 1_440][d.of(5)] }
+        let server = Server.of(company, start.who) catch { bad => { std.sys.Stdio.eprintln("company.json cannot be read: ${bad.format()}"); return 2 } }
+        if !again { start.address = begins_at(server, mut d) }
+        said(std.json.encode(start))
+        let many = if again { steps.len() } else { std.num.parse_u64(args.get(1) ?? "") ?? 300 }
+        let w = World.opens(screens.site(), server, start.address, start.wide)
+        w.careless = std.sys.Env.var("CARELESS").is_some()
+        w.settles()
+        for n in 0..many {
+            if !w.bad.is_empty() { break }
+            let s = if again { steps[n].clone() } else { w.picks(mut d, n) }
+            said(std.json.encode(s))
+            w.does_step(s, n)
+            w.looks(s)
+            if w.bad.is_empty() && !again && n % 50 == 49 { let rest = Step { what: "rest" }; said(std.json.encode(rest)); w.rests() } else if s.what == "rest" { w.rests() }
+        }
+        if w.bad.is_empty() && !again { said("{\"what\":\"rest\",\"nth\":0,\"n\":0}"); w.rests() }
+        for one in w.server.lacks { said("LACKS $one") }
+        for one in scope.once_each(w.server.wrong) { w.says(one) }
+        for one in w.bad { said("BAD $one") }
+        if w.bad.is_empty() { 0 } else { 3 }
+    }
+}

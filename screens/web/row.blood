@@ -44,12 +44,27 @@ pub fn Record.field(r: Record, name: str) -> str {
     std.text.from_utf8_lossy(one.raw() catch { std.json.Bad { .. } => return "null" })
 }
 
+/// Whether it was asked for at all. One that was and has nothing is `null`.
+pub fn Record.has(r: Record, name: str) -> bool { let c = std.json.Cursor.new(r.raw); (c.get_field(name) catch { std.json.Bad { .. } => .None }).is_some() }
+/// A field that holds words, or "", and one that leads to another record.
+pub fn Record.text(r: Record, name: str) -> str { text_in(r.field(name)) }
+pub fn Record.link(r: Record, name: str) -> Option<Link> { link_in(r.field(name)) }
+/// The same of a value as it came.
+pub fn text_in(raw: str) -> str { (try std.json.decode<str>(raw)).ok() ?? "" }
+pub fn link_in(raw: str) -> Option<Link> { (try std.json.decode<Link>(raw)).ok() }
 /// A row of a page as one of any kind, for the parts that take those.
 pub fn record_of<T: Row + std.Json>(row: T) -> Record { Record { id: Row.key(row), raw: std.json.encode(row) } }
 
 /// The record that a link leads to.
 @derive(std.Json, Eq)
-pub struct Link { pub id: scope.Id, pub name: Option<str> = .None, pub kind: Option<str> = .None }
+pub struct Link { pub id: scope.Id, pub name: Option<str> = .None, pub kind: Option<str> = .None,
+    /// The file with its picture, where the question asked for that: the logo of a company.
+    pub face: Option<scope.Id> = .None,
+    /// How its text begins, where it is a note that has no title or one that every note has.
+    pub begins: Option<str> = .None,
+}
+
+pub fn Link.mark(to: Link) -> Option<Link> { if to.face is .Some(id) { .Some(Link { id }) } else { .None } }
 
 /// The name of it, and what a field holds, or nothing where there is nothing.
 pub fn name_of(to: Option<Link>) -> str { if to is .Some(one) { or_empty(one.name) } else { "" } }
@@ -75,15 +90,9 @@ pub fn Asked.none<T>() -> Asked<T> { Asked { rows: [], waits: true, sorry: "", a
 pub fn Asked.one<T>(move row: T) -> Asked<T> { Asked { rows: [row], ..Asked.none<T>() } }
 /// It is not kept with the state, since the answers themselves are.
 impl<T> std.Json for Asked<T> {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) {
-        let _ = x
-        std.Json.to_json(false, mut out, mut at)
-    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
-        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
-        Asked.none()
-    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Asked.none() }
     fn absent() -> Self fails { std.json.Bad } { Asked.none() }
 }
 pub fn Asked.key<T: Row>(a: Asked<T>, i: u64) -> str { Row.key(a.rows[i]) }

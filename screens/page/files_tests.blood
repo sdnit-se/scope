@@ -4,7 +4,7 @@ namespace page
 const FILE_ONE: str = "00000000-0000-4000-8000-0000000000f1"
 fn a_file(id: str, name: str, type: str, size: u64, more: str = "") -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"type\":\"$type\",\"size\":$size,\"made_at\":\"2026-12-14T10:00:00Z\",\"made_by\":{\"id\":\"$SARA\",\"name\":\"Sara Lind\"},\"on\":{\"id\":\"$C\",\"kind\":\"deal\",\"name\":\"New network\"}$more}" }
 fn list_of_files(address: str, rows: Vec<str>) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("files"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("files"), web.page<Any, ListAt, ListSaid>("*")])
     let kind = a_kind("file", "Files", "File", [field("name", "Name", "text"), field("on", "Is on", "any", ",\"sets\":false"), field("type", "What it is", "text", ",\"sets\":false"), field("size", "Size in bytes", "number", ",\"sets\":false"), field("picture", "Is the picture of its record", "flag", ",\"sets\":false"), field("made_at", "Creation date", "time", ",\"sets\":false"), field("made_by", "Created by", "link", ",\"sets\":false,\"links\":\"member\"")])
     // Each an hour before the one that it stands over.
     let all = [rows[i].replace("T10:", "T${20 - i}:") for i in 0..rows.len()]
@@ -39,7 +39,7 @@ test "which names say nothing" {
 }
 
 fn plain_list(address: str, kind: str, fields: Vec<str>, rows: str, wide: u64 = 1_440) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
     let deals = a_kind("deal", "Deals", "Deal", [field("name", "Name", "text")])
     web.trial(site, address, [(kind.clone(), rows.clone())], kinds: "[${a_kind(kind, "These", "This", fields, if kind is "note" | "task" { "title" } else { "name" })},$deals]", says: [("total", "{\"groups\":[{\"count\":1}],\"rests\":[\"$kind\"]}")], begins: web.Begins { wide })
 }
@@ -52,7 +52,7 @@ test "a list that no page was made for begins with what one comes for, the lates
     assert notes.sent.any({ q => q.contains("{\"field\":\"said\",\"is\":true}") })
     notes.press("All")
     notes.settles()
-    assert !notes.sent[notes.sent.len() - 1].contains("\"field\":\"said\"")
+    assert !notes.last().contains("\"field\":\"said\"")
     let tasks = plain_list("/task", "task", fields, "[{\"id\":\"$A\",\"title\":\"Later\",\"due\":\"2027-02-01T10:00:00Z\"},{\"id\":\"$B\",\"title\":\"Sooner\",\"due\":\"2027-01-02T10:00:00Z\"}]")
     assert in_order(tasks, ["To do", "Done", "All", "Sooner", "Later"]) && tasks.sent.any({ q => q.contains("{\"field\":\"state\",\"not\":[\"done\"]}") })
 }
@@ -82,6 +82,30 @@ test "whoever filters notes by what they are asks all of them, and not only the 
     let p = plain_list("/note?only=$calls", "note", fields, "[{\"id\":\"$A\",\"title\":\"Rang them\",\"sort\":\"call\"}]")
     let asked = [q.clone() for q in p.sent if q.contains("\"do\":\"find\"") && q.contains("\"kind\":\"note\"")]
     assert !asked.is_empty() && asked[asked.len() - 1].contains("call") && !asked[asked.len() - 1].contains("\"field\":\"said\"")
+}
+
+test "a company has its logo also where something only leads to it" {
+    let deal = "[{\"id\":\"$A\",\"name\":\"Large ones\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"face\":\"$C\"}},{\"id\":\"$C\",\"name\":\"Small ones\",\"company\":{\"id\":\"$A\",\"name\":\"Torso\",\"face\":null}}]"
+    let p = plain_list("/deals_", "deals_", [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\"")], deal)
+    assert p.shows("Stenvik Energi") && p.has_attr("src", "/file/$C") && p.sent.any({ q => q.contains("\"faces\":true") })
+}
+
+test "a note that is only called a note is called by its first words, in a list and where something leads to it" {
+    let notes = "[{\"id\":\"$A\",\"title\":\"Anteckning\",\"begins\":\"Anteckning\\n\\nThe **harbor** is not connected\\nMore\"},{\"id\":\"$B\",\"title\":\"The boats\",\"begins\":null}]"
+    let p = plain_list("/note", "note", [field("title", "Title", "text")], notes)
+    assert p.shows("The harbor is not connected") && p.shows("The boats") && !p.shows("Anteckning")
+    let on = "{\"id\":\"$C\",\"kind\":\"note\",\"name\":\"Note\",\"begins\":\"- Bring the ladder\"}"
+    let files = list_of_files("/files", [a_file(A, "Rack.png", "image/png", 5_000).replace("{\"id\":\"$C\",\"kind\":\"deal\",\"name\":\"New network\"}", on)])
+    assert files.shows("Bring the ladder")
+}
+
+test "a note without a name of its own is found and sorted by the words that stand there for it" {
+    let (notes, title): (str, Vec<str>) = ("[{\"id\":\"$A\",\"title\":\"Anteckning\",\"begins\":\"Anteckning\\nThe harbor is not connected\"},{\"id\":\"$B\",\"title\":\"The boats\",\"begins\":null}]", [field("title", "Title", "text")])
+    assert in_order(plain_list("/note?sort=title", "note", title, notes), ["The boats", "The harbor is not connected"])
+    assert plain_list("/note?words=harbor", "note", title, notes).shows("The harbor is not connected")
+    assert !plain_list("/note?words=anteckning", "note", title, notes).shows("The harbor is not connected")
+    let on = "{\"id\":\"$C\",\"kind\":\"note\",\"name\":\"Note\",\"begins\":\"- Bring the ladder\"}"
+    assert list_of_files("/files?words=ladder", [a_file(A, "Rack.png", "image/png", 5_000).replace("{\"id\":\"$C\",\"kind\":\"deal\",\"name\":\"New network\"}", on)]).shows("Rack.png")
 }
 
 test "a new task is to do, also when it is made among those that are done" {

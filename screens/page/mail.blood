@@ -102,7 +102,7 @@ fn MailDesk.check(mut mail: MailDesk, mut d: web.Data) {
 
 fn MailDesk.asks(mut mail: MailDesk, id: scope.Id, writing: str, back: str, mut d: web.Data) {
     if writing.starts_with("mail.") && (try scope.Id.parse(writing[5..])).ok() is .Some(who) {
-        d.find(mut mail.named, scope.Find { kind: "person", fields: .Some(["name", "email"]), fits: .Some(web.is("id", who)) })
+        d.find(mut mail.named, scope.Find { fields: .Some(["name", "email"]), ..web.only("person", who) })
     }
     if !mail.settling.is_empty() && !d.flights.any({ f => f.id == mail.settling }) {
         mail.settling = ""
@@ -205,7 +205,7 @@ const ENVELOPE_LABEL: web.Look = web.look("envelope-label", [.Wide(.Chart), .Kee
 
 fn envelope_field(mut v: web.View, label: web.Words, value: str, edit: web.Act, people: Vec<scope.mail.Person> = [], copies: web.Act = web.nothing(), suggest: bool = false, first: bool = false) {
     v.el("div", ENVELOPE_LINE, [.Key(label.key.clone())]) { v =>
-        v.el("span", ENVELOPE_LABEL, []) { v => v.say(label) }
+        v.says("span", ENVELOPE_LABEL, label)
         if suggest && value.is_empty() { likely(mut v, people, edit) }
         v.leaf("input", ENVELOPE_FIELD, [.Label(label.clone()), .Name(label.key.clone()), .Value(value.clone()), .Type(edit.clone()), if first { .First } else { .None }, .Attr("autocomplete", "off")])
         if !copies.is_nothing() { part.button(mut v, t"Copies", copies, kind: .Bare) }
@@ -238,7 +238,7 @@ fn likely(mut v: web.View, people: Vec<scope.mail.Person>, edit: web.Act) {
             let name = if who.name.is_empty() { who.address.clone() } else { who.name.clone() }
             v.el("button", LIKELY, [.Attr("type", "button"), .Attr("title", who.address.clone()), .Press(edit.with(who.address).and(web.focus("Subject")))]) { v =>
                 part.contact(mut v, name, named: false)
-                v.el("span", CHIP_NAME, []) { v => v.text(name) }
+                v.texts("span", CHIP_NAME, name)
                 part.sign(mut v, .New)
             }
         }
@@ -246,9 +246,9 @@ fn likely(mut v: web.View, people: Vec<scope.mail.Person>, edit: web.Act) {
 }
 
 fn uncertain_mail(mut v: web.View, note: scope.Id, subject: str) {
-    v.el("p", part.STRONG, []) { v => v.text(subject) }
-    v.say(t"Look in Sent in Gmail before you decide. This mail won’t go again.")
-    part.bar(mut v) { v =>
+    v.texts("p", part.STRONG, subject)
+    v.say(t"Look in Sent in Gmail. This mail won’t go again.")
+    part.buttons(mut v) { v =>
         for sent in [true, false] {
             let label = if sent { t"It’s in Sent" } else { t"It was not sent" }
             let act = one(.Mail(.Settle(scope.mail.Settle { note, sent })))
@@ -262,7 +262,7 @@ fn MailDesk.status(mail: MailDesk, mut v: web.View, box: scope.mail.Begun, lette
     for old in box.unsure { uncertain_mail(mut v, old.note, old.subject) }
     let id = if queued.now is .Some(copy) { copy.note } else { mail.last ?? return }
     if box.unsure.any({ it => it.note == id }) { return }
-    let ask = scope.Find { kind: "note", fields: .Some(["went", "went_why", "title"]), fits: .Some(web.is("id", id)) }
+    let ask = scope.Find { fields: .Some(["went", "went_why", "title"]), ..web.only("note", id) }
     let .Here(all) = v.answer<scope.Find, Deliveries>("find", ask) else { return }
     let .Some(last) = all.rows.find({ note => note.id == id }) else { return }
     match last.went ?? "" {
@@ -294,9 +294,9 @@ fn kept_on(mut v: web.View, links: Vec<scope.mail.Proposed>, kept: Vec<scope.Id>
     }
 }
 
-fn tracking_below(mut v: web.View, below: str, counts: bool) {
-    if !below.is_empty() { v.el("p", SIGNED, []) { v => v.text(below.clone()) } }
-    if counts { v.el("p", SIGNED, []) { v => v.say(t"Scope adds a tracking picture and rewrites links to count opens and clicks.") } }
+fn signed_below(mut v: web.View, below: str, counts: bool) {
+    if !below.is_empty() { v.texts("p", SIGNED, below.clone()) }
+    if counts { v.says("p", SIGNED, t"Opens and clicks are counted.") }
 }
 
 fn reviewed_mail(mut v: web.View, look: scope.mail.Review) {
@@ -309,18 +309,18 @@ fn reviewed_mail(mut v: web.View, look: scope.mail.Review) {
     }
     if look.answers is .Some(previous) {
         v.say(t"In reply to ${previous.subject}")
-        if !previous.known { v.say(t"The recipient will see a new conversation.") }
+        if !previous.known { v.say(t"Starts a new conversation") }
     }
     envelope(mut v, t"Subject", m.draft.subject)
-    v.el("p", SIGNED, []) { v => v.text(m.said.clone()) }
-    tracking_below(mut v, web.or_empty(look.below), m.measuring == "counts")
-    if look.signed is "unread" | "unreadable" | "no_picture" { v.say(t"Gmail’s signature could not be read. The mail will go without it.") }
+    v.texts("p", SIGNED, m.said.clone())
+    signed_below(mut v, web.or_empty(look.below), m.measuring == "counts")
+    if look.signed is "unread" | "unreadable" | "no_picture" { v.say(t"Couldn’t read your Gmail signature. The mail goes without it.") }
     if !m.answered.is_empty() { v.text(part.mail_warning(v.tongue, m.answered)) }
     if !look.no_mailings.is_empty() {
         let who = std.text.join(look.no_mailings, ", ")
-        v.say(t"$who declined mailings. Send only a personal message.")
+        v.say(t"$who declined mailings. Keep it personal.")
     }
-    if !look.just_sent.is_empty() { v.say(t"You sent mail with this subject in the last hour. Check that it’s a different message.") }
+    if !look.just_sent.is_empty() { v.say(t"You sent mail with this subject within the hour.") }
 }
 
 fn parked(letter: web.Own<PersonalLetter>) -> PersonalLetter {
@@ -385,7 +385,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
         } else if v.elsewhere(letter) is .Some(it) {
             if it.step.name == "mail.write" && (try std.json.decode<scope.mail.Write>(it.step.input)).ok() is .Some(write) && write.mail.draft.about == id {
                 let note = write.mail.note
-                let ask = scope.Find { kind: "note", fields: .Some(["went"]), fits: .Some(web.is("id", note)) }
+                let ask = scope.Find { fields: .Some(["went"]), ..web.only("note", note) }
                 let committed = v.answer<scope.Find, Rows_>("find", ask) is .Here(all) && all.rows.any({ r => r.id == "$note" && r.field("went") != "null" })
                 v.check_receipt(it, committed)
             }
@@ -483,7 +483,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
         web.focus("Subject")
     } else { web.nothing() }
     if v.waiting_to_send() {
-        v.el("p", part.PROSE, []) { v => v.text(draft.text.clone()) }
+        v.texts("p", part.PROSE, draft.text.clone())
         part.button(mut v, t"Sending…", web.nothing(), kind: .Main, off: true)
         return
     }
@@ -493,7 +493,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
     }
     if box.sends.is_none() || box.reads.is_none() && box.no_reading.is_some() {
         part.bar(mut v) { v =>
-            if box.no_sending is .Some(why) { part.sorry(mut v, why) } else { v.say(t"Connect Gmail for reading to include your signature.") }
+            if box.no_sending is .Some(why) { part.sorry(mut v, why) } else { v.say(t"Connect Gmail to include your signature.") }
             connect_gmail(mut v, mail.connect)
         }
     }
@@ -513,7 +513,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
     let replying = letter.now.answers is .Some(previous) && v.is_new("reply $previous")
     if letter.now.answers.is_some() {
         part.bar(mut v) { v =>
-            v.el("span", part.PROSE, []) { v => v.say(t"In reply to ${letter.now.original}") }
+            v.says("span", part.PROSE, t"In reply to ${letter.now.original}")
             part.button(mut v, t"New mail", letter.set(PersonalLetter { answers: .None, original: "", ..letter.now.clone() }), kind: .Bare)
         }
     }
@@ -522,8 +522,8 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
     let copies = letter.set(PersonalLetter { show_copies: true, ..letter.now.clone() })
     v.el("div", web.PLAIN, []) { v =>
         if box.senders.len() > 1 { v.el("div", ENVELOPE_LINE, []) { v =>
-            v.el("span", ENVELOPE_LABEL, []) { v => v.say(t"From") }
-            v.el("span", FROM_ADDRESS, []) { v => v.text(from.clone()) }
+            v.says("span", ENVELOPE_LABEL, t"From")
+            v.texts("span", FROM_ADDRESS, from.clone())
             let choices = [part.Item { words: t"${s.address}", act: letter.set(PersonalLetter { from: .Some(s.address.clone()), ..letter.now.clone() }), marks: .One, on: from == s.address } for s in box.senders]
             part.menu(mut v, "sender", t"From", choices, .Down)
         } }
@@ -538,7 +538,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
             v.el("div", part.SAID, [.Label(t"Review mail")]) { v =>
                 if !changed.is_empty() {
                     let who = std.text.join(changed, ", ")
-                    v.say(t"The contact for $who has changed or is no longer here. Check the address before sending.")
+                    v.say(t"The contact for $who has changed. Check the address.")
                 }
                 if !outside.is_empty() {
                     let who = std.text.join(outside, ", ")
@@ -555,11 +555,11 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
         .Value(letter.now.text.clone()), .Type(letter.set(PersonalLetter { text: web.TYPED, ..letter.now.clone() })), .Keys("Mod+Enter", by_key)])
     if !warn {
         if signature is .Some(foot) {
-            if !foot.text.is_empty() { v.el("p", SIGNED, []) { v => v.text(foot.text.clone()) } }
-            if foot.picture { v.el("p", SIGNED, []) { v => v.say(t"The signature includes a picture.") } }
+            if !foot.text.is_empty() { v.texts("p", SIGNED, foot.text.clone()) }
+            if foot.picture { v.says("p", SIGNED, t"With a picture") }
         }
-        if !replies.is_empty() && replies != from { v.el("p", SIGNED, []) { v => v.say(t"Answers go to $replies") } }
-        tracking_below(mut v, below, !below.is_empty())
+        if !replies.is_empty() && replies != from { v.says("p", SIGNED, t"Answers go to $replies") }
+        signed_below(mut v, below, !below.is_empty())
     }
     let draft_warning = part.mail_warning(v.tongue, letter.sorry)
     part.sorry(mut v, draft_warning)

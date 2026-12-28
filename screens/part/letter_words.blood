@@ -1,5 +1,5 @@
-/// The words of a part as somebody writes them: an empty line between paragraphs, `- ` before a point, and what is bold, slanted or a link as Markdown has it. A field about whoever gets the letter
-/// is `{{firstName|there}}`, as it is in a subject. One new line is one in the letter too.
+/// The words of a part, given to the writer that notes have (`prose`) and taken from it again. A letter to many holds less than a note does: what no mail program can show has no button there and does not
+/// come in by a key, a sign or from what is pasted.
 namespace letter
 
 @derive(Eq, std.Json)
@@ -10,118 +10,76 @@ struct Run_ { t: str, @std.Json(omit_empty) text: str = "", @std.Json(omit_empty
 struct Block_ { list: bool, inline: Vec<Run_> }
 
 pub const FIELDS: Vec<str> = ["firstName", "company", "title", "ownerName", "month"]
+/// Where one books a time is known when the letter leaves. Until then it is this address, since a link leads somewhere.
+pub const BOOKING: str = "https://booking.scope.invalid"
 
-/// `lines` is whether it is paragraphs, or one line as in a heading. `json` is what the part has.
-pub fn words(json: str, lines: bool) -> str {
-    if !lines { return said((try std.json.decode<Vec<Run_>>(json)).ok() ?? []) }
-    let out: str = ""
-    let all = (try std.json.decode<Vec<Block_>>(json)).ok() ?? []
-    for i in 0..all.len() {
-        if i > 0 { out.push(if all[i].list { "\n" } else { "\n\n" }) }
-        let rows = said(all[i].inline).split("\n")
-        for k in 0..rows.len() {
-            if k > 0 { out.push("\n") }
-            // What only looks like a point is none.
-            out.push(if k == 0 && all[i].list { "- " } else if is_point(rows[k]) { "\\" } else { "" })
-            out.push(rows[k].clone())
-        }
+/// `lines` is whether it is paragraphs and points, or the words of a heading. `json` is what the part has, and `called` says what each field is called to whoever writes.
+pub fn written(json: str, lines: bool, called: Vec<(str, str)>) -> prose.Writing {
+    let all: Vec<Block_> = if lines { (try std.json.decode<Vec<Block_>>(json)).ok() ?? [] } else { [Block_ { list: false, inline: (try std.json.decode<Vec<Run_>>(json)).ok() ?? [] }] }
+    let (out, next, list): (Vec<prose.Line>, u64, u64) = ([], 1, 0)
+    for b in all {
+        let within: Vec<prose.Around> = []
+        if b.list {
+            // Points that follow each other are one list.
+            if list == 0 { list = next; next += 1 }
+            within = [prose.Around { id: list, is: "bulletList" }, prose.Around { id: next, is: "listItem" }]
+            next += 1
+        } else { list = 0 }
+        out.push(prose.Line { id: next, runs: runs_for(b.inline, called), within })
+        next += 1
+    }
+    prose.Writing { only: if lines { ["bold", "italic", "link", "field", "bulletList"] } else { ["bold", "italic", "link", "field"] }, ..prose.writing(out) }
+}
+fn runs_for(runs: Vec<Run_>, called: Vec<(str, str)>) -> Vec<prose.Run> {
+    let out: Vec<prose.Run> = []
+    for r in runs {
+        let marks: Vec<str> = []
+        if r.marks.link is .Some(to) { marks.push(prose.link_to(if to == "{{bookingLink}}" { BOOKING } else { to })) }
+        if r.marks.bold { marks.push("bold") }
+        if r.marks.italic { marks.push("italic") }
+        if r.t == "break" {
+            // It has no marks of its own, and stands among those of the words before it.
+            let before: Vec<str> = if out.is_empty() || !out[out.len() - 1].thing.is_empty() { [] } else { out[out.len() - 1].marks.clone() }
+            prose.adds(mut out, prose.Run { text: "\n", marks: before })
+        } else if r.t == "field" { prose.adds(mut out, prose.Run { text: prose.THING, marks, thing: field(r.field, r.fallback, called) }) } else { prose.adds(mut out, prose.Run { text: r.text.replace("\n", " "), marks }) }
     }
     out
 }
-fn is_point(row: str) -> bool { row == "-" || row.starts_with("- ") }
-/// As Markdown, where that reads the same again. A letter can have marks that Markdown has no signs for, such as on half a word beside a comma, and those are written as tags.
-fn said(runs: Vec<Run_>) -> str {
-    let simple = written(runs, true)
-    if looks_as(runs_of(simple)) == looks_as(runs) { simple } else { written(runs, false) }
+/// Something about whoever gets the letter, and what stands there for whoever has none of it.
+pub fn field(name: str, fallback: str, called: Vec<(str, str)>) -> str {
+    let label = if called.find({ one => one.0 == name }) is .Some(it) { it.1.clone() } else { name.clone() }
+    "{\"type\":\"field\",\"attrs\":{\"field\":${std.json.encode(name)},\"fallback\":${std.json.encode(fallback)},\"label\":${std.json.encode(label)}}}"
 }
-fn written(runs: Vec<Run_>, simple: bool) -> str {
-    let (out, i): (str, u64) = ("", 0)
-    while i < runs.len() {
-        if runs[i].t == "break" { out.push(if i > 0 && i + 1 < runs.len() && runs[i - 1].t != "break" && runs[i + 1].t != "break" { "\n" } else { "<br>" }); i += 1; continue }
-        // All that is marked alike goes as one.
-        let (m, text): (Marks_, str) = (runs[i].marks.clone(), "")
-        while i < runs.len() && runs[i].t != "break" && runs[i].marks == m {
-            let r = runs[i].clone()
-            text.push(if r.t == "field" { "{{${r.field}${if r.fallback.is_empty() { "" } else { "|${signs(r.fallback, simple)}" }}}}" } else { signs(r.text, simple) })
-            i += 1
-        }
-        // Signs have to stand close around the words.
-        let core = text.trim().clone()
-        let from = (try text.find(core)).ok() ?? 0
-        let before = text[..from].clone()
-        let after = text[from + core.len()..].clone()
-        if !core.is_empty() {
-            if m.italic { core = if simple { "_${core}_" } else { "<i>$core</i>" } }
-            if m.bold { core = if simple { "**$core**" } else { "<b>$core</b>" } }
-            if m.link is .Some(to) { core = "[$core]($to)" }
-        }
-        out.push("$before$core$after")
-    }
-    out
-}
-/// What one sees of it: each letter with its marks, where blanks beside each other are one and have no marks of their own.
-fn looks_as(runs: Vec<Run_>) -> str {
-    let (out, told, blank): (str, Option<u64>, bool) = ("", .None, false)
-    for i in 0..runs.len() {
-        let r = runs[i]
-        if r.t == "break" { out.push("\n"); blank = false; continue }
-        for c in (if r.t == "field" { "{{${r.field}|${r.fallback}}}" } else { r.text.clone() }).chars() {
-            if c is ' ' | '\t' | '\n' { blank = true; continue }
-            if blank && !out.is_empty() && !out.ends_with("\n") { out.push(" ") }
-            blank = false
-            // The marks are said when they are others than those of the letter before.
-            if !(told is .Some(k) && runs[k].marks == r.marks) { out.push("\u{1}${r.marks.bold} ${r.marks.italic} ${r.marks.link ?? ""}\u{2}"); told = .Some(i) }
-            out.push_scalar(c)
-        }
-    }
-    out
-}
-/// What would be a mark, and is none here.
-fn signs(text: str, simple: bool) -> str {
-    let out: str = ""
-    for c in text.chars() {
-        if c == '\n' { out.push(" "); continue }
-        if c is '\\' | '*' | '[' | '`' | '~' | '<' | '_' || !simple && c is '&' | '!' | ':' | '/' | '.' | '@' | ']' | '(' | ')' | '>' | '#' | '-' | '+' | '|' { out.push("\\") }
-        out.push_scalar(c)
-    }
-    out
-}
-/// Where one books a time is a field and no address, which Markdown would not have.
-const BOOKING: str = "https://booking.scope.invalid"
 
 /// The same back, as the server has it.
-pub fn from_words(text: str, lines: bool) -> str {
-    if !lines { return runs_raw(runs_of(text)) }
-    if text.trim().is_empty() { return "[]" }
-    let all: Vec<str> = []
-    for piece in text.split("\n\n") {
-        let (rows, now, list): (Vec<str>, str, bool) = (piece.split("\n"), "", false)
-        for i in 0..rows.len() {
-            if i > 0 && is_point(rows[i]) { all.push(block_raw(list, now)); now = "" } else if i > 0 { now.push("\n") }
-            if is_point(rows[i]) { list = true; now = rows[i][1..].trim().clone() } else { now.push(rows[i].clone()) }
-        }
-        all.push(block_raw(list, now))
+pub fn text_of(all: Vec<prose.Line>, lines: bool) -> str {
+    if !lines {
+        let out: Vec<Run_> = []
+        for i in 0..all.len() { if i > 0 { out.push(Run_ { t: "break" }) }; out.append_move(runs_of(all[i].runs)) }
+        return runs_raw(out)
     }
-    list_of(all)
+    if all.len() == 1 && all[0].runs.is_empty() && all[0].within.is_empty() { return "[]" }
+    list_of(["{\"list\":${l.within.any({ a => a.is == "bulletList" })},\"inline\":${runs_raw(runs_of(l.runs))}}" for l in all])
 }
-fn block_raw(list: bool, line: str) -> str { "{\"list\":$list,\"inline\":${runs_raw(runs_of(line))}}" }
-/// Each line is read by itself, so that a sign in one never finds its end in another.
-fn runs_of(text: str) -> Vec<Run_> {
-    let (out, rows): (Vec<Run_>, Vec<str>) = ([], text.split("\n"))
-    for i in 0..rows.len() {
-        if i > 0 { out.push(Run_ { t: "break" }) }
-        runs_on(rows[i], mut out)
-    }
-    out
-}
-fn runs_on(line: str, mut out: Vec<Run_>) {
-    for r in prose.runs_in(line.replace("({{bookingLink}})", "($BOOKING)")) {
+/// Where a link of the writer leads from a letter. A place in Scope or a telephone is nowhere to whoever gets it.
+fn leads_to(to: str) -> Option<str> { if to == BOOKING { .Some("{{bookingLink}}") } else if to.starts_with("/") || to.lower().starts_with("tel:") { .None } else { link_of(to) } }
+/// Whether something in it leads where a letter cannot.
+pub fn leads_astray(all: Vec<prose.Line>) -> bool { all.any({ l => l.runs.any({ r => r.marks.any({ m => prose.mark_is(m, "link") && leads_to(prose.held_text(prose.held(m, "attrs"), "href")).is_none() }) }) }) }
+fn runs_of(runs: Vec<prose.Run>) -> Vec<Run_> {
+    let out: Vec<Run_> = []
+    for r in runs {
         let link: Option<str> = .None
-        for m in r.marks { if prose.mark_is(m, "link") { let to = prose.held_text(prose.held(m, "attrs"), "href"); if to == BOOKING { link = .Some("{{bookingLink}}") } else if link_of(to) is .Some(it) { link = .Some(it.clone()) } } }
+        for m in r.marks { if prose.mark_is(m, "link") { let to = prose.held_text(prose.held(m, "attrs"), "href"); link = leads_to(to) } }
         let marks = Marks_ { bold: r.is("bold"), italic: r.is("italic"), link }
+        if prose.is_field(r.thing) {
+            let a = prose.held(r.thing, "attrs")
+            out.push(Run_ { t: "field", field: prose.held_text(a, "field"), fallback: prose.held_text(a, "fallback"), marks })
+            continue
+        }
         let rows = r.text.split("\n")
         for i in 0..rows.len() {
             if i > 0 { out.push(Run_ { t: "break" }) }
+            // Whoever writes a field with its braces means it.
             let rest = rows[i].clone()
             while !rest.is_empty() {
                 let (before, field, after) = first_field(rest)
@@ -131,6 +89,7 @@ fn runs_on(line: str, mut out: Vec<Run_>) {
             }
         }
     }
+    out
 }
 /// What stands before the first field in it, that with what stands there for whoever has none, and the rest.
 fn first_field(text: str) -> (str, Option<(str, str)>, str) {
@@ -151,6 +110,34 @@ fn runs_raw(runs: Vec<Run_>) -> str {
         all.push(if r.t == "break" { "{\"t\":\"break\"}" } else if r.t == "field" { "{\"t\":\"field\",\"field\":\"${r.field}\",\"fallback\":${std.json.encode(r.fallback)},$marks}" } else { "{\"t\":\"text\",\"text\":${std.json.encode(r.text)},$marks}" })
     }
     list_of(all)
+}
+
+/// The fields in it, each once, with what stands there for whoever has none.
+pub fn fields_in(json: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for r in all_runs(json) { if r.t == "field" && !out.any({ one => one.0 == r.field }) { out.push((r.field.clone(), r.fallback.clone())) } }
+    out
+}
+/// The same words, with something else for whoever has none of this.
+pub fn with_fallback(json: str, name: str, fallback: str) -> str {
+    if (try std.json.decode<Vec<Block_>>(json)).ok() is .Some(blocks) { return list_of(["{\"list\":${b.list},\"inline\":${runs_raw(for_none(b.inline, name, fallback))}}" for b in blocks]) }
+    runs_raw(for_none(all_runs(json), name, fallback))
+}
+fn for_none(runs: Vec<Run_>, name: str, fallback: str) -> Vec<Run_> { [if r.t == "field" && r.field == name { Run_ { fallback: fallback.clone(), ..r.clone() } } else { r.clone() } for r in runs] }
+fn all_runs(json: str) -> Vec<Run_> {
+    if (try std.json.decode<Vec<Run_>>(json)).ok() is .Some(runs) { return runs }
+    let out: Vec<Run_> = []
+    for b in (try std.json.decode<Vec<Block_>>(json)).ok() ?? [] { out.append_cloned(b.inline) }
+    out
+}
+/// Whether nobody has written anything in it: no letter in any line, and nothing that is filled in for whoever gets it.
+pub fn is_unwritten(json: str) -> bool { !all_runs(json).any({ r => r.t == "field" || !r.text.trim().is_empty() }) }
+/// The first line of it as whoever has nothing of what the fields ask for reads it.
+pub fn first_line(json: str) -> str {
+    let out: str = ""
+    let blocks = (try std.json.decode<Vec<Block_>>(json)).ok()
+    for r in if blocks is .Some(all) { if all.is_empty() { [] } else { all[0].inline.clone() } } else { all_runs(json) } { if r.t == "break" { break }; out.push(if r.t == "field" { r.fallback.clone() } else { r.text.clone() }) }
+    out.trim().clone()
 }
 
 /// The address that somebody means by what they typed, as the server takes it, or nothing. `example.se` is a page and `eva@example.se` whom to write to. The address where one books a time with

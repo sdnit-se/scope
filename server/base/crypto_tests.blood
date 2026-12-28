@@ -1,26 +1,24 @@
-/// The library of a server of one's own, held against what others have written down for the same.
 namespace scope
 
 priv fn hex(bytes: Vec<u8>) -> str { std.enc.hex_str(bytes) }
 
 test "hashes and signatures are those of the standards" {
     provide { Libcrypto, Crypto.OpenSsl } {
-        // FIPS 180-4, and nothing at all.
+        // https://csrc.nist.gov/pubs/fips/180-4/upd1/final
         assert hex(host.Crypto.digest(.Sha256, "abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         assert hex(host.Crypto.digest(.Sha256, "")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         assert hex(host.Crypto.digest(.Sha1, "abc")) == "a9993e364706816aba3e25717850c26c9cd0d89d"
-        // RFC 4231, the second, and RFC 2202, the second.
+        // https://www.rfc-editor.org/rfc/rfc4231#section-4.3 https://www.rfc-editor.org/rfc/rfc2202#section-3
         let text = "what do ya want for nothing?"
         assert hex(host.Crypto.hmac(.Sha256, "Jefe", text)) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         assert hex(host.Crypto.hmac(.Sha1, "Jefe", text)) == "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
-        // Without a key it is still one, and not nothing.
         assert hex(host.Crypto.hmac(.Sha256, "", "")) == "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad"
     }
 }
 
 test "what is sealed opens where it was sealed and nowhere else, whole and not in part" {
     provide { Libcrypto, Crypto.OpenSsl } {
-        // The 14th case of "The Galois/Counter Mode of Operation (GCM)", McGrew and Viega.
+        // https://csrc.nist.gov/groups/ST/toolkit/BCM/documents/proposedmodes/gcm/gcm-spec.pdf
         let (key, nonce): (Vec<u8>, Vec<u8>) = (Vec.filled(32, 0), Vec.filled(12, 0))
         let zeros: Vec<u8> = Vec.filled(16, 0)
         let sealed = host.Crypto.seal(key, nonce, "", zeros)

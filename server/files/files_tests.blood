@@ -122,6 +122,31 @@ test "a file comes in parts, is on its record when all of it is here, and goes o
     }
 }
 
+test "a link brings the picture of what it leads to, for whoever asks for that, and nothing else changes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (fjall, bare, deal, other) = (a_company(sven, "Fjäll")?, a_company(sven, "Kust")?, new_id(), new_id())
+            let bytes = std.bytes.of_str("GIF89a logo")
+            let logo = sent_in(sven, "logo.gif", bytes)?
+            let _ = tried(sven, "file.done", done_with(logo, fjall, bytes.len(), true))?
+            wrote(sven, [
+                Change.make("deal", deal, [to("name", "Nets"), to("company", fjall)]), Change.make("deal", other, [to("name", "Phones"), to("company", bare)]),
+            ])?
+            let asks = "\"fields\":[\"name\",\"company\"],\"order\":[\"name\"]"
+            let with = tried(sven, "find", asking("deal", "{$asks,\"faces\":true}"))?
+            assert at(with, "rows.0.company.name") == "Fjäll" && at(with, "rows.0.company.face") == "$logo"
+            assert at(with, "rows.1.company.name") == "Kust" && at(with, "rows.1.company.face") == "null"
+            // A link that can lead to any kind says it too, and whoever does not ask gets what they always have.
+            assert at(tried(sven, "find", asking("file", r#"{"fields":["on"],"faces":true}"#))?, "rows.0.on.face") == "$logo"
+            assert !std.json.encode(tried(sven, "find", asking("deal", "{$asks}"))?).contains("\"face\"")
+            // One that is taken away is no picture any more.
+            let _ = tried(sven, "picture.drop", scope.files.DropPicture { of: fjall })?
+            assert at(tried(sven, "find", asking("deal", "{$asks,\"faces\":true}"))?, "rows.0.company.face") == "null"
+        }
+    }
+}
+
 test "a file has the rights of its record on every road, and is gone with it" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

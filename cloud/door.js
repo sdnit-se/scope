@@ -138,7 +138,6 @@ const goes_to_the_page = (...cookies) => new Response(null, { status: 303, heade
 const opened = (request, env) => [request.headers.get("x-gate"), ...[...(request.headers.get("cookie") ?? "").matchAll(/(?:^|; )(?:__Host-)?gate=([^;]*)/g)].map(([, word]) => word)].some((word) => same(word, env.GATE))
 const let_in = (env) => goes_to_the_page(cookie(env, "gate", env.GATE, YEAR))
 
-/** Whether somebody has sent these very words. How long it takes says nothing of where they differ. */
 const same = (given, ours) => {
   // One letter may be several bytes, and then the two are not of one length.
   const [one, other] = [given ?? "", ours].map((text) => Buffer.from(text))

@@ -80,26 +80,31 @@ pub struct Notice {
     pub undo: str = "",
     pub return_to: str = "",
     @std.Json(omit_empty) pub sheet: str = "",
+    @std.Json(omit_empty) pub again: Vec<Write> = [],
+    @std.Json(omit_empty) names: Vec<Pair> = [],
 }
 
 /// Keep one sheet in this tab, from preview through undo. It gets a call number when saving begins.
 @derive(Eq, std.Json)
 pub struct Importing {
-    pub whole: str, pub to: str, pub busy: bool, pub saved: u64, pub total: u64,
+    pub whole: str, pub to: str, pub busy: bool, pub saved: u64, pub total: u64, pub stopped: bool = false,
 }
 pub fn Importing.progress(it: Importing) -> Words {
     let (saved, total) = (it.saved, it.total)
     t"$saved of $total rows saved"
 }
 @derive(Copy, std.Json)
-struct Counted { saved: u64, total: u64 }
+struct Counted { saved: u64, total: u64, stopped: bool = false }
 
 /// Keep only what the server confirmed, and only if this tab is closed. Opening a second tab is harmless.
 pub fn Data.sheet(mut d: Data, move next: Option<Importing>) {
     if d.importing == next { return }
     if d.member is .Some(me) {
         let warn = next is .Some(sheet) && (sheet.whole.is_empty() || sheet.busy)
-        let value = if next is .Some(it) && it.busy { std.json.encode(Counted { saved: it.saved, total: it.total }) } else { "" }
+        // Stop waits for the batch on its way. Keep its final count without asking anyone to stay.
+        let value = if next is .Some(it) && (it.busy || it.stopped && it.saved < it.total) {
+            std.json.encode(Counted { saved: it.saved, total: it.total, stopped: it.stopped && !it.busy })
+        } else { "" }
         d.now_here.local_files.push(.OnClose { name: "${UNSAVED}import $me", warn, value })
     }
     d.importing = move next
@@ -156,10 +161,7 @@ pub struct Exchange {
 impl std.Json for Exchange {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
-        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
-        Exchange {}
-    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Exchange {} }
     fn absent() -> Self fails { std.json.Bad } { Exchange {} }
 }
 @derive(std.Json)
@@ -193,6 +195,7 @@ pub struct Data {
     pub past: Vec<str> = [],
     /// What takes one of them back where the server's own way is closed to whoever sits here, by its call.
     @std.Json(omit_empty) pub other_ways: Vec<Pair> = [],
+    @std.Json(omit_empty) groups: Vec<GroupChange> = [],
     @std.Json(omit_empty) pub ends: Vec<End> = [],
     @std.Json(omit_empty) pub fates: Vec<End> = [],
     /// Files that did not come. Every text that shows one hears of it.
@@ -226,7 +229,7 @@ pub struct Data {
 }
 /// The steps that a page takes itself.
 @derive(std.Json)
-pub enum Said { Go(str), Focus(str), Gently(str), Copy(str), Pack { name: str, parts: Vec<Packs> },
+pub enum Said { Go(str), Focus(str), Gently(str), Copy(str), Pack { name: str, parts: Vec<Packs> }, Take { kinds: Vec<Taken> },
     /// What the form of this name asked about is made.
     Comes { form: str, to: str },
 }
@@ -362,17 +365,12 @@ pub struct Learnt<T> {
     priv ask: str, priv version: u64,
 }
 pub fn Learnt.none<T>() -> Learnt<T> { Learnt { now: .None, sorry: "", ask: "", version: 0 } }
+pub fn Learnt.state<T>(a: Learnt<T>) -> State { if a.now.is_some() { .Here } else if !a.sorry.is_empty() { .Sorry(a.sorry.clone()) } else { .Waits } }
 /// It is not kept with the state, since the answers themselves are.
 impl<T> std.Json for Learnt<T> {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) {
-        let _ = x
-        std.Json.to_json(false, mut out, mut at)
-    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
-        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
-        Learnt.none()
-    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Learnt.none() }
     fn absent() -> Self fails { std.json.Bad } { Learnt.none() }
 }
 const WOULD: str = "would "
@@ -426,6 +424,8 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
 
 /// Whether the answer that stands is still so, as far as is known. One that something has been done to since is asked for anew, and stands until that comes.
 pub fn Data.is_so<T>(d: Data, answer: Learnt<T>) -> bool { if d.known.get_view(answer.ask) is .Some(k) { k.version > 0 && !k.old && !k.flies } else { false } }
+/// When the answer that stands came, by the clock, or 0.
+pub fn Data.came_at<T>(d: Data, answer: Learnt<T>) -> i64 { if d.known.get_view(answer.ask) is .Some(k) { k.came } else { 0 } }
 /// A list that groups or sorts by this answer has to do so again when the answer changes.
 pub fn Learnt.stamp<T>(answer: Learnt<T>) -> u64 { answer.version }
 
@@ -449,6 +449,8 @@ fn kind_of(kinds: Vec<scope.Kind>, name: str) -> Option<view scope.Kind> {
     .None
 }
 
+/// The one record of this kind with this number.
+pub fn only(kind: str, id: scope.Id) -> scope.Find { scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(is("id", id)) } }
 /// The rows whose field leads to this record.
 pub fn is(field: str, id: scope.Id) -> scope.Where { scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: "$id" }) } }
 
@@ -469,10 +471,11 @@ pub fn shows_as<T: std.Json>(field: str, value: T) -> Put { Put { sent: false, .
 pub fn Put.from<T: std.Json>(move p: Put, was: T) -> Put { Put { from: .Some(was_seen(std.json.encode(was))), ..p } }
 /// What was seen, as the server holds it against what stands there. A link is known by its id, whatever it is called by now.
 pub fn was_seen(was: str) -> std.json.Value {
-    if (try std.json.decode<Link>(was)).ok() is .Some(to) { .Str { value: "${to.id}" } } else { std.json.decode<std.json.Value>(was) ?? .Null }
+    if link_in(was) is .Some(to) { .Str { value: "${to.id}" } } else { std.json.decode<std.json.Value>(was) ?? .Null }
 }
 
 /// A record that is changed, made or thrown away.
+@derive(std.Json)
 pub struct Write { change: scope.Change, shown: Pending }
 priv fn write(kind: str, id: scope.Id, puts: Vec<Put>, make: bool) -> Write {
     let (set, from, shown): (Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>, str) = ([], [], "{")
@@ -543,7 +546,7 @@ pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pai
         let these = scope.Where { all: .Some([scope.Where { field: .Some("id"), equals: .Some(std.json.decode(std.json.encode(ids)) ?? .Null) }, is("on", at)]) }
         changes.push(scope.Change { kind: "file", fits: .Some(these), trash: .Some(trash) })
     } }
-    d.flights.push(Flight { id: call.clone(), steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]", turn: d.turn, own: true, slot, back: by_itself })
+    d.flights.push(Flight { id: call.clone(), steps: "[{\"do\":\"change\",\"with\":${std.json.encode(scope.Changes { changes })}}]", turn: d.turn, own: true, slot, back: by_itself })
     d.puts_on([(scope.Id.parse(one.name) ?? at, std.num.parse_u64(one.value) ?? 1) for one in files], at)
 }
 /// One thing is wrong with a value at a time, and without a sentence nothing is.
@@ -553,16 +556,20 @@ pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence:
 }
 
 /// All of it or none. What it says stands there for a while with a way back, once it is done.
-pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
+pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) { d.sends_changes(writes, says, []) }
+
+fn Data.sends_changes(mut d: Data, move writes: Vec<Write>, says: Words, names: Vec<Pair>) {
     let call = "${d.fresh()}"
     let changes: Vec<scope.Change> = []
     // Undo of a creation puts it in the trash. The whole call must be reversible.
-    let stays = writes.any({ w => w.change.make && d.kind(w.change.kind) is .Some(k) && (!k.may.contains("trash") || !k.may.contains("change")) })
+    let stays = writes.any({ w => w.change.make && d.kind(w.change.kind) is .Some(k) && !k.may.contains("trash") })
     for w in move writes {
         d.pending.push(Pending { turn: d.turn, call: call.clone(), ..w.shown.clone() })
         changes.push(w.change.clone())
     }
-    let steps = "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]"
+    let separate = !names.is_empty()
+    if separate { d.groups.push(GroupChange { call: call.clone(), names: names.clone() }) }
+    let steps = "[${step("change", scope.Changes { changes, skip_moved: if separate { .Some(true) } else { .None } })}]"
     d.flights.push(Flight { id: call, steps, stays, says: std.json.encode(says), turn: d.turn })
 }
 /// These are gone for good, with their history. Nobody can take that back, so nothing offers to.
@@ -574,11 +581,24 @@ pub fn Data.erases(mut d: Data, kind: str, ids: Vec<scope.Id>, says: Words) {
     for id in ids { d.pending.push(Pending { turn: d.turn, call: call.clone(), kind: kind.clone(), id: "$id", trash: true }) }
 }
 @derive(std.Json)
-struct Changes_ { changes: Vec<scope.Change> }
+struct GroupChange { call: str, names: Vec<Pair> }
+
+pub fn Data.changes_together(mut d: Data, move writes: Vec<Write>, names: Vec<Pair>) {
+    let n = writes.len()
+    if n > 0 { d.sends_changes(writes, t"$n [record|records] changed.", names) }
+}
+
+fn Data.changes_anyway(mut d: Data, id: u64) {
+    let .Some(at) = d.notices.find_index({ one => one.id == id }) else { return }
+    let one = d.notices[at].clone()
+    let _ = d.notices.try_remove(at)
+    d.changes_together(one.again, one.names)
+}
+
 /// Once what has just been written is done, a part goes on from this.
 pub fn Data.goes_on_with(mut d: Data, name: str, value: str) { d.left_here.push(LeftHere { call: d.flights[d.flights.len() - 1].id.clone(), name: name.clone(), value: value.clone() }) }
 /// What has just been changed is taken back by changing this, and not by undoing it.
-pub fn Data.goes_back_by(mut d: Data, writes: Vec<Write>) { d.other_ways.push(Pair { name: d.flights[d.flights.len() - 1].id.clone(), value: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [w.change.clone() for w in writes] })}}]" }) }
+pub fn Data.goes_back_by(mut d: Data, writes: Vec<Write>) { d.other_ways.push(Pair { name: d.flights[d.flights.len() - 1].id.clone(), value: "[{\"do\":\"change\",\"with\":${std.json.encode(scope.Changes { changes: [w.change.clone() for w in writes] })}}]" }) }
 /// The same for what a form has asked about, which stands there until it is made.
 pub fn Data.makes_by(mut d: Data, move writes: Vec<Write>, says: Words, leads: str) {
     d.change(writes, says)
@@ -702,7 +722,7 @@ pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = 
         if picture { for f in d.files.clone() { if f.picture && f.on == on { d.stops_file(f.id) } } }
         let (id, call) = (d.fresh(), "${d.fresh()}")
         d.files.push(Sending { id, key: one.key.clone(), name: one.name.clone(), size: one.size, on, picture, draft, call: call.clone() })
-        d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [scope.Change.make("file", id, [scope.to("name", one.name)])] })}}]", turn: d.turn, back: true })
+        d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(scope.Changes { changes: [scope.Change.make("file", id, [scope.to("name", one.name)])] })}}]", turn: d.turn, back: true })
         if picture { break }
     }
     // The browser lets go of the others that were picked with it.
@@ -716,7 +736,7 @@ pub struct Picked { pub key: str, pub name: str, pub size: u64, pub type: str = 
 pub struct Enclosed { id: str, name: str, size: u64, picture: bool }
 pub struct Read { pub key: str, pub status: u64, pub bytes: Vec<u8> }
 @derive(std.Json)
-struct Finish_ { id: scope.Id, on: scope.Id, size: u64, picture: bool, draft: bool }
+struct Finish { id: scope.Id, on: scope.Id, size: u64, picture: bool, draft: bool }
 
 /// Somebody has thought better of it. What has come of it is seen by nobody, and the server erases it by itself. One that all of has come is being put there already.
 pub fn Data.stops_file(mut d: Data, id: scope.Id) {
@@ -752,7 +772,7 @@ pub fn Data.encloses(mut d: Data, picked: str, on: scope.Id) -> Vec<Enclosed> {
 pub fn Data.puts_on(mut d: Data, files: Vec<(scope.Id, u64)>, on: scope.Id) {
     if d.flights.is_empty() { return }
     let last = d.flights.len() - 1
-    for (id, size) in files { d.flights[last].steps = "${d.flights[last].steps[..d.flights[last].steps.len() - 1]},${step("file.done", Finish_ { id, on, size, picture: false, draft: false })}]" }
+    for (id, size) in files { d.flights[last].steps = "${d.flights[last].steps[..d.flights[last].steps.len() - 1]},${step("file.done", Finish { id, on, size, picture: false, draft: false })}]" }
 }
 pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     let .Some(at) = d.files.find_index({ one => "${one.id}" == id }) else { return }
@@ -767,7 +787,7 @@ pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     let call = "${d.fresh()}"
     d.files[at].pours = false
     d.files[at].call = call.clone()
-    d.flights.push(Flight { id: call, steps: "[${step("file.done", Finish_ { id: one.id, on: one.on, size: one.size, picture: one.picture, draft: one.draft })}]", turn: d.turn, back: true })
+    d.flights.push(Flight { id: call, steps: "[${step("file.done", Finish { id: one.id, on: one.on, size: one.size, picture: one.picture, draft: one.draft })}]", turn: d.turn, back: true })
 }
 /// The first of its two calls has come back, or the last.
 priv fn Data.files_go(mut d: Data, call: str, refusal: str) {
@@ -781,7 +801,7 @@ priv fn Data.files_go(mut d: Data, call: str, refusal: str) {
     // The way back from a file is the trash. It is the last thing that was done, and nothing before it is taken back instead.
     let back = if one.picture { "" } else { "$FILE${one.id}" }
     d.past.push(back.clone())
-    let says = t"${one.name} is there now."
+    let says = t"${one.name} added."
     d.tell(says.key, false, back, says.holds)
 }
 const FILE: str = "file "
@@ -814,12 +834,21 @@ pub fn named(kind: str, label: str, name: str) -> Vec<Put> {
 pub fn Data.makes(mut d: Data, kind: str, id: str, field: str, from: str, to: str, name: str) {
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
     let (new, label) = (d.fresh(), if d.kind(to) is .Some(k) { k.label.clone() } else { "name" })
-    d.change([make(to, new, named(to, label, name)), set(kind, at, [Put { from: .Some(was_seen(from)), ..put_link(field, Link { id: new, name: .Some(name.trim().clone()), kind: .Some(to.clone()) }) }])], t"${name.trim()} is there now.")
+    d.change([make(to, new, named(to, label, name)), set(kind, at, [Put { from: .Some(was_seen(from)), ..put_link(field, Link { id: new, name: .Some(name.trim().clone()), kind: .Some(to.clone()) }) }])], t"${name.trim()} added.")
 }
 
 /// A file in an archive: a text, or what lies at an address of the server.
 @derive(std.Json)
 pub struct Packs { pub name: str, pub text: str = "", pub from: str = "" }
+/// Has the browser read everything of these kinds, with the history and every file, and save it as one archive. `v.taking` says how far it is. Of no kinds is to stop.
+pub fn Data.takes_all(mut d: Data, kinds: Vec<Taken>) { d.steps.push(.Take { kinds: kinds.clone() }) }
+@derive(std.Json)
+pub struct Taken { pub kind: str, pub words: str, pub fields: Vec<TakenField> }
+@derive(std.Json)
+pub struct TakenField { pub name: str, pub words: str, pub type: scope.Holds, pub links: Option<str> = .None }
+/// `is` as `screens/host/taken.ts` says it, and nothing before the first one.
+@derive(std.Json)
+pub struct Taking { pub is: str = "", pub of: str = "", pub count: u64 = 0 }
 pub fn Data.packs(mut d: Data, name: str, parts: Vec<Packs>) { d.steps.push(.Pack { name: name.clone(), parts: parts.clone() }) }
 /// Letters to customers leave from here only for those whom the setting `screens.sends` names. A page shows all that it has to everybody, and its last press begins with
 /// `if !d.may_send() { d.tell(web.not_open().key, true); return }`, so that nothing lies here that would go once it is opened. It is false until the server has said yes.
@@ -966,12 +995,11 @@ pub enum Errand {
     Again { node: u32 },
     Keep { name: str, value: str, checking: str },
     /// One file of several, which the browser saves. It says when one of them could not be read, and saves nothing then.
-    Pack { name: str, parts: Vec<Packs> },
+    Pack { name: str, parts: Vec<Packs> }, Take { kinds: Vec<Taken> },
     OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
-    Language { is: str }, Copy { text: str, is_place: bool = false }, CopyLink, Leave { to: str }, Chance,
-    /// What this text comes to by SHA-256.
+    Language { is: str }, Copy { text: str, is_place: bool = false }, CopyLink, Leave { to: str }, Chance, Code,
     Digest { of: str },
     /// Loads the page anew, for whoever is signed in by now.
     Anew,
@@ -1162,7 +1190,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     }
     if f.asks.is_empty() {
         if !f.name.is_empty() { d.heard.push(Heard { name: f.name.clone(), status: if whole { 200 } else { status }, text: if whole { answers[0].clone() } else { std.text.from_utf8_lossy(body) } }) }
-        d.written(f, refusal, why.code, or_empty(why.field), if answers.is_empty() { "" } else { (std.json.decode<Finishing>(answers[0]) catch { std.json.Bad { .. } => Finishing {} }).finishing })
+        d.written(f, refusal, why.code, or_empty(why.field), if answers.is_empty() { Finishing {} } else { std.json.decode<Finishing>(answers[0]) ?? Finishing {} })
         return
     }
     if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
@@ -1207,9 +1235,9 @@ priv fn Data.heard(mut d: Data, asks: Vec<str>, answers: Vec<str>, whole: bool, 
     }
 }
 @derive(std.Json)
-struct Would { changes: Vec<Touched_> = [] }
+struct Would { changes: Vec<Touched> = [] }
 @derive(std.Json)
-struct Touched_ { kind: str, id: str }
+struct Touched { kind: str, id: str }
 /// The records that a preview would change, each once, and what the operation itself says, which counts all where the server lists no more than a thousand.
 /// What only joins two of them is none that anybody knows of.
 fn touches(body: [u8], answers: Vec<str>) -> str {
@@ -1231,9 +1259,36 @@ priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bo
 
 /// Something that was stopped while one change of it was still on its way. The server says so, and that is told and not what was asked for.
 @derive(std.Json)
-struct Finishing { @std.Json(omit_empty) finishing: str = "" }
+struct Finishing { @std.Json(omit_empty) finishing: str = "", skipped: Vec<str> = [], touched: Option<u64> = .None }
 
-fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "", finishing: str = "") {
+fn Data.left_out(mut d: Data, f: Flight, done: Finishing, names: Vec<Pair>) {
+    let left = [one.clone() for one in names if done.skipped.contains(one.name)]
+    let (n, how) = (left.len(), done.touched ?? names.len() - left.len())
+    let who = std.text.join([one.value.clone() for one in left], ", ")
+    if f.back {
+        d.tells(if n == 1 { t"$who has been changed since." } else { t"$who have been changed since." })
+        return
+    }
+    let again: Vec<Write> = []
+    let steps = std.json.decode<Vec<scope.Step>>(f.steps) ?? []
+    if !steps.is_empty() && (try std.json.decode<scope.Changes>(steps[0].input)).ok() is .Some(ask) {
+        for one in ask.changes { if one.id is .Some(id) && done.skipped.contains("$id") {
+            if d.pending.find_index({ p => p.call == f.id && p.id == "$id" }) is .Some(at) {
+                again.push(Write { change: scope.Change { from: .None, ..one.clone() }, shown: Pending { done: 0, ..d.pending[at].clone() } })
+            }
+        } }
+    }
+    d.pending.retain({ p => p.call != f.id || !done.skipped.contains(p.id) })
+    d.refused = d.turn
+    let words = t"$how changed. $n left out: $who"
+    d.tell(words.key, false, if how > 0 { f.id } else { "" }, words.holds)
+    let at = d.notices.len() - 1
+    d.notices[at].again = again
+    d.notices[at].names = left
+}
+
+
+fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "", done: Finishing = Finishing {}) {
     let (turn, moved) = (d.turn, code == "moved")
     d.files_go(f.id, refusal)
     if f.own {
@@ -1249,15 +1304,26 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
     }
     if refusal.is_empty() {
         for p in mut d.pending { if p.call == f.id { p.done = turn } }
-        if !f.back { d.past.push(f.id.clone()) }
+        let group = d.groups.find_index({ one => one.call == f.id })
+        let nothing = group.is_some() && done.touched == .Some(0)
+        if !f.back && !nothing { d.past.push(f.id.clone()) }
         if !f.part_of.is_empty() {
             let sheet = "import ${f.part_of}"
             d.past.retain({ one => one != sheet })
             d.past.push(sheet)
         }
         // One that was written before this version said its sentence alone.
-        let says = if finishing.is_empty() { std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" } } else { Words { key: finishing.clone() } }
-        if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds, f.here) }
+        if !done.skipped.is_empty() && group is .Some(at) {
+            let names = d.groups[at].names.clone()
+            d.left_out(f, done, names)
+        } else if group.is_some() && !f.back && done.touched is .Some(n) {
+            let words = t"$n [record|records] changed."
+            d.tell(words.key, false, if n > 0 { f.id } else { "" }, words.holds)
+        } else {
+            let says = if done.finishing.is_empty() { std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" } } else { Words { key: done.finishing.clone() } }
+            if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds, f.here) }
+        }
+        if nothing || f.back { d.groups.retain({ one => one.call != f.id }) }
     } else {
         for p in d.pending { if p.call == f.id && !p.make && !p.trash {
             let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
@@ -1269,6 +1335,7 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
         d.hides(f.id)
         // There is nothing to take back then.
         d.other_ways.retain({ one => one.name != f.id })
+        d.groups.retain({ one => one.call != f.id })
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
         // Whoever has shut the form since, or has begun another in it, is told as of anything else.
         // What a page hears by a name it says itself, where it was asked for.
@@ -1350,7 +1417,11 @@ pub fn Data.takes_back(mut d: Data, call: str) {
         d.flights.push(Flight { id, steps, says: std.json.encode("Undone."), turn: d.turn, back: true })
         return
     }
-    d.flights.push(Flight { id, steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
+    let skip = if d.groups.find_index({ one => one.call == call }) is .Some(at) {
+        d.groups[at].call = id.clone()
+        ",\"skip_moved\":true"
+    } else { "" }
+    d.flights.push(Flight { id, steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"$skip}}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
 }
 
 /// Takes back what these calls did, whoever made them and whenever, the last one first. The server says no when somebody has written there since.

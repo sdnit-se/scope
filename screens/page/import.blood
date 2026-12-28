@@ -1,3 +1,4 @@
+/// A spreadsheet that becomes records: the file, what each column is, and what will be saved.
 /// The sheet is the preview. Changing a heading or a cell changes what will be saved here.
 namespace page
 
@@ -42,7 +43,7 @@ impl web.Page<ImportAt, ImportSaid> for Import {
         if !s.sheets.is_empty() {
             let saved = s.saving.parts.fold(0u64, { total, part => total + part.rows.len() })
             let to = web.to("import", ImportAt { open: s.kind.clone(), back: at.back.clone() })
-            d.sheet(.Some(web.Importing { whole: s.saving.whole.clone(), to, busy: s.saving.busy(), saved, total: if s.saving.whole.is_empty() { 0 } else { s.total() } }))
+            d.sheet(.Some(web.Importing { whole: s.saving.whole.clone(), to, busy: s.saving.busy(), stopped: s.saving.stopped, saved, total: if s.saving.whole.is_empty() { 0 } else { s.total() } }))
         }
     }
     fn on(mut s: Self, mut at: ImportAt, what: ImportSaid, mut d: web.Data) {
@@ -70,12 +71,12 @@ impl web.Page<ImportAt, ImportSaid> for Import {
         }
         let .Some(kind) = v.kind(at.open) else { if v.knows { part.shut(mut v, at.open) } else { part.empty(mut v, t"Fetching ...") }; return }
         let k = kind.to_owned()
-        if !k.may.contains("make") && !k.may.contains("change") { part.empty(mut v, t"You cannot import into this list."); return }
+        if !k.may.contains("make") && !k.may.contains("change") { part.empty(mut v, t"Your role can't import here."); return }
         if s.displacing(k.name) {
             let file = s.name
             v.el("section", IMPORT, [.Label(t"Import a spreadsheet")]) { v =>
                 v.el("h1", part.TOP_NAME, []) { v => v.say(t"Discard the preview of $file?") }
-                v.say(t"Starting another import will lose your corrections.")
+                v.say(t"Your corrections will be lost.")
                 v.el("div", SHEET_BAR, []) { v =>
                     part.button(mut v, t"Keep preview", importing(.Keep), kind: .Main)
                     part.button(mut v, t"Discard preview", importing(.Discard))
@@ -197,18 +198,18 @@ fn Import.receives(mut s: Import, mut d: web.Data) {
     if s.reading.is_empty() || !(d.now_here.read is .Some(it) && it.key == s.reading) { return }
     let file = std.mem.take(mut d.now_here.read) ?? return
     s.reading = ""
-    if file.status != 200 { s.error = "The file could not be read."; return }
+    if file.status != 200 { s.error = "Couldn't read the file."; return }
     if s.name.lower().ends_with(".xlsx") || file.bytes.len() >= 2 && file.bytes[0] == 'P' && file.bytes[1] == 'K' {
         s.sheets = part.workbook(file.bytes) ?? []
     } else if part.text_sheet(s.name, file.bytes) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
-    if s.sheets.is_empty() { s.error = "Choose an Excel (.xlsx) or CSV file with headings and at least one row."; return }
+    if s.sheets.is_empty() { s.error = "No rows found. Choose an .xlsx or CSV file with headings."; return }
     s.match_columns(0)
 }
 fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
     let .Some(k) = d.kind(kind) else { return }
     if !s.saving.whole.is_empty() && (s.saving.busy() || !(what is .File { .. })) {
         match what {
-            .File { .. } => d.tell(t"Wait for this import to finish before starting another.".key),
+            .File { .. } => d.tell(t"Another import is still running.".key),
             .Stop => s.stop(mut d), .Back => s.back(mut d), .Unsaved => s.unsaved(mut d),
             .Page(first) => s.first = first,
             .Errors => { s.errors = !s.errors; s.first = 0 },
@@ -238,7 +239,7 @@ fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
             let all = (try std.json.decode<Vec<web.Picked>>(picked)).ok() ?? []
             if all.len() != 1 { s.error = "Choose one file at a time."; return }
             s.name = all[0].name.clone()
-            if s.name.lower().ends_with(".xls") { s.error = "Save this older Excel file as .xlsx or CSV first."; return }
+            if s.name.lower().ends_with(".xls") { s.error = "Save the file as .xlsx or CSV first."; return }
             if all[0].size > 32_000_000 { s.error = "The file is larger than 32 MB."; return }
             s.reading = all[0].key.clone()
             d.now_here.local_files.push(.Read { key: s.reading.clone() })
@@ -269,10 +270,10 @@ fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
         _ => (),
     }
 }
-const IMPORT: web.Look = web.look("import", [.Grow, .Stack(.S5), .Pad(.S5, .Line), .Narrow([.Pad(.S4, .Line)])])
+const IMPORT: web.Look = web.look("import", [.Grow, .Stack(.S5), .Pad(.None, .Line), .PadSide(.Bottom, .S5)])
 const DROP_SHEET: web.Look = web.look("drop-sheet", [
-    .Grow, .Stack(.S5), .Across(.Middle), .Centered, .Round(.Large), .Edge(.All, .Edge),
-    .Dropped([.Back(.Chosen), .Edge(.All, .ActInk), .Ink(.ActInk)]), .Narrow([.Edge(.All, .None)]),
+    .Keep, .Stack(.S4), .Across(.Middle), .Centered, .Pad(.S7, .S5), .Round(.Large), .Edge(.All, .Edge),
+    .Dropped([.Back(.Chosen), .Edge(.All, .ActInk), .Ink(.ActInk)]), .Narrow([.Edge(.All, .None), .Pad(.None, .None), .Across(.Start)]),
 ])
 const SHEET_BAR: web.Look = web.look("sheet-bar", [.Row(.S4), .Wrap, .Keep])
 const SHEET_ROWS: web.Look = web.look("sheet-rows", [.Grow, .Scrolls])
@@ -358,7 +359,7 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
     let title = v.tongue.word(k.words)
     let ready = s.saving.whole.is_empty()
     v.el("section", IMPORT, [.Label(t"Import a spreadsheet"), if s.saving.busy() { .None } else { sheet_drop() }]) { v =>
-        v.el("div", SHEET_BAR, []) { v =>
+        v.el("header", part.INNER_TOP, []) { v =>
             part.button(mut v, t"Back to list", web.go(back), kind: .Bare, sign: .Left, alone: true)
             v.el("h1", part.TOP_NAME, []) { v => v.say(t"Import into $title") }
             if !s.name.is_empty() { v.el("span", part.QUIET, []) { v => v.text(s.name) } }
@@ -375,7 +376,7 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
             v.el("div", DROP_SHEET, [sheet_drop()]) { v =>
                 if !v.narrow {
                     part.sign(mut v, .Files, place: true, same: true)
-                    v.el("strong", part.STRONG, []) { v => v.say(t"Drop an Excel or CSV file here") }
+                    v.el("strong", part.STRONG, []) { v => v.say(t"Drop an Excel or CSV file") }
                     v.el("span", part.QUIET, []) { v => v.say(t"Up to 10,000 rows") }
                 }
                 v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Choose a file", web.nothing(), kind: .Main) }
@@ -386,7 +387,10 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
         let rows = sheet.rows
         let n = rows.len() - s.head - 1
         let headings = rows[s.head]
-        if ready { v.el("div", SHEET_BAR, []) { v =>
+        let restores = s.plan.any({ line => line.trashed })
+        // Somebody who changes what is here would wonder whether an empty cell empties a value.
+        let updates = s.plan.any({ line => line.change.is_some() && !line.existing.is_empty() })
+        if ready && (s.sheets.len() > 1 || s.can_pick_head || restores || updates) { v.el("div", SHEET_BAR, []) { v =>
             if s.sheets.len() > 1 {
                 let name = sheet.name
                 let sheets: Vec<part.Item> = []
@@ -403,11 +407,11 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
                 let nr = headings.nr
                 pick_heading(mut v, "head", t"Headings: row $nr", choices)
             }
-            v.el("span", part.QUIET, []) { v => v.say(t"Empty cells leave existing values unchanged.") }
-            if s.plan.any({ line => line.trashed }) { part.button(mut v, t"Restore from trash", importing(.Restore), on: s.restore) }
+            if updates { v.el("span", part.QUIET, []) { v => v.say(t"Empty cells change nothing") } }
+            if restores { part.button(mut v, t"Restore from trash", importing(.Restore), on: s.restore) }
         } }
-        if n > 10_000 { part.empty(mut v, t"Choose a sheet with at most 10,000 rows."); return }
-        if n == 0 { part.empty(mut v, t"There are no rows below the headings."); return }
+        if n > 10_000 { part.empty(mut v, t"Too many rows. The limit is 10,000."); return }
+        if n == 0 { part.empty(mut v, t"No rows below the headings."); return }
         if s.dirty && s.plan.len() != n { if s.error.is_empty() { part.waits(mut v) }; return }
         let shown = [i for i in 0..s.goes.len() if s.goes[i] != "id"]
         if shown.is_empty() { part.empty(mut v, t"Include a column besides the record ID."); return }
@@ -421,8 +425,8 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
             }
             let count = all.len() - start
             if count > 0 { heads.insert(start, match group {
-                0 => if ready { t"To look at $count" } else { t"Not saved $count" },
-                1 => t"Changes what is here $count",
+                0 => if ready { t"To fix $count" } else { t"Not saved $count" },
+                1 => t"Updated $count",
                 2 => t"New $count", 3 => t"Unchanged $count", _ => t"Left out $count",
             }) }
         }
@@ -460,14 +464,14 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
                         for j in shown {
                             v.el("td", SHEET_CELL, [.Key("$j"), .IsIf("out", out || s.goes[j].is_empty())]) { v =>
                                 s.cell(mut v, k, row, line, j, headings.at(j))
-                                if ready && line.revised && j == shown[0] { v.el("div", part.QUIET, []) { v => v.say(t"This row changed while you were away.") } }
+                                if ready && line.revised && j == shown[0] { v.el("div", part.QUIET, []) { v => v.say(t"This row has changed.") } }
                                 let at = if !line.field.is_empty() { shown.find_index({ c => s.goes[c] == line.field }) ?? 0 } else { 0 }
                                 if !out && !line.why.is_empty() && j == shown[at] {
                                     v.el("div", SHEET_WRONG, []) { v =>
                                         let raw = row.at(j)
                                         if line.why == "Unknown choice" {
-                                            if line.field == "stage" { v.say(t"There is no stage called $raw. Choose one.") }
-                                            else { v.say(t"There is no choice called $raw. Choose one.") }
+                                            if line.field == "stage" { v.say(t"No stage called $raw. Choose one.") }
+                                            else { v.say(t"No choice called $raw. Choose one.") }
                                         } else if line.why == "Required field" {
                                             let field = if named_in(k.fields, line.field) is .Some(f) { v.tongue.word(f.words) } else { v.tongue.word(line.field) }
                                             v.say(t"Fill in $field.")
@@ -491,7 +495,7 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
             if ready {
                 let known = s.plan.fold(0u64, { total, line => total + if line.change.is_some() && !line.existing.is_empty() { 1 } else { 0 } })
                 let add = count - known
-                if known == 1 { v.say(t"$add new, 1 changes what is there") } else if known > 1 { v.say(t"$add new, $known change what is there") } else { v.say(t"$add new") }
+                if known == 1 { v.say(t"$add new, 1 updated") } else if known > 1 { v.say(t"$add new, $known updated") } else { v.say(t"$add new") }
                 let what = if count == 1 { v.tongue.word(part.one_called(k)).lower() } else { title.lower() }
                 part.button(mut v, t"Import $count $what", importing(.Save), kind: .Main, off: count == 0 || s.dirty)
             } else {
@@ -502,7 +506,7 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
                     part.button(mut v, t"Stop", importing(.Stop), off: s.saving.stopped)
                 } else {
                     if saved < n { part.button(mut v, t"Download unsaved rows", importing(.Unsaved), sign: .Download) }
-                    if !s.saving.parts.is_empty() { part.button(mut v, t"Take all of it back", importing(.Back), waits: s.saving.undoing) }
+                    if !s.saving.parts.is_empty() { part.button(mut v, t"Undo import", importing(.Back), waits: s.saving.undoing) }
                 }
             }
         }

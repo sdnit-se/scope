@@ -8,9 +8,9 @@ For whoever runs Scope or reviews it. It says what the code did in December 2026
 |---|---|---|---|
 | Server of one's own | OpenSSL 3 of the image or the system ([crypto.blood](../server/base/crypto.blood)) | `getentropy` of the system | Out: OpenSSL, 1.2 or later, certificate and name checked ([openssl.blood](../own/openssl.blood)). In: none. Whatever stands before it has to |
 | Cloudflare | `node:crypto` of its runtime ([rim.js](../cloud/rim.js)) | `crypto.getRandomValues` | Cloudflare's, both ways |
-| Browser | `crypto.subtle` | `crypto.getRandomValues` | The browser's |
+| Browser | `crypto.subtle`, which there is over HTTPS alone | `crypto.getRandomValues` | The browser's |
 
-Blood's own cryptography is not audited, and protects nothing here. The check lists the two places in the program that still use it, for ids that are no secret.
+Blood's own cryptography is not audited, and protects nothing here. What still uses it names things that are no secret, and the check has each place with its reason.
 
 ## What is encrypted
 

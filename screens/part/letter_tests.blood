@@ -104,62 +104,85 @@ test "the letter in the designer is the one that is sent, with a name on each pa
     assert draw.page(design.asked(brand, values, true, false)).contains("data-id=\"example-heading\"")
 }
 
-test "the words of a part are written as one writes them, and come back as they were" {
-    let one = "{\"list\":false,\"inline\":[{\"t\":\"text\",\"text\":\"Hi \",\"marks\":{\"bold\":false,\"italic\":false,\"link\":null}},{\"t\":\"field\",\"field\":\"firstName\",\"fallback\":\"there\",\"marks\":{\"bold\":true,\"italic\":false,\"link\":null}},{\"t\":\"text\",\"text\":\", 2 * 3 is_six\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":null}}]}"
-    let two = "{\"list\":true,\"inline\":[{\"t\":\"text\",\"text\":\"Book\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":\"{{bookingLink}}\"}}]}"
-    let all = "[$one,$two,{\"list\":false,\"inline\":[]}]"
-    let said = words(all, true)
-    assert said.contains("{{firstName|there}}") && said.contains("\n- [Book](")
-    assert from_words(said, true) == all
-    assert words(from_words("Hello **you** and {{nobody}}", false), false) == "Hello **you** and {{nobody}}"
-    assert from_words("", true) == "[]"
+/// What each field is called to whoever writes.
+const CALLED: Vec<(str, str)> = [("firstName", "First name"), ("company", "Company")]
+fn marked(text: str, bold: bool, italic: bool) -> str { "{\"t\":\"text\",\"text\":${std.json.encode(text)},\"marks\":{\"bold\":$bold,\"italic\":$italic,\"link\":null}}" }
+fn name_of_them(bold: bool) -> str { "{\"t\":\"field\",\"field\":\"firstName\",\"fallback\":\"there\",\"marks\":{\"bold\":$bold,\"italic\":false,\"link\":null}}" }
+const GONE: str = "{\"t\":\"break\"}"
+
+test "the words of a letter are given to the writer and come back as they were, to the letter" {
+    let links = "{\"t\":\"text\",\"text\":\"Book\",\"marks\":{\"bold\":true,\"italic\":false,\"link\":\"{{bookingLink}}\"}},{\"t\":\"text\",\"text\":\" or read\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":\"https://example.se/a?b=1\"}}"
+    for runs in [
+        // A blank that is bold with its word, half a word, marks beside each other, and signs that only look like marks.
+        "${marked("word ", true, false)},${marked("next", false, false)}", "${marked("un", false, true)},${marked("do", false, false)}", "${marked("a", true, false)},${marked("b", true, true)}", marked("- 2 * 3 is_six, **no** &amp; [none](x) \\", false, false),
+        // New lines within a paragraph, also two, and one that only holds it open.
+        "${marked("Storgatan 1", false, false)},$GONE,${marked("903 26 Umeå", false, false)}", "${marked("a", true, false)},$GONE,$GONE,${marked("b", false, false)}", "${marked("End", false, false)},$GONE", "$GONE,${marked("Begins", false, false)}",
+        // Fields, bold as the words around them, and links.
+        "${marked("Hi ", true, false)},${name_of_them(true)},${marked(", welcome", false, false)}", "${name_of_them(false)},${name_of_them(false)}", links, "",
+    ] {
+        let had = "[{\"list\":false,\"inline\":[$runs]},{\"list\":true,\"inline\":[$runs]},{\"list\":true,\"inline\":[${marked("last", false, false)}]},{\"list\":false,\"inline\":[]},{\"list\":true,\"inline\":[${marked("alone", false, false)}]}]"
+        assert text_of(written(had, true, CALLED).lines, true) == had
+        // A heading has them too.
+        assert text_of(written("[$runs]", false, CALLED).lines, false) == "[$runs]"
+    }
+    assert text_of(written("[]", true, CALLED).lines, true) == "[]" && text_of(written("null", true, CALLED).lines, true) == "[]"
 }
 
-fn marked(text: str, bold: bool, italic: bool) -> str { "{\"t\":\"text\",\"text\":${std.json.encode(text)},\"marks\":{\"bold\":$bold,\"italic\":$italic,\"link\":null}}" }
-test "words from the editor before this lose nothing when they are written in" {
-    let gone = "{\"t\":\"break\"}"
-    for (runs, is) in [
-        // A blank that is bold with its word.
-        (std.text.join([marked("word ", true, false), marked("next", false, false)], ","), "**word** next"),
-        (std.text.join([marked("a", false, false), marked(" b", true, true), marked(".", false, false)], ","), "a **_b_**."),
-        (std.text.join([marked("Ring 1.", false, false), marked(" ", true, false), marked("Nu.", false, false)], ","), "Ring 1. Nu."),
-        // Half a word, and marks beside each other.
-        (std.text.join([marked("un", false, true), marked("do", false, false)], ","), "<i>un</i>do"),
-        (std.text.join([marked("a", true, false), marked("b", true, true)], ","), "<b>a</b><b><i>b</i></b>"),
-        (std.text.join([marked("(now)", true, false), marked("then", false, false)], ","), "<b>\\(now\\)</b>then"),
-        // New lines within a paragraph, and one that only holds it open.
-        (std.text.join([marked("Storgatan 1", false, false), gone.clone(), marked("903 26 Umeå", false, false)], ","), "Storgatan 1\n903 26 Umeå"),
-        (std.text.join([marked("End", false, false), gone.clone()], ","), "End<br>"),
-        (std.text.join([marked("C:\\", false, false), gone.clone(), marked("- x_y_z", false, false)], ","), "C:\\\\\n\\- x\\_y\\_z"),
-        (std.text.join([marked("a", false, false), gone.clone(), gone.clone(), marked("b", false, false)], ","), "a<br><br>b"),
-        // What only looks like a point, a sign or an address.
-        (std.text.join([marked("- no point &amp; no", false, false)], ","), "\\- no point \\&amp; no"),
-    ] {
-        let had = "[{\"list\":false,\"inline\":[$runs]},{\"list\":true,\"inline\":[${marked("last", false, false)}]}]"
-        let said = words(had, true)
-        assert said == "$is\n- last"
-        let (was, now): (Vec<Block_>, Vec<Block_>) = (std.json.decode(had) ?? [], std.json.decode(from_words(said, true)) ?? [])
-        assert now.len() == 2 && looks_as(now[0].inline) == looks_as(was[0].inline) && !now[0].list && now[1].list
-        // A heading has them too.
-        let head = "[$runs]"
-        assert looks_as(std.json.decode<Vec<Run_>>(from_words(words(head, false), false)) ?? []) == looks_as(was[0].inline)
+/// All of it is marked.
+fn all_marked(mut w: prose.Writing) {
+    let last = w.lines.len() - 1
+    w.does(.Marks { at: "${w.lines[0].id} 0 ${w.lines[last].id} ${prose.size(w.lines[last].runs)}" })
+}
+test "what a letter cannot hold does not come into it, by a key, a sign or from what is pasted, and no word is lost" {
+    let w = written("[{\"list\":false,\"inline\":[${marked("Hi ", false, false)},${name_of_them(false)}]}]", true, CALLED)
+    all_marked(mut w)
+    for what in [prose.Did.Mark("underline"), prose.Did.Mark("code"), prose.Did.Turn("heading 1"), prose.Did.Turn("orderedList"), prose.Did.Turn("codeBlock"), prose.Did.Rule, prose.Did.Deeper] { w.does(what) }
+    assert text_of(w.lines, true) == "[{\"list\":false,\"inline\":[${marked("Hi ", false, false)},${name_of_them(false)}]}]"
+    // A name that is not known yet is bold with the words around it.
+    w.does(.Mark("bold"))
+    assert text_of(w.lines, true) == "[{\"list\":false,\"inline\":[${marked("Hi ", true, false)},${name_of_them(true)}]}]"
+    // A note with a heading, a numbered list and a point in a point.
+    let note = prose.read(prose.Kept { body: "# Boats\n\n1. One ~~old~~\n\n- Two\n  - Three" }).lines
+    w.does(.Said { it: prose.Said { how: "insertFromPaste", own: prose.draft(note), text: "Boats", was: w.places(), from: w.marked.from, to: w.marked.to } })
+    let now = text_of(w.lines, true)
+    for one in ["Boats", "One old", "Two", "Three"] { assert now.contains(one) }
+    assert (try std.json.decode<Vec<Block_>>(now)).is_ok() && text_of(written(now, true, CALLED).lines, true) == now
+    // One level of points is all that there is, so Tab moves none.
+    let points = written("[{\"list\":true,\"inline\":[${marked("a", false, false)}]},{\"list\":true,\"inline\":[${marked("b", false, false)}]}]", true, CALLED)
+    let before = text_of(points.lines, true)
+    points.does(.Deeper)
+    assert text_of(points.lines, true) == before && points.lines[1].within.len() == 2
+}
+
+test "a name alone is made bold and plain again, and points that are pasted from further in stand in one step" {
+    let w = written("[${name_of_them(false)}]", false, CALLED)
+    all_marked(mut w)
+    w.does(.Mark("bold"))
+    assert text_of(w.lines, false) == "[${name_of_them(true)}]"
+    w.does(.Mark("bold"))
+    assert text_of(w.lines, false) == "[${name_of_them(false)}]"
+    let points = written("[]", true, CALLED)
+    let note = prose.read(prose.Kept { body: "- Two\n  - Three\n    - Four\n- Five" }).lines
+    points.does(.Said { it: prose.Said { how: "insertFromPaste", own: prose.draft(note), text: "Two", was: points.places(), from: points.marked.from, to: points.marked.to } })
+    assert points.lines.len() == 4 && points.lines.all({ l => l.within.len() == 2 })
+}
+
+test "a link that no letter can have is found" {
+    for (to, bad) in [("example.se/a", false), ("eva@example.se", false), (BOOKING, false), ("tel:+46701234567", true), ("/customers", true)] {
+        let w = written("[${marked("here", false, false)}]", false, CALLED)
+        all_marked(mut w)
+        w.does(.Link { to: to.clone() })
+        assert leads_astray(w.lines) == bad && text_of(w.lines, false).contains("\"link\":null") == bad
     }
 }
 
-/// Each paragraph, a point with a star, and a new line within one as a stroke.
-fn shape(text: str) -> str {
-    let all: Vec<Block_> = std.json.decode(from_words(text, true)) ?? []
-    std.text.join(["${if b.list { "*" } else { "" }}${std.text.join([if r.t == "break" { "/" } else { r.text.clone() } for r in b.inline], "")}" for b in all], "|")
-}
-test "one new line is one in the letter, and an empty line begins a paragraph" {
-    assert shape("Storgatan 12\n903 26 Umeå") == "Storgatan 12/903 26 Umeå"
-    assert shape("One\n\nTwo\n- a\n- b\nmore\n\nThree") == "One|Two|*a|*b/more|Three"
-    assert shape("One\n\n\n\nTwo") == "One||Two"
-    // A sign in one line has nothing to do with one in another.
-    assert shape("Pris 995 kr *\n* exkl. moms") == "Pris 995 kr */* exkl. moms"
-    assert shape("______\nEva\n______") == "______/Eva/______" && shape("C:\\\nnext") == "C:\\/next"
-    let all = from_words("One\n\n\n\nTwo\n- a\n- b\nmore\n\nThree\n", true)
-    assert from_words(words(all, true), true) == all
+test "a field says what stands there for whoever has none of it, and that is changed without the rest" {
+    let text = "[{\"list\":false,\"inline\":[${marked("Hi ", false, false)},${name_of_them(true)}]}]"
+    assert fields_in(text) == [("firstName", "there")] && first_line(text) == "Hi there"
+    assert with_fallback(text, "firstName", "du \"nu\"") == text.replace("\"there\"", "\"du \\\"nu\\\"\"")
+    // Whoever writes one with its braces means it.
+    let w = written("[${marked("Hej {{firstName|du}}!", false, false)}]", false, CALLED)
+    assert fields_in(text_of(w.lines, false)) == [("firstName", "du")]
 }
 
 test "an address is what somebody means by it" {

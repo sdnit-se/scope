@@ -2,7 +2,7 @@
 namespace page
 
 fn applied_for(id: str, name: str, stage: str, more: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"stage\":\"$stage\",\"opening\":{\"id\":\"$B\",\"name\":\"Network engineer\"},\"made_at\":\"2026-12-20T09:00:00Z\"$more}" }
-fn recruits(address: str, wide: u64 = 1440, may_change: bool = true) -> web.Trial {
+fn recruits(address: str, wide: u64 = 1440, may_change: bool = true, settings: bool = false) -> web.Trial {
     let stages = ",\"choices\":[{\"is\":\"application\",\"words\":\"Application\"},{\"is\":\"interview\",\"words\":\"Interview 1\"},{\"is\":\"hired\",\"words\":\"Hired\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"
     let keeping = ",\"sets\":false,\"choices\":[{\"is\":\"kept\",\"words\":\"Kept as evidence\"},{\"is\":\"over\",\"words\":\"Its time is over: erase it\"}]"
     let why = ",\"choices\":[{\"is\":\"not_a_fit\",\"words\":\"Not a fit\"},{\"is\":\"declined\",\"words\":\"Declined\"}]"
@@ -11,11 +11,12 @@ fn recruits(address: str, wide: u64 = 1440, may_change: bool = true) -> web.Tria
     let opening: Vec<str> = [field("name", "Name", "text"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"open\",\"words\":\"Open now\"}]"), field("applications", "Applications", "links", ",\"sets\":false,\"links\":\"application\",\"reads\":[\"application.opening\"]")]
     let kinds: Vec<str> = []
     for (name, words, fields) in [("application", "Applications", application), ("person", "People", person), ("opening", "Jobs", opening)] { kinds.push("{\"name\":\"$name\",\"words\":\"$words\",\"single\":\"$name\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"erase\"],\"fields\":[${std.text.join(fields, ",")}]}") }
+    if settings { kinds.push("{\"name\":\"setting\",\"words\":\"Settings\",\"single\":\"Setting\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]}") }
     if !may_change { kinds[0] = kinds[0].replace("\"change\",", "") }
     let kim = applied_for(A, "Kim Ek <kim@example.test> · nobody has that address · Apply", "application", ",\"person\":null,\"keeping\":\"kept\",\"kept_until\":\"2027-03-01\"")
     let nora = applied_for(B, "Nora N · Apply", "interview", ",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"},\"keeping\":\"over\"")
     let people = "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"pool\":\"in\",\"pool_consent\":\"2026-12-01\",\"pool_until\":\"2027-12-01\"},{\"id\":\"$C\",\"name\":\"Bo Alm\",\"pool\":\"expired\",\"pool_consent\":\"2025-11-01\",\"pool_until\":\"2026-11-01\"}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Recruitment, ListAt, ListSaid>("application"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Recruitment, ListAt, ListSaid>("application"), web.page<Any, ListAt, ListSaid>("*")])
     let moved = "{\"moves\":[{\"n\":1,\"at\":\"2026-12-24T11:00:00Z\",\"application\":\"$A\",\"name\":null,\"was\":null,\"now\":\"application\",\"who\":null}],\"rests\":[\"application\"]}"
     web.trial(site, address, [("application", "[$kim,$nora]"), ("person", people), ("opening", "[{\"id\":\"$B\",\"name\":\"Network engineer\",\"state\":\"open\",\"applications\":{\"count\":2,\"first\":[]}}]")], kinds: "[${std.text.join(kinds, ",")}]", begins: web.Begins { wide }, says: [("application.moves", moved), ("timeline", "{\"entries\":[],\"more\":null,\"rests\":[\"note\"]}"), ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
 }
@@ -34,27 +35,27 @@ test "a stage is a key and a press, and turning somebody down says why in the sa
     p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1 $A" })
     p.hits("s")
     p.press("Hired")
-    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$A\",\"make\":false,\"set\":{\"stage\":\"hired\"},\"from\":{\"stage\":\"application\"}")
+    assert p.last().contains("\"id\":\"$A\",\"make\":false,\"set\":{\"stage\":\"hired\"},\"from\":{\"stage\":\"application\"}")
     let q = recruits("/application")
     q.happens(web.Happened { what: "enter", node: q.node_of("grid"), text: "1 $A" })
     q.hits("t")
     q.press("Not a fit")
-    assert q.sent[q.sent.len() - 1].contains("\"set\":{\"stage\":\"lost\",\"why_not\":\"not_a_fit\"}")
+    assert q.last().contains("\"set\":{\"stage\":\"lost\",\"why_not\":\"not_a_fit\"}")
     q.settles()
-    assert q.shows("1 application is closed.") && q.shows("Undo")
+    assert q.shows("1 application closed.") && q.shows("Undo")
 }
 
 test "what is closed stands under what somebody has to do with it" {
     let p = recruits("/application?view=closed")
-    assert in_order(p, ["How it ended", "To be erased 1 Kept as long as they may be Erase", "Nora Nykund", "Without a reason", "Kept as evidence 1", "Kim Ek", "Mon 1 Mar"])
+    assert in_order(p, ["How it ended", "To be erased 1 Erase", "Nora Nykund", "No reason", "Kept as evidence 1", "Kim Ek", "Mon 1 Mar"])
 }
 
 test "the talent pool says of whom to ask again, and jobs are a list beside" {
     let p = recruits("/application?view=pool")
-    assert in_order(p, ["The year is over 1", "Bo Alm", "In the talent pool 1", "Nora Nykund"]) && p.sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("{\"field\":\"pool\",\"empty\":false}") })
+    assert in_order(p, ["Consent expired: ask again or erase 1", "Bo Alm", "In the talent pool 1", "Nora Nykund"]) && p.sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("{\"field\":\"pool\",\"empty\":false}") })
     // The Jobs tab keeps the recruitment view. Jobs at the side opens the full list.
     assert p.has_attr("href", "/application?view=jobs")
-    p.happens(web.Happened { what: "go", text: "/application?view=jobs" })
+    p.goes("/application?view=jobs")
     p.settles()
     assert in_order(p, ["New job", "Open now 1", "Network engineer", "2"]) && !p.shows("Bo Alm")
     // The number leads to those that it counts.
@@ -68,9 +69,9 @@ test "several whose time is over are erased at once, and it says how many go bef
     let p = recruits("/application?view=closed")
     // Under the heading are those that it counts, and here that is one.
     p.press("Erase")
-    assert p.shows("1 application goes for good") && !p.shows("2 applications")
+    assert p.shows("Erase 1 application for good?") && !p.shows("2 applications")
     p.press("Erase for good")
-    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"erase\",\"with\":{\"id\":\"$B\",\"also\":[]}}")
+    assert p.last().contains("{\"do\":\"erase\",\"with\":{\"id\":\"$B\",\"also\":[]}}")
     // One of these is kept as evidence still, so with both picked nothing is erased, nor where it is not known.
     for address in ["/application?view=closed", "/application?view=all"] {
         let q = recruits(address)
@@ -84,12 +85,12 @@ test "a list of jobs that is kept stands with the lists of jobs, and what is ope
     assert p.shows("Kim Ek")
     // The Jobs tab keeps the recruitment view. Jobs at the side opens the full list.
     assert p.has_attr("href", "/application?view=jobs")
-    p.happens(web.Happened { what: "go", text: "/application?view=jobs" })
+    p.goes("/application?view=jobs")
     p.settles()
     assert p.address() == "/application?view=jobs" && !p.shows("This is not there any more")
     p.press("Name")
-    p.press("Keep this list")
-    p.types("Keep this list", "Jobs by name")
+    p.press("Save list")
+    p.types("Save list", "Jobs by name")
     p.press("Save")
     assert p.address().starts_with("/opening?view=")
 }
@@ -104,7 +105,7 @@ test "several are turned down only when all of them are open" {
     for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
     p.press("Turn down")
     p.press("Not a fit")
-    assert p.sent[p.sent.len() - 1].split("\"set\":{\"stage\":\"lost\",\"why_not\":\"not_a_fit\"}").len() == 3
+    assert p.last().split("\"set\":{\"stage\":\"lost\",\"why_not\":\"not_a_fit\"}").len() == 3
     p.settles()
     // Now they are closed, and no second reason goes over the first.
     assert p.shows("2 picked") && !p.shows("Turn down")
@@ -131,8 +132,8 @@ test "a new application begins with who applies, who is found or made with it" {
 
 test "under their stages the rows do not say the stage once more, and a list asked for with that column does" {
     let p = recruits("/application")
-    assert in_order(p, ["Applicant", "Job", "Next review"]) && !in_order(p, ["Job", "Stage", "Next review"])
-    assert in_order(recruits("/application?columns=name,opening,stage,review"), ["Job", "Stage", "Next review"])
+    assert in_order(p, ["Applicant", "Job", "Next review"]) && !in_order(p, ["Applicant", "Job", "Stage", "Next review"])
+    assert in_order(recruits("/application?columns=name,opening,stage,review"), ["Applicant", "Job", "Stage", "Next review"])
 }
 
 test "the arrows come to how many have applied for a job, and Enter leads to them" {
@@ -175,7 +176,7 @@ test "a new one has what the list is filtered by, and what the page gives only b
 
 test "on a board of stages one thing changes them, by the key that does it in a list" {
     let p = recruits("/application?view=all&looks=board&by=stage")
-    p.happens(web.Happened { what: "menu", node: p.node_of("group"), text: A })
+    p.happens(web.Happened { what: "menu", node: p.node_of("group", "Applications"), text: A })
     assert p.shows("Move to Alt ← →") && !p.shows("Change stage")
 }
 
@@ -204,7 +205,7 @@ test "a lane asks who applies too, and whoever is new is made with it, at that s
 
 test "opening a job shows all its applicants by stage, the time in that stage and a way to its history" {
     let p = recruits("/application/$B?view=jobs&full=yes", 950)
-    assert in_order(p, ["Applications 2", "Closed 0", "History", "Application 1", "Kim Ek", "3 days", "Interview 1 1", "Nora Nykund"])
+    assert in_order(p, ["Applications 2", "Closed 0", "History", "Application 1", "Kim Ek", "3 days", "Interview 1 1", "Nora Nykund", "Hired", "Lost"]) && !p.shows("Hired 0") && !p.shows("Lost 0")
     assert !p.shows("example.test") && !p.shows("Apply")
     assert p.sent.any({ q => q.contains("application.moves") && q.contains("\"opening\":\"$B\"") })
     p.press("History")
@@ -221,10 +222,10 @@ test "a job beside the list or on a phone begins with the applicants and keeps t
         let p = recruits("/opening/$B", width)
         assert in_order(p, ["Applications 2", "Closed 0", "History", "Details", "Kim Ek", "Nora Nykund"])
         p.becomes("application", "[]")
-        assert p.shows("Nobody has applied yet.") && !p.shows("Kim Ek")
+        assert p.shows("No applications yet") && !p.shows("Kim Ek")
         p.press("Details")
         p.settles()
-        assert !p.shows("Nobody has applied yet.")
+        assert !p.shows("No applications yet")
     }
 }
 
@@ -232,7 +233,7 @@ test "a row moves to another stage with the old stage as seen and a reader canno
     let p = recruits("/application/$B?view=jobs&full=yes", 950)
     assert p.has_attr("data-drag", "applicants $A")
     p.happens(put_in(p, "Kim Ek", "interview"))
-    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$A\",\"make\":false,\"set\":{\"stage\":\"interview\"},\"from\":{\"stage\":\"application\"}")
+    assert p.last().contains("\"id\":\"$A\",\"make\":false,\"set\":{\"stage\":\"interview\"},\"from\":{\"stage\":\"application\"}")
     let q = recruits("/opening/$B", 950, false)
     assert q.shows("Kim Ek") && !q.has_attr("data-drag", "applicants $A")
 }
@@ -255,4 +256,14 @@ test "on a short head the count of another list goes with it behind More lists" 
     assert p.shows("Open 2") && !p.shows("Closed 2")
     p.press("More lists")
     assert p.shows("Closed 2")
+}
+
+test "applications without a time limit lead to where one is set, for whoever may set it" {
+    let p = recruits("/application?view=closed")
+    p.becomes("application", "[${applied_for(B, "Nora N", "lost", ",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"},\"keeping\":\"unset\"")}]")
+    assert p.shows("No time limit set 1") && !p.shows("Set time limit")
+    let may = recruits("/application?view=closed", 1440, true, true)
+    may.becomes("application", "[${applied_for(B, "Nora N", "lost", ",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"},\"keeping\":\"unset\"")}]")
+    may.press("Set time limit")
+    assert may.address().starts_with("/settings/company")
 }

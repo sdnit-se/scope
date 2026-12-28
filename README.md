@@ -70,6 +70,11 @@ The last line gives a link that holds for an hour, and whoever opens it first ow
 - Without an account `./deploy crm --here 8800` shows the same on your machine, with a link that lets you in.
 - [cloud/README.md](cloud/README.md) has the rest: an address of your own, letters, copies, what it costs, and what to do when something has gone wrong.
 
+## Accessibility
+
+[Accessibility of Scope](docs/accessibility.md) describes the checks, known difficulties and ways to work around them. If you run Scope,
+adapt the statement to your service. It is also available [in Swedish](docs/tillganglighet.md).
+
 ## Changing it
 
 The server is in [server/](server), written in Blood, and the screens are in [front/](front), written in React. Each area, such as mail or

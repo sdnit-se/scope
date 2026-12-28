@@ -31,9 +31,9 @@ pub struct Writing {
     kept: u64 = 0, seal: u64 = 0,
     next: u64 = 1, done: Vec<Step> = [], undone: Vec<Step> = [],
 }
-/// These lines took the place of those, there.
+/// These lines took the place of those, there. `begun` is how many changes there were with its first letter.
 @derive(std.Json)
-struct Step { at: u64, was: Vec<Line>, now: Vec<Line>, before: Marked, after: Marked, typed: bool = false, when: f64 = 0.0 }
+struct Step { at: u64, was: Vec<Line>, now: Vec<Line>, before: Marked, after: Marked, typed: bool = false, when: f64 = 0.0, begun: u64 = 0 }
 /// So many steps can be taken back.
 const STEPS: u64 = 100
 /// Letters that come sooner after each other than this, in milliseconds, are one step.
@@ -60,6 +60,8 @@ pub enum Did {
     Rule,
     /// What is marked as a whole, such as a picture, goes. And the line before it or after it is where one goes on.
     Remove, Before, After,
+    /// Somebody goes on writing where a picture is marked, which gets an empty line under it for that.
+    Below,
     /// `@` or `/` comes in where the caret is, what was looked for after one goes, and one looks no further. And what was found after `@` takes its place.
     Seeks { sign: str }, Sought, NotNow, Names { kind: str, id: str, name: str },
     /// Files come to stand where the caret is, a picture as one and any other by its name.
@@ -86,8 +88,7 @@ pub struct NewFile { pub id: str, pub name: str, pub size: u64 = 0, pub picture:
 impl web.On<Did> for Writing { fn on(mut w: Self, what: Did) { w.does(what) } }
 
 pub fn writing(lines: Vec<Line>) -> Writing {
-    let w = Writing { lines: lines.clone(), next: 1 }
-    for l in w.lines { w.next = std.num.max(w.next, l.id + 1); for a in l.within { w.next = std.num.max(w.next, a.id + 1) } }
+    let w = Writing { next: last_id(lines) + 1, lines: lines.clone() }
     if w.lines.is_empty() { let id = w.fresh(); w.lines.push(Line { id }) }
     let last = w.lines.len() - 1
     let end = Place { line: w.lines[last].id, at: size(w.lines[last].runs) }
@@ -192,7 +193,7 @@ pub fn Writing.marks(w: Writing) -> Vec<str> {
     for i in a..=b {
         let runs = parted(parted(w.lines[i].runs, if i == b { to } else { std.u64.MAX }).0, if i == a { from } else { 0 }).1
         for r in runs {
-            if !r.thing.is_empty() { continue }
+            if !r.thing.is_empty() && !is_field(r.thing) { continue }
             if first { out = r.marks.clone(); first = false } else { out.retain({ one => r.marks.contains(one) }) }
         }
     }
@@ -232,6 +233,8 @@ fn Writing.is_done(mut w: Writing, what: Did) {
     match what {
         .Said(it) if it.how.is_empty() => {
             let line = it.to.line
+            // A browser that puts letters into a picture means the line under it.
+            if w.at(line) is .Some(i) && !has_letters(w.lines[i].is) { w.stands(i, 0); w.adds_letters(it.text); w.mends(); w.steps(was, before, true, when); return }
             if !w.letters(line, it.text, it.to.at) { return }
             // What was typed is a step of its own, so that one step back leaves the signs as they were typed.
             if !it.composes {
@@ -284,7 +287,8 @@ fn Writing.is_done(mut w: Writing, what: Did) {
                 if w.may(is) { w.puts_line(is, if one.size > 0 { set_with(is, set, "sent", "${one.size}") } else { set }) }
             }
         },
-        .Remove => { let (i, _, _, _) = w.span(); if !has_letters(w.lines[i].is) { w.gone(i) } },
+        .Remove => w.removes(),
+        .Below => if w.marked_whole() != 0 { w.makes_room() },
         _ => (),
     }
     w.mends()
@@ -308,7 +312,35 @@ fn Writing.steps(mut w: Writing, was: Vec<Line>, before: Marked, typed: bool, wh
         return
     }
     if n >= STEPS { let _ = w.done.try_remove(0) }
-    w.done.push(Step { at: front, was: was.slice(front, was.len() - back), now, before, after: w.marked, typed, when })
+    w.done.push(Step { at: front, was: was.slice(front, was.len() - back), now, before, after: w.marked, typed, when, begun: w.edits })
+}
+/// A step that somebody took, for a page that takes it back itself: the text after it, and where the caret was before it and after. `joins` is one that only went on with the step before.
+pub struct Went { pub lines: Vec<Line>, pub from: str, pub to: str, pub joins: bool }
+/// What was done since there were so many changes, the first of it first.
+pub fn Writing.since(w: Writing, edits: u64) -> Vec<Went> {
+    let (out, then, first): (Vec<Went>, Writing, u64) = ([], w.clone(), std.u64.MAX)
+    while then.done.len() > 0 {
+        let step = then.done[then.done.len() - 1].clone()
+        let joins = step.begun <= edits
+        // Every change since then has its step.
+        if joins && first == edits + 1 { break }
+        let (lines, to) = (then.lines.clone(), then.caret(step.after))
+        then.goes_back()
+        out.push(Went { lines, from: then.caret(step.before), to, joins })
+        if joins { break }
+        first = step.begun
+    }
+    out.reverse()
+    out
+}
+/// Where that is, by how many lines and letters come before it, which holds also when the lines are read anew.
+pub fn Writing.caret(w: Writing, m: Marked) -> str { let (a, b) = (w.known(m.from), w.known(m.to)); "${a.0} ${a.1} ${b.0} ${b.1}" }
+pub fn Writing.puts_caret(mut w: Writing, said: str) {
+    let all = [std.num.parse_u64(one) ?? 0 for one in said.split(" ")]
+    if all.len() != 4 || w.lines.is_empty() { return }
+    let last = w.lines.len() - 1
+    let (a, b) = (std.num.min(all[0], last), std.num.min(all[2], last))
+    w.marked = Marked { from: Place { line: w.lines[a].id, at: std.num.min(all[1], size(w.lines[a].runs)) }, to: Place { line: w.lines[b].id, at: std.num.min(all[3], size(w.lines[b].runs)) } }
 }
 fn Writing.puts(mut w: Writing, at: u64, gone: u64, lines: Vec<Line>) {
     let rest = w.lines.slice(at + gone, w.lines.len())
@@ -331,7 +363,6 @@ fn Writing.goes_on(mut w: Writing) {
     w.edits += 1
     w.done.push(step)
 }
-pub fn Writing.can_undo(w: Writing) -> bool { !w.done.is_empty() }
 
 /// A line says something else now. What of it is new is found from the caret, which stands after it.
 fn Writing.letters(mut w: Writing, line: u64, now: str, at: u64) -> bool {
@@ -354,7 +385,8 @@ fn Writing.letters(mut w: Writing, line: u64, now: str, at: u64) -> bool {
     let marks = if w.pen is .Some(pen) { pen.clone() } else if to > from { let old = parted(runs, from).1; old[0].marks.clone() } else { marks_at(runs, from) }
     let kept = joined(parted(runs, from).0, [Run { text: now[front..now.len() - tail].clone().replace(THING, ""), marks: if w.lines[i].is == "codeBlock" { [] } else { marks } }])
     w.lines[i].runs = joined(kept, parted(runs, to).1)
-    if now.len() - tail > front { w.pen = .None }
+    // What was picked for the first letter holds for those that follow it by themselves. A piece of code would end after each.
+    if now.len() - tail > front && !(w.pen is .Some(pen) && pen.contains("code")) { w.pen = .None }
     true
 }
 
@@ -371,7 +403,7 @@ fn Writing.input(mut w: Writing, how: str, text: str, own: str, from: Place, to:
         _ if how.starts_with("delete") => {
             if how == "deleteByCut" { let (one, _, last, _) = w.span(); for id in files_in(kept(w.lines.slice(one, last + 1), Kept {})) { w.cut.push(id.clone()) } }
             // What is marked as a whole goes as one.
-            if w.marked_whole() != 0 { w.does(.Remove); return }
+            if w.marked_whole() != 0 { w.removes(); return }
             let (i, at, last, _) = w.span()
             // From the front of a line one goes out of what it stands in first, whatever the browser takes for the way back.
             let caret = w.marked.from == w.marked.to
@@ -387,9 +419,10 @@ fn Writing.input(mut w: Writing, how: str, text: str, own: str, from: Place, to:
 /// What was copied from a text of ours, with all that is set on it.
 fn Writing.adds_all(mut w: Writing, lines: Vec<Line>) {
     if lines.is_empty() { return }
+    w.makes_room()
     let (i, at, _, _) = w.span()
     let l = w.lines[i].clone()
-    if l.is == "codeBlock" || !has_letters(l.is) { w.adds_lines(plain_text(lines)); return }
+    if l.is == "codeBlock" { w.adds_lines(plain_text(lines)); return }
     let (front, rest) = parted(l.runs, at)
     // Letters go among letters, and only what is more than that becomes lines.
     if lines.len() == 1 && lines[0].within.is_empty() && lines[0].is == "paragraph" { w.lines[i].runs = joined(joined(front, lines[0].runs), rest); w.stands(i, at + size(lines[0].runs)); return }
@@ -475,8 +508,10 @@ fn Writing.fitting(w: Writing, lines: Vec<Line>) -> Vec<Line> {
         let (within, kept): (Vec<Around>, bool) = ([], false)
         // A point goes with its list.
         for a in l.within { kept = if a.is is "listItem" | "taskItem" { kept } else { w.may(a.is) }; if kept { within.push(a.clone()) } }
+        // Where points stand in one step, one that stood further in is a point of the outermost list.
+        if within.len() > 2 && !w.may("points in points") { within = [within[0].clone(), within[within.len() - 1].clone()] }
         let runs: Vec<Run> = []
-        for r in l.runs { runs = joined(runs, [if r.thing.is_empty() { Run { text: r.text.clone(), marks: [m.clone() for m in r.marks if w.only.any({ one => mark_is(m, one) })] } } else if w.may("mention") { r.clone() } else { Run { text: held_text(held(r.thing, "attrs"), "label") } }]) }
+        for r in l.runs { runs = joined(runs, [if r.thing.is_empty() { Run { text: r.text.clone(), marks: [m.clone() for m in r.marks if w.only.any({ one => mark_is(m, one) })] } } else if w.may(if is_field(r.thing) { "field" } else { "mention" }) { r.clone() } else { Run { text: held_text(held(r.thing, "attrs"), "label") } }]) }
         if w.may(l.is) { out.push(Line { runs, within, ..l.clone() }); continue }
         if !has_letters(l.is) { runs = [Run { text: plain_text([Line { within: [], ..l.clone() }]) }]; if l.is == "divider" || runs[0].text.is_empty() { continue } }
         out.push(Line { id: l.id, runs, within })
@@ -484,16 +519,26 @@ fn Writing.fitting(w: Writing, lines: Vec<Line>) -> Vec<Line> {
     out
 }
 fn Writing.adds_thing(mut w: Writing, thing: str) {
+    w.makes_room()
     let (i, at, _, _) = w.span()
-    if !has_letters(w.lines[i].is) || w.lines[i].is == "codeBlock" { return }
+    if w.lines[i].is == "codeBlock" { return }
     let (front, rest) = parted(w.lines[i].runs, at)
     w.lines[i].runs = joined(joined(front, [Run { text: THING, thing: thing.clone() }]), rest)
     w.stands(i, at + 1)
 }
+/// Nobody writes in a picture, so what comes next goes into the line under it: the empty one that is there, or else one of its own.
+fn Writing.makes_room(mut w: Writing) {
+    let (i, _, _, _) = w.span()
+    if has_letters(w.lines[i].is) { return }
+    let there = i + 1 < w.lines.len() && w.lines[i + 1].is == "paragraph" && w.lines[i + 1].runs.is_empty() && [a.id for a in w.lines[i + 1].within] == [a.id for a in w.lines[i].within]
+    w.stands(if there { i + 1 } else { i }, 0)
+    if !there { w.splits() }
+}
 /// Letters where the caret stands, and the addresses among them are links when they were not typed.
 fn Writing.adds_letters(mut w: Writing, text: str, links: bool = false) {
+    if text.is_empty() { return }
+    w.makes_room()
     let (i, at, _, _) = w.span()
-    if !has_letters(w.lines[i].is) || text.is_empty() { return }
     let (before, after) = parted(w.lines[i].runs, at)
     let marks: Vec<str> = if w.lines[i].is == "codeBlock" { [] } else if w.pen is .Some(pen) { pen.clone() } else { marks_at(w.lines[i].runs, at) }
     let new: Vec<Run> = [Run { text: text.clone(), marks }]
@@ -556,25 +601,24 @@ fn point_at(l: Line) -> Option<u64> { around_at(l, "listItem", "taskItem") }
 /// Whether it is the first line of what it stands in there.
 fn Writing.is_first(w: Writing, i: u64, depth: u64) -> bool { i == 0 || !stands_in(w.lines[i - 1], w.lines[i].within[depth].id) }
 
+/// An empty line comes after this one, in what it stands in, and there one goes on.
+fn Writing.goes_below(mut w: Writing, i: u64) {
+    let id = w.fresh()
+    w.puts(i + 1, 0, [Line { id, within: w.lines[i].within.clone() }])
+    w.stands(i + 1, 0)
+}
 /// Enter: a new line, of the sort that one goes on with.
 fn Writing.splits(mut w: Writing) {
     let (i, at, _, _) = w.span()
     let l = w.lines[i].clone()
-    if !has_letters(l.is) {
-        let id = w.fresh()
-        w.puts(i + 1, 0, [Line { id, within: l.within.clone() }])
-        w.stands(i + 1, 0)
-        return
-    }
+    if !has_letters(l.is) { w.goes_below(i); return }
     let (before, after) = parted(l.runs, at)
     if l.is == "codeBlock" {
         // Two empty lines at its end lead out of it.
         let text = text_of(l.runs)
         if at < units(text) || !text.ends_with("\n\n") { w.adds_letters("\n"); return }
         w.lines[i].runs = [Run { text: text[..text.len() - 2].clone() }]
-        let id = w.fresh()
-        w.puts(i + 1, 0, [Line { id, within: l.within.clone() }])
-        w.stands(i + 1, 0)
+        w.goes_below(i)
         return
     }
     let deep = l.within.len()
@@ -611,7 +655,7 @@ fn Writing.back(mut w: Writing, i: u64) {
     if deep > 0 && l.within[deep - 1].is == "blockquote" && w.is_first(i, deep - 1) { w.leaves(i, deep - 1); return }
     if w.is_title(i) { w.unfolds(i); return }
     if l.is is "heading" | "codeBlock" { w.lines[i] = Line { id: l.id, runs: l.runs.clone(), within: l.within.clone() }; w.stands(i, 0); return }
-    if held_number(l.set, "indent") > 0 { w.lines[i].set = set_with(l.is, l.set, "indent", "${held_number(l.set, "indent") - 1}"); return }
+    if steps_in(l) > 0 { w.indents(i, steps_in(l) - 1); return }
     if i == 0 || w.cell_of(i) != w.cell_of(i - 1) { return }
     if !has_letters(w.lines[i - 1].is) {
         // A picture is marked first and goes with the next press.
@@ -628,6 +672,8 @@ fn Writing.forward(mut w: Writing, i: u64) {
     if !has_letters(w.lines[i + 1].is) { if w.lines[i].runs.is_empty() { w.puts(i, 1, []); w.stands(i, 0) } else { w.stands(i + 1, 0) }; return }
     w.cuts(i, size(w.lines[i].runs), i + 1, 0)
 }
+/// What is marked as a whole goes.
+fn Writing.removes(mut w: Writing) { let (i, _, _, _) = w.span(); if !has_letters(w.lines[i].is) { w.gone(i) } }
 /// A line without letters goes, and leaves an empty one.
 fn Writing.gone(mut w: Writing, i: u64) {
     let id = w.fresh()
@@ -646,14 +692,17 @@ fn Writing.leaves(mut w: Writing, i: u64, depth: u64) {
 
 // ── Lists, quotes and headings ──
 
+/// How many steps in a line stands that is in no list.
+fn steps_in(l: Line) -> u64 { held_number(l.set, "indent") }
+fn Writing.indents(mut w: Writing, i: u64, n: u64) { w.lines[i].set = set_with(w.lines[i].is, w.lines[i].set, "indent", "$n") }
 /// The marked points one step out: to the list around theirs, or out of all lists.
 fn Writing.out(mut w: Writing) {
     let (a, _, b, _) = w.span()
     let i = a
     while i <= b && i < w.lines.len() {
         let .Some(d) = point_at(w.lines[i]) else {
-            let n = held_number(w.lines[i].set, "indent")
-            if n > 0 && has_letters(w.lines[i].is) { w.lines[i].set = set_with(w.lines[i].is, w.lines[i].set, "indent", "${n - 1}") }
+            let n = steps_in(w.lines[i])
+            if n > 0 && has_letters(w.lines[i].is) { w.indents(i, n - 1) }
             i += 1
             continue
         }
@@ -684,12 +733,13 @@ fn Writing.deeper(mut w: Writing) {
     let i = a
     while i <= b && i < w.lines.len() {
         let .Some(d) = point_at(w.lines[i]) else {
-            let n = held_number(w.lines[i].set, "indent")
-            if has_letters(w.lines[i].is) && n < 8 && w.may("indent") { w.lines[i].set = set_with(w.lines[i].is, w.lines[i].set, "indent", "${n + 1}") }
+            let n = steps_in(w.lines[i])
+            if has_letters(w.lines[i].is) && n < 8 && w.may("indent") { w.indents(i, n + 1) }
             i += 1
             continue
         }
         let (list, first, end) = (w.lines[i].within[d - 1].clone(), i, block_end(w.lines, i, d))
+        if !w.may("points in points") { i = end; continue }
         while !w.is_first(first, d) { first -= 1 }
         if first == 0 || !stands_in(w.lines[first - 1], list.id) { i = end; continue }
         let before = w.lines[first - 1].within.clone()
@@ -926,6 +976,8 @@ fn Writing.mark(mut w: Writing, name: str) {
     if w.marked.from == w.marked.to { w.pen = .Some(marked_with(w.marks(), name, name, on)); return }
     w.marks_all(a, b, name, name, on)
 }
+/// Something of a page's own that stands for words, such as a name that is not known yet, and so looks as the words around it do.
+pub fn is_field(thing: str) -> bool { held_text(thing, "type") == "field" }
 /// A mark on the marked letters of these lines, or off.
 fn Writing.marks_all(mut w: Writing, a: u64, b: u64, name: str, mark: str, on: bool) {
     let (_, from, _, to) = w.span()
@@ -933,7 +985,7 @@ fn Writing.marks_all(mut w: Writing, a: u64, b: u64, name: str, mark: str, on: b
         if w.lines[i].is == "codeBlock" { continue }
         let (front, rest) = parted(w.lines[i].runs, if i == a { from } else { 0 })
         let (middle, end) = parted(rest, if i == b { to - (if i == a { from } else { 0 }) } else { std.u64.MAX })
-        for r in mut middle { if r.thing.is_empty() { r.marks = marked_with(r.marks, name, mark, on) } }
+        for r in mut middle { if r.thing.is_empty() || is_field(r.thing) { r.marks = marked_with(r.marks, name, mark, on) } }
         w.lines[i].runs = joined(joined(front, middle), end)
     }
 }
@@ -1046,8 +1098,7 @@ pub fn drafted(draft: str) -> Vec<Line> {
     // What is no JSON was typed where there was only plain text.
     for one in draft.split("\n") { if !one.is_empty() { lines.push((try std.json.decode<Line>(one)).ok() ?? Line { id: 1_000_000 + lines.len(), runs: [Run { text: one.clone() }] }) } }
     // Of two with the same number the later one keeps it, since that is the one that somebody writes in now.
-    let (most, seen): (u64, Set<u64>) = (0, Set.new())
-    for l in lines { most = std.num.max(most, l.id); for a in l.within { most = std.num.max(most, a.id) } }
+    let (most, seen): (u64, Set<u64>) = (last_id(lines), Set.new())
     let twice = lines.len()
     for k in 0..lines.len() {
         let i = lines.len() - 1 - k

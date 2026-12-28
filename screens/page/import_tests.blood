@@ -12,14 +12,14 @@ test "a dropped spreadsheet is a preview and an unanswered part is retried with 
     assert p.shows("Import 2 deals") && p.shows("Kiruna") && p.shows("Meeting")
     assert !p.sent.any({ sent => sent.contains("Kiruna") })
     p.press("Import 2 deals")
-    let first = p.sent[p.sent.len() - 1].clone()
+    let first = p.last()
     assert first.contains("\"through\":\"import\"") && first.contains("\"part_of\":") && first.contains("125000") && first.contains("2027-01-08")
     p.loses()
     p.waits(400)
-    assert p.sent[p.sent.len() - 1] == first
+    assert p.last() == first
     p.settles()
     assert p.shows("2 of 2 rows saved")
-    p.press("Take all of it back")
+    p.press("Undo import")
     p.settles()
     assert p.sent.any({ sent => sent.contains("\"do\":\"undo\"") }) && p.shows("Taken back")
 }
@@ -47,23 +47,23 @@ test "one refusal leaves the other row to go under a fresh id" {
 
 test "the rows needing attention stand first and stay put while a date is typed" {
     let p = dropped_sheet("Name,Sales stage,Closes\nKiruna,Meeting,2027-01-08\nBoden,Unknown,2027-02-13\nSund,Meeting,February")
-    assert in_order(p, ["To look at 2", "Boden", "There is no stage called Unknown. Choose one.", "Sund", "Give the day, month and four-digit year.", "New 1", "Kiruna"])
+    assert in_order(p, ["To fix 2", "Boden", "No stage called Unknown. Choose one.", "Sund", "Enter a full date.", "New 1", "Kiruna"])
     assert !p.shows("Leave out row 3") && !p.shows("Not saved")
     p.press("Row 4, Closes")
     p.types("Row 4, Closes", "8 January 2027")
-    assert p.shows("To look at 2")
+    assert p.shows("To fix 2")
     p.leaves("Row 4, Closes", "8 January 2027")
-    assert in_order(p, ["To look at 1", "Boden", "New 2", "Kiruna", "Sund"])
+    assert in_order(p, ["To fix 1", "Boden", "New 2", "Kiruna", "Sund"])
     p.press("Unknown")
     p.press("Won")
-    assert p.shows("Import 3 deals") && !p.shows("To look at")
+    assert p.shows("Import 3 deals") && !p.shows("To fix")
 }
 
 test "one choice can fix every occurrence in its column" {
     let p = dropped_sheet("Name,Sales stage\nKiruna,Contract sent\nBoden,Contract sent")
     p.press("Contract sent")
     p.press("Won for all 2 rows")
-    assert p.shows("Import 2 deals") && !p.shows("To look at")
+    assert p.shows("Import 2 deals") && !p.shows("To fix")
 }
 
 test "the preview and the planned write survive a new version of the screens" {
@@ -77,7 +77,7 @@ test "the preview and the planned write survive a new version of the screens" {
 }
 
 test "a missing name stops a new company but leaves an existing name untouched" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
+    let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
     let fields: Vec<str> = [field("id", "Id", "id"), field("name", "Name", "text"), field("city", "City", "text")]
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     let p = web.trial(site, "/import/company", [("company", companies())], kinds: kinds)
@@ -85,16 +85,16 @@ test "a missing name stops a new company but leaves an existing name untouched" 
     p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Id,Name,City,Quarter bonus\n$A,,Lund,Stock A\n,Björksund Verkstad,Kiruna,Stock B\n,,Piteå,Stock C")
     p.settles()
     assert p.shows("From Quarter bonus") && p.shows("Leave out")
-    assert in_order(p, ["To look at 1", "Fill in Name.", "Changes what is here 1", "Lund", "New 1", "Björksund Verkstad"])
+    assert in_order(p, ["To fix 1", "Fill in Name.", "Updated 1", "Lund", "New 1", "Björksund Verkstad"])
     p.press("Import 2 companies")
-    let write = p.sent[p.sent.len() - 1]
+    let write = p.last()
     assert !write.contains("\"name\":\"\"")
     assert write.contains(A) && write.contains("Lund") && write.contains("Kiruna") && !write.contains("Piteå") && !write.contains("Stock")
 }
 
 test "a spreadsheet opens from the list while staff settings keep their own controls" {
     let list = a_list("/deal")
-    list.press("Files")
+    list.press("Display")
     list.press("Import a spreadsheet")
     assert list.app.address.contains("/import/deal")
     let staff = staff_at("/colleagues")
@@ -121,7 +121,7 @@ fn two_batches() -> web.Trial needs { std.test.Asserts } {
     for i in 0..501 { csv.push("\nDeal $i") }
     let p = dropped_sheet(csv)
     p.press("Import 501 deals")
-    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.goes("/customers")
     p
 }
 
@@ -134,7 +134,7 @@ test "the import goes on under another page and the same sheet can be taken back
     assert p.shows("501 of 501 rows saved")
     p.press("Show import")
     assert p.shows("sales.csv") && p.shows("501 of 501 rows saved")
-    p.press("Take all of it back")
+    p.press("Undo import")
     p.settles()
     assert p.shows("0 of 501 rows saved") && p.shows("Taken back")
     assert [s.clone() for s in p.sent if s.contains("\"do\":\"undo\"")].len() == 2
@@ -143,14 +143,33 @@ test "the import goes on under another page and the same sheet can be taken back
     assert p.shows("Import 1 deal") && p.shows("next.csv")
 }
 
+fn back_at_import(p: web.Trial) -> web.Trial {
+    let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
+    web.trial(site, "/import/deal", [], begins: web.Begins { kept: p.kept.clone() })
+}
+
+test "Stop keeps the final count once on return, without a warning on the way out" {
+    let p = two_batches()
+    p.goes("/import/deal")
+    p.press("Stop")
+    p.settles()
+    assert p.shows("500 of 501 rows saved") && p.shows("Download unsaved rows") && !p.warns
+    let next = back_at_import(p)
+    assert next.shows("Import stopped at 500 of 501 rows.") && next.app.d.kept("import").is_empty()
+    assert !next.sent.any({ sent => sent.contains("Deal 500") })
+    p.press("Undo import")
+    p.settles()
+    assert p.shows("Taken back") && !p.warns
+    assert !back_at_import(next).shows("Import stopped at") && !back_at_import(p).shows("Import stopped at")
+}
+
 test "the last confirmed count survives closing the tab and a running import survives a new version" {
     let p = two_batches()
     let call = [f.id.clone() for f in p.app.d.flights if !f.part_of.is_empty()][0].clone()
     p.happens(web.Happened { what: "came", text: call.clone(), status: 200 }, "{\"id\":\"$call\",\"answers\":[{}],\"changes\":[]}")
     assert p.shows("500 of 501 rows saved")
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
-    let next = web.trial(site, "/import/deal", [], begins: web.Begins { kept: p.kept.clone() })
-    assert next.shows("Scope last confirmed 500 of 501 rows saved.") && next.app.d.kept("import").is_empty()
+    let next = back_at_import(p)
+    assert next.shows("An import broke off at 500 of 501 rows. Check the list before trying again.") && next.app.d.kept("import").is_empty()
     assert !next.sent.any({ sent => sent.contains("Deal 500") })
     p.falls()?
     p.settles()
@@ -158,7 +177,7 @@ test "the last confirmed count survives closing the tab and a running import sur
     p.falls()?
     p.settles()
     p.press("Show import")
-    assert p.shows("Take all of it back")
+    assert p.shows("Undo import")
 }
 
 test "undo after importing a sheet never takes back the change before it" {
@@ -170,7 +189,7 @@ test "undo after importing a sheet never takes back the change before it" {
     p.settles()
     assert p.app.d.past.contains(A) && !p.sent.any({ sent => sent.contains("\"do\":\"undo\"") })
     assert p.shows("Take the import back on its page.")
-    p.press("Take all of it back")
+    p.press("Undo import")
     p.settles()
     assert p.app.d.latest() == .Some(A.clone())
 }
@@ -179,7 +198,7 @@ test "Name and Namn give a person a first and a last name and a blank name needs
     let fields: Vec<str> = [field("given", "First name", "text"), field("family", "Last name", "text"), field("name", "Name", "text", ",\"sets\":false,\"formula\":\"name\",\"reads\":[\"given\",\"family\"]"), field("email", "E-mail", "email")]
     let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     for word in ["Name", "Namn"] {
-        let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
+        let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
         let p = web.trial(site, "/import/person", [], kinds: kinds.clone())
         p.drops_files(r#"[{"key":"file-1","name":"people.csv","size":100}]"#)
         p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "$word,E-mail\nÅsa  de  la Cruz,a@example.test\n,b@example.test\nKim,c@example.test")
@@ -187,45 +206,49 @@ test "Name and Namn give a person a first and a last name and a blank name needs
         assert p.shows("Fill in Name.") && p.shows("Import 2 people")
         assert p.shows("Åsa  de  la Cruz") && p.shows("Kim")
         p.press("Import 2 people")
-        let write = p.sent[p.sent.len() - 1]
+        let write = p.last()
         assert write.contains("\"given\":\"Åsa\"") && write.contains("\"family\":\"de la Cruz\"") && write.contains("\"given\":\"Kim\"")
         assert !write.contains("b@example.test") && !write.contains("\"name\":")
     }
 }
 
 test "a company in a sheet is found by its web address as stored" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
+    let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
     let fields: Vec<str> = [field("name", "Name", "text"), field("domain", "Domain", "web").replace("\"one\":false", "\"one\":true")]
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     let p = web.trial(site, "/import/company", [("company", "[{\"id\":\"$A\",\"name\":\"Stenvik\",\"domain\":\"stenvik.se\"}]")], kinds: kinds)
     p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
     p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Name,Domain\nStenvik AB,https://www.Stenvik.se/contact\nAgain,www.stenvik.se")
     p.settles()
-    assert p.shows("Changes what is here 1") && p.shows("This record occurs twice in the file.")
+    assert p.shows("Updated 1") && p.shows("Duplicate row.")
     p.press("Import 1 company")
-    let write = p.sent[p.sent.len() - 1]
+    let write = p.last()
     assert write.contains(A) && write.contains("\"domain\":\"stenvik.se\"") && !write.contains("\"make\":true")
+}
+
+test "forty tonnes in a sheet are not forty thousand" {
+    assert sheet_sum("40 t") is .None && sheet_sum("40 t.") is .None && sheet_sum("40 tkr") == .Some(("40000", "KR")) && sheet_sum("kr. 500") == .Some(("500", "SEK"))
 }
 
 test "a currency beside one amount is mapped and a scale never becomes a currency" {
     let p = dropped_sheet("Name;Amount;Valuta\nVästerås;150;EUR\nStockholm;850 tkr;SEK\nKarlstad;1,25 mkr;SEK\nÖrebro;500 EUR;SEK\nFalun;950 000:-;SEK")
-    assert p.shows("Import 4 deals") && p.shows("To look at 1")
+    assert p.shows("Import 4 deals") && p.shows("To fix 1")
     p.press("Import 4 deals")
-    let write = p.sent[p.sent.len() - 1]
+    let write = p.last()
     assert write.contains("\"currency\":\"EUR\"") && write.contains("850000") && write.contains("1250000") && write.contains("950000") && !write.contains("Örebro")
     let q = dropped_sheet("Name,Amount,Code\nMora,10,USD")
     q.press("Import 1 deal")
-    assert q.sent[q.sent.len() - 1].contains("\"currency\":\"USD\"")
+    assert q.last().contains("\"currency\":\"USD\"")
     let r = dropped_sheet("Name,Amount,Currency\nOslo,80 kr,NOK")
     r.press("Import 1 deal")
-    assert r.sent[r.sent.len() - 1].contains("\"currency\":\"NOK\"")
+    assert r.last().contains("\"currency\":\"NOK\"")
 }
 
 test "a sheet needs a full year and accepts a day also where it expects a time" {
     let p = dropped_sheet("Name;Closes;Starts\nBoden;20270131;31/1 2027\nÖn;2027-1-5;24.12.2026 kl 8.30\nNorr;2026-12-24 08:30:00;2026-12-24 08:30:00\nSöder;261224;25:00")
-    assert p.shows("Import 3 deals") && p.shows("To look at 1")
+    assert p.shows("Import 3 deals") && p.shows("To fix 1")
     p.press("Import 3 deals")
-    let write = p.sent[p.sent.len() - 1]
+    let write = p.last()
     assert write.contains("2027-01-31") && write.contains("2027-01-05") && write.contains("2026-12-24T08:30") && !write.contains("Söder")
 }
 
@@ -234,13 +257,13 @@ test "a further address stays further unless another identifier also names the p
     let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     let people = "[{\"id\":\"$A\",\"name\":\"Kim\",\"email\":\"first@example.test\",\"more_emails\":[\"further@example.test\"]}]"
     for id in ["", A] {
-        let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
+        let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
         let p = web.trial(site, "/import/person", [("person", people.clone())], kinds: kinds.clone())
         p.drops_files(r#"[{"key":"file-1","name":"people.csv","size":100}]"#)
         p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Id,Name,E-post\n$id,Kim Ek,further@example.test")
         p.settles()
         p.press("Import 1 person")
-        let write = p.sent[p.sent.len() - 1]
+        let write = p.last()
         assert write.contains(A) && write.contains("Kim Ek") && (write.contains("further@example.test") == !id.is_empty())
     }
 }
@@ -248,11 +271,11 @@ test "a further address stays further unless another identifier also names the p
 test "one currency beside two amounts never silently turns euros into kronor" {
     let fields: Vec<str> = [field("name", "Name", "text"), field("cost", "Cost", "money"), field("price", "Price", "money")]
     let kinds = "[{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
+    let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
     let p = web.trial(site, "/import/deal", [], kinds: kinds)
     p.drops_files(r#"[{"key":"file-1","name":"prices.csv","size":100}]"#)
     p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Name,Cost,Price,Currency\nLund,100,150,EUR")
-    assert p.shows("Choose which currency goes with this amount.") && !p.shows("Import 1 deal")
+    assert p.shows("Choose a currency.") && !p.shows("Import 1 deal")
 }
 
 test "the corrected sheet survives opening a record and coming back before saving" {
@@ -266,7 +289,7 @@ test "the corrected sheet survives opening a record and coming back before savin
     p.leaves("Row 2, Name", "Sund")
     p.press("Leave out row 3")
     let to = p.app.address.clone()
-    p.happens(web.Happened { what: "go", text: "/deal/$A" })
+    p.goes("/deal/$A")
     p.settles()
     assert p.app.address != to
     p.falls()?
@@ -275,7 +298,7 @@ test "the corrected sheet survives opening a record and coming back before savin
     p.settles()
     assert p.shows("sales.csv") && p.shows("Import 1 deal") && p.shows("Left out 1")
     p.press("Import 1 deal")
-    let sent = p.sent[p.sent.len() - 1]
+    let sent = p.last()
     assert sent.contains("Sund") && sent.contains("meeting") && sent.contains("2500") && !sent.contains("Boden")
     p.settles()
     assert !p.warns
@@ -297,9 +320,9 @@ fn exported_people() -> web.Trial needs { std.test.Asserts } {
     let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]},{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("id", "Id", "id")}]}]"
     let anna = "{\"id\":\"$A\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"title\":\"Writer\",\"budget\":{\"amount\":-124.375,\"currency\":\"EUR\"},\"company\":{\"id\":\"$C\",\"name\":\"Alnö Bygg\"},\"office\":\"east\",\"regions\":[\"west\",\"east\"],\"started\":\"2025-03-26\",\"at\":\"2026-03-19T13:00:00Z\",\"phone\":\"+46701234567\",\"more\":[\"+46709876543\"],\"email\":\"a@example.test\",\"others\":[\"b@example.test\"],\"domain\":\"example.test\",\"agreed\":false,\"rate\":1.235,\"note\":\"=1, \\\"2\\\"\\n   a longer text  \\n\"}"
     let berg = "{\"id\":\"$B\",\"name\":\"Berg\",\"given\":null,\"family\":\"Berg\",\"title\":null,\"regions\":[],\"more\":[],\"others\":[]}"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Import, ImportAt, ImportSaid>("import")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Import, ImportAt, ImportSaid>("import")])
     let p = web.trial(site, "/people?columns=name,title,budget,company,office,regions,started,at,phone,more,email,others,domain,agreed,rate,note,about,related,private,details", [("person", "[$anna,$berg]"), ("company", companies())], kinds: kinds)
-    p.press("Files")
+    p.press("Display")
     p.press("Export list as CSV")
     assert p.downloaded.starts_with("\u{feff}Id,Name,Job title,Budget / Amount,Budget / Currency,Company Id,Office,Regions,Started,At,Phone,More,E-mail,Others,Domain,Agreed,Rate,Note")
     assert p.downloaded.contains("$A,Anna Karin Berg") && p.downloaded.contains("$B,Berg") && p.downloaded.contains("a longer text")
@@ -317,7 +340,7 @@ test "the list exported from People comes back with no change to any field, even
     let p = exported_people()
     let file = p.downloaded.clone()
     take_people_back(mut p, file)
-    assert p.shows("Unchanged 2") && !p.shows("To look at") && !p.shows("Changes what is here")
+    assert p.shows("Unchanged 2") && !p.shows("To fix") && !p.shows("Updated")
     assert !p.sent.any({ sent => sent.contains("\"through\":\"import\"") })
     p.press("Row 2, Job title")
     p.types("Row 2, Job title", "Editor")
@@ -325,7 +348,7 @@ test "the list exported from People comes back with no change to any field, even
     p.settles()
     assert p.shows("Unchanged 1") && p.shows("Import 1 person")
     p.press("Import 1 person")
-    let sent = p.sent[p.sent.len() - 1]
+    let sent = p.last()
     assert sent.contains("\"set\":{\"title\":\"Editor\"}") && sent.contains(A) && !sent.contains(B)
     p.settles()
     assert p.shows("1 of 1 rows saved") && p.shows("Unchanged 1") && !p.shows("Download unsaved rows")
@@ -335,7 +358,7 @@ test "a changed full name keeps the given or family names still there" {
     let p = exported_people()
     take_people_back(mut p, "Id,Name\n$A,Anna Karin Ek\n$B,Una Maj Berg")
     p.press("Import 2 people")
-    let sent = p.sent[p.sent.len() - 1]
+    let sent = p.last()
     assert sent.contains("\"set\":{\"family\":\"Ek\"}") && sent.contains("\"set\":{\"given\":\"Una Maj\"}")
     assert p.sent.any({ s => s.contains("\"fields\"") && s.contains("\"given\"") && s.contains("\"family\"") && s.contains("\"name\"") && s.contains("\"field\":\"id\"") })
 }
@@ -344,7 +367,7 @@ test "the end of a word is no match and explicit parts still take precedence" {
     let p = exported_people()
     take_people_back(mut p, "Id,Name,First name\n$A,Anna Karin Holm,Anna\n$B,Kim Forsberg,")
     p.press("Import 2 people")
-    let sent = p.sent[p.sent.len() - 1]
+    let sent = p.last()
     assert sent.contains("\"given\":\"Anna\"") && sent.contains("\"family\":\"Holm\"")
     assert sent.contains("\"given\":\"Kim\"") && sent.contains("\"family\":\"Forsberg\"")
 }
@@ -354,7 +377,7 @@ test "no omitted name part, blank cell or empty collection clears a value on imp
         let p = exported_people()
         take_people_back(mut p, "Id,Name,First name,Last name,Job title,Company Id,Regions,More,Others,Started,Agreed,Rate,Phone,Note\n$A,$name,,,Editor,,[],[],[],,,,,")
         p.press("Import 1 person")
-        let sent = p.sent[p.sent.len() - 1]
+        let sent = p.last()
         assert sent.contains("\"set\":{\"title\":\"Editor\"}")
     }
 }
@@ -364,15 +387,15 @@ test "a second import asks before giving up corrections to the first, even on a 
     p.press("Row 2, Name")
     p.types("Row 2, Name", "Sund")
     p.leaves("Row 2, Name", "Sund")
-    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.goes("/customers")
     p.settles()
-    p.press("Files")
+    p.press("Display")
     p.press("Import a spreadsheet")
     assert p.warns && p.shows("sales.csv") && p.shows("Discard preview")
     p.press("Keep preview")
     p.settles()
     assert p.shows("Sund") && p.shows("Import 1 deal")
-    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.goes("/customers")
     p.settles()
     p.drops_files(r#"[{"key":"file-2","name":"companies.csv","size":100}]"#)
     assert p.warns && p.shows("sales.csv") && p.shows("Discard preview")
@@ -387,16 +410,16 @@ test "on return the import checks links again and protects the new values it has
     take_people_back(mut p, "Id,Name,Company Id,Others\n$A,Anna Karin Berg,$K,new@example.test")
     assert p.shows("No record matches.")
     let to = p.app.address.clone()
-    p.happens(web.Happened { what: "go", text: "/people/$A" })
+    p.goes("/people/$A")
     p.settles()
     p.becomes("company", "[{\"id\":\"$K\",\"name\":\"Kiruna\"}]")
     p.becomes("person", "[{\"id\":\"$A\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"others\":[\"via@example.test\"],\"company\":{\"id\":\"$C\",\"name\":\"Alnö Bygg\"}}]")
     let before = p.sent.len()
     p.happens(web.Happened { what: "back", text: to })
     p.settles()
-    assert p.sent.len() > before && !p.shows("No record matches.") && p.shows("This row changed while you were away.")
+    assert p.sent.len() > before && !p.shows("No record matches.") && p.shows("This row has changed.")
     p.press("Import 1 person")
-    let sent = p.sent[p.sent.len() - 1]
+    let sent = p.last()
     assert sent.contains("\"others\":[\"via@example.test\",\"new@example.test\"]") && sent.contains("\"company\":\"$K\"")
     assert sent.contains("\"from\":{") && sent.contains("\"company\":\"$C\"") && sent.contains("\"others\":[\"via@example.test\"]")
 }
@@ -404,13 +427,13 @@ test "on return the import checks links again and protects the new values it has
 test "a sheet in Swedish is read by whoever has Scope in English, its headings and its choices" {
     let fields: Vec<str> = [field("name", "Name", "text"), field("note", "Contact person", "text"), field("sort", "Type", "choices", ",\"choices\":[{\"is\":\"c\",\"words\":\"Customer\"},{\"is\":\"p\",\"words\":\"Partner\"}]")]
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
+    let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
     let p = web.trial(site, "/import/company", [], kinds: kinds)
     p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
     p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Namn,Kontaktperson,Type\nHalden,Eva,Kund")
     p.settles()
     p.press("Import 1 company")
-    let write = p.sent[p.sent.len() - 1]
+    let write = p.last()
     assert write.contains("\"note\":\"Eva\"") && write.contains("\"sort\":[\"c\"]")
 }
 

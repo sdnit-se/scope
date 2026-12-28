@@ -11,7 +11,7 @@ fn mail_kinds() -> str { "[${std.text.join(["{\"name\":\"$one\",\"words\":\"$one
 fn designer(kept: str = "", revision: u64 = 5, late: bool = false) -> web.Trial {
     let keeps: Map<str, str> = Map.new()
     if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT $ME", kept.clone()) }
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
     web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")], begins: web.Begins { kept: keeps }, says_no: if late { "It is too late for that." } else { "" }, says_code: if late { "late" } else { "" })
 }
 /// What this browser keeps of a letter that nobody has saved since version 5. With a `call` it was on its way when the tab was closed.
@@ -30,12 +30,36 @@ test "a letter opens as it will look, and what is pressed in it is changed besid
     assert p.holds("Name") == "January" && p.holds("Subject") == "On call" && p.shows("Saved")
     p.press("Heading: On site")
     assert p.holds("Heading") == "On site"
-    p.types("Heading", "On site within **two** hours")
+    // The signs that one types become what they say, and none of them is in the letter.
+    p.writes("Heading", " within **two** hours")
     assert p.shows("Saving ...") && last_save(p).is_empty()
     p.waits(500)
-    assert last_save(p).contains("within ") && last_save(p).contains("\\\"bold\\\":true") || last_save(p).contains("\"bold\":true")
+    let sent = last_save(p)
+    assert sent.contains("On site within ") && sent.contains("\"text\":\"two\",\"marks\":{\"bold\":true") && sent.contains(" hours") && !sent.contains("**")
     p.settles()
     assert p.shows("Saved") && !p.shows("Saving")
+}
+
+test "the words of a text are written with the writer that notes have, and what is taken back outside of it is taken back in it" {
+    let p = designer()
+    p.press("Text")
+    p.writes("Text", "Hi ")
+    p.press("Insert")
+    p.press("First name")
+    p.writes("Text", ", see you")
+    p.waits(500)
+    let sent = last_save(p)
+    assert sent.contains("{\"t\":\"field\",\"field\":\"firstName\",\"fallback\":\"du\"") && sent.contains(", see you") && !sent.contains("{{")
+    p.settles()
+    p.types("First name if missing", "there")
+    p.waits(500)
+    assert last_save(p).contains("\"fallback\":\"there\"") && p.shows("see you")
+    p.settles()
+    // There is nothing to press for what a mail program does not show.
+    for one in ["Text style", "To-do list", "More formatting", "Picture or file", "Mention somebody"] { assert !p.shows(one) && !p.has_attr("title", one) }
+    for _ in 0..3 { p.press("Undo") }
+    p.waits(500)
+    assert !last_save(p).contains("see you") && !p.shows("see you")
 }
 
 test "parts are put in, moved, doubled, taken away and all of it taken back" {
@@ -60,9 +84,9 @@ test "what has no room is refused before the server is asked, and says why" {
     p.press("Four columns")
     p.press("Button: Book a time")
     p.press("Space and background")
-    p.types("At the sides", "48")
+    p.types("Sides", "48")
     p.waits(500)
-    assert !last_save(p).contains("\"px\":48") && p.shows("There is no room for that")
+    assert !last_save(p).contains("\"px\":48") && p.shows("Too narrow")
 }
 
 test "letters that wait are sent as one, and nothing is lost when the line is gone or the tab closes" {
@@ -75,7 +99,7 @@ test "letters that wait are sent as one, and nothing is lost when the line is go
     p.loses()
     p.waits(400)
     p.loses()
-    assert p.shows("Waiting for the line")
+    assert p.shows("Offline")
     p.waits(2_000)
     p.settles()
     assert p.shows("Saved") && (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").is_empty()
@@ -85,8 +109,8 @@ test "letters that wait are sent as one, and nothing is lost when the line is go
     assert again.holds("Subject") == "Written on the train" && last_save(again).contains("on the train")
     // Somebody has saved it since, so whoever wrote says what becomes of it.
     let late = designer(kept, 9)
-    assert late.holds("Subject") == "On call" && late.shows("never reached Scope")
-    late.press("Use it")
+    assert late.holds("Subject") == "On call" && late.shows("Unsaved changes in")
+    late.press("Use them")
     assert late.holds("Subject") == "Written on the train"
 }
 
@@ -97,7 +121,7 @@ test "a colleague who was first is not written over without a word" {
     p.waits(500)
     p.refuses("Somebody has saved it since you opened it.", "moved")
     p.settles()
-    assert p.shows("Somebody has saved this since you opened it") && p.holds("Subject") == "Mine"
+    assert p.shows("Somebody else saved this") && p.holds("Subject") == "Mine"
     p.press("Save mine")
     p.settles()
     p.waits(100)
@@ -109,7 +133,7 @@ test "a colleague who was first is not written over without a word" {
 test "a letter that has gone is only read" {
     let p = designer()
     p.becomes("draft", "[{\"id\":\"$DRAFT\",\"state\":\"sent\"}]")
-    assert p.shows("so its words stay as they are") && !p.shows("Put in")
+    assert p.shows("Already sent or planned") && !p.shows("Insert")
     p.types("Subject", "Other")
     p.waits(500)
     assert last_save(p).is_empty()
@@ -118,15 +142,15 @@ test "a letter that has gone is only read" {
 test "what was saved after somebody had left is not offered again as something that was lost" {
     let p = designer()
     p.types("Subject", "On call at weekends")
-    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.goes("/deal")
     p.waits(500)
     assert last_save(p).contains("weekends")
     p.settles()
     p.answers.insert("draft.open", opened_as(9, body_of().replace("On call", "Changed by somebody since")))
-    p.happens(web.Happened { what: "go", text: "/designer/$DRAFT" })
+    p.goes("/designer/$DRAFT")
     p.waits(10_000)
     p.settles()
-    assert p.holds("Subject") == "Changed by somebody since" && !p.shows("never reached Scope")
+    assert p.holds("Subject") == "Changed by somebody since" && !p.shows("Unsaved changes in")
 }
 
 test "a picture that is dropped in a column stands there once it has come, is cut out of the whole, and says why when it cannot be read" {
@@ -139,7 +163,7 @@ test "a picture that is dropped in a column stands there once it has come, is cu
     p.waits(500)
     assert last_save(p).contains("\"type\":\"image\"") && last_save(p).contains("\"src\":\"$sha\"") && p.shows("Letter Section Picture")
     p.settles()
-    p.press("Cut the picture")
+    p.press("Crop")
     p.press("1:1")
     assert p.app.d.pictures.len() == 1 && p.app.d.pictures[0].of == sha
     p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 }, "{\"src\":\"${"cd".repeat(32)}\",\"crop\":{\"x\":219,\"y\":0,\"w\":563,\"h\":1000}}")
@@ -149,9 +173,9 @@ test "a picture that is dropped in a column stands there once it has come, is cu
     // Another cut is out of the whole again, and the whole comes back.
     p.press("4:3")
     assert p.app.d.pictures[0].of == sha
-    p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 400 }, "{\"sentence\":\"The file could not be read as a picture.\",\"code\":\"invalid\"}")
-    assert p.shows("The file could not be read as a picture.")
-    p.press("Show all of it")
+    p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 400 }, "{\"sentence\":\"Couldn't read the file as a picture.\",\"code\":\"invalid\"}")
+    assert p.shows("Couldn't read the file as a picture.")
+    p.press("Remove crop")
     p.waits(500)
     assert last_save(p).contains("\"src\":\"$sha\"") && !last_save(p).contains("crop")
 }
@@ -160,10 +184,10 @@ test "of two cuts of a picture the last one counts, whichever comes first" {
     let p = designer()
     p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",\"type\":\"heading\",\"level\":1,", "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\"},{\"id\":\"a\",\"type\":\"heading\",\"level\":1,")))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "draft" })
+    p.hears("draft")
     p.settles()
     p.press("Picture: Winter")
-    p.press("Cut the picture")
+    p.press("Crop")
     p.press("1:1")
     p.press("4:3")
     let calls = [one.call.clone() for one in p.app.d.pictures]
@@ -192,15 +216,15 @@ test "whoever is in the middle of the name is left alone, and an empty field sav
 test "what was left from before is there until somebody has said what becomes of it, also when only the name was another" {
     let kept = unsaved("February", body_of())
     let p = designer(kept, 9)
-    assert p.shows("never reached Scope")
+    assert p.shows("Unsaved changes in")
     p.types("Subject", "Something else")
     p.waits(500)
     p.settles()
     assert (p.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").contains("February")
     // Somebody comes back another day, with what this browser kept.
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer")] }
+    let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer")])
     let q = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(9, body_of())), ("draft.draw", "{}"), ("draft.save", "{\"revision\":10}")], begins: web.Begins { kept: p.kept.clone() })
-    q.press("Use it")
+    q.press("Use them")
     q.waits(100)
     assert q.holds("Name") == "February" && last_save(q).contains("\"name\":\"February\"") && (q.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").is_empty()
 }
@@ -209,7 +233,7 @@ test "a letter to business contacts says in its foot why they get it, as the one
     let p = designer()
     p.answers.insert("draft.open", opened_as(6, body_of()).replace("\"used_by\"", "\"ground\":\"business\",\"used_by\""))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "draft" })
+    p.hears("draft")
     p.settles()
     assert p.app.drawn.attrs.any({ one => one.name == "letter" && one.value.contains("\"business\":true") })
 }
@@ -228,11 +252,11 @@ test "of what was on its way when the tab was closed the server is asked whether
     let kept = unsaved("January", body_of().replace("On call", "Written on the train"), "33333333-3333-4333-8333-333333333333")
     // It did, and somebody has changed the letter since.
     let p = designer(kept, 9)
-    assert last_save(p).contains("\"until\":\"2000-") && last_save(p).contains("33333333") && !p.shows("never reached Scope") && p.holds("Subject") == "On call"
+    assert last_save(p).contains("\"until\":\"2000-") && last_save(p).contains("33333333") && !p.shows("Unsaved changes in") && p.holds("Subject") == "On call"
     assert (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").is_empty()
     // It did not: the server says that it is too late for it, and it never will.
     let q = designer(kept, 9, true)
-    assert q.shows("never reached Scope") && q.holds("Subject") == "On call"
+    assert q.shows("Unsaved changes in") && q.holds("Subject") == "On call"
     // And when nobody has been there since, it goes now.
     let r = designer(kept, 5, true)
     assert r.holds("Subject") == "Written on the train" && !last_save(r).contains("until")
@@ -242,13 +266,13 @@ test "a copy is there before anybody goes to it, keeps the kind of mailing, and 
     let p = designer()
     p.answers.insert("draft.open", opened_as(6, body_of()).replace("\"used_by\"", "\"ground\":\"business\",\"used_by\""))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "draft" })
+    p.hears("draft")
     p.settles()
     p.press("More")
     p.press("Make a copy")
     p.refuses("The design lies in the trash.")
     p.settles()
-    assert p.shows("There is no copy: The design lies in the trash.") && p.address().contains(DRAFT)
+    assert p.shows("Couldn't copy: The design lies in the trash.") && p.address().contains(DRAFT)
     p.press("Try again")
     let made = [one.clone() for one in p.sent if one.contains("\"make\":true")]
     assert made.len() == 2
@@ -263,11 +287,11 @@ test "what was written stays until the copy of it is there, also when somebody a
     p.waits(500)
     p.refuses("Somebody has saved it since you opened it.", "moved")
     p.settles()
-    p.press("Keep mine as a copy")
-    assert p.shows("A copy is being made.") && !p.shows("Show theirs")
+    p.press("Save mine as a copy")
+    assert p.shows("Copying ...") && !p.shows("Show theirs")
     p.refuses("The design lies in the trash.")
     p.settles()
-    assert p.shows("There is no copy: The design lies in the trash.") && p.holds("Subject") == "Mine" && p.shows("Show theirs")
+    assert p.shows("Couldn't copy: The design lies in the trash.") && p.holds("Subject") == "Mine" && p.shows("Show theirs")
     assert (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").contains("Mine")
 }
 
@@ -275,7 +299,7 @@ test "Enter on a part leads to the first of its fields, and to no other" {
     let p = designer()
     p.press("Quote")
     let named = [node.id for node in p.app.drawn.nodes if node.name == "panel first"]
-    assert named.len() == 1 && p.holds("Who said it") == ""
+    assert named.len() == 1 && p.holds("By") == ""
 }
 
 test "a design that is refused leaves the letter as it was, and what is written meanwhile and after is saved" {
@@ -283,7 +307,7 @@ test "a design that is refused leaves the letter as it was, and what is written 
     p.has.insert("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")
     p.press("None")
     p.settles()
-    p.refuses("There is no room for that in this letter.")
+    p.refuses("Too narrow in this letter.")
     p.press("Winter")
     p.types("Subject", "Written meanwhile")
     p.waits(500)
@@ -300,10 +324,10 @@ test "a picture that was cut before keeps its shape when it is moved or brought 
     let picture = "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\",\"crop\":{\"of\":\"${"cd".repeat(32)}\",\"x\":219,\"y\":0,\"w\":563,\"h\":1000}},"
     p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",", "$picture{\"id\":\"a\",")))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "draft" })
+    p.hears("draft")
     p.settles()
     p.press("Picture: Winter")
-    p.press("Cut the picture")
+    p.press("Crop")
     p.press("Bottom")
     // The next press goes on from the one before it, though that has not come yet.
     p.press("2×")
@@ -315,23 +339,23 @@ test "a picture that was cut before keeps its shape when it is moved or brought 
 test "a number can be emptied and written anew" {
     let p = designer()
     p.press("Heading: On site")
-    p.types("Letters, in pixels", "")
-    assert p.holds("Letters, in pixels") == ""
-    p.types("Letters, in pixels", "18")
+    p.types("Text size, px", "")
+    assert p.holds("Text size, px") == ""
+    p.types("Text size, px", "18")
     p.waits(500)
     assert last_save(p).contains("\"size\":18")
 }
 
 test "a design comes back as it was with its name, and one step takes both back" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
     let p = web.trial(site, "/designer/$DRAFT?what=design", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]")], kinds: mail_kinds(), says: [
         ("draft.open", "{\"id\":\"$DRAFT\",\"name\":\"Winter\",\"trashed\":false,\"revision\":5,\"content\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"design\"]}"), ("draft.save", "{\"revision\":6}"),
         ("design.history", "{\"versions\":[{\"revision\":4,\"name\":\"Autumn\",\"content\":$PAGE_OF_IT,\"until\":\"2026-12-27T10:00:00Z\"}],\"rests\":[\"design\"]}"),
     ])
     p.press("More")
-    p.press("How it was before")
+    p.press("Earlier versions")
     p.settles()
-    p.press("Bring it back")
+    p.press("Restore")
     p.waits(500)
     assert p.holds("Name") == "Autumn" && last_save(p).contains("\"name\":\"Autumn\"")
     p.settles()
@@ -353,7 +377,7 @@ test "a colleague who saves while the design is changed is seen, and not written
         p.settles()
         p.waits(500)
         p.settles()
-        if writes { assert p.shows("Somebody has saved this since you opened it") && p.holds("Subject") == "Mine" && last_save(p).is_empty() }
+        if writes { assert p.shows("Somebody else saved this") && p.holds("Subject") == "Mine" && last_save(p).is_empty() }
         else { p.types("Subject", "Next"); p.waits(500); assert last_save(p).contains("Theirs") && last_save(p).contains("\"revision\":7") }
     }
 }
@@ -363,15 +387,15 @@ test "a picture that is on its way is not lost to a cut of the one that stands t
     let picture = "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\"},"
     p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",", "$picture{\"id\":\"a\",")))
     p.waits(10_000)
-    p.happens(web.Happened { what: "said", text: "draft" })
+    p.hears("draft")
     p.settles()
     p.press("Picture: Winter")
-    assert p.shows("Cut the picture")
+    assert p.shows("Crop")
     p.drops_files("[{\"key\":\"k1\",\"name\":\"summer.png\",\"size\":10}]", "Picture: Winter")
-    assert p.app.d.pictures.len() == 1 && !p.shows("Cut the picture")
+    assert p.app.d.pictures.len() == 1 && !p.shows("Crop")
     p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 }, "{\"src\":\"${"cd".repeat(32)}\"}")
     p.waits(500)
-    assert last_save(p).contains("cdcdcd") && p.shows("Cut the picture")
+    assert last_save(p).contains("cdcdcd") && p.shows("Crop")
 }
 
 test "a picture that comes while somebody writes takes nothing from under their hands, and finds its letter also when they have left it" {
@@ -385,13 +409,32 @@ test "a picture that comes while somebody writes takes nothing from under their 
     let q = designer()
     q.drops_files("[{\"key\":\"k1\",\"name\":\"winter.png\",\"size\":10}]")
     let call = q.app.d.pictures[0].call.clone()
-    q.happens(web.Happened { what: "go", text: "/deal" })
+    q.goes("/deal")
     q.happens(web.Happened { what: "pictured", text: call, status: 200 }, "{\"src\":\"${"cd".repeat(32)}\"}")
     q.settles()
-    q.happens(web.Happened { what: "go", text: "/designer/$DRAFT" })
+    q.goes("/designer/$DRAFT")
     q.settles()
     q.waits(500)
     assert last_save(q).contains("cdcd") && (q.kept.lookup("unsaved letter pictures $DRAFT $ME") ?? "").is_empty()
+}
+
+test "on a phone the letter stays over the words, and what leads elsewhere gives way to the keyboard" {
+    let p = designer()
+    p.happens(web.Happened { what: "wide", text: "350", high: 844.0 })
+    p.press("Heading: On site")
+    let under = "max-height:62%"
+    assert p.has_attr("style", under) && !p.has_attr("style", "display:none")
+    let field = [node.dom for node in p.app.drawn.nodes if node.name == "panel first"]
+    // A small phone is as low as that without any keyboard, and has its menu.
+    p.happens(web.Happened { what: "wide", text: "350", high: 500.0 })
+    assert p.has_attr("style", under) && !p.has_attr("style", "display:none")
+    p.happens(web.Happened { what: "wide", text: "350", high: 500.0, key: "typed" })
+    assert p.has_attr("style", "height:500px") && p.has_attr("style", "display:none") && !p.has_attr("style", under)
+    // The field that somebody writes in is the same one, or their keyboard would be gone.
+    assert field.len() == 1 && [node.dom for node in p.app.drawn.nodes if node.name == "panel first"] == field
+    p.writes("Heading", "!")
+    p.waits(500)
+    assert last_save(p).contains("On site!")
 }
 
 test "a name that a colleague gives the letter while its design is changed is not written over without a word" {
@@ -407,7 +450,167 @@ test "a name that a colleague gives the letter while its design is changed is no
         p.waits(500)
         p.settles()
         p.waits(500)
-        assert p.shows("Somebody has saved this since you opened it") == theirs && last_save(p).is_empty() == theirs
+        assert p.shows("Somebody else saved this") == theirs && last_save(p).is_empty() == theirs
         assert p.holds("Subject") == "Mine"
     }
+}
+
+test "a letter that is only begun has the keyboard in its subject, is called by that, and one step takes back both" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let empty = body_of().replace("On call", "")
+    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, empty).replace("January", "New mailing")), ("draft.save", "{\"revision\":6}")])
+    assert p.focus == "subject"
+    p.types("Subject", "Three things")
+    p.types("Subject", "Three things from January")
+    p.waits(500)
+    assert p.holds("Name") == "Three things from January" && last_save(p).contains("\"name\":\"Three things from January\"")
+    p.settles()
+    p.press("Undo")
+    assert p.holds("Name") == "New mailing" && p.holds("Subject") == ""
+    p.types("Name", "February news")
+    p.types("Subject", "Three things")
+    assert p.holds("Name") == "February news"
+}
+
+test "a press on words leads into them, a new part is written in at once, and Escape leads back to the part" {
+    let p = designer()
+    p.press("Heading: On site")
+    assert p.focus == "panel first"
+    p.hits_in("Heading", "Escape")
+    assert p.focus == "box a"
+    // Under what is chosen the next is one press away, and says what it waits for.
+    p.press("Quote")
+    assert p.focus == "panel first" && p.shows("Write the quote")
+    p.press("Line")
+    assert p.focus.starts_with("box ")
+}
+
+test "a name that somebody has given stays when the subject is taken back, and as many steps as there are change no name wrongly" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, body_of().replace("On call", "")).replace("January", "New mailing")), ("draft.save", "{\"revision\":6}")])
+    p.types("Subject", "Three things")
+    p.types("Name", "February news")
+    p.waits(1_500)
+    p.press("Undo")
+    assert p.holds("Subject") == "" && p.holds("Name") == "February news"
+    p.types("Name", "")
+    for i in 0..103 { p.types("Subject", "Subject $i"); p.waits(1_500) }
+    p.press("Undo")
+    assert p.holds("Subject") == "Subject 101" && p.holds("Name") == "Subject 101"
+}
+
+test "a step back or on by a key in the words is the letter's, in the order in which things were done" {
+    for sort in ["Text", "Heading"] {
+        let p = designer()
+        p.press("Heading: On site")
+        p.press(sort)
+        assert p.focus == "panel first"
+        p.writes(sort, "New")
+        p.waits(1_500)
+        p.writes(sort, " words")
+        p.waits(1_500)
+        p.settles()
+        p.press("Centre")
+        p.waits(500)
+        assert last_save(p).contains("center")
+        p.settles()
+        p.hits_in(sort, "Mod+z")
+        p.waits(500)
+        assert p.shows("New words") && !last_save(p).contains("center")
+        p.settles()
+        p.hits_in(sort, "Mod+z")
+        assert p.shows("New") && !p.shows("New words")
+        // On again, from the same field, and what is written then stands where the words went on.
+        p.hits_in(sort, "Mod+Shift+z")
+        p.hits_in(sort, "Mod+y")
+        p.waits(500)
+        assert p.shows("New words") && last_save(p).contains("center")
+        p.settles()
+        p.writes(sort, "!")
+        assert p.shows("New words!")
+        for _ in 0..5 { if p.focus == "panel first" { p.hits_in(sort, "Mod+z") } }
+        // It is gone, and what was chosen before has the keyboard.
+        assert p.focus == "box a" && !p.shows("New")
+    }
+}
+
+test "what is deleted by hand comes back with a step back, and a line of a button goes back and on by keys" {
+    let p = designer()
+    p.press("Heading: On site")
+    p.writes("Heading", "!")
+    p.waits(1_500)
+    p.asks("Heading", "deleteContentBackward")
+    p.waits(1_500)
+    p.press("Undo")
+    p.waits(500)
+    assert last_save(p).contains("On site!")
+    p.settles()
+    p.press("Button: Book a time")
+    p.types("Text", "Book now")
+    p.waits(1_500)
+    p.hits_in("Text", "Mod+z")
+    assert p.holds("Text") == "Book a time"
+    p.hits_in("Text", "Mod+Shift+z")
+    assert p.holds("Text") == "Book now"
+}
+
+test "one step back is one thing that was done, however soon after another, and the caret stands where it stood" {
+    let p = designer()
+    p.press("Text")
+    p.writes("Text", "One sentence.")
+    p.asks("Text", "insertFromPaste", " The wrong thing")
+    assert p.shows("The wrong thing")
+    p.hits_in("Text", "Mod+z")
+    assert p.shows("One sentence.") && !p.shows("The wrong thing")
+    p.hits_in("Text", "Mod+Shift+z")
+    assert p.shows("One sentence. The wrong thing")
+    p.hits_in("Text", "Mod+z")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "Last")
+    // Signs that become a list are two steps: what was typed, and what it became.
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "- ")
+    p.hits_in("Text", "Mod+z")
+    p.waits(500)
+    assert last_save(p).contains("\"text\":\"- \"")
+    p.settles()
+    p.hits_in("Text", "Mod+z")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "!")
+    assert p.shows("Last!")
+}
+
+/// Somebody presses in the words that they write, in this line of them.
+fn caret_at(mut p: web.Trial, line: u64, at: u64) {
+    let (dom, lines): (u32, Vec<str>) = (0, [])
+    for i in 0..p.app.drawn.nodes.len() {
+        if p.app.drawn.attr(i.to_u32(), "marked").is_some() { dom = p.app.drawn.nodes[i].dom }
+        if p.app.drawn.attr(i.to_u32(), "data-line") is .Some(id) { lines.push(id.clone()) }
+    }
+    p.happens(web.Happened { what: "tick", focus: dom, marked: "${lines[line]} $at ${lines[line]} $at" })
+}
+
+test "after a step back one goes on in the line and the place where one was" {
+    let p = designer()
+    p.press("Text")
+    p.writes("Text", "First")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "Second")
+    // The first line becomes a list by mistake.
+    caret_at(mut p, 0, 2)
+    p.press("Bulleted list")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "x")
+    assert p.shows("Fixrst") && p.shows("Second")
+    // And an Enter in the middle of a line.
+    p.asks("Text", "insertParagraph")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "y")
+    assert p.shows("Fixyrst")
+}
+
+test "nothing is asked for where a field or a later line stands" {
+    let field = "{\"t\":\"field\",\"field\":\"month\",\"fallback\":\"\",\"marks\":{\"bold\":false,\"italic\":false}}"
+    assert !letter.is_unwritten("[$field]") && !letter.is_unwritten("[{\"list\":false,\"inline\":[]},{\"list\":false,\"inline\":[$field]}]")
+    assert letter.is_unwritten("[]") && letter.is_unwritten("null") && letter.is_unwritten("[{\"list\":false,\"inline\":[]}]")
 }

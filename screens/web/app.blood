@@ -22,7 +22,7 @@ pub struct PageOf {
 }
 
 @derive(std.Json)
-struct Kinds_ { kinds: Vec<scope.Kind> }
+struct Kinds { kinds: Vec<scope.Kind> }
 struct Place<S> { state: S }
 /// What a state or an address was, or what it is from the beginning when that cannot be read any more. A field with no beginning is a mistake that every page shows at once.
 fn first<T: std.Json>(text: str) -> T {
@@ -147,19 +147,10 @@ pub struct App {
     ask_at: i64 = 0,
     out: Vec<Errand> = [],
     /// What waits for the browser to throw its dice.
-    chances: Vec<Thrown> = [],
-    /// What waits for the browser to say what a text comes to.
+    chances: Vec<Act> = [],
     digests: Vec<Digesting> = [],
 }
-struct Thrown { act: Act, code: bool }
-struct Digesting { of: str, act: Act }
-
-/// Of what the browser has thrown, 16 letters and digits without those that are taken for each other.
-fn read_aloud(chance: str) -> str {
-    let out: str = ""
-    for c in chance.upper().chars() { if out.len() < 16 && !(c is 48 | 49 | 73 | 76 | 79) { out.push(std.text.from_scalar(c)) } }
-    out
-}
+struct Digesting { of: str, act: Act, otherwise: Act }
 
 pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = []) -> str {
     a.d.now = now.to_i64()
@@ -331,12 +322,13 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "newer" => a.d.newer = true,
         "heard" => { a.d.heard.retain({ one => one.name != w.key }); a.d.heard.push(Heard { name: w.key.clone(), status: w.status, text: std.text.from_utf8_lossy(body) }) },
         "chance" => { if !a.chances.is_empty() {
-            let act = a.chances[0].act.with(if a.chances[0].code { read_aloud(w.text) } else { w.text.clone() })
+            let act = a.chances[0].with(w.text)
             let _ = a.chances.try_remove(0)
             a.steps(site, act)
         } },
         "digest" => if a.digests.find_index({ one => one.of == w.key }) is .Some(i) {
-            let act = a.digests[i].act.with_digest(w.text)
+            let act = if w.status == 200 { a.digests[i].act.with_digest(w.text) } else { a.digests[i].otherwise.clone() }
+            if w.status != 200 { a.d.tell(t"This cannot be made in this browser. Open Scope at an address that begins with https.".key, true) }
             let _ = a.digests.try_remove(i)
             a.steps(site, act)
         },
@@ -344,6 +336,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "wide" => {
             a.v.wide = std.num.parse_u64(w.text) ?? a.v.wide
             if w.high > 0.0 { a.v.high = w.high }
+            a.v.typed_on = w.key == "typed"
             a.v.fits()
         },
         "words" => {
@@ -352,7 +345,8 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         },
         "away" => a.d.tell(AWAY),
         // Only the browser knows whether it did.
-        "copied" => match w.status { 200 => { let says = std.mem.take(mut a.d.now_here.copying) ?? t"Copied."; a.d.tells(says) }, 409 => a.d.tell(t"Your browser did not let Scope copy it. It is marked now: press Ctrl C.".key, true), _ => a.d.tell(t"Your browser did not let Scope copy it.".key, true) },
+        "copied" => match w.status { 200 => { let says = std.mem.take(mut a.d.now_here.copying) ?? t"Copied."; a.d.tells(says) }, 409 => a.d.tell(t"Couldn’t copy. Press Ctrl C.".key, true), _ => a.d.tell(t"Couldn’t copy.".key, true) },
+        "taking" => a.v.taking = Taking { is: w.key.clone(), of: w.text.clone(), count: w.status },
         "packed" => {
             let name = w.text.clone()
             let says = if name.is_empty() { t"The file is saved." } else { t"$name could not be read, so nothing was saved." }
@@ -373,7 +367,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
 }
 
 /// What an element was given for this.
-priv fn App.meets(mut a: App, site: Site, w: Happened, on: On_) {
+priv fn App.meets(mut a: App, site: Site, w: Happened, on: Hears) {
     let found: Option<Act> = .None
     for one in a.v.deeds { if one.on == on && a.drawn.nodes[one.node].dom == w.node && (on != .Keys || one.keys.split(" ").contains(w.key)) { found = .Some(if on == .Writes { one.act.with_value(w.text, w.text) } else { one.act.with(w.text) }) } }
     if found is .Some(act) { a.steps(site, act) }
@@ -461,12 +455,13 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .CopyLink => a.out.push(.CopyLink),
             .Copy(text) => a.out.push(.Copy { text: text.clone(), is_place: false }),
             .CopyPlace(to) => a.out.push(.Copy { text: to.clone(), is_place: true }),
-            .Chance(steps) => { a.chances.push(Thrown { act: Act { steps: steps.clone() }, code: false }); a.out.push(.Chance) },
-            .Code(steps) => { a.chances.push(Thrown { act: Act { steps: steps.clone() }, code: true }); a.out.push(.Chance) },
-            .Digest { of, then } => { a.digests.push(Digesting { of: of.clone(), act: Act { steps: then.clone() } }); a.out.push(.Digest { of: of.clone() }) },
+            .Chance(steps) => { a.chances.push(Act { steps: steps.clone() }); a.out.push(.Chance) },
+            .Code(steps) => { a.chances.push(Act { steps: steps.clone() }); a.out.push(.Code) },
+            .Digest { of, then, otherwise } => { a.digests.push(Digesting { of: of.clone(), act: Act { steps: then.clone() }, otherwise: Act { steps: otherwise.clone() } }); a.out.push(.Digest { of: of.clone() }) },
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
             .TakeBack(call) => a.d.takes_back(call),
+            .ChangeAnyway(id) => a.d.changes_anyway(id),
             .Sends { slot, empty, along, call } => a.lends_out(slot, empty, along, call),
         }
     }
@@ -481,6 +476,7 @@ priv fn App.follows(mut a: App, site: Site) {
     for one in std.mem.take(mut a.d.steps) { match one {
         .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = a.meant(name), .Gently(name) => { a.focus = a.meant(name); a.gently = true }, .Copy(text) => a.out.push(.Copy { text: text.clone() }),
         .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
+        .Take { kinds } => a.out.push(.Take { kinds: kinds.clone() }),
         // Whoever has gone on to something else is not taken from there.
         .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
     } }
@@ -550,6 +546,7 @@ priv fn App.hears_ends(mut a: App, site: Site) {
         for one in a.d.left_here { if one.call == end.call && end.refusal.is_empty() && a.d.member is .Some(me) {
             let (name, value) = ("${one.name} $me", std.json.encode(one.value))
             a.kept_elsewhere(name, value)
+            a.v.left_here.push(one.name.clone())
             a.out.push(.Keep { name, value, checking: "" })
         } }
         a.d.left_here.retain({ one => one.call != end.call })
@@ -605,7 +602,7 @@ priv fn App.knows(mut a: App, at_door: bool) {
     a.kinds_of = now
     // The same browser, and another person in it, who signed in elsewhere while nobody looked here.
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(it) && a.d.member.is_some() && it.member.is_some() && it.member != a.d.member { a.d.gives_way(); return }
-    if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
+    if looked<Kinds>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.claims(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
     a.likes()
     let mail = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1
@@ -625,7 +622,7 @@ priv fn App.knows(mut a: App, at_door: bool) {
 }
 @derive(std.Json)
 struct Liked { rows: Vec<Record> = [] }
-priv fn liked_in(r: Record, name: str) -> str { (try std.json.decode<str>(r.field(name))).ok() ?? "" }
+priv fn liked_in(r: Record, name: str) -> str { r.text(name) }
 /// All is drawn as they want it from now on, with rows as high as that takes.
 priv fn App.likes_it(mut a: App, likes: Likes) {
     a.v.tongue.likes = likes.clone()
@@ -707,8 +704,9 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         if !a.d.kept("import").is_empty() {
             if (try std.json.decode<Counted>(a.d.kept("import"))).ok() is .Some(count) {
                 let (saved, total) = (count.saved, count.total)
-                let words = t"The tab closed during an import. Scope last confirmed $saved of $total rows saved. Check the list before trying again."
-                a.d.tell(words.key, true, "", words.holds)
+                let words = if count.stopped { t"Import stopped at $saved of $total rows." }
+                    else { t"An import broke off at $saved of $total rows. Check the list before trying again." }
+                a.d.tell(words.key, !count.stopped, "", words.holds)
             }
             a.d.keep("import", "")
         }

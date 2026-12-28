@@ -142,7 +142,16 @@ pub fn text_of(value: std.json.Value) -> str { if value is .Str(text) { text.clo
 
 @derive(std.Json, Ts)
 @std.Json(deny_unknown_fields)
-pub struct Changes { pub changes: Vec<Change> }
+pub struct Changes {
+    pub changes: Vec<Change>,
+    @std.Json(omit_empty) pub skip_moved: Option<bool> = .None,
+}
+
+@derive(std.Json, Ts)
+pub struct Changed {
+    pub touched: u64,
+    @std.Json(omit_empty) pub skipped: Vec<Id> = [],
+}
 
 /// How many records were touched.
 @derive(Copy, std.Json, Ts)
@@ -202,6 +211,7 @@ pub struct Undo {
     pub call: Id,
     /// Others that are taken back with it, such as two changes of the same field, the one after the other.
     pub also: Vec<Id> = [],
+    @std.Json(omit_empty) pub skip_moved: Option<bool> = .None,
 }
 
 @derive(std.Json, Ts)
@@ -213,7 +223,11 @@ pub struct Erase {
 }
 
 @derive(std.Json, Ts)
-pub struct Lines { pub changes: Vec<Told> }
+pub struct Lines {
+    pub changes: Vec<Told>,
+    /// The last line that was looked at, when there can be more: ask for what comes `after` it, or `before` it.
+    @std.Json(omit_empty) pub upto: Option<u64> = .None,
+}
 
 @derive(Copy, std.Json, Ts)
 @std.Json(deny_unknown_fields)
@@ -233,12 +247,12 @@ priv fn find(ask: Find) -> Found needs { Records } fails { Refusal } { Records.f
 priv fn beside(ask: Beside) -> Neighbours needs { Records } fails { Refusal } { Records.beside(ask)? }
 priv fn total(ask: Total) -> Totals needs { Records } fails { Refusal } { Records.total(ask)? }
 priv fn search(ask: Search) -> Hits needs { Records } fails { Refusal } { Records.search(ask)? }
-priv fn changes(ask: Since) -> Lines needs { Records } fails { Refusal } { Lines { changes: Records.told(ask)? } }
-priv fn change(ask: Changes) -> Touched needs { Records } fails { Refusal } { Touched { touched: Records.put(ask.changes)? } }
+priv fn changes(ask: Since) -> Lines needs { Records } fails { Refusal } { let (changes, upto) = Records.told_upto(ask)?; Lines { changes, upto } }
+priv fn change(ask: Changes) -> Changed needs { Records } fails { Refusal } { Records.change(ask)? }
 priv fn undo(ask: Undo) -> Undone needs { Records } fails { Refusal } {
     let calls: Vec<Id> = [ask.call]
     calls.append_cloned(ask.also)
-    Records.undo(calls)?
+    Records.undo(calls, ask.skip_moved == .Some(true))?
 }
 
 /// The SQL that the server goes by is nobody else's business.
@@ -246,10 +260,10 @@ priv fn kinds(ask: WhichKinds) -> Shapes needs { Records } fails { Refusal } {
     let shown: Vec<Kind> = []
     let merges = ask.merge && Records.may("merge")
     for kind in Records.kinds()? {
-        let fields = [Field { called: "", open: "", formula: .None, ..field.clone() } for field in kind.fields]
+        let fields = [Field { called: "", open: "", face: "", begun: "", formula: .None, ..field.clone() } for field in kind.fields]
         let may = kind.may.clone()
         if merges && may.contains("change") && may.contains("trash") && fields.any({ f => f.name == "merged_into" }) { may.push("merge") }
-        shown.push(Kind { guarded: "", fields, may, ..kind.clone() })
+        shown.push(Kind { guarded: "", begun: "", fields, may, ..kind.clone() })
     }
     // What a way in may do ends with it.
     Shapes { kinds: shown, rests: ["kind", "field", "role", "rights", "holds", "pass", "setting"] }
