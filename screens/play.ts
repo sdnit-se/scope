@@ -901,6 +901,11 @@ const keys = async () => {
     await page.goto(`${at}/people?columns=name,more_emails`); await page.locator('[role=row][tabindex]').nth(9).focus(); for (const key of ['ArrowRight', 'ArrowRight', 'Enter']) await press(key)
     const box = page.locator('[popover] textarea'); await box.waitFor(); await box.fill('someone@example.test'); await press('Tab'); const from = at_(); await press('ControlOrMeta+Enter'); await page.waitForTimeout(200)
     is(`Ctrl Enter on Save beside a longer text leaves it where it is (${at_()})`, at_() === from && await box.inputValue().catch(() => '') === 'someone@example.test'); await box.fill('').catch(() => {}); await press('Escape')
+    // Nor from a button beside a text that no browser keeps, such as the day of a confidential note. Few may write one, so a text of that sort is put there by hand.
+    await page.goto(`${at}/customers?view=all`); await row().focus(); await press('Enter'); const aside = page.locator('aside'); await aside.waitFor(); await value(page, 'City').waitFor(); const beside = at_()
+    await aside.evaluate((it) => { const text = document.createElement('textarea'); text.id = 'typed'; text.value = 'Wants to leave in May'; it.append(text) }); await aside.locator('button').first().focus(); await press('ControlOrMeta+Enter'); await page.waitForTimeout(200)
+    is('Ctrl Enter on a button leaves a page where something typed stands', at_() === beside && await page.locator('#typed').inputValue() === 'Wants to leave in May')
+    await page.locator('#typed').evaluate((it) => it.remove()); await aside.locator('button').first().focus(); await press('ControlOrMeta+Enter'); is('and leads on once nothing does', await page.waitForURL(/full=yes/).then(() => true, () => false))
     const offers = page.locator('#offers [role=row][id]'), sorts = async () => new Set(await offers.evaluateAll((all) => all.map((one) => (one as HTMLElement).innerText.split('\n').at(-1)!.trim())))
     await press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type('an'); await offers.first().waitFor(); await page.getByRole('group', { name: 'Only one kind' }).getByRole('button', { name: 'People' }).click(); await page.waitForTimeout(200)
     is(`a press leaves one kind (${[...await sorts()]})`, [...await sorts()].join() === 'Person' && await page.evaluate(() => document.activeElement?.getAttribute('role')) === 'combobox'); await reads(page, 'the line with one kind'); await page.screenshot({ path: `${pictures}/narrowed.png` })
@@ -912,15 +917,6 @@ const keys = async () => {
     await page.reload(); await rows.first().waitFor(); is('it stays so after a reload', await wide(menu) < 90); await folds('Unfold the menu'); is('and comes back', await wide(menu) === was)
     await press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); is('and the page of keys has them', await page.getByRole('dialog', { name: 'Keys' }).getByText('G then O').isVisible()); await reads(page, 'the page of keys, with those of two letters'); await page.screenshot({ path: `${pictures}/keys.png` })
   })
-  // And from the day of a confidential note, which no browser keeps.
-  const recruiter = await opens('/application', { as: 'recruiter' })
-  await tells(recruiter, 'a confidential note and Ctrl Enter', async () => {
-    await recruiter.locator('[role=row][tabindex="0"]').first().focus(); await recruiter.keyboard.press('Enter'); await recruiter.locator('aside').waitFor()
-    const note = recruiter.getByRole('textbox', { name: 'Write a confidential note' }); if (!(await note.waitFor({ timeout: 3000 }).then(() => true, () => false))) await recruiter.locator('aside').getByRole('link', { name: 'Details' }).click()
-    await note.fill('Wants to leave in May'); await recruiter.getByRole('button', { name: 'First written' }).focus(); const from = recruiter.url(); await recruiter.keyboard.press('ControlOrMeta+Enter'); await recruiter.waitForTimeout(200)
-    is('a confidential note stays when Ctrl Enter is pressed beside it', recruiter.url() === from && await note.inputValue() === 'Wants to leave in May'); await note.fill(''); await recruiter.keyboard.press('Escape')
-  })
-  await close(recruiter.context())
   await close(page.context())
 }
 
