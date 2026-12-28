@@ -258,7 +258,7 @@ struct This { application: scope.Id }
 
 const ALONE: web.Look = web.look("alone", [.Grow, .Stack(.None), .Back(.Sheet), .Dropped([.Ring(.ActInk), .Back(.Chosen)])])
 const COLUMNS: web.Look = web.look("columns", [.Grow, .Row(.None), .Across(.Stretch)])
-const MIDDLE: web.Look = web.look("middle", [.Grow, .Scrolls, .Holds, .Stack(.S5), .Across(.Middle), .Pad(.S2, .S6), .Is("pale", [.Faded])])
+const MIDDLE: web.Look = web.look("middle", [.Grow, .Scrolls, .Holds, .Stack(.S5), .Across(.Start), .Pad(.S2, .S6), .Is("pale", [.Faded])])
 const READS: web.Look = web.look("reads", [.Stack(.S5), .Keep, .Wide(.Whole), .AtMost(.Reading), .PadSide(.Bottom, .S7)])
 /// Twelve months that a finger can hit need all of this.
 const ASIDE: web.Look = web.look("aside", [.Wide(.Waits), .Keep, .Scrolls, .Stack(.None), .Edge(.Left, .Line), .Pad(.S2, .S6)])
@@ -388,7 +388,7 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
     }
     if show && applicants is .Some(side) {
         part.bar(mut v) { v =>
-            part.tabs(mut v, t"Sections", tabs, !two, room_in(mut v, w) - 24)
+            part.tabs(mut v, t"Sections", tabs, false, room_in(mut v, w) - 24)
             v.leaf("span", part.GAP, [])
             if room_in(mut v, w) >= 450 { applicant_columns(mut v) }
             part.actions(mut v, "add ${side.name}", joins_here(v, side), true)
@@ -396,7 +396,7 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
         applicants_by_stage(mut v, w, side)
         return
     }
-    part.tabs(mut v, t"Sections", tabs, first && !two, room_in(mut v, w))
+    part.tabs(mut v, t"Sections", tabs, false, room_in(mut v, w))
     if history { happened(mut v, s, w, k, r, name, trashed); return }
     if w.side == "details" { told_together(mut v, s, w, k, r); return }
     for side in s.sides { if side.name == w.side { listed(mut v, w, k, side) } }
@@ -419,8 +419,8 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
             if w.alone { under(mut v, w, k, r, name, does, trashed) }
         }
         if has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", OWNED, []) { v =>
-            v.el("span", PLACED, []) { v => v.text(v.tongue.word(f.words)) }
-            part.value(mut v, k.name, f, r)
+            if r.field(f.name) != "null" { v.el("span", PLACED, []) { v => v.text(v.tongue.word(f.words)) } }
+            owner_said(mut v, k, f, r)
         } } }
         v.el("div", HEAD_DOES, []) { v =>
             if w.alone && w.count > 1 && !v.narrow {
@@ -443,6 +443,12 @@ fn does_with(mut v: web.View, w: Way, k: scope.Kind, trashed: bool) {
     if !(k.name is "note" | "task" | "message" | "reply") && !(takes_files(v, k, trashed) is .None) { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Add a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true) } }
     part.actions(mut v, "head", w.calls, true)
 }
+/// Whose it is. Where nobody is picked it says for what, to whoever may pick somebody.
+fn owner_said(mut v: web.View, k: scope.Kind, f: scope.Field, r: web.Record) {
+    let nobody = r.field(f.name) == "null"
+    if nobody && !k.may.contains("change") { return }
+    part.value(mut v, k.name, f, r, instead: if nobody { .Some(web.Words { key: f.words.clone() }) } else { .None })
+}
 /// Keeps it at the side with a press, or no more.
 fn star(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>) {
     if r.raw != "{}" && does.any({ it => it.key == "F" }) { part.button(mut v, t"Favorite", part.keeps_it(k.name, w.id, name), kind: .Bare, sign: .Favorite, alone: true, on: part.is_kept(mut v, w.id)) }
@@ -456,7 +462,7 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does:
 }
 fn said_under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
     v.el("div", UNDER, []) { v =>
-                if !has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", AS_WIDE, [.Key("owner")]) { v => part.value(mut v, k.name, f, r) } } }
+                if !has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", AS_WIDE, [.Key("owner")]) { v => owner_said(mut v, k, f, r) } } }
                 if k.name == "application" && r.raw != "{}" && r.field("person") == "null" { if part.field_of(v, k.name, "person") is .Some(f) { v.el("div", AS_WIDE, [.Key("person")]) { v => part.value(mut v, k.name, f, r, place: .Among, instead: .Some(t"Who is it?")) } } }
                 for name in under_name(k) { if part.field_of(v, k.name, name) is .Some(f) && r.field(name) != "null" { v.el("div", AS_WIDE, [.Key(name.clone())]) { v =>
                 // What it leads to is opened from here, and changed among the details.
