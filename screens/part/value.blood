@@ -73,6 +73,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let (names, changes) = if v.kind(kind) is .Some(k) { (k.label == of.name, k.may.contains("change") || more.mine) } else { (false, true) }
     // The same value may stand in a row and in the record beside it, and is written in one of them.
     let small = more.place is .Cell | .Card
+    let brief = kind == "task" && more.place == .Cell && of.holds is .Time
     let (now, what, how) = (r.field(of.name), "${r.id} ${of.name}${if small { " cell" } else { "" }}", way(of))
     let called = if more.place == .Cell && !v.cell.is_empty() { v.cell.clone() } else { "value $what" }
     let wrong: Option<web.Wrong> = if v.why(r.id, of.name) is .Some(w) { .Some(w.to_owned()) } else { .None }
@@ -88,7 +89,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         if may { set.push(.Is("may")); set.push(.Press(web.opens(what))) }
         if now == "null" && !(small && more.short) && more.instead.is_none() { set.push(.Is("empty")) }
         if late { set.push(.Is("late")) }
-        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short) }; if late { v.el("span", LATE, []) { v => v.say(t"late") } } }
+        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short || brief, brief) }; if late { v.el("span", LATE, []) { v => v.say(t"late") } } }
         return
     }
     let imported = needs_type(kind, of.name, r)
@@ -110,7 +111,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         if has { .Keys("Enter Space F2", does.clone()) } else { .None }, if has { .Keys("Letter", begins) } else { .None }, if has && !(small && v.about.picks) { .Keys("Mod+c", web.copies(text)) } else { .None },
         // One that was refused is let be by the same key.
         if !has || !may { .None } else if c.wrong.is_some() { .Keys("Delete Backspace Escape", let_be.clone()) } else if (!f.needed || imported) && now != "null" && !(f.holds is .Secret) { .Keys("Delete Backspace", clear.clone()) } else { .None },
-    ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more, may) } else { shows(mut v, f, now, more.short, !more.setting && more.place == .Fact) } }
+    ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more, may) } else { shows(mut v, f, now, more.short || brief, brief || !more.setting && more.place == .Fact) } }
     if !open { return }
     // The reason for lifting a block goes with that very change. The old reason was for stopping mail.
     if why || block && c.wrong is .Some(w) && w.shown == "null" {

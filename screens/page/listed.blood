@@ -289,9 +289,17 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                 chosen: s.place_of(at.open), sort, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
                 presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(mut v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
             }
-            if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
+            if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table_with_mark(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
                 let place = which.place({ id => s.place_of(id) })
                 if place is .Some(i) && i < s.order.len() { let r = s.row(i).to_owned(); (place, r.id.clone(), if which is .At(_) { [] } else if lay.own { part.can(k, on(s, at, lay, r, letters)) } else { s.with_copy(part.can(k, on(s, at, lay, r, letters)), names, r.id) }) } else { (place, "", []) }
+            }, { v, i =>
+                if lay.kind == "task" && at.trashed.is_empty() {
+                    let r = s.row(i)
+                    if r.text("state") == "done" { v.el("span", FINISHED, [.Label(t"Done"), .Role("img")]) { v => part.sign(mut v, .Done, same: true) } }
+                    else if k.may.contains("change") && fields.any({ f => f.name == "state" && f.sets }) && can_finish("task", r) is .Some(state) {
+                        part.task_ring(mut v, r.id, part.task_label(r.text("title"), task_company(r)), web.writes("task", r.id, "state", std.json.encode(state), v.tongue.says(t"Marked done.")).with("done"))
+                    }
+                }
             }) { v, i, key =>
                 let r = s.row(i)
                 if lay.extra.any({ x => x.key == key }) { cell(mut v, r, key) } else { for f in fields { if f.name == key { stands_there(mut v, lay.kind, f, r, f.name == k.label) } } }
@@ -356,8 +364,15 @@ fn to_another(lay: Lay, at: ListAt, open: str, full: str) -> str { lay.to(ListAt
 /// What there is to draw with before the server has said what a kind has.
 fn nothing_yet(lay: Lay) -> scope.Kind { scope.Kind { name: lay.kind.clone(), words: "", label: "name", may: [], fields: [] } }
 
+const FINISHED: web.Look = web.look("task-finished", [.Keep, .Row(.None), .Ink(.Good)])
+const TASK_COMPANY: web.Look = web.look("task-company", [.OneLine, .Weight(.Plain), .Ink(.Soft)])
+const EMPTY_OWNER: web.Look = web.look("empty-owner", [.WhenNear])
 fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads: bool) {
     // Whose it is says the face alone, and on a phone so does everybody of ours.
+    if !leads && f.name == "owner" && r.field(f.name) == "null" {
+        v.el("div", EMPTY_OWNER, []) { v => part.value(mut v, kind, f, r, place: .Cell, short: true) }
+        return
+    }
     if !leads { part.value(mut v, kind, f, r, place: .Cell, short: f.name == "owner" || v.narrow && f.links == .Some("member")); return }
     let name = if kind == "file" { file_called(v.tongue, r.text("name"), r.text("type"), r.text("made_at")) } else { part.said(v.tongue, f, r.field(f.name)) }
     let begins = begun(r)
@@ -367,6 +382,10 @@ fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads
     // Who works at a customer is one of ours.
     if kind == "assignment" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.face(mut v, "member", web.Link { id, name: .Some(name.clone()) }) }
     if name.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"Without a name") } } else { part.named(mut v, name) }
+    if kind == "task" {
+        let company = task_company(r)
+        if !part.task_mentions(name, company) { v.el("span", TASK_COMPANY, [.Attr("title", company.clone())]) { v => v.text(company) } }
+    }
 }
 
 fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) -> Vec<part.Group> {

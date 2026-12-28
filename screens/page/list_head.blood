@@ -170,7 +170,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let filter = part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, v, at, tab, k) } else { [] } }
         let open = v.open == "display"
         let display: Vec<part.Item> = [
-            part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if open || part.is_open(v, "list", t"Columns") { columns_offered(at, lay, tab, k, names) } else { [] } },
+            part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if open || part.is_open(v, "list", t"Columns") { columns_offered(at, lay, tab, k, columns_in_tab(at, tab, k, names)) } else { [] } },
             part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if open || part.is_open(v, "list", t"Group by") { groups_offered(s, at, lay, tab, k) } else { [] } },
             part.Item { words: t"Sort by", act: web.nothing(), sign: if at.sort.starts_with("-") { .Down } else { .Up }, body: .Lines, lines: if open || part.is_open(v, "list", t"Sort by") { sorts_offered(at, lay, tab, k, columns) } else { [] } },
         ]
@@ -276,8 +276,24 @@ fn sorts_offered(at: ListAt, lay: Lay, tab: Tab, k: scope.Kind, columns: Vec<par
 const OWNERS: web.Look = web.look("owners", [.Row(.S1), .Keep])
 const OWNER: web.Look = web.look("owner", [.Row(.S2), .Pad(.S1, .S1), .Weight(.Firm), .Round(.Corner), .Hand, .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Ring(.ActInk)]), .Is("mine", [.PadSide(.Right, .S3)])])
 
+fn columns_in_tab(at: ListAt, tab: Tab, k: scope.Kind, names: Vec<str>) -> Vec<str> {
+    if !at.columns.is_empty() { return names.clone() }
+    let .Some(fits) = tab.fits else { return names.clone() }
+    let changed = tab.saved && !at.only.is_empty()
+    let kept: Vec<scope.Where> = if changed { part.each_of(tests_of(at)) } else { [] }
+    let out = names.clone()
+    for rule in part.each_of([fits.clone()]) {
+        let .Some(name) = rule.field else { continue }
+        if changed && !kept.any({ one => std.json.encode(one) == std.json.encode(rule) }) { continue }
+        let .Some(value) = rule.equals else { continue }
+        if name == k.label || value is .List { items } && items.len() != 1 { continue }
+        let .Some(field) = named_in(k.fields, name) else { continue }
+        if field.holds is .Choice | .Flag | .Link | .Text | .Number | .Date | .Time { out.retain({ one => one != name }) }
+    }
+    if out.is_empty() { names.clone() } else { out }
+}
 fn visible_columns(v: web.View, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<str> {
-    let names = columns_of(at, tab, lay, .Some(k.clone()))
+    let names = columns_in_tab(at, tab, k, columns_of(at, tab, lay, .Some(k.clone())))
     if at.columns.is_empty() && is_mine(v, at, tab) { names.retain({ name => name != "owner" }) }
     names
 }

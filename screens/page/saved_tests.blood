@@ -16,6 +16,20 @@ fn with_saved(address: str, may: str = "\"see\",\"make\",\"change\",\"trash\",\"
 }
 fn last_sent(p: web.Trial) -> str { p.sent[p.sent.len() - 1].clone() }
 
+test "a saved tab says its stage once and Display can bring the column back" {
+    let ask = r#"{"kind":"deal","where":{"all":[{"field":"stage","is":"meeting"},{"field":"name","has":"s"}]}}"#
+    let p = with_saved("/deal?view=$MY_LIST", "\"see\"", ask)
+    assert p.shows("Sales stage: Meeting") && !in_order(p, ["Name: s", "Name", "Sales stage", "Amount"])
+    p.press("Display")
+    p.press("Sales stage")
+    p.shuts()
+    assert p.address().contains("columns=") && in_order(p, ["Name: s", "Name", "Amount", "Sales stage"])
+    p.goes("/deal?view=$MY_LIST&only=%5B%5D")
+    assert in_order(p, ["Name", "Sales stage", "Amount"])
+    let several = with_saved("/deal?view=$MY_LIST", "\"see\"", r#"{"kind":"deal","where":{"field":"stage","is":["meeting","won"]}}"#)
+    assert in_order(several, ["Name", "Sales stage", "Amount"])
+}
+
 test "what a saved list is filtered by stands there, and is saved again only when it is another" {
     let p = with_saved("/deal?view=$MY_LIST")
     assert in_order(p, ["Mine 3", "Säljmöte", "Old ones", "Sales stage: not Won", "Name: s", "Switches"]) && !p.reads().contains("Save")
