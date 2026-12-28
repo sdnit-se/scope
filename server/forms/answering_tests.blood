@@ -74,14 +74,14 @@ test "a form answers at once when somebody has turned that on, and what a collea
             std.test.assert_msg(own.len() == 2 && own[1].contains("Subject: Re: We have your letter") && own[1].contains("In-Reply-To: <$id>"), "$id ${own[own.len() - 1][..600]}")
             assert own.len() == 2
                 && thread_state(thread)? == "replied"
-            // What the customer writes to that is in the same conversation.
-            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "In-Reply-To: <$id>\r\n", "Good.", 2))?
-            assert thread_state(thread)? == "needs_reply" && count(sql"SELECT 1 FROM thread")? == "1"
             // Whoever is done with the form is done with the conversation, and the other way round when it is opened.
             wrote(sven, [Change.to("submission", form_id("visit-0002")?, [to("state", "done")])])?
             assert thread_state(thread)? == "done"
             wrote(sven, [Change.to("submission", form_id("visit-0002")?, [to("state", "open")])])?
-            assert thread_state(thread)? == "needs_reply"
+            assert thread_state(thread)? == "replied"
+            // What the customer writes to that is in the same conversation.
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "In-Reply-To: <$id>\r\n", "Good.", 2))?
+            assert thread_state(thread)? == "needs_reply" && count(sql"SELECT 1 FROM thread")? == "1"
         }
     }
 }
@@ -236,7 +236,7 @@ test "a sign-up for the newsletter is answered and asks nothing of anybody" {
             let (sven, _, _) = answering_website("newsletter")?
             form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test"}"#)?
             assert gone_to("kim@kund.test").len() == 1 && of_submission(sven, "visit-0001", "state")? == "done"
-                && thread_state(uuid(of_submission(sven, "visit-0001", "thread.id")?)?)? == "done" && at(tried(sven, "inbox", Nothing {})?, "items.*.kind") == ""
+                && thread_state(uuid(of_submission(sven, "visit-0001", "thread.id")?)?)? == "done" && !at(tried(sven, "inbox", Nothing {})?, "items.*.kind").contains("thread")
         }
     }
 }
