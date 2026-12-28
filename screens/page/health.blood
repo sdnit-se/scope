@@ -2,7 +2,7 @@
 namespace page
 
 @derive(std.Json, web.Row)
-pub struct Told_ { pub id: scope.Id, pub page: Option<str>, pub words: Option<str>, pub version: Option<str>, pub browser: Option<str>, pub made_at: Option<str>, pub made_by: Option<web.Link>, pub looked_at: Option<str> }
+pub struct Told_ { pub id: scope.Id, pub page: Option<str>, pub presses: Option<str>, pub stopped: Option<str>, pub words: Option<str>, pub version: Option<str>, pub browser: Option<str>, pub made_at: Option<str>, pub made_by: Option<web.Link> }
 @derive(std.Json, web.Row)
 pub struct Pause_ { pub id: scope.Id, pub starts_at: Option<str>, pub ends_at: Option<str>, pub link: Option<str> }
 
@@ -16,10 +16,16 @@ fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
         if reports > 0 { part.folded_settings(mut v, "reports", t"Problem reports", .Check, t"$reports", false) { v => for i in 0..s.told.len() { let one = s.told.row(i).to_owned(); v.el("article", STOPPED, [.Key("${one.id}")]) { v =>
             v.el("div", JOB_WORDS, []) { v =>
                 v.el("span", part.STRONG, []) { v => if one.words is .Some(it) && !it.is_empty() { v.text(it) } else { v.text(web.or_empty(one.page)) } }
+                let context = [web.or_empty(one.page), web.or_empty(one.presses), web.or_empty(one.stopped), web.or_empty(one.version), web.or_empty(one.browser)]
+                for line in context { if !line.is_empty() && (one.words.is_some() || line != web.or_empty(one.page)) { v.el("span", part.QUIET_LINES, []) { v => v.text(line) } } }
                 let who = web.name_of(one.made_by)
                 v.el("span", part.QUIET_LINES, []) { v => if web.moment(web.or_empty(one.made_at)) is .Some(when) { v.say(t"$who, $when") } }
             }
-            part.button(mut v, t"I have looked", runs(.Looked { wrong: "${one.id}" }), kind: .Bare, sign: .Done, alone: true)
+            let answer = v.kept("wrong reply ${one.id}", "")
+            let send = web.sends(answer, "", runs(.Fixed { wrong: "${one.id}", answer: answer.now.clone() }))
+            part.button(mut v, t"I have looked", runs(.Looked { wrong: "${one.id}" }), off: !answer.now.trim().is_empty(), kind: .Bare, sign: .Done, alone: true)
+            part.field(mut v, t"What was fixed", answer.now, answer.set(web.TYPED))
+            part.button(mut v, t"Reply and close", send, off: answer.now.trim().is_empty(), sign: .Done)
         } } } }
         let all: Vec<scope.Job> = if s.jobs.now is .Some(it) { it.jobs.clone() } else { [] }
         let stuck = [one.clone() for one in all if one.state is "unsure" | "stopped"]

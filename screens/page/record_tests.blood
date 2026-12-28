@@ -168,6 +168,38 @@ test "of whom little is known there is no box that is empty" {
     assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Follow up\"") && sent.contains("\"due\":\"2026-12-29T09:00\"") && sent.contains("\"target\":\"$B\"") && p.shows("Tue 29 Dec") && !p.shows("Nothing is planned")
 }
 
+test "what lies in the trash keeps what belongs to it" {
+    for lies in [true, false] {
+        let p = a_record("/customers/$N1?view=all&side=people&full=yes", nothing_told(), [(if lies { "company trashed" } else { "company" }, "[{\"id\":\"$N1\",\"name\":\"Gamla Bygg\"}]"), ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"company\":{\"id\":\"$N1\",\"name\":\"Gamla Bygg\"}}]")])
+        assert p.shows("Nora Nykund")
+        assert p.has_attr("aria-label", "Add to people") != lies
+        assert p.has_attr("aria-label", "More for Nora Nykund") != lies
+    }
+    // Taken out of it, it is as any other at once.
+    let row = "[{\"id\":\"$N1\",\"name\":\"Gamla Bygg\"}]"
+    let back = a_record("/customers/$N1?view=all&full=yes", nothing_told(), [("company trashed", row.clone()), ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"company\":{\"id\":\"$N1\",\"name\":\"Gamla Bygg\"}}]")])
+    assert !back.has_attr("aria-label", "Add to people")
+    back.becomes("company", row)
+    assert back.has_attr("aria-label", "Add to people")
+}
+
+fn a_task(state: str, lies: str = "task") -> web.Trial { a_record("/task/$T1?full=yes", nothing_told(), [(lies.clone(), "[${to_do(T1, "Send the price", "\"2026-12-20T10:00:00.000000Z\"", state)}]")]) }
+test "a task says its day and how far it is once, and never less than that" {
+    let p = a_task("todo")
+    assert p.reads().split("Sun 20 Dec").len() == 2
+    p.press("All fields")
+    assert p.shows("To do") && p.reads().split("Sun 20 Dec").len() == 2
+    assert a_task("done").reads().split("Done").len() == 2
+    // In the trash it has no line of its own.
+    assert a_task("todo", "task trashed").shows("Sun 20 Dec")
+    // Nor for whoever may only see it.
+    let reads = a_task("done")
+    for k in mut reads.app.d.kinds { if k.name == "task" { k.may.retain({ one => one == "see" }) } }
+    for k in mut reads.app.v.kinds { if k.name == "task" { k.may.retain({ one => one == "see" }) } }
+    reads.waits(100)
+    assert reads.shows("Done") && !reads.shows("Reopen")
+}
+
 fn reached_by(phone: str, email: str) -> str { "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":$phone,\"email\":$email}]" }
 test "a field that is empty stands behind the press, but not one that was emptied just now, nor those of a record that has nothing" {
     let (phone, email) = ("\"+46701234567\"", "\"nora@example.test\"")
@@ -513,6 +545,18 @@ test "beside its list it has one column, and each part of it is a press away" {
 test "a kind that the company has made itself has the same page without a line of ours" {
     let p = a_record("/boat/$A?full=yes", nothing_told())
     assert in_order(p, ["Saltkråkan", "By the bridge", "Stenvik Energi", "Details", "Length", "12"])
+    // What the head leads to is not said again below, and is changed among all fields.
+    assert p.reads().split("Stenvik Energi").len() == 2
+    p.press("All fields")
+    assert p.reads().split("Stenvik Energi").len() > 2
+}
+
+test "a tab says what stands in it once, and a place with nothing in it is the history" {
+    assert much("?view=all&side=people").reads().split("People 1").len() == 2
+    // In full there are no tabs, and each has its heading.
+    assert in_order(much("?view=all&side=people&full=yes"), ["People 1", "Nora Nykund"])
+    let p = a_record("/customers/$B?view=all&side=deals", nothing_told())
+    assert p.has("write") && p.has_attr("aria-current", "page")
 }
 
 test "what lies in the trash says so and is taken out of it, and what is not there says that" {
@@ -558,6 +602,7 @@ test "whoever goes on to the next record goes on by keyboard from there" {
 
 test "whom a link leads to can be made where it is picked, in one call with the link" {
     let p = a_record("/boat/$A?full=yes", nothing_told())
+    p.press("All fields")
     p.press("Company: Stenvik Energi")
     p.types("Company", "Nyviks Varv")
     // Whoever has that name already is looked for first.
@@ -998,7 +1043,7 @@ test "the keyboard goes on to what is next when something is done, and back to i
 fn box_of_first(p: web.Trial) -> str { for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == "Done" { return "${p.app.drawn.nodes[i].id}" } }; "" }
 test "where something is to be done one more is a press away, the same as where nothing is" {
     let p = much()
-    assert p.shows("Send the price") && p.has_attr("aria-label", "New task") && p.has_attr("aria-label", "1 more to do")
+    assert p.shows("Send the price") && p.has_attr("aria-label", "New task") && p.shows("1 more")
     p.press("New task")
     p.press("Thu 31 Dec")
     p.types("What is to be done", "Book a visit")

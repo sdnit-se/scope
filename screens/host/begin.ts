@@ -1,3 +1,4 @@
+import { release } from './wrong.ts'
 import { type First, ahead, renew, start, tell } from './host.ts'
 
 export const begin = async (first?: First) => {
@@ -13,6 +14,7 @@ export const begin = async (first?: First) => {
     const check = async () => {
       if (document.hidden) return
       const { revision } = await fetch('/version', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})) as { revision?: string }
+      if (revision) release(revision)
       first ??= revision
       if (!revision || revision === first) return
       tell({ what: 'newer' })
