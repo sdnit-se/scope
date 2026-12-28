@@ -43,5 +43,79 @@ try {
   const logo = await fetch(`${it.at}/logo`, { redirect: "manual" })
   is("who has no logo is shown Scope's own mark", logo.status === 302 && logo.headers.get("location") === "/images/scope/mark.svg", [logo.status, await logo.text()])
   is("the object heard no bytes of it", !it.log().includes("broke"), it.log().slice(-2000))
+  const one = async (does: string, input: unknown) => {
+    const reply = await call(does, input)
+    if (reply.status !== 200) throw Error(`${does} failed with ${reply.status}`)
+    return JSON.parse(reply.said).answers[0]
+  }
+  const start = async (name: string) => {
+    const file = crypto.randomUUID()
+    await one("change", { changes: [{ kind: "file", id: file, make: true, set: { name } }] })
+    return file
+  }
+  const upload = async (name: string, bytes: Uint8Array) => {
+    const file = await start(name)
+    for (let at = 0; at < bytes.length; at += PART) {
+      const url = (await one("file.upload", { id: file, part: at / PART })).url
+      const part = await fetch(url, { method: "POST", body: bytes.slice(at, at + PART) })
+      if (part.status !== 200) throw Error(`part ${at / PART} failed with ${part.status}`)
+    }
+    await one("file.done", { id: file, on, size: bytes.length })
+    return file
+  }
+
+  // A large delimited file can expand to three times its size. Only a prefix of its first part is needed.
+  const text = new Uint8Array(8_000_000).fill(128)
+  for (let i = 99; i < text.length; i += 100) text[i] = 10
+  const csv = await upload("Prices.csv", text)
+  await it.bill()
+  const answers = await Promise.all(Array.from({ length: 4 }, () => one("file.read", { id: csv })))
+  const bill = await it.bill(), peak = bill.readers!
+  is("four simultaneous previews finish in turn", peak.calls === 4 && peak.peak === 1 && peak.active === 0 && bill.files.b === 4, peak)
+  is("the beginning is decoded and the rest stays in storage", answers.every(a => a.text?.includes("€") && a.download && Buffer.byteLength(a.text) <= 64_000))
+  console.log("CSV reader peak in bytes", peak)
+  is("the reader grows by at most 16 MiB", peak.growth <= 16 * PART, peak)
+
+  const officeFile = (name: string) => {
+    const made = Bun.spawnSync(["python3", "-I", "-c", `
+import io, sys, zipfile
+b = io.BytesIO()
+with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+    if sys.argv[1] == "docx":
+        z.writestr("word/document.xml", "<document><p><t>Hello</t></p>" + '<blip embed="one"/>' * 16 + "</document>")
+        z.writestr("word/_rels/document.xml.rels", '<Relationships><Relationship Id="one" Target="media/a.png"/></Relationships>')
+        z.writestr("word/media/a.png", bytes(5_000_000))
+    else:
+        z.writestr("xl/workbook.xml", '<workbook><sheet name="Values" r:id="one"/></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="one" Target="worksheets/one.xml"/></Relationships>')
+        z.writestr("xl/sharedStrings.xml", "<sst><si><t>" + "x" * 8000 + "</t></si></sst>")
+        z.writestr("xl/worksheets/one.xml", "<worksheet><sheetData>" + '<row><c t="s"><v>0</v></c></row>' * 2000 + "</sheetData></worksheet>")
+sys.stdout.buffer.write(b.getvalue())
+`, name])
+    if (made.exitCode !== 0) throw Error(made.stderr.toString())
+    return made.stdout
+  }
+  for (const kind of ["docx", "xlsx"]) {
+    const file = await upload(`Visit.${kind}`, officeFile(kind))
+    await it.bill()
+    const result = await one("file.read", { id: file })
+    const { readers, files } = await it.bill()
+    console.log(kind, "reader peak in bytes", readers)
+    is(`${kind} reads each part once within the same bound`, readers!.calls === 1 && readers!.growth <= 16 * PART && files.b === 1, readers)
+    is(`${kind} gives only the text that fits`, kind === "docx" ? result.text?.trim() === "Hello" && !result.image : result.text?.startsWith("Values") && result.download && Buffer.byteLength(result.text) <= 64_000)
+  }
+
+  const once = (await one("file.read", { id, link: true })).download.url
+  const preview = await fetch(once, { headers: { "sec-purpose": "prefetch" } })
+  is("a prefetch is refused without caching", preview.status === 404 && preview.headers.get("cache-control")?.includes("no-store"))
+  is("the link still gives the file", (await fetch(once)).status === 200)
+  const lost = async (step: string) => {
+    const url = step === "download" ? (await one("file.read", { id, link: true })).download.url
+      : (await one("file.upload", { id: await start("Note.txt") })).url
+    await it.ask("/bill?lose", { method: "POST", body: JSON.stringify(step) })
+    const response = await fetch(url, step === "download" ? {} : { method: "POST", body: "hello" })
+    is(`a lost ${step} answer is never asked for twice`, response.status === 503, response.status)
+  }
+  for (const step of ["download", "begin", "finish"]) await lost(step)
 } finally { await it.ends() }
 process.exit(failed ? 1 : 0)

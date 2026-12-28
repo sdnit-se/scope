@@ -41,6 +41,10 @@ priv fn taken_up(book: Book, call: Call, by: Actor, inside: bool = false) -> Out
     let how: How = .Reads
     for step in call.steps {
         let does = allowed(book, step.name, by, inside)?
+        // A batch that writes is saved for replay. A transfer link must never go into the saved answer.
+        if step.name == "file.upload" && call.steps.len() != 1 {
+            fail Refusal.new(.Invalid, "Ask for file.upload in a call of its own after making the file.")
+        }
         if does.how is .Asks || inside && does.how is .Sends {
             if call.steps.len() != 1 { fail Refusal.new(.Invalid, "${step.name} asks somebody outside, so it goes alone.") }
             if does.keeps && call.preview {
@@ -87,6 +91,7 @@ priv fn back_from_outside(book: Book, away: Away, went: Result<str, Refusal>) ->
         let said = try back_from_outside(book, Away { agent: .None, ..away.clone() }, went)
         return match said {
             .Ok(.Away(more)) => .Away(Away { agent: .Some(number.clone()), ..more.clone() }),
+            .Ok(.Ended(text)) if away.does == "file.read" => .Ended(answered_to(number, file_answer(text, away.brief)?)),
             .Ok(.Ended(text)) => .Ended(answered_to(number, shown_to_agent(.Ok(if away.brief { briefly(text) } else { text.clone() })))),
             .Err(e) => .Ended(answered_to(number, shown_to_agent(.Err(if away.does == RUN { run_next(e) } else { with_next(e, [away.does.clone()]) })))),
         }

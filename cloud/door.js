@@ -82,7 +82,9 @@ const met = async (request, env, ctx) => {
 
   const body = request.body && (await whole(request, who === undefined ? SMALL : LARGEST))
   if (body === false) return no(413, "invalid", "That is more than Scope takes at once.")
-  const answer = await asked(env, ctx, { ...ask, body }, ["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
+  // A file link can already be spent if its answer is lost.
+  const again = !url.searchParams.has("once") && (["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
+  const answer = await asked(env, ctx, { ...ask, body }, again)
   await heard(who, place, answer, env, next || url.pathname.startsWith("/file/"))
   if (next) {
     const file = answer.headers.get("x-scope-next")
@@ -299,13 +301,14 @@ const taken = async (request, env, ctx, ask) => {
   if (!size || size > PART) return no(size ? 413 : 411, "invalid", `A file is sent in parts of ${PART} bytes, the last one maybe less.`)
   ask.headers.set(HAS, `${size}`)
   ask.headers.delete("content-length")
-  const may = await asked(env, ctx, ask, true), key = may.headers.get(TAKES)
+  // Both steps change a reservation, even when the caller uses a session.
+  const may = await asked(env, ctx, ask, false), key = may.headers.get(TAKES)
   if (!key) return dressed(may)
   await env.FILES.put(key, request.body)
   // What a file is shows in how it begins, and only the object can tell.
   const begins = key.endsWith("/0") ? await (await env.FILES.get(key, { range: { offset: 0, length: 1024 } })).arrayBuffer() : new ArrayBuffer(0)
   ask.headers.set(TAKES, key)
-  return dressed(await asked(env, ctx, { ...ask, body: begins }, true))
+  return dressed(await asked(env, ctx, { ...ask, body: begins }, false))
 }
 
 /**

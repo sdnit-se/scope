@@ -1,0 +1,137 @@
+/// A link gives one transfer. It carries no authority to finish a file or to change the record it is on.
+namespace scope.files
+
+priv fn transfers(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
+    b.works_out("file_used", "uses TEXT NOT NULL", "Recent single-use transfers of this file")
+    b.door("GET", "/file/{file}/download", "file.download")
+    b.writes("file.download", "Uses a download link once.", download, open: .Inside)?
+    b.reads("file.upload", "After making a file with a name, POST one part to this single-use URL within ten minutes. Ask separately and keep the link private. Then file.done.", upload, untried: "It takes the id of an unfinished file.")?
+    b.asks("file.put", "After making a file with a name, write text directly. Then call file.done with the size in bytes.",
+        take, store, accept, keeps: true, untried: "It takes the id of an unfinished file.")?
+    b.asks("file.read", "Read text, spreadsheet rows or a small picture. Otherwise download once within ten minutes. Keep the link private. In code request bytes by part.",
+        choose, read, show, untried: "It takes the id of a file.")?
+}
+
+priv fn missing() -> scope.Refusal { scope.Refusal.new(.Unknown, "That file is gone, or closed to you.") }
+
+priv fn complete(id: scope.Id) -> Whole needs { scope.Records } fails { scope.Refusal } {
+    let rows: Vec<Whole> = scope.known_unseen("The caller or the issuer of the download link sees this file.", sql"""
+        SELECT name, type, size, coalesce(picture, false) AS picture FROM file_all WHERE id = $id AND type IS NOT NULL
+        """)?
+    if rows.is_empty() { fail missing() }
+    rows[0].clone()
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Upload {
+    pub id: scope.Id,
+    /// From zero, 1,048,576 bytes each except the last.
+    pub part: u64 = 0,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Link { pub url: str, pub until: str }
+
+@derive(std.Json)
+priv struct Ticket { id: scope.Id, part: Option<u64>, pass: str, until: str, nonce: str }
+
+priv const PLACE: str = "file transfer"
+
+priv fn link(id: scope.Id, part: Option<u64>) -> Link needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let pass = scope.Records.by().pass ?? fail scope.Refusal.new(.SignedOut, "Sign in again before asking for a file link.")
+    let until = scope.moment_after(scope.Records.now(), "+10 minutes")
+    let ticket = Ticket { id, part, pass, until: until.clone(), nonce: std.enc.hex_str(scope.Vault.random(16)) }
+    let token = scope.escaped(scope.Vault.seal(std.json.encode(ticket), PLACE).text())
+    let path = if part is .Some(n) { "$n" } else { "download" }
+    Link { url: "${scope.Records.address()}/file/$id/$path?once=$token", until }
+}
+
+priv fn upload(ask: Upload) -> Link needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    may_upload(ask.id, ask.part)?
+    link(ask.id, .Some(ask.part))?
+}
+
+priv fn may_upload(id: scope.Id, part: u64) needs { scope.Records } fails { scope.Refusal } {
+    if !scope.Records.may("file.done") { fail scope.Refusal.new(.Forbidden, "Your role may not attach a file. Ask someone who may.") }
+    blank(begun(id)?, part)?
+    available(id, .Some(part))?
+}
+
+priv fn blank(file: Begun, part: u64) fails { scope.Refusal } {
+    if part >= LARGEST / scope.PART_OF_FILE { fail scope.Refusal.on("part", "A file has at most 1,024 parts, numbered from zero.") }
+    if file.parts is .Some(parts) && part < parts.len() && parts[part] != 0 {
+        fail scope.Refusal.new(.Taken, "That part has already arrived. Continue with the next part or finish with file.done.")
+    }
+}
+
+@derive(std.Json)
+priv struct Used { nonce: str, until: str, waiting: Option<u64> }
+
+@derive(std.Json, scope.Row)
+priv struct Ledger { id: i64, uses: Vec<Used> }
+
+priv fn again() -> scope.Refusal { scope.Refusal.new(.Unknown, "That link is no longer available. Ask for a new file link.") }
+
+/// The host asks twice for an upload. Spend the link on the first request, before the bytes arrive.
+priv fn redeem(token: str, id: scope.Id, part: Option<u64>, storing: bool) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let data = scope.Vault.open(scope.Secret.found(token, PLACE)) catch { _ => fail again() }
+    let ticket: Ticket = std.json.decode(data) catch { _ => fail again() }
+    if ticket.id != id || ticket.part != part || ticket.until <= scope.Records.now() { fail again() }
+    let shown = scope.Records.file_visible(ticket.pass, id, false, part.is_some()) ?? false
+    if !shown && (part.is_some() || !(scope.Records.file_visible(ticket.pass, id, true, false) ?? false)) { fail again() }
+    transfer(ticket, storing) catch { _ => fail again() }
+}
+
+/// Keep an outstanding write reserved even if the caller walks away. A slow host must never overwrite
+/// part of a finished file. Unfinished uploads go away with file.discard or the regular cleanup.
+priv fn recent(id: scope.Id) -> Ledger needs { scope.Records } fails { scope.Refusal } {
+    let rows: Vec<Ledger> = scope.known_unseen("Only the state of a transfer for a visible file is needed.", sql"""
+        SELECT f.id, coalesce(u.uses, '[]') AS uses FROM file_all f LEFT JOIN file_used u ON u.id = f.id WHERE f.id = $id
+        """)?
+    if rows.is_empty() { fail again() }
+    let (ledger, now) = (rows[0].clone(), scope.Records.now())
+    ledger.uses.retain({ one => one.until > now || one.waiting.is_some() })
+    ledger
+}
+
+priv fn available(id: scope.Id, part: Option<u64>) needs { scope.Records } fails { scope.Refusal } {
+    let ledger = recent(id)?
+    if ledger.uses.any({ one => one.waiting.is_some() && (part.is_none() || one.waiting == part) }) {
+        fail scope.Refusal.new(.Busy, "A part is still arriving. Wait for it or discard this upload and start a new file.")
+    }
+}
+
+/// Until the host has stored this part, no other transfer may write it.
+priv fn transfer(ticket: Ticket, storing: bool, replacing: bool = false) needs { scope.Records } fails { scope.Refusal } {
+    let (id, part) = (ticket.id, ticket.part)
+    let ledger = recent(id)?
+    let index = ledger.uses.find_index({ one => one.nonce == ticket.nonce })
+    if storing {
+        let .Some(i) = index else { fail again() }
+        if part.is_none() || ledger.uses[i].waiting != part { fail again() }
+        ledger.uses[i].waiting = .None
+    } else {
+        if index.is_some() || part.is_some() && ledger.uses.any({ one => one.waiting == part }) { fail again() }
+        if !replacing && part is .Some(n) { blank(unfinished(id)?, n)? }
+        ledger.uses.push(Used { nonce: ticket.nonce.clone(), until: ticket.until.clone(), waiting: part })
+    }
+    scope.Records.keep("file_used", ["id", "uses"], [[sql.int(ledger.id), sql.text(std.json.encode(ledger.uses))]])?
+}
+
+priv fn download(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if visit.method != "GET" || visit.header("range").is_some() { fail again() }
+    for field in ["sec-purpose", "purpose", "x-purpose", "x-moz"] {
+        let why = (visit.header(field) ?? "").lower()
+        if why.contains("prefetch") || why.contains("preview") || why.contains("prerender") { fail again() }
+    }
+    let id = scope.Id.parse(visit.names[0]) catch { _ => fail again() }
+    redeem(visit.asked("once") ?? fail again(), id, .None, false)?
+    let file = complete(id)?
+    let head: Vec<scope.Header> = [
+        one_line("content-disposition", "attachment; filename*=UTF-8''${scope.file_name(file.name)}"),
+        one_line("cache-control", "private, no-store"), one_line("referrer-policy", "no-referrer"),
+        one_line("x-content-type-options", "nosniff"), one_line("content-security-policy", IN_A_BOX),
+    ]
+    poured(200, "application/octet-stream", head, id, 0, file.size)
+}

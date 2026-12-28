@@ -153,6 +153,26 @@ priv fn shown_to_agent(said: Result<str, Refusal>) -> str {
     "{$COMPLETE,${std.json.encode(Shown { content: [Text { kind: "text", text }], wrong })[1..]}"
 }
 
+/// Only file.read can supply an image, and only from a file it has checked. Never interpret a field in a record or a program result as MCP content.
+priv fn file_answer(answer: str, brief: bool) -> str fails { Refusal } {
+    let said: Answer = decoded(answer)?
+    let files: Vec<scope.files.Contents> = decoded(said.answers)?
+    if files.len() == 1 && files[0].image is .Some(data) {
+        let without = scope.files.Contents { image: .None, ..files[0].clone() }
+        let text = std.json.encode(Answer { answers: "[${std.json.encode(without)}]", ..said })
+        let first = std.json.encode(Text { kind: "text", text })
+        let picture = "{\"type\":\"image\",\"mimeType\":${std.json.encode(files[0].type)},\"data\":${std.json.encode(data)}}"
+        return "{$COMPLETE,\"content\":[$first,$picture],\"isError\":false}"
+    }
+    if brief && files.len() == 1 && files[0].text is .Some(text) && text.len() > BEGINS + 100 {
+        let left = text[text.floor_char_boundary(BEGINS)..].char_count()
+        let other = files[0].more ?? ""
+        let first = scope.files.Contents { more: .Some("${left} more characters. $other".trim().clone()), ..files[0].clone() }
+        return shown_to_agent(.Ok(briefly(std.json.encode(Answer { answers: "[${std.json.encode(first)}]", ..said }))))
+    }
+    shown_to_agent(.Ok(if brief { briefly(answer) } else { answer.clone() }))
+}
+
 /// How much of a long text an agent reads when it has not asked for all of it, and how an excerpt ends.
 priv const BEGINS: u64 = 500
 priv const CUT: str = "Send whole true for all of it.]"

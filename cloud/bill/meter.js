@@ -9,6 +9,7 @@ let bill = {}, files = { a: 0, b: 0 }, logged = 0, requests = 0, begun = 0, memo
 
 /** What a line of the log says that was done. The program says it when it ends a call or a job, whichever it was. */
 let said = []
+let readers = { calls: 0, active: 0, peak: 0, bytes: 0, growth: 0 }
 for (const how of ["log", "warn", "error"]) {
   const real = console[how]
   console[how] = (...all) => {
@@ -26,6 +27,21 @@ export class Company extends real.Company {
   constructor(ctx, env) {
     super(ctx, { ...env, FILES: poured(env.FILES), COPIES: poured(env.COPIES) })
     begun++
+    // WASM linear memory grows in pages and never shrinks. Its final size is its high-water mark.
+    let reader, start
+    Object.defineProperty(this, "reader", { get: () => reader, set: (next) => {
+      if (next) {
+        start = next.program.door.memory.buffer.byteLength
+        readers.calls++
+        readers.peak = Math.max(readers.peak, ++readers.active)
+      } else {
+        const bytes = reader.program.door.memory.buffer.byteLength
+        readers.bytes = Math.max(readers.bytes, bytes)
+        readers.growth = Math.max(readers.growth, bytes - start)
+        readers.active--
+      }
+      reader = next
+    } })
     const { storage } = ctx, { sql } = storage, of = (all, more) => new Proxy(all, { get: (it, name) => name in more ? more[name] : typeof it[name] === "function" ? it[name].bind(it) : it[name] })
     const exec = (text, ...values) => { const cursor = sql.exec(text, ...values); this.open?.push([text, cursor]); return cursor }
     // Cloudflare takes an alarm that is set for a row written.
@@ -53,7 +69,20 @@ export class Company extends real.Company {
       this.open = undefined
     }
   }
-  async fetch(request) { requests++; return super.fetch(request) }
+  // Simulate losing the answer after a file transfer committed.
+  lose(step) { this.loseNext = step }
+  async fetch(request) {
+    requests++
+    const answer = await super.fetch(request)
+    if (this.loseNext && new URL(request.url).pathname.startsWith("/file/")) {
+      const step = request.method === "GET" ? "download" : request.headers.has("x-scope-takes") ? "finish" : "begin"
+      if (this.loseNext === step) {
+        this.loseNext = undefined
+        throw new Error("The trial lost the answer")
+      }
+    }
+    return answer
+  }
   async alarm(...all) { requests++; return super.alarm(...all) }
   async commanded(...all) { requests++; return super.commanded(...all) }
   /** Not through the meter. Whoever asks for rows gets them. */
@@ -87,9 +116,9 @@ const entered = (name, open, ms = 0, bytes = 0) => {
 export default {
   async fetch(request, env, ctx) {
     if (new URL(request.url).pathname === "/bill") {
-      const now = { bill, files, logged, requests, begun, memory, programs }
+      const now = { bill, files, logged, requests, begun, memory, programs, readers }
       if (request.method === "POST") try { return Response.json(await ctx.exports.Company.getByName(env.OBJECT)[new URL(request.url).search.slice(1) || "laid"](await request.json()) ?? null) } catch (e) { return Response.json({ why: `${e}` }, { status: 500 }) }
-      if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = requests = begun = programs = 0 }
+      if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = requests = begun = programs = 0; readers = { calls: 0, active: 0, peak: 0, bytes: 0, growth: 0 } }
       return Response.json(now)
     }
     // A whole day is asked within some seconds here, by one address.
