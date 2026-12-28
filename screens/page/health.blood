@@ -53,10 +53,11 @@ fn tries_again(mut v: web.View, one: scope.Job) {
     v.el("div", part.AROUND, [.Key("again")]) { v =>
         part.button(mut v, t"Try again", if v.open == what { web.shuts() } else { runs(.Asking { job: "${one.id}" }).and(web.opens(what)) }, opens: .Some(v.open == what))
         if v.open != what { return }
-        let (fine, sorry) = v.looks_before<scope.TryAgain, std.json.Value>("job.again", scope.TryAgain { job: one.id })
+        let (fine, sorry, refused_for) = v.looks_before<scope.TryAgain, std.json.Value>("job.again", scope.TryAgain { job: one.id })
         part.popup(mut v, t"Try again", "dialog", web.shuts()) { v => v.el("div", DROPS_IT, []) { v =>
             v.el("p", web.PLAIN, []) { v => if !sorry.is_empty() { v.text(v.tongue.word(sorry)) } else if fine.is_some() { v.say(t"It is done once more from where it stopped.") } else { v.say(t"Asking what comes of it ...") } }
-            if !sorry.is_empty() { part.button(mut v, t"Do it all the same", web.shuts().and(runs(.Again { job: "${one.id}", once_more: true })), wrong: true) } else if fine.is_some() { part.button(mut v, t"Do it once more", web.shuts().and(runs(.Again { job: "${one.id}" })), kind: .Main) }
+            // Only that some may have it already is for whoever presses to say yes to. When nobody answered, or it is under way, there is nothing to say yes to.
+            if refused_for == "once_more" { part.button(mut v, t"Do it all the same", web.shuts().and(runs(.Again { job: "${one.id}", once_more: true })), wrong: true) } else if fine.is_some() { part.button(mut v, t"Do it once more", web.shuts().and(runs(.Again { job: "${one.id}" })), kind: .Main) }
         } }
     }
 }
