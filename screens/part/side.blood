@@ -165,14 +165,17 @@ pub fn does_keeps(said: Keeps, mut d: web.Data) {
         },
         .Call { id, name } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("entry", it, [web.put("name", name.trim())])], web.Words { key: "" }) } },
         .Everybody(id) => {
-            let (it, all) = (scope.Id.parse(id) catch { std.Malformed { .. } => return }, entries_now(mut d) ?? return)
+            let it = scope.Id.parse(id) catch { std.Malformed { .. } => return }
+            let all = entries_now(mut d) ?? return
             d.change([web.set("entry", it, [web.put<Option<scope.Id>>("member", .None), web.put<Option<scope.Id>>("folder", .None), web.put("place", last_of(all, false))])], t"It stands there for everybody now.")
         },
         .HideShared(id) => hidden_are(mut d, me, .Some(id.clone())),
         .ShowShared => hidden_are(mut d, me, .None),
         .Move { id, to, next } => {
-            let (drop, all) = ((try std.json.decode<web.Dropped>(to)).ok() ?? return, entries_now(mut d) ?? return)
-            let it = all[all.find_index({ one => "${one.id}" == id }) ?? return].clone()
+            let drop = (try std.json.decode<web.Dropped>(to)).ok() ?? return
+            let all = entries_now(mut d) ?? return
+            let at = all.find_index({ one => "${one.id}" == id }) ?? return
+            let it = all[at].clone()
             let (from, own) = (it.zone(all), if drop.zone == MINE || drop.zone == ALL { drop.zone == MINE } else { all.any({ one => "${one.id}" == drop.zone && one.member.is_some() }) })
             // What is everybody's stays that. Whoever wants it among their own makes it a favorite.
             if it.member.is_none() && own { return }
