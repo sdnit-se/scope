@@ -44,6 +44,8 @@ pub fn Record.field(r: Record, name: str) -> str {
     std.text.from_utf8_lossy(one.raw() catch { std.json.Bad { .. } => return "null" })
 }
 
+/// Whether it was asked for at all. One that was and has nothing is `null`.
+pub fn Record.has(r: Record, name: str) -> bool { let c = std.json.Cursor.new(r.raw); (c.get_field(name) catch { std.json.Bad { .. } => .None }).is_some() }
 /// A row of a page as one of any kind, for the parts that take those.
 pub fn record_of<T: Row + std.Json>(row: T) -> Record { Record { id: Row.key(row), raw: std.json.encode(row) } }
 
@@ -82,15 +84,9 @@ pub fn Asked.none<T>() -> Asked<T> { Asked { rows: [], waits: true, sorry: "", a
 pub fn Asked.one<T>(move row: T) -> Asked<T> { Asked { rows: [row], ..Asked.none<T>() } }
 /// It is not kept with the state, since the answers themselves are.
 impl<T> std.Json for Asked<T> {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) {
-        let _ = x
-        std.Json.to_json(false, mut out, mut at)
-    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
-        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
-        Asked.none()
-    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Asked.none() }
     fn absent() -> Self fails { std.json.Bad } { Asked.none() }
 }
 pub fn Asked.key<T: Row>(a: Asked<T>, i: u64) -> str { Row.key(a.rows[i]) }

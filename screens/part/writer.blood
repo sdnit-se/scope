@@ -59,11 +59,12 @@ fn saves_itself(mut v: web.View, kind: str, id: scope.Id, first: Option<prose.Ke
     let there: Option<prose.Kept> = if found is .Some(it) && it.rows.len() == 1 { .Some(prose.Kept { body: web.or_empty(it.rows[0].body), blocks: web.or_empty(it.rows[0].blocks) }) } else { .None }
     let own = v.stays<prose.Saving, prose.Did>(name, prose.saving(if there is .Some(now) { now.clone() } else { first.clone()? }, kept.now))
     let s = own.now.clone()
-    let coming = on_their_way(v)
+    // The files that this window is sending for a text.
+    let coming: Vec<str> = ["${f.id}" for f in v.files if f.quiet]
     s.unseen = first.is_none()
     if s.unseen { let why = s.is_out_of_sight(); if !why.is_empty() { v.then(web.tells(why)) } }
     s.sees(kept.now, v.tongue.now)
-    s.takes_over(v.tongue.now, coming)
+    s.takes_over(v.tongue.now, v.left_here.contains(name))
     s.knows(v.now_at())
     if there is .Some(now) { s.hears(now, v.asked_at("find", asks)) }
     let throws = v.kind("file") is .Some(files) && files.may.contains("trash")
@@ -73,8 +74,6 @@ fn saves_itself(mut v: web.View, kind: str, id: scope.Id, first: Option<prose.Ke
     v.becomes(own, s)
     .Some(web.Own { now: s, ..own })
 }
-/// The files that this window is sending for a text.
-fn on_their_way(v: web.View) -> Vec<str> { ["${f.id}" for f in v.files if f.quiet] }
 /// Texts that somebody left before they were saved, a moment ago or when this browser was last open, go on being saved wherever one is.
 fn left_texts(mut v: web.View) {
     for name in v.all_kept("text ") {
@@ -86,7 +85,7 @@ fn left_texts(mut v: web.View) {
         if here is .Some(it) && it.1 && !it.0.unseen { continue }
         let kept = v.kept(name, "").now
         let left = prose.is_left_at(kept)
-        if !(here is .Some(it) && it.0.is_ours()) && v.tongue.now < left && !prose.is_left_for(kept, on_their_way(v)) { v.wakes(left); continue }
+        if !(here is .Some(it) && it.0.is_ours()) && v.tongue.now < left && !(v.left_here.contains(name) && prose.is_nobodys(kept)) { v.wakes(left); continue }
         v.el("div", web.PLAIN, [.Key(name.clone()), .Attr("hidden", "")]) { v => let _ = saves_itself(mut v, of[1], id, .None) }
     }
 }
@@ -113,6 +112,7 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
             .Keys("Mod+Enter", sends.clone()), .Keys("Mod+z", h.tell(prose.Did.Undo)), .Keys("Mod+Shift+z Mod+y", h.tell(prose.Did.Redo)),
             .Keys("Mod+b", marks(h, "bold")), .Keys("Mod+i", marks(h, "italic")), .Keys("Mod+u", marks(h, "underline")), .Keys("Mod+e", marks(h, "code")), .Keys("Mod+Shift+x", marks(h, "strike")),
             .Keys("Mod+Alt+0", turns(h, "paragraph")), .Keys("Mod+Alt+1", turns(h, "heading 1")), .Keys("Mod+Alt+2", turns(h, "heading 2")), .Keys("Mod+Alt+3", turns(h, "heading 3")),
+            .Keys("Mod+Alt+4", turns(h, "heading 4")), .Keys("Mod+Alt+5", turns(h, "heading 5")), .Keys("Mod+Alt+6", turns(h, "heading 6")),
             // While somebody looks for something the arrows go through what is found.
             if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 { .Keys("Enter Tab", picks) } else { .None },
             if n > 0 && v.narrow { .Keys("Escape", h.tell(prose.Did.NotNow)) } else { .None },
@@ -158,13 +158,18 @@ fn tools(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, lines: 
 /// What a line can be, for the button and for `/`.
 fn lines_for(h: web.Own<bool>, back: web.Act, w: prose.Writing) -> Vec<Item> {
     let sort = w.sort()
+    let lines: Vec<Item> = []
+    if w.may("paragraph") { lines.push(line_item(h, back, sort, "paragraph", t"Text", .None, "")) }
+    if w.may("heading") {
+        for level in 1..7 { lines.push(line_item(h, back, sort, "heading $level", t"Heading $level", .Heading, "#".repeat(level))) }
+    }
     let all: Vec<(str, Item)> = [
-        ("paragraph", line_item(h, back, sort, "paragraph", t"Text", .None, "")), ("heading", line_item(h, back, sort, "heading 1", t"Heading 1", .Heading, "#")), ("heading", line_item(h, back, sort, "heading 2", t"Heading 2", .Heading, "##")), ("heading", line_item(h, back, sort, "heading 3", t"Heading 3", .Heading, "###")),
         ("bulletList", line_item(h, back, sort, "bulletList", t"Bulleted list", .List, "-")), ("orderedList", line_item(h, back, sort, "orderedList", t"Numbered list", .Numbers, "1.")), ("taskList", line_item(h, back, sort, "taskList", t"To-do list", .Tasks, "[]")),
         ("blockquote", line_item(h, back, sort, "blockquote", t"Quote", .Quote, ">")), ("codeBlock", line_item(h, back, sort, "codeBlock", t"Code", .Code, "```")), ("toggle", line_item(h, back, sort, "toggle", t"Section that folds", .Right, "")),
         ("divider", Item { words: t"Divider", act: h.tell(prose.Did.Rule).and(back.clone()), sign: .None, level: true, key: "---", apart: true }),
     ]
-    [one.1.clone() for one in all if w.may(one.0)]
+    for one in all { if w.may(one.0) { lines.push(one.1.clone()) } }
+    lines
 }
 fn tool(mut v: web.View, words: web.Words, act: web.Act, of: Sign, on: bool) { button(mut v, words, act, kind: .Bare, sign: of, alone: true, on: on) }
 fn line_item(h: web.Own<bool>, back: web.Act, sort: str, into: str, words: web.Words, of: Sign, key: str) -> Item { Item { words: words.clone(), act: turns(h, into).and(back.clone()), sign: of, level: true, key: key.clone(), on: sort == into, marks: .One } }
