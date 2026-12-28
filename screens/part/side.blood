@@ -463,7 +463,7 @@ fn arranged_lines(mut v: web.View, shown: Vec<(str, web.Words, Sign)>, all: Vec<
             if !placed { chosen.push(key.clone()) }
             let act = if gone { keeps(.Show { which: name.clone(), now: chosen }) } else { keeps(.Hide { which: name.clone(), now: chosen }) }
             let drop: Option<web.Act> = if placed { .Some(keeps(.Put { which: key.clone(), to: web.TYPED, now: now.clone() })) } else { .None }
-            arranged_one(mut v, Arranged { list: "pages", key: key.clone(), name: v.tongue.says(one.1), sign: one.2, gone, rides: placed, drop, turns: .Some(act) })
+            arranged_one(mut v, Arranged { list: "pages", key: key.clone(), name: v.tongue.says(one.1), sign: one.2, gone, rides: placed, drop, turns: .Some(act) }, ALL, now, [])
         } }
     } }
     // A place that is hidden is a place all the same, and what is everybody's that leads to it is left out as in the menu itself.
@@ -472,13 +472,18 @@ fn arranged_lines(mut v: web.View, shown: Vec<(str, web.Words, Sign)>, all: Vec<
         let (top, may, things): (str, bool, Vec<Leading>) = (if own_ { MINE } else { ALL }, own_ || does, s.in_folder(if own_ { MINE } else { ALL }))
         if things.is_empty() && !s.folders.any({ f => f.own == own_ }) { continue }
         side_head(mut v, "arrange $top", if own_ { t"Favorites" } else { t"For everybody" }, [])
-        v.el("div", SIDE_ZONE, [.Key("arrange in $top"), if may { web.zone("kept", top) } else { .None }]) { v => for one in things { arranged_one(mut v, one.to_arrange(may, false, false)) } }
+        let order = [one.id.clone() for one in things]
+        let folders = [f.key.clone() for f in s.folders if f.own == own_]
+        let places = s.destinations(own_, does)
+        v.el("div", SIDE_ZONE, [.Key("arrange in $top"), if may { web.zone("kept", top) } else { .None }]) { v => for one in things { arranged_one(mut v, one.to_arrange(may, false, false), top, order, places) } }
         // The folders go among each other, and what is in them goes along.
         v.el("div", web.PLAIN, [.Key("arrange folders $top"), .List("folders"), if may { web.zone("folders", top) } else { .None }]) { v => for f in s.folders { if f.own == own_ {
             v.el("div", SIDE_ZONE, [.Key(f.key.clone()), .Rides { list: "folders", key: f.key.clone() }]) { v =>
                 let act: Option<web.Act> = if f.own { .None } else if f.gone { .Some(keeps(.ShowOne { id: f.key.clone() })) } else { .Some(keeps(.HideShared { id: f.key.clone() })) }
-                arranged_one(mut v, Arranged { list: "folders", key: f.key.clone(), name: f.name.clone(), sign: .Down, gone: f.gone, drop: if may { .Some(keeps(.Move { id: f.key.clone(), to: web.TYPED, next: "" })) } else { .None }, turns: act, rides: false })
-                v.el("div", SIDE_ZONE, [.Key("arrange in ${f.key}"), if may { web.zone("kept", f.key) } else { .None }]) { v => for one in s.in_folder(f.key) { arranged_one(mut v, one.to_arrange(may, true, f.gone)) } }
+                arranged_one(mut v, Arranged { list: "folders", key: f.key.clone(), name: f.name.clone(), sign: .Down, gone: f.gone, drop: if may { .Some(keeps(.Move { id: f.key.clone(), to: web.TYPED, next: "" })) } else { .None }, turns: act, rides: false }, top, folders, [])
+                let inside = s.in_folder(f.key)
+                let keys = [one.id.clone() for one in inside]
+                v.el("div", SIDE_ZONE, [.Key("arrange in ${f.key}"), if may { web.zone("kept", f.key) } else { .None }]) { v => for one in inside { arranged_one(mut v, one.to_arrange(may, true, f.gone), f.key, keys, places) } }
             }
         } } }
     } }
@@ -490,14 +495,44 @@ fn Leading.to_arrange(one: Leading, may: bool, is_in: bool, shut: bool) -> Arran
     let act = if one.own { keeps(.Away { id: one.id.clone() }) } else if one.gone { keeps(.ShowOne { id: one.id.clone() }) } else { keeps(.HideShared { id: one.id.clone() }) }
     Arranged { list: "kept", key: one.id.clone(), name: one.name.clone(), one: .Some(one.clone()), gone: one.gone || shut, is_in, own: one.own, drop: if may { .Some(keeps(.Move { id: one.id.clone(), to: web.TYPED, next: "" })) } else { .None }, turns: if shut && !one.gone { .None } else { .Some(act) } }
 }
-fn arranged_one(mut v: web.View, a: Arranged) {
+/// Only somebody who can put a favorite among the shared entries can choose
+/// a shared folder. Say when a move will make the favorite everybody's.
+fn Side.destinations(s: Side, own: bool, shares: bool) -> Vec<(str, web.Words)> {
+    let places: Vec<(str, web.Words)> = []
+    if own { places.push((MINE, t"Move to Favorites")) }
+    if shares { places.push((ALL, if own { t"Put it there for everybody" } else { t"Move out of the folder" })) }
+    for f in s.folders {
+        if (f.own && own) || (!f.own && shares) {
+            let name = f.name.clone()
+            places.push((f.key.clone(), if own && !f.own { t"Share with everybody in $name" } else { t"Move to $name" }))
+        }
+    }
+    places
+}
+fn move_before(drop: web.Act, zone: str, before: str) -> web.Act { drop.with(std.json.encode(web.Dropped { zone: zone.clone(), before: before.clone() })) }
+fn arranged_one(mut v: web.View, a: Arranged, zone: str, order: Vec<str>, places: Vec<(str, web.Words)>) {
     let name = a.name.clone()
     // It is the same line whether it is hidden or not, so the keyboard stays on its eye.
     let line = if a.key.starts_with("-") { a.key[1..].clone() } else { a.key.clone() }
     let set: Vec<web.Set> = [.Key("arrange $line"), .Role("group"), .Label(t"$name"), .IsIf("gone", a.gone), .IsIf("in", a.is_in), if a.rides { .Rides { list: a.list.clone(), key: a.key.clone() } } else { .None }]
-    if a.drop is .Some(drop) { set.push(web.drags(list: a.list.clone(), key: a.key.clone(), called: name.clone(), drop: drop.clone())) }
+    let what = "move ${a.list} ${a.key}"
+    let choices = order.len() > 1 || places.any({ place => place.0 != zone })
+    if a.drop is .Some(drop) {
+        set.push(web.drags(list: a.list.clone(), key: a.key.clone(), called: name.clone(), drop: drop.clone()))
+        if choices { set.push(.Menu(web.opens(what))) }
+    }
     v.el("div", MENU_LINE, set) { v =>
-        if a.drop.is_some() { v.el("button", ARRANGE_GRIP, [.Attr("type", "button"), .Attr("data-grip", ""), .Label(t"Move $name")]) { v => sign(mut v, .Grip, same: true) } }
+        if a.drop is .Some(drop) && choices {
+            let open = v.open == what
+            v.el("button", ARRANGE_GRIP, [.Attr("type", "button"), .Attr("data-grip", ""), .Label(t"Move $name"), .Aria("haspopup", "menu"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(what) })]) { v => sign(mut v, .Grip, same: true) }
+            if open && order.find_index({ key => key == a.key }) is .Some(i) {
+                let items: Vec<Item> = []
+                if i > 0 { items.push(Item { words: t"Move earlier", sign: .Up, act: move_before(drop, zone, order[i - 1]) }) }
+                if i + 1 < order.len() { items.push(Item { words: t"Move later", sign: .Down, act: move_before(drop, zone, if i + 2 < order.len() { order[i + 2].clone() } else { "" }) }) }
+                for place in places { if place.0 != zone { items.push(Item { words: place.1.clone(), act: move_before(drop, place.0, "") }) } }
+                menu_of(mut v, what, t"Move $name", items, .None)
+            }
+        }
         if a.one is .Some(one) { tile(mut v, one) } else { sign(mut v, a.sign) }
         v.el("span", ARRANGE_NAME, []) { v => v.text(name) }
         if a.turns is .Some(act) { button(mut v, if a.own { t"$name is no favorite" } else if a.gone { t"Show $name" } else { t"Hide $name" }, act, kind: .Bare, sign: if a.own { .Favorite } else if a.gone { .Unseen } else { .Seen }, alone: true, on: a.own) }
