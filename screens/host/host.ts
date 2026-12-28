@@ -16,7 +16,7 @@ type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Insert'; node: number; text: string }
   | { do: 'Knock'; name: string; to: string; body: string } | { do: 'Sent'; to: string; forgets?: string[] | null }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
+  | { do: 'Focus'; node: number; back: boolean; gently: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; clock?: number; took?: number; again?: boolean }
@@ -385,7 +385,7 @@ const errand = (one: Errand) => {
     if (!one.push && location.pathname.startsWith(mount + '/files/') && history.state?.from === one.to) history.back()
     else history[one.push ? 'pushState' : 'replaceState'](one.push ? { from: here() } : history.state, '', mount + one.to)
   }
-  else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
+  else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; if (!(one.gently && document.activeElement?.matches(writable))) node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Insert') {
     // Let the browser own the selection and undo. Input is heard once the patch has finished.
     const field = nodes.get(one.node)

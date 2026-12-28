@@ -26,6 +26,7 @@ fn sides_of(k: scope.Kind, kinds: Vec<scope.Kind>) -> Vec<Side> {
         let fields: Vec<str> = [there.label.clone()]
         for name in usual_of(there) { if !fields.contains(name) { fields.push(name.clone()) } }
         for name in ["logo", "picture", "phone", "email", "last_said", "amount", "month"] { if !fields.contains(name) && there.fields.any({ one => one.name == name }) { fields.push(name.clone()) } }
+        if k.name == "company" && f.name == "people" && k.fields.any({ one => one.name == "interests" }) && !fields.contains("interests") { fields.push("interests") }
         let job = k.name == "opening" && f.name == "applications" && to == "application"
         if job && !fields.contains("owner") { fields.push("owner") }
         fields.retain({ name => name != field && there.fields.any({ one => one.name == name }) })
@@ -187,7 +188,7 @@ fn second_line(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
     // Who has applied is what an application is called.
     let (n, own): (u64, str) = (0, text_in(r, k.label))
     for name in side.fields {
-        if name == k.label || name is "logo" | "picture" | "phone" | "email" | "amount" || n >= 1 { continue }
+        if name == k.label || side.name == "people" && name == "interests" || name is "logo" | "picture" | "phone" | "email" | "amount" || n >= 1 { continue }
         for f in k.fields { if f.name == name { let now = r.field(name); if now != "null" && n < 1 && part.said(v.tongue, f, now) != own { n += 1; part.shows(mut v, f, now) } } }
     }
 }
@@ -204,6 +205,29 @@ fn said_once(v: web.View, r: web.Record, first: Vec<str>, mut fields: Vec<scope.
     fields.retain({ f => r.field(f.name) == "null" || said.any({ one => one.2 == f.name }) })
 }
 
+/// Each person's choices keep their own wording and stay on that person, also when the company has the same one.
+fn their_interests(v: web.View, s: Open) -> Vec<(str, str, str)> {
+    let .Some(f) = part.field_of(v, "person", "interests") else { return [] }
+    let out: Vec<(str, str, str)> = []
+    for side in s.sides { if side.name == "people" && side.kind == "person" && side.field == "company" {
+        for i in 0..side.rows.len() {
+            let r = side.rows.row(i)
+            let words = part.said(v.tongue, f, r.field("interests"))
+            if !words.is_empty() { out.push((r.id.clone(), called(r, v.kind("person")), words)) }
+        }
+    } }
+    out
+}
+fn detail(mut v: web.View, k: scope.Kind, name: str, r: web.Record, writes: str, interests: Vec<(str, str, str)>) {
+    part.told(mut v, k.name, name, r, false, "", writes)
+    if name == "interests" { for (id, who, words) in interests {
+        v.el("a", web.PLAIN, [.Key("from $id"), .To(part.address_of("person", id))]) { v =>
+            if who.is_empty() { v.say(t"Without a name") } else { v.text(who) }
+            v.text(" · $words")
+        }
+    } }
+}
+
 /// The fields that the company looks at, those with something in them first, and all others behind a press.
 fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet: Sheet) {
     // What is not here yet is not empty.
@@ -217,6 +241,7 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         // Nor what has a place of its own on the record: the same value twice would open and shut at once.
         if k.name == "application" { if r.field("person") == "null" { above.push("person") }; if r.field("keeping") == "\"check\"" { above.push("closed_on") } }
         if k.name == "person" && is_candidate(r) { for (name, _) in POOL_FIELDS { above.push(name.clone()) } }
+        let interests = if k.name == "company" { their_interests(v, s) } else { [] }
         let first: Vec<str> = []
         for g in groups { for name in g.fields { first.push(as_said(name, k)) } }
         let fields = [f.clone() for f in tellable(k) if !above.contains(f.name)]
@@ -228,12 +253,15 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         for g in groups {
             let its = [as_said(name, k) for name in g.fields]
             let shown: Vec<str> = []
-            for name in its { for f in fields { if f.name == name && (r.field(name) != "null" || f.sets) { shown.push(name.clone()) } } }
+            for name in its { for f in fields { if f.name == name && (r.field(name) != "null" || f.sets || name == "interests" && !interests.is_empty()) { shown.push(name.clone()) } } }
             if shown.is_empty() { continue }
             if !g.title.trim().is_empty() { v.el("h3", GROUP_HEAD, [.Key("group ${g.key}")]) { v => v.text(v.tongue.word(g.title)) } }
-            for name in shown { part.told(mut v, k.name, name, r, false, "", writes) }
+            for name in shown { detail(mut v, k, name, r, writes, interests) }
         }
-        for f in fields { if (!first.contains(f.name) || r.field(f.name) == "null" && !f.sets) { if all.now && (f.sets || r.field(f.name) != "null") && !first.contains(f.name) { part.told(mut v, k.name, f.name, r, false, "", writes) } else if f.sets || r.field(f.name) != "null" { hidden += 1 } } }
+        for f in fields {
+            if first.contains(f.name) || !f.sets && r.field(f.name) == "null" && !(f.name == "interests" && !interests.is_empty()) { continue }
+            if all.now { detail(mut v, k, f.name, r, writes, interests) } else { hidden += 1 }
+        }
         if hidden > 0 || all.now { part.unfold(mut v, t"All fields", t"Less", all) }
     }
 }

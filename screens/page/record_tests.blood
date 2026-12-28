@@ -21,8 +21,8 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = f
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     if viewer { site.covers = "files"; site.over = .Some(web.page<Line, web.Over, str>("line")) }
     let kinds: Vec<str> = [
-        a_kind("company", "Companies", "Company", [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]"), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("people", "People", "links", leads_by("person", "person.company")), field("deal_list", "Deals", "links", leads_by("deal", "deal.company")), field("assignments", "Consultants", "links", leads_by("assignment", "assignment.company")), field("months", "Invoicing by month", "links", leads_by("month", "month.company"))]),
-        a_kind("person", "People", "Person", [field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone"), field("email", "E-mail", "email")]),
+        a_kind("company", "Companies", "Company", [field("name", "Name", "text"), field("city", "City", "text"), field("interests", "Areas of interest", "choices"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]"), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("people", "People", "links", leads_by("person", "person.company")), field("deal_list", "Deals", "links", leads_by("deal", "deal.company")), field("assignments", "Consultants", "links", leads_by("assignment", "assignment.company")), field("months", "Invoicing by month", "links", leads_by("month", "month.company"))]),
+        a_kind("person", "People", "Person", [field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("interests", "Areas of interest", "choices", ",\"choices\":[{\"is\":\"sea\",\"words\":\"Sailing\"}]"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone"), field("email", "E-mail", "email")]),
         a_kind("deal", "Deals", "Deal", [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("amount", "Amount", "money")]),
         a_kind("month", "Invoicing by month", "Invoiced month", [field("name", "Period", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("month", "Month", "date"), field("amount", "Invoiced", "money")]),
         a_kind("assignment", "Assignments", "Assignment", [field("name", "Consultant", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("role", "Role", "text"), field("since", "Since", "date"), field("last", "Last invoiced", "date"), field("state", "Assignment state", "text")]), a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("went", "Send status", "choice"), field("went_why", "Why it was not sent", "text")], "title"), a_kind("task", "Tasks", "Task", [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"todo\",\"words\":\"To do\"},{\"is\":\"done\",\"words\":\"Done\"}]"), field("trashed_at", "Thrown away", "time", ",\"sets\":false")], "title"), a_kind("page", "Pages", "Page", [field("name", "Name", "text")]), a_kind("file", "Files", "File", [field("name", "Name", "text")]),
@@ -777,6 +777,63 @@ test "whoever calls from a page by itself stays on it" {
     assert p.address() == "/customers/$B?view=all&full=yes&write=call.$P1" && p.left == "tel:+46701234567"
 }
 
+test "the keyboard goes on to what is next when something is done, and back to it when that is undone" {
+    let p = much()
+    p.press("Done")
+    assert p.focus == "box $T2" && p.shows("Later")
+    p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
+    // The last one leads to where one more is added.
+    p.press("Done")
+    assert p.focus == "next does Set a date" && p.shows("Nothing is planned")
+    p.becomes("task", "[]")
+    p.press("Undo")
+    p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
+    assert p.focus == "box $T2"
+    // The same when it is taken back before the server has answered.
+    let quick = much()
+    quick.press("Done")
+    assert quick.focus == "box $T2"
+    quick.hits("Mod+z")
+    assert quick.focus == "box $T1"
+    // An answer from before says for a moment that it is done, and then the one that knows comes.
+    let only = "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}"
+    quick.has.insert("task", "$only]")
+    quick.happens(web.Happened { what: "said", text: "task" })
+    quick.settles()
+    quick.has.insert("task", "$only,{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]")
+    quick.focus = ""
+    quick.happens(web.Happened { what: "said", text: "task" })
+    quick.settles()
+    assert quick.focus == "box $T1"
+    // Two that are taken back, the last one first, are each found again.
+    let two = much()
+    two.press("Done")
+    two.settles()
+    two.press("Done")
+    two.settles()
+    for id in [T2, T1] {
+        two.focus = ""
+        two.hits("Mod+z")
+        two.settles()
+        two.becomes("task", if id == T2 { "$only]" } else { "$only,{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]" })
+        assert two.focus == "box $id"
+    }
+    // Whoever has closed it meanwhile, and comes back for something else, is left where they are.
+    let left = much("?view=all")
+    left.press("Done")
+    left.press("Close")
+    left.hits("Mod+z")
+    left.settles()
+    left.focus = ""
+    left.press("Stenvik Energi")
+    left.settles()
+    left.becomes("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]")
+    assert left.shows("Send the price") && left.focus != "box $T1"
+    // One key leads there from the history.
+    let far = much()
+    far.hits("w")
+    assert far.focus == "box $T1"
+}
 /// What the browser knows the first box by.
 fn box_of_first(p: web.Trial) -> str { for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == "Done" { return "${p.app.drawn.nodes[i].id}" } }; "" }
 test "where something is to be done one more is a press away, the same as where nothing is" {
@@ -1011,4 +1068,11 @@ test "what is late is seen in its row, and counted in the heading that it stands
     // A deal of recruitment closes when it does, as Today has it.
     let (due, now) = (part.due_in("deal") ?? return, web.Tongue { now: 1_798_329_600_000 })
     for (sort, is_late) in [("null", true), ("\"recruitment\"", false)] { assert due.late(now, web.Record { id: A, raw: "{\"closes\":\"2026-12-01\",\"stage\":\"meeting\",\"sort\":$sort}" }) == is_late }
+}
+
+test "on a company its people's interests stand by its own with the name of each" {
+    let p = a_record("/customers/$B?full=yes", nothing_told(), [("person", "[{\"id\":\"$P1\",\"name\":\"Alex\",\"interests\":[\"sea\"]},{\"id\":\"$A\",\"name\":\"Sam\",\"interests\":[\"sea\",\"Walking\"]}]")])
+    assert p.sent.any({ a => a.contains("\"kind\":\"person\"") && a.contains("\"interests\"") && a.contains("\"company\"") })
+    p.press("All fields")
+    assert in_order(p, ["Areas of interest", "Alex", "Sailing", "Sam", "Sailing, Walking"])
 }
