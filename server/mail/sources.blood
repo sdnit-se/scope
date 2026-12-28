@@ -15,6 +15,9 @@ priv fn say_sources(nr: i64, members: Vec<str>, deliveries: Vec<str> = [], relat
     scope.Records.table_changed("mail_sources")?
 }
 
+/// Whether a colleague's mailbox gave this copy, alone or with others.
+priv fn given_by(member: scope.Id) -> sql.Query { sql"EXISTS (SELECT 1 FROM json_each(s.members) WHERE value = ${"$member"})" }
+
 priv fn by_hand(id: scope.Id) needs { scope.Records } fails { scope.Refusal } {
     let before: Vec<ReadKey> = scope.known_unseen(PASSIVE, sql"SELECT id AS nr FROM mail_sources WHERE id = $id")?
     if before.get_view(0) is .Some(one) { say_sources(one.nr, [])? }
@@ -54,7 +57,7 @@ pub fn wanted_by(member: scope.Id, message: str) -> bool needs { scope.Records }
     if before.trashed { return false }
     let other: Vec<scope.One> = scope.known_unseen(PASSIVE, sql"""
         SELECT id FROM mail_sources s WHERE id = ${before.id}
-          AND NOT EXISTS (SELECT 1 FROM json_each(s.members) WHERE value = ${"$member"})
+          AND NOT ${given_by(member)}
         """)?
     !other.is_empty()
 }

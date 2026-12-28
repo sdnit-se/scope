@@ -90,7 +90,7 @@ priv fn remove_auto(ask: RemoveAuto) -> Removing needs { scope.Records, scope.Va
         if seen("note", [id]).is_empty() { fail cannot_remove() }
         let roots: Vec<Named> = scope.known_unseen(PASSIVE, sql"""
             SELECT key.value AS name FROM mail_sources s JOIN json_each(s.related) key
-            WHERE s.id = $id AND EXISTS (SELECT 1 FROM json_each(s.members) WHERE value = ${"$member"})
+            WHERE s.id = $id AND ${given_by(member)}
             """)?
         if roots.is_empty() { fail cannot_remove() }
         conversation(id, [one.name.clone() for one in roots])?
@@ -160,7 +160,7 @@ priv fn withdraw_copies(ask: TakingBack, why: str) -> scope.Nothing needs { scop
     let all = next.keys.is_empty()
     let which = if !all { among(next.keys) } else {
         for r in readers(sql"c.member = $member")? { stop_reading(r.nr)? }
-        sql"EXISTS (SELECT 1 FROM json_each(s.members) WHERE value = ${"$member"})"
+        given_by(member)
     }
     // A hold can arrive after the click. Filter before taking a batch, and
     // still let a colleague withdraw from a shared copy without erasing it.
