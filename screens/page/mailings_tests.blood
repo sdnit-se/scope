@@ -18,7 +18,7 @@ fn mail_trial(address: str, drafts: str, mailings: str, look: str) -> web.Trial 
     web.trial(site, address, [("draft", drafts.clone()), ("mailing", mailings.clone()), ("list", lists)], kinds: kinds, begins: web.Begins { ahead: 3_600 }, says: [
         ("mailing.look", look.clone()), ("draft.draw", "{\"subject\":\"On site within two hours\",\"preheader\":\"\",\"html\":\"<p>Hi Nora</p>\",\"text\":\"\",\"misfits\":[]}"), ("mailing.shown", "{\"subject\":\"Two new colleagues\",\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\",\"html\":\"<p>Hi</p>\"}"),
         ("draft.open", "{\"id\":\"$A\",\"name\":\"On call\",\"design\":\"$B\",\"design_name\":\"Spring\"}"),
-        ("mailings.standing", "{\"may\":[\"mailing.write\",\"mailing.test\",\"mailing.move\",\"mailing.stop\"],\"mode\":\"on\",\"waiting\":0,\"tests\":1,\"may_turn_on\":true}"),
+        ("mailings.standing", "{\"may\":[\"mailing.write\",\"mailing.test\",\"mailing.move\",\"mailing.stop\",\"mailing.customers\"],\"mode\":\"on\",\"waiting\":0,\"tests\":1,\"may_turn_on\":true}"),
     ])
 }
 fn sent_with(p: web.Trial, name: str) -> Vec<str> { [one.clone() for one in p.sent if one.contains("\"do\":\"$name\"")] }
@@ -166,7 +166,7 @@ test "the main switch is turned down at once, and up with a word on what waits" 
     p.press("Only tests To yourself and the addresses for tests")
     assert sent_with(p, "mailings.turn").len() == 1 && sent_with(p, "mailings.turn")[0].contains("{\"to\":\"test\"}")
     let off = mail_trial("/mailings", "[]", "[]", a_look())
-    off.answers.insert("mailings.standing", "{\"may\":[\"mailing.write\",\"mailing.test\",\"mailing.move\",\"mailing.stop\"],\"mode\":\"off\",\"waiting\":12,\"tests\":1,\"may_turn_on\":true,\"turned_at\":\"2026-12-26T10:00:00Z\",\"turned_by\":\"Sara Lind\"}")
+    off.answers.insert("mailings.standing", "{\"may\":[\"mailing.write\",\"mailing.test\",\"mailing.move\",\"mailing.stop\",\"mailing.customers\"],\"mode\":\"off\",\"waiting\":12,\"tests\":1,\"may_turn_on\":true,\"turned_at\":\"2026-12-26T10:00:00Z\",\"turned_by\":\"Sara Lind\"}")
     off.becomes("setting", "[]")
     off.press("Mailings: Off")
     assert off.shows("Sara Lind turned it Sat 26 Dec.")
@@ -180,7 +180,7 @@ test "the main switch is turned down at once, and up with a word on what waits" 
     off.press("Do not send them")
     assert sent_with(off, "mailings.turn")[1].contains("{\"to\":\"on\",\"waiting\":\"cancel\"}")
     let held = mail_trial("/mailings", "[]", "[]", a_look())
-    held.answers.insert("mailings.standing", "{\"may\":[\"mailing.write\",\"mailing.test\",\"mailing.move\",\"mailing.stop\"],\"mode\":\"test\",\"waiting\":0,\"tests\":0,\"may_turn_on\":false}")
+    held.answers.insert("mailings.standing", "{\"may\":[\"mailing.write\",\"mailing.test\",\"mailing.move\",\"mailing.stop\",\"mailing.customers\"],\"mode\":\"test\",\"waiting\":0,\"tests\":0,\"may_turn_on\":false}")
     held.becomes("setting", "[]")
     held.press("Mailings: Only tests")
     assert held.shows("Your role may not turn it on for customers") && held.has_attr("aria-disabled", "true")
@@ -324,8 +324,22 @@ test "a press that has not arrived is let go of by whoever leaves, and nothing g
     let sent = sent_with(p, "mailing.write")
     assert sent.len() == 2 && !sent[0].contains("\"until\"") && sent[1].contains("\"until\":\"1970-01-01T00:00:00Z\"") && sent[1].contains(sent[0][..45])
     assert p.shows("You left before Scope had answered. Nothing is done later by itself.")
+    // Nobody knows yet what became of it, so whoever closes the tab is asked still.
+    assert p.warns
     p.answers_late("mailing.write")
-    assert p.shows("This was not sent.")
+    assert p.shows("This was not sent.") && !p.warns
+    // Had it gone all the same, there is a way to it, since it can be stopped within its minute.
+    let went = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look())
+    went.press("When: now")
+    went.press("Use this time")
+    went.press("Plan for 2")
+    went.loses()
+    went.press("Mailings")
+    went.waits(2_000)
+    went.settles()
+    assert went.shows("It had gone already.")
+    went.press("Look at it")
+    assert went.address() == "/mailings/$A"
 }
 
 test "a minute without an answer is enough, and the page says so while somebody waits" {
@@ -340,7 +354,7 @@ test "a minute without an answer is enough, and the page says so while somebody 
     let sent = sent_with(p, "mailing.write")
     assert sent[sent.len() - 1].contains("\"until\":\"1970-01-01T00:00:00Z\"")
     p.answers_late("mailing.write")
-    assert p.shows("This was not sent.") && !p.shows("Scope does not answer.") && p.shows("Plan for 2")
+    assert p.shows("This was not sent.") && !p.shows("This was not sent. This was not sent.") && !p.shows("Scope does not answer.") && p.shows("Plan for 2")
 }
 
 test "a press that stands behind another that does not arrive counts for no longer" {
@@ -413,4 +427,82 @@ test "whose clock it is stands beside a time, where the browser has another" {
     p.waits(1_000)
     p.press("Another time")
     assert p.shows("at 09:00, Stockholm, to 29 people") && p.shows("By the clock in Stockholm, and not that of this computer")
+}
+
+test "what the switch sends is what stands chosen, and what was asked about another choice is forgotten" {
+    let may = "\"may\":[\"mailing.write\",\"mailing.test\",\"mailing.move\",\"mailing.stop\",\"mailing.customers\"]"
+    let off = "{$may,\"mode\":\"off\",\"waiting\":12,\"tests\":1,\"may_turn_on\":true}"
+    let why = "12 copies wait and would go now. Say whether to send them or cancel them."
+    for after in ["another", "shut", "not yet"] {
+        let p = mail_trial("/mailings", "[]", "[]", a_look())
+        p.answers.insert("mailings.standing", off.clone())
+        p.becomes("setting", "[]")
+        p.press("Mailings: Off")
+        p.press("On To customers, when somebody sends a mailing")
+        p.press("Turn it on for customers")
+        p.answers_no("mailings.turn", why)
+        assert p.shows("12 copies wait and would go now.") && p.shows("Send them")
+        if after == "another" { p.press("Only tests To yourself and the addresses for tests") } else {
+            p.shuts()
+            assert !p.shows("Send them")
+            p.press("Mailings: Off")
+            if after == "not yet" { p.press("On To customers, when somebody sends a mailing"); p.press("Not yet") }
+        }
+        assert !p.shows("12 copies wait") && !p.shows("Send them") && !p.shows("Do not send them")
+        if after != "another" { p.press("Only tests To yourself and the addresses for tests") }
+        p.press("Turn it on for tests")
+        p.answers_no("mailings.turn", why)
+        p.press("Send them")
+        let sent = sent_with(p, "mailings.turn")
+        // The first is the one to customers, which was refused, and no other is.
+        assert sent.len() == 3 && sent[0].contains("{\"to\":\"on\"}") && sent[1].contains("{\"to\":\"test\"}") && sent[2].contains("{\"to\":\"test\",\"waiting\":\"send\"}")
+    }
+}
+
+test "one that was stopped while nobody knows whether some got it is looked into, and says just that" {
+    for state in ["unsure", "stopped"] {
+        let one = "[${a_mailing(state, ",\"stopped_at\":\"2026-12-28T08:00:03Z\",\"leaving\":0,\"unsure\":50,\"unsent\":70").replace("\"people\":29,\"gone\":29", "\"people\":120,\"gone\":0")}]"
+        let list = mail_trial("/mailings", "[]", one, a_look())
+        assert in_order(list, ["To look into 1", "October news"]) && !list.shows("Sent 1")
+        let open = mail_trial("/mailings/$C", "[]", one, a_look())
+        assert open.shows("It was stopped, and nobody knows whether 50 got it") && !open.shows("0 got it")
+        let some = mail_trial("/mailings/$C", "[]", one.replace("\"gone\":0", "\"gone\":50"), a_look())
+        assert some.shows("It was stopped. 50 got it, and nobody knows whether 50 more did")
+    }
+}
+
+/// How many rows of a list have this in them.
+fn rows_of(p: web.Trial, name: str) -> u64 {
+    let n = 0u64
+    for i in 0..p.app.drawn.nodes.len() { if (p.app.drawn.attr(i.to_u32(), "role") ?? "") == "row" && p.reads_in(i.to_u32()).contains(name) { n += 1 } }
+    n
+}
+/// One such mailing stands in the list once, and says something when it is opened by its mail or by itself.
+fn stands_once(state: str, again: bool, counts: str) needs { std.test.Asserts } {
+    let one = "[${a_mailing(state, ",\"draft\":{\"id\":\"$A\",\"name\":\"October news\"},\"stopped_at\":\"2026-12-28T08:00:03Z\"$counts").replace("\"gone\":29", "\"gone\":0")}]"
+    // The mail that it was made of is a draft again only when the server says so, and only then in the list of those that are written.
+    let written = if again { "draft" } else { state.clone() }
+    let mail = "[${a_draft(",\"state\":\"$written\"").replace("On call", "October news")}]"
+    let list = mail_trial("/mailings", if again { mail.clone() } else { "[]" }, one, a_look())
+    assert rows_of(list, "October news") == 1
+    for address in ["/mailings/$A", "/mailings/$C"] {
+        let open = mail_trial(address, mail, one, a_look())
+        assert open.shows("October news") && !open.shows("This is not there any more")
+        assert ["Send to 2", "to 29 people", "0 of 29", "stopped", "Stopping", "It was never sent", "Sent to"].any({ said => open.shows(said) })
+    }
+}
+test "whatever the server says of a mailing, it stands in the list once, and there is something to read when it is opened" {
+    for (state, again) in [("scheduled", false), ("going", false), ("unsure", false), ("sent", false), ("stopped", true), ("stopped", false), ("never", false)] {
+        for counts in ["", ",\"leaving\":0,\"unsure\":0,\"unsent\":29", ",\"leaving\":29,\"unsure\":0,\"unsent\":0"] { stands_once(state, again, counts) }
+    }
+}
+
+test "a time is given only by whoever may send to those that it goes to" {
+    let seller = "{\"mode\":\"on\",\"waiting\":0,\"tests\":1,\"may_turn_on\":false,\"may\":[\"mailing.write\",\"mailing.test\",\"mailing.move\",\"mailing.stop\"]}"
+    for (ours, may) in [("false", false), ("true", true)] {
+        let p = mail_trial("/mailings/$C", "[]", "[${a_mailing("scheduled", ",\"ours\":$ours")}]", a_look())
+        p.answers.insert("mailings.standing", seller)
+        p.becomes("setting", "[]")
+        assert p.shows("Stop it") && p.shows("Another time") == may
+    }
 }

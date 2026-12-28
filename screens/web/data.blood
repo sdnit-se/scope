@@ -728,7 +728,7 @@ pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
     Pour { id: str, key: str },
-    /// Whether the browser asks whoever closes the page, since something is on its way that would be let go of with it.
+    /// Whether the browser asks whoever closes the page, since nobody knows yet what became of something that was pressed there.
     Stays { on: bool },
     Read { key: str },
     Download { name: str, @std.Json(rename: "type") mime: str, body: str },
@@ -750,7 +750,7 @@ pub enum Errand {
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     out.append_move(std.mem.take(mut d.now_here.local_files))
-    let stays = d.flights.any({ f => !f.here.is_empty() && !f.withdrawing })
+    let stays = d.flights.any({ f => !f.here.is_empty() })
     if stays != d.asks_to_stay { d.asks_to_stay = stays; out.push(.Stays { on: stays }) }
     d.reviewed = .None
     if d.signed_out {
@@ -988,7 +988,7 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
         }
         // One that was written before this version said its sentence alone.
         let says = std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" }
-        if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds) }
+        if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds, f.here) }
     } else {
         for p in d.pending { if p.call == f.id && !p.make && !p.trash {
             let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())

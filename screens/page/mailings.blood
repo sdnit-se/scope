@@ -45,6 +45,8 @@ pub enum MailingsSaid {
     Stop { mailing: scope.Id }, Move { mailing: scope.Id, at: str, was: str }, From { address: str }, At { when: str },
     /// The main switch, and what becomes of the copies that wait: `send` or `cancel`.
     Turn { to: str, waiting: str },
+    /// Another is chosen, or the window is shut: what was asked about the one before is over.
+    Forget,
 }
 
 /// The rows of both kinds under their headings, worked out from them and not kept with the state.
@@ -91,7 +93,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         if !s.turns.is_empty() { match d.fate(s.turns) { .Goes | .Late => (), .Done => { s.turns = ""; s.turns_to = "" }, .No { why, code } => {
             s.turns = ""
             // Copies whose time has come wait, and somebody has to say what becomes of them.
-            if code == "moved" { s.asks_first = why } else { s.turns_to = ""; d.tell(why, true) }
+            if code != "moved" { s.turns_to = ""; d.tell(why, true) } else if !s.turns_to.is_empty() { s.asks_first = why }
         } } }
         if d.kind("design").is_some() { d.find(mut s.designs, scope.Find { kind: "design", fields: .Some(["name", "content"]), order: .Some(["name"]), limit: .Some(200) }) }
         if d.kind("mailing").is_some() { d.asks(mut s.standing, "mailings.standing", scope.Nothing {}) }
@@ -181,6 +183,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
             },
             // A test is a letter too, though only to ourselves.
             .Test { draft, from, to } => if !d.may_send() { d.tell(web.not_open().key, true) } else { let _ = d.sends_here([scope.Step { name: "mailing.test", input: std.json.encode(scope.mailings.TestMailing { draft, to: to.clone(), from: from.clone() }) }], t"The test is on its way to $to.") },
+            .Forget => { s.asks_first = ""; s.turns_to = "" },
             .Turn { to, waiting } => {
                 // Down is always open, and up is a word to customers.
                 let up = to == "on" || to == "test" && !(s.standing.now is .Some(now) && now.mode == "on")
@@ -246,17 +249,16 @@ fn stopped(r: web.Record) -> Stopped {
     if r.field("leaving") != "null" { return .Before }
     if web.moment(read_in(r, "stopped_at")) is .Some(at) && web.moment(read_in(r, "goes_at")) is .Some(goes) && at.ms >= goes.ms { .Leaving(0) } else { .Before }
 }
-/// It was stopped, and it is known that nobody got it or can get it any more.
-fn nobody_had(r: web.Record) -> bool { read_in(r, "state") == "stopped" && stopped(r) is .Before }
 /// The mailing of what is open, unless it was stopped before anybody had it. Then the mail is one that is written again.
 fn Mailings.live(s: Mailings) -> Option<view web.Record> {
     if s.mailing.len() == 0 { return .None }
     let r = s.mailing.row(0)
-    if r.id != s.of && nobody_had(r) { return .None }
+    // The server says when the mail is one that is written again, and nobody else does: each stands in one place then, and none in no place.
+    if r.id != s.of && read_in(r, "state") == "stopped" && s.draft.at(s.of) is .Some(mail) && read_in(mail, "state") == "draft" { return .None }
     s.mailing.at(s.mailing.key(0))
 }
 /// It is written still. The mail itself says whether it waits or has gone, also before its mailing is known.
-fn Mailings.is_draft(s: Mailings, id: str) -> bool { if s.draft.at(id) is .Some(r) { !(read_in(r, "state") is "scheduled" | "going" | "unsure" | "sent" | "stopped") } else { s.drafts.at(id).is_some() } }
+fn Mailings.is_draft(s: Mailings, id: str) -> bool { if s.draft.at(id) is .Some(r) { read_in(r, "state") is "draft" | "" } else { s.drafts.at(id).is_some() } }
 
 // ── The list ──
 
@@ -269,9 +271,10 @@ fn Mailings.arrange(mut s: Mailings, at: MailingsAt) {
     for draft in [true, false] { for i in 0..(if draft { s.drafts.len() } else { s.went.len() }) {
         let r = if draft { s.drafts.row(i) } else { s.went.row(i) }
         // One that was stopped before anybody had it is the mail again, which stands among those that are written.
-        if !draft && nobody_had(r) && r.field("draft") != "null" { continue }
-        let head: u64 = 0
-        if !draft { let state = read_in(r, "state"); for one in STAGES { if one.0 == state { head = one.1 } }; if state == "stopped" && stopped(r) is .Leaving(_) { head = 2 } }
+        if !draft && read_in(r, "state") == "stopped" && link_in(r, "draft") is .Some(mail) && s.drafts.by(mail.id).is_some() { continue }
+        // What a later server calls something else is looked into, and never lost.
+        let head: u64 = if draft { 0 } else { 3 }
+        if !draft { let state = read_in(r, "state"); for one in STAGES { if one.0 == state { head = one.1 } }; if state == "stopped" && stopped(r) is .Leaving(_) { head = 2 } else if state == "stopped" && number_in(r, "unsure") > 0 { head = 3 } }
         let list = web.name_of(link_in(r, "list"))
         let text = "${read_in(r, "name")} ${read_in(r, "subject")} $list ${read_in(r, "list_name")}".lower()
         if !words.all({ word => text.contains(word) }) { continue }
@@ -330,9 +333,10 @@ fn mail_switch(mut v: web.View, s: Mailings) {
     let turned_down = now.mode != "on"
     v.el("div", part.AROUND, [.Key("switch")]) { v =>
         let open = v.open.starts_with("switch")
-        part.button(mut v, if turned_down { t"Mailings: ${mode_words(now.mode)}" } else { t"Mailings are on" }, if open { web.shuts() } else { web.opens("switch") }, kind: if turned_down { .Edged } else { .Bare }, sign: if turned_down { .Warning } else { .Settings }, alone: !turned_down || v.narrow, wrong: turned_down, opens: .Some(open))
+        let shuts = web.shuts().and(web.say(MailingsSaid.Forget))
+        part.button(mut v, if turned_down { t"Mailings: ${mode_words(now.mode)}" } else { t"Mailings are on" }, if open { shuts.clone() } else { web.opens("switch") }, kind: if turned_down { .Edged } else { .Bare }, sign: if turned_down { .Warning } else { .Settings }, alone: !turned_down || v.narrow, wrong: turned_down, opens: .Some(open))
         if !open { return }
-        part.popup(mut v, t"Mail to many", "dialog", web.shuts()) { v => v.el("div", SWITCH, []) { v =>
+        part.popup(mut v, t"Mail to many", "dialog", shuts) { v => v.el("div", SWITCH, []) { v =>
             v.el("h3", web.PLAIN, []) { v => v.say(t"Mail to many") }
             let order: Vec<str> = ["off", "test", "on"]
             let at = order.find_index({ one => one == now.mode }) ?? 0
@@ -340,23 +344,25 @@ fn mail_switch(mut v: web.View, s: Mailings) {
             v.el("div", web.PLAIN, [.Role("radiogroup"), .Label(t"Mail to many")]) { v => for i in 0..3 {
                 let to = order[i].clone()
                 let (on, off) = (to == now.mode, to == "on" && !now.may_turn_on)
-                let act = if on || off { web.nothing() } else if i > at { web.opens("switch $to") } else { web.say(MailingsSaid.Turn { to: to.clone(), waiting: "" }) }
+                let act = if on || off { web.nothing() } else if i > at { web.opens("switch $to").and(web.say(MailingsSaid.Forget)) } else { web.say(MailingsSaid.Turn { to: to.clone(), waiting: "" }) }
                 v.el("button", REASON, [.Key(to.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "$on"), if off { .Aria("disabled", "true") } else { .None }, .IsIf("on", on || asks == to), .Press(act)]) { v => v.el("span", REASON_OF, []) { v =>
                     v.el("span", part.STRONG, []) { v => v.say(mode_words(to)) }
                     v.el("span", part.QUIET, []) { v => v.say(match to { "off" => t"Nothing goes, and no tests either", "test" => t"To yourself and the addresses for tests", _ if off => t"Your role may not turn it on for customers", _ => t"To customers, when somebody sends a mailing" }) }
                 } }
             } }
-            if !asks.is_empty() && order.find_index({ one => one == asks }) is .Some(to) && to > at {
+            // What a button sends is what stands chosen here, and a question about another one is none about this.
+            let waits = !s.asks_first.is_empty() && !asks.is_empty() && asks == s.turns_to
+            if !waits && !asks.is_empty() && order.find_index({ one => one == asks }) is .Some(to) && to > at {
                 part.bar(mut v) { v =>
-                    part.button(mut v, t"Not yet", web.opens("switch"), kind: .Bare)
-                    part.button(mut v, if asks == "on" { t"Turn it on for customers" } else { t"Turn it on for tests" }, mail_turns(asks, "").and(web.opens("switch")), kind: .Main)
+                    part.button(mut v, t"Not yet", web.opens("switch").and(web.say(MailingsSaid.Forget)), kind: .Bare)
+                    part.button(mut v, if asks == "on" { t"Turn it on for customers" } else { t"Turn it on for tests" }, mail_turns(asks, ""), kind: .Main)
                 }
             }
-            if !s.asks_first.is_empty() {
+            if waits {
                 part.sorry(mut v, s.asks_first)
                 part.bar(mut v) { v =>
-                    part.button(mut v, t"Do not send them", mail_turns(s.turns_to, "cancel"))
-                    part.button(mut v, t"Send them", mail_turns(s.turns_to, "send"), kind: .Main)
+                    part.button(mut v, t"Do not send them", mail_turns(asks, "cancel"))
+                    part.button(mut v, t"Send them", mail_turns(asks, "send"), kind: .Main)
                 }
             }
             mail_counts_clicks(mut v)
@@ -476,6 +482,10 @@ fn mail_came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
     }
 }
 
+/// What is known of one that was stopped, and what nobody knows.
+fn ended(gone: u64, unsure: u64) -> web.Words {
+    if unsure == 0 { t"It was stopped. $gone got it before that" } else if gone == 0 { t"It was stopped, and nobody knows whether $unsure got it" } else { t"It was stopped. $gone got it, and nobody knows whether $unsure more did" }
+}
 /// How it stands with it now, and what can still be done.
 fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
     let id = scope.Id.parse(r.id) catch { std.Malformed { .. } => return }
@@ -496,10 +506,11 @@ fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
                     v.el("p", part.STRONG, []) { v => v.say(if n == 0 { t"Stopping" } else { t"Stopping. $n [is|are] on [its|their] way and cannot be called back" }) }
                     v.el("p", part.PROSE, []) { v => v.say(if gone == 0 { t"How many got it stands here as soon as that is known." } else { t"$gone got it before that." }) }
                 },
-                .After => { v.el("p", part.STRONG, []) { v => v.say(t"It was stopped. $gone got it before that") } },
+                .After => { v.el("p", part.STRONG, []) { v => v.say(ended(gone, number_in(r, "unsure"))) } },
             },
             "never" => { v.el("p", part.STRONG, []) { v => v.say(t"It was never sent") } },
-            "unsure" => { v.el("p", part.STRONG, []) { v => v.say(t"$gone of $people got it") } },
+            "unsure" => { v.el("p", part.STRONG, []) { v => v.say(if read_in(r, "stopped_at").is_empty() { t"$gone of $people got it" } else { ended(gone, number_in(r, "unsure")) }) } },
+            _ if state != "sent" => { v.el("p", part.STRONG, []) { v => v.say(t"How it stands is not known here") } },
             _ => { v.el("p", part.STRONG, []) { v => v.say(t"Sent to $gone on $to") } },
         }
         let unsure = number_in(r, "unsure")
@@ -508,7 +519,7 @@ fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
         if unsent > 0 { v.el("p", part.PROSE, []) { v => v.say(t"$unsent of them [was|were] never sent.") } }
         if state is "scheduled" | "going" { part.facts(mut v) { v =>
             if s.may("mailing.stop") { part.button(mut v, if state == "going" { t"Stop the rest" } else { t"Stop it" }, web.say(MailingsSaid.Stop { mailing: id }), sign: .Close) }
-            if state == "scheduled" && s.may("mailing.move") { v.el("div", AROUND_IT, []) { v =>
+            if state == "scheduled" && s.may("mailing.move") && (r.field("ours") == "true" || s.may("mailing.customers")) { v.el("div", AROUND_IT, []) { v =>
                 part.button(mut v, t"Another time", web.opens("moves"), kind: .Bare, sign: .Time, opens: .Some(v.open == "moves"))
                 if v.open == "moves" { part.popup(mut v, t"Another time", "dialog", web.shuts()) { v => mail_plans(mut v, web.shuts().and(web.say(MailingsSaid.Move { mailing: id, at: web.TYPED, was: read_in(r, "goes_at") })), when, .None) } }
             } }
