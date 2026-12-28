@@ -66,6 +66,8 @@ In `on`, `prose.kept(prose.drafted(text), prose.Kept {})` is the `body` and the 
 
 A text that is there already is `part.text_of(mut v, "note", r, t"Text")`, where `r` has its `body` and `blocks`. It is written in where it stands and saves itself when somebody rests, without a word to the page. What has not been saved lies in the browser, so it is there without a line, when the tab was closed and in another window. When a colleague has written in the same text, both are kept (`prose.merged`), and only where two wrote other words in the same place do both stand after each other. In a test `p.rests("Text")` is when somebody has not written for a second.
 
+Whom somebody names after `@`, and what a line can be after `/`, is looked for by the part itself. A picture or a file that is dropped, pasted or picked in a text goes to the server at once and stands where the caret is. Until its text is saved nobody else sees it. The words wait for no file: a text is saved without those that are still on their way (`prose.is_lacking`), and once more with each that has come, which is put on it in the same call (`d.puts_on`). A new note gives the rest of that to the text itself with `d.goes_on_with(name, prose.left(..))`, so it goes on wherever somebody is by then, and in another tab when this one has been closed. A text that may hold less than all has `only`, such as `["bulletList", "bold", "link"]`, and nothing else gets in, however it comes. Whoever holds a text themselves, such as a letter, draws it with `part.written_in`, and can put things of its own in it with `prose.Did.Puts`.
+
 The browser puts letters into a line by itself, since that is what an IME, a mended spelling and the keyboard of a phone need, and `host/writes.ts` tells what the line says afterwards. Before anything else, such as a new line or a paste, the browser is stopped and Blood does it. Where a browser does more than letters without asking, it is taken back. A line in which a word is being composed is not touched.
 
 ## A letter to many
@@ -76,7 +78,7 @@ Nobody here says how it looks. `letter/` is a small program, `letter.wasm`, whos
 
 ## A page
 
-Most pages are a list. One of any kind is there without a line of ours: `/deal`, `/task`, or a kind that a company has made itself (`page/any.blood`). It has the server's fields as columns, saved views as its first line, and grouping, filters of which all or any one has to fit (`page/rules.blood`), sums, picking several or all, copying them as they are read, what one does with a row and the record beside it. All that somebody does with it stands in its address (`ListAt`).
+Most pages are a list. One of any kind is there without a line of ours: `/deal`, `/task`, or a kind that a company has made itself (`page/any.blood`). It has the server's fields as columns, saved views as its first line, and grouping, filters of which all or any one has to fit (`page/rules.blood`), a figure of one's own choice below each column (`page/sums.blood`), picking several or all, copying them as they are read, what one does with a row and the record beside it. All that somebody does with it stands in its address (`ListAt`).
 
 A page with more to say gives a `Lay` to the same list. `page/customers.blood` is one, with headings from `customers.standing`, columns that are no fields, and lists of its own:
 

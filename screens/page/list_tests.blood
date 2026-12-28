@@ -662,6 +662,10 @@ fn a_list_liked(address: str, likes: str) -> web.Trial {
 test "numbers and calendars are as whoever sits here wants them, and this browser keeps it for the first drawing" {
     let p = a_list_liked("/deal?view=all", "\"numbers\":\"dot_comma\",\"week\":\"sunday\",\"size\":\"large\"")
     assert p.shows("85.000\u{a0}kr") && (p.kept.lookup("likes") ?? "").contains("\"size\":\"large\"")
+    // Chosen in another tab it is so here at once, also while the server cannot be reached: the rows are as high as the letters need.
+    let high = p.app.v.row
+    p.happens(web.Happened { what: "kept", key: "likes", text: "{\"dates\":\"\",\"times\":\"\",\"numbers\":\"comma_dot\",\"week\":\"\",\"size\":\"smaller\"}" })
+    assert p.app.v.row < high && p.shows("85,000\u{a0}kr") && !p.shows("85.000")
 }
 
 test "what is open is made wider, and the list knows it" {
@@ -838,6 +842,39 @@ test "of all letters only F means everybody that is picked, and every other one 
     p.hits("r")
     let said = p.sent[p.sent.len() - 1].clone()
     assert said.contains("\"runs_on\":true") && said.contains(A) && !said.contains(B)
+}
+
+test "J and K go to the next one and the one before, along the rows and from one open record to another" {
+    // Cameras, Network, Switches.
+    let p = a_list("/deal?view=all")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "0 $C" })
+    p.hits("j")
+    assert p.focus == "row $A" && p.address() == "/deal?view=all"
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1 $A" })
+    p.hits("k")
+    assert p.focus == "row $C"
+    // Whoever has been on a row and has the keyboard nowhere comes back to it, and goes on from there.
+    let back = a_list("/deal?view=all")
+    back.hits_from_nowhere("j")
+    assert back.focus == "row $C"
+    back.happens(web.Happened { what: "enter", node: back.node_of("grid"), text: "1 $A" })
+    back.hits_from_nowhere("j")
+    assert back.focus == "row $A"
+    back.hits("j")
+    assert back.focus == "row $B"
+    // With one open they lead on, from the list and from the record.
+    for full in ["", "&full=yes"] {
+        let q = a_list("/deal/$C?view=all$full")
+        q.settles()
+        q.hits("j")
+        q.settles()
+        assert q.address() == "/deal/$A?view=all$full" && q.focus == "record"
+        q.hits("k")
+        q.settles()
+        assert q.address() == "/deal/$C?view=all$full"
+        q.hits("k")
+        assert q.address() == "/deal/$C?view=all$full"
+    }
 }
 
 test "what the browser did not copy is not said to be copied, and what it did is said once" {

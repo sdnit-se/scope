@@ -2,16 +2,19 @@ import { styled } from '@linaria/react';
 import { t } from '@lingui/core/macro';
 import { useAtom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
-import { type ReactNode } from 'react';
-import { type Kind } from 'scope';
+import { Fragment, type ReactNode } from 'react';
+import { type Kind, type Linked } from 'scope';
 import { Collapsible } from 'twenty-ui/primitives/layout';
 import { IconChevronDown } from 'twenty-ui/icon';
 import { themeCssVariables, useTheme } from 'twenty-ui/theme';
 
+import { RecordChip } from '@/object-record/components/RecordChip';
 import { FieldDescriptionTooltipProvider } from '@/object-record/record-field/ui/components/FieldDescriptionTooltipProvider';
 import { Cell } from '@/records/Cell';
-import { fieldOf } from '@/records/kinds';
+import { fieldOf, useKind } from '@/records/kinds';
 import { type FieldsBlock as Block, groupsOf } from '@/records/page/layout';
+import { useRows } from '@/records/seen';
+import { Shown } from '@/records/Shown';
 import { isEmpty, isWritten, type Row } from '@/records/values';
 import { word } from '~/areas/word';
 
@@ -26,6 +29,13 @@ const StyledGroup = styled.div`
   flex-direction: column;
   gap: ${themeCssVariables.spacing[2]};
   padding-block: ${themeCssVariables.spacing[3]};
+`;
+
+const StyledInterests = styled.div`
+  align-items: center;
+  display: flex;
+  gap: ${themeCssVariables.spacing[2]};
+  min-width: 0;
 `;
 
 const StyledTitle = styled.button`
@@ -90,12 +100,41 @@ type FieldsBlockProps = { block: Block; kind: Kind; row: Row };
 /** The fields of a record in the groups that the company has put them in. */
 export const FieldsBlock = ({ block, kind, row }: FieldsBlockProps) => {
   const all = groupsOf(block, kind);
+  const person = useKind('person');
+  const interests = fieldOf(person, 'interests');
+  const { rows } = useRows(
+    'person',
+    kind.name === 'company' &&
+      fieldOf(kind, 'interests') &&
+      person &&
+      interests &&
+      fieldOf(person, 'company') &&
+      fieldOf(person, person.label)
+      ? {
+          fields: [person.label, 'interests', 'company'],
+          where: {
+            all: [
+              { field: 'company', is: row.id },
+              { field: 'interests', empty: false },
+            ],
+          },
+          limit: 2000,
+        }
+      : undefined,
+  );
+  // Until the next answer comes the rows can still belong to the previous company.
+  const people = rows?.filter((one) => (one.company as Linked)?.id === row.id);
   // What nobody writes here says nothing while it is empty, and neither does a heading with only that below it.
   const shown = (names: string[]) =>
     names.filter((name) => {
       const field = fieldOf(kind, name);
 
-      return field && (isWritten(kind, field) || !isEmpty(field, row));
+      return (
+        field &&
+        (isWritten(kind, field) ||
+          !isEmpty(field, row) ||
+          (name === 'interests' && people?.length))
+      );
     });
   const more = shown(all.more);
   const groups = all.groups
@@ -108,14 +147,20 @@ export const FieldsBlock = ({ block, kind, row }: FieldsBlockProps) => {
 
         return (
           field && (
-            <Cell
-              key={`${row.id}.${name}`}
-              kind={kind}
-              field={field}
-              row={row}
-              place={block.id}
-              isNamed
-            />
+            <Fragment key={`${row.id}.${name}`}>
+              <Cell kind={kind} field={field} row={row} place={block.id} isNamed />
+              {name === 'interests' &&
+                interests &&
+                people?.map((one) => (
+                  <StyledInterests key={one.id}>
+                    <RecordChip
+                      objectNameSingular="person"
+                      record={{ __typename: 'person', ...one }}
+                    />
+                    <Shown field={interests} row={one} />
+                  </StyledInterests>
+                ))}
+            </Fragment>
           )
         );
       })}
