@@ -103,3 +103,83 @@ test "a page that nobody has arranged is today's own, and its fields are written
     s.folds(["city"])
     assert grouped(s) == ": name" && s.layout().encode().contains("\"rest\":\"more\"")
 }
+
+// ── On the page ──
+
+const PAGE_ID: str = "00000000-0000-4000-8000-0000000000f1"
+/// A customer as somebody sees it who may arrange pages, with what the page of all companies is now.
+fn a_page(laid: str, more: str = "?full=yes&view=all", may: str = "\"see\",\"make\",\"change\",\"trash\"") -> web.Trial {
+    let p = a_record("/customers/$B$more", nothing_told(), [
+        ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":null,\"email\":null},{\"id\":\"$P2\",\"name\":\"Bo Alm\",\"title\":null,\"phone\":null,\"email\":null},{\"id\":\"$T1\",\"name\":\"Eva Ros\",\"title\":null,\"phone\":null,\"email\":null}]"),
+        ("deal", "[{\"id\":\"$T2\",\"name\":\"Cameras\",\"amount\":null}]"), ("page", if laid.is_empty() { "[]" } else { "[{\"id\":\"$PAGE_ID\",\"layout\":$laid}]" }), ("page may", may.clone()),
+    ])
+    p.settles()
+    p
+}
+const P2: str = "00000000-0000-4000-8000-0000000000f2"
+fn begins_page(mut p: web.Trial) needs { std.test.Asserts } { p.press("More"); p.press("Arrange this page"); p.settles() }
+fn written_pages(p: web.Trial) -> u64 { [one.clone() for one in p.sent if one.contains("\"kind\":\"page\"") && one.contains("\"do\":\"change\"")].len() }
+/// Lets go of one before another, as the browser says it.
+fn lets_go(mut p: web.Trial, called: str, before: str) needs { std.test.Asserts } { p.drops("Move $called", before) }
+
+test "what is arranged is seen by oneself alone, and nothing is written before it is given to everybody" {
+    let p = a_page("")
+    assert in_order(p, ["People 3", "Deals 1", "Details"]) && !p.shows("Only you see it")
+    begins_page(mut p)
+    assert in_order(p, ["People", "Nora Nykund, Bo Alm and 1 more", "Deals", "Cameras", "Details", "Add block", "The page of all companies", "Only you see it like this, until you give it to everybody, in today's Scope too", "Undo", "As it was", "Give it to everybody"])
+    lets_go(mut p, "Deals", "people")
+    assert in_order(p, ["Deals", "People", "Details"]) && written_pages(p) == 0
+    p.press("Take People off the page")
+    assert in_order(p, ["Deals", "People is off the page. Nothing is lost: it is still on the record, and can be added again.", "Undo", "Details"])
+    p.press("Undo")
+    assert in_order(p, ["Deals", "People", "Nora Nykund"]) && !p.shows("is off the page")
+    p.press("Give it to everybody")
+    let sent = p.sent[p.sent.len() - 1].clone()
+    assert written_pages(p) == 1 && sent.contains("\"make\":true") && sent.contains("\"sort\":\"record\"") && sent.contains("\"kind\":\"company\"") && sent.contains("\"id\":\"timeline\"")
+    p.settles()
+    assert p.shows("Everybody sees it like this now.") && p.shows("Undo")
+}
+
+test "it goes on from what everybody has, says what that was, and is there again when somebody comes back" {
+    let laid = "{\"tabs\":[{\"id\":\"home\",\"title\":\"Hem\",\"icon\":\"IconHome\",\"blocks\":[{\"id\":\"f\",\"type\":\"fields\",\"groups\":[{\"title\":\"Avtal\",\"fields\":[\"domain\"]}]},{\"id\":\"d\",\"type\":\"field\",\"field\":\"deal_list\",\"looks\":\"table\"},{\"id\":\"p\",\"type\":\"field\",\"field\":\"people\"}]},{\"id\":\"t\",\"title\":\"Tid\",\"blocks\":[{\"id\":\"t\",\"type\":\"timeline\"}]}]}"
+    let p = a_page(laid)
+    assert in_order(p, ["Deals 1", "People 3", "Details", "Avtal", "Domain name"])
+    begins_page(mut p)
+    lets_go(mut p, "People", "deal_list")
+    // Whoever stops has it as everybody has it, and what they did is kept.
+    p.press("More")
+    p.press("Stop arranging")
+    assert in_order(p, ["Deals 1", "People 3"]) && !p.shows("Only you see it")
+    p.falls()?
+    p.settles()
+    p.press("More")
+    p.press("Go on arranging this page")
+    assert in_order(p, ["People", "Deals", "Details"])
+    p.press("Give it to everybody")
+    let sent = p.sent[p.sent.len() - 1].clone()
+    assert sent.contains("\"id\":\"$PAGE_ID\",\"make\":false") && sent.contains("\"from\":{\"layout\":$laid}") && sent.contains("\"looks\":\"table\"") && sent.contains("\"icon\":\"IconHome\"") && sent.contains("{\"id\":\"t\",\"type\":\"timeline\"}")
+    // One that is refused is still there, and can be given again.
+    p.refuses("Somebody has changed it since.", "moved")
+    p.settles()
+    assert p.shows("Only you see it like this") && in_order(p, ["People", "Deals", "Details"])
+}
+
+test "fields go between groups, are folded and come back, and a group has a name" {
+    let p = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"f\",\"type\":\"fields\",\"groups\":[{\"title\":\"Avtal\",\"fields\":[\"domain\",\"city\"]},{\"title\":\"Kontakt\",\"fields\":[\"last_said\"]}]}]}]}")
+    begins_page(mut p)
+    p.press("Take City off the page")
+    assert !p.shows("City Luleå") || in_order(p, ["Details", "Domain name", "Last in touch"])
+    p.drops("Move Domain name", "{\"zone\":\"f 1\",\"before\":\"last_said\"}")
+    assert in_order(p, ["Details", "Domain name", "Last in touch"])
+    p.press("Give it to everybody")
+    assert p.sent[p.sent.len() - 1].contains("\"groups\":[{\"title\":\"Avtal\",\"fields\":[]},{\"title\":\"Kontakt\",\"fields\":[\"domain\",\"last_said\"]}]") && p.sent[p.sent.len() - 1].contains("\"more\":[\"city\"]")
+}
+
+test "where there is little room it is one line, and whoever may not arrange pages is not asked" {
+    let p = a_page("", "?view=all")
+    begins_page(mut p)
+    assert p.shows("Only you see it") && !p.shows("in today's Scope too") && p.shows("Add block") && !p.shows("Write a note")
+    let q = a_page("", "?full=yes&view=all", "\"see\"")
+    q.press("More")
+    assert !q.shows("Arrange this page")
+}
