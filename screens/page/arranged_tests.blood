@@ -167,7 +167,7 @@ test "what is arranged is seen by oneself alone, and nothing is written before i
     p.press("Undo")
     assert in_order(p, ["Deals", "People", "Nora Nykund"]) && !p.shows("is off the page")
     p.press("Save for everybody")
-    let sent = p.sent[p.sent.len() - 1].clone()
+    let sent = p.last()
     assert written_pages(p) == 1 && sent.contains("\"make\":true") && sent.contains("\"sort\":\"record\"") && sent.contains("\"kind\":\"company\"") && sent.contains("\"id\":\"timeline\"")
     p.settles()
     assert p.shows("Saved for everybody.") && p.shows("Undo")
@@ -194,7 +194,7 @@ test "it goes on from what everybody has, says what that was, and is there again
     p.press("Continue arranging")
     assert in_order(p, ["People", "Deals", "Details"])
     p.press("Save for everybody")
-    let sent = p.sent[p.sent.len() - 1].clone()
+    let sent = p.last()
     assert sent.contains("\"id\":\"$PAGE_ID\",\"make\":false") && sent.contains("\"from\":{\"layout\":$laid}") && sent.contains("\"looks\":\"table\"") && sent.contains("\"icon\":\"IconHome\"") && sent.contains("{\"id\":\"t\",\"type\":\"timeline\"}")
     // One that is refused is still there, and can be given again.
     p.refuses("Somebody has changed it since.", "moved")
@@ -212,7 +212,7 @@ test "as Scope made it is given by taking the company's own page away, which one
     p.press("Scope’s default")
     assert in_order(p, ["People", "Deals", "Details"]) && written_pages(p) == 0
     p.press("Save for everybody")
-    assert p.sent[p.sent.len() - 1].contains("\"kind\":\"page\",\"id\":\"$PAGE_ID\"") && p.sent[p.sent.len() - 1].contains("\"trash\":true")
+    assert p.last().contains("\"kind\":\"page\",\"id\":\"$PAGE_ID\"") && p.last().contains("\"trash\":true")
     let q = a_page("{\"tabs\":[]}")
     begins_page(mut q)
     q.press("Remove People from the page")
@@ -230,13 +230,13 @@ test "fields go between groups, are folded and come back, and a group has a name
     assert p.focus == "grip field domain"
     assert in_order(p, ["Details", "Domain name", "Last in touch"])
     p.press("Save for everybody")
-    assert p.sent[p.sent.len() - 1].contains("\"groups\":[{\"title\":\"Avtal\",\"fields\":[]},{\"title\":\"Kontakt\",\"fields\":[\"domain\",\"last_said\"]}]") && p.sent[p.sent.len() - 1].contains("\"more\":[\"city\"]")
+    assert p.last().contains("\"groups\":[{\"title\":\"Avtal\",\"fields\":[]},{\"title\":\"Kontakt\",\"fields\":[\"domain\",\"last_said\"]}]") && p.last().contains("\"more\":[\"city\"]")
 }
 
 test "where there is little room it is one line, and whoever may not arrange pages is not asked" {
     let p = a_page("")
     begins_page(mut p)
-    p.happens(web.Happened { what: "wide", text: "350" })
+    p.wide(350)
     assert p.shows("Only you see it") && !p.shows("in today's Scope too") && p.shows("Add block") && !p.shows("Write a note")
     let q = a_page("", "?full=yes&view=all", "\"see\"")
     q.press("More")
@@ -281,7 +281,7 @@ test "Escape is out of a text with what was written in it, and only then out of 
     q.falls()?
     q.settles()
     q.press("Save for everybody")
-    assert written_pages(q) == 1 && q.sent[q.sent.len() - 1].contains("Ring first")
+    assert written_pages(q) == 1 && q.last().contains("Ring first")
     // Or let go of with the rest, and then it does not come back.
     let z = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"t\",\"type\":\"text\",\"body\":null}]}]}")
     begins_page(mut z)
@@ -320,7 +320,7 @@ test "a field that stands by itself goes into a group, and a chart from an old p
     assert p.shows("Chart")
     p.press("Save for everybody")
     // What stood there before goes along, after what is to stand there.
-    let sent = p.sent[p.sent.len() - 1].split("\"from\":")[0].clone()
+    let sent = p.last().split("\"from\":")[0].clone()
     assert sent.contains("\"fields\":[\"city\",\"domain\"]") && !sent.contains("\"field\":\"city\"") && sent.contains("\"type\":\"chart\"")
 }
 
@@ -329,7 +329,7 @@ test "what somebody does while it is being given is kept, and is still theirs al
     begins_page(mut p)
     lets_go(mut p, "Deals", "people")
     p.press("Save for everybody")
-    let sent = p.sent[p.sent.len() - 1].clone()
+    let sent = p.last()
     let (id, layout) = (sent.split("\"kind\":\"page\",\"id\":\"")[1].split("\"")[0].clone(), sent.split("\"layout\":")[1].split("}}]}")[0].clone())
     p.has.insert("page", "[{\"id\":\"$id\",\"layout\":$layout}]")
     p.press("Remove People from the page")

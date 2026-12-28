@@ -18,7 +18,7 @@ fn Ways_.asks(mut w: Ways_, at: SettingsAt, mut d: web.Data) {
     if d.hears("phone") is .Some(it) && it.status == 200 { w.new = (try std.json.decode<scope.signin.NewSecond>(it.text)).ok(); w.sorry = "" }
     if d.hears("proved") is .Some(it) { if it.status == 200 { w.new = .None; w.sorry = ""; d.tell("Your phone is a second key now.") } else { w.sorry = why_of(it.text) } }
     if d.hears("dropped") is .Some(it) {
-        w.sorry = if it.status != 200 { why_of(it.text) } else { (std.json.decode<scope.signin.Checked>(it.text) catch { std.json.Bad { .. } => scope.signin.Checked { sorry: .None } }).sorry ?? "" }
+        w.sorry = why_not(it.status, it.text)
         if w.sorry.is_empty() { d.tell("Your phone is not asked for any more.") }
     }
 }
@@ -51,26 +51,26 @@ fn another_address(mut v: web.View, now: str) {
     let _ = now
     part.actions(mut v, "email", [part.Item { words: t"Change address", act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("email", "Email", .Email) }, now: "null", writes: opens_door(.Address { email: web.TYPED }) } }])
 }
+/// The code that the app on one's phone says now, and what is done with it.
+fn six_digits(mut v: web.View, w: Ways_, code: web.Own<str>, words: web.Words, said: part.Entry, kind: part.Kind = .Edged) {
+    v.el("div", WHOS, []) { v =>
+        part.field(mut v, t"Six digits from the app", code.now, code.set(web.TYPED), wrong: !w.sorry.is_empty())
+        part.button(mut v, words, opens_door(said).and(code.set("")), kind: kind, off: digits(code.now).len() != 6)
+    }
+    part.sorry(mut v, w.sorry)
+}
 fn second(mut v: web.View, w: Ways_, me: scope.signin.Profile) {
     let code = v.own("code", "")
     if me.second {
         v.el("span", part.PROSE, []) { v => v.say(t"On") }
         if me.second_needed { v.el("span", part.QUIET_LINES, []) { v => v.say(t"Required") } } else {
-            v.el("div", WHOS, []) { v =>
-                part.field(mut v, t"Six digits from the app", code.now, code.set(web.TYPED), wrong: !w.sorry.is_empty())
-                part.button(mut v, t"Remove authenticator", opens_door(.DropPhone { code: code.now.clone() }).and(code.set("")), off: digits(code.now).len() != 6)
-            }
-            part.sorry(mut v, w.sorry)
+            six_digits(mut v, w, code, t"Remove authenticator", .DropPhone { code: code.now.clone() })
         }
         return
     }
     if w.new is .Some(it) {
         part.for_phone(mut v, it.link, it.secret)
-        v.el("div", WHOS, []) { v =>
-            part.field(mut v, t"Six digits from the app", code.now, code.set(web.TYPED), wrong: !w.sorry.is_empty())
-            part.button(mut v, t"Continue", opens_door(.ProvePhone { kept: it.kept.clone(), code: code.now.clone() }).and(code.set("")), kind: .Main, off: digits(code.now).len() != 6)
-        }
-        part.sorry(mut v, w.sorry)
+        six_digits(mut v, w, code, t"Continue", .ProvePhone { kept: it.kept.clone(), code: code.now.clone() }, .Main)
         // The square holds for a quarter of an hour, and it can take longer to get an app.
         if !w.sorry.is_empty() { part.bar(mut v) { v => part.button(mut v, t"Begin again", opens_door(.NewPhone), kind: .Bare) } }
     } else { part.button(mut v, t"Connect an app", opens_door(.NewPhone), sign: .Phone) }
@@ -173,9 +173,9 @@ impl web.Page<AuthorizeAt, str> for Authorize {
             }
             v.el("p", part.QUIET_LINES, []) { v => v.say(t"Redirect to $host. Revoke access anytime in Settings.") }
             part.sorry(mut v, s.sorry)
-            part.bar(mut v) { v =>
-                part.button(mut v, t"No", web.go("/"))
+            part.buttons(mut v) { v =>
                 part.button(mut v, t"Allow access", opens_door(.LetIn { ask: scope.agents.AgentLet { client_id: one.client_id.clone(), redirect_uri: at.redirect_uri.clone(), code_challenge: at.code_challenge.clone(), code_challenge_method: at.code_challenge_method.clone(), state: if at.state.is_empty() { .None } else { .Some(at.state.clone()) }, looks: looks.now } }), kind: .Main)
+                part.button(mut v, t"No", web.go("/"))
             }
         }
     }

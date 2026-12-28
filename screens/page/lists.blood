@@ -8,12 +8,12 @@ pub struct ListsAt { pub open: str = "", pub words: str = "", pub sort: str = ""
 pub struct Lists {
     lists: web.Asked<web.Record> = web.Asked.none(), shown: part.Shown = part.Shown.none(),
     /// Of the one that is open: all of it, who is on it, and what puts each there by hand.
-    whole: web.Asked<web.Record> = web.Asked.none(), people: web.Learnt<scope.audience.Audience> = web.Learnt.none(), placed: web.Asked<Placed_> = web.Asked.none(),
+    whole: web.Asked<web.Record> = web.Asked.none(), people: web.Learnt<scope.audience.Audience> = web.Learnt.none(), placed: web.Asked<OnList> = web.Asked.none(),
     views: web.Asked<OfPeople> = web.Asked.none(), follows: web.Learnt<scope.audience.Following> = web.Learnt.none(),
     of: str = "", words: str = "", many: u64 = 50,
 }
 @derive(std.Json, web.Row)
-pub struct Placed_ { pub id: scope.Id, pub person: Option<web.Link> }
+pub struct OnList { pub id: scope.Id, pub person: Option<web.Link> }
 @derive(std.Json, web.Row)
 pub struct OfPeople { pub id: scope.Id, pub name: Option<str>, pub owner: Option<web.Link> }
 
@@ -37,7 +37,7 @@ impl web.Page<ListsAt, ListsSaid> for Lists {
         s.shown.picks(s.lists, sort, at.words, { r, field => if field == "people" { "${1_000_000 + on_it(r)}" } else if field == "changed_at" { read_in(r, field) } else { part.sorts_as(read_in(r, "name")) } }, { r => "${read_in(r, "name")} ${read_in(r, "description")} ${web.name_of(link_in(r, "view"))}" })
         if s.of != at.open { s.of = at.open.clone(); s.words = ""; s.many = 50 }
         let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
-        d.find(mut s.whole, scope.Find { kind: "list", limit: .Some(1), fits: .Some(web.is("id", id)) })
+        d.find(mut s.whole, web.only("list", id))
         d.asks(mut s.people, "audience", scope.audience.AskAudience { list: id })
         d.find(mut s.placed, scope.Find { kind: "listed", limit: .Some(MOST), fits: .Some(web.is("list", id)) })
         d.find(mut s.views, scope.Find { kind: "view", order: .Some(["name"]), limit: .Some(200), fits: .Some(is_so("kind", "person")) })
