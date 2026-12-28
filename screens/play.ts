@@ -669,6 +669,21 @@ const lists = async () => {
     await page.getByRole('option', { name: 'City' }).click(); await page.waitForSelector('[popover] input'); await page.keyboard.type('umeå'); await page.keyboard.press('Enter')
     await page.waitForFunction(() => document.querySelectorAll('[role=row][tabindex]').length < 25); is('a filter stands as a chip and in the address', (await page.getByRole('group', { name: 'Filter by' }).innerText()).includes('City: umeå') && page.url().includes('only='))
   })
+  await tells(page, 'two rules', async () => {
+    const rules = page.getByRole('group', { name: 'Filter by' }), many = async () => Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')), two = JSON.stringify([{ field: 'stage', is: ['won'] }, { field: 'stage', is: ['meeting'] }])
+    await page.goto(`${at}/deal?view=all&only=${encodeURIComponent(two)}`); await rules.getByRole('button', { name: 'and', exact: true }).waitFor(); await page.waitForFunction(() => !document.querySelector('[role=row][tabindex]'))
+    const was = (await rules.boundingBox())!.height
+    await rules.getByRole('button', { name: 'and', exact: true }).focus(); await page.keyboard.press('Enter'); await row(0).waitFor()
+    const either = rules.getByRole('button', { name: 'or', exact: true }), some = await many()
+    is(`one of two rules is enough once "and" is pressed (${some})`, some > 1 && page.url().includes(encodeURIComponent('"any"')) && (await either.isVisible())); await reads(page, 'rules of which one is enough')
+    is(`and the keyboard stays there (${await page.evaluate(() => document.activeElement?.textContent)})`, await either.evaluate((one) => one === document.activeElement))
+    is(`and nothing below them moves (${was}, ${(await rules.boundingBox())!.height})`, (await rules.boundingBox())!.height === was)
+    // Of one's own there are more in the lists beside this one, and a press leads there with the same rule.
+    await page.goto(`${at}/customers?view=prospects&only=${encodeURIComponent(JSON.stringify([{ field: 'owner', is: 'me' }]))}`); const more = page.getByRole('link', { name: /^\d+ more under / }).first(); await more.waitFor()
+    const said = await more.innerText(); await more.click(); await page.waitForURL((url) => !url.search.includes('view=prospects')); await row(0).waitFor()
+    const [n, name] = said.split(' more under '), there = page.locator('nav [aria-current]', { hasText: name }).first(); await there.getByText(n!, { exact: true }).waitFor().catch(() => {})
+    is(`how many more there are elsewhere is so (${said}, ${(await there.innerText()).replace(/\s+/g, ' ')})`, (await there.innerText()).replace(/\s+/g, ' ') === `${name} ${n}`)
+  })
   await tells(page, 'what does not stand in the list', async () => {
     await page.goto(`${at}/customers`); const id = await row(0).getAttribute('data-key')
     await page.goto(`${at}/customers/${id}?view=prospects`); await page.locator('aside').getByRole('button', { name: 'More', exact: true }).click()
@@ -707,6 +722,11 @@ const logged = async () => {
     is('no line of the history is wider than its place', await page.evaluate(() => [...document.querySelectorAll('article,.by')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
     is('and the next one is a note', !page.url().includes('write=') && (await what.locator('[aria-current=page]').innerText()) === 'Note')
     await there.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await there.waitFor({ state: 'detached' }); good++
+  })
+  await tells(page, 'whom to call', async () => {
+    await page.locator('aside').getByRole('button', { name: 'Call', exact: true }).last().tap(); const list = page.getByRole('menu').last(); await list.getByRole('menuitem').first().waitFor(); await page.waitForTimeout(300)
+    is('all of the list stands within the window', await list.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight && [...one.querySelectorAll('span')].every((part) => part.scrollWidth <= part.clientWidth + 1) }))
+    await page.keyboard.press('Escape'); await list.waitFor({ state: 'detached' })
   })
   await tells(page, 'the phone', async () => {
     const parts = page.getByRole('navigation', { name: 'Parts of it' }); await parts.getByRole('link', { name: /^People/ }).tap(); const phone = page.locator('aside').getByRole('button', { name: /^Call ./ }).first(), whom = (await phone.getAttribute('aria-label'))!.slice(5)
