@@ -76,12 +76,19 @@ pub fn sure(mut v: web.View, why: web.Words, no: web.Words, yes: web.Words, act:
 struct Reached { rows: Vec<Called_> = [] }
 @derive(std.Json)
 struct Called_ { id: scope.Id, name: Option<str>, phone: Option<str>, title: Option<str> }
+const WHICH_DAY: web.Look = web.look("which-day", [.Weight(.Firm), .Pad(.S4, .S5), .PadSide(.Bottom, .None)])
 /// Something to do on a day: the day first, and then what it is, which has a likely word that Enter takes and that goes when somebody types. Where the day is asked, `call Adam on Tuesday` says both. A day that has been picked stands, whatever the words say.
 fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
     popup(mut v, label, "dialog", web.shuts()) { v =>
         let day = v.own("on", "")
         let what = v.own("what", v.tongue.says(likely))
-        let .Some(picked) = web.day(day.now) else { calendar(mut v, .None, day.set(web.TYPED), .None, true, .Some(what)); return }
+        let .Some(picked) = web.day(day.now) else {
+            // Once somebody has said what it is, only the day is asked for, and that stays what it is.
+            let is_said = !what.now.trim().is_empty() && what.now != v.tongue.says(likely)
+            if is_said { v.el("p", WHICH_DAY, [.Role("status")]) { v => v.say(t"${what.now}: on which day?") } }
+            calendar(mut v, .None, day.set(web.TYPED), .None, true, if is_said { .None } else { .Some(what) })
+            return
+        }
         let words = what.now.trim().clone()
         let done = web.shuts().and(web.does(Do.Plan { id: id.clone(), name: words.clone(), day: iso(picked) }))
         v.el("div", FINDER, []) { v =>
