@@ -26,6 +26,9 @@ fn letter_of(r: web.Record, name: str) -> scope.forms.FormLetter {
     scope.forms.FormLetter { from, subject: text_in(r, "answer_subject"), text: text_in(r, "answer_text"), name: name.clone() }
 }
 
+/// Today's Scope has no such switch, so nobody is sent there.
+const NOT_YET: web.Words = t"Forms cannot answer yet, since sending from here is not open."
+
 fn Open.answers_form(s: Open, id: scope.Id, what: AnswerSaid, mut d: web.Data) {
     let .Some(r) = s.whole.at("$id") else { return }
     match what {
@@ -36,11 +39,11 @@ fn Open.answers_form(s: Open, id: scope.Id, what: AnswerSaid, mut d: web.Data) {
         },
         .Turn { on } => {
             // Down is always open. Up sends letters to people outside.
-            if on && !d.may_send() { d.tell(web.not_open().key, true); return }
+            if on && !d.may_send() { d.tell(NOT_YET.key, true); return }
             d.change([web.set("form", id, [web.put("answers", on)])], if on { t"The form answers at once from now on." } else { t"The form does not answer any more." })
         },
         .Try => {
-            if !d.may_send() { d.tell(web.not_open().key, true); return }
+            if !d.may_send() { d.tell(NOT_YET.key, true); return }
             let _ = d.sends_here([scope.Step { name: "form.try", input: std.json.encode(letter_of(r.to_owned(), "")) }], t"It is on its way to you.")
         },
     }
