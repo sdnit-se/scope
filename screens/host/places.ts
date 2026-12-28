@@ -86,11 +86,17 @@ export const places = (node: HTMLElement, list: HTMLElement, name: string) => {
       target = next ?? here.at(-1) ?? lane
       target.dataset.insert = !here.length ? 'inside' : grid ? (next ? 'left' : 'right') : next ? 'top' : 'bottom'
     }
-    const end = () => {
+    const end = (drops: boolean) => {
       cancelAnimationFrame(frame)
       copy.remove()
       delete card.dataset.origin
       if (target) delete target.dataset.insert
+      if (drops && drop && target?.hasAttribute('data-tick') && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+        const place = target, tick = place.querySelector('.sign')!
+        place.dataset.taken = ''
+        const draw = tick.animate({ scale: ['0 1', '1 1'], opacity: [.25, 1] }, { duration: 200, easing: 'ease-out' })
+        draw.onfinish = draw.oncancel = () => { delete place.dataset.taken }
+      }
       return drop
     }
     return { follow, end }

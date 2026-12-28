@@ -297,9 +297,10 @@ const today = async () => {
   const page = await opens('/today')
   await tells(page, 'J when nothing has the keyboard', async () => {
     await page.keyboard.press('j')
-    const next = page.locator('aside footer').getByText('Up next', { exact: true })
+    const next = page.locator('aside .today-heading')
     await next.waitFor()
     const first = page.url()
+    is('the list already shows what comes next', await page.locator('.today-next').count() === 0)
     await next.click()
     const queue = page.locator('.today-waiting')
     await queue.evaluate(list => { list.scrollTop = list.scrollHeight })
@@ -313,7 +314,7 @@ const today = async () => {
   })
   await tells(page, 'the first letter in a value', async () => {
     await page.goto(at + '/today')
-    await page.locator('.today-task').first().click()
+    await page.locator('.today-task .today-task-name').first().click()
     const task = value(page, 'Assignee')
     await task.waitFor()
     const here = page.url()
@@ -341,7 +342,7 @@ const twice = async () => {
   for (const touch of engine === 'chromium' ? [false, true] : [false]) {
     const page = await opens('/today', { touch })
     await tells(page, touch ? 'two taps on Done' : 'a double click on Done', async () => {
-      await page.locator('.today-task').first().click()
+      await page.locator('.today-task .today-task-name').first().click()
       const done = page.getByRole('button', { name: 'Done', exact: true })
       await done.waitFor()
       // The DOM can already show the next task while Playwright still reports the old URL.
@@ -1189,6 +1190,50 @@ const forgotten = async () => {
   await page.context().close()
 }
 
+const motion = async () => {
+  const page = await opens('/customers?view=all')
+  const rows = page.locator('[role=row][tabindex]'), word = `Lind${Date.now()}`
+  const changes = ['A', 'B', 'C'].map(letter => ({ kind: 'company', id: crypto.randomUUID(), make: true, set: { name: word + ' ' + letter } }))
+  const made = await page.context().request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })
+  if (!made.ok()) throw Error(await made.text())
+  await page.goto(`${at}/customers?view=all&words=${word}`)
+  await rows.nth(2).waitFor()
+  const moves = (one: Locator) => one.evaluate(el => {
+    const look = getComputedStyle(el)
+    return look.animationName !== 'none' && look.animationDuration === '0.12s'
+  })
+  for (const less of [false, true]) await tells(page, less ? 'less motion' : 'motion', async () => {
+    await page.emulateMedia({ reducedMotion: less ? 'reduce' : 'no-preference' })
+    const row = rows.first()
+    await row.focus()
+    await page.keyboard.press('x')
+    is('a tick is drawn unless less motion is wanted', await moves(row.locator('.picked-mark .sign')) === !less)
+    await page.keyboard.press('Escape')
+    await row.click({ button: 'right', position: { x: 120, y: 16 } })
+    const menu = page.locator('[popover=auto]:popover-open').first()
+    is('a menu comes from the press unless less motion is wanted', await moves(menu) === !less)
+    const seen = await row.evaluateHandle(one => {
+      const list = one.parentElement!, below = one.nextElementSibling!, result = { closes: false, rises: false }
+      const watch = new MutationObserver(() => {
+        if (one.isConnected) return
+        watch.disconnect()
+        const moves = (el: Element | null) => !!el?.getAnimations().some(a => a.effect?.getTiming().duration === 120)
+        result.closes = moves(list.querySelector('[inert][aria-hidden=true]'))
+        result.rises = moves(below)
+      })
+      watch.observe(list, { childList: true })
+      return result
+    })
+    await menu.getByRole('menuitem', { name: 'Move to trash' }).click()
+    is('the menu is gone at once', !await menu.count())
+    await rows.nth(less ? 1 : 2).waitFor({ state: 'detached' })
+    const { closes, rises } = await seen.jsonValue()
+    is('a removed row closes and the next moves up unless less motion is wanted', closes === !less && rises === !less)
+    await gone(page, '[data-rows] > [inert]')
+  })
+  await close(page.context())
+}
+
 const names = async () => {
   const page = await opens('/people', { width: 950, touch: false })
   const nav = page.locator('nav').first(), search = nav.getByRole('button', { name: 'Search', exact: true })
@@ -1651,11 +1696,29 @@ const board = async () => {
     await card.focus(); await page.keyboard.press('Enter'); await page.waitForSelector('aside'); is('Enter opens it beside', new URL(page.url()).pathname.endsWith(id) && page.url().includes('looks=board'))
     await page.keyboard.press('Escape'); await page.goto(`${at}/deal?looks=board`); await page.waitForSelector('article')
     // Won comes up while a card is held, takes it, and gives it back.
-    const again = (await card.boundingBox())!
-    await page.mouse.move(again.x + 60, again.y + 12); await page.mouse.down(); await page.mouse.move(again.x + 90, again.y + 60, { steps: 3 }); await won.waitFor()
-    const there = (await won.boundingBox())!; await page.mouse.move(there.x + 20, there.y + 20, { steps: 6 }); is('Won says that it takes the card', (await won.getAttribute('data-insert')) !== null); await page.mouse.up()
-    await page.getByText('1 card moved to Won.', { exact: true }).waitFor(); await card.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).last().click(); await card.waitFor()
-    is('and what was won too soon is taken back', (await count(0)) === before[0])
+    is('only Won has a tick for the drop', await ends.locator('[data-tick]').count() === 1 && await won.getAttribute('data-tick') !== null)
+    for (const less of [false, true]) {
+      await page.emulateMedia({ reducedMotion: less ? 'reduce' : 'no-preference' })
+      const seen = await won.evaluateHandle(el => {
+        const result = { duration: 0, visible: false }
+        addEventListener('pointerup', () => {
+          result.duration = Number(el.querySelector('.sign')!.getAnimations()[0]?.effect?.getTiming().duration ?? 0)
+          result.visible = getComputedStyle(el).visibility === 'visible'
+        }, { once: true })
+        return result
+      })
+      const again = (await card.boundingBox())!
+      await page.mouse.move(again.x + 60, again.y + 12); await page.mouse.down(); await page.mouse.move(again.x + 90, again.y + 60, { steps: 3 }); await won.waitFor()
+      const there = (await won.boundingBox())!; await page.mouse.move(there.x + 20, there.y + 20, { steps: 6 }); is('Won says that it takes the card', (await won.getAttribute('data-insert')) !== null); await page.mouse.up()
+      const { duration, visible } = await seen.jsonValue()
+      is('Won stays for a fifth of a second unless less motion is wanted', visible === !less && duration === (less ? 0 : 200))
+      await won.waitFor({ state: 'hidden' })
+      const notice = page.locator('.notice').filter({ hasText: '1 card moved to Won.' })
+      await notice.waitFor(); await card.waitFor({ state: 'detached' })
+      is('the way back leaves Won in sight', there.y + there.height <= (await notice.boundingBox())!.y)
+      await notice.getByRole('button', { name: 'Undo' }).click(); await card.waitFor()
+      is('and what was won too soon is taken back', (await count(0)) === before[0])
+    }
   })
   await page.context().close()
 }
@@ -1780,7 +1843,7 @@ const daily = async () => {
     const page = await opens('/today', { width, touch: engine !== 'firefox', apple: true }), device = width < 500 ? 'an iPhone' : 'an iPad', press = (one: Locator) => engine === 'firefox' ? one.click() : one.tap()
     const keyboard = (high: number) => page.evaluate((high) => { (globalThis as any).keyboard(high); return new Promise((done) => setTimeout(done, 150)) }, high), fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
     await tells(page, `Today on ${device}`, async () => {
-      const row = page.locator('.today-row', { hasText: 'Task' }).first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
+      const row = page.locator('.today-row[data-kind="task"] .today-task-name').first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
       await press(row); await page.waitForURL(/today\/task/); await press(page.getByRole('button', { name: 'Done', exact: true }).first()); await page.getByText(/done/i).first().waitFor()
       is(`Today fits ${device} with something open (${words})`, await fits())
       await page.goto(`${at}/today`); await all.first().waitFor(); await page.waitForFunction((n) => document.querySelectorAll('.today-row').length < n, before); good++
@@ -2705,6 +2768,7 @@ const named = Object.entries({
   line,
   trash,
   forgotten,
+  motion,
   names,
   keys,
   liked,
