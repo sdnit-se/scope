@@ -144,23 +144,51 @@ test "a choice has a colour, which stands beside its words wherever it is shown"
     assert part.hue_of(.Some("sky")) == "blue" && part.hue_of(.Some("turquoise")) == "blue" && part.hue_of(.Some("mint")) == "green" && part.hue_of(.Some("url(x)")) == "" && part.hue_of(.None) == ""
 }
 
-test "a list that is pasted says what comes of it, and nothing is taken from any record" {
+test "a list that is pasted is known by its words in either language, and nothing is taken from any record" {
+    let by = web.Tongue {}
     let all = [scope.Choice.of(one) for one in ["a=Meeting", "b=Offer", "c=Won"]]
-    let same = part.choices_from(all, " meeting \n\nOffer\nWon\nwon")
-    assert same.new + same.renamed + same.let_go == 0 && same.now.len() == 3
-    let more = part.choices_from(all, "Won\nMeeting\nOffer\nSigned\nPaid")
-    assert more.new == 2 && more.let_go == 0 && [one.value.clone() for one in more.now] == ["c", "a", "b", "signed", "paid"]
-    // Somebody mended a word: it is the same choice, called something else.
-    let mended = part.choices_from(all, "Meeting\nProposal\nWon")
-    assert mended.renamed == 1 && mended.new == 0 && mended.now[1].value == "b" && mended.now[1].words == .Some("Proposal")
-    let fewer = part.choices_from(all, "Meeting\nSigned\nWon\nPaid")
-    assert fewer.new == 2 && fewer.let_go == 1 && fewer.now[4].value == "b" && fewer.now[4].retired == .Some(true)
+    let same = part.choices_from(by, all, " meeting \n\nOffer\nWon\nwon")
+    assert same.new.is_empty() && same.renamed.is_empty() && same.let_go.is_empty() && same.now.len() == 3
+    let more = part.choices_from(by, all, "Won\nMeeting\nOffer\nSigned\nPaid")
+    assert more.new == ["Signed", "Paid"] && more.let_go.is_empty() && [one.value.clone() for one in more.now] == ["c", "a", "b", "signed", "paid"]
+    // Somebody mended a word where it stands: it is the same choice, called something else.
+    let mended = part.choices_from(by, all, "Meeting\nProposal\nWon")
+    assert mended.renamed.len() == 1 && mended.renamed[0].0 == "Offer" && mended.new.is_empty() && mended.now[1].value == "b" && mended.now[1].words == .Some("Proposal")
+    // One that is taken out and another at the end are two things, though they are as many as before. Or all that was the one would become the other.
+    let swapped = part.choices_from(by, all, "Meeting\nWon\nSigned")
+    assert swapped.renamed.is_empty() && swapped.new == ["Signed"] && swapped.let_go == ["Offer"] && swapped.now[2].value == "signed"
+    let fewer = part.choices_from(by, all, "Meeting\nWon")
+    assert fewer.let_go == ["Offer"] && fewer.now[2].value == "b" && fewer.now[2].retired == .Some(true)
     // One that was let go is offered again when it is written there.
-    assert part.choices_from(fewer.now, "Offer\nMeeting").now[0].retired == .None
+    assert part.choices_from(by, fewer.now, "Offer\nMeeting").now[0].retired == .None
+    // Two that are called alike are two.
+    let twins = [scope.Choice.of(one) for one in ["a=Offer", "a_2=Offer", "c=Won"]]
+    let still = part.choices_from(by, twins, part.choices_listed(by, twins))
+    assert still.let_go.is_empty() && [one.value.clone() for one in still.now] == ["a", "a_2", "c"]
+    // Kept in Swedish and read in English, and the other way.
+    let swedish = [scope.Choice.of(one) for one in ["k=Kund", "m=Belopp"]]
+    assert part.choices_listed(by, swedish) == "Customer\nAmount"
+    let read = part.choices_from(by, swedish, "Customer\nBelopp\nPartner")
+    assert read.new == ["Partner"] && read.now[0].words == .Some("Kund") && read.let_go.is_empty()
+}
+
+test "a list that is written is there until the server has it, and over nobody else's" {
     let p = shapes_at("/kinds/$A_STAGE")
     p.press("Write them as a list")
     p.types("One on each line", "Meeting\nOffer\nWon\nSigned")
-    assert p.shows("1 is new.") && !p.shows("not offered any more")
+    assert p.shows("New: Signed") && !p.shows("Not offered any more")
+    // Escape shuts it, and nothing is lost.
+    p.shuts()
+    p.press("Go on with your list")
+    assert p.holds("One on each line") == "Meeting\nOffer\nWon\nSigned"
+    p.refuses("Scope goes by Won.")
     p.press("Save")
     assert last_of(p).contains("{\"is\":\"signed\",\"words\":\"Signed\"}") && last_of(p).contains("\"from\":{\"choices\":[{\"is\":\"meeting\"")
+    p.settles()
+    assert p.shows("Scope goes by Won.")
+    p.press("Go on with your list")
+    assert p.holds("One on each line") == "Meeting\nOffer\nWon\nSigned"
+    p.press("Save")
+    p.settles()
+    assert p.shows("Write them as a list") && !p.shows("Go on with your list")
 }

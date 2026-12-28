@@ -210,28 +210,41 @@ fn choices_of(mut v: web.View, s: Shapes, f: Shaped, id: str, kind: str, name: s
                 if v.open == "drop ${one.value}" { drops(mut v, all, one, words, kind, name, f.needed == .Some(true)) }
             }
         } }
-        part.actions(mut v, "choices", [part.Item { words: t"New choice", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("words", "Name", .Text) }, now: "null", writes: shape(.Add { field: id.clone(), words: web.TYPED, was: was.clone() }) } }, part.Item { words: t"Write them as a list", act: web.opens("listed"), sign: .List }])
-        if v.open == "listed" { listed_choices(mut v, id, all, was) }
+        part.actions(mut v, "choices", [part.Item { words: t"New choice", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("words", "Name", .Text) }, now: "null", writes: shape(.Add { field: id.clone(), words: web.TYPED, was: was.clone() }) } }])
+        listed_choices(mut v, id, all, was)
     }
 }
-/// All of them at once: a list that is pasted, or the one that is there with other words, another order, more of them or fewer. It says what comes of it before it is saved.
+/// What somebody has written as a list, and what stood there when they began.
+@derive(std.Json)
+struct Listing { text: str, was: std.json.Value }
+/// All of them at once: a list that is pasted, or the one that is there with other words, another order, more of them or fewer. It says what comes of it before it is saved. What is written stays in this
+/// browser until the server has taken it, however the list is shut.
 fn listed_choices(mut v: web.View, id: str, all: Vec<scope.Choice>, was: std.json.Value) {
+    let draft = v.kept("choices $id", Option<Listing>.None)
+    part.actions(mut v, "as a list", [part.Item { words: if draft.now.is_some() { t"Go on with your list" } else { t"Write them as a list" }, act: web.opens("listed"), sign: .List }])
+    if v.open != "listed" { part.sorry(mut v, draft.sorry); return }
     part.popup(mut v, t"Choices as a list", "dialog", web.shuts()) { v => v.el("div", part.PAGE_OF, []) { v =>
-        let text = v.own("list", part.choices_listed(all))
-        let it = part.choices_from(all, text.now)
+        let mine = draft.now.clone() ?? Listing { text: part.choices_listed(v.tongue, all), was: was.clone() }
+        let it = part.choices_from(v.tongue, all, mine.text)
+        // A colleague was there since. What the list makes of what is there now is said anew, and somebody says yes to that.
+        let moved = mine.was.encode() != was.encode()
         let same = std.json.encode(it.now) == std.json.encode(all)
-        let saves = if same { web.nothing() } else { web.shuts().and(shape(.Choices { field: id.clone(), now: it.now.clone(), was: was.clone() })) }
-        v.leaf("textarea", part.WRITER, [.Label(t"One on each line"), .Hint(t"One on each line"), .Value(text.now.clone()), .Type(text.set(web.TYPED)), .Keys("Mod+Enter", saves.clone()), .First, .Attr("rows", "8"), .Attr("spellcheck", "false")])
-        v.el("p", part.PROSE, [.Role("status")]) { v =>
-            let (new, renamed, let_go) = (it.new, it.renamed, it.let_go)
-            if same { v.say(t"One on each line, in the order that they are offered.") } else {
-                if new > 0 { v.say(t"$new [is|are] new."); v.text(" ") }
-                if renamed > 0 { v.say(t"$renamed [gets another name|get other names], also where [it is|they are] used."); v.text(" ") }
-                if let_go > 0 { v.say(t"$let_go [is|are] not offered any more, and [stays|stay] where [it is|they are] used.") }
-                if new + renamed + let_go == 0 { v.say(t"They are the same ones, and are offered in this order.") }
-            }
+        let write = shape(.Choices { field: id.clone(), now: it.now.clone(), was: was.clone() })
+        let saves = if same || moved { web.nothing() } else { web.sends_along(draft, .None, write).and(web.shuts()) }
+        v.leaf("textarea", part.WRITER, [.Label(t"One on each line"), .Hint(t"One on each line"), .Value(mine.text.clone()), .Type(draft.set(.Some(Listing { text: web.TYPED, was: mine.was.clone() }))), .Keys("Mod+Enter", saves.clone()), .First, .Attr("rows", "8"), .Attr("spellcheck", "false")])
+        part.sorry(mut v, draft.sorry)
+        v.el("div", part.LINES_CLOSE, [.Role("status")]) { v =>
+            if moved { v.el("p", part.PROSE, []) { v => v.say(t"Somebody has changed the choices since you began. This is what your list makes of them now:") } }
+            for one in it.renamed { let (before, now) = one.clone(); v.el("p", part.PROSE, []) { v => v.say(t"$before is called $now, also where it is used.") } }
+            if !it.new.is_empty() { let names = std.text.join(it.new, ", "); v.el("p", part.PROSE, []) { v => v.say(t"New: $names") } }
+            if !it.let_go.is_empty() { let names = std.text.join(it.let_go, ", "); v.el("p", part.PROSE, []) { v => v.say(t"Not offered any more, and kept where they are used: $names") } }
+            if it.new.is_empty() && it.renamed.is_empty() && it.let_go.is_empty() { v.el("p", part.PROSE, []) { v => v.say(if same { t"One on each line, in the order that they are offered." } else { t"They are the same ones, and are offered in this order." }) } }
         }
-        part.bar(mut v) { v => part.button(mut v, t"Cancel", web.shuts(), kind: .Bare); part.button(mut v, t"Save", saves.clone(), kind: .Main, off: same) }
+        part.bar(mut v) { v =>
+            part.button(mut v, t"Cancel", draft.set(.None).and(web.shuts()), kind: .Bare)
+            if moved { part.button(mut v, t"Use it on what is there now", draft.set(.Some(Listing { text: mine.text.clone(), was: was.clone() }))) }
+            part.button(mut v, t"Save", saves.clone(), kind: .Main, off: same || moved)
+        }
     } }
 }
 /// The same with this one in its place. `alone` is that no other is given to new records.

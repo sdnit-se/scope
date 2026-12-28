@@ -13,20 +13,18 @@ pub fn hue_of(color: Option<str>) -> str {
     }
 }
 /// The words always stand beside it, so nobody has to know a colour from another. The colours of text are too dark to be told apart in something this small, so it is filled with a livelier one, and has
-/// the other as a rim.
-pub fn hue_dot(mut v: web.View, hue: str) {
+/// the other as a rim. `within` a line of text it goes with that, so that the line can end in three dots.
+pub fn hue_dot(mut v: web.View, hue: str, within: bool = false) {
     if hue.is_empty() { return }
     let fill = match hue { "brown" => "#9a6a45", "red" => "#dc3d35", "orange" => "#f07a13", "yellow" => "#f2c21a", "green" => "#2f9e5a", "blue" => "#3b82e6", "purple" => "#8b5cf0", "pink" => "#dd4a92", _ => "#8b909a" }
-    v.leaf("span", HUE_DOT, [.Aria("hidden", "true"), .Attr("style", "width:9px;height:9px;background:$fill;box-shadow:inset 0 0 0 1px var(--hue-$hue)")])
+    v.leaf("span", HUE_DOT, [.Aria("hidden", "true"), .Attr("style", "width:9px;height:9px;background:$fill;box-shadow:inset 0 0 0 1px var(--hue-$hue)${if within { ";display:inline-block;margin-right:6px" } else { "" }}")])
 }
 const HUE_DOT: web.Look = web.look("hue-dot", [.Keep, .Round(.Full)])
-const HUED: web.Look = web.look("hued", [.Row(.S3), .Shrink])
-const HUES_IN: web.Look = web.look("hues", [.Row(.S4), .Shrink])
-/// What is chosen, each with its colour, when any has one.
+/// What is chosen, each with its colour, when any has one. It stays one line of text.
 fn choices_hued(mut v: web.View, f: scope.Field, held: Vec<str>) -> bool {
     let all: Vec<(str, str)> = [(word_for(v.tongue, f, one), hue_for(f, one)) for one in held]
     if !all.any({ one => !one.1.is_empty() }) { return false }
-    v.el("span", HUES_IN, []) { v => for i in 0..all.len() { v.el("span", HUED, []) { v => hue_dot(mut v, all[i].1); v.text(if i + 1 < all.len() { "${all[i].0}," } else { all[i].0.clone() }) } } }
+    for i in 0..all.len() { hue_dot(mut v, all[i].1, true); v.el("span", web.PLAIN, []) { v => v.text(if i + 1 < all.len() { "${all[i].0}, " } else { all[i].0.clone() }) } }
     true
 }
 fn hue_for(f: scope.Field, value: str) -> str {
@@ -34,28 +32,50 @@ fn hue_for(f: scope.Field, value: str) -> str {
     ""
 }
 
-/// What becomes of the choices when the list says this, one on each line, and how many of each sort.
-pub struct Listed { pub now: Vec<scope.Choice>, pub new: u64 = 0, pub renamed: u64 = 0, pub let_go: u64 = 0 }
+/// What becomes of the choices when the list says this, one on each line: what is new, what is called something else and what is not offered any more, by the words that whoever writes it reads.
+pub struct Listed { pub now: Vec<scope.Choice>, pub new: Vec<str> = [], pub renamed: Vec<(str, str)> = [], pub let_go: Vec<str> = [] }
+/// A choice in the language of whoever reads it, as it stands everywhere else.
+pub fn choice_read(by: web.Tongue, one: scope.Choice) -> str { by.word(scope.in_english(choice_called(one))) }
 /// The ones that are offered, as they are written there.
-pub fn choices_listed(all: Vec<scope.Choice>) -> str { std.text.join([choice_called(one) for one in all if one.retired != .Some(true)], "\n") }
-/// The order is that of the lines. One that stands there no more is offered no more, and nothing is taken from any record. When as many are gone as are new, they are called something else, in the order that
-/// they stood in, since that is what somebody does who mends a word.
-pub fn choices_from(all: Vec<scope.Choice>, text: str) -> Listed {
-    let lines: Vec<str> = []
-    for one in text.lines() { let bare = one.trim().clone(); if !bare.is_empty() && !lines.any({ it => it.lower() == bare.lower() }) { lines.push(bare) } }
-    let strange = [line.clone() for line in lines if known_among(all, line).is_none()]
-    let gone = [one.clone() for one in all if one.retired != .Some(true) && !lines.any({ line => line.lower() == choice_called(one).trim().lower() })]
-    let (renames, out, n) = (strange.len() == gone.len(), Listed { now: [] }, 0u64)
-    for line in lines {
-        if known_among(all, line) is .Some(i) { out.now.push(scope.Choice { retired: .None, words: if all[i].words.is_some() || all[i].value != line { .Some(line.clone()) } else { .None }, ..all[i].clone() }); continue }
-        if renames { out.now.push(scope.Choice { words: .Some(line.clone()), ..gone[n].clone() }); out.renamed += 1; n += 1; continue }
+pub fn choices_listed(by: web.Tongue, all: Vec<scope.Choice>) -> str { std.text.join([choice_read(by, one) for one in all if one.retired != .Some(true)], "\n") }
+/// The order is that of the lines. One that stands there no more is offered no more, and nothing is taken from any record. A line that nobody knows is a new choice, unless it stands in the very place of one
+/// that is gone while all others stand where they stood: then a word was mended. Two that are called alike are two, for as long as both lines stand there.
+pub fn choices_from(by: web.Tongue, all: Vec<scope.Choice>, text: str) -> Listed {
+    let lines = [one.trim().clone() for one in text.lines() if !one.trim().is_empty()]
+    let (out, held): (Listed, Vec<Option<u64>>) = (Listed { now: [] }, [])
+    for line in lines { held.push(known_among(by, all, line, held)) }
+    let offered: Vec<u64> = [i for i in 0..all.len() if all[i].retired != .Some(true)]
+    let as_many = lines.len() == offered.len()
+    for n in 0..lines.len() {
+        let line = lines[n].clone()
+        if held[n] is .Some(i) { out.now.push(scope.Choice { retired: .None, ..all[i].clone() }); continue }
+        // The same line twice, in what was pasted, is one.
+        if [lines[m].lower() for m in 0..n].contains(line.lower()) { continue }
+        if as_many && !held.any({ it => it == .Some(offered[n]) }) && in_place(held, offered, n) {
+            out.renamed.push((choice_read(by, all[offered[n]]), line.clone()))
+            out.now.push(scope.Choice { words: .Some(line.clone()), ..all[offered[n]].clone() })
+            continue
+        }
+        out.new.push(line.clone())
         out.now.push(scope.Choice { value: value_for(line, all, out.now), words: .Some(line.clone()) })
-        out.new += 1
     }
-    for one in all { if !out.now.any({ it => it.value == one.value }) { if one.retired != .Some(true) { out.let_go += 1 }; out.now.push(scope.Choice { retired: .Some(true), usual: .None, ..one.clone() }) } }
+    for one in all { if !out.now.any({ it => it.value == one.value }) {
+        if one.retired != .Some(true) { out.let_go.push(choice_read(by, one)) }
+        out.now.push(scope.Choice { retired: .Some(true), usual: .None, ..one.clone() })
+    } }
     out
 }
-fn known_among(all: Vec<scope.Choice>, line: str) -> Option<u64> { all.find_index({ one => choice_called(one).trim().lower() == line.lower() }) }
+/// Whether every other line that is known stands where that choice stood.
+fn in_place(held: Vec<Option<u64>>, offered: Vec<u64>, at: u64) -> bool { for m in 0..held.len() { if m != at && held[m] is .Some(i) && i != offered[m] { return false } }; true }
+/// The first that is called so, in any language that it has a name in, and that no line before has taken. One that is offered goes before one that is not.
+fn known_among(by: web.Tongue, all: Vec<scope.Choice>, line: str, taken: Vec<Option<u64>>) -> Option<u64> {
+    for retired in [false, true] { for i in 0..all.len() {
+        if (all[i].retired == .Some(true)) != retired || taken.any({ it => it == .Some(i) }) { continue }
+        let name = choice_called(all[i])
+        for one in [name.clone(), scope.in_english(name), choice_read(by, all[i])] { if one.trim().lower() == line.lower() { return .Some(i) } }
+    } }
+    .None
+}
 /// Two may be called alike, and are known apart.
 pub fn value_for(words: str, all: Vec<scope.Choice>, more: Vec<scope.Choice> = []) -> str {
     let first = slug(words)
