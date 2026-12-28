@@ -192,7 +192,7 @@ fn page_title(v: web.View, a: web.Around) -> str {
     let words = match page {
         "files" => t"Files", "trash" => t"Trash", "everything" => t"Everything about a person",
         "import" => t"Import a spreadsheet", "doubles" => t"Find doubles", "parts" => t"Parts",
-        "designs" => t"Designs", "designer" => if a.address.contains("what=design") { t"Design" } else { t"Mailing" },
+        "designs" => t"Designs", "lists" => t"Mailing lists", "designer" => if a.address.contains("what=design") { t"Design" } else { t"Mailing" },
         _ => if v.kind(page) is .Some(k) { web.Words { key: k.words.clone() } } else { return "Scope" },
     }
     "${v.tongue.says(words)} · Scope"
@@ -203,7 +203,7 @@ pub const OWN_KINDS: str = "about address application assignment brand company c
 /// The page that somebody most likely meant with an address that is none, such as `/deals`: by what a kind or a place is called, one of them or all.
 fn nearest(v: web.View, page: str) -> Option<(web.Words, str)> {
     let word = page.lower()
-    for one in places(v) { if v.tongue.says(one.1).lower() == word || one.1.key.lower() == word { return .Some((one.1.clone(), "/${one.0}")) } }
+    for one in places(v) { if v.tongue.says(one.1).lower() == word || one.1.key.lower() == word { return .Some((one.1.clone(), way_of(one.0))) } }
     for k in v.kinds { if k.words.lower() == word || web.or_empty(k.single).lower() == word || "${k.name}s" == word { return .Some((web.Words { key: k.words.clone() }, list_of(k.name))) } }
     .None
 }
@@ -233,7 +233,7 @@ fn menu_places(v: web.View, own: Vec<str>) -> Vec<(str, web.Words, Sign)> {
     for key in (if own.is_empty() { first.clone() } else { own.clone() }) {
         let page = if key.starts_with("-") { key[1..].clone() } else { key.clone() }
         if all.any({ one => one.0 == page }) { continue }
-        if v.kind(page) is .Some(k) && list_of(page).split("?")[0] == "/$page" {
+        if v.kind(page) is .Some(k) && list_of(page).split("?")[0] == way_of(page) {
             all.push((page.clone(), web.Words { key: k.words.clone() }, match page { "opening" => .Board, "list" => .List, _ => sign_of(page) }))
         }
     }
@@ -285,10 +285,12 @@ fn paused(mut v: web.View) {
         return
     }
 }
+/// Where a place leads. Each has the name of its page, but for a kind that has got a page of its own since somebody put it there.
+pub fn way_of(page: str) -> str { if page == "list" { "/lists" } else { "/$page" } }
 /// `beaten` is when something that is kept is what one is at. Then that has the ground, and the place only its colour.
 fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign, move more: Vec<web.Set> = [], beaten: bool = false, has_lists: bool = false) {
-    let here = first_of(a) == page || page == "settings" && AMONG_SETTINGS.contains(a.page) || page == "mailings" && (first_of(a) is "designer" | "designs" || first_of(a) == "list" && !has_lists)
-    let set: Vec<web.Set> = [.To("/$page"), .IsIf("here", here && !beaten), if here && !beaten { .Aria("current", "page") } else { .None }]
+    let here = first_of(a) == page || way_of(page) == "/${first_of(a)}" || page == "settings" && AMONG_SETTINGS.contains(a.page) || page == "mailings" && (first_of(a) is "designer" | "designs" || first_of(a) is "list" | "lists" && !has_lists)
+    let set: Vec<web.Set> = [.To(way_of(page)), .IsIf("here", here && !beaten), if here && !beaten { .Aria("current", "page") } else { .None }]
     set.append_move(more)
     v.el("a", PLACE, set) { v =>
         sign(mut v, of, place: big_place(of), meets: here)
