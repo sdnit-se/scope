@@ -43,3 +43,24 @@ test "mail leaves the inbox only by a rule, and what nobody knows the end of com
     q.press("Leave as it is")
     assert last_of(q).contains("{\"do\":\"sort.settle\",\"with\":{\"sorted\":\"$SORTED\",\"undo\":false}}")
 }
+
+test "the first labels are called what whoever makes them reads, since Gmail shows them so" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":false"))
+    p.happens(web.Happened { what: "words", key: "sv" }, "Customers = Kunder\nMake the labels = Skapa etiketterna")
+    p.press("Skapa etiketterna")
+    assert last_of(p).contains("\"key\":\"kunder\",\"name\":\"Kunder\"")
+}
+
+test "a label that is refused is there to be mended, with what belongs in it" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":false"), "[{\"id\":\"$LETTERS\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"x\"}]")
+    // Google is asked once whether it still works, and not again for each thing that happens.
+    p.waits(60_000)
+    assert p.sent.filter({ one => one.contains("gmail.check") }).len() == 1
+    p.press("New label")
+    p.types("What it is called", "Kunder/Halden")
+    p.types("What belongs there, in your own words", "All about Halden")
+    p.refuses("A label has a name of its own, without a slash.")
+    p.press("Make it")
+    p.settles()
+    assert p.holds("What it is called") == "Kunder/Halden" && p.holds("What belongs there, in your own words") == "All about Halden"
+}

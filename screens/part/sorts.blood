@@ -5,7 +5,8 @@ namespace part
 pub enum Sorts {
     Leave { connection: str }, On, Off, Now, UndoAll, Undo { sorted: str }, Settle { sorted: str, undo: bool },
     /// The eight that everybody has. They stand there once somebody has sorting, and are changed like all others.
-    Begin, Label { name: str, says: str },
+    /// `names` are what they are called in the language of whoever makes them, since Gmail shows them so, and one that is there already by that name is used.
+    Begin { names: Vec<str> }, Label { name: str, says: str },
     Rule { label: str, field: str, contains: str, was: Vec<scope.sorting.Rule> }, Unrule { label: str, at: u64, was: Vec<scope.sorting.Rule> },
 }
 /// Each with what belongs under it, as whoever judges the mail is told it.
@@ -25,9 +26,10 @@ pub fn does_sorts(said: Sorts, mut d: web.Data) {
         .UndoAll => d.does("sort.undo", scope.sorting.UndoSorting {}, t"All of it is being undone, and sorting has stopped.", true),
         .Undo(sorted) => { if (try scope.Id.parse(sorted)).ok() is .Some(id) { d.does("sort.undo", scope.sorting.UndoSorting { sorted: .Some(id) }, t"It is being undone.", true) } },
         .Settle { sorted, undo } => { if (try scope.Id.parse(sorted)).ok() is .Some(id) { d.does("sort.settle", scope.sorting.SettleSorted { sorted: id, undo }, if undo { t"It is being undone." } else { t"It stays as it is." }, true) } },
-        .Begin => {
+        .Begin(names) => {
             let all: Vec<web.Write> = []
-            for one in labels_given() { all.push(web.make("label", d.fresh(), [web.put_link("member", web.Link { id: me, name: .Some("") }), web.put("key", one.0), web.put("name", one.1.key), web.put("on", true), web.put("leaves", false)])) }
+            let given = labels_given()
+            for i in 0..given.len() { let one = given[i]; let name = if i < names.len() { names[i].clone() } else { one.1.key.clone() }; all.push(web.make("label", d.fresh(), [web.put_link("member", web.Link { id: me, name: .Some("") }), web.put("key", one.0), web.put("name", name), web.put("on", true), web.put("leaves", false)])) }
             d.change(all, t"The labels are there now.")
         },
         .Label { name, says } => {

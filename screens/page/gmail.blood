@@ -9,7 +9,7 @@ pub struct Labelled { pub id: scope.Id, pub key: Option<str>, pub name: Option<s
 @derive(std.Json)
 pub struct Mine {
     ways: web.Asked<Connected> = web.Asked.none(), labels: web.Asked<Labelled> = web.Asked.none(), done: web.Learnt<scope.sorting.History> = web.Learnt.none(), many: u64 = 40,
-    read: web.Learnt<scope.gmail.There> = web.Learnt.none(), send: web.Learnt<scope.gmail.There> = web.Learnt.none(), sort: web.Learnt<scope.gmail.There> = web.Learnt.none(),
+    checks: str = "", read: web.Learnt<scope.gmail.There> = web.Learnt.none(), send: web.Learnt<scope.gmail.There> = web.Learnt.none(), sort: web.Learnt<scope.gmail.There> = web.Learnt.none(),
 }
 @derive(std.Json)
 struct Look_ { limit: u64 }
@@ -19,6 +19,8 @@ fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
     if at.open != "sorted" { d.find(mut m.labels, scope.Find { kind: "label", order: .Some(["id"]), limit: .Some(100) }) }
     if m.way("sort").is_some() { let many = m.many; d.asks(mut m.done, "sort.history", Look_ { limit: many }) }
     if at.open == "sorted" || !(m.ways.state() is .Here) { return }
+    // Google may have ended one meanwhile, and nobody says so unasked. It is asked once each time that somebody comes here, and says nothing when it does not answer.
+    if m.checks.is_empty() && m.ways.len() > 0 { m.checks = d.sends_own([scope.Step { name: "gmail.check", input: "{}" }], 0, "") }
     // The way to Google is there before it is pressed, for what is not connected or has run out.
     for purpose in ["read", "send", "sort"] {
         let one = m.way(purpose)
@@ -80,7 +82,7 @@ fn sorting(mut v: web.View, m: Mine, at: SettingsAt) {
             } else {
                 v.el("span", part.PROSE, []) { v => if on && it.failures is .Some(n) && n > 0.0 { v.say(t"Gmail did not answer. It is tried again by itself.") } else if on && web.moment(web.or_empty(it.checked_at)) is .Some(when) { v.say(t"On, last looked $when") } else if on { v.say(t"On") } else if it.stopped.is_some() && it.stopped != .Some("") { v.say(t"It stopped after something went wrong.") } else { v.say(t"Off") } }
                 v.el("div", WHOS, []) { v =>
-                    if on { part.button(mut v, t"Pause", sorts(.Off)); part.button(mut v, t"Look now", sorts(.Now), kind: .Bare) } else if m.labels.len() == 0 { part.button(mut v, t"Make the labels", sorts(.Begin), off: !(m.labels.state() is .Here)) } else { part.button(mut v, t"Turn it on", sorts(.On)) }
+                    if on { part.button(mut v, t"Pause", sorts(.Off)); part.button(mut v, t"Look now", sorts(.Now), kind: .Bare) } else if m.labels.len() == 0 { part.button(mut v, t"Make the labels", sorts(.Begin { names: [v.tongue.says(it.1) for it in part.labels_given()] }), off: !(m.labels.state() is .Here)) } else { part.button(mut v, t"Turn it on", sorts(.On)) }
                 }
             }
             part.surely(mut v, "leave sort", t"Disconnect", t"Sorting stops, and your labels here and what can be undone go. What is in Gmail stays as it is.", sorts(.Leave { connection: "${it.id}" }), false, .Some(t"Disconnect it"))
@@ -96,14 +98,17 @@ fn gmail_labels(mut v: web.View, m: Mine, at: SettingsAt) {
     part.settings_group(mut v, t"Labels", .None) { v =>
         for i in 0..m.labels.len() { label_row(mut v, m.labels.row(i).to_owned(), at) }
         if m.labels.len() == 0 { return }
-        let (name, says, open) = (v.own("name", ""), v.own("says", ""), v.own("new", false))
-        if !open.now { part.bar(mut v) { v => part.button(mut v, t"New label", open.set(true), sign: .New) }; return }
+        // What somebody wrote is there again, in the open form, when the server takes no such name.
+        let name = v.kept("new label", "")
+        let says = v.along("new label says", name, "")
+        let open = v.own("new", false)
+        if !open.now && name.now.is_empty() { part.bar(mut v) { v => part.button(mut v, t"New label", open.set(true), sign: .New) }; return }
         v.el("div", ASKED, [.Key("new")]) { v =>
             part.field(mut v, t"What it is called", name.now, name.set(web.TYPED), first: true)
             part.field(mut v, t"What belongs there, in your own words", says.now, says.set(web.TYPED))
             part.bar(mut v) { v =>
-                part.button(mut v, t"Cancel", open.set(false), kind: .Bare)
-                part.button(mut v, t"Make it", sorts(.Label { name: name.now.clone(), says: says.now.clone() }).and(name.set("")).and(says.set("")).and(open.set(false)), kind: .Main, off: name.now.trim().is_empty() || says.now.trim().is_empty())
+                part.button(mut v, t"Cancel", open.set(false).and(name.set("")).and(says.set("")), kind: .Bare)
+                part.button(mut v, t"Make it", web.sends(name, "", web.sends_along(says, "", sorts(.Label { name: name.now.clone(), says: says.now.clone() }))).and(open.set(false)), kind: .Main, off: name.now.trim().is_empty() || says.now.trim().is_empty())
             }
         }
     }
