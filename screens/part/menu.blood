@@ -6,7 +6,7 @@ const POPUP: web.Look = web.look("popup", [.AsPage, .Back(.Near), .Round(.Large)
 pub const AROUND: web.Look = web.look("around", [.Holds, .Keep, .Row(.None), .AtMost(.Whole)])
 /// Whatever floats beside what opened it, until somebody presses elsewhere or on Escape. It is drawn right after that.
 @inline
-pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body: (mut web.View) -> ()) { v.el("div", POPUP, [.Popup(shuts.clone()), .Role(role.clone()), .Label(label.clone()), if v.sheet && v.narrow { .Attr("data-sheet", "") } else { .None }], body) }
+pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body: (mut web.View) -> ()) { v.el("div", POPUP, [.Popup(shuts.clone()), if v.open.is_empty() || v.on_escape.is_nothing() { .None } else { .Keys("Escape", v.on_escape.clone()) }, .Role(role.clone()), .Label(label.clone()), if v.sheet && v.narrow { .Attr("data-sheet", "") } else { .None }], body) }
 
 pub struct Item {
     pub words: web.Words, pub act: web.Act,
@@ -188,7 +188,7 @@ fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot:
     let items = harmless
     items.append_move(bad)
     if v.open == what { popup(mut v, label, "menu", web.shuts()) { v =>
-        items_of(mut v, [Item { act: one.does(what), ..one.clone() } for one in items], web.shuts(), list)
+        items_of(mut v, [Item { act: one.does(what), ..one.clone() } for one in items], web.shuts(), list, web.opens(what))
         if foot is .Some(words) { v.el("p", MENU_FOOT, []) { v => v.say(words) } }
     } }
     for one in items { bodied(mut v, what, one) }
@@ -198,7 +198,7 @@ fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot:
 pub fn keys_of(what: str, items: Vec<Item>) -> Vec<web.Set> { [.Keys(one.key.lower(), one.does(what)) for one in items if one.key.len() == 1] }
 
 /// The lines of a menu, by the arrows, Home and End, and by the letters that they begin with.
-fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act, list: str = "") {
+fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act, list: str = "", back: web.Act = web.Act {}) {
     let n = items.len()
     if n == 0 { return }
     // It begins at the one that is on. Which one the keyboard is at.
@@ -207,10 +207,14 @@ fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act, list: str = "") {
     // A name and a number need more room than a name.
     v.el("div", ITEMS, [.Role("presentation"), .IsIf("more", items.any({ one => (one.to.is_some() || one.level) && !one.more.is_empty() })), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1)), if list.is_empty() { .None } else { web.zone(list, "more") }]) { v => for i in 0..n {
         let one = items[i]
+        let press = if one.marks == .Any { one.act.clone() } else { shuts.clone().and(one.act.clone()) }
+        if !back.is_nothing() && (one.body is .Lines | .Few || one.body is .Value { field, .. } && way(field) == .Picks) {
+            press.steps.push(.OnEscape(web.shuts().and(back.clone()).and(item_goes(at, i)).steps))
+        }
         if one.apart { v.el("div", APART, [.Role("separator")]) { v => v.leaf("div", APART_LINE, []) } }
         if !one.out.is_empty() { v.el("a", ITEM, [.To(one.out.clone()), if one.out.starts_with("/file/") { .Attr("download", "") } else { .None }, .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == first { .First } else { .None }, .Enter(at.set(i))]) { v => inside(mut v, one) } } else { v.el("button", ITEM, [
             .Attr("type", "button"), .Attr("data-step", one.words.key.clone()), .Role(match one.marks { .None => "menuitem", .One => "menuitemradio", .Any => "menuitemcheckbox" }), if one.marks == .None { .None } else { .Aria("checked", "${one.on}") }, .Name("item $i"), .Attr("tabindex", "-1"),
-            if i == first { .First } else { .None }, .IsIf("bad", one.bad), .IsIf("on", one.on), .Enter(at.set(i)), if one.chooses { .Chooses } else { .None }, .Press(if one.marks == .Any { one.act.clone() } else { shuts.clone().and(one.act.clone()) }),
+            if i == first { .First } else { .None }, .IsIf("bad", one.bad), .IsIf("on", one.on), .Enter(at.set(i)), if one.chooses { .Chooses } else { .None }, .Press(press),
             if one.drop.is_nothing() { .None } else { .Rides { list: list.clone(), key: one.rides.clone() } }, if one.drop.is_nothing() { .None } else { web.drags(list: list.clone(), key: one.rides.clone(), called: v.tongue.says(one.words), drop: one.drop.clone()) },
         ]) { v => inside(mut v, one) } }
     } }
