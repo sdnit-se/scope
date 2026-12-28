@@ -366,7 +366,10 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
             let kind = if i.kind == "click" { "note" } else { i.kind.clone() }
             if !today_fields(kind).is_empty() && v.kind(kind).is_some() {
                 part.stands(mut v, s.detail.state(), s.detail.len(), t"This record is no longer available.")
-                if s.detail.by(i.id) is .Some(r) { detail_of(mut v, kind, r, "$title · $about") }
+                if s.detail.by(i.id) is .Some(r) {
+                    if kind == "submission" { submission_details(mut v, r, "$title · $about") }
+                    else { detail_of(mut v, kind, r, "$title · $about") }
+                }
             }
             v.el("div", ACTIONS, []) { v =>
                 if s.detail.by(i.id) is .Some(r) && v.kind(i.kind) is .Some(k) && k.may.contains("change") {
@@ -441,8 +444,6 @@ fn choose_applicant(mut v: web.View, r: web.Record) {
 }
 
 fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
-    let writing = kind == "submission" && r.field("person") == "null" && v.kept("visitor ${r.id}", Option<Writer>.None).now.is_some()
-    if kind == "submission" { visitor_words(mut v, r, false, writing) }
     if kind == "application" && r.field("person") == "null" { choose_applicant(mut v, r) }
     for name in today_fields(kind) {
         if name == "name" {
@@ -460,7 +461,8 @@ fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
         } else if name != "state" && (raw != "null" || name is "owner" | "due" | "review" | "closes" | "person") {
             if kind == "submission" && name == "person" && raw == "null" {
                 from_website(mut v, r)
-                if writing { visitor_words(mut v, r, true) }
+            } else if kind == "submission" && name == "page" {
+                part.fact(mut v, t"Page", std.json.decode<str>(raw) ?? "")
             } else { part.told(mut v, kind, name, r) }
         }
     }
