@@ -166,7 +166,7 @@ const finding = async (page: Page, selector: string, name: string) => {
   is(`clearing ${name} gives the old place back`, before > 0 && await list.evaluate((node) => node.isConnected && node.scrollTop) === before)
 }
 
-/** The lists that mail to many goes to: who is on one, and several people at once. */
+/** The lists that mail to many goes to: who is on one, what somebody has said, and several people at once. */
 const people_lists = async () => {
   const mine = await colleague(browser, { as: 'marketer', width: 950 }), [list, other, view] = Array.from({ length: 3 }, () => crypto.randomUUID()), mark = `${Date.now() % 100_000}`, lists: string[] = []
   const does = async (what: string, input: object) => { const said = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: what, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
@@ -193,12 +193,45 @@ const people_lists = async () => {
     await does('change', { changes: [{ kind: 'view', id: view, trash: true }] }); await page.reload()
     await page.getByRole('button', { name: 'A view that you cannot see' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people are on the list').waitFor(); good++
   })
+  await tells(page, 'what somebody has said', async () => {
+    await page.goto(`${at}/people/${person.id}?full=yes`); const said = page.getByRole('region', { name: 'Mailings to them' }); await said.waitFor()
+    await said.getByRole('button', { name: 'Write down a yes or a no' }).first().click(); await page.getByRole('button', { name: 'They say yes' }).click(); await page.getByRole('textbox', { name: 'Source' }).fill('A play')
+    await reads(page, 'writing down a yes'); await page.getByRole('button', { name: 'Write it down' }).click()
+    await said.getByText('A play').waitFor(); good++
+    await said.getByRole('button', { name: 'Stop mailings' }).click(); await page.getByRole('textbox', { name: 'Stop mailings' }).fill('Only trying'); await page.keyboard.press('Enter')
+    await said.getByText(/^Mailings stopped .*Only trying$/).waitFor(); good++
+    await page.getByRole('button', { name: 'Undo' }).last().click(); await said.getByRole('button', { name: 'Stop mailings' }).waitFor(); good++
+  })
   await tells(page, 'several people at once', async () => {
     await page.goto(`${at}/people?view=all&only=${encodeURIComponent(JSON.stringify([{ field: 'family', is: mark }]))}`); const rows_ = page.locator('[role=row][tabindex]'); await rows_.nth(2).waitFor()
     await page.getByRole('button', { name: 'Add all 3 to a mailing list' }).click(); await page.getByRole('combobox').fill(`New list ${mark}`); await page.getByRole('option', { name: `New: New list ${mark}` }).click()
     await page.getByText('3 added to the list.').waitFor()
     const fresh = (await does('find', { kind: 'list', fields: ['people'], where: { field: 'name', is: `New list ${mark}` } })).rows[0]; lists.push(fresh.id)
     is('all that a list shows are put on a new list', fresh.people.count === 3)
+    for (const n of [0, 1]) await rows_.nth(n).click({ modifiers: ['ControlOrMeta'], position: { x: 300, y: 18 } })
+    const bar = page.getByRole('toolbar', { name: 'Picked' }); await bar.getByRole('button', { name: 'Stop mailings' }).click(); await page.getByRole('textbox', { name: 'Stop mailings' }).fill('Only trying'); await page.keyboard.press('Enter')
+    await page.getByText('2 people get no more mailings.').waitFor()
+    is('mailings are stopped to those who are picked and to nobody else', (await does('find', { kind: 'person', fields: ['blocked_at'], where: { all: [{ field: 'family', is: mark }, { field: 'blocked_at', empty: false }] } })).rows.length === 2)
+    // The same press for companies, by somebody who may change these, and one press takes it back.
+    const seller = await colleague(browser, { as: 'seller', width: 950 }), theirs = await seller.newPage(); theirs.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+    const stopped = async () => (await does('find', { kind: 'company', fields: ['blocked_at'], where: { field: 'blocked_at', empty: false } })).rows.length, before = await stopped()
+    await theirs.goto(`${at}/customers?view=all`); const firms = theirs.locator('[role=row][tabindex]'); await firms.nth(2).waitFor()
+    for (const n of [0, 1]) await firms.nth(n).click({ modifiers: ['ControlOrMeta'], position: { x: 540, y: 18 } })
+    await theirs.getByRole('toolbar', { name: 'Picked' }).getByRole('button', { name: 'Stop mailings' }).click(); await theirs.getByRole('textbox', { name: 'Reason' }).fill('Only trying'); await theirs.getByRole('dialog').getByRole('button', { name: 'Stop mailings' }).click()
+    await theirs.getByText('2 companies get no more mailings.').waitFor(); const during = await stopped()
+    await theirs.getByRole('button', { name: 'Undo' }).last().click(); for (let n = 0; n < 20 && await stopped() !== before; n++) await theirs.waitForTimeout(200)
+    is('mailings are stopped to companies that are picked, and one press takes it back', during === before + 2 && await stopped() === before)
+    // One with others below it takes these along, at any depth, and the same press gives all of them back.
+    const [top, middle, leaf] = Array.from({ length: 3 }, () => crypto.randomUUID())
+    await does('change', { changes: [{ kind: 'company', id: top, make: true, set: { name: `Top ${mark}` } }, { kind: 'company', id: middle, make: true, set: { name: `Middle ${mark}`, parent: top } }, { kind: 'company', id: leaf, make: true, set: { name: `Leaf ${mark}`, parent: middle } }] })
+    const covered = async () => ((await does('find', { kind: 'company', fields: ['blocked_at_company'], where: { field: 'id', is: [middle, leaf] } })).rows as { blocked_at_company: string | null }[]).filter((one) => one.blocked_at_company).length
+    await theirs.goto(`${at}/customers/${top}?full=yes`); await theirs.getByRole('button', { name: 'More', exact: true }).first().click(); await theirs.getByRole('menuitem', { name: 'Stop mailings' }).click()
+    await theirs.getByText(`Stop mailings to Top ${mark} and 2 below it?`).waitFor(); await reads(theirs, 'stopping mailings to a company'); await theirs.getByRole('dialog').getByRole('button', { name: 'Stop mailings' }).click()
+    await theirs.getByText('They get no more mailings.').waitFor(); const along = await covered()
+    await theirs.getByRole('button', { name: 'Undo' }).last().click(); for (let n = 0; n < 20 && await covered(); n++) await theirs.waitForTimeout(200)
+    is('those below a company go along, and come back with it', along === 2 && await covered() === 0)
+    await does('change', { changes: [leaf, middle, top].map((id) => ({ kind: 'company', id, trash: true })) })
+    await seller.close()
   })
   await does('change', { changes: [...[list, other, ...lists].map((id) => ({ kind: 'list', id, trash: true })), ...[person.id, ...some].map((id) => ({ kind: 'person', id, trash: true }))] })
   await mine.close()
