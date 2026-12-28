@@ -1033,9 +1033,9 @@ test "a day that was picked stands whatever the words say, and where the day is 
     let both = much()
     both.becomes("task", "[]")
     both.press("New task")
-    both.types("A day, such as fri 8 or +2w", "ring Nora på tisdag")
-    both.keys("A day, such as fri 8 or +2w", "Enter")
-    assert both.holds("What is to be done") == "ring Nora" && both.shows("Tue 29 Dec")
+    both.types("What, and when", "ring Nora på tisdag")
+    both.keys("What, and when", "Enter")
+    assert last_made(both).contains("\"title\":\"ring Nora\"") && last_made(both).contains("2026-12-29T09:00")
 }
 
 test "a day that is set asks what is to be done, with a likely word, and a day in the words is the day" {
@@ -1130,66 +1130,53 @@ test "a record by itself has its parts at the side only where both have room, an
     assert p.shows("Network manager")
 }
 
-test "what is typed where a day is asked goes along, whichever way the day is taken" {
-    // A press on a day, the two near ones, and a look at another month or the arrows before it: with a day in the words, and with none.
-    for (typed, words) in [("call Adam on Tuesday", "call Adam"), ("call Adam", "call Adam")] {
-        for (ways, day) in [("Tomorrow", "2026-12-28"), ("Next Monday", "2026-12-28"), ("Thu 31 Dec", "2026-12-31"), ("Month after, Tomorrow", "2026-12-28"), ("Month after, Month before, Thu 31 Dec", "2026-12-31")] {
-            let p = much("?full=yes&view=all")
-            p.becomes("task", "[]")
-            p.press("New task")
-            p.types("A day, such as fri 8 or +2w", typed)
-            for way in ways.split(", ") { p.press(way) }
-            assert p.holds("What is to be done") == words
-            p.press("Save")
-            assert p.sent.any({ one => one.contains("\"title\":\"$words\"") && one.contains("\"due\":\"${day}T09:00\"") })
-        }
-        let p = much("?full=yes&view=all")
-        p.becomes("task", "[]")
-        p.press("New task")
-        p.types("A day, such as fri 8 or +2w", typed)
-        p.hits_in("Days", "ArrowRight")
-        assert p.holds("A day, such as fri 8 or +2w") == typed
-        p.press("Tomorrow")
-        assert p.holds("What is to be done") == words
-    }
-    // Words without a day have an Enter too, and then the day is asked for, with the words in sight.
+/// A customer with nothing to do, where somebody has begun a task and typed this.
+fn planning(typed: str) -> web.Trial needs { std.test.Asserts } {
     let p = much("?full=yes&view=all")
     p.becomes("task", "[]")
     p.press("New task")
-    p.types("A day, such as fri 8 or +2w", "call Adam")
-    p.keys("A day, such as fri 8 or +2w", "Enter")
-    assert p.shows("call Adam: on which day?") && p.holds("A day, such as fri 8 or +2w") == ""
-    p.types("A day, such as fri 8 or +2w", "fri 8")
-    p.keys("A day, such as fri 8 or +2w", "Enter")
-    assert p.holds("What is to be done") == "call Adam" && p.shows("Fri 8 Jan")
+    if !typed.is_empty() { p.types("What, and when", typed) }
+    p
 }
+fn planned_for(p: web.Trial, words: str, day: str) -> bool { p.sent.any({ one => one.contains("\"title\":\"$words\"") && one.contains("\"due\":\"${day}T09:00\"") }) }
 
-test "what somebody has said is to be done stays while the day is asked for, and half a day is nothing to do" {
-    for (answer, day) in [("on Tuesday", "Tue 29 Dec"), ("på tisdag", "Tue 29 Dec"), ("den 8", "Fri 8 Jan"), ("next Tuesday", "")] {
-        let p = much("?full=yes&view=all")
-        p.becomes("task", "[]")
-        p.press("New task")
-        p.types("A day, such as fri 8 or +2w", "call Adam")
-        p.keys("A day, such as fri 8 or +2w", "Enter")
+test "what is to be done and when are said in one line, and whichever way the day is taken nothing more is asked" {
+    // A press on a day, the two near ones, and a look at another month before it: with a day in the words, and with none.
+    for typed in ["call Adam on Tuesday", "call Adam"] {
+        for (ways, day) in [("Tomorrow", "2026-12-28"), ("Next Monday", "2026-12-28"), ("Thu 31 Dec", "2026-12-31"), ("Month after, Tomorrow", "2026-12-28"), ("Month after, Month before, Thu 31 Dec", "2026-12-31")] {
+            let p = planning(typed)
+            for way in ways.split(", ") { p.press(way) }
+            assert planned_for(p, "call Adam", day) && !p.has_attr("aria-label", "What, and when")
+        }
+        let p = planning(typed)
+        p.hits_in("Days", "ArrowRight")
+        assert p.holds("What, and when") == typed
+        p.press("Tomorrow")
+        assert planned_for(p, "call Adam", "2026-12-28")
+    }
+    for (typed, words, day) in [("call Adam on Tuesday", "call Adam", "2026-12-29"), ("1:1 on Tuesday", "1:1", "2026-12-29"), ("Jan på tisdag", "Jan", "2026-12-29"), ("April on Friday", "April", "2027-01-01")] {
+        let p = planning(typed)
+        p.keys("What, and when", "Enter")
+        assert planned_for(p, words, day)
+    }
+    // Words without a day have an Enter too, and then the day is asked for, with the words in sight.
+    for (answer, day) in [("on Tuesday", "2026-12-29"), ("på tisdag", "2026-12-29"), ("den 8", "2027-01-08"), ("fri 8", "2027-01-08"), ("next Tuesday", "")] {
+        let p = planning("call Adam")
+        p.keys("What, and when", "Enter")
+        assert p.shows("call Adam: on which day?") && p.holds("A day, such as fri 8 or +2w") == ""
         p.types("A day, such as fri 8 or +2w", answer)
         // One that is not understood is no day, and never what is to be done.
-        if day.is_empty() { p.press("Tomorrow") } else { p.keys("A day, such as fri 8 or +2w", "Enter"); assert p.shows(day) }
-        assert p.holds("What is to be done") == "call Adam"
+        if day.is_empty() { p.press("Tomorrow") } else { p.keys("A day, such as fri 8 or +2w", "Enter") }
+        assert planned_for(p, "call Adam", if day.is_empty() { "2026-12-28" } else { day })
     }
-    // Before a day that was found nearly anything is a thing to do.
-    for (typed, words) in [("1:1 on Tuesday", "1:1"), ("Jan på tisdag", "Jan"), ("April on Friday", "April"), ("next Tuesday", "Follow up")] {
-        let p = much("?full=yes&view=all")
-        p.becomes("task", "[]")
-        p.press("New task")
-        p.types("A day, such as fri 8 or +2w", typed)
-        p.keys("A day, such as fri 8 or +2w", "Enter")
-        assert p.holds("What is to be done") == words
-    }
+}
+
+test "after a day alone it is asked what is to be done, and half a day is nothing to do" {
+    let next = planning("next Tuesday")
+    next.keys("What, and when", "Enter")
+    assert next.holds("What is to be done") == "Follow up"
     for half in ["next week", "30 feb", "8 j", "nästa vecka"] {
-        let p = much("?full=yes&view=all")
-        p.becomes("task", "[]")
-        p.press("New task")
-        p.types("A day, such as fri 8 or +2w", half)
+        let p = planning(half)
         p.press("Tomorrow")
         assert p.holds("What is to be done") == "Follow up"
         // Whoever goes back for another day keeps what they have written since.
@@ -1198,8 +1185,37 @@ test "what somebody has said is to be done stays while the day is asked for, and
         assert p.shows("Send the price: on which day?")
         p.types("A day, such as fri 8 or +2w", "call Eve")
         p.press("Next Monday")
-        assert p.holds("What is to be done") == "Send the price"
+        assert planned_for(p, "Send the price", "2026-12-28")
     }
+}
+
+test "a record hears the letters that a row does" {
+    for address in ["/customers/$B?full=yes&view=all", "/customers/$B?view=all"] { for key in ["w", "d", "n"] {
+        let p = a_record(address, all_told())
+        p.becomes("task", "[]")
+        p.hits(key)
+        assert if key == "n" { p.focus == "write" } else { p.has_attr("aria-label", "What, and when") }
+    } }
+    // Where something is to be done already W goes to its box, and D still makes another.
+    let p = much("?full=yes&view=all")
+    p.hits("w")
+    assert p.focus.starts_with("box ")
+    p.hits("d")
+    assert p.has_attr("aria-label", "What, and when")
+}
+
+test "somebody new comes with their phone number and address in one line" {
+    for (typed, name, phone, email) in [("Ebba Lind", "Ebba Lind", "", ""), ("Ebba Lind, 070-123 45 67, ebba@lind.example", "Ebba Lind", "070-123 45 67", "ebba@lind.example"), ("Ebba Lind <ebba@lind.example>", "Ebba Lind", "", "ebba@lind.example"), ("Ebba Lind 2", "Ebba Lind 2", "", "")] { let it = web.somebody(typed); assert it.0 == name && it.1 == phone && it.2 == email }
+    let p = much("?full=yes&view=all")
+    p.press("Add to people")
+    p.types("Add to people", "Ebba Lind 070-123 45 67 ebba@lind.example")
+    p.waits(250)
+    p.settles()
+    assert p.shows("New: Ebba Lind") && p.shows("070-123 45 67 · ebba@lind.example")
+    p.press("New: Ebba Lind 070-123 45 67 · ebba@lind.example")
+    assert last_made(p).contains("\"given\":\"Ebba\"") && last_made(p).contains("\"family\":\"Lind\"") && last_made(p).contains("\"phone\":\"070-123 45 67\"") && last_made(p).contains("\"email\":\"ebba@lind.example\"")
+    p.settles()
+    assert p.shows("Ebba Lind added.")
 }
 
 test "only whoever may throw a note away is offered to" {

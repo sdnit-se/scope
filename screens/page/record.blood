@@ -184,7 +184,7 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
             let (new, puts) = (d.fresh(), web.named(other, if d.kind(other) is .Some(k) { k.label.clone() } else { "name" }, name))
             puts.push(web.put(field, id))
             if d.kind(other) is .Some(k) && part.ordinary_deal(k, d) && field != "sort" { puts.push(web.put("sort", "other")) }
-            d.change([web.make(other, new, puts)], t"${name.trim()} added.")
+            d.change([web.make(other, new, puts)], t"${web.called_in(other, name)} added.")
         },
         .Files(picked) => d.sends_files(picked, id),
         .Hold(why) => d.change([web.make("hold", d.fresh(), [web.put("held", id), web.put("why", why.trim())]).beside("held", id)], t"On legal hold."),
@@ -201,7 +201,7 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         },
         // Somebody from the website whom nobody knew, with the address that they gave.
         .IsNew { name, email } => {
-            let (who, puts) = (d.fresh(), web.named("person", "name", name))
+            let (who, puts) = (d.fresh(), web.named("person", "name", web.called_in("person", name)))
             puts.push(web.put("email", email))
             d.change([web.make("person", who, puts), web.set("application", id, [web.put_link("person", web.Link { id: who, name: .Some(name.clone()) })])], t"${name.trim()} added.")
         },
@@ -321,7 +321,7 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
         keys.append_move(keys_between(w.before, w.after))
         keys.append_move(part.keys_of("record", behind(does)))
         keys.append_move(undoes_here(s))
-        keys.push(.Keys("w", web.focus(s.next_place())))
+        keys.append_move(heard_here(v, s, w, k, does))
         v.el("section", ALONE, keys) { v =>
             if nowhere { part.gone(mut v, w.shuts); return }
             opened_last(mut v, w, name, trashed)
@@ -335,7 +335,7 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
         }
         return
     }
-    let heard = heard_beside(v, s, k, does, trashed)
+    let heard = heard_beside(v, s, w, k, does, trashed)
     heard.append_move(undoes_here(s))
     heard.push(.IsIf("footed", s.arranging.on))
     part.panel_of_record(mut v, w.id, name, w.shuts, w.turns) { v => v.el("div", DROPS, heard.clone()) { v =>
@@ -349,8 +349,17 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
 }
 /// What stands behind the dots, since it has no place of its own on the page. Its letters are heard on all of it.
 fn behind(does: Vec<part.Item>) -> Vec<part.Item> { [it.clone() for it in does if !it.quick] }
-fn heard_beside(v: web.View, s: Open, k: scope.Kind, does: Vec<part.Item>, trashed: bool) -> Vec<web.Set> {
-    let out: Vec<web.Set> = [takes_files(v, k, trashed), .Keys("w", web.focus(s.next_place()))]
+/// What has a place of its own on the page is heard there as in a row of a list. One that is not the likeliest is asked for by D, and W is the next step, or makes the first.
+fn heard_here(v: web.View, s: Open, w: Way, k: scope.Kind, does: Vec<part.Item>) -> Vec<web.Set> {
+    let plans = k.name != "application" && does.any({ one => one.key == "D" }) && part.may(v, "task make")
+    let new = web.opens(NEW_TASK)
+    let out: Vec<web.Set> = [.Keys("w", if plans && s.steps().is_empty() { new.clone() } else { web.focus(s.next_place()) }), if plans { .Keys("d", new) } else { .None }, if does.any({ one => one.key == "N" }) { .Keys("n", web.focus("write")) } else { .None }]
+    out.append_move(part.keys_of(if has_two(v, w) { "head" } else { "record" }, w.calls))
+    out
+}
+fn heard_beside(v: web.View, s: Open, w: Way, k: scope.Kind, does: Vec<part.Item>, trashed: bool) -> Vec<web.Set> {
+    let out: Vec<web.Set> = [takes_files(v, k, trashed)]
+    out.append_move(heard_here(v, s, w, k, does))
     out.append_move(part.keys_of("record", behind(does)))
     out
 }
@@ -510,13 +519,15 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         // Nothing is put on a record by somebody who may only see it.
         let may = k.may.contains("change")
         let closed_ = k.name == "application" && is_over(r)
-        in_short(mut v, s, w)
+        // What is written while somebody is here comes below what they write in, which stays where it is.
+        if !s.short.late { in_short(mut v, s, w) }
         if closed_ { case_step(mut v, s, w, k, r) } else if !w.has_task { next_step(mut v, s, w, k, r, may) }
         if k.name == "application" && !closed_ { held(mut v, s, r) }
         if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, k, r) } else if !closed_ {
             // Whoever may write no notes here can still say what is to be done.
             v.el("div", TASK_ALONE, []) { v => new_task(mut v, s, w, k, r) }
         }
+        if s.short.late { in_short(mut v, s, w) }
     }
     written_there(mut v, s, r)
     confidential(mut v, s, w.id, k, note)
@@ -687,10 +698,11 @@ fn Open.steps(s: Open) -> Vec<Step> {
 struct Ticked { task: scope.Id, call: str, is_here: bool = false, until: i64 = 0 }
 fn box_of(id: scope.Id) -> str { "box $id" }
 /// Where the keyboard finds what is next: at the first box but `done`, which goes, or where one more is added.
+const NEW_TASK: str = "next does New task"
 fn Open.next_place(s: Open, done: u64 = 0, goes: bool = false) -> str {
     let all = s.steps()
     if goes && all.len() > 1 { return box_of(all[if done + 1 < all.len() { done + 1 } else { 0 }].id) }
-    if goes || all.is_empty() { "next does New task" } else { box_of(all[0].id) }
+    if goes || all.is_empty() { NEW_TASK.clone() } else { box_of(all[0].id) }
 }
 /// Each has the press that says that it is done. Where nothing is to be done, a day can be set.
 fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, changes: bool) {
