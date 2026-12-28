@@ -47,7 +47,7 @@ const LONG_AGO = "'2026-01-01T00:00:00.000000Z'", left = (n: number, does: strin
 await Promise.all([
   quiet("with a window open"),
   quiet("after a night with every round there is, with one that no release knows and one that may not leave",
-    `UPDATE job SET due = ${LONG_AGO} WHERE every IS NOT NULL`, left(1, "no.such.thing"), left(2, "logos.fetch"), left(3, "gmail.end")),
+    `UPDATE job SET due = ${LONG_AGO} WHERE every IS NOT NULL`, left(1, "no.such.thing"), left(2, "logos.fetch"), left(3, "sort.names")),
   quiet("while one is in hand that others wait for",
-    left(4, "gmail.end", "strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now', '+3 minutes')", "'It has not come to an end.'"), left(5, "gmail.end")),
+    left(4, "sort.names", "strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now', '+3 minutes')", "'It has not come to an end.'"), left(5, "sort.names")),
 ])

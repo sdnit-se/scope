@@ -28,7 +28,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.field("key", "Key", .Secret, program: true)
     // Google does not take the key any more, since the person ended it there or has not used it for long.
     b.field("ended_at", "Ran out", .Time, program: true)
-    // Nothing here uses it any more, and Google is still to be told.
+    // Its key was erased then, so nothing can use it any more.
     b.field("over_at", "Disconnected", .Time, program: true)
     for role in ["seller", "recruiter"] {
         b.right(role, "connection", "see")
@@ -50,15 +50,15 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
         mine, alive, marked, open: .Granted, harmless: true,
     )?
     b.writes(
-        "gmail.disconnect", "Ends a connection of yours. Nothing here can use it from then on, and Google is told too.",
+        "gmail.disconnect", "Ends a connection of yours. Its key is erased at once. Google lists Scope until you remove it there.",
         disconnect, open: .Granted, untried: "It takes a connection of your own.",
     )?
     b.rule("leaver-has-no-gmail", ["member"], ["left_at", "trashed_at"], left)?
-    b.rule("google-is-told", ["connection"], ["over_at"], told)?
-    b.sends(
-        "gmail.end", "Tells Google to end what was given for an account that nobody here uses any more.",
-        over, end, gone, open: .Inside, harmless: true,
-    )?
+    b.rule("no-key-is-left", ["connection"], ["over_at"], without_key)?
+    b.once("keys of Gmail that nobody uses", """
+        UPDATE connection_all SET key = NULL WHERE over_at IS NOT NULL;
+        DELETE FROM job WHERE does = 'gmail.end';
+        """)
 }
 
 // ── The way to Gmail ──
@@ -388,28 +388,12 @@ priv fn back(visit: scope.Visit) -> Brought needs { scope.Records, scope.Vault }
         scope.signin.safe(scope.Vault.open(scope.Secret.found(hidden, "gmail back"))?)
     } else { "" }
     let code = visit.asked("code") ?? ""
-    // What is given while Google takes back all that this person gave would go with it.
-    let outcome = if !ours || being_told()? { "failed" } else if code.is_empty() { "cancelled" } else { "" }
-    if outcome.is_empty() { scope.Records.remember(COMES_HOME, scope.moment_after(scope.moment(), "1 minute"))? }
+    let outcome = if !ours { "failed" } else if code.is_empty() { "cancelled" } else { "" }
     Brought {
         purposes, back, changes, outcome, code, proof: proof(state), client: client(name)?,
         door: "${scope.Records.address()}${door(name)}",
         who: scope.outside("openidconnect.googleapis.com/v1/userinfo")?,
     }
-}
-
-/// Until when somebody may be on their way home from Google with a key that no row has yet. For so long Google is not
-/// told to take anything back, and nobody comes home while it is being told. An exchange takes half a minute at most.
-priv const COMES_HOME: str = "gmail comes home"
-
-@derive(std.Json, scope.Row)
-priv struct Telling { does: str }
-
-priv fn being_told() -> bool needs { scope.Records } fails { scope.Refusal } {
-    let now: Vec<Telling> = scope.known(sql"""
-        SELECT does FROM job WHERE does = 'gmail.end' AND ${sql.frag(scope.JOB_STATE)} = 'under way' LIMIT 1
-        """)?
-    !now.is_empty()
 }
 
 @derive(std.Json)
@@ -447,6 +431,10 @@ priv fn connected(one: Brought, came: Came) -> scope.Page needs { scope.Records 
     let member = scope.Records.by().member
     let all = held(member)?
     let right = if one.purposes == ["sort"] { sorted_in(all) ?? came.account } else { signs_in_as(member)? }
+    // Another account is no use here, so its key is written down nowhere.
+    if came.account != right {
+        return led_back(one, if one.back.is_empty() { "wrong&chose=${percent(came.account)}&needed=${percent(right)}" } else { "wrong" })
+    }
     let set: Vec<(str, std.json.Value)> = [
         scope.to("account", came.account), scope.to("client", one.client.id), scope.to("key", came.key),
         scope.to("ended_at", std.json.Value.Null),
@@ -455,20 +443,15 @@ priv fn connected(one: Brought, came: Came) -> scope.Page needs { scope.Records 
     // Each has the key in a place of its own, so that one that ends or gets another leaves the others as they are.
     for purpose in came.purposes {
         // Another mailbox was connected for sorting meanwhile, and that one stays.
-        if came.account == right && all.any({ held => held.purpose == purpose && purpose == "sort" && held.account != right }) { continue }
+        if purpose == "sort" && all.any({ held => held.purpose == purpose && held.account != right }) { continue }
         let fields = set.clone()
         fields.push(scope.to("changes", purpose == "sort" && one.changes))
-        if came.account == right && all.find_index({ held => held.purpose == purpose }) is .Some(at) {
+        if all.find_index({ held => held.purpose == purpose }) is .Some(at) {
             let _ = scope.Records.put([scope.Change.to("connection", all[at].id, fields)])?
         } else {
             fields.append_cloned([scope.to("member", member), scope.to("purpose", purpose)])
-            // Another account is no use here, so Google is told so at once.
-            if came.account != right { fields.push(scope.to("over_at", scope.moment())) }
             let _ = scope.Records.put([scope.Change.make("connection", scope.Records.fresh()?, fields)])?
         }
-    }
-    if came.account != right {
-        return led_back(one, if one.back.is_empty() { "wrong&chose=${percent(came.account)}&needed=${percent(right)}" } else { "wrong" })
     }
     // Who writes a letter reads what they can do, and whoever is among the settings what they cannot.
     let without = [it.clone() for it in one.purposes if !came.purposes.contains(it)]
@@ -567,64 +550,9 @@ priv fn left(members: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
     marks(sql"$theirs AND over_at IS NULL", "over_at", scope.moment())?
 }
 
-/// An account at one Google client. Ending one key ends all that the same person gave the same Google project, also by
-/// another of its clients. So Google is told of any only when none of them is used any more, and then of all. One that
-/// came from the old program does not say which client it was given to, so it may be the same project.
-@derive(std.Json, scope.Ts, scope.Row)
-@std.Json(deny_unknown_fields)
-pub struct Given { pub account: str, pub client: str }
-
-priv const UNUSED: str = """
-    FROM connection c WHERE c.over_at IS NOT NULL AND NOT EXISTS (
-      SELECT 1 FROM connection o
-      WHERE o.account = c.account AND o.over_at IS NULL
-        AND (substr(o.client, 1, instr(o.client || '-', '-')) = substr(c.client, 1, instr(c.client || '-', '-'))) IS NOT FALSE)
-    """
-
-/// With the last one goes all that waited for it, also what came by another client.
-priv fn told(connections: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let these = scope.these([one.record for one in connections])
-    let all: Vec<Given> = scope.known(sql"""
-        SELECT DISTINCT c.account, coalesce(c.client, '') AS client ${sql.frag(UNUSED)}
-          AND c.account IN (SELECT account FROM connection WHERE id IN $these)
-        """)?
-    let why = connections[0].n
-    for one in all { scope.later("gmail.end", one, "gmail.end:${one.account}:${one.client}:$why")? }
-}
-
-@derive(std.Json, scope.Row)
-priv struct Lost { id: scope.Id, key: Option<str> }
-
-@derive(std.Json)
-priv struct Ends { at: str, ids: Vec<scope.Id>, keys: Vec<scope.Secret> }
-
-priv fn over(ask: Given) -> Ends needs { scope.Records } fails { scope.Refusal } {
-    let home = scope.remembered(COMES_HOME)? ?? ""
-    if home > scope.moment() {
-        scope.later("gmail.end", ask, "gmail.end:${ask.account}:${ask.client}:$home", .Some(home))?
-        return Ends { at: "", ids: [], keys: [] }
-    }
-    let all: Vec<Lost> = scope.known(sql"""
-        SELECT c.id, c.key ${sql.frag(UNUSED)} AND c.account = ${ask.account} AND coalesce(c.client, '') = ${ask.client}
-        """)?
-    let keys = [key_of(one.id, one.key) for one in all if one.key.is_some()]
-    Ends { at: scope.outside("oauth2.googleapis.com/revoke")?, ids: [one.id for one in all], keys }
-}
-
-priv fn end(all: Ends) -> scope.Nothing needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
-    for key in all.keys {
-        let ask = posted_form(all.at, [("token", scope.Vault.open(key)?)])
-        let got = scope.Outside.web(scope.Ask { harmless: true, ..ask })?
-        // Google says 400 about a key that it does not know any more, and that is as good.
-        let took = got.good() || got.status == 400
-        if !took { fail busy("Google has not been told yet that a Gmail connection is over.") }
-    }
-    scope.Nothing {}
-}
-
-priv fn gone(all: Ends, _done: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    scope.Records.acting("gmail-ended")?
-    let there: Vec<scope.One> = scope.known(sql"SELECT id FROM connection WHERE id IN ${scope.these(all.ids)}")?
-    if !there.is_empty() { scope.Records.erase_all([one.id for one in there])? }
-    scope.Nothing {}
+/// The key goes in the same moment, and what stays is that there was one. Google is not told: it would end all that this
+/// person has given the same Google project, also for other tools of the company.
+priv fn without_key(connections: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let ended = scope.these([one.record for one in connections])
+    marks(sql"id IN $ended AND over_at IS NOT NULL AND key IS NOT NULL", "key", "")?
 }
