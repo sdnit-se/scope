@@ -69,6 +69,17 @@ test "it is not filtered by what leads to records whose names are kept from whoe
     assert p.reads().contains("Consents 0 Name Company Cancel") && p.reads().contains("What the address has said")
 }
 
+fn firm_of(n: str, who: str) -> str { "{\"id\":\"00000000-0000-4000-8000-0000000001$n\",\"name\":\"Firm $n\",\"owner\":{$who,\"name\":\"Kim Lind\"}}" }
+test "each colleague is one group, however their rows came to be theirs, and two of the same name are two" {
+    let p = a_list("/customers?view=all&by=owner")
+    // The second was given to Kim here, and the server has not answered yet.
+    p.becomes("company", "[${firm_of("10", "\"id\":\"$A\"")},${firm_of("11", "\"id\":\"$A\",\"kind\":\"member\"")},${firm_of("12", "\"id\":\"$B\"")},${firm_of("13", "\"id\":\"$A\"")}]")
+    p.settles()
+    let ids: Set<u64> = Set.new()
+    for one in p.app.drawn.nodes { assert ids.insert(one.id) }
+    assert in_order(p, ["Kim Lind 3", "Firm 10", "Firm 11", "Firm 13", "Kim Lind 1", "Firm 12"])
+}
+
 test "it is filtered by any field, and that stands in the address" {
     let p = a_list("/customers?view=all")
     p.press("Filter by")
