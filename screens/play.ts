@@ -60,7 +60,8 @@ const opens = async (address: string, how: How = {}) => {
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is. Only of somebody who has been erased it is the answer that says so.
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && !one.request().postData()?.includes('"person.all"')) failed(`404 for ${one.request().postData()?.slice(0, 300)}`, part) })
   await page.goto(at + address)
-  await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : address.startsWith('/settings') ? 'h1' : '[role=row][tabindex]')
+  // The first page of a company that has just begun can take its time on a busy machine.
+  await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : address.startsWith('/settings') ? 'h1' : '[role=row][tabindex]', { timeout: 20_000 })
   return page
 }
 const heads = (page: Page) => page.$$eval('[role=columnheader] button', (all) => all.map((one) => one.textContent))
@@ -1062,6 +1063,25 @@ const board = async () => {
   await page.context().close()
 }
 
+/** A list as a calendar: a month and a week, where a card goes to another day by mouse and with Alt and an arrow, and what a phone shows of it. */
+const days = async () => {
+  const page = await opens('/people'), zone = (id: string) => page.evaluate((id) => (JSON.parse(document.querySelector(`article[data-key="${id}"]`)!.closest<HTMLElement>('[data-zone]')!.dataset.zone!) as { key: string }).key, id)
+  await tells(page, 'a calendar', async () => {
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Calendar', exact: true }).click(); await page.waitForSelector('article')
+    is('a month has six whole weeks', (await page.locator('section[data-zone]').count()) === 42); await reads(page, 'a month')
+    const card = page.locator('section[data-zone] article').first(), id = (await card.getAttribute('data-key'))!, was = await zone(id), mine = page.locator(`article[data-key="${id}"]`)
+    const from = (await mine.boundingBox())!, other = page.locator('section[data-zone]').nth(17), to = (await other.boundingBox())!, day = (JSON.parse((await other.getAttribute('data-zone'))!) as { key: string }).key
+    await page.mouse.move(from.x + 20, from.y + 8); await page.mouse.down(); await page.mouse.move(to.x + 40, to.y + 90, { steps: 6 }); await page.mouse.up()
+    await page.getByText(/^1 card moved to /).waitFor(); is(`a card that is dropped on a day has that day (${was}, ${await zone(id)})`, (await zone(id)) === day)
+    const goes = async (key: string) => { const before = await zone(id); await mine.focus(); await page.keyboard.press(key); await page.waitForFunction(([id, before]) => (JSON.parse(document.querySelector(`article[data-key="${id}"]`)!.closest<HTMLElement>('[data-zone]')!.dataset.zone!) as { key: string }).key !== before, [id, before] as const); return (Date.parse(JSON.parse(await zone(id)) as string) - Date.parse(JSON.parse(before) as string)) / 864e5 }
+    is('Alt and an arrow is a day to the side', (await goes('Alt+ArrowRight')) === 1); is('and a week downwards', (await goes('Alt+ArrowDown')) === 7); is('and back', (await goes('Alt+ArrowUp')) === -7)
+    await page.getByRole('link', { name: 'Week', exact: true }).click(); await page.waitForFunction(() => document.querySelectorAll('section[data-zone]').length === 7); await reads(page, 'a week')
+    await page.setViewportSize({ width: 390, height: 844 }); await page.goto(`${at}/deal?looks=calendar`); await page.waitForSelector('article')
+    is('on a phone the days stand under each other, with whole cards', await page.evaluate(() => { const [one, two] = document.querySelectorAll('article'); return one!.getBoundingClientRect().height > 70 && two!.getBoundingClientRect().top > one!.getBoundingClientRect().bottom })); await reads(page, 'the days on a phone')
+  })
+  await page.context().close()
+}
+
 /** The head of a list at each width that an unfolded phone, a tablet and a small window have, with somebody open and not, in both languages, with five who own something, and with lists that somebody has saved beside ours. */
 const rooms = async () => {
   await Promise.all([false, true].map(async (sv) => {
@@ -1731,6 +1751,7 @@ const named = Object.entries({
   rooms,
   firsts,
   board,
+  days,
   narrow,
   rollout,
   roles,
