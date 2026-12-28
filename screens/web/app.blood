@@ -287,6 +287,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "kept" => a.kept_elsewhere(w.key, w.text),
         "wide" => {
             a.v.wide = std.num.parse_u64(w.text) ?? a.v.wide
+            if w.high > 0.0 { a.v.high = w.high }
             a.v.fits()
         },
         "words" => {
@@ -538,6 +539,7 @@ priv fn App.lends(mut a: App) {
     std.mem.swap(mut a.d.known, mut a.v.answers)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     std.mem.swap(mut a.d.wrong, mut a.v.wrong)
+    std.mem.swap(mut a.d.pending, mut a.v.pending)
     std.mem.swap(mut a.d.making, mut a.v.making)
     std.mem.swap(mut a.d.files, mut a.v.files)
     a.v.hears_turn = a.d.turn
@@ -574,7 +576,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
             a.d.tell(words.key, false, "", words.holds, "", now.to)
         }
     }
-    asks(a.state, a.at, mut a.d)
+    if !a.v.waits() { asks(a.state, a.at, mut a.d) }
     // Where an answer leads, as to a copy that is there now, somebody is taken at once and not at their next press.
     if !a.d.steps.is_empty() {
         std.mem.swap(mut a.d.kinds, mut a.v.kinds)
@@ -589,7 +591,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     if site.over is .Some(over) {
         let (open, wants) = (over.open, over.asks)
         if a.over == 0 { a.over = open("{}") }
-        wants(a.over, lies, mut a.d)
+        if !a.v.waits() { wants(a.over, lies, mut a.d) }
     }
     a.lends()
     let last = std.mem.take(mut a.v.question)
