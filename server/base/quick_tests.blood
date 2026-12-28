@@ -84,6 +84,8 @@ priv fn years() needs { Db } fails { Refusal } {
 test "what is done all day reads only what it needs, however much there is" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            // The import in years ends at midnight. The seller writes the next note that morning.
+            Turned.it_is("2026-12-01T10:00:00Z")
             let sven = hired("Sven", ["seller"])?
             as_a_call({ => try years() })?
             let (person, note, list) = (
@@ -91,6 +93,7 @@ test "what is done all day reads only what it needs, however much there is" {
                 uuid(Db.ask(sql"SELECT uid FROM record WHERE kind = 'list'")?)?
             )
             let changed = new_id()
+            let revision: Option<u64> = .Some(std.num.parse_u64(Db.ask(sql"SELECT max(id) FROM act")?) ?? 0)
             let theirs = "{\"field\":\"about\",\"is\":\"$person\"}"
             let done: Vec<(str, u64, Step)> = [
                 ("people by latest activity", 7_000,
@@ -122,6 +125,7 @@ test "what is done all day reads only what it needs, however much there is" {
                 ("who on a list a mailing goes to", 3_200, step("audience", scope.audience.AskAudience { list })),
                 ("a new note", 600,
                     step("change", these_changes([Change.make("note", note, [to("body", "Met")]), about_it(note, person)?]))),
+                ("where we stand since that note", 400, step("customers.standing", customers.Standings { after: revision })),
                 ("a person who is changed", 50,
                     step("change", these_changes([Change.to("person", person, [to("title", "Chief")])]))),
                 ("the same taken back", 570, step("undo", Undo { call: changed })),
