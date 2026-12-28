@@ -39,22 +39,4 @@ bun cloud/prove/screens.ts
 bun cloud/prove/hands.ts
 mkdir -p .look
 if [[ ${PROVED:-} == true ]]; then held | cmp - .look/proved; else held > .look/proved; fi
-# A first visit to Customers in Swedish, including the words and the typeface. Only the files of the release count here.
-# The import page adds 58 kB until pages can load separately.
-limit=62000
-bytes=$(wc -c cloud/build/next/{customers.first.br,*.host.js.br,*.screens.wasm.br,*.signs.svg.br,*.sv.txt.br,*.scope.woff2} | awk 'END { print $1 }')
-program=$(wc -c < cloud/build/next/*.screens.wasm.br)
-# Only main leaves its counts in `first.bytes`. Older runs counted the first page alone.
-echo "$bytes $program" > .look/now.bytes
-page_before='' program_before=''
-if [ -s .look/first.bytes ]; then read -r page_before program_before < .look/first.bytes; fi
-FIRST_KEY=${FIRST_KEY:-}
-count() {
-  awk -v name="$1" -v now="$2" -v was="$3" -v limit="${4:-}" -v base="${FIRST_KEY#screens-first-}" 'BEGIN {
-    if (was == "") { printf "%s  %d bytes. No earlier count.\n", name, now; exit }
-    if (limit != "" && now-was > limit) printf "::warning::"
-    printf "%s compared with main %s  %+.1f KB (%+d bytes), now %.1f KB (%d bytes)\n", name, base, (now-was)/1000, now-was, now/1000, now
-  }'
-}
-count "First page" "$bytes" "$page_before" "$limit"
-count "The program" "$program" "$program_before"
+python3 scripts/size.py

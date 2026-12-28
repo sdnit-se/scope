@@ -1002,7 +1002,7 @@ test "an undo that Gmail surely did not do leaves the change as certain as it wa
                 sorted_for_months(box.sven.member, 1)?
                 in_gmail("1000", "\"Label_9\"")
                 let ask = scope.sorting.UndoSorting { sorted: .Some(the_sorted("state", "done")?) }
-                Posted.answers("/modify", if busy_first { 429 } else { 401 }, "")
+                Posted.answers("/modify", if busy_first { 429 } else { 403 }, NO_ACCESS)
                 let _ = tried(box.sven, "sort.undo", ask)?
                 let _ = worked_off()?
                 if busy_first {
@@ -1019,6 +1019,79 @@ test "an undo that Gmail surely did not do leaves the change as certain as it wa
                 let _ = worked_off()?
                 assert stands()? == "1000 undone Label_9 left"
             }
+        }
+    }
+}
+
+test "a change that Gmail has no time for is tried later and later, and in the end somebody has to see to it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            sorted_for_months(box.sven.member, 1)?
+            in_gmail("1000", "\"Label_9\"")
+            Posted.answers("/modify", 403, r#"{"error":{"errors":[{"reason":"accessNotConfigured"}]}}"#)
+            let _ = tried(box.sven, "sort.undo", scope.sorting.UndoSorting { sorted: .Some(the_sorted("state", "done")?) })?
+            let waits = "SELECT cast(round((julianday(min(due)) - julianday(:now)) * 1440) AS INTEGER) FROM job WHERE does = 'sort.apply'"
+            for n in 1..scope.sorting.MOST_FAILURES {
+                assert worked_off()? > 0 && Db.ask(sql"${sql.frag(waits)}")? == "$n"
+                due_now()?
+            }
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'sort.apply'")? == "0" && asked_out("/modify") == scope.sorting.MOST_FAILURES
+            // Nothing is left on its way, and it can be asked for again, also while sorting is off.
+            assert stands()?.starts_with("1000 done") && mailbox()?.starts_with("off failing") && Db.ask(sql"SELECT waited FROM connection WHERE ended_at IS NULL")? == "0"
+            let again = scope.sorting.UndoSorting { sorted: .Some(the_sorted("state", "done")?) }
+            let _ = tried(box.sven, "sort.undo", again)?
+            assert worked_off()? > 0 && Db.ask(sql"${sql.frag(waits)}")? == "1"
+            Posted.answers("/modify", 200, r#"{"id":"it"}"#)
+            due_now()?
+            let _ = worked_off()?
+            assert stands()?.starts_with("1000 undone") && Db.ask(sql"SELECT waited FROM connection")? == "0"
+            // So can a mail be sorted by hand.
+            in_gmail("a1")
+            let _ = tried(box.sven, "sort.mail", put_under("a1"))?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT state FROM sorted WHERE message = 'a1'")? == "done" && mailbox()?.starts_with("off failing")
+        }
+    }
+}
+
+test "a change that waits keeps its own time, and new mail is read and written down meanwhile" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            let _ = tried(box.sven, "sort.on", Nothing {})?
+            let _ = worked_off()?
+            Posted.answers("/modify", 429, "")
+            for n in 1..5 {
+                // One of them comes while Gmail is being asked.
+                let _ = Db.ask(sql"UPDATE job SET trouble = ${if n == 4 { sql.text(UNDER_WAY) } else { sql.null() }} WHERE does = 'sort.apply'")?
+                in_gmail("a$n")
+                arrived(["a$n"], "${100 + n}")
+                let _ = Db.ask(sql"UPDATE job SET due = :now WHERE does = 'sort.read' AND every IS NULL")?
+                let _ = worked_off()?
+                assert mailbox()? == "on ${100 + n} 0" && Db.ask(sql"SELECT count(*) FROM sorted WHERE state = 'meant'")? == "$n"
+                assert asked_out("/modify") == 1 && Db.ask(sql"SELECT waited FROM connection")? == "1"
+                assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'sort.apply'")? == "1"
+            }
+            Posted.answers("/modify", 200, r#"{"id":"it"}"#)
+            let _ = Db.ask(sql"UPDATE job SET trouble = NULL WHERE does = 'sort.apply'")?
+            next_look()?
+            assert Db.ask(sql"SELECT count(*) FROM sorted WHERE state = 'done'")? == "4" && Db.ask(sql"SELECT waited FROM connection")? == "0"
+        }
+    }
+}
+
+test "a new name for a label waits when Gmail is off in the project, and is not let go of" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            let label = label_called(box.sven, "kunder")?
+            let _ = as_scope([Change.to("label", label, [to("gmail", "Label_1"), to("called", "kunder")])])?
+            Posted.answers("labels/Label_1", 403, r#"{"error":{"details":[{"reason":"SERVICE_DISABLED"}]}}"#)
+            let _ = tried(box.sven, "change", these_changes([Change.to("label", label, [to("name", "Clients")])]))?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT trouble FROM job WHERE does = 'sort.names'")?.starts_with("Gmail is turned off")
         }
     }
 }

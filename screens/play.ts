@@ -53,13 +53,17 @@ const is = (what: string, holds: unknown) => { if (holds) good++; else failed(wh
 ends_by(engine === 'chromium' ? 150 : 240, () => bad.join('\n'))
 const browser = await starts()
 
+/** What goes wrong in the page fails the part. WebKit says the last of a request that was cut off because the page was loaded anew. */
+const errs = (page: Page, where: string) => {
+  const part = current.getStore()!
+  page.on('pageerror', (one) => { if (!/due to access control checks|ResizeObserver loop/.test(one.message)) failed(`${where}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
+}
 const opens = async (address: string, how: How = {}) => {
   const mine = await colleague(browser, how)
   const page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const part = current.getStore()!
-  // WebKit says the last of a request that was cut off because the page was loaded anew.
-  page.on('pageerror', (one) => { if (!/due to access control checks|ResizeObserver loop/.test(one.message)) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
+  errs(page, `error in ${address}`)
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is. Only of somebody who has been erased it is the answer that says so.
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && !one.request().postData()?.includes('"person.all"')) failed(`404 for ${one.request().postData()?.slice(0, 300)}`, part) })
   await page.goto(at + address)
@@ -2826,9 +2830,8 @@ const door = async () => {
 
 /** A letter to many: words, parts, columns, a picture and a design, each by a hand of its own kind, and what the server has of it in the end. */
 const letter = async () => {
-  const part = current.getStore()!
   const mine = await colleague(browser, { width: 950, touch: engine !== 'firefox' }), page = seen(await mine.newPage()), [own, design] = [crypto.randomUUID(), crypto.randomUUID()]
-  page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000); page.on('pageerror', (one) => failed(`error in the letter: ${one.message} ${one.stack?.slice(0, 400)}`, part))
+  page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000); errs(page, 'error in the letter')
   const asks = async (...steps: object[]) => { const it = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps } }); if (!it.ok()) throw Error(await it.text()); return ((await it.json()) as { answers: any[] }).answers }
   const run = (text: string) => ({ t: 'text', text, marks: { bold: false, italic: false, link: null } }), column = (id: string, ...parts: object[]) => ({ id, share: 100, parts })
   await asks({ do: 'change', with: { changes: [
@@ -2955,7 +2958,7 @@ const letter = async () => {
     await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor(); await asks({ do: 'change', with: { changes: [{ kind: 'draft', id: blank, trash: true }] } }); await page.goto(`${at}/designer/${own}`)
   })
   // Half of the window is the keyboard's, as on a phone that makes the page lower for it.
-  const phone = await colleague(browser, { width: 390, touch: engine !== 'firefox' }), small = seen(await phone.newPage()); small.setDefaultTimeout(20_000); small.on('pageerror', (one) => failed(`error on a phone: ${one.message}`, part))
+  const phone = await colleague(browser, { width: 390, touch: engine !== 'firefox' }), small = seen(await phone.newPage()); small.setDefaultTimeout(20_000); errs(small, 'error on a phone')
   await small.goto(`${at}/designer/${own}`); await small.getByRole('button', { name: /^Text: Within/ }).click(); await small.getByRole('textbox', { name: 'Text', exact: true }).click(); await small.setViewportSize({ width: 390, height: 520 })
   await small.keyboard.press('Control+End'); await small.keyboard.press('Enter'); await small.keyboard.type('The very last line')
   const sees = () => small.evaluate(() => {
