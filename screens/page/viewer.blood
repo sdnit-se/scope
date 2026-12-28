@@ -8,7 +8,7 @@ struct FileView {
     id: str = "", trashed: bool = false, info: web.Asked<Filed> = web.Asked.none(),
     reading: bool = false, asked: bool = false, failed: bool = false, large: bool = false, unavailable: bool = false,
     partial: bool = false,
-    sheets: Vec<part.Sheet> = [], widths: Vec<Vec<u64>> = [], passages: Vec<part.Passage> = [],
+    sheets: Vec<scope.preview.Sheet> = [], widths: Vec<Vec<u64>> = [], passages: Vec<scope.preview.Passage> = [],
 }
 
 fn FileView.asks(mut s: FileView, id: str, trashed: bool, mut d: web.Data) {
@@ -35,9 +35,9 @@ fn FileView.asks(mut s: FileView, id: str, trashed: bool, mut d: web.Data) {
     s.failed = true
     if file_read.status != 200 { s.unavailable = true; return }
     if file_read.bytes.len() > 8_000_000 { s.large = true; return }
-    if word { s.passages = part.document_preview(file_read.bytes, mut s.partial) ?? [] }
-    else if book { s.sheets = part.read_workbook(file_read.bytes, true, mut s.large) ?? [] }
-    else if part.read_sheet(name, file_read.bytes, true, mut s.large) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
+    if word { s.passages = scope.preview.document_preview(file_read.bytes, mut s.partial) ?? [] }
+    else if book { s.sheets = scope.preview.read_workbook(file_read.bytes, true, mut s.large) ?? [] }
+    else if scope.preview.read_sheet(name, file_read.bytes, true, mut s.large) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
     for sheet in s.sheets { s.widths.push(column_widths(sheet)) }
     s.failed = s.sheets.is_empty() && s.passages.is_empty()
     if s.failed && s.partial { s.large = true }
@@ -45,7 +45,7 @@ fn FileView.asks(mut s: FileView, id: str, trashed: bool, mut d: web.Data) {
 
 /// Allow for the sides of each cell and for wider letters. Measure once,
 /// across all rows, so scrolling never changes a column's width.
-fn column_widths(sheet: part.Sheet) -> Vec<u64> {
+fn column_widths(sheet: scope.preview.Sheet) -> Vec<u64> {
     let widths: Vec<u64> = [64]
     for row in sheet.rows {
         for i in 0..row.cells.len() {
@@ -225,7 +225,7 @@ fn FileView.table(s: FileView, mut v: web.View) {
     }
 }
 
-fn sheet_cells(mut v: web.View, row: part.SheetRow) {
+fn sheet_cells(mut v: web.View, row: scope.preview.SheetRow) {
     v.el("div", FILE_CELL, [.Role("rowheader"), .Is("index")]) { v => v.text("${row.nr}") }
     for i in 0..row.cells.len() {
         let value = row.cells[i]
