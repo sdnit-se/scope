@@ -819,7 +819,7 @@ const lists = async () => {
     await page.goto(`${at}/customers?view=prospects&only=${encodeURIComponent(JSON.stringify([{ field: 'owner', is: 'me' }]))}`); const more = page.getByRole('link', { name: /^\d+ more under / }).first(); await more.waitFor()
     const said = await more.innerText(); await more.click(); await page.waitForURL((url) => !url.search.includes('view=prospects')); await row(0).waitFor()
     const [n, name] = said.split(' more under '), there = page.locator('nav [aria-current]', { hasText: name }).first(); await there.getByText(n!, { exact: true }).waitFor().catch(() => {})
-    is(`how many more there are elsewhere is so (${said}, ${(await there.innerText()).replace(/\s+/g, ' ')})`, (await there.innerText()).replace(/\s+/g, ' ') === `${name} ${n}`)
+    is(`how many more there are elsewhere is so (${said}, ${(await there.innerText()).replace(/\s+/g, ' ')})`, (await there.innerText()).trim().replace(/\s+/g, ' ') === `${name} ${n}`)
   })
   await tells(page, 'what does not stand in the list', async () => {
     await page.goto(`${at}/customers`); const id = await row(0).getAttribute('data-key')
@@ -857,7 +857,7 @@ const logged = async () => {
       await page.waitForTimeout(500); await one.tap(); await there.getByRole('button', { name: `With ${whom}` }).waitFor(); good++
     }
     is('no line of the history is wider than its place', await page.evaluate(() => [...document.querySelectorAll('article,.by')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
-    is('and the next one is a note', !page.url().includes('write=') && (await what.locator('[aria-current=page]').innerText()) === 'Note')
+    is('and the next one is a note', !page.url().includes('write=') && (await what.locator('[aria-current=page]').innerText()).trim() === 'Note')
     await there.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await there.waitFor({ state: 'detached' }); good++
   })
   await tells(page, 'whom to call', async () => {
@@ -1040,7 +1040,8 @@ const line = async () => {
     await page.locator('#offers [role=row][id]').filter({ hasText: letters }).first().waitFor()
   }
   await tells(page, 'the line', async () => {
-    const first = (await page.locator('[role=row] a').first().innerText()).split('\n').at(-1)!, half = first.slice(0, 5)
+    // Safari 26.0 ends what it reads with an empty line.
+    const first = (await page.locator('[role=row] a').first().innerText()).trim().split('\n').at(-1)!, half = first.slice(0, 5)
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await reads(page, 'the line before anything is written')
     await finds(half)
     is(`half a word finds a customer (${half}: ${(await names())[0]})`, (await names())[0]!.includes(half)); await reads(page, 'the line with what it has found')
@@ -1186,7 +1187,7 @@ const keys = async () => {
     await aside.evaluate((it) => { const text = document.createElement('textarea'); text.id = 'typed'; text.value = 'Wants to leave in May'; it.append(text) }); await aside.locator('button').first().focus(); await press('ControlOrMeta+Enter'); await page.waitForTimeout(200)
     is('Ctrl Enter on a button leaves a page where something typed stands', at_() === beside && await page.locator('#typed').inputValue() === 'Wants to leave in May')
     await page.locator('#typed').evaluate((it) => it.remove()); await aside.locator('button').first().focus(); await press('ControlOrMeta+Enter'); is('and leads on once nothing does', await page.waitForURL(/full=yes/).then(() => true, () => false))
-    const offers = page.locator('#offers [role=row][id]'), sorts = async () => new Set(await offers.evaluateAll((all) => all.map((one) => (one as HTMLElement).innerText.split('\n').at(-1)!.trim())))
+    const offers = page.locator('#offers [role=row][id]'), sorts = async () => new Set(await offers.evaluateAll((all) => all.map((one) => (one as HTMLElement).innerText.trim().split('\n').at(-1)!.trim())))
     await press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type('an'); await offers.first().waitFor(); await page.getByRole('group', { name: 'Only one kind' }).getByRole('button', { name: 'People' }).click(); await page.waitForTimeout(200)
     is(`a press leaves one kind (${[...await sorts()]})`, [...await sorts()].join() === 'Person' && await page.evaluate(() => document.activeElement?.getAttribute('role')) === 'combobox'); await reads(page, 'the line with one kind'); await page.screenshot({ path: `${pictures}/narrowed.png` })
     await press('Escape'); await gone(page, '#offers')
