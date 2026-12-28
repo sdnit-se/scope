@@ -360,7 +360,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             if opened is .Some(c) {
                 part.named(mut v, web.name_of(c.mailbox))
                 if c.person is .Some(person) {
-                    part.button(mut v, t"Open contact", web.go(web.to("people", ListAt { open: "${person.id}" })), kind: .Bare, sign: .People)
+                    part.button(mut v, t"Open contact", web.go(web.to("people", ListAt { open: "${person.id}" })), kind: .Bare, sign: .People, alone: true)
                 }
             } else { v.text(about) }
         }
@@ -568,7 +568,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             }
             if c.state == "needs_reply" && later_allowed && (team_tray(at) || at.open.starts_with("reply:")) {
                 if c.later(v.tongue.now) {
-                    part.button(mut v, t"Move to inbox", team_action(.Later { id, until: .None }).and(next.clone()), sign: .Time, kind: .Bare)
+                    part.button(mut v, t"Move to inbox", team_action(.Later { id, until: .None }).and(next.clone()), sign: .Inbox, kind: .Bare, alone: true)
                 } else {
                     let later: Vec<part.Item> = []
                     let today = v.tongue.today()
@@ -588,7 +588,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                 part.button(mut v, if more.now { t"Hide quoted reply" } else { t"Show quoted reply" }, more.set(!more.now), kind: .Bare, sign: .More, alone: true, on: more.now)
             }
             if c.state is "needs_reply" | "done" {
-                part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: .Done, kind: .Bare)
+                part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: if c.state == "done" { .Undo } else { .Done }, kind: .Bare, alone: true)
             }
         }
         if c.state == "needs_reply" && v.may_send() && !composed.open { suggested(mut v, box.short, draft, composed.begun, team_action(.IsWrong)) }
@@ -641,7 +641,7 @@ fn reply_field(mut v: web.View, draft: web.Own<LetterDraft>, look: web.Act, more
     let label = if more { t"Write one more thing" } else { t"Write a reply" }
     let hint = v.tongue.says(label)
     let typed = draft.set(LetterDraft { text: web.TYPED, ..draft.now.clone() })
-    let field: Vec<web.Set> = [.Key("reply text"), .Attr("title", "$hint (R)"), .Aria("keyshortcuts", "R"), .Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.text.clone()), .Name("write")]
+    let field: Vec<web.Set> = [.Key("reply text"), .Attr("title", hint), part.shortcut(v, "R"), .Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.text.clone()), .Name("write")]
     if v.waiting_to_send() { field.push(.Attr("readonly", "readonly")) }
     else { if !attach.is_nothing() { field.push(.Files(attach.clone())) }; field.push(.Type(typed)); field.push(.Keys("Mod+Enter", look.clone())) }
     v.leaf("textarea", part.WRITER, move field)

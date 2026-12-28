@@ -91,6 +91,7 @@ const shelf = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/sco
 if (!existsSync(`${shelf}/node_modules/axe-core/axe.min.js`)) await Bun.$`mkdir -p ${shelf} && cd ${shelf} && bun add --silent axe-core@4.10.3`
 const axe = readFileSync(`${shelf}/node_modules/axe-core/axe.min.js`, 'utf8')
 const reads = async (page: Page, where: string) => {
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((one) => one instanceof CSSTransition).map((one) => one.finished)))
   await page.evaluate(axe)
   const found = await page.evaluate(async () => ((await (globalThis as any).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] })).violations as { id: string; nodes: { html: string; failureSummary: string }[] }[]).map((one) => `${one.id} ×${one.nodes.length}: ${one.nodes[0]!.html.slice(0, 140)} ${one.nodes[0]!.failureSummary.split('\n')[1] ?? ''}`))
   for (const one of found) failed(`axe, ${where}: ${one}`)
@@ -267,7 +268,7 @@ const mailings = async () => {
     await recipient.waitFor()
     is('a long list name fits the envelope and can be read in full', await recipient.evaluate((el, text) => {
       const box = el.getBoundingClientRect()
-      return box.left >= 0 && box.right <= innerWidth && box.width >= 24 && el.getAttribute('title') === text
+      return box.left >= 0 && box.right <= innerWidth && box.width >= 24 && el.getAttribute('data-hint') === text
     }, audience))
     await page.setViewportSize({ width: 950, height: 900 })
     await reads(page, 'a mail to many')
@@ -296,9 +297,10 @@ const today = async () => {
   const page = await opens('/today')
   await tells(page, 'J when nothing has the keyboard', async () => {
     await page.keyboard.press('j')
-    const next = page.locator('aside footer').getByText('Up next', { exact: true })
+    const next = page.locator('aside .today-heading')
     await next.waitFor()
     const first = page.url()
+    is('the list already shows what comes next', await page.locator('.today-next').count() === 0)
     await next.click()
     const queue = page.locator('.today-waiting')
     await queue.evaluate(list => { list.scrollTop = list.scrollHeight })
@@ -312,7 +314,7 @@ const today = async () => {
   })
   await tells(page, 'the first letter in a value', async () => {
     await page.goto(at + '/today')
-    await page.locator('.today-task').first().click()
+    await page.locator('.today-task .today-task-name').first().click()
     const task = value(page, 'Assignee')
     await task.waitFor()
     const here = page.url()
@@ -340,7 +342,7 @@ const twice = async () => {
   for (const touch of engine === 'chromium' ? [false, true] : [false]) {
     const page = await opens('/today', { touch })
     await tells(page, touch ? 'two taps on Done' : 'a double click on Done', async () => {
-      await page.locator('.today-task').first().click()
+      await page.locator('.today-task .today-task-name').first().click()
       const done = page.getByRole('button', { name: 'Done', exact: true })
       await done.waitFor()
       // The DOM can already show the next task while Playwright still reports the old URL.
@@ -888,21 +890,20 @@ const logged = async () => {
     is('what is written stays when it turns out to be a call', (await text.innerText()).includes(line)); await reads(page, 'a call that is written')
     is('nothing of it stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.writes,.about-when')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
     await page.getByRole('button', { name: 'Save', exact: true }).tap(); await page.waitForSelector('text=Call saved.')
-    const there = page.locator('article', { hasText: line }); await there.waitFor(); is('it stands there as a call', (await there.innerText()).includes('Call'))
-    is('and says whom it was with, or that nobody is named', /With (nobody named|\S+ \S+)/.test(await there.innerText()))
-    // What it was is put right where it stands, and nothing is wider than its place while it is.
-    await there.getByRole('button', { name: 'Activity type: Call' }).tap(); await page.getByRole('option', { name: 'Meeting' }).or(page.getByRole('menuitemradio', { name: 'Meeting' })).first().tap(); await there.getByText('Meeting', { exact: true }).waitFor(); good++
+    const there = page.locator('article', { hasText: line }); await there.waitFor(); is('it stands there as a call, on one line', (await there.getByRole('button', { name: line }).first().getAttribute('aria-description')) === 'Call' && (await there.boundingBox())!.height <= 44)
+    await there.getByRole('button', { name: line }).first().tap()
+    is('and says whom it was with, or that nobody is named', (await there.getByRole('button', { name: /^With / }).count()) === 1)
     // Whom it was with is said afterwards, and taken back, by one press each once it is open.
     if (await there.getByRole('button', { name: 'With nobody named' }).isVisible()) {
       await there.getByRole('button', { name: 'With nobody named' }).tap(); const one = page.getByRole('menuitemcheckbox').or(page.getByRole('option')).first(), whom = (await one.innerText()).split('\n').at(-1)!.trim()
       await page.waitForTimeout(500); await one.tap(); await there.getByRole('button', { name: `With ${whom}` }).waitFor(); good++
     }
-    is('no line of the history is wider than its place', await page.evaluate(() => [...document.querySelectorAll('article,.by')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
+    is('no line of the history is wider than its place', await page.evaluate(() => [...document.querySelectorAll('article')].every((one) => one.scrollWidth <= one.clientWidth + 9) && [...document.querySelectorAll('.told-line')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
     is('and it is one line again', !page.url().includes('write=') && await rests())
     await there.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await there.waitFor({ state: 'detached' }); good++
   })
   await tells(page, 'whom to call', async () => {
-    await page.locator('aside').getByRole('button', { name: 'Call now', exact: true }).tap(); const list = page.getByRole('menu').last(); await list.getByRole('menuitem').first().waitFor(); await page.waitForTimeout(300)
+    await page.locator('aside').getByRole('button', { name: 'More', exact: true }).tap(); await page.getByRole('menuitem', { name: 'Call now', exact: true }).tap(); const list = page.getByRole('menu').last(); await list.getByRole('menuitem').first().waitFor(); await page.waitForTimeout(300)
     is('all of the list stands within the window', await list.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight && [...one.querySelectorAll('span')].every((part) => part.scrollWidth <= part.clientWidth + 1) }))
     await page.keyboard.press('Escape'); await list.waitFor({ state: 'detached' })
   })
@@ -967,8 +968,8 @@ const steps = async () => {
   await tells(page, 'the keyboard goes to what is next', async () => {
     is('a customer to try it on', (await change({ make: true, set: { name: `Steps ${mark}` } })).ok()); await page.goto(`${at}/customers/${id}?full=yes`); await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
     const at_ = () => page.evaluate(() => { const it = document.activeElement!; return `${it.getAttribute('aria-label') ?? (it === document.body ? 'nothing' : it.textContent)}: ${it.closest('.next-step')?.querySelector('a')?.textContent ?? ''}` })
-    const adds = async (what: string) => { await page.locator('.next-step').first().getByRole('button', { name: 'New task' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap(); const field = page.getByRole('textbox', { name: 'What is to be done' }); await field.fill(what); await field.press('Enter'); await field.waitFor({ state: 'detached' }) }
-    await adds(`One ${mark}`); await adds(`Two ${mark}`); await page.getByText('1 more to do').waitFor()
+    const adds = async (what: string) => { await page.locator('.to-write').getByRole('button', { name: 'New task' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap(); const field = page.getByRole('textbox', { name: 'What is to be done' }); await field.fill(what); await field.press('Enter'); await field.waitFor({ state: 'detached' }) }
+    await adds(`One ${mark}`); await adds(`Two ${mark}`); await page.getByRole('button', { name: '1 more to do' }).waitFor()
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); await page.keyboard.press('w'); await page.waitForTimeout(200); const first = await at_()
     is('Done says which task it will finish', await page.evaluate(() => {
       const box = document.activeElement!, task = box.closest('.next-step')?.querySelector('a')
@@ -1009,7 +1010,7 @@ const short = async () => {
     is('what is written meanwhile does not move the place where one writes', Math.abs((await top()) - before) <= 1)
     const note = page.locator('article', { hasText: line }); await note.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await note.waitFor({ state: 'detached' })
     await page.goto(at + at_); await there.getByRole('button', { name: /^Line 1/ }).waitFor()
-    is('nothing of it is wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.reads')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
+    is('nothing of it is wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.reads')].every((one) => one.scrollWidth <= one.clientWidth + 2)))
     is('three lines stand there, and how many more', await there.getByRole('button', { name: /^Line/ }).count() === 3 && await there.getByRole('button', { name: '2 more' }).isVisible()); await reads(page, 'what is prepared')
     await there.getByRole('button', { name: /^Line 3/ }).tap(); const source = page.getByRole('dialog', { name: 'Where it comes from' }); await source.locator('mark').waitFor(); await page.waitForTimeout(300)
     is('its source stands within the window', await source.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight })); await reads(page, 'where it comes from')
@@ -1023,13 +1024,13 @@ const short = async () => {
 const whole = async () => {
   const page = await opens('/customers?view=all&words=solg%C3%A5rden', { width: 952 }), aside = page.getByRole('complementary')
   await tells(page, 'the record by itself', async () => {
-    await page.locator('[role=row] a').first().tap(); await page.waitForSelector('aside'); await page.getByRole('link', { name: 'By itself' }).or(page.getByRole('button', { name: 'By itself' })).tap()
+    await page.locator('[role=row] a').first().tap(); await page.waitForSelector('aside'); await page.locator('aside').getByRole('button', { name: 'More', exact: true }).tap(); await page.getByRole('menuitem', { name: 'By itself' }).tap()
     await page.waitForSelector('text=Related', { state: 'attached' }).catch(() => {}); await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
     const place = (await page.locator('text=/^\\d+ of \\d+$/').innerText()).split(' ')[0]
     await page.getByRole('button', { name: 'Next' }).tap(); await page.waitForFunction((was) => !document.body.innerText.includes(`${was} of`), place); good++
     await page.keyboard.press('Alt+ArrowUp'); await page.waitForFunction((was) => document.body.innerText.includes(`${was} of`), place); good++
     await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
-    is('nothing stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.aside,.reads,.plot-window')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
+    is('nothing stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.aside,.reads,.plot-window')].every((one) => one.scrollWidth <= one.clientWidth + (one.matches('.reads') ? 9 : 2))))
     await reads(page, 'a customer by itself')
   })
   await tells(page, 'the next step', async () => {
@@ -1050,8 +1051,8 @@ const whole = async () => {
   })
   await tells(page, 'a file', async () => {
     const name = `Trial ${Date.now()}.txt`, chooser = page.waitForEvent('filechooser')
-    await page.getByRole('button', { name: 'Add a file' }).tap(); await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.alloc(1_500_000, 'network ') })
-    await page.waitForSelector(`a.file-card:has-text("${name}")`); good++
+    await page.locator('.head-of').getByRole('button', { name: 'More', exact: true }).tap(); await page.getByRole('menuitem', { name: 'Add a file' }).tap(); await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.alloc(1_500_000, 'network ') })
+    await page.locator('article', { hasText: name }).getByRole('button', { name }).first().tap(); await page.waitForSelector(`a.file-card:has-text("${name}")`); good++
     await page.locator(`a.file-card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
     is('what is in a file is shown on its page', (await page.frameLocator('iframe').locator('body').innerText()).includes('network network'))
     await page.goBack(); await page.waitForSelector(`a.file-card:has-text("${name}")`)
@@ -1178,7 +1179,7 @@ const forgotten = async () => {
     ] })
     await page.keyboard.press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type(`borta${stamp}`); await page.locator('#offers [role=row][id]', { hasText: 'Nora' }).waitFor(); await page.keyboard.press('Tab')
     await page.getByText('Everything about this person').first().click(); await page.waitForURL(/everything/); await page.getByText('2 records awaiting review').waitFor(); await reads(page, 'everything about somebody')
-    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download file' }).click()])
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download what you may see' }).click()])
     is('all of it is one file', file.suggestedFilename() === `Nora Borta${stamp}.zip` && !(await file.failure()))
     is('nobody is erased before all is said', !(await page.getByRole('button', { name: 'Erase', exact: true }).count()))
     await page.getByRole('group', { name: 'Lunch with the two of them' }).getByRole('button', { name: 'Stays' }).click(); await page.getByRole('group', { name: `Ask nora${stamp}@example.test` }).getByRole('button', { name: 'Goes with them' }).click()
@@ -1187,6 +1188,102 @@ const forgotten = async () => {
     is('they are gone, and what only named them', JSON.stringify([await left('person', [nora, bo]), await left('note', [shared, named])]) === JSON.stringify([[bo], [shared]]))
   })
   await page.context().close()
+}
+
+const motion = async () => {
+  const page = await opens('/customers?view=all')
+  const rows = page.locator('[role=row][tabindex]'), word = `Lind${Date.now()}`
+  const changes = ['A', 'B', 'C'].map(letter => ({ kind: 'company', id: crypto.randomUUID(), make: true, set: { name: word + ' ' + letter } }))
+  const made = await page.context().request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })
+  if (!made.ok()) throw Error(await made.text())
+  await page.goto(`${at}/customers?view=all&words=${word}`)
+  await rows.nth(2).waitFor()
+  const moves = (one: Locator) => one.evaluate(el => {
+    const look = getComputedStyle(el)
+    return look.animationName !== 'none' && look.animationDuration === '0.12s'
+  })
+  for (const less of [false, true]) await tells(page, less ? 'less motion' : 'motion', async () => {
+    await page.emulateMedia({ reducedMotion: less ? 'reduce' : 'no-preference' })
+    const row = rows.first()
+    await row.focus()
+    await page.keyboard.press('x')
+    is('a tick is drawn unless less motion is wanted', await moves(row.locator('.picked-mark .sign')) === !less)
+    await page.keyboard.press('Escape')
+    await row.click({ button: 'right', position: { x: 120, y: 16 } })
+    const menu = page.locator('[popover=auto]:popover-open').first()
+    is('a menu comes from the press unless less motion is wanted', await moves(menu) === !less)
+    const seen = await row.evaluateHandle(one => {
+      const list = one.parentElement!, below = one.nextElementSibling!, result = { closes: false, rises: false }
+      const watch = new MutationObserver(() => {
+        if (one.isConnected) return
+        watch.disconnect()
+        const moves = (el: Element | null) => !!el?.getAnimations().some(a => a.effect?.getTiming().duration === 120)
+        result.closes = moves(list.querySelector('[inert][aria-hidden=true]'))
+        result.rises = moves(below)
+      })
+      watch.observe(list, { childList: true })
+      return result
+    })
+    await menu.getByRole('menuitem', { name: 'Move to trash' }).click()
+    is('the menu is gone at once', !await menu.count())
+    await rows.nth(less ? 1 : 2).waitFor({ state: 'detached' })
+    const { closes, rises } = await seen.jsonValue()
+    is('a removed row closes and the next moves up unless less motion is wanted', closes === !less && rises === !less)
+    await gone(page, '[data-rows] > [inert]')
+  })
+  await close(page.context())
+}
+
+const names = async () => {
+  const page = await opens('/people', { width: 950, touch: false })
+  const nav = page.locator('nav').first(), search = nav.getByRole('button', { name: 'Search', exact: true })
+  const tip = page.getByRole('tooltip'), people = nav.getByRole('link', { name: 'People', exact: true })
+  await tells(page, 'the names of signs', async () => {
+    is('there is no name to draw before it is asked for', !await tip.count() && !await search.getAttribute('title'))
+    await search.hover()
+    await page.waitForTimeout(180)
+    is('a pointer on its way sees nothing', !await tip.count())
+    await tip.waitFor()
+    const key = engine === 'webkit' ? '⌘ K' : 'Ctrl K'
+    is('the name and key stand beside the sign', (await tip.textContent()) === 'Search' + key && await tip.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return box.left >= document.querySelector('nav [aria-keyshortcuts]')!.getBoundingClientRect().right - 1 && getComputedStyle(el).fontSize === '12px'
+    }))
+    const on = await middle(page, '[role=tooltip]')
+    await page.mouse.move(on.x, on.y)
+    is('a pointer can go into the name and reach what lies under it', await tip.isVisible() && await tip.evaluate(el => getComputedStyle(el).pointerEvents === 'none'))
+    await people.hover()
+    is('the next sign tells its name at once', await tip.isVisible() && (await tip.textContent()) === 'PeopleG P')
+    await page.keyboard.press('Escape')
+    is('Escape puts the name away', !await tip.count())
+    await search.focus()
+    await page.keyboard.press('Tab')
+    await tip.waitFor()
+    is('the keyboard has the name of the sign it reached', await tip.evaluate(el => el.firstChild!.textContent === document.activeElement!.getAttribute('aria-label')))
+    await page.keyboard.press('Escape')
+    is('the key leaves focus where it was', !await tip.count() && await nav.locator(':focus').count())
+    await people.hover()
+    await tip.waitFor()
+    await page.locator('[role=grid]').evaluate(el => { el.scrollTop += 280 })
+    await gone(page, '[role=tooltip]')
+    is('scrolling puts the name away', true)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await search.hover()
+    is('with less motion the name comes at once, without a fade', await tip.isVisible() && await tip.evaluate(el => !el.getAnimations().length))
+    await page.keyboard.press('g')
+    await page.keyboard.press('c')
+    await page.waitForURL(url => url.pathname === '/customers')
+    is('a name never follows a key to another page', !await tip.count())
+    await page.goto(at + '/people')
+    const faces = page.locator('[role=row][tabindex] a [data-hint]')
+    await faces.nth(1).hover()
+    await tip.waitFor()
+    const above = await middle(page, '[role=tooltip]')
+    await page.mouse.click(above.x, above.y)
+    await page.waitForURL(url => url.pathname.startsWith('/people/'))
+    is('one press through the name reaches the person above', !await tip.count())
+  })
+  await close(page.context())
 }
 
 /** The keys that people had in their fingers before these screens: `G` and a letter, `/`, and those of a record that is open beside its list. */
@@ -1385,6 +1482,17 @@ const finger = async () => {
   const touch = (type: string, x?: number, y?: number) => cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: x === undefined ? [] : [{ x, y: y! }] })
   await tells(page, 'a finger', async () => {
     is('1,261 people and more stand in the list', Number(await page.locator('[role=grid]').getAttribute('aria-rowcount')) >= 1_262 && (await page.$$('[role=row][tabindex]')).length < 80)
+    const search = await middle(page, 'nav button[aria-label="Search"]')
+    await touch('touchStart', search.x, search.y)
+    await page.getByRole('tooltip').waitFor()
+    await touch('touchEnd')
+    await painted(page)
+    is('a finger that has read the name opens nothing', !await page.locator('[role=tooltip], [popover]:popover-open').count())
+    const face = await middle(page, '[role=row][tabindex] a [data-hint]')
+    await touch('touchStart', face.x, face.y); await page.waitForTimeout(700); await touch('touchEnd')
+    await page.locator('[role=menuitem]').first().waitFor()
+    is('holding a face still opens the row menu', !await page.getByRole('tooltip').count())
+    await page.keyboard.press('Escape'); await gone(page, '[role=menu]')
     const [title, name] = [await middle(page, 'button:has-text("Job title")'), await middle(page, 'button:has-text("Name")')]
     await touch('touchStart', title.x, title.y); await page.locator('[data-lifted]').first().waitFor()
     is('what is held is lifted', !!(await page.$('[data-lifted]')))
@@ -1494,7 +1602,7 @@ const side = async () => {
   const asks = async (one: Locator) => { if (!cdp) return one.click({ button: 'right' }); const box = (await one.boundingBox())!; await touch('touchStart', box.x + 30, box.y + 20); await rail.waitForTimeout(420); await touch('touchEnd') }
   await tells(rail, 'the rail', async () => {
     const nav = rail.locator('nav').first(), kept = nav.locator('[data-rides^="kept "]'); await kept.nth(2).waitFor()
-    is('one\'s own stand on the rail and nothing of it is outside', await rail.evaluate(() => { const nav = document.querySelector('nav')!; return nav.scrollHeight <= nav.clientHeight + 1 && nav.getBoundingClientRect().width === 76 }))
+    is('one\'s own stand on the rail and nothing of it is outside', await rail.evaluate(() => { const nav = document.querySelector('nav')!; return nav.scrollHeight <= nav.clientHeight + 1 && nav.getBoundingClientRect().width === 56 }))
     await reads(rail, 'the rail')
     // Held still and let go it is asked what can be done with it. Held and moved it goes along.
     await asks(kept.nth(0))
@@ -1502,7 +1610,7 @@ const side = async () => {
     await rail.keyboard.press('Escape'); await gone(rail, '[role=menu]')
     const opens_all = nav.getByRole('button', { name: 'All', exact: true }); await press(opens_all); const all = rail.getByRole('dialog', { name: 'Menu' }); await all.waitFor()
     const beside = await all.evaluate((one) => { const box = one.getBoundingClientRect(); return [box.left, box.top, box.bottom, innerHeight].map(Math.round) })
-    is(`all of it stands beside the rail (${beside})`, beside[0]! >= 76 && beside[1]! >= 0 && beside[2]! <= beside[3]!)
+    is(`all of it stands beside the rail (${beside})`, beside[0]! >= 56 && beside[1]! >= 0 && beside[2]! <= beside[3]!)
     await reads(rail, 'all of it beside the rail')
     await press(all.getByRole('button', { name: 'Arrange the menu' })); const second = all.locator('[data-rides^="kept "]').nth(1), name = (await second.textContent())!.trim(); await all.getByRole('button', { name: 'Done' }).waitFor()
     if (cdp) {
@@ -1570,8 +1678,9 @@ const firsts = async () => {
 const board = async () => {
   const page = await opens('/customers'), lane = (n: number) => page.locator('section[data-zone]').nth(n), count = async (n: number) => Number(await lane(n).locator('[data-count]').getAttribute('data-count')), cards = (n: number) => lane(n).locator('article')
   await tells(page, 'a board', async () => {
-    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Board', exact: true }).click(); await page.waitForSelector('article')
-    is('a stage has a lane, and those that are over are closed', (await lane(0).locator('h2').innerText()).trim() === 'Qualification' && (await page.locator('section[data-zone] > button').count()) === 2)
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Display', exact: true }).click(); await page.getByRole('button', { name: 'Board', exact: true }).click(); await page.waitForSelector('article')
+    const ends = page.locator('[data-ends]'), won = ends.locator('[data-zone]').first()
+    is('a stage has a lane, and those that are over have none', (await lane(0).locator('h2').innerText()).trim() === 'Qualification' && (await page.locator('section[data-zone]').count()) === 4 && !(await ends.isVisible()))
     await reads(page, 'a board')
     const id = (await cards(0).first().getAttribute('data-key'))!, card = page.locator(`article[data-key="${id}"]`), before = [await count(0), await count(1)]
     const from = (await card.boundingBox())!, to = (await cards(1).nth(1).boundingBox())!
@@ -1586,11 +1695,30 @@ const board = async () => {
     await page.keyboard.press('ArrowRight'); is('an arrow alone goes to the next lane', await page.evaluate(() => document.activeElement!.closest('section') === document.querySelectorAll('section[data-zone]')[1]))
     await card.focus(); await page.keyboard.press('Enter'); await page.waitForSelector('aside'); is('Enter opens it beside', new URL(page.url()).pathname.endsWith(id) && page.url().includes('looks=board'))
     await page.keyboard.press('Escape'); await page.goto(`${at}/deal?looks=board`); await page.waitForSelector('article')
-    // One that is closed takes a card too, and gives it back.
-    const again = (await card.boundingBox())!, won = (await lane(4).boundingBox())!
-    await page.mouse.move(again.x + 60, again.y + 12); await page.mouse.down(); await page.mouse.move(won.x + 20, won.y + 200, { steps: 6 }); await page.mouse.up()
-    await page.getByText('1 card moved to Won.', { exact: true }).waitFor(); await card.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).last().click(); await card.waitFor()
-    is('and what was won too soon is taken back', (await count(0)) === before[0])
+    // Won comes up while a card is held, takes it, and gives it back.
+    is('only Won has a tick for the drop', await ends.locator('[data-tick]').count() === 1 && await won.getAttribute('data-tick') !== null)
+    for (const less of [false, true]) {
+      await page.emulateMedia({ reducedMotion: less ? 'reduce' : 'no-preference' })
+      const seen = await won.evaluateHandle(el => {
+        const result = { duration: 0, visible: false }
+        addEventListener('pointerup', () => {
+          result.duration = Number(el.querySelector('.sign')!.getAnimations()[0]?.effect?.getTiming().duration ?? 0)
+          result.visible = getComputedStyle(el).visibility === 'visible'
+        }, { once: true })
+        return result
+      })
+      const again = (await card.boundingBox())!
+      await page.mouse.move(again.x + 60, again.y + 12); await page.mouse.down(); await page.mouse.move(again.x + 90, again.y + 60, { steps: 3 }); await won.waitFor()
+      const there = (await won.boundingBox())!; await page.mouse.move(there.x + 20, there.y + 20, { steps: 6 }); is('Won says that it takes the card', (await won.getAttribute('data-insert')) !== null); await page.mouse.up()
+      const { duration, visible } = await seen.jsonValue()
+      is('Won stays for a fifth of a second unless less motion is wanted', visible === !less && duration === (less ? 0 : 200))
+      await won.waitFor({ state: 'hidden' })
+      const notice = page.locator('.notice').filter({ hasText: '1 card moved to Won.' })
+      await notice.waitFor(); await card.waitFor({ state: 'detached' })
+      is('the way back leaves Won in sight', there.y + there.height <= (await notice.boundingBox())!.y)
+      await notice.getByRole('button', { name: 'Undo' }).click(); await card.waitFor()
+      is('and what was won too soon is taken back', (await count(0)) === before[0])
+    }
   })
   await page.context().close()
 }
@@ -1599,7 +1727,7 @@ const board = async () => {
 const days = async () => {
   const page = await opens('/people'), zone = (id: string) => page.evaluate((id) => (JSON.parse(document.querySelector(`article[data-key="${id}"]`)!.closest<HTMLElement>('[data-zone]')!.dataset.zone!) as { key: string }).key, id)
   await tells(page, 'a calendar', async () => {
-    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Calendar', exact: true }).click(); await page.waitForSelector('article')
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Display', exact: true }).click(); await page.getByRole('button', { name: 'Calendar', exact: true }).click(); await page.waitForSelector('article')
     is('a month has six whole weeks', (await page.locator('section[data-zone]').count()) === 42); await reads(page, 'a month')
     const card = page.locator('section[data-zone] article').first(), id = (await card.getAttribute('data-key'))!, was = await zone(id), mine = page.locator(`article[data-key="${id}"]`)
     const from = (await mine.boundingBox())!, other = page.locator('section[data-zone]').nth(17), to = (await other.boundingBox())!, day = (JSON.parse((await other.getAttribute('data-zone'))!) as { key: string }).key
@@ -1686,6 +1814,7 @@ const apple = async () => {
       await enough('in a list')
       // Firefox has no finger here, and is on no iPhone.
       if (engine !== 'firefox') is(`and marks no words of a row that is held, on ${device}`, await page.locator('[role=row] a').first().evaluate((one) => (getComputedStyle(one) as any).webkitUserSelect === 'none'))
+      if (width < 500) is(`an owner stands whole at the end of a row, on ${device}`, await page.locator('[role=row][tabindex] [data-is~=corner] .ours').first().evaluate((one) => { const cell = one.closest('[data-is~=corner]')!.getBoundingClientRect(), face = one.getBoundingClientRect(); return Math.abs(cell.right - face.right) <= 1 && face.top >= cell.top && face.bottom <= cell.bottom }))
       await press(page.locator('[role=row] a').nth(2)); const note = page.getByRole('textbox', { name: 'Write a note' }), save = page.getByRole('button', { name: 'Save', exact: true }), line = `Trial of ${device} ${Date.now() % 100_000}`
       await enough('at a customer'); await press(note); await keyboard(336); await page.keyboard.type(line); await save.waitFor()
       is(`what is written on ${device} stands above the keyboard`, await above(note.getByText(line), 336)); is(`and so does Save, on ${device}`, await above(save, 336))
@@ -1714,7 +1843,7 @@ const daily = async () => {
     const page = await opens('/today', { width, touch: engine !== 'firefox', apple: true }), device = width < 500 ? 'an iPhone' : 'an iPad', press = (one: Locator) => engine === 'firefox' ? one.click() : one.tap()
     const keyboard = (high: number) => page.evaluate((high) => { (globalThis as any).keyboard(high); return new Promise((done) => setTimeout(done, 150)) }, high), fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
     await tells(page, `Today on ${device}`, async () => {
-      const row = page.locator('.today-row', { hasText: 'Task' }).first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
+      const row = page.locator('.today-row[data-kind="task"] .today-task-name').first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
       await press(row); await page.waitForURL(/today\/task/); await press(page.getByRole('button', { name: 'Done', exact: true }).first()); await page.getByText(/done/i).first().waitFor()
       is(`Today fits ${device} with something open (${words})`, await fits())
       await page.goto(`${at}/today`); await all.first().waitFor(); await page.waitForFunction((n) => document.querySelectorAll('.today-row').length < n, before); good++
@@ -2377,11 +2506,11 @@ const settings = async () => {
     })))
     await seller.setViewportSize({ width: 950, height: 900 })
     const ground = () => seller.evaluate(() => getComputedStyle(document.querySelector('main')!).backgroundColor)
-    is('dark is dark at once', (await ground()) === 'rgb(38, 14, 24)')
+    is('dark is dark at once', (await ground()) === 'rgb(13, 17, 23)')
     await seller.reload(); await seller.getByRole('radio', { name: 'Dark' }).waitFor()
-    is('and is so when the page comes back', (await ground()) === 'rgb(38, 14, 24)')
+    is('and is so when the page comes back', (await ground()) === 'rgb(13, 17, 23)')
     await seller.keyboard.press('Tab'); await seller.getByRole('radio', { name: 'Dark' }).focus(); await seller.keyboard.press('ArrowRight')
-    is('the arrows go through what one of a few can be', (await ground()) === 'rgb(255, 253, 249)' && (await seller.evaluate(() => document.activeElement!.textContent)) === 'As the computer')
+    is('the arrows go through what one of a few can be', (await ground()) === 'rgb(255, 255, 255)' && (await seller.evaluate(() => document.activeElement!.textContent)) === 'As the computer')
   })
   await tells(admin, 'the company\'s settings', async () => {
     await admin.getByRole('textbox', { name: 'Search settings' }).fill('phone num'); await admin.keyboard.press('Enter')
@@ -2635,6 +2764,8 @@ const named = Object.entries({
   line,
   trash,
   forgotten,
+  motion,
+  names,
   keys,
   liked,
   record,

@@ -4,10 +4,10 @@ namespace web
 
 /// What is written and drawn: `Soft` and `Faint` say less, `ActInk` is what one can do, `Late` is late or wrong, and `Same` is as it is around it.
 @derive(Copy, Eq)
-pub enum Ink { Ink, Soft, Faint, ActInk, OnAct, Late, ThemInk, UsInk, MessageInk, MessageAct, OnTile, Same }
+pub enum Ink { Ink, Soft, Faint, ActInk, OnAct, Late, ThemInk, UsInk, MessageInk, MessageAct, Good, Same }
 /// What lies behind, from the furthest back, which is `Outside` the page, to the nearest, and what happens to a thing: pointed at, pressed, chosen. `Them` and `Us` are the two that meet, and `Act` is where they do.
 @derive(Copy, Eq)
-pub enum Back { None, Outside, Ground, Well, Sheet, Near, Point, Press, Chosen, Edge, EdgeSeen, Them, ThemGround, Us, UsGround, Act, ActPoint, ActPress, White, Message, Mark, Tile1, Tile2, Tile3, Tile4, Tile5 }
+pub enum Back { None, Outside, Ground, Well, Sheet, Near, Point, Press, Chosen, Edge, EdgeSeen, Them, ThemGround, Us, UsGround, Act, ActPoint, ActPress, White, Message, Mark }
 @derive(Copy, Eq)
 pub enum Line { None, Line, Edge, EdgeSeen, ActInk, Late, Us }
 /// 2, 4, 6, 8, 12, 20 and 32 pixels: from hair's breadth to a pause. `Line` is where the words of a list begin, so that what stands over one begins there too.
@@ -193,7 +193,7 @@ priv fn nested(mut out: str, whose: str, rule: Rule) {
         .Print(rules) => { out.push("@media print{"); written(mut out, whose, rules); out.push("}\n") },
         .Touch(rules) => when(mut out, "any-pointer:coarse", whose, rules),
         // What is written in there needs its room, and lies over what is beside it. (No `:has(input)`: a browser would ask that of each cell at every change.)
-        .Cell => out.push("$whose[data-is~=writes]{overflow:visible;z-index:1}\n"),
+        .Cell => out.push("$whose[data-is~=writes]{overflow:visible;z-index:1}$whose:is([data-is~=end],[data-is~=corner],[data-is~=foot])>*{margin-inline-start:auto}\n"),
         .Catch => out.push(":where($whose){position:relative}@media(any-pointer:coarse){$whose::after{content:\"\";position:absolute;inset:min(0px,calc((100% - var(--catch))/2)) calc(var(--space-1)*-1)}}\n"),
         .WhenNear => out.push("$whose{opacity:0}@media(hover:none) and (any-pointer:coarse){$whose{visibility:hidden}}:is(:hover,:focus-within)>$whose,$whose:is(:focus-within,[data-is~=open],[data-as~=hover] *,[data-as~=focus] *){opacity:1}\n"),
         .Gives => out.push("@media(prefers-reduced-motion:no-preference){$whose{transition:scale .09s ease-out,background-color .09s ease-out}$whose:active{scale:.97}}\n"),
@@ -293,7 +293,7 @@ priv fn said(rule: Rule) -> str {
         .Gone => "display:none;",
         .Seen => "display:revert;",
         .OnlySaid => "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;",
-        .Meets => "--body:var(--us);--lap:light-dark(var(--act),var(--them));",
+        .Meets => "--body:var(--ink);--lap:var(--faint);",
         _ => "",
     }
 }
@@ -310,14 +310,13 @@ priv fn Round.css(r: Round) -> str { match r { .None => "0", .Small => "var(--co
 priv fn Side.css(s: Side) -> str { match s { .Top => "-top", .Right => "-right", .Bottom => "-bottom", .Left => "-left", .All => "" } }
 priv fn Along.css(a: Along) -> str { match a { .Start => "flex-start", .Middle => "center", .End => "flex-end", .Between => "space-between", .Stretch => "stretch", .Baseline => "baseline" } }
 priv fn Ink.css(i: Ink) -> str {
-    match i { .Ink => "var(--ink)", .Soft => "var(--soft)", .Faint => "var(--faint)", .ActInk => "var(--act-ink)", .OnAct => "var(--on-act)", .Late => "var(--late)", .ThemInk => "var(--them-ink)", .UsInk => "var(--us-ink)", .MessageInk => "var(--message-ink)", .MessageAct => "var(--message-act)", .OnTile => "var(--on-tile)", .Same => "inherit" }
+    match i { .Ink => "var(--ink)", .Soft => "var(--soft)", .Faint => "var(--faint)", .ActInk => "var(--act-ink)", .OnAct => "var(--on-act)", .Late => "var(--late)", .Good => "var(--good)", .ThemInk => "var(--them-ink)", .UsInk => "var(--us-ink)", .MessageInk => "var(--message-ink)", .MessageAct => "var(--message-act)", .Same => "inherit" }
 }
 priv fn Line.css(l: Line) -> str { match l { .None => "transparent", .Line => "var(--line)", .Edge => "var(--edge)", .EdgeSeen => "var(--edge-seen)", .ActInk => "var(--act-ink)", .Late => "var(--late)", .Us => "var(--us)" } }
 priv fn Back.css(b: Back) -> str {
     match b {
         .None => "none", .Outside => "var(--outside)", .Ground => "var(--ground)", .Well => "var(--well)", .Sheet => "var(--sheet)", .Near => "var(--near)", .Point => "var(--point)", .Press => "var(--press)", .Chosen => "var(--chosen)", .Edge => "var(--edge)", .EdgeSeen => "var(--edge-seen)", .Them => "var(--them)",
         .ThemGround => "var(--them-ground)", .Us => "var(--us)", .UsGround => "var(--us-ground)", .Act => "var(--act)", .ActPoint => "var(--act-point)", .ActPress => "var(--act-press)", .White => "var(--on-act)", .Message => "var(--message)", .Mark => "var(--mark-ground)",
-        .Tile1 => "var(--tile-1)", .Tile2 => "var(--tile-2)", .Tile3 => "var(--tile-3)", .Tile4 => "var(--tile-4)", .Tile5 => "var(--tile-5)",
     }
 }
 
@@ -327,11 +326,11 @@ pub const GROUND: str = """
     --space-1:calc(2px*var(--scale));--space-2:calc(4px*var(--scale));--space-3:calc(6px*var(--scale));--space-4:calc(8px*var(--scale));--space-5:calc(12px*var(--scale));--space-6:calc(20px*var(--scale));--space-7:calc(32px*var(--scale));
     --tab:calc(26px*var(--scale));--button:calc(28px*var(--scale));--field:calc(32px*var(--scale));--row:round(36px*var(--scale),1px);--catch:calc(40px*var(--scale));--bar:calc(52px*var(--scale));--place:calc(46px*var(--scale));--bars:calc(16px*var(--scale));--chart:calc(64px*var(--scale));--day-sheet:calc(112px*var(--scale));--dot:calc(6px*var(--scale));--sign:calc(16px*var(--scale));--sign-place:calc(20px*var(--scale));--who:calc(24px*var(--scale));--who-large:calc(36px*var(--scale));--logo-large:calc(44px*var(--scale));--month-side:calc(32px*var(--scale));
     --rail:calc(56px*var(--scale));--side:calc(224px*var(--scale));--settings:calc(184px*var(--scale));--waits:calc(344px*var(--scale));--panel:calc(424px*var(--scale));--half:calc(24px*var(--scale));--beside:calc(296px*var(--scale));--menu:calc(232px*var(--scale));--dialog:calc(640px*var(--scale));--reading:calc(720px*var(--scale));--name:calc(150px*var(--scale));--column:calc(112px*var(--scale));--corner-small:calc(4px*var(--scale));--corner:calc(8px*var(--scale));--corner-large:calc(14px*var(--scale));--tail:calc(2px*var(--scale));
-    --outside:light-dark(#f6f8fa,#02050a);--ground:light-dark(#f6f8fa,#02050a);--well:light-dark(#f6f8fa,#141a22);--sheet:light-dark(#ffffff,#0d1117);--near:light-dark(#ffffff,#1b222b);--point:light-dark(#eef1f4,#262d36);--press:light-dark(#d5dbe1,#323a44);--chosen:light-dark(#efe9ff,#35207a);--line:light-dark(#d5dbe1,#323a44);--edge:light-dark(#bcc4cd,#414a55);--edge-seen:#7d8793;--ink:light-dark(#0d1117,#f0f6fc);--soft:light-dark(#48515c,#b8c1cb);--faint:light-dark(#535c67,#a1abb6);--them:light-dark(#337cec,#589bfd);--them-ground:light-dark(#cde4ff,#0b41a3);--them-ink:light-dark(#0b2c73,#ffffff);--us:light-dark(#7a4ff0,#8f6bfa);--us-ground:light-dark(#ddd1ff,#4b27a6);--us-ink:light-dark(#35207a,#ffffff);--act:#7a4ff0;--act-point:light-dark(#6236d1,#8155f2);--act-press:light-dark(#4b27a6,#6236d1);--act-ink:light-dark(#6236d1,#c8b5ff);--on-act:#ffffff;--late:light-dark(#b3141f,#ff8f88);--message:light-dark(#0d1117,#f0f6fc);--message-ink:light-dark(#f0f6fc,#0d1117);--message-act:light-dark(#c8b5ff,#6236d1);--mark-ground:light-dark(#fee171,#895900);--on-tile:#ffffff;--focus:light-dark(#7a4ff0,#ab8fff);--tile-1:#145cd0;--tile-2:#007471;--tile-3:#a24400;--tile-4:#ab2a62;--tile-5:#00793b;--chart-1:light-dark(#337cec,#589bfd);--chart-2:light-dark(#895900,#a97500);--chart-3:light-dark(#00948e,#00b3a9);--chart-4:light-dark(#ca5b00,#f0720a);--chart-5:light-dark(#ab2a62,#d24081);--chart-6:light-dark(#8365e4,#9f86f5);--chart-7:light-dark(#009a49,#33b75f);
+    --outside:light-dark(#f6f8fa,#010409);--ground:light-dark(#f6f8fa,#010409);--well:light-dark(#f6f8fa,#151b23);--sheet:light-dark(#ffffff,#0d1117);--near:light-dark(#ffffff,#151b23);--point:light-dark(#eef1f4,#212830);--press:light-dark(#dfe4ea,#2f3742);--chosen:light-dark(#e4e9ee,#2a323c);--line:light-dark(#d1d9e0,#2b323b);--edge:light-dark(#bcc4cd,#3d444d);--edge-seen:#7d8793;--ink:light-dark(#0d1117,#f0f6fc);--soft:light-dark(#48515c,#b8c1cb);--faint:light-dark(#535c67,#a1abb6);--them:light-dark(#0969da,#4493f8);--them-ground:light-dark(#dfe4ea,#323a45);--them-ink:light-dark(#0d1117,#f0f6fc);--us:light-dark(#59636e,#9198a1);--us-ground:light-dark(#dfe4ea,#323a45);--us-ink:light-dark(#0d1117,#f0f6fc);--act:light-dark(#0969da,#1f6feb);--act-point:light-dark(#0860c4,#1a63d6);--act-press:light-dark(#0757b0,#1558c0);--act-ink:light-dark(#0860c4,#58a6ff);--on-act:#ffffff;--good:light-dark(#116b2c,#3fb950);--late:light-dark(#b3141f,#ff7b72);--message:light-dark(#0d1117,#f0f6fc);--message-ink:light-dark(#f0f6fc,#0d1117);--message-act:light-dark(#79c0ff,#0860c4);--mark-ground:light-dark(#fee171,#895900);--focus:light-dark(#0969da,#58a6ff);--chart-1:light-dark(#337cec,#589bfd);--chart-2:light-dark(#895900,#a97500);--chart-3:light-dark(#00948e,#00b3a9);--chart-4:light-dark(#ca5b00,#f0720a);--chart-5:light-dark(#ab2a62,#d24081);--chart-6:light-dark(#8365e4,#9f86f5);--chart-7:light-dark(#009a49,#33b75f);
     --lift:inset 0 1px light-dark(#ffffff,#ffffff0f),0 1px 1px light-dark(#0d11170f,#00000066);--shine:inset 0 1px #ffffff33,inset 0 0 0 1px #00000026;--float:0 0 0 1px var(--edge),0 16px 40px -12px light-dark(#0d11174d,#000000cc);--corner-tile:28%}
     @supports(corner-shape:squircle){:root{--corner-small:calc(7px*var(--scale));--corner:calc(13px*var(--scale));--corner-large:calc(22px*var(--scale));--corner-tile:44%}}
     :root[data-size=smaller]{--scale:.9}:root[data-size=large]{--scale:1.12}:root[data-size=larger]{--scale:1.25}
-    @media(any-pointer:coarse){:root{--row:round(40px*var(--scale),1px)}}@media(max-width:599px){:root{--row:round(60px*var(--scale),1px)}}
+    @media(any-pointer:coarse),(max-width:599px){:root{--row:round(40px*var(--scale),1px)}}
     :root[data-theme=light],[data-theme=light]{--scheme:light;color-scheme:light}:root[data-theme=dark],[data-theme=dark]{--scheme:dark;color-scheme:dark}
     :root{--hue-gray:light-dark(#48515c,#d5dbe1);--hue-brown:light-dark(#3d3730,#e9e6e2);--hue-red:light-dark(#89181a,#ffd6d4);--hue-orange:light-dark(#7b3000,#ffd9be);--hue-yellow:light-dark(#694000,#fee171);--hue-green:light-dark(#005a2c,#c0f0ca);--hue-blue:light-dark(#0b41a3,#cde4ff);--hue-purple:light-dark(#4b27a6,#ddd1ff);--hue-pink:light-dark(#821c46,#ffd4e4);
     --wash-gray:light-dark(#eef1f4,#323a44);--wash-brown:light-dark(#e9e6e2,#3d3730);--wash-red:light-dark(#ffe9e8,#610d0e);--wash-orange:light-dark(#ffebdb,#581e00);--wash-yellow:light-dark(#fef0af,#4c2900);--wash-green:light-dark(#dcf7e1,#003e1d);--wash-blue:light-dark(#e3f1ff,#0b2c73);--wash-purple:light-dark(#efe9ff,#35207a);--wash-pink:light-dark(#ffe8f0,#5c102e)}
@@ -345,15 +344,26 @@ pub const GROUND: str = """
     button,input,textarea{border:0;margin:0;padding:0;background:none;text-align:start;border-radius:0}textarea{display:block;width:100%;resize:none;field-sizing:content}input{min-width:0}
     :focus-visible,[data-as~=focus] :is(a[href],button,input,textarea,[tabindex="0"]){outline:2px solid var(--focus);outline-offset:2px;z-index:1}[role=grid]:focus,:is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus{outline:0}
     ::placeholder{color:var(--faint);opacity:1}mark{background:var(--mark-ground);color:inherit;border-radius:var(--corner-small)}
+    [role=tooltip][popover]{border:4px solid transparent;background-clip:padding-box}
+    [role=tooltip] kbd{opacity:.7;white-space:nowrap}
     dialog,[popover]{visibility:visible;white-space:normal;border:0;margin:0;padding:0;color:inherit;background:none;overflow:visible;inset:auto}
     [data-middle]{left:50%;top:min(108px,12dvh);translate:-50%}[data-middle]::backdrop{background:light-dark(#0d11174d,#000000b3)}@media(max-width:599px){[data-middle]{top:0}}
     [data-sheet]{inset:auto var(--space-4) calc(100dvh - var(--high) + var(--space-4) + env(safe-area-inset-bottom));width:auto;overflow:auto}[popover][data-sheet]{max-height:calc(var(--high)*.8)}[data-sheet]>[class]{width:100%}[data-sheet]::backdrop{background:light-dark(#0d11174d,#000000b3)}
-    ::selection{background:light-dark(#c8b5ff,#4b27a6);color:light-dark(#0d1117,#fff)}:root{caret-color:var(--act-ink);accent-color:var(--act);scrollbar-color:var(--edge) transparent;scrollbar-width:thin}
+    ::selection{background:light-dark(#b6e3ff,#1f4f8f);color:light-dark(#0d1117,#fff)}:root{caret-color:var(--act-ink);accent-color:var(--act);scrollbar-color:var(--edge) transparent;scrollbar-width:thin}
     svg,img{display:block;flex:none}iframe{border:0}
     [data-origin]{opacity:.35}[data-insert]{outline:2px solid var(--act-ink);outline-offset:-2px}
     [data-insert=top]{outline:0;box-shadow:0 -3px var(--act-ink)!important}[data-insert=bottom]{outline:0;box-shadow:0 3px var(--act-ink)!important}
     [data-insert=left]{outline:0;box-shadow:-3px 0 var(--act-ink)!important}[data-insert=right]{outline:0;box-shadow:3px 0 var(--act-ink)!important}
+    [data-ends]>[data-taken]{visibility:visible;pointer-events:none;background:var(--near)}[data-tick]>.sign{transform-origin:left center}
+    [data-ends]{position:fixed;left:50%;bottom:var(--chart);translate:-50%;visibility:hidden}:has(article[data-origin])~[data-ends]{visibility:visible}@media(max-width:599px){[data-ends]{bottom:calc(2 * var(--chart))}}
     [data-lifted]{z-index:3;opacity:.92}.said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
     @media print{:root,:root[data-theme]{color-scheme:light;background:white}dialog,[popover],[data-screen]{display:none!important}}
-    @media(prefers-reduced-motion:no-preference){[data-parting] [data-rides]:not([data-lifted]){transition:translate .12s ease-out}.wait{animation:turns .8s linear infinite}@keyframes turns{to{rotate:1turn}}}
+    @media(prefers-reduced-motion:no-preference){
+        [popover=auto]:popover-open{animation:opens .12s ease-out}
+        [data-beside]{transform-origin:left center}[data-sheet]{transform-origin:center bottom}[data-middle]{transform-origin:center top}
+        @keyframes opens{from{scale:.97;opacity:.25}}
+        :is(.picked-mark,.item-mark,.text-box)>.sign{scale:1;transform-origin:left center;animation:tick .12s ease-out}
+        @keyframes tick{from{scale:0 1;opacity:.25}}
+        [data-parting] [data-rides]:not([data-lifted]){transition:translate .12s ease-out}.wait{animation:turns .8s linear infinite}@keyframes turns{to{rotate:1turn}}
+    }
     """

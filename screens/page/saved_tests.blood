@@ -90,9 +90,11 @@ test "a stretch of days in which one end is picked anew has two days, and stands
 
 test "changing between Table and List leaves the rows in order" {
     let p = a_list("/deal?view=all&sort=-amount")
+    p.press("Display")
     p.press("List")
     p.settles()
     assert p.address() == "/deal?view=all&sort=-amount&looks=list" && in_order(p, ["Switches", "Network", "Cameras"])
+    p.press("Display")
     p.press("Table")
     p.settles()
     assert p.address() == "/deal?view=all&sort=-amount" && in_order(p, ["Switches", "Network", "Cameras"])
@@ -106,6 +108,7 @@ test "List names the sum beside its group and counts each heading once" {
 
 test "List shows one line, keeps the full columns, and can itself be kept" {
     let p = with_saved("/deal?view=$MY_LIST")
+    p.press("Display")
     p.press("List")
     p.settles()
     assert p.address() == "/deal?view=$MY_LIST&looks=list" && p.shows("Switches")
@@ -114,6 +117,7 @@ test "List shows one line, keeps the full columns, and can itself be kept" {
     assert last_sent(p).contains("\"set\":{\"looks\":\"list\"}") && p.address() == "/deal?view=$MY_LIST"
     p.settles()
     assert !p.has_attr("role", "columnheader") && p.shows("Switches")
+    p.press("Display")
     p.press("Table")
     p.settles()
     assert p.address() == "/deal?view=$MY_LIST&looks=table"
@@ -133,6 +137,7 @@ test "a calendar of today's screens stays one when its filter is saved here" {
     assert sent.contains("\"set\":{\"ask\"") && !sent.contains("\"looks\":") && !sent.contains("\"groups\":")
     p.settles()
     // And a table that is made a board is one, by what it is by.
+    p.press("Display")
     p.press("Board")
     p.press("Save")
     assert last_sent(p).contains("\"set\":{\"looks\":\"board\",\"groups\":{\"by\":\"stage\"}}")
@@ -256,6 +261,12 @@ test "a phone shows view buttons beside Search and keeps the list from Display" 
     assert one.shows("Columns") && one.shows("Group by") && !one.shows("Board")
     one.press("Save")
     assert last_sent(one).contains("\"order\":[\"name\"]")
+}
+
+test "a list beside something open still has its filter" {
+    let p = with_saved("/deal?view=$MY_LIST&open=$A")
+    p.happens(web.Happened { what: "wide", text: "768" })
+    assert p.has_attr("aria-label", "Filter by") && p.has_attr("aria-label", "Display")
 }
 
 test "one's own come first and say so, and in a list that everybody sees they are each one's own" {

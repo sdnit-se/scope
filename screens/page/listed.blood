@@ -7,7 +7,7 @@ pub enum ListSaid {
     EnlistAll { list: str, name: str },
     Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 }, Tie { index: u64 },
     Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str, decimal_comma: bool },
-    Pick { id: str }, Reach { id: str }, PickAll, LetGo, Copy { id: str, columns: Vec<str> }, Put { field: str, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
+    Pick { id: str }, Reach { id: str }, PickAll, LetGo, Copy { id: str, columns: Vec<str> }, Put { field: str, was: Vec<web.Pair>, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
     One { said: OpenSaid },
 }
 fn import_to(lay: Lay, at: ListAt) -> web.Act {
@@ -117,16 +117,20 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             let ids = [s.row(i).id.clone() for i in 0..s.order.len()]
             if !ids.is_empty() { part.enlists(mut d, list, name, scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }, ids.len()) }
         },
-        .Put { field, value, shown } => {
+        .Put { field, was, value, shown } => {
             if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
-            let writes: Vec<web.Write> = []
-            let sums = d.kind(lay.kind) is .Some(k) && named_in(k.fields, field) is .Some(f) && f.holds is .Money
-            for one in s.picked { if (try scope.Id.parse(one)).ok() is .Some(id) {
-                let own = if sums && s.rows.at(one) is .Some(r) { r.field(field) } else { "null" }
-                writes.push(web.set(lay.kind, id, [if sums { web.put_shown(field, part.for_one(value, own), part.for_one(shown, own)) } else { web.put_shown(field, value, shown) }]))
-            } }
-            let n = writes.len()
-            d.change(writes, t"$n [record|records] changed.")
+            let .Some(k) = d.kind(lay.kind) else { return }
+            let sums = named_in(k.fields, field) is .Some(f) && f.holds is .Money
+            let (writes, names): (Vec<web.Write>, Vec<web.Pair>) = ([], [])
+            for one in was {
+                let id = scope.Id.parse(one.name) ?? return
+                let .Some(r) = s.rows.at(one.name) else { return }
+                let name = std.json.decode<str>(r.field(k.label)) ?? one.name.clone()
+                let put = if sums { web.put_shown(field, part.for_one(value, one.value), part.for_one(shown, one.value)) } else { web.put_shown(field, value, shown) }
+                writes.push(web.set(lay.kind, id, [put.from(std.json.decode<std.json.Value>(one.value) ?? .Null)]))
+                names.push(web.Pair { name: one.name.clone(), value: name })
+            }
+            d.changes_together(writes, names)
         },
         .Land { id, drop } => s.lands(at, lay, id, drop, mut d),
         .OnDay { id, day } => s.lands(at, lay, id, std.json.encode(web.Dropped { zone: std.json.encode(day), before: "" }), mut d),
@@ -186,7 +190,6 @@ fn column(f: scope.Field, leads: bool) -> part.Column {
     } }
     part.Column { key: f.name.clone(), words: web.Words { key: f.words.clone() }, px, leads, grows: leads, gains: !leads && f.holds is .Link && f.links is .Some(to) && to != "member", end: f.holds is .Number | .Money, sorts: !(f.holds is .Prose | .Data | .Links | .Any), spot: if leads { .Name } else { .Nowhere } }
 }
-/// What shows as columns, and where the first few of them stand on a phone: what says most below the name, a day in the corner, and whose it is or how much at the foot.
 fn columns_drawn(names: Vec<str>, lay: Lay, k: scope.Kind) -> Vec<part.Column> {
     let (out, spots): (Vec<part.Column>, Vec<part.Spot>) = ([], [])
     // One of them takes what the others leave: the name, unless the page has one that says more.
@@ -254,7 +257,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             } } } }
             if v.narrow { v.el("div", SEARCH_ROW, []) { v =>
                 part.field(mut v, t"Search", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words")
-                if !lay.own { view_buttons(mut v, looks_offered(at, tab, lay, k)) }
+                if !lay.own { view_buttons(mut v, looks_offered(at, tab, lay, k), false) }
             } }
             tests_shown(mut v, s, at, tab, k, lay)
             if lay.kind == "file" { v.gallery = [s.rows.key(i) for i in s.order] }
@@ -270,10 +273,20 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             }
             let compact = as_list(at, tab)
             if compact && !columns.any({ one => one.leads || one.spot == .Name }) && named_in(k.fields, k.label) is .Some(f) { columns.push(column(f, true)) }
+            let sort = if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }
+            if v.narrow && k.name == "deal" && at.trashed.is_empty() {
+                let show = if ordered_by(at.sort) == "closes" { "closes" } else { "amount" }
+                if columns.any({ one => one.key == show }) {
+                    for i in 0..columns.len() {
+                        if columns[i].key == show { columns[i].spot = .Corner }
+                        else if columns[i].spot == .Corner { columns[i].spot = .Nowhere }
+                    }
+                }
+            }
             let list = part.Table {
                 compact,
-                name: "${lay.kind}-${tab.key}", marked: lay.kind is "company" | "person" | "member" | "assignment" | "application", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing, start,
-                chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
+                name: "${lay.kind}-${tab.key}", marked: lay.kind is "company" | "person" | "member" | "assignment" | "application", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing, start, icon: part.sign_in(v, k.name),
+                chosen: s.place_of(at.open), sort, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
                 presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(mut v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
             }
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
