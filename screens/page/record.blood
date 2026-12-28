@@ -413,24 +413,25 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
             let to = web.Link { id, name: .Some(name.clone()) }
             if may { part.picture(mut v, id, mark.is_some()) { v => part.face(mut v, k.name, to, mark) } } else { part.face(mut v, k.name, to, mark) }
         }
-        v.el("div", NAMES, [.IsIf("beside", !w.alone)]) { v =>
-            v.el("h1", CALLED, [.Name("record"), .Attr("tabindex", "-1"), .IsIf("beside", !w.alone)]) { v =>
+        v.el("div", NAMES, []) { v =>
+            v.el("h1", CALLED, [.Name("record"), .Attr("tabindex", "-1")]) { v =>
                 // An application is called by who has applied, whatever the website wrote there.
                 // One that somebody has made by hand without a person has a name that is written there.
                 if k.name == "application" && (r.field("person") != "null" || part.unknown(text_in(r, "name")).is_some()) { v.el("div", APPLIED, [.IsIf("less", !w.alone)]) { v => v.text(name) } } else if r.raw != "{}" { part.title(mut v, k.name, k.label, r, !w.alone) }
             }
         }
         v.el("div", HEAD_DOES, []) { v =>
-            if owner_of(k) is .Some(f) && is_theirs(v, r, f) { v.el("div", web.PLAIN, [.Key("owner")]) { v => part.value(mut v, k.name, f, r, short: true) } }
+            // Beside a list the name has the room, and what does not fit is behind the dots or among the details.
+            if has_two(v, w) && owner_of(k) is .Some(f) && is_theirs(v, r, f) { v.el("div", web.PLAIN, [.Key("owner")]) { v => part.value(mut v, k.name, f, r, short: true) } }
             if w.alone && w.count > 1 && !v.narrow {
                 v.el("span", PLACED, []) { v => v.say(t"${w.place + 1} of ${w.count}") }
                 part.button(mut v, t"Previous", goes_to(w.before), kind: .Bare, sign: .Up, alone: true, off: w.before.is_empty())
                 part.button(mut v, t"Next", goes_to(w.after), kind: .Bare, sign: .Down, alone: true, off: w.after.is_empty())
             }
-            part.actions(mut v, "head", w.calls, true)
+            if has_two(v, w) { part.actions(mut v, "head", w.calls, true) }
             // All else is behind the dots. By itself the page has room for two of them.
             let (wide, more): (bool, Vec<part.Item>) = (has_two(v, w), [])
-            if wide { star(mut v, w, k, r, name, does) }
+            if wide { star(mut v, w, k, r, name, does) } else { more.append_cloned(w.calls) }
             if !(takes_files(v, k, trashed) is .None) && !(k.name is "note" | "task" | "message" | "reply") { more.push(part.Item { words: t"Add a file", act: web.nothing(), sign: .Attach, chooses: true }) }
             if !v.narrow && !wide { more.push(part.Item { words: if w.alone { t"Beside the list" } else { t"By itself" }, act: goes_to(w.turns), sign: .Beside }) }
             for it in behind(does) { if !(wide && it.key == "F") { more.push(it.clone()) } }

@@ -121,15 +121,16 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
                 i += 1
                 continue
             }
-            // The latest month stands by itself, and those before it behind one line.
-            let months = [shown[n].clone() for n in i..to if shown[n].part == "invoiced"]
-            if !months.is_empty() && !had_month { told(mut v, s, w, k, months[0], unanswered); months = [months[n].clone() for n in 1..months.len()]; had_month = true }
-            for part_ in ["changes", "began"] {
+            // The latest month stands by itself, and those before it behind one line. All that is of one sort is one line, by the latest of it.
+            let groups: Vec<Vec<ToldLine>> = []
+            for part_ in ["changes", "began", "invoiced"] {
                 let its = [shown[n].clone() for n in i..to if shown[n].part == part_]
-                if its.len() > 1 { folded(mut v, s, w, k, its) } else if its.len() == 1 { told(mut v, s, w, k, its[0], unanswered) }
+                if part_ == "invoiced" && !its.is_empty() && !had_month { groups.push([its[0].clone()]); its = [its[n].clone() for n in 1..its.len()]; had_month = true }
+                if !its.is_empty() { groups.push(its) }
             }
-            if months.len() > 1 { folded(mut v, s, w, k, months) } else if months.len() == 1 { told(mut v, s, w, k, months[0], unanswered) }
-            for n in i..to { if !(shown[n].part is "changes" | "began" | "invoiced") { told(mut v, s, w, k, shown[n], unanswered) } }
+            for n in i..to { if !(shown[n].part is "changes" | "began" | "invoiced") { groups.push([shown[n].clone()]) } }
+            groups.sort_by { a, b => b[0].at.cmp(a[0].at) }
+            for its in groups { if its.len() > 1 { folded(mut v, s, w, k, its) } else { told(mut v, s, w, k, its[0], unanswered) } }
             i = to
         }
     }
@@ -218,7 +219,8 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
     v.el("article", TOLD, [.Name("note ${n.id}"), .Attr("tabindex", "-1"), .Key(if line.entry is .Some(_) { key_of_told(line) } else { "${n.id} new" })]) { v =>
         let open = v.own("open", open_first)
         let read = if open.now { n.read(true) } else { s.text_of(n) }
-        let called = if read.title.is_empty() { v.tongue.says(if mail { t"Email" } else { match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" } }) } else { read.title.clone() }
+        let (first, below) = if read.title.is_empty() { part.first_row(read.lines) } else { (read.title.clone(), read.lines.clone()) }
+        let called = if first.is_empty() { v.tongue.says(if mail { t"Email" } else { match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" } }) } else { first }
         let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
         let stuck = went is "unsure" | "not_sent"
         let what = "note ${n.id}"
@@ -229,10 +231,10 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
             if open.now { () } else if mail { if n.direction == .Some("received") { part.contact(mut v, sent_by(s, n, read), named: false) } }
             else if n.made_by is .Some(it) && v.me.member != .Some(it.id) { part.colleague(mut v, it, named: false) }
             if went is "sending" | "unsure" | "not_sent" { v.el("span", UNSENT_, [.IsIf("stuck", stuck)]) { v => v.say(match went { "sending" => t"Sending", "unsure" => t"May not have been sent", _ => t"Not sent" }) } }
-            else { when_told(mut v, line.at) }
+            else if !open.now { when_told(mut v, line.at) }
         }) { v => does_told(mut v, w, n, mail, called) }
         if open.now { v.el("div", TOLD_TEXT, []) { v =>
-            part.written_text(mut v, read.lines)
+            part.written_text(mut v, below)
             if !read.files.is_empty() { v.el("p", part.QUIET, []) { v => if read.box.contains("@") { v.say(t"${read.files}, still in ${read.box}") } else { v.say(t"${read.files}, not kept") } } }
             cards(mut v, [s.enclosed.row(i).to_owned() for i in 0..s.enclosed.len() if s.enclosed.row(i).on is .Some(on) && on.id == n.id && !web.or_empty(n.body).contains("/file/${s.enclosed.row(i).id}")])
             // Who it was, and what one can do with it. What it was and when stand on the row, and are put right where it is open by itself.
@@ -241,6 +243,7 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
                     if n.made_by is .Some(it) && v.me.member != .Some(it.id) { part.colleague(mut v, it) }
                     met(mut v, s, w, n, sort)
                 }
+                if web.moment(line.at) is .Some(when) { v.el("time", TOLD_WHEN, []) { v => v.say(t"$when") } }
                 v.leaf("span", part.GAP, [])
                 does_told(mut v, w, n, mail, called)
             }
@@ -255,7 +258,7 @@ fn does_told(mut v: web.View, w: Way, n: Note, mail: bool, called: str) {
     if part.may(v, "note trash") { items.push(part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }) }
     part.menu(mut v, "note ${n.id}", t"More for $called", items)
 }
-const MET: web.Look = web.look("met", [.Hand, .Catch, .OneLine, .Shrink, .Round(.Small), .Pad(.S1, .S2), .Beyond(.S2), .Type(.Small), .Ink(.Soft), .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])])
+const MET: web.Look = web.look("met", [.Row(.S2), .Hand, .Catch, .Shrink, .Round(.Small), .Pad(.S1, .S2), .Beyond(.S2), .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])])
 @derive(std.Json)
 struct Joins { rows: Vec<Joined> = [] }
 @derive(std.Json)
@@ -273,7 +276,7 @@ fn met(mut v: web.View, s: Open, w: Way, n: Note, sort: str) {
     all.sort_by { a, b => web.or_empty(a.name).cmp(web.or_empty(b.name)) }
     // Whoever was in it, and has left, stands there too.
     for one in with { if !all.any({ it => it.id == one.id }) { all.push(one.clone()) } }
-    if !may || all.is_empty() { v.el("span", part.QUIET, []) { v => v.say(says) }; return }
+    if !may || all.is_empty() { if !with.is_empty() { v.el("span", MAIL_WITH, [.Attr("title", v.tongue.says(says))]) { v => part.contact(mut v, web.or_empty(with[0].name)) } }; return }
     v.el("div", part.AROUND, [.Key("met")]) { v =>
         let (what, words) = ("met ${n.id}", t"With whom")
         let open = v.open == "$what does ${words.key}"
@@ -287,7 +290,9 @@ fn met(mut v: web.View, s: Open, w: Way, n: Note, sort: str) {
             lines.push(part.Item { words: t"${web.or_empty(one.name)}", act: if joins.is_empty() { web.nothing() } else { said_here(.Met { note: n.id, person: one.id, off }) }, to: .Some(one.clone()), on, marks: .Any })
         }
         let item = part.Item { words, act: web.nothing(), sign: .People, body: .Lines, lines }
-        v.el("button", MET, [.Attr("type", "button"), .Aria("haspopup", "true"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { item.does(what) })]) { v => v.say(says) }
+        v.el("button", MET, [.Attr("type", "button"), .Label(says.clone()), .Attr("title", v.tongue.says(says)), .Aria("haspopup", "true"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { item.does(what) })]) { v =>
+            if with.is_empty() { part.sign(mut v, .People) } else { part.contact(mut v, web.or_empty(with[0].name)); if with.len() > 1 { v.el("span", TOLD_WHEN, []) { v => v.text("+${with.len() - 1}") } } }
+        }
         part.bodied(mut v, what, item)
     }
 }
