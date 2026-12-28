@@ -5,7 +5,7 @@ fn lists_trial(address: str, view: str = "null", follows: str = "", waits: bool 
     let list = std.text.join([field("name", "Name", "text"), field("description", "Description", "text"), field("view", "Follows a view of people", "link", ",\"links\":\"view\"")], ",")
     let kinds = "[${std.text.join(["{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[$list]}", "{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}", "{\"name\":\"draft\",\"words\":\"Mails\",\"label\":\"name\",$may,\"fields\":[]}", "{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}"], ",")}]"
     let people = "{\"name\":\"Customers\",\"people\":[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\"},{\"id\":\"$B\",\"name\":\"Olle Myr\",\"newsletter\":\"no_consent\"},{\"newsletter\":\"closed\",\"business\":\"closed\"}],\"rests\":[\"listed\"]}"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Lists, ListsAt, ListsSaid>("lists"), web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Lists, ListsAt, ListsSaid>("lists"), web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")])
     let lists = "[{\"id\":\"$K\",\"name\":\"Customers\",\"description\":\"All of them\",\"view\":$view,\"people\":{\"count\":3,\"first\":[]},\"changed_at\":\"2026-12-20T09:00:00Z\"}]"
     web.trial(site, address, [("list", lists), ("listed", "[{\"id\":\"$C\",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"}}]"), ("view", "[{\"id\":\"$C\",\"name\":\"Umeå\",\"owner\":null}]"), ("person", "[{\"id\":\"$B\",\"name\":\"Olle Myr\"}]")], kinds: kinds, says: [("audience", people), ("list.follows", "{\"lists\":[$follows],\"rests\":[\"list\"]}")], waits: waits)
 }
@@ -63,7 +63,7 @@ test "a copy has the same people in one call, and one can write to a list with o
 test "everybody that a list of people shows is put on a mailing list, and nobody that it does not show" {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
     let p = web.trial(site, "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\"},{\"id\":\"$B\",\"name\":\"Olle Myr\"},{\"id\":\"$C\",\"name\":\"Nora Ek\"}]"), ("list", "[{\"id\":\"$K\",\"name\":\"Breakfast\"}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
     p.types("Search", "nora")
     p.press("Add all 2 to a mailing list")
@@ -76,7 +76,7 @@ test "everybody that a list of people shows is put on a mailing list, and nobody
 test "those who are picked are put on a new list where one is picked, in one call" {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
     let p = web.trial(site, "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\"},{\"id\":\"$B\",\"name\":\"Olle Myr\"}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
     p.press("Add all 2 to a mailing list")
     p.types("Add all 2 to a mailing list", "Breakfast")
@@ -102,7 +102,7 @@ test "whoever has kept no list of people yet is told so where one would be picke
 test "nobody is offered to put more people on a mailing list than a mailing can go to" {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")},${field("title", "Title", "text")},${field("since", "Since", "date")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]},{\"name\":\"view\",\"words\":\"Views\",\"single\":\"View\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
     for (count, offers) in [(2_000u64, true), (2_001, false)] {
         let p = web.trial(site.clone(), "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"title\":\"Driver\"}]"), ("list", "[{\"id\":\"$K\",\"name\":\"Breakfast\"}]")], kinds: kinds.clone(), says: [("total", "{\"groups\":[{\"count\":$count}],\"rests\":[]}")])
         assert p.shows("Nora Nykund") && p.has_attr("aria-label", "Add all 1 to a mailing list") == offers
@@ -138,7 +138,7 @@ test "each reason is said that somebody is left out for, and one is taken off a 
 test "mailings are stopped to those who are picked, people and companies alike, and one press takes it back" {
     for (kind, address, said) in [("person", "/people?view=all", "2 people get no more mailings."), ("company", "/company?view=all", "2 companies get no more mailings.")] {
         let kinds = "[{\"name\":\"$kind\",\"words\":\"All\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("blocked_at", "Mailings blocked", "time")},${field("blocked_why", "Reason", "text")},${field("address", "What the address has said", "link", ",\"links\":\"address\"")}]}]"
-        let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+        let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
         let p = web.trial(site, address, [("$kind", "[{\"id\":\"$A\",\"name\":\"North\",\"blocked_at\":null},{\"id\":\"$B\",\"name\":\"South\",\"blocked_at\":null},{\"id\":\"$C\",\"name\":\"West\",\"blocked_at\":\"2026-11-02T09:00:00Z\",\"blocked_why\":\"Never again\"}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}"), ("company.beneath", "{\"count\":3,\"rests\":[\"company\"]}")])
         p.hits("Mod+a")
         p.press("Stop mailings")
@@ -152,7 +152,7 @@ test "mailings are stopped to those who are picked, people and companies alike, 
             p.types("Stop mailings", "Asked by phone")
             p.press("Save")
         }
-        let sent = p.sent[p.sent.len() - 1].clone()
+        let sent = p.last()
         p.settles()
         assert p.shows(said) && p.shows("Undo")
         assert sent.contains("\"kind\":\"$kind\",\"id\":\"$A\"") && sent.contains(B) && sent.contains("\"blocked_at\":\"2026-12-27T") && sent.contains("Asked by phone")
