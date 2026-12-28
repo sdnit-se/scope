@@ -22,10 +22,12 @@ priv fn lines_with_spans(body: str) -> (Vec<Line>, Vec<(u64, u64)>) {
     (r.lines, r.spans)
 }
 
-priv fn indent_of(text: str) -> u64 {
-    let n: u64 = 0
+priv fn indent_of(text: str) -> u64 { indent_from(0, text) }
+/// How far in it is, of a text that begins so far in: a tab goes to the next fourth place, wherever it stands.
+priv fn indent_from(column: u64, text: str) -> u64 {
+    let n = column
     for c in std.bytes.of_str(text) { if c == ' ' { n += 1 } else if c == '\t' { n = (n / 4 + 1) * 4 } else { break } }
-    n
+    n - column
 }
 priv fn is_blank(text: str) -> bool { text.trim().is_empty() }
 /// Without so many blanks at its front.
@@ -62,7 +64,7 @@ priv fn point_of(text: str) -> Option<Point> {
     if n == low.len() || (if n == 0 { !(low.byte(0) is '-' | '*' | '+') } else { !(low.byte(n) is '.' | ')') }) { return .None }
     let rest: str = low[n + 1..].clone()
     if !rest.is_empty() && !(rest.byte(0) is ' ' | '\t') { return .None }
-    let gap = indent_of(rest)
+    let gap = indent_from(in_ + n + 1, rest)
     let is_far = is_blank(rest) || gap > 4
     .Some(Point { sign: low.byte(n), number: std.num.parse_u64(low[..n]) ?? 0, deep: in_ + n + 1 + (if is_far { 1 } else { gap }), skip: n + 1 + (if is_far { std.num.min(1, rest.len()) } else { rest.len() - rest.trim_start().len() }) })
 }

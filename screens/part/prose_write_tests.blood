@@ -529,9 +529,22 @@ test "a table with joined cells keeps what joining them has made" {
 test "a point may have a tab after its sign, and loses no letter by that" {
     let lines = read(Kept { body: "-\tboat\n-\tåtta\n1.\tone" }).lines
     std.test.assert_eq_str("the words", std.text.join([text_of(l.runs) for l in lines], "|"), "boat|åtta|one")
-    // What stands under it by a tab stands in it.
-    let under = read(Kept { body: "-\tboat\n\tand oars" }).lines
-    assert under.all({ l => l.within.len() == 2 })
+    // What stands under it by a tab stands in it, with an empty line between and without.
+    for (body, seen) in [
+        ("-\tboat\n\tand oars", "2 boat\nand oars"),
+        ("-\tboat\n\n\tand oars", "2 boat|2 and oars"),
+        ("1.\tboat\n\n\tand oars", "2 boat|2 and oars"),
+        (" -\tboat\n\n\t-\toars", "2 boat|4 oars"),
+        ("-\tA\n\t-\tB\n\t\t-\tC\n-\tD", "2 A|4 B|6 C|2 D"),
+        ("10.\tA\n\t1.\tB\n\n\t\tb", "2 A|4 B|4 b"),
+        ("-\tboat\n\noars", "2 boat|0 oars"),
+    ] {
+        let lines = read(Kept { body: body.clone() }).lines
+        std.test.assert_eq_str(body, std.text.join(["${l.within.len()} ${text_of(l.runs)}" for l in lines], "|"), seen)
+        assert lines.all({ l => l.is == "paragraph" })
+        // Nor is it another when it has been kept.
+        std.test.assert_eq_str("$body, kept", document(read(kept(lines, Kept {})).lines), document(lines))
+    }
 }
 test "a picture that stands in a piece of code is what the code says" {
     for (body, pictures) in [("see ``![x](/file/1)`` here", 0u64), ("see `![x](/file/1)` here", 0), ("see ` ![x](/file/1)", 1), ("`a` ![x](/file/1) `b`", 1)] {
