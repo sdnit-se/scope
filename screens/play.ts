@@ -2344,13 +2344,13 @@ const ids = async () => {
   await close(page.context())
 }
 
-const reportPictures = async (page: Page, name: string) => {
-  for (const width of [390, 950]) {
+const reportPictures = async (page: Page, name: string, widths: number[]) => {
+  for (const width of widths) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme })
       await painted(page)
-      await page.screenshot({ path: `${pictures}/${name}-${width}-${colorScheme}.png` })
+      await page.screenshot({ path: `${pictures}/${name}-${width}-${colorScheme}.png`, animations: 'disabled' })
     }
   }
 }
@@ -2426,7 +2426,7 @@ const fallen = async () => {
     await page.getByText('Report received.').waitFor()
     is('a terminal stop is reported once, including all failed restarts', reports.filter(one => one.includes('Stopped ·')).length === 1)
     is('a stop leaves the keyboard and text with whoever was typing', await page.getByRole('textbox', { name: 'Search' }).evaluate(el => el === document.activeElement && document.elementFromPoint(el.getBoundingClientRect().left + 8, el.getBoundingClientRect().top + 8) === el))
-    await reportPictures(page, 'stopped')
+    await reportPictures(page, 'stopped', [950])
     await page.getByRole('textbox', { name: 'What happened?' }).fill('Stopped after typing' + 'å'.repeat(35_000))
     await page.getByRole('button', { name: 'Send more details' }).click()
     await page.getByText('Shorten the text and try again.').waitFor()
@@ -2437,6 +2437,17 @@ const fallen = async () => {
     await page.getByText('Report received.').nth(1).waitFor()
     is('the seller can add their own words even after a stop', reports.at(-1)?.includes('Stopped after typing') === true)
     is('says so, and is left as it stands', await page.getByRole('textbox', { name: 'Search' }).inputValue() === 'ab')
+  })
+  await tells(page, 'a stop on a phone', async () => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`${at}/settings/you`)
+    await page.getByRole('group', { name: 'Job title' }).getByRole('button').click()
+    const field = page.getByRole('textbox', { name: 'Job title' })
+    await ruins('begin', 99); await ruins('type', 99)
+    await field.fill('Account manager')
+    await page.getByText('Report received.').waitFor()
+    is('a phone keeps the words in the field and out of the report', await field.inputValue() === 'Account manager' && !reports.at(-1)?.includes('Account manager'))
+    await reportPictures(page, 'stopped', [390])
   })
   await close(mine)
 }
@@ -2744,7 +2755,7 @@ const settings = async () => {
     is('a reply is a dated row before it opens', !!(await mended.locator('time').textContent()) && !(await seller.getByText('The missing rows are back.').count()))
     await mended.click()
     await seller.getByText('The missing rows are back.').waitFor()
-    await reportPictures(seller, 'mended')
+    await reportPictures(seller, 'mended', [390, 950])
     await seller.getByRole('button', { name: 'Got it' }).first().click()
     await seller.getByText('The missing rows are back.').waitFor({ state: 'detached' })
     await seller.reload()
