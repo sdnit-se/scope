@@ -266,7 +266,16 @@ fn Writing.is_done(mut w: Writing, what: Did) {
         .Rule if w.may("divider") => {
             w.puts_line("divider", "")
         },
-        .Lost(id) => { let i: u64 = 0; while i < w.lines.len() { if w.lines[i].is is "image" | "file" && w.lines[i].set.contains("/file/$id") { let at = w.marked; w.gone(i); if at.to.line != w.lines[i].id { w.marked = at } }; i += 1 } },
+        // The text is as if it had never been there.
+        .Lost(id) => {
+            let i: u64 = 0
+            while i < w.lines.len() {
+                let line = w.lines[i].id
+                if !(w.lines[i].is is "image" | "file" && w.lines[i].set.contains("/file/$id")) { i += 1; continue }
+                let _ = w.lines.try_remove(i)
+                if !w.lines.is_empty() && (w.marked.from.line == line || w.marked.to.line == line) { w.stands(std.num.min(i, w.lines.len() - 1), 0) }
+            }
+        },
         .Files(all) => {
             let (a, from, b, to) = w.span()
             if a != b || from != to { w.cuts(a, from, b, to) }

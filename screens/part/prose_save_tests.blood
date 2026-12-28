@@ -9,7 +9,7 @@ struct Win {
     /// Files that somebody has put in here and that are still on their way.
     coming: Vec<str> = [],
 }
-struct Told { call: str, moved: bool }
+struct Told { call: str, moved: bool, sorry: str = "" }
 /// What the server had, and when that was asked.
 struct Told_ { text: Kept, asked: u64 }
 struct Sent { win: u64, goes: Goes }
@@ -29,7 +29,7 @@ fn World.draws(mut w: World, i: u64) {
     w.now += 1
     win.s.sees(win.kept, w.now)
     win.s.knows(w.now.to_u64())
-    win.s.takes_over(w.now)
+    win.s.takes_over(w.now, win.coming)
     if win.there is .Some(there) { win.s.hears(there.text, there.asked) }
     w.calls += 1
     if win.s.goes("call ${w.calls}", win.coming) is .Some(goes) { w.net.push(Sent { win: i, goes }) }
@@ -47,11 +47,13 @@ fn World.does(mut w: World, i: u64, what: Did) { w.wins[i].s.on(what); w.draws(i
 fn World.serves(mut w: World, k: u64) {
     let one = w.net[k].clone()
     let _ = w.net.try_remove(k)
+    // What is still on its way in any window is not there yet, whoever says that it is.
+    if !w.done.contains(one.goes.call) && one.goes.files.any({ f => w.wins.any({ it => it.coming.contains(f.name) }) }) { w.wins[one.win].told.push(Told { call: one.goes.call, moved: false, sorry: "Not all of it has come." }); return }
     let moved = !w.done.contains(one.goes.call) && w.text != one.goes.from
     if !moved && !w.done.contains(one.goes.call) { w.text = one.goes.now.clone(); w.done.push(one.goes.call.clone()); for f in one.goes.files { w.on.push(f.name.clone()) } }
     w.wins[one.win].told.push(Told { call: one.goes.call, moved })
 }
-fn World.hears_told(mut w: World, i: u64) { if w.wins[i].told.is_empty() { return }; let one = w.wins[i].told[0].clone(); let _ = w.wins[i].told.try_remove(0); w.does(i, .Saved { call: one.call, sorry: if one.moved { "moved" } else { "" }, moved: one.moved }) }
+fn World.hears_told(mut w: World, i: u64) { if w.wins[i].told.is_empty() { return }; let one = w.wins[i].told[0].clone(); let _ = w.wins[i].told.try_remove(0); w.does(i, .Saved { call: one.call, sorry: if one.moved { "moved" } else { one.sorry }, moved: one.moved }) }
 fn World.hears_kept(mut w: World, i: u64) { if w.wins[i].comes.is_empty() { return }; w.wins[i].kept = w.wins[i].comes[0].clone(); let _ = w.wins[i].comes.try_remove(0); w.draws(i) }
 fn World.hears_there(mut w: World, i: u64) { if w.wins[i].answers.is_empty() { return }; w.wins[i].there = .Some(w.wins[i].answers[0].clone()); let _ = w.wins[i].answers.try_remove(0); w.draws(i) }
 /// Everybody rests, and all that is on its way arrives, until nothing more happens.
@@ -92,12 +94,24 @@ fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
     let (seed, w, did, n): (u64, World, str, u64) = (seed_, World { text: Kept { body: "w900 w901\n\nw902 w903\n\n- w904\n- w905" } }, "", 0)
     let files: Vec<str> = []
     let (typed, gone): (Vec<str>, Vec<str>) = (["w900", "w901", "w902", "w903", "w904", "w905"], [])
-    w.opens(0)
+    // In every third world a note has just been saved while its picture is still on its way from the first window.
+    if seed_ % 3 == 0 {
+        let id = "00000000-0000-4000-8000-000000000100"
+        files.push(id.clone())
+        let t = writing(read(w.text).lines)
+        let p = t.lines[1].id
+        t.marked = Marked { from: Place { line: p, at: 9 }, to: Place { line: p, at: 9 } }
+        t.does(.Files { all: [NewFile { id: id.clone(), name: "p", size: 5, picture: true }] })
+        w.stores[0] = left(w.text, t.lines, w.now)
+        w.opens(0)
+        w.wins[0].coming.push(id)
+        w.draws(0)
+    } else { w.opens(0) }
     w.opens(0)
     w.opens(1)
     for _move in 0..moves {
         seed = thrown_next(seed)
-        let what = thrown_of(seed, 23)
+        let what = thrown_of(seed, 24)
         seed = thrown_next(seed)
         let i = thrown_of(seed, w.wins.len())
         if !w.wins[i].open { continue }
@@ -127,7 +141,7 @@ fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
             13 | 14 => { did.push("$i is told, "); w.hears_told(i) },
             15 => { did.push("$i asks, "); w.wins[i].answers.push(Told_ { text: w.text.clone(), asked: w.now.to_u64() }) },
             16 | 17 => { did.push("$i has its answer, "); w.hears_there(i) },
-            20 | 21 => if has_letters(l.is) && files.len() < 4 {
+            20 | 21 => if has_letters(l.is) && files.len() < 5 {
                 let (id, p) = ("00000000-0000-4000-8000-0000000001${10 + files.len()}", Place { line: l.id, at: text.len() })
                 files.push(id.clone())
                 w.wins[i].coming.push(id.clone())
@@ -136,6 +150,14 @@ fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
                 w.does(i, .Files { all: [NewFile { id, name: "p", size: 5, picture: true }] })
             },
             22 => if !w.wins[i].coming.is_empty() { did.push("one of $i has come, "); let _ = w.wins[i].coming.try_remove(0); w.draws(i) },
+            // Long enough for a window that says nothing to be taken for gone, with what each keeps told to the others as it comes.
+            23 => {
+                did.push("a while goes by, ")
+                for _step in 0..4 {
+                    w.now += 2_000
+                    for j in 0..w.wins.len() { if w.wins[j].open { while !w.wins[j].comes.is_empty() { w.hears_kept(j) }; w.draws(j) } }
+                }
+            },
             // The browser asks whoever closes one while a file is on its way.
             18 => if w.wins[i].coming.is_empty() { did.push("$i closes and another opens, "); w.wins[i].open = false; w.opens(w.wins[i].browser) },
             _ => if what == 19 && takes_away && !text.is_empty() {

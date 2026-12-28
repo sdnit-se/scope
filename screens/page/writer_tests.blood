@@ -335,6 +335,23 @@ test "a text that another day's page left is saved from wherever one is" {
     assert saves(p) == 1 && last_saved(p).contains("\"body\":\"one more\"")
 }
 
+test "a picture whose tab was closed before the server had all of it is said when its text is gone on with, and one that had come is there" {
+    for (refused, has) in [("Not all of Boat.png has come. Send it again.", false), ("", true)] {
+        let lines = prose.drafted("{\"id\":1,\"runs\":[{\"text\":\"Look\"}]}\n{\"id\":2,\"is\":\"image\",\"set\":\"{\\\"src\\\":\\\"/file/$A\\\",\\\"alt\\\":\\\"Boat.png\\\",\\\"title\\\":null,\\\"width\\\":null,\\\"height\\\":null,\\\"align\\\":\\\"left\\\",\\\"fileId\\\":null,\\\"href\\\":\\\"\\\",\\\"sent\\\":5}\"}")
+        let p = a_text("Look", std.json.encode(prose.left(prose.Kept { body: "Look" }, lines, a_text("").now.to_i64())), "null", "closed")
+        p.settles()
+        assert saves(p) == 0
+        p.waits(6_000)
+        p.settles_once()
+        assert last_saved(p).contains("![Boat.png](/file/$A)") && last_saved(p).contains("file.done")
+        if !refused.is_empty() { p.refuses(refused) }
+        p.settles()
+        p.settles()
+        assert saves(p) == 1 && p.shows(refused) && p.kept.lookup(KEPT) is .Some("" | "\"\"")
+        assert has || p.shows("Not all of Boat.png")
+    }
+}
+
 /// What one window has kept comes to another.
 fn hears_of(mut to: web.Trial, from: web.Trial) { to.happens(web.Happened { what: "kept", key: KEPT, text: from.kept.lookup(KEPT) ?? "" }) }
 test "two windows that write by turns follow each other at every letter" {
@@ -436,7 +453,8 @@ test "a wrong picture that is taken out while it is on its way is put nowhere" {
 }
 
 test "a picture that is taken away while it is on its way, and put back, is put on its note once it has come" {
-    let p = a_text("Look")
+    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("Look"))], kinds: kinds)
     p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
     for key in ["Mod+z", "Mod+y"] {
         p.keys("Text", key)

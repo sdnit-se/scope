@@ -223,19 +223,25 @@ fn write_note(mut d: web.Data, id: scope.Id, text: str, day: str) { writes_down(
 fn noon(day: str) -> str { if day.is_empty() { "" } else { "${day}T12:00:00.000000Z" } }
 /// What somebody has written, about this record and about whom it was with.
 fn writes_down(mut d: web.Data, about: scope.Id, text: str, sort: str, at: str, with: Vec<web.Link>) {
-    let lines = prose.drafted(text)
-    let files: Vec<(scope.Id, u64)> = []
+    let (all_of_it, coming): (Vec<prose.Line>, Vec<str>) = (prose.drafted(text), ["${f.id}" for f in d.files])
+    let (lines, files): (Vec<prose.Line>, Vec<(scope.Id, u64)>) = ([l.clone() for l in all_of_it if !prose.is_lacking(l, coming)], [])
+    let lacks = lines.len() != all_of_it.len()
     for l in mut lines { if prose.sent_with(mut l) is .Some(it) { files.push(it) } }
+    // The words wait for no file. One that is all there is says its name until it is there.
+    if lacks && prose.words(lines).trim().is_empty() { lines = prose.drafted(prose.called(all_of_it)) }
     let (note, k, when) = (d.fresh(), prose.kept(lines, prose.Kept {}), if at.is_empty() { d.moment() } else { at.clone() })
     let puts: Vec<web.Put> = [web.put("body", k.body), web.put("sort", sort), web.shows_as("title", prose.called(lines)), web.shows_as("at", when), web.shows_as("said", true)]
     if !with.is_empty() || sort is "call" | "meeting" { puts.push(web.shows_as("about", With { first: with.clone() })) }
     if !k.blocks.is_empty() { puts.push(web.put("blocks", k.blocks)) }
     if d.member is .Some(me) { puts.push(web.shows_as("made_by", web.Link { id: me, name: .Some("") })) }
     if !at.is_empty() { puts.push(web.put("happened", at)) }
-    let all: Vec<web.Write> = [web.make("note", note, puts).beside("about", about), web.make("about", d.fresh(), [web.put("item", note), web.put("target", about)])]
-    for one in with { if one.id != about { all.push(web.make("about", d.fresh(), [web.put("item", note), web.put("target", one.id)])) } }
-    d.change(all, match sort { "call" => t"Call saved.", "meeting" => t"Meeting saved.", _ => t"Note saved." })
+    let writes: Vec<web.Write> = [web.make("note", note, puts).beside("about", about), web.make("about", d.fresh(), [web.put("item", note), web.put("target", about)])]
+    for one in with { if one.id != about { writes.push(web.make("about", d.fresh(), [web.put("item", note), web.put("target", one.id)])) } }
+    d.change(writes, match sort { "call" => t"Call saved.", "meeting" => t"Meeting saved.", _ => t"Note saved." })
     d.puts_on(files, note)
+    if lacks { d.leaves.push(web.Pair { name: "text note $note", value: prose.left(k, all_of_it, d.now) }) }
+    // Taken back it lies in the trash with its files, and comes back from there with them.
+    if lacks || !files.is_empty() { d.goes_back_by([web.trash("note", note)]) }
 }
 /// The records that something is about, as the server gives the first of them.
 @derive(std.Json)

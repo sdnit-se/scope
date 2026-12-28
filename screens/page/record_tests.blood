@@ -224,23 +224,62 @@ test "a note is saved once, whatever becomes of a file in it that stands somewhe
     assert p.holds("Write a note") == "" && !p.shows("All of that file is here already.") && p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") }).len() == 1
 }
 
-test "a note goes when its picture has come, with that in the same call, and comes back when that does not come" {
-    for comes in [true, false] {
+/// Somebody saves this with a photo that is still on its way. The id of the note, which the server has now.
+fn saves_with_photo(mut p: web.Trial, words: str) -> str needs { std.test.Asserts } {
+    if !words.is_empty() { p.writes("Write a note", words) }
+    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.settles()
+    p.press("Save")
+    let made = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })
+    assert made.len() == 1 && !made[0].contains("/file/") && !made[0].contains("file.done")
+    let id = made[0].split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
+    let set = std.text.from_utf8_lossy(std.json.Cursor.new(std.bytes.of_str(made[0].split("\"kind\":\"note\"")[1].split("\"make\":true,\"set\":")[1]).view_of()).raw() catch { std.json.Bad { .. } => std.bytes.of_str("{}").view_of() })
+    p.has_now("note", "[{\"id\":\"$id\",\"title\":\"Look\",\"at\":\"2026-12-26T10:00:00.000000Z\",${set[1..]}]")
+    p.settles()
+    id
+}
+fn saves_of(p: web.Trial, note: str) -> Vec<str> { p.sent.filter({ one => one.contains("\"id\":\"$note\",\"make\":false") && one.contains("\"set\"") }) }
+/// What this browser still keeps of that note.
+fn keeps_of(p: web.Trial, note: str) -> str { p.kept.lookup("text note $note 00000000-0000-4000-8000-0000000000ff") ?? "" }
+
+test "the words of a note wait for no picture, which is put on it when it has come" {
+    for words in ["Look", ""] {
         let p = much()
-        p.writes("Write a note", "Look")
-        p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+        let note = saves_with_photo(mut p, words)
+        assert p.holds("Write a note") == "" && p.shows("Sending Boat.png") && saves_of(p, note).is_empty()
+        let was = if words.is_empty() { "Boat.png" } else { words.clone() }
+        // However long it takes.
+        for _i in 0..4 { p.waits(3_000); p.settles() }
+        assert saves_of(p, note).is_empty()
+        p.poured()
         p.settles()
-        p.press("Save")
-        p.settles()
-        // It stands there for whoever wrote it, and nobody else sees it with a hole in it.
-        assert p.holds("Write a note") == "" && p.shows("Look") && !p.sent.any({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })
-        p.poured(if comes { 200 } else { 400 }, if comes { "{}" } else { "{\"sentence\":\"The file is too large.\",\"code\":\"invalid\"}" })
-        p.settles()
-        let notes = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })
-        if comes { assert notes.len() == 1 && notes[0].contains("file.done") && notes[0].contains("![Boat.png](/file/") } else {
-            assert notes.is_empty() && p.shows("The file is too large.") && p.holds("Write a note").starts_with("Look") && !p.app.drawn.attrs.any({ one => one.value.contains("/file/") })
-        }
+        let saved = saves_of(p, note)
+        assert saved.len() == 1 && saved[0].contains("![Boat.png](/file/") && saved[0].contains("\"from\":{\"body\":\"$was\"") && saved[0].contains("\"do\":\"file.done\"") && saved[0].contains("\"on\":\"$note\"")
+        assert keeps_of(p, note) is "" | "\"\"" && !p.shows("Sending Boat.png")
     }
+}
+
+test "a picture that does not come after its note was saved is said, and the note stays as it is" {
+    let p = much()
+    let note = saves_with_photo(mut p, "Look")
+    p.poured(400, "{\"sentence\":\"The file is too large.\",\"code\":\"invalid\"}")
+    p.settles()
+    assert p.shows("The file is too large.") && p.shows("Look") && saves_of(p, note).is_empty() && keeps_of(p, note) is "" | "\"\""
+}
+
+test "of a note that is taken back its files stay on it, and one that comes later is put on it when it is there again" {
+    let p = much()
+    let note = saves_with_photo(mut p, "Look")
+    p.press("Undo")
+    assert p.sent.any({ one => one.contains("\"id\":\"$note\"") && one.contains("\"trash\":true") }) && !p.sent.any({ one => one.contains("\"do\":\"undo\"") })
+    let there = p.has.lookup("note") ?? ""
+    p.has_now("note", "[]")
+    p.settles()
+    p.poured()
+    p.settles()
+    assert saves_of(p, note).is_empty()
+    p.becomes("note", there)
+    assert saves_of(p, note).len() == 1 && saves_of(p, note)[0].contains("![Boat.png](/file/")
 }
 
 test "a note is not offered on a task, which has no place to write one" {
