@@ -173,13 +173,13 @@ pub fn List.place_of(s: List, id: str) -> Option<u64> {
     .None
 }
 /// What a note is called whose title says nothing. Nothing where it has one, and for all other kinds.
-fn begun(r: web.Record) -> str { part.first_words(text_in(r, "begins")) }
+fn begun(r: web.Record) -> str { part.first_words(r.text("begins")) }
 /// An application is called by who has applied.
 fn called(r: web.Record, kind: Option<view scope.Kind>) -> str {
     if kind is .Some(k) && k.name == "application" { return part.applicant_name(r) }
     let begins = begun(r)
     if !begins.is_empty() { return begins }
-    (try std.json.decode<str>(r.field(if kind is .Some(k) { k.label.clone() } else { "name" }))).ok() ?? ""
+    r.text(if kind is .Some(k) { k.label.clone() } else { "name" })
 }
 
 // ── Drawn ──
@@ -188,7 +188,7 @@ fn column(f: scope.Field, leads: bool) -> part.Column {
     let px: u64 = if leads { 200 } else { match f.holds {
         .Number | .Flag => 80, .Money => 110, .Date | .Time => 100, .Phone => 110, .Email | .Web | .Emails => 180, .Link if f.name == "owner" => 60, .Link => 150, .Any | .Links | .Choices | .Prose => 180, .Choice => 120, _ => 140,
     } }
-    part.Column { key: f.name.clone(), words: web.Words { key: f.words.clone() }, px, leads, grows: leads, gains: !leads && f.holds is .Link && f.name != "owner", end: f.holds is .Number | .Money, sorts: !(f.holds is .Prose | .Data | .Links | .Any), spot: if leads { .Name } else { .Nowhere } }
+    part.Column { key: f.name.clone(), words: web.Words { key: f.words.clone() }, px, leads, grows: leads, gains: !leads && f.holds is .Link && f.links is .Some(to) && to != "member", end: f.holds is .Number | .Money, sorts: !(f.holds is .Prose | .Data | .Links | .Any), spot: if leads { .Name } else { .Nowhere } }
 }
 /// What shows as columns, and where the first few of them stand on a phone: what says most below the name, a day in the corner, and whose it is or how much at the foot.
 fn columns_drawn(names: Vec<str>, lay: Lay, k: scope.Kind) -> Vec<part.Column> {
@@ -350,11 +350,11 @@ fn nothing_yet(lay: Lay) -> scope.Kind { scope.Kind { name: lay.kind.clone(), wo
 fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads: bool) {
     // Whose it is says the face alone, and on a phone so does everybody of ours.
     if !leads { part.value(mut v, kind, f, r, place: .Cell, short: f.name == "owner" || v.narrow && f.links == .Some("member")); return }
-    let name = if kind == "file" { file_called(v.tongue, text_in(r, "name"), text_in(r, "type"), text_in(r, "made_at")) } else { part.said(v.tongue, f, r.field(f.name)) }
+    let name = if kind == "file" { file_called(v.tongue, r.text("name"), r.text("type"), r.text("made_at")) } else { part.said(v.tongue, f, r.field(f.name)) }
     let begins = begun(r)
     if !begins.is_empty() { name = begins }
     if kind == "file" { file_mark(mut v, r) }
-    if (try scope.Id.parse(r.id)).ok() is .Some(id) && kind is "company" | "person" | "member" { part.face(mut v, kind, web.Link { id, name: .Some(name.clone()) }, (try std.json.decode<web.Link>(r.field(if kind == "company" { "logo" } else { "picture" }))).ok()) }
+    if (try scope.Id.parse(r.id)).ok() is .Some(id) && kind is "company" | "person" | "member" { part.face(mut v, kind, web.Link { id, name: .Some(name.clone()) }, r.link(if kind == "company" { "logo" } else { "picture" })) }
     // Who works at a customer is one of ours.
     if kind == "assignment" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.face(mut v, "member", web.Link { id, name: .Some(name.clone()) }) }
     if name.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"Without a name") } } else { part.named(mut v, name) }

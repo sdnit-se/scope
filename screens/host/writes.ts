@@ -12,12 +12,19 @@ const text_of = (node: Node | null | undefined) => element(node)?.closest<HTMLEl
 const is_thing = (node: Node) => node instanceof HTMLElement && node.contentEditable === 'false'
 /** What a line says. The break that keeps an empty one open is no letter. */
 const says = (node: Node): string => (node instanceof Text ? node.data : is_thing(node) ? THING : [...node.childNodes].map(says).join(''))
+const MAC = /^(Mac|iP)/.test(navigator.platform)
 const place_of = (child: Node) => [...child.parentNode!.childNodes].indexOf(child as ChildNode)
 
 /** Which letter of which line that is. */
-const place = (node: Node, offset: number): Place | undefined => {
+const is_shut = (line?: Node | null): line is HTMLElement => line instanceof HTMLElement && !!line.dataset.line && line.contentEditable === 'false'
+/** What comes from a text of ours, with all that is set on it. */
+const pasted = (data: DataTransfer | null) => decodeURIComponent(/data-scope="([^"]*)"/.exec(data?.getData('text/html') ?? '')?.[1] ?? '')
+/** `ends` is where a marking ends, which right after a picture is that picture and not the line under it. */
+const place = (node: Node, offset: number, ends = false): Place | undefined => {
   let line = line_of(node), at = 0
   if (!line) {
+    const before = ends ? node.childNodes[offset - 1] : undefined
+    if (is_shut(before)) return { line: Number(before.dataset.line), at: says(before).length }
     // Between two lines: the front of the next, or the end of the one before.
     const all = [...(text_of(node)?.querySelectorAll<HTMLElement>('[data-line]') ?? [])], next = node.childNodes[offset]
     const after = next && all.find((one) => next.contains(one) || next.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING)
@@ -103,21 +110,29 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     if (returns) { returns = false; if (is_first(page())) settles() }
     const it = getSelection(), here = page()
     if (!here || !it?.anchorNode || !it.focusNode || !here.contains(it.anchorNode) || !here.contains(it.focusNode)) return undefined
-    const from = place(it.anchorNode, it.anchorOffset), to = it.isCollapsed ? from : place(it.focusNode, it.focusOffset)
+    const range = it.getRangeAt(0), back = !it.isCollapsed && range.startContainer === it.focusNode && range.startOffset === it.focusOffset
+    const from = place(it.anchorNode, it.anchorOffset, back), to = it.isCollapsed ? from : place(it.focusNode, it.focusOffset, !back)
     return from && to && ([from, to] as const)
   }
   /** What is marked in the text that has the keyboard, for everything that is told. */
   const marked = () => { const it = ends(); return (told = it ? `${it[0].line} ${it[0].at} ${it[1].line} ${it[1].at}` : '') }
 
+  const shut = (here: HTMLElement, at: Place) => here.querySelector<HTMLElement>(`[data-line="${at.line}"]`)?.contentEditable === 'false'
+  /** Marks from there to there. Where more is marked than a picture the end lies beside it, since a browser marks nothing that goes from where one can write into where one cannot. */
+  const marks_from = (first: HTMLElement, from: number, last: HTMLElement, to: number) => {
+    const back = !!(last.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING), end = (line: HTMLElement, at: number, after: boolean): [Node, number] => first !== last && line.contentEditable === 'false' ? [line.parentNode!, place_of(line) + (after ? 1 : 0)] : spot(line, at)
+    getSelection()!.setBaseAndExtent(...end(first, from, back), ...end(last, to, !back))
+  }
   /** After Blood has changed the page: what is marked is what it says, and what it has done itself is no news. */
   const settles = () => {
     const here = page(), wants = here && marks.get(here)
     // Some browsers mark an empty text from outside of its line, and a word that is composed there would take the place of the line.
-    const it = getSelection(), outside = !line_of(it?.anchorNode) || !line_of(it?.focusNode)
+    const it = getSelection(), lies = (node?: Node | null, offset = 0) => !!line_of(node) || !it?.isCollapsed && [offset - 1, offset].some((n) => is_shut(node?.childNodes[n]))
+    const outside = !lies(it?.anchorNode, it?.anchorOffset) || !lies(it?.focusNode, it?.focusOffset)
     if (here && wants && !composing && (marked() !== wants || outside)) {
       const [a, from, b, to] = wants.split(' ').map(Number) as [number, number, number, number], line = (id: number) => here.querySelector<HTMLElement>(`[data-line="${id}"]`)
       const [first, last] = [line(a), line(b)]
-      if (first && last) { getSelection()!.setBaseAndExtent(...spot(first, from), ...spot(last, to)); told = wants; seen(last) }
+      if (first && last) { marks_from(first, from, last, to); told = wants; seen(last) }
     }
     watching.takeRecords()
   }
@@ -168,24 +183,50 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
 
   /** Nobody can write in a picture, and a browser that finds the caret there lets go of the letter. So the text makes a line under it first, and the browser goes on in that. */
   const makes_room = (here?: HTMLElement) => { const it = here && ends(); if (it && it[0].line === it[1].line && shut(here, it[1])) tell({ what: 'writes', node: number(here), text: '"Below"' }) }
-  const shut = (here: HTMLElement, at: Place) => here.querySelector<HTMLElement>(`[data-line="${at.line}"]`)?.contentEditable === 'false'
+  /** What is marked over several lines, when it begins or ends at a picture. */
+  const over_picture = (here?: HTMLElement) => { const it = here && ends(); return it && it[0].line !== it[1].line && (shut(here, it[0]) || shut(here, it[1])) ? it : undefined }
+  /** Chromium does nothing with what is marked from a picture on, neither when it is to go nor when something is to take its place. So Blood is asked for it by the key, and it is one step. */
+  const replaces = (event: KeyboardEvent, letter: boolean, mod: boolean) => {
+    const here = text_of(event.target as Node), it = over_picture(here)
+    if (!here || !it) return
+    // With Shift the one cuts, and with Alt the other takes back. A word that is put together goes on by itself in what is left.
+    const begins = letter && (event.key === 'Process' || event.key === 'Dead'), goes = begins || !event.altKey && !event.shiftKey && (event.key === 'Backspace' || event.key === 'Delete')
+    const how = goes ? 'deleteContentBackward' : letter ? 'insertText' : event.key === 'Enter' && !mod && !event.isComposing ? event.shiftKey ? 'insertLineBreak' : 'insertParagraph' : ''
+    if (!how) return
+    asks(here, { how, text: how === 'insertText' ? event.key : '', own: '', was: marked(), from: it[0], to: it[1], when: Date.now() })
+    if (!begins) event.preventDefault()
+  }
   root.addEventListener('keydown', (event) => {
     // The keyboard of an Android phone does not say which key it was, and that can be the one that takes the picture away. There it is the word that begins.
+    // With Alt a letter is one on a Mac alone, and elsewhere it opens the browser's own menus.
+    const mod = event.ctrlKey || event.metaKey, letter = !event.isComposing && (event.key === 'Process' || event.key === 'Dead' || [...event.key].length === 1 && (event.getModifierState('AltGraph') || !mod && (!event.altKey || MAC)))
     // Safari pastes nothing where nobody can write, and says nothing of it either.
-    const writes = event.key === 'Process' || event.key === 'Dead' || [...event.key].length === 1 && (event.getModifierState('AltGraph') || !event.ctrlKey && !event.metaKey || !event.altKey && event.key.toLowerCase() === 'v')
-    if (writes && !event.isComposing) makes_room(text_of(event.target as Node))
+    const pastes = mod && !event.altKey && event.key.toLowerCase() === 'v'
+    if (letter || pastes) makes_room(text_of(event.target as Node))
+    replaces(event, letter, mod)
+    // From within a picture a browser marks no more than that, and Safari marks nothing when one stands at an end of the text.
+    const here = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a' ? text_of(event.target as Node) : undefined, it = here && ends()
+    const all = here?.querySelectorAll<HTMLElement>('[data-line]'), first = all?.[0], last = all?.[all.length - 1]
+    if (!here || !it || !first || !last || ![first, last].some((one) => one.contentEditable === 'false') && !shut(here, it[1])) return
+    event.preventDefault(); marks_from(first, 0, last, says(last).length)
   }, true)
-  root.addEventListener('paste', (event) => makes_room(text_of(event.target as Node)), true)
+  root.addEventListener('paste', (event) => {
+    const here = text_of(event.target as Node), it = over_picture(here), text = event.clipboardData?.getData('text/plain') ?? '', own = pasted(event.clipboardData)
+    makes_room(here)
+    if (!here || !it || !text && !own) return
+    event.preventDefault(); asks(here, { how: 'insertFromPaste', text, own, was: marked(), from: it[0], to: it[1], when: Date.now() })
+  }, true)
   root.addEventListener('beforeinput', (event) => {
     const here = text_of(event.target as Node)
     if (!here) return
     // What a browser has asked first it does at once or not at all.
     before = true; setTimeout(() => { before = false })
-    const how = event.inputType, it = ends(), range = event.getTargetRanges()[0]
+    // What is marked up to a picture is meant as it is marked, though Safari takes less. A word that is mended in it is meant alone.
+    const how = event.inputType, it = ends(), range = over_picture(here) && how !== 'insertReplacementText' ? undefined : event.getTargetRanges()[0]
     const from = (range && place(range.startContainer, range.startOffset)) ?? it?.[0], to = (range && place(range.endContainer, range.endOffset)) ?? it?.[1]
     if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); tell({ what: 'keys', node: number(here), key: how === 'historyUndo' ? 'Mod+z' : 'Mod+Shift+z' }); return } // As the keys do, so that there is one way back.
     if (!from || !to || !it) return
-    const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? '', own = /data-scope="([^"]*)"/.exec(event.dataTransfer?.getData('text/html') ?? '')?.[1], mine: Asked = { how, text, own: own ? decodeURIComponent(own) : '', was: marked(), from, to, when: Date.now() }
+    const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? '', mine: Asked = { how, text, own: pasted(event.dataTransfer), was: marked(), from, to, when: Date.now() }
     asked = mine
     const line = here.querySelector<HTMLElement>(`[data-line="${from.line}"]`), whole = line ? says(line) : '', takes = how.startsWith('delete')
     const caret = it[0].line === it[1].line && it[0].at === it[1].at, edge = takes && caret && (how.endsWith('Forward') ? it[0].at >= whole.length : it[0].at === 0)

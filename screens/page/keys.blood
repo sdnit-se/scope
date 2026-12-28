@@ -29,12 +29,12 @@ impl web.Page<ListAt, ListSaid> for Doors {
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { s.list.on(mut at, doors_lay(at), what, mut d) }
     fn view(s: Self, at: ListAt, mut v: web.View) {
         let lay = doors_lay(at)
-        s.list.beside(at, lay, mut v, { v, r, key => if key == "address" { part.named(mut v, text_in(r, "address")) } else { v.text(s.role_called(v.tongue, text_in(r, "role"))) } }) { v, shuts => match at.open {
+        s.list.beside(at, lay, mut v, { v, r, key => if key == "address" { part.named(mut v, r.text("address")) } else { v.text(s.role_called(v.tongue, r.text("role"))) } }) { v, shuts => match at.open {
             "new" => if lay.kind == "pass" { new_key(mut v, s, shuts) } else { new_mailbox(mut v, s, shuts) },
             "agents" => agents(mut v, shuts),
             _ => {
                 let r = s.list.opened(s.one, at.open)
-                let name = text_in(r, if lay.kind == "pass" { "name" } else { "address" })
+                let name = r.text(if lay.kind == "pass" { "name" } else { "address" })
                 part.panel(mut v, r.id, name, shuts) { v =>
                     opened_top(mut v, name, shuts, .None)
                     if r.raw == "{}" { if s.one.state() is .Here { part.gone(mut v, shuts) } else { part.stands(mut v, s.one.state(), 0, t"Fetching ...") }; return }
@@ -50,27 +50,41 @@ fn Doors.role_called(s: Doors, by: web.Tongue, name: str) -> str {
     name.clone()
 }
 
+const ROLE_SUMMARY: web.Look = web.look("role-summary", [.Row(.S3), .Pad(.None, .S4), .LowAtLeast(.Button), .Ink(.Soft), .Type(.Small), .OneLine, .Hand])
 /// What a key or whoever is invited may do: each role with what it comes to.
 fn roles_offered(mut v: web.View, all: Vec<scope.colleagues.RoleSums>, now: str, picks: web.Act) {
-    v.el("div", part.LINES_CLOSE, [.Role("radiogroup"), .Label(t"Role")]) { v => for one in all { if !(one.name is "confidential" | "newcomer") {
-        v.el("button", ROLE_LINE, [.Key(one.name.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "${now == one.name}"), .IsIf("on", now == one.name), .Press(picks.with(one.name))]) { v =>
-            v.texts("span", part.STRONG, role_said(v.tongue, one.words))
-            let can = std.text.join([v.tongue.says(it.0) for it in part.comes_to(one) if it.1], ". ")
-            v.el("span", part.QUIET_LINES, []) { v => if can.is_empty() { v.say(t"Sees nothing yet") } else { v.text(can) } }
+    v.el("div", part.SET_GROUP, [.Role("radiogroup"), .Label(t"Role")]) { v => for one in all { if !(one.name is "confidential" | "newcomer") {
+        let given = [it.clone() for it in part.comes_to(one) if it.2]
+        let said = if given.is_empty() { v.tongue.says(t"Sees nothing yet") } else { std.text.join([v.tongue.says(it.0) for it in given], ". ") }
+        v.el("button", ROLE_LINE, [.Key(one.name.clone()), .Attr("type", "button"), .Role("radio"), .Attr("title", said.clone()), .Aria("description", said.clone()), .Aria("checked", "${now == one.name}"), .IsIf("on", now == one.name), .Press(picks.with(one.name))]) { v =>
+            v.el("span", part.SET_TOPIC, []) { v => v.text(role_said(v.tongue, one.words)) }
+            if now == one.name { part.sign(mut v, .Done, same: true) }
+        }
+        if now == one.name {
+            let brief = if given.len() < 2 { said.clone() } else { std.text.join([v.tongue.says(it.1) for it in given], " · ") }
+            let open = v.own("rights $now", false)
+            if given.len() < 2 { v.el("span", ROLE_SUMMARY, [.Attr("title", said.clone())]) { v => v.text(brief) } }
+            else {
+                v.el("button", ROLE_SUMMARY, [.Attr("type", "button"), .Label(t"Permissions"), .Attr("title", said.clone()), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now))]) { v =>
+                    v.el("span", part.SET_TOPIC, []) { v => v.text(brief) }
+                    part.sign(mut v, if open.now { .Up } else { .Down })
+                }
+                if open.now { for it in given { v.el("span", part.TAB_NAME, []) { v => v.say(it.0) } } }
+            }
         }
     } } }
 }
 
 fn key_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
-    let ends = web.moment(text_in(r, "ends_at"))
+    let ends = web.moment(r.text("ends_at"))
     let over = r.field("why") != "null" && !(ends is .None) || ends is .Some(at) && at.ms <= v.tongue.now
     v.el("p", part.PROSE, []) { v =>
         if over { if ends is .Some(at) { v.say(t"Inactive since $at.") } else { v.say(t"Inactive.") } } else if ends is .Some(at) { v.say(t"Expires $at.") } else { v.say(t"No expiry date.") }
         v.text(" ")
-        if web.moment(text_in(r, "used_at")) is .Some(at) { v.say(t"Last used $at.") } else { v.say(t"Never used.") }
+        if web.moment(r.text("used_at")) is .Some(at) { v.say(t"Last used $at.") } else { v.say(t"Never used.") }
     }
     if over { return }
-    section_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, text_in(r, "role"), runs(.KeyRole { key: r.id.clone(), role: web.TYPED })) } }
+    section_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, r.text("role"), runs(.KeyRole { key: r.id.clone(), role: web.TYPED })) } }
     part.bar(mut v) { v => part.surely(mut v, "end ${r.id}", t"Revoke key", t"Revoke $name immediately? This can't be undone.", runs(.KeyEnd { key: r.id.clone() }), false, .Some(t"Revoke")) }
 }
 
@@ -112,10 +126,17 @@ fn agents(mut v: web.View, shuts: str) {
     part.panel(mut v, "agents", v.tongue.says(t"Connect an agent"), shuts) { v =>
         opened_top(mut v, v.tongue.says(t"Connect an agent"), shuts, .None)
         let at = "${v.home}/mcp"
-        v.el("div", SHOWN_ONCE, []) { v => to_copy(mut v, t"Copy the address", at) }
-        section_of(mut v, t"MCP configuration") { v => to_copy(mut v, t"Copy configuration", "{\n  \"mcpServers\": {\n    \"scope\": { \"type\": \"http\", \"url\": \"$at\" }\n  }\n}") }
-        section_of(mut v, t"TypeScript API") { v =>
-            part.bar(mut v) { v => v.el("a", part.BUTTON, [.Is("edged"), .To("${v.home}/scope.ts"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.text("scope.ts") } }
+        v.el("div", part.SET_GROUP, []) { v =>
+            v.el("div", part.FACT, []) { v =>
+                v.el("span", part.SET_TOPIC, [.Attr("title", at.clone())]) { v => v.text(at) }
+                part.button(mut v, t"Copy the address", web.copies(at), kind: .Bare, sign: .Copy, alone: true)
+            }
+            part.settings_section(mut v, "mcp", t"MCP configuration") { v => to_copy(mut v, t"Copy configuration", "{\n  \"mcpServers\": {\n    \"scope\": { \"type\": \"http\", \"url\": \"$at\" }\n  }\n}") }
+            v.el("a", part.SET_FOLD, [.To("${v.home}/scope.ts"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v =>
+                v.el("span", part.SET_TOPIC, []) { v => v.say(t"TypeScript API") }
+                v.text("scope.ts")
+                part.sign(mut v, .Download)
+            }
         }
     }
 }
@@ -124,7 +145,7 @@ fn agents(mut v: web.View, shuts: str) {
 
 fn mailbox_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
     v.el("div", web.PLAIN, [.Key("facts")]) { v => part.told(mut v, "mailbox", "name", r) }
-    let to = text_in(r, "forwards_to")
+    let to = r.text("forwards_to")
     section_of(mut v, t"Forward $name to") { v =>
         to_copy(mut v, t"Copy the address", to)
     }
@@ -138,7 +159,7 @@ fn mailbox_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
 fn new_mailbox(mut v: web.View, s: Doors, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"New mailbox"), shuts) { v =>
         opened_top(mut v, v.tongue.says(t"New mailbox"), shuts, .None)
-        let domain = if s.filled.len() > 0 { text_in(s.filled.row(0), "value") } else { "" }
+        let domain = if s.filled.len() > 0 { s.filled.row(0).text("value") } else { "" }
         if domain.is_empty() {
             if s.filled.state() is .Waits { part.empty(mut v, t"Fetching ..."); return }
             v.says("p", part.PROSE, t"Resend isn't configured.")

@@ -53,7 +53,7 @@ if (release) {
     files[name] = `${hash}.${name}`
     renameSync(`dist/${name}`, `dist/${files[name]}`)
   }
-  page = page.replace('host.js', files['host.js']!).replace('hanken.woff2', files['hanken.woff2']!).replace('<html', `<html data-files='${JSON.stringify(files)}'`)
+  page = page.replace('host.js', files['host.js']!).replace('mona-sans.woff2', files['mona-sans.woff2']!).replace('mona-sans-ext.woff2', files['mona-sans-ext.woff2']!).replace('<html', `<html data-files='${JSON.stringify(files)}'`)
   page = page.replace('<style>', `<link rel="preload" href="${files['screens.wasm']}" as="fetch" type="application/wasm">\n<style>`)
   frames['/'] = frames[home]!
   for (const [name, html] of Object.entries(frames)) {
