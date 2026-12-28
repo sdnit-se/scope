@@ -88,6 +88,40 @@ test "a stretch of days in which one end is picked anew has two days, and stands
     assert p.shows("Closes: Sat 28 Nov to Sun 10 Jan") && p.address().contains(web.encoded("\"from\":\"2026-11-28\",\"to\":\"2027-01-10\""))
 }
 
+test "changing between Table and List leaves the rows in order" {
+    let p = a_list("/deal?view=all&sort=-amount")
+    p.press("List")
+    p.settles()
+    assert p.address() == "/deal?view=all&sort=-amount&looks=list" && in_order(p, ["Switches", "Network", "Cameras"])
+    p.press("Table")
+    p.settles()
+    assert p.address() == "/deal?view=all&sort=-amount" && in_order(p, ["Switches", "Network", "Cameras"])
+}
+
+test "List names the sum beside its group and counts each heading once" {
+    let p = a_list("/deal?view=all&by=stage&looks=list")
+    assert in_order(p, ["Meeting 2", "Amount 219,000\u{a0}kr", "Cameras", "Switches", "Won 1", "Network"])
+    assert p.has_attr("aria-rowcount", "5") && p.has_attr("aria-rowindex", "5")
+}
+
+test "List shows one line, keeps the full columns, and can itself be kept" {
+    let p = with_saved("/deal?view=$MY_LIST")
+    p.press("List")
+    p.settles()
+    assert p.address() == "/deal?view=$MY_LIST&looks=list" && p.shows("Switches")
+    assert !p.has_attr("role", "columnheader") && p.has_attr("aria-rowindex", "1")
+    p.press("Save")
+    assert last_sent(p).contains("\"set\":{\"looks\":\"list\"}") && p.address() == "/deal?view=$MY_LIST"
+    p.settles()
+    assert !p.has_attr("role", "columnheader") && p.shows("Switches")
+    p.press("Table")
+    p.settles()
+    assert p.address() == "/deal?view=$MY_LIST&looks=table"
+    assert in_order(p, ["Name: s", "Name", "Sales stage", "Amount", "Switches"])
+    let short = with_saved("/deal?view=$MY_LIST&columns=amount&looks=list")
+    assert short.shows("Switches") && !short.has_attr("role", "columnheader")
+}
+
 test "a calendar of today's screens stays one when its filter is saved here" {
     let p = with_saved("/deal?view=$MY_LIST")
     let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}").replace("\"looks\":\"table\"", "\"looks\":\"calendar\"").replace("\"groups\":null", "\"groups\":{\"by\":\"closes\",\"per\":\"month\"}")
@@ -203,7 +237,7 @@ test "whatever today's screens can ask is said in words" {
     ] { std.test.assert_msg(chip_of(asked).contains(said), "$said is not in ${chip_of(asked)}") }
 }
 
-test "on a phone all that a list can be stands behind one sign, and it can be kept there" {
+test "a phone shows view buttons beside Search and keeps the list from Display" {
     let p = with_saved("/deal?view=all")
     p.happens(web.Happened { what: "wide", text: "390" })
     p.press("Display")
@@ -217,8 +251,9 @@ test "on a phone all that a list can be stands behind one sign, and it can be ke
     p.settles()
     let one = with_saved("/deal?view=$MY_LIST&sort=name")
     one.happens(web.Happened { what: "wide", text: "390" })
+    assert one.has_attr("aria-label", "Board") && one.has_attr("aria-label", "Table")
     one.press("Display")
-    assert one.shows("Columns") && one.shows("Group by") && one.shows("Board")
+    assert one.shows("Columns") && one.shows("Group by") && !one.shows("Board")
     one.press("Save")
     assert last_sent(one).contains("\"order\":[\"name\"]")
 }
@@ -226,11 +261,13 @@ test "on a phone all that a list can be stands behind one sign, and it can be ke
 test "one's own come first and say so, and in a list that everybody sees they are each one's own" {
     let p = a_list("/customers?view=all")
     p.becomes("company", companies().replace("\"name\":\"Stenvik Energi\",\"customer\":\"current\",\"owner\":{\"id\":\"$A\"", "\"name\":\"Stenvik Energi\",\"customer\":\"current\",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\""))
+    assert p.shows("Owner")
     p.press("Mine")
     p.settles()
+    assert !p.shows("Owner")
     assert p.sent.any({ one => one.contains("{\"field\":\"owner\",\"is\":\"me\"}") }) && p.shows("Account owner: me")
     p.press("Mine")
-    assert p.address() == "/customers?view=all"
+    assert p.shows("Owner") && p.address() == "/customers?view=all"
 }
 
 test "all saved lists of a kind are a list too, the one that nobody has changed for the longest first" {
@@ -263,8 +300,9 @@ test "what is over by now stays so when its first day is picked" {
 test "a column that the list is grouped by stays in it when another is added" {
     let p = with_saved("/deal?view=$MY_LIST")
     p.becomes("view", "[${a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}").replace("\"groups\":null", "\"groups\":{\"by\":\"stage\"}")}]")
-    p.press("Columns")
+    p.press("Display")
     p.press("Closes")
+    p.shuts()
     p.press("Save")
     assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"name\",\"width\":240},{\"field\":\"stage\"},{\"field\":\"amount\",\"width\":120,\"total\":\"sum\"},{\"field\":\"closes\"}]}")
 }
@@ -272,8 +310,9 @@ test "a column that the list is grouped by stays in it when another is added" {
 test "a column that is closed to whoever saves the list stays there for the others" {
     let p = with_saved("/deal?view=$ALL_LIST")
     p.becomes("view", "[${a_saved(ALL_LIST, "Säljmöte", ",\"owner\":null").replace("{\"field\":\"stage\"}", "{\"field\":\"margin\",\"width\":90}")}]")
-    p.press("Columns")
+    p.press("Display")
     p.press("Closes")
+    p.shuts()
     p.press("Save")
     assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"name\",\"width\":240},{\"field\":\"margin\",\"width\":90},{\"field\":\"amount\",\"width\":120,\"total\":\"sum\"},{\"field\":\"closes\"}]}")
 }
@@ -296,8 +335,9 @@ test "which lanes show is saved with the list, and what else today's screens kee
     let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}", "{\"kind\":\"deal\"}").replace("\"looks\":\"table\"", "\"looks\":\"board\"").replace("\"groups\":null", "\"groups\":{\"by\":\"stage\",\"shown\":[\"won\"],\"width\":200}")
     p.becomes("view", "[$one]")
     assert !p.reads().contains("Save ")
-    p.press("Group by")
+    p.press("Display")
     picks_there(mut p, "Meeting")
+    p.shuts()
     p.press("Save")
     assert last_sent(p).contains("\"set\":{\"groups\":{\"by\":\"stage\",\"width\":200,\"shown\":[\"won\",\"meeting\"]}}")
 }
@@ -361,4 +401,31 @@ test "Mine and M keep the open company, search, columns, order and other filters
         p.settles()
         assert p.address() == before
     }
+}
+
+test "choosing a column while Mine is on keeps the owner for the whole list" {
+    let p = a_list("/customers?view=all")
+    p.hits("m")
+    p.settles()
+    assert p.shows("Account owner: me") && !p.shows("Owner")
+    p.press("Display")
+    p.press("Domain name")
+    p.shuts()
+    p.hits("m")
+    p.settles()
+    assert p.address().contains("columns=") && p.shows("Owner") && !p.shows("Account owner: me")
+}
+
+test "Display stays open when saving columns needs room beside an open deal" {
+    let p = with_saved("/deal/$B?view=$ALL_LIST")
+    p.becomes("view", "[${a_saved(ALL_LIST, "Sales meetings", ",\"owner\":null")}]")
+    p.happens(web.Happened { what: "wide", text: "1200" })
+    p.press("Display")
+    assert p.has_attr("aria-label", "Find a field")
+    p.press("Closes")
+    assert p.has_attr("aria-label", "Find a field") && p.shows("Save")
+    p.press("Starts")
+    p.shuts()
+    p.press("Save")
+    assert last_sent(p).contains("\"field\":\"closes\"") && last_sent(p).contains("\"field\":\"starts\"") && !p.has_attr("aria-label", "Find a field")
 }

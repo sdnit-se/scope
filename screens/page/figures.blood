@@ -4,7 +4,7 @@ namespace page
 @derive(std.Json)
 pub struct FiguresAt { pub open: str = "", pub tab: str = "", pub period: str = "" }
 @derive(std.Json)
-pub struct Figures { pages: web.Asked<Dashboard> = web.Asked.none(), mine: web.Asked<Favourite> = web.Asked.none() }
+pub struct Figures { first: Option<scope.Id> = .None, pages: web.Asked<Dashboard> = web.Asked.none(), mine: web.Asked<Favourite> = web.Asked.none() }
 @derive(std.Json, web.Row)
 struct Favourite { id: scope.Id, target: Option<web.Link> = .None }
 fn Figures.favourite(s: Figures, id: str) -> Option<scope.Id> {
@@ -50,6 +50,14 @@ impl web.Page<FiguresAt, FiguresSaid> for Figures {
         if d.member is .Some(me) && d.kind("entry").is_some() {
             d.find(mut s.mine, scope.Find { kind: "entry", fits: .Some(web.is("member", me)), limit: .Some(2000) })
         }
+        let reserved = d.kept("first figures")
+        if s.pages.len() == 0 && s.pages.state() is .Here && at.open.is_empty() && d.kind("dashboard") is .Some(k) && k.may.contains("make") {
+            let id = (try scope.Id.parse(reserved)).ok() ?? d.fresh()
+            s.first = .Some(id)
+            d.keep("first figures", "$id")
+        } else if !reserved.is_empty() && s.pages.at(reserved).is_some() && !d.pending.any({ one => one.id == reserved && one.done == 0 }) {
+            d.keep("first figures", "")
+        }
         if s.pages.len() == 0 || !at.open.is_empty() && !at.tab.is_empty() { return }
         let next = at.clone()
         if next.open.is_empty() { next.open = s.pages.key(0) }
@@ -66,6 +74,22 @@ impl web.Page<FiguresAt, FiguresSaid> for Figures {
             d.change([web.make("dashboard", id, [web.put("name", name.trim()), web.put("layout", l.layout())])], t"Dashboard created.")
             at.open = "$id"
             at.tab = ""
+            return
+        }
+        if at.open.is_empty() {
+            if !may.contains("make") { return }
+            let by = web.Tongue { other: d.now_here.other.clone() }
+            let .Some(l) = s.starter(at, d.kinds, by) else { return }
+            let name = by.says(t"My figures")
+            if what is .Copy { id, name: title } && id.is_empty() {
+                name = title.trim()
+            } else if what is .Rename { id, name: title } && id.is_empty() {
+                name = title.trim()
+            } else if !l.apply(mut at, what, mut d) { return }
+            if name.is_empty() { return }
+            let .Some(id) = s.first else { return }
+            d.change([web.make("dashboard", id, [web.put("name", name), web.put("layout", l.layout())])], t"Dashboard created.")
+            at.open = "$id"
             return
         }
         let .Some(here) = s.which(at) else { return }
@@ -99,34 +123,39 @@ impl web.Page<FiguresAt, FiguresSaid> for Figures {
         }
         let from = if what is .Chart { saw, id, .. } && !id.is_empty() { saw.clone() } else { here.layout.clone() }
         let .Some(l) = here.read() else { return }
-        if what is .AddTab(name) {
-            if name.trim().is_empty() { return }
-            let tab = fresh_tab(d.fresh(), name.trim())
-            at.tab = tab.id.clone()
-            l.tabs.push(tab)
-        } else {
-            let .Some(i) = l.tab(at.tab) else { return }
-            match what {
-                .Icon { id, name } => {
-                    if l.tabs[i].id != id { return }
-                    if name.is_empty() { let _ = l.tabs[i].whole.remove("icon") } else { l.tabs[i].set("icon", name) }
-                },
-                .TabTitle(name) => { if name.trim().is_empty() { return }; l.tabs[i].set("title", name.trim()) },
-                .RemoveTab => {
-                    let id = l.tabs[i].id.clone()
-                    l.tabs = [p.clone() for p in l.tabs if p.id != id]
-                    at.tab = ""
-                },
-                .MoveTab { id, before } => {
-                    at.tab = l.tabs[i].id.clone()
-                    l.tabs = moved(l.tabs, id, before)
-                },
-                _ => if !l.edit(i, what, mut d) { return },
-            }
-        }
+        if !l.apply(mut at, what, mut d) { return }
         d.change([web.set("dashboard", here.id, [web.put("layout", l.layout()).from(from)])], t"Dashboard updated.")
     }
     fn view(s: Self, at: FiguresAt, mut v: web.View) { s.draw(at, mut v) }
+}
+
+fn Layout.apply(mut l: Layout, mut at: FiguresAt, what: FiguresSaid, mut d: web.Data) -> bool {
+    if what is .AddTab(name) {
+        if name.trim().is_empty() { return false }
+        let tab = fresh_tab(d.fresh(), name.trim())
+        at.tab = tab.id.clone()
+        l.tabs.push(tab)
+    } else {
+        let .Some(i) = l.tab(at.tab) else { return false }
+        match what {
+            .Icon { id, name } => {
+                if l.tabs[i].id != id { return false }
+                if name.is_empty() { let _ = l.tabs[i].whole.remove("icon") } else { l.tabs[i].set("icon", name) }
+            },
+            .TabTitle(name) => { if name.trim().is_empty() { return false }; l.tabs[i].set("title", name.trim()) },
+            .RemoveTab => {
+                let id = l.tabs[i].id.clone()
+                l.tabs = [p.clone() for p in l.tabs if p.id != id]
+                at.tab = ""
+            },
+            .MoveTab { id, before } => {
+                at.tab = l.tabs[i].id.clone()
+                l.tabs = moved(l.tabs, id, before)
+            },
+            _ => if !l.edit(i, what, mut d) { return false },
+        }
+    }
+    true
 }
 
 fn Layout.edit(mut l: Layout, i: u64, change: FiguresSaid, mut d: web.Data) -> bool {

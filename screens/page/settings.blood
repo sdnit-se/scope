@@ -24,8 +24,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             "signing-in" => s.ways.asks(at, mut d),
             "company" | "connections" | "entry" => {
                 if at.open == "entry" { s.ways.asks(at, mut d) }
-                d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["name", "words", "type", "value", "secret"]), order: .Some(["name"]), limit: .Some(200) })
-                d.find(mut s.colleagues, scope.Find { kind: "member", order: .Some(["name"]), limit: .Some(200) })
+                s.asks_filled(mut d)
             },
             "mail" | "mail-sorting" | "app-preferences" | "sorted" => s.mine.asks(at, mut d),
             "health" => {
@@ -36,7 +35,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             },
             "look" | "everything" => (),
             // An address that nobody knows shows the profile.
-            _ => { if d.member is .Some(me) { d.find(mut s.me, scope.Find { kind: "member", limit: .Some(1), fits: .Some(web.is("id", me)) }) } },
+            _ => { if d.member is .Some(me) { d.find(mut s.me, web.only("member", me)) } },
         }
     }
     fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d), .Takes(yes) => { let kinds = if yes { all_kinds(d.kinds) } else { [] }; d.takes_all(kinds) } } }
@@ -199,10 +198,7 @@ fn form_keys(mut v: web.View, s: Settings, at: SettingsAt) {
             part.setting(mut v, full, t"$key", .None, at.at == full) { v => v.el("div", FORM_KEY, []) { v =>
                 // It is shown to whoever has just made it, and only while it is the one that Scope has.
                 if !secret.now.is_empty() && text_in(r, "words") == part.signs_with(secret.now) {
-                    v.el("div", SHOWN_ONCE, [.Key("made"), .Role("status")]) { v =>
-                        v.el("p", web.PLAIN, []) { v => v.say(t"Copy it now. It is not shown again.") }
-                        to_copy(mut v, t"Copy key", secret.now)
-                    }
+                    shown_once(mut v, t"Copy key", secret.now)
                 } else { v.el("span", part.PROSE, []) { v => if r.field("secret") != "true" { v.say(t"No signing key") } else { v.say(t"Signing key set") } } }
                 part.bar(mut v) { v =>
                     part.surely(mut v, "anew ${r.id}", t"Replace key", t"Replace the key for $key? Forms signed with the old key will be rejected.", web.chance(secret.set(web.TYPED).and(web.does(part.Do.Runs { said: part.Runs.FormKeyAnew { id: r.id.clone(), secret: web.TYPED } }))), false, .Some(t"Replace key"))
@@ -220,6 +216,12 @@ fn form_keys(mut v: web.View, s: Settings, at: SettingsAt) {
     }
 }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
+
+/// What the company has filled in, and the colleagues that some of it names.
+fn Settings.asks_filled(mut s: Settings, mut d: web.Data) {
+    d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["name", "words", "type", "value", "secret"]), order: .Some(["name"]), limit: .Some(200) })
+    d.find(mut s.colleagues, scope.Find { kind: "member", order: .Some(["name"]), limit: .Some(200) })
+}
 
 fn set_filled(mut v: web.View, s: Settings, at: SettingsAt, name: web.Words, all: Vec<Filled>) {
     part.settings_group(mut v, name) { v =>
