@@ -46,6 +46,50 @@ test "what somebody keeps leads to where it is, and what is everybody's stands b
     assert in_order(p, ["Favorites", "Stenvik Energi", "Won lately", "This spring", "For everybody", "Tasks"]) && !p.shows("Alla affärer")
 }
 
+test "a saved list at the side asks for its rows in the same trip as its tabs" {
+    let p = with_side("/people")
+    let sent = p.sent.len()
+    p.press("Won lately")
+    let first = last_sent(p)
+    assert first.contains("\"kind\":\"view\"") && first.contains("\"kind\":\"deal\"") && first.contains("\"field\":\"stage\",\"is\":\"won\"")
+    p.settles()
+    assert p.sent.len() == sent + 1
+}
+
+test "a changed or removed list at the side never shows the rows of the earlier question" {
+    for changed in [true, false] {
+        let p = with_side("/people")
+        p.has_now("deal", "[{\"id\":\"$A\",\"name\":\"Earlier result\",\"stage\":\"won\"}]")
+        p.has_now("view", if changed { side_views().replace("\"won\"", "\"lost\"") } else { "[]" })
+        p.press("Won lately")
+        assert last_sent(p).contains("\"field\":\"stage\",\"is\":\"won\"")
+        p.settles_once()
+        assert !p.shows("Earlier result") && last_sent(p).contains("\"kind\":\"deal\"")
+        assert last_sent(p).contains("\"field\":\"stage\",\"is\":\"lost\"") == changed && !last_sent(p).contains("\"is\":\"won\"")
+        p.has_now("deal", "[{\"id\":\"$B\",\"name\":\"Current result\",\"stage\":\"lost\"}]")
+        p.settles()
+        assert p.shows("Current result") && !p.shows("Earlier result")
+    }
+}
+
+test "a saved list that is not at the side waits for its own question" {
+    let p = with_side("/people", 1_440, "[]")
+    p.happens(web.Happened { what: "go", text: "/deal?view=$VIEW" })
+    assert last_sent(p).contains("\"kind\":\"view\"") && !last_sent(p).contains("\"do\":\"find\",\"with\":{\"kind\":\"deal\"")
+    p.settles()
+    assert last_sent(p).contains("\"field\":\"stage\",\"is\":\"won\"")
+}
+
+test "a filter at the side cannot ask about a field that is closed to this person" {
+    let p = with_side("/people")
+    p.becomes("view", side_views().replace("\"stage\"", "\"private_stage\""))
+    p.press("Won lately")
+    let first = last_sent(p)
+    assert first.contains("\"kind\":\"view\"") && !first.contains("\"kind\":\"deal\"")
+    p.settles()
+    assert !p.sent.any({ body => body.contains("private_stage") })
+}
+
 test "a favorite is put in a folder by dragging, and before another one, and nobody else's menu changes" {
     let p = with_side("/people")
     p.drops("Stenvik Energi", "{\"zone\":\"$A_FOLDER\",\"before\":\"\"}")
