@@ -6,7 +6,9 @@ import { writes } from './writes.ts'
 import { pictured, type Cut } from './picture.ts'
 
 type Errand =
-  | { do: 'Download'; name: string; type: string; body: string }
+  | { do: 'Aside'; sheet: string }
+  | { do: 'OnClose'; name: string; warn: boolean; value: string }
+  | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour' | 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
@@ -46,7 +48,7 @@ const said = (it: Program, app: bigint, size: number) => {
 const where = (it: Program, node: number) => BigInt.asUintN(64, it.screens_where(app, node))
 const none = new Uint8Array()
 /** All that somebody would miss, as it was after the last thing that held, and what has the keyboard. */
-let spare = '', returns = 0n
+let spare = '', aside = '', returns = 0n
 export const tell = (what: Happened, body = none) => {
   // While it is begun anew nothing is heard. What comes from the server then is asked for again.
   if (!program) return
@@ -150,11 +152,14 @@ const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (con
 
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
-  const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
+  const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
-  const { width, height } = it.getBoundingClientRect(), under = by.bottom + 4 + height <= innerHeight || by.top < height
+  const { width, height } = it.getBoundingClientRect()
+  // One of the rail's stands beside it. From the lower half it goes upwards, since more may come into it.
+  if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > innerHeight / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
+  const under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
 }
@@ -183,7 +188,8 @@ const pours = async (id: string, file: File) => {
   const controller = new AbortController()
   pouring.set(id, controller)
   let next = 0, status = 200, said = none
-  if (!under++) addEventListener('beforeunload', stays)
+  under++
+  warn()
   const part = async (n: number) => {
     for (const wait of [300, 1_500, 0]) {
       const answer = await fetch(`/file/${id}/${n}`, { method: 'POST', signal: controller.signal, body: file.slice(n * PART, (n + 1) * PART) }).catch(() => undefined)
@@ -193,7 +199,8 @@ const pours = async (id: string, file: File) => {
     }
   }
   await Promise.all([0, 1, 2].map(async () => { while (!controller.signal.aborted && status === 200 && next * PART < file.size) await part(next++) }))
-  if (!--under) removeEventListener('beforeunload', stays)
+  under--
+  warn()
   pouring.delete(id)
   if (controller.signal.aborted) return
   for (const [key, one] of picked) if (one === file) picked.delete(key)
@@ -201,6 +208,14 @@ const pours = async (id: string, file: File) => {
 }
 /** The browser asks whoever leaves while something is on its way that would be lost with the page. */
 const stays = (event: Event) => event.preventDefault()
+let onClose: { name: string; value: string } | undefined
+const warn = () => {
+  if (under || onClose) addEventListener('beforeunload', stays)
+  else removeEventListener('beforeunload', stays)
+}
+addEventListener('pagehide', (event) => {
+  if (onClose?.value && !event.persisted) localStorage.setItem(kept + onClose.name, onClose.value)
+})
 const taken = (node: Node | undefined, all: Iterable<File>) => {
   const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size } })
   if (node && some.length) tell({ what: 'files', node: numbers.get(node)!, text: JSON.stringify(some) })
@@ -216,7 +231,13 @@ const errand = (one: Errand) => {
     picked.delete(one.key)
     pouring.get(one.id)?.abort()
   } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
-  else if (one.do === 'Download') {
+  else if (one.do === 'Read') {
+    const file = picked.get(one.key)
+    picked.delete(one.key)
+    const failed = () => tell({ what: 'read', text: one.key, status: 0 })
+    if (!file) queueMicrotask(failed)
+    else void file.arrayBuffer().then((bytes) => tell({ what: 'read', text: one.key, status: 200 }, new Uint8Array(bytes)), failed)
+  } else if (one.do === 'Download') {
     const link = document.createElement('a')
     link.download = one.name
     link.href = URL.createObjectURL(new Blob([one.body], { type: one.type }))
@@ -239,6 +260,8 @@ const errand = (one: Errand) => {
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
+  else if (one.do === 'Aside') aside = one.sheet
+  else if (one.do === 'OnClose') { onClose = one.warn ? one : undefined; warn() }
   else if (one.do === 'Keep') {
     localStorage.setItem(kept + one.name, one.value)
     // Only the tab which handed this over may check it on reload. Another tab opening must not withdraw a send.
@@ -471,8 +494,9 @@ const files: Record<string, string> = JSON.parse(document.documentElement.datase
 const file = (name: string) => files[name] ?? name
 /** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
-let was_wide = wide()
-addEventListener('resize', () => { if (wide() !== was_wide) tell({ what: 'wide', text: `${was_wide = wide()}` }) })
+const size = () => `${wide()} ${Math.floor(innerHeight / 50)}`
+let was_size = size()
+addEventListener('resize', () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: innerHeight }) } })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
@@ -536,7 +560,9 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
     // Letters may have come until now.
     const field = document.activeElement
     half = !what?.again && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ? { value: field.value, from: field.selectionStart, to: field.selectionEnd } : undefined
-    begins(next, text, here(), spare, { fell: Math.max(1, falling.length), about: again ? about : 0n })
+    // Only on recovery do the two need to go together. JSON.parse would round the ids in the copy.
+    const saved = aside && spare ? `${spare.slice(0, -1)},"sheet":${JSON.stringify(aside)}}` : spare
+    begins(next, text, here(), saved, { fell: Math.max(1, falling.length), about: again ? about : 0n })
     if (again && !about) { const it = again; again = undefined; tell({ ...it, again: true }) }
   } catch (e) { void falls(e) }
 }
