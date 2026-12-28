@@ -84,6 +84,7 @@ const becomes = (node: HTMLInputElement | HTMLTextAreaElement, was: string, now:
   if (document.activeElement === node && selectionStart !== null) { const at = selectionStart + (before?.length ?? 0); node.setSelectionRange(at, at) }
 }
 const attribute = (node: Element, name: string, value: string | undefined) => {
+  if (name === 'data-title') { document.title = value ?? 'Scope'; return }
   if (name === 'on') {
     const all = new Map<string, string[]>()
     for (const one of (value ?? '').split(' ')) { const [what = '', keys = ''] = one.split(':'); all.set(what, [...(all.get(what) ?? []), ...keys.split(',')]) }
