@@ -3,13 +3,19 @@ namespace scope.prepared
 
 pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
     b.setting("prepared", "Prepared for you, with the key as the secret value", .Data)
+    visits(mut b)
+    b.writes("prepared.mornings", "Prepares the morning for each colleague.", mornings, every: "06:00", open: .Inside)?
     b.rule("an-owner-chooses-what-leaves", ["setting"], [], chosen, checks: true)?
     b.works_out("proposal_marks", "revisions TEXT NOT NULL", "Dismissed revisions without their contents")
     b.works_out("proposals", "versions TEXT NOT NULL, expires TEXT NOT NULL", "Short-lived sealed proposals by visible evidence")
     b.rule("proposals-follow-their-sources", ["setting", "person", "company", "deal", "note", "task", "about", "message", "thread"], [], discarded)?
+    b.rule("prepare-an-answer", ["message"], ["direction"], arrived)?
+    b.writes("prepared.inbox", "Prepares answers for waiting conversations.", catch_up, every: "15 minutes", open: .Inside)?
     b.reads("prepared.status", "Whether proposals are on, with today's limits and use for an owner.", status)?
     b.reads("prepared", "What is ready from what you can see of this record, with its sources.", read)?
     b.writes("prepare", "Prepares a proposal if the evidence has changed. Read it with prepared.", prepare)?
+    b.writes("prepared.read", "Mark your morning overview read on every device.", seen,
+        untried: "It takes the revision of the morning overview.")?
     b.writes("prepared.wrong", "Hide this revision as wrong, or take it back with undo.", wrong,
         untried: "It takes the revision of a proposal.")?
     b.sends("prepared.make", "Prepares a proposal from the visible evidence.", take, send, keep, open: .Inside, harmless: true)?
@@ -19,16 +25,16 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
 pub struct Ask {
-    /// company, person or deal
+    /// company, person, deal or thread with a record, day for your own morning, or customers for the current accounts.
     pub kind: str,
     @std.Json(omit_empty) pub record: Option<scope.Id> = .None,
 }
 
 @derive(std.Json, scope.Ts)
-@std.Json(deny_unknown_fields)
 pub struct Target {
     pub kind: str,
     pub record: scope.Id,
+    pub on_arrival: bool = false,
 }
 
 @derive(std.Json, scope.Ts)
@@ -46,7 +52,11 @@ pub struct Proposal {
     pub state: str,
     pub revision: str = "",
     pub lines: Vec<Line> = [],
+    @std.Json(omit_empty) pub facts: Option<Facts> = .None,
+    pub customers: Vec<Customer> = [],
+    pub draft: str = "",
     pub flagged: bool = false,
+    pub read: bool = false,
     pub rests: Vec<str> = ["setting"],
 }
 
@@ -64,6 +74,7 @@ pub struct Wrong {
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 priv struct Setup {
+    provider: Provider = .Cloudflare, @std.Json(rename: "region") location: str = "",
     on: bool = false, account: str = "", model: str = "", calls: u64 = 0, budget: u64 = 0, price: u64 = 0,
 }
 
@@ -101,7 +112,7 @@ priv fn chosen(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
         }
         let choice = scope.setting_or("prepared", Setup {}) catch {
             _ => {
-                fail scope.Refusal.on("value", "Give an account, model, on, calls, budget and price for proposals.")
+                fail scope.Refusal.on("value", "Choose a provider and model and set on, calls, budget and price for proposals.")
             }
         }
         if !choice.on { continue }
@@ -111,9 +122,8 @@ priv fn chosen(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
             let _ = scope.Records.put([scope.Change.to("setting", line.record, [scope.to("value", off)])])?
             continue
         }
-        if choice.account.is_empty() || choice.account.len() > 64 || !std.bytes.of_str(choice.account).all({ c => std.text.is_ascii_alnum(c) || c == '-' || c == '_' })
-            || choice.model.trim().is_empty() || choice.model.len() > 200 || (try scope.secret_of("prepared")).is_err() {
-            fail scope.Refusal.on("value", "Fill in the account, model and sealed key before turning proposals on.")
+        if !configured(choice) || (try scope.secret_of("prepared")).is_err() {
+            fail scope.Refusal.on("value", "Give a model, its secret key and either a Cloudflare account or a Bedrock region in Stockholm or Frankfurt.")
         }
         if choice.price == 0 || choice.budget < choice.price || choice.budget > 1_000_000_000 || choice.calls == 0 || choice.calls > 100_000 {
             fail scope.Refusal.on("value", "Set positive daily limits for calls and cost and a price per request within the budget.")
@@ -123,7 +133,7 @@ priv fn chosen(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
 
 priv fn setup() -> Option<Setup> needs { scope.Records } {
     let .Ok(one) = try scope.setting<Setup>("prepared") else { return .None }
-    if !one.on || one.model.trim().is_empty() || one.price == 0 || (try scope.secret_of("prepared")).is_err() { return .None }
+    if !one.on || !configured(one) || one.price == 0 || (try scope.secret_of("prepared")).is_err() { return .None }
     .Some(one)
 }
 
