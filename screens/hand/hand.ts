@@ -5,8 +5,11 @@
 //     bun screens/hand/hand.ts PROGRAM 300             so many seconds
 //     bun screens/hand/hand.ts PROGRAM 20 4711         from this number on. What it says when something breaks begins with the number that breaks it
 //     bun screens/hand/hand.ts PROGRAM again 4711      this one alone, cut down
+//     bun screens/hand/hand.ts PROGRAM known           the same eight each time, for the checks of a change: what falls there fell because of that change
 import { availableParallelism } from 'node:os'
 
+/** Each has found something once: words that were gone, a page that stopped, two things with one key, a colleague who was two groups. */
+const KNOWN = [32, 253, 453, 1086, 5138, 7222, 20273, 70009]
 const [program = '', how = '20', from] = process.argv.slice(2), STEPS = Number(process.env.HAND_STEPS ?? 400), many = Math.max(2, Math.min(16, Number(process.env.HAND_JOBS ?? availableParallelism())))
 type Ran = { lines: string[]; why: string; sort: string }
 /** Why it broke, or nothing, and of what sort that is: without the words, the numbers and the ids that are others each time. */
@@ -43,16 +46,18 @@ const cut = async (first: Ran) => {
 const told = async (number: number | string, ran: Ran, times: number) => {
   const { steps, whole } = await cut(ran), start = JSON.parse(ran.lines[0]!)
   console.log(`\n${number}: ${ran.why}${times > 1 ? `  (${times} times)` : ''}\n  ${start.who} at ${start.address}, ${start.wide} wide${whole ? ', and it does not break when its steps are done again' : ''}`)
+  console.log(`  root: ${ran.sort}`)
   for (const line of whole ? steps.slice(-8) : steps) { const { what, name, nth, key, text, n } = JSON.parse(line); console.log(`    ${what}${name !== undefined ? ` "${name}"${nth ? ` (${nth + 1})` : ''}` : ''}${key ? ` ${key}` : ''}${text !== undefined ? ` ${JSON.stringify(text.length > 80 ? `${text.slice(0, 80)}…` : text)}` : ''}${n ? ` ${n}` : ''}`) }
   if (process.env.HAND_KEEPS) await Bun.write(`${process.env.HAND_KEEPS}/${number}.steps`, [ran.lines[0], ...steps].join('\n') + '\n')
 }
 
 if (how === 'again') { const ran = await run([from!, String(STEPS)]); if (ran.why) await told(from!, ran, 1); else console.log(`${from} holds.`); process.exit(ran.why ? 1 : 0) }
-const begun = Date.now(), ends = begun + Number(how) * 1000, first = from ? Number(from) : Math.floor(Math.random() * 1e9), broke = new Map<string, { number: number; ran: Ran; times: number }>(), lacks = new Set<string>()
+const begun = Date.now(), ends = how === 'known' ? Infinity : begun + Number(how) * 1000, first = from ? Number(from) : how === 'known' ? 0 : Math.floor(Math.random() * 1e9), broke = new Map<string, { number: number; ran: Ran; times: number }>(), lacks = new Set<string>()
 let next = first, held = 0, steps = 0
 await Promise.all(Array.from({ length: many }, async () => {
   while (Date.now() < ends) {
-    const number = next++, ran = await run([String(number), String(STEPS)])
+    const number = how === 'known' ? KNOWN[next++ - first] : next++; if (number === undefined) { next--; return }
+    const ran = await run([String(number), String(STEPS)])
     steps += ran.lines.length
     if (!ran.why) { held++; continue }
     const there = broke.get(ran.sort)
@@ -61,5 +66,5 @@ await Promise.all(Array.from({ length: many }, async () => {
   }
 }))
 for (const { number, ran, times } of [...broke.values()].sort((a, b) => b.times - a.times)) await told(number, ran, times)
-console.log(`\n${steps} steps by ${next - first} hands from ${first} on: ${held} held${broke.size ? `, and ${broke.size} things broke. One of them again: screens/hand/press again NUMBER` : '.'}`)
+console.log(`\n${steps} steps by ${next - first} hands ${how === 'known' ? 'that are the same each time' : `from ${first} on`}: ${held} held${broke.size ? `, and ${broke.size} things broke. One of them again: screens/hand/press again NUMBER` : '.'}`)
 process.exit(broke.size ? 1 : 0)
