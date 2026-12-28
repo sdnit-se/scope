@@ -144,6 +144,45 @@ test "only new notes can give just the customers they reach, and only through li
     }
 }
 
+test "a meeting comes due without a write, and a note on another company also brings it up to date" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            Turned.it_is("2026-12-01T10:00:00Z")
+            let sven = hired("Sven", ["seller"])?
+            let (one, two, other) = (a_customer("Boats"), a_customer("Cars"), a_customer("Planes"))
+            wrote(sven, [one.clone(), two.clone(), other.clone()])?
+            wrote(sven, noted_on(one.id, "Meeting", "2026-12-01"))?
+            let all = tried(sven, "customers.standing", Nothing {})?
+            assert !std.json.encode(all).contains("Meeting") && at(all, "rests.*").contains("clock:2026-12-01T12:00:00")
+            let after = customers.Standings { after: .Some(std.num.parse_u64(at(all, "revision")) ?? 0) }
+            Turned.it_is("2026-12-01T13:00:00Z")
+            let due = tried(sven, "customers.standing", after)?
+            assert at(due, "after") == at(all, "revision") && at(due, "customers.*.id") == "${one.id ?? new_id()}"
+            assert at(due, "customers.0.heard.line") == "Meeting" && !at(due, "rests.*").contains("clock:")
+            wrote(sven, noted_on(two.id, "Call", "2026-11-30"))?
+            let both = tried(sven, "customers.standing", after)?
+            assert at(both, "after") == at(all, "revision") && at(both, "customers.*.id").split("|").len() == 2
+            assert std.json.encode(both).contains("Meeting") && std.json.encode(both).contains("Call")
+        }
+    }
+}
+
+test "an answer from yesterday gives way to all the headings of today" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            Turned.it_is("2026-12-01T10:00:00Z")
+            let sven = hired("Sven", ["seller"])?
+            let one = a_customer("Boats")
+            wrote(sven, [one.clone(), a_customer("Cars")])?
+            let all = tried(sven, "customers.standing", Nothing {})?
+            let after = customers.Standings { after: .Some(std.num.parse_u64(at(all, "revision")) ?? 0) }
+            Turned.it_is("2026-12-02T10:00:00Z")
+            wrote(sven, noted_on(one.id, "Calling", "2026-12-01"))?
+            assert tried(sven, "customers.standing", after)? == tried(sven, "customers.standing", Nothing {})?
+        }
+    }
+}
+
 test "a company that is there already begins with the same days that the rule keeps from then on" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

@@ -153,6 +153,8 @@ pub fn late_tasks() -> Map<str, Late> needs { scope.Records } fails { scope.Refu
 @derive(std.Json, scope.Row)
 priv struct Revision_ { n: u64 }
 @derive(std.Json, scope.Row)
+priv struct When_ { at: str }
+@derive(std.Json, scope.Row)
 priv struct Added_ { id: scope.Id, kind: str }
 @derive(std.Json)
 priv struct Contact_ { company: Option<Named_> }
@@ -160,20 +162,31 @@ priv struct Contact_ { company: Option<Named_> }
 /// A new note can reach several accounts and contacts. Read every link and note as the caller. If any is missing,
 /// or anything was edited, moved or taken away, only a whole answer is safe. Nothing about a record goes on the line.
 priv fn noted_since(after: u64) -> Option<Vec<scope.Id>> needs { scope.Records } fails { scope.Refusal } {
+    let .Some(since) = scope.known_one<When_>(sql"SELECT at FROM act WHERE id = $after")? else { return .None }
+    // At midnight the headings themselves can change, even for somebody with no notes.
+    let zone = scope.setting<str>("zone") ?? "UTC"
+    if scope.day_in(zone, since.at) != scope.day_in(zone, scope.moment()) { return .None }
     let first = (after + 1) * scope.ROOM.to_u64()
     let changed: Vec<Revision_> = scope.known_unseen("An erasure makes the answer whole. Nothing of what went is given.", sql"""
         SELECT id AS n FROM change WHERE id >= $first UNION ALL SELECT id AS n FROM erased WHERE id >= $first LIMIT 1
         """)?
     if !changed.is_empty() { return .None }
     let added: Vec<Added_> = scope.known(sql"SELECT id, kind FROM record WHERE id >= $first LIMIT 101")?
-    if added.is_empty() || added.len() > 100 || added.any({ one => one.kind != "note" && one.kind != "about" }) { return .None }
+    if added.len() > 100 || added.any({ one => one.kind != "note" && one.kind != "about" }) { return .None }
     let notes = ["${one.id}" for one in added if one.kind == "note"]
     let links = ["${one.id}" for one in added if one.kind == "about"]
     let sees = seen_of("about")?
-    if notes.is_empty() || links.is_empty() || !sees.contains("item") || !sees.contains("target") || seen_of("note")?.is_empty() { return .None }
+    if !sees.contains("item") || !sees.contains("target") || !seen_of("note")?.contains("happened") { return .None }
+    // A meeting can have happened since, though it was written down before the page opened.
+    let due: Vec<scope.One> = scope.known(sql"SELECT id FROM note WHERE happened > ${since.at} AND happened <= :now AND +id < $first LIMIT 101")?
+    if due.len() > 100 { return .None }
+    let passed = ["${one.id}" for one in due]
+    notes.append_cloned(passed)
+    if notes.is_empty() || links.is_empty() && passed.is_empty() { return .None }
     let read: Vec<scope.One> = every("note", [], among("id", notes))?
-    let about: Vec<Relation> = every("about", ["item", "target"], among("id", links))?
+    let about: Vec<Relation> = if links.is_empty() { [] } else { every("about", ["item", "target"], among("id", links))? }
     if read.len() != notes.len() || about.len() != links.len() { return .None }
+    if !passed.is_empty() { about.append_move(every<Relation>("about", ["item", "target"], among("item", passed))?) }
     let (companies, people): (Vec<scope.Id>, Vec<str>) = ([], [])
     for link in about {
         let .Some(item) = link.item else { return .None }
@@ -194,7 +207,7 @@ priv fn noted_since(after: u64) -> Option<Vec<scope.Id>> needs { scope.Records }
 
 priv fn standing(ask: Standings) -> Standing needs { scope.Records } fails { scope.Refusal } {
     let revision = (scope.known_one<Revision_>(sql"SELECT coalesce(max(id), 0) AS n FROM act")? ?? Revision_ { n: 0 }).n
-    let only: Option<Vec<scope.Id>> = if ask.after is .Some(n) && n > 0 && n < revision { noted_since(n)? } else { .None }
+    let only: Option<Vec<scope.Id>> = if ask.after is .Some(n) && n > 0 && n <= revision { noted_since(n)? } else { .None }
     let which = if only is .Some(ids) { sql"AND c.id IN ${scope.these(ids)}" } else { sql"" }
     let wanted = is("customer", "current")
     if only is .Some(ids) {
@@ -264,7 +277,11 @@ priv fn standing(ask: Standings) -> Standing needs { scope.Records } fails { sco
             months: if of_month.contains("amount") && sums.any({ one => one > 0.0 }) { .Some(sums) } else { .None },
         })
     }
-    Standing { customers: out, revision, after: if only.is_some() { ask.after } else { .None }, rests: ["company", "person", "note", "about", "task", "assignment", "month", "clock.*"] }
+    let rests = ["company", "person", "note", "about", "task", "assignment", "month", "clock.*"]
+    if seen_of("note")?.contains("happened") && scope.known_one<When_>(sql"SELECT happened AS at FROM note WHERE happened > :now ORDER BY happened LIMIT 1")? is .Some(next) {
+        rests.push("clock:${next.at}")
+    }
+    Standing { customers: out, revision, after: if only.is_some() { ask.after } else { .None }, rests }
 }
 /// The last day that was written has been, and nothing was invoiced for a later month. When something was, that day is wrong, and they are still there.
 priv fn has_left(one: PlacedLine, today: str) -> bool {
