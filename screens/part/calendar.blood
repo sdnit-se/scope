@@ -26,9 +26,9 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
     let picks = if beside.is_some() { picks.clone().and(empty.clone()).and(at.set(web.TYPED)) } else { picks.clone() }
     // Words that are for a day that somebody has pressed are what they are, also with another day in them.
     let as_it_was = what is .Some(it) && it.is_whole()
-    let said: Option<std.time.Date> = if as_it_was { .None } else { day_said(typed, today, ahead) }
+    let said = day_said(typed, today, ahead)
     // Where it is asked what is to be done as well, both can be said at once: `call Adam on Tuesday`.
-    let (words, both): (str, Option<std.time.Date>) = if as_it_was { (typed.trim().clone(), .None) } else if said.is_none() && what.is_some() { parted(typed, today) } else { ("", .None) }
+    let (words, both): (str, Option<std.time.Date>) = if as_it_was && said.is_none() { (typed.trim().clone(), .None) } else if said.is_none() && what.is_some() { parted(typed, today) } else { ("", .None) }
     if said.is_none() { said = both }
     // `next week` and `8 j` are a day that is not finished or not understood, and nothing to do. Before a day that was found only `next` is none: `1:1` and `Jan` are.
     let is_none = if as_it_was { false } else if both.is_none() { like_a_day(words) } else { words.lower() is "next" | "this" | "nästa" | "denna" }
@@ -44,12 +44,13 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
     // Where in the week somebody begins it, and how far from there a day is.
     let from = v.tongue.likes.week_begins()
     let begins = after(first, 0 - into_week(first, from))
+    let stands = if said.is_some() || what.is_none() { said } else { value }
     // With a day that is pressed Enter takes what stands there, or else what is likely.
     let enters = if said is .Some(d) { picks.with(iso(d)) } else if what is .Some(it) { if value is .Some(on) { it.goes(if words.is_empty() { it.words.text.clone() } else { words.clone() }, iso(on)) } else if words.is_empty() { web.nothing() } else { it.asks_day() } } else { web.nothing() }
     v.el("div", CALENDAR, []) { v =>
         v.el("label", FIELD, [.IsIf("wrong", !typed.is_empty() && said.is_none() && words.is_empty())]) { v =>
             v.leaf("input", INNER, [.Label(if what.is_some() { t"What, and when" } else { t"A day, such as fri 8 or +2w" }), .Hint(if what is .Some(it) { if value.is_some() { let likely = it.words.text.clone(); t"$likely" } else { t"Call Adam on Friday" } } else { t"fri 8, 8 jan, +2w" }), .Value(typed.clone()), .Type(types), .Keys("Enter", enters), .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, if what.is_some() { .Name("plan") } else { .None }, .Attr("autocomplete", "off")])
-            if said ?? (if what.is_some() { value } else { .None }) is .Some(d) { v.says("span", FAINT, t"$d") }
+            if stands is .Some(d) { v.says("span", FAINT, t"$d") }
         }
         v.el("div", MONTH, []) { v =>
             v.el("span", MONTH_NAME, [.Aria("live", "polite")]) { v => v.text(v.tongue.month(day)) }
