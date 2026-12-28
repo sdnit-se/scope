@@ -491,6 +491,25 @@ fn stands_once(state: str, again: bool, counts: str) needs { std.test.Asserts } 
         assert ["Send to 2", "to 29 people", "0 of 29", "stopped", "Stopping", "It was never sent", "Sent to"].any({ said => open.shows(said) })
     }
 }
+test "a mail that was stopped and sent anew stands once, by what became of it last" {
+    // Two were stopped within their minute to mend a word, and the third went, waits, or was stopped as well.
+    let two = "${a_stop(K, "01")},${a_stop(B, "02")}"
+    for (state, heading) in [("scheduled", "Waits for its time 1"), ("going", "On its way 1"), ("sent", "Sent 1"), ("unsure", "To look into 1")] {
+        let p = mail_trial("/mailings", "[]", "[$two,${a_mailing(state, ",\"draft\":{\"id\":\"$A\",\"name\":\"October news\"}")}]", a_look())
+        assert rows_of(p, "October news") == 1 && p.shows(heading) && !p.shows("Stopped")
+    }
+    // While it is written again there is only that, and when the server keeps the mail as it is, only the last stop.
+    let again = mail_trial("/mailings", "[${a_draft().replace("On call", "October news")}]", "[$two]", a_look())
+    assert rows_of(again, "October news") == 1 && again.shows("Being written 1") && !again.shows("Stopped")
+    let kept = mail_trial("/mailings", "[]", "[$two]", a_look())
+    assert rows_of(kept, "October news") == 1 && kept.shows("Stopped")
+    // One that some have got is never left out, whatever became of the mail.
+    let some = mail_trial("/mailings", "[]", "[${a_stop(K, "01").replace("\"gone\":0", "\"gone\":12")},${a_mailing("sent", ",\"draft\":{\"id\":\"$A\",\"name\":\"October news\"}")}]", a_look())
+    assert rows_of(some, "October news") == 2
+}
+/// Stopped at that second, before anybody had it.
+fn a_stop(id: str, second: str) -> str { a_mailing("stopped", ",\"draft\":{\"id\":\"$A\",\"name\":\"October news\"},\"stopped_at\":\"2026-12-27T08:00:${second}Z\",\"leaving\":0,\"unsure\":0,\"unsent\":0").replace("\"gone\":29", "\"gone\":0").replace(C, id) }
+
 test "whatever the server says of a mailing, it stands in the list once, and there is something to read when it is opened" {
     for (state, again) in [("scheduled", false), ("going", false), ("unsure", false), ("sent", false), ("stopped", true), ("stopped", false), ("never", false)] {
         for counts in ["", ",\"leaving\":0,\"unsure\":0,\"unsent\":29", ",\"leaving\":29,\"unsure\":0,\"unsent\":0"] { stands_once(state, again, counts) }

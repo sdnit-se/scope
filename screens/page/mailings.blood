@@ -263,6 +263,22 @@ fn Mailings.is_draft(s: Mailings, id: str) -> bool { if s.draft.at(id) is .Some(
 // ── The list ──
 
 const STAGES: [(str, u64); 7] = [("draft", 0), ("scheduled", 1), ("going", 2), ("unsure", 3), ("sent", 4), ("stopped", 4), ("never", 4)]
+/// One that was stopped before anybody had it, and whose mail stands in the list by itself, or by another mailing: one that was sent since, or of several such the last. Without that nobody
+/// would find the mail, and with it once more for each stop.
+fn Mailings.stands_elsewhere(s: Mailings, r: web.Record) -> bool {
+    let .Some(mail) = link_in(r, "draft") else { return false }
+    if read_in(r, "state") != "stopped" { return false }
+    if s.drafts.by(mail.id).is_some() { return true }
+    if !(mail_stopped(r) is .Before) { return false }
+    for i in 0..s.went.len() {
+        let one = s.went.row(i)
+        if one.id == r.id || !(link_in(one, "draft") is .Some(its) && its.id == mail.id) { continue }
+        if read_in(one, "state") != "stopped" || !(mail_stopped(one) is .Before) { return true }
+        let (its, mine) = (read_in(one, "stopped_at"), read_in(r, "stopped_at"))
+        if its > mine || its == mine && one.id > r.id { return true }
+    }
+    false
+}
 fn Mailings.arrange(mut s: Mailings, at: MailingsAt) {
     let stamp = "${s.drafts.stamp()} ${s.went.stamp()} ${s.drafts.len()} ${s.went.len()} ${at.words} ${at.sort}"
     if s.lines.stamp == stamp { return }
@@ -271,7 +287,7 @@ fn Mailings.arrange(mut s: Mailings, at: MailingsAt) {
     for draft in [true, false] { for i in 0..(if draft { s.drafts.len() } else { s.went.len() }) {
         let r = if draft { s.drafts.row(i) } else { s.went.row(i) }
         // One that was stopped before anybody had it is the mail again, which stands among those that are written.
-        if !draft && read_in(r, "state") == "stopped" && link_in(r, "draft") is .Some(mail) && s.drafts.by(mail.id).is_some() { continue }
+        if !draft && s.stands_elsewhere(r) { continue }
         // What a later server calls something else is looked into, and never lost.
         let head: u64 = if draft { 0 } else { 3 }
         if !draft { let state = read_in(r, "state"); for one in STAGES { if one.0 == state { head = one.1 } }; if state == "stopped" && mail_stopped(r) is .Leaving(_) { head = 2 } else if state == "stopped" && number_in(r, "unsure") > 0 { head = 3 } }
