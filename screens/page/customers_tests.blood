@@ -221,9 +221,7 @@ test "all that was written comes back together, and why it did is gone once it i
     p.refuses("Not now.")
     p.press("Save")
     // The day is today's again for the next one, and that of this one stands on the note itself.
-    // The keyboard comes back to the line by itself, which opens nothing. Then somebody comes to it.
-    p.comes_to("Write a note")
-    assert is_one_line(p)
+    assert p.focus == "record"
     p.comes_to("Write a note")
     p.press("When: Today")
     p.happens(web.Happened { what: "tick" })
@@ -276,16 +274,25 @@ test "a day that was picked without a text is not there for the next one" {
     assert !p.sent[p.sent.len() - 1].contains("happened") && p.kept.lookup("day $B $ME") == .Some("\"\"")
 }
 
-fn is_one_line(p: web.Trial) -> bool { !p.shows("Save") && !p.shows("Bold") && p.shows("Call") && p.shows("Meeting") }
+fn is_one_line(p: web.Trial) -> bool { !p.shows("Save") && !p.has_attr("aria-label", "Bold") && p.shows("Call") && p.shows("Meeting") }
 test "the place to write is one line until somebody comes to it, and again once it is saved" {
     let p = opens("/customers/$B")
     assert is_one_line(p)
     p.comes_to("Write a note")
-    assert p.shows("Save") && p.shows("Bold") && p.has_attr("aria-label", "When: Today")
+    assert p.shows("Save") && p.has_attr("aria-label", "Bold") && p.has_attr("aria-label", "When: Today")
     p.writes("Write a note", "They wrote")
     p.press("Save")
     p.settles()
-    assert is_one_line(p) && p.holds("Write a note") == ""
+    assert is_one_line(p) && p.holds("Write a note") == "" && p.focus == "record"
+    // Ctrl Enter saves as well, and one goes on with the next.
+    p.writes("Write a note", "One")
+    p.focus = ""
+    p.keys("Write a note", "Mod+Enter")
+    p.settles()
+    assert p.shows("Save") && p.holds("Write a note") == "" && p.focus == "" && p.sent.any({ one => one.contains("One") })
+    p.writes("Write a note", "Two")
+    p.press("Save")
+    p.settles()
     // What is written opens it, however the keyboard came there.
     p.writes("Write a note", "And")
     assert p.shows("Save")
@@ -293,7 +300,7 @@ test "the place to write is one line until somebody comes to it, and again once 
     assert is_one_line(p)
     // One press leads to a call, as before.
     p.press("Call")
-    assert p.shows("What time") && p.shows("Save") && p.address() == "/customers/$B?write=call"
+    assert p.has_attr("aria-label", "What time") && p.shows("Save") && p.address() == "/customers/$B?write=call"
 }
 
 test "what is open on one company is not open on the next" {
