@@ -301,5 +301,5 @@ if (engine === 'chromium') for (const falls of [true, false]) each(falls ? 'comp
 const next = async () => { for (let one = all.shift(); one; one = all.shift()) await one() }
 await Promise.all(Array.from({ length: Number(process.env.KEPT_BESIDE ?? 4) }, next))
 await browser.close()
-console.log(`${engine}: ${good} held, ${bad.length} did not, ${told_of} reports of a fall\n${said.join('\n')}${bad.length ? `\n\ndid not hold:\n${bad.join('\n')}` : ''}`)
+console.log(`${engine}: ${good} held, ${bad.length} did not, ${told_of} reports of a fall\n${said.join('\n')}${bad.length ? `\n\ndid not hold:\n${bad.map((one) => `kept — ${one}`).join('\n')}` : ''}`)
 process.exit(bad.length ? 1 : 0)
