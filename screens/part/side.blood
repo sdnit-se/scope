@@ -32,7 +32,7 @@ fn placed(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)>, ow
     for one in own { if one.starts_with("-") { now.push(one.clone()) } }
     v.el("div", SIDE_PAGES, [.Key("pages"), .List("pages"), web.zone("pages", "all")]) { v => for one in shown { v.el("div", web.PLAIN, [.Key(one.0.clone()), .Rides { list: "pages", key: one.0.clone() }]) { v =>
         let (said, what) = (v.tongue.says(one.1), "page ${one.0}")
-        place(mut v, a, one.0, one.1, one.2, [.Attr("draggable", "false"), .Menu(web.opens(what)), web.drags(list: "pages", key: one.0.clone(), called: said.clone(), drop: keeps(.Put { which: one.0.clone(), to: web.TYPED, now: now.clone() }))], beaten)
+        place(mut v, a, one.0, one.1, one.2, [.Attr("draggable", "false"), .Menu(web.opens(what)), web.drags(list: "pages", key: one.0.clone(), called: said.clone(), drop: keeps(.Put { which: one.0.clone(), to: web.TYPED, now: now.clone() }))], beaten, shown.any({ it => it.0 == "list" }))
         if v.open == what {
             let items: Vec<Item> = [Item { words: t"Hide $said", act: keeps(.Hide { which: one.0.clone(), now: now.clone() }), sign: .Close }]
             if now.len() > shown.len() { items.push(Item { words: t"Show all places", act: keeps(.ShowPlaces { now: now.clone() }), sign: .List }) }
@@ -242,6 +242,7 @@ const SIDE_ZONE: web.Look = web.look("side-zone", [.Stack(.None), .Keep, .LowAtL
 const SIDE_ROW: web.Look = web.look("side-row", [.Row(.None), .Holds])
 const SIDE_ONE: web.Look = web.look("side-one", [
     .Grow, .Row(.S4), .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Press), .Ink(.Ink)]), .Pressed([.Back(.Press)]),
+    .Is("alone", [.Keep]),
     .Is("here", [.Back(.Near), .Ink(.Ink), .Lift, .Hover([.Back(.Near)])]), .Is("chosen", [.Back(.Chosen), .Ink(.Ink), .Hover([.Back(.Chosen)])]), .Is("in", [.PadSide(.Left, .S6)]), .Touch([.High(.Catch)]),
 ])
 const SIDE_DOTS: web.Look = web.look("side-dots", [.Over(.Right), .Row(.None), .PadSide(.Right, .S1), .Is("near", [.WhenNear])])
@@ -343,7 +344,6 @@ fn recent_ones(mut v: web.View, s: Side, address: str) -> Vec<Leading> {
 
 /// The rail, where there is room for a sign and two words: as many of one's own as it has the height for, and all of it behind a press.
 fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, shown: Vec<(str, web.Words, Sign)>, all: Vec<(str, web.Words, Sign)>, places: Vec<str>, arranging: bool, arranges: web.Act, done: web.Act) {
-    if s.things.is_empty() && !arranging { return }
     let own = s.in_folder(MINE)
     // The mark, Find and Settings, the line and the last sign take their part, and each of these is 62 at most.
     let left = v.high.to_i64() - 24 - 54 - 48 * (shown.len().to_i64() + 3) - 14
@@ -365,7 +365,7 @@ fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, shown: Vec<(st
     v.el("div", SIDE_ROW_ALL, [.Key("side all")]) { v =>
         v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "${open.now || arranging}"), .Aria("haspopup", "dialog"), .Press(open.set(!open.now))]) { v => { sign(mut v, .More, place: true); v.say(t"All") } }
         if open.now || arranging { v.el("div", SIDE_PANEL, [.Popup(open.set(false).and(done.clone())), .Attr("data-beside", ""), .Role("dialog"), .Label(t"All that is kept at the side")]) { v =>
-            if arranging { in_order_all(mut v, shown, all, places, done) } else { side_lists(mut v, s, address, here, open.set(false)); to_arrange(mut v, open.set(true).and(arranges.clone())) }
+            if arranging { in_order_all(mut v, shown, all, places, done) } else { report_problem(mut v, open.set(false)); side_lists(mut v, s, address, here, open.set(false)); to_arrange(mut v, open.set(true).and(arranges.clone())) }
         } }
     }
 }
@@ -396,9 +396,10 @@ fn behind_more(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)
     v.el("div", POPUP, [.Popup(shuts.clone()), .Attr("data-sheet", ""), .Role("dialog"), .Label(t"More")]) { v => v.el("div", PHONE_IN, []) { v =>
         if arranging { in_order_all(mut v, shown, all, places, done); return }
         v.el("div", PHONE_PLACES, [.Tracks([.Share(1), .Share(1), .Share(1)])]) { v =>
-            for i in std.num.min(3, shown.len())..shown.len() { let one = shown[i].clone(); place(mut v, a, one.0, one.1, one.2, [.Press(shuts.clone().and(web.go("/${one.0}")))], !here.is_empty()) }
+            for i in std.num.min(3, shown.len())..shown.len() { let one = shown[i].clone(); place(mut v, a, one.0, one.1, one.2, [.Press(shuts.clone().and(web.go("/${one.0}")))], !here.is_empty(), shown.any({ it => it.0 == "list" })) }
             place(mut v, a, "settings", t"Settings", .Settings, [.Press(shuts.clone().and(web.go("/settings")))])
         }
+        report_problem(mut v, shuts)
         side_lists(mut v, s, a.address, here, shuts)
         to_arrange(mut v, arranges)
     } }
@@ -413,9 +414,18 @@ const ARRANGE_GRIP: web.Look = web.look("arrange-grip", [.Row(.None), .Centered,
 const ARRANGE_NAME: web.Look = web.look("arrange-name", [.Grow, .OneLine])
 const ARRANGE_HEAD: web.Look = web.look("arrange-head", [.Row(.S3), .Keep, .High(.Bar), .PadSide(.Left, .S4)])
 
+/// A colleague can report a problem even with an empty menu.
+fn report_problem(mut v: web.View, shuts: web.Act) {
+    let to = "/settings/wrong"
+    v.el("a", SIDE_ONE, [.Key("wrong"), .Is("alone"), .To(to.clone()), .Press(shuts.clone().and(web.go(to)))]) { v =>
+        v.el("span", LEVEL, []) { v => sign(mut v, .Warning) }
+        v.say(t"Something is wrong")
+    }
+}
+
 /// The way to put it in order, last where all of it lies.
 fn to_arrange(mut v: web.View, arranges: web.Act) {
-    v.el("button", SIDE_ONE, [.Attr("type", "button"), .Key("to arrange"), .Press(arranges.clone().and(web.focus("arranged")))]) { v => { v.el("span", LEVEL, []) { v => sign(mut v, .Grip) }; v.say(t"Arrange the menu") } }
+    v.el("button", SIDE_ONE, [.Attr("type", "button"), .Is("alone"), .Key("to arrange"), .Press(arranges.clone().and(web.focus("arranged")))]) { v => { v.el("span", LEVEL, []) { v => sign(mut v, .Grip) }; v.say(t"Arrange the menu") } }
 }
 fn arranged_done(mut v: web.View, done: web.Act) { button(mut v, t"Done", done, kind: .Main, name: "arranged") }
 /// All that can stand there, also what somebody has hidden, each with a grip that it is dragged by and an eye that hides it or shows it again. Nothing leads anywhere until that is done.

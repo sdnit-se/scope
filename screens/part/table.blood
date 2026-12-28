@@ -157,7 +157,8 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
                             for c in 0..columns.len() { let one = columns[c]; v.el("div", CELL, stands_in(of, one, v.narrow, v.open == "$id ${one.key} cell")) { v =>
                                 v.cell = "cell $id ${one.key}"
                                 v.next = if next[c].is_empty() { "" } else { "cell $id ${next[c]}" }
-                                let link: Option<(u32, u64)> = if one.leads { .Some(v.goes_in("a", LEADS, [.Name(v.cell.clone()), .To(of.leads.replace(web.encoded(web.TYPED), id)), .Attr("tabindex", "-1"), .Attr("draggable", "false")])) } else { .None }
+                                // While some are picked a press anywhere on a row picks it too, or lets it go, also on its name.
+                                let link: Option<(u32, u64)> = if one.leads { .Some(v.goes_in("a", LEADS, [.Name(v.cell.clone()), if of.picked.is_empty() { .To(of.leads.replace(web.encoded(web.TYPED), id)) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")])) } else { .None }
                                 cell(mut v, i, one.key)
                                 if link is .Some(around) { v.goes_out(around) }
                                 v.cell = ""
@@ -233,9 +234,9 @@ fn listens(v: web.View, of: Table, h: Hands, columns: Vec<Column>, ends: Vec<(u6
     if ends.len() == 4 { for i in 0..4 { out.push(.Keys(["ArrowUp", "ArrowDown", "Home", "End"][i].clone(), h.goes(of, ends[i], column))) } }
     // On the row itself letters are what one does with it.
     let together = of.picked.contains(h.id)
-    if column.is_empty() && !does.is_empty() { for item in does[0].1 { if item.key.len() == 1 {
+    if column.is_empty() && !does.is_empty() { for item in does[0].1 { if !item.hears().is_empty() {
         let act = if together && of.many.find_index({ one => one.key == item.key }) is .Some(n) { of.many[n].does("picked") } else { item.does(does[0].0) }
-        out.push(.Keys(item.key.lower(), act))
+        out.push(.Keys(item.hears(), act))
     } } }
     if !of.picked.is_empty() { out.push(.Keys("Escape", of.lets_go.clone())) }
     out

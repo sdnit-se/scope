@@ -1,0 +1,118 @@
+namespace scope.prepared
+
+/// A visit continues while the colleague is here. Browser calls update pass_used at most every five minutes.
+/// Do not let a background integration or a sign-in on a second device erase the previous visit.
+priv fn visits(mut b: scope.Book) {
+    b.works_out("visits", "latest TEXT NOT NULL, previous TEXT", "The last two visits of a colleague while proposals are on")
+    for event in ["INSERT", "UPDATE"] {
+        b.once("previous visit on $event", """
+            CREATE TRIGGER visit_$event AFTER $event ON pass_used
+            WHEN EXISTS (SELECT 1 FROM setting_all s WHERE s.name = 'prepared' AND NOT s.trashed AND s.value ->> 'on' = 1)
+            BEGIN
+              INSERT INTO visits (id, latest)
+              SELECT p.member, NEW.at FROM pass_all p WHERE p.id = NEW.id AND p.name IS NULL AND p.member IS NOT NULL
+              ON CONFLICT (id) DO UPDATE SET
+                previous = iif(julianday(excluded.latest) - julianday(latest) >= 1.0/48, latest, previous),
+                latest = excluded.latest;
+            END;
+            """)
+    }
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Lists {
+    @std.Json(omit_empty) pub changed: Option<scope.Find> = .None,
+    @std.Json(omit_empty) pub waiting: Option<scope.Find> = .None,
+    @std.Json(omit_empty) pub late: Option<scope.Find> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Facts {
+    @std.Json(omit_empty) pub lists: Option<Lists> = .None,
+    pub since: str, pub changed: u64, pub waiting: u64, pub late: u64,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Visit { latest: str, previous: Option<str> }
+
+priv fn since(id: scope.Id) -> str needs { scope.Records } fails { scope.Refusal } {
+    let now = scope.moment()
+    let visits: Vec<Visit> = scope.known_unseen("Only the colleague sees their own visit, also when a timer gets the morning ready.",
+        sql"SELECT latest, previous FROM visits WHERE id = $id")?
+    if visits.is_empty() { return scope.start_of("UTC", now, "day", "-1 day") }
+    if visits[0].latest <= scope.moment_after(now, "-30 minutes") { return visits[0].latest.clone() }
+    visits[0].previous.clone() ?? scope.start_of("UTC", now, "day", "-1 day")
+}
+
+@derive(Copy, std.Json)
+priv struct Count { count: u64 }
+
+priv fn count_for(member: scope.Id, kind: str, filters: Vec<scope.Where>) -> (u64, Option<scope.Find>) needs { scope.Records } fails { scope.Refusal } {
+    let all = filters.clone()
+    all.push(equal("owner", "me"))
+    let list = scope.Find { kind: kind.clone(), fits: .Some(scope.Where { all: .Some(all) }) }
+    let totals = scope.Records.total_for(member, scope.Total { kind: list.kind.clone(), fits: list.fits.clone() }) catch {
+        e => {
+            if e.code is .Unknown | .Forbidden | .Invalid { return (0, .None) }
+            fail e.clone()
+        }
+    }
+    let groups = scope.decoded<Vec<Count>>(totals.groups)?
+    (if groups.is_empty() { 0 } else { groups[0].count }, .Some(list))
+}
+
+priv fn morning(member: scope.Id) -> Evidence needs { scope.Records } fails { scope.Refusal } {
+    let start = since(member)?
+    let (changed, touched) = count_for(member, "company", [equal("customer", "current"),
+        scope.Where { field: .Some("last_said"), from: .Some(.Str(start.clone())) }])?
+    let (waiting, replies) = count_for(member, "thread", [equal("state", "needs_reply")])?
+    let (late, tasks) = count_for(member, "task", [scope.activity.overdue()])?
+    let lists = Lists { changed: touched, waiting: replies, late: tasks }
+    Evidence { kind: "day", facts: .Some(Facts { since: start, changed, waiting, late, lists: .Some(lists) }) }
+}
+
+/// The counts never come back from outside. Ask for short headings, then put the numbers beside them ourselves.
+priv const DAY: str = """
+    Write three short, friendly headings for a colleague's morning overview. Match the examples below.
+    No numbers, quantities, names, claims or punctuation. Return only JSON with a heading for each field.
+    {"changed":"Customers in touch since your last visit","waiting":"Conversations awaiting a reply","late":"Overdue tasks"}
+    """
+
+@derive(std.Json)
+priv struct Headings { changed: str, waiting: str, late: str }
+
+priv fn overview(facts: Facts, words: str) -> Proposal {
+    let .Ok(headings) = try std.json.decode<Headings>(words) else { return Proposal { state: "unavailable" } }
+    let lines: Vec<Line> = []
+    for (heading, count) in [(headings.changed, facts.changed), (headings.waiting, facts.waiting), (headings.late, facts.late)] {
+        if heading.trim().is_empty() || heading.len() > 90 || !std.bytes.of_str(heading).all({ c => c >= 128 || (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') || c == ' ' }) {
+            return Proposal { state: "unavailable" }
+        }
+        lines.push(Line { text: "$heading · $count", sources: [] })
+    }
+    Proposal { state: "ready", lines }
+}
+
+priv fn mornings(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let .Some(choice) = setup() else { return scope.Nothing {} }
+    if limited(choice, used()?) { return scope.Nothing {} }
+    let members: Vec<scope.One> = scope.known(sql"SELECT id FROM member WHERE left_at IS NULL")?
+    for one in members {
+        scope.later("prepared.make", Target { kind: "day", record: one.id }, "morning ${one.id} ${scope.moment()}", .None, .Some(one.id))?
+    }
+    scope.Nothing {}
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Seen { pub kind: str, pub revision: str }
+
+priv fn seen(ask: Seen) -> State needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let day = Ask { kind: "day" }
+    let answer = read(day)?
+    if ask.kind != "day" || ask.revision.is_empty() || ask.revision != answer.revision || answer.flagged {
+        fail scope.Refusal.on("revision", "Open your current morning overview before marking it read.")
+    }
+    if !answer.read { mark(target_of(day)?.record, "read:${ask.revision}", false)? }
+    State { state: "read" }
+}

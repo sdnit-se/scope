@@ -240,11 +240,15 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str,
             for one in offers_on(mut v, to, t"$name", false) { if !(one.item.body is .New(_)) && fits_it(v, one.item.words, words, part.was_done(old, one.item.words)) is .Some(rank) { some.all.push(Offer { rank, ..one.clone() }) } }
             sections.push(some)
         }
-    } else if v.about.ids.len() > 1 && v.kind(v.about.kind) is .Some(k) {
-        let ids = v.about.ids.clone()
+    } else if v.about.ids.len() > 1 && v.kind(v.about.kind) is .Some(it) {
+        let (k, ids, leaves) = (it.to_owned(), v.about.ids.clone(), v.about.leaves.clone())
         let n = ids.len()
         let some = Section { head: t"$n picked" }
-        for one in part.can(k.to_owned(), part.On { r: web.Record { id: ids[0].clone(), raw: "{}" }, ids, opens: "", leaves: v.about.leaves.clone() }) { if fits_it(v, one.words, words, part.was_done(old, one.words)) is .Some(rank) { some.all.push(Offer { item: one.clone(), rank }) } }
+        // The list knows them by their names, and here there are only their ids. A favorite wants the name as well.
+        let these = (try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() ?? .Null
+        let (_, got) = v.looks<scope.Find, Rows_>("find", scope.Find { kind: k.name.clone(), fields: .Some([k.label.clone()]), limit: .Some(ids.len()), fits: .Some(scope.Where { field: .Some("id"), equals: .Some(these) }) })
+        let rows: Vec<web.Record> = if got is .Some(all) { [r.clone() for r in all.rows if ids.contains(r.id)] } else { [] }
+        for one in part.can(k, part.On { r: web.Record { id: ids[0].clone(), raw: "{}" }, ids, rows, opens: "", leaves }) { if fits_it(v, one.words, words, part.was_done(old, one.words)) is .Some(rank) { some.all.push(Offer { item: one.clone(), rank }) } }
         sections.push(some)
     }
     // Where the places stand beside it already they are not told once more.
