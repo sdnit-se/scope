@@ -2871,10 +2871,6 @@ const letter = async () => {
     await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.waitForFunction(() => document.activeElement?.matches('[data-writes] [role=textbox]')); await page.keyboard.press('End'); await page.keyboard.press('Enter'); await until(async () => (await order()) !== first); await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Text'); await page.keyboard.type('Written on'); await page.keyboard.press('Enter'); await page.keyboard.type('## '); await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Heading'); await page.keyboard.type('And a heading')
     is('one writes on under a heading, and signs make the next one', await until(async () => /On site\s*Written on\s*And a heading\s*Within two hours/.test((await paper().locator('body').textContent()) ?? '')))
     for (let n = 0; n < 14 && await order() !== first && await page.getByRole('button', { name: 'Undo', exact: true }).first().getAttribute('aria-disabled') !== 'true'; n++) { await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); await page.waitForTimeout(120) } is('and all of that goes back', await until(async () => (await order()) === first && ((await paper().locator('h1').textContent()) ?? '') === 'On site'))
-    // Between two blocks one press opens the choice, and what is chosen stands there.
-    for (let n = 0; n < 4 && await page.getByRole('button', { name: 'Close', exact: true }).count(); n++) await page.getByRole('button', { name: 'Close', exact: true }).click()
-    const over_gap = await box(/^Heading: On site/); await page.mouse.click(over_gap.x + over_gap.width / 2, over_gap.y + over_gap.height); await page.getByRole('dialog', { name: 'Add a block' }).getByRole('button', { name: 'Line', exact: true }).click()
-    is('one press between two blocks puts the next one there', await until(async () => /^title \S+ body /.test(await order()))); await page.keyboard.press('Control+z'); await until(async () => (await order()) === first)
     // The press that chooses words puts the caret where it was made, though the letter gets smaller for the side.
     for (let n = 0; n < 4 && await page.getByRole('button', { name: 'Close', exact: true }).count(); n++) await page.getByRole('button', { name: 'Close', exact: true }).click()
     const wide = await box(/^Text: Within/); await page.mouse.click(wide.x + 40, wide.y + wide.height / 2); await page.waitForFunction(() => document.activeElement?.matches('[data-writes] [role=textbox]')); await page.waitForTimeout(150)
@@ -2941,6 +2937,14 @@ const letter = async () => {
     is('a point with somebody in it stands in the letter', await until(async () => /^Ask for \S.* first$/.test(((await paper().locator('[data-id=body] li').textContent()) ?? '').trim())))
     const kept = async () => JSON.stringify((await has())[0].cols[0].parts.find((one: { id: string }) => one.id === 'body')!.text)
     is('and is kept as the letter has it', await until(async () => (await kept()).includes('"list":true') && (await kept()).includes('"field":"ownerName"')))
+  })
+  await tells(page, 'between two blocks', async () => {
+    // With a mouse, since a finger is wider than that and has the plus.
+    const desk = await colleague(browser, { width: 1440 }), its = seen(await desk.newPage()); its.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000); await its.goto(`${at}/designer/${own}`); const above = its.getByRole('button', { name: 'Heading: On site' }); await above.waitFor(); await its.waitForTimeout(500)
+    const there = () => its.evaluate(() => [...document.querySelector('iframe')!.contentDocument!.querySelectorAll('tr[data-id]')].map((one) => (one as HTMLElement).dataset.id).join(' ')), was = await there(), over = (await above.boundingBox())!
+    await its.mouse.click(over.x + over.width / 2, over.y + over.height); await its.getByRole('dialog', { name: 'Add a block' }).getByRole('button', { name: 'Line', exact: true }).click()
+    is('one press opens the choice, and what is chosen stands there', await until(async () => { const [first, new_, next] = (await there()).split(' '); return first === was.split(' ')[0] && next === was.split(' ')[1] && new_ !== next }))
+    await its.keyboard.press('Control+z'); is('and goes again', await until(async () => await there() === was)); await its.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor(); await close(desk); await page.reload(); await page.getByRole('button', { name: 'Heading: On site' }).waitFor()
   })
   await tells(page, 'the first block of an empty letter', async () => {
     const blank = crypto.randomUUID(); await asks({ do: 'change', with: { changes: [{ kind: 'draft', id: blank, make: true, set: { name: 'Blank', content: { subject: 'Blank', preheader: '', sections: [] } } }] } })
