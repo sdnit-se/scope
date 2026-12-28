@@ -366,7 +366,13 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false) {
             let at = (f.choices ?? []).find_index({ one => one.value == held }) ?? 0
             stage(mut v, if short { "" } else { word_for(v.tongue, f, held) }, at, stages(f), if held == "won" { .Won } else if held == "lost" { .Lost } else { .Open })
         },
-        .Choice => { if !choices_hued(mut v, f, [(try std.json.decode<str>(now)).ok() ?? ""]) { v.text(said(v.tongue, f, now)) } },
+        .Choice => {
+            let held = (try std.json.decode<str>(now)).ok() ?? ""
+            if steps_of(f) is .Some(all) {
+                let at = all.find_index({ one => one == held })
+                steps(mut v, word_for(v.tongue, f, held), if at is .Some(n) { n + 1 } else { 0 }, all.len(), if held == "hired" { .Won } else if at.is_none() { .Lost } else { .Open }, !short)
+            } else if !choices_hued(mut v, f, [held]) { v.text(said(v.tongue, f, now)) }
+        },
         .Choices => { if !choices_hued(mut v, f, list(now)) { v.text(said(v.tongue, f, now)) } },
         // To the last öre in a tooltip, and so in a copy.
         .Money => { let (seen, exact) = (seen_sum(v.tongue, f, now), said(v.tongue, f, now)); v.el("span", web.PLAIN, [if seen == exact { .None } else { .Attr("title", exact) }]) { v => v.text(seen) } },
@@ -379,6 +385,12 @@ fn seen_sum(by: web.Tongue, f: scope.Field, now: str) -> str { if decimals(f) is
 fn stages(f: scope.Field) -> u64 {
     let .Some(all) = f.choices else { return 0 }
     if all.any({ one => one.value == "won" }) && all.any({ one => one.value == "lost" }) { all.len() - 2 } else { 0 }
+}
+/// The steps to where somebody is hired, for a choice that has that. What rests stands on none of them.
+fn steps_of(f: scope.Field) -> Option<Vec<str>> {
+    let all = f.choices ?? []
+    if !all.any({ one => one.value == "hired" }) || !all.any({ one => one.value == "lost" }) { return .None }
+    .Some([one.value.clone() for one in all if !(one.value is "hired" | "lost" | "on_hold") && one.retired != .Some(true)])
 }
 fn linked(mut v: web.View, kind: str, to: web.Link, short: bool, any: bool = false) {
     match kind {
