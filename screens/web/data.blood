@@ -842,8 +842,8 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     d.reviewed = .None
     if d.signed_out {
         if d.anew { d.anew = false; out.push(.Anew); return }
-        // Once it is certain nobody is asked until somebody looks at the page again.
-        if d.now >= d.again { d.again = if d.ended { std.i64.MAX } else { d.now + 5_000 }; out.push(d.asks_who()) }
+        // Once it is certain nobody is asked until somebody looks at the page again, and then until there is an answer.
+        if d.now >= d.again { d.again = d.now + 5_000; out.push(d.asks_who()) }
         return
     }
     if d.wonders { d.wonders = false; out.push(d.asks_who()) }
@@ -998,7 +998,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         if !f.part_of.is_empty() && !refusal.is_empty() { return }
     }
     if f.asks.is_empty() {
-        d.written(f, refusal, why.code, or_empty(why.field))
+        d.written(f, refusal, why.code, or_empty(why.field), if answers.is_empty() { "" } else { (std.json.decode<Finishing>(answers[0]) catch { std.json.Bad { .. } => Finishing {} }).finishing })
         return
     }
     if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
@@ -1065,7 +1065,11 @@ priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bo
     } catch { std.json.Bad { .. } => false }
 }
 
-fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "") {
+/// Something that was stopped while one change of it was still on its way. The server says so, and that is told and not what was asked for.
+@derive(std.Json)
+struct Finishing { @std.Json(omit_empty) finishing: str = "" }
+
+fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "", finishing: str = "") {
     let (turn, moved) = (d.turn, code == "moved")
     d.files_go(f.id, !refusal.is_empty())
     if f.own {
@@ -1088,7 +1092,7 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
             d.past.push(sheet)
         }
         // One that was written before this version said its sentence alone.
-        let says = std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" }
+        let says = if finishing.is_empty() { std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" } } else { Words { key: finishing.clone() } }
         if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds, f.here) }
     } else {
         for p in d.pending { if p.call == f.id && !p.make && !p.trash {
