@@ -18,6 +18,7 @@ pub struct Mine {
     came: str = "", came_for: str = "",
     /// What sorting has done as it was answered last, which stands while more of it is on its way.
     seen: web.Learnt<scope.sorting.History> = web.Learnt.none(),
+    inbox: Inbox = Inbox {},
 }
 @derive(std.Json)
 struct Tried { sorted: str, call: str, why: str = "" }
@@ -38,6 +39,7 @@ fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
     // Whoever may not sort and never has is not asked about any. Those whose mail is still sorted see by what, and can change it, whatever has become of their role.
     if at.open != "sorted" && (d.named.contains("sort.on") || m.way("sort").is_some()) { d.find(mut m.labels, scope.Find { kind: "label", order: .Some(["id"]), limit: .Some(2_000) }) }
     if m.way("sort").is_some() { let many = m.many; d.asks(mut m.done, "sort.history", Look_ { limit: many }); if m.done.now.is_some() || !m.done.sorry.is_empty() { m.seen = m.done.clone() } } else { m.seen = web.Learnt.none() }
+    if at.open == "inbox" { if m.can_sort() && d.named.contains("sort.mail") && m.way("sort") is .Some(way) { let by = m.judged_by(); m.inbox.asks(way.id, by, mut d) } else { m.inbox.hears(mut d) }; return }
     if at.open != "sorted" { m.keeping.asks(mut d) }
     if at.open == "sorted" || !(m.ways.state() is .Here) { return }
     if m.way("read").is_none() && m.way("send").is_none() && d.first.alone && d.kind("setting") is .Some(k) && k.may.contains("change") {
@@ -128,8 +130,8 @@ fn sorting(mut v: web.View, m: Mine, at: SettingsAt) {
                 to_google(mut v, if it.ended_at.is_some() { t"Connect again" } else { t"Allow label changes" }, m.sort)
             } else {
                 v.el("span", part.PROSE, []) { v => if on && it.failures is .Some(n) && n > 0.0 { v.say(t"Gmail unavailable. Retrying…") } else if on && web.moment(web.or_empty(it.checked_at)) is .Some(when) { v.say(t"On, last looked $when") } else if on { v.say(t"On") } else if it.stopped.is_some() && it.stopped != .Some("") { v.say(t"Sorting failed.") } else { v.say(t"Off") } }
-                if !part.may(v, "sort.on do") { v.says("p", part.QUIET_LINES, t"Only disconnecting can stop sorting with your current permissions.") } else { v.el("div", WHOS, []) { v =>
-                    if on { part.button(mut v, t"Pause", sorts(.Off)); part.button(mut v, t"Look now", sorts(.Now), kind: .Bare) } else if m.labels.len() == 0 { part.button(mut v, t"Make the labels", sorts(.Begin { names: [v.tongue.says(it.1) for it in part.labels_given()] }), off: !(m.labels.state() is .Here)) } else { part.button(mut v, t"Turn it on", sorts(.On)) }
+                if !part.may(v, if on { "sort.off do" } else { "sort.on do" }) { v.says("p", part.QUIET_LINES, if on { t"Only disconnecting can stop sorting with your current permissions." } else { t"Your role cannot turn on sorting." }) } else { v.el("div", WHOS, []) { v =>
+                    if on { part.button(mut v, t"Pause", sorts(.Off)); if part.may(v, "sort.now do") { part.button(mut v, t"Look now", sorts(.Now), kind: .Bare) } } else if m.labels.len() == 0 { part.button(mut v, t"Make the labels", sorts(.Begin { names: [v.tongue.says(it.1) for it in part.labels_given()] }), off: !(m.labels.state() is .Here)) } else { part.button(mut v, t"Turn it on", sorts(.On)) }
                 } }
             }
             let account = web.or_empty(it.account)
@@ -140,6 +142,7 @@ fn sorting(mut v: web.View, m: Mine, at: SettingsAt) {
             if unsure > 0 { v.says("span", part.STRONG, t"$unsure to review") }
             part.button(mut v, t"View history", web.go("/settings/sorted"))
         } }
+        if m.can_sort() && part.may(v, "sort.mail do") { part.setting(mut v, "inbox", t"Sort existing mail", .None, at.at == "inbox") { v => part.button(mut v, t"Show my inbox", web.go("/settings/inbox")) } }
     }
 }
 
@@ -195,10 +198,10 @@ fn label_row(mut v: web.View, one: Labelled, at: SettingsAt) {
             v.says("p", part.QUIET_LINES, t"Match any rule")
             for i in 0..rules.len() { v.el("div", FIELD_CHOICE, [.Key("rule $i")]) { v =>
                 let text = rules[i].contains.clone()
-                v.el("span", LINE_WORDS, []) { v => match rules[i].field { "from" => v.say(t"From $text"), "to" => v.say(t"To $text"), _ => v.say(t"Subject has $text") } }
+                v.el("span", LINE_WORDS, []) { v => match rules[i].field { "from" if rules[i].careful == .Some(true) => v.say(t"From $text. Known senders stay in the inbox."), "from" => v.say(t"From $text"), "to" => v.say(t"To $text"), _ => v.say(t"Subject has $text") } }
                 part.button(mut v, t"Remove the rule", sorts(.Unrule { label: id.clone(), at: i, was: was.clone() }), kind: .Bare, sign: .Close, alone: true)
             } }
-            v.el("div", WHOS, []) { v => part.actions(mut v, "rule $id", [part.Item { words: it.1.clone(), act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("contains", "Such as @example.com", .Text) }, now: "null", writes: sorts(.Rule { label: id.clone(), field: it.0.clone(), contains: web.TYPED, was: was.clone() }) } } for it in [("from", t"Sender"), ("to", t"Recipient"), ("subject", t"Subject")]]) }
+            v.el("div", WHOS, []) { v => part.actions(mut v, "rule $id", [part.Item { words: it.1.clone(), act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("contains", "Such as @example.com", .Text) }, now: "null", writes: sorts(.Rule { label: id.clone(), field: it.0.clone(), contains: web.TYPED, careful: false, was: was.clone() }) } } for it in [("from", t"Sender"), ("to", t"Recipient"), ("subject", t"Subject")]]) }
             if own { part.bar(mut v) { v => part.button(mut v, t"Remove the label", web.does(part.Do.Trash { kind: "label", ids: [id.clone()] }), sign: .Trash, wrong: true) } }
         }
     }
@@ -238,7 +241,7 @@ fn sorted_one(mut v: web.View, e: scope.sorting.Entry, why: str, account: str) {
             }
             v.el("span", part.QUIET_LINES, []) { v =>
                 let names = std.text.join(e.labels, ", ")
-                let said = v.tongue.says(match e.state { "unsure" => t"Change to $names unconfirmed. Check Gmail first.", "undone" => t"Undone", "kept" => t"Left as it is", "undoing" => t"Being undone", "meant" => t"On its way to $names", "going" => t"$names, being changed in Gmail just now", _ => if e.left { t"$names, out of the inbox" } else { t"$names, still in the inbox" } })
+                let said = v.tongue.says(match e.state { "unsure" => t"Change to $names unconfirmed. Check Gmail first.", "undone" => t"Undone", "kept" => not_sorted_since(web.or_empty(e.held)) ?? t"Left as it is", "undoing" => t"Being undone", "meant" => t"On its way to $names", "going" => t"$names, being changed in Gmail just now", _ => if e.left { t"$names, out of the inbox" } else { t"$names, still in the inbox" } })
                 let since = if e.state == "kept" { "" } else { chosen_since(v, e) }
                 v.text(if since.is_empty() { said } else if e.state == "unsure" { "$said $since" } else { "$said. $since" })
             }
