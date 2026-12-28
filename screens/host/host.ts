@@ -536,15 +536,18 @@ root.addEventListener('dragover', (event) => {
 })
 for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
 root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); written.points(event); taken(near(event.target, 'files'), all) } })
-// What is dropped on a frame is for the page in it, and that would open the file in place of what is there. So a frame hears nothing while files are dragged.
-let frees: ReturnType<typeof setTimeout> | undefined
+// What is dropped on a frame is for the page in it, and that would open the file in place of what is there. So a frame hears nothing while files are dragged, nor while
+// another window has the keyboard, since they may come from there straight onto it. The pointer alone lets it hear again.
+let frees: ReturnType<typeof setTimeout> | undefined, deaf = false
+const deafens = (on: boolean) => { deaf = on; for (const frame of root.querySelectorAll('iframe')) frame.style.pointerEvents = on ? 'none' : '' }
 for (const one of ['dragenter', 'dragover', 'drop'] as const) addEventListener(one, (event) => {
   if (!event.dataTransfer?.types.includes('Files')) return
-  for (const frame of root.querySelectorAll('iframe')) frame.style.pointerEvents = 'none'
-  clearTimeout(frees)
+  deafens(true); clearTimeout(frees)
   // They are dragged over something at least every half second.
-  frees = setTimeout(() => { for (const frame of root.querySelectorAll('iframe')) frame.style.pointerEvents = '' }, one === 'drop' ? 0 : 1_000)
+  frees = setTimeout(() => deafens(false), one === 'drop' ? 0 : 1_000)
 }, true)
+addEventListener('blur', () => { if (!document.hasFocus()) deafens(true) })
+for (const one of ['pointermove', 'pointerdown', 'focus'] as const) addEventListener(one, () => { if (deaf) { clearTimeout(frees); deafens(false) } }, { capture: true, passive: true })
 // Clear selection beside a place that takes files, one would be opened by the browser in place of Scope, with all that is half written there.
 for (const one of ['dragover', 'drop'] as const) addEventListener(one, (event) => {
   if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return
