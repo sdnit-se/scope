@@ -365,3 +365,68 @@ test "a picture in a point or under the name of a part is a block by itself, and
     holds("copied", w.lines)
     assert w.lines.len() == 4 && w.lines[2].within[0].id != w.lines[0].within[0].id && w.lines[3].within[0].id == w.lines[2].within[0].id
 }
+
+/// A table as the words of its cells, a row on each line, and `|` where the caret is.
+fn celled(w: Writing) -> str {
+    let (out, row): (Vec<str>, u64) = ([], 0)
+    for i in 0..w.lines.len() {
+        let l = w.lines[i]
+        let said = "${text_of(l.runs)}${if w.marked.to.line == l.id { "|" } else { "" }}"
+        let .Some(t) = around_at(l, "table") else { out.push(said); row = 0; continue }
+        if l.within[t + 1].id == row { let last = out.len() - 1; out[last] = "${out[last]},$said" } else { out.push(said) }
+        row = l.within[t + 1].id
+    }
+    std.text.join(out, "\n")
+}
+test "a table comes in with heads, gets and loses rows and columns, and one goes through it" {
+    let w = text("before\n\n|\n\nafter")
+    let was = document(w.lines)
+    w.does(.Table("new"))
+    holds("new", w.lines)
+    std.test.assert_eq_str("three by three", celled(w), "before\n|,,\n,,\n,,\nafter")
+    assert w.lines[1].within[2].is == "tableHeader" && w.lines[4].within[2].is == "tableCell"
+    w.types("a")
+    w.does(.Cell(false))
+    w.types("b")
+    for _i in 0..6 { w.does(.Cell(false)) }
+    w.types("z")
+    std.test.assert_eq_str("through its cells", celled(w), "before\na,b,\n,,\n,z|,\nafter")
+    w.does(.Cell(false))
+    w.does(.Cell(false))
+    holds("a row more", w.lines)
+    std.test.assert_eq_str("the last leads into a new row", celled(w), "before\na,b,\n,,\n,z,\n|,,\nafter")
+    w.does(.Table("less row"))
+    std.test.assert_eq_str("which goes", celled(w), "before\na,b,\n,,\n|,z,\nafter")
+    w.does(.Cell(false))
+    w.does(.Table("column"))
+    holds("a column more", w.lines)
+    std.test.assert_eq_str("a column after this one", celled(w), "before\na,b,,\n,,,\n,z,|,\nafter")
+    assert w.lines[3].within[2].is == "tableHeader" && w.lines[7].within[2].is == "tableCell"
+    w.does(.Cell(true))
+    w.does(.Table("less column"))
+    holds("a column less", w.lines)
+    std.test.assert_eq_str("and this one goes", celled(w), "before\na,,\n,,\n,|,\nafter")
+    // It is kept as people write tables, and read as the same.
+    let kept = kept(w.lines, Kept {})
+    std.test.assert_eq_str("read again", document(read(kept).lines), document(w.lines))
+    w.does(.Table("less table"))
+    std.test.assert_eq_str("all of it goes", celled(w).replace("|", ""), "before\nafter")
+    while !w.done.is_empty() { w.does(.Undo) }
+    std.test.assert_eq_str("and all is taken back", document(w.lines), was)
+}
+test "a table takes no other in, stands beside a list and not in it, and has a line after it" {
+    let w = text("- a|\n- b")
+    w.does(.Table("new"))
+    holds("after the list", w.lines)
+    std.test.assert_eq_str("after the list", celled(w), "a\nb\n|,,\n,,\n,,\n")
+    let before = w.lines.len()
+    w.does(.Table("new"))
+    assert w.lines.len() == before
+    // The last row and the last column take the table with them.
+    for how in ["less row", "less row", "less row"] { w.does(.Table(how.clone())) }
+    std.test.assert_eq_str("the last row", celled(w), "a\nb\n|")
+    w.does(.Table("new"))
+    for how in ["less column", "less column", "less column"] { w.does(.Table(how.clone())) }
+    std.test.assert_eq_str("the last column", celled(w).replace("|", ""), "a\nb\n")
+    holds("without it", w.lines)
+}

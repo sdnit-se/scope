@@ -106,6 +106,8 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
     let name = if more.name.is_empty() { "writer" } else { more.name.clone() }
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
     let has_tab = in_list && !w.lets_go && w.may("points in points")
+    // In a table Tab goes on to the next cell, and lets go of it after Escape as in a list.
+    let in_cell = !in_list && w.is_in_table()
     // A press on a button in here leaves the keyboard in the text.
     let takes = v.kind("file") is .Some(files) && files.may.contains("make") && w.may("file") && on.is_some()
     v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), .IsIf("rests", rests), if on is .Some(id) && takes { .Files(web.encloses(h.slot, id).and(web.shuts()).and(web.focus(name))) } else { .None }]) { v =>
@@ -128,7 +130,8 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
             if n > 0 { .Aria("activedescendant", "sought-$now") } else { .None }, if n > 0 { .Aria("controls", "sought") } else { .None },
             // Only a list takes Tab, and lets go of it after Escape.
             if has_tab && n == 0 { .Keys("Tab", h.tell(prose.Did.Deeper)) } else { .None }, if has_tab { .Keys("Shift+Tab", h.tell(prose.Did.Out)) } else { .None },
-            if has_tab && n == 0 { .Keys("Escape", h.tell(prose.Did.LetsGo)) } else { .None }, if in_list && w.may("points in points") { .Aria("description", v.tongue.says(t"Escape, then Tab, leaves the text.")) } else { .None },
+            if in_cell && !w.lets_go && n == 0 { .Keys("Tab", h.tell(prose.Did.Cell(false))) } else { .None }, if in_cell && !w.lets_go { .Keys("Shift+Tab", h.tell(prose.Did.Cell(true))) } else { .None },
+            if (has_tab || in_cell && !w.lets_go) && n == 0 { .Keys("Escape", h.tell(prose.Did.LetsGo)) } else { .None }, if in_cell || in_list && w.may("points in points") { .Aria("description", v.tongue.says(t"Escape, then Tab, leaves the text.")) } else { .None },
             if whole { .Keys("Backspace Delete", h.tell(prose.Did.Remove)) } else { .None }, if whole { .Keys("ArrowUp ArrowLeft", h.tell(prose.Did.Before)) } else { .None }, if whole { .Keys("ArrowDown ArrowRight", h.tell(prose.Did.After)) } else { .None }, if whole { .Keys("Enter", h.tell(prose.Did.Below)) } else { .None },
         ]) { v => blocks(mut v, w.lines, 0, w.lines.len(), 0, Hand { own: .Some(web.Own { now: true, slot: h.slot }), marked: w.marked_whole(), open: w.open.clone() }) }
         if prose.is_empty(w.lines) { v.el("div", ASKS, [.Aria("hidden", "true"), .IsIf("rests", rests)]) { v => v.say(label) } }
@@ -160,7 +163,7 @@ fn over_words(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, li
     let more: Vec<Item> = [one.1.clone() for one in [
         ("underline", letter_item(h, back, now, "underline", t"Underline", "Ctrl U")), ("strike", letter_item(h, back, now, "strike", t"Strikethrough", "")), ("code", letter_item(h, back, now, "code", t"Code", "Ctrl E")),
         ("orderedList", line_item(h, back, sort, "orderedList", t"Numbered list", .Numbers, "1.")), ("taskList", line_item(h, back, sort, "taskList", t"To-do list", .Tasks, "[]")),
-        ("indent", Item { words: t"Indent", act: h.tell(prose.Did.Deeper).and(back.clone()), key: "Tab", apart: true }), ("indent", Item { words: t"Indent less", act: h.tell(prose.Did.Out).and(back.clone()) }),
+        ("indent", Item { words: t"Indent", act: h.tell(prose.Did.Deeper).and(back.clone()), sign: .Right, level: true, key: "Tab", apart: true }), ("indent", Item { words: t"Indent less", act: h.tell(prose.Did.Out).and(back.clone()), sign: .Left, level: true }),
     ] if w.may(one.0)]
     // A picture, a file or a line across that is marked has other things done to it than words have.
     let whole = w.marked_whole() != 0
@@ -198,6 +201,10 @@ fn puts_in(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, puts:
     let all: Vec<Item> = if takes { [Item { words: t"Picture or file", act: web.nothing(), sign: .Picture, chooses: true, level: true }] } else { [] }
     if w.may("mention") { all.push(Item { words: t"Mention somebody", act: h.tell(prose.Did.Seeks { sign: "@" }).and(back.clone()), sign: .Mention, level: true }) }
     if w.may("taskList") { all.push(line_item(h, back, w.sort(), "taskList", t"To-do list", .Tasks, "[]")) }
+    // In a table the same place has what is done to that.
+    if w.is_in_table() { for (words, how) in [(t"Row below", "row"), (t"Column after", "column"), (t"Remove row", "less row"), (t"Remove column", "less column"), (t"Remove table", "less table")] {
+        all.push(Item { words: words.clone(), act: h.tell(prose.Did.Table(how.clone())).and(back.clone()), sign: if how is "row" | "column" { .New } else { .Trash }, level: true, apart: how is "row" | "less row" })
+    } } else if w.may("table") { all.push(Item { words: t"Table", act: h.tell(prose.Did.Table("new")).and(back.clone()), sign: .Columns, level: true }) }
     if w.may("divider") { all.push(Item { words: t"Divider", act: h.tell(prose.Did.Rule).and(back.clone()), sign: .Rule, level: true, key: "---" }) }
     for one in puts { all.push(one.clone()) }
     if !all.is_empty() { menu(mut v, "puts $name", t"Insert", all, .New) }
@@ -215,14 +222,15 @@ fn lines_for(h: web.Own<bool>, back: web.Act, w: prose.Writing) -> Vec<Item> {
     let all: Vec<(str, Item)> = [
         ("bulletList", line_item(h, back, sort, "bulletList", t"Bulleted list", .List, "-")), ("orderedList", line_item(h, back, sort, "orderedList", t"Numbered list", .Numbers, "1.")), ("taskList", line_item(h, back, sort, "taskList", t"To-do list", .Tasks, "[]")),
         ("blockquote", line_item(h, back, sort, "blockquote", t"Quote", .Quote, ">")), ("codeBlock", line_item(h, back, sort, "codeBlock", t"Code", .Code, "```")), ("toggle", line_item(h, back, sort, "toggle", t"Collapsible section", .Right, "")),
-        ("divider", Item { words: t"Divider", act: h.tell(prose.Did.Rule).and(back.clone()), sign: .None, level: true, key: "---", apart: true }),
+        ("table", Item { words: t"Table", act: h.tell(prose.Did.Table("new")).and(back.clone()), sign: .Columns, level: true, apart: true }),
+        ("divider", Item { words: t"Divider", act: h.tell(prose.Did.Rule).and(back.clone()), sign: .Rule, level: true, key: "---", apart: true }),
     ]
     for one in all { if w.may(one.0) { lines.push(one.1.clone()) } }
     lines
 }
 fn tool(mut v: web.View, words: web.Words, act: web.Act, of: Sign, on: bool) { button(mut v, words, act, kind: .Bare, sign: of, alone: true, on: on) }
 fn line_item(h: web.Own<bool>, back: web.Act, sort: str, into: str, words: web.Words, of: Sign, key: str) -> Item { Item { words: words.clone(), act: turns(h, into).and(back.clone()), sign: of, level: true, key: key.clone(), on: sort == into, marks: .One } }
-fn letter_item(h: web.Own<bool>, back: web.Act, now: Vec<str>, name: str, words: web.Words, key: str) -> Item { Item { words: words.clone(), act: marks(h, name).and(back.clone()), key: key.clone(), on: now.contains(name), marks: .Any } }
+fn letter_item(h: web.Own<bool>, back: web.Act, now: Vec<str>, name: str, words: web.Words, key: str) -> Item { Item { words: words.clone(), level: true, sign: if name == "code" { .Code } else { .None }, act: marks(h, name).and(back.clone()), key: key.clone(), on: now.contains(name), marks: .Any } }
 
 /// Where the marked letters lead, or an address that comes in where the caret is.
 fn link(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, on: bool, about: str) {
