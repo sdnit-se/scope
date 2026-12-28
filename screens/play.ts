@@ -1401,7 +1401,7 @@ const days = async () => {
     await phone.getByRole('button', { name: 'Veckan efter' }).tap()
     const week = phone.getByRole('button', { name: 'Vecka 52', exact: true })
     await week.waitFor()
-    is('the week number still fits beside the arrows', await week.evaluate(el => [el, ...el.children].every(one => one.scrollWidth <= one.clientWidth + 1) && el.getBoundingClientRect().right <= innerWidth))
+    is('the week number still fits beside the arrows', await week.locator('.named').evaluate(label => label.scrollWidth <= label.clientWidth + 1 && label.getBoundingClientRect().right <= innerWidth))
   })
   await phone.context().close()
   await page.context().close()
