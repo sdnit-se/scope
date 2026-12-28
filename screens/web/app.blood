@@ -137,8 +137,8 @@ pub struct App {
     focus: str = "", has_focus: u32 = 0,
     /// What had the keyboard before it was begun anew, until that is drawn or somebody does something else.
     returns: u64 = 0, again: u64 = 0,
-    /// What was known is forgotten, since whoever was here has been signed out.
-    forgot: bool = false,
+    /// What was known is forgotten, since whoever was here has been signed out, and which drawing was the last that they saw.
+    forgot: bool = false, saw: u64 = 0,
     /// Which answer the kinds are from.
     kinds_of: u64 = 0,
     ask_at: i64 = 0,
@@ -587,6 +587,7 @@ priv fn App.knows(mut a: App, at_door: bool) {
 priv fn App.forgets(mut a: App, site: Site) {
     if a.forgot { return }
     a.forgot = true
+    a.saw = a.v.turn
     let (save, open, close) = (site.pages[a.page].save, site.pages[a.page].open, site.pages[a.page].close)
     let written = save(a.state)
     close(a.state)
@@ -602,12 +603,13 @@ priv fn App.forgets(mut a: App, site: Site) {
     a.d.knows = false
     a.kinds_of = 0
 }
-/// Whoever was signed out is back. What was half written stays until the rows are there again that it stands in, as in a program that begins anew.
+/// Whoever was signed out is back. What was half written, and what was picked before the first letter, stays until the rows are there again that it stands in, as in a program that begins anew. What
+/// stood on no page then is as it was: a choice from last week that nothing was written to is none.
 priv fn App.comes_back(mut a: App) {
     if !a.forgot { return }
     a.forgot = false
-    let stays = a.v.turn + WAITS
-    a.v.slots.for_each_mut({ _id, mut s => if s.kept.is_empty() { s.turn = stays } })
+    let (stays, left) = (a.v.turn + WAITS, a.saw)
+    a.v.slots.for_each_mut({ _id, mut s => if s.kept.is_empty() || s.turn >= left { s.turn = stays } })
 }
 /// What is known stands with the data, and with the view while that is drawn.
 priv fn App.lends(mut a: App) {
