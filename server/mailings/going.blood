@@ -121,7 +121,7 @@ priv fn take_some(ask: SendMailing) -> Leaving needs { scope.Records, scope.Vaul
     }
     let all = asked_again(ask, m, mode)?
     scope.Records.acting("mailing")?
-    Leaving { mailing: ask.mailing, goes: written(ask.mailing, m, all)? }
+    Leaving { mailing: ask.mailing, goes: written(ask.mailing, m, all, ask.uncertain_since.is_some())? }
 }
 
 /// Asks everything once more, with the rights of whoever pressed. Whoever is gone is left out, and nothing is written
@@ -191,7 +191,7 @@ priv fn had_before(mailing: scope.Id, keys: Vec<str>) -> Map<str, Had>
 }
 
 /// Writes down what comes of each, and gives what leaves.
-priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>) -> Option<Goes>
+priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>, uncertain: bool) -> Option<Goes>
     needs { scope.Records, scope.Vault } fails { scope.Refusal }
 {
     let known = all.filter { one => !one.email.is_empty() }
@@ -216,7 +216,8 @@ priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>) -> Option<Goes>
             made.push(as_a_record(mailing, id, address, letter, one))
         }
         if one.held is .Some(why) {
-            if open == .Some(true) { kept_back(mailing, [one.gets.clone()], why)? }
+            // One that may have gone already is not said to be held. It waits for what the mail server says of it.
+            if open == .Some(true) && !uncertain { kept_back(mailing, [one.gets.clone()], why)? }
         } else if open != .Some(false) {
             let gets = one.gets.clone()
             if open.is_none() && actual[i] != gets.key {
