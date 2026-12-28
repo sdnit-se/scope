@@ -113,3 +113,40 @@ test "what is still being finished is told in place of what was asked for" {
     p.settles()
     assert p.shows("One change in Gmail is still finishing.") && !p.shows("New mail stays as it comes.")
 }
+
+test "a name that is emptied to be written anew keeps its form" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":true"), "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"All about Halden\"}]")
+    p.press("New label")
+    p.types("What it is called", "Tax/2026")
+    p.types("What belongs there, in your own words", "All about tax")
+    p.refuses("A label has no slash in its name.")
+    p.press("Make it")
+    p.settles()
+    assert p.holds("What it is called") == "Tax/2026"
+    p.types("What it is called", "")
+    assert p.holds("What it is called") == "" && p.shows("Make it")
+    p.types("What it is called", "Tax")
+    p.press("Make it")
+    p.settles()
+    assert !p.shows("Make it") && p.shows("New label")
+}
+
+test "what is read stands while earlier ones are on their way" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"more\":false", "\"more\":true"))
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "sorted" })
+    p.settles()
+    p.press("Show earlier")
+    assert last_of(p).contains("\"limit\":120") && p.shows("Receipt") && p.shows("Undo all 1") && !p.shows("Fetching")
+    p.settles()
+    assert p.shows("Receipt")
+}
+
+test "how it went at Google is told until the next thing is done, and not after that" {
+    let p = mail_at("/settings/mail?at=sort&gmail=connected", sorting_way("\"sorts\":true"))
+    assert p.shows("Gmail is connected.") && p.address() == "/settings/mail?at=sort"
+    p.press("Pause")
+    p.settles()
+    assert !p.shows("Gmail is connected.")
+}

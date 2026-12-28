@@ -12,6 +12,10 @@ pub struct Mine {
     checks: str = "", read: web.Learnt<scope.gmail.There> = web.Learnt.none(), send: web.Learnt<scope.gmail.There> = web.Learnt.none(), sort: web.Learnt<scope.gmail.There> = web.Learnt.none(),
     /// What nobody knows the end of and somebody wants undone: the call, and why it was refused.
     tried: Vec<Tried> = [],
+    /// How it went at Google, and for what. It is told until somebody does the next thing.
+    came: str = "", came_for: str = "",
+    /// What sorting has done as it was answered last, which stands while more of it is on its way.
+    seen: web.Learnt<scope.sorting.History> = web.Learnt.none(),
 }
 @derive(std.Json)
 struct Tried { sorted: str, call: str, why: str = "" }
@@ -25,10 +29,12 @@ fn Mine.undoes(mut m: Mine, sorted: str, mut d: web.Data) {
     m.tried.push(Tried { sorted: sorted.clone(), call: d.sends_own([scope.Step { name: "sort.settle", input: std.json.encode(scope.sorting.SettleSorted { sorted: id, undo: true }) }]) })
 }
 fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
+    if !at.gmail.is_empty() { m.came = at.gmail.clone(); m.came_for = at.at.clone(); d.resolve(SettingsAt { gmail: "", ..at.clone() }) }
+    if d.flights.any({ f => f.asks.is_empty() && !f.own }) { m.came = "" }
     for one in mut m.tried { if !one.call.is_empty() { match d.fate(one.call) { .Goes | .Late => (), .Done => { one.call = ""; d.tell("It is being undone.") }, .No { why, .. } => { one.call = ""; one.why = why } } } }
     d.find(mut m.ways, scope.Find { kind: "connection", limit: .Some(10), fits: .Some(empty_field("over_at", true)) })
     if at.open != "sorted" { d.find(mut m.labels, scope.Find { kind: "label", order: .Some(["id"]), limit: .Some(100) }) }
-    if m.way("sort").is_some() { let many = m.many; d.asks(mut m.done, "sort.history", Look_ { limit: many }) }
+    if m.way("sort").is_some() { let many = m.many; d.asks(mut m.done, "sort.history", Look_ { limit: many }); if m.done.now.is_some() || !m.done.sorry.is_empty() { m.seen = m.done.clone() } } else { m.seen = web.Learnt.none() }
     if at.open == "sorted" || !(m.ways.state() is .Here) { return }
     // Google may have ended one meanwhile, and nobody says so unasked. It is asked once each time that somebody comes here, and says nothing when it does not answer.
     if m.checks.is_empty() && m.ways.len() > 0 { m.checks = d.sends_own([scope.Step { name: "gmail.check", input: "{}" }], 0, "") }
@@ -51,15 +57,15 @@ fn Mine.way(m: Mine, purpose: str) -> Option<Connected> {
 fn sorts(said: part.Sorts) -> web.Act { web.does(part.Do.Sorts { said: said.clone() }) }
 
 /// How it went at Google, which brings somebody back to this page.
-fn came_back(m: Mine, at: SettingsAt) -> Option<web.Words> {
+fn came_back(m: Mine) -> Option<web.Words> {
     // Sorting can be for a mailbox that is not the one somebody signs in with.
-    if at.gmail == "wrong" && at.at == "sort" && m.way("sort") is .Some(it) { let name = web.or_empty(it.account); return .Some(t"That was another Google account. Choose $name, which is the one that is sorted.") }
-    match at.gmail { "" => .None, "connected" => .Some(t"Gmail is connected."), "cancelled" => .Some(t"Nothing was connected."), "read_only" => .Some(t"Scope may find your mail now, and not send it."), "send_only" => .Some(t"Scope may send your mail now, and not find it."), "wrong" => .Some(t"That was another Google account than the one you sign in with here."), _ => .Some(t"It did not work. Try once more.") }
+    if m.came == "wrong" && m.came_for == "sort" && m.way("sort") is .Some(it) { let name = web.or_empty(it.account); return .Some(t"That was another Google account. Choose $name, which is the one that is sorted.") }
+    match m.came { "" => .None, "connected" => .Some(t"Gmail is connected."), "cancelled" => .Some(t"Nothing was connected."), "read_only" => .Some(t"Scope may find your mail now, and not send it."), "send_only" => .Some(t"Scope may send your mail now, and not find it."), "wrong" => .Some(t"That was another Google account than the one you sign in with here."), _ => .Some(t"It did not work. Try once more.") }
 }
 
 fn set_mail(mut v: web.View, m: Mine, at: SettingsAt) {
     part.settings_page(mut v, "/settings/mail", t"Your Gmail") { v =>
-        if came_back(m, at) is .Some(words) { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(words) } }
+        if came_back(m) is .Some(words) { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(words) } }
         part.settings_group(mut v, t"Connected to", .Some(t"Each for itself. Scope never reads more than it says here.")) { v =>
             connected(mut v, m, "read", t"Find mail to keep", t"Scope looks for what you search for, when you do, to put it on a customer", m.read, at)
             connected(mut v, m, "send", t"Send mail as yourself", t"What you write in Scope leaves from your own address", m.send, at)
@@ -121,7 +127,8 @@ fn gmail_labels(mut v: web.View, m: Mine, at: SettingsAt) {
         let open = v.own("new", false)
         if !open.now && name.now.is_empty() { part.bar(mut v) { v => part.button(mut v, t"New label", open.set(true), sign: .New) }; return }
         v.el("div", ASKED, [.Key("new")]) { v =>
-            part.field(mut v, t"What it is called", name.now, name.set(web.TYPED), first: true)
+            // One that is emptied to be written anew is still being written.
+            part.field(mut v, t"What it is called", name.now, name.set(web.TYPED).and(open.set(true)), first: true)
             part.field(mut v, t"What belongs there, in your own words", says.now, says.set(web.TYPED))
             part.bar(mut v) { v =>
                 part.button(mut v, t"Cancel", open.set(false).and(name.set("")).and(says.set("")), kind: .Bare)
@@ -171,7 +178,7 @@ const RULES: web.Look = web.look("rules", [.Stack(.S3), .Wide(.Whole), .Pad(.S3,
 fn set_sorted(mut v: web.View, m: Mine) {
     part.settings_page(mut v, "/settings/mail", t"What sorting has done") { v =>
         let words = v.own("words", "")
-        let h = m.done.now.clone() ?? scope.sorting.History { entries: [], more: false, undoable: 0, rests: [] }
+        let h = m.seen.now.clone() ?? scope.sorting.History { entries: [], more: false, undoable: 0, rests: [] }
         part.bar(mut v) { v =>
             part.field(mut v, t"Sender, subject or label", words.now, words.set(web.TYPED), sign: .Find)
             if h.undoable > 0 { part.surely(mut v, "undo all", t"Undo all ${h.undoable}", t"Sorting stops, its labels are taken off, and what it took out of the inbox comes back there. What you have moved yourself stays.", sorts(.UndoAll), false, .Some(t"Undo all of it")) }
@@ -181,7 +188,7 @@ fn set_sorted(mut v: web.View, m: Mine) {
         // What needs somebody comes first.
         all.sort_by { a, b => (b.state == "unsure").cmp(a.state == "unsure") }
         v.el("div", web.PLAIN, [.Key("all")]) { v =>
-            if all.is_empty() { part.stands(mut v, if m.done.now.is_some() { .Here } else if m.ways.state() is .Here && m.way("sort").is_none() { .Here } else if m.done.sorry.is_empty() { .Waits } else { .Sorry(m.done.sorry.clone()) }, 0, if h.entries.is_empty() { t"Nothing has been sorted yet." } else { t"Nothing here fits." }) }
+            if all.is_empty() { part.stands(mut v, if m.seen.now.is_some() { .Here } else if m.ways.state() is .Here && m.way("sort").is_none() { .Here } else if m.seen.sorry.is_empty() { .Waits } else { .Sorry(m.seen.sorry.clone()) }, 0, if h.entries.is_empty() { t"Nothing has been sorted yet." } else { t"Nothing here fits." }) }
             for e in all { let why: str = ""; for one in m.tried { if one.sorted == "${e.id}" { why = one.why.clone() } }; sorted_one(mut v, e, why) }
         }
         if h.more { part.bar(mut v) { v => part.button(mut v, t"Show earlier", web.say(SettingsSaid.Earlier)) } }
