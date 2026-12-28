@@ -833,6 +833,10 @@ const steps = async () => {
     const adds = async (what: string) => { await page.locator('.next-step').first().getByRole('button', { name: 'Set a date' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap(); const field = page.getByRole('textbox', { name: 'What is to be done' }); await field.fill(what); await field.press('Enter'); await field.waitFor({ state: 'detached' }) }
     await adds(`One ${mark}`); await adds(`Two ${mark}`); await page.getByText('1 more to do').waitFor()
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); await page.keyboard.press('w'); await page.waitForTimeout(200); const first = await at_()
+    is('Done says which task it will finish', await page.evaluate(() => {
+      const box = document.activeElement!, task = box.closest('.next-step')?.querySelector('a')
+      return !!task?.textContent && document.getElementById(box.getAttribute('aria-describedby') ?? '') === task
+    }))
     is('one key leads to the first box', first.startsWith('Done: ')); await page.keyboard.press('Enter'); await page.waitForTimeout(400); const second = await at_()
     is('done with Enter, the keyboard is at the next box', second.startsWith('Done: ') && second !== first); await page.keyboard.press('Enter'); await page.waitForTimeout(400)
     is('and after the last one where one more is added', (await at_()).startsWith('Set a date'))
