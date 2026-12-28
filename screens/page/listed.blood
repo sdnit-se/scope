@@ -376,6 +376,8 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         v.el("h1", HIDDEN, []) { v => v.text(v.tongue.word(k.words)) }
         let new = new_said(v, lay, k)
         let makes: Option<part.Item> = if !at.trashed.is_empty() { .None } else if lay.makes is .Some(one) { .Some(one.clone()) } else if lay.own { .None } else { part.new_one(k, new, s.newly(at, lay, k, "", v.me.member, v.tongue)) }
+        // Or it would push all that stands before it from under a finger when it came.
+        let awaited: Option<web.Words> = if !v.kinds.is_empty() || lay.own || !at.trashed.is_empty() || lay.makes.is_some() { .None } else if lay.new is .Some(words) { .Some(words.clone()) } else { part.new_awaited(v, lay.kind) }
         // What somebody has made of a list can be kept: in the list itself when it is theirs to change, and as another one that is theirs.
         let other = !lay.own && at.trashed.is_empty() && differs(at, tab, lay, k)
         // How somebody has put the columns in order stays in their browser. In a list of their own it is a part of it, and in one that everybody sees they may make it one.
@@ -391,7 +393,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let keeps: i64 = if v.narrow || !other { 0 } else if saves { 36 + 24 + 8 * v.tongue.says(t"Save").len().to_i64() } else { 36 }
         // Whoever filters by whose they are has the way back where they pressed, though only one is left then.
         let (by_owner, has_mine) = (tests_in(at, tab).any({ one => is_on(one, "owner") }), !s.owners.is_empty() && v.me.member == .Some(s.owners[0].id))
-        let room = room_of(part.list_wide(v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 }), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len() + (if one.items.is_empty() { 0 } else { 3 }), one.on) for one in all], std.num.max(1, lay.tabs.len()), s.order.len(), if makes is .Some(it) { v.tongue.says(it.words).len() } else { 0 }, keeps, if v.narrow || s.owners.len() < 2 && !by_owner { 0 } else { s.owners.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, looks_of(at, tab, k).len())
+        let room = room_of(part.list_wide(v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 }), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len() + (if one.items.is_empty() { 0 } else { 3 }), one.on) for one in all], std.num.max(1, lay.tabs.len()), s.order.len(), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || s.owners.len() < 2 && !by_owner { 0 } else { s.owners.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, looks_of(at, tab, k).len())
         // As many as there is room for, the one that is open among them, and the rest behind a press.
         let (first, more): (Vec<part.Tab>, Vec<part.Item>) = ([], [])
         let next: str = ""
@@ -444,7 +446,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             part.actions(mut v, "keep", [kept_anew(tab, order)], true)
         }
         if lay.also is .Some(one) { part.actions(mut v, "also", [one.clone()], true) }
-        if makes is .Some(it) { part.actions(mut v, "new", [it.clone()], !room.has_words, true) }
+        if makes is .Some(it) { part.actions(mut v, "new", [it.clone()], !room.has_words, true) } else if awaited is .Some(words) { v.el("div", part.AROUND, []) { v => part.button(mut v, words, web.nothing(), kind: .Main, sign: .New, alone: !room.has_words, off: true) } }
     }
 }
 fn finds(mut v: web.View, at: ListAt, has_field: bool = true) { v.el("div", part.FINDS, [.IsIf("alone", !has_field), .IsIf("on", !has_field && !at.words.is_empty())]) { v => part.field(mut v, t"Search", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words") } }
