@@ -1189,7 +1189,6 @@ const forgotten = async () => {
   await page.context().close()
 }
 
-/** The keys that people had in their fingers before these screens: `G` and a letter, `/`, and those of a record that is open beside its list. */
 const names = async () => {
   const page = await opens('/people', { width: 950, touch: false })
   const nav = page.locator('nav').first(), search = nav.getByRole('button', { name: 'Search', exact: true })
@@ -1221,10 +1220,18 @@ const names = async () => {
     await page.locator('[role=grid]').evaluate(el => { el.scrollTop += 280 })
     await gone(page, '[role=tooltip]')
     is('scrolling puts the name away', true)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await search.hover()
+    is('with less motion the name comes at once, without a fade', await tip.isVisible() && await tip.evaluate(el => !el.getAnimations().length))
+    await page.keyboard.press('g')
+    await page.keyboard.press('c')
+    await page.waitForURL(url => url.pathname === '/customers')
+    is('a name never follows a key to another page', !await tip.count())
   })
   await close(page.context())
 }
 
+/** The keys that people had in their fingers before these screens: `G` and a letter, `/`, and those of a record that is open beside its list. */
 const keys = async () => {
   const page = await opens('/customers?view=all'), at_ = () => { const to = new URL(page.url()); return to.pathname + to.search }, press = (key: string) => page.keyboard.press(key), row = () => page.locator('[role=row][tabindex="0"]').first()
   const comes = (path: string) => page.waitForURL((url) => url.pathname === path).then(() => true, () => false)
@@ -1535,7 +1542,7 @@ const side = async () => {
   const asks = async (one: Locator) => { if (!cdp) return one.click({ button: 'right' }); const box = (await one.boundingBox())!; await touch('touchStart', box.x + 30, box.y + 20); await rail.waitForTimeout(420); await touch('touchEnd') }
   await tells(rail, 'the rail', async () => {
     const nav = rail.locator('nav').first(), kept = nav.locator('[data-rides^="kept "]'); await kept.nth(2).waitFor()
-    is('one\'s own stand on the rail and nothing of it is outside', await rail.evaluate(() => { const nav = document.querySelector('nav')!; return nav.scrollHeight <= nav.clientHeight + 1 && nav.getBoundingClientRect().width === 76 }))
+    is('one\'s own stand on the rail and nothing of it is outside', await rail.evaluate(() => { const nav = document.querySelector('nav')!; return nav.scrollHeight <= nav.clientHeight + 1 && nav.getBoundingClientRect().width === 56 }))
     await reads(rail, 'the rail')
     // Held still and let go it is asked what can be done with it. Held and moved it goes along.
     await asks(kept.nth(0))
@@ -1543,7 +1550,7 @@ const side = async () => {
     await rail.keyboard.press('Escape'); await gone(rail, '[role=menu]')
     const opens_all = nav.getByRole('button', { name: 'All', exact: true }); await press(opens_all); const all = rail.getByRole('dialog', { name: 'Menu' }); await all.waitFor()
     const beside = await all.evaluate((one) => { const box = one.getBoundingClientRect(); return [box.left, box.top, box.bottom, innerHeight].map(Math.round) })
-    is(`all of it stands beside the rail (${beside})`, beside[0]! >= 76 && beside[1]! >= 0 && beside[2]! <= beside[3]!)
+    is(`all of it stands beside the rail (${beside})`, beside[0]! >= 56 && beside[1]! >= 0 && beside[2]! <= beside[3]!)
     await reads(rail, 'all of it beside the rail')
     await press(all.getByRole('button', { name: 'Arrange the menu' })); const second = all.locator('[data-rides^="kept "]').nth(1), name = (await second.textContent())!.trim(); await all.getByRole('button', { name: 'Done' }).waitFor()
     if (cdp) {

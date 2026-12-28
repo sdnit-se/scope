@@ -15,6 +15,7 @@ const beside = (sign: HTMLElement, name: HTMLElement) => {
 }
 
 export const names = (root: HTMLElement, apple: boolean) => {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let sign: HTMLElement | null = null, name: HTMLElement | undefined, timer: ReturnType<typeof setTimeout> | undefined
   let next = 0, keyboard = false, held = false
   const hide = () => {
@@ -59,7 +60,7 @@ export const names = (root: HTMLElement, apple: boolean) => {
     const one = named(event.target)
     if (!one || one === sign && name) return
     if (one !== sign && sign) leave()
-    if (performance.now() < next) { sign = one; show() }
+    if (reduced.matches || performance.now() < next) { sign = one; show() }
     else wait(one)
   }, { passive: true })
   document.addEventListener('pointerout', (event) => {
