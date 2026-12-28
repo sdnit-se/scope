@@ -823,6 +823,9 @@ const steps = async () => {
     const back = async (what: string) => { await page.keyboard.press('ControlOrMeta+z'); await page.locator('.next-step').getByText(second.slice(6)).waitFor(); await page.waitForTimeout(100); is(what, (await at_()) === second) }
     await back('taken back at once, it is at that box again when the task is there'); await page.waitForTimeout(1000); is('and still is a moment later', (await at_()) === second)
     await page.keyboard.press('Enter'); await page.waitForTimeout(1500); await back('taken back later too')
+    // Whoever has gone on to write is left there, however late the task comes back.
+    await page.keyboard.press('Enter'); await page.waitForTimeout(1500); await page.getByRole('button', { name: 'Undo' }).last().tap(); const text = page.getByRole('textbox', { name: 'Write a note' }); await text.click(); await page.keyboard.type('Mid'); await page.locator('.next-step').getByText(second.slice(6)).waitFor(); await page.keyboard.type('way'); await page.waitForTimeout(300)
+    is('whoever writes keeps the keyboard', (await text.innerText()).trim() === 'Midway' && await text.evaluate((it) => it.contains(document.activeElement))); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Delete')
   })
   await change({ trash: true }); await page.context().close()
 }
