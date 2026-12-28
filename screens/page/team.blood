@@ -387,7 +387,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             let m = box.messages.row(n)
             if m.thread.id != id || m.reply.is_some() { continue }
             let answered = m.direction == "received" && m.answer_to.is_some()
-            let sender = if answered { m.answer_name.clone() } else { m.sender_name.clone() }
+            let sender = if answered && (m.answer_name.is_some() || m.answer_to != m.sender) { m.answer_name.clone() } else { m.sender_name.clone() }
             let from = mail_address(sender, if answered { m.answer_to.clone() } else { m.sender.clone() })
             v.el("div", MAIL_BLOCK, [.Key("${m.id}")]) { v =>
                 if m.automatic {
@@ -401,14 +401,21 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                     if !open.now { return }
                     if !subject.is_empty() { v.el("span", part.PROSE, []) { v => v.text(subject.clone()) } }
                 }
+                let opens = m.direction == "received" && may_check(v) && !(m.answer_to ?? m.sender ?? "").is_empty()
+                let card = v.own("sender", false)
                 part.bar(mut v) { v =>
                     v.el("span", MAIL_HEADER, []) { v =>
                         v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => part.contact(mut v, sender ?? from, named: false) }
-                        v.el("span", part.PROSE, []) { v => v.text(from.clone()) }
+                        if opens {
+                            v.el("button", part.PROSE, [.Attr("type", "button"), .Aria("expanded", "${card.now}"), .Press(card.set(!card.now))]) { v => v.text(from.clone()) }
+                        } else {
+                            v.el("span", part.PROSE, []) { v => v.text(from.clone()) }
+                        }
                     }
                     if web.moment(m.at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
                     original(mut v, box.files, by, m.id)
                 }
+                if opens && card.now { from_letter(mut v, m, m.answer_to ?? m.sender ?? "", sender ?? "") }
                 v.el("div", MAIL_TEXT, []) { v =>
                     if m.direction == "received" && m.others is .Some(others) && !others.is_empty() {
                         let copies = std.text.join([mail_address(.Some(person.name.clone()), .Some(person.address.clone())) for person in others], ", ")

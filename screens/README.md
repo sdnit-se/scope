@@ -111,6 +111,8 @@ What a deed needs to know first, it opens: `How { body: .Days(act) }` is a calen
 
 **What is slow in a browser:** a style that asks what an element holds (`:has(..)`), since every cell is asked again at each change, and a drawing from another file (`<use href="/signs.svg#..">`), which is read again whenever new ones are drawn. Both doubled the time of a press. What only shows works out nothing for changing it, since there are hundreds of them.
 
+**Something new** is an action with `body: .New(part.Newly { kind, given, leads, .. })`, and `part.new_one(k, words, newly)` gives it, or nothing where a form cannot make one. The form asks for what it is called and for every field that the kind says is needed, one after the other, and leaves out what is given already: what the list is filtered to, the lane, whose it is, what has a usual value. It opens when the server has it. When the server says no the form stands there with all that was written, and why at the field that it is about. What needs more than a field can hold, such as a design or a mailing, has a maker of its own and gives it to its list as `Lay { makes: .Some(item), .. }`. The part `makes` of the play makes one of every kind that a role may make.
+
 **A list is a board** with `looks=board` in its address, in a saved view, or with `Tab { looks: "board", .. }` for one that begins as one. It is by what the list is grouped by, or by the kind's `stage` or `state`. What the tab's test leaves out, such as won and lost, stands as closed lanes at the side. A card shows the name, the first column that says more, a sum or a day, and the owner. Where the kind has a `place` that can be set, cards keep the places that they are put in.
 
 ## A test

@@ -8,7 +8,7 @@ const bad: string[] = []
 let good = 0
 const is = (what: string, now: unknown, wants: unknown = true) => { if (JSON.stringify(now) === JSON.stringify(wants)) good++; else bad.push(`${what}: ${JSON.stringify(now)} and not ${JSON.stringify(wants)}`) }
 mkdirSync(pictures, { recursive: true })
-ends_by(engine === 'chromium' ? 100 : 170, () => `${good} held\n${bad.join('\n')}`)
+ends_by(engine === 'chromium' ? 100 : 240, () => `${good} held\n${bad.join('\n')}`)
 const browser = await starts()
 
 /** A company, and what to write in there. Each trial of each engine has one of its own, or they would change each other's, and what is written is taken back, since a customer stands where the last note puts it. */
@@ -192,7 +192,7 @@ const saves = async () => {
   const page = await opens(4), keys = page.keyboard, mine = (page: Page) => page.getByRole('textbox', { name: 'Text', exact: true })
   const plainly = async (page: Page) => (await now(page)).map((one) => one.replace('|', ''))
   const stands = (page: Page, wants: string[]) => page.waitForFunction((wants) => JSON.stringify([...document.querySelectorAll('[contenteditable=true] [data-line]')].map((one) => one.textContent)) === wants, JSON.stringify(wants)).then(() => true, async () => JSON.stringify(await plainly(page)))
-  const saved = (page: Page) => page.getByText('Saved', { exact: true }).waitFor()
+  const saved = (page: Page, timeout = 15_000) => page.getByText('Saved', { exact: true }).waitFor({ timeout })
   await text(page).click(); await keys.type('Price > 900 & more'); await keys.press('Enter'); await keys.type('two'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
   await page.waitForTimeout(400); await page.locator('article', { hasText: 'Price' }).first().getByRole('link', { name: 'Note', exact: true }).click(); await mine(page).waitFor()
   const there = page.url()
@@ -214,7 +214,7 @@ const saves = async () => {
     // A tab that is closed in the middle of a word has it when it is opened again, whether or not that had arrived.
     await page.goto(there); await mine(page).waitFor(); is('and is there', await stands(page, ['Price > 900 & more', 'two three four five']))
     await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 5; i++) await keys.press('Backspace')
-    const closed = await page.context().newPage(); await page.goto('about:blank'); await closed.goto(there); await mine(closed).waitFor(); is('nor is what was taken away there again', await stands(closed, ['Price > 900 & more', 'two three four'])); await saved(closed).catch(() => undefined); await closed.close()
+    const closed = await page.context().newPage(); await page.goto('about:blank'); await closed.goto(there); await mine(closed).waitFor(); is('nor is what was taken away there again', await stands(closed, ['Price > 900 & more', 'two three four'])); await saved(closed, 7_000).catch(() => undefined); await closed.close()
     await page.goto(there); await mine(page).waitFor(); is('nor later', await stands(page, ['Price > 900 & more', 'two three four']))
   })
   await tells('in two windows', async () => {
@@ -301,7 +301,10 @@ const others = async () => {
   await page.context().close()
 }
 
-await Promise.all([plain(), composed(), others(), tools(), puts().catch((e) => bad.push(`pictures stopped: ${(e as Error).message.split('\n').slice(0, 3).join(' ')}`)), saves().catch((e) => bad.push(`a text that saves itself stopped: ${(e as Error).message.split('\n').slice(0, 3).join(' ')}`))])
+// The containers of the others draw on the processor, and for one page at a time, as in `play.ts`.
+const parts: [string, () => Promise<unknown>][] = Object.entries({ plain, composed, others, tools, puts, saves })
+const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped: ${(e as Error).message.split('\n').slice(0, 3).join(' ')}`))
+if (engine === 'chromium') await Promise.all(parts.map(plays)); else for (const one of parts) await plays(one)
 console.log(`${engine}: ${good} held${bad.length ? `, ${bad.length} did not:\n${bad.join('\n')}` : ''}`)
 await browser.close()
 process.exit(bad.length ? 1 : 0)

@@ -52,7 +52,7 @@ fn Staff.here_last(s: Staff, member: str) -> str {
 
 fn staff_lay(s: Staff, at: ListAt) -> Lay {
     if at.kind == "roles" {
-        return Lay { page: "roles", kind: "role", own: true, usual: ["words", "held"], with: ["name"], fills: ["held"], extra: [part.Column { key: "held", words: t"Who has it", px: 200, sorts: false, still: true, grows: true, spot: .Below }], stamp: "${s.holds.stamp()}",
+        return Lay { page: "roles", kind: "role", own: true, usual: ["words", "held"], with: ["name"], fills: ["held"], extra: [part.Column { key: "words", words: t"Name", px: 160, leads: true, spot: .Name }, part.Column { key: "held", words: t"Who has it", px: 200, sorts: false, still: true, grows: true, spot: .Below }], stamp: "${s.holds.stamp()}",
             tabs: [Tab { key: "all", words: t"Roles", fits: .Some(scope.Where { field: .Some("program"), equals: .Some(.Bool { value: false }) }) }], makes: .Some(part.Item { words: t"New role", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: access(.Role { name: web.TYPED }) } }) }
     }
     let invites = part.Item { words: t"Invite", act: web.go("/colleagues/new"), sign: .New }
@@ -115,6 +115,7 @@ impl web.Page<ListAt, ListSaid> for Staff {
 const LOW: web.Look = web.look("low", [.OneLine, .Ink(.Soft)])
 fn staff_cell(mut v: web.View, s: Staff, r: web.Record, key: str) {
     match key {
+        "words" => v.el("span", part.STRONG, []) { v => v.text(role_said(v.tongue, text_in(r, "words"))) },
         "role" => { let name = s.role_of(r.id); if name.is_empty() { if s.holds.len() > 0 { v.el("span", LOW, []) { v => v.say(t"None yet") } } } else { v.text(s.role_words(v.tongue, name)) } },
         "used" => { if web.moment(s.here_last(r.id)) is .Some(when) { v.el("span", LOW, []) { v => v.say(t"$when") } } },
         "asked" => v.text(s.role_words(v.tongue, text_in(r, "role"))),
@@ -142,6 +143,9 @@ const PART_OF: web.Look = web.look("part-of", [.Stack(.S2), .Keep, .PadSide(.Top
 const PART_NAME: web.Look = web.look("part-name", [.Weight(.Strong), .PadSide(.Bottom, .S2)])
 const CAN: web.Look = web.look("can", [.Row(.S4), .Ink(.Soft), .Is("not", [.Ink(.Faint)])])
 const LINE_OF: web.Look = web.look("line-of", [.Row(.S4), .Wrap, .LowAtLeast(.Field), .Keep])
+const RIGHT_LINE: web.Look = web.look("right-line", [.Row(.S4), .LowAtLeast(.Field), .Keep])
+/// What is closed among the fields of a kind, below its name.
+const SHUT: web.Look = web.look("shut", [.Row(.S2), .Keep, .Ink(.Soft), .Type(.Small), .Hand, .NoMarking, .Round(.Corner), .Catch, .Hover([.Ink(.Ink)])])
 const LINE_WORDS: web.Look = web.look("line-words", [.Grow, .AtLeast(.Column)])
 /// A part of what is open, under a heading of its own.
 @inline
@@ -161,7 +165,7 @@ fn staffed(mut v: web.View, s: Staff, at: ListAt, lay: Lay) {
     part.panel(mut v, r.id, name, shuts) { v =>
         part.bar(mut v) { v =>
             if lay.kind == "member" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.colleague(mut v, web.Link { id, name: .Some(name.clone()) }, named: false, large: true) }
-            v.el("h1", part.STRONG, []) { v => v.text(v.tongue.word(name)) }
+            v.el("h1", part.STRONG, []) { v => v.text(if lay.kind == "role" { role_said(v.tongue, name) } else { name }) }
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
@@ -273,13 +277,7 @@ fn invites(mut v: web.View, s: Staff, shuts: str) {
         let sends = if n == 0 { web.nothing() } else { web.sends(draft, "", web.sends_along(role, "seller", access(.Invite { emails: draft.now.clone(), role: role.now.clone() }).and(web.go("/colleagues/new?view=invited")))) }
         part.text(mut v, t"Their e-mail addresses, one or many", draft, sends, name: "emails", first: true)
         section_of(mut v, t"Come in as") { v =>
-            for one in s.roles_all() { if !(one.name is "confidential" | "newcomer") {
-                v.el("button", ROLE_LINE, [.Key(one.name.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "${role.now == one.name}"), .IsIf("on", role.now == one.name), .Press(role.set(one.name.clone()))]) { v =>
-                    v.el("span", part.STRONG, []) { v => v.text(role_said(v.tongue, one.words)) }
-                    let can = std.text.join([v.tongue.says(it.0) for it in part.comes_to(one) if it.1], ". ")
-                    v.el("span", part.QUIET_LINES, []) { v => if can.is_empty() { v.say(t"Sees nothing yet") } else { v.text(can) } }
-                }
-            } }
+            roles_offered(mut v, s.roles_all(), role.now, role.set(web.TYPED))
         }
         part.bar(mut v) { v =>
             v.el("span", part.QUIET, []) { v => v.say(t"The letter leads in for 30 days") }
@@ -327,20 +325,28 @@ fn role_open(mut v: web.View, s: Staff, r: web.Record, k: scope.Kind) {
             let row = right_for(mine, name)
             let may = [it.clone() for it in web_list(row) if it != "do"]
             if may.is_empty() && !all { continue }
-            line_of(mut v, name) { v =>
-                v.el("span", LINE_WORDS, []) { v => v.text(v.tongue.word(words)) }
+            v.el("div", web.PLAIN, [.Key(name.clone())]) { v =>
                 // What is open is known by the words in the source, so these stay the same while it is ticked.
                 let said = v.tongue.says(may_said(v.tongue, may))
                 let id = if row is .Some(it) { "${it.id}" } else { "" }
-                v.el("div", WHOS, []) { v =>
+                v.el("div", RIGHT_LINE, []) { v =>
+                    v.el("span", LINE_WORDS, []) { v => v.text(v.tongue.word(words)) }
                     part.actions(mut v, "may $name", [part.Item { words: t"$said", act: web.nothing(), body: .Value { field: scope.Field { choices: .Some(may_words()), ..scope.Field.plain("may", words, .Choices) }, now: std.json.encode(may), writes: access(.Rights { role: role.clone(), to: [part.Right { id: id.clone(), kind: name.clone(), may: .Str { value: web.TYPED }, was: web_list(row), also: if web_list(row).contains("do") { ["do"] } else { [] } }] }) } }])
-                    let shut = [s.closed.row(i).to_owned() for i in 0..s.closed.len() if web.or_empty(s.closed.row(i).kind) == name]
-                    if !shut.is_empty() && may.contains("see") {
-                        let opens: Vec<str> = if row is .Some(it) { it.opens.clone() ?? [] } else { [] }
-                        let choices = [scope.Choice { value: web.or_empty(it.name), words: .Some(web.or_empty(it.words)) } for it in shut]
-                        let many = [it.clone() for it in opens if shut.any({ one => web.or_empty(one.name) == it })].len()
-                        let can = v.tongue.says(if many == 0 { t"${shut.len()} closed" } else { t"$many of ${shut.len()} opened" })
-                        part.actions(mut v, "opens $name", [part.Item { words: t"$can", act: web.nothing(), sign: .Lock, body: .Value { field: scope.Field { choices: .Some(choices), ..scope.Field.plain("opens", words, .Choices) }, now: std.json.encode(opens), writes: access(.Rights { role: role.clone(), to: [part.Right { id: id.clone(), kind: name.clone(), may: as_json(web_list(row)), was: web_list(row), opens: .Str { value: web.TYPED } }] }) } }])
+                }
+                let shut = [s.closed.row(i).to_owned() for i in 0..s.closed.len() if web.or_empty(s.closed.row(i).kind) == name]
+                if !shut.is_empty() && may.contains("see") {
+                    let opens: Vec<str> = if row is .Some(it) { it.opens.clone() ?? [] } else { [] }
+                    let choices = [scope.Choice { value: web.or_empty(it.name), words: .Some(web.or_empty(it.words)) } for it in shut]
+                    let many = [it.clone() for it in opens if shut.any({ one => web.or_empty(one.name) == it })].len()
+                    let can = v.tongue.says(if many == 0 { t"${shut.len()} [field|fields] closed" } else { t"Opens $many of ${shut.len()} closed fields" })
+                    let one = part.Item { words: t"$can", act: web.nothing(), sign: .Lock, body: .Value { field: scope.Field { choices: .Some(choices), ..scope.Field.plain("opens", words, .Choices) }, now: std.json.encode(opens), writes: access(.Rights { role: role.clone(), to: [part.Right { id: id.clone(), kind: name.clone(), may: as_json(web_list(row)), was: web_list(row), opens: .Str { value: web.TYPED } }] }) } }
+                    let what = "opens $name"
+                    v.el("div", part.AROUND, []) { v =>
+                        v.el("button", SHUT, [.Attr("type", "button"), .Aria("haspopup", "dialog"), .Aria("expanded", "${part.is_open(v, what, one.words)}"), .Press(one.does(what))]) { v =>
+                            part.sign(mut v, .Lock, same: true)
+                            v.text(can)
+                        }
+                        part.bodied(mut v, what, one)
                     }
                 }
             }

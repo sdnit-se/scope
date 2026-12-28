@@ -115,6 +115,53 @@ test "the words of a part are written as one writes them, and come back as they 
     assert from_words("", true) == "[]"
 }
 
+fn marked(text: str, bold: bool, italic: bool) -> str { "{\"t\":\"text\",\"text\":${std.json.encode(text)},\"marks\":{\"bold\":$bold,\"italic\":$italic,\"link\":null}}" }
+test "words from the editor before this lose nothing when they are written in" {
+    let gone = "{\"t\":\"break\"}"
+    for (runs, is) in [
+        // A blank that is bold with its word.
+        (std.text.join([marked("word ", true, false), marked("next", false, false)], ","), "**word** next"),
+        (std.text.join([marked("a", false, false), marked(" b", true, true), marked(".", false, false)], ","), "a **_b_**."),
+        (std.text.join([marked("Ring 1.", false, false), marked(" ", true, false), marked("Nu.", false, false)], ","), "Ring 1. Nu."),
+        // Half a word, and marks beside each other.
+        (std.text.join([marked("un", false, true), marked("do", false, false)], ","), "<i>un</i>do"),
+        (std.text.join([marked("a", true, false), marked("b", true, true)], ","), "<b>a</b><b><i>b</i></b>"),
+        (std.text.join([marked("(now)", true, false), marked("then", false, false)], ","), "<b>\\(now\\)</b>then"),
+        // New lines within a paragraph, and one that only holds it open.
+        (std.text.join([marked("Storgatan 1", false, false), gone.clone(), marked("903 26 Umeå", false, false)], ","), "Storgatan 1\n903 26 Umeå"),
+        (std.text.join([marked("End", false, false), gone.clone()], ","), "End<br>"),
+        (std.text.join([marked("C:\\", false, false), gone.clone(), marked("- x_y_z", false, false)], ","), "C:\\\\\n\\- x\\_y\\_z"),
+        (std.text.join([marked("a", false, false), gone.clone(), gone.clone(), marked("b", false, false)], ","), "a<br><br>b"),
+        // What only looks like a point, a sign or an address.
+        (std.text.join([marked("- no point &amp; no", false, false)], ","), "\\- no point \\&amp; no"),
+    ] {
+        let had = "[{\"list\":false,\"inline\":[$runs]},{\"list\":true,\"inline\":[${marked("last", false, false)}]}]"
+        let said = words(had, true)
+        assert said == "$is\n- last"
+        let (was, now): (Vec<Block_>, Vec<Block_>) = (std.json.decode(had) ?? [], std.json.decode(from_words(said, true)) ?? [])
+        assert now.len() == 2 && looks_as(now[0].inline) == looks_as(was[0].inline) && !now[0].list && now[1].list
+        // A heading has them too.
+        let head = "[$runs]"
+        assert looks_as(std.json.decode<Vec<Run_>>(from_words(words(head, false), false)) ?? []) == looks_as(was[0].inline)
+    }
+}
+
+/// Each paragraph, a point with a star, and a new line within one as a stroke.
+fn shape(text: str) -> str {
+    let all: Vec<Block_> = std.json.decode(from_words(text, true)) ?? []
+    std.text.join(["${if b.list { "*" } else { "" }}${std.text.join([if r.t == "break" { "/" } else { r.text.clone() } for r in b.inline], "")}" for b in all], "|")
+}
+test "one new line is one in the letter, and an empty line begins a paragraph" {
+    assert shape("Storgatan 12\n903 26 Umeå") == "Storgatan 12/903 26 Umeå"
+    assert shape("One\n\nTwo\n- a\n- b\nmore\n\nThree") == "One|Two|*a|*b/more|Three"
+    assert shape("One\n\n\n\nTwo") == "One||Two"
+    // A sign in one line has nothing to do with one in another.
+    assert shape("Pris 995 kr *\n* exkl. moms") == "Pris 995 kr */* exkl. moms"
+    assert shape("______\nEva\n______") == "______/Eva/______" && shape("C:\\\nnext") == "C:\\/next"
+    let all = from_words("One\n\n\n\nTwo\n- a\n- b\nmore\n\nThree\n", true)
+    assert from_words(words(all, true), true) == all
+}
+
 test "an address is what somebody means by it" {
     for (typed, is) in [("example.se/a", "https://example.se/a"), ("eva@example.se", "mailto:eva@example.se"), ("http://example.se", "http://example.se"), ("{{bookingLink}}", "{{bookingLink}}"), ("javascript:alert(1)", ""), ("two words.se", ""), ("half", ""), ("", "")] {
         assert (link_of(typed) ?? "") == is
