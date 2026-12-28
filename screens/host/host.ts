@@ -550,7 +550,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)

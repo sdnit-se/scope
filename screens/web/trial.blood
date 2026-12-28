@@ -50,7 +50,7 @@ pub fn trial(move site: Site, address: str, has: Vec<(str, str)>, more: Tried = 
     t.answers.insert("kinds", "{\"kinds\":${more.kinds},\"rests\":[\"kind\",\"field\",\"role\",\"rights\",\"holds\",\"pass\",\"setting\"]}")
     t.answers.insert("me", more.me.clone())
     // In a trial mail may be sent, unless it says otherwise.
-    t.answers.insert("screens.sends", "{\"sends\":true,\"rests\":[\"setting\",\"member\"]}")
+    t.answers.insert("screens.sends", "{\"sends\":true,\"letters\":[\"mail.write\",\"mail.log\"],\"rests\":[\"setting\",\"member\"]}")
     for one in more.says { t.answers.insert(one.0.clone(), one.1.clone()) }
     t.says_no = more.says_no.clone()
     t.says_code = more.says_code.clone()
@@ -177,7 +177,7 @@ struct Sent_ { steps: Vec<OneStep> }
 @derive(std.Json)
 struct OneStep { @std.Json(rename: "do") name: str, @std.Json(rename: "with") input: OneInput }
 @derive(std.Json)
-struct OneInput { trashed: bool = false, kind: str = "", fields: Vec<str> = [], order: Vec<str> = [], by: Option<str> = .None, @std.Json(rename: "where") fits: scope.Where = scope.Where {}, changes: Vec<OneChange> = [] }
+struct OneInput { trashed: bool = false, kind: str = "", fields: Vec<str> = [], order: Vec<str> = [], by: Option<str> = .None, @std.Json(rename: "where") fits: scope.Where = scope.Where {}, changes: std.json.Value = .Null }
 @derive(std.Json)
 struct OneChange { kind: str, id: str = "", make: bool = false, set: std.json.Value = .Null }
 
@@ -209,7 +209,13 @@ pub fn Trial.settles_once(mut t: Trial) {
             continue
         }
         if steps.any({ one => t.closed.contains(one.name) }) { t.happens(Happened { what: "came", text: id.clone(), status: 404 }, "{\"code\":\"unknown\",\"sentence\":\"It is gone, or closed to you.\"}"); continue }
-        if !t.had.contains(id) { for one in steps { for c in one.input.changes { if !c.make { t.keeps(c) } } } }
+        if !t.had.contains(id) {
+            for one in steps {
+                // gmail.connect also has a field called changes, a boolean.
+                if one.name != "change" { continue }
+                for c in std.json.decode<Vec<OneChange>>(std.json.encode(one.input.changes)) ?? [] { if !c.make { t.keeps(c) } }
+            }
+        }
         let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(if one.input.trashed { "${one.input.kind} trashed" } else { one.input.kind.clone() }) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
         t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}")
     }

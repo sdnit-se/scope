@@ -233,10 +233,12 @@ priv fn Gmail.refused(g: Gmail, status: u16, body: str) -> scope.Refusal {
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
 pub struct Connect {
-    /// `read`, `send` or `sort`.
+    /// `read`, `send`, `mail` (read and send together) or `sort`.
     pub purpose: str,
     /// For sorting: ask to change labels too, and not only to read.
     pub changes: bool = false,
+    /// Where the writer is waiting. The letter itself never leaves the browser.
+    @std.Json(omit_empty) pub back: Option<str> = .None,
 }
 
 @derive(std.Json, scope.Ts)
@@ -254,12 +256,21 @@ priv fn connect(ask: Connect) -> There needs { scope.Records, scope.Vault } fail
     let member = scope.Records.by().member
     let (email, sorts) = (signs_in_as(member)?, ask.purpose == "sort")
     if email.is_empty() { fail scope.Refusal.new(.Forbidden, "Only a colleague connects a Gmail of their own.") }
-    if !(ask.purpose is "read" | "send" | "sort") {
+    if !(ask.purpose is "read" | "send" | "sort" | "mail") {
         fail scope.Refusal.on("purpose", "Gmail is connected to read, to send or to sort.")
     }
     let account = if sorts { sorted_in(held(member)?) ?? email } else { email }
     let allows = needed(ask.purpose, sorts && ask.changes)
-    let state = signed(member, if sorts && ask.changes { "change" } else { ask.purpose.clone() }, now())
+    if ask.purpose == "mail" { allows.push(" ${needed("send", false)}") }
+    let purpose = if sorts && ask.changes { "change" } else { ask.purpose.clone() }
+    if ask.back is .Some(back) {
+        if back.len() > 4096 || scope.signin.safe(back) != back || back.contains("#") {
+            fail scope.Refusal.on("back", "Come back to a page in Scope.")
+        }
+        let hidden = scope.Vault.seal(back, "gmail back").text().replace("+", "-").replace("/", "_")
+        purpose.push("~$hidden")
+    }
+    let state = signed(member, purpose, now())
     let asked = form([
         ("client_id", client(ask.purpose)?.id), ("redirect_uri", "${scope.Records.address()}${door(ask.purpose)}"),
         ("response_type", "code"), ("scope", if sorts { allows } else { "openid email $allows" }),
@@ -306,27 +317,32 @@ priv fn proof(state: str) -> str needs { scope.Vault } {
 
 @derive(std.Json)
 priv struct Brought {
-    purpose: str, changes: bool, code: str, proof: str, client: Client, door: str, who: str, outcome: str,
+    purpose: str, changes: bool, code: str, proof: str, client: Client, door: str, who: str, outcome: str, back: str,
 }
 
 /// `account` is the one they chose, and `key` what lasts.
 @derive(std.Json)
-priv struct Came { outcome: str, account: str = "", key: str = "" }
+priv struct Came { outcome: str, account: str = "", key: str = "", purposes: Vec<str> = [] }
 
 priv fn back(visit: scope.Visit) -> Brought needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let (state, member) = (visit.asked("state") ?? "", scope.Records.by().member)
     let parts = state.split(".")
-    let purpose = match parts[0] {
+    let where_to = parts[0].split("~")
+    let purpose = match where_to[0] {
         "change" | "sort" => "sort",
-        "read" | "send" => parts[0].clone(),
+        "read" | "send" | "mail" => where_to[0].clone(),
         _ => fail scope.Refusal.new(.Unknown, "There is nothing at this address."),
     }
     let at = if parts.len() == 3 { std.num.parse_i64(parts[1]) ?? 0 } else { 0 }
     let ours = member.is_some() && signed(member, parts[0], at) == state && at > now() - HALF_AN_HOUR
+    let back = if ours && where_to.len() == 2 {
+        let hidden = where_to[1].replace("-", "+").replace("_", "/")
+        scope.signin.safe(scope.Vault.open(scope.Secret.found(hidden, "gmail back"))?)
+    } else { "" }
     let code = visit.asked("code") ?? ""
     let outcome = if !ours { "failed" } else if code.is_empty() { "cancelled" } else { "" }
     Brought {
-        purpose, changes: parts[0] == "change", outcome, code, proof: proof(state), client: client(purpose)?,
+        purpose, back, changes: where_to[0] == "change", outcome, code, proof: proof(state), client: client(purpose)?,
         door: "${scope.Records.address()}${door(purpose)}",
         who: scope.outside("openidconnect.googleapis.com/v1/userinfo")?,
     }
@@ -348,19 +364,20 @@ priv fn exchange(one: Brought) -> Came needs { scope.Outside, scope.Vault } {
             ("code_verifier", one.proof.clone()),
         ], false)?
         // Somebody can take away a tick at Google.
-        let lets = got.scope.split(" ").contains(needed(one.purpose, one.changes))
-        if got.refresh_token.is_empty() || got.access_token.is_empty() || !lets { return Came { outcome: "failed" } }
+        let requested: Vec<str> = if one.purpose == "mail" { ["send", "read"] } else { [one.purpose.clone()] }
+        let purposes = [it.clone() for it in requested if got.scope.split(" ").contains(needed(it, one.changes))]
+        if got.refresh_token.is_empty() || got.access_token.is_empty() || purposes.is_empty() { return Came { outcome: "failed" } }
         let gmail = Gmail { account: "", token: got.access_token.clone(), at: one.client.gmail.clone() }
         let account = if one.purpose == "sort" { gmail.get<Profile>("profile")?.address } else {
             Gmail { at: "", ..gmail }.get<Who>(one.who)?.email
         }
         if account.is_empty() { return Came { outcome: "failed" } }
-        Came { outcome: "connected", account: account.lower(), key: got.refresh_token.clone() }
+        Came { outcome: "connected", purposes, account: account.lower(), key: got.refresh_token.clone() }
     } catch { scope.Refusal { .. } => Came { outcome: "failed" } }
 }
 
 priv fn connected(one: Brought, came: Came) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
-    if came.outcome != "connected" { return led_back(one.purpose, came.outcome) }
+    if came.outcome != "connected" { return led_back(one, came.outcome) }
     let member = scope.Records.by().member
     let all = held(member)?
     let right = if one.purpose == "sort" { sorted_in(all) ?? came.account } else { signs_in_as(member)? }
@@ -369,23 +386,29 @@ priv fn connected(one: Brought, came: Came) -> scope.Page needs { scope.Records 
         scope.to("key", came.key), scope.to("ended_at", std.json.Value.Null),
     ]
     scope.Records.acting("gmail-connected")?
-    let before = all.find_index { held => held.purpose == one.purpose }
-    if came.account == right && before is .Some(at) {
-        let _ = scope.Records.put([scope.Change.to("connection", all[at].id, set)])?
-        return led_back(one.purpose, "connected")
+    for purpose in came.purposes {
+        let fields = set.clone()
+        if came.account == right && all.find_index({ held => held.purpose == purpose }) is .Some(at) {
+            let _ = scope.Records.put([scope.Change.to("connection", all[at].id, fields)])?
+        } else {
+            fields.append_cloned([scope.to("member", member), scope.to("purpose", purpose)])
+            // Another account is no use here, so Google is told so at once.
+            if came.account != right { fields.push(scope.to("over_at", scope.moment())) }
+            let _ = scope.Records.put([scope.Change.make("connection", scope.Records.fresh()?, fields)])?
+        }
     }
-    set.append_cloned([scope.to("member", member), scope.to("purpose", one.purpose)])
-    // Another account is no use here, so Google is told so at once.
-    if came.account != right { set.push(scope.to("over_at", scope.moment())) }
-    let _ = scope.Records.put([scope.Change.make("connection", scope.Records.fresh()?, set)])?
-    if came.account == right { return led_back(one.purpose, "connected") }
-    led_back(one.purpose, "wrong&chose=${percent(came.account)}&needed=${percent(right)}")
+    if came.account != right {
+        return led_back(one, if one.back.is_empty() { "wrong&chose=${percent(came.account)}&needed=${percent(right)}" } else { "wrong" })
+    }
+    let partial = one.purpose == "mail" && came.purposes.len() == 1
+    led_back(one, if partial { "${came.purposes[0]}_only" } else { "connected" })
 }
 
 /// Back to the page where they pressed the button, with how it went.
-priv fn led_back(purpose: str, outcome: str) -> scope.Page needs { scope.Records } {
-    let page = if purpose == "sort" { "mail-sorting?" } else { "app-preferences?purpose=$purpose&" }
-    let leads = "${scope.Records.address()}/settings/${page}gmail=$outcome"
+priv fn led_back(one: Brought, outcome: str) -> scope.Page needs { scope.Records } {
+    let page = if !one.back.is_empty() { "${one.back}${if one.back.contains("?") { "&" } else { "?" }}" }
+        else if one.purpose == "sort" { "/settings/mail-sorting?" } else { "/settings/app-preferences?purpose=${one.purpose}&" }
+    let leads = "${scope.Records.address()}${page}gmail=$outcome"
     let head: Vec<scope.Header> = [
         scope.Header { name: "location", value: leads }, scope.Header { name: "cache-control", value: "no-store" },
         scope.Header { name: "referrer-policy", value: "no-referrer" },
