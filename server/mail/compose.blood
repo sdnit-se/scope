@@ -5,14 +5,14 @@ namespace scope.mail
 // ── The signature ──
 
 /// The signature that somebody has in Gmail for an address, which Gmail adds only in its own window.
-priv fn signature(gmail: scope.gmail.Gmail, address: str, text: str) -> Signed needs { scope.Outside } {
+priv fn signature(gmail: scope.gmail.Gmail, address: str, text: str) -> Signed needs { scope.Outside, scope.Vault } {
     try {
         let page = gmail.get<SendAs>("settings/sendAs/${scope.gmail.percent(address)}")?.signature
         signed_page(gmail, page, text)
     } catch { scope.Refusal { .. } => Signed { how: "unreadable" } }
 }
 
-priv fn signed_page(gmail: scope.gmail.Gmail, page: str, text: str) -> Signed needs { scope.Outside } {
+priv fn signed_page(gmail: scope.gmail.Gmail, page: str, text: str) -> Signed needs { scope.Outside, scope.Vault } {
     let words = said_on(cleaned(page))
     if words.is_empty() && !has_picture(page) { return Signed { how: "none" } }
     if !words.is_empty() && one_line(text).ends_with(one_line(words)) { return Signed { how: "in_text" } }
@@ -33,11 +33,11 @@ priv fn one_line(text: str) -> str { std.text.join(text.split_whitespace(), " ")
 priv const LARGEST_PICTURE: u64 = 512_000
 
 /// A picture of a signature, which lies in a message in the same Gmail, as it travels in the mail.
-priv fn picture(gmail: scope.gmail.Gmail, src: str) -> Option<Inside> needs { scope.Outside } {
+priv fn picture(gmail: scope.gmail.Gmail, src: str) -> Option<Inside> needs { scope.Outside, scope.Vault } {
     let (message, part) = place_in_gmail(src)?
     let bytes = bytes_in(gmail, message, part) catch { scope.Refusal { .. } => return .None }
     let kind = kind_of(bytes)?
-    let hash = std.enc.hex_str(std.crypto.sha256(bytes))
+    let hash = std.enc.hex_str(scope.Vault.hash(bytes))
     .Some(Inside { cid: "${hash[..32]}@signature", kind, bytes: std.enc.base64_str(bytes, .Standard) })
 }
 

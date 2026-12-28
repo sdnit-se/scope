@@ -7,19 +7,15 @@ pub struct Held { pub id: scope.Id, pub why: Option<str>, pub made_by: Option<we
 const HOLD: web.Look = web.look("hold", [.Row(.S4), .Keep, .Back(.Point), .Round(.Corner), .Pad(.S4, .S4), .Wrap])
 /// Whether an application is over, which its stage says: one that goes on can be on legal hold too, and then its next step stays.
 fn is_over(r: web.Record) -> bool { !(r.field("keeping") is "null" | "\"open\"") && (r.field("keeping") != "\"held\"" || r.field("stage") is "\"hired\"" | "\"lost\"") }
-fn keeping(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
-    let .Some(f) = part.field_of(v, k.name, "keeping") else { return }
-    v.el("section", SECTION, [.Key("keeping"), .Label(t"Retention")]) { v =>
-        v.el("div", SECTION_TOP, []) { v =>
-            v.el("h2", web.PLAIN, []) { v => v.say(t"Retention") }
-            v.leaf("span", part.GAP, [])
-            if s.holds.len() == 0 && v.kind("hold") is .Some(holds) && holds.may.contains("make") {
-                part.actions(mut v, "hold", [part.Item { words: t"Put on hold", act: web.nothing(), sign: .Lock, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("why", "Why", .Text) }, now: "null", writes: one(.Hold { why: web.TYPED }) } }], true)
-            }
-        }
-        if r.field("keeping") != "null" { part.shows(mut v, f, r.field("keeping")) }
-        held_by(mut v, s)
+/// While nothing holds one that is open, a lock beside its details is all there is to say of it.
+fn put_on_hold(mut v: web.View, s: Open) {
+    if s.holds.len() == 0 && v.kind("hold") is .Some(holds) && holds.may.contains("make") {
+        part.actions(mut v, "hold", [part.Item { words: t"Put on hold", act: web.nothing(), sign: .Lock, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("why", "Why", .Text) }, now: "null", writes: one(.Hold { why: web.TYPED }) } }], true)
     }
+}
+/// Of one that is held: why, or that it is so for whoever may not see why.
+fn held(mut v: web.View, s: Open, r: web.Record) {
+    if s.holds.len() > 0 { held_by(mut v, s) } else if r.field("keeping") == "\"held\"" { if part.field_of(v, "application", "keeping") is .Some(f) { v.el("div", HOLD, [.Key("held")]) { v => part.sign(mut v, .Lock); part.shows(mut v, f, r.field("keeping")) } } }
 }
 
 /// Each reason why it is held, who said so, and a press that lets it go.
@@ -50,7 +46,7 @@ fn erases(mut v: web.View, what: str, sure: web.Words, act: web.Act) {
 }
 
 /// They stand apart from all else that has happened, so that nobody takes one for a note that everybody reads.
-fn confidential(mut v: web.View, s: Open, about: str, k: scope.Kind) {
+fn confidential(mut v: web.View, s: Open, about: str, k: scope.Kind, note: Unsealed) {
     let .Some(all) = s.sealed.now else { return }
     // Of an application they are asked for all the time, and of a person only when there are some.
     if all.notes.is_empty() && k.name != "application" { return }
@@ -60,7 +56,7 @@ fn confidential(mut v: web.View, s: Open, about: str, k: scope.Kind) {
             v.el("h2", web.PLAIN, []) { v => v.say(t"Confidential notes") }
         }
         let over = s.whole.at(about) is .Some(r) && r.field("keeping") == "\"over\""
-        if !over { writes_sealed(mut v, s, about) }
+        if !over { writes_sealed(mut v, s, about, note) }
         for one in all.notes { v.el("article", HOLD, [.Key("${one.id}")]) { v =>
             v.el("div", TWO_LINES, []) { v =>
                 v.el("span", part.QUIET_LINES, []) { v =>
