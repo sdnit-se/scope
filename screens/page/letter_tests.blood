@@ -86,7 +86,7 @@ test "what has no room is refused before the server is asked, and says why" {
     p.press("Space and background")
     p.types("Sides", "48")
     p.waits(500)
-    assert !last_save(p).contains("\"px\":48") && p.shows("There is no room for that")
+    assert !last_save(p).contains("\"px\":48") && p.shows("Too narrow")
 }
 
 test "letters that wait are sent as one, and nothing is lost when the line is gone or the tab closes" {
@@ -109,7 +109,7 @@ test "letters that wait are sent as one, and nothing is lost when the line is go
     assert again.holds("Subject") == "Written on the train" && last_save(again).contains("on the train")
     // Somebody has saved it since, so whoever wrote says what becomes of it.
     let late = designer(kept, 9)
-    assert late.holds("Subject") == "On call" && late.shows("never reached Scope")
+    assert late.holds("Subject") == "On call" && late.shows("Unsaved changes in")
     late.press("Use it")
     assert late.holds("Subject") == "Written on the train"
 }
@@ -121,7 +121,7 @@ test "a colleague who was first is not written over without a word" {
     p.waits(500)
     p.refuses("Somebody has saved it since you opened it.", "moved")
     p.settles()
-    assert p.shows("Somebody has saved this since you opened it") && p.holds("Subject") == "Mine"
+    assert p.shows("Somebody else saved this") && p.holds("Subject") == "Mine"
     p.press("Save mine")
     p.settles()
     p.waits(100)
@@ -133,7 +133,7 @@ test "a colleague who was first is not written over without a word" {
 test "a letter that has gone is only read" {
     let p = designer()
     p.becomes("draft", "[{\"id\":\"$DRAFT\",\"state\":\"sent\"}]")
-    assert p.shows("so its words stay as they are") && !p.shows("Put in")
+    assert p.shows("Already sent or planned") && !p.shows("Put in")
     p.types("Subject", "Other")
     p.waits(500)
     assert last_save(p).is_empty()
@@ -150,7 +150,7 @@ test "what was saved after somebody had left is not offered again as something t
     p.happens(web.Happened { what: "go", text: "/designer/$DRAFT" })
     p.waits(10_000)
     p.settles()
-    assert p.holds("Subject") == "Changed by somebody since" && !p.shows("never reached Scope")
+    assert p.holds("Subject") == "Changed by somebody since" && !p.shows("Unsaved changes in")
 }
 
 test "a picture that is dropped in a column stands there once it has come, is cut out of the whole, and says why when it cannot be read" {
@@ -216,7 +216,7 @@ test "whoever is in the middle of the name is left alone, and an empty field sav
 test "what was left from before is there until somebody has said what becomes of it, also when only the name was another" {
     let kept = unsaved("February", body_of())
     let p = designer(kept, 9)
-    assert p.shows("never reached Scope")
+    assert p.shows("Unsaved changes in")
     p.types("Subject", "Something else")
     p.waits(500)
     p.settles()
@@ -252,11 +252,11 @@ test "of what was on its way when the tab was closed the server is asked whether
     let kept = unsaved("January", body_of().replace("On call", "Written on the train"), "33333333-3333-4333-8333-333333333333")
     // It did, and somebody has changed the letter since.
     let p = designer(kept, 9)
-    assert last_save(p).contains("\"until\":\"2000-") && last_save(p).contains("33333333") && !p.shows("never reached Scope") && p.holds("Subject") == "On call"
+    assert last_save(p).contains("\"until\":\"2000-") && last_save(p).contains("33333333") && !p.shows("Unsaved changes in") && p.holds("Subject") == "On call"
     assert (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").is_empty()
     // It did not: the server says that it is too late for it, and it never will.
     let q = designer(kept, 9, true)
-    assert q.shows("never reached Scope") && q.holds("Subject") == "On call"
+    assert q.shows("Unsaved changes in") && q.holds("Subject") == "On call"
     // And when nobody has been there since, it goes now.
     let r = designer(kept, 5, true)
     assert r.holds("Subject") == "Written on the train" && !last_save(r).contains("until")
@@ -307,7 +307,7 @@ test "a design that is refused leaves the letter as it was, and what is written 
     p.has.insert("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")
     p.press("None")
     p.settles()
-    p.refuses("There is no room for that in this letter.")
+    p.refuses("Too narrow in this letter.")
     p.press("Winter")
     p.types("Subject", "Written meanwhile")
     p.waits(500)
@@ -377,7 +377,7 @@ test "a colleague who saves while the design is changed is seen, and not written
         p.settles()
         p.waits(500)
         p.settles()
-        if writes { assert p.shows("Somebody has saved this since you opened it") && p.holds("Subject") == "Mine" && last_save(p).is_empty() }
+        if writes { assert p.shows("Somebody else saved this") && p.holds("Subject") == "Mine" && last_save(p).is_empty() }
         else { p.types("Subject", "Next"); p.waits(500); assert last_save(p).contains("Theirs") && last_save(p).contains("\"revision\":7") }
     }
 }
@@ -450,7 +450,7 @@ test "a name that a colleague gives the letter while its design is changed is no
         p.waits(500)
         p.settles()
         p.waits(500)
-        assert p.shows("Somebody has saved this since you opened it") == theirs && last_save(p).is_empty() == theirs
+        assert p.shows("Somebody else saved this") == theirs && last_save(p).is_empty() == theirs
         assert p.holds("Subject") == "Mine"
     }
 }
