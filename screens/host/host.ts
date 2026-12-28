@@ -53,7 +53,8 @@ export const tell = (what: Happened, body = none) => {
   // While it is begun anew nothing is heard. What comes from the server then is asked for again.
   if (!program) return
   // Whoever goes elsewhere has written all that they will here.
-  if (what.what === 'go' || what.what === 'back' || what.key === 'Escape') written.all_rest()
+  // Ctrl Z beside a text takes back the last thing that was done, which may be a point that was ticked in it just now.
+  if (what.what === 'go' || what.what === 'back' || what.key === 'Escape' || what.key === 'Mod+z' && (document.activeElement as HTMLElement | null)?.contentEditable !== 'true') written.all_rest()
   let about = 0n
   try {
     if (what.node) about = where(program, what.node)
