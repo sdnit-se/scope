@@ -193,19 +193,31 @@ fn Submissions.actions(s: Submissions, mut v: web.View, r: web.Record, id: scope
     }
 }
 
+const SUBMISSION_ANSWERS: web.Look = web.look("submission-answers", [.Stack(.None), .Keep])
+
+fn submission_details(mut v: web.View, r: web.Record, heading: str) {
+    // These are plain words, including any markup the visitor typed.
+    let said = std.json.decode<std.json.Value>(r.field("said")) ?? .Null
+    if said.get_view("message") is .Some(.Str { value }) && !value.is_empty() {
+        part.written_text(mut v, [prose.Line { runs: prose.linked([prose.Run { text: value.clone() }]) }])
+    }
+    v.el("div", SUBMISSION_ANSWERS, []) { v =>
+        let writing = r.field("person") == "null" && v.kept("visitor ${r.id}", Option<Writer>.None).now.is_some()
+        if !writing { visitor_words(mut v, said) }
+        detail_of(mut v, "submission", r, heading)
+        if writing { visitor_words(mut v, said, true) }
+    }
+}
+
 /// Only the public fields of the website answer. Keep any questions the
 /// company has added to the form, in the order the visitor saw them.
-fn visitor_words(mut v: web.View, r: web.Record, extra: bool = false, message_only: bool = false) {
-    let .Some(.Object { keys, values }) = (try std.json.decode<std.json.Value>(r.field("said"))).ok() else { return }
-    for i in 0..keys.len() {
-        if !extra && keys.get(i) == "message" && values.get(i) is .Str(message) {
-            v.el("p", part.PROSE, []) { v => v.text(message.clone()) }
-        }
-    }
-    if message_only { return }
+fn visitor_words(mut v: web.View, said: std.json.Value, extra: bool = false) {
+    let name = " ${scope.forms.wrote(said, "name").lower()} "
+    let .Object { keys, values } = said else { return }
     for i in 0..keys.len() {
         let key = keys.get(i)
         let value = values.get(i)
+        if key is "firstname" | "lastname" && value is .Str(text) && name.contains(" ${text.trim().lower()} ") { continue }
         if extra && value is .Str(_) && key is "name" | "firstname" | "lastname" | "email" | "phone" | "jobtitle" | "title" | "company" { continue }
         if value is .Null || key == "message" && value is .Str(_) { continue }
         let label = match key {
