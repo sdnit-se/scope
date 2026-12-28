@@ -51,11 +51,13 @@ fn Inbox.asks(mut i: Inbox, of: scope.Id, labels: Vec<scope.sorting.Label>, mut 
         some.now = .Some(scope.sorting.Previewed { mails: [if all.mails.find_index({ it => it.evidence.mail.id == one.evidence.mail.id }) is .Some(at) { all.mails[at].clone() } else { one.clone() } for one in was.mails], unread: was.unread })
     }
 }
+/// The press counts for a minute, and then it is done within some seconds, or never.
+const LONG_ENOUGH: i64 = 90_000
 /// What became of what was pressed.
 fn Inbox.hears(mut i: Inbox, mut d: web.Data) {
     for one in mut i.going { if !one.call.is_empty() { match d.fate(one.call) {
         .Goes | .Late => (),
-        .Done => { one.call = ""; one.at = d.now },
+        .Done => one.call = "",
         .No { why, .. } => { one.call = ""; one.mails = []; i.why = why },
     } } }
     let left: Vec<Going> = []
@@ -63,7 +65,7 @@ fn Inbox.hears(mut i: Inbox, mut d: web.Data) {
         // Something is written down of it since the press, whatever that is.
         let mails: Vec<web.Pair> = [it.clone() for it in one.mails if i.known_as(it.name) == it.value]
         if mails.is_empty() { continue }
-        if one.call.is_empty() && d.now - one.at >= 60_000 { for it in mails { i.nothing.push(it.name.clone()) }; continue }
+        if one.call.is_empty() && d.now - one.at >= LONG_ENOUGH { for it in mails { i.nothing.push(it.name.clone()) }; continue }
         left.push(Going { mails, ..one.clone() })
     }
     i.going = left
