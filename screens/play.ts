@@ -1150,8 +1150,8 @@ const liked = async () => {
     is('a number sets the width without dragging', Math.abs(await wide() - 414) < 2)
     await edge.dblclick()
     await likes('Records open', 'On a page of their own'); await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').first().click(); is('a press opens a record by itself for whoever wants that', await page.waitForURL(/full=yes/).then(() => true, () => false)); await likes('Records open', 'Beside the list')
-    await page.goto(`${at}/customers?view=all`); await page.locator('[role=row]', { hasText: / 20\d\d/ }).first().waitFor(); await likes('Dates', (await page.goto(`${at}/settings/look`), (await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').nth(2).innerText())))
-    await page.goto(`${at}/customers?view=all`); is('dates are written as they want them', await page.locator('[role=row]', { hasText: /20\d\d-\d\d-\d\d/ }).first().waitFor().then(() => true, () => false))
+    await page.goto(`${at}/customers?view=all`); await page.getByRole('gridcell').filter({ hasText: /^(?:[A-Z][a-z]{2} )?\d{1,2} [A-Z][a-z]{2}(?: 20\d\d)?$/ }).first().waitFor(); await likes('Dates', (await page.goto(`${at}/settings/look`), (await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').nth(2).innerText())))
+    await page.goto(`${at}/customers?view=all`); is('dates are written as they want them', await page.getByRole('gridcell').filter({ hasText: /^(?:[A-Z][a-z]{2} |20\d\d-)\d\d-\d\d$/ }).first().waitFor().then(() => true, () => false))
     await page.goto(`${at}/settings/look`); await likes('Dates', await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').first().innerText())
     for (const [size, high] of [['Larger', 45], ['Smaller', 32], ['As usual', 36]] as const) {
       await likes('Size of everything', size); await page.goto(`${at}/customers?view=all`); await row().waitFor(); await page.keyboard.press('Tab'); await row().focus(); await page.keyboard.press('End'); await page.waitForTimeout(400)
