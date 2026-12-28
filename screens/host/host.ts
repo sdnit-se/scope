@@ -164,7 +164,7 @@ const changes = (text: string) => {
   if (document.title !== title) document.title = title
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // Follow a newly chosen row without taking focus from its reader or undoing a later scroll by hand.
-  if (reveal?.isConnected) reveal.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  if (reveal?.isConnected) reveal.scrollIntoView({ block: reveal.getAttribute('data-reveal') === 'start' ? 'start' : 'nearest', inline: 'nearest' })
   // A new list fills the viewport. A list that returns may have stood in a smaller window.
   for (const one of lists) {
     const range = windowOf(one)
