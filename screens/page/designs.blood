@@ -168,9 +168,12 @@ fn drawn_design(one: web.Record, kit: str) -> str { letter.Letter.read(true, one
 fn Designs.cards(s: Designs, mut v: web.View) {
     // The letters that still change with each design.
     let state = scope.Where { field: .Some("state"), equals: .Some(.Str { value: "draft" }) }
-    let (counts, follows) = v.looks<scope.Total, FormCounts>("total", scope.Total { kind: "draft", by: .Some("design"), fits: .Some(state) })
+    let count = scope.Total { kind: "draft", by: .Some("design"), fits: .Some(state) }
+    let (_, follows) = v.looks<scope.Total, FormCounts>("total", count)
+    // Whoever may not see letters is told of no count, and has the designs all the same.
+    let ready = follows.is_some() || !(v.answer<scope.Total, FormCounts>("total", count) is .Waits)
+    let writes = v.kind("draft") is .Some(k) && k.may.contains("make")
     v.el("div", DESIGN_CARDS, [.Key("cards")]) { v => v.el("div", DESIGN_CARDS_IN, [.Attr("style", "--tracks:repeat(auto-fill,minmax(min(100%,340px),1fr))")]) { v =>
-        let ready = !(counts && follows.is_none())
         part.stands(mut v, if ready { s.designs.state() } else { .Waits }, s.designs.len(), t"There is no design yet. Make one, or write a letter and make a design of it.")
         // Those that are used most come first, and among those that are used alike the order is that of their names.
         let order: Vec<(u64, u64)> = []
@@ -190,7 +193,7 @@ fn Designs.cards(s: Designs, mut v: web.View) {
                         v.el("h2", part.STRONG, []) { v => v.text(name) }
                         v.el("span", part.QUIET, []) { v => if count == 0 { v.say(t"No letter follows it") } else { v.say(t"$count [letter follows|letters follow] it") } }
                     }
-                    part.button(mut v, t"Write a letter", web.say(DesignsSaid.Letter { design: id.clone() }), sign: .Note)
+                    if writes { part.button(mut v, t"Write a letter", web.say(DesignsSaid.Letter { design: id.clone() }), sign: .Note) }
                     part.menu(mut v, "design $id", t"More", [
                         part.Item { words: t"Change the design", act: web.go(to), sign: .Right },
                         part.Item { words: t"Make a copy", act: web.say(DesignsSaid.Copy { design: id.clone() }), sign: .Files },
