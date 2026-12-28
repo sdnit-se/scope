@@ -161,7 +161,9 @@ fn days_of(mut v: web.View, from: str, to: str) {
 
 const SPOKE: web.Look = web.look("spoke", [.Row(.S5), .Across(.Start), .Keep, .Pad(.S5, .None), .Edge(.Top, .Line)])
 const SPOKEN: web.Look = web.look("spoken", [.Grow, .Stack(.S2)])
-const BY: web.Look = web.look("by", [.Row(.S4), .LowAtLeast(.Who)])
+const BY: web.Look = web.look("by", [.Row(.S4), .Across(.Start), .LowAtLeast(.Who)])
+/// Where there is little room, whom it was with stands below who wrote it, and the day and the dots stay where they are.
+const BY_WHAT: web.Look = web.look("by-what", [.Grow, .Row(.S4), .Wrap, .LowAtLeast(.Who)])
 const ABOUT_IT: web.Look = web.look("about-it", [.Ink(.Soft), .OneLine])
 /// What somebody wrote: who, what sort of thing it is, when, and all of its words.
 fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
@@ -176,16 +178,17 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
             let first = s.text_of(n)
             let read = if whole.now { n.read(true) } else { first.clone() }
             v.el("div", BY, []) { v =>
+                let has = web.Record { id: "${n.id}", raw: "{\"sort\":${std.json.encode(n.sort)},\"happened\":${std.json.encode(n.happened)}}" }
+                v.el("div", BY_WHAT, []) { v =>
                 if !mail && !by.is_empty() { v.el("span", part.STRONG, []) { v => v.text(by) } }
                 if !mail && n.made_by.is_some() { part.sign(mut v, sign_of_sort(sort)) }
                 // What it was, with whom and when are put right where they stand. Of a letter all of that is known.
-                let has = web.Record { id: "${n.id}", raw: "{\"sort\":${std.json.encode(n.sort)},\"happened\":${std.json.encode(n.happened)}}" }
                 if mail { v.el("a", part.STRONG, [.To(part.address_of("note", "${n.id}"))]) { v => if read.title.is_empty() { v.say(t"Email") } else { v.text(read.title) } } }
                 else if part.field_of(v, "note", "sort") is .Some(f) { v.el("div", BY_IT, [.Key("sort")]) { v => part.value(mut v, "note", scope.Field { needed: true, choices: .Some([one.clone() for one in f.choices ?? [] if one.value != "email"]), ..f }, has, place: .Among, instead: .Some(t"Note")) } }
                 else { v.say(match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" }) }
                 if !mail { met(mut v, s, w, n, sort) }
-                v.leaf("span", part.GAP, [])
-                if web.moment(line.at) is .Some(when) { if !mail && part.field_of(v, "note", "happened") is .Some(f) { v.el("div", BY_IT, [.Key("when")]) { v => part.value(mut v, "note", f, has, place: .Among, instead: .Some(t"$when"), from: line.at.clone()) } } else { v.el("time", part.QUIET, []) { v => v.say(t"$when") } } }
+                }
+                if web.moment(line.at) is .Some(when) { if !mail && part.field_of(v, "note", "happened") is .Some(f) { v.el("div", BY_IT, [.Key("when")]) { v => part.value(mut v, "note", scope.Field { needed: true, ..f }, has, place: .Among, instead: .Some(t"$when"), from: line.at.clone()) } } else { v.el("time", part.QUIET, []) { v => v.say(t"$when") } } }
                 let called = if read.title.is_empty() { v.tongue.says(t"Note") } else { read.title.clone() }
                 part.menu(mut v, "note ${n.id}", t"More for $called", [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }, part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }])
             }
@@ -198,7 +201,7 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
         }
     }
 }
-const BY_IT: web.Look = web.look("by-it", [.Shrink, .Type(.Small), .Ink(.Soft)])
+const BY_IT: web.Look = web.look("by-it", [.Keep, .Type(.Small), .Ink(.Soft)])
 const MET: web.Look = web.look("met", [.Hand, .Catch, .OneLine, .Shrink, .Round(.Small), .Pad(.S1, .S2), .Beyond(.S2), .Type(.Small), .Ink(.Soft), .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])])
 @derive(std.Json)
 struct Joins_ { rows: Vec<Joined_> = [] }

@@ -475,10 +475,12 @@ fn whom_with(s: Open, w: Way, r: web.Record, whom: str, words: str) -> Whoms {
     for side in s.sides { if side.kind == "person" { for i in 0..side.rows.len() {
         let one = side.rows.row(i)
         let name = text_in(one, "name")
-        if (try scope.Id.parse(one.id)).ok() is .Some(id) { all.push((is_named(said, name), text_in(one, "last_said"), web.Link { id, name: .Some(name), kind: .Some("person") })) }
+        if (try scope.Id.parse(one.id)).ok() is .Some(id) { all.push((first_named(said, name), text_in(one, "last_said"), web.Link { id, name: .Some(name), kind: .Some("person") })) }
     } } }
     let of_company = !all.is_empty()
-    if !of_company && (try std.json.decode<web.Link>(r.field("contact"))).ok() is .Some(it) { all.push((is_named(said, web.or_empty(it.name)), "", web.Link { kind: .Some("person"), ..it })) }
+    if !of_company && (try std.json.decode<web.Link>(r.field("contact"))).ok() is .Some(it) { all.push((first_named(said, web.or_empty(it.name)), "", web.Link { kind: .Some("person"), ..it })) }
+    // `Kim Lind asked` is about that one, and not about all who are called Kim.
+    if all.any({ one => whole_named(said, web.or_empty(one.2.name)) }) { for i in 0..all.len() { all[i].0 = whole_named(said, web.or_empty(all[i].2.name)) } }
     all.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { b.1.cmp(a.1) } }
     let links = [one.2.clone() for one in all]
     let sure: Option<web.Link> = if whom.is_empty() && of_company && links.len() == 1 { .Some(links[0].clone()) } else { .None }
@@ -489,10 +491,11 @@ fn whom_with(s: Open, w: Way, r: web.Record, whom: str, words: str) -> Whoms {
     Whoms { sure, all: links, named: [one.2.id for one in all if one.0], near }
 }
 /// `Kim asked`, `Kims price` and `Kim Lind`, by the first name.
-fn is_named(said: str, name: str) -> bool {
+fn first_named(said: str, name: str) -> bool {
     let first = name.trim().split(" ")[0].lower()
     first.len() > 1 && (said.contains(" $first ") || said.contains(" ${first}s "))
 }
+fn whole_named(said: str, name: str) -> bool { let whole = name.trim().lower(); whole.contains(" ") && (said.contains(" $whole ") || said.contains(" ${whole}s ")) }
 /// How many of them have a press of their own.
 const NEAREST: u64 = 3
 /// The likeliest stand there to be pressed, by 1, 2 and 3 as well, and the others behind one more press. Another press on whoever is chosen lets go of them.

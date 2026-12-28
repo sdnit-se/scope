@@ -425,13 +425,13 @@ const J2: str = "00000000-0000-4000-8000-0000000000f2"
 fn quoted(it: str) -> str { if it.is_empty() { "null" } else { "\"$it\"" } }
 fn someone(id: str, name: str, said: str = "", phone: str = "") -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"title\":null,\"phone\":${quoted(phone)},\"email\":null,\"last_said\":${quoted(said)}}" }
 /// A company where four work, and a call that nobody is named in, or Ida.
-fn four(more: str, with: str = "") -> web.Trial {
+fn four(more: str, with: str = "", second: str = "Ola Ek") -> web.Trial {
     let about = "{\"count\":1,\"first\":[{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"kind\":\"company\"}$with]}"
     let joined = if with.is_empty() { "" } else { ",{\"id\":\"$J2\",\"target\":{\"id\":\"$P1\",\"name\":\"Ida Backlund\",\"kind\":\"person\"}}" }
     a_record("/customers/$B?full=yes&view=all$more", all_told(), [
         ("note", "[{\"id\":\"$N1\",\"title\":\"Went through the ring\",\"body\":\"Went through the ring\",\"at\":\"2026-12-24T10:00:00.000000Z\",\"sort\":\"call\",\"happened\":null,\"about\":$about,\"made_by\":{\"id\":\"$A\",\"name\":\"Kim Lind\"}}]"),
         ("about", "[{\"id\":\"$J1\",\"target\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"kind\":\"company\"}}$joined]"),
-        ("person", "[${someone(P1, "Ida Backlund", "2026-12-20T10:00:00Z")},${someone(P2, "Ola Ek", "2026-12-10T10:00:00Z")},${someone(P3, "Eva Holm", "2026-12-01T10:00:00Z")},${someone(P4, "Kim Sund", "", "+46701234567")}]"),
+        ("person", "[${someone(P1, "Ida Backlund", "2026-12-20T10:00:00Z")},${someone(P2, second, "2026-12-10T10:00:00Z")},${someone(P3, "Eva Holm", "2026-12-01T10:00:00Z")},${someone(P4, "Kim Sund", "", "+46701234567")}]"),
     ])
 }
 test "whom a call was with is asked, and never guessed" {
@@ -441,6 +441,10 @@ test "whom a call was with is asked, and never guessed" {
     // Whom the words name comes first and is marked, and is still to be pressed.
     p.writes("Write a note", "Kim asked for a Friday installation")
     assert in_order(p, ["Kim", "Ida", "Ola"]) && !stands_on(p, "Kim 1")
+    // Two are called Ida here, and only one of them is named by all of the name.
+    let two = four("&write=call", "", "Ida Ek")
+    two.writes("Write a note", "Ida Ek asked")
+    assert in_order(two, ["Ida Ek 1", "Ida Backlund 2"]) && two.reads().split("Ida Ek").len() > 2
     p.press("Save")
     assert !last_made(p).contains("\"target\":\"$P1\"") && !last_made(p).contains("\"target\":\"$P4\"")
     assert in_order(p, ["Call", "With nobody named", "Kim asked for a Friday installation"])
