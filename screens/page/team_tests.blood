@@ -2,7 +2,7 @@ namespace page
 
 const NO_SENDING: str = r#"{"sends":false,"rests":["setting"]}"#
 
-fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, begins: web.Begins = web.Begins {}, member: str = ME, contacts: bool = false, viewer: bool = false) -> web.Trial {
+fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, begins: web.Begins = web.Begins {}, member: str = ME, contacts: bool = false, viewer: bool = false, marks: str = "") -> web.Trial {
     let site = web.Site { around: part.site, pages: [web.page<Today, TodayAt, TodaySaid>("today")] }
     if viewer { site.covers = "files"; site.over = .Some(web.page<Line, web.Over, str>("line")) }
     let owner = field("owner", "Assignee", "link", ",\"links\":\"member\"")
@@ -10,6 +10,7 @@ fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, be
     let kinds = "[{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[]},{\"name\":\"reply\",\"words\":\"Replies\",\"label\":\"recipient\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"subject\",\"may\":[\"see\",\"change\"],\"fields\":[$owner,$later]}]"
     kinds = "[${a_kind("mailbox", "Shared mailboxes", "Shared mailbox", [field("address", "Address", "email")])},${kinds[1..]}"
     if contacts { kinds = "[${contact_kinds()},${kinds[1..]}" }
+    if !marks.is_empty() { kinds = "[${a_kind("mark", "Marks", "Mark", [field("what", "Item", "text"), field("read_at", "Read", "time")])},${kinds[1..]}" }
     let one = "{\"id\":\"$A\",\"who\":\"Kim\",\"address\":\"kim@example.test\",\"state\":\"$state\",\"subject\":\"A quote\",\"words\":\"Weekends?\",\"latest\":\"2026-12-27T09:00:00Z\"}"
     let two = "{\"id\":\"$B\",\"who\":\"Bo\",\"state\":\"needs_reply\",\"subject\":\"Meeting\",\"words\":\"Friday?\",\"latest\":\"2026-12-26T09:00:00Z\"}"
     let message = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\",\"quoted\":\"Older words\"}"
@@ -18,7 +19,7 @@ fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, be
     let senders = "{\"senders\":[{\"address\":\"seller@example.test\",\"name\":\"Sara\",\"own\":true},{\"address\":\"info@example.test\",\"name\":\"Info\",\"own\":false}]}"
     let says: Vec<(str, str)> = [("inbox", box), ("reply.senders", senders)]
     if !sends { says.push(("screens.sends", NO_SENDING)) }
-    web.trial(site, "/today", [("thread", "[$one,$two]"), ("message", "[$message]"), ("reply", replies), ("file", "[]"), ("member", "[{\"id\":\"$C\",\"name\":\"Sara\"}]")], kinds: kinds, says: says, begins: begins.clone(), me: "{\"member\":\"$member\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}")
+    web.trial(site, "/today", [("thread", "[$one,$two]"), ("message", "[$message]"), ("reply", replies), ("file", "[]"), ("mark", marks.clone()), ("member", "[{\"id\":\"$C\",\"name\":\"Sara\"}]")], kinds: kinds, says: says, begins: begins.clone(), me: "{\"member\":\"$member\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}")
 }
 
 test "a finished conversation opens straight from Mine and keeps its list when the others go behind More lists" {
@@ -1039,4 +1040,32 @@ test "what we wrote names its writer once, and whom it went to only when that is
         assert p.shows("Bo Holm <info@example.test>") && times(p, "Bo Holm") == 1
         assert p.shows("Sent to $to") == says
     }
+}
+
+const BO_IS_READ: str = r#"[{"id":"00000000-0000-4000-8000-000000000009","what":"shared:00000000-0000-4000-8000-00000000000b","read_at":"2026-12-26T10:00:00Z"}]"#
+fn with_marks() -> web.Trial { team_trial("needs_reply", "", true, web.Begins {}, ME, false, false, BO_IS_READ) }
+fn opened_as(p: web.Trial, key: str) -> bool { p.sent.any({ one => one.contains("inbox.mark") && one.contains("\"what\":\"$key\"") && one.contains("\"read\":true") }) }
+test "in the shared inbox a conversation is new until one has opened it, and red once a working day has gone by" {
+    let p = with_marks()
+    p.press("Shared inbox 2")
+    p.settles()
+    let day = 86_400_000u64
+    // It is Sunday. Bo wrote on Saturday, and that is read.
+    assert p.has_attr("aria-description", "Mail, Unread") && p.has_attr("aria-description", "Mail")
+    p.waits(day)
+    assert !p.has_attr("aria-description", "Mail, late")
+    p.waits(day)
+    assert p.has_attr("aria-description", "Mail, Unread, late") && p.has_attr("aria-description", "Mail, late")
+    // They are asked for by name, since nobody gets more than 2,000 at once.
+    assert p.sent.any({ one => one.contains("\"kind\":\"mark\"") && one.contains("shared:$A") && one.contains("thread:$B") })
+    // It is read in the shared inbox, and is still news in Mine when somebody gives it to them.
+    p.press("Kim, A quote")
+    assert opened_as(p, "shared:$A") && !opened_as(p, "thread:$A")
+}
+
+test "what is opened before anybody knows what was read is read all the same" {
+    let p = with_marks()
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    assert opened_as(p, "shared:$A")
 }
