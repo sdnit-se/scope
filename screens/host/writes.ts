@@ -85,10 +85,10 @@ const taken = (whole: string, at: number, how: string): [number, number] => {
 }
 
 /** `way` is where an address of ours leads from here, and `gone` whether there is no program now that hears of what is written. */
-export const writes = (root: HTMLElement, number: (node: Node) => number, tell: Tell, way: (to: string) => string | undefined, gone: () => boolean) => {
+export const writes = (root: HTMLElement, number: (node: Node) => number, tell: Tell, way: (to: string) => string | undefined, gone: () => boolean, waits_now: () => void) => {
   /** What a browser has asked in a text while nobody could say what becomes of it. Letters after that wait as well, or they would come before it. */
   const waits_for = new WeakMap<HTMLElement, Asked[]>()
-  const waits_too = (here: HTMLElement, what: Asked) => { waits_for.set(here, [...(waits_for.get(here) ?? []), what]) }
+  const waits_too = (here: HTMLElement, what: Asked) => { waits_for.set(here, [...(waits_for.get(here) ?? []), what]); waits_now() }
   const wanted = new WeakMap<HTMLElement, Letters[]>(), marks = new WeakMap<HTMLElement, string>(), copies = new WeakMap<HTMLElement, string[]>()
   /** The line in which a word is being composed, which nobody touches until it is there. */
   let composing: HTMLElement | undefined, asked: Asked | undefined, told = '', before = false

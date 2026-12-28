@@ -44,14 +44,15 @@ const customer = '/customers'
 type Place = { name: string; at?: string; opens: (page: Page) => Promise<void> }
 const text = (page: Page, name: string) => page.getByRole('textbox', { name, exact: true })
 /** A note that is there already, which is written in where it stands and saves itself. */
-const there = crypto.randomUUID()
 const PLACES: Place[] = [
-  { name: 'a note that saves itself', at: `/note/${there}?full=yes`, opens: async (page) => { await text(page, 'Text').click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace') } },
+  { name: 'a note that saves itself', at: '/note/', opens: async (page) => { await text(page, 'Text').click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace') } },
   { name: 'a note', opens: async (page) => { await text(page, 'Write a note').click() } },
   { name: 'a field', opens: async (page) => { await page.locator('aside').getByRole('button', { name: /^Name(:|$)/ }).click(); await text(page, 'Name').fill('') } },
   { name: 'a small form', opens: async (page) => { await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'New company' }).first().click(); await text(page, 'New company').fill('') } },
 ]
 const stands = (page: Page) => page.evaluate(() => { const now = document.activeElement as HTMLInputElement; return now.isContentEditable ? [...now.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n') : now.value ?? '' })
+/** Each page has a note and a customer of its own, since what several write in one is put together. */
+let nth = 0
 const exchanges = new WeakMap<Page, () => void>()
 const opened = async (place: Place, how: How = {}) => {
   const mine = await colleague(browser, { width: 1440, ...how }), page = await mine.newPage()
@@ -72,9 +73,10 @@ const opened = async (place: Place, how: How = {}) => {
     ] } }] } })
     await page.goto(at + place.at); await text(page, 'Name').waitFor()
   } else if (place.at) {
-    await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'note', id: there, make: true, set: { body: 'x' } }] } }] } })
-    await page.goto(at + place.at); await text(page, 'Text').waitFor()
-  } else { await page.goto(at + customer); await page.locator('[role=row] a').first().click(); await text(page, 'Write a note').waitFor() }
+    const its = crypto.randomUUID()
+    await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'note', id: its, make: true, set: { body: 'x' } }] } }] } })
+    await page.goto(`${at}${place.at}${its}?full=yes`); await text(page, 'Text').waitFor()
+  } else { await page.goto(at + customer); await page.locator('[role=row] a').nth(nth++ % 40).click(); await text(page, 'Write a note').waitFor() }
   return page
 }
 const lost = (typed: string, now: string) => {
@@ -100,7 +102,8 @@ const types = async (page: Page, does: () => Promise<unknown>, { after = 40, all
   await page.keyboard.type(all.slice(after), { delay })
   await doing
 }
-const settled = async (page: Page) => { await page.waitForTimeout(400) }
+/** The next program is there, or has stopped, and what it was told is on the page. */
+const settled = async (page: Page) => { await page.waitForTimeout(400); await page.locator('#page:not([aria-busy])').waitFor({ state: 'attached' }); await page.waitForTimeout(400) }
 const all: (() => Promise<void>)[] = []
 const each = (what: string, does: (page: Page, place: Place) => Promise<void>, places = PLACES) => {
   if (only.length && !only.includes(what.split(' ')[0]!)) return
@@ -188,7 +191,7 @@ each('stopped, and a colleague signs in in the same tab', async (page, place) =>
 each('falls at new lines and corrections', async (page, place) => {
   // Two lines, a word taken back and one mended, all while there is no program to hear of it.
   await page.keyboard.type('First'); await ruins(page, { any: 1, slow: 250 }); await page.keyboard.type(' line')
-  await page.keyboard.press('Enter'); await page.keyboard.type('Second lnie'); for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace'); await page.keyboard.type('ine'); await page.waitForTimeout(600)
+  await page.keyboard.press('Enter'); await page.keyboard.type('Second lnie'); for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace'); await page.keyboard.type('ine'); await settled(page)
   await judge(page, `falls at new lines and corrections, ${place.name}`, 'First line\nSecond line', await stands(page))
 }, PLACES.filter(({ name }) => name.startsWith('a note')))
 each('falls again and again', async (page, place) => {
@@ -203,7 +206,7 @@ if (engine === 'chromium') for (const falls of [true, false]) each(falls ? 'comp
   const cdp = await page.context().newCDPSession(page), composes = async (word: string) => { for (let i = 1; i <= word.length; i++) await cdp.send('Input.imeSetComposition', { text: word.slice(0, i), selectionStart: i, selectionEnd: i }); await cdp.send('Input.insertText', { text: word }) }
   await page.keyboard.type('Ring '); if (falls) await ruins(page, { any: 1, slow: 100 })
   for (const word of ['Åsa ', 'om ', 'nyckeln ', 'till ', 'källaren']) await composes(word)
-  await page.waitForTimeout(500)
+  await settled(page)
   await judge(page, `${falls ? 'composed while it falls' : 'composed'}, ${place.name}`, 'Ring Åsa om nyckeln till källaren', await stands(page))
 })
 

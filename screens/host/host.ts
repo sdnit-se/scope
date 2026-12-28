@@ -129,7 +129,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 /** Texts of many lines that are written in where they stand. */
-const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to), gone)
+const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to), gone, () => writes_down())
 const owed = owes(written, (node, text) => tell({ what: 'type', node: numbers.get(node)!, text, again: true }), () => location.pathname, () => (spare ? (JSON.parse(spare) as { data: { member?: string } }).data.member ?? undefined : undefined)), fresh: HTMLElement[] = []
 const bars = over_words(root, () => settles())
 let changing = false
@@ -578,7 +578,7 @@ root.addEventListener('compositionend', (event) => {
   composing = undefined
   if (now?.endsWith(was)) becomes(event.target as HTMLInputElement, was, now)
   owed.hears(event.target); hears_it(event, 'type', { text: typed(event) }); if (!gone()) owed.heard(event.target)
-  if (gone() && !stopped) { owed.takes(root); owed.keeps() }
+  writes_down()
   if (behind) setTimeout(looks_in)
 })
 let lastInput = -Infinity, writtenIn: EventTarget | null = null
@@ -587,7 +587,7 @@ root.addEventListener('input', (event) => {
   writtenIn = event.target
   owed.hears(event.target)
   if (!(event as InputEvent).isComposing) { hears_it(event, 'type', { text: typed(event) }); if (!gone()) owed.heard(event.target) }
-  if (gone() && !stopped) { owed.takes(root); owed.keeps() }
+  writes_down()
 })
 // A press gives the keyboard to what is pressed, and then does something. What it does comes first, so that nothing is drawn between the press and that.
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
@@ -759,7 +759,7 @@ addEventListener('popstate', () => { if (document.activeElement?.matches(writabl
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' || key === kept + 'folded' || key === kept + 'likes') lights()
   if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
   else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
-addEventListener('pagehide', () => { if (gone() && !stopped) owed.takes(root); if (!stopped) owed.keeps(); tell({ what: 'gone' }) })
+addEventListener('pagehide', () => { writes_down(); if (!stopped) owed.keeps(); tell({ what: 'gone' }) })
 // Keep following the list in a visible window, even while somebody works beside it.
 const visibility = () => {
   hidden = document.hidden
@@ -899,6 +899,8 @@ const swaps = () => {
   for (const one of nodes.values()) if (hears.get(one)?.has('scroll')) queueMicrotask(() => { if ((one as HTMLElement).isConnected) measured(one as HTMLElement) })
   queueMicrotask(pays)
 }
+/** The tab has what nobody has heard yet, for when the page goes before anybody does. */
+const writes_down = () => { if (gone() && !stopped) { owed.takes(root); owed.keeps() } }
 /** What was written while nobody heard of it is told as if it had just been typed. */
 const pays = () => { if (!gone()) owed.pays(root, () => !gone()) }
 
