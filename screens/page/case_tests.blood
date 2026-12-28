@@ -74,19 +74,19 @@ test "what somebody wrote on the website and confidential notes are for those wh
 
 test "a case whose time is over is erased where it stands, after it has said what goes" {
     let closed_ = a_case("/application/$A?full=yes", application: applying("over", "lost"))
-    assert closed_.shows("so nothing is added to it") && closed_.holds("Write a confidential note").starts_with("there is no")
+    assert closed_.shows("Confidential notes") && closed_.holds("Write a confidential note").starts_with("there is no")
     let p = a_case("/application/$A?full=yes", application: applying("over", "lost"), sealed: false)
     p.press("Erase")
-    assert p.shows("The application goes for good, with what was sent from the website. Nobody can bring it back.") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+    assert p.shows("Erase the application of ") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
     p.press("Erase for good")
     assert p.sent.any({ one => one.contains("{\"do\":\"erase\",\"with\":{\"id\":\"$A\"") })
     // Or it is kept, because of something, and somebody looks at it again on a day.
     let q = a_case("/application/$A?full=yes", application: applying("over", "lost").replace("\"keeping\"", "\"kept_until\":\"2026-12-03\",\"keeping\""), sealed: false)
     assert q.shows("May not be kept any longer, since Thu 3 Dec") && !q.shows("New task") && !q.has_attr("aria-label", "Write a note")
     q.press("Keep it")
-    q.types("Because", "They asked us to")
-    q.types("Until, such as 30 jun", "30 jun")
-    q.hits_in("Until, such as 30 jun", "Enter")
+    q.types("Reason", "They asked us to")
+    q.types("Until", "30 jun")
+    q.hits_in("Until", "Enter")
     assert q.sent.any({ one => one.contains("\"set\":{\"held\":\"$A\",\"why\":\"They asked us to\"}") && one.contains("\"set\":{\"review\":\"2027-06-30T09:00\",\"owner\":\"00000000-0000-4000-8000-0000000000ff\"}") })
     // The day that was written stands among the details once nobody is asked for it, so that a wrong one can be put right.
     let written = applying("over", "lost").replace("\"keeping\"", "\"closed_on\":\"2016-01-31\",\"keeping\"")
@@ -96,16 +96,16 @@ test "a case whose time is over is erased where it stands, after it has said wha
     // One that is not over offers it nowhere, and one from before asks for its day.
     assert !a_case("/application/$A?full=yes", application: applying("open", "application"), sealed: false).shows("Erase")
     let when = a_case("/application/$A?full=yes", application: applying("check", "lost"))
-    assert when.shows("Nobody knows when it was closed Write the day")
+    assert when.shows("No closing date Add date")
     // That was before now.
-    when.press("Case closed on (from source): Write the day")
+    when.press("Case closed on (from source): Add date")
     assert in_order(when, ["Today", "Yesterday"]) && !when.shows("Tomorrow")
 }
 
 test "a candidate says yes to the talent pool with one press, and somebody writes how that is known" {
     let p = a_case("/people/$B?full=yes", person: "{\"id\":\"$B\",\"name\":\"Nora Nykund\",\"candidate\":\"warm_up\",\"pool\":\"review\"}")
     assert in_order(p, ["Talent pool", "No reason to keep it: ask or erase"])
-    p.press("They said yes today")
+    p.press("Consent given today")
     assert p.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"set\":{\"pool_consent\":\"2026-12-27\"}") })
     // Of a customer's people nothing is said of that.
     assert !a_case("/people/$B?full=yes", person: "{\"id\":\"$B\",\"name\":\"Nora Nykund\",\"pool\":null}").shows("Talent pool")
@@ -113,7 +113,7 @@ test "a candidate says yes to the talent pool with one press, and somebody write
 
 test "a customer says what it owes first, and nothing of the books to whoever may not see them" {
     let p = a_case("/customers/$C?full=yes", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\",\"invoiced_this_year\":{\"amount\":210000,\"currency\":\"SEK\"},\"brokered_this_year\":{\"amount\":0,\"currency\":\"SEK\"},\"unpaid\":{\"amount\":50000,\"currency\":\"SEK\"},\"overdue\":{\"amount\":40000,\"currency\":\"SEK\"},\"overdue_count\":2,\"overdue_since\":\"2026-11-30\"}")
-    assert in_order(p, ["In the books", "40,000\u{a0}kr is overdue since Mon 30 Nov, on 2 invoices", "Invoiced this year", "210,000\u{a0}kr"]) && !p.shows("nothing is overdue")
+    assert in_order(p, ["In the books", "40,000\u{a0}kr overdue since Mon 30 Nov, 2 invoices", "Invoiced this year", "210,000\u{a0}kr"]) && !p.shows("none overdue")
     assert !a_case("/customers/$C?full=yes", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\"}").shows("In the books")
 }
 
@@ -125,7 +125,7 @@ test "an address that leads to no record says so, and nobody waits there" {
 test "a master account says what it and the companies below it were invoiced together, and one that has none says nothing of that" {
     let p = a_case("/customers/$C?full=yes", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\",\"below\":{\"count\":2,\"first\":[]},\"invoiced_this_year\":{\"amount\":210000,\"currency\":\"SEK\"}}")
     p.settles()
-    assert in_order(p, ["In the books", "Invoiced this year", "210,000\u{a0}kr", "With the 2 companies below it: 450,000\u{a0}kr this year and nothing last year"])
+    assert in_order(p, ["In the books", "Invoiced this year", "210,000\u{a0}kr", "With 2 companies below: 450,000\u{a0}kr this year, nothing last year"])
     assert p.sent.any({ one => one.contains("\"any\":[{\"field\":\"id\",\"is\":\"$C\"},{\"field\":\"parent\",\"is\":\"$C\"}]") && one.contains("\"sum\":[\"invoiced_this_year\",\"invoiced_last_year\"]") })
     assert !a_case("/customers/$C?full=yes", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\",\"invoiced_this_year\":{\"amount\":210000,\"currency\":\"SEK\"}}").shows("below it")
 }
@@ -137,17 +137,17 @@ test "what a customer owes is seen beside the list, in a narrow window and on a 
         p.happens(web.Happened { what: "wide", text: wide.clone() })
         p.press("Details")
         p.settles()
-        assert in_order(p, ["In the books", "40,000\u{a0}kr is overdue since Mon 30 Nov, on 2 invoices", "Details"])
+        assert in_order(p, ["In the books", "40,000\u{a0}kr overdue since Mon 30 Nov, 2 invoices", "Details"])
     }
 }
 
 test "what goes on and is on legal hold keeps its next step, and says that nothing of it is erased" {
     let p = a_case("/application/$A?full=yes", application: applying("held", "application"), sealed: false)
     p.settles()
-    assert p.shows("How long it is kept")
+    assert p.shows("Retention")
     let over = a_case("/application/$A?full=yes", application: applying("held", "lost"), sealed: false)
     over.settles()
-    assert !over.shows("How long it is kept")
+    assert !over.shows("Retention")
 }
 
 test "a confidential note that was first written today is made now, and one from before has its day" {
@@ -166,5 +166,5 @@ test "a confidential note that was first written today is made now, and one from
 test "what a customer owes stands among the details beside a list too" {
     let p = a_case("/customers/$C?side=details", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\",\"overdue\":{\"amount\":40000,\"currency\":\"SEK\"},\"overdue_count\":2,\"overdue_since\":\"2026-11-30\"}")
     p.settles()
-    assert in_order(p, ["Details", "In the books", "40,000\u{a0}kr is overdue since Mon 30 Nov, on 2 invoices"])
+    assert in_order(p, ["Details", "In the books", "40,000\u{a0}kr overdue since Mon 30 Nov, 2 invoices"])
 }

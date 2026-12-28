@@ -132,7 +132,7 @@ test "it is filtered by any field, and that stands in the address" {
 
 test "columns come and go with a press" {
     let p = a_list("/deal?view=all")
-    p.press("Columns")
+    p.press("Display")
     p.press("Closes")
     assert p.address() == "/deal?view=all&columns=name%2Ccompany%2Cstage%2Camount"
 }
@@ -298,7 +298,7 @@ test "many saved lists leave room for the rest, and the open one is always seen"
     p.press("More lists")
     p.press("List number 7.")
     p.settles()
-    assert p.address() == "/customers?view=00000000-0000-4000-8000-000000000117" && p.shows("List number 7.") && !p.shows("List number 1.") && !p.shows("Former")
+    assert p.address() == "/customers?view=00000000-0000-4000-8000-000000000117" && p.shows("List number 7.") && !p.shows("List number 1.") && p.has_attr("aria-label", "More lists")
 }
 
 test "customers of whom little is known stand there without a guess" {
@@ -562,11 +562,15 @@ test "a filter by what a list is made by asks all of them, and a list can stand 
     grouped.press("By stage")
     grouped.settles()
     assert in_order(grouped, ["Meeting 2", "219,000\u{a0}kr", "Cameras"])
-    grouped.press("Group by")
-    grouped.press("Sales stage")
+    grouped.press("Display")
+    grouped.types("Find a field", "Sales stage")
+    grouped.keys("Find a field", "ArrowDown")
+    grouped.keys("Find a field", "Enter")
     assert !grouped.shows("219,000\u{a0}kr") && grouped.address().contains("by=none")
-    grouped.press("Group by")
-    grouped.press("Sales stage")
+    grouped.press("Display")
+    grouped.types("Find a field", "Sales stage")
+    grouped.keys("Find a field", "ArrowDown")
+    grouped.keys("Find a field", "Enter")
     assert in_order(grouped, ["Meeting 2", "219,000\u{a0}kr", "Cameras"])
 }
 
@@ -991,4 +995,20 @@ test "two questions after each other, before the first is answered, leave no row
     assert !p.shows("Network")
     p.settles()
     assert p.shows("Network")
+}
+
+test "one search finds fields across Display and the chosen group stays in sight" {
+    let p = a_list("/deal?view=all")
+    p.press("Display")
+    p.types("Find a field", "sales")
+    p.keys("Find a field", "ArrowDown")
+    p.keys("Find a field", "Enter")
+    assert p.shows("Group by: Sales stage") && p.address().contains("by=stage")
+    p.press("Remove Group by: Sales stage")
+    assert !p.shows("Group by: Sales stage") && !p.address().contains("by=")
+    p.press("Display")
+    p.types("Find a field", "amount")
+    p.keys("Find a field", "ArrowUp")
+    p.keys("Find a field", "Enter")
+    assert p.address().contains("sort=amount")
 }
