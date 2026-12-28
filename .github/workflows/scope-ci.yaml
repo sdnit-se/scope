@@ -7,16 +7,21 @@ name: Scope CI
 # GitHub runs pull_request for anyone's fork of a public repository; push needs write access.
 on:
   push:
-    branches: [main, 'try/**']
+    branches: ['try/**']
   merge_group:
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      refresh:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# On main one run goes on and only the newest waits. A push refreshes the caches. The hourly run tries all of a new main.
+# On main one run of each timer goes on and only the newest waits.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -31,11 +36,13 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/scope-rules.yaml
+    with:
+      refresh: ${{ inputs.refresh || false }}
 
   check:
     needs: rules
     if: needs.rules.outputs.checks != ''
-    name: check (${{ matrix.part }}${{ matrix.of && format(' {0}', matrix.of) }})
+    name: check (${{ matrix.part }}${{ matrix.own && ' + own' || '' }}${{ matrix.of && format(' {0}', matrix.of) }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -56,7 +63,7 @@ jobs:
       - run: |
           sum=$(scripts/blood "$RUNNER_TEMP/blood")
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-          printf '%s\n' "KEPT=${{ matrix.part }}-$sum-" "TURN=$(($(date +%s) / 1200))" >> "$GITHUB_ENV"
+          printf '%s\n' "KEPT=${{ matrix.part == 'own' && 'screens' || matrix.part }}-$sum-" "TURN=$(($(date +%s) / 1200))" >> "$GITHUB_ENV"
       - if: matrix.part == 'cloud' || matrix.part == 'screens'
         run: scripts/wasm ${{ matrix.part }}
       # A screen change cannot affect the Worker, the client or the old front. Include every other file and all package manifests.
@@ -91,7 +98,7 @@ jobs:
             ~/.cache/blood
           key: ${{ env.KEPT }}${{ env.TURN }}
           restore-keys: ${{ env.KEPT }}
-      # Only main leaves its count. Where the queue is ahead of it, or on try/, the newest that main has left is said and stops nobody.
+      # Prefer the base commit. Between refreshes compare with the last count on main and name that commit.
       - if: matrix.part == 'cloud'
         id: first
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -103,9 +110,15 @@ jobs:
         env:
           SCOPE_CI: ${{ matrix.part }}
           BLOOD_NO_VERDICT_CACHE: 1
-          EXACT: ${{ steps.first.outputs.cache-hit }}
+          FIRST_KEY: ${{ steps.first.outputs.cache-matched-key }}
           PROVED: ${{ steps.proof.outputs.cache-hit }}
-      - if: matrix.part == 'cloud' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+      # The two use the same Blood stores in turn. Either failure stops the job before the cache can be saved.
+      - if: matrix.own
+        run: own/check.sh
+        env:
+          SCOPE_CI: own
+          BLOOD_NO_VERDICT_CACHE: 1
+      - if: matrix.part == 'cloud' && github.ref == 'refs/heads/main' && github.event_name == 'schedule'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *proof
@@ -139,12 +152,14 @@ jobs:
           path: *kept
           key: ${{ env.KEPT }}${{ env.TURN }}
 
-  # The one check that main asks for. One that timed out counts as cancelled.
+  # A job skipped by its own condition satisfies the required check without waiting for a runner.
+  # Always inspect failures and cancellations, including a matrix skipped because rules failed.
   holds:
-    if: always()
     needs: [rules, check]
+    if: >-
+      always() && (needs.rules.result != 'success' ||
+      (needs.check.result != 'success' && !(github.event_name == 'schedule' && needs.rules.outputs.checks == '' && needs.check.result == 'skipped')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - if: needs.rules.result != 'success' || (needs.check.result != 'success' && !(github.event_name == 'schedule' && needs.rules.outputs.checks == '' && needs.check.result == 'skipped'))
-        run: exit 1
+      - run: exit 1
