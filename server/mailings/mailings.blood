@@ -207,7 +207,7 @@ priv fn standing_now(_ask: scope.Nothing) -> Standing needs { scope.Records } fa
 
 /// Some of those that a mailing is still to go to.
 @derive(std.Json, scope.Row)
-priv struct Waits { job: str, mailing: scope.Id, to: Vec<Gets>, uncertain: bool }
+priv struct Waits { job: str, mailing: scope.Id, to: Vec<Gets>, uncertain_since: Option<str> }
 
 /// The jobs of mailings `m` that a test holds for, in the order that they go.
 priv fn waits(of: sql.Query) -> Vec<Waits> needs { scope.Records } fails { scope.Refusal } { jobs_of(sql"${sql.frag(LEFT)} AND $of")? }
@@ -228,7 +228,7 @@ pub fn goes_twice(job: scope.Id) -> Option<str> needs { scope.Records } fails { 
 priv fn jobs_of(which: sql.Query) -> Vec<Waits> needs { scope.Records } fails { scope.Refusal } {
     scope.known_unseen("How many wait comes out of it, and of who they are what whoever asks may see.", sql"""
         SELECT j.uid AS job, m.id AS mailing, j.input ->> '$$.to' AS "to",
-          NOT (${sql.frag(NO_PRIOR_DOUBT)}) AS uncertain FROM job j
+          j.input ->> '$$.uncertain_since' AS uncertain_since FROM job j
           JOIN mailing_all m ON m.id = j.record
         WHERE $which ORDER BY j.id
         """)?
@@ -331,21 +331,35 @@ priv fn stop_mailing(ask: Mailing) -> scope.Nothing needs { scope.Records } fail
 
 /// Stops one. Those that leave at this moment are on their way.
 priv fn ended(mailing: scope.Id) needs { scope.Records } fails { scope.Refusal } {
-    let _ = scope.Records.put([scope.Change.to("mailing", mailing, [
-        scope.to("stopped_at", scope.moment()), scope.to("stopped_by", scope.Records.by().member),
-    ])])?
+    is_stopped(mailing)?
     for one in waits(sql"m.id = $mailing AND NOT ${sql.frag(UNDER_WAY)}")? {
         scope.Records.job(scope.uuid(one.job)?, false)?
-        if !one.uncertain { kept_back(mailing, one.to, "ended")? }
+        if one.uncertain_since.is_none() { kept_back(mailing, one.to, "ended")? }
     }
 }
 
-/// Somebody has given up a part of a mailing that waits for another try. Its letters have surely not gone, which nobody would know any more without the job.
+priv fn is_stopped(mailing: scope.Id) needs { scope.Records } fails { scope.Refusal } {
+    let _ = scope.Records.put([scope.Change.to("mailing", mailing, [
+        scope.to("stopped_at", scope.moment()), scope.to("stopped_by", scope.Records.by().member),
+    ])])?
+}
+
+/// Somebody has given up a part of a mailing that waits. Its letters have surely not gone, which nobody would know any more without the job. With the last
+/// part the mailing is stopped, or it would say that it was sent. One with letters that may have gone waits for what becomes of those.
 pub fn given_up(job: scope.Id) needs { scope.Records } fails { scope.Refusal } {
     let some = waits(sql"j.uid = ${"$job"} AND NOT ${sql.frag(UNDER_WAY)}")?
     if some.is_empty() { return }
     scope.Records.acting("mailing-stopped")?
-    for one in some { if !one.uncertain { kept_back(one.mailing, one.to, "ended")? } }
+    for one in some {
+        if one.uncertain_since.is_some() { continue }
+        kept_back(one.mailing, one.to, "ended")?
+        if !waits(sql"m.id = ${one.mailing} AND j.uid <> ${one.job}")?.is_empty() { continue }
+        let over: Option<scope.One> = scope.known_one(sql"""
+            SELECT m.id FROM mailing_all m WHERE m.id = ${one.mailing} AND m.stopped_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM ${sql.frag(OPEN_COPY.replace("t.", "m."))})
+            """)?
+        if over.is_some() { is_stopped(one.mailing)? }
+    }
 }
 
 priv const UNDER_WAY: str = "${scope.JOB_STATE} = 'under way'"
