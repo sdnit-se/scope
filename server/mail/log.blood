@@ -225,7 +225,7 @@ priv fn everybody(mail: Message) -> Vec<Person> {
 // ── Who is one of us ──
 
 /// The addresses and the domains that are the company's own.
-pub struct Ours { addresses: Vec<str>, domains: Vec<str> }
+pub struct Ours { addresses: Vec<str>, domains: Vec<str>, own: Vec<str> = [] }
 
 pub fn Ours.has(o: Ours, address: str) -> bool {
     scope.mail_spellings(address).any { one => o.addresses.contains(one) || o.domains.contains(domain_of(one)) }
@@ -243,25 +243,19 @@ priv struct Named { name: str }
 /// A colleague's every address counts: the one they sign in with, any at a domain that colleagues have, and `more`,
 /// which are the caller's own in Gmail. A domain where anybody can have an address is nobody's.
 pub fn ours(more: Vec<str> = []) -> Ours needs { scope.Records } fails { scope.Refusal } {
-    let every = sql"SELECT email AS name FROM member_all"
+    let every = sql"SELECT email AS name FROM member WHERE left_at IS NULL"
     let all: Vec<Named> = scope.known_unseen("It only says who is one of us.", every)?
     let addresses = [one.name.clone() for one in all]
     let domains = scope.once_each([domain_of(one) for one in addresses if !is_public(one)])
+    let proven: Vec<Named> = scope.known_unseen("Only domains the company has proved.", sql"SELECT lower(name) AS name FROM domain WHERE proven_at IS NOT NULL")?
+    for one in proven {
+        for spelling in scope.mail_spellings("x@${one.name}") { if !is_public(spelling) { domains.push(domain_of(spelling)) } }
+    }
     addresses.append_cloned(more)
-    Ours { addresses, domains }
+    Ours { addresses, domains, own: more.clone() }
 }
 
-priv const PUBLIC: Vec<str> = [
-    "gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "pm.me", "aol.com",
-    "myyahoo.com", "hey.com", "zoho.com", "yandex.com", "yandex.ru", "mail.com", "msn.com", "comcast.net", "tuta.com",
-    "tutanota.com", "web.de", "telia.com", "telia.se", "bredband.net", "comhem.net", "bahnhof.se", "spray.se",
-]
-
-/// Whether anybody can have an address there.
-pub fn is_public(address: str) -> bool {
-    let domain = domain_of(address)
-    PUBLIC.contains(domain) || domain.split(".")[0] is "hotmail" | "outlook" | "live" | "yahoo" | "gmx" | "fastmail"
-}
+pub fn is_public(address: str) -> bool { scope.audience.is_private(address) }
 
 pub fn direction(mail: Message, ours: Ours) -> str {
     let .Some(from) = mail.from else { return "received" }
@@ -577,11 +571,7 @@ priv fn log_in(ask: Log, zone: str) -> Logged needs { scope.Records } fails { sc
         out.kept += 1
         let said = one.direction is "received" | "sent" | "internal"
         let way = if said { one.direction.clone() } else { direction(one.mail, ours) }
-        facts.push(scope.Change.to("note", note, [
-            scope.to("sender", if one.mail.from is .Some(from) { from.address.clone() } else { "" }),
-            scope.to("direction", way), scope.to("message_id", id), scope.to("mailed_at", one.mail.at),
-            scope.to("thread_id", if one.mail.thread.is_empty() { id.clone() } else { one.mail.thread.clone() }),
-        ]))
+        facts.push(scope.Change.to("note", note, mail_fields(one.mail, id, way)))
     }
     if !facts.is_empty() { scope.Records.acting("mail-kept")?; let _ = scope.Records.put(facts)? }
     out
@@ -625,15 +615,27 @@ priv fn kept_again(there: Before, mail: Message, links: Vec<scope.Id>) -> u64
     more.len()
 }
 
+priv fn mail_fields(mail: Message, id: str, way: str) -> Vec<(str, std.json.Value)> {
+    [
+        scope.to("sender", if mail.from is .Some(from) { from.address.clone() } else { "" }),
+        scope.to("direction", way), scope.to("message_id", id), scope.to("mailed_at", mail.at),
+        scope.to("thread_id", if mail.thread.is_empty() { id.clone() } else { mail.thread.clone() }),
+    ]
+}
+
+priv fn note_fields(mail: Message, found_in: str, zone: str) -> Vec<(str, std.json.Value)> needs { scope.Records } {
+    [
+        scope.to("heading", heading(without_own_links(mail.subject))), scope.to("body", kept_text(mail, found_in, false, zone)),
+        scope.to("sort", "email"), scope.to("happened", mail.at),
+    ]
+}
+
 /// The note and its links, which are the colleague's own. Only what makes it a mail is Scope's.
 priv fn kept_now(mail: Message, found_in: str, links: Vec<scope.Id>, zone: str) -> scope.Id
     needs { scope.Records } fails { scope.Refusal }
 {
     let note = scope.Records.fresh()?
-    let changes: Vec<scope.Change> = [scope.Change.make("note", note, [
-        scope.to("heading", heading(without_own_links(mail.subject))), scope.to("body", kept_text(mail, found_in, false, zone)),
-        scope.to("sort", "email"), scope.to("happened", mail.at),
-    ])]
+    let changes: Vec<scope.Change> = [scope.Change.make("note", note, note_fields(mail, found_in, zone))]
     changes.append_move(linked(note, links)?)
     let _ = scope.Records.put(changes)?
     note

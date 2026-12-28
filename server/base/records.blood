@@ -18,6 +18,9 @@ pub service Records {
 
     /// The only way to write. Says how many records it touched. Many at once cost little more than one.
     fn put(changes: Vec<Change>) -> u64 fails { Refusal };
+    /// One new automatic note and its links, made with the current rights of
+    /// the colleague whose Gmail was read. Only mail metadata is program-owned.
+    fn keep_mail(member: Id, changes: Vec<Change>) fails { Refusal };
     /// The same, and with what the caller writes go these fields that only Scope fills in, such as who saved it last: one line of history for both.
     fn put_with(changes: Vec<Change>, ours: Vec<str>) -> u64 fails { Refusal };
     /// The same for records that Scope works out and can make anew, such as what a customer was invoiced in a month: no line of history says so, and nothing of it can be taken back.
@@ -134,7 +137,7 @@ priv service Working {
 
 /// What one hand writes in one go is one act. `call` is the act of the whole call.
 @derive(Eq)
-priv struct Pen { call: i64, act: i64, rule: Option<str>, acted: bool, untold: bool }
+priv struct Pen { call: i64, act: i64, member: Option<Id>, rule: Option<str>, acted: bool, untold: bool }
 
 /// A `put` that is refused at once when the call is done again.
 @derive(Eq, std.Json)
@@ -302,6 +305,18 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn put_untold(changes: Vec<Change>) -> u64 fails { Refusal } {
         let w = Work { untold: true, ..at_home()? }
         if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? }
+    }
+    fn keep_mail(member: Id, changes: Vec<Change>) fails { Refusal } {
+        let w = at_home()?
+        if !w.free || changes.is_empty() || changes[0].kind != "note" || !changes.all({ c => c.make && (c.kind is "note" | "about") }) {
+            fail Refusal.broken()
+        }
+        let by = if w.by.member == .Some(member) { w.by.clone() } else { colleague(member, "Gmail")? }
+        if !may(by, "mail.log")? || !may(by, "mail.automatic")? { fail Refusal.broken() }
+        for kind in ["person", "company"] { shape(by, kind)?.needs("change")? }
+        let _ = call_act(w)?
+        let own = Work { by, rule: .None, acted: false, ours: ["sender", "direction", "message_id", "mailed_at", "thread_id"], ..w }
+        let _ = apart({ => try written(own, changes) })?
     }
     fn put_with(changes: Vec<Change>, ours: Vec<str>) -> u64 fails { Refusal } {
         let w = Work { ours: ours.clone(), ..at_home()? }

@@ -214,8 +214,8 @@ test "withdrawal leaves a hand-kept message and another colleague's independent 
             let connection = connected_to_gmail(eva, "read", "eva@example.test")?
             let _ = tried(eva, "mail.automatic", scope.mail.Automatic { connection, on: true })?
             let _ = worked_off()?
-            arrived_mail("a", "first@boats.test")
-            arrived_mail("b", "second@boats.test")
+            arrived_mail("a", "first@boats.test", "kim@boats.test", "The visit", "eva@example.test")
+            arrived_mail("b", "second@boats.test", "kim@boats.test", "The visit", "eva@example.test")
             next_messages(["a", "b"], "101")?
             assert Db.ask(sql"SELECT count(*) FROM note")? == "2"
             assert Db.ask(sql"SELECT min(json_array_length(members)) FROM mail_sources")? == "2"
@@ -367,6 +367,134 @@ test "a push records the colleague's local time and names the files in the usual
             std.test.assert_msg(body.contains("**Attachments (not stored):** 1 file in the mail: Offer"), body)
             assert asked_out("/attachments/") == 0
             assert Db.ask(sql"SELECT count(*) FROM file")? == "0"
+        }
+    }
+}
+
+priv fn from_gmail(id: str, now: str, more: Vec<(str, str)> = [], to: str = "sven@example.test", from: str = "kim@boats.test") -> scope.mail.GmailMessage {
+    let fields = [("From", from.clone()), ("To", to.clone())]
+    if !id.is_empty() { fields.push(("Message-ID", "<$id@boats.test>")) }
+    fields.append_cloned(more)
+    let heads = [scope.mail.GmailHeader { name: k.clone(), value: v.clone() } for (k, v) in fields]
+    let part = scope.mail.GmailPart { kind: "text/plain", headers: heads, body: .Some(scope.mail.GmailBody { data: "SGVsbG8" }) }
+    scope.mail.GmailMessage { id: id.clone(), labels: ["INBOX"], came: now.clone(), payload: .Some(part) }
+}
+
+test "automatic mail takes only the new opening and no forwarded mail in any supported language" {
+    for old in ["> Old", "On Monday Kim wrote:", "Den 3 maj skrev Kim:", "Am Montag schrieb Kim:", "Le lundi Kim a écrit :", "From: Kim\nSubject: Old", "-----Ursprungligt meddelande-----"] {
+        let text = "Yes\n$old\n> PRIVATE\nSent from my phone"
+        std.test.assert_msg(scope.mailbox.opening(text, "Re: Monday") == .Some("Yes"), text)
+    }
+    for tag in ["Fwd", "FW", "VB", "WG", "Tr"] { assert scope.mailbox.opening("Hello", "Re: $tag: Look").is_none() }
+    for marker in ["---------- Forwarded message ---------", "Begin forwarded message:", "Vidarebefordrat meddelande", "Weitergeleitete Nachricht"] {
+        assert scope.mailbox.opening("Hi\n$marker\nFrom: Kim\nSubject: personal", "Look").is_none()
+    }
+    assert scope.mailbox.opening("> Only the old mail", "Re: Hello").is_none()
+    assert scope.mailbox.cut("Yes\n> Old\nSignature").0.contains("Old")
+}
+
+test "private word prefixes and public mail services in both mailings and automatic mail" {
+    for word in ["Privat", "privé", "Personligt", "Personal", "Förtroligt", "Hemligt", "Vertraulich", "Confidentiel", "Konfidentiellt", "Sekretess", "confidential"] {
+        assert scope.mail.private_words("Project/$word") && scope.mail.private_words("Re: $word!")
+    }
+    assert !scope.mail.private_words("An impersonal offer")
+    for d in ["tele2.se", "comhem.se", "home.se", "passagen.se", "swipnet.se", "glocalnet.net", "chello.se", "ownit.se", "t-online.de", "ymail.com", "mail.ru", "duck.com", "tutanota.de", "posteo.de", "mailbox.org"] {
+        assert scope.mail.is_public("tove@$d") && scope.audience.is_private("tove@$d")
+    }
+}
+
+test "mail from lists, bulk senders, auto replies, hidden blasts, ambiguous names or without a stable id stays out" {
+    let now = "1798000000000"
+    assert scope.mail.safe_mail(from_gmail("a", now), [], ["INBOX"], "").is_some()
+    for (name, value) in [("List-Id", "Group"), ("List-Unsubscribe", "link"), ("Auto-Submitted", "auto-replied"), ("Precedence", "bulk"), ("Precedence", "list"), ("Subject", "Automatic reply: hello")] {
+        assert scope.mail.safe_mail(from_gmail("a", now, [(name.clone(), value.clone())]), [], ["INBOX"], "").is_none()
+    }
+    assert scope.mail.safe_mail(from_gmail("a", now, [], "undisclosed-recipients:;"), [], ["INBOX"], "").is_none()
+    assert scope.mail.safe_mail(from_gmail("a", now, [], "sven@example.test", "=?UTF-8?Q?stranger=40else.test?= <kim@boats.test>"), [], ["INBOX"], "").is_none()
+    for clock in [now.clone(), "1798000002000"] { assert scope.mail.safe_mail(from_gmail("", clock), [], ["INBOX"], "").is_none() }
+}
+
+test "the colleague must be visible and even a Reply-To or a trashed candidate's second address matters" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let (carl, other, next) = (new_id(), new_id(), new_id())
+            let _ = as_scope([
+                contact_at(carl, "Carl", "carl@boats.test", desk.company),
+                Change.to("person", carl, [to("more_emails", worded_list("shared@boats.test"))]),
+                Change.make("application", new_id(), [to("person", carl), to("stage", "application")]),
+                contact_at(other, "Tove", "tove@tele2.se", desk.company),
+            ])?
+            let now = "${seconds_of(Db.now()) * 1_000 + 1_000}"
+            for (id, reply) in [("a", "new@else.test"), ("b", "carl@boats.test")] {
+                Posted.answers("messages/$id?", 200, std.json.encode(from_gmail(id, now, [("Reply-To", reply.clone())])))
+            }
+            Posted.answers("messages/c?", 200, std.json.encode(from_gmail("c", now, [], "a-colleague@example.test")))
+            arrived_mail("d", "four@boats.test", "tove@tele2.se", "Visit", "one@tele2.se")
+            next_messages(["a", "b", "c", "d"], "101")?
+            let _ = as_scope([Change { kind: "person", id: .Some(carl), trash: .Some(true) }])?
+            let _ = as_scope([contact_at(next, "Chris", "shared@boats.test", desk.company)])?
+            arrived_mail("e", "five@boats.test", "shared@boats.test")
+            next_messages(["e"], "102")?
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "0"
+            assert asked_out("format=full") == 0
+        }
+    }
+}
+
+test "a customer becoming a candidate takes automatic copies off both company and parent" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            let parent = new_id()
+            let _ = as_scope([Change.make("company", parent, [to("name", "Parent")]), Change.to("company", desk.company, [to("parent", parent)])])?
+            arrived_mail("a", "a@boats.test")
+            next_messages(["a"], "101")?
+            let linked = sql"SELECT count(*) FROM about a JOIN company c ON c.id = a.target JOIN note n ON n.id = a.item"
+            assert Db.ask(linked)? == "2"
+            let _ = as_scope([Change.make("application", new_id(), [to("person", desk.kim), to("stage", "application")])])?
+            assert Db.ask(linked)? == "0"
+        }
+    }
+}
+
+test "one imported page and a push always credit the colleague from the first note to the last" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            gmail_tells()?
+            prepared_box(desk)?
+            let sven = desk.sven.member ?? fail Refusal.broken()
+            Posted.answers("messages?maxResults=", 200, r#"{"messages":[{"id":"a"},{"id":"b"}]}"#)
+            arrived_mail("a", "m@boats.test")
+            arrived_mail("b", "n@boats.test")
+            let page = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            let take = scope.sorting.Approved { approval: at(page, "approval") }
+            assert at(tried(desk.sven, "mail.import", take)?, "kept") == "2"
+            arrived_mail("c", "o@boats.test")
+            Posted.answers("/history?", 200, r#"{"historyId":"101","history":[{"id":"101","messagesAdded":[{"message":{"id":"c"}}]}]}"#)
+            assert gmail_calls(101)? == 204
+            assert Db.ask(sql"SELECT count(*) FROM note n JOIN record r ON n.id = r.id JOIN act a ON a.id = r.made WHERE a.by = $sven AND a.why IS NULL")? == "3"
+        }
+    }
+}
+
+test "permission to read customers alone cannot turn automatic mail on" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let _ = at_a_desk()?
+            let _ = tried(olga()?, "change", permission_for_mail())?
+            let by = hired("Read", ["readcustonly"])?
+            let connection = connected_to_gmail(by, "read", "read@example.test")?
+            let changes: Vec<Change> = []
+            for (kind, may) in [("person", "see"), ("company", "see"), ("note", "see make"), ("about", "see make"), ("mail.automatic", "do"), ("mail.log", "do")] {
+                changes.push(Change.make("rights", new_id(), [to("role", "readcustonly"), to("kind", kind), to("may", worded_list(may))]))
+            }
+            let _ = as_scope(changes)?
+            assert refusal(by, "mail.automatic", scope.mail.Automatic { connection, on: true }).starts_with("forbidden")
+            assert Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
         }
     }
 }

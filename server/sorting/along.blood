@@ -57,7 +57,7 @@ priv fn checked_mail(
     if ids.is_empty() { return CheckedMail {} }
     let names = gmail.get<GmailLabels>("labels")?
     let fields = HEADS.clone()
-    fields.append_move(["Bcc", "Message-ID", "References"])
+    fields.append_move(["Bcc", "Message-ID", "References", "Reply-To", "List-Post", "List-Help", "List-Subscribe", "X-Auto-Response-Suppress", "X-Autoreply", "X-Autorespond"])
     let query = std.text.join(["&metadataHeaders=$name" for name in fields], "")
     let check: Vec<CheckMail> = []
     for id in ids {
@@ -78,7 +78,7 @@ priv fn matches_for(member: scope.Id, all: CheckedMail) -> Vec<Matched> needs { 
     let ours = scope.mail.ours(all.own)?
     let out: Vec<Matched> = []
     for one in all.check {
-        if scope.mail.customer_mail(one.item.mail, ours, one.item.hidden)? is .Some(on)
+        if scope.mail.customer_mail(one.item, ours)? is .Some(on)
             && scope.mail.wanted_by(member, one.item.mail.id)? {
             out.push(Matched { id: one.id.clone(), on })
         }
@@ -158,7 +158,6 @@ priv fn finished_reading(
         if !messages.check.is_empty() {
             // A notification from Gmail has no signed-in colleague. Only after
             // rechecking the member, permission and connection can it write.
-            scope.Records.acting("mail-kept")?
             let _ = keep_matches(r, matches, messages, found.customer.own)?
         }
         next.failed = 0

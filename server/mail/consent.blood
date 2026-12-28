@@ -109,7 +109,7 @@ priv fn choose(ask: Automatic) -> Option<Starting> needs { scope.Records } fails
     }
     let way = scope.gmail.way("read")?
     if way.connection != id { fail scope.Refusal.new(.Forbidden, MY_MAIL) }
-    if readers(sql"c.id = $id")?.any({ r => !r.place.is_empty() && r.failed < scope.sorting.MOST_FAILURES || r.busy > scope.moment() }) { return .None }
+    if readers(sql"c.id = $id")?.any({ r => !r.place.is_empty() && r.failed < scope.sorting.MOST_FAILURES }) { return .None }
     let now = scope.moment()
     let r = Reader { id, nr: one.nr, choice: "${scope.Records.fresh()?}", member, zone: scope.Records.by().zone.clone(), account: way.account.clone(), since: now.clone(), place: "", watched: "", busy: scope.moment_after(now, "5 minutes"), asked: "", failed: 0 }
     r.save()?
@@ -137,10 +137,11 @@ pub fn can_keep(member: scope.Id) -> bool needs { scope.Records } fails { scope.
     let roles: Vec<Named> = scope.known_unseen(PASSIVE, sql"SELECT role AS name FROM holds WHERE member = $member")?
     let by = scope.Actor { member: .Some(member), roles: [r.name.clone() for r in roles], narrow: if scope.Records.by().member == .Some(member) { scope.Records.by().narrow.clone() } else { .None }, ..scope.Actor.nobody("keeping customer mail") }
     let sights = scope.Records.sights(by)?
-    for (kind, fields) in [("person", "email more_emails company"), ("company", "name"), ("note", "body heading message_id thread_id"), ("about", "item target")] {
+    for (kind, fields) in [("person", "email more_emails company"), ("company", "name"), ("note", "body heading happened sort sender direction message_id mailed_at thread_id"), ("about", "item target")] {
         let .Some(s) = sights.find({ one => one.kind == kind }) else { return false }
         if !scope.words_of(fields).all({ f => s.sees.contains(f) }) { return false }
         if kind is "note" | "about" && !s.may.contains("make") { return false }
+        if kind is "person" | "company" && !s.may.contains("change") { return false }
     }
     true
 }

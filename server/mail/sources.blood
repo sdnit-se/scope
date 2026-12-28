@@ -63,7 +63,7 @@ pub fn keep_for(reader: Reader, found: SafeMail, ours: Ours, expected: CustomerM
 {
     let member = reader.member
     let mail = found.mail.clone()
-    let .Some(on) = customer_mail(mail, ours, found.hidden)? else { return false }
+    let .Some(on) = customer_mail(found, ours)? else { return false }
     if on.people != expected.people || on.companies != expected.companies { return false }
     let links = on.people.clone()
     links.append_cloned(on.companies)
@@ -78,10 +78,15 @@ pub fn keep_for(reader: Reader, found: SafeMail, ours: Ours, expected: CustomerM
         }
         return false
     }
-    let one = Kept { direction: direction(mail, ours), mail: mail.clone(), note: .None }
-    let _ = log_in(Log { mails: [one], found_in: "Gmail", links }, reader.zone)?
-    let .Some(note) = kept_before(mail.id)? else { fail scope.Refusal.broken() }
-    let .Some(record) = scope.known_one<ReadKey>(sql"SELECT id AS nr FROM record WHERE id = ${note.id}")? else { fail scope.Refusal.broken() }
+    let note = scope.Records.fresh()?
+    let set = note_fields(mail, "Gmail", reader.zone)
+    set.append_move(mail_fields(mail, mail.id, direction(mail, ours)))
+    let changes = [scope.Change.make("note", note, set)]
+    for target in links {
+        changes.push(scope.Change.make("about", scope.Records.fresh()?, [scope.to("item", note), scope.to("target", target)]))
+    }
+    scope.Records.keep_mail(member, changes)?
+    let .Some(record) = scope.known_one<ReadKey>(sql"SELECT id AS nr FROM record WHERE id = $note")? else { fail scope.Refusal.broken() }
     say_sources(record.nr, ["$member"])?
     true
 }
