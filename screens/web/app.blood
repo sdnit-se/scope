@@ -86,7 +86,7 @@ pub struct Happened {
 /// What it says once, when it begins.
 @derive(std.Json)
 pub struct Begins {
-    pub address: str = "/", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub touch: bool = false, pub wide: u64 = 1_440,
+    pub address: str = "/", pub mount: str = "", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub touch: bool = false, pub wide: u64 = 1_440,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
     /// The ids this tab was waiting for when it was reloaded.
     pub checking: Vec<str> = [],
@@ -188,6 +188,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
             a.opens(site, b.address, was.state)
         } else { a.opens(site, b.address, "{}") }
     } else { a.opens(site, b.address, "{}") }
+    a.d.mount = b.mount.clone()
     a.d.ahead = b.ahead
     a.address = b.address.clone()
     if !b.first.is_empty() { a.d.before(b.first, body) }
@@ -457,7 +458,7 @@ priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: 
         checked = write.steps.get_cloned(0)
         s.elsewhere = .None
     }
-    s.sent.push(Sent { checked, call, value: s.value.clone(), empty: empty.clone(), along })
+    s.sent.push(Sent { check_after: a.d.now + 65_000, checked, call, value: s.value.clone(), empty: empty.clone(), along })
     s.value = empty.clone()
     s.sorry = ""
     a.keeps(slot, s)
@@ -517,8 +518,8 @@ priv fn App.claim_drafts(mut a: App, me: scope.Id) {
     a.keeps(slot, Slot { kept: mark, value: "true" })
 }
 
-/// Recover a receipt only in the sending tab, after the same colleague signs
-/// back in. An expired request can find the receipt or close the id, never send.
+/// Recover a receipt after the same colleague signs back in. Another tab
+/// waits for proof of acceptance or expiry before looking up the same call.
 priv fn App.check_receipts(mut a: App, me: scope.Id) {
     let ids = std.mem.take(mut a.checking)
     let slots: Vec<u64> = []
@@ -546,7 +547,10 @@ priv fn App.knows(mut a: App) {
     a.kinds_of = now
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
-    a.d.mail_open = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1 is .Some(it) && it.sends
+    let mail = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1
+    a.d.letters = if mail is .Some(it) && a.v.kind("note") is .Some(notes) && notes.may.contains("make") { it.letters.clone() } else { [] }
+    a.v.letters = a.d.letters.clone()
+    a.d.mail_open = mail is .Some(it) && it.sends
     a.v.mail_open = a.d.mail_open
 }
 /// What is known stands with the data, and with the view while that is drawn.
@@ -630,6 +634,10 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.stored(), checking: "" }) } }
     a.lends()
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+    if !a.v.receipts.is_empty() && a.d.member is .Some(me) {
+        a.checking = std.mem.take(mut a.v.receipts)
+        a.check_receipts(me)
+    }
     if !a.v.pressed_for.is_empty() && (!a.v.waiting_here || now != a.v.pressed_at) {
         // Consume before running the normal checked write and lending its
         // draft. The second draw cannot repeat this press.

@@ -77,6 +77,9 @@ export const StatusBar = ({ controls }: { controls: Controls }) => {
   const { status, busy, running, tab, preview, checkNow, setDialog } = controls;
   if (!status?.account) return null;
   const { sorts, changes, retrying, stopped, told } = status;
+  if (stopped === 'disconnect') {
+    return <Notice>{t`Waiting for the last change before disconnecting`}</Notice>;
+  }
   const checkedAt = Date.parse(status.checkedAt ?? '');
   const today = new Date().setHours(0, 0, 0, 0);
   const last = checkedAt
