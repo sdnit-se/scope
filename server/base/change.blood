@@ -384,7 +384,9 @@ priv fn alone(kind: Kind, field: Field, id: Id, value: str) needs { Db } fails {
     // Asked of the very words that its index has, wherever the field stands.
     let table = "${kind.name}_all"
     for one in placed(kind.name)? { if one.name == field.name && !one.beside.is_empty() { table = one.beside.clone() } }
-    let same = if field.holds is .Link | .Any { sql"x.${sql.ident(field.name)} = (SELECT id FROM record WHERE uid = json_extract($value, '$$'))" } else {
+    let same = if field.holds is .Email {
+        sql"lower(x.${sql.ident(field.name)}) IN ${listed(mail_spellings(decoded(value)?))}"
+    } else if field.holds is .Link | .Any { sql"x.${sql.ident(field.name)} = (SELECT id FROM record WHERE uid = json_extract($value, '$$'))" } else {
         sql"lower(x.${sql.ident(field.name)}) = lower(json_extract($value, '$$'))"
     }
     let found: Option<Holder> = first(sql"SELECT r.id, r.trashed <> 0 AS trashed FROM ${sql.ident(table)} x JOIN record r ON r.id = x.id WHERE $same AND r.uid <> ${"$id"} LIMIT 1")?
@@ -587,8 +589,24 @@ pub fn mail_address(text: str) -> Option<str> {
     let low = text.trim().lower()
     let pair = low.split_once("@") catch { NotFound => return .None }
     let odd = std.bytes.of_str(low).any({ c => c <= ' ' || c == '"' || c == '<' || c == '>' || c == ',' || c == 127 })
-    if odd || pair.before.is_empty() || pair.before.len() > 64 || low.len() > 255 || pair.after.contains("@") || !pair.after.contains(".") { .None } else { .Some(low.clone()) }
+    if odd || pair.before.is_empty() || pair.before.len() > 64 || low.len() > 255 || pair.after.contains("@") || !pair.after.contains(".") { return .None }
+    let email = mail_spellings(low)[0].clone()
+    if email.len() > 255 { .None } else { .Some(email) }
 }
+
+/// Keep the readable spelling first. Earlier databases may have either spelling, even just its hash after erasure.
+/// Looking up both in the existing indexes needs no rewrite of people, immutable evidence or links in old mail.
+pub fn mail_spellings(text: str) -> Vec<str> {
+    let low = text.trim().lower()
+    let two = low.split_once("@") catch { NotFound => return [low.clone()] }
+    if std.text.is_ascii(two.after) && !two.after.contains("xn--") { return [low.clone()] }
+    let wire = std.url.domain_to_ascii(two.after) ?? return [low.clone()]
+    let name = std.url.domain_to_unicode(wire) ?? return [low.clone()]
+    once_each(["${two.before}@$name", "${two.before}@$wire"])
+}
+
+/// As written on new records, also when comparing to a mail or setting from before.
+pub fn same_mail(one: str, other: str) -> bool { mail_spellings(one)[0] == mail_spellings(other)[0] }
 
 /// The name on the web that an address leads to, in small letters and without `www.`, or nothing when it has none.
 pub fn web_address(text: str) -> Option<str> {
