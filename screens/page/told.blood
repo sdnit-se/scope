@@ -73,18 +73,21 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
         v.el("span", WHAT, []) { v => v.say(t"Sending ${one.name}") }
     } } }
     let all = lines_told(s, w.id)
-    if all.is_empty() && files_of(s).is_empty() {
-        if !s.told.sorry.is_empty() { part.empty(mut v, web.Words { key: s.told.sorry.clone() }) } else if s.told.now.is_none() { part.empty(mut v, t"Fetching ...") } else { part.empty(mut v, t"Nothing has been written here yet.") }
-        return
-    }
+    let person_mail = k.name == "person" && s.whole.at(w.id) is .Some(r) && can_read_mail(v, r)
     let tabs: Vec<part.Tab> = [part.Tab { words: t"All", to: w.tells.replace(web.encoded(web.TYPED), ""), on: w.told.is_empty() }]
     for it in PARTS_OF_IT {
         // Those that lie on a note are files of it too.
         let n = if it.0 == "files" { files_of(s).len() } else { all.fold(0u64, { n, line => if line.part == it.0 { n + 1 } else { n } }) }
-        if n > 0 || w.told == it.0 { tabs.push(part.Tab { words: web.Words { key: it.1.clone() }, to: w.tells.replace(web.encoded(web.TYPED), it.0), count: .Some(n), on: w.told == it.0 }) }
+        if n > 0 || w.told == it.0 || person_mail && it.0 == "mail" { tabs.push(part.Tab { words: web.Words { key: it.1.clone() }, to: w.tells.replace(web.encoded(web.TYPED), it.0), count: if n == 0 { .None } else { .Some(n) }, on: w.told == it.0 }) }
     }
     // One sort of thing alone has nothing to be told from.
-    if tabs.len() > 2 { part.tabs(mut v, t"Show", tabs, true, room_in(v, w)) }
+    if tabs.len() > 2 || person_mail { part.tabs(mut v, t"Show", tabs, true, room_in(v, w)) }
+    if person_mail && w.told == "mail" && s.whole.at(w.id) is .Some(r) { address_outcome(mut v, r) }
+    if all.is_empty() && files_of(s).is_empty() {
+        if person_mail && w.told == "mail" && s.told.sorry.is_empty() { return }
+        if !s.told.sorry.is_empty() { part.empty(mut v, web.Words { key: s.told.sorry.clone() }) } else if s.told.now.is_none() { part.empty(mut v, t"Fetching ...") } else { part.empty(mut v, t"Nothing has been written here yet.") }
+        return
+    }
     if w.told == "files" { cards(mut v, files_of(s)); return }
     // What is to be done stands above, and is told of here only to whoever asks.
     let shown = [line.clone() for line in all if if w.told.is_empty() { line.part != "tasks" } else { line.part == w.told }]
