@@ -144,13 +144,16 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         let at_ = if web.moment(s.when) is .Some(it) && it.ms > d.now + s.ahead { s.when.clone() } else { "" }
         s.asked = Looks { draft: "$id", at: at_, from: if s.from == s.unknown { "" } else { s.from.clone() } }
         d.asks(mut s.look, "mailing.look", s.asked)
-        if s.look.now is .Some(look) {
-            // It is there again, or the refusal was about something else.
-            if look.senders.any({ one => one.address == s.unknown }) { s.unknown = "" }
-        } else if !s.look.sorry.is_empty() && !s.asked.from.is_empty() {
+        let plain = web.step("mailing.look", Looks { draft: "$id", at: s.asked.at.clone() })
+        if s.look.now.is_none() && !s.look.sorry.is_empty() && !s.asked.from.is_empty() {
             s.unknown = s.from.clone()
             s.asked.from = ""
+            // What was heard without a sender before this says nothing of who there is now.
+            let _ = d.known.modify(plain, { mut k => k.old = true })
             d.asks(mut s.look, "mailing.look", s.asked)
+        } else if !s.unknown.is_empty() && s.look.now is .Some(look) && look.senders.any({ one => one.address == s.unknown }) && d.known.get_view(plain) is .Some(k) && !k.old && !k.flies {
+            // It is there still, so the refusal was about something else, such as a line that was lost.
+            s.unknown = ""
         }
         if s.look.now is .Some(look) {
             if !(s.last is .Some(it) && it.seen == look.seen) { s.last = .Some(look.clone()) }
