@@ -4,7 +4,7 @@
 import { at, colleague, ends_by, engine, starts, type How, type Page } from './stage.ts'
 
 const bad: string[] = [], said: string[] = []
-let good = 0
+let good = 0, told_of = 0
 ends_by(Number(process.env.KEPT_ENDS ?? 900), () => [...said, ...bad].join('\n'))
 const browser = await starts(), only = process.argv.slice(2)
 const LETTERS = 'The cabinet in the cellar is full so we add one on the second floor before the end of March and Kim calls them about the key'
@@ -56,12 +56,15 @@ const PLACES: Place[] = [
 const stands = (page: Page) => page.evaluate(() => { const now = document.activeElement as HTMLInputElement; return now.isContentEditable ? [...now.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n') : now.value ?? '' })
 /** Each page has a note and a customer of its own, since what several write in one is put together. */
 let nth = 0
+/** What the page has told by itself of a fall. */
+const reports = new WeakMap<Page, string[]>()
 const exchanges = new WeakMap<Page, () => void>()
 const opened = async (place: Place, how: How = {}) => {
   const mine = await colleague(browser, { width: 1440, ...how }), page = await mine.newPage()
   page.setDefaultTimeout(60_000)
   // Whoever is asked whether to leave a page on which something is on its way says yes.
   page.on('dialog', (one) => void one.accept().catch(() => {}))
+  page.on('request', (one) => { const body = one.url().endsWith('/do') ? one.postData() : undefined; if (body?.includes('"do":"wrong.tell"')) reports.set(page, [...(reports.get(page) ?? []), body]) })
   await breaks(page)
   // Whoever writes the screens hears of a new program, which then takes the place of this one.
   let exchange = () => {}
@@ -94,6 +97,10 @@ const judge = async (page: Page, what: string, typed: string, now: string) => {
   while ((it.many || it.wrong) && Date.now() - began < 20_000) { await page.waitForTimeout(250); now = await stands(page); it = lost(typed, now) }
   const late = Date.now() - began
   said.push(`${what}: ${it.many} of ${typed.length} lost${late > 200 ? `, ${(late / 1000).toFixed(1)} s late` : ''}${it.many ? `, "${it.gone}"` : ''}${it.wrong ? `, and it says ${JSON.stringify(now)}` : ''}`)
+  // What somebody writes is theirs, and never goes along when a fall is told of.
+  const told = (reports.get(page) ?? []).filter((one) => (typed + ' ' + now).split(/\s+/).some((word) => word.length > 4 && one.includes(word)))
+  if (told.length) { bad.push(`${what}: a report has words of theirs`); said.push(`  the report: ${told[0]!.slice(0, 400)}`) }
+  told_of += reports.get(page)?.length ?? 0
   if (!it.many && !it.wrong) { good++; return }
   bad.push(what)
   // What the browser has of it, for whoever looks into it.
@@ -269,5 +276,5 @@ if (engine === 'chromium') for (const falls of [true, false]) each(falls ? 'comp
 const next = async () => { for (let one = all.shift(); one; one = all.shift()) await one() }
 await Promise.all(Array.from({ length: Number(process.env.KEPT_BESIDE ?? 4) }, next))
 await browser.close()
-console.log(`${engine}: ${good} held, ${bad.length} did not\n${said.join('\n')}${bad.length ? `\n\ndid not hold:\n${bad.join('\n')}` : ''}`)
+console.log(`${engine}: ${good} held, ${bad.length} did not, ${told_of} reports of a fall\n${said.join('\n')}${bad.length ? `\n\ndid not hold:\n${bad.join('\n')}` : ''}`)
 process.exit(bad.length ? 1 : 0)

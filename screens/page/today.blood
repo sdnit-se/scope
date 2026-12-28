@@ -22,6 +22,7 @@ pub struct Today {
 
 @derive(std.Json)
 pub enum TodaySaid {
+    Thanks(str),
     Open { what: str },
     One { said: OpenSaid },
     Review { pile: str },
@@ -123,6 +124,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     d.after(pending.call, web.to("today", at), TodaySaid.Open(next.what.clone()))
                 }
             },
+            .Thanks(what) => mark_inbox(mut d, scope.inbox.Mark { what: what.clone(), read: .Some(true) }, .None, true),
             .ReadDay => s.day.reads(mut d),
             .Refresh => d.touched(["*"]),
             .Review(pile) => at.pile = pile.clone(),
@@ -130,7 +132,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                 if key != at.open { s.team.review = web.Review.none(); at = at.closed() }
                 at.open = key.clone()
                 d.focus("today heading")
-                if s.inbox.now is .Some(box) && box.items.find({ i => i.what == key && !i.read }) is .Some(row) {
+                if s.inbox.now is .Some(box) && box.items.find({ i => i.what == key && !i.read && i.kind != "wrong" }) is .Some(row) {
                     mark_inbox(mut d, scope.inbox.Mark { what: key.clone(), read: .Some(true) }, row.along, true)
                 }
                 if s.team.is_unread(at, key) { mark_inbox(mut d, scope.inbox.Mark { what: shared_key(key), read: .Some(true) }, .None, true) }
@@ -440,7 +442,7 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64, 
             items.push(part.Item { words: words.clone(), act: web.go(web.to("today", TodayAt { tray: tray.clone() })), marks: .One, on: at.tray == tray })
         }
         items.push(part.Item { words: t"All", act: web.go(web.to("today", all)), marks: .One, on: at.only.is_empty(), apart: true })
-        for kind in ["task", "thread", "reply", "submission", "contact", "deal", "application", "click", "connection", "job"] {
+        for kind in ["task", "thread", "reply", "submission", "contact", "deal", "application", "click", "connection", "job", "wrong"] {
             if at.only != kind && !box.items.any({ i => i.kind == kind }) { continue }
             let (words, sign) = part.today_kind(kind)
             items.push(part.Item { words, sign, act: web.go(web.to("today", TodayAt { only: kind.clone(), ..all.clone() })), marks: .One, on: at.only == kind })
@@ -524,7 +526,7 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
             if i.kind == "reply" && i.written is .Some(subject) && !subject.is_empty() && subject != title {
                 v.texts("span", part.STRONG, subject.clone())
             }
-            if i.kind == "reply" && i.text is .Some(text) { v.texts("p", part.PROSE, text.clone()) }
+            if i.kind is "reply" | "wrong" && i.text is .Some(text) { v.texts("p", part.PROSE, text.clone()) }
             if state_first && !about.is_empty() { v.texts("span", ABOUT_TEXT, about) }
             if i.kind is "connection" | "click" && !i.state.is_empty() {
                 v.texts("span", part.PROSE, v.tongue.word(i.state))
@@ -601,6 +603,7 @@ priv fn today_actions(mut v: web.View, s: Today, at: TodayAt, i: scope.inbox.Ite
             if i.kind == "submission" { s.submissions.actions(mut v, r, i.id, next) }
         }
         if i.kind == "contact" { contact_choices(mut v, i) }
+        else if i.kind == "wrong" { part.button(mut v, t"Got it", web.say(TodaySaid.Thanks(i.what.clone())).and(next.clone()), sign: .Done) }
         else if at.tray != "forms" { marks(mut v, i, next) }
     }
 }
