@@ -4,7 +4,7 @@ namespace page
 @derive(std.Json)
 pub struct Import {
     kind: str = "", name: str = "", reading: str = "", error: str = "",
-    sheets: Vec<part.Sheet> = [], which: u64 = 0, head: u64 = 0, first: u64 = 0,
+    sheets: Vec<part.Sheet> = [], which: u64 = 0, head: u64 = 0, first: u64 = 0, can_pick_head: bool = false,
     saving: Saving = Saving {}, errors: bool = false,
     dirty: bool = false, checking: bool = false, restore: bool = false, plan: Vec<Planned> = [],
     replacement: Option<web.Pair> = .None,
@@ -172,6 +172,16 @@ fn Import.match_columns(mut s: Import, row: u64) {
         let columns = s.currencies()
         if columns.len() == 1 { s.goes[columns[0]] = missing[0].clone() }
     }
+    // A title above the columns or another row of headings can make the first row a poor guess.
+    let end = std.num.min(12, rows.len() - 1)
+    s.can_pick_head = end > 1 && (row != 0 || s.goes.contains(""))
+    for i in 1..end {
+        if s.can_pick_head { break }
+        for cell in rows[i].cells {
+            let word = heading(cell)
+            if !word.is_empty() && s.where_to.any({ p => p.matches(word) }) { s.can_pick_head = true; break }
+        }
+    }
 }
 fn Import.receives(mut s: Import, mut d: web.Data) {
     if s.reading.is_empty() || d.now_here.read.is_none() { return }
@@ -251,21 +261,27 @@ fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
     }
 }
 const IMPORT: web.Look = web.look("import", [.Grow, .Stack(.S5), .Pad(.S5, .Line), .Narrow([.Pad(.S4, .S4)])])
+const DROP_SHEET: web.Look = web.look("drop-sheet", [
+    .Grow, .Stack(.S5), .Across(.Middle), .Centered, .Round(.Large), .Edge(.All, .Edge),
+    .Dropped([.Back(.Chosen), .Edge(.All, .ActInk), .Ink(.ActInk)]), .Narrow([.Edge(.All, .None)]),
+])
 const SHEET_BAR: web.Look = web.look("sheet-bar", [.Row(.S4), .Wrap, .Keep])
 const SHEET_NAME: web.Look = web.look("sheet-name", [.Weight(.Strong), .Type(.Read), .OneLine])
 const SHEET_ROWS: web.Look = web.look("sheet-rows", [.Grow, .Scrolls])
 const SHEET_TABLE: web.Look = web.look("sheet-table", [.Wide(.Whole), .AtStart])
 const SHEET_CELL: web.Look = web.look("sheet-cell", [.Edge(.Bottom, .Line), .Pad(.S2, .S3), .AtStart, .Is("out", [.Faded])])
+const SHEET_HEADING: web.Look = web.look("sheet-heading", [.Row(.None), .Is("amount", [.Along(.End)])])
+const SHEET_FROM: web.Look = web.look("sheet-from", [.Ink(.Soft), .Type(.Small), .Pad(.None, .S4), .Is("amount", [.AtEnd])])
 const SHEET_TOP: web.Look = web.look("sheet-top", [.Back(.Sheet), .Weight(.Firm)])
-const SHEET_VALUE: web.Look = web.look("sheet-value", [.Row(.S3), .Wide(.Whole), .AtLeast(.Column), .High(.Field), .Round(.Small), .Pad(.None, .S3), .AtStart, .Hand, .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)]), .Is("bad", [.Ink(.Late), .Edge(.All, .Late)])])
+const SHEET_VALUE: web.Look = web.look("sheet-value", [.Row(.S3), .Wide(.Whole), .AtLeast(.Column), .High(.Field), .Round(.Small), .Pad(.None, .S4), .AtStart, .Is("amount", [.AtEnd, .Along(.End)]), .Hand, .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)]), .Is("bad", [.Ink(.Late), .Edge(.All, .Late)])])
 const SHEET_ROW: web.Look = web.look("sheet-row", [.Row(.S2), .High(.Field), .Keep, .OneLine])
 const SHEET_GROUP: web.Look = web.look("sheet-group", [.Back(.Well), .Weight(.Strong), .AtStart, .Pad(.S3, .S4), .Type(.Small)])
 const SHEET_WRONG: web.Look = web.look("sheet-wrong", [.Ink(.Late), .Type(.Small), .Lines, .Pad(.S2, .S3), .AtMost(.Menu)])
 const SHEET_END: web.Look = web.look("sheet-end", [.Row(.S4), .Wrap, .Keep, .Edge(.Top, .Line), .PadSide(.Top, .S4)])
 fn sheet_drop() -> web.Set { .Files(importing(.File { picked: web.TYPED })) }
 fn sheet_pick(what: ImportSaid) -> web.Act { web.shuts().and(importing(what)) }
-fn pick_heading(mut v: web.View, key: str, words: web.Words, choices: Vec<part.Item>, quiet: bool = false) {
-    part.actions(mut v, key, [part.Item { words: words.clone(), sign: .Down, act: web.nothing(), body: .Lines, lines: choices.clone() }], false, false, quiet)
+fn pick_heading(mut v: web.View, key: str, words: web.Words, choices: Vec<part.Item>, quiet: bool = false, sign_last: bool = false) {
+    part.actions(mut v, key, [part.Item { words: words.clone(), sign: .Down, sign_last, act: web.nothing(), body: .Lines, lines: choices.clone() }], false, false, quiet)
 }
 fn Destination.label(p: Destination, by: web.Tongue) -> str {
     let words = p.words.split(" / ")
@@ -285,9 +301,12 @@ fn Import.heading_at(s: Import, mut v: web.View, row: part.SheetRow, col: u64) {
         items.push(part.Item { words: t"$label", on: p.key == selected, act: sheet_pick(.MapTo { at: col, key: p.key.clone() }) })
     }
     items.push(part.Item { words: t"Leave out", on: selected.is_empty(), apart: true, act: sheet_pick(.MapTo { at: col, key: "" }) })
-    if !s.saving.whole.is_empty() { v.el("div", web.PLAIN, []) { v => v.text(name) } }
-    else { pick_heading(mut v, key, t"$name", items, !selected.is_empty()) }
-    if !word.is_empty() && heading(word) != heading(name) { v.el("span", part.QUIET, []) { v => v.say(t"From $word") } }
+    let amount = selected.ends_with(".amount")
+    v.el("div", SHEET_HEADING, [.IsIf("amount", amount)]) { v =>
+        if !s.saving.whole.is_empty() { v.el("div", SHEET_FROM, []) { v => v.text(name) } }
+        else { pick_heading(mut v, key, t"$name", items, !selected.is_empty(), !amount) }
+    }
+    if !word.is_empty() && heading(word) != heading(name) { v.el("div", SHEET_FROM, [.IsIf("amount", amount)]) { v => v.say(t"From $word") } }
 }
 fn Import.cell(s: Import, mut v: web.View, k: scope.Kind, row: part.SheetRow, line: Planned, col: u64, name: str) {
     let field = s.goes[col]
@@ -312,11 +331,11 @@ fn Import.cell(s: Import, mut v: web.View, k: scope.Kind, row: part.SheetRow, li
     if v.open == edit {
         let draft = v.own(edit, text.clone())
         let apply = importing(.Cell { row: line.row, at: col, text: draft.now.clone() }).and(web.shuts())
-        v.leaf("input", SHEET_VALUE, [.IsIf("bad", bad), .Label(label), .Value(draft.now.clone()), .Type(draft.set(web.TYPED)), .First, .Leave(apply.clone()), .Keys("Enter", apply), .Keys("Escape", web.shuts()), .Attr("autocomplete", "off")])
+        v.leaf("input", SHEET_VALUE, [.IsIf("amount", field.ends_with(".amount")), .IsIf("bad", bad), .Label(label), .Value(draft.now.clone()), .Type(draft.set(web.TYPED)), .First, .Leave(apply.clone()), .Keys("Enter", apply), .Keys("Escape", web.shuts()), .Attr("autocomplete", "off")])
         return
     }
     let value: Option<std.json.Value> = if show is .Some(f) && f.sets && line.change is .Some(c) && !(f.holds is .Link) { (try std.json.decode<std.json.Value>(web.Record { id: "", raw: c.field("set") }.field(f.name))).ok() } else { .None }
-    v.el(if s.saving.whole.is_empty() { "button" } else { "div" }, SHEET_VALUE, [.Label(label), .IsIf("bad", bad), if s.saving.whole.is_empty() { .Press(web.opens(edit)) } else { .None }]) { v =>
+    v.el(if s.saving.whole.is_empty() { "button" } else { "div" }, SHEET_VALUE, [.Label(label), .IsIf("amount", field.ends_with(".amount")), .IsIf("bad", bad), if s.saving.whole.is_empty() { .Press(web.opens(edit)) } else { .None }]) { v =>
         if field != "id" && show is .Some(f) && !text.trim().is_empty() && !bad && !(f.holds is .Link) {
             let typed: Option<std.json.Value> = if value.is_some() { value.clone() } else { sheet_value(f, text.trim(), "null", "") }
             if typed is .Some(one) {
@@ -336,15 +355,25 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
             v.el("h1", SHEET_NAME, []) { v => v.say(t"Import into $title") }
             if !s.name.is_empty() { v.el("span", part.QUIET, []) { v => v.text(s.name) } }
             v.leaf("div", part.GAP, [])
-            if s.sheets.is_empty() { part.button(mut v, t"Download template", importing(.Template), kind: .Bare, sign: .Down) }
-            if !s.saving.busy() { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, if s.sheets.is_empty() { t"Choose a file" } else { t"Replace file" }, web.nothing(), kind: if s.sheets.is_empty() { .Main } else { .Bare }, sign: .Files) } }
+            if s.sheets.is_empty() && !v.narrow { part.button(mut v, t"Download template", importing(.Template), kind: .Bare, sign: .Down) }
+            if !s.sheets.is_empty() && !s.saving.busy() { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Replace file", web.nothing(), kind: .Bare, sign: .Files) } }
         }
         if !s.error.is_empty() {
             part.sorry(mut v, v.tongue.word(s.error))
             if ready && s.dirty { part.button(mut v, t"Try again", importing(.Retry)) }
         }
         if !s.reading.is_empty() { part.waits(mut v); return }
-        if s.which >= s.sheets.len() { part.empty(mut v, t"Drop an Excel (.xlsx) or CSV file here or on the list. Up to 10,000 rows."); return }
+        if s.which >= s.sheets.len() {
+            v.el("div", DROP_SHEET, [sheet_drop()]) { v =>
+                if !v.narrow {
+                    part.sign(mut v, .Files, place: true, same: true)
+                    v.el("strong", part.STRONG, []) { v => v.say(t"Drop an Excel or CSV file here") }
+                    v.el("span", part.QUIET, []) { v => v.say(t"Up to 10,000 rows") }
+                }
+                v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Choose a file", web.nothing(), kind: .Main) }
+            }
+            return
+        }
         let sheet = s.sheets[s.which]
         let rows = sheet.rows
         let n = rows.len() - s.head - 1
@@ -356,14 +385,16 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
                 for i in 0..s.sheets.len() { let tab = s.sheets[i].name; sheets.push(part.Item { words: t"$tab", act: sheet_pick(.Sheet { which: "$i" }), on: i == s.which }) }
                 pick_heading(mut v, "sheet", t"$name", sheets)
             }
-            let choices: Vec<part.Item> = []
-            for i in 0..std.num.min(12, rows.len()) {
-                let row = rows[i].nr
-                let sample = std.text.join(rows[i].cells, " · ")
-                choices.push(part.Item { words: t"Row $row · $sample", on: i == s.head, act: sheet_pick(.Head { row: "$i" }) })
+            if s.can_pick_head {
+                let choices: Vec<part.Item> = []
+                for i in 0..std.num.min(12, rows.len() - 1) {
+                    let row = rows[i].nr
+                    let sample = std.text.join(rows[i].cells, " · ")
+                    choices.push(part.Item { words: t"Row $row · $sample", on: i == s.head, act: sheet_pick(.Head { row: "$i" }) })
+                }
+                let nr = headings.nr
+                pick_heading(mut v, "head", t"Headings: row $nr", choices)
             }
-            let nr = headings.nr
-            pick_heading(mut v, "head", t"Headings: row $nr", choices)
             v.el("span", part.QUIET, []) { v => v.say(t"Empty cells leave existing values unchanged.") }
             if s.plan.any({ line => line.trashed }) { part.button(mut v, t"Restore from trash", importing(.Restore), on: s.restore) }
         } }
