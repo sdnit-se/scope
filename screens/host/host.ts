@@ -606,9 +606,13 @@ const files: Record<string, string> = JSON.parse(document.documentElement.datase
 const file = (name: string) => files[name] ?? name
 /** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
-const size = () => `${wide()} ${Math.floor(innerHeight / 50)}`
+/** How much of it one sees. The keyboard of an iPhone lies over the page and leaves it as high as it was, where others make it lower. Who has drawn the page larger sees less of it too, and is left alone. */
+const high = () => (zoomed() ? innerHeight : Math.round(visualViewport?.height ?? innerHeight))
+const size = () => `${wide()} ${Math.floor(high() / 50)}`
 let was_size = size()
-addEventListener('resize', () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: innerHeight }) } })
+const sized = () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high() }) } }
+addEventListener('resize', sized)
+visualViewport?.addEventListener('resize', () => { sized(); if (high() < innerHeight) scrollTo(0, 0) })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
