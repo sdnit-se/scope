@@ -53,8 +53,8 @@ pub struct Pending { pub turn: u64, pub call: str, pub kind: str, pub id: str, p
 /// A file on its way to a record: first the server hears of it, then the browser sends what is in it, and then it is put there.
 @derive(std.Json)
 pub struct Sending { pub id: scope.Id, pub key: str, pub name: str, pub size: u64, pub on: scope.Id, pub picture: bool = false, pub draft: bool = false, pub call: str = "", pub pours: bool = false, pub out: bool = false,
-    /// It stands in a text, which shows it, so nobody is told of it.
-    pub quiet: bool = false,
+    /// It stands in a text, which shows it, so nobody is told of it. The part with this slot hears when it does not come.
+    pub quiet: bool = false, pub slot: u64 = 0,
 }
 
 /// The line on which the server says what was touched.
@@ -163,6 +163,8 @@ pub struct Data {
     @std.Json(omit_empty) pub other_ways: Vec<Pair> = [],
     @std.Json(omit_empty) pub ends: Vec<End> = [],
     @std.Json(omit_empty) pub fates: Vec<End> = [],
+    /// Files that a text shows and that did not come, each with the slot of the text.
+    pub lost: Vec<Lost> = [],
     @std.Json(omit_empty) pub pictures: Vec<Picturing> = [],
     /// What pages keep in this browser until the server has it, by name, and what of it has just become something else.
     @std.Json(omit_empty) pub unsaved: Vec<Pair> = [], @std.Json(omit_empty) pub keeps: Vec<Pair> = [],
@@ -565,6 +567,8 @@ pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = 
 /// What a hand has picked: the browser knows it by its `key`.
 @derive(std.Json)
 pub struct Picked { pub key: str, pub name: str, pub size: u64, pub type: str = "" }
+@derive(std.Json)
+pub struct Lost { pub slot: u64, pub id: str }
 /// A file that has come to stand in a text.
 @derive(std.Json)
 pub struct Enclosed { id: str, name: str, size: u64, picture: bool }
@@ -583,12 +587,13 @@ pub fn Data.discard_files(mut d: Data, ids: Vec<scope.Id>) {
 
 /// What the browser says of one when all of it is sent, or why it was not.
 /// Files that come to stand in a text: on this record, or as a `draft` that nobody else sees in one that is still being written about it, until `puts_on` puts them on that.
-pub fn Data.encloses(mut d: Data, picked: str, on: scope.Id, draft: bool) -> Vec<Enclosed> {
+pub fn Data.encloses(mut d: Data, picked: str, on: scope.Id, draft: bool, slot: u64) -> Vec<Enclosed> {
     let (out, before): (Vec<Enclosed>, u64) = ([], d.files.len())
     d.sends_files(picked, on, false, draft)
     let all = (try std.json.decode<Vec<Picked>>(picked)).ok() ?? []
     for i in before..d.files.len() {
         d.files[i].quiet = true
+        d.files[i].slot = slot
         let one = all[i - before].clone()
         out.push(Enclosed { id: "${d.files[i].id}", name: one.name, size: if draft { std.num.max(1, one.size) } else { 0 }, picture: one.type is "image/png" | "image/jpeg" | "image/gif" | "image/webp" })
     }
@@ -607,6 +612,7 @@ pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     let .Some(at) = d.files.find_index({ one => "${one.id}" == id }) else { return }
     let one = d.files[at].clone()
     if status != 200 {
+        if one.slot != 0 { d.lost.push(Lost { slot: one.slot, id: "${one.id}" }) }
         let _ = d.files.try_remove(at)
         d.tell((std.json.decode<Refused>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence, true)
         return
@@ -622,6 +628,7 @@ priv fn Data.files_go(mut d: Data, call: str, refused: bool) {
     let one = d.files[at].clone()
     if !refused && !one.out { d.files[at].pours = true; return }
     let _ = d.files.try_remove(at)
+    if refused && one.slot != 0 { d.lost.push(Lost { slot: one.slot, id: "${one.id}" }) }
     if refused || one.quiet || one.draft { return }
     // The way back from a file is the trash. It is the last thing that was done, and nothing before it is taken back instead.
     let back = if one.picture { "" } else { "$FILE${one.id}" }

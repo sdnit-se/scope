@@ -180,6 +180,23 @@ test "a picture and a file in a note stand where one writes, are sent at once, a
     assert done.len() == 2 && done.all({ one => one.contains("\"draft\":false") })
 }
 
+test "a file that the server does not take is said once, and has no place in the note" {
+    let p = much()
+    p.writes("Write a note", "Look")
+    p.puts_files("Write a note", "[{\"key\":\"b\",\"name\":\"Plan.pdf\",\"size\":7,\"type\":\"application/pdf\"}]")
+    p.settles()
+    assert p.shows("Plan.pdf")
+    p.refuses("Plan.pdf does not hold what its name says.")
+    p.poured()
+    p.settles()
+    assert p.shows("Plan.pdf does not hold what its name says.") && !p.app.drawn.attrs.any({ one => one.value.contains("/file/") })
+    p.writes("Write a note", "!")
+    p.press("Save")
+    p.settles()
+    let note = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })[0].clone()
+    assert !note.contains("Plan.pdf") && note.contains("Look")
+}
+
 test "one that is still on its way when the note is saved is put on it when it has come" {
     let p = much()
     p.writes("Write a note", "Look")

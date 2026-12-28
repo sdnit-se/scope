@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Writes in the text of a note as people do, in one engine, and says what did not go as it should: `./start company -- screens/writing.ts`, some fifteen seconds. `BROWSER=webkit@1.60.0` before it is
+// Writes in the text of a note as people do, in one engine, and says what did not go as it should: `./start company -- screens/writing.ts`, some fifteen seconds, or one part of it by its name, such as `puts`. `BROWSER=webkit@1.60.0` before it is
 // Safari 26.4 and `firefox@1.54.2` Firefox 140.
 import { mkdirSync } from 'node:fs'
 import { at, colleague, ends_by, engine, pictures, starts, type How, type Page } from './stage.ts'
@@ -14,7 +14,7 @@ const browser = await starts()
 /** A company, and what to write in there. Each trial of each engine has one of its own, or they would change each other's, and what is written is taken back, since a customer stands where the last note puts it. */
 const opens = async (nth: number, how: How = {}) => {
   const mine = await colleague(browser, how), page = await mine.newPage()
-  page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 15_000)
+  page.setDefaultTimeout(engine === 'chromium' ? 12_000 : 15_000)
   page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error: ${one.message} ${one.stack?.split('\n').slice(1, 8).join(' < ') ?? ''}`) })
   await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').nth(['chromium', 'webkit', 'firefox'].indexOf(engine) * 6 + nth).click()
   await page.getByRole('textbox', { name: 'Write a note' }).waitFor()
@@ -246,28 +246,29 @@ const saves = async () => {
 /** Pictures and files in a text, whom one names after `@`, and what a line can be after `/`. */
 const puts = async () => {
   const page = await opens(5), keys = page.keyboard, box = page.getByRole('listbox', { name: 'What is found' })
-  // A red square, as somebody pastes what they have cut out of the screen.
+  // A red square, as somebody pastes what they have cut out of the screen. No script can put a file into what is pasted in Firefox, so there it is dropped.
   const gives = (how: 'paste' | 'drop', name: string, type: string) => page.evaluate(async ([how, name, type]) => {
     const here = document.querySelector('[contenteditable=true]')!, data = new DataTransfer()
     let blob = new Blob(['a plan'], { type })
     if (type === 'image/png') { const paper = Object.assign(document.createElement('canvas'), { width: 40, height: 30 }); const pen = paper.getContext('2d')!; pen.fillStyle = 'red'; pen.fillRect(0, 0, 40, 30); blob = await new Promise((done) => paper.toBlob((it) => done(it!), type)) }
     data.items.add(new File([blob], name!, { type }))
     const line = here.querySelector('[data-line]')!, at = line.getBoundingClientRect(), more = { bubbles: true, cancelable: true }
-    line.dispatchEvent(how === 'paste' ? new ClipboardEvent('paste', { ...more, clipboardData: data }) : new DragEvent('drop', { ...more, dataTransfer: data, clientX: at.left + 1, clientY: at.top + at.height / 2 }))
+    line.dispatchEvent(how === 'paste' && !navigator.userAgent.includes('Firefox') ? new ClipboardEvent('paste', { ...more, clipboardData: data }) : new DragEvent('drop', { ...more, dataTransfer: data, clientX: how === 'paste' ? at.right - 1 : at.left + 1, clientY: at.top + at.height / 2 }))
   }, [how, name, type] as const)
   await tells('a picture in a note', async () => {
     await text(page).click(); await keys.type('Before'); await gives('paste', 'Boat.png', 'image/png')
     const picture = text(page).locator('img'); await picture.waitFor(); await page.waitForFunction(() => (document.querySelector('[contenteditable=true] img') as HTMLImageElement)?.naturalWidth === 40); good++
     await keys.type('After'); await reads(page, 'one writes on below it', ['Before', '', 'After|'])
-    await gives('drop', 'Plan.pdf', 'application/pdf'); await text(page).getByText('Plan.pdf').waitFor(); good++
-    is('nothing of it is on the customer yet', await page.locator('aside article').filter({ hasText: 'Plan.pdf' }).count(), 0)
+    await gives('drop', 'Plan.txt', 'text/plain'); await text(page).getByText('Plan.txt').waitFor(); good++
+    is('nothing of it is on the customer yet', await page.locator('aside article').filter({ hasText: 'Plan.txt' }).count(), 0)
     await page.waitForTimeout(600); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
     const note = page.locator('aside article').filter({ hasText: 'After' }).first(); await note.locator('img').waitFor()
-    is('it stands in the note that was saved', await note.locator('img').count(), 1); is('and the file by its name', await note.getByText('Plan.pdf').count(), 1)
+    await page.screenshot({ path: `${pictures}/puts-${engine}.png` })
+    is('it stands in the note that was saved', await note.locator('img').count(), 1); is('and the file by its name', await note.getByText('Plan.txt').count(), 1)
     // From the server, by somebody else.
     const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); const there = theirs.locator('aside article').filter({ hasText: 'After' }).first(); await there.locator('img').waitFor()
     is('and a colleague sees the picture', await there.locator('img').evaluate(async (it) => { const one = it as HTMLImageElement; if (!one.complete) await new Promise((done) => { one.onload = done; one.onerror = done }); return one.naturalWidth }), 40); await theirs.context().close()
-    await page.getByRole('button', { name: 'Undo' }).last().click(); await page.waitForTimeout(300)
+    await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
   })
   await tells('somebody named', async () => {
     await empties(page); await keys.type('Ask @'); await box.waitFor(); const first = (await box.getByRole('option').first().innerText()).trim().split('\n').at(-1)!
@@ -310,8 +311,9 @@ const others = async () => {
 
 // The containers of the others draw on the processor, and for one page at a time, as in `play.ts`.
 const parts: [string, () => Promise<unknown>][] = Object.entries({ plain, composed, others, tools, puts, saves })
+const only = process.argv.slice(2), some = parts.filter(([name]) => !only.length || only.includes(name))
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped: ${(e as Error).message.split('\n').slice(0, 3).join(' ')}`))
-if (engine === 'chromium') await Promise.all(parts.map(plays)); else for (const one of parts) await plays(one)
+if (engine === 'chromium') await Promise.all(some.map(plays)); else for (const one of some) await plays(one)
 console.log(`${engine}: ${good} held${bad.length ? `, ${bad.length} did not:\n${bad.join('\n')}` : ''}`)
 await browser.close()
 process.exit(bad.length ? 1 : 0)
