@@ -215,6 +215,10 @@ fn on(s: List, at: ListAt, lay: Lay, r: web.Record, letters: Vec<str>) -> part.O
     part.On { letters: letters.clone(), r: r.clone(), opens: to_another(lay, at, r.id, ""), writes: if at.open == r.id { to_another(lay, at, r.id, at.full) } else { "" }, leaves: if at.open == r.id { closed(lay, at) } else { "" }, picks: web.say(ListSaid.Pick { id: r.id.clone() }), picked: s.picked.contains(r.id), makes: s.makes.clone(), trashed: !at.trashed.is_empty() }
 }
 
+/// How wide the list is.
+fn across_of(mut v: web.View, at: ListAt, lay: Lay) -> i64 { part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 }) }
+/// What the rows go by, and which way.
+fn goes_by(s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> str { if s.goes_instead(at, tab, lay, k) { tab.instead.clone() } else if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() } }
 /// All of it: the lists beside each other, what it is filtered by, the rows, and what is open. `cell` draws the columns that the page has added.
 pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: (mut web.View, web.Record, str) -> ()) {
     let at = asked.clone()
@@ -232,13 +236,28 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let by = if at.columns.is_empty() && !(named_in(k.fields, grouped_by(at, tab)) is .Some(f) && is_day(f)) { grouped_by(at, tab) } else { "" }
     let whole = visible_columns(v, s, at, tab, lay, k)
     let columns = columns_drawn([one.clone() for one in whole if one != by], lay, k, v.tongue)
+    // One that somebody has chosen never goes away, and neither does one that Display does not have, since nobody could bring it back.
+    let hidden = at.implied.split(",")
+    for one in mut columns {
+        one.faces = named_in(k.fields, one.key) is .Some(f) && is_face(k.name, f)
+        one.stays = lay.own || tab.saved || !at.columns.is_empty() && !hidden.contains(one.key) || named_in(k.fields, one.key).is_none()
+    }
     for one in mut columns { if s.needs.lookup(one.key) is .Some(its) {
         one.needs = its.most
+        one.fair = its.fair
         one.widest = its.widest
         one.whole = named_in(k.fields, one.key) is .Some(f) && f.holds is .Phone | .Money | .Date | .Time
     } }
     // What is copied, in the order that somebody has dragged the columns into. No heading comes along, so what the rows stand under is among them.
     let names = [one.key.clone() for one in part.arranged(columns_drawn(whole, lay, k, v.tongue), v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now)]
+    let sums = sums_of(at, tab, k.fields)
+    // One row says all of it already, unless somebody has asked for more. What the page fills in itself is in no row, so nothing is worked out from that.
+    if !s.sums.is_empty() && sums.any({ one => names.contains(one.0) }) && (s.order.len() > 1 || !at.sums.is_empty()) { for n in 0..columns.len() { for f in k.fields { if f.name == columns[n].key && !lay.fills.contains(f.name) {
+        if sums.find_index({ one => one.0 == f.name }) is .Some(i) { columns[n].sum = sum_said(v.tongue, f, sums[i].1, s.sums); columns[n].sort_of = figure_is(f, sums[i].1) }
+        columns[n].below = .Some(sums_offered(at, lay, sums, f))
+    } } } }
+    // Rather one less than several that are cut.
+    let away: Vec<str> = if v.narrow || as_list(at, tab) || as_board(at, tab, .Some(k.clone())).is_some() || as_calendar(at, tab, .Some(k.clone())).is_some() { [] } else { part.away(columns, v.part<part.Columns, part.Shift>("${lay.kind}-${tab.key}.columns", true, part.Columns {}).now, goes_by(s, at, tab, lay, k), !at.open.is_empty(), across_of(mut v, at, lay), v.tongue) }
     let fields = k.fields.clone()
     let letters = v.letters.clone()
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
@@ -254,13 +273,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     if at.open.is_empty() { keys.push(all.clone()); keys.push(copies.clone()) }
     part.beside(mut v, keys) { v =>
         v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }, all.clone(), copies.clone()]) { v =>
-            top(mut v, s, at, lay, k, tab, columns, mine, press)
-            let sums = sums_of(at, tab, k.fields)
-            // One row says all of it already, unless somebody has asked for more. What the page fills in itself is in no row, so nothing is worked out from that.
-            if !s.sums.is_empty() && sums.any({ one => names.contains(one.0) }) && (s.order.len() > 1 || !at.sums.is_empty()) { for n in 0..columns.len() { for f in k.fields { if f.name == columns[n].key && !lay.fills.contains(f.name) {
-                if sums.find_index({ one => one.0 == f.name }) is .Some(i) { columns[n].sum = sum_said(v.tongue, f, sums[i].1, s.sums); columns[n].sort_of = figure_is(f, sums[i].1) }
-                columns[n].below = .Some(sums_offered(at, lay, sums, f))
-            } } } }
+            top(mut v, s, at, lay, k, tab, columns, away, mine, press)
             if v.narrow { v.el("div", SEARCH_ROW, []) { v =>
                 part.field(mut v, t"Search", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words")
                 if !lay.own { view_buttons(mut v, looks_offered(at, tab, lay, k), false) }
@@ -279,7 +292,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             }
             let compact = as_list(at, tab)
             if compact && !columns.any({ one => one.leads || one.spot == .Name }) && named_in(k.fields, k.label) is .Some(f) { columns.push(column(f, true)) }
-            let sort = if s.goes_instead(at, tab, lay, k) { tab.instead.clone() } else if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }
+            let sort = goes_by(s, at, tab, lay, k)
             if v.narrow && k.name == "deal" && at.trashed.is_empty() {
                 let show = if ordered_by(at.sort) == "closes" { "closes" } else { "amount" }
                 if columns.any({ one => one.key == show }) {
@@ -289,12 +302,12 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                     }
                 }
             }
-            let across = part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 })
+            let across = across_of(mut v, at, lay)
             let list = part.Table {
                 compact,
                 name: "${lay.kind}-${tab.key}", marked: lay.kind is "company" | "person" | "member" | "assignment" | "application", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing, start, icon: part.sign_in(v, k.name),
                 chosen: s.place_of(at.open), sort, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
-                presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(across) }, across, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
+                presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(across) }, across, away: away.clone(), columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
             }
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table_with_mark(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
                 let place = which.place({ id => s.place_of(id) })
@@ -381,9 +394,11 @@ fn nothing_yet(lay: Lay) -> scope.Kind { scope.Kind { name: lay.kind.clone(), wo
 
 const FINISHED: web.Look = web.look("task-finished", [.Keep, .Row(.None), .Ink(.Good)])
 const TASK_COMPANY: web.Look = web.look("task-company", [.OneLine, .Weight(.Plain), .Ink(.Soft)])
+/// Whose a row is, and who wrote a note, says the face alone.
+fn is_face(kind: str, f: scope.Field) -> bool { f.name == "owner" || kind == "note" && f.name == "made_by" && f.links == .Some("member") }
 fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads: bool) {
     // Whose it is says the face alone, and on a phone so does everybody of ours.
-    if !leads { part.value(mut v, kind, f, r, place: .Cell, short: f.name == "owner" || (v.narrow || kind == "note" && f.name == "made_by") && f.links == .Some("member")); return }
+    if !leads { part.value(mut v, kind, f, r, place: .Cell, short: is_face(kind, f) || v.narrow && f.links == .Some("member")); return }
     let name = if kind == "file" { file_called(v.tongue, r.text("name"), r.text("type"), r.text("made_at")) } else { part.said(v.tongue, f, r.field(f.name)) }
     let begins = begun(r)
     if !begins.is_empty() { name = begins }

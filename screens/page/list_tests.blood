@@ -1212,3 +1212,57 @@ test "a heading that one sorts by has room for its sign, also where nobody knows
     p.goes("/customers?view=all&sort=owner")
     assert tracks_of(p).contains(" ${owner + 24}px")
 }
+
+/// Eight people as they are in a real list: long names and addresses, and many without a title or a company.
+fn eight_people(address: str) -> web.Trial {
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people")])
+    let fields: Vec<str> = [field("name", "Name", "text"), field("title", "Job title", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("email", "E-mail", "email"), field("phone", "Phone", "phone"), field("last_said", "Last in touch", "time", ",\"sets\":false")]
+    let rows = ["{\"id\":\"0a0b0c0d-0000-4000-800b-00000000000$i\",\"name\":\"${if i == 7 { "charlotta.lindstrom@stenvik-fjarrvarme.example.test" } else { "Charlotta Lindström-Ek $i" }}\",\"title\":${if i % 3 == 0 { "\"Head of network and telephony\"" } else { "null" }},\"company\":${if i % 2 == 0 { "{\"id\":\"$B\",\"name\":\"Stenvik Fjärrvärme AB\"}" } else { "null" }},\"email\":\"charlotta.lindstrom$i@stenvik-fjarrvarme.example.test\",\"phone\":\"+4670123456$i\",\"last_said\":\"2026-12-1${i}T10:00:00Z\"}" for i in 0..8]
+    web.trial(site, address, [("person", "[${std.text.join(rows, ",")}]")], kinds: "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]", says: [("total", "{\"groups\":[{\"count\":8}],\"rests\":[]}")])
+}
+
+test "half an address helps nobody, so it stays away until there is room, and Display brings it back" {
+    let p = eight_people("/people")
+    p.wide(950)
+    assert !p.shows("E-mail") && in_order(p, ["Name", "Job title", "Company", "Phone"]) && p.shows("Charlotta Lindström-Ek 0")
+    // It is there when there is room for it.
+    p.wide(1_920)
+    assert p.shows("E-mail")
+    p.wide(950)
+    p.press("Display")
+    p.press("E-mail")
+    p.settles()
+    assert p.address().contains("columns=") && p.address().contains("email") && p.shows("charlotta.lindstrom0@stenvik-fjarrvarme.example.test")
+}
+
+test "whoever presses another column loses none of those that wait for room" {
+    let p = eight_people("/people")
+    p.wide(950)
+    p.press("Display")
+    p.press("Company")
+    p.settles()
+    assert !p.shows("Stenvik Fjärrvärme AB") && p.address().contains("implied=")
+    p.wide(1_920)
+    assert p.shows("charlotta.lindstrom0@stenvik-fjarrvarme.example.test")
+}
+
+test "what a heading adds up is said also when its column is away" {
+    let p = a_list("/deal/$A?view=all&by=stage", "[]", "2026-12-25", "", 3, "Stenvik Energi och Fjärrvärme i Norrbotten AB")
+    for wide in [820u64, 950, 1_280, 1_440] { p.wide(wide); assert p.shows("219,000\u{a0}kr") }
+}
+
+test "a column that has no room beside a record is off in Display, and is not lost by a press on it" {
+    let p = eight_people("/people/0a0b0c0d-0000-4000-800b-000000000001")
+    p.wide(950)
+    p.press("Display")
+    p.press("Phone")
+    p.settles()
+    assert p.address().contains("columns=") && p.address().contains("phone")
+}
+
+test "one long value of three does not make a column wider for the other two" {
+    let p = a_list("/deal?view=all")
+    p.becomes("deal", "[${std.text.join(["{\"id\":\"0a0b0c0d-0000-4000-800d-00000000000$i\",\"name\":\"Network $i\",\"company\":{\"id\":\"$B\",\"name\":\"${if i == 2 { "Stenvik Energi och Fjärrvärme i Norrbotten AB" } else { "Stenvik AB" }}\"},\"stage\":\"meeting\",\"amount\":null,\"closes\":null}" for i in 0..3], ",")}]")
+    p.wide(760)
+    assert p.shows("Closes") && p.shows("Amount")
+}
