@@ -127,7 +127,11 @@ fn belonging(mut v: web.View, w: Way, side: Side, r: web.Record) {
         if (try std.json.decode<scope.Money>(r.field("amount"))).ok() is .Some(sum) { v.el("span", part.STRONG, []) { v => v.say(t"$sum") } }
         let (phone, email) = ((try std.json.decode<str>(r.field("phone"))).ok() ?? "", (try std.json.decode<str>(r.field("email"))).ok() ?? "")
         if !phone.is_empty() { v.el("button", part.WAY_THERE, [.Key("phone"), .Attr("type", "button"), .Press(part.rings(w.writes.replace(web.encoded(web.TYPED), "call.${r.id}"), phone)), .Label(t"Call $name"), .Attr("title", v.tongue.says(t"Call $name"))]) { v => part.sign(mut v, .Call) } }
-        if !email.is_empty() { v.el("a", part.WAY_THERE, [.Key("email"), .To("mailto:$email"), .Label(t"Write to $name"), .Attr("title", v.tongue.says(t"Write to $name"))]) { v => part.sign(mut v, .Mail) } }
+        if !email.is_empty() {
+            let here = side.kind == "person" && (w.kind is "company" | "deal") && !w.writes.is_empty() && part.may(v, "${w.kind} change") && part.sends_here(mut v)
+            let to = if here { w.writes.replace(web.encoded(web.TYPED), "mail.${r.id}") } else { "mailto:$email" }
+            v.el("a", part.WAY_THERE, [.Key("email"), .To(to), .Label(t"Write to $name"), .Attr("title", v.tongue.says(t"Write to $name"))]) { v => part.sign(mut v, .Mail) }
+        }
         // Who has come to the wrong place is taken off again. What only the program fills is not.
         if k.may.contains("change") && k.fields.any({ f => f.name == side.field && f.sets && !f.needed }) && (try scope.Id.parse(r.id)).ok() is .Some(id) {
             part.menu(mut v, "side ${side.name} ${r.id}", t"More for $name", [part.Item { words: t"Open", act: web.go(part.address_of(side.kind, r.id)), sign: .Beside }, part.Item { words: t"Remove from here", act: one(.Part { kind: side.kind.clone(), field: side.field.clone(), id }), sign: .Close, apart: true }])

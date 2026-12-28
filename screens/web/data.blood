@@ -39,6 +39,8 @@ pub struct Flight {
     pub own: bool = false, pub slot: u64 = 0,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
+    /// The page that it was pressed on, when it counts only for as long as somebody is there, and for a minute at most.
+    @std.Json(omit_empty) here: str = "", pressed: i64 = 0,
     /// It makes what the form of this name asks about, and leads there once it is made. See `Making`.
     @std.Json(omit_empty) pub form: str = "", @std.Json(omit_empty) pub leads: str = "",
 }
@@ -142,6 +144,7 @@ impl std.Json for Exchange {
 }
 @derive(std.Json)
 pub struct Data {
+    asks_to_stay: bool = false,
     /// Where this program stands on the company’s site, for links that leave and come back.
     @std.Json(omit_empty) pub mount: str = "",
     pub now_here: Exchange = Exchange {},
@@ -186,7 +189,7 @@ pub struct Data {
 }
 /// The steps that a page takes itself.
 @derive(std.Json)
-pub enum Said { Go(str), Focus(str), Pack { name: str, parts: Vec<Packs> },
+pub enum Said { Go(str), Focus(str), Copy(str), Pack { name: str, parts: Vec<Packs> },
     /// What the form of this name asked about is made.
     Comes { form: str, to: str },
 }
@@ -509,6 +512,37 @@ pub fn Data.sends_own(mut d: Data, steps: Vec<scope.Step>, wait: i64 = 0, before
     d.flights.push(Flight { id: id.clone(), steps: std.json.encode(steps), turn: d.turn, wait: d.now + wait, own: true })
     id
 }
+/// For how long a press counts that has not reached the server.
+const COUNTS: i64 = 60_000
+/// What sends to others, or decides when that is done. It belongs to the page where it was pressed: whoever leaves that before it has arrived, or waits for a minute, has let go of it, and hears
+/// what became of it. Nothing of it is ever begun later by itself. `own` is for a page that asks with `d.fate` while somebody is there. Ctrl Z takes back nothing in its place.
+pub fn Data.sends_here(mut d: Data, steps: Vec<scope.Step>, says: Words, own: bool = false) -> str {
+    let id = d.fresh()
+    d.past.push("")
+    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone() }, "$id", d.turn, "") })
+    "$id"
+}
+/// Where it was pressed is known when that page is drawn next.
+const HERE: str = "?"
+/// Lets go of what was pressed on another page than this one, or too long ago. The same call goes once more with a time that is over, so that the server says whether it was done, and never
+/// begins it any more.
+pub fn Data.is_at(mut d: Data, path: str) {
+    let lost: Vec<(str, bool)> = []
+    for f in mut d.flights {
+        if f.here == HERE { f.here = path.clone() }
+        if f.here.is_empty() || f.withdrawing { continue }
+        let (left, over) = (f.here != path, d.now >= f.pressed + COUNTS)
+        // It counts from the press and not from when it went: it may stand behind something else that does not arrive.
+        // Whoever goes on at once hears of it all the same, and the first answer is awaited.
+        if left { f.own = false }
+        if over || left && !(f.out && f.tries == 0) { lost.push((f.id.clone(), left)) }
+    }
+    for (id, left) in lost {
+        let told = d.flights.any({ f => f.id == id && f.began > 0 && !f.own })
+        d.withdraw(id)
+        if told { d.tell(if left { t"You left before Scope had answered. Nothing is done later by itself.".key } else { t"Scope has not answered for a minute. Nothing is done later by itself.".key }, true) }
+    }
+}
 pub fn Data.fate(d: Data, call: str) -> Fate {
     for f in d.flights { if f.id == call { return if f.tries >= 2 { .Late } else { .Goes } } }
     if d.pictures.any({ one => one.call == call }) { return .Goes }
@@ -667,6 +701,9 @@ pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp 
 pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
+/// Into the clipboard.
+pub fn Data.copies(mut d: Data, text: str) { d.steps.push(.Copy(text.clone())) }
+pub fn Data.tells(mut d: Data, says: Words) { d.tell(says.key, false, "", says.holds) }
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
 pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "", sheet: str = "") {
     d.versions += 1
@@ -758,6 +795,8 @@ pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
     Pour { id: str, key: str }, StopPour { id: str, key: str },
+    /// Whether the browser asks whoever closes the page, since nobody knows yet what became of something that was pressed there.
+    Stays { on: bool },
     Read { key: str },
     Download { name: str, @std.Json(rename: "type") mime: str, body: str },
     /// Brings a picture, as `Data.brings` has it.
@@ -779,9 +818,20 @@ pub enum Errand {
     Anew,
 }
 
+/// The line often tells us of our own change just before its answer. The answer refreshes what is open, so give it
+/// one turn to come. A new question never waits for a write, nor does a write that is waiting to be tried again hold anything up.
+fn Data.after_write(d: Data) -> i64 {
+    for f in d.flights { if f.out && !f.looks() && !f.preview { return f.began + TURN } }
+    0
+}
+
+fn Known.ask_at(k: Known, after: i64) -> i64 { std.num.max(k.paid - 3 * TURN, if k.version > 0 { after } else { 0 }) }
+
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     out.append_move(std.mem.take(mut d.now_here.local_files))
+    let stays = d.flights.any({ f => !f.here.is_empty() })
+    if stays != d.asks_to_stay { d.asks_to_stay = stays; out.push(.Stays { on: stays }) }
     d.reviewed = .None
     if d.signed_out {
         if d.anew { d.anew = false; out.push(.Anew); return }
@@ -790,10 +840,11 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         return
     }
     if d.wonders { d.wonders = false; out.push(d.asks_who()) }
+    let after = d.after_write()
     let (turn, now, hidden, asks): (u64, i64, bool, Vec<str>) = (d.turn, d.now, d.hidden, [])
     d.known.for_each_mut({ ask, mut k =>
         for rest in k.rests { if rest == "clock" && now - k.came >= 60_000 || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms { k.old = true } }
-        if k.used == turn && k.old && !k.flies && !(hidden && k.version > 0) && k.paid - now <= 3 * TURN {
+        if k.used == turn && k.old && !k.flies && !(hidden && k.version > 0) && k.ask_at(after) <= now {
             k.flies = true
             k.old = false
             k.asked = turn
@@ -857,13 +908,15 @@ pub fn Data.gives_way(mut d: Data) { d.signed_out = true; d.ended = true; d.anew
 /// When there is something to do though nothing happens, in milliseconds since 1970.
 pub fn Data.due(d: Data) -> i64 {
     if d.signed_out { return d.again }
+    let after = d.after_write()
     let (at, turn): (i64, u64) = (std.i64.MAX, d.turn)
     for f in d.flights { if !f.out && f.wait > d.now { at = std.num.min(at, f.wait) } }
+    for f in d.flights { if !f.here.is_empty() && !f.withdrawing { at = std.num.min(at, f.pressed + COUNTS) } }
     for n in d.notices { at = std.num.min(at, n.until) }
     if !d.line.begun && d.line.next > 0 { at = std.num.min(at, d.line.next) }
     d.known.for_each({ _ask, k =>
-        if k.used == turn && k.old && !k.flies && !d.hidden { at = std.num.min(at, k.paid - 3 * TURN) }
-        if k.used == turn { for rest in k.rests { if rest == "clock" { at = std.num.min(at, k.came + 60_000) } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now { at = std.num.min(at, m.ms) } } }
+        if k.used == turn && k.old && !k.flies && !d.hidden { at = std.num.min(at, k.ask_at(after)) }
+        if k.used == turn && !k.old && !k.flies { for rest in k.rests { if rest == "clock" { at = std.num.min(at, k.came + 60_000) } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now { at = std.num.min(at, m.ms) } } }
     })
     std.num.max(at, d.now + 1)
 }
@@ -1029,7 +1082,7 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
         }
         // One that was written before this version said its sentence alone.
         let says = std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" }
-        if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds) }
+        if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds, f.here) }
     } else {
         for p in d.pending { if p.call == f.id && !p.make && !p.trash {
             let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
