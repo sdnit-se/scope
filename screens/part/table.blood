@@ -15,6 +15,10 @@ pub struct Column {
     pub whole: bool = false,
     /// It has faces alone, which take next to nothing and say whose it is. `stays` never goes away to make room for words: these, one that somebody has chosen, and one that nobody could bring back.
     pub faces: bool = false, pub stays: bool = false,
+    /// What one opens the list for. It goes before anything else but the name.
+    pub firm: bool = false,
+    /// How wide its signs are without their words, for what has those, and whether they stand there alone.
+    pub signs: u64 = 0, pub by_sign: bool = false,
     /// Nothing in it can be come to, so the arrows pass it by.
     pub still: bool = false,
     /// What all of it comes to, below it, what sort of figure that is where it is no sum, and what else could stand there.
@@ -56,7 +60,7 @@ pub fn arranged(columns: Vec<Column>, own: Columns, scale: i64 = 100) -> Vec<Col
     let out: Vec<Column> = []
     for name in own.order { for one in columns { if one.key == name { out.push(one.clone()) } } }
     for one in columns { if !own.order.contains(one.key) { out.push(one.clone()) } }
-    for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false; one.gains = false; one.needs = 0; one.widest = 0; one.whole = false } else { one.px = one.px * scale.to_u64() / 100; one.needs = one.needs * scale.to_u64() / 100; one.fair = one.fair * scale.to_u64() / 100; one.widest = one.widest * scale.to_u64() / 100 } }
+    for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false; one.gains = false; one.needs = 0; one.widest = 0; one.whole = false; one.signs = 0 } else { one.px = one.px * scale.to_u64() / 100; one.needs = one.needs * scale.to_u64() / 100; one.fair = one.fair * scale.to_u64() / 100; one.widest = one.widest * scale.to_u64() / 100; one.signs = one.signs * scale.to_u64() / 100 } }
     out
 }
 
@@ -406,19 +410,28 @@ fn laid(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across: i64
     let shown = arranged(columns, own, scale)
     let by = sort.strip_prefix("-") ?? sort
     for one in mut shown {
+        // Only beside something that is open is there so little room that a stage may go by its signs.
+        if !beside { one.signs = 0 }
         if own.wide.lookup(one.key).is_some() { continue }
         if one.grows && beside { one.px = std.num.min(one.px, 76) }
         let heading = (((letters_wide(tongue.says(one.words), true) + 12) * scale + 99) / 100).to_u64()
         // Beside its own words the sign of what it is sorted by has room too.
         one.px = std.num.max(one.px, if one.key == by { heading + 24 } else { heading })
+        // A stage has all of its word or only its signs.
+        if one.signs > 0 { one.needs = one.px; one.fair = one.px; one.widest = one.px; continue }
         if one.needs == 0 { continue }
         one.fair = std.num.max(one.fair, heading + 24)
         one.needs = std.num.max(one.needs, heading + 24)
         one.widest = std.num.max(std.num.max(one.widest, one.needs), if one.sum.is_empty() { 0 } else { ((letters_wide(one.sum) + 20) * scale / 100).to_u64() })
         if one.whole { one.px = one.widest }
     }
-    evened(if beside { within(shown, across, by) } else { shown }, across)
+    let chosen = if beside { within(shown, across, by) } else { shown }
+    let out = evened(chosen, across)
+    if !out.any({ one => one.signs > 0 && one.px < one.needs }) { return out }
+    evened([if one.signs > 0 { Column { px: one.signs, needs: one.signs, fair: one.signs, widest: one.signs, by_sign: true, ..one.clone() } } else { one.clone() } for one in chosen], across)
 }
+/// Which of these columns have only their signs there.
+pub fn by_signs(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across: i64, tongue: web.Tongue) -> Vec<str> { [one.key.clone() for one in laid(columns, own, sort, beside, across, tongue) if one.by_sign] }
 /// Which columns stay away until there is room: rather one less than several that are cut in more than a third of their rows. The last goes first, but never what a row is called, what it is sorted by, or one that somebody has made as wide as they want.
 /// Where that leaves as many that are cut, none goes.
 pub fn away(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across: i64, tongue: web.Tongue) -> Vec<str> {
@@ -427,11 +440,11 @@ pub fn away(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across:
     let least: u64 = NOBODY_KNOWS
     for _ in 0..columns.len() {
         let shown = laid(all, own, sort, beside, across, tongue)
-        let cut = shown.fold(if wide(shown).to_i64() > across { 100u64 } else { 0 }, { sum, one => sum + if one.needs == 0 { 0 } else if one.leads { if one.px < one.needs { 10 } else { 0 } } else if one.px < one.fair { 1 } else { 0 } })
+        let cut = shown.fold(if wide(shown).to_i64() > across { 100u64 } else { 0 }, { sum, one => sum + if one.needs == 0 { 0 } else if one.leads { if one.px < one.needs { 10 } else { 0 } } else if one.px < one.bears() { 1 } else { 0 } })
         if cut < least { least = cut; best = gone.clone() }
         if cut == 0 || shown.len() < 3 { break }
         let last: str = ""
-        for one in shown { if !one.leads && !one.faces && !one.stays && one.key != by && own.wide.lookup(one.key).is_none() { last = one.key.clone() } }
+        for one in shown { if !one.leads && !one.faces && !one.firm && !one.stays && one.key != by && own.wide.lookup(one.key).is_none() { last = one.key.clone() } }
         if last.is_empty() { break }
         // What had no room behind it does not come in its place.
         for one in all { if one.key == last || !shown.any({ it => it.key == one.key }) { gone.push(one.key.clone()) } }
@@ -443,6 +456,8 @@ pub fn away(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across:
     best
 }
 const NOBODY_KNOWS: u64 = 1_000_000
+/// As narrow as it may be before something else goes for it. What one opens the list for is rather cut a little.
+fn Column.bears(one: Column) -> u64 { if one.firm && one.signs == 0 { one.fair * 6 / 7 } else { one.fair } }
 /// None is wider than what stands in it needs. Where all of them have no room, those that have some over give it first, and what is cut then is shared, so that none loses all. What a row is called gives last. The rest is for the one that grows.
 fn evened(columns: Vec<Column>, across: i64) -> Vec<Column> {
     let out = [one.clone() for one in columns]
@@ -450,7 +465,7 @@ fn evened(columns: Vec<Column>, across: i64) -> Vec<Column> {
     for one in mut out {
         if one.needs == 0 { if one.grows { one.px = std.num.min(one.px, 120) }; continue }
         one.gains = false
-        if one.leads { one.px = one.needs } else if !one.whole { one.px = std.num.min(one.needs, 100) }
+        if one.leads { one.px = one.needs } else if one.signs > 0 { one.px = one.signs } else if !one.whole { one.px = std.num.min(one.needs, 100) }
     }
     // When nothing else is left, what a row is called gives too.
     let over = wide(out).to_i64() - across
@@ -458,32 +473,48 @@ fn evened(columns: Vec<Column>, across: i64) -> Vec<Column> {
     // So many that they would be nothing but dots scroll, as wide together as they are by themselves.
     let room = across
     if wide(out).to_i64() > across {
-        for i in 0..out.len() { if out[i].needs > 0 { out[i].px = if out[i].leads { out[i].needs } else { std.num.min(columns[i].px, columns[i].widest) } } }
+        for i in 0..out.len() { if out[i].needs > 0 { out[i].px = if out[i].leads { out[i].needs } else if out[i].signs > 0 { out[i].signs } else { std.num.min(columns[i].px, columns[i].widest) } } }
         room = std.num.max(wide(columns), wide(out)).to_i64()
     }
     // First what two rows of three need, then the end of a long name, then what most of the rows need, and then the longest.
     for step in 0..4 {
         while true {
             let short: Vec<(u64, u64)> = []
-            for i in 0..out.len() { let to = if out[i].leads && step > 0 { out[i].widest } else { match step { 0 | 1 => std.num.min(out[i].fair, out[i].needs), 2 => out[i].needs, _ => out[i].widest } }; if to > out[i].px { short.push((i, to - out[i].px)) } }
+            for i in 0..out.len() { let to = if out[i].leads && step > 0 { out[i].widest } else if step == 0 { std.num.min(out[i].bears(), out[i].needs) } else { match step { 0 | 1 => std.num.min(out[i].fair, out[i].needs), 2 => out[i].needs, _ => out[i].widest } }; if to > out[i].px { short.push((i, to - out[i].px)) } }
             let left = room - wide(out).to_i64()
             if short.is_empty() || left < short.len().to_i64() { break }
             for (i, lacks) in short { out[i].px += std.num.min(left.to_u64() / short.len(), lacks) }
         }
     }
+    // The browser tells its width in steps of fifty. What is left over by that is for those that are cut, and not for the name alone.
+    for one in mut out { if one.needs > 0 && !one.leads && one.signs == 0 { one.gains = one.px < one.needs } }
     out
 }
-/// As many of them from the first as have room beside those of faces and what the list is sorted by, when each gives what it has over. The names are whole meanwhile, and what somebody has chosen may be cut.
+/// As many of them as have room, when each gives what it has over: the names, what the list is sorted by and what one opens it for, then those of faces, and then the others from the first. The names are whole meanwhile, and what somebody has chosen may be cut.
 fn within(columns: Vec<Column>, px: i64, by: str) -> Vec<Column> {
-    let needs = [20 + (if one.needs == 0 || one.whole { one.px } else if one.leads { one.needs } else if one.stays { std.num.min(one.needs, 100) } else { std.num.min(one.fair, one.needs) }).to_i64() for one in columns]
-    let (out, left, full): (Vec<Column>, i64, bool) = ([], px - 12, false)
-    for i in 0..columns.len() { if columns[i].faces || columns[i].leads || columns[i].key == by { left -= needs[i] } }
+    let (keys, left): (Vec<str>, i64) = ([], px - 12)
+    let needs = [20 + (if one.signs > 0 { one.signs } else if one.needs == 0 || one.whole { one.px } else if one.leads { one.needs } else if one.stays { std.num.min(one.needs, 100) } else { std.num.min(one.fair, one.needs) }).to_i64() for one in columns]
+    // Of these the name and the company may be as narrow as 100 before one of them goes and the list would scroll.
+    let least = left
+    for step in 0..3 { for i in 0..columns.len() {
+        let one = columns[i]
+        if step != (if one.leads { 0u64 } else if one.key == by { 1 } else if one.firm { 2 } else { 3 }) { continue }
+        least -= if one.signs == 0 && one.needs > 0 && !one.whole { std.num.min(needs[i], 120) } else { needs[i] }
+        if step == 2 && least < 0 { break }
+        keys.push(one.key.clone())
+        left -= needs[i]
+    } }
+    // Rather a face more than all of a longer name beside it.
+    let little = columns.fold(0i64, { sum, one => if one.firm && one.fair > 0 && one.signs == 0 { sum + one.fair.to_i64() / 7 } else { sum } })
+    for i in 0..columns.len() { let one = columns[i]; if one.faces && !keys.contains(one.key) && left + little >= needs[i] { keys.push(one.key.clone()); left -= needs[i] } }
     for i in 0..columns.len() {
-        if columns[i].faces || columns[i].leads || columns[i].key == by { out.push(columns[i].clone()); continue }
-        if !full { left -= needs[i]; full = left < 0 }
-        if !full { out.push(columns[i].clone()) }
+        let one = columns[i]
+        if one.faces || keys.contains(one.key) { continue }
+        left -= needs[i]
+        if left < 0 { break }
+        keys.push(one.key.clone())
     }
-    out
+    [one.clone() for one in columns if keys.contains(one.key)]
 }
 fn one_line(columns: Vec<Column>) -> Vec<Column> {
     if columns.is_empty() { return [] }
@@ -545,9 +576,9 @@ fn heads(mut v: web.View, of: Table, own: web.Own<Columns>, columns: Vec<Column>
         let said = v.tongue.says(one.words)
         let last = one.key == columns[columns.len() - 1].key
         let what = "column ${of.name} ${one.key}"
-        v.el("div", HEAD, [.Key(one.key.clone()), .Role("columnheader"), .IsIf("end", one.end), .Aria("sort", if up { "ascending" } else if down { "descending" } else { "none" }), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v =>
+        v.el("div", HEAD, [.Key(one.key.clone()), .Role("columnheader"), if one.by_sign { .Attr("title", said.clone()) } else { .None }, .IsIf("end", one.end), .Aria("sort", if up { "ascending" } else if down { "descending" } else { "none" }), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v =>
             v.el("button", SORT, [.IsIf("last", last), .Attr("type", "button"), .Menu(web.opens(what, web.TYPED)), .IsIf("by", up || down), .Press(if one.sorts { of.sorts.with(if up { "-${one.key}" } else { one.key.clone() }) } else { web.nothing() }), web.drags(list: of.name.clone(), key: one.key.clone(), called: said.clone(), drop: own.tell(Shift.Move { column: one.key.clone(), before: web.TYPED, now: now.clone() }))]) { v =>
-                v.says("span", NAMED, one.words)
+                v.says("span", if one.by_sign { ONLY_SAID } else { NAMED }, one.words)
                 sign(mut v, if up { .Up } else if down { .Down } else { .None }, same: true)
             }
             if v.open == what { column_place(mut v, one, own, now) }
