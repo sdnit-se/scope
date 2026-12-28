@@ -142,6 +142,8 @@ impl std.Json for Exchange {
 }
 @derive(std.Json)
 pub struct Data {
+    /// Where this program stands on the company’s site, for links that leave and come back.
+    @std.Json(omit_empty) pub mount: str = "",
     pub now_here: Exchange = Exchange {},
     pub known: Map<str, Known> = Map.new(),
     pub flights: Vec<Flight> = [],
@@ -151,6 +153,7 @@ pub struct Data {
     pub member: Option<scope.Id> = .None,
     /// Whether they may send mail from here, which the server says.
     pub mail_open: bool = false,
+    pub letters: Vec<str> = [],
     pub signed_out: bool = false, pub again: i64 = 0, pub newer: bool = false, pub away: bool = false,
     pub notices: Vec<Notice> = [],
     @std.Json(omit_empty) pub importing: Option<Importing> = .None,
@@ -182,7 +185,7 @@ pub struct Data {
 }
 /// The steps that a page takes itself.
 @derive(std.Json)
-pub enum Said { Go(str), Focus(str),
+pub enum Said { Go(str), Focus(str), Pack { name: str, parts: Vec<Packs> },
     /// What the form of this name asked about is made.
     Comes { form: str, to: str },
 }
@@ -305,6 +308,7 @@ pub struct Learnt<T> {
     pub now: Option<T>,
     /// Why there is none, once that is known.
     pub sorry: str,
+    pub refused_field: Option<str> = .None,
     priv ask: str, priv version: u64,
 }
 pub fn Learnt.none<T>() -> Learnt<T> { Learnt { now: .None, sorry: "", ask: "", version: 0 } }
@@ -322,6 +326,12 @@ impl<T> std.Json for Learnt<T> {
     fn absent() -> Self fails { std.json.Bad } { Learnt.none() }
 }
 const WOULD: str = "would "
+/// Operations which consult an outside service must travel alone.
+const APART: str = "apart "
+pub fn Data.apart<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) {
+    d.learns(mut into, "$APART${step(name, input)}")
+}
+pub fn Data.forget_apart<I: std.Json>(mut d: Data, name: str, input: I) { let _ = d.known.remove("$APART${step(name, input)}") }
 /// Asks how many records an operation would change, as `{"records": 3}`, and does nothing.
 pub fn Data.asks_before<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, "$WOULD${step(name, input)}") }
 /// It is asked anew, whatever was answered before.
@@ -333,6 +343,7 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     uses(mut d.known, ask, d.turn)
     let .Some(k) = d.known.get_view(ask) else { return }
     into.sorry = k.sorry.clone()
+    into.refused_field = if k.sorry_for.is_empty() { .None } else { .Some(k.sorry_for.clone()) }
     if k.version == 0 || k.version == into.version { return }
     into.version = k.version
     into.now = (try std.json.decode<T>(k.text)).ok()
@@ -548,9 +559,12 @@ const UNSAVED: str = "unsaved "
 /// Files that somebody has picked or dropped, as `.Files` gives them, on a record, or as its picture. Nobody else sees one before all of it is there.
 pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = false, draft: bool = false) {
     for one in (try std.json.decode<Vec<Picked>>(picked)).ok() ?? [] {
+        // It has one picture: the first that was picked, in the place of one that is still on its way.
+        if picture { for f in d.files.clone() { if f.picture && f.on == on { d.stops_file(f.id) } } }
         let (id, call) = (d.fresh(), "${d.fresh()}")
         d.files.push(Sending { id, key: one.key.clone(), name: one.name.clone(), size: one.size, on, picture, draft, call: call.clone() })
         d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [scope.Change.make("file", id, [scope.to("name", one.name)])] })}}]", turn: d.turn, back: true })
+        if picture { return }
     }
 }
 /// What a hand has picked: the browser knows it by its `key`.
@@ -560,6 +574,14 @@ pub struct Read { pub key: str, pub status: u64, pub bytes: Vec<u8> }
 @derive(std.Json)
 struct Finish_ { id: scope.Id, on: scope.Id, size: u64, picture: bool, draft: bool }
 
+/// Somebody has thought better of it. What has come of it is seen by nobody, and the server erases it by itself. One that all of has come is being put there already.
+pub fn Data.stops_file(mut d: Data, id: scope.Id) {
+    let .Some(at) = d.files.find_index({ one => one.id == id }) else { return }
+    if d.files[at].out && !d.files[at].pours { return }
+    let one = d.files[at].clone()
+    let _ = d.files.try_remove(at)
+    d.now_here.local_files.push(.StopPour { id: "${one.id}", key: one.key.clone() })
+}
 /// Forget the browser's copy now. The server checks ownership and attachment
 /// after any earlier make or finish call, including one already in transit.
 pub fn Data.discard_files(mut d: Data, ids: Vec<scope.Id>) {
@@ -627,6 +649,10 @@ pub fn Data.makes(mut d: Data, kind: str, id: str, field: str, from: str, to: st
     d.change([make(to, new, named(to, label, name)), set(kind, at, [Put { from: .Some(was_seen(from)), ..put_link(field, Link { id: new, name: .Some(name.trim().clone()), kind: .Some(to.clone()) }) }])], t"${name.trim()} is there now.")
 }
 
+/// A file in an archive: a text, or what lies at an address of the server.
+@derive(std.Json)
+pub struct Packs { pub name: str, pub text: str = "", pub from: str = "" }
+pub fn Data.packs(mut d: Data, name: str, parts: Vec<Packs>) { d.steps.push(.Pack { name: name.clone(), parts: parts.clone() }) }
 /// Letters to customers leave from here only for those whom the setting `screens.sends` names. A page shows all that it has to everybody, and its last press begins with
 /// `if !d.may_send() { d.tell(web.not_open().key, true); return }`, so that nothing lies here that would go once it is opened. It is false until the server has said yes.
 pub fn Data.may_send(d: Data) -> bool { d.mail_open }
@@ -739,10 +765,12 @@ pub enum Errand {
     /// What it fell on is told again, about this.
     Again { node: u32 },
     Keep { name: str, value: str, checking: str },
+    /// One file of several, which the browser saves. It says when one of them could not be read, and saves nothing then.
+    Pack { name: str, parts: Vec<Packs> },
     OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
-    Language { is: str }, Copy { text: str }, Leave { to: str }, Chance,
+    Language { is: str }, Copy { text: str }, CopyLink, Leave { to: str }, Chance,
 }
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
@@ -807,7 +835,8 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
 priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
     // What something would do is asked in a call of its own, or all that goes with it would be a preview too.
     for one in asks { if one.starts_with(WOULD) { let id = "${d.fresh()}"; d.flights.push(Flight { id, steps: "[${one[WOULD.len()..]}]", asks: [one.clone()], preview: true, turn: d.turn }) } }
-    asks.retain({ one => !one.starts_with(WOULD) })
+    for one in asks { if one.starts_with(APART) { let id = "${d.fresh()}"; d.flights.push(Flight { id, steps: "[${one[APART.len()..]}]", asks: [one.clone()], turn: d.turn }) } }
+    asks.retain({ one => !one.starts_with(WOULD) && !one.starts_with(APART) })
     if asks.is_empty() { return }
     let id = "${d.fresh()}"
     d.flights.push(Flight { id, steps: "[${std.text.join(asks, ",")}]", asks, turn: d.turn })

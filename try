@@ -101,10 +101,14 @@ store() {
 # much, as after taking in main, the whole is checked and accepted once more. That makes the next test work out everything, so it is not done sooner.
 tests() {
   local now much='' bad=0; store tests
-  now=$(git ls-files -z --cached --others --exclude-standard '*.blood' | sort -zu | xargs -0 sha1sum 2>/dev/null)
-  if [ "$(diff <(echo "$now") "$BLOOD_DB.at" 2>/dev/null | grep -c '^[<>]')" -gt "${MUCH:-80}" ] || [ ! -e "$BLOOD_DB.at" ]; then
-    # What does not hold is said by the test itself, if it is any of it, and is not looked for again each time.
-    echo "$now" > "$BLOOD_DB.at"; if blood check &> "$BLOOD_DB.said"; then much=yes; fi
+  # Only main leaves its work for the next run. In the queue, use the baseline it left even when many files have changed.
+  # A cold store still gets one, and lint and the selected tests always see the current checkout.
+  if [[ -z ${SCOPE_CI:-} || ${GITHUB_REF:-} == refs/heads/main || ! -e $BLOOD_DB.at ]]; then
+    now=$(git ls-files -z --cached --others --exclude-standard '*.blood' | sort -zu | xargs -0 sha1sum 2>/dev/null)
+    if [ "$(diff <(echo "$now") "$BLOOD_DB.at" 2>/dev/null | grep -c '^[<>]')" -gt "${MUCH:-80}" ] || [ ! -e "$BLOOD_DB.at" ]; then
+      # What does not hold is said by the test itself, if it is any of it, and is not looked for again each time.
+      echo "$now" > "$BLOOD_DB.at"; if blood check &> "$BLOOD_DB.said"; then much=yes; fi
+    fi
   fi
   # With 1 it also gets ready the tests that stand beside these.
   BLOOD_TEST_COHORT=${much:+1} "${moved[@]}" blood test "$@" || bad=$?

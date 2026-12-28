@@ -217,7 +217,7 @@ priv fn words_of_these(ids: Vec<Id>) -> KnownBy needs { Db } fails { Refusal } {
         let row: std.json.Value = decoded(json_of_row(
             kind, ["given", "family", "email", "more_emails", "phone", "more_phones"], id
         )?)?
-        w.mails.append_move(texts_at(row, ["email", "more_emails"]))
+        for address in texts_at(row, ["email", "more_emails"]) { w.mails.append_move(mail_spellings(address)) }
         let (given, family) = (
             text_of(row.get("given") ?? .Null).trim().clone(), text_of(row.get("family") ?? .Null).trim().clone()
         )
@@ -229,8 +229,8 @@ priv fn words_of_these(ids: Vec<Id>) -> KnownBy needs { Db } fails { Refusal } {
         for line in rows<Before>(sql"SELECT id AS n, was FROM change WHERE record = $id")? {
             for mail in texts_at(line.was, ["email", "more_emails"]) {
                 if Db.ask(sql"""
-                    SELECT 1 FROM person_email WHERE email = $mail AND person NOT IN ${these(ids)} LIMIT 1
-                    """)?.is_empty() { w.mails.push(mail.clone()) }
+                    SELECT 1 FROM person_email WHERE email IN ${listed(mail_spellings(mail))} AND person NOT IN ${these(ids)} LIMIT 1
+                    """)?.is_empty() { w.mails.append_move(mail_spellings(mail)) }
             }
         }
     }
@@ -280,7 +280,7 @@ priv fn theirs(place: KeptIn, who: Somebody, first: bool) -> Option<sql.Query> n
         .Email => .Some(sql"lower(${field.at()}) IN ${listed(who.words.mails)}"),
         .Emails => .Some(holds_any(field.at(), who.words.mails)),
         // An address may be kept as nothing but its hash.
-        _ => .Some(sql"${field.at()} IN ${listed([address_key(mail) for mail in who.words.mails])}")
+        _ => .Some(sql"${field.at()} IN ${listed([std.enc.hex_str(Vault.hash(mail)) for mail in who.words.mails])}")
     }
 }
 

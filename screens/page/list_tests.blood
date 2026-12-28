@@ -377,7 +377,7 @@ test "an old letter is read without the signs that it is kept with" {
     // The name of a note has no marks, so what looks like some is a part of it.
     for name in ["[External]: Offer", "Panel 10*20*30", "<urgent>"] { assert with_note(name, "Hej!").shows(name) }
     let table = with_note("Prices", "| Place | Number | Price |\n| --- | --- | --- |\n| Umeå |  | 900 |\n\n[offer.pdf](/file/$C) [old](/object/x)")
-    assert table.app.drawn.nodes.filter({ one => one.tag == "td" }).len() == 3 && table.has_attr("href", "/file/$C") && !table.has_attr("href", "/object/x")
+    assert table.app.drawn.nodes.filter({ one => one.tag == "td" }).len() == 3 && table.has_attr("href", "/files/$C?full=yes") && !table.has_attr("href", "/object/x")
 }
 
 fn times(p: web.Trial, words: str) -> u64 { p.reads().split(words).len() - 1 }
@@ -400,11 +400,11 @@ test "a note does not say its first line twice, and a long one opens" {
 }
 
 test "a condition without a field has a chip that removes just that condition" {
-    let tests = r#"[{"any":[{"field":"name","has":"A"},{"field":"name","has":"B"}]},{"field":"stage","is":"won"}]"#
+    let tests = r#"[{"any":[{"all":[{"field":"name","has":"A"},{"field":"name","has":"C"}]},{"field":"name","has":"B"}]},{"field":"stage","is":"won"}]"#
     let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
     assert p.shows("More conditions") && p.shows("Sales stage: Won")
     p.press("Take away")
-    assert !p.address().contains("any") && p.address().contains("stage") && !p.shows("More conditions")
+    assert !p.address().contains("any") && p.address().contains("stage") && !p.shows("More conditions") && p.shows("Name: B")
 }
 
 test "whose assignment ends within two months stands alone at the customer, with the day" {
@@ -597,8 +597,89 @@ test "with a record open beside the list its keys are heard wherever the keyboar
     assert p.address() == "/deal?view=all"
 }
 
+test "whoever filters one of the lists sees how many more there are in those beside it" {
+    let only = web.encoded("[{\"field\":\"owner\",\"is\":\"me\"}]")
+    let p = a_list("/customers?only=$only")
+    p.settles()
+    assert in_order(p, ["Active 3", "3 more under Prospects", "3 more under Former"]) && p.sent.any({ one => one.contains("\"none\":[{\"field\":\"customer\",\"is\":\"current\"}]") && one.contains("{\"field\":\"customer\",\"is\":\"desired\"}") })
+    p.press("3 more under Prospects")
+    assert p.address() == "/customers?view=prospects&only=$only"
+    // Of all, and of one that nobody has filtered, there are no others to speak of.
+    assert !a_list("/customers").shows("more under") && !a_list("/customers?view=all&only=$only").shows("more under")
+}
+
+test "of two rules both have to fit, or one of them is enough, and that is a press between them" {
+    let two = "[{\"field\":\"stage\",\"is\":[\"won\"]},{\"field\":\"company\",\"empty\":true}]"
+    let p = a_list("/deal?view=all&only=${web.encoded(two)}")
+    assert in_order(p, ["Sales stage: Won", "and", "Company: nothing"])
+    p.press("and")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"where\":{\"any\":$two}") }) && in_order(p, ["Sales stage: Won", "or", "Company: nothing"])
+    // Whatever is changed in one of them, they stay joined. A third has to fit beside them.
+    p.press("Sales stage: Won")
+    p.press("Meeting")
+    p.settles()
+    assert p.sent.any({ one => one.contains("{\"any\":[{\"field\":\"stage\",\"is\":[\"won\",\"meeting\"]},{\"field\":\"company\",\"empty\":true}]}") })
+    p.press("Filter by")
+    p.press("Name")
+    p.types("Name", "Net")
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ one => one.contains("{\"all\":[{\"any\":[") && one.contains("]},{\"field\":\"name\",\"has\":\"Net\"}]}") }) && in_order(p, ["or", "Company: nothing", "and", "Name: Net"])
+    // Without the first of them the other stands by itself.
+    p.press("Take away")
+    p.settles()
+    assert p.sent.any({ one => one.contains("{\"all\":[{\"field\":\"company\",\"empty\":true},{\"field\":\"name\",\"has\":\"Net\"}]}") }) && !p.shows(" or ")
+}
+
+test "a rule of one's own that is joined to another asks all of that kind, and stays joined while it is changed" {
+    let two = "[{\"field\":\"stage\",\"is\":[\"meeting\"]},{\"field\":\"company\",\"empty\":true}]"
+    let p = a_list("/deal?only=${web.encoded(two)}")
+    p.press("and")
+    p.settles()
+    // The list of open ones is made by the stage too, and would leave out those that are won.
+    assert p.sent.any({ one => one.contains("\"where\":{\"any\":$two}") })
+    let joined = p.address()
+    // The only choice is taken off before another is picked, and it is still one of two.
+    p.press("Sales stage: Meeting")
+    p.press("Meeting")
+    p.settles()
+    assert in_order(p, ["Sales stage", "or", "Company: nothing"])
+    p.press("Meeting")
+    p.settles()
+    assert p.address() == joined && in_order(p, ["Sales stage: Meeting", "or", "Company: nothing"])
+}
+
+test "one's own come beside what is joined, and whatever stands in a rule it can be joined and parted" {
+    let two = "[{\"any\":[{\"field\":\"owner\",\"is\":\"me\"},{\"field\":\"city\",\"has\":\"Lule\"}]}]"
+    // What a press on a face or on Mine changes and takes away is never the one in the frame.
+    let all = Tab { key: "all", words: t"All" }
+    let beside = "${two[..two.len() - 1]},{\"field\":\"owner\",\"is\":\"$A\"}]"
+    assert rules_in(ListAt { only: two.clone() }, all).alone("owner").is_none() && rules_in(ListAt { only: beside }, all).alone("owner") == .Some(2)
+    let p = a_list("/customers?view=all&only=${web.encoded(two)}")
+    p.press("Filter by")
+    p.press("Account owner")
+    p.settles()
+    p.press("Åsa Ek")
+    p.settles()
+    assert p.address().contains(web.encoded("]},{\"field\":\"owner\",\"is\":\"$B\"}]")) && in_order(p, ["Account owner: me", "or", "City: Lule", "and", "Account owner:"])
+    let words = a_list("/deal?view=all&only=${web.encoded("[{\"words\":\"net\"},{\"none\":[{\"field\":\"name\",\"has\":\"test\"}]}]")}")
+    words.press("and")
+    assert in_order(words, ["With the words: net", "or", "Name: not test"])
+    words.press("or")
+    assert in_order(words, ["With the words: net", "and", "Name: not test"])
+}
+
 test "a heading never gives a sum of only the rows that fit in the first request" {
     let p = a_list("/deal?view=all&by=stage&columns=name,amount", "[]", "2026-12-25", "", 2_001)
     assert p.shows("Meeting") && p.shows("Cameras") && p.shows("Switches")
     assert !p.shows("219,000\u{a0}kr")
+}
+
+test "a choice is found by its name in either language" {
+    let p = a_list("/deal?view=all")
+    p.types("Search", "vunnen")
+    assert p.shows("Network")
+    p.types("Search", "won")
+    assert p.shows("Network")
 }

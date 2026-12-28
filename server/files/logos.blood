@@ -39,12 +39,18 @@ priv struct Fetched { logos: Vec<Fetch> }
 @derive(std.Json)
 priv struct Fetch { company: scope.Id, domain: str, file: scope.Id, type: str, size: u64 }
 
+/// Whether a logo that somebody has chosen stands there, and not one that came from the company's website. That one stays,
+/// whatever becomes of the address.
+priv const CHOSEN: str = """
+    EXISTS (SELECT 1 FROM record r JOIN act m ON m.id = r.made WHERE r.id = c.logo AND m.why IS NOT 'logo')
+    """
+
 /// Those whose address is another than the one that was asked last.
 priv fn without_logo(ask: Wanted) -> Without needs { scope.Records } fails { scope.Refusal } {
-    let which = if ask.companies.is_empty() { sql"true" } else { sql"id IN ${scope.these(ask.companies)}" }
+    let which = if ask.companies.is_empty() { sql"true" } else { sql"c.id IN ${scope.these(ask.companies)}" }
     let lack: Vec<Lacks> = scope.known(sql"""
-        SELECT id, domain FROM company WHERE $which AND domain IS NOT NULL AND logo_of IS NOT domain ORDER BY id DESC
-          LIMIT $ASKED_AT_NIGHT
+        SELECT c.id, c.domain FROM company c WHERE $which AND c.domain IS NOT NULL AND c.logo_of IS NOT c.domain
+          AND NOT ${sql.frag(CHOSEN)} ORDER BY c.id DESC LIMIT $ASKED_AT_NIGHT
         """)?
     Without {
         companies: [Company { id: one.id, domain: one.domain.clone(), file: scope.Records.fresh()? } for one in lack],
@@ -155,7 +161,10 @@ priv fn keep_logos(_ask: Without, got: Fetched) -> scope.Nothing needs { scope.R
     scope.Records.acting("logo")?
     let orphans: Vec<scope.Id> = []
     for one in got.logos {
-        if scope.known<Row>(sql"SELECT id FROM company_all WHERE id = ${one.company}")?.is_empty() {
+        // It is gone, or somebody has chosen a logo while the website was asked.
+        if scope.known<Row>(
+            sql"SELECT c.id FROM company_all c WHERE c.id = ${one.company} AND NOT ${sql.frag(CHOSEN)}"
+        )?.is_empty() {
             orphans.push(one.file)
             continue
         }
