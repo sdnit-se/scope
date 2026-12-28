@@ -1,0 +1,127 @@
+/// What an applicant has sent. Whoever recruits reads the CV and decides, so it is shown where that is done, and the next one's is on its way meanwhile.
+/// Every file is asked for with the rights of whoever looks: here is only what `find` has given them, and the door asks once more.
+namespace page
+
+@derive(std.Json)
+pub struct SentIn {
+    /// How one reaches whoever has applied, and the files that lie on them and not on the application.
+    who: web.Asked<web.Record> = web.Asked.none(), on_them: web.Asked<Filed> = web.Asked.none(),
+    shown: FileView = FileView {},
+    /// Whether it is known what there is, so that nothing changes its place later.
+    has_all: bool = false,
+    /// What lies on the next application in the list, and on who has sent that.
+    ahead: web.Asked<Filed> = web.Asked.none(), ahead_on_them: web.Asked<Filed> = web.Asked.none(),
+}
+
+/// The part of the record that has it, and one of several files in it by its id.
+const CV: str = "cv"
+fn is_cv(side: str) -> bool { side == CV || side.starts_with("$CV.") }
+
+/// The files on a record. One who is next is asked about in the same words as one who is open, so that the answer is there already.
+fn files_on(id: scope.Id) -> scope.Find { scope.Find { kind: "file", order: .Some(["-made_at"]), limit: .Some(500), fits: .Some(web.is("on", id)) } }
+
+fn Open.asks_sent(mut s: Open, open: str, side: str, reads: bool, next: Option<web.Record>, mut d: web.Data) {
+    let person: Option<web.Link> = if s.whole.at(open) is .Some(r) { r.link("person") } else { .None }
+    let ways: Vec<str> = if d.kind("person") is .Some(k) { [f.name.clone() for f in k.fields if f.name is "phone" | "email"] } else { [] }
+    if person is .Some(who) && !ways.is_empty() { d.find(mut s.sent_in.who, scope.Find { fields: .Some(ways), ..web.only("person", who.id) }) } else { s.sent_in.who = web.Asked.none() }
+    if d.kind("file").is_none() { return }
+    if person is .Some(who) { d.find(mut s.sent_in.on_them, files_on(who.id)) } else { s.sent_in.on_them = web.Asked.none() }
+    // What there is nobody or nothing to ask about is not waited for.
+    s.sent_in.has_all = s.whole.at(open).is_some() && !(s.files.state() is .Waits) && (person.is_none() || !(s.sent_in.on_them.state() is .Waits)) && (d.kind("note").is_none() || !(s.notes.state() is .Waits) && (s.notes.len() == 0 || !(s.enclosed.state() is .Waits)))
+    if !reads { return }
+    if s.sent_file(side) is .Some(file) {
+        if s.sent_in.shown.id != "${file.id}" { s.sent_in.shown = FileView { id: "${file.id}" } }
+        s.sent_in.shown.reads(file, mut d)
+    }
+    // Only once this one is all here, so that there is never more than one on its way.
+    if !s.sent_in.has_all || s.sent_in.shown.reading { return }
+    let .Some(r) = next else { return }
+    if (try scope.Id.parse(r.id)).ok() is .Some(id) { d.find(mut s.sent_in.ahead, files_on(id)) }
+    if r.link("person") is .Some(who) { d.find(mut s.sent_in.ahead_on_them, files_on(who.id)) } else { s.sent_in.ahead_on_them = web.Asked.none() }
+}
+/// A CV comes first, then what is written, and then all else. In each what is on the application comes before what lies on the person, and that before a document in one of our notes.
+fn Open.sent(s: Open) -> Vec<Filed> { in_reading_order(lying_in(s.files), lying_in(s.sent_in.on_them), [one.clone() for one in lying_in(s.enclosed) if is_document(one)]) }
+fn lying_in(all: web.Asked<Filed>) -> Vec<Filed> { [all.row(i).to_owned() for i in 0..all.len() if all.row(i).picture != .Some(true)] }
+fn in_reading_order(own: Vec<Filed>, on_them: Vec<Filed>, enclosed: Vec<Filed>) -> Vec<Filed> {
+    let all: Vec<(u64, Filed)> = []
+    for (place, some) in [(0u64, own.clone()), (1, on_them.clone()), (2, enclosed.clone())] { for one in some { if !all.any({ it => it.1.id == one.id }) { all.push((place + (if is_called_cv(web.or_empty(one.name)) { 0 } else if is_document(one) { 10 } else { 20 }), one.clone())) } } }
+    all.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { web.or_empty(b.1.made_at).cmp(web.or_empty(a.1.made_at)) } }
+    [one.1.clone() for one in all]
+}
+fn is_document(one: Filed) -> bool { file_sort(web.or_empty(one.type), web.or_empty(one.name)).0.key is "PDF" | "Word" }
+/// `Kim_Lund-CV2026.pdf`, `Resume.docx`, `Meritförteckning.pdf`.
+fn is_called_cv(name: str) -> bool {
+    let words: str = " "
+    for c in name.lower().chars() { if c >= 97 && c <= 122 || c > 127 { words.push(std.text.from_scalar(c)) } else { words.push(" ") } }
+    words.push(" ")
+    [" cv ", "resume", "résumé", "meritförteckning", "curriculum"].any({ one => words.contains(one) })
+}
+fn Open.sent_file(s: Open, side: str) -> Option<Filed> {
+    let all = s.sent()
+    if all.is_empty() { return .None }
+    for one in all { if side == "$CV.${one.id}" { return .Some(one.clone()) } }
+    .Some(all[0].clone())
+}
+
+const SENT_IN: web.Look = web.look("sent-in", [.Stack(.S3), .Keep, .PadSide(.Bottom, .S5)])
+const SENT_TOP: web.Look = web.look("sent-top", [.Row(.S3), .High(.Field), .Keep])
+const SENT_NAME: web.Look = web.look("sent-name", [.Grow, .OneLine, .Weight(.Firm)])
+/// As high as what one sees at once, with the beginning of what is below it.
+const SENT_PAGE: web.Look = web.look("sent-page", [.Stack(.None), .Keep, .High(.Paper), .Round(.Corner), .Edge(.All, .Edge), .Clips])
+/// A document of ours is as high as what is written in it, up to that.
+const SENT_TEXT: web.Look = web.look("sent-text", [.Stack(.None), .Keep, .LowAtMost(.Paper), .Scrolls, .Round(.Corner), .Edge(.All, .Edge)])
+const SENT_ROW: web.Look = web.look("sent-row", [.Row(.S4), .Keep, .LowAtLeast(.Catch)])
+
+/// The CV itself, with the other files behind their names.
+fn sent_files(mut v: web.View, s: Open, w: Way) {
+    let .Some(one) = s.sent_file(w.side) else { return }
+    let (all, src, type) = (s.sent(), "/file/${one.id}", web.or_empty(one.type))
+    for it in all { in_gallery(mut v, it.id) }
+    let name = called_file(v.tongue, one)
+    let read = s.sent_in.shown.id == "${one.id}" && s.sent_in.shown.is_read(one)
+    let framed = type is "application/pdf" | "text/plain"
+    let seen = read || framed && !v.narrow && (v.pdf || type == "text/plain") || is_drawn(type)
+    let written = read && web.or_empty(one.name).lower().ends_with(".docx")
+    v.el("section", SENT_IN, [.Key("sent in"), .Label(t"CV")]) { v =>
+        if all.len() > 1 || seen { v.el("div", SENT_TOP, []) { v =>
+            if all.len() > 1 { part.tabs(mut v, t"Files", [part.Tab { words: t"${called_file(v.tongue, it)}", to: w.leads.replace(web.encoded(web.TYPED), "$CV.${it.id}"), on: it.id == one.id, menu: "files" } for it in all], true, room_in(mut v, w) - 80) } else { v.el("span", SENT_NAME, [.Attr("title", name.clone())]) { v => v.text(name) } }
+            // The name takes that room itself.
+            if all.len() > 1 { v.leaf("span", part.GAP, []) }
+            if seen {
+                v.el("a", part.BUTTON, [.Is("bare"), .Is("alone"), .Label(t"By itself"), .Attr("title", v.tongue.says(t"By itself")), .To(part.address_of("file", "${one.id}"))]) { v => part.sign(mut v, .Beside) }
+                takes_down(mut v, src)
+            }
+        } }
+        if seen { v.el("div", if written { SENT_TEXT } else { SENT_PAGE }, [.Key("page ${one.id}"), if written { .Attr("data-scroll-keys", "") } else { .None }]) { v => s.sent_in.shown.holds(mut v, one, name, true) } } else { v.el("div", SENT_ROW, [.Key("row ${one.id}")]) { v =>
+            part.sign(mut v, file_sort(type, name).1)
+            if all.len() == 1 { v.texts("span", NAME_OF, name) }
+            v.texts("span", part.QUIET, what_and_how_large(v.tongue, one))
+            v.leaf("span", part.GAP, [])
+            // A phone shows no document within a page, and does in a tab of its own.
+            if framed { open_tab(mut v, src, false); takes_down(mut v, src) } else { download_file(mut v, src) }
+        } }
+    }
+}
+fn takes_down(mut v: web.View, src: str) { v.el("a", part.BUTTON, [.Is("bare"), .Is("alone"), .Label(t"Download"), .Attr("title", v.tongue.says(t"Download")), .To("$src?save=1"), .Attr("download", "")]) { v => part.sign(mut v, .Download) } }
+/// The next one's first file, for whoever has read this one. When it is opened the browser asks whether it may still show it, and has the rest.
+fn fetches_ahead(mut v: web.View, s: Open) {
+    let next = in_reading_order(lying_in(s.sent_in.ahead), lying_in(s.sent_in.ahead_on_them), [])
+    if next.is_empty() || s.sent_in.shown.reading || (next[0].size ?? 0.0) > 8_000_000.0 { return }
+    let (type, src) = (web.or_empty(next[0].type), "/file/${next[0].id}")
+    // What is shown in a frame a browser keeps for frames alone, so it is one that nobody sees.
+    if type is "application/pdf" | "text/plain" {
+        if !v.narrow && (v.pdf || type == "text/plain") { v.leaf("iframe", part.ONLY_SAID, [.Key("ahead $src"), .Attr("src", src), .Attr("title", ""), .Attr("tabindex", "-1"), .Aria("hidden", "true"), .Attr("inert", "")]) }
+    } else if is_drawn(type) || is_ours_to_read(web.or_empty(next[0].name)) { v.leaf("link", web.PLAIN, [.Key("ahead $src"), .Attr("rel", "prefetch"), .Attr("href", src)]) }
+}
+/// How one reaches whoever has applied, which stands on them and not on the application.
+fn reached_at(mut v: web.View, s: Open, writes: str) {
+    if s.sent_in.who.len() == 0 { return }
+    let r = s.sent_in.who.row(0).to_owned()
+    for name in ["phone", "email"] { if r.field(name) != "null" { part.told(mut v, "person", name, r, false, "", writes) } }
+}
+/// Whose mail is written here. An applicant's is kept on the person, as it is from their own page.
+fn Open.mails_to(s: Open, kind: str, open: str) -> Option<scope.Id> {
+    if kind is "person" | "company" | "deal" { return (try scope.Id.parse(open)).ok() }
+    if kind != "application" { return .None }
+    .Some(s.whole.at(open)?.link("person")?.id)
+}

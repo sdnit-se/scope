@@ -288,7 +288,7 @@ const saves = async () => {
   await tells('in two windows', async () => {
     const other = await page.context().newPage(); await other.goto(there); await mine(other).waitFor()
     await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); is('the other window shows it at once', await stands(other, [price, 'two three four!']))
-    await mine(other).click(); await other.keyboard.press('ControlOrMeta+Home'); await other.keyboard.type('A '); is('and this one what is written there', await stands(page, [`A ${price}`, 'two three four!']))
+    await mine(other).click(); await other.keyboard.press('ControlOrMeta+Home'); await saved(page); await other.keyboard.type('A '); is('whoever stands in it stands still while this one saves, and this one has what is written there', await stands(page, [`A ${price}`, 'two three four!']))
     await other.waitForTimeout(1_600); await other.close(); is('and it stays', await stands(page, [`A ${price}`, 'two three four!']))
   })
   await tells('beside a colleague', async () => {
