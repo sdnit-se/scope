@@ -400,9 +400,11 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
         // Beside what is open there is room for what it is called, and to whom and when.
         if !at.open.is_empty() && v.wide < 1_200 { columns.truncate(1); columns.push(part.Column { key: "when", words: t"When", px: 124, still: true }) }
         let kinds: Vec<scope.Kind> = [k.clone() for k in v.kinds if k.name is "draft" | "mailing"]
+        let first = v.first.no_customers && at.words.is_empty() && part.may(v, "list make") && s.lists.len() == 0
         let list = part.Table {
             name: "mailings", words: at.words.clone(), label: t"Mailings", columns, count: s.lines.all.len(), groups: [part.Group { at: g.at, words: heads[std.num.parse_u64(g.key) ?? 0].clone(), count: g.count, does: if g.key == "5" && at.words.is_empty() { .Some(part.Item { words: if s.lines.folded > 0 { t"Show them" } else { t"Fold them" }, act: web.say(MailingsSaid.Unfold), sign: if s.lines.folded > 0 { .Down } else { .Up } }) } else { .None } } for g in s.lines.groups],
-            state: if waits { .Waits } else { s.went.state() }, nothing: if at.words.is_empty() { t"No mail to many has been written yet." } else { t"Nothing here fits." }, chosen: s.place_of(at.open),
+            state: if waits { .Waits } else { s.went.state() }, start: if first { [part.Item { words: t"Lists", act: web.go("/list"), sign: .List }] } else { [] },
+            nothing: if first { t"Start with a list of the people you want to write to." } else if at.words.is_empty() { t"No mail to many has been written yet." } else { t"Nothing here fits." }, chosen: s.place_of(at.open),
             sort: if at.sort.is_empty() { "-when" } else { at.sort.clone() }, sorts: web.go(web.to("mailings", MailingsAt { sort: web.TYPED, ..at.clone() })), leads: web.to("mailings", MailingsAt { open: web.TYPED, ..at.clone() }), menu: true,
         }
         part.table(mut v, list, { i => s.lines.all[i].id.clone() }, { which =>

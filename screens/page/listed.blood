@@ -236,8 +236,18 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             if v.narrow { finds(mut v, at) }
             tests_shown(mut v, s, at, tab, k)
             if lay.kind == "file" { v.gallery = [s.rows.key(i) for i in s.order] }
+            let nothing = if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." }
+            let start: Vec<part.Item> = []
+            if !v.first.consulting && !lay.own && s.order.is_empty() && at.view.is_empty() && at.words.is_empty() && at.only.is_empty() && at.trashed.is_empty() && k.may.contains("make") && k.name is "company" | "person" | "deal" {
+                nothing = match k.name {
+                    "company" => t"Add a company to keep its contacts, deals and conversations together.",
+                    "person" => t"Add the people you work with and how to reach them.",
+                    _ => t"Add a deal to follow a sale from first contact to a decision.",
+                }
+                start.push(part.Item { words: t"Import a spreadsheet", sign: .Files, act: import_to(lay, at) })
+            }
             let list = part.Table {
-                name: "${lay.kind}-${tab.key}", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing: if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." },
+                name: "${lay.kind}-${tab.key}", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing, start,
                 chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
                 leads: lay.to(ListAt { open: web.TYPED, write: "", full: opens_as(mut v, lay, at), ..at.clone() }), enters: lay.to(ListAt { open: web.TYPED, write: "", ..at.clone() }), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
                 picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),

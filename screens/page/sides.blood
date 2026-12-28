@@ -69,10 +69,11 @@ fn money(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
 fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
     // One that is closed asks of that in the place of the next step.
     if k.name == "application" && s.has_come(r.id) && !is_over(r) { keeping(mut v, s, k, r) }
-    if k.name == "person" && s.has_come(r.id) { in_the_pool(mut v, r) }
+    if v.first.hiring && k.name == "person" && s.has_come(r.id) { in_the_pool(mut v, r) }
     // What there is nothing of is no empty box, but a press that makes the first.
     let job = s.applicants(k).is_some() && s.gone.at(r.id).is_none()
-    let lacks = [side.clone() for side in s.sides if !(job && side.name == "applications") && side.rows.len() == 0 && side.rows.state() is .Here && !joins_here(v, side).is_empty()]
+    let lacks = [side.clone() for side in s.sides if !(job && side.name == "applications") && side.rows.len() == 0 && side.rows.state() is .Here &&
+        (v.first.hiring || !(side.kind is "opening" | "application")) && (v.first.consulting || side.kind != "assignment") && !joins_here(v, side).is_empty()]
     if !lacks.is_empty() { v.el("section", SECTION, [.Key("add")]) { v =>
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"Add") } }
         v.el("div", PILLS, []) { v => for side in lacks { part.actions(mut v, "add ${side.name}", [part.Item { words: if side.kind != k.name && side.other.is_empty() && v.kind(side.kind) is .Some(it) { web.Words { key: part.one_called(it) } } else { web.Words { key: side.words.clone() } }, sign: .New, ..it.clone() } for it in joins_here(v, side)]) } }
@@ -209,6 +210,7 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         if k.name == "person" && is_candidate(r) { for (name, _) in POOL_FIELDS { above.push(name.clone()) } }
         let owner: str = if owner_of(k) is .Some(f) { f.name.clone() } else { "" }
         let first = [as_said(name, k) for name in if laid.is_empty() { usual_of(k) } else { laid }]
+        if k.name == "company" && laid.is_empty() && !v.first.consulting { first.retain({ name => name != "customer" }) }
         let fields = [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !above.contains(f.name) && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks" | "said") && as_said(f.name, k) == f.name]
         said_once(v, r, first, mut fields)
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"Details") } }
