@@ -156,6 +156,25 @@ test "a picture that is dropped in a column stands there once it has come, is cu
     assert last_save(p).contains("\"src\":\"$sha\"") && !last_save(p).contains("crop")
 }
 
+test "of two cuts of a picture the last one counts, whichever comes first" {
+    let p = designer()
+    p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",\"type\":\"heading\",\"level\":1,", "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\"},{\"id\":\"a\",\"type\":\"heading\",\"level\":1,")))
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "draft" })
+    p.settles()
+    p.press("Picture: Winter")
+    p.press("Cut the picture")
+    p.press("1:1")
+    p.press("4:3")
+    let calls = [one.call.clone() for one in p.app.d.pictures]
+    assert calls.len() == 2
+    for (call, sha) in [(calls[1].clone(), "cd"), (calls[0].clone(), "ef")] {
+        p.happens(web.Happened { what: "pictured", text: call, status: 200 }, "{\"src\":\"${sha.repeat(32)}\",\"crop\":{\"x\":0,\"y\":0,\"w\":500,\"h\":1000}}")
+    }
+    p.waits(500)
+    assert last_save(p).contains("cdcdcd") && !last_save(p).contains("efefef")
+}
+
 test "whoever is in the middle of the name is left alone, and an empty field saves the name that there was" {
     let p = designer()
     p.types("Name", "January ")

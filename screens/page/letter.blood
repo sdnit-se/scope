@@ -318,6 +318,8 @@ fn coming(l: letter.Letter, id: str, name: str, as_: As, text: str, mut d: web.D
     } else { call = d.brings(text) }
     if call.is_empty() { .None } else { .Some(Coming { call, id: id.clone(), name: name.clone() }) }
 }
+/// What was picked or cut last counts, whichever comes first. A new part in a column takes nobody's place.
+fn Writes.expects_none(mut s: Writes, id: str, name: str) { if !name.is_empty() { s.coming.retain({ one => one.id != id || one.name.is_empty() }) } }
 /// Those that have come, with what they are. Of one that has not it is told why.
 fn arrived(mut all: Vec<Coming>, mut d: web.Data) -> Vec<(Coming, Brought)> {
     let (out, rest): (Vec<(Coming, Brought)>, Vec<Coming>) = ([], [])
@@ -371,9 +373,9 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     let ids = letter.Ids { from: "n${"${d.fresh()}".replace("-", "")[..11]}-" }
     let on = s.on.clone()
     match what {
-        .Set { id, name, as_, text } if as_ is .File | .Cut => { if coming(l, id, name, as_, text, mut d) is .Some(one) { s.coming.push(one) }; return },
+        .Set { id, name, as_, text } if as_ is .File | .Cut => { if coming(l, id, name, as_, text, mut d) is .Some(one) { s.expects_none(id, name); s.coming.push(one) }; return },
         .Set { id, name, text, .. } if id.is_empty() => { s.names(name, text, mut d); return },
-        .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { s.puts(id, name, json, mut d) }; return },
+        .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { if name is "src" | "img" { s.expects_none(id, name) }; s.puts(id, name, json, mut d) }; return },
         .Put { what, to } => on = s.placed(mut l, what, to, mut ids),
         .Share { id, shares } => {
             if l.section(id) is .Some(one) { l.puts_section(one.in_columns(shares.len(), mut ids).shared(shares)) } else {
