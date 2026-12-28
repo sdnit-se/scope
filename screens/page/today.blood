@@ -10,6 +10,7 @@ pub struct Today {
     inbox: web.Learnt<scope.inbox.Contents> = web.Learnt.none(),
     contacts: web.Learnt<scope.inbox.Contents> = web.Learnt.none(),
     team: Team = Team {},
+    day: Short = Short {},
     submissions: Submissions = Submissions {},
     older: part.Older = part.Older {},
     mine: web.Asked<web.Record> = web.Asked.none(),
@@ -27,7 +28,7 @@ pub enum TodaySaid {
     Applicant { application: scope.Id, name: str, person: Option<web.Link> },
     Contact(scope.inbox.AnswerContact),
     Done { what: str },
-    Refresh,
+    Refresh, ReadDay,
     Team(TeamSaid),
     Submission(SubmissionSaid),
 }
@@ -54,6 +55,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         s.submissions.asks(at, mut d)
         d.asks(mut s.inbox, "inbox", today_inbox())
         if team_tray(at) { return }
+        s.day.asks_day(s.inbox.now.is_some(), mut d)
         if s.inbox.now.is_some() && at.tray.is_empty() && at.pile.is_empty() && (at.only.is_empty() || at.only == "contact") {
             d.apart(mut s.contacts, "inbox", scope.inbox.Inbox { contacts: .Some(true) })
         }
@@ -87,6 +89,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     d.after(pending.call, web.to("today", at), TodaySaid.Open(next.what.clone()))
                 }
             },
+            .ReadDay => s.day.reads(mut d),
             .Refresh => d.touched(["*"]),
             .Review(pile) => at.pile = pile.clone(),
             .Open(key) => {
@@ -211,6 +214,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     }
                     else { filters(mut v, at, box, s.team.count(v.tongue.now), !alone) }
                     v.el("div", QUEUED, []) { v =>
+                        if ordinary && !reviewing { the_day(mut v, s.day) }
                         if !reviewing && at.tray != "forms" { narrowed(mut v, at) }
                         if at.tray == "forms" { s.submissions.filters(mut v, at) }
                         if !box.missing.is_empty() { part.empty(mut v, t"Your role hides some items.") }
