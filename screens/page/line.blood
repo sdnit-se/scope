@@ -3,7 +3,10 @@
 namespace page
 
 @derive(std.Json)
-pub struct Line { file: FileView = FileView {}, lists: Vec<Names> = [], things: Vec<Findable> = [], stamp: str = "" }
+pub struct Line {
+    file: FileView = FileView {},
+    lists: Vec<Names> = [], things: Vec<Findable> = [], stamp: str = "", waiting: bool = false,
+}
 @derive(std.Json)
 pub struct Names { kind: str, about: str, rows: web.Asked<web.Record> = web.Asked.none() }
 /// One that can be found, and what it is looked for in: its name, and what stands beside that.
@@ -59,10 +62,12 @@ impl web.Page<web.Over, str> for Line {
         if !is_line(at.open) { return }
         if s.lists.is_empty() { s.lists = [Names { kind: one.0.clone(), about: one.1.clone() } for one in part.HELD] }
         let stamp: str = ""
+        s.waiting = false
         for i in 0..s.lists.len() {
             let has: Vec<str> = if d.kind(part.HELD[i].0) is .Some(k) { [f.name.clone() for f in k.fields if f.name == part.HELD[i].1 || f.name == part.HELD[i].2 || f.name == "name"] } else { [] }
             if has.is_empty() { continue }
             d.find(mut s.lists[i].rows, scope.Find { kind: part.HELD[i].0.clone(), fields: .Some(has), order: .Some(["name"]), limit: .Some(MOST) })
+            if s.lists[i].rows.state() is .Waits { s.waiting = true }
             stamp.push("${s.lists[i].rows.stamp()} ")
         }
         if stamp == s.stamp { return }
@@ -108,11 +113,13 @@ struct Rows_ { rows: Vec<web.Record> = [] }
 struct Looking { words: str = "", after: i64 = 0 }
 
 /// The names we have answer every letter. Ask for the rest once the person pauses.
-fn further(mut v: web.View, ask: scope.Search) -> (bool, Option<Hits_>) {
+fn Line.further(s: Line, mut v: web.View, ask: scope.Search) -> (bool, Option<Hits_>) {
     let last = v.own("more matches", Looking {})
     let after = if last.now.words == ask.words { last.now.after } else { v.tongue.now + 220 }
     if last.now.words != ask.words { v.becomes(last, Looking { words: ask.words.clone(), after }) }
     if v.tongue.now < after { v.wakes(after); return (true, .None) }
+    // Until the names arrive we cannot tell whether to search everywhere or only among the other kinds.
+    if s.waiting && ask.kinds.is_none() { return (true, .None) }
     v.looks<scope.Search, Hits_>("search", ask)
 }
 
@@ -211,7 +218,7 @@ fn Line.of_kind(s: Line, mut v: web.View, kind: str, words: str, lately: Vec<sco
     let out: Vec<Offer> = [thing_of(v, s.things[i].to, s.things[i].about, s.things[i].mark, .None) for i in s.finds(words, lately, kind)]
     if !out.is_empty() || words.trim().is_empty() { return (false, out) }
     let sought = wanted(words)
-    let (still, got) = further(mut v, scope.Search { words: words.trim().clone(), kinds: .Some([kind.clone()]), limit: .Some(AS_MANY_OF_ONE), lately: .Some(lately.clone()) })
+    let (still, got) = s.further(mut v, scope.Search { words: words.trim().clone(), kinds: .Some([kind.clone()]), limit: .Some(AS_MANY_OF_ONE), lately: .Some(lately.clone()) })
     if got is .Some(all) { for hit in all.hits { if hit.kind == kind && (!still || sought.all({ word => plainly(hit.name).contains(word) })) { out.push(thing_of(v, web.Link { id: hit.id, name: .Some(hit.name.clone()), kind: .Some(hit.kind.clone()) }, "", .None, .None)) } } }
     (still, out)
 }
@@ -289,7 +296,7 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, only: str,
     lays_out(mut out, sections)
     // What the server finds stands below all that is known here, since it also gives what is only nearly called that: whoever writes "deals" and presses Enter means the place, whether or not the
     // answer has come, and nothing moves under a finger when it does. What it found for the letters before stays only if it still fits.
-    let (still, got) = further(mut v, scope.Search { words: words.trim().clone(), kinds: if held.is_empty() { .None } else { .Some([one.name.clone() for one in v.kinds if BESIDES_THESE.contains(one.name) || one.name.starts_with("c_")]) }, limit: .Some(12), lately: .Some(lately.clone()) })
+    let (still, got) = s.further(mut v, scope.Search { words: words.trim().clone(), kinds: if held.is_empty() { .None } else { .Some([one.name.clone() for one in v.kinds if BESIDES_THESE.contains(one.name) || one.name.starts_with("c_")]) }, limit: .Some(12), lately: .Some(lately.clone()) })
     waits = still
     let (above, more): (u64, u64) = (out.len(), 0)
     if got is .Some(all) { for hit in all.hits {
