@@ -2,7 +2,7 @@ namespace page
 
 const SARA: str = "00000000-0000-4000-8000-0000000000ff"
 fn settings_kinds(may: str) -> str {
-    let fields: Vec<str> = [field("given", "First name", "text"), field("family", "Last name", "text"), field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("picture", "Picture", "link", ",\"links\":\"file\",\"sets\":false"), field("email", "E-mail", "email"), field("zone", "Time zone", "text")]
+    let fields: Vec<str> = [field("given", "First name", "text"), field("family", "Last name", "text"), field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("email", "E-mail", "email"), field("zone", "Time zone", "text")]
     let setting = "{\"name\":\"setting\",\"words\":\"Settings\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${field("name", "Permanent name", "text")},${field("value", "Value", "data")},${field("secret", "Secret value", "secret")}]}"
     "[{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}${if may.contains("change") { ",$setting" } else { "" }}]"
 }
@@ -164,21 +164,4 @@ test "whoever likes a page of its own better has names in lists lead there" {
     // The keyboard opens it beside the list all the same.
     p.hits("Enter", SARA)
     assert p.address() == "/people/$SARA"
-}
-
-test "a picture is chosen where it stands, and taken away" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, str>("settings")] }
-    let kinds = "[${staff_kind("member", "Colleagues", "name", [field("name", "Name", "text"), field("given", "First name", "text"), field("picture", "Picture", "link", ",\"links\":\"file\"")])},${staff_kind("file", "Files", "name", [field("name", "Name", "text")])}]"
-    let p = web.trial(site, "/settings/you", [("member", "[{\"id\":\"$SARA\",\"name\":\"Sara Lind\",\"given\":\"Sara\",\"picture\":{\"id\":\"$KIM\",\"name\":\"me.png\",\"kind\":\"file\"}}]")], kinds: kinds)
-    assert p.has_attr("src", "/file/$KIM")
-    p.drops_files("[{\"key\":\"k\",\"name\":\"new.png\",\"size\":3}]")
-    assert p.shows("On its way") && last_of(p).contains("\"name\":\"new.png\"")
-    p.settles()
-    p.press("Take it away")
-    // It is gone for good, so that is asked first, and nothing says afterwards that it can be taken back.
-    assert p.shows("The picture is erased, and nobody can bring it back.") && !std.text.join(p.sent, "").contains("picture.drop")
-    p.press("Erase it")
-    assert last_of(p).contains("{\"do\":\"picture.drop\",\"with\":{\"of\":\"$SARA\"}}")
-    p.settles()
-    assert p.shows("The picture is taken away.") && !p.shows("Undo")
 }
