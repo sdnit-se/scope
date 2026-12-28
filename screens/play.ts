@@ -268,7 +268,7 @@ const mailings = async () => {
     await recipient.waitFor()
     is('a long list name fits the envelope and can be read in full', await recipient.evaluate((el, text) => {
       const box = el.getBoundingClientRect()
-      return box.left >= 0 && box.right <= innerWidth && box.width >= 24 && el.getAttribute('title') === text
+      return box.left >= 0 && box.right <= innerWidth && box.width >= 24 && el.getAttribute('data-hint') === text
     }, audience))
     await page.setViewportSize({ width: 950, height: 900 })
     await reads(page, 'a mail to many')
@@ -1190,6 +1190,58 @@ const forgotten = async () => {
   await page.context().close()
 }
 
+const names = async () => {
+  const page = await opens('/people', { width: 950, touch: false })
+  const nav = page.locator('nav').first(), search = nav.getByRole('button', { name: 'Search', exact: true })
+  const tip = page.getByRole('tooltip'), people = nav.getByRole('link', { name: 'People', exact: true })
+  await tells(page, 'the names of signs', async () => {
+    is('there is no name to draw before it is asked for', !await tip.count() && !await search.getAttribute('title'))
+    await search.hover()
+    await page.waitForTimeout(180)
+    is('a pointer on its way sees nothing', !await tip.count())
+    await tip.waitFor()
+    const key = engine === 'webkit' ? '⌘ K' : 'Ctrl K'
+    is('the name and key stand beside the sign', (await tip.textContent()) === 'Search' + key && await tip.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return box.left >= document.querySelector('nav [aria-keyshortcuts]')!.getBoundingClientRect().right - 1 && getComputedStyle(el).fontSize === '12px'
+    }))
+    const on = await middle(page, '[role=tooltip]')
+    await page.mouse.move(on.x, on.y)
+    is('a pointer can go into the name and reach what lies under it', await tip.isVisible() && await tip.evaluate(el => getComputedStyle(el).pointerEvents === 'none'))
+    await people.hover()
+    is('the next sign tells its name at once', await tip.isVisible() && (await tip.textContent()) === 'PeopleG P')
+    await page.keyboard.press('Escape')
+    is('Escape puts the name away', !await tip.count())
+    await search.focus()
+    await page.keyboard.press('Tab')
+    await tip.waitFor()
+    is('the keyboard has the name of the sign it reached', await tip.evaluate(el => el.firstChild!.textContent === document.activeElement!.getAttribute('aria-label')))
+    await page.keyboard.press('Escape')
+    is('the key leaves focus where it was', !await tip.count() && await nav.locator(':focus').count())
+    await people.hover()
+    await tip.waitFor()
+    await page.locator('[role=grid]').evaluate(el => { el.scrollTop += 280 })
+    await gone(page, '[role=tooltip]')
+    is('scrolling puts the name away', true)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await search.hover()
+    is('with less motion the name comes at once, without a fade', await tip.isVisible() && await tip.evaluate(el => !el.getAnimations().length))
+    await page.keyboard.press('g')
+    await page.keyboard.press('c')
+    await page.waitForURL(url => url.pathname === '/customers')
+    is('a name never follows a key to another page', !await tip.count())
+    await page.goto(at + '/people')
+    const faces = page.locator('[role=row][tabindex] a [data-hint]')
+    await faces.nth(1).hover()
+    await tip.waitFor()
+    const above = await middle(page, '[role=tooltip]')
+    await page.mouse.click(above.x, above.y)
+    await page.waitForURL(url => url.pathname.startsWith('/people/'))
+    is('one press through the name reaches the person above', !await tip.count())
+  })
+  await close(page.context())
+}
+
 /** The keys that people had in their fingers before these screens: `G` and a letter, `/`, and those of a record that is open beside its list. */
 const keys = async () => {
   const page = await opens('/customers?view=all'), at_ = () => { const to = new URL(page.url()); return to.pathname + to.search }, press = (key: string) => page.keyboard.press(key), row = () => page.locator('[role=row][tabindex="0"]').first()
@@ -1386,6 +1438,17 @@ const finger = async () => {
   const touch = (type: string, x?: number, y?: number) => cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: x === undefined ? [] : [{ x, y: y! }] })
   await tells(page, 'a finger', async () => {
     is('1,261 people and more stand in the list', Number(await page.locator('[role=grid]').getAttribute('aria-rowcount')) >= 1_262 && (await page.$$('[role=row][tabindex]')).length < 80)
+    const search = await middle(page, 'nav button[aria-label="Search"]')
+    await touch('touchStart', search.x, search.y)
+    await page.getByRole('tooltip').waitFor()
+    await touch('touchEnd')
+    await painted(page)
+    is('a finger that has read the name opens nothing', !await page.locator('[role=tooltip], [popover]:popover-open').count())
+    const face = await middle(page, '[role=row][tabindex] a [data-hint]')
+    await touch('touchStart', face.x, face.y); await page.waitForTimeout(700); await touch('touchEnd')
+    await page.locator('[role=menuitem]').first().waitFor()
+    is('holding a face still opens the row menu', !await page.getByRole('tooltip').count())
+    await page.keyboard.press('Escape'); await gone(page, '[role=menu]')
     const [title, name] = [await middle(page, 'button:has-text("Job title")'), await middle(page, 'button:has-text("Name")')]
     await touch('touchStart', title.x, title.y); await page.locator('[data-lifted]').first().waitFor()
     is('what is held is lifted', !!(await page.$('[data-lifted]')))
@@ -2637,6 +2700,7 @@ const named = Object.entries({
   line,
   trash,
   forgotten,
+  names,
   keys,
   liked,
   record,
