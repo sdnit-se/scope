@@ -1165,7 +1165,9 @@ const makes = async () => {
       for (let n = 0; n < 6 && !/[0-9a-f-]{36}/.test(page.url()); n++) {
         const box = page.locator('[popover]:popover-open'), finder = box.getByRole('combobox')
         if (await finder.count()) await box.getByRole('option').nth(n).click(); else { await box.getByRole('textbox').first().fill(`Tried ${name} ${as}`); await page.keyboard.press('Enter') }
-        await page.waitForTimeout(500)
+        // It opens when the server has it, or the next thing is asked for.
+        await page.waitForTimeout(300); for (const from = performance.now(); performance.now() - from < 5_000 && !/[0-9a-f-]{36}/.test(page.url()) && await page.locator('[popover]:popover-open').evaluate((one) => one.textContent!.includes('Fetching')).catch(() => true); ) await page.waitForTimeout(100)
+        await page.waitForTimeout(200)
       }
       is(`a new ${name} opens, as ${as}`, /[0-9a-f-]{36}/.test(page.url()) && !(await page.locator('[popover]:popover-open').count()))
     })
