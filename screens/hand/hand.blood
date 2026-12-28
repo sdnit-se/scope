@@ -100,7 +100,7 @@ fn World.picks(w: World, mut d: Dice_, step: u64) -> Step {
 // ── Doing it ──
 
 /// A press on this says that what is written goes.
-const THROWS: Vec<str> = ["Cancel", "Discard", "Throw", "Take", "Remove", "Delete", "Clear", "Undo", "Let it be", "Keep theirs", "Drop", "Erase", "Trash", "Move to trash", "Start over", "Show theirs", "Close", "Back", "Reset", "Edit"]
+const THROWS: Vec<str> = ["Cancel", "Discard", "Throw", "Take", "Remove", "Delete", "Clear", "Undo", "Let it be", "Keep theirs", "Drop", "Erase", "Trash", "Move to trash", "Start over", "Show theirs", "Close", "Back", "Reset", "Edit", "Begin again"]
 fn World.press(mut w: World, at: u32) {
     let dom = w.app.drawn.nodes[at].dom
     let keeps = w.app.drawn.nodes[at].tag == "button" && (w.near(at, "leave") != web.NONE || {
@@ -149,7 +149,7 @@ fn World.does_step(mut w: World, s: Step, step: u64) {
             w.tells(web.Happened { what: "back", text: w.past[w.at].clone() })
             return
         },
-        "load" => { w.tells(web.Happened { what: "gone" }); w.begins(.None, 0); return },
+        "load" => { w.tells(web.Happened { what: "gone" }); w.sheet = ""; w.begins(.None, 0); return },
         "fall" => { let was = std.json.decode<web.Saved>(w.app.save(w.site, true)) catch { bad => { w.says("what is kept for a fall cannot be read: ${bad.format()}"); return } }; was.sheet = w.sheet.clone(); w.begins(.Some(was), 1); return },
         "colleague" => { w.colleague(s.n); return },
         "shut" => { let top = w.top(); if top != web.NONE { let node = w.app.drawn.nodes[top].dom; w.turns_to(web.NONE); w.tells(web.Happened { what: "shut", node }) }; return },
@@ -159,6 +159,9 @@ fn World.does_step(mut w: World, s: Step, step: u64) {
             return
         },
         "key" => {
+            // The browser takes the keyboard out of a field before it opens the line, and what begins with a letter begins anew.
+            if s.key == "Mod+k" && w.focus != 0 && w.node(w.focus) is .Some(at) && w.near(at, "leave") != web.NONE { w.turns_to(web.NONE) }
+            if s.key == "Letter" { w.typed.retain({ one => !s.name.starts_with(one.name) }) }
             for one in w.app.v.deeds.clone() {
                 if one.on != .Keys || !one.keys.split(" ").contains(s.key) || !w.is_open(one.node) || w.called(one.node) != s.name { continue }
                 let dom = w.app.drawn.nodes[one.node].dom
@@ -242,24 +245,33 @@ fn World.minds(mut w: World, s: Step, step: u64) {
     w.typed.retain({ one => !(one.on == s.what && one.name == s.name) })
     let word = word_in(s.text)
     let low = s.name.lower()
-    if word.is_empty() || ["search", "filter", "find", "sök", "code", "such as", "through", "what time"].any({ one => low.contains(one) }) || low == "from" || low == "until" { return }
+    if word.is_empty() || ["search", "filter", "find", "sök", "code", "such as", "through", "what time", "width in pixels"].any({ one => low.contains(one) }) || low == "from" || low == "until" { return }
     // What finds one of several in a list below it is no text of anybody's.
     if w.focus != 0 && w.node(w.focus) is .Some(at) && (w.attr(at, "role") == "combobox" || w.has(at, "aria-controls") || w.app.drawn.nodes[at].name == "words") { return }
     let over = if w.focus != 0 && w.node(w.focus) is .Some(at) { let i = at; let found = false; while i != web.NONE { if w.has(i, "popover") { found = true }; i = w.app.drawn.nodes[i].parent }; found } else { false }
     w.typed.push(Typed { word, on: s.what.clone(), name: s.name.clone(), step, over })
 }
-fn World.holds_word(w: World, all: str, word: str) -> bool { all.contains(word) || w.server.taken.contains(word) || w.past.any({ one => one.contains(word) }) || w.kept.keys().any({ name => (w.kept.lookup(name) ?? "").contains(word) }) }
+fn World.holds_word(w: World, all: str, word: str) -> bool { all.contains(word) || w.server.taken.contains(word) || w.kept.keys().any({ name => (w.kept.lookup(name) ?? "").contains(word) }) }
 fn head(one: str) -> str { one.split(": ")[0].clone() }
 fn World.looks(mut w: World, s: Step) {
-    let ids: Set<u64> = Set.new()
-    for n in w.app.drawn.nodes { if !ids.insert(n.id) { w.says("two things have one key: <${n.tag}> ${n.name}"); break } }
+    let ids: Map<u64, u64> = Map.new()
+    for i in 0..w.app.drawn.nodes.len() {
+        let n = w.app.drawn.nodes[i]
+        if ids.lookup(n.id) is .Some(first) {
+            let (one, other) = (w.app.drawn.nodes[first].clone(), w.called(i.to_u32()))
+            w.says("two things have one key: <${n.tag}> \"${n.name} $other\" in <${w.app.drawn.nodes[n.parent].tag}> \"${w.called(n.parent)}\" and <${one.tag}> \"${one.name} ${w.called(first.to_u32())}\" in \"${w.called(one.parent)}\"")
+            break
+        }
+        ids.insert(n.id, i)
+    }
     if w.typed.is_empty() || w.careless { return }
     w.typed.retain({ one => !one.word.is_empty() })
     // A sheet that waits beside another page is kept with all of it.
     let all = w.app.save(w.site)
     let gone = [one.clone() for one in w.typed if !w.holds_word(all, one.word)]
     if gone.is_empty() { return }
-    let says_so = s.what == "key" && s.key is "Mod+z" | "Escape" | "Delete" | "Backspace" || s.what == "press" && THROWS.any({ one => s.name.contains(one) }) || s.what == "write" && !s.key.is_empty()
+    // Who opens a form with other words has said what is to stand in it.
+    let says_so = s.what == "press" && s.name.contains("zq") || s.what == "key" && s.key is "Mod+z" | "Escape" | "Delete" | "Backspace" || s.what == "press" && THROWS.any({ one => s.name.contains(one) }) || s.what == "write" && !s.key.is_empty()
     // The browser asks before a page goes while a sheet is being put in.
     for one in gone { if !says_so && !(s.what is "load" | "files" && one.name.starts_with("Row ")) && !(s.what == "load" && w.app.d.member.is_none()) { w.says("what was typed in \"${one.name}\" is gone after ${s.what} ${s.name}${s.key}") } }
     let words = [one.word.clone() for one in gone]
