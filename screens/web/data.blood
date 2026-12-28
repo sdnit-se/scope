@@ -13,6 +13,8 @@ pub struct Known {
     /// When it was asked last, by the count of what has happened, and when the answer that stands here was, which knows of nothing that was done later. `came` is by the clock.
     pub asked: u64 = 0, pub knows: u64 = 0, pub came: i64 = 0,
     pub rests: Vec<str> = [],
+    /// What to ask next when the caller can put a partial answer together with this one.
+    @std.Json(omit_empty) pub next: str = "",
     pub old: bool = true, pub flies: bool = false, pub used: u64 = 0,
     /// Until when it has asked ahead of its turn.
     pub paid: i64 = 0,
@@ -212,7 +214,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     let text = step("find", ask)
     if into.ask != text {
         let about = things(ask.fits)
-        if into.about != about { into.rows = [] }
+        if into.about != about { into.empties() }
         into.about = about
         into.ask = text.clone()
         into.version = 0
@@ -224,7 +226,7 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     into.sorry = k.sorry.clone()
     if k.version == 0 {
         // Nothing stands there that does not answer this.
-        if !k.sorry.is_empty() { into.rows = [] }
+        if !k.sorry.is_empty() { into.empties() }
         return
     }
     let since = into.turn
@@ -234,12 +236,12 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
             return
         } }
         into.rows = found.rows
-        into.touched = 0
+        into.stands = k.version * 1_000_000
         since = 0
     }
     for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.knows) {
         shows(p, mut into, ask)
-        into.touched = p.turn
+        into.stands = k.version * 1_000_000 + p.turn
     } }
     into.version = k.version
     into.turn = turn
@@ -346,6 +348,31 @@ pub fn Data.asks_before<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<
 pub fn Data.forgets_before<I: std.Json>(mut d: Data, name: str, input: I) { let _ = d.known.remove("$WOULD${step(name, input)}") }
 /// Asks an operation, and puts what it answers there when it comes.
 pub fn Data.asks<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, step(name, input)) }
+
+/// Keep a single question open. A page may ask for changes since a revision it has. Cache the whole answer again
+/// so that a page opened later can read it too. If the page lost its earlier answer, start over.
+pub fn Data.updates<T: std.Json + std.Storable>(mut d: Data, mut into: Learnt<T>, name: str, join: (Option<T>, T) -> Option<T>, revision: (T) -> u64) {
+    let ask = step(name, scope.Nothing {})
+    let version = answered(d.known, ask)
+    if version == 0 || version == into.version { d.learns(mut into, ask); return }
+    let before = std.mem.take(mut into.now)
+    d.learns(mut into, ask)
+    let .Some(reply) = std.mem.take(mut into.now) else { return }
+    let .Some(whole) = join(before, reply) else {
+        d.known.insert(ask, Known { used: d.turn })
+        into.version = 0
+        return
+    }
+    let n = revision(whole)
+    let _ = d.known.modify(ask, { mut k =>
+        if !k.next.is_empty() || k.old { k.text = std.json.encode(whole) }
+        k.next = if n > 0 && !k.old { step(name, After { after: n }) } else { "" }
+    })
+    into.now = .Some(whole)
+}
+@derive(std.Json)
+priv struct After { after: u64 }
+
 priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     if into.ask != ask { into.now = .None; into.ask = ask.clone(); into.version = 0 }
     uses(mut d.known, ask, d.turn)
@@ -833,7 +860,7 @@ pub enum Errand {
     OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
-    Language { is: str }, Copy { text: str }, CopyLink, Leave { to: str }, Chance,
+    Language { is: str }, Copy { text: str, is_place: bool = false }, CopyLink, Leave { to: str }, Chance,
     /// Loads the page anew, for whoever is signed in by now.
     Anew,
 }
@@ -915,7 +942,8 @@ priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
     asks.retain({ one => !one.starts_with(WOULD) && !one.starts_with(APART) })
     if asks.is_empty() { return }
     let id = "${d.fresh()}"
-    d.flights.push(Flight { id, steps: "[${std.text.join(asks, ",")}]", asks, turn: d.turn })
+    let steps = [if d.known.get_view(one) is .Some(k) && !k.next.is_empty() { k.next.clone() } else { one.clone() } for one in asks]
+    d.flights.push(Flight { id, steps: "[${std.text.join(steps, ",")}]", asks, turn: d.turn })
 }
 
 fn Data.asks_who(mut d: Data) -> Errand {
@@ -944,7 +972,11 @@ pub fn Data.due(d: Data) -> i64 {
 /// Kinds that somebody has touched. `*` is all of them.
 pub fn Data.touched(mut d: Data, kinds: Vec<str>) {
     let all = kinds.contains("*")
-    d.known.for_each_mut({ _ask, mut k => { if all || k.rests.any({ one => one == "*" || kinds.contains(one) }) { k.old = true } } })
+    d.known.for_each_mut({ _ask, mut k =>
+        if all || k.rests.any({ one => one == "*" || kinds.contains(one) }) { k.old = true }
+        // A new day, a new session or different rights call for a whole answer.
+        if all || kinds.contains("holds") { k.next = "" }
+    })
 }
 
 @derive(std.Json)
