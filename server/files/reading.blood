@@ -37,25 +37,43 @@ priv fn choose(ask: Read) -> Reading needs { scope.Records } fails { scope.Refus
     Reading { ask, file }
 }
 
+/// A link needs no storage or space in the queue of readers. Decide this from the same
+/// checked file as the preview, before the host sets aside a program for it.
+pub fn without_bytes(taken: str) -> Option<str> {
+    let .Some(one) = (try std.json.decode<Reading>(taken)).ok() else { return .None }
+    if one.ask.part.is_some() || !one.ask.link && previewable(one.file) { return .None }
+    .Some(std.json.encode(description(one.file)))
+}
+
+priv fn description(file: Whole) -> Contents {
+    Contents { name: file.name.clone(), type: file.type.clone(), size: file.size }
+}
+
+priv fn previewable(file: Whole) -> bool {
+    if PICTURES.contains(file.type) { return file.size <= 128 * 1024 }
+    let name = file.name.lower()
+    if name.ends_with(".xlsx") || name.ends_with(".docx") { return file.size <= scope.PART_OF_FILE }
+    name.ends_with(".csv") || name.ends_with(".tsv") || file.type.starts_with("text/")
+        || file.type is "application/json" | "application/xml" | "message/rfc822" | "image/svg+xml"
+}
+
 priv fn read(one: Reading) -> Contents needs { scope.Outside } fails { scope.Refusal } {
     let (id, file) = (one.ask.id, one.file.clone())
-    let out = Contents { name: file.name.clone(), type: file.type.clone(), size: file.size }
-    if one.ask.link { return out }
+    let out = description(file)
     if one.ask.part is .Some(n) {
         out.bytes = .Some(std.enc.base64_str(scope.Outside.part(id, n)?, .Standard))
         if n + 1 < scope.parts_of(file.size) { out.more = .Some("Next part ${n + 1}.") }
         return out
     }
+    if one.ask.link || !previewable(file) { return out }
     if PICTURES.contains(file.type) {
-        if file.size <= 128 * 1024 { out.image = .Some(std.enc.base64_str(scope.Outside.part(id, 0)?, .Standard)) }
+        out.image = .Some(std.enc.base64_str(scope.Outside.part(id, 0)?, .Standard))
         return out
     }
     let name = file.name.lower()
     let book = name.ends_with(".xlsx")
     let sheet = name.ends_with(".csv") || name.ends_with(".tsv")
     let word = name.ends_with(".docx")
-    let plain = file.type.starts_with("text/") || file.type is "application/json" | "application/xml" | "message/rfc822" | "image/svg+xml"
-    if !(book || sheet || word || plain) || (book || word) && file.size > scope.PART_OF_FILE { return out }
     let bytes = scope.Outside.part(id, 0)?
     let partial = file.size > bytes.len()
     out.text = if book { scope.preview.workbook_text(bytes, mut partial) }

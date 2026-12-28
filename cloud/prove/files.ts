@@ -105,7 +105,11 @@ sys.stdout.buffer.write(b.getvalue())
     is(`${kind} gives only the text that fits`, kind === "docx" ? result.text?.trim() === "Hello" && !result.image : result.text?.startsWith("Values") && result.download && Buffer.byteLength(result.text) <= 64_000)
   }
 
+  await it.bill()
   const once = (await one("file.read", { id, link: true })).download.url
+  const pdf = await one("file.read", { id })
+  const links = await it.bill()
+  is("plain links and files without previews use neither a reader nor R2", pdf.download && !links.readers!.calls && !links.files.b, links.readers)
   const preview = await fetch(once, { headers: { "sec-purpose": "prefetch" } })
   is("a prefetch is refused without caching", preview.status === 404 && preview.headers.get("cache-control")?.includes("no-store"))
   is("the link still gives the file", (await fetch(once)).status === 200)
