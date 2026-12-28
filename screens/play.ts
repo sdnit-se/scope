@@ -379,7 +379,7 @@ const conversations = async () => {
 
 const desk = async () => {
   const page = await opens('/customers?view=all')
-  is('a file that is let go beside what takes it does not take the place of Scope', await page.evaluate(() => ['nav', 'header', 'body'].every((on) => {
+  is('a file that is let go beside what takes it does not take the place of Scope', await page.evaluate(() => ['nav', 'main', 'body'].every((on) => {
     const data = new DataTransfer(); data.items.add(new File(['x'], 'x.txt', { type: 'text/plain' }))
     return ['dragover', 'drop'].every((what) => !document.querySelector(on)!.dispatchEvent(new DragEvent(what, { dataTransfer: data, bubbles: true, cancelable: true })))
   })))
