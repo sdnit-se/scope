@@ -9,8 +9,12 @@ pub struct Apply { pub connection: scope.Id }
 @derive(std.Json, scope.Row)
 priv struct Step {
     id: scope.Id, message: str, keys: Vec<str>, leaves: bool, back: bool, added: Vec<str>, left: bool,
+    /// What the labels were called when it was written down.
+    names: Vec<str>,
     /// Nobody knew how it had ended when somebody asked to have it undone.
     doubt: bool,
+    /// Whoever asked saw by which names it would go. New mail, and what an older screen sends, goes by the label alone.
+    shown: bool,
 }
 
 @derive(std.Json)
@@ -47,8 +51,8 @@ priv fn take(ask: Apply) -> Work needs { scope.Records } fails { scope.Refusal }
     let .Some(way) = way_to_change(box)? else { return none }
     let step: Option<Step> = scope.known_one(sql"""
         SELECT id, message, coalesce(keys, '[]') AS keys, coalesce(leaves, false) AS leaves, state = 'undoing' AS back,
-          coalesce(added, '[]') AS added, coalesce("left", false) AS "left",
-          pending IS NOT NULL AS doubt
+          coalesce(added, '[]') AS added, coalesce("left", false) AS "left", coalesce(names, '[]') AS names,
+          pending IS NOT NULL AS doubt, coalesce(shown, false) AS shown
         FROM sorted WHERE +member = ${box.member} AND ${sql.frag(UNDER_WAY)} AND state <> 'going'
           AND (state = 'undoing' OR source IS NOT 'incoming' OR ${box.sorts})
         ORDER BY state = 'undoing' DESC, id LIMIT 1
@@ -120,11 +124,26 @@ priv fn inspect_mail(work: Work) -> Plan needs { scope.Outside, scope.Vault } {
         } else if away || !has.contains("INBOX") || has.contains("DRAFT") || has.contains("SENT") {
             plan.how = "gone"
         } else {
-            let ids = if work.labels.is_empty() { [] } else { in_gmail(gmail, work.labels, mut plan.labels)? }
-            plan.added = scope.once_each([one.gmail.clone() for one in ids if !has.contains(one.gmail)])
-            plan.starred = step.leaves && has.contains("STARRED")
-            plan.left = step.leaves && !plan.starred
-            plan.how = if plan.added.is_empty() && !plan.left { "done" } else { "going" }
+            let own: Vec<GmailLabel> = if work.labels.is_empty() { [] } else {
+                gmail.get<GmailLabels>("labels")?.labels.filter({ one => one.kind == "user" })
+            }
+            // Whoever pressed a name goes by that. Where somebody calls it something else in Gmail nothing is done, and from then
+            // on it is called that here too, so that the next press says where it goes. New mail goes on into it.
+            if step.shown {
+                for label in work.labels {
+                    if own.find_index({ one => one.id == label.gmail && !is_ours(label, one.name) }) is .Some(at) {
+                        plan.how = "renamed"
+                        plan.labels.push(Given { key: label.key.clone(), gmail: label.gmail.clone(), called: own[at].name.clone() })
+                    } else if !step.names.contains(label.name) && plan.how.is_empty() { plan.how = "changed" }
+                }
+            }
+            if plan.how.is_empty() {
+                let ids = in_gmail(gmail, own, work.labels, mut plan.labels)?
+                plan.added = scope.once_each([one.gmail.clone() for one in ids if !has.contains(one.gmail)])
+                plan.starred = step.leaves && has.contains("STARRED")
+                plan.left = step.leaves && !plan.starred
+                plan.how = if plan.added.is_empty() && !plan.left { "done" } else { "going" }
+            }
         }
     }
     if read is .Err(e) {
@@ -143,13 +162,17 @@ priv fn taking_back(step: Step, has: Vec<str>) -> str {
     if !step.added.any({ one => has.contains(one) }) && (!step.left || inside) { "undone" } else { "kept" }
 }
 
+/// Whether a label in Gmail is called as here, or as it was here until lately, also where it lies under another one.
+priv fn is_ours(label: Kept, name: str) -> bool {
+    let now = name.trim().lower()
+    [label.name.trim().lower(), label.called.trim().lower()].any { ours => !ours.is_empty() && (now == ours || now.ends_with("/$ours")) }
+}
+
 /// The id in Gmail of each label. One that is there under the same name, whatever its capitals, is taken, and one that
 /// is not is made. `given` has those that were found also when it breaks off.
-priv fn in_gmail(gmail: scope.gmail.Gmail, labels: Vec<Kept>, mut given: Vec<Given>) -> Vec<Given>
+priv fn in_gmail(gmail: scope.gmail.Gmail, own: Vec<GmailLabel>, labels: Vec<Kept>, mut given: Vec<Given>) -> Vec<Given>
     needs { scope.Outside } fails { scope.Refusal }
 {
-    let there: GmailLabels = gmail.get("labels")?
-    let own = there.labels.filter { one => one.kind == "user" }
     for label in labels {
         let name = label.name.trim().clone()
         let at = own.find_index { one => one.id == label.gmail }
@@ -185,18 +208,20 @@ priv fn checked(work: Work, plan: Plan) -> scope.Then<Sending, scope.Nothing> ne
         return end
     }
     let changes: Vec<scope.Change> = []
-    for label in work.labels {
+    if plan.how == "renamed" { changes = called_as_there(box.member, plan.labels)? } else { for label in work.labels {
         for given in plan.labels {
             if label.key != given.key || label.gmail == given.gmail && !label.called.is_empty() { continue }
             changes.push(is_called(label, given))
         }
-    }
+    } }
     if plan.how == "shut" || plan.how == "wait" || plan.how == "gone" {
         let _ = scope.Records.put(changes)?
         finish(box, step, plan.how, false)?
         return end
     }
-    let set: Vec<(str, std.json.Value)> = [scope.to("state", plan.how)]
+    let left_alone = plan.how is "renamed" | "changed"
+    let set: Vec<(str, std.json.Value)> = [scope.to("state", if left_alone { "kept" } else { plan.how.clone() })]
+    if left_alone { set.push(scope.to("held", plan.how)) }
     if !step.back {
         set.append_move([scope.to("added", plan.added), scope.to("left", plan.left)])
         if plan.starred { set.push(scope.to("held", "starred")) }
@@ -267,6 +292,19 @@ priv fn next_change(box: Box) needs { scope.Records } fails { scope.Refusal } {
     if waits_there(box.member)? { apply_later(box.id)? }
     let old = sql"SELECT id FROM label WHERE member = ${box.member} AND gmail <> '' AND called IS NOT trim(name) LIMIT 1"
     if scope.known_one<One>(old)?.is_some() { rename_soon(box.id)? }
+}
+
+/// Labels get the names that they have in Gmail by now, without what they lie under there. One that cannot be a name here,
+/// or that another label has, is left as it is.
+priv fn called_as_there(member: scope.Id, given: Vec<Given>) -> Vec<scope.Change> needs { scope.Records } fails { scope.Refusal } {
+    let (all, out): (Vec<Kept>, Vec<scope.Change>) = (labels_of(member)?, [])
+    for one in given {
+        let parts = one.called.split("/")
+        let name = parts[parts.len() - 1].trim().clone()
+        if name.is_empty() || name.char_count() > 32 || all.any({ label => label.name.trim().lower() == name.lower() }) { continue }
+        for label in all { if label.key == one.key { out.push(scope.Change.to("label", label.id, [scope.to("name", name), scope.to("called", name)])) } }
+    }
+    out
 }
 
 priv fn is_called(label: Kept, given: Given) -> scope.Change {
@@ -458,7 +496,8 @@ priv fn history(ask: AskHistory) -> History needs { scope.Records, scope.Vault }
           coalesce(s.known, '') AS known, ${sql.frag(UNDOABLE)} AS undoable,
           s.state = 'unsure' AND s.pending IS NULL AS unchecked
         FROM sorted s CROSS JOIN record r CROSS JOIN act a WHERE s.$mine AND r.id = s.id AND a.id = r.made
-          AND (s.state <> 'done' OR ${sql.frag(UNDOABLE)}) ORDER BY s.state = 'unsure' DESC, s.id DESC LIMIT ${limit + 1}
+          AND (s.state <> 'done' OR ${sql.frag(UNDOABLE)}) AND (s.state <> 'kept' OR s.thread IS NOT NULL)
+          ORDER BY s.state = 'unsure' DESC, s.id DESC LIMIT ${limit + 1}
         """)?
     let more = entries.len() > limit
     entries.truncate(limit)
@@ -486,8 +525,10 @@ priv const REMEMBERED: u64 = 500
 
 priv fn night(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("sorting-forgotten")?
+    // Also what was sorted in the Gmail before, when another is connected by now.
     let left: Vec<One> = scope.known(sql"""
-        SELECT s.id FROM member_all m CROSS JOIN sorted s WHERE s.member = m.id AND ${sql.frag(SORTS_NOTHING)}
+        SELECT s.id FROM member_all m CROSS JOIN sorted s WHERE s.member = m.id AND (${sql.frag(SORTS_NOTHING)}
+          OR s.id < (SELECT c.id FROM connection c WHERE c.member = m.id AND c.purpose = 'sort' AND c.over_at IS NULL))
           LIMIT $AT_ONCE
         """)?
     scope.Records.erase_all([one.id for one in left])?

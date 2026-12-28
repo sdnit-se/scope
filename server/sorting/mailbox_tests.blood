@@ -376,6 +376,168 @@ test "a preview changes nothing, and what would leave the inbox is looked at onc
     }
 }
 
+test "mail goes where somebody saw that it would, or nowhere, and that is said" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            for id in ["a1", "a2"] { in_gmail(id) }
+            let by = [scope.sorting.Label { key: key.clone(), name: if key == "nyhetsbrev" { "Letters" } else { key.clone() }, on: true, leaves: key == "nyhetsbrev" } for key in scope.sorting.BUILT_IN]
+            let seen = tried(box.sven, "sort.preview", scope.sorting.Preview { ids: ["a1", "a2"], own: ["sven@example.test"], labels: by.clone(), connection: .Some(box.connection) })?
+            let picks: Vec<scope.sorting.Pick> = [scope.sorting.Pick {
+                message: "a${i + 1}", seen: .Some(std.json.decode(at(seen, "mails.$i.evidence.seen"))?), shown: .Some(scope.sorting.Shown { labels: ["nyhetsbrev"], leaves: i == 0 }),
+            } for i in 0..2u64]
+            // Other labels than those that it was shown with, or another mailbox, and nothing of it is begun.
+            let others = by.clone()
+            others[0].name = "Clients"
+            let ask = scope.sorting.SortMail { mails: picks.clone(), labels: .Some(by.clone()), connection: .Some(box.connection) }
+            assert refusal(box.sven, "sort.mail", scope.sorting.SortMail { labels: .Some(others), ..ask.clone() }) == "moved: Your labels have changed since. See where it would go now."
+            assert refusal(box.sven, "sort.mail", scope.sorting.SortMail { connection: .Some(new_id()), ..ask.clone() }).starts_with("moved: Another Gmail")
+            assert refusal(box.sven, "sort.list", scope.sorting.Listing { connection: .Some(new_id()), inbox: true }).starts_with("moved: Another Gmail")
+            let _ = tried(box.sven, "sort.mail", ask)?
+            let _ = worked_off()?
+            // The second one was said to stay in the inbox, and would leave it.
+            assert stands()? == "a1 done Label_9 left, a2 kept" && asked_out("messages/a2/modify") == 0
+            assert held_as("a2")? == "changed"
+        }
+    }
+}
+
+/// Somebody chooses a label for them, by the name that they see.
+priv fn put_under(id: str, key: str = "kunder", name: str = "kunder") -> scope.sorting.SortMail {
+    let shown = scope.sorting.Shown { labels: [key.clone()], leaves: false, names: [name.clone()] }
+    scope.sorting.SortMail { mails: [scope.sorting.Pick { message: one.clone(), labels: .Some([key.clone()]), shown: .Some(shown.clone()) } for one in id.split(" ")] }
+}
+
+/// Why the last that is written down of a mail is as it is.
+priv fn held_as(message: str) -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"SELECT coalesce(held, '') FROM sorted WHERE message = $message ORDER BY id DESC LIMIT 1")?
+}
+
+test "whatever stops a mail that somebody sorts is written down at once, with why" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            for id in ["a1", "a2", "a3", "a5"] { in_gmail(id) }
+            // Its label has another name by then, or is off.
+            let label = label_called(box.sven, "kunder")?
+            let _ = tried(box.sven, "sort.mail", put_under("a1"))?
+            let _ = as_scope([Change.to("label", label, [to("name", "Clients")])])?
+            let _ = worked_off()?
+            assert held_as("a1")? == "changed"
+            let _ = as_scope([Change.to("label", label, [to("name", "kunder")])])?
+            let _ = tried(box.sven, "sort.mail", put_under("a2"))?
+            let _ = as_scope([Change.to("label", label, [to("on", false)])])?
+            let _ = worked_off()?
+            assert held_as("a2")? == "changed"
+            let _ = as_scope([Change.to("label", label, [to("on", true)])])?
+            // Sorting is stopped before the mail is looked at.
+            let _ = tried(box.sven, "sort.mail", put_under("a3"))?
+            let _ = tried(box.sven, "sort.off", Nothing {})?
+            let _ = worked_off()?
+            assert held_as("a3")? == "paused"
+            // It has left the inbox, or Gmail does not say what it is.
+            in_gmail("a4", "\"Label_7\"")
+            let _ = tried(box.sven, "sort.mail", put_under("a4"))?
+            let _ = worked_off()?
+            assert held_as("a4")? == "outside"
+            Posted.answers("messages/a5?", 404, "{}")
+            let _ = tried(box.sven, "sort.mail", put_under("a5"))?
+            let _ = worked_off()?
+            assert held_as("a5")? == "unread" && asked_out("/modify") == 0
+            // Where nothing is known of the mail but its number, there is nothing to tell of it.
+            assert at(tried(box.sven, "sort.history", scope.sorting.AskHistory {})?, "entries.*.held") == "outside|changed|changed"
+        }
+    }
+}
+
+test "a press meets the name that a label has in Gmail by now, and the next one goes there under that name" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            let label = label_called(box.sven, "kunder")?
+            let _ = as_scope([Change.to("label", label, [to("gmail", "Label_77"), to("called", "kunder")])])?
+            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Work/Boss-Urgent","type":"user"}]}"#)
+            for id in ["a1", "a2", "a3", "a4"] { in_gmail(id) }
+            // Two at once. Nothing is done with either, since both were pressed under the old name.
+            let _ = tried(box.sven, "sort.mail", put_under("a1 a2"))?
+            let _ = worked_off()?
+            assert stands()? == "a1 kept, a2 kept" && held_as("a1")? == "renamed" && held_as("a2")? == "changed" && asked_out("/modify") == 0
+            // It is called that here too, and nobody calls it anything else in Gmail.
+            assert Db.ask(sql"SELECT name || ' ' || called || ' ' || gmail FROM label WHERE key = 'kunder'")? == "Boss-Urgent Boss-Urgent Label_77"
+            let _ = tried(box.sven, "sort.mail", put_under("a3", "kunder", "Boss-Urgent"))?
+            let _ = worked_off()?
+            assert stands()? == "a1 kept, a2 kept, a3 done Label_77" && asked_out("PATCH") == 0
+            // A name that another label has here is not taken, and nothing is done.
+            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Letters","type":"user"}]}"#)
+            let _ = tried(box.sven, "sort.mail", put_under("a4", "kunder", "Boss-Urgent"))?
+            let _ = worked_off()?
+            assert held_as("a4")? == "renamed" && Db.ask(sql"SELECT name FROM label WHERE key = 'kunder'")? == "Boss-Urgent"
+        }
+    }
+}
+
+test "new mail goes on into a label with another name in Gmail, and so does what is asked for without a name" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            let _ = tried(box.sven, "sort.on", Nothing {})?
+            let _ = worked_off()?
+            let _ = as_scope([Change.to("label", label_called(box.sven, "nyhetsbrev")?, [to("gmail", "Label_77"), to("called", "Letters")])])?
+            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"To read","type":"user"}]}"#)
+            in_gmail("a1")
+            arrived(["a1"], "110")
+            next_look()?
+            assert stands()? == "a1 done Label_77 left"
+            // An older screen does not say what stood there.
+            in_gmail("a0")
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a0", labels: .Some(["nyhetsbrev"]) }] })?
+            let _ = worked_off()?
+            assert stands()? == "a0 done Label_77, a1 done Label_77 left"
+            // A press in between changes nothing for what comes by itself after it.
+            in_gmail("a2")
+            let _ = tried(box.sven, "sort.mail", put_under("a2", "nyhetsbrev", "Letters"))?
+            let _ = worked_off()?
+            in_gmail("a3")
+            arrived(["a3"], "111")
+            next_look()?
+            assert stands()? == "a0 done Label_77, a1 done Label_77 left, a2 kept, a3 done Label_77 left"
+        }
+    }
+}
+
+test "what was sorted in the Gmail before is forgotten also when another is connected before the night is done" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            sorted_for_months(box.sven.member, 3)?
+            let _ = as_scope([Change.to("connection", box.connection, [to("over_at", Db.now())])])?
+            let other = new_id()
+            let _ = as_scope([Change.make("connection", other, [to("member", box.sven.member), to("purpose", "sort"), to("account", "other@example.test"), to("changes", true), to("key", "k")])])?
+            let _ = as_scope([Change.make("sorted", new_id(), [to("member", box.sven.member), to("message", "b1"), to("state", "kept")])])?
+            let _ = tried_inside("sort.night")?
+            assert stands()? == "b1 kept"
+        }
+    }
+}
+
+test "only the inbox is listed when that is asked for, and what somebody sorts by hand asks no model" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            let _ = tried(box.sven, "change", these_changes([Change.make("label", new_id(), [to("member", box.sven.member), to("key", "mine"), to("name", "Mine"), to("on", true), to("leaves", false), to("asks", "Offers")])]))?
+            Posted.answers("messages?maxResults=200", 200, r#"{"messages":[{"id":"a1"}]}"#)
+            let _ = tried(box.sven, "sort.list", scope.sorting.Listing { inbox: true })?
+            assert asked_out("q=in%3Ainbox") == 1
+            in_gmail("a1")
+            // The model is away, and that keeps nothing which it is not asked about.
+            Posted.answers("/run/@cf/cloudflare/clef", 401, "{}")
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a1", labels: .Some(["kunder"]) }] })?
+            let _ = worked_off()?
+            assert stands()? == "a1 done Label_1" && asked_out("/run/@cf") == 0
+        }
+    }
+}
+
 test "labels hold together, and a new name is given to the label in Gmail too" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -692,7 +854,8 @@ test "pausing while the labels are being read cancels the change and any earlier
             let _ = tried(box.sven, "sort.off", Nothing {})?
             let _ = as_a_call({ => try waited(book, reading) })?
             let _ = worked_off()?
-            assert labels_there(mail)? == before && asked_out("/modify") == 0 && stands()?.is_empty()
+            assert labels_there(mail)? == before && asked_out("/modify") == 0
+            assert stands()? == "$mail kept" && held_as(mail)? == "paused"
         }
     }
 }

@@ -189,6 +189,8 @@ test "rules are changed over nobody else's, and a switch that nobody has set is 
     assert p.shows("Somebody has changed Rules since you opened it.") && p.shows("From @halden.example")
     p.press("Archive matching mail")
     assert last_of(p).contains("\"from\":{\"leaves\":null}")
+    p.becomes("label", "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":true,\"rules\":${kept.replace("}", ",\"careful\":true}")},\"asks\":\"\"}]")
+    assert p.shows("From @halden.example. Known senders stay in the inbox.")
 }
 
 fn checks_asked(p: web.Trial) -> u64 { p.sent.filter({ one => one.contains("gmail.check") }).len() }
@@ -248,8 +250,20 @@ test "whoever has lost the right to it still sees by what their mail is sorted, 
     p.waits(10_000)
     p.hears("member")
     p.settles()
-    assert p.shows("Only disconnecting can stop sorting") && !p.shows("Pause") && !p.shows("Make the labels") && p.shows("All about Halden") && p.has_attr("aria-label", "Disconnect")
+    assert p.shows("Only disconnecting can stop sorting") && p.node_called("button", "Pause") == 0 && !p.shows("Look now") && !p.shows("Make the labels") && p.shows("All about Halden") && p.has_attr("aria-label", "Disconnect")
     p.press("Rules")
     p.press("Archive matching mail")
     assert last_of(p).contains("\"set\":{\"leaves\":false}")
+}
+
+test "whoever may only pause it can do that, and not turn it on" {
+    let may = "{\"sends\":true,\"letters\":[],\"may\":[\"sort.off\"],\"rests\":[\"role\"]}"
+    for (on, there) in [("true", "Pause"), ("false", "Your role cannot turn on sorting.")] {
+        let p = mail_at("/settings/mail", sorting_way("\"sorts\":$on"), HALDEN)
+        p.answers.insert("screens.sends", may.clone())
+        p.waits(10_000)
+        p.happens(web.Happened { what: "said", text: "member" })
+        p.settles()
+        assert p.shows(there) && !p.shows("Look now") && !p.shows("Turn it on") && !p.shows("Sort existing mail")
+    }
 }
