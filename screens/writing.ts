@@ -8,7 +8,7 @@ const bad: string[] = []
 let good = 0
 const is = (what: string, now: unknown, wants: unknown = true) => { if (JSON.stringify(now) === JSON.stringify(wants)) good++; else bad.push(`${what}: ${JSON.stringify(now)} and not ${JSON.stringify(wants)}`) }
 mkdirSync(pictures, { recursive: true })
-ends_by(engine === 'chromium' ? 55 : 170, () => `${good} held\n${bad.join('\n')}`)
+ends_by(engine === 'chromium' ? 100 : 240, () => `${good} held\n${bad.join('\n')}`)
 const browser = await starts()
 
 /** A company, and what to write in there. Each trial of each engine has one of its own, or they would change each other's, and what is written is taken back, since a customer stands where the last note puts it. */
@@ -16,7 +16,7 @@ const opens = async (nth: number, how: How = {}) => {
   const mine = await colleague(browser, how), page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 15_000)
   page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error: ${one.message} ${one.stack?.split('\n').slice(1, 8).join(' < ') ?? ''}`) })
-  await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').nth(['chromium', 'webkit', 'firefox'].indexOf(engine) * 4 + nth).click()
+  await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').nth(['chromium', 'webkit', 'firefox'].indexOf(engine) * 5 + nth).click()
   await page.getByRole('textbox', { name: 'Write a note' }).waitFor()
   return page
 }
@@ -39,6 +39,8 @@ const held = (page: Page) => page.evaluate(() => {
   return one.lines.map((l: any) => { let said = (l.runs ?? []).map((r: any) => r.text).join(''); for (const n of [...new Set([one.marked.from, one.marked.to].filter((p: any) => p.line === l.id).map((p: any) => p.at))].sort((a: any, b: any) => b - a) as number[]) said = `${said.slice(0, n)}|${said.slice(n)}`; return said })
 })
 const reads = async (page: Page, what: string, wants: string[]) => { await page.waitForTimeout(40); is(what, await now(page), wants); is(`${what}, in Blood`, await held(page), wants) }
+/** What stands in a text that keeps more than its lines. */
+const stands_now = async (page: Page, what: string, wants: string[]) => { await page.waitForTimeout(40); is(what, await now(page), wants) }
 const tells = async (what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { bad.push(`${what}: ${(e as Error).message.split('\n').slice(0, 3).join(' ')}`) } }
 const empties = async (page: Page) => { await text(page).click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace') }
 
@@ -185,6 +187,62 @@ const tools = async () => {
 }
 
 /** Pasting, and what a spelling checker or a phone puts in the place of a word. */
+/** The text of a note on its own page, which saves itself. */
+const saves = async () => {
+  const page = await opens(4), keys = page.keyboard, mine = (page: Page) => page.getByRole('textbox', { name: 'Text', exact: true })
+  const plainly = async (page: Page) => (await now(page)).map((one) => one.replace('|', ''))
+  const stands = (page: Page, wants: string[]) => page.waitForFunction((wants) => JSON.stringify([...document.querySelectorAll('[contenteditable=true] [data-line]')].map((one) => one.textContent)) === wants, JSON.stringify(wants)).then(() => true, async () => JSON.stringify(await plainly(page)))
+  const saved = (page: Page, timeout = 15_000) => page.getByText('Saved', { exact: true }).waitFor({ timeout })
+  await text(page).click(); await keys.type('Price > 900 & more'); await keys.press('Enter'); await keys.type('two'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
+  await page.waitForTimeout(400); await page.locator('article', { hasText: 'Price' }).first().getByRole('link', { name: 'Note', exact: true }).click(); await mine(page).waitFor()
+  const there = page.url()
+  await tells('a text that saves itself', async () => {
+    is('it stands there as it was typed', await plainly(page), ['Price > 900 & more', 'two'])
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type(' three'); await stands_now(page, 'letters', ['Price > 900 & more', 'two three|'])
+    await saved(page); await page.reload(); await mine(page).waitFor(); is('and are there when the page is loaded anew', await stands(page, ['Price > 900 & more', 'two three']))
+  })
+  await tells('without a line', async () => {
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await page.context().setOffline(true); await keys.type(' four'); await page.waitForTimeout(1_600)
+    await stands_now(page, 'one writes on without a line', ['Price > 900 & more', 'two three four|']); is('and it is not said to be saved', await page.getByText('Saved', { exact: true }).count(), 0)
+    await page.goto('about:blank'); await page.context().setOffline(false); await page.goto(there); await mine(page).waitFor()
+    is('it is there when the page is opened again', await stands(page, ['Price > 900 & more', 'two three four'])); await saved(page)
+  })
+  await tells('left at once', async () => {
+    const left = () => page.evaluate(() => Object.entries(localStorage).filter(([name, value]) => name.includes('text note') && value.length > 4).length)
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type(' five'); await page.getByRole('link', { name: 'Today', exact: true }).click(); await page.waitForURL(/today/)
+    await page.waitForFunction(() => !Object.entries(localStorage).some(([name, value]) => name.includes('text note') && value.length > 4)); is('what one leaves at once is saved from another page', await left(), 0)
+    // A tab that is closed in the middle of a word has it when it is opened again, whether or not that had arrived.
+    await page.goto(there); await mine(page).waitFor(); is('and is there', await stands(page, ['Price > 900 & more', 'two three four five']))
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 5; i++) await keys.press('Backspace')
+    const closed = await page.context().newPage(); await page.goto('about:blank'); await closed.goto(there); await mine(closed).waitFor(); is('nor is what was taken away there again', await stands(closed, ['Price > 900 & more', 'two three four'])); await saved(closed, 7_000).catch(() => undefined); await closed.close()
+    await page.goto(there); await mine(page).waitFor(); is('nor later', await stands(page, ['Price > 900 & more', 'two three four']))
+  })
+  await tells('a point that is ticked by mistake', async () => {
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.press('Enter'); await keys.type('[] call'); await saved(page)
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur()); const box = mine(page).getByRole('checkbox'); await page.waitForTimeout(1_200)
+    await box.click(); is('a press ticks it', await box.getAttribute('aria-checked'), 'true'); await keys.press('ControlOrMeta+z')
+    await page.waitForFunction(() => document.querySelector('[contenteditable=true] [role=checkbox]')?.getAttribute('aria-checked') === 'false').then(() => { good++ }, () => bad.push('Ctrl Z at once takes a tick back: it stays'))
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 7; i++) await keys.press('Backspace'); await stands(page, ['Price > 900 & more', 'two three four']); await saved(page)
+  })
+  await tells('in two windows', async () => {
+    const other = await page.context().newPage(); await other.goto(there); await mine(other).waitFor()
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); is('the other window shows it at once', await stands(other, ['Price > 900 & more', 'two three four!']))
+    await mine(other).click(); await other.keyboard.press('ControlOrMeta+Home'); await other.keyboard.type('A '); is('and this one what is written there', await stands(page, ['A Price > 900 & more', 'two three four!']))
+    await other.waitForTimeout(1_600); await other.close(); is('and it stays', await stands(page, ['A Price > 900 & more', 'two three four!']))
+  })
+  await tells('beside a colleague', async () => {
+    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(there); await mine(theirs).waitFor(); is('a colleague sees it', await stands(theirs, ['A Price > 900 & more', 'two three four!']))
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await mine(theirs).click(); await theirs.keyboard.press('ControlOrMeta+Home')
+    await Promise.all([keys.type(' from me', { delay: 30 }), theirs.keyboard.type('Their ', { delay: 30 })])
+    const both = ['Their A Price > 900 & more', 'two three four! from me']
+    is('both write at once, and one has all of it', await stands(page, both)); is('and so has the other', await stands(theirs, both))
+    await keys.type('.'); is('the caret stood still', (await now(page)).at(-1), 'two three four! from me.|'); await theirs.context().close()
+  })
+  // It leaves the company as it was.
+  await saved(page); await page.getByRole('button', { name: 'More', exact: true }).first().click(); await page.getByRole('menuitem', { name: 'Move to trash' }).click(); await page.waitForTimeout(500)
+  await page.context().close()
+}
+
 const others = async () => {
   const page = await opens(2, { width: 950, touch: true }), keys = page.keyboard
   await tells('a finger', async () => {
@@ -203,7 +261,10 @@ const others = async () => {
   await page.context().close()
 }
 
-await Promise.all([plain(), composed(), others(), tools()])
+// The containers of the others draw on the processor, and for one page at a time, as in `play.ts`.
+const parts: [string, () => Promise<unknown>][] = Object.entries({ plain, composed, others, tools, saves })
+const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped: ${(e as Error).message.split('\n').slice(0, 3).join(' ')}`))
+if (engine === 'chromium') await Promise.all(parts.map(plays)); else for (const one of parts) await plays(one)
 console.log(`${engine}: ${good} held${bad.length ? `, ${bad.length} did not:\n${bad.join('\n')}` : ''}`)
 await browser.close()
 process.exit(bad.length ? 1 : 0)
