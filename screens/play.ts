@@ -245,10 +245,10 @@ const mailings = async () => {
     is('nothing of it stands beyond the edge of a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('header button')].every((one) => one.getBoundingClientRect().right <= innerWidth)))
     await reads(page, 'a mail to many on a phone'); await page.setViewportSize({ width: 950, height: 900 })
     await page.getByRole('button', { name: 'Mailings', exact: true }).click(); await page.waitForURL(/mailings$/)
-    await page.getByRole('button', { name: 'New mailing' }).click(); await page.getByRole('option', { name: `Design ${mark}` }).click(); await page.waitForURL(/mailings\/./); made.push(open())
-    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Name')); await page.keyboard.type(`New ${mark}`); await page.keyboard.press('Enter'); await page.getByText('Name is saved.').waitFor()
+    await page.getByRole('button', { name: 'New mailing' }).click(); await page.getByRole('option', { name: `Design ${mark}` }).click(); await page.waitForURL(/designer\/./); made.push(open())
+    const subject = page.getByRole('textbox', { name: 'Subject', exact: true }); await subject.waitFor(); await page.waitForFunction(() => document.activeElement?.matches('input')); await page.keyboard.type(`New ${mark}`); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
     const begun = (await does('find', { kind: 'draft', fields: ['name', 'content', 'design'], where: { field: 'id', is: made[1] } })).rows[0]
-    is(`a new mail follows its design, begins with what that begins with, and is called what is typed first (${begun?.name})`, begun?.name === `New ${mark}` && begun.design?.id === design && begun.content.sections[0]?.cols[0].parts[0].h === 20 && begun.content.sections[0].id !== 'one')
+    is(`a new mail follows its design, begins with what that begins with, and is called by its subject (${begun?.name})`, begun?.name === `New ${mark}` && begun.design?.id === design && begun.content.sections[0]?.cols[0].parts[0].h === 20 && begun.content.sections[0].id !== 'one')
   })
   await does('change', { changes: [...[draft, ...made].map((id) => ({ kind: 'draft', id, trash: true })), { kind: 'list', id: list, trash: true }, { kind: 'person', id: person.id, trash: true }, { kind: 'design', id: design, trash: true }] })
   await mine.close()
