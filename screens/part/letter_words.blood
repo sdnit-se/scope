@@ -61,11 +61,15 @@ pub fn text_of(all: Vec<prose.Line>, lines: bool) -> str {
     if all.len() == 1 && all[0].runs.is_empty() && all[0].within.is_empty() { return "[]" }
     list_of(["{\"list\":${l.within.any({ a => a.is == "bulletList" })},\"inline\":${runs_raw(runs_of(l.runs))}}" for l in all])
 }
+/// Where a link of the writer leads from a letter. A place in Scope or a telephone is nowhere to whoever gets it.
+fn leads_to(to: str) -> Option<str> { if to == BOOKING { .Some("{{bookingLink}}") } else if to.starts_with("/") || to.lower().starts_with("tel:") { .None } else { link_of(to) } }
+/// Whether something in it leads where a letter cannot.
+pub fn leads_astray(all: Vec<prose.Line>) -> bool { all.any({ l => l.runs.any({ r => r.marks.any({ m => prose.mark_is(m, "link") && leads_to(prose.held_text(prose.held(m, "attrs"), "href")).is_none() }) }) }) }
 fn runs_of(runs: Vec<prose.Run>) -> Vec<Run_> {
     let out: Vec<Run_> = []
     for r in runs {
         let link: Option<str> = .None
-        for m in r.marks { if prose.mark_is(m, "link") { let to = prose.held_text(prose.held(m, "attrs"), "href"); link = if to == BOOKING { .Some("{{bookingLink}}") } else { link_of(to) } } }
+        for m in r.marks { if prose.mark_is(m, "link") { let to = prose.held_text(prose.held(m, "attrs"), "href"); link = leads_to(to) } }
         let marks = Marks_ { bold: r.is("bold"), italic: r.is("italic"), link }
         if prose.is_field(r.thing) {
             let a = prose.held(r.thing, "attrs")

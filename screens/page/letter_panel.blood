@@ -213,9 +213,9 @@ fn change(mut v: web.View, first: bool, d: letter.Dial, id: str, bag: letter.Bag
 }
 
 const PROSE_NAME: web.Look = web.look("prose-name", [.Ink(.Soft), .Type(.Small)])
-/// What the writer and the letter agreed on last, and how many times the text had become another then.
+/// What the writer and the letter agreed on last, how many times the text had become another then, and whether a link was taken off that no letter can have.
 @derive(std.Json)
-struct Agreed { text: str, edits: u64 = 0 }
+struct Agreed { text: str, edits: u64 = 0, astray: bool = false }
 /// Words with what is bold, links and fields in them, in the writer that notes have. What is written there is the letter's at once, and what the letter becomes otherwise, as when a step is taken back, is the writer's.
 fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, says: fn(LetterSaid) -> web.Act) {
     v.el("div", part.LINED, [.Key("prose")]) { v =>
@@ -227,8 +227,9 @@ fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, s
             if now != letter.text_of(w.lines, lines) { w = letter.written(now, lines, called); v.becomes(own, w) }
             v.becomes(agreed, Agreed { text: now.clone(), edits: w.edits })
         } else if w.edits != agreed.now.edits {
-            let text = letter.text_of(w.lines, lines)
-            v.becomes(agreed, Agreed { text: text.clone(), edits: w.edits })
+            let (text, astray) = (letter.text_of(w.lines, lines), letter.leads_astray(w.lines))
+            if astray { w = letter.written(text, lines, called); v.becomes(own, w) }
+            v.becomes(agreed, Agreed { text: text.clone(), edits: w.edits, astray })
             if text != now { v.then(sets(says, id, "text", .Json).with(text)) }
         }
         let back = web.focus("panel first")
@@ -236,6 +237,7 @@ fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, s
         // Only words that are there lead somewhere.
         if w.copied().is_some() || w.link().is_some() { items.push(part.Item { words: t"Leads to where one books a time", act: own.tell(prose.Did.Link { to: letter.BOOKING }).and(back.clone()), sign: .Date, apart: true }) }
         part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, items)
+        if agreed.now.astray { part.sorry(mut v, "A letter leads to a page on the web or to a mail address, and nowhere else.") }
         for (name, fallback) in letter.fields_in(now) { if called.find({ one => one.0 == name }) is .Some(it) { part.lined(mut v, t"${it.1}, for whoever has none", fallback, sets(says, id, "fallback $name", .Text)) } }
     }
 }
