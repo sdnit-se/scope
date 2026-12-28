@@ -12,7 +12,7 @@ pub const TOP_NAME: web.Look = web.look("top-name", [.Type(.Read), .Weight(.Stro
 pub const FINDS: web.Look = web.look("finds", [.Row(.None), .Grow, .AtLeast(.Column), .AtMost(.Name), .Narrow([.Keep, .AtMost(.Whole), .Pad(.None, .Line)]), .Is("alone", [.Keep, .AtLeast(.Field), .Wide(.Field), .Clips, .Within([.Over(.All), .AtMost(.Whole), .Wide(.Whole), .Pad(.None, .Line), .Back(.Sheet), .Above])]), .Is("on", [.Round(.Corner), .Ring(.ActInk), .Within([.Flat])])])
 /// How wide a list is, beside the pages and what is open.
 pub fn list_wide(mut v: web.View, has_panel: bool) -> i64 { v.wide.to_i64() - side_wide(v) - (if has_panel && !v.narrow { panel_px(mut v).0 } else { 0 }) }
-fn side_wide(v: web.View) -> i64 { if v.narrow { 0 } else { (if v.wide < 1_200 || v.is_folded() { 76 } else { 232i64 }) * v.tongue.likes.scale() / 100 } }
+fn side_wide(v: web.View) -> i64 { if v.narrow { 0 } else { (if v.wide < 1_200 || v.is_folded() { 56 } else { 224i64 }) * v.tongue.likes.scale() / 100 } }
 /// The width of .Waits at the usual text size, before a panel is adjusted.
 pub const WAITS_PX: i64 = 344
 /// How wide what is open is beside its list, and the most that it may be: as somebody has made it in this browser, or as wide as usual. A list keeps room for its names.
@@ -31,6 +31,7 @@ pub fn panel_wide(mut v: web.View) -> i64 {
 }
 const PANEL: web.Look = web.look("panel", [.Wide(.Waits), .Keep, .Stack(.S5), .Pad(.S5, .S6), .Scrolls, .Edge(.Left, .Line), .Back(.Sheet), .Broad([.Wide(.Panel)]), .Is("reading", [.Grow]), .Is("edge", [.Edge(.Left, .Line), .PadSide(.Left, .S7), .PadSide(.Right, .S5)]), .Narrow([.Over(.All), .Wide(.Whole)])])
 const BAR: web.Look = web.look("bar", [.Row(.S2), .Along(.Between), .Keep])
+const BUTTONS: web.Look = web.look("buttons", [.Row(.S4), .Wrap, .Keep])
 const FACTS: web.Look = web.look("facts", [.Row(.S5), .Wrap, .Keep, .Ink(.Soft)])
 const EMPTY: web.Look = web.look("empty", [.Pad(.S6, .S6), .Ink(.Soft), .Centered])
 /// What somebody wrote, and what happened. A line stands between two of them.
@@ -46,7 +47,7 @@ pub const TOGETHER: web.Look = web.look("together", [.Weight(.Strong), .PadSide(
 /// For whoever does not see the screen.
 pub const ONLY_SAID: web.Look = web.look("only-said", [.OnlySaid])
 /// Our own logo, where it is to be known at once.
-pub const OUR_LOGO: web.Look = web.look("our-logo", [.Square(.LogoLarge), .Keep, .Is("drawn", [.Fits, .Round(.Corner)])])
+pub const OUR_LOGO: web.Look = web.look("our-logo", [.Square(.LogoLarge), .Keep, .Is("drawn", [.Fits, .Round(.Tile)])])
 pub const LINES_CLOSE: web.Look = web.look("lines-close", [.Stack(.S3), .Keep])
 pub const PROSE: web.Look = web.look("prose", [.Lines, .Shrink])
 
@@ -103,6 +104,9 @@ pub fn reading(mut v: web.View, id: str, name: str, shuts: str, body: (mut web.V
 }
 @inline
 pub fn bar(mut v: web.View, body: (mut web.View) -> ()) { v.el("div", BAR, [], body) }
+/// Under a small form: what does it first, where the field begins, and what gives up beside it. Only before something is erased does the harmless one come first.
+@inline
+pub fn buttons(mut v: web.View, body: (mut web.View) -> ()) { v.el("div", BUTTONS, [], body) }
 @inline
 pub fn facts(mut v: web.View, body: (mut web.View) -> ()) { v.el("div", FACTS, [], body) }
 /// What something is called, and what it is. Nothing at all when there is nothing.
@@ -113,7 +117,7 @@ pub fn fact(mut v: web.View, label: web.Words, value: str) {
         v.el("span", PROSE, []) { v => v.text(value) }
     }
 }
-pub const FACT: web.Look = web.look("fact", [.Row(.S4), .LowAtLeast(.Field), .Keep])
+pub const FACT: web.Look = web.look("fact", [.Row(.S4), .LowAtLeast(.Field), .Keep, .Is("compact", [.Touch([.LowAtLeast(.Catch)])])])
 const FACT_KEY: web.Look = web.look("fact-key", [.Ink(.Soft), .Wide(.Column), .Keep])
 /// The rows of an answer, each drawn by `row`. While there are none it says so, or why, or `nothing` when there really is nothing.
 @inline
@@ -134,40 +138,52 @@ const NOWHERE: web.Look = web.look("nowhere", [.Stack(.None), .Across(.Middle), 
 /// What is not there, with a way on, so that nobody has to think of an address.
 pub fn nowhere(mut v: web.View, words: web.Words, way: web.Words, to: str) { v.el("div", NOWHERE, []) { v => { empty(mut v, words); button(mut v, way, web.go(to)) } } }
 const BEGIN: web.Look = web.look("begin-actions", [.Row(.S3), .Wrap, .Along(.Middle), .Pad(.None, .Line)])
-pub fn begin(mut v: web.View, words: web.Words, items: Vec<Item>) {
+pub fn begin(mut v: web.View, words: web.Words, items: Vec<Item>, icon: Sign = .None) {
     v.el("div", NOWHERE, []) { v =>
-        empty(mut v, words)
+        if icon == .None { empty(mut v, words) }
+        else { v.el("div", EMPTY, [.Role("status"), .Attr("title", v.tongue.says(words))]) { v =>
+            sign(mut v, icon, place: true)
+            v.says("span", ONLY_SAID, words)
+        } }
         v.el("div", BEGIN, []) { v => actions(mut v, "begin", items) }
     }
 }
 /// The same of a record that is erased, thrown away or closed to them, wherever that is, with the way back to where they came from.
 pub fn gone(mut v: web.View, back: str) { nowhere(mut v, t"This is not there any more, or closed to you.", t"Back to list", back) }
-const CHOICES_OF: web.Look = web.look("choices-of", [.Stack(.S3), .Across(.Start), .Pad(.S3, .Line)])
+const CHOICES_OF: web.Look = web.look("choices-of", [.Stack(.None), .Pad(.S3, .Line)])
+/// A line that leads somewhere, among others like it. Its sign stands under the heading.
+pub const WAY: web.Look = web.look("way", [.Row(.S4), .High(.Catch), .Keep, .Beyond(.S4), .Pad(.None, .S4), .Round(.Corner), .AtMost(.Dialog), .Weight(.Firm), .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
 /// Of what kind, where an address does not say. `to` is that address, without the kind.
 pub fn of_which(mut v: web.View, heading: web.Words, kinds: Vec<str>, to: str) {
     v.el("section", PANE, [.Label(heading.clone())]) { v =>
         v.el("header", TOP, []) { v => v.el("h1", TOP_NAME, []) { v => v.say(heading) } }
-        v.el("div", CHOICES_OF, []) { v => for name in kinds { if v.kind(name) is .Some(k) { let words = web.Words { key: k.words.clone() }; button(mut v, words, web.go("$to/$name"), sign: sign_in(v, name)) } } }
+        v.el("div", CHOICES_OF, []) { v => for name in kinds { if v.kind(name) is .Some(k) {
+            let (its, said) = (sign_in(v, name), v.tongue.word(k.words))
+            v.el("a", WAY, [.Key(name.clone()), .To("$to/$name")]) { v => v.el("span", LEVEL, []) { v => sign(mut v, its) }; v.text(said) }
+        } } }
     }
 }
 
 /// The places stand at the side with a sign over each word, as a list where there is room, and at the bottom of a phone.
 const SKIP: web.Look = web.look("skip", [.Over(.Top), .Above, .High(.Catch), .Apart(.All, .S4), .Back(.Near), .Ink(.ActInk), .Round(.Corner), .Weight(.Firm), .Ring(.ActInk), .UntilFocus([.OnlySaid]), .Print([.Gone])])
 const SITE: web.Look = web.look("site", [.Back(.Outside), .Row(.None), .Across(.Stretch), .Holds, .High(.Screen), .Narrow([.Upwards]), .Is("report", [.Print([.Back(.None), .Seen, .Flow])])])
-const SIDE: web.Look = web.look("side", [.Night, .Ink(.Ink), .Stack(.S1), .Pad(.S5, .S3), .Wide(.Rail), .Keep, .Unfolded([.Wide(.Side), .Stack(.None)]), .Narrow([.Row(.None), .Wide(.Whole), .Pad(.S3, .S2), .Back(.Sheet), .Edge(.Top, .Line)]), .Is("report", [.Print([.Gone])])])
+const SIDE: web.Look = web.look("side", [.Edge(.Right, .Line), .Stack(.S1), .Pad(.S5, .S3), .Wide(.Rail), .Keep, .Unfolded([.Wide(.Side), .Stack(.None)]), .Narrow([.Row(.None), .Wide(.Whole), .Pad(.S3, .S2), .Back(.Sheet), .Edge(.Right, .None), .Edge(.Top, .Line)]), .Is("report", [.Print([.Gone])])])
 const BRAND: web.Look = web.look("brand", [.Row(.S4), .Centered, .Keep, .High(.Bar), .Weight(.Strong), .Type(.Read), .Unfolded([.Along(.Start), .Pad(.None, .S4)]), .Narrow([.Gone])])
 const BRAND_SIGN: web.Look = web.look("brand-sign", [.Square(.Who), .Keep])
 const ONLY_BROAD: web.Look = web.look("only-broad", [.Gone, .Shrink, .OneLine, .Unfolded([.Seen])])
 const PLACE: web.Look = web.look("place", [
-    .Stack(.S1), .Across(.Middle), .Along(.Middle), .High(.Place), .Keep, .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .Close, .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Near), .Ink(.Ink), .Lift, .Hover([.Back(.Near)])]),
-    .Unfolded([.Row(.S4), .Along(.Start), .High(.Field), .Pad(.None, .S4), .Type(.Text)]), .Narrow([.Grow, .Is("here", [.Back(.None), .Flat])]),
+    .Stack(.S1), .Across(.Middle), .Along(.Middle), .High(.Catch), .Keep, .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .Close, .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Chosen), .Ink(.Ink), .Hover([.Back(.Chosen), .Ink(.Ink)])]),
+    .Unfolded([.Row(.S4), .Along(.Start), .High(.Field), .Pad(.None, .S4), .Type(.Text), .Round(.Full)]), .Narrow([.Grow, .High(.Place), .Is("here", [.Back(.None), .Flat])]),
 ])
+/// In the rail the signs stand alone. Their names come with a pointer, and are said to whoever does not see them.
+const PLACE_NAME: web.Look = web.look("place-name", [.Gone, .Shrink, .OneLine, .Unfolded([.Seen]), .Narrow([.Seen])])
 const SIDE_GAP: web.Look = web.look("side-gap", [.Grow, .Narrow([.Gone])])
-const MAIN: web.Look = web.look("main", [.Focus([.Ring(.ActInk)]), .Grow, .Row(.None), .Across(.Stretch), .Holds, .Clips, .Back(.Sheet), .Rim, .Round(.TopLeft), .Apart(.Top, .S4), .Broad([.Round(.Large), .Apart(.Right, .S4), .Apart(.Bottom, .S4)]), .Narrow([.Round(.None), .Apart(.Top, .None), .Flat]), .Is("report", [.Print([.Seen, .Flow, .Flat])])])
+const MAIN: web.Look = web.look("main", [.Focus([.Ring(.ActInk)]), .Grow, .Row(.None), .Across(.Stretch), .Holds, .Clips, .Back(.Sheet), .Is("report", [.Print([.Seen, .Flow, .Flat])])])
 const PAGE: web.Look = web.look("page", [.Grow, .Row(.None), .Across(.Stretch), .Is("report", [.Print([.Seen, .Flow])])])
 
 /// The pages at the side, the one that is open, and what is said in passing.
 pub fn site(a: web.Around, mut v: web.View) {
+    v.dressed(BY_SIGN)
     // Whoever is not in stands at the door, and so does whoever has no role yet. What they were on their way to is not drawn.
     // An agent's question is for somebody, so whoever is out signs in first and comes back to it.
     let is_out = a.signed_out.is_some()
@@ -320,15 +336,15 @@ fn all_places() -> Vec<(str, web.Words, Sign)> {
 }
 /// G and then a letter goes to a place, as it did in the screens before these. Nothing else begins with G.
 pub struct Jump { pub letter: str, pub to: str, pub words: web.Words }
+const JUMPS: [(str, str, web.Words, str); 7] = [("C", "/customers", t"Companies", "company"), ("D", "/figures", t"Figures", "dashboard"), ("N", "/note", t"Notes", "note"), ("O", "/deal", t"Deals", "deal"), ("P", "/people", t"People", "person"), ("T", "/today?only=task", t"Tasks", "task"), ("S", "/settings", t"Settings", "")]
 pub fn jumps(v: web.View) -> Vec<Jump> {
-    let all: Vec<(str, str, web.Words, str)> = [("C", "/customers", t"Companies", "company"), ("D", "/figures", t"Figures", "dashboard"), ("N", "/note", t"Notes", "note"), ("O", "/deal", t"Deals", "deal"), ("P", "/people", t"People", "person"), ("T", "/today?only=task", t"Tasks", "task"), ("S", "/settings", t"Settings", "")]
-    [Jump { letter: one.0.clone(), to: one.1.clone(), words: one.2.clone() } for one in all if !v.bars(one.3)]
+    [Jump { letter: one.0.clone(), to: one.1.clone(), words: one.2.clone() } for one in JUMPS if !v.bars(one.3)]
 }
 const FINDER_KEY: web.Look = web.look("finder-key", [.Gone, .Unfolded([.Seen, .Away, .Ink(.Faint), .Weight(.Plain)])])
 fn finder(mut v: web.View) {
-    v.el("button", PLACE, [.Attr("type", "button"), .Label(t"Search"), .Aria("haspopup", "dialog"), .Aria("keyshortcuts", "Control+K"), .Press(web.opens("line"))]) { v =>
+    v.el("button", PLACE, [.Attr("type", "button"), .Label(t"Search"), .Attr("title", v.tongue.says(t"Search")), .Aria("haspopup", "dialog"), .Aria("keyshortcuts", "Control+K"), .Press(web.opens("line"))]) { v =>
         sign(mut v, .Find, place: true)
-        v.el("span", web.PLAIN, []) { v => v.say(t"Search") }
+        v.el("span", PLACE_NAME, []) { v => v.say(t"Search") }
         v.el("kbd", FINDER_KEY, []) { v => v.text("Ctrl K") }
     }
 }
@@ -366,10 +382,12 @@ pub fn way_of(page: str) -> str { if page == "list" { "/lists" } else { "/$page"
 /// `beaten` is when something that is kept is what one is at. Then that has the ground, and the place only its colour.
 fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign, move more: Vec<web.Set> = [], beaten: bool = false, has_lists: bool = false) {
     let here = first_of(a) == page || way_of(page) == "/${first_of(a)}" || page == "settings" && AMONG_SETTINGS.contains(a.page) || page == "mailings" && (first_of(a) is "designer" | "designs" || first_of(a) is "list" | "lists" && !has_lists)
-    let set: Vec<web.Set> = [.To(way_of(page)), .IsIf("here", here && !beaten), if here && !beaten { .Aria("current", "page") } else { .None }]
+    let to = way_of(page)
+    let set: Vec<web.Set> = [.To(to.clone()), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .IsIf("here", here && !beaten), if here && !beaten { .Aria("current", "page") } else { .None }]
+    if v.character_keys { for one in JUMPS { if one.1 == to && !v.bars(one.3) { set.push(.Attr("data-keys", "G ${one.0}")) } } }
     set.append_move(more)
     v.el("a", PLACE, set) { v =>
         sign(mut v, of, place: big_place(of), meets: here)
-        v.say(words)
+        v.el("span", PLACE_NAME, []) { v => v.say(words) }
     }
 }

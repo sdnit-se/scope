@@ -17,7 +17,6 @@ pub struct ListAt {
     pub write: str = "", pub gmail: str = "",
     /// What stands below the columns: `amount=average,closes=least`, or `none`.
     pub sums: str = "",
-    /// `board`, `calendar` or `table`, when that is another than the list has by itself. How long a stretch of time is that it is grouped by or that a calendar shows, and a day in that.
     pub looks: str = "", pub per: str = "", pub day: str = "",
     /// A board can add a field of its own, even when it is not on the cards.
     pub sum: str = "",
@@ -65,6 +64,8 @@ pub struct Stand { pub head: u64, pub latest: str }
 pub struct Head { pub key: str, pub words: web.Words,
     /// The deed that is offered for all under it, by its name.
     pub deed: str = "",
+    /// Or where all of them are mended at once: the words of the press, where it leads, and the right that this takes.
+    pub mends: Option<(web.Words, str, str)> = .None,
 }
 pub fn Lay.to(lay: Lay, at: ListAt) -> str { web.to(lay.page, at) }
 /// The kind that a list of the page is of.
@@ -350,8 +351,12 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
     let wanted = fields.clone()
     if kind is .Some(k) {
         let rules: Vec<str> = if part.due_in(lay.kind) is .Some(due) { due.fields() } else if lay.kind == "note" && k.may.contains("change") && named_in(k.fields, "sort").is_some() { ["origin"] } else { [] }
+        // Whether mailings are stopped already, so that nobody stops them once more over the reason that is there.
+        if lay.kind is "person" | "company" && k.may.contains("change") { rules.push("blocked_at") }
         // In the trash nothing is late, whichever columns stand there.
         if tab.trashed { rules.push("trashed_at") }
+        if lay.kind == "task" && calendar.is_some() { rules.push("about") }
+        if !tab.trashed && k.may.contains("change") { for f in picked_fields(k) { rules.push(f.name.clone()) } }
         for name in rules { if named_in(k.fields, name).is_some() && !wanted.contains(name) { wanted.push(name.clone()) } }
     }
     // Showing or hiding one of these columns can leave the question to the server unchanged.
@@ -397,26 +402,29 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
         s.one.asks(lay.kind, at.open, mut d)
         if lay.kind is "person" | "company" | "deal" && (try scope.Id.parse(at.open)).ok() is .Some(id) {
             let back = lay.to(ListAt { gmail: "", ..asked.clone() })
-            if !asked.gmail.is_empty() {
-                let message = match asked.gmail {
-                    "connected" => t"Gmail connected.",
-                    "read_only" => t"Gmail connected for reading only. Connect again to send.",
-                    "send_only" => t"Gmail connected for sending only. Connect again to log mail.",
-                    "cancelled" => t"Gmail not connected.",
-                    "wrong" => t"Choose the Gmail account you sign in with.",
-                    _ => t"Couldn’t connect Gmail. Try again.",
-                }
-                d.tell(message.key, asked.gmail != "connected")
-                d.go(back)
-            }
-            // A server redirect returns to the mounted screens. A local go already adds the mount.
-            let outside = "${d.mount}$back"
-            if d.letters.contains("mail.write") && (at.write == "mail" || at.write.starts_with("mail.")) { s.one.mail.asks(id, at.write, outside, mut d) }
-            if at.write == "log" && d.letters.contains("mail.log") {
-                d.apart(mut s.one.mail.begun, "mail.begin", scope.mail.Begin { id, with_contacts: .Some(true) })
-                s.one.log.asks(s.one.mail.begun, outside, mut d)
-            }
+            s.one.asks_mail(id, at.write, asked.gmail, back, mut d)
         }
+    }
+}
+
+fn Open.asks_mail(mut s: Open, id: scope.Id, writing: str, gmail: str, back: str, mut d: web.Data) {
+    if !gmail.is_empty() {
+        let message = match gmail {
+            "connected" => t"Gmail connected.",
+            "read_only" => t"Gmail connected for reading only. Connect again to send.",
+            "send_only" => t"Gmail connected for sending only. Connect again to log mail.",
+            "cancelled" => t"Gmail not connected.",
+            "wrong" => t"Choose the Gmail account you sign in with.",
+            _ => t"Couldn’t connect Gmail. Try again.",
+        }
+        d.tell(message.key, gmail != "connected")
+        d.go(back)
+    }
+    let outside = "${d.mount}$back"
+    if d.letters.contains("mail.write") && (writing == "mail" || writing.starts_with("mail.")) { s.mail.asks(id, writing, outside, mut d) }
+    if writing == "log" && d.letters.contains("mail.log") {
+        d.apart(mut s.mail.begun, "mail.begin", scope.mail.Begin { id, with_contacts: .Some(true) })
+        s.log.asks(s.mail.begun, outside, mut d)
     }
 }
 
@@ -464,7 +472,7 @@ fn List.needs_type(s: List, kind: str, field: str, ids: Vec<str>) -> bool {
 }
 
 /// One that somebody has just picked is the same as when the server says it, which leaves out of what kind it is.
-fn under_link(value: str, f: Option<scope.Field>) -> str { if f is .Some(it) && it.holds is .Link && (try std.json.decode<web.Link>(value)).ok() is .Some(to) { "{\"id\":\"${to.id}\",\"name\":${std.json.encode(to.name)}}" } else { value.clone() } }
+fn under_link(value: str, f: Option<scope.Field>) -> str { if f is .Some(it) && it.holds is .Link && web.link_in(value) is .Some(to) { "{\"id\":\"${to.id}\",\"name\":${std.json.encode(to.name)}}" } else { value.clone() } }
 /// Puts the rows under their headings. It is worked out again only when something of that has become another.
 fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay: Lay, known: Vec<scope.Field>, d: web.Data, totals: Vec<scope.Field>, headed: bool, due: Option<part.Due>) {
     let clock = clock_of(d)
@@ -505,7 +513,7 @@ fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay:
 fn List.counts_owners(mut s: List, known: Vec<scope.Field>, me: Option<scope.Id>) {
     let owners: Vec<(web.Link, u64)> = []
     if known.any({ f => f.name == "owner" }) { for i in s.shown.rows {
-        if (try std.json.decode<web.Link>(s.rows.row(i).field("owner"))).ok() is .Some(who) { if owners.find_index({ one => one.0.id == who.id }) is .Some(at) { owners[at].1 += 1 } else { owners.push((who, 1)) } }
+        if web.link_in(s.rows.row(i).field("owner")) is .Some(who) { if owners.find_index({ one => one.0.id == who.id }) is .Some(at) { owners[at].1 += 1 } else { owners.push((who, 1)) } }
     } }
     owners.sort_by { a, b => if (me == .Some(a.0.id)) != (me == .Some(b.0.id)) { (me == .Some(b.0.id)).cmp(me == .Some(a.0.id)) } else { b.1.cmp(a.1) } }
     owners.truncate(5)

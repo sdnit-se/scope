@@ -13,7 +13,7 @@ fn today_trial(items: Vec<str>, address: str = "/today", prepared: str = "") -> 
     let person: Vec<str> = [field("name", "Name", "text"), field("email", "E-mail", "email"), field("more_emails", "Other addresses", "emails")]
     let kinds: Vec<str> = ["{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[${std.text.join(person, ",")}]}"]
     let reminders: Vec<str> = [field("what", "Item", "text"), field("until", "Set aside until", "time")]
-    for (name, fields) in [("application", std.text.join(application, ",")), ("mark", std.text.join(reminders, ",")), ("task", std.text.join(task, ",")), ("company", std.text.join(company, ",")), ("submission", std.text.join(form, ","))] {
+    for (name, fields) in [("application", std.text.join(application, ",")), ("mark", std.text.join(reminders, ",")), ("task", std.text.join(task, ",")), ("company", std.text.join(company, ",")), ("deal", field("company", "Company", "link", ",\"links\":\"company\"")), ("submission", std.text.join(form, ","))] {
         kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[$fields]}")
     }
     let tasks: Vec<str> = [
@@ -34,7 +34,7 @@ test "from a task to the website answer and back, without closing either first" 
     assert p.shows("Book a meeting with Ida")
     p.press("Ida, Book a meeting with Ida")
     p.settles()
-    assert p.shows("Talk to Ida") && p.shows("Up next") && p.sent.any({ s => s.contains("inbox.mark") && s.contains("\"read\":true") })
+    assert p.shows("Talk to Ida") && !p.shows("Up next") && p.sent.any({ s => s.contains("inbox.mark") && s.contains("\"read\":true") })
     p.hits("j")
     p.settles()
     assert !p.shows("Talk to Ida") && p.shows("What time?") && !p.shows("Private receipt") && !p.shows("Up next")
@@ -79,8 +79,8 @@ test "older tasks can still be found by name and are reviewed by evidence, never
     p.types("Search", "")
     p.press("3 older tasks")
     p.settles()
-    assert in_order(p, ["Newer activity", "Call", "Former customers", "Write", "Other tasks", "Ask"])
-    p.press("Look first")
+    assert in_order(p, ["Call", "Write", "Ask"]) && !p.shows("Show all") && !p.shows("Newer activity")
+    p.press("Call Ida")
     p.settles()
     assert p.shows("Talk to Ida") && !p.shows("Write") && !p.sent.any({ s => s.contains("\"do\":\"change\"") })
     provide { std.sys.Host } { p.with_server()? }
@@ -92,6 +92,7 @@ test "the chosen kind governs Up next and Later sets a time without completing a
     p.press("Tasks")
     p.press("Ida, Call")
     p.settles()
+    p.wide(390)
     assert p.shows("Up next Ida Write") && !p.shows("Question")
     p.press("Remind me")
     p.press("Tomorrow")
@@ -132,9 +133,9 @@ test "finishing a task can change company activity without changing the open pil
     p.becomes("task", "[{\"id\":\"$A\",\"state\":\"todo\",\"about\":{\"first\":[{\"id\":\"$C\",\"kind\":\"company\"}]}},{\"id\":\"$B\",\"state\":\"todo\",\"body\":\"Second task\",\"about\":{\"first\":[{\"id\":\"$C\",\"kind\":\"company\"}]}}]")
     p.press("2 older tasks")
     p.settles()
-    p.press("Look first")
+    p.press("Call Ida")
     p.settles()
-    assert p.shows("Other tasks") && p.shows("Up next")
+    assert p.shows("Other tasks") && p.shows("Write") && !p.shows("Up next")
     p.answers.insert("inbox", "{\"items\":[$second],\"missing\":[],\"rests\":[\"task\",\"mark\"],\"unread\":1}")
     p.press("Done")
     p.settles()
@@ -142,7 +143,7 @@ test "finishing a task can change company activity without changing the open pil
     assert p.shows("Other tasks") && p.shows("Second task") && !p.shows("Call")
     p.press("Older tasks")
     p.settles()
-    assert p.shows("Newer activity")
+    assert p.shows("1 older task") && !p.shows("Second task") && p.shows("Write")
 }
 
 test "Undo after dismissing or setting aside takes back that mark, not an earlier Done" {
@@ -170,12 +171,13 @@ test "the job follows the applicant and Done completes only the review that was 
     let p = today_trial([sofia, emil])
     p.press("Sofia Lund, Open")
     p.settles()
+    p.wide(390)
     assert p.shows("Up next") && p.shows("Emil Berg") && p.shows("Network engineer")
     p.press("Done")
     assert p.address().contains(B)
     p.settles()
     // Emil's task has words of a colleague's in it, so it has a row and a Done of its own.
-    assert p.shows("Emil Berg") && !p.shows("Done")
+    assert p.shows("Emil Berg") && !p.has_attr("aria-label", "Done")
     assert p.sent.any({ q => q.contains("\"set\":{\"review\":null}") && q.contains("2026-12-27T09:00:00Z") && !q.contains("\"stage\"") })
     provide { std.sys.Host } { p.with_server()? }
 }
@@ -203,7 +205,7 @@ test "the mark on a review belongs to both records in the same call, each with i
     let away = std.json.decode<scope.Call>(p.sent.filter({ q => q.contains("dismissed_as") })[0])?
     assert away.steps.len() == 2 && away.steps[0].input.contains("as it was") && away.steps[1].input.contains("todo tomorrow")
     p.hits("Mod+z")
-    let back = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let back = last_call(p)?
     assert back.steps.len() == 2 && back.steps.all({ one => one.name == "inbox.mark" && one.input.contains("\"back\":true") })
     assert back.steps[0].input.contains(A) && back.steps[1].input.contains(B)
 }
@@ -269,4 +271,77 @@ test "a proposed contact says where they wrote from and waits for a choice" {
             assert p.sent.any({ q => q.contains("person.answer") && q.contains("\"undo\":\"") })
         }
     }
+}
+
+test "the people behind identical tasks are visible beside both sets of rings" {
+    let due = ",\"due\":\"2026-11-01T09:00:00Z\""
+    let p = today_trial([waiting("task", A, "Follow up").replace("Ida", "Kim Lind · Acme"), waiting("task", B, "Follow up").replace("Ida", "Ava Borg · Acme"), waiting("task", C, "Follow up", due).replace("Ida", "Oak AB")])
+    assert p.shows("Kim Lind · Acme Follow up") && p.shows("Ava Borg · Acme Follow up") && p.shows("Oak AB · Follow up")
+    assert p.has_attr("title", "Mark Kim Lind · Acme · Follow up done") && p.has_attr("title", "Mark Oak AB · Follow up done")
+    p.press("Mark Ava Borg · Acme · Follow up done")
+    assert p.last().contains(B) && p.last().contains("\"set\":{\"state\":\"done\"}")
+}
+
+test "the rings on both lists finish only their own task from its actual state" {
+    let due = ",\"due\":\"2026-11-01T09:00:00Z\""
+    for older in [true, false] {
+        let p = today_trial([waiting("task", A, "Call Ida"), waiting("task", B, "Write Ida", due)])
+        p.press(if older { "Mark Write Ida done" } else { "Mark Call Ida done" })
+        let sent = p.last()
+        assert p.address() == "/today" && sent.contains("\"set\":{\"state\":\"done\"}")
+        assert sent.contains(if older { B } else { A }) && sent.contains(if older { "\"from\":{\"state\":\"doing\"}" } else { "\"from\":{\"state\":\"todo\"}" })
+        assert !p.sent.any({ q => q.contains("inbox.mark") })
+        p.settles()
+        p.hits("Mod+z")
+        assert p.sent.any({ q => q.contains("\"do\":\"undo\"") })
+    }
+}
+
+test "past due dates say which month and a deal says what it is about" {
+    let p = today_trial([waiting("task", A, "Call", ",\"due\":\"2026-12-22T09:00:00Z\""), waiting("deal", B, "New office", ",\"due\":\"2026-11-28\"")])
+    assert p.shows("22 Dec") && p.shows("New office") && p.shows("28 Nov") && !p.shows("Still in")
+}
+
+test "the day counts what is waiting and the customer follows the selected task" {
+    let p = today_trial([waiting("task", A, "Call Ida"), waiting("task", B, "Write Ida"), waiting("submission", C, "Question")])
+    p.settles()
+    assert p.shows("Tasks 2") && p.shows("Website forms 1") && !p.shows("History")
+    assert !p.sent.any({ q => q.contains("inbox.mark") || q.contains("timeline") })
+    p.hits("j")
+    p.settles()
+    assert p.shows("History") && p.shows("Talk to Ida")
+    assert p.sent.any({ q => q.contains("timeline") && q.contains("\"record\":\"$B\"") })
+    p.press("Details")
+    p.settles()
+    assert p.address().contains("side=details")
+    p.hits("j")
+    p.settles()
+    assert !p.address().contains("side=") && p.shows("Check the contract")
+    assert p.sent.any({ q => q.contains("timeline") && q.contains("\"record\":\"$A\"") })
+    p.hits("j")
+    p.settles()
+    assert !p.shows("History") && p.shows("What time?")
+}
+
+test "the selected ring carries on but a different ring leaves the reader in place" {
+    for selected in [true, false] {
+        let p = today_trial([waiting("task", A, "Call Ida"), waiting("task", B, "Write Ida")])
+        p.press("Ida, Call Ida")
+        p.settles()
+        p.press(if selected { "Mark Call Ida done" } else { "Mark Write Ida done" })
+        p.settles()
+        assert p.address().contains(if selected { B } else { A })
+        assert p.shows(if selected { "Check the contract" } else { "Talk to Ida" })
+    }
+}
+
+test "on a deal the company link heads its own history" {
+    let p = today_trial([waiting("deal", A, "New office")])
+    p.becomes("deal", "[{\"id\":\"$A\",\"company\":{\"id\":\"$B\"}}]")
+    p.becomes("company", "[{\"id\":\"$B\",\"title\":\"Oak AB\"}]")
+    p.press("Ida, New office")
+    p.settles()
+    p.wide(390)
+    assert in_order(p, ["New office", "Oak AB", "History"]) && !p.shows("Ida")
+    assert p.has_attr("href", part.address_of("company", B))
 }

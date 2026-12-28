@@ -1,4 +1,4 @@
-/// What has happened with a record, the newest first: what somebody wrote stands with all its words, and what was changed on one quiet line, which opens.
+/// What has happened with a record, the newest first. Each thing is one line: its sign, its name, who, and when. It opens where it stands, and what one does with it stands there as signs.
 namespace page
 
 /// What one can look at alone.
@@ -16,7 +16,7 @@ struct ToldLine {
     earlier: Vec<(Note, str, Option<scope.activity.Entry>)> = [],
     at: str, part: str, entry: Option<scope.activity.Entry> = .None, note: Option<Note> = .None,
     /// What the consultants and the invoices tell by themselves.
-    fact: Option<web.Words> = .None, sign: part.Sign = .None,
+    fact: Option<web.Words> = .None, sign: part.Sign = .None, whom: Option<web.Link> = .None,
 }
 fn lines_told(s: Open, record: str) -> Vec<ToldLine> {
     let out: Vec<ToldLine> = []
@@ -73,7 +73,7 @@ fn facts_told(s: Open, mut out: Vec<ToldLine>) {
         let r = side.rows.row(i)
         if side.kind == "assignment" {
             let (since, name) = ((try std.json.decode<str>(r.field("since"))).ok() ?? "", (try std.json.decode<str>(r.field("name"))).ok() ?? "")
-            if !since.is_empty() && !name.is_empty() { out.push(ToldLine { at: "${since}T00:00:00Z", part: "began", fact: .Some(t"$name started here"), sign: .Consultants }) }
+            if !since.is_empty() && !name.is_empty() { out.push(ToldLine { at: "${since}T00:00:00Z", part: "began", fact: .Some(t"$name started"), sign: .Consultants, whom: .Some(web.Link { id: (try scope.Id.parse(r.id)).ok() ?? continue, name: .Some(name.clone()) }) }) }
         }
     }
     if side.kind == "month" && said < LITTLE {
@@ -90,9 +90,18 @@ fn facts_told(s: Open, mut out: Vec<ToldLine>) {
 }
 const LITTLE: u64 = 5
 
-const YEAR: web.Look = web.look("year", [.Weight(.Strong), .PadSide(.Top, .S6), .PadSide(.Bottom, .S4), .Keep])
 const LINES_OF: web.Look = web.look("lines-of", [.Stack(.None), .Keep])
 
+/// What one can look at alone, with how many there are. One sort of thing alone has nothing to be told from.
+fn parts_told(s: Open, w: Way, all: Vec<ToldLine>, person_mail: bool) -> Vec<part.Tab> {
+    let tabs: Vec<part.Tab> = [part.Tab { words: t"All", to: w.tells.replace(web.encoded(web.TYPED), ""), on: w.told.is_empty() }]
+    for it in PARTS_OF_IT {
+        // Those that lie on a note are files of it too.
+        let n = if it.0 == "files" { files_of(s).len() } else { all.fold(0u64, { n, line => if line.part == it.0 { n + 1 } else { n } }) }
+        if n > 0 || w.told == it.0 || person_mail && it.0 == "mail" { tabs.push(part.Tab { words: web.Words { key: it.1.clone() }, to: w.tells.replace(web.encoded(web.TYPED), it.0), count: if n == 0 { .None } else { .Some(n) }, on: w.told == it.0 }) }
+    }
+    if tabs.len() > 2 || person_mail { tabs } else { [] }
+}
 fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
     // One that is to be its picture is told of where that stands.
     for one in v.files.clone() { if "${one.on}" == w.id && !one.picture { v.el("div", QUIET_LINE, [.Key("sends ${one.id}"), .Role("status")]) { v =>
@@ -101,14 +110,9 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
     } } }
     let all = lines_told(s, w.id)
     let person_mail = k.name == "person" && s.whole.at(w.id) is .Some(r) && can_read_mail(v, r)
-    let tabs: Vec<part.Tab> = [part.Tab { words: t"All", to: w.tells.replace(web.encoded(web.TYPED), ""), on: w.told.is_empty() }]
-    for it in PARTS_OF_IT {
-        // Those that lie on a note are files of it too.
-        let n = if it.0 == "files" { files_of(s).len() } else { all.fold(0u64, { n, line => if line.part == it.0 { n + 1 } else { n } }) }
-        if n > 0 || w.told == it.0 || person_mail && it.0 == "mail" { tabs.push(part.Tab { words: web.Words { key: it.1.clone() }, to: w.tells.replace(web.encoded(web.TYPED), it.0), count: if n == 0 { .None } else { .Some(n) }, on: w.told == it.0 }) }
-    }
-    // One sort of thing alone has nothing to be told from.
-    if tabs.len() > 2 || person_mail { part.tabs(mut v, t"Show", tabs, true, room_in(mut v, w)) }
+    // Beside a list what is told of stands under the tab itself.
+    let tabs = parts_told(s, w, all, person_mail)
+    if has_two(v, w) && !tabs.is_empty() { part.tabs(mut v, t"Show", tabs, true, room_in(mut v, w)) }
     if person_mail && w.told == "mail" && s.whole.at(w.id) is .Some(r) { address_outcome(mut v, r) }
     if all.is_empty() && files_of(s).is_empty() {
         if person_mail && w.told == "mail" && s.told.sorry.is_empty() { return }
@@ -119,32 +123,28 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
     // What is to be done stands above, and is told of here only to whoever asks.
     let shown = [line.clone() for line in all if if w.told.is_empty() { line.part != "tasks" } else { line.part == w.told }]
     // So many things that somebody said are shown, whatever was changed between them.
-    let (year, i, drawn, had_month): (str, u64, u64, bool) = ("${v.tongue.today().year}", 0, 0, false)
+    let (i, drawn, had_month): (u64, u64, bool) = (0, 0, false)
+    let unanswered = left_unanswered(all)
     v.el("div", LINES_OF, [.Key("told ${w.told}")]) { v =>
         while i < shown.len() && drawn < s.many {
             drawn += 1
             // What lies between two things that somebody said: all that was changed is one quiet line, and what is known by itself follows.
             let to = if w.told.is_empty() { until_said(shown, i) } else { i }
             if to == i {
-                year_over(mut v, shown[i], mut year)
-                told(mut v, s, w, k, shown[i])
+                told(mut v, s, w, k, shown[i], unanswered)
                 i += 1
                 continue
             }
-            let changes = [shown[n].clone() for n in i..to if shown[n].part == "changes"]
-            if !changes.is_empty() { year_over(mut v, changes[0], mut year); if changes.len() > 1 { folded(mut v, s, w, k, changes) } else { told(mut v, s, w, k, changes[0]) } }
-            // The latest month stands by itself, and those before it behind one line.
-            let months = [shown[n].clone() for n in i..to if shown[n].part == "invoiced"]
-            if !months.is_empty() && !had_month { year_over(mut v, months[0], mut year); told(mut v, s, w, k, months[0]); months = [months[n].clone() for n in 1..months.len()]; had_month = true }
-            for n in i..to {
-                let line = shown[n]
-                if line.part == "changes" { continue }
-                if line.part != "invoiced" { year_over(mut v, line, mut year); told(mut v, s, w, k, line) } else if !months.is_empty() && line.at == months[0].at {
-                    year_over(mut v, line, mut year)
-                    if months.len() > 1 { folded(mut v, s, w, k, months) } else { told(mut v, s, w, k, line) }
-                    months = []
-                }
+            // The latest month stands by itself, and those before it behind one line. All that is of one sort is one line, by the latest of it.
+            let groups: Vec<Vec<ToldLine>> = []
+            for part_ in ["changes", "began", "invoiced"] {
+                let its = [shown[n].clone() for n in i..to if shown[n].part == part_]
+                if part_ == "invoiced" && !its.is_empty() && !had_month { groups.push([its[0].clone()]); its = [its[n].clone() for n in 1..its.len()]; had_month = true }
+                if !its.is_empty() { groups.push(its) }
             }
+            for n in i..to { if !(shown[n].part is "changes" | "began" | "invoiced") { groups.push([shown[n].clone()]) } }
+            groups.sort_by { a, b => b[0].at.cmp(a[0].at) }
+            for its in groups { if its.len() > 1 { folded(mut v, s, w, k, its) } else { told(mut v, s, w, k, its[0], unanswered) } }
             i = to
         }
     }
@@ -152,30 +152,47 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
     if i < shown.len() || s.notes.len() >= s.many && (w.told.is_empty() || w.told is "mail" | "notes") { part.button(mut v, t"Show older", one(.Older), sign: .Down) } else if more { v.el("p", part.QUIET, []) { v => v.say(t"Older entries aren’t shown") } }
 }
 
-/// The year over the first thing in it, when that is another than the one before.
-fn year_over(mut v: web.View, line: ToldLine, mut year: str) {
-    if line.at.len() < 4 || line.at[..4] >= year { return }
-    year = line.at[..4].clone()
-    v.el("h2", YEAR, [.Key("year $year")]) { v => v.text(year) }
+/// The letter that came last, where nothing has been sent since. It stands open.
+fn left_unanswered(all: Vec<ToldLine>) -> Option<scope.Id> {
+    for line in all { if line.part == "mail" && line.note is .Some(n) { return if n.direction == .Some("received") { .Some(n.id) } else { .None } } }
+    .None
+}
+
+/// One line, which is pressed. `what` says to whoever hears it what its sign says to others. Its signs come in the place of when it was, for a pointer and the keyboard.
+fn row_told(mut v: web.View, name: str, press: web.Act, open: Option<bool>, keeps: bool, what: web.Words, says: (mut web.View) -> (), signs: (mut web.View) -> ()) {
+    v.el("div", TOLD_LINE, [.IsIf("may", !press.is_nothing())]) { v =>
+        v.el(if press.is_nothing() { "div" } else { "button" }, TOLD_PRESS, if press.is_nothing() { [] } else { [.Attr("type", "button"), .Name(name.clone()), .Press(press.clone()), if open is .Some(is) { .Aria("expanded", "$is") } else { .None }, if what.key.is_empty() { .None } else { .Aria("description", v.tongue.says(what)) }] }, says)
+        if open != .Some(true) { v.el("div", TOLD_SIGNS, [.IsIf("open", keeps)], signs) }
+    }
+}
+const TOLD_LINE: web.Look = web.look("told-line", [.Holds, .Row(.None), .Keep, .Beyond(.S4), .Round(.Corner), .Is("may", [.Hover([.Back(.Point)])])])
+const TOLD_PRESS: web.Look = web.look("told-press", [.Row(.S4), .Grow, .Shrink, .Pad(.S3, .S4), .Round(.Corner), .NoMarking, .Touch([.LowAtLeast(.Catch)])])
+const TOLD_SIGNS: web.Look = web.look("told-signs", [.Over(.Right), .Row(.S1), .PadSide(.Left, .S7), .PadSide(.Right, .S2), .Round(.Corner), .Fades, .WhenNear])
+/// What it is called, on one line until it is opened.
+const TOLD_NAME: web.Look = web.look("told-name", [.Grow, .OneLine, .Is("open", [.Lines]), .Is("new", [.Weight(.Strong)]), .Is("quiet", [.Ink(.Soft)])])
+const TOLD_WHEN: web.Look = web.look("told-when", [.Keep, .Type(.Small), .Ink(.Soft)])
+fn when_told(mut v: web.View, at: str, is_day: bool = false) {
+    if is_day { if web.day(at[..std.num.min(10, at.len())]) is .Some(day) { v.el("time", TOLD_WHEN, []) { v => v.text(v.tongue.short_day(day)) } } } else if web.moment(at) is .Some(when) { v.el("time", TOLD_WHEN, [.Attr("title", v.tongue.says(t"$when"))]) { v => v.text(v.tongue.short(when)) } }
 }
 
 fn key_of_told(line: ToldLine) -> str { if line.fact is .Some(fact) { "${line.part} ${line.at} ${std.text.join([match one { .Text(it) => it.clone(), _ => "" } for one in fact.holds], "")}" } else if line.entry is .Some(e) { "${e.id} ${std.json.encode(e.did)} ${e.at}" } else if line.note is .Some(n) { "${n.id} Linked" } else { line.at.clone() } }
 
-fn told(mut v: web.View, s: Open, w: Way, k: scope.Kind, line: ToldLine) {
-    if line.fact is .Some(fact) { v.el("div", QUIET_LINE, [.Key(key_of_told(line))]) { v =>
+fn told(mut v: web.View, s: Open, w: Way, k: scope.Kind, line: ToldLine, unanswered: Option<scope.Id>) {
+    if line.fact is .Some(fact) { v.el("div", web.PLAIN, [.Key(key_of_told(line))]) { v => row_told(mut v, "", web.nothing(), .None, false, t"", { v =>
         v.el("span", part.LEVEL, []) { v => part.sign(mut v, line.sign) }
-        v.el("span", WHAT, []) { v => v.say(fact) }
+        v.el("span", TOLD_NAME, [.Is("quiet")]) { v => v.say(fact) }
+        if line.whom is .Some(one) { part.colleague(mut v, one, named: false) }
         // A month is known, and not a day in it.
-        if web.day(line.at[..10]) is .Some(day) { v.el("time", part.QUIET, []) { v => if line.part == "invoiced" { v.text(v.tongue.month(day)) } else { v.say(t"$day") } } }
-    }; return }
+        if web.day(line.at[..10]) is .Some(day) { v.el("time", TOLD_WHEN, []) { v => v.text(v.tongue.month_of(day)) } }
+    }) { _v => } }; return }
     if line.note is .Some(n) {
-        note(mut v, s, w, line, n)
-        if !line.earlier.is_empty() {
+        let expanded = note(mut v, s, w, line, n, unanswered == .Some(n.id))
+        if expanded && !line.earlier.is_empty() {
             v.el("div", FOLD, [.Key("conversation ${n.id}")]) { v =>
                 let (open, count) = (v.own("open", false), line.earlier.len())
                 part.button(mut v, if open.now { t"Less" } else if count == 1 { t"One earlier message" } else { t"$count earlier messages" }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down })
                 if open.now { for (older, when, entry) in line.earlier {
-                    note(mut v, s, w, ToldLine { at: when.clone(), part: "mail", entry: entry.clone() }, older)
+                    let _ = note(mut v, s, w, ToldLine { at: when.clone(), part: "mail", entry: entry.clone() }, older, false)
                 } }
             }
         }
@@ -186,107 +203,118 @@ fn told(mut v: web.View, s: Open, w: Way, k: scope.Kind, line: ToldLine) {
 }
 
 const FOLD: web.Look = web.look("fold", [.Stack(.None), .Keep])
+/// How many of them stand there by their faces.
+const FACES: u64 = 4
 fn folded(mut v: web.View, s: Open, w: Way, k: scope.Kind, all: Vec<ToldLine>) {
     v.el("div", FOLD, [.Key("fold ${key_of_told(all[all.len() - 1])}")]) { v =>
-        let (open, n) = (v.own("open", false), all.len())
-        v.el("div", QUIET_LINE, [.IsIf("may", true), .Role("button"), .Attr("tabindex", "0"), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now)), .Keys("Enter Space", open.set(!open.now))]) { v =>
-            v.el("span", part.LEVEL, []) { v => part.sign(mut v, if open.now { .Up } else { .Down }) }
-            v.el("span", WHAT, []) { v => if all[0].part == "invoiced" { v.say(t"$n more months") } else { v.say(t"$n changes") } }
-            if all[0].part == "invoiced" { if web.day(all[all.len() - 1].at[..10]) is .Some(a) && web.day(all[0].at[..10]) is .Some(b) { let (first, last) = (if a.year == b.year { v.tongue.month(a).split(" ")[0].clone() } else { v.tongue.month(a) }, v.tongue.month(b)); v.el("time", part.QUIET, []) { v => if first == last { v.text(first) } else { v.say(t"$first to $last") } } } } else { days_of(mut v, all[all.len() - 1].at, all[0].at) }
-        }
-        if open.now { for line in all { told(mut v, s, w, k, line) } }
-    }
-}
-fn days_of(mut v: web.View, from: str, to: str) {
-    if web.moment(from) is .Some(a) && web.moment(to) is .Some(b) {
-        let ((first, _), (last, _)) = (v.tongue.clock(a), v.tongue.clock(b))
-        v.el("time", part.QUIET, []) { v => if first == last { v.say(t"$last") } else { v.say(t"$first to $last") } }
+        let (open, n, what) = (v.own("open", false), all.len(), all[0].part.clone())
+        row_told(mut v, "", open.set(!open.now), .Some(open.now), false, t"", { v =>
+            v.el("span", part.LEVEL, []) { v => part.sign(mut v, if what == "changes" { .Time } else { all[0].sign }) }
+            v.el("span", TOLD_NAME, [.Is("quiet")]) { v => match what { "invoiced" => v.say(t"$n more months"), "began" => v.say(t"$n started"), _ => v.say(t"$n changes") } }
+            for i in 0..std.num.min(FACES, n) { if all[i].whom is .Some(one) { part.colleague(mut v, one, named: false) } }
+            if what == "changes" { when_told(mut v, all[0].at) } else if web.day(all[0].at[..10]) is .Some(day) { v.el("time", TOLD_WHEN, []) { v => v.text(v.tongue.month_of(day)) } }
+        }) { _v => }
+        if open.now { for line in all { told(mut v, s, w, k, line, .None) } }
     }
 }
 
-const SPOKE: web.Look = web.look("spoke", [.Row(.S5), .Across(.Start), .Keep, .Pad(.S5, .None), .Edge(.Top, .Line)])
-const SPOKEN: web.Look = web.look("spoken", [.Grow, .Stack(.S2)])
-const BY: web.Look = web.look("by", [.Row(.S4), .Across(.Start), .LowAtLeast(.Who)])
-/// The first of its lines is as high as a face, so that all beside it stands level with that, however many follow.
-const TOLD_NAME: web.Look = web.look("told-name", [.Weight(.Strong), .Shrink, .Pad(.S1, .None)])
-/// The dots, which are larger, take no more room than that either.
-const BY_DOES: web.Look = web.look("by-does", [.Row(.None), .Keep, .High(.Who)])
-/// The day beside it, which is smaller.
-const BY_WHEN: web.Look = web.look("by-when", [.Row(.None), .Keep, .LowAtLeast(.Who), .Type(.Small), .Ink(.Soft)])
-/// Where there is little room, whom it was with stands below who wrote it, and the day and the dots stay where they are.
-const BY_WHAT: web.Look = web.look("by-what", [.Grow, .Row(.S4), .Wrap, .LowAtLeast(.Who)])
-const ABOUT_IT: web.Look = web.look("about-it", [.Ink(.Soft), .OneLine])
-/// Who wrote it to whom, all of them, also when they are many.
+const TOLD: web.Look = web.look("told", [.Stack(.None), .Keep, .Is("open", [.PadSide(.Bottom, .S5)])])
+/// What is read once it is open begins where its name does.
+const TOLD_TEXT: web.Look = web.look("told-text", [.Stack(.S4), .PadSide(.Left, .S7)])
+const TOLD_DOES: web.Look = web.look("told-does", [.Row(.S4), .LowAtLeast(.Button)])
+/// Whom a letter came from or went to. A press shows all who had it, with their addresses.
+fn mail_with(mut v: web.View, s: Open, n: Note, read: part.Text, all: web.Own<bool>) {
+    let is_theirs = n.direction != .Some("sent")
+    let who = if is_theirs || read.to.is_empty() { sent_by(s, n, read) } else { read.to.split(" <")[0].clone() }
+    if who.is_empty() { return }
+    if read.to.is_empty() && read.copy.is_empty() { v.el("span", MAIL_WITH, [.Attr("title", who_had_it(n, read))]) { v => part.contact(mut v, who) }; return }
+    v.el("button", MET, [.Attr("type", "button"), .Label(t"$who, and all who had it"), .Attr("title", who_had_it(n, read)), .Aria("expanded", "${all.now}"), .Press(all.set(!all.now))]) { v => part.contact(mut v, who); part.sign(mut v, if all.now { .Up } else { .Down }, same: true) }
+}
+fn who_had_it(n: Note, read: part.Text) -> str { std.text.join([one.clone() for one in [if read.from.is_empty() { web.or_empty(n.sender) } else { read.from.clone() }, read.to.clone(), read.copy.clone()] if !one.is_empty()], "\n") }
 const WHO_TO: web.Look = web.look("who-to", [.Ink(.Soft), .Lines])
-/// What somebody wrote: who, what sort of thing it is, when, and all of its words.
-fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
-    v.el("article", SPOKE, [.Name("note ${n.id}"), .Attr("tabindex", "-1"), .Key(if line.entry is .Some(_) { key_of_told(line) } else { "${n.id} new" })]) { v =>
-        let sort = web.or_empty(n.sort)
-        // Of an old letter nobody knows who wrote it, so it has an envelope and no face.
-        let (mail, who) = (sort == "email", web.name_of(n.made_by))
-        let by: str = if n.made_by is .Some(it) && v.me.member == .Some(it.id) { v.tongue.word("You") } else { who }
-        if !mail && n.made_by is .Some(it) { part.colleague(mut v, if who.is_empty() { web.Link { name: .Some(by.clone()), ..it.clone() } } else { it.clone() }, named: false) } else { v.el("span", part.LEVEL, []) { v => part.sign(mut v, if mail { .Mail } else { sign_of_sort(sort) }) } }
-        v.el("div", SPOKEN, []) { v =>
-            let whole = v.own("whole", false)
-            let first = s.text_of(n)
-            let read = if whole.now { n.read(true) } else { first.clone() }
-            v.el("div", BY, []) { v =>
-                let has = web.Record { id: "${n.id}", raw: "{\"sort\":${std.json.encode(n.sort)},\"happened\":${std.json.encode(n.happened)}}" }
-                v.el("div", BY_WHAT, []) { v =>
-                if !mail && !by.is_empty() { v.el("span", part.STRONG, []) { v => v.text(by) } }
-                if !mail && n.made_by.is_some() { part.sign(mut v, sign_of_sort(sort)) }
-                // What it was, with whom and when are put right where they stand. Of a letter all of that is known.
-                if mail { v.el("a", TOLD_NAME, [.To(part.address_of("note", "${n.id}"))]) { v => if read.title.is_empty() { v.say(t"Email") } else { v.text(read.title) } } }
-                else if part.field_of(v, "note", "sort") is .Some(f) { v.el("div", BY_IT, [.Key("sort")]) { v => part.value(mut v, "note", scope.Field { needed: true, choices: .Some([one.clone() for one in f.choices ?? [] if one.value != "email"]), ..f }, has, place: .Among, instead: .Some(t"Note")) } }
-                else { v.say(match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" }) }
-                if !mail { met(mut v, s, w, n, sort) }
-                }
-                if web.moment(line.at) is .Some(when) { if !mail && part.field_of(v, "note", "happened") is .Some(f) { v.el("div", BY_WHEN, [.Key("when")]) { v => part.value(mut v, "note", scope.Field { needed: true, ..f }, has, place: .Among, instead: .Some(t"$when"), from: line.at.clone()) } } else { v.el("div", BY_WHEN, []) { v => v.el("time", part.QUIET, []) { v => v.say(t"$when") } } } }
-                let called = if read.title.is_empty() { v.tongue.says(t"Note") } else { read.title.clone() }
-                let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }]
-                if mail && n.automatic == .Some(true) && part.may(v, "mail.remove do") && s.own_mail.now is .Some(info) && info.notes.contains(n.id) {
-                    items.push(part.Item { words: t"Make private", act: one(.Private(n.id)), sign: .Lock })
-                }
-                if part.may(v, "note trash") { items.push(part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }) }
-                v.el("div", BY_DOES, []) { v => part.menu(mut v, "note ${n.id}", t"More for $called", items) }
-            }
-            if mail {
-                let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
-                if went is "sending" | "unsure" | "not_sent" {
-                    v.el("p", part.STRONG, []) { v => v.say(match went {
-                        "sending" => t"Sending", "unsure" => t"May not have been sent", _ => t"Not sent",
-                    }) }
-                }
-            }
-            // A short name over more words is their heading, and one alone is all that was said.
-            if !mail && !read.title.is_empty() { v.el("p", if read.title.char_count() < 80 && !read.lines.is_empty() { HEADING_OF } else { part.PROSE }, []) { v => v.text(read.title) } }
-            let kept = mail && n.automatic == .Some(true)
-            let addressed = !read.from.is_empty() || !read.to.is_empty()
-            if addressed || kept {
-                v.el("p", WHO_TO, []) { v =>
-                    if addressed {
-                        if read.to.is_empty() { v.say(t"From ${read.from}") }
-                        else if read.from.is_empty() { v.say(t"To ${read.to}") }
-                        else if !read.copy.is_empty() { v.say(t"${read.from} to ${read.to}, copy to ${read.copy}") }
-                        else { v.say(t"${read.from} to ${read.to}") }
-                    }
-                    if kept { if addressed { v.text(" · "); v.say(t"kept by itself") } else { v.say(t"Kept by itself") } }
-                }
-            }
-            part.written_text(mut v, read.lines)
-            if !read.files.is_empty() { v.el("p", part.QUIET, []) { v => if read.box.contains("@") { v.say(t"${read.files}, still in ${read.box}") } else { v.say(t"${read.files}, not kept") } } }
-            if first.is_cut { part.unfold(mut v, t"All of it", t"Less", whole) }
-            if mail { reply_to_note(mut v, w, n) }
-            cards(mut v, [s.enclosed.row(i).to_owned() for i in 0..s.enclosed.len() if s.enclosed.row(i).on is .Some(on) && on.id == n.id && !web.or_empty(n.body).contains("/file/${s.enclosed.row(i).id}")])
-        }
+/// The line of one that is open. Its words are a text, which can be marked and copied, and the sign at the end shuts it.
+fn opened_told(mut v: web.View, id: str, of: part.Sign, called: str, is_new: bool, shuts: web.Act, state: web.Words) {
+    v.el("div", TOLD_OPEN, []) { v =>
+        v.el("span", part.LEVEL, []) { v => part.sign(mut v, of) }
+        v.el("p", TOLD_NAME, [.Is("open"), .IsIf("new", is_new)]) { v => v.text(called) }
+        if !state.key.is_empty() { v.el("span", UNSENT_, [.Is("stuck")]) { v => v.say(state) } }
+        part.button(mut v, t"Show less", shuts.clone().and(web.focus("row $id")), kind: .Bare, sign: .Up, alone: true, name: "less $id")
     }
 }
-const BY_IT: web.Look = web.look("by-it", [.Keep, .Type(.Small), .Ink(.Soft)])
-const MET: web.Look = web.look("met", [.Hand, .Catch, .OneLine, .Shrink, .Round(.Small), .Pad(.S1, .S2), .Beyond(.S2), .Type(.Small), .Ink(.Soft), .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])])
+const TOLD_OPEN: web.Look = web.look("told-open", [.Row(.S4), .Keep, .Across(.Start), .Pad(.S3, .None), .Touch([.LowAtLeast(.Catch)])])
+fn how_it_went(went: str) -> web.Words { match went { "sending" => t"Sending", "unsure" => t"May not have been sent", _ => t"Not sent" } }
+/// By name where the letter says it or somebody there has that address, and else by the address.
+fn sent_by(s: Open, n: Note, read: part.Text) -> str {
+    if !read.from.is_empty() { return read.from.split(" <")[0].clone() }
+    let address = scope.mail_address(web.or_empty(n.sender)) ?? web.or_empty(n.sender)
+    for side in s.sides { if side.kind == "person" { for i in 0..side.rows.len() { let one = side.rows.row(i); if !address.is_empty() && text_in(one, "email").lower() == address.lower() { return text_in(one, "name") } } } }
+    address
+}
+const MAIL_WITH: web.Look = web.look("mail-with", [.Shrink])
+/// What somebody wrote or said.
+fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: bool) -> bool {
+    let expanded = false
+    let sort = web.or_empty(n.sort)
+    let mail = sort == "email"
+    let open_first = unanswered
+    v.el("article", TOLD, [.Name("note ${n.id}"), .Attr("tabindex", "-1"), .Key(if line.entry is .Some(_) { key_of_told(line) } else { "${n.id} new" })]) { v =>
+        let (own, led) = (v.own("open", open_first), s.led_to == .Some(n.id))
+        let open = web.Own { now: own.now || led, slot: own.slot }
+        expanded = open.now
+        let read = if open.now { n.read(true) } else { s.text_of(n) }
+        let (first, below) = if read.title.is_empty() { part.first_row(read.lines) } else { (read.title.clone(), read.lines.clone()) }
+        let kind = if mail { t"Email" } else { match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" } }
+        let called = if first.is_empty() { v.tongue.says(kind) } else { first }
+        let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
+        let stuck = went is "unsure" | "not_sent"
+        let what = "note ${n.id}"
+        if open.now { opened_told(mut v, "${n.id}", if mail { .Mail } else { sign_of_sort(sort) }, called, unanswered, open.set(false).and(if led { one(.LeadsTo(.None)) } else { web.nothing() }), if stuck || went == "sending" { how_it_went(went) } else { t"" }) } else { row_told(mut v, "row ${n.id}", open.set(true).and(web.focus("less ${n.id}")), .Some(false), v.open == what, kind, { v =>
+            v.el("span", part.LEVEL, []) { v => part.sign(mut v, if mail { .Mail } else { sign_of_sort(sort) }) }
+            v.el("span", TOLD_NAME, [.IsIf("new", unanswered)]) { v => v.text(called) }
+            // You are nobody to be told of.
+            if mail { if n.direction == .Some("received") { part.contact(mut v, sent_by(s, n, read), named: false) } }
+            else if n.made_by is .Some(it) && v.me.member != .Some(it.id) { part.colleague(mut v, it, named: false) }
+            if went is "sending" | "unsure" | "not_sent" { v.el("span", UNSENT_, [.IsIf("stuck", stuck)]) { v => v.say(how_it_went(went)) } } else { when_told(mut v, line.at) }
+        }) { v => does_told(mut v, s, w, n, mail, called) } }
+        let all = v.own("all who had it", false)
+        // One goes through all the files of a record, also those that lie on a line that is shut.
+        for i in 0..s.enclosed.len() { if s.enclosed.row(i).on is .Some(on) && on.id == n.id { in_gallery(mut v, s.enclosed.row(i).id) } }
+        if open.now { v.el("div", TOLD_TEXT, []) { v =>
+            part.written_text(mut v, below)
+            if !read.files.is_empty() { v.el("p", part.QUIET, []) { v => if read.box.contains("@") { v.say(t"${read.files}, still in ${read.box}") } else { v.say(t"${read.files}, not kept") } } }
+            cards(mut v, [s.enclosed.row(i).to_owned() for i in 0..s.enclosed.len() if s.enclosed.row(i).on is .Some(on) && on.id == n.id && !web.or_empty(n.body).contains("/file/${s.enclosed.row(i).id}")])
+            // Who it was, and what one can do with it. What it was and when stand on the row, and are put right where it is open by itself.
+            v.el("div", TOLD_DOES, []) { v =>
+                if mail { mail_with(mut v, s, n, read, all) } else {
+                    if n.made_by is .Some(it) && v.me.member != .Some(it.id) { part.colleague(mut v, it) }
+                    met(mut v, s, w, n, sort)
+                }
+                if web.moment(line.at) is .Some(when) { v.el("time", TOLD_WHEN, []) { v => v.say(t"$when") } }
+                v.leaf("span", part.GAP, [])
+                does_told(mut v, s, w, n, mail, called)
+            }
+            if mail && n.automatic == .Some(true) { v.el("p", WHO_TO, []) { v => v.say(t"Kept by itself") } }
+            if mail && all.now { v.el("p", WHO_TO, []) { v => v.text(who_had_it(n, read)) } }
+        } }
+    }
+    expanded
+}
+const UNSENT_: web.Look = web.look("unsent-told", [.Keep, .Type(.Small), .Ink(.Soft), .Is("stuck", [.Ink(.Late)])])
+/// What one does with it: an answer first, and what throws it away last.
+fn does_told(mut v: web.View, s: Open, w: Way, n: Note, mail: bool, called: str) {
+    if mail { reply_to_note(mut v, w, n) }
+    let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }]
+    if mail && n.automatic == .Some(true) && part.may(v, "mail.remove do") && s.own_mail.now is .Some(info) && info.notes.contains(n.id) {
+        items.push(part.Item { words: t"Make private", act: one(.Private(n.id)), sign: .Lock })
+    }
+    if part.may(v, "note trash") { items.push(part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }) }
+    part.menu(mut v, "note ${n.id}", t"More for $called", items)
+}
+const MET: web.Look = web.look("met", [.Row(.S2), .Hand, .Catch, .Shrink, .Round(.Small), .Pad(.S1, .S2), .Beyond(.S2), .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])])
 @derive(std.Json)
-struct Joins_ { rows: Vec<Joined_> = [] }
+struct Joins { rows: Vec<Joined> = [] }
 @derive(std.Json)
-struct Joined_ { id: scope.Id, target: Option<web.Link> = .None }
+struct Joined { id: scope.Id, target: Option<web.Link> = .None }
 /// Whom it was with, and for a call or a meeting that nobody is named. A press puts that right.
 fn met(mut v: web.View, s: Open, w: Way, n: Note, sort: str) {
     let .Some(about) = n.about else { return }
@@ -300,12 +328,12 @@ fn met(mut v: web.View, s: Open, w: Way, n: Note, sort: str) {
     all.sort_by { a, b => web.or_empty(a.name).cmp(web.or_empty(b.name)) }
     // Whoever was in it, and has left, stands there too.
     for one in with { if !all.any({ it => it.id == one.id }) { all.push(one.clone()) } }
-    if !may || all.is_empty() { v.el("span", part.QUIET, []) { v => v.say(says) }; return }
+    if !may || all.is_empty() { if with.len() == 1 { v.el("span", MAIL_WITH, [.Attr("title", v.tongue.says(says))]) { v => part.contact(mut v, web.or_empty(with[0].name)) } } else if with.len() > 1 { v.el("span", WHO_TO, []) { v => v.say(says) } }; return }
     v.el("div", part.AROUND, [.Key("met")]) { v =>
         let (what, words) = ("met ${n.id}", t"With whom")
         let open = v.open == "$what does ${words.key}"
         // What joins them is asked for once somebody wants to change it.
-        let joins: Vec<Joined_> = if open && v.looks<scope.Find, Joins_>("find", scope.Find { kind: "about", fields: .Some(["target"]), limit: .Some(100), fits: .Some(web.is("item", n.id)) }).1 is .Some(it) { it.rows.clone() } else { [] }
+        let joins: Vec<Joined> = if open && v.looks<scope.Find, Joins>("find", scope.Find { kind: "about", fields: .Some(["target"]), limit: .Some(100), fits: .Some(web.is("item", n.id)) }).1 is .Some(it) { it.rows.clone() } else { [] }
         let lines: Vec<part.Item> = []
         for one in all {
             let off: Option<scope.Id> = .None
@@ -314,20 +342,21 @@ fn met(mut v: web.View, s: Open, w: Way, n: Note, sort: str) {
             lines.push(part.Item { words: t"${web.or_empty(one.name)}", act: if joins.is_empty() { web.nothing() } else { said_here(.Met { note: n.id, person: one.id, off }) }, to: .Some(one.clone()), on, marks: .Any })
         }
         let item = part.Item { words, act: web.nothing(), sign: .People, body: .Lines, lines }
-        v.el("button", MET, [.Attr("type", "button"), .Aria("haspopup", "true"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { item.does(what) })]) { v => v.say(says) }
+        v.el("button", MET, [.Attr("type", "button"), .Label(says.clone()), .Attr("title", v.tongue.says(says)), .Aria("haspopup", "true"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { item.does(what) })]) { v =>
+            if with.is_empty() { part.sign(mut v, .People) } else { part.contact(mut v, web.or_empty(with[0].name)); if with.len() > 1 { v.el("span", TOLD_WHEN, []) { v => v.text("+${with.len() - 1}") } } }
+        }
         part.bodied(mut v, what, item)
     }
 }
 fn said_here(said: OpenSaid) -> web.Act { one(said) }
 fn sign_of_sort(sort: str) -> part.Sign { match sort { "call" => .Call, "meeting" => .Date, _ => .Note } }
-const HEADING_OF: web.Look = web.look("heading-of", [.Weight(.Strong), .Lines])
 /// A note as it is read, which is worked out once.
 fn Open.text_of(s: Open, n: Note) -> part.Text {
     for i in 0..s.notes.len() { if i < s.texts.all.len() && s.notes.row(i).id == n.id { return s.texts.all[i].clone() } }
     n.read()
 }
 
-const QUIET_LINE: web.Look = web.look("quiet-line", [.Row(.S5), .LowAtLeast(.Catch), .Keep, .Edge(.Top, .Line), .Is("may", [.Hand, .Hover([.Back(.Point)])])])
+const QUIET_LINE: web.Look = web.look("quiet-line", [.Row(.S4), .Pad(.S3, .S4), .Beyond(.S4), .Round(.Corner), .Keep, .Touch([.LowAtLeast(.Catch)]), .Is("may", [.Hand, .Hover([.Back(.Point)])])])
 const WHAT: web.Look = web.look("what", [.Grow, .Ink(.Soft), .OneLine])
 const OPENED: web.Look = web.look("told-opened", [.Stack(.S2), .Keep, .PadSide(.Left, .S7), .PadSide(.Left, .S7), .PadSide(.Bottom, .S5)])
 /// What was done, on one line. It opens when there is more to see of it, or something to take back.
@@ -341,7 +370,7 @@ fn quiet(mut v: web.View, s: Open, w: Way, k: scope.Kind, e: scope.activity.Entr
         v.el("div", QUIET_LINE, [.IsIf("may", more || leads), if more { .Role("button") } else if leads { .Role("link") } else { .None }, if more || leads { .Attr("tabindex", "0") } else { .None }, if more { .Aria("expanded", "${open.now}") } else { .None }, .Press(press.clone()), .Keys("Enter Space", press.clone())]) { v =>
             v.el("span", part.LEVEL, []) { v => let its = sign_for(v, e); part.sign(mut v, its) }
             v.el("span", WHAT, []) { v => v.say(sentence(v, k, e, w.id)) }
-            if web.moment(e.at) is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
+            when_told(mut v, e.at)
         }
         if open.now { v.el("div", OPENED, []) { v =>
             for f in e.fields { if e.did is .Changed { let (words, was, now) = field_told(v, e.kind, f); v.el("p", part.PROSE, [.Key(f.name.clone())]) { v => if was.is_empty() { v.say(t"$words: $now") } else if now.is_empty() { v.say(t"$words was $was, and is empty now") } else { v.say(t"$words: $was, and then $now") } } } }

@@ -23,7 +23,7 @@ fn files_tab(key: str, words: web.Words, more: Vec<scope.Where>) -> Tab {
 }
 fn file_cell(mut v: web.View, r: web.Record, key: str) {
     match key {
-        "type" => v.say(file_sort(text_in(r, "type"), text_in(r, "name")).0),
+        "type" => v.say(file_sort(r.text("type"), r.text("name")).0),
         "size" => { if (try std.num.parse_f64(r.field("size"))).ok() is .Some(size) { v.text(size_of(v.tongue, size)) } },
         _ => { if part.field_of(v, "file", key) is .Some(f) { part.value(mut v, "file", f, r, place: .Cell) } },
     }
@@ -65,9 +65,9 @@ fn is_nameless(name: str, drawn: bool) -> bool {
 const SEEN: web.Look = web.look("seen-small", [.Square(.Who), .Round(.Small), .Keep, .Fits])
 /// Before its name: the picture itself, small, or a sign of what it is. A screen has some twenty, so one that is large is not fetched to be so small.
 fn file_mark(mut v: web.View, r: web.Record) {
-    let (type, size) = (text_in(r, "type"), (try std.num.parse_f64(r.field("size"))).ok() ?? 0.0)
+    let (type, size) = (r.text("type"), (try std.num.parse_f64(r.field("size"))).ok() ?? 0.0)
     if is_drawn(type) && size <= 500_000.0 { v.leaf("img", SEEN, [.Attr("src", "/file/${r.id}"), .Attr("alt", ""), .Attr("loading", "lazy")]); return }
-    v.el("span", part.LEVEL, []) { v => part.sign(mut v, file_sort(type, text_in(r, "name")).1) }
+    v.el("span", part.LEVEL, []) { v => part.sign(mut v, file_sort(type, r.text("name")).1) }
 }
 fn called_file(by: web.Tongue, one: Filed) -> str { file_called(by, web.or_empty(one.name), web.or_empty(one.type), web.or_empty(one.made_at)) }
 
@@ -90,7 +90,7 @@ fn cards(mut v: web.View, all: Vec<Filed>) {
 }
 /// A picture is its own card. Of all else it is said what it is and how large.
 fn card(mut v: web.View, one: Filed) {
-    if !v.gallery.contains("${one.id}") { v.gallery.push("${one.id}") }
+    in_gallery(mut v, one.id)
     let (name, to) = (called_file(v.tongue, one), part.address_of("file", "${one.id}"))
     if is_drawn(web.or_empty(one.type)) { v.el("a", web.PLAIN, [.Key("${one.id}"), .To(to), .Called(name.clone()), .Attr("title", name.clone())]) { v => v.leaf("img", THUMB, [.Attr("src", "/file/${one.id}"), .Attr("alt", ""), .Attr("loading", "lazy")]) }; return }
     v.el("a", CARD, [.Key("${one.id}"), .To(to)]) { v =>
@@ -108,21 +108,22 @@ fn size_of(by: web.Tongue, size: f64) -> str {
 }
 /// One that was put on the record itself.
 fn filed(mut v: web.View, e: scope.activity.Entry, one: Filed) {
-    v.el("article", SPOKE, [.Key("${e.id} filed ${e.at}")]) { v =>
-        v.el("span", part.LEVEL, []) { v => part.sign(mut v, if web.or_empty(one.type).starts_with("image/") { .Picture } else { .Attach }) }
-        v.el("div", SPOKEN, []) { v =>
-            v.el("div", BY, []) { v =>
-                v.el("div", BY_WHAT, []) { v =>
-                    if e.who is .Some(who) { v.el("span", part.STRONG, []) { v => v.text(who) } }
-                    // A card says its name itself, and a picture does not.
-                    if is_drawn(web.or_empty(one.type)) { v.el("span", ABOUT_IT, []) { v => v.text(called_file(v.tongue, one)) } }
-                }
-                if web.moment(e.at) is .Some(when) { v.el("div", BY_WHEN, []) { v => v.el("time", part.QUIET, []) { v => v.say(t"$when") } } }
-                v.el("div", BY_DOES, []) { v => part.menu(mut v, "file ${one.id}", t"More for ${called_file(v.tongue, one)}", [part.Item { words: t"Download", act: web.nothing(), sign: .Download, out: "/file/${one.id}?save=1" }, part.Item { words: t"Move to trash", act: says_here(.Throw { file: one.id }), sign: .Trash, bad: true, apart: true }]) }
-            }
-            cards(mut v, [one.clone()])
-        }
+    v.el("article", TOLD, [.Key("${e.id} filed ${e.at}")]) { v =>
+        let (open, what) = (v.own("open", false), "file ${one.id}")
+        in_gallery(mut v, one.id)
+        let of: part.Sign = if web.or_empty(one.type).starts_with("image/") { .Picture } else { .Attach }
+        if open.now { opened_told(mut v, "${one.id}", of, called_file(v.tongue, one), false, open.set(false), t"") } else { row_told(mut v, "row ${one.id}", open.set(true).and(web.focus("less ${one.id}")), .Some(false), v.open == what, t"File", { v =>
+            v.el("span", part.LEVEL, []) { v => part.sign(mut v, of) }
+            v.el("span", TOLD_NAME, []) { v => v.text(called_file(v.tongue, one)) }
+            when_told(mut v, e.at)
+        }) { v => file_does(mut v, one) } }
+        if open.now { v.el("div", TOLD_TEXT, []) { v => cards(mut v, [one.clone()]); v.el("div", TOLD_DOES, []) { v => file_does(mut v, one) } } }
     }
+}
+/// What one can go on to from a file that is open.
+fn in_gallery(mut v: web.View, id: scope.Id) { if !v.gallery.contains("$id") { v.gallery.push("$id") } }
+fn file_does(mut v: web.View, one: Filed) {
+    part.menu(mut v, "file ${one.id}", t"More for ${called_file(v.tongue, one)}", [part.Item { words: t"Download", act: web.nothing(), sign: .Download, out: "/file/${one.id}?save=1" }, part.Item { words: t"Move to trash", act: says_here(.Throw { file: one.id }), sign: .Trash, bad: true, apart: true }])
 }
 
 const PICTURE_OF: web.Look = web.look("picture-of", [.AtMost(.Whole), .LowAtMost(.Paper), .Round(.Corner), .Apart(.Bottom, .S4)])
@@ -130,7 +131,7 @@ const PAPER: web.Look = web.look("paper", [.Wide(.Whole), .High(.Paper), .Round(
 const NO_SIGHT: web.Look = web.look("no-sight", [.Row(.S5), .Keep, .Back(.Point), .Round(.Large), .Pad(.S5, .S5), .Wrap])
 /// What is in a file, as far as a browser shows it by itself. The server gives all else out only to be kept.
 fn shown_file(mut v: web.View, id: str, r: web.Record) {
-    let (holds, name) = ((try std.json.decode<str>(r.field("type"))).ok() ?? "", (try std.json.decode<str>(r.field("name"))).ok() ?? "")
+    let (holds, name) = (r.text("type"), r.text("name"))
     if holds.is_empty() { return }
     let src = "/file/$id"
     let seen = holds is "application/pdf" | "text/plain" || is_drawn(holds) || holds is "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/mp4" | "video/mp4" | "video/webm"
@@ -139,10 +140,7 @@ fn shown_file(mut v: web.View, id: str, r: web.Record) {
         v.el("span", NEXT_WORDS, []) { v => if seen { v.text(what_and_how_large(v.tongue, Filed { id: scope.Id.parse(id) ?? return, name: .Some(name.clone()), type: .None, size: (try std.num.parse_f64(r.field("size"))).ok(), on: .None, made_at: .None, picture: .None })) } else { v.say(t"This cannot be shown here.") } }
         // A phone shows no document within a page, and does in a tab of its own.
         if seen { v.el("a", part.BUTTON, [.Is("edged"), .To(src.clone()), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Open in a tab") } }
-        v.el("a", part.BUTTON, [.Is("edged"), .To("$src?save=1"), .Attr("download", "")]) { v =>
-            part.sign(mut v, .Download)
-            v.say(t"Download")
-        }
+        download_file(mut v, src)
     }
     if !seen { return }
     if holds.starts_with("image/") { v.leaf("img", PICTURE_OF, [.Attr("src", src), .Called(name)]) } else if holds.starts_with("video/") { v.leaf("video", PICTURE_OF, [.Attr("src", src), .Attr("controls", ""), .Called(name)]) } else if holds.starts_with("audio/") { v.leaf("audio", PICTURE_OF, [.Attr("src", src), .Attr("controls", ""), .Called(name)]) } else { v.leaf("iframe", PAPER, [.Attr("src", src), .Attr("title", name)]) }

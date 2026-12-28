@@ -21,7 +21,7 @@ test "nothing of it is there while it is off, or when there is nothing to say" {
 }
 test "three lines stand over what is next, two where there is little room, and the others one press away" {
     let p = with_short(ready())
-    assert in_order(p, ["In short", "Machine-written", "They asked about the harbor.", "Thu 24 Dec", "A third thing.", "1 more", "Send the price", "Note", "Call"]) && !p.shows("A fourth thing.")
+    assert in_order(p, ["In short", "Machine-written", "They asked about the harbor.", "Thu 24 Dec", "A third thing.", "1 more", "Send the price"]) && !p.shows("A fourth thing.")
     p.press("1 more")
     assert p.shows("A fourth thing.")
     let beside = with_short(ready(), "?view=all")
@@ -32,6 +32,12 @@ test "a line shows what somebody said where one is, with its words marked" {
     p.press("They asked about the harbor. Thu 24 Dec")
     p.settles()
     assert in_order(p, ["Kim Lind", "Call", "Went through the ring", "The harbor is not connected", "Call in January", "Show in history"]) && p.address().starts_with("/customers/$B")
+    // It leads to that note, which stands open there.
+    assert !p.has_attr("aria-label", "Show less")
+    p.press("Show in history")
+    assert p.has_attr("aria-label", "Show less") && p.shows("The harbor is not connected")
+    p.press("Show less")
+    assert !p.has_attr("aria-label", "Show less")
     let (before, quote, after) = said_around("One **two** three", "two")
     assert "$before|$quote|$after" == "One |two| three"
     // A quote that has gone from the text meanwhile is still said.
@@ -141,7 +147,7 @@ test "lines that something has been said after stand still, say so, and are not 
 test "a kind that nothing is prepared for keeps no place for it" {
     let p = a_record("/customers/$B?full=yes", all_told(), [("prepared", ready())])
     assert p.shows("In short")
-    p.happens(web.Happened { what: "go", text: "/boat/$A?full=yes" })
+    p.goes("/boat/$A?full=yes")
     p.settles()
     assert p.shows("Saltkråkan") && !p.shows("In short")
     for i in 0..p.app.drawn.nodes.len() { assert !(p.app.drawn.attr(i.to_u32(), "class") ?? "").contains("in-short") }
@@ -187,7 +193,7 @@ fn a_day(state: str, changed: u64 = 4) -> str {
 fn with_day(says: str) -> web.Trial { let p = today_trial([waiting("task", A, "Call Ida")], "/today", says); p.settles(); p }
 test "the day begins with what has come since, each number with its list, until it was read" {
     let p = with_day(a_day("ready"))
-    assert in_order(p, ["Since Sat 26 Dec", "Mark as read", "4 customers in touch", "1 late", "Task"]) && !p.shows("to answer") && !p.shows("Machine-written")
+    assert in_order(p, ["Since Sat 26 Dec", "Mark as read", "4 customers in touch", "1 late"]) && !p.shows("to answer") && !p.shows("Machine-written")
     assert p.has_attr("href", "/customers?view=all&only=${web.encoded("[{\"field\":\"last_said\",\"empty\":false}]")}")
     p.press("Mark as read")
     assert !p.shows("Mark as read") && p.sent.any({ one => one.contains("prepared.read") && one.contains("\"revision\":\"d1\"") })
@@ -195,9 +201,9 @@ test "the day begins with what has come since, each number with its list, until 
     assert !p.shows("Mark as read")
     // Whoever comes back the same day is first shown what was known, and then the numbers of now in the same place.
     let back = with_day(a_day("ready"))
-    back.happens(web.Happened { what: "go", text: "/task?view=all" })
+    back.goes("/task?view=all")
     back.answers.insert("prepared", a_day("ready", 9).replace("d1", "d6"))
-    back.happens(web.Happened { what: "go", text: "/today" })
+    back.goes("/today")
     answers_now(mut back, a_day("ready", 9).replace("d1", "d6"))
     assert back.shows("9 customers in touch")
     back.press("Mark as read")
@@ -214,27 +220,48 @@ test "the day begins with what has come since, each number with its list, until 
     // Who has left it open overnight meets the next day's numbers in the morning, and no longer yesterday's.
     let open = with_day(a_day("ready"))
     open.waits(86_400_000)
-    answers_now(mut open, a_day("missing").replace("d1", ""))
-    assert !open.shows("Mark as read")
     answers_now(mut open, a_day("ready", 7).replace("d1", "d4"))
     assert open.shows("7 customers in touch")
     // The same for who has been elsewhere in between, whether yesterday's was read or not.
     for was_read in [false, true] {
         let away = with_day(a_day("ready"))
         if was_read { away.press("Mark as read") }
-        away.happens(web.Happened { what: "go", text: "/task?view=all" })
+        away.goes("/task?view=all")
         assert !away.shows("Since Sat 26 Dec")
         away.waits(86_400_000)
         away.answers.insert("prepared", a_day("ready", 8).replace("d1", "d5"))
-        away.happens(web.Happened { what: "go", text: "/today" })
+        away.goes("/today")
         assert !away.shows("4 customers in touch")
         answers_now(mut away, a_day("ready", 8).replace("d1", "d5"))
         assert away.shows("8 customers in touch")
     }
     // One that comes after the list is drawn would push that, and stays away.
-    let slow = with_day(a_day("missing").replace("d1", ""))
+    let slow = with_day(a_day("off"))
     answers_now(mut slow, a_day("ready"))
-    assert !slow.shows("Mark as read") && slow.shows("Task")
-    // Nothing is said of a day that has nothing, or where it is off, and nobody asks a model for it.
-    for says in [a_day("off"), a_day("missing")] { let quiet = with_day(says); assert !quiet.shows("Mark as read") && !quiet.sent.any({ one => one.contains("\"do\":\"prepare\"") }) }
+    assert !slow.shows("Mark as read") && slow.shows("Call Ida")
+    // The numbers are there whether or not a model has written of them, and nobody asks one for that. Where it is off nothing is said.
+    for (state, is_there) in [("off", false), ("missing", true), ("limited", true), ("unavailable", true)] { let one = with_day(a_day(state)); assert one.shows("4 customers in touch") == is_there && !one.sent.any({ it => it.contains("\"do\":\"prepare\"") }) }
+    // A day that begins with nothing has no place for it, and what comes later pushes nothing down.
+    let empty = with_day(a_day("missing", 0).replace("\"late\":1", "\"late\":0"))
+    answers_now(mut empty, a_day("missing", 3))
+    assert !empty.shows("Mark as read") && empty.shows("Call Ida")
+    // The same for a page that was open overnight.
+    let night = with_day(a_day("ready"))
+    night.waits(86_400_000)
+    answers_now(mut night, a_day("missing", 0).replace("\"late\":1", "\"late\":0"))
+    assert !night.shows("Mark as read")
+    answers_now(mut night, a_day("missing", 3))
+    assert !night.shows("Mark as read") && night.shows("Call Ida")
+    // One that is there keeps its place when the last number is gone, and says what is so now.
+    let done = with_day(a_day("missing"))
+    answers_now(mut done, a_day("missing", 0).replace("\"late\":1", "\"late\":0"))
+    assert done.shows("Mark as read") && !done.shows("in touch") && !done.shows("1 late")
+    // What is read is read for the day, also when a task is done afterwards.
+    let read = with_day(a_day("missing"))
+    read.press("Mark as read")
+    read.happens(web.Happened { what: "go", text: "/task?view=all" })
+    read.answers.insert("prepared", a_day("missing", 2).replace("d1", "d7"))
+    read.happens(web.Happened { what: "go", text: "/today" })
+    answers_now(mut read, a_day("missing", 2).replace("d1", "d7"))
+    assert !read.shows("Mark as read")
 }

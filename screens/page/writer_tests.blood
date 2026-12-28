@@ -113,8 +113,8 @@ test "another window of the same browser shows what is written here at once, and
 }
 
 /// The page is left, and somebody comes to it again.
-fn leaves(mut p: web.Trial) { p.happens(web.Happened { what: "go", text: "/text/closed" }) }
-fn comes_back(mut p: web.Trial) { p.happens(web.Happened { what: "go", text: "/text" }) }
+fn leaves(mut p: web.Trial) { p.goes("/text/closed") }
+fn comes_back(mut p: web.Trial) { p.goes("/text") }
 fn is_kept(p: web.Trial) -> bool { !((p.kept.lookup(KEPT) ?? "") is "" | "\"\"") }
 
 test "a text that somebody leaves while it is on its way is saved, and never written over what came after" {
@@ -171,7 +171,7 @@ test "the key that takes back the last thing takes back a point that was ticked,
     p.settles()
     let call = last_saved(p)[7..43].clone()
     p.hits("Mod+z")
-    let sent = p.sent[p.sent.len() - 1].clone()
+    let sent = p.last()
     assert sent.contains("\"do\":\"undo\"") && sent.contains(call)
     p.settles()
     p.becomes("note", in_note("- [ ] call"))
@@ -475,6 +475,9 @@ test "a picture that is taken away while it is on its way, and put back, is put 
 test "Text style offers all six headings and saves their level" {
     for level in 1..7 {
         let p = a_text("Plans")
+        // One reads it, and the tools come when somebody comes to write.
+        assert !p.has_attr("aria-label", "Bold")
+        p.comes_to("Text")
         p.press("Text style")
         p.press("Heading $level")
         p.rests("Text")
@@ -499,6 +502,40 @@ test "each of several pictures is put on the note as soon as it has come" {
     p.poured()
     p.settles()
     assert last_saved(p).contains("![Boat.png](/file/") && last_saved(p).contains("![Quay.png](/file/") && p.shows("Saved")
+}
+
+test "what somebody writes, pastes or names where a picture is marked comes into a line under it" {
+    // The empty line that is there, or else one of its own, at the end as well as before other words.
+    for (body, wants) in [("![Boat](/file/$A)", "\nnew"), ("![Boat](/file/$A)\n\nLook", "\nnew\nLook"), ("- ![Boat](/file/$A)", "\n\nnew")] {
+        for how in ["letters", "insertText", "insertFromPaste", "ours", "Enter"] {
+            let p = a_text(body)
+            p.press_at("Text", "$A")
+            if how == "Enter" { p.keys("Text", "Enter") }
+            if how is "letters" | "Enter" { p.writes("Text", "new") } else { p.asks("Text", if how == "ours" { "insertFromPaste" } else { how }, "new", if how == "ours" { "{\"id\":1,\"runs\":[{\"text\":\"new\"}]}" } else { "" }) }
+            std.test.assert_eq_str("$how in $body", p.holds("Text"), wants)
+            p.rests("Text")
+            p.settles()
+            assert last_saved(p).contains("/file/$A") && last_saved(p).contains("new")
+        }
+    }
+}
+
+test "an address that somebody has begun for a link is there again until the link is set, and can be begun anew" {
+    let p = a_text("Look")
+    p.comes_to("Text")
+    p.press("Link")
+    p.types("Link address", "boats.exa")
+    p.shuts()
+    assert !p.app.drawn.attrs.any({ one => one.value == "boats.exa" })
+    p.press("Link")
+    assert p.app.drawn.attrs.any({ one => one.value == "boats.exa" }) && p.shows("Begin again")
+    p.press("Begin again")
+    assert !p.app.drawn.attrs.any({ one => one.value == "boats.exa" }) && !p.shows("Begin again")
+    p.types("Link address", "boats.example")
+    p.press("Save")
+    p.press("Link")
+    // The caret stands in the link now, which leads there and was not only begun.
+    assert !p.shows("Begin again")
 }
 
 test "a picture that is cut comes back in one step, and the next one takes back what was before it" {

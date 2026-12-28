@@ -94,13 +94,25 @@ priv fn line_written(act: Act, record: i64, was: std.json.Value) -> u64 needs { 
 }
 
 priv fn written(w: Work, changes: Vec<Change>) -> u64 needs { Db, Vault, Working } fails { Refusal } {
-    let (act, touched, kinds): (Act, u64, Vec<Kind>) = (act_of(w)?, 0, [])
+    changed_together(w, changes, false)?.touched
+}
+
+priv fn changed_together(w: Work, changes: Vec<Change>, skip_moved: bool) -> Changed needs { Db, Vault, Working } fails { Refusal } {
+    let (act, done, kinds): (Act, Changed, Vec<Kind>) = (act_of(w)?, Changed { touched: 0 }, [])
     for change in changes {
         let at = kinds.find_index({ kind => kind.name == change.kind }) ?? { kinds.push(shape(hand(w), change.kind)?); kinds.len() - 1 }
-        touched += if change.make { made(w, act, kinds[at], change)?; 1 } else { changed(w, act, kinds[at], change)? } catch { e => fail Refusal { record: if e.record.is_some() { e.record } else { change.id }, ..e.clone() } }
+        let before = if skip_moved { Db.writes() } else { 0 }
+        let n = if change.make { made(w, act, kinds[at], change)?; 1 } else { changed(w, act, kinds[at], change)? } catch { e => {
+            if skip_moved && !change.make && change.id is .Some(id) && change.from.is_some() && e.code is .Moved && Db.writes() == before {
+                done.skipped.push(id)
+                continue
+            }
+            fail Refusal { record: if e.record.is_some() { e.record } else { change.id }, ..e.clone() }
+        } }
+        done.touched += n
     }
     if w.rule != .Some(RELEASED) && changes.any({ one => is_of_shape(one.kind) }) { shape_changed()? }
-    touched
+    done
 }
 
 priv fn shape_changed() needs { Db } fails { Refusal } {
