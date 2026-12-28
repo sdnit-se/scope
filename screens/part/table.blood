@@ -11,8 +11,8 @@ pub struct Column {
     pub gains: bool = false,
     /// Nothing in it can be come to, so the arrows pass it by.
     pub still: bool = false,
-    /// What all of it comes to, below it.
-    pub sum: str = "",
+    /// What all of it comes to, below it, what sort of figure that is where it is no sum, and what else could stand there.
+    pub sum: str = "", pub sort_of: Option<web.Words> = .None, pub below: Option<Item> = .None,
     /// Where it stands on a phone, where a row has two lines.
     pub spot: Spot = .Nowhere,
 }
@@ -116,9 +116,13 @@ const GROUP_WHY: web.Look = web.look("group-why", [.Ink(.Soft), .Type(.Small), .
 /// What one does most with a row, over its end. It is drawn for the row that is pointed at and for the one that has the keyboard, and not for all of them.
 /// Over the face of a row that somebody has picked.
 const DONE: web.Look = web.look("picked-mark", [.Over(.Left), .Row(.None), .Centered, .Apart(.All, .S4), .Square(.Who), .Round(.Small), .Back(.Act), .Ink(.OnAct)])
-const FOOT: web.Look = web.look("foot-row", [.Grid(.S6), .Sticks(.Bottom), .High(.Field), .Back(.Sheet), .Pad(.None, .S4), .Edge(.Top, .Line), .Weight(.Firm)])
+const FOOT: web.Look = web.look("foot-row", [.Grid(.S6), .Sticks(.Bottom), .High(.Field), .Back(.Sheet), .Pad(.None, .S4), .Edge(.Top, .Line), .Weight(.Firm), .Is("told", [.High(.Row)])])
 /// Sums in several currencies are wider than their column, and go on over the empty ones before it.
-const SUM: web.Look = web.look("sum", [.Row(.None), .Along(.End), .OnOneLine])
+const SUM: web.Look = web.look("sum", [.Row(.None), .Along(.End), .OnOneLine, .Holds, .High(.Whole), .Is("begins", [.Along(.Start)])])
+const SUM_PRESS: web.Look = web.look("sum-press", [.Row(.S2), .Along(.End), .Wide(.Whole), .High(.Whole), .Hand, .OnOneLine, .Round(.Corner), .Hover([.Back(.Point)]), .Is("begins", [.Along(.Start)])])
+/// The word stands over its figure, since a column is seldom wide enough for both beside each other.
+const FIGURE: web.Look = web.look("figure", [.Stack(.None), .Keep, .Across(.End), .Is("begins", [.Across(.Start)])])
+const SORT_OF: web.Look = web.look("sort-of", [.Ink(.Soft), .Weight(.Plain), .Type(.Tiny)])
 const QUICK: web.Look = web.look("quick", [.Over(.Right), .Apart(.All, .S1), .Row(.S1), .PadSide(.Right, .S2), .PadSide(.Left, .S7), .Round(.Corner), .Fades, .WhenNear])
 
 /// `key` says which record a row is, `items` where the one that is asked for stands, its key and what can be done with it, and `cell` draws one of its columns by the key of that. What can be done is behind the dots at its end, and under a right
@@ -178,7 +182,22 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
                     },
                 }
             }
-            if !v.narrow && columns.any({ one => !one.sum.is_empty() }) { v.el("div", FOOT, [.Role("row")]) { v => for one in columns { v.el("div", SUM, [.Key(one.key.clone()), .Role("gridcell"), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v => v.text(one.sum) } } } }
+            if !v.narrow && columns.any({ one => !one.sum.is_empty() || one.below.is_some() }) { v.el("div", FOOT, [.Role("row"), .IsIf("told", columns.any({ one => one.sort_of.is_some() }))]) { v => for one in columns { v.el("div", SUM, [.Key(one.key.clone()), .Role("gridcell"), .IsIf("begins", !one.end), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v =>
+                if one.below is .Some(offers) {
+                    let sort: str = if one.sort_of is .Some(words) { v.tongue.says(words) } else { "" }
+                    let said = if sort.is_empty() || one.sum.is_empty() { "$sort${one.sum}" } else { "$sort ${one.sum}" }
+                    v.el("button", SUM_PRESS, [.Attr("type", "button"), .IsIf("begins", !one.end), .Called("${v.tongue.says(offers.words)}${if said.is_empty() { "" } else { ": $said" }}"), .Attr("title", said.clone()), .Press(offers.does("sum ${one.key}")), .Aria("haspopup", "true")]) { v =>
+                        // Figures that stand at the end of their column do so here as well.
+                        if one.end && !said.is_empty() { sign(mut v, .Down) }
+                        v.el("span", FIGURE, [.IsIf("begins", !one.end)]) { v =>
+                            if !sort.is_empty() { v.el("span", SORT_OF, []) { v => v.text(sort) } }
+                            v.el("span", web.PLAIN, []) { v => v.text(one.sum) }
+                        }
+                        if !one.end && !said.is_empty() { sign(mut v, .Down) }
+                    }
+                    bodied(mut v, "sum ${one.key}", offers)
+                } else { v.text(one.sum) }
+            } } } }
         }
     }
 }
@@ -240,6 +259,8 @@ fn listens(v: web.View, of: Table, h: Hands, columns: Vec<Column>, ends: Vec<(u6
         .Keys("ArrowRight", if c < stops.len() { web.focus("cell ${h.id} ${stops[c]}") } else { web.nothing() }), .Keys("ArrowLeft", web.focus(if c > 1 { "cell ${h.id} ${stops[c - 2]}" } else { "row ${h.id}" })),
     ]
     if ends.len() == 4 { for i in 0..4 { out.push(.Keys(["ArrowUp", "ArrowDown", "Home", "End"][i].clone(), h.goes(of, ends[i], column))) } }
+    // With one open beside the list J and K go to the next one and the one before, and else they go along the rows.
+    if ends.len() == 4 && column.is_empty() && of.chosen.is_none() { out.push(.Keys("j", h.goes(of, ends[1], ""))); out.push(.Keys("k", h.goes(of, ends[0], ""))) }
     // On the row itself letters are what one does with it.
     let together = of.picked.contains(h.id)
     if column.is_empty() && !does.is_empty() { for item in does[0].1 { if !item.hears().is_empty() {
@@ -252,7 +273,7 @@ fn listens(v: web.View, of: Table, h: Hands, columns: Vec<Column>, ends: Vec<(u6
 /// One row is in the way of the Tab key, and the arrows go from there.
 fn line(of: Table, h: Hands, i: u64, at: u64, key: str) -> Vec<web.Set> {
     let (is_chosen, is_picked) = (of.chosen is .Some(c) && c == i, of.picked.contains(key))
-    [.At(at, key.clone()), .Lower(of.lower(at)), .Role("row"), .Name("row $key"), .Aria("rowindex", "${at + 2}"), .Aria("selected", "${is_picked || is_chosen && of.picked.is_empty()}"), .IsIf("chosen", is_chosen), .IsIf("picked", is_picked), .Attr("tabindex", if at == h.now { "0" } else { "-1" })]
+    [.At(at, key.clone()), .Lower(of.lower(at)), .Role("row"), .Name("row $key"), .Aria("rowindex", "${at + 2}"), .Aria("selected", "${is_picked || is_chosen && of.picked.is_empty()}"), .IsIf("chosen", is_chosen), .IsIf("picked", is_picked), .Attr("tabindex", if at == h.now { "0" } else { "-1" }), .Flag("data-now", at == h.now)]
 }
 fn stands_in(of: Table, one: Column, narrow: bool, writes: bool) -> Vec<web.Set> {
     [.Key(one.key.clone()), .Role("gridcell"), .IsIf("writes", writes), .IsIf("under", narrow && of.marked && one.spot == .Below), .IsIf("end", one.end && !narrow), if narrow { .IsIf(match one.spot { .Below => "below", .Corner => "corner", .Foot => "foot", _ => "end" }, one.spot is .Below | .Corner | .Foot) } else { .Rides { list: of.name.clone(), key: one.key.clone() } }]
