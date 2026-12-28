@@ -27,11 +27,16 @@ let program: ReturnType<typeof opened> | undefined, fetches: (() => Promise<Resp
 /** Where the program is fetched from, and who is told when it is there. */
 export const draws = (from: () => Promise<Response>, then: () => void) => { fetches = from; has = then }
 export const programs = () => (program ? ['letter'] : [])
+/** Blood hears of it when nobody writes beside the letter, since the words are written in it from then on and the field there goes. */
+const says_so = () => {
+  if (!document.activeElement?.closest('aside [data-text]')) return has()
+  document.addEventListener('focusout', () => setTimeout(says_so), { once: true })
+}
 const wants = () => {
   // One that did not come is asked for again when something changes, though not at each letter.
   if (program || !fetches || performance.now() - tried < 10_000) return
   tried = performance.now()
-  WebAssembly.compileStreaming(fetches()).then((it) => WebAssembly.instantiate(it, {})).then((it) => { program = opened(it); for (const frame of letters.keys()) shows(frame); has() }).catch(() => {})
+  WebAssembly.compileStreaming(fetches()).then((it) => WebAssembly.instantiate(it, {})).then((it) => { program = opened(it); for (const frame of letters.keys()) shows(frame); says_so() }).catch(() => {})
 }
 
 const shows = (frame: HTMLIFrameElement) => {
@@ -70,9 +75,25 @@ export const letter = (frame: HTMLIFrameElement, name: string, value: string) =>
 }
 
 const AIR = 6
+/** Where the words of a part stand in it, by its sort. What somebody writes over them looks as they do, and they are not seen meanwhile. */
+const WORDS: Record<string, (part: Element) => HTMLElement | null | undefined> = { heading: (part) => part.querySelector<HTMLElement>('h1,h2,h3'), text: (part) => part.querySelector('p,ul')?.parentElement, quote: (part) => part.querySelector<HTMLElement>('div[style*="italic"]') }
+const LOOKS = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'textAlign', 'textTransform', 'color'] as const
+let hidden: HTMLElement[] = []
+const writes_over = (over: HTMLElement, part: Element | null, box?: DOMRect) => {
+  const words = part && WORDS[over.dataset.writes!]?.(part), text = over.querySelector<HTMLElement>('[role=textbox]')
+  if (!text) return
+  const at = words ? words.getBoundingClientRect() : undefined, looks = words ? words.ownerDocument.defaultView!.getComputedStyle(words) : undefined
+  Object.assign(over.style, { left: `${at && box ? at.left - box.left : 0}px`, top: `${at && box ? at.top - box.top : 0}px`, width: at ? `${at.width}px` : '100%' })
+  for (const one of LOOKS) text.style[one] = looks?.[one] ?? ''
+  // The room between paragraphs, before the points of a list and between them, as the letter has it.
+  for (const [name, much] of [['--space-4', '.85em'], ['--space-6', '1.3em'], ['--space-2', '.2em']] as const) text.style.setProperty(name, much)
+  if (words) { words.style.visibility = 'hidden'; hidden.push(words) }
+}
 /** The letter and what lies over it stand in one thing, as wide as the letter, and that in another, which is as wide as there is room. */
 const shell = (frame: HTMLIFrameElement) => frame.parentElement!.parentElement!
 export const lays = () => {
+  for (const one of hidden) one.style.visibility = ''
+  hidden = []
   for (const frame of letters.keys()) {
     if (!frame.isConnected) { clearTimeout(letters.get(frame)!.timer); letters.delete(frame); continue }
     const page = frame.contentDocument, paper = frame.parentElement!, around = shell(frame), wide = Number(frame.dataset.wide)
@@ -84,9 +105,11 @@ export const lays = () => {
     around.style.height = `${high * scale}px`; paper.style.setProperty('--larger', `${1 / scale}`)
     const at = new Map<Element, DOMRect>()
     for (const one of paper.querySelectorAll<HTMLElement>('[data-lies]')) {
-      const box = page.querySelector(`[data-id="${CSS.escape(one.dataset.lies!)}"]`)?.getBoundingClientRect(), outer = at.get(one.parentElement!.closest('[data-lies]')!)
+      const part = page.querySelector(`[data-id="${CSS.escape(one.dataset.lies!)}"]`), box = part?.getBoundingClientRect(), over = one.querySelector<HTMLElement>(':scope > * > [data-writes]'), outer = at.get(one.parentElement!.closest('[data-lies]')!)
       // What a phone does not show has no place there.
-      one.style.display = box?.height ? '' : 'none'
+      one.style.display = box?.height || over ? '' : 'none'
+      // One that was put in just now is drawn in a moment, and has the keyboard already.
+      if (over) { one.style.opacity = box ? '' : '0'; writes_over(over, part, box) }
       if (!box) continue
       at.set(one, box)
       // The line around a part stands a little beside its words, and not on the first letter of each line.
@@ -102,7 +125,7 @@ let chosen = ''
 const follows = () => {
   const box = document.querySelector<HTMLElement>('[data-lies][aria-pressed=true]'), id = box?.dataset.lies ?? '', is_new = id !== chosen
   const frame = box && [...letters.keys()].find((one) => one.parentElement!.contains(box)), part = frame?.contentDocument?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)
-  const text = document.activeElement?.matches('[data-text] [role=textbox]') ? document.activeElement : undefined, caret = getSelection()
+  const text = document.activeElement?.matches('[data-text] [role=textbox]') && !document.activeElement.closest('[data-writes]') ? document.activeElement : undefined, caret = getSelection()
   if (!box) chosen = ''
   if (!frame || !part || !(text || is_new)) return
   chosen = id
@@ -122,11 +145,22 @@ const follows = () => {
 }
 let follow = 0
 const again = () => { cancelAnimationFrame(follow); follow = requestAnimationFrame(follows) }
-let hears = false
+let hears = false, pressed: { across: number; down: number } | undefined, puts_caret = (_text: HTMLElement, _x: number, _y: number) => {}
+/** How the caret is put where somebody pressed. */
+export const carets = (how: typeof puts_caret) => { puts_caret = how }
 /** From the first letter on, since whoever only draws one has no page. */
 const listens = () => {
   if (hears) return
   hears = true
   document.addEventListener('selectionchange', () => { if (letters.size) again() })
   addEventListener('resize', () => { if (letters.size) again() })
+  // The press that chooses a part leads into its words, to the letter that was pressed. The letter gets smaller meanwhile, so it is known by where it stands in the part.
+  document.addEventListener('click', (event) => { const box = event.detail ? (event.target as Element).closest('[aria-pressed][data-lies]')?.getBoundingClientRect() : undefined; pressed = box && { across: (event.clientX - box.left) / box.width, down: (event.clientY - box.top) / box.height } }, true)
+  document.addEventListener('keydown', () => { pressed = undefined }, true)
+  document.addEventListener('focusin', (event) => {
+    const text = event.target as HTMLElement, at = pressed
+    if (!at || !text.closest('[data-writes]')) return
+    pressed = undefined
+    requestAnimationFrame(() => { const box = document.querySelector('[data-lies][aria-pressed=true]')?.getBoundingClientRect(); if (box) puts_caret(text, box.left + at.across * box.width, box.top + at.down * box.height) })
+  })
 }
