@@ -6,8 +6,8 @@ namespace stand
 pub struct GoogleSetup {
     pub clients: Vec<Client> = [],
     pub accounts: Vec<AccountSetup> = [],
-    /// Whether ending one connection ends all that the same person gave the same client. What Google does was never tried, so both
-    /// ways have to work.
+    /// Whether ending one connection ends all that the same person gave the same project. Google says so of a key that covers what
+    /// was given before, and says nothing of others, so both ways have to work.
     pub ends_all: bool = true,
 }
 
@@ -101,6 +101,10 @@ pub fn World.has_chosen(mut w: World, asked: Asked, now: i64) -> Answer {
     let account = w.account_of(asked.said("account")) catch { Wrong { why } => return page(400, "Nobody here", "<p>${escaped(why)}</p>") }
     let kept = asked.all_said("grant")
     let scopes = [one.clone() for one in whole_scopes(asked.said("scope")) if asked.said("ticks").is_empty() || kept.contains(one)]
+    // Whoever asks so gets what the same person gave any client of the project before.
+    if !scopes.is_empty() && asked.said("include_granted_scopes") == "true" {
+        for one in w.google.given { if one.account == account && project(one.client) == project(asked.said("client_id")) { for it in one.scopes { if !scopes.contains(it) { scopes.push(it.clone()) } } } }
+    }
     if scopes.is_empty() { return sends_to(back_with(asked, [Line.new("error", "access_denied")])) }
     let code = "4/0A${w.fresh("code")}"
     w.google.codes.push(Code {
@@ -187,6 +191,9 @@ pub fn World.takes_back(mut w: World, email: str, only_the_hour: bool) fails { W
     if !only_the_hour { w.google.given.retain({ one => one.account != account }) }
 }
 
+/// The number that the id of a client begins with.
+priv fn project(client: str) -> str { client.split("-")[0].clone() }
+
 pub fn World.revokes(mut w: World, asked: Asked, now: i64) -> Answer {
     let form = pairs(asked.text())
     let token = if header(form, "token").is_empty() { asked.said("token") } else { header(form, "token") }
@@ -195,8 +202,8 @@ pub fn World.revokes(mut w: World, asked: Asked, now: i64) -> Answer {
     for one in w.google.given { if one.token == token { found = .Some((one.client.clone(), one.account, token.clone())) } }
     let .Some((client, account, from)) = found else { return oauth_no(400, "invalid_token", "Token expired or revoked") }
     if w.google.setup.ends_all {
-        w.google.keys.retain({ one => one.client != client || one.account != account })
-        w.google.given.retain({ one => one.client != client || one.account != account })
+        w.google.keys.retain({ one => project(one.client) != project(client) || one.account != account })
+        w.google.given.retain({ one => project(one.client) != project(client) || one.account != account })
     } else {
         w.google.keys.retain({ one => one.token != token && (from.is_empty() || one.from != from) })
         w.google.given.retain({ one => one.token != from })

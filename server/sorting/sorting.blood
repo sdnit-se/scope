@@ -290,8 +290,21 @@ priv fn holds(one: Kept) fails { scope.Refusal } {
 
 // ── On and off ──
 
-priv fn turn_on(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct TurnOn {
+    /// What the eight labels that everybody has are to be called, in their order, for whoever has none yet.
+    @std.Json(omit_empty) pub names: Vec<str> = [],
+}
+
+priv fn turn_on(ask: TurnOn) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     let box = box_to_change()?
+    if ask.names.len() == BUILT_IN.len() && labels_of(box.member)?.is_empty() {
+        let _ = scope.Records.put([scope.Change.make("label", scope.Records.fresh()?, [
+            scope.to("member", box.member), scope.to("key", BUILT_IN[i]), scope.to("name", ask.names[i]),
+            scope.to("on", true), scope.to("leaves", false),
+        ]) for i in 0..BUILT_IN.len()])?
+    }
     if labels_of(box.member)?.is_empty() { fail scope.Refusal.new(.Invalid, "Save your labels first.") }
     if box.sorts { return scope.Nothing {} }
     scope.Records.acting("sorting-on")?
