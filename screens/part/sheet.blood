@@ -2,7 +2,7 @@
 namespace part
 
 @derive(std.Json)
-pub struct Sheet { pub name: str, pub frozen: bool = false, pub rows: Vec<SheetRow> = [] }
+pub struct Sheet { pub name: str, pub frozen: bool = false, pub more_rows: bool = false, pub more_columns: bool = false, pub rows: Vec<SheetRow> = [] }
 @derive(std.Json)
 pub struct SheetRow { pub nr: u64, @std.Json(omit_empty) pub numbers: Vec<u64> = [], pub cells: Vec<str> = [] }
 pub fn SheetRow.at(row: SheetRow, i: u64) -> str { if i < row.cells.len() { row.cells[i].clone() } else { "" } }
@@ -52,10 +52,15 @@ fn csv_sheet(name: str, data: [u8], preview: bool, mut large: bool) -> Option<Sh
         if row is .Some(r) { at = r.next; line = r.line } else { break }
         nr += 1
         cells += rec.len()
-        if preview && (nr > 10_012 || cells > 150_000 || rec.len() > 128) { large = true; return .None }
+        if preview && (nr > 10_012 || cells > 150_000) {
+            if sheet.rows.is_empty() { large = true; return .None }
+            sheet.more_rows = true
+            break
+        }
         if cells > 500_000 { return .None }
         let one = SheetRow { nr }
         for i in 0..rec.len() {
+            if preview && i >= 128 { sheet.more_columns = true; break }
             if preview && rec.field(i).len() > 64_000 { large = true; return .None }
             let text = unguard((try std.text.from_utf8_slice(rec.field(i))).ok() ?? return .None)
             if preview && !text.is_empty() && (try std.num.parse_f64(text.trim().replace(",", "."))).ok().is_some() { one.numbers.push(i) }

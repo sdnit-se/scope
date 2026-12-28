@@ -55,8 +55,17 @@ try {
       if (width < 1000) assert(await dialog.getByRole('table').evaluate(el => el.scrollLeft > 0))
       await dialog.getByText('Boat 1999', { exact: true }).waitFor()
       const direction = await button('Next file').isEnabled() ? 'Next' : 'Previous'
-      if (width === 1440) await page.keyboard.press(direction === 'Next' ? 'ArrowRight' : 'ArrowLeft')
-      else {
+      if (width === 1440) {
+        const key = direction === 'Next' ? 'ArrowRight' : 'ArrowLeft'
+        const table = dialog.getByRole('table')
+        await table.focus()
+        await page.keyboard.press(key)
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        assert(page.url().includes(csv))
+        await table.evaluate(el => (el as HTMLElement).blur())
+        assert(await page.evaluate(() => document.activeElement === document.body))
+        await page.keyboard.press(key)
+      } else {
         await dialog.locator('[data-swipe]').first().evaluate((el, forward) => {
           for (const start of [true, false]) {
             const point = { identifier: 1, clientX: start === forward ? 260 : 100, clientY: 40 }
@@ -71,7 +80,14 @@ try {
         console.log(await dialog.getByRole('button').evaluateAll(nodes => nodes.map(n => [n.getAttribute('aria-label'), n.getAttribute('aria-disabled')])))
         throw error
       })
-      await button(direction === 'Next' ? 'Previous file' : 'Next file').click()
+      await page.waitForFunction(() => !!document.activeElement?.closest('[role="dialog"]'))
+      if (width === 1440) {
+        await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+        await page.keyboard.press('Escape')
+        await dialog.waitFor({ state: 'hidden' })
+        assert.equal(page.url(), before)
+        await card.click()
+      } else await button(direction === 'Next' ? 'Previous file' : 'Next file').click()
       await page.waitForURL(url => url.href.includes(csv), { waitUntil: 'commit' })
       await dialog.getByRole('table', { name: 'Cargo.csv' }).getByRole('row').first().waitFor()
       await page.goBack()
@@ -95,7 +111,9 @@ try {
       assert(page.url().includes(book))
       await button('Close').click()
       await page.getByRole('link', { name: /Tall\.csv/ }).first().click()
-      await dialog.getByText(/larger than what can be shown here/).waitFor()
+      await dialog.getByText(/Only the first 10012 rows/).waitFor({ timeout: 30000 })
+      await dialog.getByRole('cell', {name:'One', exact:true}).first().waitFor()
+      await dialog.getByText('Download', {exact:true}).waitFor()
       assert(page.url().includes(large))
       await button('Close').click()
       await dialog.waitFor({ state: 'hidden' })

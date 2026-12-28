@@ -51,6 +51,10 @@ fn raster(bytes: [u8]) -> str {
 }
 
 pub fn document(bytes: [u8]) -> Option<Vec<Passage>> {
+    let more = false
+    document_preview(bytes, mut more)
+}
+pub fn document_preview(bytes: [u8], mut more: bool) -> Option<Vec<Passage>> {
     let book = (try zip.Archive.from_bytes_with(bytes, PREVIEW_LIMITS)).ok() ?? return .None
     let paths = media_in(book)
     let main = (try book.bytes("word/document.xml", PREVIEW_LIMITS)).ok() ?? return .None
@@ -60,13 +64,14 @@ pub fn document(bytes: [u8]) -> Option<Vec<Passage>> {
     let out: Vec<Passage> = []
     let (line, row, cell, words, inside) = (Passage {}, Passage {}, "", false, false)
     let tables = 0u64
+    let stack: Vec<(Passage, str, bool)> = []
     let (count, pictures, size) = (0u64, 0u64, 0u64)
     loop {
         let step = (try scan.next()).ok() ?? return .None
         if step is .Eof { break }
         let .Token { token: t } = step else { return .None }
         count += 1
-        if count > 150_000 || out.len() > 4000 || row.cells.len() > 128 || line.text.len() > 100_000 { return .None }
+        if count > 150_000 || out.len() >= 4000 || row.cells.len() > 128 || line.text.len() > 100_000 { more = true; break }
         let buf = scan.buffer()
         if t.kind is .Text | .Cdata {
             if words { line.text.push(xml.decode(t.content(buf))) }
@@ -85,7 +90,14 @@ pub fn document(bytes: [u8]) -> Option<Vec<Passage>> {
                 line.point = style.starts_with("list")
             },
             "numPr" => line.point = true,
-            "tbl" => tables += 1,
+            "tbl" => {
+                if stack.len() >= 32 { more = true; break }
+                stack.push((row.clone(), cell.clone(), inside))
+                cell = ""
+                inside = false
+                row = Passage {}
+                tables += 1
+            },
             "tr" => row = Passage { table: tables },
             "tblHeader" => row.heading = !(attribute(t, buf, "val") is "0" | "false" | "off"),
             "tc" => { inside = true; cell = "" },
@@ -94,10 +106,10 @@ pub fn document(bytes: [u8]) -> Option<Vec<Passage>> {
                 if key.is_empty() || !attribute(t, buf, "link").is_empty() { continue }
                 let path = paths.lookup(key) ?? continue
                 pictures += 1
-                if pictures > 16 { return .None }
+                if pictures > 16 { more = true; continue }
                 let data = (try book.bytes(path, PREVIEW_LIMITS)).ok() ?? continue
                 size += data.len()
-                if size > 4_000_000 { return .None }
+                if size > 4_000_000 { more = true; continue }
                 let kind = raster(data)
                 if !kind.is_empty() { out.push(Passage { picture: "data:$kind;base64,${std.enc.base64_str(data, .Standard)}" }) }
             },
@@ -113,7 +125,25 @@ pub fn document(bytes: [u8]) -> Option<Vec<Passage>> {
                 line = Passage {}
             },
             "tc" => { row.cells.push(cell.clone()); cell = ""; inside = false },
-            "tr" => { if !row.cells.is_empty() { out.push(row.clone()) }; row = Passage {} },
+            "tr" => {
+                if !row.cells.is_empty() {
+                    if stack.len() > 1 {
+                        let enclosing = (try stack.pop()).ok() ?? return .None
+                        let outer_cell = enclosing.1.clone()
+                        if !outer_cell.is_empty() { outer_cell.push("\n") }
+                        outer_cell.push(std.text.join(row.cells, " · "))
+                        stack.push((enclosing.0.clone(), outer_cell, enclosing.2))
+                    } else { out.push(row.clone()) }
+                }
+                row = Passage {}
+            },
+            "tbl" => {
+                let outer = (try stack.pop()).ok() ?? return .None
+                row = outer.0.clone()
+                cell = outer.1.clone()
+                inside = outer.2
+                if stack.len() > 0 { tables = row.table }
+            },
             _ => (),
         } }
     }

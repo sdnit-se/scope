@@ -2,7 +2,7 @@ namespace page
 
 fn files_trial(address: str) -> web.Trial {
     let site = web.Site {
-        around: part.site, covers: "files", over: .Some(web.page<Line, web.Over, str>("line")),
+        around: part.site, does: .Some(part.does), covers: "files", over: .Some(web.page<Line, web.Over, str>("line")),
         pages: [web.page<Any, ListAt, ListSaid>("files")],
     }
     let kind = a_kind("file", "Files", "File", [field("name", "Name", "text"), field("type", "Type", "text")])
@@ -85,4 +85,35 @@ test "column widths fit what is in the sheet within both limits" {
     let sheet = part.Sheet { name: "Test", rows: [part.SheetRow { nr: 1, cells: ["x", "Midrange text", "A very long sentence that nobody wants in the way of the rest"] }] }
     let widths = column_widths(sheet)
     assert widths[1] == 64 && widths[2] > 64 && widths[2] < 320 && widths[3] == 320
+}
+
+test "the file name can be changed over the list and details lead to the company" {
+    let p = files_trial("/files")
+    p.becomes("file", "[{\"id\":\"$A\",\"name\":\"Old.png\",\"type\":\"image/png\",\"on\":{\"id\":\"$C\",\"kind\":\"company\",\"name\":\"Harbour\"}}]")
+    p.happens(web.Happened { what: "go", text: "/files/$A?full=yes" })
+    p.settles()
+    p.press("More for Old.png")
+    p.press("Details")
+    assert p.shows("Is on") && p.shows("Harbour") && p.has_attr("href", part.address_of("company", C))
+    p.press("Name: Old.png")
+    p.types("Name", "New.png")
+    p.keys("Name", "Enter")
+    assert wrote(mut p).contains("New.png")
+}
+
+test "a PDF can always open separately and only uses a frame where the browser can show it" {
+    for wide in [390u64, 1440u64] {
+        for pdf in [false, true] {
+            let p = files_trial("/files")
+            p.app.v.pdf = pdf
+            p.app.v.wide = wide
+            p.app.v.fits()
+            p.becomes("file", "[{\"id\":\"$A\",\"name\":\"Plan.pdf\",\"type\":\"application/pdf\"}]")
+            p.happens(web.Happened { what: "go", text: "/files/$A?full=yes" })
+            p.settles()
+            assert p.has_attr("href", "/file/$A") && p.has_attr("target", "_blank") && p.has_attr("aria-label", "Open in a tab")
+            assert p.has_attr("src", "/file/$A") == (wide == 1440 && pdf)
+            if wide == 390 || !pdf { assert p.shows("Open in a tab") }
+        }
+    }
 }

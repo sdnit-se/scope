@@ -6,6 +6,7 @@ namespace page
 struct FileView {
     id: str = "", info: web.Asked<Filed> = web.Asked.none(),
     reading: bool = false, asked: bool = false, failed: bool = false, large: bool = false, unavailable: bool = false,
+    partial: bool = false,
     sheets: Vec<part.Sheet> = [], widths: Vec<Vec<u64>> = [], passages: Vec<part.Passage> = [],
 }
 
@@ -33,11 +34,12 @@ fn FileView.asks(mut s: FileView, id: str, mut d: web.Data) {
     s.failed = true
     if file_read.status != 200 { s.unavailable = true; return }
     if file_read.bytes.len() > 8_000_000 { s.large = true; return }
-    if word { s.passages = part.document(file_read.bytes) ?? [] }
-    else if book { s.sheets = part.workbook(file_read.bytes, true) ?? [] }
+    if word { s.passages = part.document_preview(file_read.bytes, mut s.partial) ?? [] }
+    else if book { s.sheets = part.read_workbook(file_read.bytes, true, mut s.large) ?? [] }
     else if part.read_sheet(name, file_read.bytes, true, mut s.large) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
     for sheet in s.sheets { s.widths.push(column_widths(sheet)) }
     s.failed = s.sheets.is_empty() && s.passages.is_empty()
+    if s.failed && s.partial { s.large = true }
 }
 
 /// Allow for the sides of each cell and for wider letters. Measure once,
@@ -86,24 +88,43 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
     let file = s.info.at(s.id)
     let name = if file is .Some(f) { web.or_empty(f.name) } else { v.tongue.says(t"File") }
     let src = "/file/${s.id}"
-    v.el("section", VIEW_FILE, [.Role("dialog"), .Aria("modal", "true"), .Called(name.clone()), .First, .Attr("tabindex", "-1"),
+    let details = v.own("details ${s.id}", false)
+    v.el("section", VIEW_FILE, [.Key(s.id.clone()), .Role("dialog"), .Aria("modal", "true"), .Called(name.clone()), .First, .Attr("tabindex", "-1"),
         .Keys("Escape", close.clone()), .Keys("ArrowLeft", back.clone()), .Keys("ArrowRight", next.clone())]) { v =>
         v.el("div", FILE_WINDOW, []) { v =>
             v.el("div", FILE_TOP, [.Attr("data-swipe", "")]) { v =>
-                v.el("h2", FILE_NAME, [.Attr("title", name.clone())]) { v => v.text(name) }
+                v.el("div", FILE_NAME, [.Attr("title", name.clone()), .Role("heading"), .Aria("level", "2")]) { v =>
+                    if file is .Some(f) && part.field_of(v, "file", "name").is_some() {
+                        part.title(mut v, "file", "name", web.Record { id: s.id.clone(), raw: std.json.encode(f.to_owned()) }, true)
+                    } else { v.text(name) }
+                }
                 if i.is_some() && v.gallery.len() > 1 {
                     part.button(mut v, t"Previous file", back, sign: .Left, alone: true, kind: .Bare, off: back.is_nothing())
                     if i is .Some(at) { v.el("span", PLACED, []) { v => v.say(t"${at + 1} of ${v.gallery.len()}") } }
                     part.button(mut v, t"Next file", next, sign: .Right, alone: true, kind: .Bare, off: next.is_nothing())
                 }
                 if file.is_some() {
+                    if file is .Some(f) && (web.or_empty(f.type) is "application/pdf" | "text/plain") { open_tab(mut v, src, true) }
                     v.el("a", part.BUTTON, [.Is("bare"), .Is("alone"), .Label(t"Download"), .To("$src?save=1"), .Attr("download", "")]) { v => part.sign(mut v, .Download) }
                     part.menu(mut v, "file menu", t"More for $name", [
+                        part.Item { words: t"Details", act: details.set(!details.now), sign: .Beside, on: details.now },
                         part.Item { words: t"Copy file name", act: web.copies(name), sign: .Files },
                         part.Item { words: t"Copy link", act: web.Act { steps: [.CopyLink] }, sign: .Link },
                     ])
                 }
                 part.button(mut v, t"Close", close, sign: .Close, alone: true, kind: .Bare)
+            }
+            if details.now && file is .Some(f) {
+                v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
+                    v.text(what_and_how_large(v.tongue, f))
+                    if f.on is .Some(on) && on.kind is .Some(kind) {
+                        v.say(t"Is on")
+                        let who = web.or_empty(on.name)
+                        v.el("a", part.BUTTON, [.Is("bare"), .To(part.address_of(kind, "${on.id}"))]) { v =>
+                            v.text(if who.is_empty() { "${on.id}" } else { who })
+                        }
+                    }
+                }
             }
             v.el("div", FILE_BODY, [.Key(s.id.clone()), if s.sheets.is_empty() { .Attr("data-swipe", "") } else { .None }]) { v =>
                 let .Some(one) = file else { part.stands(mut v, s.info.state(), 0, t"This record is no longer available."); return }
@@ -123,6 +144,10 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
                 if !s.passages.is_empty() { s.document(mut v); return }
                 let holds = web.or_empty(one.type)
                 if holds is "application/pdf" | "text/plain" {
+                    if holds == "application/pdf" && (v.narrow || !v.pdf) {
+                        v.el("div", FILE_CENTER, []) { v => open_tab(mut v, src, false) }
+                        return
+                    }
                     v.leaf("iframe", FILE_FRAME, [.Attr("src", src), .Attr("title", name.clone())])
                     return
                 }
@@ -143,6 +168,13 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
     }
 }
 
+fn open_tab(mut v: web.View, src: str, compact: bool) {
+    v.el("a", part.BUTTON, [.Is(if compact { "bare" } else { "edged" }), .IsIf("alone", compact), .Label(t"Open in a tab"), .Attr("title", v.tongue.says(t"Open in a tab")), .To(src.clone()), .Attr("target", "_blank"), .Attr("rel", "noopener noreferrer")]) { v =>
+        part.sign(mut v, .Beside)
+        if !compact { v.say(t"Open in a tab") }
+    }
+}
+
 fn download_file(mut v: web.View, src: str) {
     v.el("a", part.BUTTON, [.Is("edged"), .To("$src?save=1"), .Attr("download", "")]) { v =>
         part.sign(mut v, .Download)
@@ -153,13 +185,21 @@ fn download_file(mut v: web.View, src: str) {
 fn FileView.table(s: FileView, mut v: web.View) {
     let page = v.own("sheet ${s.id}", 0u64)
     let which = if page.now < s.sheets.len() { page.now } else { 0 }
-    if s.sheets.len() > 1 { v.el("div", FILE_TABS, []) { v =>
+    if s.sheets.len() > 1 { v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
         for i in 0..s.sheets.len() {
             part.button(mut v, t"${s.sheets[i].name}", page.set(i), kind: .Bare, on: which == i)
         }
     } }
     let sheet = s.sheets[which]
-    v.el("div", FILE_ROWS, [.Role("table"), .Called(sheet.name.clone()), .Scroll { list: "file ${s.id}", words: "$which" }]) { v =>
+    if sheet.more_rows || sheet.more_columns || s.large {
+        v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
+            if sheet.more_rows { v.say(t"Only the first ${sheet.rows.len()} rows are shown.") }
+            if sheet.more_columns { v.say(t"Only the first 128 columns are shown.") }
+            if s.large { v.say(t"Only part of this workbook is shown.") }
+            download_file(mut v, "/file/${s.id}")
+        }
+    }
+    v.el("div", FILE_ROWS, [.Attr("data-scroll-keys", ""), .Role("table"), .Called(sheet.name.clone()), .Scroll { list: "file ${s.id}", words: "$which" }]) { v =>
         // Even a short row keeps the width of the sheet as longer rows scroll away.
         let widths = s.widths[which]
         let frozen = sheet.frozen && !sheet.rows.is_empty() && sheet.rows[0].nr == 1
@@ -182,7 +222,16 @@ fn sheet_cells(mut v: web.View, row: part.SheetRow) {
 }
 
 fn FileView.document(s: FileView, mut v: web.View) {
-    v.el("div", FILE_READ, []) { v =>
+    if s.partial {
+        v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
+            let count = 0u64
+            for line in s.passages { if !line.picture.is_empty() { count += 1 } }
+            if count == 16 { v.say(t"Only the first 16 pictures are shown.") }
+            else { v.say(t"Only part of this document is shown.") }
+            download_file(mut v, "/file/${s.id}")
+        }
+    }
+    v.el("div", FILE_READ, [.Attr("data-scroll-keys", ""), .Attr("tabindex", "-1")]) { v =>
         v.el("article", FILE_WORDS, []) { v =>
             let i = 0u64
             while i < s.passages.len() {
