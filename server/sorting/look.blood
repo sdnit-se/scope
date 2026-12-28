@@ -125,9 +125,9 @@ priv fn weight(may: May, one: Whom) -> u64 {
 priv struct Bench { way: scope.gmail.Way, model: str, token: scope.Secret, labels: Vec<Label> }
 
 priv fn bench(way: scope.gmail.Way, labels: Vec<Label>) -> Bench needs { scope.Records } fails { scope.Refusal } {
-    let at = "api.cloudflare.com/client/v4/accounts/${scope.setting<str>("sorting")?}/ai/run/@cf/cloudflare/clef"
+    let at = scope.model_at(scope.setting<str>("sorting")?, "run/@cf/cloudflare/clef")?
     Bench {
-        way: way.clone(), model: scope.outside(at)?, token: scope.secret_of("sorting")?, labels: labels.clone(),
+        way: way.clone(), model: at, token: scope.secret_of("sorting")?, labels: labels.clone(),
     }
 }
 
@@ -145,13 +145,11 @@ priv fn asked(one: Bench, questions: Vec<str>) -> Vec<Option<std.json.Value>>
     needs { scope.Outside, scope.Vault } fails { scope.Refusal }
 {
     if questions.is_empty() { return [] }
-    let key = scope.Header { name: "authorization", value: "Bearer ${scope.Vault.open(one.token)?}" }
     let (out, silent): (Vec<Option<std.json.Value>>, u64) = ([], 0)
     for question in questions {
         // What says nothing to three of them says nothing to fifty, and this has to come to an end.
         if silent == 3 { out.push(.None); continue }
-        let ask = scope.Ask.post(one.model, "application/json", std.bytes.of_str(question), [key.clone()])
-        let got = try scope.Outside.web(scope.Ask { harmless: true, seconds: 20, ..ask })
+        let got = try scope.ask_model(one.model, one.token, question)
         let .Ok(answer) = got else { out.push(.None); silent += 1; continue }
         silent = if answer.status >= 500 { silent + 1 } else { 0 }
         out.push(said_by_model(answer)?)
