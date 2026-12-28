@@ -65,8 +65,13 @@ fn matching<T: std.Json>(mut v: web.View, ask: scope.Find) -> web.Answer<T> {
 
 fn known_people(mut v: web.View, address: str) -> Option<PeopleHere> {
     let .Some(email) = scope.mail_address(address) else { return .Some(PeopleHere { rows: [] }) }
-    match move matching<PeopleHere>(mut v, scope.customers.with_address(email)) {
-        .Here(found) => .Some(found),
+    let answer = matching<PeopleHere>(mut v, scope.customers.with_address(email))
+    come(mut v, answer)
+}
+/// The answer once it is there. Until then it says so, or why there is none.
+fn come<T: std.Clone>(mut v: web.View, answer: web.Answer<T>) -> Option<T> {
+    match answer {
+        .Here(it) => .Some(it.clone()),
         .Waits => { part.empty(mut v, t"Fetching ..."); .None },
         .Sorry(why) => { part.sorry(mut v, why); .None },
     }
@@ -86,7 +91,7 @@ fn choose_known(mut v: web.View, found: PeopleHere, submission: Option<scope.Id>
         } else {
             part.button(mut v, t"Open $name", web.go(part.address_of("person", "${one.id}")), sign: .People, kind: .Bare)
             let fields = [f.clone() for f in ["company", "title", "phone", "email"] if part.field_of(v, "person", f).is_some()]
-            let ask = scope.Find { kind: "person", fields: .Some(fields), fits: .Some(web.is("id", one.id)) }
+            let ask = scope.Find { fields: .Some(fields), ..web.only("person", one.id) }
             if matching<ContactRows>(mut v, ask) is .Here(people) && people.rows.get_cloned(0) is .Some(person) {
                 if person.company is .Some(c) { part.fact(mut v, t"Company", web.name_of(.Some(c.clone()))) }
                 part.fact(mut v, t"Job title", person.title ?? "")
@@ -176,15 +181,13 @@ fn employer(mut v: web.View, who: Writer, email: str, matches: web.Answer<Employ
     if !found.rows.is_empty() { choose_known(mut v, found, submission, email); return .None }
     let (given, family) = who.names()
     let ask = scope.customers.Introduction { choose_company: who.choose_company, email: email.clone(), given, family, phone: who.phone.clone(), title: who.title.clone(), submission }
-    if matches is .Sorry(why) { part.sorry(mut v, why); return .None }
-    let .Here(here) = matches else { part.empty(mut v, t"Fetching ..."); return .None }
+    let here = come(mut v, matches)?
     if here.rows.len() > 1 { part.sorry(mut v, "Several companies match. Check the name."); return .None }
     if here.rows.get_view(0) is .Some(c) { ask.company = .Some(c.id) }
     else if !who.company.trim().is_empty() {
         let question = scope.customers.employers("", who.company)
-        let matches = matching<Employers>(mut v, question)
-        if matches is .Sorry(why) { part.sorry(mut v, why); return .None }
-        let .Here(here) = matches else { part.empty(mut v, t"Fetching ..."); return .None }
+        let answer = matching<Employers>(mut v, question)
+        let here = come(mut v, answer)?
         let same = [c.id for c in here.rows if scope.customers.same_name(c.name, who.company)]
         if same.len() > 1 || here.rows.len() == 2000 { part.sorry(mut v, "Several companies match. Check the name."); return .None }
         if same.is_empty() {

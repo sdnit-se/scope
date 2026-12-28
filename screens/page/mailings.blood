@@ -63,8 +63,8 @@ pub enum MailingsSaid {
 }
 
 /// The rows of both kinds under their headings, worked out from them and not kept with the state.
-pub struct Lines { pub all: Vec<OneLine_> = [], pub folded: u64 = 0, pub groups: Vec<Grouped> = [], pub stamp: str = "" }
-pub struct OneLine_ { pub id: str, pub draft: bool, pub at: u64, pub head: u64, pub by: str, pub text: str }
+pub struct Lines { pub all: Vec<MailingRow> = [], pub folded: u64 = 0, pub groups: Vec<Grouped> = [], pub stamp: str = "" }
+pub struct MailingRow { pub id: str, pub draft: bool, pub at: u64, pub head: u64, pub by: str, pub text: str }
 impl std.Json for Lines {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
@@ -76,8 +76,8 @@ const DRAFTED: str = "name list ground design changed_at changed_by"
 const WENT: str = "sender sender_name name subject state list list_name ground goes_at stopped_at people leaving unsure unsent counted gone delivered bounced clicked measured draft"
 /// From whom and when, while the mail has not gone.
 @derive(std.Json)
-struct Chosen_ { from: str = "", when: str = "" }
-fn Mailings.keeps_chosen(s: Mailings, mail: str, mut d: web.Data) { d.keep("mailing $mail", if s.from.is_empty() && s.when.is_empty() { "" } else { std.json.encode(Chosen_ { from: s.from.clone(), when: s.when.clone() }) }) }
+struct FromWhen { from: str = "", when: str = "" }
+fn Mailings.keeps_chosen(s: Mailings, mail: str, mut d: web.Data) { d.keep("mailing $mail", if s.from.is_empty() && s.when.is_empty() { "" } else { std.json.encode(FromWhen { from: s.from.clone(), when: s.when.clone() }) }) }
 /// What `mailing.look` is asked. The time and the sender are only for a server that ties what was seen to them.
 @derive(std.Json)
 pub struct Looks { pub draft: str = "", @std.Json(omit_empty) pub at: str = "", @std.Json(omit_empty) pub from: str = "" }
@@ -112,10 +112,10 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         if d.kind("mailing").is_some() { d.asks(mut s.standing, "mailings.standing", scope.Nothing {}) }
         if s.of != at.open { s.of = at.open.clone(); s.reader = 0; s.sends = ""; s.unsent = ""; s.late = false; s.from = ""; s.when = ""; s.unknown = ""; s.last = .None; s.reads = .None }
         // What somebody has chosen for a mail stays with it, also while they are in the designer to mend a word. Else it would go from another address, or at once, and nobody would be told.
-        if !at.open.is_empty() && d.member.is_some() { let chosen = (try std.json.decode<Chosen_>(d.kept("mailing ${at.open}"))).ok() ?? Chosen_ {}; s.from = chosen.from; s.when = chosen.when }
+        if !at.open.is_empty() && d.member.is_some() { let chosen = (try std.json.decode<FromWhen>(d.kept("mailing ${at.open}"))).ok() ?? FromWhen {}; s.from = chosen.from; s.when = chosen.when }
         if !s.sends.is_empty() { match d.fate(s.sends) { .Goes => (), .Late => s.late = true, .Done => { s.sends = ""; s.late = false }, .No { why, .. } => { s.sends = ""; s.late = false; s.unsent = why } } }
         let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
-        if me { d.find(mut s.draft, scope.Find { kind: "draft", limit: .Some(1), fits: .Some(web.is("id", id)) }) }
+        if me { d.find(mut s.draft, web.only("draft", id)) }
         // What is open is a mail, or a mailing by itself, and a mail that was sent leads to its mailing.
         let either = scope.Where { any: .Some([web.is("id", id), web.is("draft", id)]) }
         // The one that was made last: one before it may have been stopped with a later time.
@@ -126,7 +126,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
             let (mailing, of) = (scope.Id.parse(r.id) catch { std.Malformed { .. } => return }, link_in(r, "draft"))
             d.asks(mut s.got, "mailing.shown", scope.mailings.Mailing { mailing })
             // The mail that it was made of, for a copy.
-            if me && of is .Some(of) { d.find(mut s.source, scope.Find { kind: "draft", limit: .Some(1), fits: .Some(web.is("id", of.id)) }); d.asks(mut s.whole, "draft.open", scope.designer.OpenMail { kind: .Draft, id: of.id }) } else { s.source = web.Asked.none() }
+            if me && of is .Some(of) { d.find(mut s.source, web.only("draft", of.id)); d.asks(mut s.whole, "draft.open", scope.designer.OpenMail { kind: .Draft, id: of.id }) } else { s.source = web.Asked.none() }
             return
         }
         if s.draft.at(at.open).is_none() { return }
@@ -160,7 +160,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
             let values: Option<scope.designer.Values> = if look.first is .Some(first) { .Some(first.values.clone()) } else { .None }
             // Another of them has their own words in the fields, and the letter of the one before stands until these are known.
             if s.reader > 0 && mail_gets(look).get_view(s.reader) is .Some(i) && look.people[i.to_owned()].id is .Some(who) && values is .Some(first) {
-                d.find(mut s.person, scope.Find { kind: "person", fields: .Some(["given", "title", "company", "responsible"]), fits: .Some(web.is("id", who)) })
+                d.find(mut s.person, scope.Find { fields: .Some(["given", "title", "company", "responsible"]), ..web.only("person", who) })
                 let .Some(r) = s.person.by(who) else { return }
                 let theirs = first.clone()
                 values = .Some(scope.designer.Values { first_name: said_or_none(read_in(r, "given")), title: said_or_none(read_in(r, "title")), company: said_or_none(web.name_of(link_in(r, "company"))), owner_name: said_or_none(web.name_of(link_in(r, "responsible"))), ..theirs })
@@ -195,7 +195,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
                     begins = mail_new_ids(part_of_json(it.field("content"), "starter"), "$id")
                 }
                 puts.push(web.put("content", std.json.decode<std.json.Value>("{\"subject\":\"\",\"preheader\":\"\",\"sections\":$begins}") ?? .Null))
-                d.change([web.make("draft", id, puts)], t"$name is there now.")
+                d.change([web.make("draft", id, puts)], t"$name added.")
                 at.open = "$id"
                 // The first letter that is typed is the name of it.
                 d.focus("value $id name")
@@ -205,14 +205,14 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
                 let .Some(r) = there else { return }
                 // A link to what is in the trash says nothing, and no new mail may follow such a design.
                 if link_in(r, "design").is_none() && s.whole.now is .Some(it) && it.design.is_some() {
-                    let no = t"The design ${web.or_empty(it.design_name)} is in the trash, and the copy would lose its look. Take the design back first."
+                    let no = t"Couldn't copy. The design ${web.or_empty(it.design_name)} is in the trash."
                     d.tell(no.key, true, "", no.holds)
                     return
                 }
                 let (id, puts): (scope.Id, Vec<web.Put>) = (d.fresh(), [web.put("name", name), web.shows_as("state", "draft"), web.put("content", std.json.decode<std.json.Value>(r.field("content")) ?? .Null)])
                 for field in ["design", "list"] { if link_in(r, field) is .Some(to) { puts.push(web.put_link(field, to)) } }
                 if r.field("ground") != "null" { puts.push(web.put("ground", read_in(r, "ground"))) }
-                d.change([web.make("draft", id, puts)], t"$name is there now.")
+                d.change([web.make("draft", id, puts)], t"$name added.")
                 at.open = "$id"
             },
             .Send { draft, from, at: when, seen } => {
@@ -220,10 +220,10 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
                 if !s.sends.is_empty() { return }
                 s.unsent = ""
                 let ask = scope.mailings.WriteMailing { draft, from: from.clone(), at: .Some(if when.is_empty() { std.time.format_rfc3339(std.time.Timestamp { ns: (d.now + s.ahead + BRAKE) * 1_000_000 }) } else { when.clone() }), seen: seen.clone() }
-                s.sends = d.sends_here([scope.Step { name: "mailing.write", input: std.json.encode(ask) }], t"The mailing waits for its time.", true)
+                s.sends = d.sends_here([scope.Step { name: "mailing.write", input: std.json.encode(ask) }], t"Mailing planned.", true)
             },
             // A test is a letter too, though only to ourselves.
-            .Test { draft, from, to } => if !d.may_send() { d.tell(web.not_open().key, true) } else { let _ = d.sends_here([scope.Step { name: "mailing.test", input: std.json.encode(scope.mailings.TestMailing { draft, to: to.clone(), from: from.clone() }) }], t"The test is on its way to $to.") },
+            .Test { draft, from, to } => if !d.may_send() { d.tell(web.not_open().key, true) } else { let _ = d.sends_here([scope.Step { name: "mailing.test", input: std.json.encode(scope.mailings.TestMailing { draft, to: to.clone(), from: from.clone() }) }], t"Sending a test to $to.") },
             .Forget => { s.asks_first = ""; s.turns_to = "" },
             .Turn { to, waiting } => {
                 // Down is always open, and up is a word to customers.
@@ -231,13 +231,13 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
                 if up && !d.may_send() { d.tell(web.not_open().key, true); return }
                 s.asks_first = ""
                 s.turns_to = to.clone()
-                s.turns = d.sends_here([scope.Step { name: "mailings.turn", input: std.json.encode(scope.mailings.Turn { to: to.clone(), waiting: said_or_none(waiting) }) }], t"The switch for mail to many is turned.", true)
+                s.turns = d.sends_here([scope.Step { name: "mailings.turn", input: std.json.encode(scope.mailings.Turn { to: to.clone(), waiting: said_or_none(waiting) }) }], t"Mailings changed.", true)
             },
-            .Stop(mailing) => d.does("mailing.stop", scope.mailings.Mailing { mailing }, t"No more of it goes.", true),
+            .Stop(mailing) => d.does("mailing.stop", scope.mailings.Mailing { mailing }, t"Mailing stopped.", true),
             .Move { mailing, at: when, was } => {
                 if !d.may_send() { d.tell(web.not_open().key, true); return }
                 let ask = Moves { mailing, at: when.clone(), from: was.clone() }
-                let _ = d.sends_here([scope.Step { name: "mailing.move", input: std.json.encode(ask) }], t"It has another time now.")
+                let _ = d.sends_here([scope.Step { name: "mailing.move", input: std.json.encode(ask) }], t"Time changed.")
             },
         }
     }
@@ -273,7 +273,7 @@ fn mail_new_ids(sections: str, from: str) -> str {
 }
 fn mail_begins(v: web.View, s: Mailings) -> Vec<part.Item> {
     let name = v.tongue.says(t"New mailing")
-    let out: Vec<part.Item> = [part.Item { words: t"Without a design", act: web.shuts().and(web.say(MailingsSaid.New { name: name.clone(), design: .None })) }]
+    let out: Vec<part.Item> = [part.Item { words: t"No design", act: web.shuts().and(web.say(MailingsSaid.New { name: name.clone(), design: .None })) }]
     for i in 0..s.designs.len() { let r = s.designs.row(i); if (try scope.Id.parse(r.id)).ok() is .Some(id) { out.push(part.Item { words: t"${read_in(r, "name")}", act: web.shuts().and(web.say(MailingsSaid.New { name: name.clone(), design: .Some(id) })) }) } }
     out
 }
@@ -281,9 +281,9 @@ fn mail_begins(v: web.View, s: Mailings) -> Vec<part.Item> {
 fn mail_more(v: web.View, of: Option<scope.Id>, name: str, kind: str, id: str) -> Vec<part.Item> {
     let out: Vec<part.Item> = []
     if of is .Some(mail) && v.kind("draft") is .Some(k) && k.may.contains("make") { out.push(part.Item { words: t"Make a copy", sign: .List, act: web.say(MailingsSaid.Copy { of: mail, name: v.tongue.says(t"Copy of $name") }) }) }
-    if kind == "mailing" { let only: Vec<scope.Where> = [scope.Where { field: .Some("mailing"), equals: .Some(.Str { value: id.clone() }) }]; out.push(part.Item { words: t"Each copy that went out", sign: .People, act: web.go("/mailed?view=all&only=${web.encoded(std.json.encode(only))}") }) }
+    if kind == "mailing" { let only: Vec<scope.Where> = [scope.Where { field: .Some("mailing"), equals: .Some(.Str { value: id.clone() }) }]; out.push(part.Item { words: t"Copies sent", sign: .People, act: web.go("/mailed?view=all&only=${web.encoded(std.json.encode(only))}") }) }
     // What has been noted about it, and all else that is known of it, stands on the page that every kind has.
-    out.push(part.Item { words: t"Notes and all fields", sign: .Note, act: web.go("/$kind/$id?full=yes") })
+    out.push(part.Item { words: t"Notes and fields", sign: .Note, act: web.go("/$kind/$id?full=yes") })
     out
 }
 
@@ -349,7 +349,7 @@ fn Mailings.stands_elsewhere(s: Mailings, r: web.Record) -> bool {
 fn Mailings.arrange(mut s: Mailings, at: MailingsAt) {
     let stamp = "${s.drafts.stamp()} ${s.went.stamp()} ${s.drafts.len()} ${s.went.len()} ${at.words} ${at.sort} ${s.unfolds} ${at.open}"
     if s.lines.stamp == stamp { return }
-    let (all, words): (Vec<OneLine_>, Vec<str>) = ([], [one.clone() for one in at.words.lower().split(" ") if !one.is_empty()])
+    let (all, words): (Vec<MailingRow>, Vec<str>) = ([], [one.clone() for one in at.words.lower().split(" ") if !one.is_empty()])
     let (down, field): (bool, str) = if at.sort.is_empty() { (true, "when") } else { (at.sort.starts_with("-"), at.sort.replace("-", "")) }
     for draft in [true, false] { for i in 0..(if draft { s.drafts.len() } else { s.went.len() }) {
         let r = if draft { s.drafts.row(i) } else { s.went.row(i) }
@@ -362,7 +362,7 @@ fn Mailings.arrange(mut s: Mailings, at: MailingsAt) {
         let text = "${read_in(r, "name")} ${read_in(r, "subject")} $list ${read_in(r, "list_name")}".lower()
         if !words.all({ word => text.contains(word) }) { continue }
         let by = match field { "name" => part.sorts_as(read_in(r, "name")), "list" => part.sorts_as(list), "when" => read_in(r, if draft { "changed_at" } else { "goes_at" }), _ => "${1_000_000_000 + number_in(r, field)}" }
-        all.push(OneLine_ { id: r.id.clone(), draft, at: i, head, by, text })
+        all.push(MailingRow { id: r.id.clone(), draft, at: i, head, by, text })
     } }
     // What waits for its time comes in the order in which it goes.
     all.sort_by { a, b => if a.head != b.head { a.head.cmp(b.head) } else if down && !(at.sort.is_empty() && a.head == 1) { b.by.cmp(a.by) } else { a.by.cmp(b.by) } }
@@ -393,7 +393,7 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
             if v.kind("draft") is .Some(k) && k.may.contains("make") { part.actions(mut v, "new", [part.Item { words: t"New mailing", act: web.nothing(), sign: .New, body: .Lines, lines: if part.is_open(v, "new", t"New mailing") { mail_begins(v, s) } else { [] } }], v.narrow || !at.open.is_empty(), true) }
         }
         if v.narrow { finds(mut v, at.words, web.say(MailingsSaid.Filter { words: web.TYPED })) }
-        let (heads, waits): ([web.Words; 6], bool) = ([t"Being written", t"Waits for its time", t"On its way", t"To look into", t"Sent", t"Reached nobody"], s.went.state() is .Waits || s.drafts.state() is .Waits && v.kind("draft").is_some())
+        let (heads, waits): ([web.Words; 6], bool) = ([t"Drafts", t"Planned", t"Sending", t"To check", t"Sent", t"Reached nobody"], s.went.state() is .Waits || s.drafts.state() is .Waits && v.kind("draft").is_some())
         let columns: Vec<part.Column> = [
             part.Column { key: "name", words: t"Name", px: 200, leads: true, grows: true, spot: .Name }, part.Column { key: "list", words: t"To", px: 140, spot: .Below }, part.Column { key: "design", words: t"Design", px: 130, sorts: false }, part.Column { key: "when", words: t"When", px: 130, still: true, spot: .Corner },
             part.Column { key: "gone", words: t"Sent", px: 80, end: true, still: true, spot: .Foot }, part.Column { key: "delivered", words: t"Delivered", px: 70, end: true, still: true }, part.Column { key: "clicked", words: t"Clicked", px: 70, end: true, still: true },
@@ -407,7 +407,7 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
         let list = part.Table {
             name: "mailings", words: at.words.clone(), label: t"Mailings", columns, count: s.lines.all.len(), groups: [part.Group { at: g.at, words: heads[std.num.parse_u64(g.key) ?? 0].clone(), count: g.count, does: if g.key == "5" && at.words.is_empty() { .Some(part.Item { words: if s.lines.folded > 0 { t"Show them" } else { t"Fold them" }, act: web.say(MailingsSaid.Unfold), sign: if s.lines.folded > 0 { .Down } else { .Up } }) } else { .None } } for g in s.lines.groups],
             state: if waits { .Waits } else { s.went.state() }, start: if first { [part.Item { words: t"Lists", act: web.go("/list"), sign: .List }] } else { [] },
-            nothing: if first { t"Start with a list of the people you want to write to." } else if at.words.is_empty() { t"No mail to many has been written yet." } else { t"Nothing here fits." }, chosen: s.place_of(at.open),
+            nothing: if first { t"No lists yet" } else if at.words.is_empty() { t"No mailings yet" } else { t"Nothing here fits." }, chosen: s.place_of(at.open),
             sort: if at.sort.is_empty() { "-when" } else { at.sort.clone() }, sorts: web.go(web.to("mailings", MailingsAt { sort: web.TYPED, ..at.clone() })), presses: part.Presses { leads: web.to("mailings", MailingsAt { open: web.TYPED, ..at.clone() }) }, menu: true,
         }
         part.table(mut v, list, { i => s.lines.all[i].id.clone() }, { which =>
@@ -428,39 +428,39 @@ fn mail_switch(mut v: web.View, s: Mailings) {
         let shuts = web.shuts().and(web.say(MailingsSaid.Forget))
         part.button(mut v, if turned_down { t"Mailings: ${mode_words(now.mode)}" } else { t"Mailings are on" }, if open { shuts.clone() } else { web.opens("switch") }, kind: if turned_down { .Edged } else { .Bare }, sign: if turned_down { .Warning } else { .Settings }, alone: !turned_down || v.narrow, wrong: turned_down, opens: .Some(open))
         if !open { return }
-        part.popup(mut v, t"Mail to many", "dialog", shuts) { v => v.el("div", SWITCH, []) { v =>
-            v.el("h3", web.PLAIN, []) { v => v.say(t"Mail to many") }
+        part.popup(mut v, t"Mailings", "dialog", shuts) { v => v.el("div", SWITCH, []) { v =>
+            v.el("h3", web.PLAIN, []) { v => v.say(t"Mailings") }
             let order: Vec<str> = ["off", "test", "on"]
             let at = order.find_index({ one => one == now.mode }) ?? 0
             let asks: str = if v.open.starts_with("switch ") { v.open[7..].clone() } else { "" }
-            v.el("div", web.PLAIN, [.Role("radiogroup"), .Label(t"Mail to many")]) { v => for i in 0..3 {
+            v.el("div", web.PLAIN, [.Role("radiogroup"), .Label(t"Mailings")]) { v => for i in 0..3 {
                 let to = order[i].clone()
                 let (on, off) = (to == now.mode, to == "on" && !now.may_turn_on)
                 let act = if on || off { web.nothing() } else if i > at { web.opens("switch $to").and(web.say(MailingsSaid.Forget)) } else { web.say(MailingsSaid.Turn { to: to.clone(), waiting: "" }) }
-                v.el("button", REASON, [.Key(to.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "$on"), if off { .Aria("disabled", "true") } else { .None }, .IsIf("on", on || asks == to), .Press(act)]) { v => v.el("span", REASON_OF, []) { v =>
-                    v.el("span", part.STRONG, []) { v => v.say(mode_words(to)) }
-                    v.el("span", part.QUIET, []) { v => v.say(match to { "off" => t"Nothing goes, and no tests either", "test" => t"To yourself and the addresses for tests", _ if off => t"Your role may not turn it on for customers", _ => t"To customers, when somebody sends a mailing" }) }
-                } }
+                v.el("button", REASON, [.Key(to.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "$on"), if off { .Aria("disabled", "true") } else { .None }, .IsIf("on", on || asks == to), .Press(act)]) { v =>
+                    v.el("span", REASON_OF, []) { v => v.say(mode_words(to)) }
+                    if off { v.el("span", part.QUIET, []) { v => v.say(t"Not in your role") } }
+                }
             } }
             // What a button sends is what stands chosen here, and a question about another one is none about this.
             let waits = !s.asks_first.is_empty() && !asks.is_empty() && asks == s.turns_to
             if !waits && !asks.is_empty() && order.find_index({ one => one == asks }) is .Some(to) && to > at {
                 part.bar(mut v) { v =>
-                    part.button(mut v, t"Not yet", web.opens("switch").and(web.say(MailingsSaid.Forget)), kind: .Bare)
-                    part.button(mut v, if asks == "on" { t"Turn it on for customers" } else { t"Turn it on for tests" }, mail_turns(asks, ""), kind: .Main)
+                    part.button(mut v, t"Cancel", web.opens("switch").and(web.say(MailingsSaid.Forget)), kind: .Bare)
+                    part.button(mut v, if asks == "on" { t"Turn on for customers" } else { t"Turn on for tests" }, mail_turns(asks, ""), kind: .Main)
                 }
             }
             if waits {
                 part.sorry(mut v, s.asks_first)
                 part.bar(mut v) { v =>
-                    part.button(mut v, t"Do not send them", mail_turns(asks, "cancel"))
+                    part.button(mut v, t"Don't send them", mail_turns(asks, "cancel"))
                     part.button(mut v, t"Send them", mail_turns(asks, "send"), kind: .Main)
                 }
             }
             mail_counts_clicks(mut v)
             v.el("p", CONSENT_LIKE, []) { v =>
-                if now.turned_at is .Some(it) && web.moment(it) is .Some(when) { let who = web.or_empty(now.turned_by.clone()); v.say(t"$who turned it $when.") }
-                if now.tests > 0 { v.text(" "); v.say(t"${now.tests} [address is|addresses are] set up for tests.") }
+                if now.turned_at is .Some(it) && web.moment(it) is .Some(when) { let who = web.or_empty(now.turned_by.clone()); v.say(t"Changed by $who, $when") }
+                if now.tests > 0 { v.text(" "); v.say(t"${now.tests} test [address|addresses]") }
             }
         } }
     }
@@ -475,11 +475,9 @@ fn mail_counts_clicks(mut v: web.View) {
     let r: view web.Record = all.rows[0]
     // Nothing there is yes.
     let on = r.field("value") != "false"
-    v.el("button", REASON, [.Key("measuring"), .Attr("type", "button"), .Role("switch"), .Aria("checked", "$on"), .Press(web.writes("setting", r.id, "value", r.field("value"), v.tongue.says(if on { t"Opens and clicks are not counted any more." } else { t"Opens and clicks are counted." })).with_value("${!on}", "${!on}"))]) { v =>
-        v.el("span", REASON_OF, []) { v =>
-            v.el("span", part.STRONG, []) { v => v.say(t"Count opens and clicks") }
-            v.el("span", part.QUIET, []) { v => v.say(t"Only of those who have agreed to it") }
-        }
+    v.el("button", REASON, [.Key("measuring"), .Attr("type", "button"), .Role("switch"), .Aria("checked", "$on"), .Press(web.writes("setting", r.id, "value", r.field("value"), v.tongue.says(if on { t"Counting turned off." } else { t"Counting turned on." })).with_value("${!on}", "${!on}"))]) { v =>
+        v.el("span", REASON_OF, []) { v => v.say(t"Count opens and clicks") }
+        v.el("span", part.QUIET, []) { v => v.say(t"Only with consent") }
         if on { part.sign(mut v, .Done) }
     }
 }
@@ -512,7 +510,7 @@ fn stands_in_it(mut v: web.View, s: Mailings, i: u64, key: str) {
     let state = if draft { "draft" } else { read_in(r, "state") }
     match key {
         "name" => { let name = read_in(r, "name"); part.sketch(mut v, s.sketch_of(r, draft)); if name.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"Without a name") } } else { part.named(mut v, name) } },
-        "design" => { let name = s.sketch_of(r, draft).name; if name.is_empty() { v.el("span", part.LOW, []) { v => v.say(t"Without a design") } } else { v.text(name) } },
+        "design" => { let name = s.sketch_of(r, draft).name; if name.is_empty() { v.el("span", part.LOW, []) { v => v.say(t"No design") } } else { v.text(name) } },
         "list" => { if draft && part.field_of(v, "draft", "list") is .Some(f) { part.value(mut v, "draft", f, r, place: .Cell) } else { v.text(list_called(r)) } },
         // Of a mail that is written it says who wrote in it last, and of one that waits the time, which is what matters.
         "when" => { if web.moment(read_in(r, if draft { "changed_at" } else { "goes_at" })) is .Some(when) { let (day, clock) = v.tongue.day_and_time(when); v.el("span", part.LOW, []) { v =>
@@ -569,16 +567,16 @@ fn mail_came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
             let who = if got.name is .Some(it) { it.clone() } else { got.email.clone() }
             // One from the program before Scope has what somebody wrote there in place of a page, or neither.
             let html = if !got.html.is_empty() { got.html.clone() } else if got.body is .Some(body) && !body.trim().is_empty() { part.old_letter(body) } else { "" }
-            if html.is_empty() { part.empty(mut v, t"What it said was not kept."); return }
-            if !who.is_empty() && !none_yet { v.el("p", part.QUIET, []) { v => v.say(if state == "scheduled" { t"This is what $who will get" } else { t"This is what $who got" }) } }
+            if html.is_empty() { part.empty(mut v, t"The letter wasn't kept."); return }
+            if !who.is_empty() && !none_yet { v.el("p", part.QUIET, []) { v => v.say(if state == "scheduled" { t"To $who" } else { t"To $who" }) } }
             v.leaf("iframe", LETTER_BESIDE, [.Attr("srcdoc", html), .Attr("sandbox", ""), .Attr("frameborder", "0"), .Label(t"The letter")])
-        } else if !s.got.sorry.is_empty() { part.empty(mut v, t"What it said was not kept.") }
+        } else if !s.got.sorry.is_empty() { part.empty(mut v, t"The letter wasn't kept.") }
     }
 }
 
 /// What is known of one that was stopped, and what nobody knows.
 fn mail_ended(gone: u64, unsure: u64) -> web.Words {
-    if unsure == 0 { t"It was stopped. $gone got it before that" } else if gone == 0 { t"It was stopped, and nobody knows whether $unsure got it" } else { t"It was stopped. $gone got it, and nobody knows whether $unsure more did" }
+    if unsure == 0 { t"Stopped. $gone got it" } else if gone == 0 { t"Stopped. $unsure may have got it" } else { t"Stopped. $gone got it, $unsure more may have" }
 }
 /// How it stands with it now, and what can still be done.
 fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
@@ -590,57 +588,56 @@ fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
             "scheduled" => if when is .Some(at) {
                 let (day, clock) = v.tongue.day_and_time(at)
                 let left = (at.ms - v.tongue.now + 999) / 1_000
-                v.el("p", part.STRONG, []) { v => if left <= 90 { v.say(t"It leaves in less than two minutes, to $people [person|people]") } else { v.say(t"It goes $day at $clock${mail_zone(v)}, to $people [person|people]") } }
-                v.el("p", part.PROSE, []) { v => v.say(t"Who may have it is asked once more as it leaves, so it can be a few fewer.") }
+                v.el("p", part.STRONG, []) { v => if left <= 90 { v.say(t"Sends to $people [person|people] within two minutes") } else { v.say(t"Sends $day at $clock${mail_zone(v)} to $people [person|people]") } }
             },
-            "going" => { v.el("p", part.STRONG, []) { v => v.say(t"$gone of $people have gone") } },
+            "going" => { v.el("p", part.STRONG, []) { v => v.say(t"$gone of $people sent") } },
             "stopped" => match mail_stopped(r) {
                 .Before => {
-                    v.el("p", part.STRONG, []) { v => v.say(t"It was stopped before anybody got it") }
+                    v.el("p", part.STRONG, []) { v => v.say(t"Stopped before anybody got it") }
                     // The server says whether the mail is one that is written again.
                     let again = s.source.len() > 0 && read_in(s.source.row(0), "state") == "draft"
-                    if again { v.el("a", part.STRONG, [.To("/mailings/${s.source.key(0)}")]) { v => v.say(t"The mail is there to be written in and sent.") } } else { v.el("p", part.PROSE, []) { v => v.say(t"It had begun, so it does not go again. Make a copy of it to send it anew.") } }
+                    if again { v.el("a", part.STRONG, [.To("/mailings/${s.source.key(0)}")]) { v => v.say(t"Open the draft") } }
                 },
                 .Leaving(n) => {
-                    v.el("p", part.STRONG, []) { v => v.say(if n == 0 { t"Stopping" } else { t"Stopping. $n [is|are] on [its|their] way and cannot be called back" }) }
-                    v.el("p", part.PROSE, []) { v => v.say(if gone == 0 { t"How many got it stands here as soon as that is known." } else { t"$gone got it before that." }) }
+                    v.el("p", part.STRONG, []) { v => v.say(if n == 0 { t"Stopping" } else { t"Stopping. $n can't be called back" }) }
+                    if gone > 0 { v.el("p", part.PROSE, []) { v => v.say(t"$gone got it") } }
                 },
-                .Unknown => { v.el("p", part.STRONG, []) { v => v.say(t"It was stopped, and nobody has kept how many got it") } },
+                .Unknown => { v.el("p", part.STRONG, []) { v => v.say(t"Stopped. Number of recipients unknown") } },
                 .After => { v.el("p", part.STRONG, []) { v => v.say(mail_ended(gone, number_in(r, "unsure"))) } },
             },
-            "never" => { v.el("p", part.STRONG, []) { v => v.say(t"It was never sent") } },
+            "never" => { v.el("p", part.STRONG, []) { v => v.say(t"Never sent") } },
             "unsure" => { v.el("p", part.STRONG, []) { v => v.say(if read_in(r, "stopped_at").is_empty() { t"$gone of $people got it" } else { mail_ended(gone, number_in(r, "unsure")) }) } },
             // What a later server calls something else is not said to have been sent.
-            _ if state != "sent" => { v.el("p", part.STRONG, []) { v => v.say(t"How it stands is not known here") } },
-            _ => { v.el("p", part.STRONG, []) { v => v.say(if is_uncounted(r) { t"Sent, and nobody has kept how many got it" } else if reached_nobody(r) { t"It reached nobody" } else { t"Sent to $gone on $to" }) } },
+            _ if state != "sent" => { v.el("p", part.STRONG, []) { v => v.say(t"Status unknown") } },
+            _ => { v.el("p", part.STRONG, []) { v => v.say(if is_uncounted(r) { t"Sent. Number of recipients unknown" } else if reached_nobody(r) { t"Reached nobody" } else { t"Sent to $gone on $to" }) } },
         }
         let unsure = number_in(r, "unsure")
-        if unsure > 0 { v.el("div", LACKS, [.Key("unsure")]) { v => part.sign(mut v, .Warning); v.el("span", part.PROSE, []) { v => v.say(t"Nobody knows whether $unsure more [person|people] got it, since something broke while it was on its way. Look in the reports of the mail server before anybody sends it to them again.") } } }
+        if unsure > 0 { v.el("div", LACKS, [.Key("unsure")]) { v => part.sign(mut v, .Warning); v.el("span", part.PROSE, []) { v => v.say(t"$unsure more may have got it. Check the mail server's reports before resending.") } } }
         let unsent = number_in(r, "unsent")
-        if unsent > 0 { v.el("p", part.PROSE, []) { v => v.say(t"$unsent of them [was|were] never sent.") } }
+        if unsent > 0 { v.el("p", part.PROSE, []) { v => v.say(t"$unsent not sent") } }
         if state is "stopped" | "never" && s.whole.now.is_some() && s.source.len() > 0 && (try scope.Id.parse(s.source.key(0))).ok() is .Some(mail) && v.kind("draft") is .Some(k) && k.may.contains("make") {
             part.facts(mut v) { v => part.button(mut v, t"Make a copy", web.say(MailingsSaid.Copy { of: mail, name: v.tongue.says(t"Copy of ${read_in(r, "name")}") }), sign: .List) }
         }
         if state is "scheduled" | "going" { part.facts(mut v) { v =>
             if s.may("mailing.stop") { part.button(mut v, if state == "going" { t"Stop the rest" } else { t"Stop it" }, web.say(MailingsSaid.Stop { mailing: id }), sign: .Close) }
             if state == "scheduled" && s.may("mailing.move") && (r.field("ours") == "true" || s.may("mailing.customers")) { v.el("div", AROUND_IT, []) { v =>
-                part.button(mut v, t"Another time", web.opens("moves"), kind: .Bare, sign: .Time, opens: .Some(v.open == "moves"))
-                if v.open == "moves" { part.popup(mut v, t"Another time", "dialog", web.shuts()) { v => mail_plans(mut v, web.shuts().and(web.say(MailingsSaid.Move { mailing: id, at: web.TYPED, was: read_in(r, "goes_at") })), when, .None) } }
+                part.button(mut v, t"Change time", web.opens("moves"), kind: .Bare, sign: .Time, opens: .Some(v.open == "moves"))
+                if v.open == "moves" { part.popup(mut v, t"Change time", "dialog", web.shuts()) { v => mail_plans(mut v, web.shuts().and(web.say(MailingsSaid.Move { mailing: id, at: web.TYPED, was: read_in(r, "goes_at") })), when, .None) } }
             } }
         } }
     }
 }
 
 fn mail_figures(mut v: web.View, r: web.Record) {
-    let all: Vec<(web.Words, u64)> = [(t"Delivered", number_in(r, "delivered")), (t"Bounced", number_in(r, "bounced")), (t"Spam", number_in(r, "complained")), (t"Said no after", number_in(r, "left"))]
+    let all: Vec<(web.Words, u64)> = [(t"Delivered", number_in(r, "delivered")), (t"Bounced", number_in(r, "bounced")), (t"Spam", number_in(r, "complained")), (t"Unsubscribed", number_in(r, "left"))]
     let measured = number_in(r, "measured")
     v.el("section", SOME, [.Key("figures")]) { v =>
         v.el("div", FIGURES_OF, [.Tracks([.Share(1), .Share(1), .Share(1), .Share(1)])]) { v => for one in all { v.el("div", FIGURE_OF, [.Key(one.0.key.clone())]) { v =>
             v.el("span", FIGURE_N, []) { v => v.say(t"${one.1}") }
             v.el("span", part.QUIET, []) { v => v.say(one.0) }
         } } }
-        if measured == 0 { v.el("p", part.PROSE, []) { v => v.say(t"Nobody who got this has agreed to have opens and clicks counted.") }; return }
-        v.el("p", part.PROSE, []) { v => v.say(t"Of the $measured who have agreed to be counted, ${number_in(r, "clicked")} clicked and ${number_in(r, "opened")} may have opened it.") }
+        if measured == 0 { v.el("p", part.PROSE, []) { v => v.say(t"Opens and clicks not counted") }; return }
+        v.el("p", part.PROSE, []) { v => v.say(t"Of $measured counted: ${number_in(r, "clicked")} clicked, ${number_in(r, "opened")} may have opened") }
         for one in (try std.json.decode<Vec<scope.mailings.Linked>>(r.field("links"))).ok() ?? [] { v.el("div", LACKS, [.Key(one.link.clone())]) { v =>
             v.el("span", REASON_N, []) { v => v.say(t"${one.people}") }
             v.el("span", part.PROSE, []) { v => v.text(one.link.replace("https://", "")) }
