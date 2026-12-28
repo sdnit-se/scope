@@ -415,6 +415,15 @@ fn written(by: web.Tongue, f: scope.Field, now: str) -> str {
         _ => (try std.json.decode<str>(now)).ok() ?? now.clone(),
     }
 }
+/// The sum that several are given at once. It is never empty, since that would take away what each of them has.
+pub fn for_each(f: scope.Field) -> scope.Field { scope.Field { needed: true, shown: std.json.decode<Option<std.json.Value>>("{\"as\":\"each\"}") ?? .None, ..f.clone() } }
+/// What one of them gets, which had `own`: a sum without a currency keeps the one that is there, and kronor are Norwegian where that is.
+pub fn for_one(value: std.json.Value, own: str) -> std.json.Value {
+    let .Some(sum) = (try std.json.decode<scope.Money>(std.json.encode(value))).ok() else { return value.clone() }
+    let was = if (try std.json.decode<scope.Money>(own)).ok() is .Some(it) { it.currency.clone() } else { "SEK" }
+    let is = match sum.currency { "" => was, "KR" => if was is "NOK" | "DKK" { was } else { "SEK" }, other => other.clone() }
+    std.json.decode<std.json.Value>("{\"amount\":${std.json.encode(sum.amount)},\"currency\":\"$is\"}") ?? value.clone()
+}
 /// What a number or a sum is at least, as a list is filtered by it.
 pub fn at_least(f: scope.Field) -> scope.Field { scope.Field { shown: if f.holds is .Money { std.json.decode<Option<std.json.Value>>("{\"as\":\"sum\"}") ?? .None } else { f.shown.clone() }, ..scope.Field.plain(f.name, f.words, .Number) } }
 /// Two numbers or sums with what is between them, of which one is enough. Each is taken by Enter and by leaving it, as the days of `between` are, and one that is emptied asks for nothing.
@@ -445,6 +454,12 @@ fn read(by: web.Tongue, f: scope.Field, text: str, before: str) -> Read {
         // What a sum is at least is a number to the server, and written as any other sum.
         .Number if shown_as(f, "sum") => if sum_said(bare, "SEK", by.signs()) is .Some(sum) && sum.1 == "SEK" { .Is(sum.0) } else { .Not(t"This has to be a number, such as 1 250 or 0.5.") },
         .Number => if number_said(bare) is .Some(n) { .Is(n) } else { .Not(t"This has to be a number, such as 1 250 or 0.5.") },
+        // For several at once: which currency it is, each of them says itself unless the text does.
+        .Money if shown_as(f, "each") => {
+            let .Some(sum) = sum_said(bare, "", by.signs()) else { return .Not(t"This has to be a sum, such as 12 500 kr or 40 EUR.") }
+            let follows = sum.1 == "SEK" && sum_said(bare, "NOK", by.signs()) is .Some(there) && there.1 == "NOK"
+            .Is("{\"amount\":${sum.0},\"currency\":\"${if follows { "KR" } else { sum.1 }}\"}")
+        },
         .Money => {
             let was = if (try std.json.decode<scope.Money>(before)).ok() is .Some(sum) { sum.currency.clone() } else { "SEK" }
             if sum_said(bare, was, by.signs()) is .Some(sum) { .Is("{\"amount\":${sum.0},\"currency\":\"${sum.1}\"}") } else { .Not(t"This has to be a sum, such as 12 500 kr or 40 EUR.") }

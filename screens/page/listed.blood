@@ -129,7 +129,11 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
         .Put { field, value, shown } => {
             if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
             let writes: Vec<web.Write> = []
-            for one in s.picked { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set(lay.kind, id, [web.put_shown(field, value, shown)])) } }
+            let sums = d.kind(lay.kind) is .Some(k) && named_in(k.fields, field) is .Some(f) && f.holds is .Money
+            for one in s.picked { if (try scope.Id.parse(one)).ok() is .Some(id) {
+                let own = if sums && s.rows.at(one) is .Some(r) { r.field(field) } else { "null" }
+                writes.push(web.set(lay.kind, id, [if sums { web.put_shown(field, part.for_one(value, own), part.for_one(shown, own)) } else { web.put_shown(field, value, shown) }]))
+            } }
             let n = writes.len()
             d.change(writes, t"$n [record|records] changed.")
         },
@@ -906,8 +910,9 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: 
         let path = v.path.clone()
         v.path = "$path ${std.crypto.siphash13(1, 2, std.bytes.of_str(std.text.join(s.picked, " ")))}"
         let items: Vec<part.Item> = []
-        if at.trashed.is_empty() && k.may.contains("change") { for sums in [false, true] { for f in k.fields { if f.sets && !f.one && (if sums { f.holds is .Money } else { (f.name == "owner" || f.holds is .Choice | .Date) && items.len() < 3 }) {
-            items.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.nothing(), sign: if f.name == "owner" { .Assign } else if f.holds is .Date { .Date } else { .None }, body: .Value { field: f.clone(), now: "null", writes: web.say(ListSaid.Put { field: f.name.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) } })
+        // A sum only where it is seen what each of them has.
+        if at.trashed.is_empty() && k.may.contains("change") { for sums in [false, true] { for f in k.fields { if f.sets && !f.one && (if sums { f.holds is .Money && s.picked.all({ one => s.rows.at(one) is .Some(r) && r.has(f.name) }) } else { (f.name == "owner" || f.holds is .Choice | .Date) && items.len() < 3 }) {
+            items.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.nothing(), sign: if f.name == "owner" { .Assign } else if f.holds is .Date { .Date } else { .None }, body: .Value { field: if sums { part.for_each(f) } else { f.clone() }, now: "null", writes: web.say(ListSaid.Put { field: f.name.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) } })
         } } } }
         // All that are picked go, and what is open with them when it is one of those.
         let all = s.together(at, lay)

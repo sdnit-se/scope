@@ -213,6 +213,30 @@ test "several are given one sum, and what was half written for some is not there
     assert sent.split("\"set\":{\"amount\":{\"amount\":250000,\"currency\":\"SEK\"}}").len() == 3
 }
 
+test "each of several keeps its currency unless another is said, and nothing empties them all" {
+    let deal = "\"company\":null,\"stage\":\"won\",\"closes\":null,\"starts\":null"
+    let deals = "[{\"id\":\"$A\",\"name\":\"Berlin\",\"amount\":{\"amount\":5,\"currency\":\"EUR\"},$deal},{\"id\":\"$B\",\"name\":\"Oslo\",\"amount\":{\"amount\":6,\"currency\":\"NOK\"},$deal},{\"id\":\"$C\",\"name\":\"Umeå\",\"amount\":null,$deal}]"
+    for (typed, a, b, c) in [("40 000", "EUR", "NOK", "SEK"), ("40 tkr", "SEK", "NOK", "SEK"), ("40 000 USD", "USD", "USD", "USD"), ("", "", "", "")] {
+        let p = a_list("/deal?view=all")
+        p.becomes("deal", deals)
+        p.settles()
+        for one in [A, B, C] { let grid = p.node_of("grid"); p.happens(web.Happened { what: "pick", node: grid, text: one.clone() }) }
+        sums_them(mut p)
+        p.types("Amount", typed)
+        p.keys_if("Amount", "Enter")
+        p.settles()
+        let sent = [one.clone() for one in p.sent if one.contains("\"do\":\"change\"")]
+        if typed.is_empty() { assert sent.is_empty(); continue }
+        for (id, is) in [(A, a.clone()), (B, b.clone()), (C, c.clone())] { assert "$typed ${sent[0].contains("\"id\":\"$id\",\"make\":false,\"set\":{\"amount\":{\"amount\":40000,\"currency\":\"$is\"}}")}" == "$typed true" }
+    }
+    // Where it is not seen what each of them has, they are not given one.
+    let p = a_list("/deal?view=all&columns=name%2Cstage")
+    p.becomes("deal", "[{\"id\":\"$A\",\"name\":\"Berlin\",\"stage\":\"won\"}]")
+    p.settles()
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
+    assert p.shows("1 picked") && !p.reads().split("1 picked")[1].contains("Amount")
+}
+
 test "what is picked goes when it is no longer in the list, so nothing is changed that nobody sees" {
     let p = a_list("/customers?view=all")
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
