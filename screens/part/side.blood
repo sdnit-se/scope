@@ -82,8 +82,8 @@ fn side_of(mut v: web.View, places: Vec<(str, web.Words, Sign)>, whole: bool = f
     for one in rows {
         let (id, own) = ("${one.id}", one.member.is_some())
         // What is in a folder that somebody has hidden goes with it.
-        let gone = !own && (out.hidden.contains(id) || one.folder is .Some(it) && out.hidden.contains("${it.id}"))
-        if gone && !whole { continue }
+        let gone = !own && out.hidden.contains(id)
+        if !whole && (gone || !own && one.folder is .Some(it) && out.hidden.contains("${it.id}")) { continue }
         let (to, name, face, sign): (str, str, web.Link, Sign) = ("", web.or_empty(one.name), web.Link { id: one.id }, .Link)
         if one.target is .Some(it) {
             let kind = web.or_empty(it.kind)
@@ -415,32 +415,35 @@ fn arranged_lines(mut v: web.View, shown: Vec<(str, web.Words, Sign)>, all: Vec<
             arranged_one(mut v, Arranged { list: "pages", key: key.clone(), name: v.tongue.says(one.1), sign: one.2, gone, drop: .Some(keeps(.Put { which: key.clone(), to: web.TYPED, now: now.clone() })), turns: .Some(act) })
         } }
     } }
-    let (s, does) = (side_of(mut v, shown, true), v.kind("entry") is .Some(k) && k.may.contains("do"))
+    // A place that is hidden is a place all the same, and what is everybody's that leads to it is left out as in the menu itself.
+    let (s, does) = (side_of(mut v, all, true), v.kind("entry") is .Some(k) && k.may.contains("do"))
     v.el("div", web.PLAIN, [.Key("arrange kept"), .List("kept")]) { v => for own_ in [true, false] {
         let (top, may, things): (str, bool, Vec<Leading>) = (if own_ { MINE } else { ALL }, own_ || does, s.in_folder(if own_ { MINE } else { ALL }))
         if things.is_empty() && !s.folders.any({ f => f.own == own_ }) { continue }
         side_head(mut v, "arrange $top", if own_ { t"Favorites" } else { t"For everybody" }, [])
-        v.el("div", SIDE_ZONE, [.Key("arrange in $top"), if may { web.zone("kept", top) } else { .None }]) { v => for one in things { arranged_one(mut v, one.to_arrange(may, false)) } }
+        v.el("div", SIDE_ZONE, [.Key("arrange in $top"), if may { web.zone("kept", top) } else { .None }]) { v => for one in things { arranged_one(mut v, one.to_arrange(may, false, false)) } }
         // The folders go among each other, and what is in them goes along.
         v.el("div", web.PLAIN, [.Key("arrange folders $top"), .List("folders"), if may { web.zone("folders", top) } else { .None }]) { v => for f in s.folders { if f.own == own_ {
             v.el("div", SIDE_ZONE, [.Key(f.key.clone()), .Rides { list: "folders", key: f.key.clone() }]) { v =>
                 let act: Option<web.Act> = if f.own { .None } else if f.gone { .Some(keeps(.ShowOne { id: f.key.clone() })) } else { .Some(keeps(.HideShared { id: f.key.clone() })) }
                 arranged_one(mut v, Arranged { list: "folders", key: f.key.clone(), name: f.name.clone(), sign: .Down, gone: f.gone, drop: if may { .Some(keeps(.Move { id: f.key.clone(), to: web.TYPED, next: "" })) } else { .None }, turns: act, rides: false })
-                v.el("div", SIDE_ZONE, [.Key("arrange in ${f.key}"), if may { web.zone("kept", f.key) } else { .None }]) { v => for one in s.in_folder(f.key) { arranged_one(mut v, one.to_arrange(may, true)) } }
+                v.el("div", SIDE_ZONE, [.Key("arrange in ${f.key}"), if may { web.zone("kept", f.key) } else { .None }]) { v => for one in s.in_folder(f.key) { arranged_one(mut v, one.to_arrange(may, true, f.gone)) } }
             }
         } } }
     } }
 }
 /// A line of it. `rides` is not said for a folder, which goes with all that is in it.
 struct Arranged { list: str, key: str, name: str, sign: Sign = .None, one: Option<Leading> = .None, gone: bool = false, is_in: bool = false, own: bool = false, drop: Option<web.Act> = .None, turns: Option<web.Act> = .None, rides: bool = true }
-/// One's own is a favorite or none, and says so with its star. What is everybody's is there for them also when it is hidden here.
-fn Leading.to_arrange(one: Leading, may: bool, is_in: bool) -> Arranged {
+/// One's own is a favorite or none, and says so with its star. What is everybody's is there for them also when it is hidden here. In a folder that is hidden it comes back with that, and has no eye of its own.
+fn Leading.to_arrange(one: Leading, may: bool, is_in: bool, shut: bool) -> Arranged {
     let act = if one.own { keeps(.Away { id: one.id.clone() }) } else if one.gone { keeps(.ShowOne { id: one.id.clone() }) } else { keeps(.HideShared { id: one.id.clone() }) }
-    Arranged { list: "kept", key: one.id.clone(), name: one.name.clone(), one: .Some(one.clone()), gone: one.gone, is_in, own: one.own, drop: if may { .Some(keeps(.Move { id: one.id.clone(), to: web.TYPED, next: "" })) } else { .None }, turns: .Some(act) }
+    Arranged { list: "kept", key: one.id.clone(), name: one.name.clone(), one: .Some(one.clone()), gone: one.gone || shut, is_in, own: one.own, drop: if may { .Some(keeps(.Move { id: one.id.clone(), to: web.TYPED, next: "" })) } else { .None }, turns: if shut && !one.gone { .None } else { .Some(act) } }
 }
 fn arranged_one(mut v: web.View, a: Arranged) {
     let name = a.name.clone()
-    let set: Vec<web.Set> = [.Key("arrange ${a.key}"), .Role("group"), .Label(t"$name"), .IsIf("gone", a.gone), .IsIf("in", a.is_in), if a.rides { .Rides { list: a.list.clone(), key: a.key.clone() } } else { .None }]
+    // It is the same line whether it is hidden or not, so the keyboard stays on its eye.
+    let line = if a.key.starts_with("-") { a.key[1..].clone() } else { a.key.clone() }
+    let set: Vec<web.Set> = [.Key("arrange $line"), .Role("group"), .Label(t"$name"), .IsIf("gone", a.gone), .IsIf("in", a.is_in), if a.rides { .Rides { list: a.list.clone(), key: a.key.clone() } } else { .None }]
     if a.drop is .Some(drop) { set.push(web.drags(list: a.list.clone(), key: a.key.clone(), called: name.clone(), drop: drop.clone())) }
     v.el("div", MENU_LINE, set) { v =>
         if a.drop.is_some() { v.el("button", ARRANGE_GRIP, [.Attr("type", "button"), .Attr("data-grip", ""), .Label(t"Move $name")]) { v => sign(mut v, .Grip, same: true) } }

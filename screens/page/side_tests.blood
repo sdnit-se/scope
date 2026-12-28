@@ -207,3 +207,34 @@ test "on the rail it is the last line under All, on a phone the last behind More
     bare.press("Done")
     assert !bare.shows("Done") && !in_order(bare, ["Figures", "All", "Settings"])
 }
+
+/// The element that is called this, or none.
+fn dom_called(p: web.Trial, name: str) -> u32 {
+    for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == name { return p.app.drawn.nodes[i].dom } }
+    0
+}
+test "what is in a hidden folder comes back with the folder, and has no eye of its own meanwhile" {
+    let mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
+    let p = with_side("/people", 1_440, "[{\"id\":\"$A_FOLDER\",\"place\":0,\"name\":\"Offers\",\"sort\":\"folder\",\"member\":null},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"folder\":{\"id\":\"$A_FOLDER\"},\"member\":null},{\"id\":\"$C\",\"place\":9,\"sort\":\"hides\",$mine,\"takes_away\":[\"$A_FOLDER\"]}]")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    assert in_order(p, ["For everybody", "Offers", "Tasks"]) && dom_called(p, "Show Tasks") == 0 && dom_called(p, "Hide Tasks") == 0
+    p.press("Show Offers")
+    assert last_sent(p).contains("\"trash\":true") && dom_called(p, "Hide Tasks") != 0
+}
+
+test "what leads to a place that is hidden is not shown as kept while the menu is put in order" {
+    let p = with_side("/people", 1_440, "", "\"see\"", "[\"-deal\"]")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    assert p.shows("Tasks") && !p.shows("Alla affärer")
+}
+
+test "the eye keeps the keyboard when a place is hidden, and shows it again" {
+    let p = with_side("/people")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    let eye = dom_called(p, "Hide Mailings")
+    p.press("Hide Mailings")
+    assert eye != 0 && dom_called(p, "Show Mailings") == eye
+}
