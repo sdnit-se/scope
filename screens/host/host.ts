@@ -6,6 +6,8 @@ import { writes } from './writes.ts'
 import { pictured, type Cut } from './picture.ts'
 
 type Errand =
+  | { do: 'Aside'; sheet: string }
+  | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
@@ -46,7 +48,7 @@ const said = (it: Program, app: bigint, size: number) => {
 const where = (it: Program, node: number) => BigInt.asUintN(64, it.screens_where(app, node))
 const none = new Uint8Array()
 /** All that somebody would miss, as it was after the last thing that held, and what has the keyboard. */
-let spare = '', returns = 0n
+let spare = '', aside = '', returns = 0n
 export const tell = (what: Happened, body = none) => {
   // While it is begun anew nothing is heard. What comes from the server then is asked for again.
   if (!program) return
@@ -152,8 +154,8 @@ const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (con
 const shows = (it: HTMLElement) => {
   const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
   it.showPopover()
-  // One that lies in the middle of the page has its place from its look.
-  if (it.dataset.middle !== undefined) return
+  // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
+  if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
   const { width, height } = it.getBoundingClientRect(), under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
@@ -180,7 +182,8 @@ let under = 0
 const PART = 1_048_576
 const pours = async (id: string, file: File) => {
   let next = 0, status = 200, said = none
-  if (!under++) addEventListener('beforeunload', stays)
+  under++
+  warn()
   const part = async (n: number) => {
     for (const wait of [300, 1_500, 0]) {
       const answer = await fetch(`/file/${id}/${n}`, { method: 'POST', body: file.slice(n * PART, (n + 1) * PART) }).catch(() => undefined)
@@ -190,12 +193,21 @@ const pours = async (id: string, file: File) => {
     }
   }
   await Promise.all([0, 1, 2].map(async () => { while (status === 200 && next * PART < file.size) await part(next++) }))
-  if (!--under) removeEventListener('beforeunload', stays)
+  under--
+  warn()
   if (status === 200) for (const [key, one] of picked) if (one === file) picked.delete(key)
   tell({ what: 'poured', text: id, status }, said)
 }
 /** The browser asks whoever leaves while something is on its way that would be lost with the page. */
 const stays = (event: Event) => event.preventDefault()
+let onClose: { name: string; value: string } | undefined
+const warn = () => {
+  if (under || onClose) addEventListener('beforeunload', stays)
+  else removeEventListener('beforeunload', stays)
+}
+addEventListener('pagehide', (event) => {
+  if (onClose?.value && !event.persisted) localStorage.setItem(kept + onClose.name, onClose.value)
+})
 const taken = (node: Node | undefined, all: Iterable<File>) => {
   const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size } })
   if (node && some.length) tell({ what: 'files', node: numbers.get(node)!, text: JSON.stringify(some) })
@@ -237,6 +249,8 @@ const errand = (one: Errand) => {
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
+  else if (one.do === 'Aside') aside = one.sheet
+  else if (one.do === 'OnClose') { onClose = one.warn ? one : undefined; warn() }
   else if (one.do === 'Keep') {
     localStorage.setItem(kept + one.name, one.value)
     // Only the tab which handed this over may check it on reload. Another tab opening must not withdraw a send.
@@ -302,6 +316,12 @@ root.addEventListener('dragover', (event) => {
 })
 for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
 root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); taken(near(event.target, 'files'), all) } })
+// Let go beside a place that takes files, one would be opened by the browser in place of Scope, with all that is half written there.
+for (const one of ['dragover', 'drop'] as const) addEventListener(one, (event) => {
+  if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'none'
+})
 // The first press may have replaced what was under the pointer. Browsers
 // start counting clicks at one again on a new element, as do two taps.
 let lastPress: { on: Element; x: number; y: number; at: number; touch: boolean } | undefined
@@ -334,7 +354,12 @@ root.addEventListener('compositionend', (event) => {
   if (now?.endsWith(was)) becomes(event.target as HTMLInputElement, was, now)
   hears_it(event, 'type', { text: typed(event) })
 })
-root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) }) })
+let lastInput = -Infinity, writtenIn: EventTarget | null = null
+root.addEventListener('input', (event) => {
+  lastInput = performance.now()
+  writtenIn = event.target
+  if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) })
+})
 // A press gives the keyboard to what is pressed, and then does something. What it does comes first, so that nothing is drawn between the press and that.
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
 // It has left when it is in none of what hears of that: a field and the buttons under it are one. A press on such a button leaves the keyboard in the field, which Safari would otherwise not.
@@ -367,8 +392,13 @@ document.addEventListener('paste', (event) => {
   // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.
   if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain') && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
   const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
+/** G and then P is one key of two letters. The first of them is a letter that nothing hears and that stands in no word. */
+let first: { letter: string; at: number } | undefined, lastLetter = -Infinity, jumps: ReturnType<typeof setTimeout> | undefined
 document.addEventListener('keydown', (event) => {
-  if (event.isComposing) return
+  if (event.isComposing || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return
+  clearTimeout(jumps)
+  const before = first, since = performance.now() - lastLetter, plain = /^\p{L}$/u.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat
+  first = undefined; if (plain) lastLetter = performance.now()
   // An Enter that is held is one Enter, or it would save the form that it has just opened. Only where one writes several lines each is a new one.
   if (event.repeat && event.key === 'Enter' && !(event.target as Element).closest('textarea,[contenteditable]')) return event.preventDefault()
   // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
@@ -400,11 +430,20 @@ document.addEventListener('keydown', (event) => {
   // A letter belongs to the field that somebody writes in, whatever it does in the list around that.
   const character = [...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
   const letter = character && near(event.target, 'keys', key) !== event.target
+  // A letter in the same word is never a shortcut. Tab hands the next letter to the new cell.
+  if (letter && document.activeElement === writtenIn && performance.now() - lastInput < 500 && /^[\p{L}]$/u.test(event.key)) return
   // A value that can be written in takes the first letter before a shortcut around it.
   if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
+  const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(event.target === document.body ? root.firstElementChild : event.target, 'keys', both)
+  if (to) {
+    // Whoever writes a word that nothing takes means none of its letters, so this waits a moment for the next one.
+    event.preventDefault(); jumps = setTimeout(() => tell({ what: 'keys', node: numbers.get(to)!, key: both }), 300)
+    return
+  }
   if (!(letter && in_field(event)) && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
   // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
   if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
+  if (plain && !in_field(event) && since > 300) first = { letter: event.key.toLowerCase(), at: performance.now() }
 })
 const waiting = new WeakSet<HTMLElement>()
 /** Where a list is to stand as soon as its rows are there, unless somebody has gone elsewhere meanwhile. */
@@ -435,6 +474,7 @@ addEventListener('popstate', () => { if (document.activeElement?.matches(writabl
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') lights()
   if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
+addEventListener('pagehide', () => tell({ what: 'gone' }))
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
 
 // ── Beginning, and beginning again with a new version ──
@@ -508,7 +548,9 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
     // Letters may have come until now.
     const field = document.activeElement
     half = !what?.again && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ? { value: field.value, from: field.selectionStart, to: field.selectionEnd } : undefined
-    begins(next, text, here(), spare, { fell: Math.max(1, falling.length), about: again ? about : 0n })
+    // Only on recovery do the two need to go together. JSON.parse would round the ids in the copy.
+    const saved = aside && spare ? `${spare.slice(0, -1)},"sheet":${JSON.stringify(aside)}}` : spare
+    begins(next, text, here(), saved, { fell: Math.max(1, falling.length), about: again ? about : 0n })
     if (again && !about) { const it = again; again = undefined; tell({ ...it, again: true }) }
   } catch (e) { void falls(e) }
 }

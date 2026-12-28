@@ -10,6 +10,7 @@ struct Saving {
 struct SavedRows { call: str, rows: Vec<u64> }
 @derive(std.Json)
 struct RowChanges { changes: Vec<web.Record> = [] }
+fn Saving.busy(s: Saving) -> bool { !s.whole.is_empty() && (!s.done || s.undoing) }
 
 fn Import.send(mut s: Import, mut d: web.Data) {
     if s.saving.stopped || !s.saving.call.is_empty() { return }
@@ -29,7 +30,7 @@ fn Import.send(mut s: Import, mut d: web.Data) {
     d.flights.push(web.Flight { id: s.saving.call.clone(), steps: std.json.encode(steps), part_of: s.saving.whole.clone(), report: true, turn: d.turn, back: true })
 }
 fn Import.stopped(mut s: Import) {
-    for i in 0..s.plan.len() { if !s.plan[i].saved && s.plan[i].why.is_empty() { s.plan[i].why = "Stopped" } }
+    for i in 0..s.plan.len() { if !s.plan[i].saved && s.plan[i].change.is_some() && s.plan[i].why.is_empty() { s.plan[i].why = "Stopped" } }
     s.saving.done = true
 }
 fn Import.stop(mut s: Import, mut d: web.Data) {
@@ -67,6 +68,10 @@ fn Import.progress(mut s: Import, mut d: web.Data) {
         if !reply.refusal.is_empty() { s.error = reply.refusal.clone(); return }
         let .Some(batch) = s.saving.parts.try_remove(s.saving.parts.len() - 1) else { return }
         for i in batch.rows { s.plan[i].saved = false; s.plan[i].why = "Taken back" }
+        if s.saving.parts.is_empty() {
+            let sheet = "import ${s.saving.whole}"
+            d.past.retain({ one => one != sheet })
+        }
         s.back(mut d)
         return
     }
@@ -89,7 +94,7 @@ fn Import.unsaved(s: Import, mut d: web.Data) {
     let rows = s.sheets[s.which].rows
     let text = "\u{feff}Row,Reason,"
     text.push(std.text.join([part.csv_cell(cell) for cell in rows[s.head].cells], ","))
-    for line in s.plan { if !line.saved {
+    for line in s.plan { if !line.saved && !line.unchanged() {
         let row = rows[line.row]
         let why = if line.why.is_empty() { "Stopped" } else { line.why.clone() }
         text.push("\r\n${row.nr},${part.csv_cell(why)},")

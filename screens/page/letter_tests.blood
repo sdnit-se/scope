@@ -1,0 +1,210 @@
+/// The designer without a browser: what is pressed, dropped and typed, what is sent, and what becomes of it when the server says no.
+namespace page
+
+const DRAFT: str = "11111111-1111-4111-8111-111111111111"
+const PAGE_OF_IT: str = r#"{"page":{"width":600},"footer":{"id":"f","cols":[{"id":"fc","share":1,"parts":[{"id":"out","type":"footer","align":"center","size":12}]}]}}"#
+fn written_run(text: str) -> str { "{\"t\":\"text\",\"text\":\"$text\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":null}}" }
+fn body_of(more: str = "") -> str { "{\"subject\":\"On call\",\"preheader\":\"\",\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\",\"type\":\"heading\",\"level\":1,\"text\":[${written_run("On site")}]},{\"id\":\"b\",\"type\":\"button\",\"label\":\"Book a time\"}$more]}]}]}" }
+fn opened_as(revision: u64, content: str) -> str { "{\"id\":\"$DRAFT\",\"name\":\"January\",\"trashed\":false,\"revision\":$revision,\"content\":$content,\"look\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"draft\"]}" }
+fn designer(kept: str = "", revision: u64 = 5, late: bool = false) -> web.Trial {
+    let keeps: Map<str, str> = Map.new()
+    if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT $ME", kept.clone()) }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")], begins: web.Begins { kept: keeps }, says_no: if late { "It is too late for that." } else { "" }, says_code: if late { "late" } else { "" })
+}
+/// What this browser keeps of a letter that nobody has saved since version 5. With a `call` it was on its way when the tab was closed.
+fn unsaved(name: str, content: str, call: str = "") -> str {
+    "{\"name\":\"$name\",\"call\":\"$call\",\"ask\":{\"kind\":\"draft\",\"id\":\"$DRAFT\",\"revision\":5,\"editor\":\"$DRAFT\",\"sequence\":1,\"name\":\"$name\",\"content\":$content}}"
+}
+/// The last save that was sent.
+fn last_save(t: web.Trial) -> str {
+    let out: str = ""
+    for one in t.sent { if one.contains("\"do\":\"draft.save\"") { out = one.clone() } }
+    out
+}
+
+test "a letter opens as it will look, and what is pressed in it is changed beside it" {
+    let p = designer()
+    assert p.holds("Name") == "January" && p.holds("Subject") == "On call" && p.shows("Saved")
+    p.press("Heading: On site")
+    assert p.holds("Heading") == "On site"
+    p.types("Heading", "On site within **two** hours")
+    assert p.shows("Saving ...") && last_save(p).is_empty()
+    p.waits(500)
+    assert last_save(p).contains("within ") && last_save(p).contains("\\\"bold\\\":true") || last_save(p).contains("\"bold\":true")
+    p.settles()
+    assert p.shows("Saved") && !p.shows("Saving")
+}
+
+test "parts are put in, moved, doubled, taken away and all of it taken back" {
+    let p = designer()
+    p.press("Text")
+    assert p.shows("Letter Section Text")
+    p.press("Button: Book a time")
+    p.hits("Mod+d")
+    p.drops("Heading: On site", "{\"zone\":\"c1\",\"before\":\"\"}")
+    p.hits("Delete")
+    p.waits(500)
+    assert !last_save(p).contains("On site") && last_save(p).contains("Book a time")
+    p.settles()
+    for _ in 0..4 { p.hits("Mod+z") }
+    p.waits(3_000)
+    assert last_save(p).contains("\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\"") && !last_save(p).contains("\"type\":\"text\"")
+}
+
+test "letters that wait are sent as one, and nothing is lost when the line is gone or the tab closes" {
+    let p = designer()
+    p.types("Subject", "On call at")
+    p.waits(100)
+    p.types("Subject", "On call at weekends")
+    assert (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").contains("weekends")
+    p.waits(500)
+    p.loses()
+    p.waits(400)
+    p.loses()
+    assert p.shows("Waiting for the line")
+    p.waits(2_000)
+    p.settles()
+    assert p.shows("Saved") && (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").is_empty()
+    // The next time it is opened, what never arrived is there and goes by itself.
+    let kept = unsaved("January", body_of().replace("On call", "Written on the train"))
+    let again = designer(kept)
+    assert again.holds("Subject") == "Written on the train" && last_save(again).contains("on the train")
+    // Somebody has saved it since, so whoever wrote says what becomes of it.
+    let late = designer(kept, 9)
+    assert late.holds("Subject") == "On call" && late.shows("never reached Scope")
+    late.press("Use it")
+    assert late.holds("Subject") == "Written on the train"
+}
+
+test "a colleague who was first is not written over without a word" {
+    let p = designer()
+    p.types("Subject", "Mine")
+    p.answers.insert("draft.open", opened_as(8, body_of().replace("On call", "Theirs")))
+    p.waits(500)
+    p.refuses("Somebody has saved it since you opened it.", "moved")
+    p.settles()
+    assert p.shows("Somebody has saved this since you opened it") && p.holds("Subject") == "Mine"
+    p.press("Save mine")
+    p.settles()
+    p.waits(100)
+    assert last_save(p).contains("\"revision\":8") && last_save(p).contains("Mine")
+    p.settles()
+    assert p.shows("Saved")
+}
+
+test "a letter that has gone is only read" {
+    let p = designer()
+    p.becomes("draft", "[{\"id\":\"$DRAFT\",\"state\":\"sent\"}]")
+    assert p.shows("so its words stay as they are") && !p.shows("Put in")
+    p.types("Subject", "Other")
+    p.waits(500)
+    assert last_save(p).is_empty()
+}
+
+test "what was saved after somebody had left is not offered again as something that was lost" {
+    let p = designer()
+    p.types("Subject", "On call at weekends")
+    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.waits(500)
+    assert last_save(p).contains("weekends")
+    p.settles()
+    p.answers.insert("draft.open", opened_as(9, body_of().replace("On call", "Changed by somebody since")))
+    p.happens(web.Happened { what: "go", text: "/designer/$DRAFT" })
+    p.waits(10_000)
+    p.settles()
+    assert p.holds("Subject") == "Changed by somebody since" && !p.shows("never reached Scope")
+}
+
+test "whoever is in the middle of the name is left alone, and an empty field saves the name that there was" {
+    let p = designer()
+    p.types("Name", "January ")
+    p.answers.insert("draft.open", opened_as(6, body_of()))
+    p.waits(500)
+    p.settles()
+    assert p.holds("Name") == "January " && last_save(p).contains("\"name\":\"January\"")
+    p.types("Name", "")
+    p.answers.insert("draft.open", opened_as(7, body_of()))
+    p.waits(500)
+    p.settles()
+    assert p.holds("Name").is_empty() && last_save(p).contains("\"name\":\"January\"")
+}
+
+test "what was left from before is there until somebody has said what becomes of it, also when only the name was another" {
+    let kept = unsaved("February", body_of())
+    let p = designer(kept, 9)
+    assert p.shows("never reached Scope")
+    p.types("Subject", "Something else")
+    p.waits(500)
+    p.settles()
+    assert (p.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").contains("February")
+    // Somebody comes back another day, with what this browser kept.
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer")] }
+    let q = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], says: [("draft.open", opened_as(9, body_of())), ("draft.draw", "{}"), ("draft.save", "{\"revision\":10}")], begins: web.Begins { kept: p.kept.clone() })
+    q.press("Use it")
+    q.waits(100)
+    assert q.holds("Name") == "February" && last_save(q).contains("\"name\":\"February\"") && (q.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").is_empty()
+}
+
+test "a letter to business contacts says in its foot why they get it, as the one that leaves" {
+    let p = designer()
+    p.answers.insert("draft.open", opened_as(6, body_of()).replace("\"used_by\"", "\"ground\":\"business\",\"used_by\""))
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "draft" })
+    p.settles()
+    assert p.app.drawn.attrs.any({ one => one.name == "letter" && one.value.contains("\"business\":true") })
+}
+
+test "of what was on its way when the tab was closed the server is asked whether it arrived" {
+    let kept = unsaved("January", body_of().replace("On call", "Written on the train"), "33333333-3333-4333-8333-333333333333")
+    // It did, and somebody has changed the letter since.
+    let p = designer(kept, 9)
+    assert last_save(p).contains("\"until\":\"2000-") && last_save(p).contains("33333333") && !p.shows("never reached Scope") && p.holds("Subject") == "On call"
+    assert (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").is_empty()
+    // It did not: the server says that it is too late for it, and it never will.
+    let q = designer(kept, 9, true)
+    assert q.shows("never reached Scope") && q.holds("Subject") == "On call"
+    // And when nobody has been there since, it goes now.
+    let r = designer(kept, 5, true)
+    assert r.holds("Subject") == "Written on the train" && !last_save(r).contains("until")
+}
+
+test "a copy is there before anybody goes to it, keeps the kind of mailing, and says why when there is none" {
+    let p = designer()
+    p.answers.insert("draft.open", opened_as(6, body_of()).replace("\"used_by\"", "\"ground\":\"business\",\"used_by\""))
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "draft" })
+    p.settles()
+    p.press("More")
+    p.press("Make a copy")
+    p.refuses("The design lies in the trash.")
+    p.settles()
+    assert p.shows("There is no copy: The design lies in the trash.") && p.address().contains(DRAFT)
+    p.press("Try again")
+    let made = [one.clone() for one in p.sent if one.contains("\"make\":true")]
+    assert made.len() == 2
+    assert made[1].contains("\"ground\":\"business\"")
+    p.settles()
+    assert !p.address().contains(DRAFT) && p.address().starts_with("/designer/")
+}
+
+test "what was written stays until the copy of it is there, also when somebody asks for theirs meanwhile" {
+    let p = designer()
+    p.types("Subject", "Mine")
+    p.waits(500)
+    p.refuses("Somebody has saved it since you opened it.", "moved")
+    p.settles()
+    p.press("Keep mine as a copy")
+    assert p.shows("A copy is being made.") && !p.shows("Show theirs")
+    p.refuses("The design lies in the trash.")
+    p.settles()
+    assert p.shows("There is no copy: The design lies in the trash.") && p.holds("Subject") == "Mine" && p.shows("Show theirs")
+    assert (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").contains("Mine")
+}
+
+test "Enter on a part leads to the first of its fields, and to no other" {
+    let p = designer()
+    p.press("Quote")
+    let named = [node.id for node in p.app.drawn.nodes if node.name == "panel first"]
+    assert named.len() == 1 && p.holds("Who said it") == ""
+}

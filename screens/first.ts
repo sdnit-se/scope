@@ -16,7 +16,7 @@ const drawn = (address: string, wide: number) => {
   return JSON.parse(new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size))) as Drawing
 }
 const first: Record<string, string> = {}, frames: Record<string, string> = {}
-const firstSigns = new Set('find filter columns list new down note call date assign more mail'.split(' '))
+const firstSigns = new Set('find filter columns list new down note call date assign more mail files'.split(' '))
 const home = '/' + entries[0]![1]
 for (const [, name] of entries) {
   if (name === '*' || name === 'parts') continue
@@ -32,9 +32,6 @@ for (const [, name] of entries) {
   }
 }
 first['/'] = first[home]!
-// The frame can add a place only after it knows the colleague's rights.
-const menu = await Bun.file('part/frame.blood').text()
-for (const [, sign] of menu.matchAll(/places\.push\(\([^\n]*?, \.(\w+)\)\)/g)) firstSigns.add(sign!.toLowerCase() + '-20')
 // Keep each drawing in one file. The frame and the first list need only a few of them.
 const signs = await Bun.file('part/signs.svg').text()
 for (const name of ['signs.svg', 'more.svg']) {

@@ -20,7 +20,7 @@ fn leads_by(kind: str, reads: str) -> str { ",\"links\":\"$kind\",\"sets\":false
 fn a_record(address: str, told: str, has: Vec<(str, str)> = []) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     let kinds: Vec<str> = [
-        a_kind("company", "Companies", "Company", [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]"), field("domain", "Domain name", "web"), field("latest", "Latest activity", "time", ",\"sets\":false"), field("people", "People", "links", leads_by("person", "person.company")), field("deal_list", "Deals", "links", leads_by("deal", "deal.company")), field("assignments", "Consultants", "links", leads_by("assignment", "assignment.company")), field("months", "Invoicing by month", "links", leads_by("month", "month.company"))]),
+        a_kind("company", "Companies", "Company", [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]"), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("people", "People", "links", leads_by("person", "person.company")), field("deal_list", "Deals", "links", leads_by("deal", "deal.company")), field("assignments", "Consultants", "links", leads_by("assignment", "assignment.company")), field("months", "Invoicing by month", "links", leads_by("month", "month.company"))]),
         a_kind("person", "People", "Person", [field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone"), field("email", "E-mail", "email")]),
         a_kind("deal", "Deals", "Deal", [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("amount", "Amount", "money")]),
         a_kind("month", "Invoicing by month", "Invoiced month", [field("name", "Period", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("month", "Month", "date"), field("amount", "Invoiced", "money")]),
@@ -28,6 +28,7 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = []) -> web.Trial {
         a_kind("boat", "Boats", "Boat", [field("name", "Name", "text"), field("berth", "Berth", "choice", ",\"choices\":[{\"is\":\"a\",\"words\":\"By the bridge\"}]"), field("firm", "Company", "link", ",\"links\":\"company\""), field("long", "Length", "number")]),
     ]
     for one in has { if one.0 == "nine" { kinds[9] = kinds[9].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
+    if has.any({ one => one.0 == "stages" }) { kinds[2] = kinds[2].replace(field("amount", "Amount", "money"), "${field("amount", "Amount", "money")},${field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Signed\"}]")}") }
     if has.any({ one => one.0 == "sealed" }) { kinds.push(a_kind("application", "Applications", "Application", [field("name", "Name", "text")])); kinds.push(a_kind("sealed", "Confidential notes", "Confidential note", [field("written", "First written", "time")], "written")) }
     if has.any({ one => one.0 == "only seen" }) { kinds[0] = kinds[0].replace("\"may\":[\"see\",\"make\",\"change\",\"trash\"]", "\"may\":[\"see\"]") }
     let rows: Vec<(str, str)> = [("company", companies()), ("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"long\":12}]")]
@@ -70,8 +71,9 @@ test "of whom little is known there is no box that is empty" {
     assert in_order(p, ["Nothing is planned", "Set a date", "Nothing has been written here yet.", "Add", "Person", "Deal"]) && !p.shows("People 0") && !p.shows("Invoiced")
     p.press("Set a date")
     p.press("Tue 29 Dec")
+    p.press("Save")
     let sent = p.sent[p.sent.len() - 1]
-    assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Stenvik Energi\"") && sent.contains("\"due\":\"2026-12-29T09:00\"") && sent.contains("\"target\":\"$B\"") && p.shows("Tue 29 Dec") && !p.shows("Nothing is planned")
+    assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Follow up\"") && sent.contains("\"due\":\"2026-12-29T09:00\"") && sent.contains("\"target\":\"$B\"") && p.shows("Tue 29 Dec") && !p.shows("Nothing is planned")
 }
 
 test "what has happened is narrowed to one sort of thing, and that stands in the address" {
@@ -143,7 +145,7 @@ test "a photo that no browser draws has a card with its name" {
 test "Ctrl+Z after a file takes back the file, and not what was written before it" {
     let p = much()
     p.writes("Write a note", "Before it")
-    p.press("Write")
+    p.press("Save")
     p.settles()
     p.drops_files("[{\"key\":\"k\",\"name\":\"Wrong.pdf\",\"size\":5}]")
     p.settles()
@@ -271,7 +273,7 @@ test "confidential notes stand apart for those who may read them, and are not as
     let p = a_record("/people/$P1?full=yes", nothing_told(), [somebody, ("sealed", "[]")])
     assert in_order(p, ["Confidential notes", "Rut Ek, Thu 24 Dec", "Asked for a quiet room"])
     p.writes("Write a note", "Before it")
-    p.press("Write")
+    p.press("Save")
     p.settles()
     // It is asked once more before it goes for good, and there is no way back to press.
     p.press("Erase")
@@ -328,6 +330,7 @@ test "of a quiet customer the consultants and the invoices tell the history, and
     assert in_order(p, ["Ask Disa & Petra how it is going", "They work there. Nothing has been noted yet.", "Invoiced 138,400\u{a0}kr", "December 2026", "2 more months", "Disa Lund started here", "2 Mar 2026"])
     p.press("Set a date")
     p.press("Tue 29 Dec")
+    p.press("Save")
     assert p.sent[p.sent.len() - 1].contains("\"title\":\"Ask Disa & Petra how it is going\"")
 }
 
@@ -351,4 +354,213 @@ test "what a third record joins stands with the newest first, and all of it is c
     let sides = sides_of(kinds[0], [], kinds)
     assert sides.len() == 1 && sides[0].order == "-made_at" && sides[0].other == "list"
     assert much().sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("\"limit\":2000") })
+}
+
+test "what the old system logged stands among the changes, and is no note and not the last that was said" {
+    let log = "{\"at\":\"2026-12-26T09:00:00Z\",\"did\":\"linked\",\"kind\":\"note\",\"id\":\"$T2\",\"name\":\"Deal history\",\"sort\":null,\"who\":null,\"via\":null,\"rule\":null,\"calls\":[],\"fields\":[],\"logged\":true}"
+    let set = "{\"name\":\"city\",\"was\":\"Umeå\",\"now\":\"Luleå\"}"
+    let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[$log,${entry("2026-12-26T08:00:00Z", "changed", "company", B, "Stenvik Energi", "Kim Lind", "\"$CALL\"", set)},${entry("2026-12-24T10:00:00Z", "linked", "note", N1, "Called them", "Kim Lind", "", "", "\"call\"")}],\"more\":null,\"rests\":[]}", [("note", "[{\"id\":\"$N1\",\"title\":\"Called them\",\"body\":\"Called them\",\"at\":\"2026-12-24T10:00:00.000000Z\",\"sort\":\"call\",\"made_by\":null}]")])
+    assert in_order(p, ["Notes 1", "Changes 2", "2 changes", "Called them"]) && !p.shows("Deal history")
+    assert p.sent.any({ one => one.contains("\"kind\":\"note\"") && one.contains("{\"field\":\"said\",\"is\":true}") })
+    // It is read behind that press, and leads to all of it.
+    p.press("2 changes Sat 26 Dec")
+    p.press("Deal history Sat 26 Dec")
+    assert p.address().starts_with("/note/$T2")
+}
+
+test "a letter from the old system says once what it is about, and on one line from whom to whom" {
+    let read = part.read_letter("Two more sites", prose.Kept { body: "Subject: Two more sites\nFrom: Nora Nykund <nora@example.test>\nTo: kim@example.test; Sara Lind <sara@example.test>\n\nCould you be there in January?" })
+    assert read.title == "Two more sites" && read.lines.len() == 1
+    assert read.from == "Nora Nykund"
+    assert read.to == "kim@example.test, Sara Lind"
+    let marked = part.read_letter("Two more sites", prose.Kept { body: "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\nHello" })
+    assert marked.from == "Kim Lind" && marked.to == "" && marked.lines.len() == 1
+    // What the line does not say stands where it stood: a day, a copy, and another subject.
+    for row in ["Skickat: 3 december", "Cc: bo@example.test", "Subject: New prices"] {
+        let more = part.read_letter("Two more sites", prose.Kept { body: "Från: Nora\nTill: Kim\n$row\nHello" })
+        assert more.from == "Nora" && std.text.join([std.text.join([run.text.clone() for run in line.runs], "") for line in more.lines], "\n") == "$row\nHello"
+    }
+    let short = part.read_letter("Her address", prose.Kept { body: "Subject: Her address\nFrom: Kim\nTo: sara@example.test\n\nnora@example.test" })
+    assert short.to == "sara@example.test" && short.lines.len() == 1 && short.lines[0].runs[0].text.contains("nora")
+    // Only a letter is read so. What is pasted in a note is all there.
+    assert part.read_text("From: Nora", prose.Kept { body: "Hi\nFrom: Nora\nTo: Kim" }).from.is_empty()
+    // What somebody wrote can begin with such a word.
+    let note = part.read_letter("To: do on Monday", prose.Kept { body: "To: do on Monday\nCall Nora" })
+    assert note.from == "" && note.to == "" && note.title == "To: do on Monday"
+}
+
+test "a field of the company's own beside ours is there once while both say the same" {
+    let twice = field("c_length", "Length", "number")
+    let p = a_record("/boat/$A?full=yes", nothing_told(), [("nine", twice), ("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":null,\"long\":12,\"c_length\":12}]")])
+    assert p.reads().split("Length").len() == 2
+    p.becomes("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":null,\"long\":12,\"c_length\":14}]")
+    assert p.reads().split("Length").len() == 3
+}
+
+/// The last call that made something.
+fn last_made(p: web.Trial) -> str { p.sent.fold("", { last, one => if one.contains("\"make\":true") { one.clone() } else { last } }) }
+test "a call says when it was and with whom by itself, and takes no more to save than a note" {
+    let p = much()
+    assert in_order(p, ["Note", "Call", "Meeting"]) && !p.shows("With Nora Nykund")
+    p.writes("Write a note", "She wants")
+    // What is written stays when it turns out to be a call.
+    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&view=all&write=call" })
+    assert p.address().ends_with("&write=call") && p.holds("Write a note") == "She wants" && p.shows("With Nora Nykund")
+    p.press("Save")
+    let sent = last_made(p)
+    assert sent.contains("\"sort\":\"call\"") && sent.contains("\"target\":\"$B\"") && sent.contains("\"target\":\"$P1\"") && !sent.contains("happened")
+    assert in_order(p, ["Call", "With Nora Nykund", "She wants"]) && !p.address().contains("write")
+    p.settles()
+    assert p.shows("Call saved.")
+}
+
+test "a meeting began when the last hour did, unless somebody says otherwise, and with nobody when that is picked" {
+    let p = much()
+    p.press("Meeting")
+    p.writes("Write a note", "Met")
+    p.press("With Nora Nykund")
+    p.press("Nobody")
+    assert p.shows("With whom")
+    p.types("What time", "09:30")
+    p.press("Save")
+    let sent = last_made(p)
+    assert sent.contains("\"sort\":\"meeting\"") && sent.contains("T08:30:00") && !sent.contains("\"target\":\"$P1\"")
+    // The next one is a note again. One that the server did not take comes back as what it was.
+    p.settles()
+    p.press("Meeting")
+    p.writes("Write a note", "Met again")
+    p.refuses("Not now.")
+    p.press("Save")
+    assert !p.address().contains("write")
+    p.settles()
+    assert p.holds("Write a note") == "Met again" && p.has_attr("aria-label", "What time") && p.shows("With Nora Nykund")
+}
+
+test "the phone beside somebody has a note of the call ready before it rings, and keeps nothing by itself" {
+    let p = much()
+    p.press("Call Nora Nykund")
+    assert p.left == "tel:+46701234567" && p.address().ends_with("&write=call.$P1") && p.shows("With Nora Nykund") && !p.sent.any({ one => one.contains("\"make\":true") })
+}
+
+test "a call that nobody saved is no call about the next one, and what is written stays a call wherever one looks meanwhile" {
+    let p = much()
+    p.press("Call Nora Nykund")
+    // Nobody answered, and nothing was written. The next record begins with a note, by its row, its arrow and its card.
+    p.press("The next one")
+    assert !p.address().contains("write=")
+    let beside = much("?view=all&write=call.$P1")
+    beside.press("Alnö Bygg")
+    assert beside.address() == "/customers/$C?view=all"
+    // Something is written, and then one looks at the details, and at somebody else.
+    let one = much("?view=all&write=call.$P1")
+    one.writes("Write a note", "She wants")
+    one.press("Details")
+    one.press("History")
+    assert one.has_attr("aria-label", "What time") && one.shows("With Nora Nykund")
+    one.press("Alnö Bygg")
+    assert !one.has_attr("aria-label", "What time")
+    one.press("Stenvik Energi")
+    assert !one.address().contains("write=") && one.holds("Write a note") == "She wants" && one.has_attr("aria-label", "What time") && one.shows("With Nora Nykund")
+    one.press("Save")
+    assert last_made(one).contains("\"sort\":\"call\"") && last_made(one).contains("\"target\":\"$P1\"")
+}
+
+test "a call that nobody answered makes no call of a note that was half written, here or in another tab" {
+    let p = much()
+    p.writes("Write a note", "Send the price")
+    p.press("Call Nora Nykund")
+    p.press("The next one")
+    p.press("The one before")
+    assert p.holds("Write a note") == "Send the price" && !p.has_attr("aria-label", "What time")
+    p.press("Save")
+    assert last_made(p).contains("\"sort\":\"note\"") && !last_made(p).contains("\"target\":\"$P1\"")
+    // This tab stands at a call, and in another one somebody writes a note there. Nothing is said back to that tab.
+    let left = much("?full=yes&view=all&write=call.$P1")
+    let whose = if p.kept.contains("note $B $ME") { " $ME" } else { "" }
+    left.happens(web.Happened { what: "kept", key: "note $B$whose", text: "\"S\"" })
+    assert !(left.kept.lookup("how $B$whose") ?? "").contains("call")
+    // The first letter that is written here says that it is one.
+    left.writes("Write a note", "he")
+    assert (left.kept.lookup("how $B$whose") ?? "").contains("call.$P1")
+}
+
+test "whoever calls from a page by itself stays on it" {
+    let p = much()
+    p.press("Call")
+    p.settles()
+    p.press("Nora Nykund 070-123 45 67")
+    assert p.address() == "/customers/$B?view=all&full=yes&write=call.$P1" && p.left == "tel:+46701234567"
+}
+
+test "a day that was picked stands whatever the words say, and where the day is asked the words can say both" {
+    let p = much()
+    p.becomes("task", "[]")
+    p.press("Set a date")
+    p.press("Thu 31 Dec")
+    p.types("What is to be done", "Send agenda for Monday")
+    p.press("Save")
+    assert last_made(p).contains("\"title\":\"Send agenda for Monday\"") && last_made(p).contains("2026-12-31T09:00")
+    let both = much()
+    both.becomes("task", "[]")
+    both.press("Set a date")
+    both.types("A day, such as fri 8 or +2w", "ring Nora på tisdag")
+    both.keys("A day, such as fri 8 or +2w", "Enter")
+    assert both.holds("What is to be done") == "ring Nora" && both.shows("Tue 29 Dec")
+}
+
+test "a day that is set asks what is to be done, with a likely word, and a day in the words is the day" {
+    let p = much("?full=yes&view=all")
+    p.becomes("task", "[]")
+    p.press("Set a date")
+    p.press("Tomorrow")
+    assert p.holds("What is to be done") == "Follow up"
+    p.keys("What is to be done", "Enter")
+    assert p.sent.any({ one => one.contains("\"title\":\"Follow up\"") && one.contains("\"due\":\"2026-12-28T09:00\"") }) && in_order(p, ["Follow up", "Mon 28 Dec"])
+    p.settles()
+    assert p.shows("Follow up, Mon 28 Dec")
+    for (text, words, day) in [("ring Adam på tisdag", "ring Adam", "2026-12-29"), ("Send the price on fri 8", "Send the price", "2027-01-08"), ("Skicka priset imorgon", "Skicka priset", "2026-12-28"), ("Book the room 8 jan", "Book the room", "2027-01-08"), ("Ring Tor", "Ring Tor", ""), ("Order 8", "Order 8", ""), ("Go on", "Go on", ""), ("Höj rabatten till 10", "Höj rabatten till 10", ""), ("Book it on 8", "Book it on 8", ""), ("Möte den 8", "Möte", "2027-01-08")] {
+        let (said, on) = part.parted(text, web.day("2026-12-27") ?? continue)
+        assert said == words
+        assert (if on is .Some(it) { std.time.format_date(it) } else { "" }) == day
+    }
+}
+
+test "how far a deal has come is one key away on its own page and beside its list, and by its menu" {
+    let deal = "[{\"id\":\"$T1\",\"name\":\"Cameras\",\"company\":null,\"amount\":null,\"stage\":\"meeting\"}]"
+    for address in ["/deal/$T1?full=yes", "/deal/$T1"] {
+        let p = a_record(address, nothing_told(), [("deal", deal.clone()), ("stages", "")])
+        p.hits("s")
+        p.press("Signed")
+        assert last_changed(p).contains("\"set\":{\"stage\":\"won\"},\"from\":{\"stage\":\"meeting\"}")
+        p.settles()
+        // The menu opens the same, where a press did nothing before.
+        p.press("More")
+        p.press("Change stage")
+        assert p.shows("Meeting") && p.shows("Signed")
+    }
+}
+fn last_changed(p: web.Trial) -> str { p.sent.fold("", { last, one => if one.contains("\"do\":\"change\"") { one.clone() } else { last } }) }
+
+test "the parts that have no room beside each other are behind a press that says how many they are" {
+    let p = a_record("/customers/$B?view=all", nothing_told(), [
+        ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":null,\"email\":null}]"),
+        ("deal", "[{\"id\":\"$T1\",\"name\":\"Cameras\",\"amount\":null}]"),
+        ("assignment", "[{\"id\":\"$T2\",\"name\":\"Vera Ahl\",\"role\":null,\"since\":\"2026-01-01\",\"last\":null,\"state\":\"ongoing\"}]"),
+    ])
+    p.happens(web.Happened { what: "wide", text: "950" })
+    assert in_order(p, ["History", "Details", "People 1", "+2"]) && !p.shows("Consultants 1")
+    p.press("+2")
+    p.press("Consultants 1")
+    // The one that is open always stands there.
+    assert p.address() == "/customers/$B?view=all&side=assignments" && in_order(p, ["History", "Consultants 1", "+3"]) && p.shows("Vera Ahl")
+}
+
+test "a record by itself has its parts at the side only where both have room, and else a press away" {
+    let p = much()
+    p.happens(web.Happened { what: "wide", text: "820" })
+    assert p.shows("Network manager") && !p.shows("History Details")
+    p.happens(web.Happened { what: "wide", text: "800" })
+    assert !p.shows("Network manager") && in_order(p, ["History", "Details", "People 1"]) && p.shows("All Notes 1")
+    p.press("People 1")
+    assert p.shows("Network manager")
 }
