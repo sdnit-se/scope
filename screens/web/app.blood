@@ -104,7 +104,11 @@ pub struct Begins {
 
 /// All that there is, but for what is worked out from it.
 @derive(std.Json)
-pub struct Saved { pub address: str, pub state: str, pub data: Data, pub slots: Vec<SlotOf>, pub tree: Tree, pub made: u32, pub open: str = "", pub open_text: str = "" }
+pub struct Saved {
+    pub address: str, pub state: str, pub data: Data, pub slots: Vec<SlotOf>, pub tree: Tree, pub made: u32, pub open: str = "", pub open_text: str = "",
+    @std.Json(omit_empty) pub sheet: str = "",
+}
+struct Behind { page: u64, state: u64, at: str }
 /// For how many drawings a part that is not there keeps what it had, in a program that is begun anew.
 const WAITS: u64 = 50
 @derive(std.Json)
@@ -120,6 +124,8 @@ pub struct App {
     made: u32 = 0,
     /// Which page is open, where its state lies, and the rest of its address.
     page: u64 = 0, state: u64 = 0, at: str = "{}", over: u64 = 0,
+    /// An import keeps receiving answers while another page is open.
+    behind: Option<Behind> = .None,
     /// As the browser shows it.
     address: str = "",
     typed: bool = false,
@@ -165,6 +171,10 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
             for one in mut a.d.files { if one.pours { one.out = false } }
             a.d.line = Wire { heard: a.d.line.heard, day: a.d.line.day }
         }
+        if a.d.importing is .Some(it) {
+            if !was.sheet.is_empty() { a.opens(site, it.to, was.sheet) }
+            else if b.address != was.address || b.fell >= 3 { a.opens(site, it.to, was.state) }
+        }
         if b.address == was.address && b.fell < 3 {
             a.v.open = was.open.clone()
             a.v.open_text = was.open_text.clone()
@@ -183,6 +193,8 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
 pub fn App.save(mut a: App, site: Site, light: bool = false) -> str {
     let save = site.pages[a.page].save
     let s = Saved { address: a.address.clone(), state: save(a.state), data: Data {}, slots: [], tree: Tree {}, made: a.made, open: a.v.open.clone(), open_text: a.v.open_text.clone() }
+    // The browser already has the sheet beside its light copy. Typing in another page need not copy thousands of rows.
+    if !light && a.behind is .Some(b) { let sheet = site.pages[b.page].save; s.sheet = sheet(b.state) }
     a.v.slots.for_each({ id, slot => s.slots.push(SlotOf { id: "$id", slot: slot.clone() }) })
     // It is taken after everything that happens, so nothing large is copied.
     let (known, kinds) = if light { (std.mem.take(mut a.d.known), std.mem.take(mut a.d.kinds)) } else { (Map<str, Known>.new(), Vec<scope.Kind>.new()) }
@@ -206,12 +218,24 @@ priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
     for i in 0..site.pages.len() { if site.pages[i].name == name { to = i; found = true } }
     // A kind without a page of its own has the one that is called `*`.
     if !found && !name.is_empty() { for i in 0..site.pages.len() { if site.pages[i].name == "*" { to = i } } }
-    a.at = at
+    let before = std.mem.replace(mut a.at, at)
     if a.state != 0 && to == a.page { return }
     let (open, close) = (site.pages[to].open, site.pages[a.page].close)
-    if a.state != 0 { close(a.state) }
+    if a.state != 0 {
+        if a.d.importing.is_some() && site.pages[a.page].name == "import" {
+            a.behind = .Some(Behind { page: a.page, state: a.state, at: before })
+            let save = site.pages[a.page].save
+            a.out.push(.Aside { sheet: save(a.state) })
+        } else { close(a.state) }
+    }
     a.page = to
-    a.state = open(state)
+    if a.behind is .Some(b) && b.page == to {
+        a.state = b.state
+        a.behind = .None
+        a.d.now_here.returned = true
+        a.out.push(.Aside { sheet: "" })
+        a.d.notices.retain({ one => one.sheet.is_empty() })
+    } else { a.state = open(state) }
 }
 
 /// Something has happened, and `body` is the answer that came, if that is it. Gives what the browser is to do.
@@ -240,6 +264,11 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "back" => { a.opens(site, w.text, "{}"); a.address = w.text.clone() },
         // An agent, a test or the tools of a browser say what they want without a button.
         "say" => a.steps(site, Act { steps: [.Say(w.text.clone())] }),
+        "read" => {
+            let bytes = std.bytes.Bytes.new()
+            bytes.push_bytes(body)
+            a.d.now_here.read = .Some(Read { key: w.text.clone(), status: w.status, bytes: bytes.into_vec() })
+        },
         "came" => a.d.came(w.text, w.status, body), "poured" => a.d.poured(w.text, w.status, body), "pictured" => a.d.pictured(w.text, w.status, body), "files" => a.meets(site, w, .Files),
         "do" => a.steps(site, Act { steps: [.Do(w.text.clone())] }),
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
@@ -271,6 +300,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         a.d.tell(not_sent().key, true)
     }
     a.hears_ends(site)
+    a.follows(site)
     let out = a.draws(site)
     // What comes from elsewhere between two letters makes no step of its own.
     if w.what == "type" { a.typed = true } else if w.what is "press" | "keys" | "go" | "back" | "say" | "do" { a.typed = false }
@@ -319,7 +349,9 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 let (state, at) = (a.state, a.at.clone())
                 // It knows the kinds then as it does while it asks.
                 std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+                std.mem.swap(mut a.d.now_here.other, mut a.v.tongue.other)
                 a.at = on(state, at, what, mut a.d).clone()
+                std.mem.swap(mut a.d.now_here.other, mut a.v.tongue.other)
                 std.mem.swap(mut a.d.kinds, mut a.v.kinds)
             },
             .Do(what) => {
@@ -343,6 +375,8 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
             .Open { what, text } => {
+                // A form that is shut or opened begins anew.
+                if a.v.open != what { a.d.making = Making {} }
                 a.v.open = what.clone()
                 a.opened = a.d.turn
                 a.v.open_text = text.clone()
@@ -356,8 +390,15 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Sends { slot, empty, along, call } => a.lends_out(slot, empty, along, call),
         }
     }
-    let more = std.mem.take(mut a.d.steps)
-    for one in more { match one { .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(), .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }) } }
+    a.follows(site)
+}
+priv fn App.follows(mut a: App, site: Site) {
+    for one in std.mem.take(mut a.d.steps) { match one {
+        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(),
+        .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
+        // Whoever has gone on to something else is not taken from there.
+        .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
+    } }
 }
 
 priv fn App.puts(mut a: App, slot: u64, value: str) {
@@ -497,6 +538,7 @@ priv fn App.lends(mut a: App) {
     std.mem.swap(mut a.d.known, mut a.v.answers)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     std.mem.swap(mut a.d.wrong, mut a.v.wrong)
+    std.mem.swap(mut a.d.making, mut a.v.making)
     std.mem.swap(mut a.d.files, mut a.v.files)
     a.v.hears_turn = a.d.turn
 }
@@ -509,9 +551,29 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     if a.d.member is .Some(me) {
         a.claim_drafts(me)
         if !a.checking.is_empty() { a.check_receipts(me) }
+        if !a.d.kept("import").is_empty() {
+            if (try std.json.decode<Counted>(a.d.kept("import"))).ok() is .Some(count) {
+                let (saved, total) = (count.saved, count.total)
+                let words = t"The tab closed during an import. Scope last confirmed $saved of $total rows saved. Check the list before trying again."
+                a.d.tell(words.key, true, "", words.holds)
+            }
+            a.d.keep("import", "")
+        }
     }
     let (asks, view, address) = (site.pages[a.page].asks, site.pages[a.page].view, site.pages[a.page].address)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+    if a.behind is .Some(b) && a.d.importing is .Some(it) && it.busy {
+        let more = site.pages[b.page].asks
+        more(b.state, b.at, mut a.d)
+        if a.d.now_here.receipt.is_some() || a.d.importing is .Some(end) && !end.busy {
+            let save = site.pages[b.page].save
+            a.out.push(.Aside { sheet: save(b.state) })
+        }
+        if a.d.importing is .Some(now) && !now.busy {
+            let words = now.progress()
+            a.d.tell(words.key, false, "", words.holds, "", now.to)
+        }
+    }
     asks(a.state, a.at, mut a.d)
     // Where an answer leads, as to a copy that is there now, somebody is taken at once and not at their next press.
     if !a.d.steps.is_empty() {
@@ -539,6 +601,10 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.path = path
     let around = site.around
     let notices = a.d.notices.clone()
+    if a.behind.is_some() && a.d.importing is .Some(it) && it.busy {
+        let words = it.progress()
+        notices.push(Notice { id: std.u64.MAX, text: words.key, holds: words.holds, sheet: it.to.clone() })
+    }
     if a.d.message() is .Some(words) { notices.push(Notice { id: 0, text: words.key.clone() }) }
     around(Around { page: site.pages[a.page].name.clone(), address: now.clone(), notices, is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
     // Where the page may not be seen there is no place for it.
@@ -586,6 +652,9 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         a.out.push(.Go { to: now.clone(), push: !a.typed && !replace && !alias })
         a.address = now
     }
+    a.d.now_here.read = .None
+    a.d.now_here.returned = false
+    a.d.now_here.receipt = .None
     a.d.sends(mut a.out)
     let due = a.d.due()
     if a.v.waiting_here { due = std.num.min(due, a.v.expires) }

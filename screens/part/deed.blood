@@ -32,7 +32,10 @@ pub struct On {
     pub picks: web.Act = web.Act {}, pub picked: bool = false,
     /// It lies in the trash. Then nothing else is done with it than what is done there.
     pub trashed: bool = false,
+    /// The kinds that whoever sits here may make something new of.
+    pub makes: Vec<str> = [],
 }
+pub fn may_make(kinds: Vec<scope.Kind>) -> Vec<str> { [k.name.clone() for k in kinds if asks_new(k, "", []) is .Some(_)] }
 /// What is pressed, or what it has to know first. `words` when it is called something else just now.
 pub struct How { pub act: web.Act = web.Act {}, pub body: Body = .None, pub out: str = "", pub words: Option<web.Words> = .None }
 
@@ -72,6 +75,10 @@ pub fn deeds() -> Vec<Deed> {
             // An application has a day of its own for that, and the server makes its task.
             if k.name == "application" { return .Some(How { body: .Days(web.does(Do.Review { id: on.r.id.clone(), day: web.TYPED })), words: .Some(t"Next review") }) }
             if !(k.name is "company" | "person" | "deal") { .None } else { .Some(How { body: .Plan { id: on.r.id.clone(), likely: likely_for(k, on.r) } }) }
+        } },
+        Deed { name: "deal", words: t"New deal", says: t"Begins a deal with them, and opens it.", sign: .Deals, undo: .Back, how: { k, on =>
+            if on.many() || !(k.name is "person" | "company") || !on.makes.contains("deal") { return .None }
+            .Some(How { body: .New(Newly { kind: "deal", of: k.name.clone(), on: on.r.id.clone(), called: text_in(on.r, k.label) }) })
         } },
         Deed { name: "assign", words: t"Assign", says: t"Gives it to a colleague.", sign: .Assign, key: "A", quick: true, undo: .Back, how: { k, on =>
             if on.many() || !k.may.contains("change") { return .None }
@@ -153,12 +160,14 @@ pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
 pub enum Do {
-    Trash { kind: str, ids: Vec<str> }, Restore { kind: str, ids: Vec<str> }, EraseTrashed { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str },
+    Trash { kind: str, ids: Vec<str> }, Restore { kind: str, ids: Vec<str> }, EraseTrashed { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str },
+    /// What somebody has answered of something new, in the form that is open by this name.
+    Give { form: str, new: Newly, field: str, value: std.json.Value, shown: std.json.Value },
     /// The day on which an application is looked at again, and what is said when one is closed.
     Review { id: str, day: str }, TurnDown { ids: Vec<str>, why: str }, Erase { ids: Vec<str> },
     /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
     Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
-    Access { said: Access },
+    Access { said: Access }, Shape { said: Shape },
 }
 
 /// Each is one change and can be taken back, all but erasing.
@@ -166,6 +175,7 @@ pub fn does(what: str, mut d: web.Data) {
     let said = std.json.decode<Do>(what) catch { std.json.Bad { .. } => return }
     match said {
         .Access(it) => does_access(it, mut d),
+        .Shape(it) => does_shape(it, mut d),
         .Trash { kind, ids } => {
             let writes = [web.trash(kind, id) for id in ids_of(ids)]
             let n = writes.len()
@@ -212,16 +222,18 @@ pub fn does(what: str, mut d: web.Data) {
             if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
             d.change([web.make("task", task, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], if web.day(day) is .Some(on) { t"$name, $on" } else { t"$name" })
         },
-        .Make { kind, name } => {
-            if name.trim().is_empty() { return }
-            let (id, puts) = (d.fresh(), web.named(kind, if d.kind(kind) is .Some(k) { k.label.clone() } else { "name" }, name))
-            if kind == "task" && d.member is .Some(me) { puts.push(web.put("owner", me)) }
-            d.change([web.make(kind, id, puts)], t"${name.trim()} is there now.")
-            d.go(beside_of(kind, "$id"))
-        },
+        .Give { form, new, field, value, shown } => is_given(form, new, field, value, shown, mut d),
     }
 }
 
+/// The field in which something new leads to what one stood on: the contact of a deal, the company of a person. A task and a note are about anything that whoever makes them may change. The customer that a contact is at, the server knows.
+pub fn leads_back(k: scope.Kind, of: scope.Kind) -> Option<str> {
+    if k.name is "task" | "note" { return if of.may.contains("change") { .Some("about") } else { .None } }
+    // What is begun from a colleague's own page is no less one's own.
+    if k.name == of.name || of.name == "member" { return .None }
+    for f in k.fields { if f.holds is .Link && f.sets && !f.common && f.links is .Some(to) && to == of.name { return .Some(f.name.clone()) } }
+    .None
+}
 /// The keys that are the same wherever somebody is. What a row hears besides is said in `deeds`.
 pub fn keys_everywhere() -> Vec<(str, web.Words)> {
     [("Ctrl K", t"Search"), ("/", t"Search the list"), ("Ctrl Z", t"Undo"), ("?", t"Keys"), ("Esc", t"Close what is open"), ("Ctrl Enter", t"Save a note")]
