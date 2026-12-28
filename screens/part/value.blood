@@ -214,6 +214,16 @@ pub fn list_of(kind: str) -> str { let all = address_of(kind, ""); "${all.replac
 pub const WAY_THERE: web.Look = web.look("way-there", [.Row(.None), .Centered, .Square(.Button), .Round(.Corner), .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
 /// What a record is called, over it, and `less` large where there is little room.
 pub fn title(mut v: web.View, kind: str, name: str, r: web.Record, less: bool = false) { if field_of(v, kind, name) is .Some(f) { v.el("div", TOLD_VALUE, [.Key("title $kind")]) { v => value(mut v, kind, f, r, place: .Title, short: less) } } }
+/// The envelope still opens the person's address in the local mail program
+/// unless this member may send and has a live Gmail connection for sending.
+fn sends_here(mut v: web.View) -> bool {
+    if !v.may_send() || !v.letters.contains("mail.write") { return false }
+    let ask = scope.Find { kind: "connection", fields: .Some(["purpose", "ended_at", "over_at"]), fits: .Some(scope.Where { field: .Some("over_at"), empty: .Some(true) }) }
+    if v.answer<scope.Find, Rows_>("find", ask) is .Here(all) {
+        return all.rows.any({ r => r.field("purpose") == "\"send\"" && r.field("ended_at") == "null" && r.field("over_at") == "null" })
+    }
+    false
+}
 /// A field of a record on a line of its own, called what the server calls it, with the way to where it leads. From a phone number that is the note of a call at `writes`, and then the call.
 pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "") {
     let .Some(f) = field_of(v, kind, name) else { return }
@@ -225,6 +235,10 @@ pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = f
         }
         if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
         let text = (try std.json.decode<str>(r.field(name))).ok() ?? ""
+        if f.holds is .Email && kind == "person" && !text.is_empty() && v.kind(kind) is .Some(k) && k.may.contains("change") && sends_here(mut v) {
+            v.el("a", WAY_THERE, [.To(mail_at(address_of(kind, r.id))), .Label(t"Write to $text")]) { v => sign(mut v, .Mail) }
+            return
+        }
         let (sign_, to, words) = match f.holds { .Phone => (Sign.Call, "tel:$text", t"Call"), .Email => (Sign.Mail, "mailto:$text", t"Write to"), .Web => (Sign.Web, "https://$text", t"Open"), _ => (Sign.None, "", t"") }
         if f.holds is .Phone && !text.is_empty() && !writes.is_empty() { v.el("button", WAY_THERE, [.Attr("type", "button"), .Press(rings(writes, text)), .Label(t"Call $text"), .Attr("title", v.tongue.says(t"Call $text"))]) { v => sign(mut v, .Call) } }
         else if !text.is_empty() && !to.is_empty() { v.el("a", WAY_THERE, [.To(to), .Label(t"$words $text"), .Attr("target", if f.holds is .Web { "_blank" } else { "_self" }), .Attr("rel", "noreferrer")]) { v => sign(mut v, sign_) } }
