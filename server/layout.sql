@@ -275,6 +275,7 @@ CREATE TABLE "connection_all" (
   "sort_run" TEXT,   -- Which requests to sort still stand
   "tried_at" TEXT,   -- Tried
   "failures" ANY CHECK (typeof("failures") <> 'text'),   -- Failures in a row
+  "waited" ANY CHECK (typeof("waited") <> 'text'),   -- Changes put off in a row
   "stopped" TEXT   -- Why sorting stopped
 ) STRICT;
 CREATE VIEW "connection" AS SELECT * FROM "connection_all" WHERE NOT trashed;

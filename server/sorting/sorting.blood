@@ -117,6 +117,7 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
     b.field("sort_run", "Which requests to sort still stand", .Text, program: true)
     b.field("tried_at", "Tried", .Time, program: true)
     b.field("failures", "Failures in a row", .Number, program: true)
+    b.field("waited", "Changes put off in a row", .Number, program: true)
     b.field("stopped", "Why sorting stopped", .Choice, choices: std.text.join(STOPPED, ", "), program: true)
     // How far in the mailbox it has come is moved on together with what was found up to there, so nothing is passed
     // over. It is another at each look, which is no news to anybody, so no history hears of it.
@@ -176,7 +177,8 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
 @derive(std.Json, scope.Row)
 priv struct Box {
     id: scope.Id, nr: i64, member: scope.Id, account: str, sorts: bool, changes: bool, place: str, until: str, failures: u64,
-    recent: bool, run: str, ending: bool,
+    /// How many times in a row Gmail had no time for a change. Looking for new mail goes well or badly by itself.
+    waited: u64, recent: bool, run: str, ending: bool,
 }
 
 /// Those of which this is true, `c` being the connection.
@@ -187,7 +189,7 @@ priv fn boxes(which: sql.Query) -> sql.Query needs { scope.Records } {
         SELECT c.id, c.id AS nr, c.member, c.account, coalesce(c.sorts, false) AS sorts, coalesce(c.changes, false) AS changes,
           coalesce(c.sort_run, '') AS run, c.stopped IS 'disconnect' AS ending,
           coalesce(p.place, '') AS place, iif(p.watched_until > $soon_over, p.watched_until, '') AS until,
-          coalesce(c.failures, 0) AS failures,
+          coalesce(c.failures, 0) AS failures, coalesce(c.waited, 0) AS waited,
           max(coalesce(p.checked_at, ''), coalesce(c.tried_at, '')) > $just_now AS recent
         FROM connection c LEFT JOIN sorting_place p ON p.id = c.id WHERE c.purpose = 'sort' AND c.over_at IS NULL
           AND $which
@@ -309,7 +311,8 @@ priv fn turn_on(ask: TurnOn) -> scope.Nothing needs { scope.Records } fails { sc
     if box.sorts { return scope.Nothing {} }
     scope.Records.acting("sorting-on")?
     said_of(box.id, [
-        scope.to("sorts", true), scope.to("failures", 0u64), scope.to("stopped", ""), scope.to("tried_at", ""),
+        scope.to("sorts", true), scope.to("failures", 0u64), scope.to("waited", 0u64), scope.to("stopped", ""),
+        scope.to("tried_at", ""),
     ])?
     // It begins with what comes from now on.
     scope.Records.keep("sorting_place", ["id"], [[sql.int(box.nr)]])?
@@ -363,6 +366,17 @@ pub fn look_later(connection: scope.Id, wait: str = "") needs { scope.Records } 
 /// Leaves what is written down to be done in Gmail.
 priv fn apply_later(connection: scope.Id, wait: str = "") needs { scope.Records } fails { scope.Refusal } {
     leaves("sort.apply", Apply { connection }, wait)?
+}
+
+/// Goes on with what is written down. What Gmail had no time for keeps its own hours, however much comes in meanwhile.
+priv fn go_on(box: Box) needs { scope.Records } fails { scope.Refusal } {
+    if !waits_there(box.member)? { return }
+    let there: Option<Name> = if box.waited == 0 { .None } else { scope.known_one(sql"""
+        SELECT does AS name FROM job
+        WHERE does = 'sort.apply' AND input = ${std.json.encode(Apply { connection: box.id })}
+          AND ${sql.frag(scope.JOB_STATE)} IN ('waiting', 'under way') LIMIT 1
+        """)? }
+    if there.is_none() { apply_later(box.id)? }
 }
 
 priv fn leaves<I: std.Json>(does: str, input: I, wait: str = "") needs { scope.Records } fails { scope.Refusal } {
@@ -520,7 +534,7 @@ priv fn write_down(one: Reading, found: Found, mails: Vec<Evidence>) -> scope.No
     let done = done_with(box.member, [mail.mail.id.clone() for mail in mails])?
     let new = mails.filter { mail => mail.mail.inbox && !done.any({ each => each.message == mail.mail.id }) }
     let changes = meant(box, one.picks, new)?
-    if !changes.is_empty() { let _ = scope.Records.put(changes)?; apply_later(box.id)? }
+    if !changes.is_empty() { let _ = scope.Records.put(changes)?; go_on(box)? }
     if incoming { come_so_far(box, found, one.collecting.is_some())? } else {
         left_alone(box, one.picks.filter({ pick => !new.any({ mail => mail.mail.id == pick.message }) }), mails, "unread")?
     }
