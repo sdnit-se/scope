@@ -1399,13 +1399,15 @@ const rollout = async () => {
     for (const width of [390, 950, 1440]) {
       const mine = await colleague(browser, { width }), tab = seen(await mine.newPage())
       const release = Promise.withResolvers<void>()
-      await tab.route('**/*.screens.wasm', async (route) => { await release.promise; await route.continue().catch(() => {}) })
+      let requests = 0
+      await tab.route('**/*.screens.wasm', async (route) => { requests++; await release.promise; await route.continue().catch(() => {}) })
       await tab.goto(at + '/customers', { waitUntil: 'commit' })
       try {
         await tab.waitForSelector('#waiting nav:visible', { timeout: 4_000 })
         is(`the menu, head and quiet rows precede the program at ${width}`, await tab.locator('#waiting header:visible').count() > 0 && await tab.locator('#waiting .many:visible').count() === 1 && !await tab.$('#page > *'))
       } finally { release.resolve() }
       await tab.waitForSelector('[role=row][tabindex]')
+      is('the host uses the copy already on its way', requests === 1)
       is('the frame leaves when the page is ready', !await tab.$('#waiting'))
       await close(mine)
     }
