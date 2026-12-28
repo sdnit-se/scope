@@ -404,7 +404,7 @@ test "a condition without a field has a chip that removes just that condition" {
     let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
     assert p.shows("More conditions") && p.shows("Sales stage: Won")
     p.press("Take away")
-    assert !p.address().contains("any") && p.address().contains("stage") && !p.shows("More conditions")
+    assert !p.address().contains("any") && p.address().contains("stage") && !p.shows("More conditions") && p.shows("Name: B")
 }
 
 test "whose assignment ends within two months stands alone at the customer, with the day" {
@@ -630,6 +630,43 @@ test "of two rules both have to fit, or one of them is enough, and that is a pre
     p.press("Take away")
     p.settles()
     assert p.sent.any({ one => one.contains("{\"all\":[{\"field\":\"company\",\"empty\":true},{\"field\":\"name\",\"has\":\"Net\"}]}") }) && !p.shows(" or ")
+}
+
+test "a rule of one's own that is joined to another asks all of that kind, and stays joined while it is changed" {
+    let two = "[{\"field\":\"stage\",\"is\":[\"meeting\"]},{\"field\":\"company\",\"empty\":true}]"
+    let p = a_list("/deal?only=${web.encoded(two)}")
+    p.press("and")
+    p.settles()
+    // The list of open ones is made by the stage too, and would leave out those that are won.
+    assert p.sent.any({ one => one.contains("\"where\":{\"any\":$two}") })
+    let joined = p.address()
+    // The only choice is taken off before another is picked, and it is still one of two.
+    p.press("Sales stage: Meeting")
+    p.press("Meeting")
+    p.settles()
+    assert in_order(p, ["Sales stage", "or", "Company: nothing"])
+    p.press("Meeting")
+    p.settles()
+    assert p.address() == joined && in_order(p, ["Sales stage: Meeting", "or", "Company: nothing"])
+}
+
+test "one's own come beside what is joined, and whatever stands in a rule it can be joined and parted" {
+    let two = "[{\"any\":[{\"field\":\"owner\",\"is\":\"me\"},{\"field\":\"city\",\"has\":\"Lule\"}]}]"
+    // What a press on a face or on Mine changes and takes away is never the one in the frame.
+    let all = Tab { key: "all", words: t"All" }
+    let beside = "${two[..two.len() - 1]},{\"field\":\"owner\",\"is\":\"$A\"}]"
+    assert rules_in(ListAt { only: two.clone() }, all).alone("owner").is_none() && rules_in(ListAt { only: beside }, all).alone("owner") == .Some(2)
+    let p = a_list("/customers?view=all&only=${web.encoded(two)}")
+    p.press("Filter by")
+    p.press("Account owner")
+    p.press("Åsa Ek")
+    p.settles()
+    assert in_order(p, ["Account owner: me", "or", "City: Lule", "and", "Account owner: Åsa Ek"])
+    let words = a_list("/deal?view=all&only=${web.encoded("[{\"words\":\"net\"},{\"none\":[{\"field\":\"name\",\"has\":\"test\"}]}]")}")
+    words.press("and")
+    assert in_order(words, ["With the words: net", "or", "Name: not test"])
+    words.press("or")
+    assert in_order(words, ["With the words: net", "and", "Name: not test"])
 }
 
 test "a heading never gives a sum of only the rows that fit in the first request" {
