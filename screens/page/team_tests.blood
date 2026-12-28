@@ -950,13 +950,16 @@ test "an unrelated upload does not hide a ready enclosure or drop the press on S
     assert !p.shows("Uploading Plan.txt")
     p.hits_in("Write a reply", "Mod+Enter")
     assert p.shows("Sending…")
-    let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let previews = p.sent.filter({ q => q.contains("reply.write") && q.contains("$file") && q.contains("\"preview\":true") })
+    std.test.assert_msg(previews.len() == 1, p.reads())
+    let preview = std.json.decode<scope.Call>(previews[0])?
     let .Some(id) = preview.id else { assert false; return }
     p.happens(web.Happened { what: "said", text: "file" })
     assert p.shows("Sending…")
     let answer = QUICK_REPLY.replace("\"files\":[]", "\"files\":[\"Plan.txt\"]")
     p.happens(web.Happened { what: "came", text: "preview:$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$answer],\"seen\":\"reviewed\"}")
-    assert p.sent.filter({ q => q.contains("\"expect\":") && q.contains("reply.write") && q.contains("$file") }).len() == 1
+    let writes = p.sent.filter({ q => q.contains("\"expect\":") && q.contains("reply.write") && q.contains("$file") })
+    std.test.assert_msg(writes.len() == 1, std.text.join([p.reads(), std.json.encode(previews)], "\n"))
 }
 
 test "a file picked before any text remains visible when somebody closes the thread" {
