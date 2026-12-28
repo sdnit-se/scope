@@ -1,0 +1,110 @@
+namespace scope.prepared
+
+/// No SQL for evidence. In particular, being allowed to see a company does not give the right to read a note about it.
+priv fn sees(sights: Vec<scope.Sight>, kind: str, field: str) -> bool {
+    sights.any { one => one.kind == kind && one.may.contains("see") && one.sees.contains(field) }
+}
+
+priv fn equal<T: std.Json>(field: str, value: T) -> scope.Where {
+    scope.Where { field: .Some(field.clone()), equals: .Some(scope.to("", value).1) }
+}
+
+@derive(std.Json)
+priv struct Item {
+    id: scope.Id, title: Option<str> = .None, subject: Option<str> = .None, body: Option<str> = .None,
+    sort: Option<str> = .None, changed_at: Option<str> = .None, due: Option<str> = .None, state: Option<str> = .None, at: Option<str> = .None, direction: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct Source {
+    id: scope.Id, kind: str, heading: str, text: str, at: str, state: str, due: str,
+    @std.Json(omit_empty) sort: Option<str> = .None,
+    @std.Json(omit_empty) age_days: Option<i64> = .None,
+}
+
+@derive(std.Json)
+priv struct Evidence {
+    kind: str, sources: Vec<Source> = [], links: Vec<scope.Id> = [],
+}
+
+priv fn clipped(text: str, limit: u64) -> str {
+    if text.len() <= limit { text.clone() } else { text[..text.floor_char_boundary(limit)].clone() }
+}
+
+/// Ties go to the last record made. A closed time is never used to order what the caller sees.
+priv fn newest(sights: Vec<scope.Sight>, kind: str, time: str) -> Vec<str> {
+    let order: Vec<str> = []
+    if sees(sights, kind, time) { order.push("-$time") }
+    order.push("-made_at")
+    order
+}
+
+/// A newly finished task must never displace a promise still open. With the state closed to the reader,
+/// even the order must not say what was ticked off.
+priv fn recent(kind: str, fields: Vec<str>, fits: scope.Where, order: Vec<str>) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
+    let ask = scope.Find { kind: kind.clone(), fields: .Some(fields.clone()), fits: .Some(fits.clone()), order: .Some(order.clone()), limit: .Some(8) }
+    if kind != "task" || !fields.contains("state") { return scope.Records.find(ask)?.each<Item>()? }
+    let due: Vec<str> = []
+    if fields.contains("due") { due.push("due") }
+    due.append_cloned(order)
+    let done = equal("state", "done")
+    let open = scope.Where { all: .Some([fits.clone(), scope.Where { none: .Some([done.clone()]) }]) }
+    let tasks = scope.Records.find(scope.Find { fits: .Some(open), order: .Some(due), ..ask.clone() })?.each<Item>()?
+    if tasks.len() < 8 {
+        let finished = scope.Where { all: .Some([fits.clone(), done]) }
+        let rest = scope.Records.find(scope.Find { fits: .Some(finished), limit: .Some(8 - tasks.len()), ..ask })?
+        tasks.append_move(rest.each<Item>()?)
+    }
+    tasks
+}
+
+priv fn gather(mut evidence: Evidence, sights: Vec<scope.Sight>, kind: str, link: str, fits: scope.Where)
+    needs { scope.Records } fails { scope.Refusal }
+{
+    if !sees(sights, kind, link) { return }
+    let which = if kind == "note" {
+        if !sees(sights, "note", "said") { return }
+        scope.Where { all: .Some([fits.clone(), equal("said", true)]) }
+    } else { fits.clone() }
+    let names: Vec<str> = match kind {
+        "note" => ["title", "body", "at", "sort"],
+        "message" => ["subject", "body", "at", "direction"],
+        _ => ["title", "body", "due", "state", "changed_at"],
+    }
+    let fields: Vec<str> = [name.clone() for name in names if sees(sights, kind, name)]
+    let time = if kind == "task" { "changed_at" } else { "at" }
+    let order = newest(sights, kind, time)
+    for row in recent(kind, fields, which, order)? {
+        let heading = row.title ?? row.subject ?? ""
+        let text = row.body ?? ""
+        if text.trim().is_empty() && heading.trim().is_empty() { continue }
+        let sort: Option<str> = if kind == "note" && sees(sights, kind, "sort") { .Some((row.sort ?? "note").clone()) } else { Option<str>.None }
+        evidence.sources.push(Source { id: row.id, kind: kind.clone(), sort,
+            heading: clipped(heading.trim(), 200), text: clipped(text.trim(), 1_000),
+            at: (row.at ?? row.changed_at ?? "").clone(), due: (row.due ?? "").clone(), state: (row.state ?? row.direction ?? "").clone() })
+    }
+}
+
+priv fn evidence_for(target: Target) -> Evidence needs { scope.Records } fails { scope.Refusal } {
+    if !(target.kind is "company" | "person" | "deal") { fail scope.Refusal.on("kind", "Choose company, person or deal.") }
+    let sights = scope.Records.sights(scope.Records.by())?
+    let evidence = Evidence { kind: target.kind.clone() }
+    if !sights.any({ one => one.kind == target.kind && one.may.contains("see") }) || !scope.sees(target.kind, target.record)? { return evidence }
+    let about = equal("about", target.record)
+    for kind in ["note", "task"] { gather(mut evidence, sights, kind, "about", about)? }
+    if sees(sights, "thread", "about") {
+        let found = scope.Records.find(scope.Find { kind: "thread", fields: .Some([]), fits: .Some(about),
+            order: .Some(newest(sights, "thread", "latest")), limit: .Some(8) })?
+        evidence.links = [one.id for one in found.each<scope.One>()?]
+        if !evidence.links.is_empty() { gather(mut evidence, sights, "message", "thread", equal("thread", evidence.links))? }
+    }
+    evidence
+}
+
+priv struct Plan { target: Target, revision: str, evidence: Evidence, choice: Setup }
+
+priv fn plan(target: Target, choice: Setup) -> Plan needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let evidence = evidence_for(target)?
+    let revision = std.enc.hex_str(scope.Vault.sign("prepared 3 ${choice.model} ${std.json.encode(target)} ${std.json.encode(evidence)}"))
+    Plan { target: target.clone(), revision, evidence, choice: choice.clone() }
+}
