@@ -651,3 +651,39 @@ test "a letter that Gmail refuses after queuing can be edited without replacing 
         assert p.sent.filter({ q => q.contains("\"expect\":") }).len() == 1
     }
 }
+
+test "Reply keeps the thread, addresses its sender and parks the unfinished letter" {
+    let p = starts_mail()
+    p.types("Subject", "Other business")
+    p.types("Write mail", "Not for the reply")
+    p.press("Note")
+    p.settles()
+    p.becomes("note", "[{\"id\":\"$N1\",\"title\":\"Email: Visit\",\"body\":\"Tuesday?\",\"sort\":\"email\",\"direction\":\"received\",\"sender\":\"kim@example.test\"}]")
+    p.press("Reply")
+    p.settles()
+    assert p.holds("To") == "kim@example.test" && p.holds("Subject") == "Re: Visit" && p.holds("Write mail").is_empty()
+    p.types("Write mail", "Yes")
+    p.waits(450)
+    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let draft = std.json.decode<scope.mail.Draft>(call.steps[0].input)?
+    assert call.steps[0].name == "mail.review" && draft.answers == .Some(scope.Id.parse(N1)?) && draft.to == ["kim@example.test"]
+    p.press("Continue to nora@example.test")
+    assert p.holds("Write mail") == "Not for the reply" && p.holds("Subject") == "Other business"
+    p.press("Reply")
+    assert p.holds("Write mail") == "Yes" && p.holds("To") == "kim@example.test"
+    p.press("New mail")
+    p.waits(450)
+    let changed = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let free = std.json.decode<scope.mail.Draft>(changed.steps[0].input)?
+    assert free.answers.is_none() && free.text == "Yes"
+}
+
+test "an outgoing letter cannot put the seller in To and an uncertain one cannot be answered" {
+    let p = starts_mail()
+    let sent = "[{\"id\":\"$N1\",\"title\":\"Email: SV: Visit\",\"body\":\"From: spy@example.test\",\"sort\":\"email\",\"direction\":\"sent\",\"sender\":\"sara@example.test\",\"went\":\"sent\"}]"
+    p.becomes("note", sent.replace("\"went\":\"sent\"", "\"went\":\"unsure\""))
+    assert !p.shows("Reply")
+    p.becomes("note", sent)
+    p.press("Reply")
+    assert p.holds("To").is_empty() && p.holds("Subject") == "SV: Visit"
+}
