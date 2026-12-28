@@ -18,6 +18,8 @@ pub struct Trial {
     /// Every call that was sent, the last one last.
     pub sent: Vec<str> = [],
     pub kept: Map<str, str> = Map.new(),
+    pub warns: bool = false,
+    aside: str = "",
     says_no: str = "", says_code: str = "",
     pub now: f64 = 1_798_372_800_000.0,
     /// How often the keyboard has been given back, or an event told again, since it fell.
@@ -69,6 +71,8 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
             .Download { body, .. } => t.downloaded = body.clone(),
             .Pour { id, .. } => t.pours.push(id.clone()),
             .Keep { name, value, .. } => t.kept.insert(name.clone(), value.clone()),
+            .OnClose { name, warn, value } => { t.warns = warn; t.kept.insert(name.clone(), value.clone()) },
+            .Aside { sheet } => t.aside = sheet.clone(),
             .Go { push, .. } => { if push { t.pushed += 1 } },
             .Focus { node, back } => { if back { t.back += 1 }; for one in t.app.drawn.nodes { if one.dom == node { t.focus = one.name.clone() } } },
             .Again { .. } => t.back += 1,
@@ -212,6 +216,7 @@ pub fn Trial.falls(mut t: Trial, fell: u64 = 1, at: str = "") fails { std.json.B
     let returns: u64 = 0
     for i in 0..t.app.drawn.nodes.len() { if !at.is_empty() && t.called(i.to_u32()) == at { returns = t.app.drawn.nodes[i].id; break } }
     let (address, was) = (t.app.address.clone(), std.json.decode<Saved>(t.app.save(t.site, true))?)
+    was.sheet = t.aside.clone()
     t.app = App {}
     t.app.v.strict = true
     t.fetches = []
