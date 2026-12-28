@@ -310,7 +310,7 @@ pub fn said(by: web.Tongue, f: scope.Field, now: str) -> str {
         .Date => if web.day(text) is .Some(day) { by.day(day) } else { text },
         .Time => if web.moment(text) is .Some(moment) { by.says(t"$moment") } else { text },
         .Flag => by.word(if now == "true" { "Yes" } else { "No" }),
-        .Link | .Any => if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { web.or_empty(to.name) } else { text },
+        .Link | .Any => if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { called_link(to) } else { text },
         .Links => if (try std.json.decode<Several>(now)).ok() is .Some(all) && all.count > 0 { "${std.text.join([web.or_empty(one.name) for one in all.first], ", ")}${if all.count > all.first.len() { " +${all.count - all.first.len()}" } else { "" }}" } else { "" },
         .Secret => if now == "true" || now.starts_with("\"") && !text.is_empty() { by.word("Filled in") } else { "" },
         _ => text,
@@ -325,7 +325,7 @@ fn word_for(by: web.Tongue, f: scope.Field, value: str) -> str {
 }
 pub fn choice_called(c: scope.Choice) -> str { if c.words is .Some(it) { it.clone() } else { c.value.clone() } }
 /// How the server says that a field is shown, such as `{"as": "percent"}`.
-fn shown_as(f: scope.Field, how: str) -> bool { f.shown is .Some(it) && std.json.encode(it).contains("\"as\":\"$how\"") }
+pub fn shown_as(f: scope.Field, how: str) -> bool { f.shown is .Some(it) && std.json.encode(it).contains("\"as\":\"$how\"") }
 /// How many digits somebody wants behind the point. Without it a number is written as it is, and a sum in whole kronor.
 pub fn decimals(f: scope.Field) -> Option<u64> { if f.shown is .Some(it) && it.get_view("decimals") is .Some(n) && n.as_f64() is .Some(many) && many >= 0.0 && many <= 6.0 { .Some(many.to_u64()) } else { .None } }
 /// A share is kept as one, 0.35, and is read and written as 35 %, as in today's screens. What a computer adds far behind the point is no part of it.
@@ -382,16 +382,16 @@ fn stages(f: scope.Field) -> u64 {
 }
 fn linked(mut v: web.View, kind: str, to: web.Link, short: bool, any: bool = false) {
     match kind {
-        "member" => colleague(mut v, to, named: !short), "person" => contact(mut v, web.or_empty(to.name)),
+        "member" => colleague(mut v, to, named: !short), "person" => contact(mut v, web.or_empty(to.name), picture: to.mark()),
         "company" => v.el("span", PERSON, []) { v =>
-            logo(mut v, web.or_empty(to.name), .None)
+            logo(mut v, web.or_empty(to.name), to.mark())
             named(mut v, web.or_empty(to.name))
         },
         _ if any => v.el("span", PERSON, []) { v =>
             v.el("span", LEVEL, []) { v => sign(mut v, sign_of(kind)) }
-            named(mut v, web.or_empty(to.name))
+            named(mut v, called_link(to))
         },
-        _ => v.text(web.or_empty(to.name)),
+        _ => v.text(called_link(to)),
     }
 }
 

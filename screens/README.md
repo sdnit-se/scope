@@ -135,6 +135,8 @@ assert p.shows("Stenvik Energi")
 
 `p.with_server()?` holds what a page asks for against the fields that the server names.
 
+`hand/` presses at random: it opens a page with an invented company behind it, does what people do in any order and lets the answers come late, lost or refused. After each step nothing typed may be gone without a word, no two things have one key, and in the end the same address opened anew shows the same. It says what broke as a number and the few steps that it takes, which make the test. `hand/take.ts` writes down anew what the server says when kinds or answers have changed.
+
 ## The host
 
 `host/host.ts` does what a browser gives to nobody but a script: it touches the page as it is told, says what a hand, the server and the clock do, and holds the line to `/live`. It never touches a field that somebody is writing in, unless the page has made it something else. `host/hands.ts` is dragging, widening and holding still. `scope.say({ Filter: { words: "sten" } })` and `scope.state()` in the browser are for an agent.
@@ -167,6 +169,7 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 | | |
 |---|---|
 | `screens/try` | what the compiler says and all tests, in some 15 seconds. `screens/try web` is the framework alone, `screens/try page/customers_tests.blood -k note` one test |
+| `screens/hand/press` | twenty seconds of a hand that presses at random, from another number each time. `300` for so many seconds, `again 4711` for one that broke |
 | `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in two seconds, with the state as it was |
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
 | `./start company -- screens/books.ts` | a year of invented bookkeeping, notes and mail, so that customers stand under every heading |

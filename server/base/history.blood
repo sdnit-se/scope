@@ -74,7 +74,8 @@ priv fn values_now(kind: Kind, which: sql.Query) -> Vec<(i64, Map<str, std.json.
 
 /// History, without the fields that `by` may not see, the lines that then say nothing, and the records that are closed to them. A line says what stood there before, so what
 /// came instead is found by going back from what stands there now: the lines of each record are read from the last one.
-priv fn lines(by: Actor, which: Stretch, limit: u64 = 1_000, newest: bool = false) -> Vec<Told> needs { Db } fails { Refusal } {
+/// Beside them it gives the last line that it has looked at when there can be more, also where all of them are closed to `by`.
+priv fn lines(by: Actor, which: Stretch, limit: u64 = 1_000, newest: bool = false) -> (Vec<Told>, Option<u64>) needs { Db } fails { Refusal } {
     // A rule and a reason of Scope's own are acts beside that of the call.
     let found: Vec<ALine> = rows(sql"""
         SELECT c.id AS n, a.at, r.kind, c.record, c.record AS id, iif(a.stays = 'joined', NULL, coalesce(f.uid, a.uid)) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule, c.was
@@ -106,34 +107,40 @@ priv fn lines(by: Actor, which: Stretch, limit: u64 = 1_000, newest: bool = fals
             told.insert(record.to_u64(), (.None, said_at_all(now.finish())))
         }
     }
-    let out = erasures(by, which, limit, newest)?
+    let (out, erased_to) = erasures(by, which, limit, newest)?
+    let found_to: Option<u64> = if found.len() == limit { .Some(found[limit - 1].n) } else { .None }
+    // Either can have stopped on its way. What lies beyond the nearer end comes with the next part, or all between the two would be passed over.
+    let end: Option<u64> = if found_to is .Some(a) && erased_to is .Some(b) { .Some(if newest { std.num.max(a, b) } else { std.num.min(a, b) }) } else if found_to.is_some() { found_to } else { erased_to }
     for one in found {
         let (was, now) = told.lookup(one.n) ?? continue
         out.push(Told { n: one.n, at: one.at.clone(), kind: one.kind.clone(), id: one.id, call: if one.call is .Some(id) { .Some(uuid(id)?) } else { .None }, who: one.who.clone(), via: one.via.clone(), rule: one.rule.clone(), was, now })
     }
+    if end is .Some(last) { out.retain({ one => if newest { one.n >= last } else { one.n <= last } }) }
     out.sort_by_key({ one => if newest { 0 - one.n.to_i64() } else { one.n.to_i64() } })
-    if out.len() > limit { out.slice(0, limit) } else { out }
+    if out.len() > limit { out = out.slice(0, limit); end = .Some(out[limit - 1].n) }
+    (out, end)
 }
 
 @derive(std.Json, Row)
 priv struct AnErasure { n: u64, at: str, kind: str, uid: str, call: Option<str>, who: Option<str>, via: Option<str>, rule: Option<str> }
 
 /// What was erased: only that there was something, of a kind that `by` sees. Where rows are somebody's own nobody can tell any more whose it was, so nothing is said.
-priv fn erasures(by: Actor, s: Stretch, limit: u64, newest: bool) -> Vec<Told> needs { Db } fails { Refusal } {
+priv fn erasures(by: Actor, s: Stretch, limit: u64, newest: bool) -> (Vec<Told>, Option<u64>) needs { Db } fails { Refusal } {
     let tests: Vec<sql.Query> = [sql"e.id > ${s.after}"]
     if s.before is .Some(n) { tests.push(sql"e.id < $n") }
     if s.acts is .Some(some) { tests.push(sql"e.id / $ROOM IN ${numbers(some)}") }
     if s.on.is_some() { tests.push(if s.gone is .Some(id) { sql"e.uid = ${"$id"}" } else { sql"false" }) }
     let out: Vec<Told> = []
-    for one in rows<AnErasure>(sql"""
+    let all = rows<AnErasure>(sql"""
         SELECT e.id AS n, a.at, e.kind, e.uid, coalesce(f.uid, a.uid) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule
         FROM erased e JOIN act a ON a.id = e.id / $ROOM LEFT JOIN act f ON f.id = a.call WHERE ${sql.and_all(tests)} ORDER BY e.id ${sql.frag(if newest { "DESC" } else { "ASC" })} LIMIT $limit
-        """)? {
+        """)?
+    for one in all {
         let seen = shapes(by, one.kind)?
         if seen.is_empty() || seen[0].guarded != "true" { continue }
         out.push(Told { n: one.n, at: one.at.clone(), kind: one.kind.clone(), id: uuid(one.uid)?, call: if one.call is .Some(id) { .Some(uuid(id)?) } else { .None }, who: one.who.clone(), via: one.via.clone(), rule: one.rule.clone(), was: .None, now: .Some(is_erased()) })
     }
-    out
+    (out, if all.len() == limit { .Some(all[limit - 1].n) } else { .None })
 }
 
 /// What stands in the place of everything that a record was.
@@ -174,13 +181,14 @@ priv fn seen_of(kind: Kind, values: Option<std.json.Value>) -> Option<std.json.V
 
 /// What has changed since `after`, or on one record from the beginning. With `around`, what was linked to it and taken off too, and the files
 /// on it. With `before`, the thousand lines before that one, the newest first. With `mine`, what your own latest twenty calls changed, the newest first: each line has the
-/// `call` that `undo` takes.
+/// `call` that `undo` takes. A part has a thousand lines at most, or `limit`, and what is closed to you is left out of it: `upto` says where the next one begins.
 @derive(Copy, std.Json, Ts)
 @std.Json(deny_unknown_fields)
-pub struct Since { @std.Json(omit_empty) pub after: Option<u64> = .None, @std.Json(omit_empty) pub before: Option<u64> = .None, @std.Json(omit_empty) pub record: Option<Id> = .None, pub around: bool = false, pub mine: bool = false }
+pub struct Since { @std.Json(omit_empty) pub after: Option<u64> = .None, @std.Json(omit_empty) pub before: Option<u64> = .None, @std.Json(omit_empty) pub record: Option<Id> = .None, pub around: bool = false, pub mine: bool = false, @std.Json(omit_empty) pub limit: Option<u64> = .None }
 
-priv fn recalled(by: Actor, ask: Since) -> Vec<Told> needs { Db } fails { Refusal } {
+priv fn recalled(by: Actor, ask: Since) -> (Vec<Told>, Option<u64>) needs { Db } fails { Refusal } {
     let on: Option<Vec<sql.Query>> = .None
+    let limit = std.num.max(std.num.min(ask.limit ?? 1_000, 1_000), 1)
     if ask.record is .Some(id) {
         let others: Vec<sql.Query> = [sql"SELECT $id"]
         if ask.around {
@@ -203,9 +211,9 @@ priv fn recalled(by: Actor, ask: Since) -> Vec<Told> needs { Db } fails { Refusa
         // With what followed from each call, by a rule or because the operation wrote as Scope: a reply, a profile and a deal that makes a customer are all of that.
         let latest = sql"SELECT a.id FROM act a WHERE a.id > (SELECT coalesce(max(id), 0) - 50000 FROM act) AND $whose AND a.call IS NULL ORDER BY a.id DESC LIMIT 20"
         let acts: Vec<i64> = decoded(Db.ask(sql"SELECT json_group_array(id) FROM (SELECT c.id FROM ($latest) c UNION ALL SELECT f.id FROM ($latest) c JOIN act f ON f.call = c.id)")?)?
-        return lines(by, Stretch { acts: .Some(acts), on, gone: ask.record }, 1_000, true)?
+        return lines(by, Stretch { acts: .Some(acts), on, gone: ask.record }, limit, true)?
     }
-    lines(by, Stretch { after: ask.after ?? 0, before: ask.before, on, gone: ask.record }, 1_000, ask.before.is_some())?
+    lines(by, Stretch { after: ask.after ?? 0, before: ask.before, on, gone: ask.record }, limit, ask.before.is_some())?
 }
 
 @derive(std.Json, Row)

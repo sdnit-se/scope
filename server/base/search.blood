@@ -257,8 +257,25 @@ priv fn searched(by: Actor, ask: Search) -> Hits needs { Db } fails { Refusal } 
         }
         if answer.hits.is_empty() && !telling.is_empty() { let _ = answer.takes(in_long(who, telling, false)?, { one => order_of(one, asked) }) }
     }
-    answer.shown()?
+    let shown = answer.shown()?
+    if ask.faces == .Some(true) { begun_of(by, mut shown)? }
+    shown
 }
+
+/// How the text of each of these begins whose name says nothing, with one question for all of a kind.
+priv fn begun_of(by: Actor, mut shown: Hits) needs { Db } fails { Refusal } {
+    for name in once_each([one.kind.clone() for one in shown.hits]) {
+        let kind = shape(by, name)?
+        if kind.begun.is_empty() { continue }
+        let ids = ["${one.id}" for one in shown.hits if one.kind == name]
+        let found: Vec<Begun> = decoded(Db.ask(sql"""
+            SELECT json_group_array(json_object('id', r.uid, 'begins', ${sql.frag(kind.begun)})) FROM json_each(${std.json.encode(ids)}) j CROSS JOIN record r ON r.uid = j.value
+            """)?)?
+        for one in found { for hit in mut shown.hits { if hit.id == one.id { hit.begins = one.begins.clone() } } }
+    }
+}
+@derive(std.Json)
+priv struct Begun { id: Id, begins: Option<str> = .None }
 
 /// What has all of the words in what is short. When there is more than is looked at, the newest may hide who was meant, so people and companies who are called so are asked for alone, and then
 /// the rest. Somebody may also write in two words what is called by one.

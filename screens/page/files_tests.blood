@@ -84,6 +84,30 @@ test "whoever filters notes by what they are asks all of them, and not only the 
     assert !asked.is_empty() && asked[asked.len() - 1].contains("call") && !asked[asked.len() - 1].contains("\"field\":\"said\"")
 }
 
+test "a company has its logo also where something only leads to it" {
+    let deal = "[{\"id\":\"$A\",\"name\":\"Large ones\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"face\":\"$C\"}},{\"id\":\"$C\",\"name\":\"Small ones\",\"company\":{\"id\":\"$A\",\"name\":\"Torso\",\"face\":null}}]"
+    let p = plain_list("/deals_", "deals_", [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\"")], deal)
+    assert p.shows("Stenvik Energi") && p.has_attr("src", "/file/$C") && p.sent.any({ q => q.contains("\"faces\":true") })
+}
+
+test "a note that is only called a note is called by its first words, in a list and where something leads to it" {
+    let notes = "[{\"id\":\"$A\",\"title\":\"Anteckning\",\"begins\":\"Anteckning\\n\\nThe **harbor** is not connected\\nMore\"},{\"id\":\"$B\",\"title\":\"The boats\",\"begins\":null}]"
+    let p = plain_list("/note", "note", [field("title", "Title", "text")], notes)
+    assert p.shows("The harbor is not connected") && p.shows("The boats") && !p.shows("Anteckning")
+    let on = "{\"id\":\"$C\",\"kind\":\"note\",\"name\":\"Note\",\"begins\":\"- Bring the ladder\"}"
+    let files = list_of_files("/files", [a_file(A, "Rack.png", "image/png", 5_000).replace("{\"id\":\"$C\",\"kind\":\"deal\",\"name\":\"New network\"}", on)])
+    assert files.shows("Bring the ladder")
+}
+
+test "a note without a name of its own is found and sorted by the words that stand there for it" {
+    let (notes, title): (str, Vec<str>) = ("[{\"id\":\"$A\",\"title\":\"Anteckning\",\"begins\":\"Anteckning\\nThe harbor is not connected\"},{\"id\":\"$B\",\"title\":\"The boats\",\"begins\":null}]", [field("title", "Title", "text")])
+    assert in_order(plain_list("/note?sort=title", "note", title, notes), ["The boats", "The harbor is not connected"])
+    assert plain_list("/note?words=harbor", "note", title, notes).shows("The harbor is not connected")
+    assert !plain_list("/note?words=anteckning", "note", title, notes).shows("The harbor is not connected")
+    let on = "{\"id\":\"$C\",\"kind\":\"note\",\"name\":\"Note\",\"begins\":\"- Bring the ladder\"}"
+    assert list_of_files("/files?words=ladder", [a_file(A, "Rack.png", "image/png", 5_000).replace("{\"id\":\"$C\",\"kind\":\"deal\",\"name\":\"New network\"}", on)]).shows("Rack.png")
+}
+
 test "a new task is to do, also when it is made among those that are done" {
     let fields: Vec<str> = [field("title", "Title", "text"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"todo\",\"words\":\"To do\"},{\"is\":\"done\",\"words\":\"Done\"}]"), field("due", "Due date", "time"), field("finished_at", "Finished at", "time")]
     let p = plain_list("/task?view=done", "task", fields, "[]")

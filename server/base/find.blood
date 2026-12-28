@@ -46,6 +46,9 @@ pub struct Find {
     @std.Json(omit_empty) pub after: Option<Id> = .None,
     /// Rows to pass over, for a list that jumps.
     @std.Json(omit_empty) pub skip: Option<u64> = .None,
+    /// With each link also `face`, the file with the picture of what it leads to, such as the logo of a company. And with a note that has no title, or
+    /// one that every note has, `begins`: how its text does. So has a link to one.
+    @std.Json(omit_empty) pub faces: Option<bool> = .None,
     /// Look in the trash instead.
     pub trashed: bool = false,
 }
@@ -104,7 +107,8 @@ priv fn rows_found(hand: Actor, by: Actor, ask: Find) -> Found needs { Db } fail
     if picked == "[]" { return Found { rows: picked, rests: once_each(rests) } }
     let sought = if ask.fits is .Some(fits) { looked_for(fits) } else { [] }
     let parts: Vec<(str, sql.Query)> = [("id", sql"json_quote(r.uid)")]
-    for field in shown { parts.push((field.name.clone(), field.told())) }
+    for field in shown { parts.push((field.name.clone(), field.told(ask.faces == .Some(true)))) }
+    if ask.faces == .Some(true) && !kind.begun.is_empty() { parts.push(("begins", sql"coalesce(json_quote(${sql.frag(kind.begun)}), 'null')")) }
     if !sought.is_empty() {
         picked = matched(hand, kind, picked, sought, mut rests)?
         parts.push(("matched", sql"json_extract(p.value, '$$[1]')"))
@@ -740,10 +744,12 @@ pub struct Search {
     @std.Json(omit_empty) pub whole: Option<bool> = .None,
     /// Records that the caller has opened lately, the latest first. They stand before others that are called alike.
     @std.Json(omit_empty) pub lately: Option<Vec<Id>> = .None,
+    /// With a note that has no title, or one that every note has, also how its text `begins`.
+    @std.Json(omit_empty) pub faces: Option<bool> = .None,
 }
 
 @derive(std.Json, Ts)
-pub struct Hit { pub id: Id, pub kind: str, pub name: str }
+pub struct Hit { pub id: Id, pub kind: str, pub name: str, @std.Json(omit_empty) pub begins: Option<str> = .None }
 
 @derive(std.Json, Ts)
 pub struct Hits { pub hits: Vec<Hit> }
