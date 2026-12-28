@@ -558,11 +558,13 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
                 did_not_go(mut v, s, w)
             }
         } else {
-            // First of all, so that nothing that comes later moves it from under a finger. Whoever may write no notes here can still say what is to be done.
-            if writes { composer(mut v, s, w, k, r); did_not_go(mut v, s, w) } else { v.el("div", TASK_ALONE, []) { v => new_task(mut v, s, w, k, r) } }
+            // First of all, so that nothing that comes later moves it from under a finger.
+            if writes { composer(mut v, s, w, k, r); did_not_go(mut v, s, w) }
             // One that is written while somebody is here comes below the task, whose ring is pressed as well.
             if !s.short.late { in_short(mut v, s, w) }
-            if !w.has_task { next_step(mut v, s, w, k, r, may) }
+            // Whoever may write no notes here, such as one who only recruits, can still say what is to be done: at the end of the line that says what is, or in its place.
+            if !w.has_task { next_step(mut v, s, w, k, r, may, !writes) }
+            if !writes && (w.has_task || s.steps().is_empty() && s.tasks.answers()) && task_item(v, s, w, k, r) is .Some(it) { v.el("div", TASK_ALONE, [.Key("first step")]) { v => part.actions(mut v, "next", [it.clone()], false, false, true) } }
             if k.name == "application" { held(mut v, s, r) }
         }
         if s.short.late { in_short(mut v, s, w) }
@@ -580,7 +582,7 @@ struct How_ { time: str = "", sort: str = "" }
 /// What it can be, in this order. Mail is another thing to write, and stands last.
 const SORTS: [(str, str); 4] = [("note", "Note"), ("call", "Call"), ("meeting", "Meeting"), ("mail", "Mail")]
 const ABOUT_WHEN: web.Look = web.look("about-when", [.Row(.S3), .Wrap, .Keep])
-const TASK_ALONE: web.Look = web.look("task-alone", [.Row(.None), .Keep, .Along(.End)])
+const TASK_ALONE: web.Look = web.look("task-alone", [.Row(.None), .Keep, .Along(.Start), .Beyond(.S4)])
 const WHAT_IT_IS: web.Look = web.look("what-it-is", [.Row(.S3), .Along(.Between), .Wrap, .Keep])
 /// At rest the place to write is one line, with the others that it can be beside it.
 const TO_WRITE: web.Look = web.look("to-write", [.Stack(.S4), .Keep, .Is("rests", [.Row(.S4)])])
@@ -742,7 +744,7 @@ fn Open.next_place(s: Open, done: u64 = 0, goes: bool = false) -> str {
     if goes || all.is_empty() { NEW_TASK.clone() } else { box_of(all[0].id) }
 }
 /// Each has the press that says that it is done. Where nothing is to be done, a day can be set.
-fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, changes: bool) {
+fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, changes: bool, adds: bool) {
     let .Some(tasks) = v.kind("task") else { return }
     let (may, all) = (tasks.may.contains("make") && changes, s.steps())
     if all.is_empty() { return }
@@ -760,6 +762,7 @@ fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, cha
                     if it.owner is .Some(who) && v.me.member != .Some(who.id) { part.colleague(mut v, who, named: false) }
                 }
                 if i == 0 && all.len() > 1 { let more = all.len() - 1; part.button(mut v, if open.now { t"Show less" } else { t"$more more" }, open.set(!open.now), kind: .Bare, opens: .Some(open.now)) }
+                if i == 0 && adds { new_task(mut v, s, w, k, r) }
             }
         }
     }
@@ -772,7 +775,7 @@ fn likely_next(v: web.View, s: Open, k: scope.Kind, r: web.Record) -> web.Words 
     let asks = v.tongue.says(t"Ask $there how it is going")
     if quiet { t"$asks" } else { part.likely_for(k, r) }
 }
-/// It stands beside the place to write, whatever is to be done already.
+/// It stands beside the place to write, whatever is to be done already, or beside that where there is none.
 fn new_task(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) { if task_item(v, s, w, k, r) is .Some(it) { part.actions(mut v, "next", [it.clone()], true) } }
 fn task_item(v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) -> Option<part.Item> {
     if k.may.contains("change") && part.may(v, "task make") { .Some(part.Item { words: t"New task", act: web.nothing(), sign: .Date, body: .Plan { id: w.id.clone(), likely: likely_next(v, s, k, r) } }) } else { .None }

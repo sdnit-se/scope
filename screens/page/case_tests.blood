@@ -3,7 +3,7 @@ namespace page
 
 const JOB: str = "00000000-0000-4000-8000-0000000000d1"
 const NOTE_ONE: str = "00000000-0000-4000-8000-0000000000d2"
-struct There { mails: bool = false, files: str = "", application: str = "", person: str = "", company: str = "", sealed: bool = true, said: str = "{\"motivation\":\"I like networks\",\"phone\":\"\"}" }
+struct There { tasks: str = "", mails: bool = false, files: str = "", application: str = "", person: str = "", company: str = "", sealed: bool = true, said: str = "{\"motivation\":\"I like networks\",\"phone\":\"\"}" }
 fn a_case(address: str, there: There = There {}) -> web.Trial {
     let may = "\"see\",\"make\",\"change\",\"trash\",\"erase\""
     let keeping = ",\"sets\":false,\"choices\":[{\"is\":\"open\",\"words\":\"Kept while it is open\"},{\"is\":\"held\",\"words\":\"On legal hold\"},{\"is\":\"check\",\"words\":\"Somebody has to look at it\"},{\"is\":\"over\",\"words\":\"Its time is over: erase it\"}]"
@@ -14,6 +14,7 @@ fn a_case(address: str, there: There = There {}) -> web.Trial {
     let kinds: Vec<str> = []
     let all: Vec<(str, Vec<str>)> = [("application", of_application), ("person", of_person), ("company", of_company), ("hold", [field("why", "Why", "text")])]
     if there.sealed { all.push(("sealed", [field("written", "First written", "time")])) }
+    if !there.tasks.is_empty() { all.push(("task", [field("title", "Title", "text"), field("due", "Due", "time"), field("state", "State", "choice", ",\"choices\":[{\"is\":\"todo\",\"words\":\"To do\"},{\"is\":\"done\",\"words\":\"Done\"}]")])) }
     if there.mails { all.push(("note", [field("title", "Title", "text"), field("body", "Text", "prose"), field("at", "At", "time")])) }
     if !there.files.is_empty() { all.push(("file", [field("name", "Name", "text")])) }
     for (name, fields) in all { kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"single\":\"$name\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}") }
@@ -22,7 +23,7 @@ fn a_case(address: str, there: There = There {}) -> web.Trial {
     if there.mails { says.push(("screens.sends", "{\"sends\":true,\"letters\":[\"mail.write\",\"mail.log\"],\"may\":[],\"rests\":[]}")) }
     if !there.person.is_empty() { says.push(("house", "{\"name\":null,\"logo\":null,\"faces\":[],\"first\":{\"hiring\":false},\"rests\":[\"opening\",\"application\"]}")) }
     if there.company.contains("\"below\"") { says.push(("total", "{\"groups\":[{\"count\":3,\"invoiced_this_year\":{\"SEK\":450000},\"invoiced_last_year\":null}],\"rests\":[\"company\"]}")) }
-    web.trial(site, address, [("application", "[${there.application}]"), ("person", "[${there.person}]"), ("company", "[${there.company}]"), ("hold", "[]"), ("note", "[]"), ("file", there.files.clone())], kinds: "[${std.text.join(kinds, ",")}]", says: says, begins: web.Begins { pdf: true })
+    web.trial(site, address, [("application", "[${there.application}]"), ("person", "[${there.person}]"), ("company", "[${there.company}]"), ("hold", "[]"), ("note", "[]"), ("task", there.tasks.clone()), ("file", there.files.clone())], kinds: "[${std.text.join(kinds, ",")}]", says: says, begins: web.Begins { pdf: true })
 }
 fn applying(keeping: str, stage: str, person: str = "") -> str {
     let who = if person.is_empty() { "{\"id\":\"$B\",\"name\":\"Nora Nykund\"}" } else { person.clone() }
@@ -227,4 +228,20 @@ test "what a customer owes stands among the details beside a list too" {
     let p = a_case("/customers/$C?side=details", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\",\"overdue\":{\"amount\":40000,\"currency\":\"SEK\"},\"overdue_count\":2,\"overdue_since\":\"2026-11-30\"}")
     p.settles()
     assert in_order(p, ["Details", "In the books", "40,000\u{a0}kr overdue since Mon 30 Nov, 2 invoices"])
+}
+
+test "a new task stands with the place to write, and for whoever may write none with what is to be done, never alone in a line" {
+    let step = "[{\"id\":\"$P1\",\"title\":\"Follow up an application\",\"due\":\"2026-12-30T09:00:00Z\",\"state\":\"todo\",\"owner\":null}]"
+    for (tasks, may_write) in [(step.clone(), true), (step.clone(), false), ("[]", true), ("[]", false)] {
+        let p = a_case("/application/$A?full=yes", application: applying("open", "application"), tasks: tasks.clone(), mails: may_write, sealed: false)
+        p.settles()
+        let case_ = "$may_write ${tasks.len()}"
+        std.test.assert_msg(p.has_attr("placeholder", "Write a note") == may_write && p.has_attr("aria-label", "Meeting") == may_write, case_)
+        // There is one, whoever looks: a sign beside something, or in words where nothing stands there yet.
+        let there = [i.to_u32() for i in 0..p.app.drawn.nodes.len() if p.called(i.to_u32()) == "New task" && p.app.drawn.nodes[i].tag == "button"]
+        std.test.assert_msg(there.len() == 1 && p.shows("Follow up an application") == (tasks != "[]"), case_)
+        std.test.assert_msg((p.reads_in(there[0]).trim() == "New task") == (!may_write && tasks == "[]"), case_)
+        p.press("New task")
+        assert p.has_attr("role", "dialog")
+    }
 }
