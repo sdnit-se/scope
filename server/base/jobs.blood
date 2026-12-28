@@ -25,11 +25,31 @@ priv fn timers(book: Book) needs { Db, Vault } fails { Refusal } {
     for does in book.does {
         if does.every.is_empty() { continue }
         names.push(does.name.clone())
-        let due = next_time(does.every, zone, Db.now())
+        let due = next_round(does.name, does.every, zone)?
         // One that was missed meanwhile is done all the same.
         let _ = Db.ask(sql"INSERT INTO job (uid, does, input, every, due) VALUES (${"${id_of("${does.name} at $due")}"}, ${does.name}, '', ${does.name}, $due) ON CONFLICT (every) DO UPDATE SET due = min(due, excluded.due)")?
     }
     let _ = Db.ask(sql"DELETE FROM job WHERE every IS NOT NULL AND every NOT IN ${listed(names)}")?
+}
+
+priv fn next_round(name: str, every: str, zone: str) -> str needs { Db } fails { Refusal } {
+    let next = next_time(every, zone, Db.now())
+    if !every.contains(":") { return next }
+    let last = Db.ask(sql"SELECT value FROM self WHERE name = ${"last night $name"}")?
+    while !last.is_empty() && day_in(zone, next) <= last { next = next_time(every, zone, next) }
+    next
+}
+
+priv fn nights_moved(book: Book) needs { Db } fails { Refusal } {
+    let zone = zone_here()?
+    for does in book.does {
+        if !does.every.contains(":") { continue }
+        let due = next_round(does.name, does.every, zone)?
+        let _ = Db.ask(sql"""
+            UPDATE job SET due = $due WHERE every = ${does.name} AND due > :now
+            AND tries = 0 AND began IS NULL AND trouble IS NULL
+            """)?
+    }
 }
 
 /// Where the company is, which decides when a night begins.
@@ -102,9 +122,12 @@ priv fn job_over(book: Book, job: Due, trouble: Option<Refusal>) needs { Db, Vau
     let outcome = if trouble is .Some(e) { std.text.show(e.code) } else { "ok" }
     std.Log.info("job", [.Str("does", job.does), .Str("id", job.uid), .Str("outcome", outcome)])
     let every = if job.every is .Some(_) && book.operation(job.does) is .Some(does) { does.every.clone() } else { "" }
-    let next = if every.is_empty() { "" } else { next_time(every, zone_here()?, Db.now()) }
+    let zone = if every.is_empty() { "" } else { zone_here()? }
+    let done = trouble.is_none() || trouble is .Some(e) && e.code is .Unset && !every.is_empty()
+    if done && every.contains(":") { keep_of_itself("last night ${job.does}", day_in(zone, Db.now()))? }
+    let next = if every.is_empty() { "" } else { next_round(job.does, every, zone)? }
     // What the company has not set up is not to be done, so nobody has to hear of it.
-    if trouble.is_none() || trouble is .Some(e) && e.code is .Unset && !next.is_empty() { return job_gone(book, job, next)? }
+    if done { return job_gone(book, job, next)? }
     let e = trouble ?? Refusal.broken()
     let away = e.code is .Busy | .Unset
     let again = if is_shut_in(book, job.does) { "" } else if job.tries < TRIES || away && job.tries < AWAY_TRIES { moment_after(Db.now(), "${pause_after(job.tries)} seconds") } else { "" }

@@ -15,6 +15,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     )
     b.setting("gmail.topic", TOPIC, .Text)
     kinds(mut b)?
+    month(mut b)?
 
     b.asks(
         "sort.list", "The latest mail in your Gmail that a preview shows, and which of it is sorted already.",
@@ -151,6 +152,7 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
     b.field("subject", "Subject", .Secret, program: true)
     b.field("keys", "Labels", .Choices, fixed: true, program: true)
     b.field("names", "Labels as they were called", .Choices, program: true)
+    b.field("shown", "Whoever asked saw where it would go", .Flag, program: true)
     b.field("leaves", "To leave the inbox", .Flag, program: true)
     // What was put on it that was not there before, by the ids in Gmail, and whether it was taken from the inbox.
     // Undoing takes back that.
@@ -173,7 +175,7 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
 /// that has to be asked for anew.
 @derive(std.Json, scope.Row)
 priv struct Box {
-    id: scope.Id, nr: i64, member: scope.Id, sorts: bool, changes: bool, place: str, until: str, failures: u64,
+    id: scope.Id, nr: i64, member: scope.Id, account: str, sorts: bool, changes: bool, place: str, until: str, failures: u64,
     recent: bool, run: str, ending: bool,
 }
 
@@ -182,7 +184,7 @@ priv fn boxes(which: sql.Query) -> sql.Query needs { scope.Records } {
     let now = scope.moment()
     let (just_now, soon_over) = (scope.moment_after(now, "-15 seconds"), scope.moment_after(now, "3 days"))
     sql"""
-        SELECT c.id, c.id AS nr, c.member, coalesce(c.sorts, false) AS sorts, coalesce(c.changes, false) AS changes,
+        SELECT c.id, c.id AS nr, c.member, c.account, coalesce(c.sorts, false) AS sorts, coalesce(c.changes, false) AS changes,
           coalesce(c.sort_run, '') AS run, c.stopped IS 'disconnect' AS ending,
           coalesce(p.place, '') AS place, iif(p.watched_until > $soon_over, p.watched_until, '') AS until,
           coalesce(c.failures, 0) AS failures,
@@ -190,6 +192,10 @@ priv fn boxes(which: sql.Query) -> sql.Query needs { scope.Records } {
         FROM connection c LEFT JOIN sorting_place p ON p.id = c.id WHERE c.purpose = 'sort' AND c.over_at IS NULL
           AND $which
         """
+}
+
+priv fn box_at(connection: scope.Id) -> Option<Box> needs { scope.Records } fails { scope.Refusal } {
+    scope.known_one(boxes(sql"c.id = $connection"))?
 }
 
 priv fn box_of(member: Option<scope.Id>) -> Box needs { scope.Records } fails { scope.Refusal } {
@@ -294,7 +300,7 @@ priv fn turn_on(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fa
     ])?
     // It begins with what comes from now on.
     scope.Records.keep("sorting_place", ["id"], [[sql.int(box.nr)]])?
-    look_later(box.id, "")?
+    look_later(box.id)?
     apply_later(box.id)?
     scope.Nothing {}
 }
@@ -318,7 +324,7 @@ priv fn stop(box: Box, why: str) needs { scope.Records } fails { scope.Refusal }
 
 /// Keep the connection until the answer to the one change already sent. No other change can start in between.
 pub fn disconnecting(id: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
-    let .Some(box) = scope.known_one<Box>(boxes(sql"c.id = $id"))? else { return false }
+    let .Some(box) = box_at(id)? else { return false }
     if on_its_way(box.member, "going")?.is_empty() { return false }
     stop(box, "disconnect")?
     true
@@ -332,23 +338,22 @@ priv fn said_of(connection: scope.Id, set: Vec<(str, std.json.Value)>) needs { s
 priv fn check_now(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     let box = box_to_change()?
     if !box.sorts { fail scope.Refusal.new(.Invalid, "Turn on sorting first.") }
-    if !box.recent { look_later(box.id, "")? }
+    if !box.recent { look_later(box.id)? }
     scope.Nothing {}
 }
 
 /// Leaves a look for new mail, so long from now or at once, unless there is one by then.
-priv fn look_later(connection: scope.Id, wait: str) needs { scope.Records } fails { scope.Refusal } {
-    let at = if wait.is_empty() { scope.moment() } else { scope.moment_after(scope.moment(), wait) }
-    leaves("sort.read", Look { connection, picks: [] }, at)?
+pub fn look_later(connection: scope.Id, wait: str = "") needs { scope.Records } fails { scope.Refusal } {
+    leaves("sort.read", Look { connection, picks: [] }, wait)?
 }
 
 /// Leaves what is written down to be done in Gmail.
 priv fn apply_later(connection: scope.Id, wait: str = "") needs { scope.Records } fails { scope.Refusal } {
-    let at = if wait.is_empty() { scope.moment() } else { scope.moment_after(scope.moment(), wait) }
-    leaves("sort.apply", Apply { connection }, at)?
+    leaves("sort.apply", Apply { connection }, wait)?
 }
 
-priv fn leaves<I: std.Json>(does: str, input: I, at: str) needs { scope.Records } fails { scope.Refusal } {
+priv fn leaves<I: std.Json>(does: str, input: I, wait: str = "") needs { scope.Records } fails { scope.Refusal } {
+    let at = if wait.is_empty() { scope.moment() } else { scope.moment_after(scope.moment(), wait) }
     let text = std.json.encode(input)
     // One that is in hand already may have looked before there was any news.
     let there: Option<Name> = scope.known_one(sql"""
@@ -359,14 +364,25 @@ priv fn leaves<I: std.Json>(does: str, input: I, at: str) needs { scope.Records 
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct SortMail { pub mails: Vec<Pick> }
+pub struct SortMail {
+    pub mails: Vec<Pick>,
+    /// The labels that it was shown with. When they are others by now, all of it is refused.
+    @std.Json(omit_empty) pub labels: Option<Vec<Label>> = .None,
+    /// The Gmail that is meant.
+    @std.Json(omit_empty) pub connection: Option<scope.Id> = .None,
+}
 
 priv fn sort_these(ask: SortMail) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     let box = box_to_change()?
     if ask.mails.is_empty() || ask.mails.len() > 200 {
         fail scope.Refusal.on("mails", "Between one mail and 200 at a time.")
     }
-    let on = [label.key.clone() for label in labels_of(box.member)? if label.on]
+    let _ = way_meant(ask.connection)?
+    let labels = as_labels(labels_of(box.member)?)
+    if ask.labels is .Some(shown) && std.json.encode(shown) != std.json.encode(labels) {
+        fail scope.Refusal.new(.Moved, "Your labels have changed since. See where it would go now.")
+    }
+    let on = [label.key.clone() for label in labels if label.on]
     if on.is_empty() { fail scope.Refusal.new(.Invalid, "Save your labels first.") }
     for one in ask.mails {
         if !is_message(one.message) { fail scope.Refusal.on("mails", "That is no message in Gmail.") }
@@ -409,12 +425,18 @@ priv fn hear(visit: scope.Visit) -> Reading needs { scope.Records, scope.Vault }
     let news: News = std.json.decode_bytes(scope.mail.from_base64(std.bytes.of_str(called.message.data))) catch {
         std.json.Bad { .. } => return Reading {},
     }
+    let address = news.account.lower()
+    let told = number(std.json.encode(news.place).replace("\"", ""))
+    let keep = scope.mail.readers(sql"c.account = $address")?
+    if keep.get_view(0) is .Some(r) && r.reads() && r.current()? {
+        if told <= number(r.place) { return Reading {} }
+        return collect(r)?
+    }
     let found: Option<Box> = scope.known_one(boxes(
-        sql"c.account = ${news.account.lower()} AND c.sorts AND c.ended_at IS NULL"
+        sql"c.account = $address AND c.sorts AND c.ended_at IS NULL"
     ))?
     let .Some(box) = found else { return Reading {} }
-    let (told, known) = (number(std.json.encode(news.place).replace("\"", "")), number(box.place))
-    if box.failures > 0 || box.place.is_empty() || told <= known { return Reading {} }
+    if box.failures > 0 || box.place.is_empty() || told <= number(box.place) { return Reading {} }
     reading(box, [], false)?
 }
 
@@ -423,15 +445,15 @@ priv fn number(place: str) -> u64 { std.num.parse_u64(place) ?? 0 }
 
 priv fn heard(
     one: Reading, found: Found
-) -> scope.Then<Sifting, scope.Page> needs { scope.Records } fails { scope.Refusal } {
+) -> scope.Then<Sifting, scope.Page> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     // Most calls are about something else than new mail, what we have changed ourselves among it, and nothing is
     // written.
     let nothing = found.outcome == "read" && found.heads.mails.is_empty() && !found.more
-    if one.box.is_none() || nothing { return .End(thanks()) }
+    if one.collecting.is_none() && (one.box.is_none() || nothing) { return .End(thanks()) }
     match sift(one, found)? { .Out(more) => .Out(more.clone()), .End(_) => .End(thanks()) }
 }
 
-priv fn as_heard(one: Sifting, said: Sifted) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
+priv fn as_heard(one: Sifting, said: Sifted) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let _ = as_sifted(one, said)?
     thanks()
 }
@@ -468,23 +490,56 @@ priv fn write_down(one: Reading, found: Found, mails: Vec<Evidence>) -> scope.No
     needs { scope.Records } fails { scope.Refusal }
 {
     let .Some(before) = one.box else { return scope.Nothing {} }
-    let now: Option<Box> = scope.known_one(boxes(sql"c.id = ${before.id}"))?
+    let now = box_at(before.id)?
     let .Some(box) = now else { return scope.Nothing {} }
     let incoming = one.picks.is_empty()
     // Somebody has turned it off meanwhile, or off and on again.
-    if box.run != before.run || box.ending || incoming && (!box.sorts || number(box.place) < number(before.place)) { return scope.Nothing {} }
-    if found.outcome == "shut" { scope.gmail.ended(box.id)? }
+    let paused = box.run != before.run
+    if box.ending || incoming && (paused || !box.sorts || number(box.place) < number(before.place)) { return scope.Nothing {} }
+    if !paused && found.outcome == "shut" && one.collecting.is_none() { scope.gmail.ended(box.id)? }
     scope.Records.acting("sorting")?
-    if found.outcome != "read" {
-        if incoming { went_wrong(box, found.outcome)? }
+    if paused || found.outcome != "read" {
+        if incoming { went_wrong(box, found.outcome)? } else {
+            left_alone(box, one.picks, mails, if paused { "paused" } else { "unread" })?
+        }
         return scope.Nothing {}
     }
     let done = done_with(box.member, [mail.mail.id.clone() for mail in mails])?
     let new = mails.filter { mail => mail.mail.inbox && !done.any({ each => each.message == mail.mail.id }) }
     let changes = meant(box, one.picks, new)?
     if !changes.is_empty() { let _ = scope.Records.put(changes)?; apply_later(box.id)? }
-    if incoming { come_so_far(box, found)? }
+    if incoming { come_so_far(box, found, one.collecting.is_some())? } else {
+        left_alone(box, one.picks.filter({ pick => !new.any({ mail => mail.mail.id == pick.message }) }), mails, "unread")?
+    }
     scope.Nothing {}
+}
+
+/// What somebody asked to have sorted and is not, with why, so that nobody waits for it.
+priv fn left_alone(box: Box, picks: Vec<Pick>, mails: Vec<Evidence>, why: str)
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let done = done_with(box.member, [pick.message.clone() for pick in picks])?
+    let out: Vec<scope.Change> = []
+    for pick in picks {
+        if done.any({ each => each.message == pick.message }) { continue }
+        let (at, held) = (mails.find_index({ mail => mail.mail.id == pick.message }), why.clone())
+        let set: Vec<(str, std.json.Value)> = [scope.to("member", box.member), scope.to("message", pick.message)]
+        if at is .Some(i) { set = about(box, mails[i]); if !mails[i].mail.inbox { held = "outside" } }
+        set.append_move([scope.to("source", "inbox"), scope.to("state", "kept"), scope.to("held", held)])
+        out.push(scope.Change.make("sorted", scope.Records.fresh()?, set))
+    }
+    if out.is_empty() { return }
+    scope.Records.acting("sorting")?
+    let _ = scope.Records.put(out)?
+}
+
+/// Whose mail it is and which, with who wrote and about what.
+priv fn about(box: Box, one: Evidence) -> Vec<(str, std.json.Value)> {
+    [
+        scope.to("member", box.member), scope.to("message", one.mail.id), scope.to("thread", one.mail.thread),
+        scope.to("sender", shown_sender(one.mail.from)), scope.to("subject", cut(one.mail.subject)),
+        scope.to("known", one.sender),
+    ]
 }
 
 priv fn went_wrong(box: Box, how: str) needs { scope.Records } fails { scope.Refusal } {
@@ -502,7 +557,7 @@ priv fn went_wrong(box: Box, how: str) needs { scope.Records } fails { scope.Ref
 
 /// Two may look at once when mail comes close together. Each has found all since where it began, so what the other has
 /// done is known, and the place that is furthest on counts.
-priv fn come_so_far(box: Box, found: Found) needs { scope.Records } fails { scope.Refusal } {
+priv fn come_so_far(box: Box, found: Found, together: bool) needs { scope.Records } fails { scope.Refusal } {
     let place = if number(found.place) < number(box.place) { box.place.clone() } else { found.place.clone() }
     let told = if found.until.is_empty() { sql.null() } else { sql.text(found.until) }
     scope.Records.keep("sorting_place", ["id", "place", "checked_at", "watched_until"], [
@@ -511,7 +566,8 @@ priv fn come_so_far(box: Box, found: Found) needs { scope.Records } fails { scop
     scope.Records.table_changed("sorting_place")?
     if box.failures > 0 { said_of(box.id, [scope.to("failures", 0u64)])? }
     // Where Gmail does not call, each look leaves the next.
-    if found.more { look_later(box.id, "")? } else if found.until.is_empty() { look_later(box.id, "5 minutes")? }
+    if together { return }
+    if found.more { look_later(box.id)? } else if found.until.is_empty() { look_later(box.id, "5 minutes")? }
 }
 
 /// A `sorted` for each of these mails that gets a label.
@@ -523,17 +579,25 @@ priv fn meant(box: Box, picks: Vec<Pick>, mails: Vec<Evidence>) -> Vec<scope.Cha
         let pick = picks.find_index { each => each.message == one.mail.id }
         let by_hand: Option<Vec<str>> = if pick is .Some(at) { picks[at].labels.clone() } else { .None }
         let verdict = if by_hand is .Some(keys) { by_hand_to(keys) } else { decide(labels, one) }
+        // It goes where somebody saw that it would, or nowhere: a label may have changed on the way, or the mail itself. Then
+        // it is written down as left alone, so that they hear of it.
         let on = labels.filter { label => label.on && verdict.labels.contains(label.key) }
-        if on.is_empty() { continue }
+        let (names, moved) = ([label.name.clone() for label in on], pick.is_some() && on.is_empty())
+        if pick is .Some(at) && picks[at].shown is .Some(said)
+            && (said.labels != verdict.labels || said.leaves != verdict.leaves || !said.names.is_empty() && said.names != names)
+        { moved = true; names = said.names.clone() }
+        if on.is_empty() && !moved { continue }
+        if moved { verdict.leaves = false; verdict.held = .Some("changed") }
         let source = if picks.is_empty() { "incoming" } else if by_hand.is_some() { "correction" } else { "inbox" }
-        out.push(scope.Change.make("sorted", scope.Records.fresh()?, [
-            scope.to("member", box.member), scope.to("message", one.mail.id), scope.to("thread", one.mail.thread),
-            scope.to("sender", shown_sender(one.mail.from)), scope.to("subject", cut(one.mail.subject)),
+        let set = about(box, one)
+        set.append_move([
             scope.to("keys", verdict.labels.filter({ key => on.any({ label => label.key == key }) })),
-            scope.to("names", [label.name.clone() for label in on]), scope.to("leaves", verdict.leaves),
-            scope.to("held", verdict.held), scope.to("why", verdict.why), scope.to("known", one.sender),
-            scope.to("source", source), scope.to("state", "meant"),
-        ]))
+            scope.to("names", names), scope.to("leaves", verdict.leaves), scope.to("held", verdict.held),
+            scope.to("shown", if pick is .Some(at) { picks[at].shown.is_some() } else { false }),
+            scope.to("why", verdict.why), scope.to("source", source),
+            scope.to("state", if moved { "kept" } else { "meant" }),
+        ])
+        out.push(scope.Change.make("sorted", scope.Records.fresh()?, set))
     }
     out
 }
@@ -553,4 +617,4 @@ priv fn shown_sender(from: scope.mail.Person) -> str {
 }
 
 /// As much of a subject as is worth keeping.
-priv fn cut(text: str) -> str { text[..text.floor_char_boundary(std.num.min(320, text.len()))].clone() }
+priv fn cut(text: str) -> str { scope.at_most(text, 320) }

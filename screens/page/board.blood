@@ -23,7 +23,7 @@ fn lanes_by(at: ListAt, tab: Tab, k: scope.Kind) -> Option<scope.Field> {
 fn by_places(at: ListAt, tab: Tab, k: scope.Kind) -> bool { at.sort.is_empty() && (tab.looks != "board" || tab.order is "" | "place") && k.fields.any({ f => f.name == "place" && f.sets }) }
 
 /// A value by itself: a link by its id alone, as the tests have it.
-fn bare(key: str) -> str { if (try std.json.decode<web.Link>(key)).ok() is .Some(to) { std.json.encode(to.id) } else { key.clone() } }
+fn bare(key: str) -> str { if web.link_in(key) is .Some(to) { std.json.encode(to.id) } else { key.clone() } }
 /// Whether these tests let something with this value through.
 fn lets(tests: Vec<scope.Where>, field: str, key: str, me: Option<scope.Id>) -> bool {
     let mine = me is .Some(id) && bare(key) == "\"$id\""
@@ -222,17 +222,20 @@ const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .OneLine, .
 const CARD_LINE: web.Look = web.look("card-line", [.OneLine, .Is("late", [.Ink(.Late)])])
 const CARD_BELOW: web.Look = web.look("card-below", [.Type(.Small), .Ink(.Soft), .Shrink, .OneLine])
 const CARD_MUCH: web.Look = web.look("card-much", [.Keep, .AtMost(.Whole)])
+const CARD_HOUR: web.Look = web.look("card-hour", [.Type(.Small), .Keep, .Ink(.Faint), .Is("late", [.Ink(.Late)])])
 const CARD_LATE: web.Look = web.look("card-late", [.Type(.Small), .Ink(.Late), .Shrink, .OneLine])
-const CARD_WHO: web.Look = web.look("card-who", [.Away, .Keep, .Is("empty", [.WhenNear])])
+const CARD_WHO: web.Look = web.look("card-who", [.Away, .Keep])
 const CARD_FOOT: web.Look = web.look("card-foot", [.Row(.S4), .LowAtLeast(.Who)])
 
 /// A day that is long gone is its month, since a card has no room for the year besides.
 fn late_day(t: web.Tongue, on: std.time.Date) -> str { if std.time.days_from_civil(t.today()) - std.time.days_from_civil(on) > 183 { t.month_of(on) } else { t.date(on) } }
 /// What stands on a card: what it is called, the first that says more, a sum or else a day, and whose it is.
 struct Shows { below: Option<scope.Field>, much: Option<scope.Field>, who: Option<scope.Field> }
-fn task_company(r: web.Record) -> str {
+fn task_subject(r: web.Record) -> str {
     let about = std.json.decode<With>(r.field("about")) catch { std.json.Bad { .. } => return "" }
-    for one in about.first { if one.kind == .Some("company") && one.name is .Some(name) && !name.trim().is_empty() { return name.clone() } }
+    for kind in ["company", "person", ""] {
+        for one in about.first { if (kind.is_empty() || one.kind == .Some(kind.clone())) && one.name is .Some(name) && !name.trim().is_empty() { return name.clone() } }
+    }
     ""
 }
 fn shows_on(k: scope.Kind, by: scope.Field, columns: Vec<str>) -> Shows {
@@ -288,25 +291,27 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
             let r = it.to_owned()
             let name = called(r, .Some(k))
             let title = if name.is_empty() { v.tongue.says(t"Without a name") } else { name.clone() }
-            let company = if shape == .Month && k.name == "task" { task_company(r) } else { "" }
-            let when = if shape == .Month && by.holds is .Time && web.moment((try std.json.decode<str>(r.field(by.name))).ok() ?? "") is .Some(moment) { v.tongue.day_and_time(moment).1 } else { "" }
+            let company = if shape == .Lanes { "" } else if k.name == "task" { task_subject(r) } else if k.name == "deal" { web.name_of(r.link("company")) } else { "" }
+            let first = if shape is .Month | .Week && !company.is_empty() { company.clone() } else { title.clone() }
+            let second = if first == title { company.clone() } else { title.clone() }
+            let when = if (shape == .Month || shape != .Lanes && k.name == "task") && by.holds is .Time && web.moment(r.text(by.name)) is .Some(moment) { v.tongue.day_and_time(moment).1 } else { "" }
             let late = shape != .Lanes && part.due_in(k.name) is .Some(due) && due.day == by.name && due.late(v.tongue, r)
-            if !company.is_empty() { part.sign(mut v, .Tasks) }
-            else if !when.is_empty() { v.el("span", part.FAINT, []) { v => v.text(when) } }
+            if shape == .Month && !when.is_empty() { v.el("span", CARD_HOUR, [.IsIf("late", late)]) { v => v.text(when) } }
             let full = std.text.join([one.clone() for one in [when.clone(), title.clone(), company.clone()] if !one.is_empty()], " · ")
             v.el("a", if shape == .Month { CARD_LINE } else { CARD_NAME }, [.IsIf("late", late), .Attr("title", full.clone()), if s.picked.is_empty() { .To(lay.to(ListAt { open: id.clone(), full: opens_as(mut v, lay, at), write: "", ..at.clone() })) } else { .None }, .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v =>
-                if company.is_empty() { v.text(title) } else {
-                    v.el("span", part.ONLY_SAID, []) { v => v.text("$when $title ") }
-                    v.text(company)
-                }
+                if shape == .Month && first != title { v.el("span", part.ONLY_SAID, []) { v => v.text("$title ") } }
+                v.text(first)
                 if late { v.el("span", part.ONLY_SAID, []) { v => v.say(t"late") } }
             }
             if shape != .Month {
-                if has.below is .Some(f) && r.field(f.name) != "null" { v.el("div", CARD_BELOW, []) { v => v.text(part.said(v.tongue, f, r.field(f.name))) } }
+                if shape != .Lanes && (k.name == "task" || k.name == "deal" && !company.is_empty()) {
+                    if !second.is_empty() && second != first { v.el("div", CARD_BELOW, [.Attr("title", second.clone())]) { v => v.text(second) } }
+                } else if has.below is .Some(f) && r.field(f.name) != "null" { v.el("div", CARD_BELOW, []) { v => v.text(part.said(v.tongue, f, r.field(f.name))) } }
                 v.el("div", CARD_FOOT, []) { v =>
-                    if has.much is .Some(f) { v.el("div", CARD_MUCH, []) { v => part.value(mut v, k.name, f, r, place: .Card, now: now) } }
+                    if !when.is_empty() { v.el("span", CARD_HOUR, [.IsIf("late", late)]) { v => v.text(when) } }
+                    else if has.much is .Some(f) { v.el("div", CARD_MUCH, []) { v => part.value(mut v, k.name, f, r, place: .Card, now: now) } }
                     if shape == .Lanes && part.due_in(k.name) is .Some(due) && due.late(v.tongue, r) && named_in(k.fields, due.day) is .Some(f) { v.el("div", CARD_LATE, []) { v => v.text(if web.day(web.text_in(r.field(f.name))) is .Some(on) { late_day(v.tongue, on) } else { part.said(v.tongue, f, r.field(f.name)) }); v.el("span", part.ONLY_SAID, []) { v => v.say(t"late") } } }
-                    if has.who is .Some(f) { v.el("div", CARD_WHO, [.IsIf("empty", !now && r.field(f.name) == "null")]) { v => part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) } }
+                    if has.who is .Some(f) { v.el("div", CARD_WHO, []) { v => part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) } }
                 }
             }
         }

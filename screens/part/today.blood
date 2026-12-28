@@ -16,6 +16,7 @@ const WAITING_ROW: web.Look = web.look("today-row", [
     .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("chosen", [.Back(.Point)]),
 ])
 const TOPIC_NAME: web.Look = web.look("today-name", [.OneLine, .Weight(.Firm), .AtMost(.Name), .Narrow([.AtMost(.Column)]), .Is("new", [.Weight(.Strong)])])
+const TASK_TITLE: web.Look = web.look("today-title", [.OneLine, .Is("new", [.Weight(.Strong)])])
 const SUBJECT: web.Look = web.look("today-subject", [.Grow, .OneLine, .Ink(.Soft), .Is("warn", [.Ink(.Late)])])
 const TODAY_DATE: web.Look = web.look("today-date", [.Away, .Ink(.Soft), .Type(.Small), .Keep, .OneLine, .Is("late", [.Ink(.Late)])])
 pub const TODAY_HEAD: web.Look = web.look("today-heading", [.Type(.Large), .Lines, .Shrink, .Is("deal", [.OneLine, .Grow])])
@@ -73,10 +74,9 @@ pub fn waiting_about(v: web.View, i: scope.inbox.Item) -> str {
     i.about.clone()
 }
 
-/// Whose a row is. Where all of them are one's own that says nothing.
-pub enum Whose { Mine, Theirs(web.Link), Nobody }
+/// `whose` it is, where that says something: not where all of them are one's own, and nothing stands there where it is nobody's.
 /// `mail` where every row is a mail: the place of its sign says there which are new.
-pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, whose: Whose, finish: web.Act, mail: bool) {
+pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, whose: Option<web.Link>, finish: web.Act, mail: bool) {
     let (label, icon) = today_kind(i.kind)
     let who = if i.kind is "reply" | "submission" | "application" | "contact" { waiting_name(v, i) }
         else if i.kind == "task" { i.about.clone() } else { i.about.split(" · ")[0].clone() }
@@ -90,14 +90,18 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
     let warning = i.kind is "letter" | "reply" || i.kind == "thread" && i.state == "unsure"
     let kind = v.tongue.says(label)
     v.el("div", WAITING_ROW, [.Key(i.what.clone()), .IsIf("chosen", chosen), .Flag("data-reveal", chosen), .Attr("data-kind", i.kind.clone())]) { v =>
-        if !finish.is_nothing() { tick_today(mut v, i, finish) }
+        if !finish.is_nothing() { task_ring(mut v, i.what, task_label(i.title, i.about), finish) }
         v.el("button", TASK_NAME, [.Attr("type", "button"), .Press(act.clone()), .Called("$name, $subject"), .Aria("description", "$kind${if i.read { "" } else { ", ${v.tongue.says(t"Unread")}" }}${if is_late(v.tongue, i) { ", ${v.tongue.says(t"late")}" } else { "" }}"),
             if chosen { .Aria("current", "true") } else { .None }]) { v =>
             if mail && !warning { v.el("span", WAIT_NEW, []) { v => if !i.read { v.leaf("span", NEW_DOT, [.Attr("style", "width:8px;height:8px")]) } } }
             else if finish.is_nothing() { v.el("span", WAIT_SIGN, [.Attr("title", kind), .IsIf("warn", warning)]) { v => sign(mut v, if warning { .Warning } else { icon }, same: true) } }
-            v.el("span", TOPIC_NAME, [.IsIf("new", !i.read), .Attr("title", name.clone())]) { v => v.text(name) }
-            v.el("span", SUBJECT, [.Attr("title", subject.clone()), .IsIf("warn", warning)]) { v => v.text(subject) }
-            match whose { .Theirs(who) => { colleague(mut v, who, named: false) }, .Nobody => { nobody(mut v) }, .Mine => () }
+            if i.kind == "task" && !i.about.is_empty() && task_mentions(i.title, i.about) {
+                v.el("span", TASK_TITLE, [.IsIf("new", !i.read), .Attr("title", subject.clone())]) { v => v.text(subject) }
+            } else {
+                v.el("span", TOPIC_NAME, [.IsIf("new", !i.read), .Attr("title", name.clone())]) { v => v.text(name) }
+                v.el("span", SUBJECT, [.Attr("title", subject.clone()), .IsIf("warn", warning)]) { v => v.text(subject) }
+            }
+            if whose is .Some(who) { colleague(mut v, who, named: false) }
             when_waiting(mut v, i)
         }
     }
@@ -106,16 +110,32 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
 const RING_SPACE: web.Look = web.look("today-ring-space", [.Keep, .Row(.None), .Centered])
 const COMPLETE: web.Look = web.look("today-ring", [.Square(.Sign), .Round(.Full), .Edge(.All, .EdgeSeen), .Hand, .Catch, .Row(.None), .Centered,
     .Hover([.Ink(.ActInk), .Edge(.All, .ActInk)]), .Focus([.Ink(.ActInk)]), .Pressed([.Back(.Act), .Ink(.OnAct)])])
-priv fn task_label(i: scope.inbox.Item) -> str {
-    let name = i.about.strip_suffix(" AB") ?? i.about.clone()
-    if name.is_empty() || i.title == i.about || i.title == name || i.title.ends_with(" $name") || i.title.ends_with(" ${i.about}") { return i.title.clone() }
-    "${i.about} · ${i.title}"
+priv fn task_letter(c: u8) -> bool { std.text.is_ascii_alnum(c) || c >= 128 }
+pub fn task_mentions(title: str, about: str) -> bool {
+    if about.is_empty() { return true }
+    let name = (about.strip_suffix(" AB") ?? about.clone()).lower()
+    if name.is_empty() { return true }
+    let text = title.lower()
+    let from: u64 = 0
+    while from < text.len() {
+        let start = (try text.find_from(name, from)).ok() ?? return false
+        from = start + name.len()
+        if (start == 0 || !task_letter(text.byte(start - 1))) && (from == text.len() || !task_letter(text.byte(from))) { return true }
+    }
+    false
 }
-priv fn tick_today(mut v: web.View, i: scope.inbox.Item, act: web.Act) {
-    let task = task_label(i)
+pub fn task_label(title: str, about: str) -> str {
+    if task_mentions(title, about) { title.clone() } else { "$about · $title" }
+}
+pub fn task_ring(mut v: web.View, key: str, task: str, act: web.Act, now: bool = true, doing: bool = false) {
     let label = t"Mark $task done"
     v.el("span", RING_SPACE, [.Attr("style", "color:transparent")]) { v =>
-        v.el("button", COMPLETE, [.Key(i.what.clone()), .Attr("type", "button"), .Label(label.clone()), .Attr("title", v.tongue.says(label)), .Press(act.clone())]) { v => sign(mut v, .Done, same: true) }
+        v.el("button", COMPLETE, [
+            .Key(key.clone()), .Attr("type", "button"), .Attr("tabindex", if now { "0" } else { "-1" }), .Label(label.clone()), .Press(act.clone()),
+            .Attr("title", if doing { "${v.tongue.says(t"In progress")} · ${v.tongue.says(label)}" } else { v.tongue.says(label) }),
+            if doing { .Aria("description", v.tongue.says(t"In progress")) } else { .None },
+            if doing { .Attr("style", "background-image:linear-gradient(to right,var(--soft) 50%,transparent 50%)") } else { .None },
+        ]) { v => sign(mut v, .Done, same: true) }
     }
 }
 const WAIT_NEW: web.Look = web.look("today-new", [.Square(.Sign), .Row(.None), .Centered])
@@ -272,9 +292,9 @@ pub fn Older.show(o: Older, mut v: web.View, old: Vec<scope.inbox.Item>, preview
     v.el("div", OLDER_TASKS, []) { v => for i in old {
         v.el("div", TASK_LINE, [.Key(i.what.clone())]) { v =>
             let finish = done(i.id)
-            if !finish.is_nothing() { tick_today(mut v, i, finish) } else { sign(mut v, .Tasks) }
+            if !finish.is_nothing() { task_ring(mut v, i.what, task_label(i.title, i.about), finish) } else { sign(mut v, .Tasks) }
             v.el("button", TASK_NAME, [.Attr("type", "button"), .Press(review(o.which(i), i.what.clone())), .Called("${i.title} ${i.about}")]) { v =>
-                let task = task_label(i)
+                let task = task_label(i.title, i.about)
                 v.el("span", NAMED, [.Attr("title", task.clone())]) { v => v.text(task) }
                 when_waiting(mut v, i)
             }

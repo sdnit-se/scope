@@ -165,6 +165,15 @@ test "Undo after dismissing or setting aside takes back that mark, not an earlie
     }
 }
 
+fn before_today_heading(p: web.Trial, action: str) -> bool {
+    for i in 0..p.app.drawn.nodes.len() {
+        let node = p.app.drawn.nodes[i]
+        if node.name == "today heading" { return false }
+        if node.tag == "button" && p.called(i.to_u32()) == action { return true }
+    }
+    false
+}
+
 test "the job follows the applicant and Done completes only the review that was open" {
     let sofia = waiting("application", A, "Sofia Lund", ",\"along\":{\"what\":\"task:$B\",\"facts\":\"todo tomorrow\"}").replace("\"Ida\"", "\"\"")
     let emil = waiting("application", B, "Emil Berg").replace("\"Ida\"", "\"Network engineer\"")
@@ -172,6 +181,7 @@ test "the job follows the applicant and Done completes only the review that was 
     p.press("Sofia Lund, Open")
     p.settles()
     p.wide(390)
+    for action in ["Done", "Remind me", "More"] { assert before_today_heading(p, action) }
     assert p.shows("Up next") && p.shows("Emil Berg") && p.shows("Network engineer")
     p.press("Done")
     assert p.address().contains(B)
@@ -271,6 +281,18 @@ test "a proposed contact says where they wrote from and waits for a choice" {
             assert p.sent.any({ q => q.contains("person.answer") && q.contains("\"undo\":\"") })
         }
     }
+}
+
+test "a task that already names its company has the line to itself" {
+    let item = waiting("task", A, "Call Ida")
+    assert today_trial([item.clone()]).has_attr("data-is", "new")
+    assert !today_trial([item.replace("\"read\":false", "\"read\":true")]).has_attr("data-is", "new")
+    let p = today_trial([waiting("task", A, "Ring upp Rimfrost Logistik").replace("Ida", "Rimfrost Logistik AB"), waiting("task", B, "Call").replace("Ida", "All AB")])
+    assert p.shows("Ring upp Rimfrost Logistik") && !p.shows("Rimfrost Logistik AB Ring upp")
+    assert p.shows("All AB Call")
+    p.press("Rimfrost Logistik AB, Ring upp Rimfrost Logistik")
+    p.settles()
+    assert p.shows("Talk to Ida")
 }
 
 test "the people behind identical tasks are visible beside both sets of rings" {

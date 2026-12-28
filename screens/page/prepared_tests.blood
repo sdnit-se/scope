@@ -45,11 +45,12 @@ test "a line shows what somebody said where one is, with its words marked" {
 }
 test "lines that are written while somebody reads push nothing" {
     let p = with_short(stands_as("missing"))
-    assert in_order(p, ["In short", "Being written ...", "Send the price"]) && p.sent.any({ one => one.contains("\"do\":\"prepare\"") && one.contains("$B") })
+    assert !p.shows("In short") && p.shows("Send the price") && p.sent.any({ one => one.contains("\"do\":\"prepare\"") && one.contains("$B") })
     answers_now(mut p, ready())
-    assert p.shows("Show 4 lines") && !p.shows("They asked about the harbor.")
+    assert p.reads().split("In short").len() == 2
+    assert in_order(p, ["Send the price", "In short", "Show 4 lines"]) && !p.shows("They asked about the harbor.")
     p.press("Show 4 lines")
-    assert in_order(p, ["They asked about the harbor.", "1 more", "Send the price"])
+    assert in_order(p, ["Send the price", "They asked about the harbor.", "1 more"])
     // It is asked for once, and what is made anew later leaves the lines as they are.
     answers_now(mut p, stands_as("missing"))
     assert p.shows("They asked about the harbor.") && p.sent.fold(0u64, { n, one => if one.contains("\"do\":\"prepare\"") { n + 1 } else { n } }) == 1
@@ -259,9 +260,9 @@ test "the day begins with what has come since, each number with its list, until 
     // What is read is read for the day, also when a task is done afterwards.
     let read = with_day(a_day("missing"))
     read.press("Mark as read")
-    read.happens(web.Happened { what: "go", text: "/task?view=all" })
+    read.goes("/task?view=all")
     read.answers.insert("prepared", a_day("missing", 2).replace("d1", "d7"))
-    read.happens(web.Happened { what: "go", text: "/today" })
+    read.goes("/today")
     answers_now(mut read, a_day("missing", 2).replace("d1", "d7"))
     assert !read.shows("Mark as read")
 }

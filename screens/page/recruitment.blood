@@ -25,7 +25,7 @@ fn Recruitment.lay(s: Recruitment, at: ListAt) -> Lay {
     let (heads, stands, by): (Vec<Head>, Map<str, Stand>, str) = (heads_there(at.view), Map.new(), headed_by(at.view))
     if !by.is_empty() { for i in 0..s.list.rows.len() {
         let r = s.list.rows.row(i)
-        let now = (try std.json.decode<str>(r.field(by))).ok() ?? ""
+        let now = r.text(by)
         stands.insert(r.id.clone(), Stand { head: heads.find_index({ one => one.key == now }) ?? heads.len(), latest: "" })
     } }
     let (kind, jobs) = (kind_there(at.view), at.view == "jobs")
@@ -40,7 +40,7 @@ fn Recruitment.lay(s: Recruitment, at: ListAt) -> Lay {
     let with: Vec<str> = if of_applications { ["person", "stage"] } else { [] }
     if !by.is_empty() { with.push(by) }
     Lay {
-        page: "application", kind, extra, heads, stands, stamp: s.stood.clone(), with, new: .Some(if jobs { t"New job" } else if of_applications { t"New application" } else { t"New candidate" }), gives: if at.view == "pool" { [("candidate", "warm_up")] } else if jobs { [("state", "open")] } else if at.view == "closed" { [] } else { [("stage", "application")] },
+        page: "application", kind, extra, speaks: ["why_not"], heads, stands, stamp: s.stood.clone(), with, new: .Some(if jobs { t"New job" } else if of_applications { t"New application" } else { t"New candidate" }), gives: if at.view == "pool" { [("candidate", "warm_up")] } else if jobs { [("state", "open")] } else if at.view == "closed" { [] } else { [("stage", "application")] },
         whose: if of_applications { "person" } else { "" },
         elsewhere: if jobs { .Some(("*", "opening")) } else if at.view == "pool" { .Some(("people", "")) } else { .None },
         tabs: [
@@ -76,7 +76,7 @@ impl web.Page<ListAt, ListSaid> for Recruitment {
         s.list.draws(at, lay, mut v) { v, r, key =>
             match key {
                 "name" => part.applicant(mut v, r),
-                "made_at" => { if web.moment((try std.json.decode<str>(r.field(key))).ok() ?? "") is .Some(when) { v.says("span", part.QUIET, t"$when") } },
+                "made_at" => { if web.moment(r.text(key)) is .Some(when) { v.says("span", part.QUIET, t"$when") } },
                 // Most were turned down, so it says why, and only of the few others that they were hired.
                 "why_not" => { if part.field_of(v, kind, if r.field("stage") == "\"hired\"" { "stage" } else { key.clone() }) is .Some(f) { part.value(mut v, kind, f, r, place: .Cell, instead: .Some(t"No reason")) } },
                 "applications" => {

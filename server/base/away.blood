@@ -41,6 +41,10 @@ priv fn taken_up(book: Book, call: Call, by: Actor, inside: bool = false) -> Out
     let how: How = .Reads
     for step in call.steps {
         let does = allowed(book, step.name, by, inside)?
+        // A batch that writes is saved for replay. A transfer link must never go into the saved answer.
+        if step.name == "file.upload" && call.steps.len() != 1 {
+            fail Refusal.new(.Invalid, "Ask for file.upload in a call of its own after making the file.")
+        }
         if does.how is .Asks || inside && does.how is .Sends {
             if call.steps.len() != 1 { fail Refusal.new(.Invalid, "${step.name} asks somebody outside, so it goes alone.") }
             if does.keeps && call.preview {
@@ -48,7 +52,11 @@ priv fn taken_up(book: Book, call: Call, by: Actor, inside: bool = false) -> Out
             }
             if is_late(call)? { fail late() }
             let w = worked(book, if inside { still(by, true)? } else { by }, call.id)
-            return .Away(decided(book, w, does, step.input)?)
+            let away = decided(book, w, does, step.input)?
+            if step.name == "file.read" && scope.files.without_bytes(away.taken) is .Some(answer) {
+                return back_from_outside(book, away, .Ok(answer.clone()))?
+            }
+            return .Away(away)
         }
         if !(does.how is .Reads) { how = .Writes }
     }
@@ -87,6 +95,7 @@ priv fn back_from_outside(book: Book, away: Away, went: Result<str, Refusal>) ->
         let said = try back_from_outside(book, Away { agent: .None, ..away.clone() }, went)
         return match said {
             .Ok(.Away(more)) => .Away(Away { agent: .Some(number.clone()), ..more.clone() }),
+            .Ok(.Ended(text)) if away.does == "file.read" => .Ended(answered_to(number, file_answer(text, away.brief)?)),
             .Ok(.Ended(text)) => .Ended(answered_to(number, shown_to_agent(.Ok(if away.brief { briefly(text) } else { text.clone() })))),
             .Err(e) => .Ended(answered_to(number, shown_to_agent(.Err(if away.does == RUN { run_next(e) } else { with_next(e, [away.does.clone()]) })))),
         }
@@ -95,6 +104,9 @@ priv fn back_from_outside(book: Book, away: Away, went: Result<str, Refusal>) ->
         // Surely nothing happened, unless it says otherwise.
         if away.marks && !(e.code is .Unsure) {
             let _ = Db.ask(sql"UPDATE job SET began = NULL WHERE uid = ${"${away.call}"}")?
+        }
+        if away.does == "file.put" {
+            provide { Working.Live(worked(book, away.by, .Some(away.call))), Records.Live } { scope.files.not_stored(away.taken) }
         }
         fail e.clone()
     } }

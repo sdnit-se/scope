@@ -12,11 +12,19 @@ Scope checks the colleague’s email against the company setting `screens.for` o
 
 During a rollout the page can try both its script and program again. Its small opener in `host/open.ts` runs as written, so use only TypeScript that a browser reads as is. The build checks its exact hash against the script policy in `server/base/screens.blood`.
 
-One program serves every page. A new page gets a line in `main.blood`, the home page first. Only `screens/make quick` includes the examples at `/parts`. For a release, `make` asks the program for its first draw at each address. The browser shows that frame straight from the page while it fetches the program and the first answer. Going to another page needs no other program.
+One program serves every page. A new page gets a line in `main.blood`, the home page first. Only `screens/make quick` includes the examples at `/parts`. For a release, `make` asks the program for its first draw at each address. The browser shows that frame straight from the page while it fetches the program and the first answer. At a plain address, the page also has the exact first question that the program asked at both widths. It goes from the head with a new id and asks who is signed in first. The host can use the answer once, at that address and with that program. A refusal or a failed request leaves the program to ask for itself. Going to another page needs no other program.
 
 See [what comes with a page](../SIZE.md) for the sizes of the programs and how to find the functions that cost most.
 
 If a reply is lost, the call goes again with the same id. Writes wait in order in the open tab. After a 401 only a check of who is signed in may go out until the same colleague is back. A newer release leaves the tab alone. Keep anything that should survive closing it with `v.kept`, which is the same in all tabs of the browser.
+
+## Letters
+
+The host asks for the variable font when it starts. A preload in the head can hold the first drawing back for 100 ms in Chromium. The waiting frame uses the system letters while the font and the program are on the way. The rows use the font when it is ready in time. If it comes later the browser keeps what it has drawn for that visit.
+
+The screens use [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) under the name Scope Sans. The [licence](inter-OFL.txt) is also in both files. `scope.woff2` carries printable ASCII and ` £©«®°·»ÄÅÉÖ×äåéö–—‘’“”•…€←↑→↓−`, beginning with a non-breaking space. `latin.woff2` carries the other 289 characters of the Latin set. The ranges in `index.html` let a name such as Łukasz bring in the letters it needs.
+
+To divide [the source](https://github.com/rsms/inter/blob/v4.1/docs/font-files/InterVariable.woff2) again, use FontTools 4.68. Keep the weight axis and set optical size to 14. Keep `ccmp liga locl tnum kern mark mkmk rlig calt` and the copyright. Update the ranges from the character maps. Measure `letters_wide` in tenths of a pixel with `hb-shape --font-size=140 --variations=wght=500` on the uncompressed font, one letter at a time. At 14 px allow for −0.084 px of letter spacing per letter. At 12 px scale the advances without extra spacing.
 
 ## Two faults in Safari
 

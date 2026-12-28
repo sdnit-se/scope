@@ -25,11 +25,22 @@ pub const TAB: web.Look = web.look("tab", [
     .Is("quiet", [.Pad(.None, .None), .Type(.Small), .Hover([.Back(.None), .Ink(.Ink)])]), .Is("quiet-on", [.Ink(.Ink), .Weight(.Strong)]),
 ])
 
-/// How wide some words are at the size of the text, in Mona Sans, medium.
-pub fn letters_wide(words: str) -> i64 {
-    let tenths: i64 = 9
-    for c in words.chars() { tenths += match c { ' ' => 31, 'i' | 'j' | 'l' | 'I' => 35, 'f' | 'r' | 't' => 52, 'm' | 'w' | 'M' | 'W' => 127, 'Å' | 'Ä' | 'Ö' => 105, c if c >= 'A' && c <= 'Z' => 100, _ => 83 } }
-    tenths / 10
+/// Advances at 14 pixels and weight 500 from https://github.com/rsms/inter/releases/tag/v4.1
+pub fn letters_wide(words: str, small: bool = false) -> i64 {
+    let (tenths, letters): (i64, i64) = (0, 0)
+    for c in words.chars() {
+        letters += 1
+        tenths += match c {
+            'i' | 'j' | 'l' => 35, ' ' => 37, 'I' => 38, '.' | ',' | ':' => 42, '!' => 43, 't' => 48,
+            '/' | '(' | ')' => 52, 'f' => 53, 'r' => 54, '1' => 58, '-' => 65, '?' => 74, 's' => 75, 'k' | 'x' | 'z' => 78,
+            'L' => 79, 'a' | 'v' | 'å' | 'ä' | '7' => 80, 'c' | 'y' | 'J' => 81, 'e' | 'é' => 82, 'F' => 83,
+            'o' | 'ö' => 85, '2' => 86, 'b' | 'd' | 'g' | 'p' | 'q' => 87, '3' | '6' | '8' | '9' => 88,
+            'P' | 'S' | 'Z' | '0' => 90, 'R' | 'T' | '&' => 91, 'B' | '4' => 92, '+' => 93, 'K' => 96, 'Y' => 97,
+            'X' => 98, 'A' | 'V' | 'Å' | 'Ä' => 99, 'D' => 101, 'C' => 103, 'H' | 'U' => 104, 'G' => 105, 'N' => 106,
+            'O' | 'Ö' => 107, 'Q' => 108, 'w' => 116, 'm' => 124, 'M' => 128, 'W' => 140, _ => 84,
+        }
+    }
+    if small { (tenths * 12 + 139) / 140 } else { (tenths * 100 - 84 * letters + 999) / 1_000 }
 }
 /// Lists beside each other, of which one is seen. Each is a link. `quiet` ones are words alone, for what narrows a thing down
 /// and is no part of it. With `room`, in pixels, those that do not fit whole are behind the same small arrow as in a list. Those that have a `key` can be dragged within `list`.
@@ -37,7 +48,7 @@ pub fn tabs(mut v: web.View, label: web.Words, all: Vec<Tab>, quiet: bool = fals
     if room > 0 {
         // The one that is open is always there.
         let around: i64 = if quiet { 12 } else { 18 }
-        let wide = [around + letters_wide(v.tongue.says(one.words)) * (if quiet { 12 } else { 14 }) / 14 + (if one.count is .Some(n) { 6 + 8 * "$n".len().to_i64() } else { 0 }) for one in all]
+        let wide = [around + letters_wide(v.tongue.says(one.words), quiet) + (if one.count is .Some(n) { 6 + 8 * "$n".len().to_i64() } else { 0 }) for one in all]
         if wide.fold(4i64, { sum, one => sum + one }) > room {
             let left = room - 4 - 40
             for i in 0..all.len() { if all[i].on { left -= wide[i] } }

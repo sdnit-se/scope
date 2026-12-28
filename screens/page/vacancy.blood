@@ -37,7 +37,7 @@ const STAGE_WORDS: web.Look = web.look("stage-words", [.OneLine])
 fn ended(stage: str) -> bool { stage is "hired" | "lost" }
 fn closed_here(side: Side) -> u64 {
     let count: u64 = 0
-    for i in 0..side.rows.len() { if ended(text_in(side.rows.row(i), "stage")) { count += 1 } }
+    for i in 0..side.rows.len() { if ended(side.rows.row(i).text("stage")) { count += 1 } }
     count
 }
 
@@ -59,7 +59,7 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
     let groups: Map<str, Vec<u64>> = Map.new()
     let keys = [one.value.clone() for one in stages]
     for i in 0..side.rows.len() {
-        let key = text_in(side.rows.row(i), "stage")
+        let key = side.rows.row(i).text("stage")
         if !keys.contains(key) { keys.push(key.clone()) }
         groups.push_entry(key, i)
     }
@@ -79,7 +79,7 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
             v.el("section", BY_STAGE, [.Key("stage $key"), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
                 v.el("div", STAGE_HEAD, []) { v =>
                     v.el("h3", web.PLAIN, []) { v => if stage is .Some(f) && !key.is_empty() { part.shows(mut v, f, std.json.encode(key)) } else { v.text(label) } }
-                    v.el("span", part.FAINT, []) { v => v.say(t"${rows.len()}") }
+                    v.says("span", part.FAINT, t"${rows.len()}")
                 }
                 for i in rows {
                     let r = side.rows.row(i)
@@ -91,7 +91,8 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
                         if drag { v.el("button", APPLICANT_GRIP, [.Attr("type", "button"), .Attr("data-grip", ""), .Name("move ${r.id}"), .Label(t"Move $name")]) { v => part.sign(mut v, .Grip, same: true) } }
                         v.el("a", APPLICANT, [.To(part.address_of("application", r.id))]) { v => part.applicant(mut v, r) }
                         applicant_dates(mut v, r, since, wide)
-                        take_off(mut v, side, k, r, name)
+                        let items = behind_it(v, side, k, r)
+                        if !items.is_empty() { part.menu(mut v, "side ${side.name} ${r.id}", t"More for $name", items) }
                     }
                 }
             }
@@ -103,28 +104,28 @@ fn empty_stages(mut v: web.View, all: Vec<(str, str)>) {
     if all.is_empty() { return }
     // It scrolls sideways, by the keyboard too.
     v.el("div", EMPTY_STAGES, [.Role("group"), .Label(t"Empty stages"), .Attr("tabindex", "0")]) { v => for one in all {
-        v.el("section", EMPTY_STAGE, [.Key("stage ${one.0}"), .Called(one.1.clone()), web.zone("applicants", one.0)]) { v => v.el("h3", web.PLAIN, []) { v => v.text(one.1) } }
+        v.el("section", EMPTY_STAGE, [.Key("stage ${one.0}"), .Called(one.1.clone()), web.zone("applicants", one.0)]) { v => v.texts("h3", web.PLAIN, one.1) }
     } }
 }
 
 fn applicant_columns(mut v: web.View) {
     v.el("div", WHEN_DUE, [.Tracks([.Px(76), .Px(72), .Px(24)])]) { v =>
-        v.el("span", STAGE_WORDS, []) { v => v.say(t"In this stage") }
-        v.el("span", STAGE_WORDS, []) { v => v.say(t"Next review") }
+        v.says("span", STAGE_WORDS, t"In this stage")
+        v.says("span", STAGE_WORDS, t"Next review")
     }
 }
 
 fn applicant_dates(mut v: web.View, r: web.Record, since: Map<str, scope.recruitment.Move>, wide: bool) {
     v.el("div", WHEN_DUE, [.Tracks(if wide { [.Px(76), .Px(72), .Px(24)] } else { [.Px(72), .Px(24)] })]) { v =>
         if wide { v.el("span", STAGE_WORDS, [.Attr("title", v.tongue.says(t"In this stage"))]) { v =>
-            if since.get_view(r.id) is .Some(step) && step.now == .Some(text_in(r, "stage")) && web.moment(step.at) is .Some(when) {
+            if since.get_view(r.id) is .Some(step) && step.now == .Some(r.text("stage")) && web.moment(step.at) is .Some(when) {
                 let days = std.time.days_from_civil(v.tongue.today()) - std.time.days_from_civil(v.tongue.clock(when).0)
                 if days == 0 { v.say(t"Today") } else if days > 0 { v.say(t"$days [day|days]") }
             }
         } }
         v.el("span", STAGE_WORDS, [.Attr("title", v.tongue.says(t"Next review"))]) { v =>
-            if web.moment(text_in(r, "review")) is .Some(when) { v.say(t"$when") }
+            if web.moment(r.text("review")) is .Some(when) { v.say(t"$when") }
         }
-        if (try std.json.decode<web.Link>(r.field("owner"))).ok() is .Some(who) { part.colleague(mut v, who, named: false) }
+        if r.link("owner") is .Some(who) { part.colleague(mut v, who, named: false) }
     }
 }

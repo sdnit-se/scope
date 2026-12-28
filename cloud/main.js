@@ -54,6 +54,13 @@ export class Company extends rim.Company {
    */
   met() { const { id: { name } } = this.ctx, { OBJECT } = this.env; if (OBJECT && name && name !== OBJECT && !name.startsWith("put-back-")) throw new Error(ELSEWHERE) }
 
+  once(mark, until) {
+    const { kv } = this.ctx.storage, used = (kv.get("hands") ?? []).filter(([, end]) => end > Date.now())
+    if (used.some(([one]) => one === mark)) return false
+    kv.put("hands", [...used, [mark, until]])
+    return true
+  }
+
   /** `itself` when it is this very object that is meant, whether it is the company or not yet. */
   commanded(words, comes, itself) { if (!itself) this.met(); return super.commanded(words, comes) }
 

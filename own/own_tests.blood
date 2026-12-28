@@ -68,11 +68,24 @@ test "a link lets somebody in with its whole proof, for that person, until that 
     provide { std.sys.Host, std.Log.Null, sqlite.Kept, scope.Libcrypto } {
         provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, scope.Crypto.OpenSsl, Settings.Here([("SCOPE_SECRET", "a word for trials that is long enough")]) } {
             let (soon, past) = ("${now() + 60_000}", "${now() - 1}")
-            let good = proof("kim@example.test", soon)
+            let good = proof("kim@example.test", soon) ?? ""
             assert came("kim@example.test", soon, good) == 303
-            for wrong in ["", good[..63].clone(), "${good}0", "x${good[1..]}", "${good[..63]}x", good.upper(), proof("bo@example.test", soon)] { assert came("kim@example.test", soon, wrong) == 403 }
+            for wrong in ["", good[..63].clone(), "${good}0", "x${good[1..]}", "${good[..63]}x", good.upper(), proof("bo@example.test", soon) ?? ""] { assert came("kim@example.test", soon, wrong) == 403 }
             assert came("bo@example.test", soon, good) == 403 && came("kim@example.test", "${soon}0", good) == 403
-            assert came("kim@example.test", past, proof("kim@example.test", past)) == 403
+            assert came("kim@example.test", past, proof("kim@example.test", past) ?? "") == 403
+        }
+    }
+}
+
+test "without a word of its own a server makes no link and lets nobody in by one" {
+    provide { std.sys.Host, std.Log.Null, sqlite.Kept, scope.Libcrypto } {
+        for word in ["", "a word that is too short"] {
+            provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, scope.Crypto.OpenSsl, Settings.Here([("SCOPE_SECRET", word.clone())]) } {
+                let soon = "${now() + 60_000}"
+                let theirs = std.enc.hex_str(host.Crypto.hmac(.Sha256, word, "scope: in kim@example.test $soon "))
+                assert came("kim@example.test", soon, theirs) == 403 && came("kim@example.test", soon, "") == 403
+                assert (try link_for("kim@example.test")) is .Err(Stopped { why }) && why.contains("SCOPE_SECRET")
+            }
         }
     }
 }
@@ -228,5 +241,39 @@ test "another area stays for an open tab for a day from when its release goes aw
         assert std.sys.Fs.read_text("$kept/$file")? == "before" && !std.sys.Fs.exists("$kept/index.html")?
         keep_screens(dir, kept, 600_000)?
         assert !std.sys.Fs.exists("$kept/$file")?
+    }
+}
+
+/// The outside reader can finish only when a second caller has had the database.
+priv shareable service ReadingTrial { fn started(); }
+
+pub layer Program.Waiting: Program, ReadingTrial needs { std.sys.Clock } {
+    let reading: std.sync.Semaphore = std.sync.Semaphore.new(0)
+    let answered_another: std.sync.Semaphore = std.sync.Semaphore.new(0)
+    fn started() { reading.acquire(1) }
+    fn answered(errand: host.Errand) -> host.Answer {
+        match errand.what {
+            .Asked { head, .. } if head.starts_with("GET /read ") => host.Answer { end: .Reading([]) },
+            .Asked { .. } => { answered_another.release(1); said("ordinary") },
+            .Outside { .. } => {
+                reading.release(1)
+                said(if answered_another.acquire_timeout(1, std.time.millis(5_000)) { "while reading" } else { "too late" })
+            },
+            .Back { got, .. } => host.Answer { body: got.clone() ?? [] },
+            _ => host.Answer {},
+        }
+    }
+}
+
+test "an ordinary call uses the database while the file reader is outside" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, sqlite.Kept } {
+        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Waiting } {
+            scope {
+                let reader = fork { assert got_at("/read") == "while reading" }
+                defer reader.join_ok()
+                ReadingTrial.started()
+                assert got_at("/ordinary") == "ordinary"
+            }
+        }
     }
 }

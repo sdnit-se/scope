@@ -4,7 +4,7 @@ namespace page
 fn closes(id: str, name: str, day: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"closes\":$day,\"amount\":null}" }
 fn work(address: str, views: str = "[]", begins: web.Begins = web.Begins {}) -> web.Trial {
     let deal: Vec<str> = [field("name", "Name", "text"), field("closes", "Closes", "date"), field("amount", "Amount", "money")]
-    let task: Vec<str> = [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice"), field("about", "Relations", "links")]
+    let task: Vec<str> = [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice", r#","choices":[{"is":"todo","words":"To do"},{"is":"doing","words":"In progress"},{"is":"waits","words":"Waiting"},{"is":"done","words":"Done"}]"#), field("about", "Relations", "links")]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[$A_VIEW,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"single\":\"Task\",\"label\":\"title\",$may,\"fields\":[${std.text.join(task, ",")}]}]"
     let deals = "[${closes(A, "Network", "\"2026-12-28\"")},${closes(B, "Switches", "\"2026-12-30\"")},${closes(C, "Cameras", "\"2027-02-03\"")},${closes(K, "Phones", "null")}]"
@@ -25,6 +25,14 @@ test "a list stands under days, weeks, months, quarters or years, as somebody li
     assert in_order(work("/deal?view=all&by=closes&sort=-closes"), ["February 2027 1", "December 2026 2", "None 1"])
     // A time is on the day that it is where somebody sits.
     assert in_order(work("/task?by=due&per=day"), ["Mon 28 Dec 1", "Call them", "Tue 29 Dec 1", "Late one"])
+}
+
+test "a deal on a calendar says the company even when its column was left out" {
+    let p = a_list("/deal?view=all&looks=calendar&by=closes&columns=name&day=2027-01-08")
+    assert p.sent.any({ q => q.contains("\"company\"") && q.contains("\"closes\"") })
+    assert p.has_attr("title", "Network · Stenvik Energi") && p.shows("Stenvik Energi")
+    p.press("Week")
+    assert in_order(p, ["Stenvik Energi", "Network"])
 }
 
 test "a list is a calendar, a month or a week of it" {
@@ -63,11 +71,13 @@ test "what is let go on another day gets that day, and keeps its time" {
 }
 
 test "a new one is made on the day that it is asked for on" {
-    let p = work("/deal?view=all&looks=calendar")
-    p.press("New deal in Thu 31 Dec")
-    p.types("New deal in Thu 31 Dec", "Lifts")
-    p.press("Save")
-    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Lifts\",\"closes\":\"2026-12-31\"}") }) && p.shows("Lifts")
+    for touch in [false, true] {
+        let p = work("/deal?view=all&looks=calendar", "[]", web.Begins { touch })
+        p.press("New deal in Thu 31 Dec")
+        p.types("New deal in Thu 31 Dec", "Lifts")
+        p.press("Save")
+        assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Lifts\",\"closes\":\"2026-12-31\"}") }) && p.shows("Lifts")
+    }
 }
 
 test "a card that is moved to a full day is seen there, and keeps the keyboard" {
@@ -117,6 +127,56 @@ test "J leads from nowhere into a calendar, as into a list" {
     assert p.focus.starts_with("card ")
 }
 
+test "a task in the list can be finished and keeps its company and full due time" {
+    let p = work("/task?view=all")
+    p.becomes("task", r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Send the quote","due":"2026-12-28T08:30:00Z","state":"doing","about":{"count":1,"first":[{"kind":"company","id":"00000000-0000-4000-8000-000000000059","name":"Stenvik"}]}}]"#)
+    assert p.shows("Send the quote") && p.shows("Stenvik") && p.has_attr("aria-label", "Mark Stenvik · Send the quote done") && !p.shows("Status")
+    assert p.shows("Mon") && p.has_attr("title", "28 Dec 2026 09:30")
+    assert !p.shows("Relations")
+    p.press("Display")
+    p.press("Relations")
+    p.shuts()
+    assert p.shows("Relations")
+    p.press("Mark Stenvik · Send the quote done")
+    assert p.sent.any({ one => one.contains("\"set\":{\"state\":\"done\"}") && one.contains("\"from\":{\"state\":\"doing\"}") })
+}
+
+test "a short task title is found by the company and the person and only one ring takes Tab" {
+    let p = work("/task?view=all")
+    let rows = r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Call","state":"todo","about":{"count":2,"first":[{"kind":"person","id":"00000000-0000-4000-8000-000000000059","name":"Emma"},{"kind":"company","id":"00000000-0000-4000-8000-000000000060","name":"Stenvik"}]}},{"id":"00000000-0000-4000-8000-000000000058","title":"Follow up","state":"doing","about":{"count":2,"first":[{"kind":"application","id":"00000000-0000-4000-8000-000000000061","name":"Application"},{"kind":"person","id":"00000000-0000-4000-8000-000000000062","name":"Bo Holm"}]}}]"#
+    p.becomes("task", rows)
+    assert p.shows("Call Stenvik") && p.shows("Follow up Bo Holm")
+    assert p.has_attr("aria-description", "In progress")
+    let stops: Vec<str> = []
+    for i in 0..p.app.drawn.nodes.len() {
+        let label = p.app.drawn.attr(i.to_u32(), "aria-label") ?? ""
+        if label.starts_with("Mark ") && label.ends_with(" done") { stops.push(p.app.drawn.attr(i.to_u32(), "tabindex") ?? "") }
+    }
+    assert stops == ["0", "-1"]
+    for search in ["Emma", "Stenvik"] {
+        p.goes("/task?view=all&words=$search")
+        assert p.shows("Call Stenvik") && !p.shows("Follow up")
+    }
+}
+
+test "an instruction that contains just the letters of a company still names it" {
+    assert part.task_label("Call", "All AB") == "All AB · Call"
+    assert part.task_label("Call Stenvik, please", "Stenvik AB") == "Call Stenvik, please"
+}
+
+test "a task in a company’s own state can be finished from its row" {
+    let p = work("/task?view=all")
+    p.becomes("task", r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Call","state":"waits"}]"#)
+    p.press("Mark Call done")
+    assert p.sent.any({ one => one.contains("\"set\":{\"state\":\"done\"}") && one.contains("\"from\":{\"state\":\"waits\"}") })
+}
+
+test "a finished task says the company just once and has no button to finish it again" {
+    let p = work("/task?view=all")
+    p.becomes("task", r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Call Stenvik","state":"done","about":{"count":1,"first":[{"kind":"company","id":"00000000-0000-4000-8000-000000000059","name":"Stenvik AB"}]}}]"#)
+    assert times(p, "Stenvik") == 1 && p.has_attr("aria-label", "Done") && !p.has_attr("aria-label", "Mark Call Stenvik done")
+}
+
 test "the calendar says late on an overdue task until it is done" {
     let p = work("/task?looks=calendar")
     p.becomes("task", "[{\"id\":\"$A\",\"title\":\"Follow up\",\"due\":\"2026-12-24T08:30:00Z\",\"state\":\"todo\"}]")
@@ -129,5 +189,8 @@ test "the calendar says late on an overdue task until it is done" {
 test "a task in the month names the company and keeps the full task and hour on the link" {
     let p = work("/task?looks=calendar")
     p.becomes("task", r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Send the quote","due":"2026-12-28T08:30:00Z","state":"todo","about":{"count":2,"first":[{"id":"00000000-0000-4000-8000-000000000058","kind":"person","name":"Emma"},{"id":"00000000-0000-4000-8000-000000000059","kind":"company","name":"Stenvik"}]}}]"#)
-    assert p.shows("Stenvik") && p.has_attr("title", "09:30 · Send the quote · Stenvik")
+    assert p.shows("Stenvik") && p.shows("09:30") && p.has_attr("title", "09:30 · Send the quote · Stenvik")
+    p.press("Week")
+    p.press("Week after")
+    assert in_order(p, ["Stenvik", "Send the quote", "09:30"]) && p.has_attr("title", "09:30 · Send the quote · Stenvik")
 }

@@ -43,6 +43,8 @@ try {
   const phone = await colleague(browser, { width: 375 })
   const sheets = await phone.newPage()
   await sheets.goto(at + '/customers/' + company + '?full=yes')
+  await sheets.getByRole('button', { name: 'History' }).click()
+  await sheets.getByRole('menuitemradio', { name: /^Files/ }).click()
   await sheets.getByRole('link', { name: /Year\.xlsx/ }).first().tap()
   const tabs = sheets.locator('.file-tabs').first()
   await tabs.getByText('January', { exact: true }).waitFor()
@@ -67,6 +69,10 @@ try {
     const button = (name: string) => dialog.getByRole('button', { name, exact: true })
     try {
       await page.goto(at + '/customers/' + company + '?full=yes')
+      if (width === 390) {
+        await page.getByRole('button', { name: 'History' }).click()
+        await page.getByRole('menuitemradio', { name: /^Files/ }).click()
+      } else await page.getByRole('link', { name: /^Files/ }).click()
       const card = page.getByRole('link', { name: /Cargo\.csv/ }).first()
       await card.waitFor()
       if (width === 1440) {

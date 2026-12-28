@@ -91,7 +91,7 @@ test("a run is done once: sent again under its id it is not begun anew, however 
 })
 
 test("a call of a program is no larger than anybody's, and many at once all come back", async () => {
-  assert.match(await runs(`await scope("change", { changes: [{ kind: "note", id: crypto.randomUUID(), make: true, set: { body: "x".repeat(1_400_000) } }] })`), /The program threw.*more than Scope takes at once, which is 1310720\. Send it in parts\./)
+  assert.match(await runs(`await scope("change", { changes: [{ kind: "note", id: crypto.randomUUID(), make: true, set: { body: "x".repeat(1_500_000) } }] })`), /The program threw.*more than Scope takes at once, which is 1441792\. Send it in parts\./)
   // It is counted in bytes, as the door counts it: a million letters of three bytes each are too many.
   assert.match(await runs(`await scope("change", { changes: [{ kind: "note", id: crypto.randomUUID(), make: true, set: { body: "漢".repeat(1_000_000) } }] })`), /A call of 30\d+ bytes is more than Scope takes at once/)
   const many = await runs(`return (await Promise.all(Array.from({ length: 25 }, () => scope("find", { kind: "company", fields: ["name"] })))).map((one) => one.rows.length)`)

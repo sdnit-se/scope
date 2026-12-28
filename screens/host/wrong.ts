@@ -53,7 +53,7 @@ export const recovered = (stopped: boolean) => {
     const tryAgain = async () => {
       const answer = await fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: !report.words }).catch(() => undefined)
       if (!answer || answer.status >= 500) {
-        receipt.textContent = sv ? 'Rapporten väntar. Låt fliken vara öppen.' : 'Waiting to send. Keep this tab open.'
+        receipt.textContent = sv ? 'Låt fliken vara öppen tills rapporten skickats.' : 'Keep this tab open until the report is sent.'
         if (!navigator.onLine) addEventListener('online', tryAgain, { once: true })
         else setTimeout(tryAgain, 10_000)
         return
@@ -62,7 +62,7 @@ export const recovered = (stopped: boolean) => {
       if (answer.ok && result?.answers?.length) receipt.textContent = sv ? 'Rapporten har kommit fram.' : 'Report received.'
       else {
         receipt.textContent = result?.field === 'words'
-          ? (sv ? 'Texten är för lång. Korta den och försök igen.' : 'The text is too long. Shorten it and try again.')
+          ? (sv ? 'Korta texten och försök igen.' : 'Shorten the text and try again.')
           : (sv ? 'Rapporten gick inte att skicka.' : 'Could not send the report.')
         refused?.()
       }
@@ -73,24 +73,29 @@ export const recovered = (stopped: boolean) => {
   if (!stopped) return
   const panel = document.createElement('section'), title = document.createElement('h2'), again = document.createElement('button')
   title.role = 'alert'
-  title.textContent = sv ? 'Den här sidan har stannat.' : 'This page has stopped.'
+  title.textContent = sv ? 'Sidan har stannat' : 'This page has stopped'
   again.textContent = sv ? 'Ladda om sidan' : 'Reload page'
   again.onclick = () => location.reload()
   const top = (document.activeElement?.getBoundingClientRect().top ?? 0) > innerHeight / 2
-  panel.style.cssText = `position:fixed;${top ? 'top' : 'bottom'}:0;left:0;right:0;max-height:45vh;box-sizing:border-box;z-index:2147483647;background:Canvas;color:CanvasText;padding:12px;overflow:auto;border:1px solid`
+  panel.style.cssText = `position:fixed;${top ? 'top' : 'bottom'}:12px;inset-inline:12px;margin:auto;max-width:440px;max-height:45dvh;z-index:2147483647;overflow:auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px;background:var(--sheet,Canvas);color:var(--ink,CanvasText);border-radius:var(--corner-large,12px);box-shadow:var(--float,0 0 0 1px)`
+  state.style.cssText = 'color:var(--soft);margin-left:auto'
   const words = document.createElement('textarea'), add = document.createElement('button'), receipt = document.createElement('p')
   receipt.role = 'status'
   words.setAttribute('aria-label', sv ? 'Vad hände?' : 'What happened?')
   words.placeholder = sv ? 'Vad hände?' : 'What happened?'
-  words.style.cssText = 'display:block;width:min(100%,32rem);margin-block:16px;min-height:6rem'
+  words.style.cssText = 'width:100%;min-height:68px;max-height:120px;padding:10px;border:1px solid var(--edge-seen);border-radius:var(--corner);background:var(--ground)'
   add.textContent = sv ? 'Skicka mer information' : 'Send more details'
   add.disabled = true
   words.oninput = () => { add.disabled = !words.value.trim() }
   add.onclick = () => {
-    words.readOnly = true; add.disabled = true
+    words.readOnly = true; add.disabled = true; receipt.hidden = false
     void send({ ...details, words: words.value.trim() }, receipt, () => { words.readOnly = false; add.disabled = false })
   }
-  for (const button of [add, again]) button.style.cssText = 'padding:12px;margin:4px;border:1px solid;border-radius:6px'
-  panel.append(title, state, again, words, add, receipt)
+  for (const button of [add, again]) button.style.cssText = 'padding:8px 12px;min-height:40px;border-radius:var(--corner);cursor:pointer;font-weight:var(--firm)'
+  again.style.cssText += ';background:var(--act);color:var(--on-act);margin-left:auto'
+  add.style.cssText += ';border:1px solid var(--edge);background:var(--well)'
+  receipt.style.cssText = 'color:var(--soft);width:100%'
+  receipt.hidden = true
+  panel.append(title, state, words, add, again, receipt)
   document.body.append(panel)
 }

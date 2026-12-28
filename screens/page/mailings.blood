@@ -384,7 +384,7 @@ fn Mailings.place_of(s: Mailings, id: str) -> Option<u64> { s.lines.all.find_ind
 fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
     v.el("section", part.PANE, [.Label(t"Mailings")]) { v =>
         v.el("header", part.TOP, []) { v =>
-            v.el("h1", part.ONLY_SAID, []) { v => v.say(t"Mailings") }
+            v.says("h1", part.ONLY_SAID, t"Mailings")
             mail_tabs(mut v, "mailings", if s.went.state() is .Waits || s.drafts.state() is .Waits && v.kind("draft").is_some() { .None } else { .Some(s.lines.all.len() + s.lines.folded) })
             v.leaf("div", part.GAP, [])
             if !v.narrow { finds(mut v, at.words, web.say(MailingsSaid.Filter { words: web.TYPED })) }
@@ -428,7 +428,7 @@ fn mail_switch(mut v: web.View, s: Mailings) {
         part.button(mut v, if turned_down { t"Mailings: ${mode_words(now.mode)}" } else { t"Mailings are on" }, if open { shuts.clone() } else { web.opens("switch") }, kind: if turned_down { .Edged } else { .Bare }, sign: if turned_down { .Warning } else { .Settings }, alone: !turned_down || v.narrow, wrong: turned_down, opens: .Some(open))
         if !open { return }
         part.popup(mut v, t"Mailings", "dialog", shuts) { v => v.el("div", SWITCH, []) { v =>
-            v.el("h3", web.PLAIN, []) { v => v.say(t"Mailings") }
+            v.says("h3", web.PLAIN, t"Mailings")
             let order: Vec<str> = ["off", "test", "on"]
             let at = order.find_index({ one => one == now.mode }) ?? 0
             let asks: str = if v.open.starts_with("switch ") { v.open[7..].clone() } else { "" }
@@ -437,8 +437,8 @@ fn mail_switch(mut v: web.View, s: Mailings) {
                 let (on, off) = (to == now.mode, to == "on" && !now.may_turn_on)
                 let act = if on || off { web.nothing() } else if i > at { web.opens("switch $to").and(web.say(MailingsSaid.Forget)) } else { web.say(MailingsSaid.Turn { to: to.clone(), waiting: "" }) }
                 v.el("button", REASON, [.Key(to.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "$on"), if off { .Aria("disabled", "true") } else { .None }, .IsIf("on", on || asks == to), .Press(act)]) { v =>
-                    v.el("span", REASON_OF, []) { v => v.say(mode_words(to)) }
-                    if off { v.el("span", part.QUIET, []) { v => v.say(t"Not in your role") } }
+                    v.says("span", part.PANE, mode_words(to))
+                    if off { v.says("span", part.QUIET, t"Not in your role") }
                 }
             } }
             // What a button sends is what stands chosen here, and a question about another one is none about this.
@@ -457,7 +457,7 @@ fn mail_switch(mut v: web.View, s: Mailings) {
                 }
             }
             mail_counts_clicks(mut v)
-            v.el("p", CONSENT_LIKE, []) { v =>
+            v.el("p", part.QUIET_LINES, []) { v =>
                 if now.turned_at is .Some(it) && web.moment(it) is .Some(when) { let who = web.or_empty(now.turned_by.clone()); v.say(t"Changed by $who, $when") }
                 if now.tests > 0 { v.text(" "); v.say(t"${now.tests} test [address|addresses]") }
             }
@@ -475,14 +475,13 @@ fn mail_counts_clicks(mut v: web.View) {
     // Nothing there is yes.
     let on = r.field("value") != "false"
     v.el("button", REASON, [.Key("measuring"), .Attr("type", "button"), .Role("switch"), .Aria("checked", "$on"), .Press(web.writes("setting", r.id, "value", r.field("value"), v.tongue.says(if on { t"Counting turned off." } else { t"Counting turned on." })).with_value("${!on}", "${!on}"))]) { v =>
-        v.el("span", REASON_OF, []) { v => v.say(t"Count opens and clicks") }
-        v.el("span", part.QUIET, []) { v => v.say(t"Only with consent") }
+        v.says("span", part.PANE, t"Count opens and clicks")
+        v.says("span", part.QUIET, t"Only with consent")
         if on { part.sign(mut v, .Done) }
     }
 }
 fn mail_turns(to: str, waiting: str) -> web.Act { web.say(MailingsSaid.Turn { to: to.clone(), waiting: waiting.clone() }) }
 const SWITCH: web.Look = web.look("mailing-switch", [.Stack(.S4), .Pad(.S5, .S5), .Wide(.Beside)])
-const CONSENT_LIKE: web.Look = web.look("mailing-switch-said", [.Ink(.Soft), .Type(.Small)])
 
 /// The places that belong to mail to many, on each of them.
 fn mail_tabs(mut v: web.View, here: str, count: Option<u64>) {
@@ -509,15 +508,15 @@ fn stands_in_it(mut v: web.View, s: Mailings, i: u64, key: str) {
     let (r, draft) = (s.record(i), s.lines.all[i].draft)
     let state = if draft { "draft" } else { read_in(r, "state") }
     match key {
-        "name" => { let name = read_in(r, "name"); part.sketch(mut v, s.sketch_of(r, draft)); if name.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"Without a name") } } else { part.named(mut v, name) } },
-        "design" => { let name = s.sketch_of(r, draft).name; if name.is_empty() { v.el("span", part.LOW, []) { v => v.say(t"No design") } } else { v.text(name) } },
+        "name" => { let name = read_in(r, "name"); part.sketch(mut v, s.sketch_of(r, draft)); if name.is_empty() { v.says("span", part.QUIET, t"Without a name") } else { part.named(mut v, name) } },
+        "design" => { let name = s.sketch_of(r, draft).name; if name.is_empty() { v.says("span", part.LOW, t"No design") } else { v.text(name) } },
         "list" => { if draft && part.field_of(v, "draft", "list") is .Some(f) { part.value(mut v, "draft", f, r, place: .Cell) } else { v.text(list_called(r)) } },
         // Of a mail that is written it says who wrote in it last, and of one that waits the time, which is what matters.
         "when" => { if web.moment(read_in(r, if draft { "changed_at" } else { "goes_at" })) is .Some(when) { let (day, clock) = v.tongue.day_and_time(when); v.el("span", part.LOW, []) { v =>
             let who = web.name_of(r.link("changed_by")).split(" ")[0].clone()
             if state == "scheduled" { v.text("${v.tongue.day_alone(day)} $clock") } else if draft && !who.is_empty() { v.say(t"$who, $when") } else if state == "stopped" { v.say(if mail_stopped(r) is .Leaving(_) { t"Stopping" } else { t"Stopped, $when" }) } else { v.say(t"$when") }
         } } },
-        _ if draft || state is "scheduled" | "never" => { if key == "gone" && state == "scheduled" { v.el("span", part.LOW, []) { v => v.say(t"${number_in(r, "people")}") } } },
+        _ if draft || state is "scheduled" | "never" => { if key == "gone" && state == "scheduled" { v.says("span", part.LOW, t"${number_in(r, "people")}") } },
         _ if is_uncounted(r) || reached_nobody(r) => (),
         "clicked" => { let of = number_in(r, "measured"); if of > 0 { v.say(t"${number_in(r, "clicked")} of $of") } },
         // Those that nobody knows of are missed here, or somebody would think that all of them had it.
@@ -568,7 +567,7 @@ fn mail_came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
             // One from the program before Scope has what somebody wrote there in place of a page, or neither.
             let html = if !got.html.is_empty() { got.html.clone() } else if got.body is .Some(body) && !body.trim().is_empty() { part.old_letter(body) } else { "" }
             if html.is_empty() { part.empty(mut v, t"The letter wasn't kept."); return }
-            if !who.is_empty() && !none_yet { v.el("p", part.QUIET, []) { v => v.say(if state == "scheduled" { t"To $who" } else { t"To $who" }) } }
+            if !who.is_empty() && !none_yet { v.says("p", part.QUIET, if state == "scheduled" { t"To $who" } else { t"To $who" }) }
             v.leaf("iframe", LETTER_BESIDE, [.Attr("srcdoc", html), .Attr("sandbox", ""), .Attr("frameborder", "0"), .Label(t"The letter")])
         } else if !s.got.sorry.is_empty() { part.empty(mut v, t"The letter wasn't kept.") }
     }
@@ -590,31 +589,31 @@ fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
                 let left = (at.ms - v.tongue.now + 999) / 1_000
                 v.el("p", part.STRONG, []) { v => if left <= 90 { v.say(t"Sends to $people [person|people] within two minutes") } else { v.say(t"Sends $day at $clock${mail_zone(v)} to $people [person|people]") } }
             },
-            "going" => { v.el("p", part.STRONG, []) { v => v.say(t"$gone of $people sent") } },
+            "going" => { v.says("p", part.STRONG, t"$gone of $people sent") },
             "stopped" => match mail_stopped(r) {
                 .Before => {
-                    v.el("p", part.STRONG, []) { v => v.say(t"Stopped before anybody got it") }
+                    v.says("p", part.STRONG, t"Stopped before anybody got it")
                     // The server says whether the mail is one that is written again.
                     let again = s.source.len() > 0 && read_in(s.source.row(0), "state") == "draft"
                     if again { v.el("a", part.STRONG, [.To("/mailings/${s.source.key(0)}")]) { v => v.say(t"Open the draft") } }
                 },
                 .Leaving(n) => {
-                    v.el("p", part.STRONG, []) { v => v.say(if n == 0 { t"Stopping" } else { t"Stopping. $n can't be called back" }) }
-                    if gone > 0 { v.el("p", part.PROSE, []) { v => v.say(t"$gone got it") } }
+                    v.says("p", part.STRONG, if n == 0 { t"Stopping" } else { t"Stopping. $n can't be called back" })
+                    if gone > 0 { v.says("p", part.PROSE, t"$gone got it") }
                 },
-                .Unknown => { v.el("p", part.STRONG, []) { v => v.say(t"Stopped. Number of recipients unknown") } },
-                .After => { v.el("p", part.STRONG, []) { v => v.say(mail_ended(gone, number_in(r, "unsure"))) } },
+                .Unknown => { v.says("p", part.STRONG, t"Stopped. Number of recipients unknown") },
+                .After => { v.says("p", part.STRONG, mail_ended(gone, number_in(r, "unsure"))) },
             },
-            "never" => { v.el("p", part.STRONG, []) { v => v.say(t"Never sent") } },
-            "unsure" => { v.el("p", part.STRONG, []) { v => v.say(if read_in(r, "stopped_at").is_empty() { t"$gone of $people got it" } else { mail_ended(gone, number_in(r, "unsure")) }) } },
+            "never" => { v.says("p", part.STRONG, t"Never sent") },
+            "unsure" => { v.says("p", part.STRONG, if read_in(r, "stopped_at").is_empty() { t"$gone of $people got it" } else { mail_ended(gone, number_in(r, "unsure")) }) },
             // What a later server calls something else is not said to have been sent.
-            _ if state != "sent" => { v.el("p", part.STRONG, []) { v => v.say(t"Status unknown") } },
-            _ => { v.el("p", part.STRONG, []) { v => v.say(if is_uncounted(r) { t"Sent. Number of recipients unknown" } else if reached_nobody(r) { t"Reached nobody" } else { t"Sent to $gone" }) } },
+            _ if state != "sent" => { v.says("p", part.STRONG, t"Status unknown") },
+            _ => { v.says("p", part.STRONG, if is_uncounted(r) { t"Sent. Number of recipients unknown" } else if reached_nobody(r) { t"Reached nobody" } else { t"Sent to $gone" }) },
         }
         let unsure = number_in(r, "unsure")
-        if unsure > 0 { v.el("div", LACKS, [.Key("unsure")]) { v => part.sign(mut v, .Warning); v.el("span", part.PROSE, []) { v => v.say(t"$unsure more may have got it. Check the mail server's reports before resending.") } } }
+        if unsure > 0 { v.el("div", LACKS, [.Key("unsure")]) { v => part.sign(mut v, .Warning); v.says("span", part.PROSE, t"$unsure more may have got it. Check the mail server's reports before resending.") } }
         let unsent = number_in(r, "unsent")
-        if unsent > 0 { v.el("p", part.PROSE, []) { v => v.say(t"$unsent not sent") } }
+        if unsent > 0 { v.says("p", part.PROSE, t"$unsent not sent") }
         if state is "scheduled" | "going" { part.facts(mut v) { v =>
             if s.may("mailing.stop") { part.button(mut v, if state == "going" { t"Stop the rest" } else { t"Stop it" }, web.say(MailingsSaid.Stop { mailing: id }), sign: .Close) }
             if state == "scheduled" && s.may("mailing.move") && (r.field("ours") == "true" || s.may("mailing.customers")) { v.el("div", AROUND_IT, []) { v =>
@@ -640,14 +639,14 @@ fn mail_figures(mut v: web.View, r: web.Record) {
             }
         }
         v.el("div", FIGURES_OF, []) { v => for one in [(t"Delivered", delivered), (t"Bounced", bounced), (t"Spam", spam), (t"Unsubscribed", left)] { if one.1 > 0 { v.el("span", FIGURE_OF, [.Key(one.0.key.clone())]) { v =>
-            v.el("span", part.STRONG, []) { v => v.say(t"${one.1}") }
-            v.el("span", part.QUIET, []) { v => v.say(one.0) }
+            v.says("span", part.STRONG, t"${one.1}")
+            v.says("span", part.QUIET, one.0)
         } } } }
         if measured == 0 { return }
-        v.el("p", part.PROSE, []) { v => v.say(t"Of $measured counted: ${number_in(r, "clicked")} clicked, ${number_in(r, "opened")} may have opened") }
+        v.says("p", part.PROSE, t"Of $measured counted: ${number_in(r, "clicked")} clicked, ${number_in(r, "opened")} may have opened")
         for one in (try std.json.decode<Vec<scope.mailings.Linked>>(r.field("links"))).ok() ?? [] { v.el("div", LACKS, [.Key(one.link.clone())]) { v =>
-            v.el("span", REASON_N, []) { v => v.say(t"${one.people}") }
-            v.el("span", part.PROSE, []) { v => v.text(one.link.replace("https://", "")) }
+            v.says("span", REASON_N, t"${one.people}")
+            v.texts("span", part.PROSE, one.link.replace("https://", ""))
         } }
     }
 }

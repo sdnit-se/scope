@@ -25,7 +25,7 @@ fn Consultants.lay(s: Consultants, at: ListAt) -> Lay {
 fn Consultants.lists(s: Consultants) -> Lay {
     let now = one_of("state", ["ongoing", "may_have_ended"])
     Lay {
-        page: "assignment", kind: "assignment", with: ["since", "last", "until", "runs_on"], fills: ["answers"],
+        page: "assignment", kind: "assignment", with: ["since", "last", "until", "runs_on"], fills: ["answers"], speaks: ["until"],
         extra: [
             part.Column { key: "answers", words: t"Last day", px: 440, grows: true, sorts: false, still: true, spot: .Below },
             // The books know months and no days.
@@ -80,7 +80,7 @@ impl web.Page<ListAt, ListSaid> for Consultants {
 }
 
 fn of_work(mut v: web.View, r: web.Record, key: str) {
-    let day = web.day((try std.json.decode<str>(r.field(key))).ok() ?? "")
+    let day = web.day(r.text(key))
     match key {
         "answers" => answers(mut v, r),
         _ if key.starts_with(DAY) => if may_answer(v) { answer(mut v, r, key[DAY.len()..].clone()) },
@@ -92,7 +92,7 @@ fn of_work(mut v: web.View, r: web.Record, key: str) {
 fn may_answer(v: web.View) -> bool { if v.kind("assignment") is .Some(k) && k.may.contains("change") && part.field_of(v, "assignment", "runs_on") is .Some(f) { f.sets } else { false } }
 /// One of those, under the day that stands over it. A second press takes it away again.
 fn answer(mut v: web.View, r: web.Record, place: str) {
-    let who = (try std.json.decode<str>(r.field("name"))).ok() ?? ""
+    let who = r.text("name")
     let (runs, which): (bool, str) = (place == "runs_on", "")
     let ahead = ends_ahead(v.tongue.today(), 6)
     for i in 0..ahead.len() { if place == "${i + 1}" { which = std.time.format_date(ahead[i]) } }
@@ -105,8 +105,8 @@ const ANSWERS: web.Look = web.look("answers", [.Row(.None), .Clips])
 /// would lie over the rows.
 fn answers(mut v: web.View, r: web.Record) {
     if !may_answer(v) { return }
-    let who = (try std.json.decode<str>(r.field("name"))).ok() ?? ""
-    let (now, runs) = ((try std.json.decode<str>(r.field("until"))).ok() ?? "", r.field("runs_on") == "true")
+    let who = r.text("name")
+    let (now, runs) = (r.text("until"), r.field("runs_on") == "true")
     let choices: Vec<part.Item> = [part.Item { words: t"Runs on", on: runs, marks: .One, act: web.does(part.Do.Ends { ids: [r.id.clone()], day: "", runs_on: !runs, quiet: true }) }]
     for day in ends_ahead(v.tongue.today(), 6) {
         let (put, short) = (std.time.format_date(day), v.tongue.date(day))

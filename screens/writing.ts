@@ -23,8 +23,14 @@ const opens = async (nth: number, how: How = {}) => {
 /** A colleague writes another city, and that has come here. */
 const changed = async (page: Page, nth: number) => {
   const other = await opens(nth, { as: 'colleague' }), name = `Trial ${Date.now() % 100_000}`
-  await other.locator('aside').getByRole('button', { name: /^City(:|$)/ }).click(); await other.getByRole('textbox', { name: 'City', exact: true }).fill(name); await other.keyboard.press('Enter')
+  await other.locator('aside').getByRole('link', { name: 'Details' }).click(); await other.locator('aside').getByRole('button', { name: /^City(:|$)/ }).click(); await other.getByRole('textbox', { name: 'City', exact: true }).fill(name); await other.keyboard.press('Enter')
   await page.waitForFunction((name) => document.body.innerText.includes(name), name); await other.context().close()
+}
+/** A note in the history is one line until somebody opens it. */
+const opened = async (page: Page, words: string) => {
+  const note = page.locator('aside article').filter({ hasText: words }).first(), press = note.getByRole('button', { name: words }).first(); await press.waitFor()
+  if (await press.getAttribute('aria-expanded') !== 'true') await press.click()
+  return note
 }
 const text = (page: Page) => page.getByRole('textbox', { name: 'Write a note' })
 /** The lines as they stand there, and `|` where the caret is, or where what is marked begins and ends. */
@@ -80,13 +86,12 @@ const plain = async () => {
     await text(page).locator('[data-line]').first().click({ position: { x: 2, y: 8 } }); await keys.type('2'); await reads(page, 'where one presses', ['2|abcdUVWXYZ1efgh'])
   })
   await tells('back where one was', async () => {
-    const button = (name: string) => page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name, exact: true })
+    const plus = () => page.getByRole('button', { name: 'Insert', exact: true })
     const shut = () => page.waitForFunction(() => !document.querySelector('[popover]:popover-open'))
     // What the browser closes itself, as at Android's way back, gives the keyboard to the text and says so only later.
     const native = () => page.evaluate(() => { for (const one of document.querySelectorAll<HTMLElement>('[popover]:popover-open')) one.hidePopover() })
     const ways: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
-      ['the line', () => keys.press('ControlOrMeta+k'), () => keys.press('Escape')], ['a menu', () => button('Text style').click(), () => keys.press('Escape')], ['where a link leads', () => button('Link').click(), () => keys.press('Escape')],
-      ['a menu that the browser closes', () => button('Text style').click(), native], ['a link that the browser closes', () => button('Link').click(), native],
+      ['the line', () => keys.press('ControlOrMeta+k'), () => keys.press('Escape')], ['a menu', () => plus().click(), () => keys.press('Escape')], ['a menu that the browser closes', () => plus().click(), native],
     ]
     for (const [what, opens, closes] of ways) {
       await empties(page); await keys.type('before after'); for (let n = 0; n < 5; n++) await keys.press('ArrowLeft')
@@ -99,12 +104,12 @@ const plain = async () => {
     await keys.press('Shift+Tab'); await text(page).fill('all of it'); await reads(page, 'but what is marked at once when it gets the keyboard is written over', ['all of it|'])
   })
   await tells('keeping and sending', async () => {
-    await empties(page); await keys.type('first'); await keys.press('Enter'); await keys.type('second'); await page.reload(); await text(page).waitFor(); await page.waitForTimeout(150)
-    is('what was written is there after the page was loaded anew', (await now(page)).map((one) => one.replace('|', '')), ['first', 'second'])
+    const first = `first ${Date.now() % 100_000}`; await empties(page); await keys.type(first); await keys.press('Enter'); await keys.type('second'); await page.reload(); await text(page).waitFor(); await page.waitForTimeout(150)
+    is('what was written is there after the page was loaded anew', (await now(page)).map((one) => one.replace('|', '')), [first, 'second'])
     await text(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
     is('it is empty once it is sent', (await now(page)).map((one) => one.replace('|', '')), [''])
-    is('and stands below', (await page.locator('aside article').first().innerText()).includes('second!'))
-    await page.getByRole('button', { name: 'Undo' }).last().click(); await page.waitForFunction(() => !document.querySelector('aside article')?.textContent?.includes('second!')); good++
+    is('and stands below', (await (await opened(page, first)).innerText()).includes('second!'))
+    await page.getByRole('button', { name: 'Undo' }).last().click(); await page.waitForFunction((first) => !document.querySelector('aside')?.textContent?.includes(first), first); good++
   })
   await page.context().close()
 }
@@ -160,11 +165,16 @@ const composed = async () => {
 /** Lists, marks and links: by what one types, by a key and by a button, with the keyboard in the text all the while. */
 const tools = async () => {
   const page = await opens(3), keys = page.keyboard, looks = () => page.evaluate(() => document.querySelector('[contenteditable=true]')!.innerHTML.replace(/ (class|data-[a-z]+|type|style|contenteditable|role|aria-[a-z]+)="[^"]*"/g, '').replace(/<svg.*?<\/svg>|<br>/g, ''))
-  const has = () => page.evaluate(() => document.activeElement?.getAttribute('contenteditable')), press = async (name: string) => { await page.getByRole('button', { name, exact: true }).click(); await page.waitForTimeout(40) }
+  const bar = page.getByRole('toolbar', { name: 'Formatting' }), has = () => page.evaluate(() => document.activeElement?.getAttribute('contenteditable')), press = async (name: string) => { await page.getByRole('button', { name, exact: true }).click(); await page.waitForTimeout(40) }
   await tells('what one types makes something of a line', async () => {
     await text(page).click(); await keys.type('# Head'); await keys.press('Enter'); await keys.type('- one'); await keys.press('Enter'); await keys.type('two'); await keys.press('Tab'); await keys.press('Enter'); await keys.press('Enter'); await keys.press('Enter'); await keys.type('and **bold** too')
     is('a heading, a list in a list, and bold', await looks(), '<h3>Head</h3><ul><li><p>one</p><ul><li><p>two</p></li></ul></li></ul><p>and <span>bold</span> too</p>')
     is('and Blood holds the same', await held(page), await now(page))
+  })
+  await tells('a block that is moved', async () => {
+    await empties(page); await keys.type('one'); await keys.press('Enter'); await keys.type('two'); await keys.press('Enter'); await keys.type('three'); await keys.press('Alt+ArrowUp'); await stands_now(page, 'Alt and an arrow move it, and the caret goes along', ['one', 'three|', 'two'])
+    await keys.press('Alt+ArrowDown'); await keys.press('Shift+Home'); await press('More formatting'); await page.getByRole('menuitem', { name: 'Duplicate' }).click(); await stands_now(page, 'and it is copied from the menu', ['one', 'two', 'three', '|three'])
+    await keys.press('ControlOrMeta+z'); await keys.press('ControlOrMeta+z'); await keys.press('ControlOrMeta+z'); await page.waitForTimeout(40); is('and all of it is taken back', (await now(page)).map((one) => one.replaceAll('|', '')), ['one', 'two', 'three'])
   })
   await tells('one press takes one letter', async () => {
     await empties(page); await keys.type('- abc'); await keys.press('Enter'); await keys.type('de'); await keys.press('ArrowUp'); await keys.press('Home'); await keys.press('ArrowRight'); await keys.press('Delete')
@@ -178,6 +188,12 @@ const tools = async () => {
       is(`and Backspace leads out of an empty ${first}`, await looks(), '<p></p>')
     }
   })
+  await tells('where the bar stands', async () => {
+    // Also in a text that is longer than the window.
+    await empties(page); await text(page).evaluate((it) => { (it as HTMLElement).focus() }); for (let i = 0; i < 44; i++) { await keys.type(`word${i}`); if (i < 43) await keys.press('Enter') }
+    const line = text(page).locator('[data-line]').nth(30); await line.scrollIntoViewIfNeeded(); await line.dblclick({ position: { x: 10, y: 8 } }); await bar.waitFor(); await page.waitForTimeout(120)
+    is('beside the word that is marked', await page.evaluate(() => { const bar = document.querySelector('[data-bar]')!.getBoundingClientRect(), words = getSelection()!.getRangeAt(0).getBoundingClientRect(); return Math.min(Math.abs(words.top - bar.bottom), Math.abs(bar.top - words.bottom)) < 24 }))
+  })
   await tells('marks', async () => {
     await empties(page); await keys.type('a word here'); await page.evaluate(() => { const node = document.querySelector('[contenteditable=true] [data-line]')!.firstChild!; getSelection()!.setBaseAndExtent(node, 2, node, 6) }); await page.waitForTimeout(40)
     await keys.press('ControlOrMeta+b'); await page.waitForTimeout(40); is('Ctrl and B make bold what is marked, and nothing goes', await looks(), '<p>a <span>word</span> here</p>')
@@ -189,9 +205,12 @@ const tools = async () => {
     await page.evaluate(() => document.execCommand('bold')); await page.waitForTimeout(40); is('and what a phone asks for by itself does the same', (await now(page)), ['a |word| here'])
   })
   await tells('what a line is', async () => {
+    // What stands over marked words is gone when none are.
+    await keys.press('ArrowRight'); await bar.waitFor({ state: 'hidden' }); good++; await keys.press('Shift+Home'); await bar.waitFor(); good++
+    is('it stands clear of the words that are marked', await page.evaluate(() => { const bar = document.querySelector('[data-bar]')!.getBoundingClientRect(), words = getSelection()!.getRangeAt(0).getBoundingClientRect(); return bar.bottom <= words.top || bar.top >= words.bottom }))
     await press('Text style'); await page.getByRole('menuitemradio', { name: 'Quote' }).click(); await page.waitForTimeout(80)
     is('is picked from a menu, and one goes on writing', [(await looks()).startsWith('<blockquote><p>a '), await has()], [true, 'true'])
-    await press('To-do list'); await page.getByRole('checkbox', { name: 'Done' }).click(); await page.waitForTimeout(40); is('what is done is ticked', await page.getByRole('checkbox', { name: 'Done' }).getAttribute('aria-checked'), 'true')
+    await press('Insert'); await page.getByRole('menuitemradio', { name: 'To-do list' }).click(); await page.getByRole('checkbox', { name: 'Done' }).click(); await page.waitForTimeout(40); is('what is done is ticked', await page.getByRole('checkbox', { name: 'Done' }).getAttribute('aria-checked'), 'true')
     await keys.press('ControlOrMeta+z'); await page.waitForTimeout(40); is('and that is taken back too', await page.getByRole('checkbox', { name: 'Done' }).getAttribute('aria-checked'), 'false')
     await page.screenshot({ path: `${pictures}/writer-tools.png` })
   })
@@ -205,36 +224,36 @@ const saves = async () => {
   const plainly = async (page: Page) => (await now(page)).map((one) => one.replace('|', ''))
   const stands = (page: Page, wants: string[]) => page.waitForFunction((wants) => JSON.stringify([...document.querySelectorAll('[contenteditable=true] [data-line]')].map((one) => one.textContent)) === wants, JSON.stringify(wants)).then(() => true, async () => JSON.stringify(await plainly(page)))
   const saved = (page: Page, timeout = 15_000) => page.getByText('Saved', { exact: true }).waitFor({ timeout })
-  await text(page).click(); await keys.type('Price > 900 & more'); await keys.press('Enter'); await keys.type('two'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
-  await page.waitForTimeout(400); await page.locator('article', { hasText: 'Price' }).first().getByRole('button', { name: /^More for/ }).click(); await page.getByRole('menuitem', { name: 'Open', exact: true }).click(); await mine(page).waitFor()
+  const price = `Price > ${Date.now() % 100_000} & more`; await text(page).click(); await keys.type(price); await keys.press('Enter'); await keys.type('two'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
+  await page.waitForTimeout(400); await (await opened(page, price)).getByRole('button', { name: /^More for/ }).click(); await page.getByRole('menuitem', { name: 'Open', exact: true }).click(); await mine(page).waitFor()
   const there = page.url()
   await tells('a text that saves itself', async () => {
-    is('it stands there as it was typed', await plainly(page), ['Price > 900 & more', 'two'])
-    await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type(' three'); await stands_now(page, 'letters', ['Price > 900 & more', 'two three|'])
-    await saved(page); await page.reload(); await mine(page).waitFor(); is('and are there when the page is loaded anew', await stands(page, ['Price > 900 & more', 'two three']))
+    is('it stands there as it was typed', await plainly(page), [price, 'two'])
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type(' three'); await stands_now(page, 'letters', [price, 'two three|'])
+    await saved(page); await page.reload(); await mine(page).waitFor(); is('and are there when the page is loaded anew', await stands(page, [price, 'two three']))
   })
   await tells('without a line', async () => {
     await mine(page).click(); await keys.press('ControlOrMeta+End'); await page.context().setOffline(true); await keys.type(' four'); await page.waitForTimeout(1_600)
-    await stands_now(page, 'one writes on without a line', ['Price > 900 & more', 'two three four|']); is('and it is not said to be saved', await page.getByText('Saved', { exact: true }).count(), 0)
+    await stands_now(page, 'one writes on without a line', [price, 'two three four|']); is('and it is not said to be saved', await page.getByText('Saved', { exact: true }).count(), 0)
     await page.goto('about:blank'); await page.context().setOffline(false); await page.goto(there); await mine(page).waitFor()
-    is('it is there when the page is opened again', await stands(page, ['Price > 900 & more', 'two three four'])); await saved(page)
+    is('it is there when the page is opened again', await stands(page, [price, 'two three four'])); await saved(page)
   })
   await tells('left at once', async () => {
     const left = () => page.evaluate(() => Object.entries(localStorage).filter(([name, value]) => name.includes('text note') && value.length > 4).length)
     await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type(' five'); await page.getByRole('link', { name: 'Today', exact: true }).click(); await page.waitForURL(/today/)
     await page.waitForFunction(() => !Object.entries(localStorage).some(([name, value]) => name.includes('text note') && value.length > 4)); is('what one leaves at once is saved from another page', await left(), 0)
     // A tab that is closed in the middle of a word has it when it is opened again, whether or not that had arrived.
-    await page.goto(there); await mine(page).waitFor(); is('and is there', await stands(page, ['Price > 900 & more', 'two three four five']))
+    await page.goto(there); await mine(page).waitFor(); is('and is there', await stands(page, [price, 'two three four five']))
     await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 5; i++) await keys.press('Backspace')
-    const closed = await page.context().newPage(); await page.goto('about:blank'); await closed.goto(there); await mine(closed).waitFor(); is('nor is what was taken away there again', await stands(closed, ['Price > 900 & more', 'two three four'])); await saved(closed, 7_000).catch(() => undefined); await closed.close()
-    await page.goto(there); await mine(page).waitFor(); is('nor later', await stands(page, ['Price > 900 & more', 'two three four']))
+    const closed = await page.context().newPage(); await page.goto('about:blank'); await closed.goto(there); await mine(closed).waitFor(); is('nor is what was taken away there again', await stands(closed, [price, 'two three four'])); await saved(closed, 7_000).catch(() => undefined); await closed.close()
+    await page.goto(there); await mine(page).waitFor(); is('nor later', await stands(page, [price, 'two three four']))
   })
   await tells('a point that is ticked by mistake', async () => {
     await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.press('Enter'); await keys.type('[] call'); await saved(page)
     await page.evaluate(() => (document.activeElement as HTMLElement).blur()); const box = mine(page).getByRole('checkbox'); await page.waitForTimeout(1_200)
     await box.click(); is('a press ticks it', await box.getAttribute('aria-checked'), 'true'); await keys.press('ControlOrMeta+z')
     await page.waitForFunction(() => document.querySelector('[contenteditable=true] [role=checkbox]')?.getAttribute('aria-checked') === 'false').then(() => { good++ }, () => bad.push('Ctrl Z at once takes a tick back: it stays'))
-    await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 6; i++) await keys.press('Backspace'); await stands(page, ['Price > 900 & more', 'two three four']); await saved(page)
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 6; i++) await keys.press('Backspace'); await stands(page, [price, 'two three four']); await saved(page)
   })
   await tells('a picture in a note that is saved already', async () => {
     const has = (page: Page, many: number) => page.waitForFunction((many) => [...document.querySelectorAll<HTMLImageElement>('[contenteditable=true] img')].filter((one) => one.naturalWidth === 40).length === many, many).then(() => true, () => false)
@@ -242,19 +261,19 @@ const saves = async () => {
     const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(there); await mine(theirs).waitFor(); is('a colleague has it from the server', await has(theirs, 1))
     await keys.press('ControlOrMeta+z'); await page.waitForTimeout(1_300); await saved(page); is('taken back it is gone for them too', await has(theirs, 0))
     await keys.press('ControlOrMeta+Shift+z'); await page.waitForTimeout(1_300); await saved(page); is('and it comes back', await has(theirs, 1)); await theirs.reload(); await mine(theirs).waitFor(); is('also from the server, out of the trash', await has(theirs, 1))
-    await keys.press('ControlOrMeta+z'); await page.waitForTimeout(1_300); await saved(page); await theirs.context().close(); is('and all is as it was', await stands(page, ['Price > 900 & more', 'two three four']))
+    await keys.press('ControlOrMeta+z'); await page.waitForTimeout(1_300); await saved(page); await theirs.context().close(); is('and all is as it was', await stands(page, [price, 'two three four']))
   })
   await tells('in two windows', async () => {
     const other = await page.context().newPage(); await other.goto(there); await mine(other).waitFor()
-    await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); is('the other window shows it at once', await stands(other, ['Price > 900 & more', 'two three four!']))
-    await mine(other).click(); await other.keyboard.press('ControlOrMeta+Home'); await other.keyboard.type('A '); is('and this one what is written there', await stands(page, ['A Price > 900 & more', 'two three four!']))
-    await other.waitForTimeout(1_600); await other.close(); is('and it stays', await stands(page, ['A Price > 900 & more', 'two three four!']))
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); is('the other window shows it at once', await stands(other, [price, 'two three four!']))
+    await mine(other).click(); await other.keyboard.press('ControlOrMeta+Home'); await other.keyboard.type('A '); is('and this one what is written there', await stands(page, [`A ${price}`, 'two three four!']))
+    await other.waitForTimeout(1_600); await other.close(); is('and it stays', await stands(page, [`A ${price}`, 'two three four!']))
   })
   await tells('beside a colleague', async () => {
-    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(there); await mine(theirs).waitFor(); is('a colleague sees it', await stands(theirs, ['A Price > 900 & more', 'two three four!']))
+    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(there); await mine(theirs).waitFor(); is('a colleague sees it', await stands(theirs, [`A ${price}`, 'two three four!']))
     await mine(page).click(); await keys.press('ControlOrMeta+End'); await mine(theirs).click(); await theirs.keyboard.press('ControlOrMeta+Home')
     await Promise.all([keys.type(' from me', { delay: 30 }), theirs.keyboard.type('Their ', { delay: 30 })])
-    const both = ['Their A Price > 900 & more', 'two three four! from me']
+    const both = [`Their A ${price}`, 'two three four! from me']
     is('both write at once, and one has all of it', await stands(page, both)); is('and so has the other', await stands(theirs, both))
     await keys.type('.'); is('the caret stood still', (await now(page)).at(-1), 'two three four! from me.|'); await theirs.context().close()
   })
@@ -277,20 +296,25 @@ const gives = (page: Page, how: 'paste' | 'drop', name: string, type: string) =>
 const puts = async () => {
   const page = await opens(5), keys = page.keyboard, box = page.getByRole('listbox', { name: 'Results' })
   await tells('a picture in a note', async () => {
-    await text(page).click(); await keys.type('Before'); await gives(page, 'paste', 'Boat.png', 'image/png')
+    const name = `Before ${Date.now() % 100_000}`; await text(page).click(); await keys.type(name); await gives(page, 'paste', 'Boat.png', 'image/png')
     const picture = text(page).locator('img'); await picture.waitFor(); await page.waitForFunction(() => (document.querySelector('[contenteditable=true] img') as HTMLImageElement)?.naturalWidth === 40); good++
-    await keys.type('After'); await reads(page, 'one writes on below it', ['Before', '', 'After|'])
+    await keys.type('After'); await reads(page, 'one writes on below it', [name, '', 'After|'])
     const plans = () => page.locator('aside article').filter({ hasText: 'Plan.txt' }).count(), before = await plans()
     await gives(page, 'drop', 'Plan.txt', 'text/plain'); await text(page).getByText('Plan.txt').waitFor(); good++
     is('nothing of it is on the customer yet', await plans(), before)
     await page.waitForTimeout(600); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
-    const note = page.locator('aside article').filter({ hasText: 'After' }).first(); await note.locator('img').waitFor()
+    const note = await opened(page, name); await note.locator('img').waitFor()
     await page.screenshot({ path: `${pictures}/puts-${engine}.png` })
     is('it stands in the note that was saved', await note.locator('img').count(), 1); is('and the file by its name, which can come after it', await note.getByText('Plan.txt').waitFor({ timeout: 10_000 }).then(() => note.getByText('Plan.txt').count(), () => 0), 1)
     // From the server, by somebody else.
-    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); const there = theirs.locator('aside article').filter({ hasText: 'After' }).first(); await there.locator('img').waitFor()
+    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); const there = await opened(theirs, name); await there.locator('img').waitFor()
     is('and a colleague sees the picture', await there.locator('img').evaluate(async (it) => { const one = it as HTMLImageElement; if (!one.complete) await new Promise((done) => { one.onload = done; one.onerror = done }); return one.naturalWidth }), 40); await theirs.context().close()
     await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
+  })
+  await tells('a file from the plus', async () => {
+    await empties(page); await keys.type('Look'); const picker = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Picture or file' }).click()
+    await (await picker).setFiles({ name: 'Plan.txt', mimeType: 'text/plain', buffer: Buffer.from('a plan') }); await text(page).getByText('Plan.txt').waitFor(); await keys.type('after'); await stands_now(page, 'the menu is gone, and one writes on under it', ['Look', 'Plan.txt', 'after|'])
+    for (let i = 0; i < 12 && (await now(page)).join('') !== '|'; i++) await keys.press('Backspace')
   })
   await tells('writing on where a picture is marked', async () => {
     const clears = async () => { for (let i = 0; i < 40 && await page.evaluate(() => { const it = document.querySelector('[contenteditable=true]')!; return !!it.textContent || !!it.querySelector('img') || it.querySelectorAll('[data-line]').length > 1 }); i++) await keys.press('Backspace') }
@@ -299,6 +323,10 @@ const puts = async () => {
     await clears(); await keys.type('word'); await keys.press('Shift+Home'); await keys.press('ControlOrMeta+c')
     await alone(); await keys.press('ControlOrMeta+v'); await reads(page, 'what is pasted does too', ['', 'word|'])
     await alone(); await keys.press('Enter'); await keys.type('x'); await reads(page, 'and Enter makes one', ['', 'x|'])
+    // What is done to a picture stands over it while it is marked.
+    await alone(); const bar = page.getByRole('toolbar', { name: 'Formatting' }); await bar.waitFor(); await bar.getByRole('button', { name: 'Size and place' }).click(); await page.getByRole('menuitemradio', { name: 'Small' }).click(); await page.waitForTimeout(60)
+    is('it gets a size', await text(page).locator('img').getAttribute('width'), '160'); is('and stays marked', await bar.isVisible()); await page.screenshot({ path: `${pictures}/picture-${engine}.png` })
+    await bar.getByRole('button', { name: 'Delete' }).click(); await reads(page, 'and goes by its own sign', ['|'])
     await alone(); await keys.press('Backspace'); await reads(page, 'and Backspace takes it away', ['|'])
     for (const [what, words, wants] of [['at its end', 'some words', ['|some words', '']], ['at its front', '', ['', 'under|']]] as [string, string, string[]][]) for (const key of ['Backspace', 'y', 'z']) {
       await clears(); await keys.type(words); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); if (words) await keys.press('Backspace'); else await keys.type('under')
@@ -317,15 +345,15 @@ const puts = async () => {
     await clears()
   })
   await tells('a photo that is long on its way', async () => {
-    const note = (page: Page) => page.locator('aside article').filter({ hasText: 'Quay' }).first()
+    const name = `Quay ${Date.now() % 100_000}`
     // Held back in the page: a request that Playwright holds in WebKit goes on without what is in it at times.
     await page.evaluate(() => { const real = window.fetch, held = new Promise<void>((done) => { (globalThis as any).go = done }); window.fetch = async (to, how) => { if (/\/file\/[^/]+\/\d+$/.test(String(to))) await held; return real(to, how) } })
-    await empties(page); await keys.type('Quay'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
+    await empties(page); await keys.type(name); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
     // Another window of whoever wrote it takes a text over from one that says nothing for five seconds, and this one goes on saying that it has it.
     const other = await page.context().newPage(); await other.goto(page.url())
-    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); await note(theirs).waitFor(); is('a colleague has the words meanwhile', await note(theirs).locator('img').count(), 0)
+    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); is('a colleague has the words meanwhile', await (await opened(theirs, name)).locator('img').count(), 0)
     await page.waitForTimeout(7_000); is('it is still said to be on its way', await page.getByText('Sending Quay.png').count(), 1); await page.evaluate(() => (globalThis as any).go())
-    for (const [who, one] of [['whoever wrote it', page], ['their other window', other], ['a colleague', theirs]] as const) is(`then ${who} sees it`, await note(one).locator('img').waitFor({ timeout: 40_000 }).then(() => true, () => false))
+    for (const [who, one] of [['whoever wrote it', page], ['their other window', other], ['a colleague', theirs]] as const) is(`then ${who} sees it`, await (await opened(one, name)).locator('img').waitFor({ timeout: 40_000 }).then(() => true, () => false))
     await theirs.context().close(); await other.close(); await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
   })
   await tells('somebody named', async () => {
@@ -356,7 +384,16 @@ const others = async () => {
     await page.evaluate(() => { const line = document.querySelector('[contenteditable=true] [data-line]')!, it = getSelection()!; it.setBaseAndExtent(line.firstChild!, 5, line.firstChild!, 8) }); await page.waitForTimeout(40)
     // As a phone does it when one takes another word than the one that was typed.
     await page.evaluate(() => { document.execCommand('insertText', false, 'Kimberly') }); await reads(page, 'another word in the place of one', ['Ring Kimberly|'])
+    // By finger what one does with words stands at the foot of what is seen, whether some are marked or not, and leaves the keyboard in the text.
+    const bar = page.getByRole('toolbar', { name: 'Formatting' }); await bar.waitFor(); is('the bar stands at the foot of what is seen', await bar.evaluate((it) => Math.abs(it.getBoundingClientRect().bottom - (visualViewport!.offsetTop + visualViewport!.height)) < 2 && it.clientWidth >= innerWidth - 4))
+    await bar.getByRole('button', { name: 'Bold' }).tap(); await keys.type(' now'); await reads(page, 'a tap there and one writes on', ['Ring Kimberly now|'])
     await page.screenshot({ path: `${pictures}/writer-950.png` })
+    for (let i = 0; i < 40; i++) await keys.press('Enter'); await keys.type('low'); await page.waitForTimeout(150)
+    is('no line that one writes in lies behind it', await page.evaluate(() => { const it = getSelection()!.focusNode!, line = (it instanceof Element ? it : it.parentElement)!.closest('[data-line]')!.getBoundingClientRect(); return line.bottom <= document.querySelector('[data-bar]')!.getBoundingClientRect().top + 1 }))
+    await page.getByRole('button', { name: /^When/ }).tap(); await bar.waitFor({ state: 'hidden' }); good++; await keys.press('Escape')
+    const ends = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--high'))
+    await text(page).tap(); await bar.waitFor(); await page.waitForTimeout(60); is('the page ends where the bar begins', (await ends()) !== ''); await page.getByRole('button', { name: 'Save', exact: true }).tap(); await page.waitForSelector('text=Note saved.'); await page.waitForTimeout(120); is('and has all of its height again when that has gone', await ends(), '')
+    await page.getByRole('button', { name: 'Undo' }).last().tap(); await page.waitForTimeout(200)
   })
   await tells('what is pasted', async () => {
     await empties(page); await keys.type('one'); await keys.press('Enter'); await keys.type('two'); await keys.press('ControlOrMeta+a'); await keys.press('ControlOrMeta+c')

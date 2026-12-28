@@ -16,7 +16,6 @@ try {
     assert(answer.ok(), await answer.text())
     return (await answer.json()).answers[0]
   }
-  const link = (name: string) => page.getByRole('link', { name, exact: true })
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const field = (name: string) => page.getByRole('textbox', { name, exact: true })
   const time = 'Visit on Tuesday', words = 'Can we meet at ten?'
@@ -25,7 +24,7 @@ try {
   assert(customer.pathname.startsWith('/next/customers/'))
   customer.searchParams.set('full', 'yes')
   await page.goto(customer.href)
-  await link('Mail').click()
+  await button('Mail').click()
   await field('Subject').fill(time)
   await field('Write mail').click()
   await page.keyboard.type(words)

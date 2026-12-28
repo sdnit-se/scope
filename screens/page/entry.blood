@@ -3,12 +3,12 @@ namespace page
 
 @derive(std.Json)
 pub struct Ways_ {
-    me: web.Learnt<scope.signin.Profile> = web.Learnt.none(), all: web.Learnt<scope.signin.Ways> = web.Learnt.none(), domains: web.Asked<Domain_> = web.Asked.none(),
+    me: web.Learnt<scope.signin.Profile> = web.Learnt.none(), all: web.Learnt<scope.signin.Ways> = web.Learnt.none(), domains: web.Asked<Domain> = web.Asked.none(),
     /// The secret that a phone is being given, and why a code was not taken.
     new: Option<scope.signin.NewSecond> = .None, sorry: str = "",
 }
 @derive(std.Json, web.Row)
-pub struct Domain_ { pub id: scope.Id, pub name: Option<str>, pub proven_at: Option<str> }
+pub struct Domain { pub id: scope.Id, pub name: Option<str>, pub proven_at: Option<str> }
 fn opens_door(said: part.Entry) -> web.Act { web.does(part.Do.Entry { said: said.clone() }) }
 
 fn Ways_.asks(mut w: Ways_, at: SettingsAt, mut d: web.Data) {
@@ -27,7 +27,7 @@ fn set_ways(mut v: web.View, w: Ways_, at: SettingsAt) {
     part.settings_page(mut v, "/settings/signing-in", t"Signing in") { v =>
         let me = w.me.now
         part.settings_group(mut v, t"Sign-in methods") { v =>
-            part.setting(mut v, "email", t"Email", .None, at.at == "email") { v => if me is .Some(it) { v.el("span", part.TAB_NAME, [.Attr("title", it.email.clone())]) { v => v.text(it.email) }; another_address(mut v) } }
+            part.setting(mut v, "email", t"Email", .None, at.at == "email") { v => if me is .Some(it) { another_address(mut v, it.email) } }
             if me is .Some(it) { second(mut v, w, it, at.at == "second") }
         }
         let all: Vec<scope.signin.WayIn> = if w.all.now is .Some(it) { it.ways.clone() } else { [] }
@@ -47,8 +47,9 @@ fn set_ways(mut v: web.View, w: Ways_, at: SettingsAt) {
 fn signs_out(mut v: web.View) {
     if v.has_begun() { part.surely(mut v, "out", t"Sign out here", t"Sign out and discard unsent drafts in this browser?", opens_door(.Out), false, .Some(t"Sign out")) } else { part.button(mut v, t"Sign out here", opens_door(.Out), off: v.me.member.is_none()) }
 }
-fn another_address(mut v: web.View) {
-    part.actions(mut v, "email", [part.Item { words: t"Change address", sign: .Mail, act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("email", "Email", .Email) }, now: "null", writes: opens_door(.Address { email: web.TYPED }) } }], true)
+/// One presses the address itself, as with all else that is changed among the settings.
+fn another_address(mut v: web.View, now: str) {
+    part.actions(mut v, "email", [part.Item { words: t"$now", act: web.nothing(), body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("email", "Email", .Email) }, now: "null", writes: opens_door(.Address { email: web.TYPED }) } }], false, false, true)
 }
 /// The code that the app on one's phone says now, and what is done with it.
 fn six_digits(mut v: web.View, w: Ways_, code: web.Own<str>, words: web.Words, said: part.Entry, kind: part.Kind = .Edged) {
@@ -118,7 +119,7 @@ fn set_entry(mut v: web.View, s: Settings, at: SettingsAt) {
             } } }
             let (name, email) = (part.begun(mut v, "domain"), part.begun(mut v, "domain email"))
             let open = v.own("new domain", false)
-            if !open.now && name.text.is_empty() && email.text.is_empty() { part.button(mut v, t"Add domain", open.set(true), kind: .Bare, sign: .New); return }
+            if !open.now && name.text.is_empty() && email.text.is_empty() { part.bar(mut v) { v => part.button(mut v, t"Add domain", open.set(true), sign: .New) }; return }
             v.el("div", ASKED, []) { v =>
                 part.field(mut v, t"Domain", name.text, name.types(), first: true)
                 part.field(mut v, t"Verification email address", email.text, email.types())

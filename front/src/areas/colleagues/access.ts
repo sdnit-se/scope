@@ -14,11 +14,20 @@ export const TO_CUSTOMERS = 'mailing.customers';
 
 /** What roles are given by name, as somebody says it who decides who may do it. The names are those of operations, and of kinds with something that is everybody's. */
 export const WORKS: Record<string, string[]> = {
+  'Keep customer mail automatically and withdraw it': [
+    'mail.automatic',
+    'mail.keeping',
+    'mail.month',
+    'mail.import',
+    'mail.remove',
+    'mail.restore',
+  ],
   'Connect their own Gmail': ['gmail.connect', 'gmail.check', 'gmail.disconnect'],
   'Have the mail in their own inbox sorted': ['sort.list', 'sort.preview', 'sort.decide', 'sort.on', 'sort.off', 'sort.now', 'sort.mail', 'sort.undo', 'sort.settle'],
   'Write mail, and keep mail on a customer': ['mail.write', 'mail.settle', 'mail.log', 'mail.search', 'mail.open'],
   'Answer from the shared addresses': ['reply.write', 'reply.settle'],
   'Take care of what comes in through the forms': ['form.assign', 'form.deal'],
+  'See and try the answer that a form gives at once': ['form.letter', 'form.try'],
   'Add or decline contacts from new senders': ['person.answer'],
   'Write mailings': ['mailing.write', 'mailing.move'],
   'Test and stop mailings': ['mailing.test', 'mailing.stop', 'mailings.turn'],

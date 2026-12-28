@@ -25,7 +25,7 @@ pub struct Valued {
 
 const VALUE: web.Look = web.look("value", [
     .Wide(.Fit), .AtMostBeyond(.S2), .LowAtLeast(.Who), .Middle, .OneLine, .Pad(.S1, .S2), .Beyond(.S2), .Round(.Small), .Is("may", [.Hand, .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])]), .Is("open", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
-    .Is("setting", [.AtMost(.Whole)]), .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("late", [.Ink(.Late), .Weight(.Strong)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Large), .Weight(.Strong), .Lines]), .Is("less", [.Type(.Read)]), .Is("lines", [.Lines]),
+    .Is("setting", [.AtMost(.Whole)]), .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("late", [.Ink(.Late)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Large), .Weight(.Strong), .Lines]), .Is("less", [.Type(.Read)]), .Is("lines", [.Lines]), .Is("unowned", [.WhenNear]),
 ])
 
 /// How a sort of field is changed.
@@ -73,11 +73,14 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let (names, changes) = if v.kind(kind) is .Some(k) { (k.label == of.name, k.may.contains("change") || more.mine) } else { (false, true) }
     // The same value may stand in a row and in the record beside it, and is written in one of them.
     let small = more.place is .Cell | .Card
+    let brief = kind == "task" && more.place == .Cell && of.holds is .Time
     let (now, what, how) = (r.field(of.name), "${r.id} ${of.name}${if small { " cell" } else { "" }}", way(of))
     let called = if more.place == .Cell && !v.cell.is_empty() { v.cell.clone() } else { "value $what" }
     let wrong: Option<web.Wrong> = if v.why(r.id, of.name) is .Some(w) { .Some(w.to_owned()) } else { .None }
     // On a phone a row opens its record, and what is in it is changed there.
     let may = of.sets && changes && how != .Never && !(small && v.narrow)
+    // Whom nobody owns has a ring once a pointer or the keyboard is in its cell. The browser says who has only a finger: nothing is there then, and a tap is for the row.
+    let unowned = small && may && now == "null" && of.links == .Some("member") && more.instead.is_none()
     let block = (kind is "person" | "company") && of.name == "blocked_at" && now != "null"
     let why = block && v.open == "allow $what"
     let (open, has) = (may && (v.open == what || why), !small || more.now || v.has == called)
@@ -86,9 +89,10 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     if !open && !has && wrong.is_none() && how != .Turns {
         let set: Vec<web.Set> = [.Name(called), .Attr("tabindex", "-1")]
         if may { set.push(.Is("may")); set.push(.Press(web.opens(what))) }
+        if unowned { set.push(.Is("unowned")) }
         if now == "null" && !(small && more.short) && more.instead.is_none() { set.push(.Is("empty")) }
         if late { set.push(.Is("late")) }
-        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short) }; if late { v.el("span", LATE, []) { v => v.say(t"late") } } }
+        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short || brief, brief) }; if late { v.el("span", LATE, []) { v => v.say(t"late") } } }
         return
     }
     let imported = needs_type(kind, of.name, r)
@@ -103,14 +107,14 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
-        .Name(called.clone()), .IsIf("setting", more.setting), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("late", late), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", !more.setting && more.place == .Fact),
+        .Name(called.clone()), .IsIf("setting", more.setting), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("late", late), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", !more.setting && more.place == .Fact), .IsIf("unowned", unowned && !open),
         .Attr("tabindex", if small && !(more.now && may) { "-1" } else { "0" }), .Press(if may || !small { does.clone() } else { web.nothing() }),
         if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if !text.is_empty() { "$label: ${if f.holds is .Money && c.wrong.is_none() { seen_sum(v.tongue, f, now) } else { text.clone() }}${if late { ", ${v.tongue.says(t"late")}" } else { "" }}" } else if more.instead is .Some(words) { "$label: ${v.tongue.says(words)}" } else { label.clone() }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
         if has { .Keys("Enter Space F2", does.clone()) } else { .None }, if has { .Keys("Letter", begins) } else { .None }, if has && !(small && v.about.picks) { .Keys("Mod+c", web.copies(text)) } else { .None },
         // One that was refused is let be by the same key.
         if !has || !may { .None } else if c.wrong.is_some() { .Keys("Delete Backspace Escape", let_be.clone()) } else if (!f.needed || imported) && now != "null" && !(f.holds is .Secret) { .Keys("Delete Backspace", clear.clone()) } else { .None },
-    ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more, may) } else { shows(mut v, f, now, more.short, !more.setting && more.place == .Fact) } }
+    ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more, may) } else { shows(mut v, f, now, more.short || brief, brief || !more.setting && more.place == .Fact) } }
     if !open { return }
     // The reason for lifting a block goes with that very change. The old reason was for stopping mail.
     if why || block && c.wrong is .Some(w) && w.shown == "null" {
@@ -145,11 +149,13 @@ fn asks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
         .Picks => picks(mut v, f, c, label), .Days => days(mut v, f, c, label), .Lines => lines(mut v, f, c, label, web.nothing()),
         .Turns => popup(mut v, label, "menu", web.shuts()) { v => let items: Vec<Item> = [for_flag(c, now, "true", t"Yes"), for_flag(c, now, "false", t"No")]; items.append_move(c.begins()); items_of(mut v, items, web.nothing()) },
         .Types | .Never => popup(mut v, label, "dialog", web.shuts()) { v => how_many(mut v, c.many); v.el("div", PAGE_OF, [.Key(c.what.clone())]) { v =>
+            // Who is picked can change while somebody writes, and that takes nothing from them.
+            let path = v.own("path", v.path.clone()).now
             // What is secret is kept nowhere.
-            let text = begun(mut v, if f.holds is .Secret { "" } else { "${c.what}${if now == "null" { "" } else { " again" }} ${v.path}" }, written(v.tongue, f, now), v.open_text)
+            let text = begun(mut v, if f.holds is .Secret { "" } else { "${c.what}${if now == "null" { "" } else { " again" }} $path" }, written(v.tongue, f, now), v.open_text)
             let given = read(v.tongue, f, text.text, now)
             let (sorry_, saves) = match given { .Is(put) => ("", if c.waits { web.nothing() } else { c.sends(text, c.puts(put, put)) }), .Not(why) => (v.tongue.says(why), web.nothing()) }
-            v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
+            v.el("div", FIELD, []) { v => v.leaf("input", INNER, [.Label(label.clone()), .Hint(if c.is_new { web.Words { key: f.words.clone() } } else { label.clone() }), .Value(text.text.clone()), .Type(text.types()), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")]) }
             if c.many is .Some(many) && many.currency is .Some(own) && (text.text.is_empty() || given is .Is(raw) && currency_of(raw).is_empty()) {
                 v.el("p", web.PLAIN, []) { v => v.say(own) }
             }
@@ -281,25 +287,37 @@ pub fn sends_here(mut v: web.View) -> bool {
     false
 }
 /// A field of a record on a line of its own, called what the server calls it, with the way to where it leads. From a phone number that is the note of a call at `writes`, and then the call.
-pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "", compact: bool = false) {
+pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "", compact: bool = false, brief_date: bool = false) {
     let .Some(f) = field_of(v, kind, name) else { return }
     v.el("div", FACT, [.Key("$kind $name"), .IsIf("compact", compact)]) { v =>
-        let is_long = !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
+        // How one reaches somebody is known by its sign, so that stands for the name of the first of each sort. Another number that a company has made a field for is told by its name.
+        let text = if f.holds is .Phone | .Email | .Web { (try std.json.decode<str>(r.field(name))).ok() ?? "" } else { "" }
+        let by_sign = !text.is_empty() && is_first_of_its_sort(v, kind, f)
+        let is_long = !by_sign && !(f.holds is .Prose) && (if signed(f, r.field(name)) is .Some(it) { it.0 } else { said(v.tongue, f, r.field(name)) }).char_count() > LONG
+        // The value has one place whether or not there is any, so that the keyboard stays in it when it is emptied.
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
-            v.el("span", FACT_KEY, []) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) }
-            v.el("div", TOLD_VALUE, [.IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine, short: compact && f.holds is .Date | .Time) }
+            if by_sign { v.el("div", ITS_SIGN, [.Key("name")]) { v => reached_by(mut v, kind, name, f, r, text, writes) } } else { v.el("span", FACT_KEY, [.Key("name")]) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) } }
+            v.el("div", TOLD_VALUE, [.Key("value"), .IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine, short: brief_date && f.holds is .Date | .Time) }
         }
+        if !by_sign && !text.is_empty() { reached_by(mut v, kind, name, f, r, text, writes) }
         if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
-        let text = (try std.json.decode<str>(r.field(name))).ok() ?? ""
-        // The letter goes to their first address, so another one that a company has made a field for still opens the mail program.
-        if name == "email" && kind == "person" && !text.is_empty() && v.kind(kind) is .Some(k) && k.may.contains("change") && sends_here(mut v) {
-            v.el("a", WAY_THERE, [.To(mail_at(address_of(kind, r.id))), .Label(t"Write to $text")]) { v => sign(mut v, .Mail) }
-            return
-        }
-        let (sign_, to, words) = match f.holds { .Phone => (Sign.Call, "tel:$text", t"Call $text"), .Email => (Sign.Mail, "mailto:$text", t"Write to $text"), .Web => (Sign.Web, "https://$text", t"Open $text"), _ => (Sign.None, "", t"") }
-        if f.holds is .Phone && !text.is_empty() && !writes.is_empty() { v.el("button", WAY_THERE, [.Attr("type", "button"), .Press(rings(writes, text)), .Label(t"Call $text"), .Attr("title", v.tongue.says(t"Call $text"))]) { v => sign(mut v, .Call) } }
-        else if !text.is_empty() && !to.is_empty() { v.el("a", WAY_THERE, [.To(to), .Label(words), .Attr("target", if f.holds is .Web { "_blank" } else { "_self" }), .Attr("rel", "noreferrer")]) { v => sign(mut v, sign_) } }
     }
+}
+fn is_first_of_its_sort(v: web.View, kind: str, f: scope.Field) -> bool {
+    let .Some(k) = v.kind(kind) else { return true }
+    for one in k.fields { if one.holds == f.holds { return one.name == f.name } }
+    true
+}
+const ITS_SIGN: web.Look = web.look("its-sign", [.Keep, .Beyond(.S3)])
+/// The sign that calls, writes or opens. The letter goes to their first address, so another one that a company has made a field for still opens the mail program.
+fn reached_by(mut v: web.View, kind: str, name: str, f: scope.Field, r: web.Record, text: str, writes: str) {
+    if name == "email" && kind == "person" && v.kind(kind) is .Some(k) && k.may.contains("change") && sends_here(mut v) {
+        v.el("a", WAY_THERE, [.To(mail_at(address_of(kind, r.id))), .Label(t"Write to $text"), .Attr("title", v.tongue.says(t"Write to $text"))]) { v => sign(mut v, .Mail) }
+        return
+    }
+    if f.holds is .Phone && !writes.is_empty() { v.el("button", WAY_THERE, [.Attr("type", "button"), .Press(rings(writes, text)), .Label(t"Call $text"), .Attr("title", v.tongue.says(t"Call $text"))]) { v => sign(mut v, .Call) }; return }
+    let (sign_, to, words) = match f.holds { .Phone => (Sign.Call, "tel:$text", t"Call $text"), .Email => (Sign.Mail, "mailto:$text", t"Write to $text"), _ => (Sign.Web, "https://$text", t"Open $text") }
+    v.el("a", WAY_THERE, [.To(to), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .Attr("target", if f.holds is .Web { "_blank" } else { "_self" }), .Attr("rel", "noreferrer")]) { v => sign(mut v, sign_) }
 }
 
 // ── Shown ──
@@ -372,7 +390,7 @@ fn phone_said(text: str, home: str) -> str {
 pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lines: bool = false) {
     match f.holds {
         // Of what can be any kind, its sign says which.
-        .Link | .Any => { if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { linked(mut v, f.links ?? to.kind ?? "", to, short, f.links.is_none(), lines) } },
+        .Link | .Any => { if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { linked(mut v, f.links ?? to.kind ?? "", to, short, f.links.is_none()) } },
         .Flag => { if now == "true" { sign(mut v, .Done) } else { v.text(said(v.tongue, f, now)) } },
         .Choice => {
             let held = (try std.json.decode<str>(now)).ok() ?? ""
@@ -395,8 +413,16 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lin
             let parts = text.split("@")
             for i in 0..parts.len() { if i > 0 { v.leaf("wbr", web.PLAIN, []); v.text("@${parts[i]}") } else { v.text(parts[i]) } }
         },
-        _ => v.text(said(v.tongue, f, now)),
+        _ => if signed(f, now) is .Some((name, address)) { v.el("span", web.PLAIN, [.Attr("title", address)]) { v => v.text(name) } } else { v.text(said(v.tongue, f, now)) },
     }
+}
+/// Somebody of the old system by their name, and by the address that stands behind it: `Name <address>`.
+fn signed(f: scope.Field, now: str) -> Option<(str, str)> {
+    if f.sets || !(f.holds is .Text) { return .None }
+    let whole = (try std.json.decode<str>(now)).ok()?
+    let two = (try std.text.rsplit_once(whole.strip_suffix(">") ?? return .None, " <")).ok()?
+    if two.before.trim().is_empty() || !two.after.contains("@") { return .None }
+    .Some((two.before.trim().clone(), two.after.clone()))
 }
 /// A sum as it is read: whole kronor, but for one so small that they would say something else.
 fn seen_sum(by: web.Tongue, f: scope.Field, now: str) -> str { if decimals(f) is .Some(n) && n > 0 && (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { by.sum(to_digits(std.json.encode(sum.amount), n), sum.currency) } else if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) && std.f64.abs(std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0) >= 100.0 { by.whole(std.json.encode(sum.amount), sum.currency) } else { said(by, f, now) } }
@@ -410,12 +436,23 @@ fn stage_of(f: scope.Field, held: str) -> Option<Stage> {
     let passed = if held == "on_hold" { 0 } else if how == .Open { open.find_index({ one => one == held })? + 1 } else if how == .Won { open.len() } else { 0 }
     .Some(Stage { passed, of: open.len(), how })
 }
-fn linked(mut v: web.View, kind: str, to: web.Link, short: bool, any: bool = false, lines: bool = false) {
+pub fn stage_width(by: web.Tongue, f: scope.Field) -> u64 {
+    let .Some(stage) = stage_of(f, "lost") else { return 0 }
+    let bars = bar_width(stage.of)
+    let widest: u64 = 0
+    for one in f.choices ?? [] {
+        let words = letters_wide(by.word(choice_called(one))).to_u64()
+        let sign = steps_width(bars, if one.value == "lost" { .Lost } else { .Open })
+        widest = std.num.max(widest, sign + 6 + words + 8)
+    }
+    widest
+}
+fn linked(mut v: web.View, kind: str, to: web.Link, short: bool, any: bool = false) {
     match kind {
         "member" => colleague(mut v, to, named: !short), "person" => contact(mut v, web.or_empty(to.name), picture: to.mark()),
-        "company" => v.el("span", PERSON, [if short { .Attr("title", web.or_empty(to.name)) } else { .None }]) { v =>
+        "company" => v.el("span", PERSON, [.Attr("title", web.or_empty(to.name))]) { v =>
             logo(mut v, web.or_empty(to.name), to.mark())
-            if short || lines { v.el("span", if short { ONLY_SAID } else { web.PLAIN }, []) { v => v.text(web.or_empty(to.name)) } } else { named(mut v, web.or_empty(to.name)) }
+            if short { v.el("span", ONLY_SAID, []) { v => v.text(web.or_empty(to.name)) } } else { named(mut v, web.or_empty(to.name)) }
         },
         _ if any => v.el("span", PERSON, []) { v =>
             v.el("span", LEVEL, []) { v => { let its = sign_in(v, kind); sign(mut v, its) } }
@@ -659,7 +696,8 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     if f.links is .Some(kind) {
         let (name, with) = if v.kind(kind) is .Some(k) { (k.label.clone(), k.fields.any({ one => one.name == "company" })) } else { ("name", false) }
         let fields: Vec<str> = if with { [name.clone(), "company"] } else { [name.clone()] }
-        let ask = if kind == "member" { scope.Find { kind: kind.clone(), fields: .Some(fields), order: .Some([name.clone()]), limit: .Some(200), fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }) } } else { scope.Find { kind: kind.clone(), fields: .Some(fields), order: .Some([if words.is_empty() { "-changed_at" } else { name.clone() }]), limit: .Some(9), fits: if words.is_empty() { .None } else { .Some(scope.Where { words: .Some(words.clone()) }) } } }
+        // Whoever is there already is found by their name, also when a number and an address stand behind it.
+        let ask = if kind == "member" { scope.Find { kind: kind.clone(), fields: .Some(fields), order: .Some([name.clone()]), limit: .Some(200), fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }) } } else { scope.Find { kind: kind.clone(), fields: .Some(fields), order: .Some([if words.is_empty() { "-changed_at" } else { name.clone() }]), limit: .Some(9), fits: if words.is_empty() { .None } else { .Some(scope.Where { words: .Some(web.called_in(kind, words)) }) } } }
         let (waits__, answer) = v.looks<scope.Find, Rows_>("find", ask)
         waits_ = waits__
         if answer is .Some(all) { for one in all.rows {
@@ -685,9 +723,13 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     }
     if words.is_empty() && !waits_ && !f.needed && c.now != "null" { items.push(Item { words: if f.links == .Some("member") { t"Nobody" } else { t"None" }, act: c.puts("null", "null"), sign: .Close, level: true }) }
     // Whoever is there already is looked for first, or Enter would make another of the same name.
-    if !words.is_empty() && !waits_ && c.makes is .Some(act) { items.push(Item { words: t"New: $words", act: act.with(words).and(c.done.clone()), sign: .New, level: true }) }
+    let is_person = f.links == .Some("person")
+    if !words.is_empty() && !waits_ && c.makes is .Some(act) {
+        let (called, (_, phone, email)) = (web.called_in(web.or_empty(f.links), words), if is_person { web.somebody(words) } else { ("", "", "") })
+        items.push(Item { words: t"New: $called", more: if phone.is_empty() || email.is_empty() { "$phone$email" } else { "$phone · $email" }, act: act.with(words).and(c.done.clone()), sign: .New, level: true })
+    }
     items.append_move(c.begins())
-    finds(mut v, label, typed, items, waits_, web.shuts(), c.sorry, c.many)
+    finds(mut v, label, typed, items, waits_, web.shuts(), c.sorry, c.many, if c.makes.is_none() || c.now != "null" { .None } else if is_person { .Some(t"Name, phone, email") } else { .Some(t"Search") })
 }
 
 // ── In each of its states ──

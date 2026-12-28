@@ -1,4 +1,4 @@
-namespace part
+namespace scope.preview
 
 test "a saved csv cell is read as text including a quote, a line break and a harmless leading equals sign" {
     let bytes = std.bytes.Bytes.new()
@@ -61,4 +61,31 @@ test "the number in a workbook keeps its currency and is scaled only once" {
     assert book.len() == 1
     let row = book[0].rows[0]
     assert std.text.join(row.cells, "|") == "850 tkr|850123 kr|875 €|011 45|+46 317001234|12.5%|124.3750|"
+}
+
+test "the file excerpt ends at the byte limit even with repeated strings and a wide encoding" {
+    let csv = std.bytes.Bytes.new()
+    for _ in 0..15_000 { csv.push_str("1,"); csv.push_byte(128); csv.push_str("\r\n") }
+    let more = false
+    let prices = delimited("Prices.csv", csv.view_of(), mut more) ?? ""
+    assert prices.starts_with("[\"1\",\"€\"]") && prices.len() <= EXCERPT && more
+    let a = zip.Archive.new()
+    a.put("xl/workbook.xml", b"<workbook><sheet name=\"Values\" r:id=\"one\"/></workbook>", .Deflated)?
+    a.put("xl/_rels/workbook.xml.rels", b"<Relationships><Relationship Id=\"one\" Target=\"worksheets/a.xml\"/></Relationships>", .Deflated)?
+    let name = "long".repeat(2000)
+    a.put("xl/sharedStrings.xml", std.bytes.of_str("<sst><si><t>$name</t></si></sst>"), .Deflated)?
+    let row = "<row><c t=\"s\"><v>0</v></c></row>".repeat(1000)
+    a.put("xl/worksheets/a.xml", std.bytes.of_str("<worksheet><sheetData>$row</sheetData></worksheet>"), .Deflated)?
+    more = false
+    let excerpt = workbook_text(a.to_bytes(), mut more) ?? ""
+    assert excerpt.starts_with("Values\n[\"long") && excerpt.len() == EXCERPT && more
+}
+
+test "a workbook over the combined XML allowance falls back to download before unpacking it" {
+    let a = zip.Archive.new()
+    let data = std.bytes.of_str("x".repeat(270_000))
+    a.put("xl/styles.xml", data, .Deflated)?
+    a.put("xl/sharedStrings.xml", data, .Deflated)?
+    let more = false
+    assert workbook_text(a.to_bytes(), mut more).is_none() && more
 }
