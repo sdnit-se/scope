@@ -389,7 +389,7 @@ fn phone_said(text: str, home: str) -> str {
 pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lines: bool = false) {
     match f.holds {
         // Of what can be any kind, its sign says which.
-        .Link | .Any => { if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { linked(mut v, f.links ?? to.kind ?? "", to, short, f.links.is_none(), lines) } },
+        .Link | .Any => { if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { linked(mut v, f.links ?? to.kind ?? "", to, short, f.links.is_none()) } },
         .Flag => { if now == "true" { sign(mut v, .Done) } else { v.text(said(v.tongue, f, now)) } },
         .Choice => {
             let held = (try std.json.decode<str>(now)).ok() ?? ""
@@ -427,12 +427,12 @@ fn stage_of(f: scope.Field, held: str) -> Option<Stage> {
     let passed = if held == "on_hold" { 0 } else if how == .Open { open.find_index({ one => one == held })? + 1 } else if how == .Won { open.len() } else { 0 }
     .Some(Stage { passed, of: open.len(), how })
 }
-fn linked(mut v: web.View, kind: str, to: web.Link, short: bool, any: bool = false, lines: bool = false) {
+fn linked(mut v: web.View, kind: str, to: web.Link, short: bool, any: bool = false) {
     match kind {
         "member" => colleague(mut v, to, named: !short), "person" => contact(mut v, web.or_empty(to.name), picture: to.mark()),
-        "company" => v.el("span", PERSON, [if short { .Attr("title", web.or_empty(to.name)) } else { .None }]) { v =>
+        "company" => v.el("span", PERSON, [.Attr("title", web.or_empty(to.name))]) { v =>
             logo(mut v, web.or_empty(to.name), to.mark())
-            if short || lines { v.el("span", if short { ONLY_SAID } else { web.PLAIN }, []) { v => v.text(web.or_empty(to.name)) } } else { named(mut v, web.or_empty(to.name)) }
+            if short { v.el("span", ONLY_SAID, []) { v => v.text(web.or_empty(to.name)) } } else { named(mut v, web.or_empty(to.name)) }
         },
         _ if any => v.el("span", PERSON, []) { v =>
             v.el("span", LEVEL, []) { v => { let its = sign_in(v, kind); sign(mut v, its) } }
