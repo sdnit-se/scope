@@ -57,13 +57,19 @@ fn asks_newly(mut v: web.View, words: web.Words, new: Newly) {
     let now: str = "null"
     for one in m.given { if one.field == again { now = one.shown.clone() } else { has.push(one.field.clone()) } }
     let .Some(wants) = asks_new(k, new.whose, has) else { return }
+    // All was given, and the form was shut before the server had said no: what was asked last stands there.
+    if wants.is_empty() && again.is_empty() && !m.given.is_empty() {
+        again = m.given[m.given.len() - 1].field.clone()
+        now = m.given[m.given.len() - 1].shown.clone()
+        wants = asks_new(k, new.whose, [one.clone() for one in has if one != again]) ?? return
+    }
     if wants.is_empty() { return }
     let f = wants[0].clone()
     let is_first = f.name == k.label || f.name == new.whose
     let text = v.open_text.clone()
     // What somebody had written before they opened it is what it is called, and nothing else.
     if !is_first || now != "null" { v.open_text = "" }
-    let c = Change { what: "$form ${f.name}", now, writes: gives(form, new, f.name), done: web.nothing(), is_new: true, sorry: m.sorry.clone(), makes: if f.name == new.whose && v.kind(web.or_empty(f.links)) is .Some(to) && by_name_alone(to, []) { .Some(gives(form, new, f.name)) } else { .None } }
+    let c = Change { what: "$form ${f.name}", now, writes: gives(form, new, f.name), done: web.nothing(), is_new: true, sorry: m.sorry.clone(), was_there: m.was_there, waits: !m.call.is_empty(), anew: web.does(Do.Anew { form: form.clone() }), makes: if f.name == new.whose && v.kind(web.or_empty(f.links)) is .Some(to) && by_name_alone(to, []) { .Some(gives(form, new, f.name)) } else { .None } }
     asks(mut v, f, c, if is_first { words.clone() } else { web.Words { key: f.words.clone() } })
     v.open_text = text
 }
@@ -84,6 +90,13 @@ fn is_given(form: str, new: Newly, field: str, value: std.json.Value, shown: std
     has.append_move([one.field.clone() for one in d.making.given])
     let .Some(left) = asks_new(k, new.whose, has) else { return }
     if left.is_empty() { is_made(new, k, mut d) }
+    d.keeps_given()
+}
+fn is_begun_again(form: str, mut d: web.Data) {
+    if d.making.form != form || !d.making.call.is_empty() { return }
+    d.making.given = []
+    d.keeps_given()
+    d.making = web.Making {}
 }
 fn is_made(new: Newly, k: scope.Kind, mut d: web.Data) {
     let (id, name): (scope.Id, str) = (d.fresh(), "")

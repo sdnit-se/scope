@@ -53,7 +53,12 @@ struct Change { what: str, now: str, writes: web.Act, wrong: Option<web.Wrong> =
     is_new: bool = false,
     /// The moment that its calendar opens at while it is empty.
     from: str = "",
+    /// Some of it was given before the form was shut, and this begins it again.
+    was_there: bool = false, anew: web.Act = web.Act {},
+    /// What was given is on its way, and nothing more is taken until it is known what came of it.
+    waits: bool = false,
 }
+fn Change.begins(c: Change) -> Vec<Item> { if c.was_there { [Item { words: t"Begin again", act: c.anew.clone(), apart: true }] } else { [] } }
 fn Change.puts(c: Change, put: str, shown: str) -> web.Act { c.writes.with_value(put, shown).and(c.done.clone()) }
 
 /// Clearing an imported call or meeting would make it a note on the server.
@@ -88,6 +93,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let label = v.tongue.word(f.words)
     let c = Change { what: what.clone(), now: now.clone(), writes: web.writes(kind, r.id, f.name, if f.holds is .Secret { "" } else { now.clone() }, v.tongue.says(t"$label is saved.")), wrong, done: web.shuts().and(web.focus(called)), makes: made_here(v, kind, r.id, f, now), from: more.from.clone() }
     if open && how == .Types { types(mut v, f, c, r.id, more.place, more.short); return }
+    let let_be = if c.wrong.is_some() && !(f.holds is .Secret) { web.lets_be(r.id, f.name).and(v.kept<Option<str>>("form value ${r.id} ${f.name}", .None).set(.None)) } else { web.lets_be(r.id, f.name) }
     // A refused clearing must still show what is there.
     let text = if c.wrong is .Some(w) && w.shown != "null" { written(v.tongue, f, w.shown) } else { said(v.tongue, f, now) }
     let clear = if block { web.opens("allow $what") } else if imported { web.tells(v.tongue.says(type_needed())) } else { c.writes.with_value("null", "null") }
@@ -100,7 +106,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
         if has { .Keys("Enter Space F2", does.clone()) } else { .None }, if has { .Keys("Letter", begins) } else { .None }, if has && !(small && v.about.picks) { .Keys("Mod+c", web.copies(text)) } else { .None },
         // One that was refused is let be by the same key.
-        if !has || !may { .None } else if c.wrong.is_some() { .Keys("Delete Backspace Escape", web.lets_be(r.id, f.name)) } else if (!f.needed || imported) && now != "null" && !(f.holds is .Secret) { .Keys("Delete Backspace", clear.clone()) } else { .None },
+        if !has || !may { .None } else if c.wrong.is_some() { .Keys("Delete Backspace Escape", let_be.clone()) } else if (!f.needed || imported) && now != "null" && !(f.holds is .Secret) { .Keys("Delete Backspace", clear.clone()) } else { .None },
     ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more, may) } else { shows(mut v, f, now, more.short) } }
     if !open { return }
     // The reason for lifting a block goes with that very change. The old reason was for stopping mail.
@@ -114,7 +120,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         return
     }
     let words = web.Words { key: f.words.clone() }
-    if c.wrong is .Some(w) && how != .Lines { refused(mut v, f, c, w, words, web.lets_be(r.id, f.name)); return }
+    if c.wrong is .Some(w) && how != .Lines { refused(mut v, f, c, w, words, let_be); return }
     match how {
         .Picks => picks(mut v, f, c, words),
         .Days => days(mut v, f, c, words, if block { .Some(clear) } else { .None }),
@@ -127,15 +133,17 @@ fn asks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     let now = c.now.clone()
     match way(f) {
         .Picks => picks(mut v, f, c, label), .Days => days(mut v, f, c, label), .Lines => lines(mut v, f, c, label, web.nothing()),
-        .Turns => popup(mut v, label, "menu", web.shuts()) { v => items_of(mut v, [for_flag(c, now, "true", t"Yes"), for_flag(c, now, "false", t"No")], web.nothing()) },
+        .Turns => popup(mut v, label, "menu", web.shuts()) { v => let items: Vec<Item> = [for_flag(c, now, "true", t"Yes"), for_flag(c, now, "false", t"No")]; items.append_move(c.begins()); items_of(mut v, items, web.nothing()) },
         .Types | .Never => popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, [.Key(c.what.clone())]) { v =>
-            let text = v.own("text", if v.open_text.is_empty() { written(v.tongue, f, now) } else { v.open_text.clone() })
-            let (sorry_, saves) = match read(f, text.now, now) { .Is(put) => ("", c.puts(put, put)), .Not(why) => (v.tongue.says(why), web.nothing()) }
-            v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.now.clone()), .Type(text.set(web.TYPED)), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
-            if !text.now.is_empty() { sorry(mut v, if sorry_.is_empty() { c.sorry.clone() } else { sorry_.clone() }) }
+            // What is secret is kept nowhere.
+            let text = begun(mut v, if f.holds is .Secret { "" } else { "${c.what}${if now == "null" { "" } else { " again" }}" }, written(v.tongue, f, now), v.open_text)
+            let (sorry_, saves) = match read(f, text.text, now) { .Is(put) => ("", if c.waits { web.nothing() } else { text.goes(c.puts(put, put)) }), .Not(why) => (v.tongue.says(why), web.nothing()) }
+            v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
+            if !text.text.is_empty() { sorry(mut v, if !sorry_.is_empty() { sorry_.clone() } else if !c.sorry.is_empty() { c.sorry.clone() } else { text.sorry.clone() }) }
             v.el("div", BAR, []) { v =>
-                button(mut v, t"Save", saves.clone(), kind: .Main, off: !sorry_.is_empty())
-                button(mut v, t"Cancel", web.shuts(), kind: .Bare)
+                button(mut v, t"Save", saves.clone(), kind: .Main, off: c.waits || !sorry_.is_empty())
+                button(mut v, t"Cancel", web.shuts().and(text.clears()).and(c.anew.clone()), kind: .Bare)
+                begins_again(mut v, text.was_there || c.was_there, text.clears().and(c.anew.clone()))
             }
         } },
     }
@@ -400,30 +408,33 @@ fn types(mut v: web.View, f: scope.Field, c: Change, id: str, place: Place, less
     v.el("div", TYPES, [.Key("types ${c.what}")]) { v =>
         // What stood there when somebody began. When it is another one now, they are told before theirs goes over it.
         let from = v.own("from", c.now.clone())
-        let first = if !v.open_text.is_empty() { v.open_text.clone() } else if c.wrong is .Some(w) { written(v.tongue, f, w.shown) } else { written(v.tongue, f, c.now) }
-        let (text, sorry) = (v.own("text", first.clone()), v.own("sorry", if c.wrong is .Some(w) { w.sentence.clone() } else { "" }))
+        let is_secret = f.holds is .Secret
+        let text = begun(mut v, if is_secret { "" } else { "value $id ${f.name}" }, if c.wrong is .Some(w) { written(v.tongue, f, w.shown) } else { written(v.tongue, f, c.now) }, v.open_text)
+        // What they had written before they went elsewhere is not saved by going elsewhere once more.
+        let first = v.own("first", text.text.clone()).now
+        let sorry = v.own("sorry", if c.wrong is .Some(w) { w.sentence.clone() } else { "" })
         let moved = from.now != c.now || c.wrong is .Some(w) && w.moved
-        let let_be = web.lets_be(id, f.name).and(c.done.clone())
-        let taken = read(f, text.now, c.now)
+        let let_be = web.lets_be(id, f.name).and(text.clears()).and(c.done.clone())
+        let taken = read(f, text.text, c.now)
         let saves = match taken {
-            .Is(put) => if put == c.now || f.holds is .Secret && put == "null" { let_be.clone() } else { c.puts(put, if f.holds is .Secret { "true" } else { put.clone() }) },
+            .Is(put) => if put == c.now || f.holds is .Secret && put == "null" { let_be.clone() } else { text.goes(c.puts(put, if is_secret { "true" } else { put.clone() })) },
             .Not(why) => sorry.set(v.tongue.says(why)),
         }
         // By leaving nothing is written over that has not been seen: the server says no when it is another one than somebody began with.
         let leaves = match taken {
-            _ if text.now == first && v.open_text.is_empty() => web.shuts(),
-            .Is(put) => if put == from.now || f.holds is .Secret && put == "null" { web.shuts() } else { (if f.holds is .Secret { c.writes.clone() } else { c.from(from.now) }).with_value(put, if f.holds is .Secret { "true" } else { put.clone() }).and(web.shuts()) },
-            .Not(why) => web.stands_wrong(id, f.name, std.json.encode(text.now), v.tongue.says(why)).and(web.shuts()),
+            _ if text.text == first && v.open_text.is_empty() => if text.was_there { web.shuts() } else { web.shuts().and(text.clears()) },
+            .Is(put) => if put == from.now || f.holds is .Secret && put == "null" { web.shuts().and(text.clears()) } else { text.goes((if is_secret { c.writes.clone() } else { c.from(from.now) }).with_value(put, if is_secret { "true" } else { put.clone() })).and(web.shuts()) },
+            .Not(why) => web.stands_wrong(id, f.name, std.json.encode(text.text), v.tongue.says(why)).and(web.shuts()),
         }
         v.el("div", web.PLAIN, [.Leave(leaves)]) { v =>
-            if place == .Among { v.el("div", UNDERNEATH, [.Aria("hidden", "true")]) { v => v.text(text.now) } }
+            if place == .Among { v.el("div", UNDERNEATH, [.Aria("hidden", "true")]) { v => v.text(text.text) } }
             v.leaf("input", TYPED_IN, [
-                .Name("types ${c.what}"), .Called(v.tongue.word(f.words)), .Value(text.now.clone()), .Type(text.set(web.TYPED).and(sorry.set(""))), .Keys("Enter", saves.clone()), .Keys("Escape", let_be.clone()),
+                .Name("types ${c.what}"), .Called(v.tongue.word(f.words)), .Value(text.text.clone()), .Type(text.types().and(sorry.set(""))), .Keys("Enter", saves.clone()), .Keys("Escape", let_be.clone()),
                 if place == .Cell && !v.next.is_empty() { .Keys("Tab", if taken is .Not(_) { saves.clone() } else { saves.clone().and(web.focus(v.next)) }) } else { .None }, if v.open_text.is_empty() { .First } else { .Last }, .IsIf("wrong", !sorry.now.is_empty() || moved), .IsIf("title", place == .Title), .IsIf("less", place == .Title && less), .IsIf("over", place == .Among),
                 .Attr("type", if f.holds is .Secret { "password" } else { "text" }), .Attr("inputmode", match f.holds { .Number | .Money => "decimal", .Email => "email", .Phone => "tel", .Web => "url", _ => "text" }), .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
                 if !sorry.now.is_empty() { .Aria("invalid", "true") } else { .None },
             ])
-            if moved || !sorry.now.is_empty() { v.el("div", TROUBLE, [.Floats, .Role("alert")]) { v =>
+            if moved || !sorry.now.is_empty() || text.was_there { v.el("div", TROUBLE, [.Floats, .Role(if moved || !sorry.now.is_empty() { "alert" } else { "status" })]) { v =>
                 if moved {
                     let theirs = said(v.tongue, f, c.now)
                     v.el("p", web.PLAIN, []) { v => if theirs.is_empty() { v.say(t"Somebody has emptied this meanwhile.") } else { v.say(t"Somebody has written this meanwhile: $theirs") } }
@@ -431,7 +442,14 @@ fn types(mut v: web.View, f: scope.Field, c: Change, id: str, place: Place, less
                         button(mut v, t"Keep theirs", let_be.clone())
                         button(mut v, t"Write mine", saves.clone(), kind: .Main)
                     }
-                } else { part.sorry(mut v, sorry.now) }
+                } else {
+                    part.sorry(mut v, sorry.now)
+                    if text.was_there {
+                        let there = said(v.tongue, f, c.now)
+                        if !there.is_empty() { v.el("p", web.PLAIN, []) { v => v.say(t"Now it says $there") } }
+                        begins_again(mut v, true, let_be.clone())
+                    }
+                }
             } }
         }
     }
@@ -445,19 +463,23 @@ pub const PAGE_OF: web.Look = web.look("page-of", [.Stack(.S4), .Pad(.S5, .S5), 
 /// Several lines: a longer text, or one address on each. Closing it saves it.
 fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: web.Act) {
     let first = if c.wrong is .Some(w) { written(v.tongue, f, w.shown) } else { written(v.tongue, f, c.now) }
-    let text = v.own("lines", if v.open_text.is_empty() { first.clone() } else if first.is_empty() { v.open_text.clone() } else { "$first\n${v.open_text}" })
-    let saves = if read(f, text.now, c.now) is .Is(put) && put != c.now { c.puts(put, put) } else { c.done.clone() }
+    let opens = if v.open_text.is_empty() { first.clone() } else if first.is_empty() { v.open_text.clone() } else { "$first\n${v.open_text}" }
+    // A value that is there already is saved by closing it. What cannot be read, and what is asked about something new, is kept until it is taken.
+    let text = begun(mut v, if c.is_new { c.what.clone() } else { "value ${c.what}" }, first, if v.open_text.is_empty() { "" } else { opens })
+    let lets = c.done.clone().and(text.clears())
+    let saves = match read(f, text.text, c.now) { .Is(put) => if put != c.now { text.goes(c.puts(put, put)) } else { lets.clone() }, .Not(_) => c.done.clone() }
     // Whoever only looks at what was refused writes nothing over a colleague's by closing it.
-    popup(mut v, label, "dialog", if c.is_new { web.shuts() } else if c.wrong.is_some() && text.now == first { c.done.clone() } else { saves.clone() }) { v => v.el("div", PAGE_OF, []) { v =>
-        v.leaf("textarea", WRITER, [.Label(label.clone()), .Value(text.now.clone()), .Type(text.set(web.TYPED)), .Keys("Mod+Enter", saves.clone()), .Last, .Attr("rows", if f.holds is .Prose { "6" } else { "3" })])
+    popup(mut v, label, "dialog", if c.is_new { web.shuts() } else if c.wrong.is_some() && text.text == first { c.done.clone() } else { saves.clone() }) { v => v.el("div", PAGE_OF, []) { v =>
+        v.leaf("textarea", WRITER, [.Label(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Mod+Enter", saves.clone()), .Last, .Attr("rows", if f.holds is .Prose { "6" } else { "3" })])
         if c.wrong is .Some(w) {
             sorry(mut v, w.sentence)
             let theirs = said(v.tongue, f, c.now)
             if w.moved { v.el("p", PROSE, []) { v => v.say(t"Now it says $theirs") } }
         }
         v.el("div", BAR, []) { v =>
-            if c.wrong.is_some() { button(mut v, t"Let it be", let_be.clone().and(c.done.clone())) } else { v.el("span", QUIET, []) { v => if !(f.holds is .Prose) { v.say(t"One on each line") } } }
-            if c.wrong.is_none() { button(mut v, t"Cancel", web.shuts(), kind: .Bare) }
+            if c.wrong.is_some() { button(mut v, t"Let it be", let_be.clone().and(lets.clone())) } else { v.el("span", QUIET, []) { v => if !(f.holds is .Prose) { v.say(t"One on each line") } } }
+            if c.wrong.is_none() { button(mut v, t"Cancel", web.shuts().and(text.clears()), kind: .Bare) }
+            begins_again(mut v, text.was_there && c.wrong.is_none(), text.clears())
             button(mut v, t"Save", saves, kind: .Main)
         }
     } }
@@ -471,7 +493,7 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words, clear: Opt
     let text = (try std.json.decode<str>(c.now)).ok() ?? c.from
     let empties: Option<web.Act> = if f.needed || c.now == "null" { .None } else if clear.is_some() { clear.clone() } else { .Some(c.puts("null", "null")) }
     if f.holds is .Date {
-        popup(mut v, label, "dialog", web.shuts()) { v => sorry(mut v, c.sorry); calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties, lies_ahead(f), .None, .None, lies_behind(f), true) }
+        popup(mut v, label, "dialog", web.shuts()) { v => sorry(mut v, c.sorry); calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties, lies_ahead(f), .None, .None, lies_behind(f), true); begins_again(mut v, c.was_there, c.anew.clone()) }
         return
     }
     // A day and a time, which are one value.
@@ -489,6 +511,7 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words, clear: Opt
         v.el("div", CLOCK, [if changed { .Keys("Enter", saves.clone()) } else { .None }]) { v =>
             field(mut v, t"Time, such as 14.30", clock.now, clock.set(web.TYPED), sign: .Time, wrong: minutes.is_none())
             button(mut v, t"Save", saves.clone(), kind: .Main, off: !changed)
+            begins_again(mut v, c.was_there, c.anew.clone())
         }
     }
 }
@@ -515,6 +538,7 @@ fn picks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
         items.push(Item { words: web.Words { key: choice_called(one) }, act, on, marks: if several { .Any } else { .One }, hue: hue_of(one.color) })
     }
     if !several && !f.needed && c.now != "null" { items.push(Item { words: t"None", act: c.puts("null", "null"), apart: true }) }
+    items.append_move(c.begins())
     if items.len() <= 9 && v.open_text.is_empty() && c.sorry.is_empty() { popup(mut v, label, "menu", web.shuts()) { v => items_of(mut v, items, web.nothing()) }; return }
     let typed = v.own("finds", v.open_text.clone())
     let words = sorts_as(typed.now.trim())
@@ -562,6 +586,7 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     if words.is_empty() && !waits_ && !f.needed && c.now != "null" { items.push(Item { words: if f.links == .Some("member") { t"Nobody" } else { t"None" }, act: c.puts("null", "null"), sign: .Close, level: true }) }
     // Whoever is there already is looked for first, or Enter would make another of the same name.
     if !words.is_empty() && !waits_ && c.makes is .Some(act) { items.push(Item { words: t"New: $words", act: act.with(words).and(c.done.clone()), sign: .New, level: true }) }
+    items.append_move(c.begins())
     finds(mut v, label, typed, items, waits_, web.shuts(), c.sorry)
 }
 
