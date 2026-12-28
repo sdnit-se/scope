@@ -5,7 +5,7 @@ const CASE_DOES: web.Look = web.look("case-does", [.Row(.S4), .Wrap, .Keep, .AtM
 /// What is asked of a case that is closed, in the place of the next step: to erase it or keep it for a reason, to say when it was closed, or nothing, and then until when it is kept.
 fn case_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     let (is, until, may) = (text_in(r, "keeping"), web.day(text_in(r, "kept_until")), k.may.contains("change"))
-    if is == "held" { v.el("div", web.PLAIN, [.Key("case")]) { v => held_by(mut v, s) } } else { v.el("div", NEXT_STEP, [.Key("case"), .Role("group"), .Label(t"Retention")]) { v =>
+    if is == "held" { v.el("div", web.PLAIN, [.Key("case")]) { v => held_by(mut v, s) } } else { v.el("div", CASE_STEP, [.Key("case"), .Role("group"), .Label(t"Retention")]) { v =>
         part.sign(mut v, if is is "over" | "check" { .Warning } else { .Lock })
         v.el("div", NEXT_WORDS, []) { v => match is {
             "over" => { v.el("span", part.STRONG, []) { v => if until is .Some(day) { v.say(t"Retention ended $day") } else { v.say(t"Retention ended") } } },
@@ -26,6 +26,8 @@ fn case_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     } }
     if r.field("stage") == "\"hired\"" { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Share only terms and first day with HR.") } }
 }
+/// Where there is no room beside the sentence, what can be done stands below it.
+const CASE_STEP: web.Look = web.look("case-step", [.Row(.S4), .Keep, .LowAtLeast(.Button), .Wrap])
 const KEPT_FOR: web.Look = web.look("kept-for", [.Stack(.S4)])
 /// Keep it until then, because of that. The day may be left out.
 fn keeps_it(mut v: web.View, id: str) {
@@ -43,9 +45,9 @@ fn keeps_it(mut v: web.View, id: str) {
             }
             v.el("p", part.QUIET_LINES, []) { v => v.say(t"Kept until somebody releases it.") }
             part.sorry(mut v, why.sorry)
-            part.bar(mut v) { v =>
-                part.begins_again(mut v, why.was_there || until.was_there, why.clears().and(until.clears()))
+            part.buttons(mut v) { v =>
                 part.button(mut v, t"Keep it", does, kind: .Main, off: why.text.trim().is_empty() || wrong)
+                part.begins_again(mut v, why.was_there || until.was_there, why.clears().and(until.clears()))
             }
         } } }
     }
@@ -130,14 +132,14 @@ fn sum_in(r: web.Record, name: str) -> Option<scope.Money> {
 @derive(std.Json)
 struct Group { invoiced_this_year: std.json.Value = .Null, invoiced_last_year: std.json.Value = .Null }
 @derive(std.Json)
-struct Groups_ { groups: Vec<Group> = [] }
+struct Groups { groups: Vec<Group> = [] }
 /// What a company and those below it have been invoiced together, on the one that the others lead to. Each has its own above, and nobody adds up two currencies.
 fn of_the_group(mut v: web.View, r: web.Record) -> Option<web.Words> {
     let n = if (try std.json.decode<Below>(r.field("below"))).ok() is .Some(all) { all.count } else { 0 }
     let .Some(id) = (try scope.Id.parse(r.id)).ok() else { return .None }
     let sums = [name.clone() for name in ["invoiced_this_year", "invoiced_last_year"] if part.field_of(v, "company", name).is_some()]
     if n == 0 || sums.len() < 2 { return .None }
-    let (_, got) = v.looks<scope.Total, Groups_>("total", scope.Total { kind: "company", fits: .Some(scope.Where { any: .Some([web.is("id", id), web.is("parent", id)]) }), sum: .Some(sums) })
+    let (_, got) = v.looks<scope.Total, Groups>("total", scope.Total { kind: "company", fits: .Some(scope.Where { any: .Some([web.is("id", id), web.is("parent", id)]) }), sum: .Some(sums) })
     let .Some(all) = got else { return .None }
     if all.groups.is_empty() { return .None }
     let said = [std.text.join([v.tongue.whole(one.value, one.name) for one in by_currency(std.json.encode(it))], " + ") for it in [all.groups[0].invoiced_this_year.clone(), all.groups[0].invoiced_last_year.clone()]]
