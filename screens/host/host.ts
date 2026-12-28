@@ -85,7 +85,6 @@ const becomes = (node: HTMLInputElement | HTMLTextAreaElement, was: string, now:
   if (document.activeElement === node && selectionStart !== null) { const at = selectionStart + (before?.length ?? 0); node.setSelectionRange(at, at) }
 }
 const attribute = (node: Element, name: string, value: string | undefined) => {
-  if (name === 'data-title') { document.title = value ?? 'Scope'; return }
   if (name === 'on') {
     const all = new Map<string, string[]>()
     for (const one of (value ?? '').split(' ')) { const [what = '', keys = ''] = one.split(':'); all.set(what, [...(all.get(what) ?? []), ...keys.split(',')]) }
@@ -141,6 +140,9 @@ const changes = (text: string) => {
   lays()
   if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
   for (const one of then) errand(one)
+  // Go must put the new page in history before it gets its name.
+  const title = root.firstElementChild?.getAttribute('data-title') ?? 'Scope'
+  if (document.title !== title) document.title = title
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // A new list fills the viewport. A list that returns may have stood in a smaller window.
   for (const one of lists) {
@@ -377,7 +379,7 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
   return undefined
 }
 // Losing focus when a file or a field changes must not send a key to the page underneath.
-const keyTarget = (event: Event) => event.target !== document.body ? event.target :
+const keyTarget = (event: Event) => event.target !== document.body && !(event.target instanceof HTMLElement && event.target.tagName === 'MAIN') ? event.target :
   [...root.querySelectorAll<HTMLElement>('[role="dialog"]')].reverse().find(el => !el.closest('[inert], [hidden], [popover]:not(:popover-open)') && el.getClientRects().length) ??
   root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
