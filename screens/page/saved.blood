@@ -95,7 +95,7 @@ fn List.on_saved(mut s: List, mut at: ListAt, lay: Lay, said: SavedSaid, mut d: 
         let (looks, by) = its_shape(at, tab, k)
         puts.append_move([web.put("looks", looks), grouped_as(by)])
         if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
-        d.change([web.make("view", id, puts)], t"The list is saved.")
+        d.change([web.make("view", id, puts)], t"Saved.")
         // One of another kind than the page's stands where all of that kind do.
         if lay.elsewhere is .Some(there) { d.go(web.to(there.0, ListAt { kind: there.1.clone(), view: "$id" })) } else { at = ListAt { kind: at.kind.clone(), view: "$id" } }
         return
@@ -115,20 +115,20 @@ fn List.on_saved(mut s: List, mut at: ListAt, lay: Lay, said: SavedSaid, mut d: 
             if looks != before.0 { puts.push(web.put("looks", looks).from(one.looks)) }
             if by != before.1 { puts.push(grouped_as(by, one.groups).from(one.groups)) }
             if puts.is_empty() { return }
-            d.change([web.set("view", one.id, puts)], if one.owner.is_some() { t"The list is saved." } else { t"The list is saved for everybody." })
+            d.change([web.set("view", one.id, puts)], if one.owner.is_some() { t"Saved." } else { t"Saved for everybody." })
             at.only = ""; at.sort = ""; at.columns = ""; at.by = ""; at.looks = ""; at.per = ""; at.sums = ""
         },
-        .Call(name) => { if !name.trim().is_empty() { d.change([web.set("view", one.id, [web.put("name", name.trim()).from(one.name)])], t"The list is called ${name.trim()} now.") } },
+        .Call(name) => { if !name.trim().is_empty() { d.change([web.set("view", one.id, [web.put("name", name.trim()).from(one.name)])], t"Renamed to ${name.trim()}.") } },
         .For(everybody) => {
             let me = d.member ?? return
             if everybody == one.owner.is_none() { return }
-            d.change([web.set("view", one.id, [if everybody { web.put<Option<scope.Id>>("owner", .None) } else { web.put_link("owner", web.Link { id: me, name: .Some("") }) }])], if everybody { t"Everybody sees the list now." } else { t"Only you see the list now." })
+            d.change([web.set("view", one.id, [if everybody { web.put<Option<scope.Id>>("owner", .None) } else { web.put_link("owner", web.Link { id: me, name: .Some("") }) }])], if everybody { t"Shared with everybody." } else { t"Only yours now." })
         },
         .Trash(follows) => {
-            d.change([web.trash("view", one.id)], if follows.is_empty() { t"Moved to the trash." } else { t"Moved to the trash. These mailing lists go by it: $follows." })
+            d.change([web.trash("view", one.id)], if follows.is_empty() { t"Moved to the trash." } else { t"Moved to the trash. Used by mailing lists: $follows" })
             at = ListAt { kind: at.kind.clone(), open: at.open.clone() }
         },
-        .Order(columns) => d.change([web.set("view", one.id, [web.put("columns", s.its_columns(columns, ListAt {}, tab, k)).from(one.columns)])], t"The list is saved for everybody."),
+        .Order(columns) => d.change([web.set("view", one.id, [web.put("columns", s.its_columns(columns, ListAt {}, tab, k)).from(one.columns)])], t"Saved for everybody."),
         .Another { .. } | .Place { .. } => (),
     }
 }
@@ -182,17 +182,17 @@ struct Followers { rows: Vec<Follower> = [] }
 struct Follower { name: Option<str> = .None }
 fn a_name() -> scope.Field { scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) } }
 /// Keeps what somebody has made of a list as another one, which is one of the lists from then on.
-fn kept_anew(tab: Tab, order: Vec<str>) -> part.Item { part.Item { words: if tab.saved { t"Save as another list" } else { t"Keep this list" }, act: web.nothing(), sign: .Keep, body: .Value { field: a_name(), now: "null", writes: saved(.Another { name: web.TYPED, columns: order.clone() }) } } }
+fn kept_anew(tab: Tab, order: Vec<str>) -> part.Item { part.Item { words: if tab.saved { t"Save as another list" } else { t"Save list" }, act: web.nothing(), sign: .Keep, body: .Value { field: a_name(), now: "null", writes: saved(.Another { name: web.TYPED, columns: order.clone() }) } } }
 /// What can be done with a saved list, under a press on its name while it is open.
 fn List.its_items(s: List, mut v: web.View, at: ListAt, lay: Lay, tab: Tab, other: bool, moved: bool, order: Vec<str>, kept: Vec<str>, as_saved: web.Act) -> Vec<part.Item> {
     let .Some(one) = s.saved_one(tab.key) else { return [] }
     let (out, may): (Vec<part.Item>, bool) = ([], may_change(v.kind("view"), one))
     if other && may { out.push(part.Item { words: if one.owner.is_some() { t"Save" } else { t"Save for everybody" }, act: saved(.Keep { columns: kept.clone() }), sign: .Done }) }
-    if moved && may && one.owner.is_none() { out.push(part.Item { words: t"The columns in this order for everybody", act: saved(.Order { columns: order.clone() }), sign: .Columns }) }
-    if other || moved { out.push(part.Item { words: t"As it was saved", act: as_saved.clone().and(web.go(lay.to(ListAt { kind: at.kind.clone(), view: at.view.clone(), open: at.open.clone(), words: at.words.clone() }))), sign: .Time }) }
+    if moved && may && one.owner.is_none() { out.push(part.Item { words: t"Save columns for everybody", act: saved(.Order { columns: order.clone() }), sign: .Columns }) }
+    if other || moved { out.push(part.Item { words: t"Discard changes", act: as_saved.clone().and(web.go(lay.to(ListAt { kind: at.kind.clone(), view: at.view.clone(), open: at.open.clone(), words: at.words.clone() }))), sign: .Time }) }
     out.push(part.Item { words: t"Favorite", act: part.keeps_it("view", "${one.id}", web.or_empty(one.name)), sign: .Favorite, on: part.is_kept(mut v, "${one.id}") })
     if may {
-        out.push(part.Item { words: t"Call it something else", act: web.nothing(), sign: .Note, body: .Value { field: a_name(), now: std.json.encode(one.name), writes: saved(.Call { name: web.TYPED }) } })
+        out.push(part.Item { words: t"Rename", act: web.nothing(), sign: .Note, body: .Value { field: a_name(), now: std.json.encode(one.name), writes: saved(.Call { name: web.TYPED }) } })
         if v.kind("view") is .Some(k) && k.may.contains("do") {
             out.push(part.Item { words: t"Only you see it", act: saved(.For { everybody: false }), marks: .One, on: one.owner.is_some(), apart: true })
             out.push(part.Item { words: t"Everybody sees it", act: saved(.For { everybody: true }), marks: .One, on: one.owner.is_none() })

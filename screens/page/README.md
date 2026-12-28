@@ -25,7 +25,7 @@ Anything else is a file in `page/` and a line in `main.blood`, with four things,
 
 It is said once, in `part/deed.blood`: its name, its key, a sentence, whether it can be taken back, and `how`, which gives nothing when it cannot be done now. A row, a menu, a key, the line, the page of keys and an agent take it from there.
 
-    Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. ..", sign: .Trash, undo: .Back, how: { k, on => .. } }
+    Deed { name: "trash", words: t"Move to trash", sign: .Trash, undo: .Back, how: { k, on => .. } }
 
 `part.can(k, part.On { r, opens })` is all of it for one record, as menu lines, and `part.can_one("trash", k, on)` one of them. What it writes is said with `web.does(part.Do.Trash { .. })`. The site hears that and not the page, so it works wherever somebody is, and `scope.does({ Trash: { kind, ids } })` in the browser is the same. A `web.Site` says `does: .Some(part.does)`, in a test too.
 
