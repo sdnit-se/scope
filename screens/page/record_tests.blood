@@ -371,6 +371,17 @@ test "a picture that has come just before its note was there is put on it at onc
     assert p.app.d.files.is_empty() && saves_of(p, note).len() == 1 && saves_of(p, note)[0].contains("![Boat.png](/file/") && keeps_of(p, note) is "" | "\"\""
 }
 
+test "a photo that comes into a note right after it was saved is no news, and what its writer does to its words is" {
+    let photo = "![Boat.png](/file/$A)"
+    for (was, now, minutes, told) in [("Look", "Look\n\n$photo", "10:00:40", false), ("Boat.png", photo.clone(), "10:00:40", false), ("Look", "Look twice\n\n$photo", "10:00:40", true), ("Look", "Lo", "10:00:40", true), ("Look", "Look\n\n$photo", "11:00:00", true)] {
+        let field = "{\"name\":\"body\",\"was\":${std.json.encode(was)},\"now\":${std.json.encode(now)}}"
+        let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[${entry("2026-12-26T${minutes}Z", "changed", "note", N1, "Look", "Kim Lind", "\"$CALL\"", field)},${entry("2026-12-26T10:00:00Z", "linked", "note", N1, "Look", "Kim Lind", "", "", "\"note\"")}],\"more\":null,\"rests\":[\"note\"]}", [
+            ("note", "[{\"id\":\"$N1\",\"title\":\"Look\",\"body\":${std.json.encode(now)},\"at\":\"2026-12-26T10:00:00.000000Z\",\"sort\":\"note\",\"made_by\":{\"id\":\"$A\",\"name\":\"Kim Lind\"}}]"),
+        ])
+        std.test.assert_msg(p.shows("changed") == told, "$was becomes $now at $minutes: ${p.reads()}")
+    }
+}
+
 test "an address that somebody has begun for a link stays when the window becomes wider" {
     let p = much("")
     p.happens(web.Happened { what: "wide", text: "390" })

@@ -188,6 +188,12 @@ const tools = async () => {
       is(`and Backspace leads out of an empty ${first}`, await looks(), '<p></p>')
     }
   })
+  await tells('where the bar stands', async () => {
+    // Also in a text that is longer than the window.
+    await empties(page); await text(page).evaluate((it) => { (it as HTMLElement).focus() }); for (let i = 0; i < 44; i++) { await keys.type(`word${i}`); if (i < 43) await keys.press('Enter') }
+    const line = text(page).locator('[data-line]').nth(30); await line.scrollIntoViewIfNeeded(); await line.dblclick({ position: { x: 10, y: 8 } }); await bar.waitFor(); await page.waitForTimeout(120)
+    is('beside the word that is marked', await page.evaluate(() => { const bar = document.querySelector('[data-bar]')!.getBoundingClientRect(), words = getSelection()!.getRangeAt(0).getBoundingClientRect(); return Math.min(Math.abs(words.top - bar.bottom), Math.abs(bar.top - words.bottom)) < 24 }))
+  })
   await tells('marks', async () => {
     await empties(page); await keys.type('a word here'); await page.evaluate(() => { const node = document.querySelector('[contenteditable=true] [data-line]')!.firstChild!; getSelection()!.setBaseAndExtent(node, 2, node, 6) }); await page.waitForTimeout(40)
     await keys.press('ControlOrMeta+b'); await page.waitForTimeout(40); is('Ctrl and B make bold what is marked, and nothing goes', await looks(), '<p>a <span>word</span> here</p>')
@@ -305,6 +311,11 @@ const puts = async () => {
     is('and a colleague sees the picture', await there.locator('img').evaluate(async (it) => { const one = it as HTMLImageElement; if (!one.complete) await new Promise((done) => { one.onload = done; one.onerror = done }); return one.naturalWidth }), 40); await theirs.context().close()
     await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
   })
+  await tells('a file from the plus', async () => {
+    await empties(page); await keys.type('Look'); const picker = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Picture or file' }).click()
+    await (await picker).setFiles({ name: 'Plan.txt', mimeType: 'text/plain', buffer: Buffer.from('a plan') }); await text(page).getByText('Plan.txt').waitFor(); await keys.type('after'); await stands_now(page, 'the menu is gone, and one writes on under it', ['Look', 'Plan.txt', 'after|'])
+    for (let i = 0; i < 12 && (await now(page)).join('') !== '|'; i++) await keys.press('Backspace')
+  })
   await tells('writing on where a picture is marked', async () => {
     const clears = async () => { for (let i = 0; i < 40 && await page.evaluate(() => { const it = document.querySelector('[contenteditable=true]')!; return !!it.textContent || !!it.querySelector('img') || it.querySelectorAll('[data-line]').length > 1 }); i++) await keys.press('Backspace') }
     const alone = async () => { await clears(); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace'); await stands_now(page, 'the empty line under a picture goes, and the picture is marked', ['|']) }
@@ -377,6 +388,9 @@ const others = async () => {
     const bar = page.getByRole('toolbar', { name: 'Formatting' }); await bar.waitFor(); is('the bar stands at the foot of what is seen', await bar.evaluate((it) => Math.abs(it.getBoundingClientRect().bottom - (visualViewport!.offsetTop + visualViewport!.height)) < 2 && it.clientWidth >= innerWidth - 4))
     await bar.getByRole('button', { name: 'Bold' }).tap(); await keys.type(' now'); await reads(page, 'a tap there and one writes on', ['Ring Kimberly now|'])
     await page.screenshot({ path: `${pictures}/writer-950.png` })
+    for (let i = 0; i < 40; i++) await keys.press('Enter'); await keys.type('low'); await page.waitForTimeout(150)
+    is('no line that one writes in lies behind it', await page.evaluate(() => { const it = getSelection()!.focusNode!, line = (it instanceof Element ? it : it.parentElement)!.closest('[data-line]')!.getBoundingClientRect(); return line.bottom <= document.querySelector('[data-bar]')!.getBoundingClientRect().top + 1 }))
+    await page.getByRole('button', { name: /^When/ }).tap(); await bar.waitFor({ state: 'hidden' }); good++; await keys.press('Escape')
   })
   await tells('what is pasted', async () => {
     await empties(page); await keys.type('one'); await keys.press('Enter'); await keys.type('two'); await keys.press('ControlOrMeta+a'); await keys.press('ControlOrMeta+c')
