@@ -1214,7 +1214,9 @@ CREATE TABLE "mail_reading" (
 -- Who kept this note automatically, until it is kept by hand.
 CREATE TABLE "mail_sources" (
   id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
-  members TEXT NOT NULL
+  members TEXT NOT NULL,
+  deliveries TEXT NOT NULL,
+  related TEXT NOT NULL
 ) STRICT;
 
 -- When the last letter left, or is about to. One row, beside the setting `mail`.

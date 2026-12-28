@@ -9,20 +9,24 @@ pub struct CustomerMail { pub people: Vec<scope.Id>, pub companies: Vec<scope.Id
 
 /// No address guesses, no suggestions from the domain alone. Check candidates before
 /// taking out colleagues, even where nobody reading the note may see applications.
-pub fn customer_mail(mail: Message, ours: Ours, hidden: Vec<str>) -> Option<CustomerMail>
+pub fn customer_mail(found: SafeMail, ours: Ours) -> Option<CustomerMail>
     needs { scope.Records, scope.Vault } fails { scope.Refusal }
 {
-    if mail.from.is_none() || private_words(mail.subject) || blocked_thread(mail.thread)? { return .None }
+    let mail = found.mail.clone()
+    let hidden = found.hidden.clone()
+    for id in found.related { if blocked_thread(id)? { return .None } }
     let addresses = scope.once_each([p.address.clone() for p in everybody(mail)])
-    if addresses.len() + hidden.len() > 50 { return .None }
+    if addresses.len() + hidden.len() > 50 || !addresses.any({ address => ours.own.any({ own => scope.same_mail(address, own) }) }) { return .None }
     let (contacts, companies, domains, unknown): (Vec<scope.Id>, Vec<scope.Id>, Vec<str>, Vec<str>) = ([], [], [], [])
     let all = addresses.clone()
     all.append_cloned(hidden)
     for address in scope.once_each(all) {
         let spellings = scope.mail_spellings(address)
+        let candidate = scope.audience.candidate_at(scope.listed(scope.address_keys(address)))
         let found: Vec<RecipientAt> = scope.known_unseen("An application or an ambiguous address rules out keeping a message.", sql"""
-            SELECT DISTINCT p.id, c.id AS company, EXISTS(SELECT 1 FROM candidate a WHERE a.id = p.id) AS candidate
-            FROM person_email e JOIN person p ON p.id = e.person LEFT JOIN company c ON c.id = p.company
+            SELECT DISTINCT p.id, c.id AS company, $candidate AS candidate
+            FROM person_email e JOIN person_all p ON p.id = e.person
+            LEFT JOIN company c ON c.id = p.company AND p.trashed = 0
             WHERE e.email IN ${scope.listed(spellings)}
             """)?
         if found.len() > 1 || found.any({ who => who.candidate }) { return .None }
@@ -40,30 +44,51 @@ pub fn customer_mail(mail: Message, ours: Ours, hidden: Vec<str>) -> Option<Cust
 }
 
 pub fn private_words(words: str) -> bool {
-    let low = words.lower()
-    low.contains("privat") || low.contains("confidential") || low.contains("konfidentiell") || low.contains("sekretess")
+    let low = scope.plain(words)
+    ["privat", "prive", "personlig", "personal", "personnel", "personlich", "confident", "konfidenti",
+        "sekretess", "fortrolig", "hemlig", "hemmelig", "vertraulich", "geheim", "secret", "luottamuksell",
+        "yksityi", "salainen", "confidencial", "riservat", "prywat", "poufne"].any({ word => low.contains(" $word") })
 }
 
 /// Do not carry a rejected message into the second round. Gmail label ids have no
 /// meaning outside their mailbox. An unknown label can be a new private label.
 @derive(std.Json)
-pub struct SafeMail { pub mail: Message, pub hidden: Vec<str> }
+pub struct SafeMail { pub mail: Message, pub hidden: Vec<str>, pub related: Vec<str> }
 
 pub fn safe_mail(raw: GmailMessage, excluded: Vec<str>, known: Vec<str>, since: str) -> Option<SafeMail> {
     let at: Option<str> = try scope.moment_of(came_at(raw.came)?)
     if at? < since || raw.labels.any({ name => name is "SPAM" | "TRASH" | "DRAFT" || excluded.contains(name) || !known.contains(name) }) { return .None }
     let part = part_in_gmail(raw.payload?)
-    let hidden: Vec<str> = []
-    for field in ["from", "to", "cc", "bcc", "subject", "message-id", "references", "in-reply-to"] {
+    if part.heads.any({ h => h.name.starts_with("list-") || h.name is "x-auto-response-suppress" | "x-autoreply" | "x-autorespond"
+        || h.name == "auto-submitted" && h.value.trim().lower() != "no"
+        || h.name == "precedence" && scope.words_of(h.value.lower()).any({ w => w is "bulk" | "list" | "junk" }) }) { return .None }
+    let (hidden, related): (Vec<str>, Vec<str>) = ([], [])
+    for field in ["from", "to", "cc", "bcc", "reply-to", "subject", "message-id", "references", "in-reply-to"] {
         let values = [h.value.clone() for h in part.heads if h.name == field]
         if values.len() > 1 { return .None }
-        if values.is_empty() || !(field is "from" | "to" | "cc" | "bcc") { continue }
+        if values.is_empty() { continue }
+        if field is "references" | "in-reply-to" {
+            for id in values[0].split(">") {
+                if id.trim().is_empty() { continue }
+                if !id.trim().starts_with("<") || bare_id(id).is_empty() || related.len() >= 100 { return .None }
+                related.push(bare_id(id))
+            }
+            continue
+        }
+        if !(field is "from" | "to" | "cc" | "bcc" | "reply-to") { continue }
         let people = people_in(values[0])
-        if people.len() != values[0].split("@").len() - 1 || field == "from" && people.len() != 1 { return .None }
-        if field == "bcc" { for p in people { hidden.push(p.address.clone()) } }
+        let decoded = readable(values[0])
+        if people.is_empty() || people.len() != decoded.split("@").len() - 1 || people.len() != values[0].split("@").len() - 1
+            || field == "from" && people.len() != 1 || decoded.lower().contains("undisclosed") { return .None }
+        if field is "bcc" | "reply-to" { for p in people { hidden.push(p.address.clone()) } }
     }
     let mail = message_of(part, raw.came)?
-    if private_words(mail.subject) || mail.from.is_none() { return .None }
-    mail.text = scope.mailbox.cut(mail.text).0
-    .Some(SafeMail { mail, hidden })
+    // Without a stable Message-ID the same delivery to two mailboxes would
+    // have two different identities. Do not guess from Gmail's receipt time.
+    if !is_real(mail.id) || private_words(mail.subject) || mail.from.is_none() { return .None }
+    if ["automatic reply", "auto reply", "out of office", "automatiskt svar", "franvaromeddelande",
+        "abwesenheitsnotiz", "reponse automatique"].any({ tag => scope.plain(mail.subject).starts_with(" $tag ") }) { return .None }
+    mail.text = scope.mailbox.opening(mail.text, mail.subject)?
+    related.push(mail.id.clone())
+    .Some(SafeMail { mail, hidden, related: scope.once_each(related) })
 }
