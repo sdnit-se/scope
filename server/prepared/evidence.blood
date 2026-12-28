@@ -39,6 +39,25 @@ priv fn newest(sights: Vec<scope.Sight>, kind: str, time: str) -> Vec<str> {
     order
 }
 
+/// A newly finished task must never displace a promise still open. With the state closed to the reader,
+/// even the order must not say what was ticked off.
+priv fn recent(kind: str, fields: Vec<str>, fits: scope.Where, order: Vec<str>) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
+    let ask = scope.Find { kind: kind.clone(), fields: .Some(fields.clone()), fits: .Some(fits.clone()), order: .Some(order.clone()), limit: .Some(8) }
+    if kind != "task" || !fields.contains("state") { return scope.Records.find(ask)?.each<Item>()? }
+    let due: Vec<str> = []
+    if fields.contains("due") { due.push("due") }
+    due.append_cloned(order)
+    let done = equal("state", "done")
+    let open = scope.Where { all: .Some([fits.clone(), scope.Where { none: .Some([done.clone()]) }]) }
+    let tasks = scope.Records.find(scope.Find { fits: .Some(open), order: .Some(due), ..ask.clone() })?.each<Item>()?
+    if tasks.len() < 8 {
+        let finished = scope.Where { all: .Some([fits.clone(), done]) }
+        let rest = scope.Records.find(scope.Find { fits: .Some(finished), limit: .Some(8 - tasks.len()), ..ask })?
+        tasks.append_move(rest.each<Item>()?)
+    }
+    tasks
+}
+
 priv fn gather(mut evidence: Evidence, sights: Vec<scope.Sight>, kind: str, link: str, fits: scope.Where)
     needs { scope.Records } fails { scope.Refusal }
 {
@@ -55,8 +74,7 @@ priv fn gather(mut evidence: Evidence, sights: Vec<scope.Sight>, kind: str, link
     let fields: Vec<str> = [name.clone() for name in names if sees(sights, kind, name)]
     let time = if kind == "task" { "changed_at" } else { "at" }
     let order = newest(sights, kind, time)
-    let found = scope.Records.find(scope.Find { kind: kind.clone(), fields: .Some(fields), fits: .Some(which), order: .Some(order), limit: .Some(8) })?
-    for row in found.each<Item>()? {
+    for row in recent(kind, fields, which, order)? {
         let heading = row.title ?? row.subject ?? ""
         let text = row.body ?? ""
         if text.trim().is_empty() && heading.trim().is_empty() { continue }

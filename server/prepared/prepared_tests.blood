@@ -233,3 +233,36 @@ test "the setting advertises its secret and clearing it switches proposals off u
         }
     }
 }
+
+test "eight recent completions cannot crowd out an overdue promise" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (owner, company, promise, later) = (olga()?, new_id(), new_id(), new_id())
+            let _ = tried(owner, "change", switched_on())?
+            let _ = Posted.told("POST /cloudflare", r#"{"account":"trial","token":"pretend"}"#)?
+            let changes: Vec<Change> = [
+                Change.make("company", company, [to("name", "Example")]),
+                Change.make("task", promise, [to("title", "Still promised"), to("due", moment_after(Db.now(), "-10 days"))]),
+                about_it(promise, company)?,
+            ]
+            for n in 0u64..8 {
+                let task = if n == 7 { later } else { new_id() }
+                changes.push(Change.make("task", task, [to("title", "Other $n"), to("state", "done"), to("due", moment_after(Db.now(), "-1 day"))]))
+                changes.push(about_it(task, company)?)
+            }
+            let _ = as_scope(changes)?
+            let target = proposal_for("company", company)
+            let _ = tried(owner, "prepare", target)?
+            let _ = worked_off()?
+            let first = tried(owner, "prepared", target)?
+            assert at(first, "lines.0.sources.0.id") == "$promise"
+            assert at(first, "lines.1.sources.0.id") == "$later"
+            assert Posted.posted().any({ one => one.contains("Still promised") && one.contains("Other 1") && !one.contains("Other 0") })
+            let _ = as_scope([Change.to("task", later, [to("state", "doing")])])?
+            let _ = tried(owner, "prepare", target)?
+            let _ = worked_off()?
+            let second = tried(owner, "prepared", target)?
+            assert at(second, "lines.0.sources.0.id") == "$promise" && at(second, "lines.1.sources.0.id") == "$later"
+        }
+    }
+}

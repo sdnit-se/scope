@@ -51,15 +51,22 @@ priv fn store(one: Plan, answer: Proposal) needs { scope.Records, scope.Vault } 
     replace(Saved { id: row.id, versions })?
 }
 
-priv fn read(target: Target) -> Proposal needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn target_of(ask: Ask) -> Target fails { scope.Refusal } {
+    let record = ask.record ?? fail scope.Refusal.on("record", "Give the record to prepare a proposal for.")
+    Target { kind: ask.kind.clone(), record }
+}
+
+priv fn read(ask: Ask) -> Proposal needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let .Some(choice) = setup() else { return Proposal { state: "off" } }
+    let target = target_of(ask)?
     let found = current(plan(target, choice)?)?
     Proposal { rests: ["setting", "proposals", target.kind.clone(), "note", "task", "message", "thread", "about"], ..found }
 }
 
-priv fn prepare(target: Target) -> State needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let found = read(target)?
+priv fn prepare(ask: Ask) -> State needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let found = read(ask)?
     if found.state != "missing" { return State { state: found.state.clone() } }
+    let target = target_of(ask)?
     scope.later("prepared.make", target, "prepare ${target.record} ${std.enc.hex_str(scope.Vault.random(16))}", .None, .Some(target.record))?
     State { state: "queued" }
 }
@@ -81,12 +88,13 @@ priv fn mark(id: scope.Id, revision: str, undo: bool) needs { scope.Records } fa
 }
 
 priv fn wrong(ask: Wrong) -> State needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let answer = read(Target { kind: ask.kind.clone(), record: ask.record })?
+    let what = Ask { kind: ask.kind.clone(), record: ask.record }
+    let answer = read(what)?
     if (answer.state != "ready" && !answer.flagged) || answer.revision != ask.revision {
         fail scope.Refusal.on("revision", "Read the current proposal before marking it wrong.")
     }
     if answer.flagged == ask.undo {
-        mark(ask.record, ask.revision, ask.undo)?
+        mark(target_of(what)?.record, ask.revision, ask.undo)?
         if !ask.undo {
             let today = used()?
             today.wrong += 1
