@@ -9,17 +9,25 @@ fn a_look(more: str = "\"stops\":[],", ground: str = "newsletter", list: str = K
 fn a_draft(more: str = "", ground: str = "\"newsletter\"") -> str { "{\"id\":\"$A\",\"name\":\"On call\",\"list\":{\"id\":\"$K\",\"name\":\"Customers\"},\"ground\":$ground,\"changed_at\":\"2026-12-27T09:00:00Z\",\"changed_by\":{\"id\":\"$B\",\"name\":\"Sara Lind\"}$more}" }
 fn a_mailing(state: str, more: str = "") -> str { "{\"id\":\"$C\",\"name\":\"October news\",\"subject\":\"Two new colleagues\",\"state\":\"$state\",\"list\":{\"id\":\"$K\",\"name\":\"Customers\"},\"goes_at\":\"2026-12-28T08:00:00Z\",\"people\":29,\"gone\":29,\"delivered\":27,\"bounced\":2,\"complained\":0,\"left\":1,\"measured\":10,\"opened\":7,\"clicked\":3,\"links\":[{\"link\":\"https://example.com/ten\",\"people\":3}]$more}" }
 fn mail_trial(address: str, drafts: str, mailings: str, look: str) -> web.Trial {
+    web.trial(mailing_site(), address, mailing_has(drafts, mailings), kinds: mailing_kinds(), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm" }, says: mailing_says(look))
+}
+fn mailing_site() -> web.Site { web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")] } }
+fn mailing_has(drafts: str, mailings: str) -> Vec<(str, str)> {
+    let lists = "[{\"id\":\"$K\",\"name\":\"Customers\",\"view\":null,\"people\":{\"count\":4,\"first\":[]}},{\"id\":\"$B\",\"name\":\"Prospects\",\"view\":{\"id\":\"$C\",\"name\":\"All\"},\"people\":null}]"
+    [("draft", drafts.clone()), ("mailing", mailings.clone()), ("list", lists)]
+}
+fn mailing_kinds() -> str {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let ground = ",\"choices\":[{\"is\":\"newsletter\",\"words\":\"Newsletter\"},{\"is\":\"business\",\"words\":\"To business contacts\"}]"
     let draft = std.text.join([field("name", "Name", "text"), field("list", "Goes to", "link", ",\"links\":\"list\""), field("ground", "Kind of mailing", "choice", ground)], ",")
-    let kinds = "[{\"name\":\"draft\",\"words\":\"Mails to many\",\"label\":\"name\",$may,\"fields\":[$draft]},{\"name\":\"mailing\",\"words\":\"Mailings\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")},${field("email", "E-mail", "email")}]}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")] }
-    let lists = "[{\"id\":\"$K\",\"name\":\"Customers\",\"view\":null,\"people\":{\"count\":4,\"first\":[]}},{\"id\":\"$B\",\"name\":\"Prospects\",\"view\":{\"id\":\"$C\",\"name\":\"All\"},\"people\":null}]"
-    web.trial(site, address, [("draft", drafts.clone()), ("mailing", mailings.clone()), ("list", lists)], kinds: kinds, begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm" }, says: [
+    "[{\"name\":\"draft\",\"words\":\"Mails to many\",\"label\":\"name\",$may,\"fields\":[$draft]},{\"name\":\"mailing\",\"words\":\"Mailings\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")},${field("email", "E-mail", "email")}]}]"
+}
+fn mailing_says(look: str) -> Vec<(str, str)> {
+    [
         ("mailing.look", look.clone()), ("draft.draw", "{\"subject\":\"On site within two hours\",\"preheader\":\"\",\"html\":\"<p>Hi Nora</p>\",\"text\":\"\",\"misfits\":[]}"), ("mailing.shown", "{\"subject\":\"Two new colleagues\",\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\",\"html\":\"<p>Hi</p>\"}"),
         ("draft.open", "{\"id\":\"$A\",\"name\":\"On call\",\"design\":\"$B\",\"design_name\":\"Spring\"}"),
         ("mailings.standing", "{\"may\":[\"mailing.write\",\"mailing.test\",\"mailing.move\",\"mailing.stop\",\"mailing.customers\"],\"mode\":\"on\",\"waiting\":0,\"tests\":1,\"may_turn_on\":true}"),
-    ])
+    ]
 }
 fn sent_with(p: web.Trial, name: str) -> Vec<str> { [one.clone() for one in p.sent if one.contains("\"do\":\"$name\"")] }
 
@@ -424,7 +432,7 @@ test "another time and the switch upwards wait until sending is open, and what a
 test "it is never ready beside a refusal, and only tests are counted by who they are for either kind" {
     let no = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look("\"stops\":[],\"refused\":{\"code\":\"invalid\",\"sentence\":\"There are 2,001 people on it.\"},"))
     assert no.shows("There are 2,001 people on it.") && no.shows("Before it can go") && !no.shows("Ready to go")
-    let tests = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look("\"stops\":[],\"only_tests\":1,").replace("\"tests\":[\"sara@aspvik.example\"", "\"tests\":[\"nora@stenvik.example\"").replace("\"gets\":2", "\"gets\":1"))
+    let tests = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look("\"stops\":[],\"only_tests\":1,").replace("\"email\":\"nora@stenvik.example\"}", "\"email\":\"nora@stenvik.example\",\"for_tests\":true}").replace("\"gets\":2", "\"gets\":1"))
     assert in_order(tests, ["1 Newsletter", "1 To business contacts", "3 do not get it", "1 No address for tests"])
 }
 
@@ -510,7 +518,10 @@ fn stands_once(state: str, again: bool, counts: str) needs { std.test.Asserts } 
     let written = if again { "draft" } else { state.clone() }
     let mail = "[${a_draft(",\"state\":\"$written\"").replace("On call", "October news")}]"
     let list = mail_trial("/mailings", if again { mail.clone() } else { "[]" }, one, a_look())
-    if state == "never" {
+    // What is known to have reached nobody is folded, and everything else is there at once.
+    let known = state == "stopped" && counts.contains("\"leaving\":0") && !again
+    assert list.shows("Show them") == (state == "never" || known)
+    if list.shows("Show them") {
         assert rows_of(list, "October news") == 0 && in_order(list, ["Reached nobody 1", "Show them"])
         list.press("Show them")
         assert rows_of(list, "October news") == 1
@@ -536,6 +547,8 @@ test "a mail that was stopped and sent anew stands once, by what became of it la
     let again = mail_trial("/mailings", "[${a_draft().replace("On call", "October news")}]", "[$two]", a_look())
     assert rows_of(again, "October news") == 1 && again.shows("Being written 1") && !again.shows("Stopped")
     let kept = mail_trial("/mailings", "[]", "[$two]", a_look())
+    assert rows_of(kept, "October news") == 0 && kept.shows("Reached nobody 1")
+    kept.press("Show them")
     assert rows_of(kept, "October news") == 1 && kept.shows("Stopped")
     // One that some have got is never left out, whatever became of the mail.
     let some = mail_trial("/mailings", "[]", "[${a_stop(K, "01").replace("\"gone\":0", "\"gone\":12")},${a_mailing("sent", ",\"draft\":{\"id\":\"$A\",\"name\":\"October news\"}")}]", a_look())
@@ -640,6 +653,65 @@ test "a time that has passed hides nothing of the mail, and is said until anothe
     p.press("When: Today 13:05")
     p.press("Now")
     assert p.shows("Send to 2") && !p.shows("The time that was chosen has passed.")
+}
+
+test "a press says itself until when it counts, by Scope's clock, however wrong the browser's is" {
+    for ahead in [600_000i64, -600_000, 0] {
+        let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look())
+        p.scope_ahead = .Some(ahead)
+        p.becomes("draft", "[${a_draft()}]")
+        // A slow answer says less than is so, and moves nothing.
+        p.happens(web.Happened { what: "came", text: "nobody", status: 200, clock: ahead - 20_000, took: 21_000 }, "{}")
+        p.press("When: now")
+        p.press("Use this time")
+        p.settles()
+        p.press("Plan for 2")
+        let sent = sent_with(p, "mailing.write")
+        let at = web.moment(web.Record { id: "", raw: sent[0].clone() }.field("until").replace("\"", ""))
+        let .Some(until) = at else { assert false; return }
+        // A minute from the press as Scope sees it, and never more.
+        let left = until.ms - (p.app.d.now + ahead)
+        assert left <= 60_000 && left > 58_000
+        // Sent once more it is the same call, so it cannot come later than that either, and a minute later the page lets go of it.
+        p.loses()
+        p.waits(400)
+        assert sent_with(p, "mailing.write")[1] == sent[0]
+    }
+}
+
+test "the latest test is told as it is: on its way, gone, or not gone" {
+    for (state, gone, said) in [("scheduled", 0u64, "The latest test is on its way"), ("going", 0, "The latest test is on its way"), ("sent", 1, "The latest test went"), ("sent", 0, "The latest test did not go"), ("stopped", 0, "The latest test did not go"), ("unsure", 0, "Nobody knows whether the latest test went")] {
+        let one = "[{\"id\":\"$C\",\"state\":\"$state\",\"gone\":$gone,\"goes_at\":\"2026-12-27T11:00:00Z\",\"test\":true}]"
+        let p = web.trial(mailing_site(), "/mailings/$A", mailing_has("[${a_draft()}]", "[]"), kinds: mailing_kinds(), says: mailing_says(a_look()), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm" }, waits: true)
+        // Two things are asked of the mailings: the one that the mail became, which is none, and the latest test.
+        while !p.fetches.is_empty() {
+            if p.fetches.any({ it => it.1.contains("[\"goes_at\",\"state\",\"gone\"]") }) { p.has_now("mailing", one) } else { p.has_now("mailing", "[]") }
+            p.settles_once()
+        }
+        assert p.shows(said)
+    }
+}
+
+test "a list with a long name is cut where there is no room, and says its whole name to whoever rests on it" {
+    let long = "Everybody who bought a heat pump in the north between the spring of 2024 and now"
+    let p = mail_trial("/mailings/$A", "[${a_draft().replace("Customers", long)}]", "[]", a_look())
+    assert p.has_attr("title", long)
+    p.press(long)
+    assert p.shows("Prospects")
+    // From whom it comes as well, and what is still to be chosen is a press like any other.
+    assert p.has_attr("title", "Sara Lind, sara@aspvik.example")
+}
+
+/// From the program before Scope: no mail that they were made of, and of some nobody has kept how many got them.
+fn an_old_stop(id: str, name: str, more: str) -> str { a_mailing("stopped", ",\"stopped_at\":\"2026-12-27T08:00:03Z\",\"leaving\":0,\"unsure\":0$more").replace("\"gone\":29,\"delivered\":27", "\"gone\":0,\"delivered\":0").replace("October news", name).replace(C, id) }
+test "those that were stopped before anybody had them stand folded under one line, and with no 0" {
+    let rows = "[${a_mailing("sent")},${an_old_stop(A, "Spring", ",\"counted\":true")},${an_old_stop(B, "Summer", ",\"counted\":true")},${an_old_stop(K, "Winter", ",\"counted\":false")}]"
+    let p = mail_trial("/mailings", "[]", rows, a_look())
+    assert in_order(p, ["Mailings 4", "Sent 2", "October news", "Winter", "Reached nobody 2", "Show them"]) && !p.shows("Spring") && !p.shows("Summer")
+    p.press("Show them")
+    assert rows_of(p, "Spring") == 1 && rows_of(p, "Summer") == 1 && !p.shows("0 of")
+    let one = mail_trial("/mailings/$K", "[]", "[${an_old_stop(K, "Winter", ",\"counted\":false")}]", a_look())
+    assert one.shows("It was stopped, and nobody has kept how many got it") && !one.shows("before anybody got it") && !one.shows("Said no after")
 }
 
 test "whoever may see no letters that are being written still sees how many went" {
