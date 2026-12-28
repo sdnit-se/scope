@@ -78,6 +78,12 @@ And now and then:
 | `./start company -- screens/books.ts` | a year of invented bookkeeping, notes and mail, so that customers stand under every heading |
 | `./start company -- screens/letters.ts` | mail to many: a design, mails that are written, one that waits and six that went |
 | `./start company -- screens/mailed.ts` | presses a mailing through as its owner does, and counts the letters that the pretended outside took |
+| `./start company -- bun screens/loop.ts` | how long a change to a part takes until it stands in the browser, and whether the state is as it was. It changes `part/button.blood` and puts it back |
+| `./start company -- bun screens/winter.ts` | a brand, a design, a picture and a letter that somebody has begun, for whoever looks at the designer |
+| `./start company -- bun screens/held.ts` | an answer to a customer that is held, withdrawn and sent, and what arrived at the invented mail server |
+| `./start company -- bun screens/mail.ts` | a personal mail through the invented Gmail: one in Sent, with its copy and its signature |
+| `./start company -- bun screens/files.ts` | files that are looked at where they lie: a table, a workbook, a Word document, and what is too large |
+| `./start company -- bun screens/bar-lists.ts` | presses each bar of some 2,500 charts, and counts whether the list behind it has as many |
 | `screens/play --built` | the same with the release already in `screens/dist`. Give the names of parts to play those alone, as in `screens/play --built record halves` |
 | `screens/play --heads` | the heads of fifty pages at 950 pixels, one below the other in `.look/HEADS-950.png`. Use `screens/play --built --heads` to reuse the release. |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
@@ -89,4 +95,4 @@ And now and then:
 
 `screens/play` needs no other window. Use it through `heph screens/play` from the clone. The browser part takes about a minute on a busy machine. A failure says where the page stood and what the last calls and answers were, and gives the path to a picture of each open tab of that part in `.look/`.
 
-For `see.ts`, `play.ts` and `measure.ts` against a company that is already there, `SCREENS_PORT=18777 ./start company -- screens/dev.ts still` stands in another window with what `make` has made.
+The scripts for held answers, mail, files and bars write, so they want `SCREENS_TRIAL=1` and a fresh company. They, `see.ts`, `play.ts` and `measure.ts` go against screens that stand already: `SCREENS_PORT=18777 ./start company -- screens/dev.ts still` stands in another window with what `make` has made.
