@@ -99,11 +99,14 @@ fn written_there(mut v: web.View, s: Open) {
 }
 
 /// A confidential note is written where the others stand. It lies in no browser while it is written, since whoever sits there next may not read it: it goes from the field once it is saved, and not before.
-fn writes_sealed(mut v: web.View, s: Open, about: str) {
+/// A confidential note while it is written. The browser never keeps it, so the page holds it for as long as the record is open there, whichever part of that is shown.
+struct Unsealed { text: web.Own<str>, day: web.Own<str>, sent: web.Own<str> }
+fn unsealed(mut v: web.View, about: str) -> Unsealed { Unsealed { text: v.own("sealed $about", ""), day: v.own("sealed day $about", ""), sent: v.own("sealed sent $about", "") } }
+fn writes_sealed(mut v: web.View, s: Open, about: str, note: Unsealed) {
     let .Some(k) = v.kind("sealed") else { return }
     if !k.may.contains("make") { return }
     // Once the note that was sent has come, what it was sent with is gone from here, and what somebody has written behind it meanwhile stays.
-    let (text, day, sent) = (v.own("sealed", ""), v.own("sealed day", ""), v.own("sealed sent", ""))
+    let (text, day, sent) = (note.text.clone(), note.day.clone(), note.sent.clone())
     let (waits, has_come) = (s.sealing.is_some(), !sent.now.is_empty() && s.sealed_it)
     let now: str = if !has_come { text.now.clone() } else if text.now.starts_with(sent.now) { text.now[sent.now.len()..].trim() } else { text.now.clone() }
     let on: str = if has_come { "" } else { day.now.clone() }

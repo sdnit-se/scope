@@ -153,6 +153,27 @@ test "the day of the next review stands over an application, and a sign to set i
     assert !a_case("/application/$A?full=yes", application: applying("over", "lost"), sealed: false).has_attr("aria-label", "Next review")
 }
 
+test "a confidential note that is half written is there again after a look at the details, and never in another application" {
+    for wide in [390u64, 950] {
+        let p = a_case("/application/$A?full=yes", application: applying("open", "application"))
+        p.wide(wide)
+        p.settles()
+        p.types("Write a confidential note", "Asked for a quiet room")
+        p.press("Details")
+        p.settles()
+        assert !p.has_attr("placeholder", "Write a confidential note")
+        p.press("History")
+        p.settles()
+        assert p.holds("Write a confidential note") == "Asked for a quiet room"
+        // Whoever closes it has left it, and nothing of it lies in the browser.
+        p.press("Close")
+        p.settles()
+        p.happens(web.Happened { what: "go", text: "/application/$A?full=yes" })
+        p.settles()
+        assert p.holds("Write a confidential note") == ""
+    }
+}
+
 test "what goes on and is on legal hold keeps its next step, and says that nothing of it is erased" {
     let p = a_case("/application/$A?full=yes", application: applying("held", "application"), sealed: false)
     p.settles()
