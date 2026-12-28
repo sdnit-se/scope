@@ -98,9 +98,10 @@ const LINE: web.Look = web.look("line", [
 ])
 const CELL: web.Look = web.look("cell", [.Cell, .Is("end", [.AtEnd]), .Is("below", [.Spot(1, 2), .Ink(.Soft), .PadSide(.Left, .S7)]), .Is("corner", [.Spot(2, 1), .AtEnd, .Ink(.Soft), .Type(.Small)]), .Is("foot", [.Spot(2, 2), .AtEnd])])
 const LEADS: web.Look = web.look("leads", [.Row(.S4), .Shrink, .Weight(.Firm)])
-const GROUP: web.Look = web.look("group", [.Over(.Top), .Grid(.S6), .High(.Row), .Pad(.None, .S4), .Is("labels", [.Row(.S5), .Scrolls])])
-const GROUP_TITLE: web.Look = web.look("group-title", [.Row(.S4), .OneLine, .Is("labels", [.Keep])])
-const GROUP_NAME: web.Look = web.look("group-name", [.Weight(.Strong)])
+const GROUP: web.Look = web.look("group", [.Over(.Top), .Grid(.S6), .High(.Row), .Pad(.None, .S4), .Is("labels", [.Row(.S5)]), .Is("phone", [.Stack(.None), .Along(.Middle), .Across(.Stretch)])])
+const GROUP_TITLE: web.Look = web.look("group-title", [.Row(.S4), .OneLine])
+const GROUP_NAME: web.Look = web.look("group-name", [.Weight(.Strong), .OneLine])
+const GROUP_SUM: web.Look = web.look("group-sum", [.OneLine])
 const GROUP_WHY: web.Look = web.look("group-why", [.Ink(.Soft), .Type(.Small), .OneLine])
 /// What one does most with a row, over its end. It is drawn for the row that is pointed at and for the one that has the keyboard, and not for all of them.
 /// Over the face of a row that somebody has picked.
@@ -245,16 +246,20 @@ fn stands_in(of: Table, one: Column, narrow: bool, writes: bool) -> Vec<web.Set>
 fn group(mut v: web.View, g: Group, at: u64, lower: u64, columns: Vec<Column>, all: Vec<Column>) {
     let first = columns.find_index({ c => g.sums.any({ s => s.name == c.key }) }) ?? columns.len()
     let labels = v.narrow || columns.len() != all.len() || first == 0
-    v.el("div", GROUP, [.Key("group ${v.tongue.says(g.words)}"), .IsIf("labels", labels), .Attr("style", "top:${at * v.row + lower}px"), .Role("row"), .Aria("rowindex", "${at + 2}")]) { v =>
-        v.el("div", GROUP_TITLE, [.Role("gridcell"), .IsIf("labels", labels), if labels { .None } else { .Attr("style", "grid-column:span $first") }]) { v =>
+    let below = v.narrow && g.sums.is_empty()
+    v.el("div", GROUP, [.Key("group ${v.tongue.says(g.words)}"), .IsIf("labels", labels && !v.narrow), .IsIf("phone", v.narrow), .Attr("style", "top:${at * v.row + lower}px"), .Role("row"), .Aria("rowindex", "${at + 2}")]) { v =>
+        v.el("div", GROUP_TITLE, [.Role("gridcell"), if labels { .None } else { .Attr("style", "grid-column:span $first") }]) { v =>
             v.el("h2", GROUP_NAME, []) { v => v.say(g.words) }
             v.el("span", FAINT, []) { v => v.say(t"${g.count}") }
-            if g.why is .Some(why) { v.el("span", GROUP_WHY, []) { v => v.say(why) } }
+            if !below && g.why is .Some(why) { v.el("span", GROUP_WHY, []) { v => v.say(why) } }
             if g.does is .Some(it) { actions(mut v, "under ${g.words.key}", [it.clone()]) }
         }
+        if below && g.why is .Some(why) { v.el("span", GROUP_WHY, [.Role("gridcell")]) { v => v.say(why) } }
         if labels {
-            for sum in g.sums { for c in all { if c.key == sum.name {
-                v.el("span", SUM, [.Role("gridcell")]) { v => v.text("${v.tongue.says(c.words)} ${sum.value}") }
+            // The phone has room for one more line. Give it to the first column with a sum.
+            for c in all { for sum in g.sums { if c.key == sum.name && !sum.value.is_empty() {
+                v.el("span", GROUP_SUM, [.Role("gridcell")]) { v => v.text("${v.tongue.says(c.words)} ${sum.value}") }
+                if v.narrow { return }
             } } }
         } else {
             for i in first..columns.len() {
