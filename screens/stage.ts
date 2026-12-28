@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium, type BrowserContext, type Locator, type Page } from '../front/node_modules/playwright-core/index.mjs'
 
-export type { Page }
+export type { Locator, Page }
 export const at = process.env.SCREENS_AT ?? 'http://localhost:18777', pictures = `${import.meta.dir}/../.look`
 /** Which engine: `BROWSER=webkit@1.60.0` is Safari 26.4, and `firefox@1.54.2` Firefox 140, the oldest that the screens have to work in. */
 export const engine = (process.env.BROWSER ?? 'chromium').split('@')[0]!
