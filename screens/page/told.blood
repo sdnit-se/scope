@@ -13,6 +13,7 @@ fn part_of(e: scope.activity.Entry, record: str) -> str {
 
 /// One line of it: something that the server tells, or a note that it has not heard of yet.
 struct ToldLine {
+    earlier: Vec<(Note, str, Option<scope.activity.Entry>)> = [],
     at: str, part: str, entry: Option<scope.activity.Entry> = .None, note: Option<Note> = .None,
     /// What the consultants and the invoices tell by themselves.
     fact: Option<web.Words> = .None, sign: part.Sign = .None, whom: Option<web.Link> = .None,
@@ -27,6 +28,8 @@ fn lines_told(s: Open, record: str) -> Vec<ToldLine> {
     for e in entries {
         // The picture of somebody stands beside the name.
         if e.kind == "file" && s.files.by(e.id) is .Some(it) && it.picture == .Some(true) { continue }
+        // A photo that was still on its way when its note was saved belongs to that and is no news.
+        if e.kind == "note" && e.did is .Changed && !e.fields.is_empty() && e.fields.all({ f => f.name == "body" && brings_files_alone(f) }) && entries.any({ w => w.id == e.id && w.did is .Linked && w.who == e.who && is_soon(w.at, e.at) }) { continue }
         // A note that is not among all of them lies in the trash, and is no more than something that was done.
         let lies = e.kind == "note" && e.did is .Linked && s.notes.state() is .Here && s.notes.len() < s.many && s.notes.by(e.id).is_none()
         let its: Option<Note> = if e.kind == "note" && e.did is .Linked && s.notes.by(e.id) is .Some(it) { .Some(it.to_owned()) } else { .None }
@@ -36,15 +39,36 @@ fn lines_told(s: Open, record: str) -> Vec<ToldLine> {
     }
     facts_told(s, mut out)
     out.sort_by { a, b => b.at.cmp(a.at) }
-    out
+    // A letter logged by hand and one kept from Gmail share their References
+    // root. A missing root never puts unrelated mail in the same conversation.
+    let (shown, roots): (Vec<ToldLine>, Map<str, u64>) = ([], Map.new())
+    for line in move out {
+        if line.part == "mail" && line.note is .Some(n) && n.thread_id is .Some(root) && !root.is_empty() {
+            if roots.get_view(root) is .Some(i) {
+                shown[i].earlier.push((n.clone(), line.at.clone(), line.entry.clone()))
+                continue
+            }
+            roots.insert(root.clone(), shown.len())
+        }
+        shown.push(line)
+    }
+    shown
 }
+/// Whether all that has become of a text is that files stand in it, where one that was all of it said its name meanwhile.
+fn brings_files_alone(f: scope.activity.Field) -> bool {
+    let (was, now) = (if f.was is .Str { value } { value.clone() } else { "" }, if f.now is .Str { value } { value.clone() } else { "" })
+    let lines = prose.read(prose.Kept { body: now.clone() }).lines
+    let words = prose.words([l.clone() for l in lines if !(l.is is "image" | "file")]).trim().clone()
+    now.contains("](/file/") && !was.contains("](/file/") && (words == was.trim() || words.is_empty() && was.trim() == prose.called(lines))
+}
+fn is_soon(was: str, now: str) -> bool { if web.moment(was) is .Some(a) && web.moment(now) is .Some(b) { b.ms >= a.ms && b.ms - a.ms < 10 * 60_000 } else { false } }
 /// Whether a note stands in the history as far as that is shown now.
 fn Open.is_drawn(s: Open, record: str, note: scope.Id) -> bool {
     let shown = [line.clone() for line in lines_told(s, record) if line.part != "tasks"]
     let (i, drawn): (u64, u64) = (0, 0)
     while i < shown.len() && drawn < s.many {
         if shown[i].note is .Some(n) && n.id == note { return true }
-        drawn += 1
+        drawn += 1 + shown[i].earlier.len()
         i = std.num.max(i + 1, until_said(shown, i))
     }
     false
@@ -113,7 +137,7 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
     let unanswered = left_unanswered(all)
     v.el("div", LINES_OF, [.Key("told ${w.told}")]) { v =>
         while i < shown.len() && drawn < s.many {
-            drawn += 1
+            drawn += 1 + shown[i].earlier.len()
             // What lies between two things that somebody said: all that was changed is one quiet line, and what is known by itself follows.
             let to = if w.told.is_empty() { until_said(shown, i) } else { i }
             if to == i {
@@ -135,7 +159,7 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
         }
     }
     let more = s.told.now is .Some(it) && it.more.is_some()
-    if i < shown.len() { part.button(mut v, t"Show older", one(.Older), sign: .Down) } else if more { v.el("p", part.QUIET, []) { v => v.say(t"Older entries aren’t shown") } }
+    if i < shown.len() || s.notes.len() >= s.many && (w.told.is_empty() || w.told is "mail" | "notes") { part.button(mut v, t"Show older", one(.Older), sign: .Down) } else if more { v.el("p", part.QUIET, []) { v => v.say(t"Older entries aren’t shown") } }
 }
 
 /// The letter that came last, where nothing has been sent since. It stands open.
@@ -171,7 +195,19 @@ fn told(mut v: web.View, s: Open, w: Way, k: scope.Kind, line: ToldLine, unanswe
         // A month is known, and not a day in it.
         if web.day(line.at[..10]) is .Some(day) { v.el("time", TOLD_WHEN, []) { v => v.text(v.tongue.month_of(day)) } }
     }) { _v => } }; return }
-    if line.note is .Some(n) { note(mut v, s, w, line, n, unanswered == .Some(n.id)); return }
+    if line.note is .Some(n) {
+        let expanded = note(mut v, s, w, line, n, unanswered == .Some(n.id))
+        if expanded && !line.earlier.is_empty() {
+            v.el("div", FOLD, [.Key("conversation ${n.id}")]) { v =>
+                let (open, count) = (v.own("open", false), line.earlier.len())
+                part.button(mut v, if open.now { t"Less" } else if count == 1 { t"One earlier message" } else { t"$count earlier messages" }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down })
+                if open.now { for (older, when, entry) in line.earlier {
+                    let _ = note(mut v, s, w, ToldLine { at: when.clone(), part: "mail", entry: entry.clone() }, older, false)
+                } }
+            }
+        }
+        return
+    }
     if line.entry is .Some(e) && e.kind == "file" && e.did is .Linked && s.files.by(e.id) is .Some(it) { let one = it.to_owned(); filed(mut v, e, one); return }
     if line.entry is .Some(e) { quiet(mut v, s, w, k, e) }
 }
@@ -226,13 +262,15 @@ fn sent_by(s: Open, n: Note, read: part.Text) -> str {
 }
 const MAIL_WITH: web.Look = web.look("mail-with", [.Shrink])
 /// What somebody wrote or said.
-fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: bool) {
+fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: bool) -> bool {
+    let expanded = false
     let sort = web.or_empty(n.sort)
     let mail = sort == "email"
     let open_first = unanswered
     v.el("article", TOLD, [.Name("note ${n.id}"), .Attr("tabindex", "-1"), .Key(if line.entry is .Some(_) { key_of_told(line) } else { "${n.id} new" })]) { v =>
         let (own, led) = (v.own("open", open_first), s.led_to == .Some(n.id))
         let open = web.Own { now: own.now || led, slot: own.slot }
+        expanded = open.now
         let read = if open.now { n.read(true) } else { s.text_of(n) }
         let (first, below) = if read.title.is_empty() { part.first_row(read.lines) } else { (read.title.clone(), read.lines.clone()) }
         let kind = if mail { t"Email" } else { match sort { "call" => t"Call", "meeting" => t"Meeting", _ => t"Note" } }
@@ -247,7 +285,7 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
             if mail { if n.direction == .Some("received") { part.contact(mut v, sent_by(s, n, read), named: false) } }
             else if n.made_by is .Some(it) && v.me.member != .Some(it.id) { part.colleague(mut v, it, named: false) }
             if went is "sending" | "unsure" | "not_sent" { v.el("span", UNSENT_, [.IsIf("stuck", stuck)]) { v => v.say(how_it_went(went)) } } else { when_told(mut v, line.at) }
-        }) { v => does_told(mut v, w, n, mail, called) } }
+        }) { v => does_told(mut v, s, w, n, mail, called) } }
         let all = v.own("all who had it", false)
         // One goes through all the files of a record, also those that lie on a line that is shut.
         for i in 0..s.enclosed.len() { if s.enclosed.row(i).on is .Some(on) && on.id == n.id { in_gallery(mut v, s.enclosed.row(i).id) } }
@@ -263,17 +301,22 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
                 }
                 if web.moment(line.at) is .Some(when) { v.el("time", TOLD_WHEN, []) { v => v.say(t"$when") } }
                 v.leaf("span", part.GAP, [])
-                does_told(mut v, w, n, mail, called)
+                does_told(mut v, s, w, n, mail, called)
             }
+            if mail && n.automatic == .Some(true) { v.el("p", WHO_TO, []) { v => v.say(t"Kept by itself") } }
             if mail && all.now { v.el("p", WHO_TO, []) { v => v.text(who_had_it(n, read)) } }
         } }
     }
+    expanded
 }
 const UNSENT_: web.Look = web.look("unsent-told", [.Keep, .Type(.Small), .Ink(.Soft), .Is("stuck", [.Ink(.Late)])])
 /// What one does with it: an answer first, and what throws it away last.
-fn does_told(mut v: web.View, w: Way, n: Note, mail: bool, called: str) {
+fn does_told(mut v: web.View, s: Open, w: Way, n: Note, mail: bool, called: str) {
     if mail { reply_to_note(mut v, w, n) }
     let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(part.address_of("note", "${n.id}")), sign: .Beside }]
+    if mail && n.automatic == .Some(true) && part.may(v, "mail.remove do") && s.own_mail.now is .Some(info) && info.notes.contains(n.id) {
+        items.push(part.Item { words: t"Make private", act: one(.Private(n.id)), sign: .Lock })
+    }
     if part.may(v, "note trash") { items.push(part.Item { words: t"Move to trash", act: web.does(part.Do.Trash { kind: "note", ids: ["${n.id}"] }), sign: .Trash, bad: true, apart: true }) }
     part.menu(mut v, "note ${n.id}", t"More for $called", items)
 }
