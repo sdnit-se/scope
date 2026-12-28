@@ -82,6 +82,7 @@ pub fn number_said(text: str) -> Option<str> {
     if points + commas > 1 && (points == 0 || commas == 0) {
         // `1,250,000`: the same sign more than once stands between thousands.
         let parts = bare.split(if points > 0 { "." } else { "," })
+        if parts[0].replace("-", "").len() > 3 || parts[0].replace("-", "").is_empty() { return .None }
         for i in 1..parts.len() { if parts[i].len() != 3 { return .None } }
         bare = std.text.join(parts, "")
     } else if points > 0 && commas > 0 {
@@ -93,17 +94,88 @@ pub fn number_said(text: str) -> Option<str> {
         if parts.len() == 2 && parts[1].len() == 3 && whole.len() > 0 && whole.len() <= 3 && whole != "0" { return .None }
         bare = bare.replace(",", ".")
     }
+    if bare.starts_with(".") { bare = "0$bare" } else if bare.starts_with("-.") { bare = "-0${bare[1..]}" }
     if bare.is_empty() || bare.ends_with(".") || !(try std.num.parse_f64(bare)).is_ok() || std.bytes.of_str(bare).any({ c => !(std.text.is_ascii_digit(c) || c == '.' || c == '-') }) { .None } else { .Some(bare) }
 }
 
-/// What is taken for a currency. Any other three letters are none: `250 tkr` is a quarter of a million kronor, and never 250 of something called TKR.
 const CURRENCIES: Vec<str> = ["SEK", "EUR", "USD", "NOK", "DKK", "GBP", "ISK", "CHF", "PLN", "CZK", "HUF", "RON", "TRY", "CAD", "AUD", "NZD", "JPY", "CNY", "HKD", "SGD", "INR", "KRW", "AED", "ZAR", "BRL", "MXN"]
-/// A sum and its currency: `12 500`, `12 500 kr`, `EUR 40`, `€40`. Without one it has the currency that was there before.
-pub fn sum_said(text: str, before: str) -> Option<(str, str)> {
-    let (number, letters): (str, str) = ("", "")
-    for c in text.trim().chars() { if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == 0x20ac || c == 0xa3 || c == '$' { letters.push(std.text.from_scalar(c)) } else { number.push(std.text.from_scalar(c)) } }
-    let currency = match letters.upper() { "" => before.clone(), "KR" | "SEK" => "SEK", "€" => "EUR", "$$" => "USD", "£" => "GBP", other if other == before || CURRENCIES.contains(other) => other.clone(), _ => return .None }
-    .Some((number_said(number) ?? return .None, currency))
+/// The currency that a word is, or nothing. Kronor are Norwegian or Danish where the sum is.
+fn currency_said(word: str, before: str) -> Option<str> {
+    match word {
+        "KR" | "KRONOR" => .Some(if before is "NOK" | "DKK" { before.clone() } else { "SEK" }), "€" | "EURO" => .Some("EUR"), "$$" => .Some("USD"), "£" => .Some("GBP"),
+        _ => if word == before && !word.is_empty() || CURRENCIES.contains(word) { .Some(word.clone()) } else { .None },
+    }
+}
+/// How many places a word moves the point: `tkr` is so many thousand kronor and `mkr` so many million. One `m` alone could be a million or a metre, and is neither.
+fn scale_said(words: Vec<str>, before: str) -> Option<(u64, str)> {
+    let scales: [(str, u64); 8] = [("MILJONER", 6), ("MILJON", 6), ("MILJ", 6), ("TUSEN", 3), ("MN", 6), ("M", 6), ("T", 3), ("K", 3)]
+    if words.is_empty() { return .Some((0, "")) }
+    if words.len() > 2 { return .None }
+    let one = words[0].clone()
+    if words.len() == 1 && currency_said(one, before) is .Some(is) { return .Some((0, is)) }
+    for (scale, places) in scales {
+        if one == scale && scale != "M" { return .Some((places, if words.len() == 2 { currency_said(words[1], before) ?? return .None } else { "" })) }
+        if words.len() == 1 && (try one.strip_prefix(scale)).ok() is .Some(rest) && currency_said(rest, before) is .Some(is) { return .Some((places, is)) }
+    }
+    .None
+}
+/// `1.25` with its point six places on is `1250000`. It is moved in the text, since a computer adds something in the last digits.
+fn moved_on(number: str, places: u64) -> str {
+    let (sign, bare): (str, str) = if number.starts_with("-") { ("-", number[1..].clone()) } else { ("", number.clone()) }
+    let two = bare.split(".")
+    let (whole, rest): (str, str) = (two[0].clone(), if two.len() > 1 { two[1].clone() } else { "" })
+    while rest.len() < places { rest.push("0") }
+    whole.push(rest[..places])
+    if whole.is_empty() { whole = "0" }
+    while rest.len() > places && rest.ends_with("0") { rest = rest[..rest.len() - 1].clone() }
+    while whole.len() > 1 && whole.starts_with("0") { whole = whole[1..].clone() }
+    if rest.len() > places { "$sign$whole.${rest[places..]}" } else { "$sign$whole" }
+}
+fn either_way() -> (str, str) { ("", "") }
+/// A sum and its currency as people write them: `12 500`, `12 500 kr`, `EUR 40`, `€40`, `950 000:-`, `250 tkr`, `1,25 mkr`, `2 miljoner`. Without a currency it has the one that was there before. `signs`
+/// are what whoever writes has between thousands and before what is less than one, so `1,250` is a thousand more to some than to others.
+pub fn sum_said(text: str, before: str, signs: (str, str) = either_way()) -> Option<(str, str)> {
+    let bare = text.clone()
+    for space in ["\u{a0}", "\u{202f}", "\u{2009}", "\u{2007}", "\u{9}"] { bare = bare.replace(space, " ") }
+    bare = bare.trim().upper()
+    for end in [":-", ",-", ".-", ":–", ",–", ".–", ":—", ",—", ".—"] { if (try bare.strip_suffix(end)).ok() is .Some(rest) { bare = rest.trim().clone(); break } }
+    // `-€40` has its sign before the currency.
+    let below = bare.starts_with("-") || bare.starts_with("−")
+    if below { bare = bare.replace("−", "-")[1..].trim().clone() }
+    // Letters stand before the number or behind it, and never within.
+    let (head, number, tail): (str, str, str) = ("", "", "")
+    for c in bare.chars() {
+        let one = std.text.from_scalar(c)
+        if c >= 'A' && c <= 'Z' || c > 0xbf && c != 0x2212 && c != 0x2019 || c == 0xa3 || c == '$' { if number.trim().is_empty() { head.push(one) } else { tail.push(one) } }
+        // `kr. 500`: the point is the end of the word before it.
+        else if c == '.' && head == "KR" && number.is_empty() { continue }
+        else if !tail.is_empty() { tail.push(if c == '.' { " " } else { one }) } else { number.push(one) }
+    }
+    if number.contains("%") { return .None }
+    let named = if head.is_empty() { "" } else { currency_said(head, before) ?? return .None }
+    let (places, behind) = scale_said([one.clone() for one in tail.split(" ") if !one.is_empty()], before) ?? return .None
+    if !named.is_empty() && !behind.is_empty() && named != behind { return .None }
+    let digits = number.replace(" ", "")
+    if below { if digits.starts_with("-") || digits.starts_with("−") { return .None }; digits = "-$digits" }
+    // For whoever has a comma before what is less than one it is that with three digits after it as well, and more zeros say so.
+    if signs.0 is "," | "." { digits = without_thousands(digits, signs.0) }
+    if digits.len() > 1 && (digits.ends_with(".") || digits.ends_with(",")) && std.text.is_ascii_digit(digits.byte(digits.len() - 2)) { digits = digits[..digits.len() - 1].clone() }
+    if signs.1 == "," && digits.split(",").len() == 2 && !digits.contains(".") && std.bytes.of_str(digits).any({ c => std.text.is_ascii_digit(c) }) { digits = "${digits.replace(",", ".")}0000" }
+    let currency = if !named.is_empty() { named } else if !behind.is_empty() { behind } else { before.clone() }
+    .Some((moved_on(number_said(digits) ?? return .None, places), currency))
+}
+/// Without the sign that stands before each three digits. One before any other number of them is something else and stays.
+fn without_thousands(digits: str, sign: str) -> str {
+    let parts = digits.split(sign)
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let end: u64 = 0
+        while end < parts[i].len() && std.text.is_ascii_digit(parts[i].byte(end)) { end += 1 }
+        // Nothing is so many thousands and 0 before them: `0,125` is less than one to everybody.
+        if end != 3 || out is "" | "0" | "-0" | "−0" || !std.text.is_ascii_digit(out.byte(out.len() - 1)) { out.push(sign) }
+        out.push(parts[i])
+    }
+    out
 }
 
 /// `tuesday` of `on Tuesday`, as somebody answers who is asked for a day.

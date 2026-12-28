@@ -12,6 +12,8 @@ pub struct World {
     /// Calls that nobody has answered: their id and what they say.
     waits: Vec<(str, str)> = [],
     kept: Map<str, str> = Map.new(),
+    /// The letters whose sending this tab has still to hear of, by what they were written in.
+    checks: Map<str, str> = Map.new(),
     /// Where Back and Forward lead, and at which of them one is.
     past: Vec<str> = [], at: u64 = 0,
     /// What has the keyboard, as the browser knows it, and what stands in it.
@@ -47,7 +49,7 @@ fn World.begins(mut w: World, move was: Option<web.Saved>, fell: u64) {
     w.waits = []
     w.focus = 0
     w.up = false
-    let out = w.app.begin(w.site, web.Begins { address: w.past[w.at].clone(), wide: w.wide, touch: w.wide < 600, zone: "Europe/Stockholm", ahead: 3_600, home: "https://scope.example.test", kept: w.kept.clone(), was, fell, dice: web.Dice { one: w.now.to_u64(), two: 77 } }, w.now.to_f64())
+    let out = w.app.begin(w.site, web.Begins { address: w.past[w.at].clone(), wide: w.wide, touch: w.wide < 600, zone: "Europe/Stockholm", ahead: 3_600, home: "https://scope.example.test", kept: w.kept.clone(), checking: w.checks.values(), was, fell, dice: web.Dice { one: w.now.to_u64(), two: 77 } }, w.now.to_f64())
     w.does(out)
 }
 
@@ -73,7 +75,10 @@ fn World.does(mut w: World, out: str) {
             if push { w.past.truncate(w.at + 1); w.past.push(to.clone()); w.at += 1 } else { w.past[w.at] = to.clone() }
         },
         .Focus { node, .. } => { if w.node(node) is .Some(i) { w.focus = node; w.holds = w.app.drawn.attr(i, "value") ?? "" } else { w.says("the keyboard is sent to what is not there") } },
-        .Keep { name, value, .. } => w.kept.insert(name.clone(), value.clone()),
+        .Keep { name, value, checking } => {
+            w.kept.insert(name.clone(), value.clone())
+            if checking.is_empty() { let _ = w.checks.remove(name) } else { w.checks.insert(name.clone(), checking.clone()) }
+        },
         .OnClose { name, value, .. } => { if !value.is_empty() { w.kept.insert(name.clone(), value.clone()) } },
         .Aside { sheet } => w.sheet = sheet.clone(),
         .Chance => w.tells(web.Happened { what: "chance", text: "x".repeat(43) }),

@@ -181,6 +181,8 @@ fn World.does_step(mut w: World, s: Step, step: u64) {
                     if is_its { w.turns_to(web.NONE) }
                 }
                 if w.node(dom).is_none() { return }
+                // The page may have been drawn anew when the keyboard left something.
+                here = if w.focus != 0 { w.node(w.focus) ?? web.NONE } else { web.NONE }
                 let text = if s.key == "Letter" { s.text.clone() } else if here != web.NONE && !w.key_of(here).is_empty() { w.key_of(here) } else { w.holds.clone() }
                 if s.key is "Mod+z" | "Escape" { w.typed = [] }
                 w.tells(web.Happened { what: "keys", node: dom, key: s.key.clone(), text })
@@ -253,6 +255,8 @@ fn World.minds(mut w: World, s: Step, step: u64) {
     w.typed.retain({ one => !(one.on == s.what && one.name == s.name) })
     let word = word_in(s.text)
     let low = s.name.lower()
+    // A secret is kept nowhere, and that is meant.
+    if w.focus != 0 && w.node(w.focus) is .Some(at) && w.attr(at, "type") == "password" { return }
     if word.is_empty() || ["search", "filter", "find", "sök", "code", "such as", "through", "what time", "width in pixels", "where it leads", "name of the group"].any({ one => low.contains(one) }) || low == "from" || low == "until" { return }
     if !record_in(w.app.address).is_empty() { w.wrote.push((word.clone(), record_in(w.app.address))) }
     // What finds one of several in a list below it is no text of anybody's.
@@ -297,7 +301,9 @@ fn World.looks(mut w: World, s: Step) {
 fn World.values(w: World) -> Vec<str> { [w.attr(i.to_u32(), "aria-label") for i in 0..w.app.drawn.nodes.len() if w.app.drawn.nodes[i].tag == "button" && w.attr(i.to_u32(), "aria-label").contains(": ")] }
 /// When all is answered, the same address opened anew shows the same, and what is shown as saved is what the server has.
 fn World.rests(mut w: World) {
-    if w.out { w.out = false; w.tells(web.Happened { what: "seen" }) }
+    // A tab that nobody looks at asks for nothing, so somebody looks at it now.
+    w.out = false
+    w.tells(web.Happened { what: "seen" })
     if !w.up { w.up = true; w.tells(web.Happened { what: "up" }) }
     w.turns_to(web.NONE)
     w.tells(web.Happened { what: "said", text: "*" })
