@@ -13,6 +13,10 @@ priv fn proposes(words: str) needs { Posted } {
     Posted.answers("/ai/v1/chat/completions", 200, "{\"choices\":[{\"message\":{\"content\":${std.json.encode(words)}}}]}")
 }
 
+priv fn finish_while_listening(said: view std.sync.Mutex<Vec<str>>) needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    provide { Db.Overheard(said) } { let _ = worked_off()? }
+}
+
 test "only lines with sources that are still visible make it into a summary" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -32,7 +36,7 @@ test "only lines with sources that are still visible make it into a summary" {
             assert asked_out("/ai/v1/chat/completions") == 0
             let _ = tried(owner, "prepare", target)?
             let said: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
-            provide { Db.Overheard(said) } { let _ = worked_off()? }
+            finish_while_listening(said)?
             let heard = said.with({ mut all => std.text.join(all, " ") })
             assert host.heard_by(hears(owner)?, heard).contains("proposals")
             assert !host.heard_by("proposals:$company", heard).contains("proposals")
