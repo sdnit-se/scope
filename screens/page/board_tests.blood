@@ -6,7 +6,7 @@ fn sek(n: u64) -> str { "{\"amount\":$n,\"currency\":\"SEK\"}" }
 /// Four deals: Network, Switches and Cameras in a meeting, in that order by their places, and Phones in qualification.
 fn a_board(address: str, views: str = "[]") -> web.Trial {
     let stages = ",\"choices\":[{\"is\":\"qualification\",\"words\":\"Qualification\",\"usual\":true},{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"},{\"is\":\"old\",\"words\":\"Old\",\"retired\":true}]"
-    let fields: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", stages), field("amount", "Amount", "money"), field("owner", "Seller", "link", ",\"links\":\"member\""), field("place", "Place", "number")]
+    let fields: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", stages), field("amount", "Amount", "money"), field("owner", "Seller", "link", ",\"links\":\"member\""), field("place", "Place", "number"), field("chance", "Win probability", "number", r#","shown":{"as":"percent"}"#), field("weighted", "Weighted amount", "number", r#","shown":{"as":"short","measure":"amount"}"#)]
     let kinds = "[$A_VIEW,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     let deals = "[${deal(A, "Network", "\"meeting\"", "1", sek(85_000))},${deal(B, "Switches", "\"meeting\"", "2", sek(210_000))},${deal(C, "Cameras", "\"meeting\"", "4")},${deal(K, "Phones", "\"qualification\"", "null", sek(9_000))}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
@@ -141,6 +141,34 @@ test "whoever drags nothing moves a card from its menu" {
     assert p.sent[p.sent.len() - 1].contains("\"set\":{\"stage\":\"qualification\"") && in_order(p, ["Qualification 2", "Network", "Phones", "Meeting 2"]) && p.focus == "card $A" && !p.shows("Move to")
 }
 
+test "the board can keep the count alone or add a chosen field" {
+    let p = a_board("/deal?looks=board")
+    p.press("295,000\u{a0}kr")
+    assert p.shows("Sum of Weighted amount") && !p.shows("Sum of Win probability")
+    p.press("Count only")
+    p.settles()
+    assert p.shows("Meeting 3") && !p.shows("295,000\u{a0}kr")
+    p.press("3")
+    p.press("Nothing")
+    p.settles()
+    assert !p.shows("Meeting 3") && !p.shows("Won 64")
+    p.press("Meeting")
+    p.press("Sum of Amount")
+    p.settles()
+    assert p.shows("295,000\u{a0}kr")
+}
+
+test "the heading gives the count and sums before the first row" {
+    let p = a_board("/deal?by=stage&columns=name,amount")
+    assert in_order(p, ["Qualification 1", "9,000\u{a0}kr", "Phones", "Meeting 3", "295,000\u{a0}kr", "Network"])
+}
+
+test "a lane can show numbers and mixed currencies without rounding off the fractions" {
+    let t = web.Tongue {}
+    assert amount_said(t, by_currency("31.25")) == "31.25"
+    assert amount_said(t, by_currency(r#"{"SEK":10.25,"EUR":2}"#)) == "10.25\u{a0}kr + 2\u{a0}EUR"
+}
+
 test "one's own cards stand in their lane when a board by owner shows only what is mine" {
     let me = "\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\",\"name\":\"Sven\"}"
     let p = a_board("/deal?looks=board&by=owner&only=${web.encoded("[{\"field\":\"owner\",\"is\":\"me\"}]")}")
@@ -179,8 +207,19 @@ test "M shows one's own and then all again, also on a board by whose they are" {
         p.hits("m")
         assert p.address() == was
     }
-    // Nobody owns a file.
+    // Where nothing has an owner it does nothing.
     let none = a_list("/note")
     none.hits("m")
     assert none.address() == "/note"
+}
+
+test "the measure decides whether a number can be added" {
+    for measure in ["amount", "count", "change", "days", "months", ""] {
+        let f = scope.Field.plain("example", "Example", .Number)
+        if !measure.is_empty() { f.shown = .Some(std.json.decode("{\"measure\":\"$measure\"}") ?? .Null) }
+        assert summable(f) == (measure is "amount" | "count")
+        // Money can be added, unless several records share the same.
+        f.holds = .Money
+        assert summable(f) == (measure is "amount" | "count" | "")
+    }
 }
