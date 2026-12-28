@@ -189,9 +189,15 @@ const today = async () => {
     await next.waitFor()
     const first = page.url()
     await next.click()
+    const queue = page.locator('.today-waiting')
+    await queue.evaluate(list => { list.scrollTop = list.scrollHeight })
     await page.keyboard.press('j')
     await page.waitForURL((at) => at.href !== first)
     is('a click in plain text leaves J with the page', new URL(page.url()).pathname.startsWith('/today/'))
+    is('the queue follows J while the reader keeps focus', await queue.evaluate(list => {
+      const shown = list.getBoundingClientRect(), selected = list.querySelector('[aria-current=true]')?.getBoundingClientRect()
+      return !!selected && selected.top >= shown.top - 1 && selected.bottom <= shown.bottom + 1 && !!document.activeElement?.matches('.today-heading')
+    }))
   })
   await tells(page, 'the first letter in a value', async () => {
     await page.goto(at + '/today')
