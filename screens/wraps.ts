@@ -127,20 +127,21 @@ type Line = Found & { page: string; width: number; lang: string }
 const lines: Line[] = [], says = new Map<string, Set<string>>(), wrong: string[] = []
 const contexts = new Map<string, Awaited<ReturnType<typeof colleague>>>()
 for (const as of ['admin', 'seller']) for (const width of widths) for (const lang of langs) contexts.set(`${as} ${width} ${lang}`, await colleague(browser, { as, width, sv: lang === 'sv' }))
-const queue = states.filter(([name]) => !only || only.test(name)).flatMap((one) => widths.flatMap((width) => langs.map((lang) => ({ one, width, lang }))))
+const queue = states.filter(([name]) => !only || only.test(name)).flatMap((one) => widths.flatMap((width) => langs.map((lang) => ({ one, width, lang, again: false }))))
 let next = 0
 await Promise.all(Array.from({ length: Number(process.env.TABS ?? 12) }, async () => { while (next < queue.length) {
-  const { one: [name, address, step, how], width, lang } = queue[next++]!, touch = width < 1000
+  const job = queue[next++]!, { one: [name, address, step, how], width, lang } = job, touch = width < 1000
   const who = how?.out ? await browser.newContext({ viewport: { width, height: 900 }, hasTouch: touch, locale: lang === 'sv' ? 'sv-SE' : 'en-GB' }) : contexts.get(`${how?.as ?? 'admin'} ${width} ${lang}`)!, page = await who.newPage(); page.setDefaultTimeout(9_000); await page.addInitScript(taken)
   try {
     await page.goto(at + address, { timeout: 20_000 })
-    await page.waitForFunction(() => { const m = document.querySelector('main') ?? document.body, row = m.querySelector('[role=row][tabindex]'); return 'taken' in document.documentElement.dataset && (m as HTMLElement).innerText.trim() && !/Fetching|Hämtar/.test((m as HTMLElement).innerText) && (!row || [...m.querySelectorAll('[role=row][tabindex]')].some((one) => one.textContent?.trim())) }, undefined, { timeout: 25_000 }).catch(() => wrong.push(`${name} ${width} ${lang}: it still waits`))
+    await page.waitForFunction(() => { const m = document.querySelector('main') ?? document.body, row = m.querySelector('[role=row][tabindex]'); return 'taken' in document.documentElement.dataset && (m as HTMLElement).innerText.trim() && !/Fetching|Hämtar/.test((m as HTMLElement).innerText) && (!row || [...m.querySelectorAll('[role=row][tabindex]')].some((one) => one.textContent?.trim())) }, undefined, { timeout: 25_000 }).catch(() => { throw new Error('it still waits') })
     await page.waitForTimeout(400); if (step) { await step({ page, touch, sv: lang === 'sv' }); await page.waitForTimeout(700) }
     const got = await measure(page, { reads: !!how?.reads, touch })
     for (const found of got.found) lines.push({ ...found, page: name, width, lang })
     says.set(`${name} ${width} ${lang}`, new Set(got.says))
     if (lang === langs[0]) await page.screenshot({ path: `${to}/${name}-${width}.png` })
-  } catch (e) { wrong.push(`${name} ${width} ${lang}: ${(e as Error).message.split('\n')[0]!.slice(0, 140)}`); await page.screenshot({ path: `${to}/${name}-${width}-not.png` }).catch(() => {}) }
+  // On a busy machine a page may come too late once.
+  } catch (e) { if (!job.again) queue.push({ ...job, again: true }); else wrong.push(`${name} ${width} ${lang}: ${(e as Error).message.split('\n')[0]!.slice(0, 140)}`); await page.screenshot({ path: `${to}/${name}-${width}-not.png` }).catch(() => {}) }
   await page.close().catch(() => {}); if (how?.out) await who.close()
 } }))
 
