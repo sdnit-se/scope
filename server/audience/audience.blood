@@ -52,6 +52,11 @@ pub struct To { pub email: str, pub person: Option<scope.Id> = .None }
 @derive(std.Json, scope.Row)
 priv struct Stands { stopped: bool, bounced: bool, blocked: bool, company: bool, last: Option<str>, ever_no: bool, candidate: bool }
 
+/// Check every spelling and secondary address, including a candidate in the trash.
+pub fn candidate_at(keys: sql.Query) -> sql.Query {
+    sql"EXISTS (SELECT 1 FROM person_email e JOIN candidate c ON c.id = e.person WHERE e.hash IN $keys)"
+}
+
 /// What is known of these, in their order. A block holds for each address of whoever is blocked, also when they lie in
 /// the trash.
 priv fn stands(to: Vec<To>) -> Vec<Stands> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
@@ -74,8 +79,7 @@ priv fn stands(to: Vec<To>) -> Vec<Stands> needs { scope.Records, scope.Vault } 
           EXISTS (SELECT 1 FROM consent_all c WHERE c.address IN (a.id, old.id)
             AND c.about = 'newsletters' AND c.said = 'no') AS ever_no,
           EXISTS (SELECT 1 FROM candidate c WHERE c.id = r.id)
-            OR EXISTS (SELECT 1 FROM person_email e JOIN candidate c ON c.id = e.person
-              WHERE e.hash IN (o.value ->> 0, o.value ->> 2)) AS candidate
+            OR ${candidate_at(sql"(o.value ->> 0, o.value ->> 2)")} AS candidate
         FROM json_each(${std.json.encode(all)}) o LEFT JOIN address_all a ON lower(a.key) = o.value ->> 0
           LEFT JOIN address_all old ON lower(old.key) = o.value ->> 2
           LEFT JOIN record r ON r.uid = o.value ->> 1
@@ -141,10 +145,12 @@ pub fn is_private(email: str) -> bool {
     OWN.contains(domain) || short && EVERYWHERE.contains(names[0])
 }
 priv const EVERYWHERE: Vec<str> =
-    scope.words_of("gmail googlemail hotmail outlook live msn yahoo ymail aol gmx protonmail yandex")
+    scope.words_of("gmail googlemail hotmail outlook live msn yahoo ymail aol gmx protonmail yandex fastmail")
+// Keep https://telenor.se and https://bredband2.com off this list. Both can be customers, and listing them would silently skip them in business mailings.
 priv const OWN: Vec<str> = scope.words_of(std.text.join([
     "icloud.com me.com mac.com mail.com web.de t-online.de proton.me pm.me telia.com spray.se bredband.net comhem.se",
     "tele2.se bahnhof.se home.se passagen.se swipnet.se glocalnet.net chello.se ownit.se",
+    "myyahoo.com hey.com zoho.com zohomail.eu comcast.net tuta.com tuta.io tutanota.com mail.ru duck.com tutanota.de posteo.de mailbox.org comhem.net",
 ], " "))
 
 // ── Who is on a list ──

@@ -1,6 +1,7 @@
 // The new Scope as Cloudflare runs it: the real modules in workerd on this machine, with the object's own database in a folder.
-import { createHash, createHmac, randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs"
+import { asks_by_hand } from "../../cloud/hands.ts"
 import { HOME, root, said, SECRET, wait, type Place, type Program } from "./side.ts"
 
 let building: Promise<string> | undefined
@@ -38,7 +39,7 @@ class InAnObject implements Program {
   async key(at: Place, name: string, role: string) {
     // A question that is answered comes first: what one that is refused has begun is taken back, the laying out of the database too.
     await this.knock(at)
-    const got = await fetch(`http://localhost:${at.port}/hands`, { method: "POST", headers: { "x-hands": createHmac("sha256", SECRET).update("scope: hands").digest("hex") }, body: JSON.stringify({ words: ["key", name, role] }) }), text = (await got.text()).trim()
+    const got = await asks_by_hand(`http://localhost:${at.port}/hands`, SECRET, { method: "POST", body: JSON.stringify({ words: ["key", name, role] }) }), text = (await got.text()).trim()
     if (got.ok && text) return text
     return await this.past_the_door(at, name, role)
   }

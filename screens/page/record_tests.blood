@@ -20,12 +20,14 @@ fn leads_by(kind: str, reads: str) -> str { ",\"links\":\"$kind\",\"sets\":false
 fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = false, hidden: Vec<str> = []) -> web.Trial {
     let site = a_site([web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
     if viewer { site.covers = "files"; site.over = .Some(web.page<Line, web.Over, str>("line")) }
+    let note_fields: Vec<str> = [field("title", "Title", "text"), field("went", "Send status", "choice"), field("went_why", "Why it was not sent", "text")]
+    if !hidden.contains("automatic") { note_fields.push(field("automatic", "Kept by itself", "flag")) }
     let kinds: Vec<str> = [
         a_kind("company", "Companies", "Company", [field("name", "Name", "text"), field("city", "City", "text"), field("interests", "Areas of interest", "choices"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]"), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("people", "People", "links", leads_by("person", "person.company")), field("deal_list", "Deals", "links", leads_by("deal", "deal.company")), field("assignments", "Consultants", "links", leads_by("assignment", "assignment.company")), field("months", "Invoicing by month", "links", leads_by("month", "month.company"))]),
         a_kind("person", "People", "Person", [field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("interests", "Areas of interest", "choices", ",\"choices\":[{\"is\":\"sea\",\"words\":\"Sailing\"}]"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone"), field("email", "E-mail", "email")]),
         a_kind("deal", "Deals", "Deal", [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("amount", "Amount", "money")]),
         a_kind("month", "Invoicing by month", "Invoiced month", [field("name", "Period", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("month", "Month", "date"), field("amount", "Invoiced", "money")]),
-        a_kind("assignment", "Assignments", "Assignment", [field("name", "Consultant", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("role", "Role", "text"), field("since", "Since", "date"), field("last", "Last invoiced", "date"), field("state", "Assignment state", "text")]), a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("went", "Send status", "choice"), field("went_why", "Why it was not sent", "text")], "title"), a_kind("task", "Tasks", "Task", [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"todo\",\"words\":\"To do\"},{\"is\":\"done\",\"words\":\"Done\"}]"), field("trashed_at", "Thrown away", "time", ",\"sets\":false")], "title"), a_kind("page", "Pages", "Page", [field("name", "Name", "text")]), a_kind("file", "Files", "File", [field("name", "Name", "text")]),
+        a_kind("assignment", "Assignments", "Assignment", [field("name", "Consultant", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("role", "Role", "text"), field("since", "Since", "date"), field("last", "Last invoiced", "date"), field("state", "Assignment state", "text")]), a_kind("note", "Notes", "Note", note_fields, "title"), a_kind("task", "Tasks", "Task", [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"todo\",\"words\":\"To do\"},{\"is\":\"done\",\"words\":\"Done\"}]"), field("trashed_at", "Thrown away", "time", ",\"sets\":false")], "title"), a_kind("page", "Pages", "Page", [field("name", "Name", "text")]), a_kind("file", "Files", "File", [field("name", "Name", "text")]),
         a_kind("boat", "Boats", "Boat", [field("name", "Name", "text"), field("berth", "Berth", "choice", ",\"choices\":[{\"is\":\"a\",\"words\":\"By the bridge\"}]"), field("firm", "Company", "link", ",\"links\":\"company\""), field("long", "Length", "number")]),
     ]
     for one in has { if one.0 == "nine" { kinds[9] = kinds[9].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
@@ -66,6 +68,37 @@ fn much(more: str = "?full=yes&view=all") -> web.Trial {
 }
 fn nothing_told() -> str { "{\"entries\":[],\"more\":null,\"rests\":[]}" }
 
+test "with a finger somebody's line opens where it stands, with how one reaches them, and for a pointer it leads there" {
+    let p = much()
+    assert p.app.drawn.attrs.any({ one => one.name == "href" && one.value.starts_with("/people/$P1") }) && p.has_attr("aria-label", "Call Nora Nykund")
+    p.app.v.touch = true
+    p.goes("/customers/$A?full=yes")
+    p.goes("/customers/$B?full=yes&view=all")
+    p.settles()
+    p.unfolds("Nora Nykund")
+    assert p.has_attr("aria-label", "Call Nora Nykund") && p.has_attr("aria-label", "Write to Nora Nykund") && p.has_attr("aria-label", "Open")
+}
+
+test "a consultant at a customer says what they do there, and not the name of that customer" {
+    for (role, times_) in [("Stenvik Energi", 0u64), ("Network", 1)] {
+        let p = a_record("/customers/$B?full=yes&view=all", nothing_told(), [("assignment", "[${assigned("Disa Lund", "ongoing", A).replace("\"role\":null", "\"role\":\"$role\"")}]")])
+        assert in_order(p, ["Disa Lund", "since Mar 2026"]) && p.reads().split("Disa Lund $role").len() - 1 == times_
+    }
+}
+
+test "a consultant who runs on is said to, and where nothing can be done with a line nothing lies over it" {
+    let p = a_record("/customers/$B?full=yes&view=all", nothing_told(), [("assignment", "[${assigned("Disa Lund", "may_have_ended", A).replace("\"last\":null", "\"last\":null,\"runs_on\":true")}]")])
+    assert p.shows("runs on") && !p.shows("since Mar 2026") && !p.has_attr("class", "belongs-does")
+}
+
+test "the first number of somebody has its sign for a name, and one that a company has made a field for is told by its own" {
+    let p = a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by("\"+46701234567\"", "null"))])
+    for k in mut p.app.v.kinds { if k.name == "person" { k.fields.push(scope.Field.plain("board", "Switchboard", .Phone)) } }
+    p.becomes("person", reached_by("\"+46701234567\"", "null").replace("\"email\"", "\"board\":\"+468123456\",\"email\""))
+    p.press("All fields")
+    assert p.shows("Switchboard") && !p.shows("Phone") && p.has_attr("aria-label", "Call +468123456")
+}
+
 test "a customer's owner is picked in one place" {
     let p = much()
     let places = [i for i in 0..p.app.drawn.nodes.len() if p.called(i.to_u32()) == "Account owner: Kim Lind" && (p.app.drawn.attr(i.to_u32(), "on") ?? "").contains("press")]
@@ -82,7 +115,9 @@ test "whoever may set tasks and write no notes has a new task there, and the wor
     // It is within reach also while somebody writes.
     let q = much()
     q.comes_to("Write a note")
-    assert q.shows("Save") && q.has_attr("aria-label", "New task")
+    q.press("Activity type")
+    assert q.shows("Save") && q.shows("New task") && q.app.drawn.nodes.any({ one => one.name == "next does New task" })
+    q.press("Activity type")
     q.unfolds("Went through the ring")
     assert q.app.drawn.nodes.any({ one => one.tag == "p" && one.text.contains("Went through the ring") })
     q.press("Show less")
@@ -125,11 +160,12 @@ fn reached_by(phone: str, email: str) -> str { "[{\"id\":\"$P1\",\"name\":\"Nora
 test "a field that is empty stands behind the press, but not one that was emptied just now, nor those of a record that has nothing" {
     let (phone, email) = ("\"+46701234567\"", "\"nora@example.test\"")
     let p = a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by(phone, email))])
-    assert in_order(p, ["Details", "Phone", "All fields"]) && p.shows("E-mail")
+    // What reaches them has its sign for a name, and is said by it to whoever hears it.
+    assert in_order(p, ["Details", "nora@example.test", "All fields"]) && p.has_attr("aria-label", "Phone: 070-123 45 67") && !p.shows("E-mail")
     p.becomes("person", reached_by(phone, "null"))
     assert p.shows("E-mail")
     let late = a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by(phone, "null"))])
-    assert late.shows("Phone") && !late.shows("E-mail")
+    assert late.shows("070-123 45 67") && !late.shows("E-mail")
     late.press("All fields")
     assert late.shows("E-mail")
     assert a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by("null", "null"))]).shows("E-mail")
@@ -369,6 +405,29 @@ test "a picture that has come just before its note was there is put on it at onc
     assert p.app.d.files.is_empty() && saves_of(p, note).len() == 1 && saves_of(p, note)[0].contains("![Boat.png](/file/") && keeps_of(p, note) is "" | "\"\""
 }
 
+test "a photo that comes into a note right after it was saved is no news, and what its writer does to its words is" {
+    let photo = "![Boat.png](/file/$A)"
+    for (was, now, minutes, told) in [("Look", "Look\n\n$photo", "10:00:40", false), ("Boat.png", photo.clone(), "10:00:40", false), ("Look", "Look twice\n\n$photo", "10:00:40", true), ("Look", "Lo", "10:00:40", true), ("Look", "Look\n\n$photo", "11:00:00", true)] {
+        let field = "{\"name\":\"body\",\"was\":${std.json.encode(was)},\"now\":${std.json.encode(now)}}"
+        let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[${entry("2026-12-26T${minutes}Z", "changed", "note", N1, "Look", "Kim Lind", "\"$CALL\"", field)},${entry("2026-12-26T10:00:00Z", "linked", "note", N1, "Look", "Kim Lind", "", "", "\"note\"")}],\"more\":null,\"rests\":[\"note\"]}", [
+            ("note", "[{\"id\":\"$N1\",\"title\":\"Look\",\"body\":${std.json.encode(now)},\"at\":\"2026-12-26T10:00:00.000000Z\",\"sort\":\"note\",\"made_by\":{\"id\":\"$A\",\"name\":\"Kim Lind\"}}]"),
+        ])
+        std.test.assert_msg(p.shows("changed") == told, "$was becomes $now at $minutes: ${p.reads()}")
+    }
+}
+
+test "an address that somebody has begun for a link stays when the window becomes wider" {
+    let p = much("")
+    p.happens(web.Happened { what: "wide", text: "390" })
+    p.settles()
+    p.writes("Write a note", "Look")
+    p.press("Link")
+    p.types("Link address", "boats.exa")
+    p.happens(web.Happened { what: "wide", text: "700" })
+    p.settles()
+    assert p.app.drawn.attrs.any({ one => one.value == "boats.exa" })
+}
+
 test "a note that is not taken comes back with its picture, and nothing else is left of it" {
     let p = much()
     p.writes("Write a note", "Look")
@@ -449,7 +508,7 @@ test "what lies in the trash says so and is taken out of it, and what is not the
     assert in_order(p, ["Gamla ekan", "In the trash", "Restore"]) && !p.shows("Write a note") && !p.has_attr("aria-label", "Add a file") && !p.shows("New task")
     p.press("Restore")
     assert p.last().contains("\"kind\":\"boat\",\"id\":\"$C\"") && p.last().contains("\"trash\":false")
-    assert a_record("/boat/$C?full=yes", nothing_told()).shows("This is not there any more, or closed to you.")
+    assert a_record("/boat/$C?full=yes", nothing_told()).shows("Gone, or closed to you")
 }
 
 test "a file that is dropped is told of, sent and put on the record, in that order" {
@@ -565,6 +624,21 @@ test "every field that the company has laid out is there, however many they are"
     let nine: Vec<str> = [field("f$i", "Field $i", "text") for i in 0..9]
     let p = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(nine, ",")), ("page", "[{\"id\":\"$C\",\"layout\":{\"tabs\":[{\"blocks\":[{\"type\":\"fields\",\"groups\":[{\"fields\":[${std.text.join(["\"f$i\"" for i in 0..9], ",")}]}]}]}]}}]")])
     assert p.shows("Field 0") && p.shows("Field 8")
+}
+
+fn with_top(top: str) -> str { "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"top\":$top,\"by\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"old\":\"Kim Lind <kim.lind@example.test>\",\"long\":12}]" }
+fn laid_in(rest: str) -> str { "[{\"id\":\"$C\",\"layout\":{\"tabs\":[{\"blocks\":[{\"type\":\"fields\",\"groups\":[{\"title\":\"Relations\",\"fields\":[\"firm\",\"top\",\"by\"]},{\"title\":\"The rest\",\"fields\":$rest}]}]}]}}]" }
+test "a field stands once, at its first place, and nothing says again who the customer is" {
+    let more: Vec<str> = [field("top", "Account", "link", leads_by("company", "firm")), field("by", "Blocked by", "link", ",\"links\":\"company\",\"sets\":false"), field("old", "HubSpot owner", "text", ",\"sets\":false")]
+    let laid = laid_in("[\"long\",\"firm\",\"old\",\"long\"]")
+    let p = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(more, ",")), ("page", laid), ("boat", with_top("{\"id\":\"$B\",\"name\":\"Stenvik Energi\"}"))])
+    assert in_order(p, ["Relations", "Company", "Blocked by", "The rest", "Length", "12", "HubSpot owner", "Kim Lind"])
+    let once = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(more, ",")), ("page", laid_in("[\"long\",\"old\"]")), ("boat", with_top("{\"id\":\"$B\",\"name\":\"Stenvik Energi\"}"))])
+    assert p.reads() == once.reads()
+    assert !p.shows("Account") && !p.shows("kim.lind@example.test") && p.has_attr("title", "kim.lind@example.test")
+    // Of a company in a group the one at its top is somebody else.
+    p.becomes("boat", with_top("{\"id\":\"$C\",\"name\":\"Stenvik Group\"}"))
+    assert in_order(p, ["Relations", "Company", "Account", "Stenvik Group", "The rest"])
 }
 
 fn assigned(name: str, state: str, id: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"role\":null,\"since\":\"2026-03-02\",\"last\":null,\"state\":\"$state\"}" }
@@ -1132,7 +1206,8 @@ fn to_do(id: str, title: str, due: str, state: str) -> str { "{\"id\":\"$id\",\"
 test "what is late is seen in its row, and counted in the heading that it stands under" {
     let tasks: Vec<str> = [to_do(T1, "Send the price", "\"2026-12-20T10:00:00.000000Z\"", "todo"), to_do(T2, "Some day", "null", "todo"), to_do(A, "Next year", "\"2027-01-20T10:00:00.000000Z\"", "todo"), to_do(B, "Sent", "\"2026-12-19T10:00:00.000000Z\"", "done")]
     let p = a_record("/task?by=state&columns=title,due", nothing_told(), [("task", "[${std.text.join(tasks, ",")}]")])
-    assert in_order(p, ["3 1 late", "Send the price Sun 20 Dec late"]) && p.reads().split("late").len() == 3
+    assert in_order(p, ["3 1 late", "Send the price 20 Dec late"]) && p.reads().split("late").len() == 3
+    assert p.has_attr("title", "20 Dec 2026 11:00")
     // One reads it without that column too, and under the day itself the heading says so already.
     assert a_record("/task?by=state&columns=title", nothing_told(), [("task", "[${tasks[0]}]")]).shows("1 late")
     assert !a_record("/task?by=due&per=month&columns=title", nothing_told(), [("task", "[${tasks[0]}]")]).shows("late")
@@ -1149,4 +1224,16 @@ test "on a company its people's interests stand by its own with the name of each
     assert p.sent.any({ a => a.contains("\"kind\":\"person\"") && a.contains("\"interests\"") && a.contains("\"company\"") })
     p.press("All fields")
     assert in_order(p, ["Areas of interest", "Alex", "Sailing", "Sam", "Sailing, Walking"])
+}
+
+/// The words of the bar over something in the trash, seen and not only said.
+fn trash_in_words(p: web.Trial) -> bool { for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.attr(i.to_u32(), "class") == .Some("strong") && p.reads_in(i.to_u32()) == "In the trash" { return true } }; false }
+test "in a narrow panel the buttons say that it is in the trash, and the words do to whoever has no buttons" {
+    let lying = ("company trashed", "[{\"id\":\"$N1\",\"name\":\"Gamla Bygg\"}]")
+    let (may, looks) = (a_record("/customers/$N1", nothing_told(), [lying.clone()]), a_record("/customers/$N1", nothing_told(), [lying, ("only seen", "")]))
+    assert trash_in_words(may)
+    may.happens(web.Happened { what: "wide", text: "950" })
+    looks.happens(web.Happened { what: "wide", text: "950" })
+    assert may.shows("Restore") && !trash_in_words(may)
+    assert !looks.shows("Restore") && trash_in_words(looks)
 }

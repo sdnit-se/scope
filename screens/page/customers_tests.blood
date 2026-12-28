@@ -187,7 +187,7 @@ test "an address keeps to one line in a list, and may take two among the details
     let rows = "[{\"id\":\"$A\",\"name\":\"Kim Lind\",\"title\":\"CEO\",\"email\":\"kim.lind@harbour.example.test\"}]"
     let p = web.trial(site, "/people", [("person", rows)], kinds: "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},${field("title", "Job title", "text")},${field("email", "E-mail", "email")}]}]")
     assert p.shows("kim.lind@harbour.example.test") && !breaks(p)
-    p.happens(web.Happened { what: "go", text: "/people/$A?side=details" })
+    p.goes("/people/$A?side=details")
     p.settles()
     assert breaks(p)
 }
@@ -492,4 +492,18 @@ test "on a phone a customer of whom nothing was heard says who works there, or w
     p.goes("/customers")
     p.settles()
     assert in_order(p, ["Stenvik Energi", "Dan Lund", "Öberg Data", "Umeå"])
+}
+
+/// Where nobody owns it the browser shows a ring once a pointer is in the cell, and nothing to a finger. A touchscreen alone says nothing, since the same machine may have a mouse.
+test "where nobody owns it a ring waits for the pointer, also on a machine with a touchscreen, and a press opens it" {
+    let kind = "{\"name\":\"boat\",\"words\":\"Boats\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},${field("owner", "Owner", "link", ",\"links\":\"member\"")}]}"
+    for touch in [false, true] {
+        let p = web.trial(a_site([web.page<Any, ListAt, ListSaid>("*")]), "/boat?columns=name,owner", [("boat", "[{\"id\":\"$A\",\"name\":\"Gamla ekan\",\"owner\":null}]")], kinds: "[$kind]", begins: web.Begins { touch })
+        // It has no name of its own while nobody is on it.
+        let ring: u32 = 0
+        for i in 0..p.app.drawn.nodes.len() { if (p.app.drawn.attr(i.to_u32(), "data-is") ?? "").split(" ").contains("unowned") { ring = p.app.drawn.nodes[i].dom } }
+        assert ring != 0
+        p.happens(web.Happened { what: "press", node: ring })
+        assert p.app.v.open == "$A owner cell" && !p.address().contains(A)
+    }
 }

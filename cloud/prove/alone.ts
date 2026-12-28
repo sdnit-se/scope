@@ -1,9 +1,9 @@
 // Tries how long anybody waits for a copy, in Cloudflare's own runtime on this machine, with a R2 that takes its time: `bun cloud/prove/alone.ts PROGRAM.wasm`, where the program is
 // cloud/prove. The files of the first copy take twenty seconds, and the page of the second one is never written. It takes a minute and a half.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { createHmac } from "node:crypto"
 import { tmpdir } from "node:os"
 import { laid, MODULES } from "../config.ts"
+import { asks_by_hand } from "../hands.ts"
 import { started } from "../local.ts"
 
 const cloud = `${import.meta.dir}/..`, dir = mkdtempSync(`${tmpdir()}/alone-`), SECRET = "a word for trials that is long enough"
@@ -25,7 +25,7 @@ const ask = async (path: string, body = "") => (await fetch(`${it.address}/s/${p
 const works = async (until: (all: Copy[]) => unknown, seconds: number) => { let most = 0; for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(100)) { const since = Date.now(); await ask("left", "a job"); most = Math.max(most, Date.now() - since); if (until(await ask("copies"))) return most } return Infinity }
 try {
   await ask("rows", "2000")
-  await Promise.all(Array.from({ length: 450 }, (_, n) => fetch(`${it.address}/hands/FILES/f${n}/0`, { method: "PUT", body: `${n}`, headers: { "x-hands": createHmac("sha256", SECRET).update("scope: hands").digest("hex") } })))
+  await Promise.all(Array.from({ length: 450 }, (_, n) => asks_by_hand(`${it.address}/hands/FILES/f${n}/0`, SECRET, { method: "PUT", body: `${n}` })))
   await fetch(`${it.address}/healthz`)
   const start = Date.now(), waited = await works((all) => all[0]?.tried || all[0]?.trouble, 120), took = Date.now() - start
   is("nobody waits for the files of a copy", waited < 3_000 && took > 40_000 && !(await ask("copies"))[0].trouble, { waited, took })

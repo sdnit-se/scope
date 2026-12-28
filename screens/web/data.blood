@@ -241,10 +241,15 @@ const AWAY: str = "Scope cannot be reached. Try again."
 // ── What a page says ──
 
 /// Asks for rows, and puts them there when they come. They stand until others do, also when the question has become another one.
-pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: scope.Find) {
+pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: scope.Find, optional: Vec<str> = []) {
     // A `Record` has the fields that the page itself names.
     let fields = Row.names<T>()
-    if !fields.is_empty() { ask.fields = .Some(fields) }
+    if !fields.is_empty() {
+        if !optional.is_empty() && d.kind(ask.kind) is .Some(k) {
+            fields.retain({ name => !optional.contains(name) || k.fields.any({ f => f.name == name }) })
+        }
+        ask.fields = .Some(fields)
+    }
     let text = step("find", ask)
     if into.ask != text {
         let about = things(ask.fits)
@@ -1001,7 +1006,8 @@ pub enum Errand {
     OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },
-    Language { is: str }, Copy { text: str, is_place: bool = false }, CopyLink, Leave { to: str }, Chance,
+    Language { is: str }, Copy { text: str, is_place: bool = false }, CopyLink, Leave { to: str }, Chance, Code,
+    Digest { of: str },
     /// Loads the page anew, for whoever is signed in by now.
     Anew,
     Knock { name: str, to: str, body: str },

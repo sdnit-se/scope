@@ -7,7 +7,8 @@ import { packs, type Part } from './pack.ts'
 import { closing } from './rows.ts'
 import { takes, type Kind } from './taken.ts'
 import { writes } from './writes.ts'
-import { pictured, type Cut } from './picture.ts'
+import { over_words } from './over.ts'
+import { pictured, sha256, type Cut } from './picture.ts'
 
 type Errand =
   | { do: 'Aside'; sheet: string }
@@ -18,7 +19,7 @@ type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Insert'; node: number; text: string }
   | { do: 'Knock'; name: string; to: string; body: string } | { do: 'Sent'; to: string; forgets?: string[] | null }
-  | { do: 'Focus'; node: number; back: boolean; gently: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
+  | { do: 'Focus'; node: number; back: boolean; gently: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Code' } | { do: 'Digest'; of: string } | { do: 'Anew' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; clock?: number; took?: number; again?: boolean }
@@ -120,8 +121,9 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
 }
 /** Texts of many lines that are written in where they stand. */
 const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to))
+const bars = over_words(root, () => settles())
 let changing = false
-const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); changing = false } }
+const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); bars(); changing = false } }
 const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
@@ -150,7 +152,7 @@ const changes = (text: string) => {
   }
   row?.play()
   titles.changed()
-  for (const one of opened) if (one.isConnected) shows(one)
+  for (const one of opened) if (one.isConnected && one.dataset.bar === undefined) shows(one)
   // Safari does not say that one has grown when it becomes larger right after it was opened, such as a list whose names come a moment later.
   for (const one of root.querySelectorAll<HTMLElement>(PLACED)) in_sight(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
@@ -184,7 +186,7 @@ const apple = /iP(hone|ad)/.test(navigator.userAgent) || navigator.userAgent.inc
 // An iPhone makes the whole page larger when somebody comes to a field with letters below 16 px, and leaves it so. The look has them larger by this.
 if (apple) document.documentElement.dataset.apple = ''
 /** What is open beside what opened it. One in the middle, from below or beside the rail has its place from its look. */
-const PLACED = '[popover]:popover-open:not([data-middle],[data-sheet],[data-beside])'
+const PLACED = '[popover]:popover-open:not([data-middle],[data-sheet],[data-beside],[data-bar])'
 /** What comes into one that is open may make it larger than the room that it was given. */
 const grows = new ResizeObserver((all) => { for (const { target } of all) in_sight(target as HTMLElement) })
 /** All of it stays in sight. */
@@ -230,20 +232,21 @@ lights()
 const clocks = (date: string | null, began: number) => { const it = Date.parse(date ?? ''); return it ? { clock: it - Date.now(), took: Math.ceil(performance.now() - began) + 1 } : { clock: 0, took: 0 } }
 const asks = (body: string, began = performance.now()) => fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: document.visibilityState === 'hidden' && body.length < 30_000 })
   .then(async (answer) => ({ status: answer.status, ...clocks(answer.headers.get('date'), began), body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, clock: 0, took: 0, body: none }))
-/** What this page asks first, which goes while the program is still on its way. Which that is stands here since the program was built. */
-declare const FIRST: Record<string, string>
-const opening = FIRST[`/${location.pathname.slice(mount.length).split('/')[1]}`]
+export type First = {
+  name: string; address: string; steps: string; call: string; began: number
+  answer: Promise<{ date: string | null; body: Uint8Array<ArrayBuffer> } | undefined>
+  received?: Uint8Array<ArrayBuffer>
+}
+let early: First | undefined
 let hidden = document.hidden
 let mail = false
-const call = opening && `{"id":"${crypto.randomUUID()}"${opening}`
-let answered = none
-let early = call && asks(call).then((reply) => { if (!program && reply.status === 200) answered = reply.body; return reply })
 
-/** 43 letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
-const chance = () => {
-  const all = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+/** Letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', READ_ALOUD = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+const chance = (all: string, length: number) => {
+  const even = 256 - (256 % all.length)
   let out = ''
-  while (out.length < 43) for (const one of crypto.getRandomValues(new Uint8Array(64))) if (one < 248 && out.length < 43) out += all[one % 62]
+  while (out.length < length) for (const one of crypto.getRandomValues(new Uint8Array(64))) if (one < even && out.length < length) out += all[one % all.length]
   return out
 }
 /** What somebody has picked or dropped, by the key that the program knows it by, and how many are on their way. */
@@ -348,7 +351,11 @@ const copies = async (text: string) => {
 }
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
-    const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
+    const first = early, address = location.href
+    const mine = first && one.body.endsWith(first.steps) ? first.answer.then((reply) => {
+      if (!reply || location.href !== address) return asks(one.body)
+      return { status: 200, ...clocks(reply.date, first.began), body: reply.body }
+    }) : asks(one.body)
     early = undefined; asking++
     mine.then(({ status, clock, took, body }) => { asking--; free(() => tell({ what: 'came', text: one.id, status, clock, took }, body)) })
   } else if (one.do === 'StopPour') {
@@ -453,7 +460,9 @@ const errand = (one: Errand) => {
     }
     location.assign(one.to)
   }
-  else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance() }))
+  else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance(LETTERS, 43) }))
+  else if (one.do === 'Code') setTimeout(() => tell({ what: 'chance', text: chance(READ_ALOUD, 16) }))
+  else if (one.do === 'Digest') void sha256(encoder.encode(one.of)).then((text) => tell({ what: 'digest', key: one.of, text, status: 200 }), () => tell({ what: 'digest', key: one.of, status: 409 }))
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
 
@@ -616,7 +625,7 @@ root.addEventListener('touchstart', (event) => {
 }, { passive: true })
 root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
-root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
+root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as HTMLElement).dataset.bar === undefined && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
 const writable = 'input,textarea,select,[contenteditable=true]', in_field = (event: Event) => (event.target as Element).matches?.(writable)
 document.addEventListener('paste', (event) => {
   // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.
@@ -788,11 +797,11 @@ const size = () => `${wide()} ${Math.floor(high() / 50)} ${is_typed()}`
 let was_size = size()
 const sized = () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high(), key: is_typed() ? 'typed' : '' }) } }
 addEventListener('resize', sized)
-/** The page ends where a keyboard begins that lies over it, so that what stands at its foot can be pressed. The browser has moved the page up under it by then, and it is moved back. */
+/** The page ends where a keyboard begins that lies over it, or what stands on that while one writes by finger, so that what stands at its foot can be pressed. The browser has moved the page up under it by then, and it is moved back. */
 const settles = () => {
   sized()
-  const its = document.documentElement.style, now = is_typed() && high() < innerHeight ? `${high()}px` : ''
-  if (now) scrollTo(0, 0)
+  const its = document.documentElement.style, bar = root.querySelector<HTMLElement>('[data-bar][data-low]:popover-open')?.offsetHeight ?? 0, over = is_typed() && high() < innerHeight, now = over || bar ? `${high() - bar}px` : ''
+  if (over) scrollTo(0, 0)
   if (its.getPropertyValue('--high') === now) return
   if (now) its.setProperty('--high', now); else its.removeProperty('--high')
   dispatchEvent(new Event('resize'))
@@ -821,17 +830,19 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
   for (const [name, value] of Object.entries(all)) if (name.startsWith('text ')) had.set(name, value!)
   it.__wasm_call_ctors?.()
-  const body = lent(it, was ? none : answered)
+  if (was || early?.address !== location.href) early = undefined
+  const question = early?.call
+  const body = lent(it, early?.received ?? none)
   if (body[1]) early = undefined
   // What somebody opened in the screens before these, by its id alone.
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, mount, language: document.documentElement.lang, hidden, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language: document.documentElement.lang, hidden, checking, first: body[1] ? question : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)
-  back(it, head); back(it, body); answered = none
+  back(it, head); back(it, body)
   // A program from another release may not read this one's state.
   if (!mine) throw Error('The saved state is unreadable.')
   const page = said(it, mine, it.screens_said(mine, 0, 0)), copy = said(it, mine, it.screens_saves(mine, 1))
@@ -904,7 +915,12 @@ const drawings = async (name: string) => {
     document.body.insertAdjacentHTML('beforeend', await response.text())
   } catch { drawn.delete(name) }
 }
-export const start = async () => {
+export const start = async (first?: First) => {
+  early = undefined
+  if (first && first.name === file('screens.wasm') && first.address === location.href) {
+    early = first
+    void first.answer.then((reply) => { first.received = reply?.body })
+  }
   void drawings('signs.svg')
   const [module, text] = await Promise.all([prepare(), words(document.documentElement.lang)])
   try { begins(await WebAssembly.instantiate(module, {}), text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
