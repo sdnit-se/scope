@@ -425,3 +425,17 @@ test "an amount is found under the bare name of its field in either language, an
     for one in [amount, english] { for name in ["Belopp", "Amount", "Belopp / Belopp"] { assert one.matches(heading(name)) } }
     assert !(Destination { field: "amount", key: "amount.currency", words: "Amount / Currency", local: "Belopp / Valuta" }).matches(heading("Belopp"))
 }
+
+test "how far an import had come is kept when somebody else has signed in meanwhile" {
+    let p = two_batches()
+    let call = [f.id.clone() for f in p.app.d.flights if !f.part_of.is_empty()][0].clone()
+    p.happens(web.Happened { what: "came", text: call.clone(), status: 200 }, "{\"id\":\"$call\",\"answers\":[{}],\"changes\":[]}")
+    assert p.shows("500 of 501 rows saved")
+    p.loses(401)
+    p.answers.insert("me", SOMEBODY_ELSE.clone())
+    p.settles()
+    assert p.left == "anew"
+    let kept: Vec<str> = []
+    p.kept.for_each({ name, value => { if name.contains("import") { kept.push(value.clone()) } } })
+    assert kept.any({ one => one.contains("\"saved\":500") })
+}

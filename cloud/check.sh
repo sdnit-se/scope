@@ -47,11 +47,12 @@ program=$(wc -c < cloud/build/next/*.screens.wasm.br)
 echo "$bytes $program" > .look/now.bytes
 page_before='' program_before=''
 if [ -s .look/first.bytes ]; then read -r page_before program_before < .look/first.bytes; fi
+FIRST_KEY=${FIRST_KEY:-}
 count() {
-  awk -v name="$1" -v now="$2" -v was="$3" -v limit="${4:-}" -v exact="${EXACT:-}" 'BEGIN {
+  awk -v name="$1" -v now="$2" -v was="$3" -v limit="${4:-}" -v base="${FIRST_KEY#screens-first-}" 'BEGIN {
     if (was == "") { printf "%s  %d bytes. No earlier count.\n", name, now; exit }
-    if (limit != "" && exact == "true" && now-was > limit) printf "::warning::"
-    printf "%s compared with main  %+.1f KB (%+d bytes), now %.1f KB (%d bytes)\n", name, (now-was)/1000, now-was, now/1000, now
+    if (limit != "" && now-was > limit) printf "::warning::"
+    printf "%s compared with main %s  %+.1f KB (%+d bytes), now %.1f KB (%d bytes)\n", name, base, (now-was)/1000, now-was, now/1000, now
   }'
 }
 count "First page" "$bytes" "$page_before" "$limit"

@@ -752,6 +752,37 @@ const logged = async () => {
   await page.context().close()
 }
 
+/** What a model has prepared about a customer, with answers that are only pretended, so that no model is asked. */
+const short = async () => {
+  const page = await opens('/today', { width: 952 }); let state = 'missing', from = ''
+  await page.route('**/do', async (route) => {
+    const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
+    if (steps.some((one) => ['prepare', 'prepared.wrong'].includes(one.do))) return route.fulfill({ json: { id: route.request().postDataJSON().id, answers: steps.map(() => ({ state: 'queued' })), changes: [], later: [] } })
+    const answer = await route.fetch().catch(() => undefined), said = await answer?.json().catch(() => undefined)
+    if (!answer) return
+    if (said?.answers) steps.forEach((one, i) => {
+      const note = one.do === 'find' && one.with.kind === 'note' && said.answers[i].rows?.find((it: { body?: string }) => (it.body ?? '').length > 20); if (note) from ||= JSON.stringify([note.id, note.body.slice(0, 20)])
+      if (one.do === 'prepared') { const [id, quote] = JSON.parse(from || '["0a0b0c0d-0000-4000-800c-000000000003","Nothing"]'); said.answers[i] = { state, revision: 'r', flagged: false, rests: ['setting', 'note'], lines: state === 'missing' ? [] : Array.from({ length: 5 }, (_, n) => ({ text: `Line ${n + 1} of what they said about both sites and the price for weekends.`, sources: [{ kind: 'note', id, at: '2026-12-20T10:00:00Z', quote, sort: 'call' }] })) } }
+    })
+    await route.fulfill({ status: answer.status(), json: said ?? {} }).catch(() => {})
+  })
+  const there = page.getByRole('region', { name: 'In short' }), text = page.getByRole('textbox', { name: 'Write a note' }), top = async () => Math.round((await text.boundingBox())!.y), at_ = '/customers/0a0b0c0d-0000-4000-800c-000000000003?full=yes'
+  await tells(page, 'what is prepared', async () => {
+    await page.goto(at + at_); await there.getByText('Being written ...').waitFor(); await page.waitForFunction(() => !document.body.innerText.includes('Fetching')); const before = await top()
+    // Something new has been said, so all that rests on it is asked for again.
+    state = 'ready'; await text.click(); const line = `Trial short ${Date.now() % 100_000}`; await page.keyboard.type(line); await page.getByRole('button', { name: 'Save', exact: true }).tap(); await there.getByRole('button', { name: 'Show 5 lines' }).waitFor()
+    is('what is written meanwhile does not move the place where one writes', Math.abs((await top()) - before) <= 1)
+    const note = page.locator('article', { hasText: line }); await note.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await note.waitFor({ state: 'detached' })
+    await page.goto(at + at_); await there.getByRole('button', { name: /^Line 1/ }).waitFor()
+    is('three lines stand there, and how many more', await there.getByRole('button', { name: /^Line/ }).count() === 3 && await there.getByRole('button', { name: '2 more' }).isVisible()); await reads(page, 'what is prepared')
+    await there.getByRole('button', { name: /^Line 3/ }).tap(); const source = page.getByRole('dialog', { name: 'Where it comes from' }); await source.locator('mark').waitFor(); await page.waitForTimeout(300)
+    is('its source stands within the window', await source.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight })); await reads(page, 'where it comes from')
+    await page.keyboard.press('Escape'); await source.waitFor({ state: 'detached' })
+    await there.getByRole('button', { name: 'This is wrong' }).tap(); await there.waitFor({ state: 'detached' }); good++
+  })
+  await page.context().close()
+}
+
 /** A customer by itself: what is next, what has happened, what belongs to it, and files. */
 const whole = async () => {
   const page = await opens('/customers?view=all&words=solg%C3%A5rden', { width: 952 }), aside = page.getByRole('complementary')
@@ -920,10 +951,20 @@ const keys = async () => {
   const comes = (path: string) => page.waitForURL((url) => url.pathname === path).then(() => true, () => false)
   const active = () => page.evaluate(() => document.activeElement!.getAttribute('aria-label') ?? document.activeElement!.getAttribute('placeholder') ?? document.activeElement!.tagName)
   await tells(page, 'the keys', async () => {
-    await row().waitFor(); await press('/'); is(`/ goes to the search of the list when nothing has the keyboard (${await active()})`, await page.waitForFunction(() => document.activeElement!.tagName === 'INPUT').then(() => true, () => false))
+    await row().waitFor()
+    await page.locator('main').focus()
+    await press('/'); is(`/ goes to the search of the list after skipping the menu (${await active()})`, await page.waitForFunction(() => document.activeElement!.tagName === 'INPUT').then(() => true, () => false))
     await page.keyboard.type('gp'); await page.waitForTimeout(450); is('in a field they are letters', at_().startsWith('/customers') && (await page.locator('input:focus').inputValue()) === 'gp'); await page.locator('input:focus').fill('')
     await row().focus(); await press('g'); await press('p'); is('G and P go to people from a row', await comes('/people'))
     for (const [letter, path] of [['o', '/deal'], ['c', '/customers'], ['n', '/note'], ['d', '/figures'], ['s', '/settings'], ['t', '/today']] as const) { await page.waitForTimeout(350); await press('g'); await page.waitForTimeout(80); await press(letter); is(`G and ${letter.toUpperCase()} go to ${path} (${at_()})`, await comes(path)) }
+    if (engine === 'chromium') {
+      const session = await page.context().newCDPSession(page)
+      const { entries } = await session.send('Page.getNavigationHistory')
+      await session.detach()
+      for (const [path, title] of [['/people', 'People'], ['/deal', 'Deals']] as const) {
+        is(`history keeps the title of ${path}`, entries.some(one => new URL(one.url).pathname === path && one.title === `${title} · Scope`))
+      }
+    }
     is('and T to the tasks', at_() === '/today?only=task')
     await press('/'); is('/ searches everything where there is no list', await page.locator('#offers').waitFor().then(() => true, () => false)); await press('Escape'); await gone(page, '#offers')
     await page.waitForTimeout(400); await page.keyboard.type('gods'); await page.waitForTimeout(450); await page.keyboard.type('ago'); await page.waitForTimeout(450); is(`a word that nothing takes leads nowhere (${at_()})`, at_() === '/today?only=task')
@@ -1108,9 +1149,19 @@ const side = async () => {
     } else { await second.getByRole('button', { name: 'Move' }).focus(); await rail.keyboard.press('ArrowUp') }
     await rail.waitForFunction((name) => document.querySelector('[popover] [data-rides^="kept "]')!.textContent!.trim() === name, name)
     await reads(rail, 'the menu put in order beside the rail'); await press(all.getByRole('button', { name: 'Done' }))
-    await press(all.getByRole('link').first()); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
+    await press(all.locator('[data-rides^="kept "]').first().getByRole('link')); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
     for (let n = await kept.count(); n; n--) { await asks(kept.nth(0)); await press(rail.getByRole('menuitem', { name: 'Take it away from the side' })); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
-    is('without any the rail is as it was', !(await nav.getByRole('button', { name: 'All', exact: true }).count()))
+    await press(opens_all)
+    await press(all.getByRole('link', { name: 'Something is wrong' }))
+    await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
+    is('a problem can be reported with nothing kept', rail.url().endsWith('/settings/wrong'))
+    await rail.setViewportSize({ width: 390, height: 844 })
+    await rail.goto(`${at}/`)
+    await nav.getByRole('link', { name: 'Today', exact: true }).waitFor()
+    await press(nav.getByRole('button', { name: 'More', exact: true }))
+    await press(rail.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Something is wrong' }))
+    await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
+    is('the same report is under More on a phone', rail.url().endsWith('/settings/wrong'))
   })
   await close(rail.context())
 }
@@ -1677,6 +1728,30 @@ const interrupted = async () => {
     // It leaves the company as it was: whose turn it is there hangs on what was noted last.
     await other.getByRole('button', { name: 'Undo' }).click(); await other.locator('article', { hasText: twice }).waitFor({ state: 'hidden' })
   })
+  await tells(page, 'a browser that has no room left', async () => {
+    await page.evaluate(() => { let some = 'x'.repeat(1_000_000); for (let n = 0; some; n++) try { localStorage.setItem(`full ${n}`, some) } catch { some = some.slice(0, some.length >> 1) } })
+    const text = page.getByRole('textbox', { name: 'Write a note' })
+    await text.fill('Written without room'); await painted(page)
+    is('what is written stands in the tab all the same', (await wrote(text)) === 'Written without room' && !(await page.getByText('This page has stopped').count()))
+    await page.evaluate(() => { for (const one of Object.keys(localStorage)) if (one.startsWith('full ')) localStorage.removeItem(one) })
+    await text.fill('')
+  })
+  await tells(page, 'an import over which somebody else signs in', async () => {
+    let batches = 0, other = false
+    // Nothing of it comes into the company: the first five hundred are said to be saved, and then the session is another's, until the page is loaded anew.
+    await page.unroute('**/do'); await page.route('**/do', (route) => {
+      const said = JSON.parse(route.request().postData() ?? '{}')
+      if (said.through === 'import') { if (++batches === 1) return route.fulfill({ json: { id: said.id, answers: [{}], changes: [] } }); other = true; return route.fulfill({ status: 401, body: '' }) }
+      if (other && said.steps?.[0]?.do === 'me') { other = false; return route.fulfill({ json: { id: said.id, answers: [{ member: crypto.randomUUID(), via: null, roles: ['seller'], zone: 'Europe/Stockholm' }], changes: [] } }) }
+      return route.continue()
+    })
+    await page.goto(page.url().replace(/\/customers.*/, '/import/deal'))
+    const [picks] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Choose a file' }).click()])
+    await picks.setFiles({ name: 'sales.csv', mimeType: 'text/csv', buffer: Buffer.from(`Name\n${Array.from({ length: 501 }, (_, n) => `Deal ${n}`).join('\n')}`) })
+    await page.getByRole('button', { name: 'Import 501 deals' }).click()
+    await page.getByText('Scope last confirmed 500 of 501 rows saved.', { exact: false }).waitFor()
+    is('how far it had come is said once the page is there anew', batches === 2)
+  })
   await close(page.context())
 }
 
@@ -1923,7 +1998,7 @@ const named = Object.entries({
   keys,
   record,
   whole,
-  logged,
+  logged, short,
   values,
   halves,
   rooms,

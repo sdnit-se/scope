@@ -66,6 +66,19 @@ test "the letter is the server’s review, on the chosen records, and a refusal 
     assert p.shows("Take it back") && !p.shows("Write mail")
     p.happens(web.Happened { what: "came", text: key, status: 409 }, "{\"code\":\"moved\",\"sentence\":\"Look again.\"}")
     assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Tuesday at ten?" && p.holds("Copies to") == "dee@example.test"
+    // Park the refusal too. It must neither block a different draft nor vanish on return.
+    p.becomes("person", "[{\"id\":\"$C\",\"name\":\"Kim\",\"email\":\"kim@example.test\"}]")
+    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=mail.$C" })
+    p.settles()
+    p.press("Write to kim@example.test")
+    // The brief notice of the refusal expires. The line in the draft stays.
+    p.waits(13_000)
+    p.types("Write mail", "Something else")
+    assert !p.shows("Look again.") && p.holds("To") == "kim@example.test"
+    p.press("Continue to nora@example.test")
+    assert p.shows("Look again.") && p.holds("Write mail") == "Tuesday at ten?"
+    p.press("Continue to kim@example.test")
+    assert !p.shows("Look again.") && p.holds("Write mail") == "Something else"
 }
 
 test "leaving personal mail during review gives a way back without sending" {
@@ -175,10 +188,10 @@ test "the people offered follow corrections and a chosen To and the rest of the 
     }
 }
 
-fn envelope_link(p: web.Trial) -> str {
+fn envelope_link(p: web.Trial, address: str = "nora@example.test") -> str {
     for i in 0..p.app.drawn.nodes.len() {
         let node = i.to_u32()
-        if p.called(node) == "Write to nora@example.test" { return p.app.drawn.attr(node, "href") ?? "" }
+        if p.called(node) == "Write to $address" { return p.app.drawn.attr(node, "href") ?? "" }
     }
     ""
 }
@@ -253,6 +266,10 @@ test "the address of a second contact never replaces the recipient of an unfinis
     assert p.shows("Continue to nora@example.test") && p.shows("Write to kim@example.test")
     p.hits_in("Write mail", "Mod+Enter")
     assert !p.sent.any({ q => q.contains("mail.write") })
+    p.press("Continue to nora@example.test")
+    assert !p.address().contains("mail.$C") && p.holds("To") == "nora@example.test"
+    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=mail.$C" })
+    p.settles()
     p.press("Write to kim@example.test")
     assert p.holds("To") == "kim@example.test" && p.holds("Write mail") == "" && p.holds("Subject") == ""
     p.types("Write mail", "Hi Kim")
@@ -568,7 +585,9 @@ test "a suggested address follows the next named contact after Copies, From or K
 test "the Swedish warning about a second send keeps the time" {
     let tongue = web.Tongue {}
     tongue.other.insert("You already asked to send this mail at {}. Check Sent in Gmail before sending it again.", "Kontrollera Skickat. Tid {}.")
-    assert mail_warning(tongue, "You already asked to send this mail at 09:30. Check Sent in Gmail before sending it again.") == "Kontrollera Skickat. Tid 09:30."
+    tongue.other.insert("{} answered this at {}.", "{} svarade på det här kl. {}.")
+    assert part.mail_warning(tongue, "Kim answered this at 09:32.") == "Kim svarade på det här kl. 09:32."
+    assert part.mail_warning(tongue, "You already asked to send this mail at 09:30. Check Sent in Gmail before sending it again.") == "Kontrollera Skickat. Tid 09:30."
 }
 
 test "a copy alone keeps the original recipient, and an erased copy leaves the suggestion free" {
@@ -652,6 +671,15 @@ test "a letter that Gmail refuses after queuing can be edited without replacing 
     }
 }
 
+test "the envelope beside another address of somebody leads to that one, and not to a letter to their first" {
+    let person = ("person", "[{\"id\":\"$P1\",\"name\":\"Nora\",\"email\":\"nora@example.test\",\"berth\":\"nora.home@example.test\"}]")
+    let p = a_record("/people/$P1?full=yes", nothing_told(), [person, ("home", "")])
+    p.becomes("connection", "[{\"id\":\"$N1\",\"purpose\":\"send\",\"ended_at\":null,\"over_at\":null}]")
+    assert envelope_link(p) == part.mail_at(part.address_of("person", P1))
+    p.press("All fields")
+    assert envelope_link(p, "nora.home@example.test") == "mailto:nora.home@example.test"
+}
+
 test "Reply keeps the thread, addresses its sender and parks the unfinished letter" {
     let p = starts_mail()
     p.types("Subject", "Other business")
@@ -693,11 +721,11 @@ test "a saved text fills an empty subject and adds to words in the letter withou
     p.answers.insert("mail.begin", mail_offered("\"nora@example.test\"", ""))
     p.press("Mail")
     p.settles()
-    p.types("Write mail", "Hi Nora")
+    p.types("Write mail", "Hi Nora, ")
     p.press("Saved texts")
     p.settles()
     p.press("Our visit")
-    assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Hi Nora\n\nTuesday at ten?"
+    assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Hi Nora, Tuesday at ten?"
     p.types("Subject", "My subject")
     p.press("Saved texts")
     p.settles()
@@ -741,4 +769,20 @@ test "the envelope by a contact opens a letter on the customer only when the sel
     p.press("Write to Nora Nykund")
     p.settles()
     assert p.address().contains("/customers/$B") && p.address().contains("write=mail.$P1") && p.holds("To") == "nora@example.test"
+}
+
+test "replying to our own letter takes a single addressee from its envelope and nothing from a quote" {
+    let p = starts_mail()
+    let body = "**From:** <sara@example.test>\\\n**To:** <nora@example.test>\\\n**Cc:** <dee@example.test>\\\n**Logged from:** Composed in Scope for Gmail (<sara@example.test>)\n\n---\n\n**To:** <someone@example.test>"
+    p.becomes("note", "[{\"id\":\"$N1\",\"title\":\"Email: Visit\",\"body\":${std.json.encode(body)},\"sort\":\"email\",\"direction\":\"sent\",\"sender\":\"sara@example.test\",\"went\":\"sent\"}]")
+    p.press("Reply")
+    assert p.holds("To") == "nora@example.test"
+    let n = std.json.decode<Note>("{\"id\":\"$N1\",\"direction\":\"sent\",\"sender\":\"sara@example.test\"}")?
+    for uncertain in [body.replace("sara@", "someone@"), body.replace("nora@", "sara@"), body.replace("**Cc:**", "**To:**"), body.replace("<nora@example.test>", "<nora@example.test>, <kim@example.test>")] {
+        assert reply_address(Note { body: .Some(uncertain.clone()), ..n.clone() }).is_none()
+    }
+    assert one_in_envelope("Nora Ek \\<<nora@example.test>\\>") == .Some("nora@example.test")
+    for line in ["<nora@example.test>, <kim@example.test>", "—", "Nora <nora@example.test>", "Nora \\<<nora@example.test>\\>, Kim \\<<kim@example.test>\\>"] {
+        assert one_in_envelope(line).is_none()
+    }
 }
