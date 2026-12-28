@@ -242,8 +242,10 @@ const COPIES: u64 = 300
 /// Among what can be done with a row, before what is apart from the rest: it is copied as it stands here, or all that are picked.
 fn List.with_copy(_s: List, move items: Vec<part.Item>, names: Vec<str>, id: str) -> Vec<part.Item> {
     let at = items.find_index({ one => one.apart }) ?? items.len()
-    items.insert(at, part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: id.clone(), columns: names.clone() }), sign: .Files, key: "Ctrl C" }) catch { std.NotFound { .. } => () }
-    items
+    let out = items[..at].to_vec()
+    out.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: id.clone(), columns: names.clone() }), sign: .Files, key: "Ctrl C" })
+    out.append_cloned(items[at..])
+    out
 }
 const TAB: str = "\u{9}"
 /// Row by row as somebody reads them, with a tab between the values, so that it can be pasted into a spreadsheet.
@@ -699,7 +701,7 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
         let tab = s.tab(at, lay)
         items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked"))
         for name in ["turn_down", "erase", "trash"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
-        items.insert(0, part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: columns_of(at, tab, lay, .Some(k.clone())) }), sign: .Files }) catch { std.NotFound { .. } => () }
+        items.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: columns_of(at, tab, lay, .Some(k.clone())) }), sign: .Files })
         part.actions(mut v, "picked", items)
         part.button(mut v, t"Let go", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)
     }
