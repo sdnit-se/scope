@@ -638,6 +638,8 @@ test "connecting Gmail to write or log mail returns to these screens with the co
 test "a letter that Gmail refuses after queuing can be edited without replacing newer work" {
     for newer in [false, true] {
         let p = starts_mail()
+        // The address may say more than that one writes here, such as which part of the record is open.
+        if newer { p.goes("/customers/$B?full=yes&side=history&write=mail"); p.settles(); assert p.address().contains("side=history") }
         let files: Vec<scope.Id> = [scope.Id.parse(C)?]
         p.happens(web.Happened { what: "kept", key: "mail $B $ME", text: std.json.encode(PersonalLetter { files, plain: true }) })
         p.types("To", "nora@example.test")
@@ -665,7 +667,7 @@ test "a letter that Gmail refuses after queuing can be edited without replacing 
         // It stands under the one line, and leads back to the letter.
         if !newer { p.press("Back to draft") }
         p.settles()
-        assert p.address() == there && p.shows("Not sent") && p.shows("Try again in a moment.")
+        assert p.address().ends_with("write=mail") && p.shows("Not sent") && p.shows("Try again in a moment.")
         if newer {
             assert p.holds("Subject") == "Another visit" && !p.has("edit failed mail")
         } else {

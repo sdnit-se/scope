@@ -272,7 +272,10 @@ fn became_of(mut v: web.View, note: scope.Id) -> Option<Delivery> {
     all.rows.find({ one => one.id == note })
 }
 /// The place to write is one line by the time that Gmail says no, or cannot say. That stands under it until somebody goes to the letter or puts it aside.
-fn did_not_go(mut v: web.View, id: scope.Id, to_mail: str) {
+fn did_not_go(mut v: web.View, s: Open, w: Way) {
+    // The mail writer says it itself.
+    if w.writing == "mail" || w.writing.starts_with("mail.") || !v.letters.contains("mail.write") { return }
+    let id = s.mails_to(w.kind, w.id) ?? return
     let queued = v.kept<Option<QueuedLetter>>("queued mail $id", .None)
     let .Some(copy) = queued.now else { return }
     let went = web.or_empty((became_of(mut v, copy.note) ?? return).went)
@@ -281,7 +284,7 @@ fn did_not_go(mut v: web.View, id: scope.Id, to_mail: str) {
     v.el("div", DID_NOT_GO, [.Key("did not go"), .Role("status")]) { v =>
         v.el("span", UNSENT, [.Is("stuck")]) { v => v.say(how_it_went(went)) }
         v.texts("span", FROM_ADDRESS, copy.letter.subject)
-        part.button(mut v, if went == "unsure" { t"Look at it" } else { t"Back to draft" }, web.go(to_mail), kind: .Bare)
+        part.button(mut v, if went == "unsure" { t"Look at it" } else { t"Back to draft" }, web.go(w.writes.replace(web.encoded(web.TYPED), "mail")), kind: .Bare)
         part.button(mut v, t"Got it", queued.set(.Some(QueuedLetter { aside: true, ..copy.clone() })), kind: .Bare, sign: .Close, alone: true)
     }
 }
@@ -428,7 +431,7 @@ fn changed_contacts(addresses: Vec<str>, bound: Option<Vec<scope.mail.Addressee>
         || contacts.any({ c => c.address == it.lower() && !was.any({ w => c.id == w.id && c.address == w.address }) })]
 }
 
-fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: str, back_to_mail: str, here: str, rest: str) {
+fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: str, back_to_mail: str, rest: str) {
     let .Some(box) = mail.begun.now else {
         if mail.begun.sorry.is_empty() { part.empty(mut v, t"Fetching ...") } else {
             part.sorry(mut v, mail.begun.sorry)
@@ -520,7 +523,7 @@ fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: 
     let checked = if same && ready && v.may_send() && mail.checked.ready() && mail.shown.now is .Some(review) {
         let sent = PersonalLetter { to: .Some(to.clone()), follows: false, ..letter.now.clone() }
         let keep = queued.set(.Some(QueuedLetter { note: review.mail.note, letter: sent.clone() }))
-        web.sends_with(letter, mail.checked.id, letter.set(sent).and(keep).and(one(.Mail(.Send { call: mail.checked.id.clone(), here: here.clone(), rest: rest.clone() }))))
+        web.sends_with(letter, mail.checked.id, letter.set(sent).and(keep).and(one(.Mail(.Send { call: mail.checked.id.clone(), here: v.path.clone(), rest: rest.clone() }))))
     } else { web.nothing() }
     let outside = [it.clone() for it in addresses_in("$to, $cc")
         if !box.to.any({ one => one.lower() == it.lower() }) && !box.people.any({ who => who.address.lower() == it.lower() })]
