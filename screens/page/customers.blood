@@ -140,7 +140,6 @@ fn placed(mut v: web.View, one: Placed) { part.colleague(mut v, web.Link { id: o
 fn first_day(days: Vec<str>) -> str { days.fold("", { first, one => if first.is_empty() || !one.is_empty() && one < first { one.clone() } else { first.clone() } }) }
 const WHOS: web.Look = web.look("whos", [.Row(.S1)])
 
-/// On a phone a row has a second line in any case. Of one that nothing was heard of it says who works there, or where it is.
 fn unheard(mut v: web.View, it: view Stood, r: web.Record) {
     if it.placed.is_empty() {
         let city = text_in(r, "city")
@@ -161,10 +160,14 @@ fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
         "last_said" => {
             // When that was which stands beside it, and nothing where nothing stands. Where nobody stands under headings it is when anything was.
             let when: str = if one is .Some(it) { it.says(v.tongue).1 } else { (try std.json.decode<str>(r.field("last_said"))).ok() ?? "" }
-            if web.moment(when) is .Some(moment) { v.el("span", OLD, [.IsIf("late", one is .Some(it) && it.under(v.tongue) == "late")]) { v => v.say(t"$moment") } }
+            if web.moment(when) is .Some(moment) {
+                let (day, time) = v.tongue.day_and_time(moment)
+                v.el("span", OLD, [.IsIf("late", one is .Some(it) && it.under(v.tongue) == "late"), .Attr("title", v.tongue.says(t"$moment"))]) { v =>
+                    if v.narrow { v.text(if day == v.tongue.today() { time } else { v.tongue.day_alone(day) }) } else { v.say(t"$moment") }
+                }
+            }
         },
         "heard" => { if one is .Some(it) && it.under(v.tongue) == "late" { v.el("div", HEARD, []) { v =>
-            v.el("span", part.LEVEL, []) { v => part.sign(mut v, .Tasks) }
             v.el("span", OLD, [.Is("theirs")]) { v => v.text(it.says(v.tongue).0) }
         } } else if one is .Some(it) && it.heard.is_none() && v.narrow { unheard(mut v, it, r) } else if one is .Some(it) && it.heard is .Some(heard) { v.el("div", HEARD, []) { v =>
             // A bubble says that somebody is known to have said it. An old letter of which nobody knows has an envelope.
@@ -172,7 +175,7 @@ fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
             v.el("span", OLD, [.IsIf("theirs", it.stands == "our_turn")]) { v => v.text(part.plain(heard.line)) }
             if it.overdue(v.tongue) is .Some(task) && web.moment(web.or_empty(task.due)) is .Some(due) {
                 let (title, (day, _)) = (web.or_empty(task.title), v.tongue.clock(due))
-                v.el("span", LATE_DAY, [.Attr("title", v.tongue.says(t"Late: $title"))]) { v => v.say(t"$day") }
+                v.el("span", LATE_DAY, [.Attr("title", v.tongue.says(t"Late: $title"))]) { v => if v.narrow { v.text(v.tongue.day_alone(day)) } else { v.say(t"$day") } }
             }
         } } },
         "placed" => { if one is .Some(it) { v.el("div", WHOS, []) { v =>
