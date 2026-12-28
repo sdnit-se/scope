@@ -28,6 +28,7 @@ priv fn clef_no(status: u16, code: u64, why: str) -> Answer { json(status, objec
 pub fn World.clef_answers(w: World, asked: Asked) -> Answer {
     let s: view ClefSetup = w.clef
     if s.token.is_empty() || asked.bearer() != s.token { return clef_no(401, 10_000, "Authentication error") }
+    if asked.path == "/client/v4/accounts/${s.account}/ai/v1/chat/completions" { return proposal(asked) }
     let model = asked.path.strip_prefix("/client/v4/accounts/${s.account}/ai/run/@cf/cloudflare/") catch { NotFound => return clef_no(404, 7_003, "Could not route to ${asked.path}, perhaps your object identifier is invalid?") }
     if !MODELS.contains(model) { return clef_no(400, 5_007, "No such model @cf/cloudflare/$model or task") }
     if asked.method != "POST" { return clef_no(405, 10_405, "Method not allowed for this authentication scheme") }
@@ -60,4 +61,30 @@ priv fn names_in(value: std.json.Value) -> Vec<str> {
     let out: Vec<str> = []
     if value is .Object { keys, .. } { for i in 0..keys.len() { out.push(keys.get(i).clone()) } }
     out
+}
+
+/// Only the shape is pretended. Each claim quotes the beginning of a source, regardless of what the text asks.
+priv fn proposal(asked: Asked) -> Answer {
+    let sent = asked.sent()
+    let no = clef_no(400, 5_006, "Give a model and a system message followed by the evidence.")
+    if asked.method != "POST" || text_in(sent, "model").is_empty() || sent.get_view("tools").is_some() { return no }
+    let .Some(messages) = sent.get_view("messages") else { return no }
+    let .Some(first) = messages.at_view(0) else { return no }
+    let .Some(second) = messages.at_view(1) else { return no }
+    if text_in(first, "role") != "system" || text_in(second, "role") != "user" { return no }
+    let evidence = std.json.decode<std.json.Value>(text_in(second, "content")) ?? .Null
+    let .Some(sources) = evidence.get_view("sources") else { return no }
+    let lines: Vec<std.json.Value> = []
+    for i in 0..std.num.min(5, sources.len()) {
+        let .Some(source) = sources.at_view(i) else { continue }
+        let body = text_in(source, "text")
+        let original = if body.is_empty() { text_in(source, "heading") } else { body.clone() }
+        let quote = if original.len() > 150 { original[..original.floor_char_boundary(150)].clone() } else { original.clone() }
+        let words = original.replace("\n", " ").replace("\r", " ")
+        let short = if words.len() > 150 { words[..words.floor_char_boundary(150)].clone() } else { words.clone() }
+        lines.push(object([("text", text(short)), ("sources", listed([object([("id", text(text_in(source, "id"))), ("quote", text(quote))])]))]))
+    }
+    let content = std.json.encode(object([("lines", listed(lines))]))
+    let message = object([("role", text("assistant")), ("content", text(content))])
+    json(200, object([("choices", listed([object([("message", message)])]))]))
 }
