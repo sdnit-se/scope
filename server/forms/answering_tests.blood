@@ -406,28 +406,50 @@ test "what waits for the mail server asks again as it leaves, for a form of eith
 /// Sven, who answers for the forms.
 priv fn hired_once() -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE m.email = 'sven@example.test'")? }
 
-test "who answers applicants is said by those who may read what they write, and nobody comes to it by another way" {
+test "who answers applicants is said by those who may read what they write, and a form that answers nobody is handed over as before" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, greta) = (website()?, hired("Greta", ["recruiter", "confidential"])?)
-            let eva = hired("Eva", ["seller"])?
-            let (job, contact) = (new_id(), the_only("form")?)
-            let _ = as_scope([Change.make("form", job, [to("name", "Jobs"), to("source", "site:job"), to("sort", "application"), to("state", "active"), to("owner", greta.member), to("days", 5u64)])])?
-            let mine = to("owner", eva.member)
-            let tries: Vec<Vec<Change>> = [
-                [Change.to("form", job, [mine.clone()])],
-                [Change.to("form", job, [to("source", "site:old")]), Change.make("form", new_id(), [to("name", "Jobs"), to("source", "site:job"), to("sort", "application"), mine.clone()])],
-                [Change.make("form", new_id(), [to("name", "Jobs"), to("source", " site:job"), to("sort", "application"), mine.clone()])],
-            ]
-            for one in tries { let said = refusal(eva, "change", these_changes(one)); std.test.assert_msg(said.contains("Only somebody who may read what applicants write") || said.starts_with("taken"), said) }
-            // Another kind first helps nobody, and an agent may do no more than its person.
-            wrote(eva, [Change.to("form", job, [to("sort", "other")])])?
+            let (eva, mailbox, job, contact) = (hired("Eva", ["seller"])?, shared_mailbox()?, new_id(), the_only("form")?)
+            wrote(sven, [Change.make("form", job, [to("name", "Jobs"), to("source", "site:job"), to("sort", "application"), to("state", "active"), to("days", 5u64)])])?
+            let (his, hers, on) = (to("owner", sven.member), to("owner", eva.member), to("answers", true))
+            wrote(sven, [Change.to("form", job, [his.clone()])])?
+            wrote(sven, [Change.to("form", job, [hers.clone()])])?
+            let words = [to("answer_subject", "Thanks"), to("answer_text", "We have it.")]
+            wrote(eva, [Change.to("form", job, words)])?
             let agent = Actor { via: .Some("Claude"), ..eva.clone() }
-            for who in [eva.clone(), agent.clone()] { assert refusal(who, "change", these_changes([Change.to("form", job, [mine.clone()])])).contains("Only somebody who may read") }
-            wrote(eva, [Change.to("form", job, [to("sort", "application")])])?
-            // Its words are anybody's who may change forms, by an agent too, and so is who answers for a form of another kind.
-            wrote(agent, [Change.to("form", job, [to("name", "Work with us")]), Change.to("form", contact, [mine.clone()])])?
-            wrote(olga()?, [Change.to("form", job, [to("owner", sven.member)])])?
+            let refused = "Only somebody who may read what applicants write can say who answers them."
+            // An agent may do no more than its person, and neither turns that on to themselves.
+            for who in [eva.clone(), agent.clone()] { assert refusal(who, "change", these_changes([Change.to("form", job, [on.clone()])])).contains(refused) }
+            wrote(olga()?, [Change.to("form", job, [to("owner", greta.member), on.clone()])])?
+            let tries: Vec<Vec<Change>> = [
+                [Change.to("form", job, [hers.clone()])],
+                // By way of another kind, and by another form of the name that the website uses.
+                [Change.to("form", job, [to("source", "site:old")]), Change.make("form", new_id(), [to("name", "Jobs"), to("source", "site:job"), to("sort", "application"), hers.clone(), on.clone(), to("answer_subject", "x"), to("answer_text", "x")])],
+                [Change.to("form", job, [to("sort", "application"), hers.clone()])],
+            ]
+            for one in tries { assert refusal(eva, "change", these_changes(one)).contains(refused) }
+            wrote(eva, [Change.to("form", job, [to("answer_from", mailbox)])])?
+            wrote(eva, [Change.to("form", job, [to("sort", "other"), hers.clone()])])?
+            assert refusal(eva, "change", these_changes([Change.to("form", job, [to("sort", "application")])])).contains(refused)
+            // Its words are anybody's who may change forms, by an agent too, and so is who answers for a form of another kind, and to turn it off.
+            wrote(agent, [Change.to("form", job, [to("name", "Work with us"), to("answers", false)]), Change.to("form", contact, [hers.clone()])])?
+        }
+    }
+}
+
+test "whoever gets the task of a form gets its conversation, and is done with both" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, _, _) = answering_website()?
+            let eva = hired("Eva", ["seller"])?
+            form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test","message":"One"}"#)?
+            let thread = uuid(of_submission(sven, "visit-0001", "thread.id")?)?
+            let task = uuid(Db.ask(sql"SELECT r.uid FROM submission s JOIN record r ON r.id = s.task")?)?
+            wrote(sven, [Change.to("task", task, [to("owner", eva.member)])])?
+            assert !at(tried(sven, "inbox", Nothing {})?, "items.*.kind").contains("thread") && !at(tried(eva, "inbox", Nothing {})?, "items.*.kind").contains("thread")
+            wrote(eva, [Change.to("task", task, [to("state", "done")])])?
+            assert thread_state(thread)? == "done"
         }
     }
 }

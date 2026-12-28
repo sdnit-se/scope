@@ -57,5 +57,8 @@ if (!(await there('design', DESIGN))) await does('change', { changes: [{ kind: '
 if (!(await there('section', SECTION))) await does('change', { changes: [{ kind: 'section', id: SECTION, make: true, set: { name: 'Two reasons', content: letter.sections[2] } }] })
 if (process.argv.includes('anew') && (await there('draft', LETTER))) await does('change', { changes: [{ kind: 'draft', id: LETTER, set: { name: 'On call at weekends', design: DESIGN, content: letter } }, { kind: 'design', id: DESIGN, set: { name: 'Winter', content: design } }] })
 if (!(await there('draft', LETTER))) await does('change', { changes: [{ kind: 'draft', id: LETTER, make: true, set: { name: 'On call at weekends', design: DESIGN, content: letter } }] })
-console.log(`/designer/${LETTER} and /designer/${DESIGN}?what=design`)
-process.exit(0)
+export { LETTER, DESIGN }
+if (import.meta.main) {
+  console.log(`/designer/${LETTER} and /designer/${DESIGN}?what=design`)
+  process.exit(0)
+}

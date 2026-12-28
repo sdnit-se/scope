@@ -4,7 +4,7 @@ namespace scope.forms
 
 priv fn answering(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
     b.rule("a-form-that-answers-has-words", ["form"], ["answers", "answer_from", "answer_subject", "answer_text", "sort"], words_fit, checks: true)?
-    b.rule("who-answers-applicants", ["form"], ["owner", "source", "sort"], owner_fits, checks: true)?
+    b.rule("who-answers-applicants", ["form"], ["owner", "source", "sort", "answers"], owner_fits, checks: true)?
     b.rule("an-answer-that-did-not-leave", ["letter"], ["held"], did_not_leave)?
     b.reads("form.letter", "How the answer looks that whoever writes through a form gets at once, with these words. It sends nothing.", look_at_answer, open: .Granted,
         untried: "It takes a shared mailbox that letters may come from.")?
@@ -36,24 +36,14 @@ priv fn words_fit(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.
     }
 }
 
-/// An applicant is answered from the address of whoever answers for the form, and writes back to them, a CV too. So who that is stays until somebody changes it who may
-/// read what applicants write, or who says what everybody may do. That holds for each form that takes applications or has taken them, so nobody comes to it by making it
-/// one of another kind first, or by another form of the name that the website uses.
+/// An applicant is answered from the address of whoever answers for the form, and writes back to them, a CV too. So on a form for applications that answers, who that is
+/// and whether it does are said by those who may read what applicants write, or who say what everybody may do. A form that answers nobody is handed over as before.
 priv fn owner_fits(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     if scope.Records.by().member.is_none() || scope.Records.may("application.answers") { return }
     if scope.Records.kinds()?.any({ kind => kind.name == "role" && kind.may.contains("change") }) { return }
-    let took = "(o.sort IS 'application' OR EXISTS (SELECT 1 FROM change c WHERE c.record = o.id AND c.was ->> '$$.sort' = 'application'))"
-    for one in forms {
-        // A form that takes applications under the name that another one has or had, which did, is that one in the hands of somebody else.
-        let of: Vec<scope.One> = scope.known(sql"""
-            SELECT o.id FROM form_all n JOIN form_all o ON o.id = n.id AND ${!one.is_new() && one.touched("owner")}
-              OR o.id <> n.id AND n.sort = 'application' AND (trim(o.source) = trim(n.source)
-                OR EXISTS (SELECT 1 FROM change h WHERE h.record = o.id AND trim(h.was ->> '$$.source') = trim(n.source)))
-            WHERE n.id = ${one.record} AND ${sql.frag(took)}
-            """)?
-        if !of.is_empty() {
-            fail scope.Refusal { record: .Some(one.record), ..scope.Refusal.on("owner", "Only somebody who may read what applicants write can say who answers them.") }
-        }
+    let on: Option<scope.One> = scope.known_one(sql"SELECT id FROM form_all WHERE id IN ${scope.these([one.record for one in forms])} AND sort = 'application' AND answers LIMIT 1")?
+    if on is .Some(one) {
+        fail scope.Refusal { record: .Some(one.id), ..scope.Refusal.on("owner", "Only somebody who may read what applicants write can say who answers them.") }
     }
 }
 

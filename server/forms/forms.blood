@@ -72,7 +72,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
         checks: true, keeps: true)?
     b.rule("new-submission-is-sorted", ["submission"], ["state"], sort_later)?
     b.rule("task-goes-with-its-submission", ["submission"], ["state"], task_goes_along)?
-    b.rule("submission-goes-with-its-task", ["task"], ["state"], submission_goes_along)?
+    b.rule("submission-goes-with-its-task", ["task"], ["state", "owner"], submission_goes_along)?
     b.writes("form.sort", "Makes sense of what a visitor wrote.", sort_form, open: .Inside)?
     b.writes("forms.left", "Sorts what should have been sorted and was not.", sort_what_is_left, open: .Inside,
         every: "03:20")?
@@ -267,6 +267,15 @@ priv fn task_goes_along(submissions: Vec<scope.Done>) needs { scope.Records } fa
 priv fn submission_goes_along(tasks: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     for one in tasks {
         if one.rule == .Some("website-form") || one.is_new() { continue }
+        // Whoever gets the task gets the conversation that came with it, unless that was somebody else's already.
+        if one.touched("owner") {
+            let threads: Vec<scope.One> = scope.known(sql"""
+                SELECT h.id FROM submission s JOIN thread h ON h.id = s.thread LEFT JOIN record o ON o.id = h.owner
+                WHERE s.task = ${one.record} AND o.uid IS nullif(${one.before("owner")}, '')
+                """)?
+            let to = (try scope.Id.parse(one.value("owner"))).ok()
+            let _ = scope.Records.put([scope.Change.to("thread", thread.id, [scope.to("owner", to)]) for thread in threads])?
+        }
         if one.value("state") != "done" && one.before("state") != "done" { continue }
         let (was, now) = if one.value("state") == "done" { ("open", "done") } else { ("done", "open") }
         let of: Vec<scope.One> = scope.known(sql"""
