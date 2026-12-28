@@ -850,7 +850,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
       sheet = sheet_(); numbers.set(ground, 0); nodes.set(0, ground)
     } else { owed.takes(root); sheet.textContent = ''; composing = undefined; nodes.set(0, root); root.replaceChildren() }
   })
-  if (behind) looks_in(); else if (owed.all.size) queueMicrotask(pays)
+  if (behind) looks_in(); else { root.ariaBusy = null; if (owed.all.size) queueMicrotask(pays) }
 }
 const writes_now = () => { const now = document.activeElement; return now instanceof HTMLElement && root.contains(now) && (is_field(now) || now.contentEditable === 'true') }
 /** The new page comes as soon as it has the field that somebody writes in, but not into a word that is being composed. Where it does not come for long, as without a line, it is shown when they rest. */
@@ -865,7 +865,7 @@ const swaps = () => {
   const { ground, looks, then, timer } = behind, on = owed.whose.get(document.activeElement ?? root)
   clearInterval(timer); owed.takes(root)
   const writing = writes_now()
-  behind = undefined; composing = undefined; changing = true
+  behind = undefined; composing = undefined; changing = true; root.ariaBusy = null
   try {
     nodes.set(0, root); root.replaceChildren(...ground.childNodes); looks.remove()
     for (const one of root.querySelectorAll<HTMLElement>('[popover]')) shows(one)
@@ -892,13 +892,14 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
   const now = Date.now(), done = !!what && !BY_ITSELF.includes(what.what)
   falling = falling.filter((at) => now - at < 10_000)
   if (!done) falling.push(now)
-  program = undefined; clearTimeout(clock)
+  program = undefined; clearTimeout(clock); root.ariaBusy = 'true'
   // What is asked in a text is asked of the next one in its turn, with all that is written there meanwhile.
   if (what?.what === 'writes' && what.node && !behind) { const here = nodes.get(what.node); if (here instanceof HTMLElement && here.isConnected) written.fell(here, what.text ?? '""') }
   if (line) { line.onclose = null; line.close(); line = undefined }
   if (falling.length > 3) {
     owed.takes(root); owed.keeps(); stopped = true
     if (behind) { clearInterval(behind.timer); behind = undefined }
+    root.ariaBusy = null
     // What stands there can be read and copied, and nothing more is written that would be lost.
     for (const one of owed.fields(root)) if (is_field(one)) one.readOnly = true; else written.ends(one)
     const sorry = document.createElement('p')

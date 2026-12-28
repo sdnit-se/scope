@@ -153,6 +153,8 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   /** One of those that have waited is done where the caret is now. */
   const does = (here: HTMLElement, what: Asked) => {
     if (what.how === 'historyUndo' || what.how === 'historyRedo') { goes_back(here, what.how); return }
+    // A picture has no letters, so a line under it is made first, as when somebody types there.
+    if (what.how.startsWith('insert')) makes_room(here)
     const it = ends(), all = lines_of(here), place_in = (one: Place) => all.findIndex((line) => line.dataset.line === String(one.line))
     if (!it) return
     const [from, to] = place_in(it[0]) < place_in(it[1]) || it[0].line === it[1].line && it[0].at <= it[1].at ? it : [it[1], it[0]], line = all[place_in(from)]
