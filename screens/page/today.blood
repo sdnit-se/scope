@@ -335,12 +335,12 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64) 
     if at.tray == "forms" { archive_filters(mut v, at); return }
     let team = team_tray(at)
     let tabs: Vec<part.Tab> = [part.Tab { words: t"Mine", to: "/today", on: !team, count: .Some(box.unread) }]
-    if v.kind("thread").is_some() || v.kind("letter").is_some() { tabs.push(part.Tab { words: t"Shared inbox", to: "/today?tray=team", on: team, count: .Some(count) }) }
+    if v.kind("thread").is_some() || v.kind("letter").is_some() { tabs.push(part.Tab { words: t"Shared inbox", to: "/today?tray=team", on: team && at.tray != "archive", count: .Some(count) }) }
+    if v.kind("thread").is_some() { tabs.push(part.Tab { words: t"Answered and done", to: "/today?tray=archive", on: at.tray == "archive" }) }
     let items: Vec<part.Item> = []
     if team {
         items.push(part.Item { words: t"Waiting", act: web.go("/today?tray=team"), marks: .One, on: at.tray == "team" })
         items.push(part.Item { words: t"Later", act: web.go("/today?tray=team-later"), marks: .One, on: at.tray == "team-later" })
-        items.push(part.Item { words: t"Answered and done", act: web.go("/today?tray=archive"), marks: .One, on: at.tray == "archive" })
     } else {
         for (tray, words) in [("", t"Inbox"), ("later", t"Later"), ("dismissed", t"Dismissed")] {
             items.push(part.Item { words: words.clone(), act: web.go(web.to("today", TodayAt { tray: tray.clone() })), marks: .One, on: at.tray == tray })
@@ -356,15 +356,15 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64) 
         items.push(part.Item { words: t"All submissions", act: web.go("/today?tray=forms"), sign: .Web, apart: true })
     }
     items.push(part.Item { words: t"Refresh", apart: true, act: web.say(TodaySaid.Refresh) })
-    part.bar(mut v) { v =>
-        part.tabs(mut v, t"Today", tabs)
-        part.menu(mut v, "categories", t"Filter", items, .Filter)
-    }
-    if at.tray is "archive" | "team-later" | "later" | "dismissed" {
-        let name = match at.tray { "archive" => t"Answered and done", "team-later" | "later" => t"Later", _ => t"Dismissed" }
+    part.tabs(mut v, t"Today", tabs, true)
+    if at.tray is "team-later" | "later" | "dismissed" {
+        let name = if at.tray == "dismissed" { t"Dismissed" } else { t"Later" }
         part.bar(mut v) { v => part.button(mut v, name, web.go(if team { "/today?tray=team" } else { "/today" }), sign: .Close) }
     }
-    part.field(mut v, t"Search", at.words, web.say(TodaySaid.Filter(web.TYPED)), sign: .Find)
+    part.bar(mut v) { v =>
+        part.field(mut v, t"Search", at.words, web.say(TodaySaid.Filter(web.TYPED)), sign: .Find)
+        part.menu(mut v, "categories", t"Filter", items, .Filter)
+    }
     if !at.only.is_empty() { part.bar(mut v) { v => part.button(mut v, part.today_kind(at.only).0, web.go(web.to("today", all)), sign: .Close) } }
 }
 
