@@ -23,7 +23,10 @@ pub struct ListAt {
 pub struct Tab {
     /// When it is a list of another kind than the page is of.
     pub kind: str = "",
-    pub key: str, pub words: web.Words, pub fits: Option<scope.Where> = .None, pub order: str = "", pub columns: Vec<str> = [], pub by: str = "", pub looks: str = "", pub saved: bool = false }
+    pub key: str, pub words: web.Words, pub fits: Option<scope.Where> = .None, pub order: str = "", pub columns: Vec<str> = [], pub by: str = "", pub looks: str = "", pub saved: bool = false,
+    /// It has what lies in the trash, or is turned off.
+    pub trashed: bool = false,
+}
 
 /// What a page adds: lists of its own, which come first, columns that are no fields, what these need to be asked for besides, and headings in their order.
 pub struct Lay {
@@ -193,7 +196,7 @@ fn List.all_tabs(s: List, lay: Lay, whole: bool) -> Vec<Tab> {
 }
 pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
     // The trash is one list, whatever sort of customer lies there.
-    if !at.trashed.is_empty() { return Tab { key: "trash", words: t"Trash", order: "-trashed_at", columns: [] } }
+    if !at.trashed.is_empty() { return Tab { key: "trash", words: t"Trash", order: "-trashed_at", columns: [], trashed: true } }
     let all = s.tabs(lay)
     let now = all[0].clone()
     for one in all { if one.key == at.view { now = one.clone() } }
@@ -269,11 +272,11 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "owner" | "picked" | "stage" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
     for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) && (kind.is_some() || !lay.extra.any({ x => x.key == one })) { fields.push(one.clone()) } } }
     let tests = all_tests(at, tab)
-    let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: !at.trashed.is_empty() })
+    let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: tab.trashed })
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
     let is_large = s.count > MOST
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
-    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(fields.clone()), fits: all_of(tests), limit: .Some(MOST), order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None }, trashed: !at.trashed.is_empty() })
+    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(fields.clone()), fits: all_of(tests), limit: .Some(MOST), trashed: tab.trashed, order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })
     // Only what was asked for can be sorted by, found or added up.
     let known: Vec<scope.Field> = if kind is .Some(k) { [f.clone() for f in k.fields if fields.contains(f.name)] } else { [] }
     let by = named_in(known, sorted)
