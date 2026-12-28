@@ -15,6 +15,8 @@ fn side_entries() -> str {
     let mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
     "[{\"id\":\"$FAV\",\"place\":0,\"sort\":\"record\",\"target\":{\"id\":\"$STEN\",\"name\":\"Stenvik Energi\",\"kind\":\"company\"},$mine},{\"id\":\"$FAV2\",\"place\":1,\"sort\":\"record\",\"target\":{\"id\":\"$VIEW\",\"name\":\"Won lately\",\"kind\":\"view\"},$mine},{\"id\":\"$A_FOLDER\",\"place\":2,\"name\":\"This spring\",\"sort\":\"folder\",$mine},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"member\":null},{\"id\":\"$ALL_DEALS\",\"place\":1,\"sort\":\"record\",\"target\":{\"id\":\"$ALL_DEALS\",\"name\":\"Alla affärer\",\"kind\":\"view\"},\"member\":null}]"
 }
+/// What the server has of somebody's own order from now on.
+fn has_places(mut p: web.Trial, places: str) { p.settles(); p.becomes("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$places}]") }
 fn with_side(address: str, wide: u64 = 1_440, entries: str = "", may: str = "\"see\",\"make\",\"change\",\"trash\"", places: str = "null") -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     let others = std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}," for one in ["company", "assignment", "application", "mailing", "dashboard"]], "")
@@ -149,17 +151,19 @@ test "the menu is put in order where it stands, by a grip and an eye on each lin
     assert in_order(p, ["Done", "Deals", "Mailings", "Today", "Companies", "Favorites", "Stenvik Energi", "Won lately", "This spring", "For everybody", "Tasks", "Settings"]) && !p.has_attr("href", "/deal")
     p.press("Show Mailings")
     assert last_sent(p).contains("\"places\":[\"deal\",\"mailings\",\"today\"")
-    p.settles()
+    has_places(mut p, "[\"deal\",\"mailings\"]")
     p.press("Hide Companies")
     assert last_sent(p).contains("\"-customers\"") && p.shows("Companies")
-    p.settles()
+    has_places(mut p, "[\"deal\",\"mailings\",\"-customers\"]")
     p.drops("Companies", "{\"zone\":\"all\",\"before\":\"deal\"}")
     assert last_sent(p).contains("\"places\":[\"-customers\",\"deal\"")
-    p.settles()
+    has_places(mut p, "[\"-customers\",\"deal\",\"mailings\"]")
     // What is everybody's is hidden for oneself, and comes back by itself.
     p.press("Hide Tasks")
     assert last_sent(p).contains("\"takes_away\":[\"$SHARED\"]") && p.shows("Tasks")
     p.settles()
+    let has = side_entries()
+    p.becomes("entry", "${has[..has.len() - 1]},{\"id\":\"$C\",\"place\":9,\"sort\":\"hides\",\"member\":{\"id\":\"$SIDE_ME\"},\"takes_away\":[\"$SHARED\"]}]")
     p.press("Show Tasks")
     assert last_sent(p).contains("\"trash\":true") && p.shows("Tasks")
     p.settles()
@@ -195,10 +199,11 @@ test "on the rail it is the last line under All, on a phone the last behind More
     phone.press("Hide Today")
     assert last_sent(phone).contains("\"-today\"")
     let bare = with_side("/people", 950, "[]")
-    assert !bare.shows("All")
+    // The list of people has an "All" too, after the settings.
+    assert !in_order(bare, ["Figures", "All", "Settings"])
     bare.menu("Deals")
     bare.press("Arrange the menu")
     assert bare.shows("Done")
     bare.press("Done")
-    assert !bare.shows("Done") && !bare.shows("All")
+    assert !bare.shows("Done") && !in_order(bare, ["Figures", "All", "Settings"])
 }
