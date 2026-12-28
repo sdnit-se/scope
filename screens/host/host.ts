@@ -533,7 +533,12 @@ const menu = (event: Event, x: number, y: number) => {
   if (in_field(event) || !near(event.target, 'menu')) return
   event.preventDefault()
   // What is pressed in it is meant, however near the last press it is.
-  const opens = () => { pointed = { x, y, at: performance.now() }; lastPress = undefined; hears_it(event, 'menu') }
+  const opens = () => {
+    pointed = { x, y, at: performance.now() }; lastPress = undefined
+    // A column that has grown to fill the list can be wider than its saved width.
+    const head = (event.target as Element).closest('[role=columnheader]')
+    hears_it(event, 'menu', head ? { text: String(Math.round(head.getBoundingClientRect().width)) } : {})
+  }
   if (!down) return opens()
   const up = new AbortController()
   for (const one of ['pointerup', 'pointercancel']) addEventListener(one, () => { up.abort(); setTimeout(opens) }, { signal: up.signal })
