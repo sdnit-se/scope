@@ -166,6 +166,11 @@ const tools = async () => {
     is('a heading, a list in a list, and bold', await looks(), '<h3>Head</h3><ul><li><p>one</p><ul><li><p>two</p></li></ul></li></ul><p>and <span>bold</span> too</p>')
     is('and Blood holds the same', await held(page), await now(page))
   })
+  await tells('one press takes one letter', async () => {
+    await empties(page); await keys.type('- abc'); await keys.press('Enter'); await keys.type('de'); await keys.press('ArrowUp'); await keys.press('Home'); await keys.press('ArrowRight'); await keys.press('Delete')
+    await stands_now(page, 'Delete in a line leaves the next one', ['a|c', 'de']); await keys.press('Backspace'); await stands_now(page, 'and Backspace on the first letter', ['|c', 'de'])
+    is('and the list', await looks(), '<ul><li><p>c</p></li><li><p>de</p></li></ul>')
+  })
   await tells('out of an empty line at the top', async () => {
     // Safari says nothing before it deletes where nothing is.
     for (const [sign, first] of [['# ', 'h3'], ['> ', 'blockquote'], ['- ', 'ul']]) {

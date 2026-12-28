@@ -71,7 +71,7 @@ const made = ([text, looks, to, thing]: Letters) => {
 export const writes = (root: HTMLElement, number: (node: Node) => number, tell: Tell, way: (to: string) => string | undefined) => {
   const wanted = new WeakMap<HTMLElement, Letters[]>(), marks = new WeakMap<HTMLElement, string>(), copies = new WeakMap<HTMLElement, string[]>()
   /** The line in which a word is being composed, which nobody touches until it is there. */
-  let composing: HTMLElement | undefined, asked: Asked | undefined, told = ''
+  let composing: HTMLElement | undefined, asked: Asked | undefined, told = '', before = false
 
   const draws = (line: HTMLElement) => {
     if (line === composing) return
@@ -169,6 +169,8 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   root.addEventListener('beforeinput', (event) => {
     const here = text_of(event.target as Node)
     if (!here) return
+    // What a browser has asked first it does at once or not at all.
+    before = true; setTimeout(() => { before = false })
     const how = event.inputType, it = ends(), range = event.getTargetRanges()[0]
     const from = (range && place(range.startContainer, range.startOffset)) ?? it?.[0], to = (range && place(range.endContainer, range.endOffset)) ?? it?.[1]
     if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); tell({ what: 'writes', node: number(here), text: how === 'historyUndo' ? '"Undo"' : '"Redo"' }); return }
@@ -189,7 +191,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     if (!here) return
     const all = watching.takeRecords()
     // Nor does it ask when nothing is left to be taken away, and so nobody would come out of an empty heading or list at the top of a text.
-    const nothing = how.startsWith('delete') && !asked && !(event as InputEvent).isComposing && told && all.every((one) => line_of(one.target))
+    const nothing = how.startsWith('delete') && !before && !(event as InputEvent).isComposing && told && all.every((one) => line_of(one.target))
     if (all.length) heard(all, how)
     if (nothing) asks(here, unasked(how))
   })
