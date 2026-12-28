@@ -2752,8 +2752,9 @@ const letter = async () => {
     await page.getByRole('button', { name: 'Heading: On site' }).click()
     await page.getByRole('textbox', { name: 'Heading', exact: true }).click(); await page.keyboard.press('End'); await page.keyboard.type(' '); await page.keyboard.press('Control+b'); await page.keyboard.type('soon')
     is('what is typed stands in the letter', await until(async () => ((await paper().locator('h1 b').textContent()) ?? '') === 'soon'))
+    await page.keyboard.press('Backspace'); await page.keyboard.press('Delete'); is('a key that takes a letter away takes that alone', await until(async () => ((await paper().locator('h1 b').textContent()) ?? '') === 'soo') && await order() === first); await page.keyboard.type('n')
     await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
-    await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); is('and is taken back', await until(async () => ((await paper().locator('h1').textContent()) ?? '') === 'On site'))
+    for (let n = 0; n < 6 && await page.getByRole('button', { name: 'Undo', exact: true }).first().getAttribute('aria-disabled') !== 'true'; n++) { await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); await page.waitForTimeout(150) } is('and is taken back', await until(async () => ((await paper().locator('h1').textContent()) ?? '') === 'On site'))
     const adds = async (name: string) => { await page.getByRole('button', { name: 'Add a block' }).click(); await page.getByRole('dialog', { name: 'Add a block' }).getByRole('button', { name, exact: true }).click() }
     // What is put in by mistake goes by the key that takes back, from the field that the keyboard is in, and its words do not come again.
     const tile = async (name: string) => { await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'Heading: On site' }).focus(); await page.keyboard.press('Enter'); await adds(name); await until(async () => (await order()) !== first) }
@@ -2840,6 +2841,12 @@ const letter = async () => {
   // Without the small program that draws, the server does.
   await page.route('**/*letter.wasm*', (route) => route.abort()); await page.reload(); await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.getByRole('textbox', { name: 'Heading', exact: true }).click(); await page.keyboard.press('End'); await page.keyboard.type(' slower')
   is('and a letter is written also when what draws it does not come', await until(async () => ((await paper().locator('h1').textContent()) ?? '') === 'On site slower'))
+  // One that comes while somebody writes beside the letter takes no field from under their hands. The next press leads into the letter.
+  await page.unroute('**/*letter.wasm*'); let comes = () => {}; const waits = new Promise<void>((go) => { comes = go }); await page.route('**/*letter.wasm*', async (route) => { await waits; await route.continue() }); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor(); await page.reload()
+  await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.waitForFunction(() => document.activeElement?.matches('aside [role=textbox]')); await page.keyboard.press('End'); await page.keyboard.type(' one'); comes(); await page.waitForTimeout(2_000); await page.keyboard.type(' two')
+  const went = await until(async () => ((await paper().locator('h1').textContent()) ?? '') === 'On site slower one two'), at_ = await page.evaluate(() => `${document.activeElement?.getAttribute('role')} in ${document.activeElement?.closest('aside') ? 'the side' : 'the letter'}`)
+  is(`what draws the letter comes and takes no field away (${at_}, ${await paper().locator('h1').textContent()})`, went && at_ === 'textbox in the side')
+  await page.getByRole('button', { name: 'Close', exact: true }).first().click(); await page.getByRole('button', { name: 'Heading: On site' }).click(); is('and then the words are written in it', await until(() => page.evaluate(() => !!document.activeElement?.matches('[data-writes] [role=textbox]'))))
   await close(mine)
 }
 
