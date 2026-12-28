@@ -980,3 +980,24 @@ test "a new address is found by either spelling and cannot be written twice" {
         }
     }
 }
+
+test "a block on a parent after a mailing was approved counts before the batch leaves" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (top, below) = (new_id(), new_id())
+            let (list, people) = listed_people(by, ["a@oak.test", "b@oak.test"])?
+            wrote(by, [
+                Change.make("company", top, [to("name", "East")]),
+                Change.make("company", below, [to("name", "Bay"), to("parent", top)]),
+                Change.to("person", people[0], [to("company", below)]),
+            ])?
+            let mailing = pressed(by, mail_to(by, list, "business")?)
+            wrote(by, [Change.to("company", top, [to("blocked_at", Db.now()), to("blocked_why", "No mailings")])])?
+            let _ = all_done()?
+            assert went_to()? == "b" && copies(mailing)? == "a:company b:sent"
+            assert fields_of(by, "mailing", uuid(mailing)?, "state people gone")? == "sent 2 1"
+        }
+    }
+}

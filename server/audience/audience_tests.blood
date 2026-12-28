@@ -697,3 +697,35 @@ test "a link to one old spelling stops measurement and mail agreed to under the 
         }
     }
 }
+
+test "a company keeps its people and those below out of mailings, including new ones, until a fresh reason" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Seller", ["seller"])?
+            let (top, middle, leaf, later) = (new_id(), new_id(), new_id(), new_id())
+            let (list, people) = listed_people(seller, ["a@oak.test", "b@oak.test", "c@oak.test"])?
+            wrote(seller, [
+                Change.make("company", top, [to("name", "North")]),
+                Change.make("company", middle, [to("name", "East"), to("parent", top)]),
+                Change.make("company", leaf, [to("name", "Bay"), to("parent", middle)]),
+                Change.to("person", people[0], [to("company", middle)]),
+                Change.to("person", people[1], [to("company", leaf)]),
+                Change.to("person", people[2], [to("company", top)]),
+            ])?
+            let _ = tried(seller, "change", blocking(people[1], "Asked in person"))?
+            wrote(seller, [Change.to("company", middle, [to("blocked_at", Db.now()), to("blocked_why", "Asked by phone")])])?
+            wrote(seller, [contact_at(later, "d", "d@oak.test", leaf), on_the_list(list, later)])?
+            assert left_out(seller, list, "business")? == "a:company b:blocked c:gets it d:company"
+            let seen = tried(seller, "audience", scope.audience.AskAudience { list })?
+            assert at(seen, "people.3.blocked_at_company") == "East" && at(seen, "people.3.newsletter") == "company"
+            let found = tried(seller, "find", asking("company", r#"{"fields":["blocked_by"],"where":{"field":"name","is":"East"}}"#))?
+            assert at(found, "rows.0.blocked_by.id") == "${seller.member ?? top}"
+            let clear = to("blocked_at", std.json.Value.Null)
+            assert refusal(seller, "change", these_changes([Change.to("company", middle, [clear.clone()])]))
+                == "invalid: Say why they get mailings again."
+            wrote(seller, [Change.to("company", middle, [clear, to("blocked_why", "They asked again")])])?
+            assert left_out(seller, list, "business")? == "a:gets it b:blocked c:gets it d:gets it"
+            assert fields_of(seller, "person", people[1], "blocked_why")? == "Asked in person"
+        }
+    }
+}

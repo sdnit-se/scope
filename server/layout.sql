@@ -234,11 +234,15 @@ CREATE TABLE "company_all" (
   "interests" TEXT CHECK (json_valid("interests")),   -- Areas of interest
   "talks" TEXT CHECK (json_valid("talks")),   -- Ongoing discussions
   "origin_owner" TEXT,   -- HubSpot owner
+  "blocked_at" TEXT,   -- Mailings blocked
+  "blocked_why" TEXT,   -- Mailings: reason
+  "blocked_by" INTEGER REFERENCES "member_all",   -- Mailings blocked by
   "logo" INTEGER REFERENCES "file_all",   -- Logo
   "logo_of" TEXT,   -- Web address that the logo was asked from
   "merged_into" INTEGER REFERENCES "company_all"   -- Merged into
 ) STRICT;
 CREATE VIEW "company" AS SELECT * FROM "company_all" WHERE NOT trashed;
+CREATE INDEX "company.blocked_by" ON "company_all" ("blocked_by") WHERE "blocked_by" IS NOT NULL;
 CREATE UNIQUE INDEX "company.domain: Domain name is the same as on another record." ON "company_all" (lower("domain"));
 CREATE INDEX "company.logo" ON "company_all" ("logo") WHERE "logo" IS NOT NULL;
 CREATE INDEX "company.merged_into" ON "company_all" ("merged_into") WHERE "merged_into" IS NOT NULL;
