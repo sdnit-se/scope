@@ -25,6 +25,12 @@ export const places = (node: HTMLElement, list: HTMLElement, name: string) => {
       return lane && position(lane, cards(lane, name)[at])
     }
     let to = at + way
+    // Days on a sheet: above and below is another week.
+    const across = Number(list.dataset.across)
+    if (across && !along) {
+      const days = [...list.querySelectorAll<HTMLElement>('[data-zone]')], day = days[days.indexOf(home) + way * across]
+      return day && position(day)
+    }
     if (grid && !along) {
       const from = card.getBoundingClientRect()
       let nearest = Infinity
