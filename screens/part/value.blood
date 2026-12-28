@@ -136,13 +136,14 @@ fn asks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
         .Turns => popup(mut v, label, "menu", web.shuts()) { v => let items: Vec<Item> = [for_flag(c, now, "true", t"Yes"), for_flag(c, now, "false", t"No")]; items.append_move(c.begins()); items_of(mut v, items, web.nothing()) },
         .Types | .Never => popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, [.Key(c.what.clone())]) { v =>
             // What is secret is kept nowhere.
-            let text = begun(mut v, if f.holds is .Secret { "" } else { "${c.what}${if now == "null" { "" } else { " again" }}" }, written(v.tongue, f, now), v.open_text)
+            let text = begun(mut v, if f.holds is .Secret { "" } else { "${c.what}${if now == "null" { "" } else { " again" }} ${v.path}" }, written(v.tongue, f, now), v.open_text)
             let (sorry_, saves) = match read(f, text.text, now) { .Is(put) => ("", if c.waits { web.nothing() } else { text.goes(c.puts(put, put)) }), .Not(why) => (v.tongue.says(why), web.nothing()) }
             v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
             if !text.text.is_empty() { sorry(mut v, if !sorry_.is_empty() { sorry_.clone() } else if !c.sorry.is_empty() { c.sorry.clone() } else { text.sorry.clone() }) }
+            if text.was_there && now != "null" { let there = said(v.tongue, f, now); v.el("p", web.PLAIN, []) { v => v.say(t"Now it says $there") } }
             v.el("div", BAR, []) { v =>
                 button(mut v, t"Save", saves.clone(), kind: .Main, off: c.waits || !sorry_.is_empty())
-                button(mut v, t"Cancel", web.shuts().and(text.clears()).and(c.anew.clone()), kind: .Bare)
+                button(mut v, t"Cancel", text.clears().and(c.anew.clone()).and(web.shuts()), kind: .Bare)
                 begins_again(mut v, text.was_there || c.was_there, text.clears().and(c.anew.clone()))
             }
         } },
@@ -465,12 +466,15 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
     let first = if c.wrong is .Some(w) { written(v.tongue, f, w.shown) } else { written(v.tongue, f, c.now) }
     let opens = if v.open_text.is_empty() { first.clone() } else if first.is_empty() { v.open_text.clone() } else { "$first\n${v.open_text}" }
     // A value that is there already is saved by closing it. What cannot be read, and what is asked about something new, is kept until it is taken.
-    let text = begun(mut v, if c.is_new { c.what.clone() } else { "value ${c.what}" }, first, if v.open_text.is_empty() { "" } else { opens })
+    let text = begun(mut v, if c.is_new { "${c.what} ${v.path}" } else { "value ${c.what}" }, first, if v.open_text.is_empty() { "" } else { opens })
     let lets = c.done.clone().and(text.clears())
+    // Whoever finds what they had written once and only looks at it writes nothing over what stands there now.
+    let looks = text.was_there && text.text == v.own("first", text.text.clone()).now
     let saves = match read(f, text.text, c.now) { .Is(put) => if put != c.now { text.goes(c.puts(put, put)) } else { lets.clone() }, .Not(_) => c.done.clone() }
     // Whoever only looks at what was refused writes nothing over a colleague's by closing it.
-    popup(mut v, label, "dialog", if c.is_new { web.shuts() } else if c.wrong.is_some() && text.text == first { c.done.clone() } else { saves.clone() }) { v => v.el("div", PAGE_OF, []) { v =>
+    popup(mut v, label, "dialog", if c.is_new { web.shuts() } else if looks || c.wrong.is_some() && text.text == first { c.done.clone() } else { saves.clone() }) { v => v.el("div", PAGE_OF, []) { v =>
         v.leaf("textarea", WRITER, [.Label(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Mod+Enter", saves.clone()), .Last, .Attr("rows", if f.holds is .Prose { "6" } else { "3" })])
+        if text.was_there && !c.is_new && c.wrong.is_none() { let there = said(v.tongue, f, c.now); v.el("p", PROSE, []) { v => v.say(t"Now it says $there") } }
         if c.wrong is .Some(w) {
             sorry(mut v, w.sentence)
             let theirs = said(v.tongue, f, c.now)
@@ -478,8 +482,8 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
         }
         v.el("div", BAR, []) { v =>
             if c.wrong.is_some() { button(mut v, t"Let it be", let_be.clone().and(lets.clone())) } else { v.el("span", QUIET, []) { v => if !(f.holds is .Prose) { v.say(t"One on each line") } } }
-            if c.wrong.is_none() { button(mut v, t"Cancel", web.shuts().and(text.clears()), kind: .Bare) }
-            begins_again(mut v, text.was_there && c.wrong.is_none(), text.clears())
+            if c.wrong.is_none() { button(mut v, t"Cancel", text.clears().and(c.anew.clone()).and(web.shuts()), kind: .Bare) }
+            begins_again(mut v, (text.was_there || c.was_there) && c.wrong.is_none(), text.clears().and(c.anew.clone()))
             button(mut v, t"Save", saves, kind: .Main)
         }
     } }
