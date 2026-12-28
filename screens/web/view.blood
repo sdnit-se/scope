@@ -527,10 +527,13 @@ fn View.window(v: View, s: Scrolled, count: u64) -> (u64, u64) {
 }
 
 @inline
-pub fn View.many(mut v: View, count: u64, also: Option<u64>, row: (mut View, u64) -> ()) {
+pub fn View.many(mut v: View, count: u64, also: Option<u64>, headings: Vec<u64>, row: (mut View, u64) -> ()) {
     let (from, to) = v.window(v.scrolled(), count)
     let rows: Vec<u64> = []
-    if also is .Some(i) && i < from { rows.push(i) }
+    let above = headings.find_index({ i => i >= from }) ?? headings.len()
+    if also is .Some(i) && i < from && (above == 0 || i < headings[above - 1]) { rows.push(i) }
+    if above > 0 { rows.push(headings[above - 1]) }
+    if also is .Some(i) && i < from && above > 0 && i > headings[above - 1] { rows.push(i) }
     for i in from..to { rows.push(i) }
     if also is .Some(i) && i >= to && i < count { rows.push(i) }
     v.el("div", MANY, [.Attr("data-rows", "$count"), .Attr("style", "height:${v.row_top(count)}px"), .Attr("data-window", "${v.row_top(from)} ${v.row_top(to)}"), .Role("presentation")]) { v => for i in rows { row(mut v, i) } }

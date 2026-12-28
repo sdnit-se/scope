@@ -25,7 +25,7 @@ pub struct Valued {
 
 const VALUE: web.Look = web.look("value", [
     .Wide(.Fit), .AtMostBeyond(.S2), .LowAtLeast(.Who), .Middle, .OneLine, .Pad(.S1, .S2), .Beyond(.S2), .Round(.Small), .Is("may", [.Hand, .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])]), .Is("open", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
-    .Is("setting", [.AtMost(.Whole)]), .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("late", [.Ink(.Late), .Weight(.Strong)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Large), .Weight(.Strong), .Lines]), .Is("less", [.Type(.Read)]), .Is("lines", [.Lines]), .Is("unowned", [.WhenNear]),
+    .Is("setting", [.AtMost(.Whole)]), .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("late", [.Ink(.Late)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Large), .Weight(.Strong), .Lines]), .Is("less", [.Type(.Read)]), .Is("lines", [.Lines]), .Is("unowned", [.WhenNear]),
 ])
 
 /// How a sort of field is changed.
@@ -155,7 +155,7 @@ fn asks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
             let text = begun(mut v, if f.holds is .Secret { "" } else { "${c.what}${if now == "null" { "" } else { " again" }} $path" }, written(v.tongue, f, now), v.open_text)
             let given = read(v.tongue, f, text.text, now)
             let (sorry_, saves) = match given { .Is(put) => ("", if c.waits { web.nothing() } else { c.sends(text, c.puts(put, put)) }), .Not(why) => (v.tongue.says(why), web.nothing()) }
-            v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
+            v.el("div", FIELD, []) { v => v.leaf("input", INNER, [.Label(label.clone()), .Hint(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")]) }
             if c.many is .Some(many) && many.currency is .Some(own) && (text.text.is_empty() || given is .Is(raw) && currency_of(raw).is_empty()) {
                 v.el("p", web.PLAIN, []) { v => v.say(own) }
             }
@@ -696,7 +696,8 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     if f.links is .Some(kind) {
         let (name, with) = if v.kind(kind) is .Some(k) { (k.label.clone(), k.fields.any({ one => one.name == "company" })) } else { ("name", false) }
         let fields: Vec<str> = if with { [name.clone(), "company"] } else { [name.clone()] }
-        let ask = if kind == "member" { scope.Find { kind: kind.clone(), fields: .Some(fields), order: .Some([name.clone()]), limit: .Some(200), fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }) } } else { scope.Find { kind: kind.clone(), fields: .Some(fields), order: .Some([if words.is_empty() { "-changed_at" } else { name.clone() }]), limit: .Some(9), fits: if words.is_empty() { .None } else { .Some(scope.Where { words: .Some(words.clone()) }) } } }
+        // Whoever is there already is found by their name, also when a number and an address stand behind it.
+        let ask = if kind == "member" { scope.Find { kind: kind.clone(), fields: .Some(fields), order: .Some([name.clone()]), limit: .Some(200), fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }) } } else { scope.Find { kind: kind.clone(), fields: .Some(fields), order: .Some([if words.is_empty() { "-changed_at" } else { name.clone() }]), limit: .Some(9), fits: if words.is_empty() { .None } else { .Some(scope.Where { words: .Some(web.called_in(kind, words)) }) } } }
         let (waits__, answer) = v.looks<scope.Find, Rows_>("find", ask)
         waits_ = waits__
         if answer is .Some(all) { for one in all.rows {
@@ -722,9 +723,13 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     }
     if words.is_empty() && !waits_ && !f.needed && c.now != "null" { items.push(Item { words: if f.links == .Some("member") { t"Nobody" } else { t"None" }, act: c.puts("null", "null"), sign: .Close, level: true }) }
     // Whoever is there already is looked for first, or Enter would make another of the same name.
-    if !words.is_empty() && !waits_ && c.makes is .Some(act) { items.push(Item { words: t"New: $words", act: act.with(words).and(c.done.clone()), sign: .New, level: true }) }
+    let is_person = f.links == .Some("person")
+    if !words.is_empty() && !waits_ && c.makes is .Some(act) {
+        let (called, (_, phone, email)) = (web.called_in(web.or_empty(f.links), words), if is_person { web.somebody(words) } else { ("", "", "") })
+        items.push(Item { words: t"New: $called", more: if phone.is_empty() || email.is_empty() { "$phone$email" } else { "$phone · $email" }, act: act.with(words).and(c.done.clone()), sign: .New, level: true })
+    }
     items.append_move(c.begins())
-    finds(mut v, label, typed, items, waits_, web.shuts(), c.sorry, c.many)
+    finds(mut v, label, typed, items, waits_, web.shuts(), c.sorry, c.many, if c.makes.is_none() || c.now != "null" { .None } else if is_person { .Some(t"Name, phone, email") } else { .Some(t"Search") })
 }
 
 // ── In each of its states ──

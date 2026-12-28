@@ -570,7 +570,12 @@ test "somebody who sends a file sends all of it, and nothing else than the door 
                 method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 5\nx-scope-takes: $on/0\n",
                 content: "aGk=",
             }
-            assert come(sven, "file.part", odd).head.contains("x-scope-takes: $id/0")
+            let may = come(sven, "file.part", odd)
+            assert may.head.contains("x-scope-takes: $id/0")
+            assert refusal(sven, "file.done", done_with(id, on, PART_OF_FILE * 2 + last.len())).starts_with("busy")
+            assert part_sent(sven, id, 0, last).status != 200
+            let stored = Visit { head: "x-scope-has: $PART_OF_FILE\n${may.head}", content: "eHh4", ..odd }
+            assert come(sven, "file.part", stored).status == 200
             let _ = tried(sven, "file.done", done_with(id, on, PART_OF_FILE * 2 + last.len()))?
             let got = fetched(tove, id)
             assert got.kind == "text/plain; charset=utf-8" && got.bytes.len() == PART_OF_FILE * 2 + last.len()

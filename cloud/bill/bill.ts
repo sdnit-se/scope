@@ -24,7 +24,7 @@ export const programs = (a_month: number) => Math.max(0, a_month - 1_000) * 0.00
 export const FILES = { a: { free: 1_000_000, more: 4.5 }, b: { free: 10_000_000, more: 0.36 } }
 
 export interface Counted { calls: number; read: number; written: number; asked: number; questions: Record<string, { times: number; read: number; written: number }> }
-export interface Bill { bill: Record<string, Counted>; files: { a: number; b: number }; logged: number; requests: number; begun: number; memory?: number; programs?: number; /** Putting a copy back, which is done once a week and is of no day. */ back?: Counted }
+export interface Bill { bill: Record<string, Counted>; files: { a: number; b: number }; logged: number; requests: number; begun: number; memory?: number; programs?: number; readers?: { calls: number; active: number; peak: number; bytes: number; growth: number }; /** Putting a copy back, which is done once a week and is of no day. */ back?: Counted }
 
 /** Cloudflare counts begun millions as whole ones. */
 const dearer = (used: number, { paid, more }: { paid: number; more: number }) => Math.ceil(Math.max(0, used - paid) / 1e6) * more

@@ -54,7 +54,7 @@ fn has_headings(at: ListAt, kinds: Vec<scope.Kind>, grouped: bool) -> bool { (at
 fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>, grouped: bool, by: web.Tongue) -> Lay {
     let owner = part.Column { key: "owner", words: t"Owner", px: 54, spot: .Foot }
     if !grouped && !(at.view is "active" | "prospects" | "former") {
-        return Lay { page: "customers", kind: "company", mine: "all", new: .Some(t"New company"),
+        return Lay { page: "customers", kind: "company", mine: "all", first: ["blocked_at", "sort", "customer"], new: .Some(t"New company"),
             usual: ["name", "city", "domain", "last_said", "owner"], extra: [owner], tabs: [Tab { key: "all", words: t"All" }] }
     }
     let all: Vec<Stood> = if s.standing.now is .Some(it) { it.customers.clone() } else { [] }
@@ -83,7 +83,7 @@ fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>, grouped: bool, by
     first.push("owner")
     let others: Vec<str> = ["name", "city", "domain", "last_said", "owner"]
     Lay {
-        page: "customers", kind: "company", mine: "all", usual: others, extra, with, fills, heads, stands, new: .Some(t"New company"), stamp: "${s.standing.stamp()} ${std.time.format_date(by.today())}",
+        page: "customers", kind: "company", mine: "all", first: ["blocked_at", "sort", "customer"], usual: others, extra, with, fills, heads, stands, new: .Some(t"New company"), stamp: "${s.standing.stamp()} ${std.time.format_date(by.today())}",
         tabs: [
             Tab { key: "active", words: t"Active", fits: customer_is("current"), order: if headed { "-last_said" } else { "" }, columns: first }, Tab { key: "prospects", words: t"Prospects", fits: customer_is("desired"), order: "-last_said" }, Tab { key: "former", words: t"Former", fits: customer_is("former") },
             Tab { key: "all", words: t"All", columns: ["name", "customer", "city", "last_said", "owner"] },
@@ -175,7 +175,11 @@ fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
             v.el("span", OLD, [.IsIf("theirs", it.stands == "our_turn")]) { v => v.text(part.plain(heard.line)) }
             if it.overdue(v.tongue) is .Some(task) && web.moment(web.or_empty(task.due)) is .Some(due) {
                 let (title, (day, _)) = (web.or_empty(task.title), v.tongue.clock(due))
-                v.el("span", LATE_DAY, [.Attr("title", v.tongue.says(t"Late: $title"))]) { v => if v.narrow { v.text(v.tongue.day_alone(day)) } else { v.say(t"$day") } }
+                let hint = v.tongue.says(t"Late: $title")
+                if v.narrow {
+                    let said = "$hint · ${v.tongue.says(t"$day")}"
+                    v.el("span", LATE_DAY, [.Role("img"), .Called(said.clone()), .Attr("title", said), .Attr("data-hold-hint", "")]) { v => part.sign(mut v, .Time, same: true) }
+                } else { v.el("span", LATE_DAY, [.Attr("title", hint)]) { v => v.say(t"$day") } }
             }
         } } },
         "placed" => { if one is .Some(it) { v.el("div", WHOS, []) { v =>

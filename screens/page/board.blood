@@ -23,7 +23,7 @@ fn lanes_by(at: ListAt, tab: Tab, k: scope.Kind) -> Option<scope.Field> {
 fn by_places(at: ListAt, tab: Tab, k: scope.Kind) -> bool { at.sort.is_empty() && (tab.looks != "board" || tab.order is "" | "place") && k.fields.any({ f => f.name == "place" && f.sets }) }
 
 /// A value by itself: a link by its id alone, as the tests have it.
-fn bare(key: str) -> str { if (try std.json.decode<web.Link>(key)).ok() is .Some(to) { std.json.encode(to.id) } else { key.clone() } }
+fn bare(key: str) -> str { if web.link_in(key) is .Some(to) { std.json.encode(to.id) } else { key.clone() } }
 /// Whether these tests let something with this value through.
 fn lets(tests: Vec<scope.Where>, field: str, key: str, me: Option<scope.Id>) -> bool {
     let mine = me is .Some(id) && bare(key) == "\"$id\""
@@ -291,10 +291,10 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
             let r = it.to_owned()
             let name = called(r, .Some(k))
             let title = if name.is_empty() { v.tongue.says(t"Without a name") } else { name.clone() }
-            let company = if shape != .Lanes && k.name == "task" { task_subject(r) } else { "" }
+            let company = if shape == .Lanes { "" } else if k.name == "task" { task_subject(r) } else if k.name == "deal" { web.name_of(r.link("company")) } else { "" }
             let first = if shape is .Month | .Week && !company.is_empty() { company.clone() } else { title.clone() }
             let second = if first == title { company.clone() } else { title.clone() }
-            let when = if (shape == .Month || shape != .Lanes && k.name == "task") && by.holds is .Time && web.moment((try std.json.decode<str>(r.field(by.name))).ok() ?? "") is .Some(moment) { v.tongue.day_and_time(moment).1 } else { "" }
+            let when = if (shape == .Month || shape != .Lanes && k.name == "task") && by.holds is .Time && web.moment(r.text(by.name)) is .Some(moment) { v.tongue.day_and_time(moment).1 } else { "" }
             let late = shape != .Lanes && part.due_in(k.name) is .Some(due) && due.day == by.name && due.late(v.tongue, r)
             if shape == .Month && !when.is_empty() { v.el("span", CARD_HOUR, [.IsIf("late", late)]) { v => v.text(when) } }
             let full = std.text.join([one.clone() for one in [when.clone(), title.clone(), company.clone()] if !one.is_empty()], " · ")
@@ -304,7 +304,7 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
                 if late { v.el("span", part.ONLY_SAID, []) { v => v.say(t"late") } }
             }
             if shape != .Month {
-                if shape != .Lanes && k.name == "task" {
+                if shape != .Lanes && (k.name == "task" || k.name == "deal" && !company.is_empty()) {
                     if !second.is_empty() && second != first { v.el("div", CARD_BELOW, [.Attr("title", second.clone())]) { v => v.text(second) } }
                 } else if has.below is .Some(f) && r.field(f.name) != "null" { v.el("div", CARD_BELOW, []) { v => v.text(part.said(v.tongue, f, r.field(f.name))) } }
                 v.el("div", CARD_FOOT, []) { v =>
