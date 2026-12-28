@@ -481,7 +481,11 @@ test "the way to Google from a letter is for what is missing and no more" {
 }
 
 test "a revoked grant gives a way back to this letter without writing a note" {
+    // Reading was never connected here, and it is sending that Google has ended.
     let p = starts_mail()
+    p.answers.insert("mail.begin", (p.answers.lookup("mail.begin") ?? "").replace("\"senders\"", "\"no_reading\":\"Not connected.\",\"senders\""))
+    p.hears("connection")
+    p.settles()
     p.app.d.mount = "/next"
     p.answers.insert("gmail.connect", "{\"url\":\"https://gmail.example.test/\"}")
     p.types("Subject", "Visit")
@@ -492,7 +496,7 @@ test "a revoked grant gives a way back to this letter without writing a note" {
     p.happens(web.Happened { what: "came", text: "$id", status: 403 }, "{\"code\":\"forbidden\",\"field\":\"gmail\",\"sentence\":\"Google has ended the connection.\"}")
     p.settles()
     assert p.shows("Connect again") && p.holds("Write mail") == "Tuesday at ten?"
-    assert p.sent.any({ q => q.contains("gmail.connect") && q.contains("/next/customers/$B") })
+    assert p.sent.any({ q => q.contains("gmail.connect") && q.contains("/next/customers/$B") && q.contains("\"purpose\":\"read send\"") })
     assert !p.sent.any({ q => q.contains("mail.write") })
 }
 
