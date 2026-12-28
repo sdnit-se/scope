@@ -12,6 +12,9 @@ fn doors_at(address: str, keys: str = "[]") -> web.Trial {
     web.trial(site, address, [("pass", keys.clone()), ("mailbox", "[]"), ("setting", "[{\"id\":\"$A_KEY\",\"name\":\"resend.domain\",\"value\":\"in.aspvik.example\"}]"), ("pause", pauses)], kinds: "[${std.text.join(kinds, ",")}]", says: [("roles", roles), ("jobs", "{\"jobs\":[{\"id\":\"$A_KEY\",\"does\":\"kleer.night\",\"state\":\"unsure\",\"why\":null,\"tries\":2,\"due\":null,\"at\":\"2026-12-27T03:00:00.000000Z\"}],\"rests\":[\"job\"]}"), ("production.look", "{\"backup\":null,\"backup_bytes\":null,\"bytes\":2800000,\"records\":3530}")])
 }
 
+/// What 43 times x, which is what the browser throws in a trial, comes to with `scope_` before it.
+fn hash_of(text: str) -> str { std.enc.hex_str(std.crypto.sha256(text)) }
+
 test "a key is thrown in the browser, only what it comes to is sent, and it is shown once it is there" {
     let p = doors_at("/keys/new")
     p.types("What it is for", "Website")
@@ -19,11 +22,11 @@ test "a key is thrown in the browser, only what it comes to is sent, and it is s
     p.press("Make it")
     let sent = std.text.join(p.sent, "")
     let secret = "x".repeat(43)
-    assert sent.contains("\"do\":\"key.make\"") && sent.contains("\"hash\":\"${part.hash_of("scope_$secret")}\"") && sent.contains("\"role\":\"recruiter\"") && !sent.contains(secret)
+    assert sent.contains("\"do\":\"key.make\"") && sent.contains("\"hash\":\"${hash_of("scope_$secret")}\"") && sent.contains("\"role\":\"recruiter\"") && !sent.contains(secret)
     // Until the server has it nothing is shown, or somebody would copy one that opens nothing.
     p.settles()
     assert !p.shows("scope_$secret")
-    p.becomes("pass", "[{\"id\":\"${part.key_id(secret)}\",\"name\":\"Website\",\"role\":\"recruiter\",\"ends_at\":null,\"used_at\":null}]")
+    p.becomes("pass", "[{\"id\":\"${part.key_id(hash_of("scope_$secret"))}\",\"name\":\"Website\",\"role\":\"recruiter\",\"ends_at\":null,\"used_at\":null}]")
     assert p.shows("scope_$secret")
     // The browser can refuse, and a key is shown just once. So it is marked, and it says how to take it.
     p.copies = 409
@@ -35,9 +38,11 @@ test "a key is thrown in the browser, only what it comes to is sent, and it is s
 }
 
 test "what a key comes to is what the server works out too" {
-    // From `printf scope_abc | sha256sum`.
-    assert part.hash_of("scope_abc") == "8fc3bd4e7743adc7460601e08d288a9b86816966155e7308062794d7b18309cd"
-    assert (try scope.Id.parse(part.key_id("abc"))).is_ok()
+    // From `printf scope_abc | sha256sum`, and the id that such a key has had from the beginning.
+    let hash = "8fc3bd4e7743adc7460601e08d288a9b86816966155e7308062794d7b18309cd"
+    assert hash_of(part.key_of("abc")) == hash && part.key_id(hash) == "8fc3bd4e-7743-4dc7-a606-01e08d288a9b"
+    // Until the browser has said it there is none, and so nothing to show.
+    assert part.key_id("").is_empty()
 }
 
 test "a mailbox gets an address that nobody guesses, at the company's own domain" {

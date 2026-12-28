@@ -5,17 +5,13 @@ namespace part
 pub enum Entry {
     Out, End { ways: Vec<str> }, Address { email: str }, Domain { name: str, email: str },
     NewPhone, ProvePhone { kept: str, code: str }, DropPhone { code: str },
-    /// `chance` becomes the code that is read to them, and only what it comes to is sent.
-    Recover { member: str, code: str, chance: str },
+    /// `code` is from the app of whoever does it, and `hash` what the code comes to that is read to the other. That one is not sent.
+    Recover { member: str, code: str, hash: str },
     /// Yes to an agent that asks to be let in.
     LetIn { ask: scope.agents.AgentLet },
 }
-/// Sixteen letters and digits in fours, without those that are taken for each other.
-pub fn recovery_of(chance: str) -> str {
-    let out: str = ""
-    for c in chance.upper().chars() { if out.len() < 19 && !(c is 48 | 49 | 73 | 76 | 79) { if out.len() % 5 == 4 { out.push("-") }; out.push(std.text.from_scalar(c)) } }
-    out
-}
+/// A code as it is read aloud, in fours.
+pub fn in_fours(code: str) -> str { std.text.join([code[i * 4..std.num.min(code.len(), i * 4 + 4)].clone() for i in 0..(code.len() + 3) / 4], "-") }
 pub fn does_entry(said: Entry, mut d: web.Data) {
     match said {
         .Out => d.knock("out", "/auth/out", "{}"),
@@ -25,7 +21,7 @@ pub fn does_entry(said: Entry, mut d: web.Data) {
         .NewPhone => d.wants("phone", "second.begin", scope.Nothing {}),
         .ProvePhone { kept, code } => d.wants("proved", "second.prove", scope.signin.ProveSecond { kept: kept.clone(), code: code.clone() }),
         .DropPhone(code) => d.wants("dropped", "second.drop", scope.signin.DropSecond { code: code.clone() }),
-        .Recover { member, code, chance } => { if (try scope.Id.parse(member)).ok() is .Some(id) { d.wants("recovers $member", "second.recover", scope.signin.RecoverSecond { member: id, hash: hash_of(recovery_of(chance).replace("-", "")), code: code.clone() }) } },
+        .Recover { member, code, hash } => { if (try scope.Id.parse(member)).ok() is .Some(id) { d.wants("recovers $member", "second.recover", scope.signin.RecoverSecond { member: id, hash: hash.clone(), code: code.clone() }) } },
         .LetIn(ask) => d.wants("lets", "agent.let", ask.clone()),
     }
 }

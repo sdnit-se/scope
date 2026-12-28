@@ -7,6 +7,8 @@ pub shareable extern service Libcrypto {
     fn aes_256_gcm() -> u64 = "EVP_aes_256_gcm"
     fn digest(@ptr data: [u8], n: u64, @ptr mut out: [u8], @ptr mut out_n: [u32], md: u64, engine: u64) -> i32 = "EVP_Digest"
     fn hmac(md: u64, @ptr key: [u8], key_n: i32, @ptr data: [u8], n: u64, @ptr mut out: [u8], @ptr mut out_n: [u32]) -> u64 = "HMAC"
+    /// 0 when they are the same.
+    fn differ(@ptr one: [u8], @ptr other: [u8], n: u64) -> i32 = "CRYPTO_memcmp"
     fn ctx_new() -> u64 = "EVP_CIPHER_CTX_new"
     fn ctx_free(ctx: u64) = "EVP_CIPHER_CTX_free"
     fn ctx_ctrl(ctx: u64, cmd: i32, n: i32, @ptr mut bytes: [u8]) -> i32 = "EVP_CIPHER_CTX_ctrl"
@@ -20,38 +22,48 @@ pub shareable extern service Libcrypto {
 priv const GET_TAG: i32 = 0x10
 priv const SET_TAG: i32 = 0x11
 
+/// What OpenSSL will not do, such as where a rule of the machine forbids it, ends the program. An empty signature would be the same as another empty one, and an
+/// empty seal would be written over what it was to keep.
 pub layer Crypto.OpenSsl: host.Crypto needs { Libcrypto } {
     fn digest(how: host.Digest, data: [u8]) -> Vec<u8> {
         let out: Vec<u8> = Vec.filled(64, 0)
         let n: [u32; 1] = [0]
-        let _ = Libcrypto.digest(data, data.len(), mut out.items.slice_mut(0, 64), mut n, way(how), 0)
-        out.truncate(n[0].to_u64())
+        let done = Libcrypto.digest(data, data.len(), mut out.items.slice_mut(0, 64), mut n, way(how), 0)
+        assert done == 1 && n[0].to_u64() == how.size()
+        out.truncate(how.size())
         out
     }
     fn hmac(how: host.Digest, key: [u8], data: [u8]) -> Vec<u8> {
         let out: Vec<u8> = Vec.filled(64, 0)
         let n: [u32; 1] = [0]
-        let _ = Libcrypto.hmac(way(how), key, key.len().to_i32(), data, data.len(), mut out.items.slice_mut(0, 64), mut n)
-        out.truncate(n[0].to_u64())
+        let done = Libcrypto.hmac(way(how), key, key.len().to_i32(), data, data.len(), mut out.items.slice_mut(0, 64), mut n)
+        assert done != 0 && n[0].to_u64() == how.size()
+        out.truncate(how.size())
         out
     }
     fn seal(key: [u8], nonce: [u8], at: [u8], data: [u8]) -> Vec<u8> {
         let tag: Vec<u8> = Vec.filled(TAG, 0)
-        let sealed = ciphered(key, nonce, at, data, mut tag, true) ?? []
-        sealed.append_copy(tag)
-        sealed
+        let sealed = ciphered(key, nonce, at, data, mut tag, true)
+        assert sealed.is_some()
+        let out = sealed ?? []
+        out.append_copy(tag)
+        out
     }
     fn unseal(key: [u8], nonce: [u8], at: [u8], sealed: [u8]) -> Option<Vec<u8>> {
+        if sealed.len() < TAG { return .None }
         let end = sealed.len() - TAG
         let tag = std.slice.to_vec(sealed[end..])
         ciphered(key, nonce, at, sealed[..end], mut tag, false)
     }
+    fn same(one: [u8], other: [u8]) -> bool { one.len() == other.len() && Libcrypto.differ(one, other, one.len()) == 0 }
 }
 
 priv fn way(how: host.Digest) -> u64 needs { Libcrypto } { if how is .Sha1 { Libcrypto.sha1() } else { Libcrypto.sha256() } }
 
 /// AES-256-GCM one way or the other.
 priv fn ciphered(key: [u8], nonce: [u8], at: [u8], data: [u8], mut tag: Vec<u8>, seals: bool) -> Option<Vec<u8>> needs { Libcrypto } {
+    // OpenSSL is told nowhere how long these are, and would read on behind them.
+    assert key.len() == 32 && nonce.len() == 12
     let ctx = Libcrypto.ctx_new()
     defer Libcrypto.ctx_free(ctx)
     let n: [i32; 1] = [0]

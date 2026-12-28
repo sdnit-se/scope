@@ -41,7 +41,7 @@ pub fn example(key: Vec<u8>, moment: i64) -> str needs { scope.Vault } { code_at
 priv fn step_of(secret: str, code: str, moment: i64) -> Option<i64> needs { scope.Vault } {
     let letters = secret.replace("=", "").upper()
     let key = std.enc.base32_decode_vec(letters, .StandardNoPad) catch { std.Malformed { .. } => return .None }
-    for step in [moment / 30, moment / 30 - 1, moment / 30 + 1] { if code_at(key, step) == code { return .Some(step) } }
+    for step in [moment / 30, moment / 30 - 1, moment / 30 + 1] { if scope.Vault.same(code_at(key, step), code) { return .Some(step) } }
     .None
 }
 
@@ -120,7 +120,7 @@ priv fn second_given(visit: scope.Visit) -> scope.Page needs { scope.Records, sc
     // Whoever guesses at this one waits as they do for guessing at the others.
     let guessed = codes_of(phone).wrong.len() >= WRONG_CODES
     let good = !guessed && phone.recovery is .Some(one) && one.until > now()
-        && one.hash == scope.hashed(bare(given.code))
+        && scope.Vault.same(one.hash, scope.hashed(bare(given.code)))
     if !good { return no(passes(member, given.code)? ?? wrong_code()) }
     scope.Records.erase(phone.id)?
     ended(sql"p.member = $member", "second")?

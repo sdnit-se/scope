@@ -9,10 +9,11 @@ priv fn signature(at: str, body: str, key: str) -> str needs { Vault } {
 
 /// Sends a submission through the door, as the website does, and gives the status and the answer.
 priv fn visit_with(
-    body: str, key: str = FORM_KEY, late: i64 = 0, headers: str = "x-scope"
+    body: str, key: str = FORM_KEY, late: i64 = 0, headers: str = "x-scope", cut: u64 = 0
 ) -> str needs { Db, Vault, Outside, std.Log } fails { Refusal } {
     let at = "${seconds_of(Db.now()) + late}"
-    let head = "Host: crm.example.test\r\n$headers-key: site-1\r\n$headers-signature: ${signature(at, body, key)}\r\n"
+    let whole = signature(at, body, key)
+    let head = "Host: crm.example.test\r\n$headers-key: site-1\r\n$headers-signature: ${whole[..whole.len() - cut]}\r\n"
     let reply = at_door(
         .Visit { does: "form.take", method: "POST", names: [], query: "", head, body: std.bytes.of_str(body) }
     )?
@@ -45,6 +46,9 @@ test "what is not from the website, or cannot be told from others, is refused an
             assert visit_with(good, "another key")?.starts_with("401")
                 && visit_with(good, FORM_KEY, -301)?.starts_with("401")
                 && visit_with(good, FORM_KEY, 302)?.starts_with("401")
+            // The right signature without its end, and none of it.
+            assert visit_with(good, FORM_KEY, 0, "x-scope", 1)?.starts_with("401")
+                && visit_with(good, FORM_KEY, 0, "x-scope", 64)?.starts_with("401")
             for bad in [
                 "", "null", "[]", "{", good.replace("submissionId", "submission"),
                 submission("", "site:contact", "{}"), submission("visit-0001", " ", "{}"),
