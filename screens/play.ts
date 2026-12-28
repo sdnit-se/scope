@@ -186,6 +186,10 @@ const people_lists = async () => {
     await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people are on the list').waitFor()
     is('nobody is taken off by hand from a list that follows a view', !(await page.getByRole('button', { name: /off the list$/ }).count()))
     await page.getByRole('button', { name: `Those whom View ${mark} shows` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people are on the list').waitFor(); good++
+    // Somebody throws the view away that it goes by, and it is given other people here.
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people are on the list').waitFor()
+    await does('change', { changes: [{ kind: 'view', id: view, trash: true }] }); await page.reload()
+    await page.getByRole('button', { name: 'A view that you cannot see' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people are on the list').waitFor(); good++
   })
   await tells(page, 'several people at once', async () => {
     await page.goto(`${at}/people?view=all&only=${encodeURIComponent(JSON.stringify([{ field: 'family', is: mark }]))}`); const rows_ = page.locator('[role=row][tabindex]'); await rows_.nth(2).waitFor()
@@ -194,7 +198,7 @@ const people_lists = async () => {
     const fresh = (await does('find', { kind: 'list', fields: ['people'], where: { field: 'name', is: `New list ${mark}` } })).rows[0]; lists.push(fresh.id)
     is('all that a list shows are put on a new list', fresh.people.count === 3)
   })
-  await does('change', { changes: [...[list, other, ...lists].map((id) => ({ kind: 'list', id, trash: true })), { kind: 'view', id: view, trash: true }, ...[person.id, ...some].map((id) => ({ kind: 'person', id, trash: true }))] })
+  await does('change', { changes: [...[list, other, ...lists].map((id) => ({ kind: 'list', id, trash: true })), ...[person.id, ...some].map((id) => ({ kind: 'person', id, trash: true }))] })
   await mine.close()
 }
 

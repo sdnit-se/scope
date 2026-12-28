@@ -117,12 +117,8 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             d.copies(s.as_text(by, k, lay, columns, ids), if n == 1 { .None } else { .Some(t"$n rows copied.") })
         },
         .EnlistAll { list, name } => {
-            // Just those that are seen, or, where they are too many to be here, whoever fits the same tests.
             let ids = [s.row(i).id.clone() for i in 0..s.order.len()]
-            let is_large = s.count > MOST
-            let who: Option<scope.Where> = if !is_large { .Some(scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }) } else if s.asks_all { .Some(scope.Where { field: .Some("id"), empty: .Some(false) }) } else { s.asked_by.clone() }
-            let n = if is_large { s.count } else { ids.len() }
-            if n > 0 && who is .Some(fits) { part.enlists(mut d, list, name, fits, n) }
+            if !ids.is_empty() { part.enlists(mut d, list, name, scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }, ids.len()) }
         },
         .Put { field, value, shown } => {
             if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
@@ -483,8 +479,8 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let people = s.owners.clone()
         if across && v.me.member is .Some(me) && !people.any({ one => one.id == me }) { let _ = try people.insert(0, web.Link { id: me }) }
         let (by_owner, has_mine) = (tests_in(at, tab).any({ one => is_on(one, "owner") }), !people.is_empty() && v.me.member == .Some(people[0].id))
-        // Everybody that the list shows can be put on a mailing list at once, where it is known how many these are.
-        let enlists = lay.kind == "person" && !lay.own && at.trashed.is_empty() && !v.narrow && s.order.len() > 0 && k.may.contains("change") && v.kind("listed").is_some() && (s.count <= MOST || at.words.is_empty())
+        // Everybody that the list shows can be put on a mailing list at once. One with more people than a list can show here is one that no mailing goes to.
+        let enlists = lay.kind == "person" && !lay.own && at.trashed.is_empty() && !v.narrow && s.order.len() > 0 && k.may.contains("change") && v.kind("listed").is_some() && s.count <= MOST
         let room = room_of(part.list_wide(v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else if enlists { 36 } else { 0 }), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len() + (if one.items.is_empty() { 0 } else { 3 }), one.on || one.count.is_some()) for one in all], std.num.max(1, lay.tabs.len()), s.order.len(), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, looks_of(at, tab, k).len())
         // As many as there is room for, the one that is open among them, and the rest behind a press.
         let (first, more): (Vec<part.Tab>, Vec<part.Item>) = ([], [])
@@ -537,7 +533,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             if saves { part.button(mut v, t"Save", saved(.Keep { columns: kept.clone() })) }
             part.actions(mut v, "keep", [kept_anew(tab, order)], true)
         }
-        if enlists { let n = if s.count > MOST { s.count } else { s.order.len() }; part.actions(mut v, "all", [part.Item { words: t"Add all $n to a mailing list", act: web.nothing(), sign: .Mailings, body: .Value { field: scope.Field { links: .Some("list"), needed: true, ..scope.Field.plain("list", "List", .Link) }, now: "null", writes: web.say(ListSaid.EnlistAll { list: web.TYPED, name: "" }), makes: part.new_list(v, web.say(ListSaid.EnlistAll { list: "", name: web.TYPED })) } }], true) }
+        if enlists { let n = s.order.len(); part.actions(mut v, "all", [part.Item { words: t"Add all $n to a mailing list", act: web.nothing(), sign: .Mailings, body: .Value { field: scope.Field { links: .Some("list"), needed: true, ..scope.Field.plain("list", "List", .Link) }, now: "null", writes: web.say(ListSaid.EnlistAll { list: web.TYPED, name: "" }), makes: part.new_list(v, web.say(ListSaid.EnlistAll { list: "", name: web.TYPED })) } }], true) }
         if lay.also is .Some(one) { part.actions(mut v, "also", [one.clone()], true) }
         if makes is .Some(it) { part.actions(mut v, "new", [it.clone()], !room.has_words, true) } else if awaited is .Some(words) { v.el("div", part.AROUND, []) { v => part.button(mut v, words, web.nothing(), kind: .Main, sign: .New, alone: !room.has_words, off: true) } }
     }

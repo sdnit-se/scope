@@ -92,7 +92,7 @@ impl web.Page<ListsAt, ListsSaid> for Lists {
     }
 }
 fn on_it(r: web.Record) -> u64 { ((try std.json.decode<HowMany>(r.field("people"))).ok() ?? HowMany {}).count }
-/// It follows a view that is a colleague's own, so that nobody else is told which.
+/// It follows a view that is a colleague's own or lies in the trash, so that nobody here is told which.
 fn Lists.is_closed(s: Lists, list: scope.Id) -> bool { s.follows.now is .Some(all) && all.lists.contains(list) && s.lists.by(list) is .Some(r) && r.field("view") == "null" }
 
 fn lists_of(mut v: web.View, s: Lists, at: ListsAt) {
@@ -122,7 +122,7 @@ fn lists_of(mut v: web.View, s: Lists, at: ListsAt) {
             match key {
                 "name" => part.named(mut v, read_in(r, "name")),
                 "changed_at" => { if web.moment(read_in(r, "changed_at")) is .Some(when) { v.el("span", QUIET_IN, []) { v => v.say(t"$when") } } },
-                "from" => if (try scope.Id.parse(r.id)).ok() is .Some(id) && s.is_closed(id) { v.el("span", QUIET_IN, []) { v => v.say(t"A colleague's own view") } } else { v.el("span", QUIET_IN, []) { v => v.text(web.name_of(link_in(r, "view"))) } },
+                "from" => if (try scope.Id.parse(r.id)).ok() is .Some(id) && s.is_closed(id) { v.el("span", QUIET_IN, []) { v => v.say(t"A view that you cannot see") } } else { v.el("span", QUIET_IN, []) { v => v.text(web.name_of(link_in(r, "view"))) } },
                 _ => { if r.field("view") == "null" { v.say(t"${on_it(r)}") } },
             }
         }
@@ -173,14 +173,13 @@ fn on_the_list(mut v: web.View, s: Lists, at: ListsAt) {
 fn list_comes_from(mut v: web.View, s: Lists, list: scope.Id, r: web.Record) {
     let (now, closed) = (link_in(r, "view"), s.is_closed(list))
     let was: Option<scope.Id> = if now is .Some(to) { .Some(to.id) } else { .None }
-    let words = if now is .Some(to) { t"Those whom ${web.or_empty(to.name)} shows" } else if closed { t"A colleague's own view" } else { t"Picked by hand" }
+    let words = if now is .Some(to) { t"Those whom ${web.or_empty(to.name)} shows" } else if closed { t"A view that you cannot see" } else { t"Picked by hand" }
     v.el("div", LACKS, [.Key("from")]) { v =>
         v.el("span", ENVELOPE_KEY, []) { v => v.say(t"Its people") }
-        // Only whoever sees that view may put another in its place, since the server holds what was seen there against what stands there.
-        if closed || !(part.field_of(v, "list", "view") is .Some(f) && f.sets && v.kind("list") is .Some(k) && k.may.contains("change")) { v.say(words); return }
+        if !(part.field_of(v, "list", "view") is .Some(f) && f.sets && v.kind("list") is .Some(k) && k.may.contains("change")) { v.say(words); return }
         let lines: Vec<part.Item> = []
         if part.is_open(v, "from", words) {
-            lines.push(part.Item { words: t"Picked by hand", act: web.shuts().and(if was.is_some() { web.say(ListsSaid.Follow { list, view: .None, name: "", was }) } else { web.nothing() }), on: was.is_none(), marks: .One })
+            lines.push(part.Item { words: t"Picked by hand", act: web.shuts().and(if was.is_some() || closed { web.say(ListsSaid.Follow { list, view: .None, name: "", was }) } else { web.nothing() }), on: was.is_none() && !closed, marks: .One })
             for i in 0..s.views.len() {
                 let one = s.views.row(i)
                 let name = web.or_empty(one.name)
@@ -189,7 +188,7 @@ fn list_comes_from(mut v: web.View, s: Lists, list: scope.Id, r: web.Record) {
             // One that follows people is made where one sees these.
             if !(s.views.state() is .Waits) { lines.push(part.Item { words: if s.views.len() == 0 { t"No list of people is kept yet. Make one" } else { t"Make another one from People" }, act: web.shuts().and(web.say(ListsSaid.ToPeople)), sign: .New, apart: true }) }
         }
-        part.actions(mut v, "from", [part.Item { words, act: web.nothing(), sign: if now.is_some() { .Filter } else { .People }, body: .Lines, lines }])
+        part.actions(mut v, "from", [part.Item { words, act: web.nothing(), sign: if now.is_some() || closed { .Filter } else { .People }, body: .Lines, lines }])
     }
 }
 

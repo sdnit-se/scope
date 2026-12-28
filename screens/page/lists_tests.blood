@@ -35,7 +35,15 @@ test "a list takes its people from a view, and is not taken for one that is pick
     let follows = lists_trial("/lists/$K", "{\"id\":\"$C\",\"name\":\"Umeå\"}")
     assert follows.shows("Those whom Umeå shows") && !follows.shows("Take Nora Nykund off the list") && !follows.shows("Add somebody")
     let closed = lists_trial("/lists/$K", "null", "\"$K\"")
-    assert closed.shows("A colleague's own view") && !closed.shows("Take Nora Nykund off the list") && !closed.shows("Add somebody") && !closed.shows("Picked by hand 3")
+    assert closed.shows("A view that you cannot see") && !closed.shows("Take Nora Nykund off the list") && !closed.shows("Add somebody") && !closed.shows("Picked by hand 3")
+    // It may lie in the trash, and then nobody could mail to the list before somebody gave it other people.
+    closed.press("A view that you cannot see")
+    closed.press("Picked by hand")
+    assert closed.sent.any({ one => one.contains("\"set\":{\"view\":null},\"from\":{\"view\":null}") })
+    let other = lists_trial("/lists/$K", "null", "\"$K\"")
+    other.press("A view that you cannot see")
+    other.press("Umeå")
+    assert other.sent.any({ one => one.contains("\"set\":{\"view\":\"$C\"},\"from\":{\"view\":null}") })
 }
 
 test "a copy has the same people in one call, and one can write to a list with one press" {
@@ -87,19 +95,12 @@ test "whoever has kept no list of people yet is told so where one would be picke
     assert none.address() == "/people" && none.shows("Search or filter, and then press Keep this list.")
 }
 
-test "where a list is too long to be here, those are added who fit what it is filtered by now, and not what it was saved with" {
+test "nobody is offered to put more people on a mailing list than a mailing can go to" {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")},${field("title", "Title", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]},{\"name\":\"view\",\"words\":\"Views\",\"single\":\"View\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
-    let saved = "[{\"id\":\"$C\",\"kind\":\"person\",\"name\":\"Drivers\",\"looks\":\"table\",\"ask\":{\"kind\":\"person\",\"where\":{\"field\":\"title\",\"is\":\"Driver\"}},\"columns\":[],\"groups\":null,\"place\":0,\"owner\":null,\"changed_at\":\"2024-03-04T10:00:00Z\"}]"
-    for (address, has, lacks) in [("/people?view=$C", "Driver", "Welder"), ("/people?view=$C&only=${web.encoded("[{\"field\":\"title\",\"is\":\"Welder\"}]")}", "Welder", "Driver")] {
-        let p = web.trial(site.clone(), address, [("person", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"title\":\"$has\"}]"), ("view", saved.clone()), ("list", "[{\"id\":\"$K\",\"name\":\"Breakfast\"}]")], kinds: kinds.clone(), says: [("total", "{\"groups\":[{\"count\":3000}],\"rests\":[]}")])
-        // It asks for just those, and so just those are added.
-        assert p.sent.any({ one => one.contains("\"do\":\"find\"") && one.contains("\"kind\":\"person\"") && one.contains(has) })
-        p.press("Add all 3,000 to a mailing list")
-        p.settles()
-        p.press("Breakfast")
-        let sent = sent_with(p, "list.add")
-        assert sent.len() == 1 && sent[0].contains(has) && !sent[0].contains(lacks) && !sent[0].contains(A)
+    for (count, offers) in [(2_000u64, true), (2_001, false)] {
+        let p = web.trial(site.clone(), "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"title\":\"Driver\"}]"), ("list", "[{\"id\":\"$K\",\"name\":\"Breakfast\"}]")], kinds: kinds.clone(), says: [("total", "{\"groups\":[{\"count\":$count}],\"rests\":[]}")])
+        assert p.shows("Nora Nykund") && p.shows("to a mailing list") == offers
     }
 }
