@@ -174,19 +174,9 @@ const grows = new ResizeObserver((all) => { for (const { target } of all) {
   if (it.dataset.over) it.style.top = `${Math.max(4, Math.min(Number(it.dataset.over), innerHeight - 4) - height)}px`
   else if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
 } })
-// Compare the values before and after editing. A calendar can be
-// changed by pressing Tomorrow, and a field may already have a value when
-// it opens. The highlighted search result alone is not an edit.
-const openedWith = new WeakMap<HTMLElement, string>()
-const answersIn = (box: HTMLElement) => JSON.stringify([...box.querySelectorAll('input,textarea,select,[contenteditable=true],[role=gridcell][aria-selected=true],[aria-checked=true],[aria-pressed=true]')].map((el) => {
-  if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) return el.checked
-  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return el.value
-  return el.getAttribute('contenteditable') === 'true' ? el.textContent : el.getAttribute('aria-label') ?? el.textContent
-}))
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
   const by = it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
-  if (it.popover === 'auto') openedWith.set(it, answersIn(it))
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
@@ -552,6 +542,26 @@ const closeBox = (box: HTMLElement, key = '') => {
   // The next key may arrive before toggle. Close the picker in the page too.
   if (box.isConnected && !box.matches(':popover-open')) tell({ what: 'shut', node: numbers.get(box)!, key })
 }
+// A form can already have an answer from an earlier step or from a paste.
+// Keep Tab in the form until Save, Cancel or Escape. A menu of choices
+// closes only after the browser has taken focus past its last item.
+const tabInPopup = (event: KeyboardEvent) => {
+  const box = [...root.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
+  if (!box) return
+  if (!box.querySelector(writable)) {
+    setTimeout(() => {
+      if (box.matches(':popover-open') && !box.contains(document.activeElement)) closeBox(box, 'Tab')
+    }, 0)
+    return
+  }
+  const stops = [...box.querySelectorAll<HTMLElement>(`${writable},button,a[href],[tabindex]`)].filter(el =>
+    el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') && el.getClientRects().length && getComputedStyle(el).visibility === 'visible')
+  const first = stops[0], last = stops.at(-1)
+  if (first && last && (!box.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last))) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+  }
+}
 /** G and then P is one key of two letters. The first of them is a letter that nothing hears and that stands in no word. */
 let first: { letter: string; at: number } | undefined, lastLetter = -Infinity, jumps: ReturnType<typeof setTimeout> | undefined
 document.addEventListener('keydown', (event) => {
@@ -579,14 +589,6 @@ document.addEventListener('keydown', (event) => {
     void Promise.all(shut).then(() => tell({ what: 'keys', node: numbers.get(site)!, key }))
     return
   }
-  // Let Tab reach its destination and the field save on blur. A calendar
-  // inside a filter can give focus back to its filter without closing it.
-  if (event.key === 'Tab') {
-    const box = root.querySelector<HTMLElement>('[popover=auto]:popover-open')
-    if (box) setTimeout(() => {
-      if (!event.defaultPrevented && box.matches(':popover-open') && !box.contains(document.activeElement) && openedWith.get(box) === answersIn(box)) closeBox(box, 'Tab')
-    }, 0)
-  }
   // Escape closes what lies on top first. A browser does that by itself, but WebKit does not while somebody writes in it.
   const top = key === 'Escape' && [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
   if (top) {
@@ -612,6 +614,7 @@ document.addEventListener('keydown', (event) => {
   if (!(letter && in_field(event)) && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
   // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
   if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
+  if (event.key === 'Tab' && !event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey) tabInPopup(event)
   if (plain && !in_field(event) && since > 300) first = { letter: event.key.toLowerCase(), at: performance.now() }
 })
 const waiting = new WeakSet<HTMLElement>()
