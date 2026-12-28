@@ -307,9 +307,14 @@ fn List.measures(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, by:
         let may = match f.holds { .Time | .Link | .Any => true, .Text | .Email | .Web | .Phone | .Money | .Date => !lay.extra.any({ x => x.key == f.name }), _ => false }
         if !may || f.name == "owner" { continue }
         let widest: i64 = 0
-        for i in 0..s.rows.len() { widest = std.num.max(widest, part.letters_wide(part.said(by, f, s.rows.row(i).field(f.name)))) }
+        for i in 0..s.rows.len() {
+            let said = part.said(by, f, s.rows.row(i).field(f.name))
+            // A task has its company after its name, on the same line.
+            if k.name == "task" && f.name == k.label { let company = task_subject(s.rows.row(i)); if !part.task_mentions(said, company) { said.push("  $company") } }
+            widest = std.num.max(widest, part.letters_wide(said))
+        }
         // With a face before it, and as much behind it as what one points at has around it.
-        if widest > 1 { s.needs.insert(f.name.clone(), std.num.min(widest + (if f.name == k.label || f.holds is .Link | .Any { 34 } else { 6 }), 300).to_u64()) }
+        if widest > 1 { s.needs.insert(f.name.clone(), std.num.min(widest + (if f.holds is .Link | .Any || f.name == k.label && k.name is "company" | "person" | "member" | "assignment" | "application" | "file" { 34 } else { 6 }), 300).to_u64()) }
     }
 }
 /// The columns as they show: without those that nothing stands in, unless somebody has said themselves which there are.
