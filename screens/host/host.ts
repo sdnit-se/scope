@@ -559,6 +559,16 @@ document.addEventListener('keydown', (event) => {
   // inside a filter can give focus back to its filter without closing it.
   if (event.key === 'Tab') {
     const box = root.querySelector<HTMLElement>('[popover=auto]:popover-open')
+    // A name being written for a new record has no blur save. Leave it
+    // through Save, Cancel or Escape so Tab cannot discard the name.
+    const name = box?.querySelector<HTMLInputElement>('input[data-is~=unsaved]')
+    const cancel = name?.closest('[role=dialog]')?.querySelector<HTMLButtonElement>('button:last-child')
+    if (name && cancel && event.target === (event.shiftKey ? name : cancel)) {
+      event.preventDefault()
+      const next = event.shiftKey ? cancel : name
+      next.focus()
+      return
+    }
     if (box) setTimeout(() => {
       if (!event.defaultPrevented && box.matches(':popover-open') && !box.contains(document.activeElement)) closeBox(box)
     }, 0)
