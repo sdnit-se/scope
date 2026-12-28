@@ -9,7 +9,12 @@ struct Tallied { groups: Vec<std.json.Value> = [] }
 
 fn has_lanes(f: scope.Field) -> bool { f.holds is .Choice | .Flag || f.holds is .Link && !f.common }
 /// What it is a board by, when it is one.
-fn as_board(at: ListAt, tab: Tab, kind: Option<scope.Kind>) -> Option<scope.Field> { if (if at.looks.is_empty() { tab.looks } else { at.looks }) == "board" && kind is .Some(k) { lanes_by(at, tab, k) } else { .None } }
+fn as_board(at: ListAt, tab: Tab, kind: Option<scope.Kind>) -> Option<scope.Field> {
+    let .Some(k) = kind else { return .None }
+    // One that somebody has saved with months for lanes is a table under those months, and no board by something else.
+    if at.looks.is_empty() && named_in(k.fields, grouped_by(at, tab)) is .Some(f) && is_day(f) { return .None }
+    if (if at.looks.is_empty() { tab.looks } else { at.looks }) == "board" { lanes_by(at, tab, k) } else { .None }
+}
 fn lanes_by(at: ListAt, tab: Tab, k: scope.Kind) -> Option<scope.Field> {
     for name in [grouped_by(at, tab), "stage", "state"] { for f in k.fields { if f.name == name && has_lanes(f) { return .Some(f.clone()) } } }
     .None
@@ -65,18 +70,20 @@ fn lane_options(v: web.View, at: ListAt, lay: Lay, k: scope.Kind, columns: Vec<s
     part.LaneTotals { items, hint: t"$choice. Choose what to show in all lanes", hidden: at.sum == "none", sums: now.is_some() }
 }
 
-/// Asks what there is in each lane, and says which lanes there are. Those that the list leaves out are closed.
-fn List.lays_lanes(mut s: List, lay: Lay, f: scope.Field, amount: Option<str>, tests: Vec<scope.Where>, mut d: web.Data) {
-    let others = [one.clone() for one in part.each_of(tests) if !is_on(one, f.name)]
+/// Asks what there is in each lane, and says which lanes there are. Those that the list leaves out are closed, and those that somebody has hidden are not there: `shown` are the others, or none when all are.
+fn List.lays_lanes(mut s: List, lay: Lay, f: scope.Field, shown: Vec<str>, amount: Option<str>, tests: Vec<scope.Where>, mut d: web.Data) {
+    // Which of the lanes show is no part of the question, or their counts would go away whenever one is hidden.
+    let others = [one.clone() for one in part.each_of(tests) if !is_on(one, f.name) && !(one.any is .Some(all) && all.all({ it => is_on(it, f.name) }))]
     let ask = scope.Total { kind: lay.kind.clone(), by: .Some(f.name.clone()), sum: if amount is .Some(name) { .Some([name.clone()]) } else { .None }, fits: all_of(others) }
     let told: Vec<str> = if d.look<scope.Total, Tallied>("total", ask).1 is .Some(all) { [std.json.encode(one) for one in all.groups] } else { [] }
-    let stamp = "${s.stamp} ${amount ?? ""} ${std.text.join(told, ",")} ${std.json.encode(tests)} ${d.member.is_some()}"
+    let stamp = "${s.stamp} ${amount ?? ""} ${std.text.join(told, ",")} ${std.json.encode(tests)} ${std.text.join(shown, ",")} ${d.member.is_some()}"
     if s.laned == stamp { return }
     s.laned = stamp
     let out: Vec<Laned> = []
     if f.holds is .Flag { for key in ["true", "false"] { out.push(Laned { key: key.clone() }) } }
     for one in f.choices ?? [] { if one.retired != .Some(true) { out.push(Laned { key: std.json.encode(one.value) }) } }
     for g in s.groups { if !out.any({ one => one.key == g.key }) { out.push(Laned { key: g.key.clone() }) } }
+    if !shown.is_empty() { out = [Laned { key: key.clone() } for key in shown if out.any({ one => one.key == key })] }
     for n in 0..out.len() {
         let one = out[n].clone()
         one.shut = !lets(tests, f.name, one.key, d.member)
@@ -133,6 +140,11 @@ fn amount_said(t: web.Tongue, sums: Vec<web.Pair>) -> str {
     std.text.join([if it.name.is_empty() { t.number(it.value) } else { t.sum(it.value, it.name) } for it in sums], " + ")
 }
 
+/// The lanes that there would be, but that somebody has hidden here. A card goes there all the same, or nobody could mark a deal as won where that is hidden.
+fn List.hidden_lanes(s: List, f: scope.Field) -> Vec<str> {
+    let every: Vec<str> = if f.holds is .Flag { ["true", "false"] } else { [std.json.encode(one.value) for one in f.choices ?? [] if one.retired != .Some(true)] }
+    [key.clone() for key in every if !s.lanes.any({ one => one.key == key })]
+}
 /// A card is let go in a lane, before another one or last. All that are picked go with one of them. What they are changes with the lane, and where they stand is kept when the board is by places.
 fn List.lands(mut s: List, at: ListAt, lay: Lay, id: str, drop: str, mut d: web.Data) {
     let put = (try std.json.decode<web.Dropped>(drop)).ok() ?? return
@@ -140,9 +152,10 @@ fn List.lands(mut s: List, at: ListAt, lay: Lay, id: str, drop: str, mut d: web.
     let tab = s.tab(at, lay)
     let days = as_calendar(at, tab, .Some(k.clone()))
     let f = days ?? as_board(at, tab, .Some(k.clone())) ?? return
-    // A day need not be one of those that show.
-    let lane = if s.lanes.find_index({ one => one.key == put.zone }) is .Some(n) { s.lanes[n].clone() } else if days.is_some() { Laned { key: put.zone.clone(), shut: true } } else { return }
+    // A day need not be one of those that show, and neither a lane.
+    let lane = if s.lanes.find_index({ one => one.key == put.zone }) is .Some(n) { s.lanes[n].clone() } else if days.is_some() || s.hidden_lanes(f).contains(put.zone) { Laned { key: put.zone.clone(), shut: true } } else { return }
     let ids: Vec<str> = if s.picked.contains(id) { [s.row(i).id.clone() for i in 0..s.order.len() if s.picked.contains(s.row(i).id)] } else { [id.clone()] }
+    if lane.key == "null" && s.needs_type(lay.kind, f.name, ids) { d.tell(part.type_needed().key, true); return }
     let there = [s.row(i).id.clone() for i in lane.at..lane.at + lane.came]
     let rest = [one.clone() for one in there if !ids.contains(one)]
     // Last is after those that are seen, and before those that a press would still bring.
@@ -254,7 +267,8 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
         name: "${k.name}-board", label: web.Words { key: k.words.clone() }, by: by.clone(), shape, lanes: lanes.clone(), moves: k.may.contains("change") && by.sets, leads: lay.to(ListAt { open: web.TYPED, full: opens_as(mut v, lay, at), write: "", ..at.clone() }), enters: lay.to(ListAt { open: web.TYPED, write: "", ..at.clone() }), open: at.open.clone(), shows_more: web.say(ListSaid.More),
         picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),
     }
-    part.board(mut v, of, { id => web.say(ListSaid.Land { id: id.clone(), drop: web.TYPED }) }, { id => if s.rows.at(id) is .Some(r) { s.can_with(at, lay, k, by, r.to_owned(), names, hint) } else { [] } }) { v, id, now =>
+    let letters = v.letters.clone()
+    part.board(mut v, of, { id => web.say(ListSaid.Land { id: id.clone(), drop: web.TYPED }) }, { id => if s.rows.at(id) is .Some(r) { s.can_with(at, lay, k, by, r.to_owned(), names, hint, letters) } else { [] } }) { v, id, now =>
         if s.rows.at(id) is .Some(it) {
             let r = it.to_owned()
             // On a sheet there is room for a line: when, and what it is called.
@@ -271,24 +285,31 @@ fn List.lays_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
     }
 }
 /// What can be done with a card: all that a row has, and going to another lane, for whoever drags nothing. There it stands first.
-fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, r: web.Record, names: Vec<str>, hint: str) -> Vec<part.Item> {
-    let all = part.can(k, on(s, at, lay, r))
+fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, r: web.Record, names: Vec<str>, hint: str, letters: Vec<str>) -> Vec<part.Item> {
+    let all = part.can(k, on(s, at, lay, r, letters))
     if !by.sets || !k.may.contains("change") { return all }
     let out: Vec<part.Item> = [one.clone() for one in all if one.quick]
     if is_day(by) {
-        out.push(part.Item { words: t"Move to", says: .Some(t"Puts it on another day. Alt and an arrow does the same."), act: web.nothing(), sign: .Date, key: "M", more: hint.clone(), body: .Days(web.say(ListSaid.OnDay { id: r.id.clone(), day: web.TYPED }).and(web.focus("card ${r.id}"))) })
+        out.push(part.Item { words: t"Move to", says: .Some(t"Puts it on another day. Alt and an arrow does the same."), act: web.nothing(), sign: .Date, key: "B", more: hint.clone(), body: .Days(web.say(ListSaid.OnDay { id: r.id.clone(), day: web.TYPED }).and(web.focus("card ${r.id}"))) })
         for one in all { if !one.quick { out.push(one.clone()) } }
         return out
     }
     let lines: Vec<part.Item> = []
+    let required = if s.picked.contains(r.id) { s.needs_type(k.name, by.name, s.picked) } else { part.needs_type(k.name, by.name, r) }
     for n in 0..s.lanes.len() { let one = s.lanes[n].clone(); if bare(one.key) != bare(r.field(by.name)) {
+        if required && one.key == "null" { continue }
         let name = names[n].clone()
         let before: str = if one.shut || one.came == 0 { "" } else { s.rows.key(s.order[one.at]) }
         lines.push(part.Item { words: if name.is_empty() { t"None" } else { t"$name" }, act: web.shuts().and(web.say(ListSaid.Land { id: r.id.clone(), drop: std.json.encode(web.Dropped { zone: one.key.clone(), before }) })).and(web.focus("card ${r.id}")) })
     } }
+    for key in s.hidden_lanes(by) { if key != r.field(by.name) {
+        if required && key == "null" { continue }
+        let name = part.said(web.Tongue {}, by, key)
+        lines.push(part.Item { words: web.Words { key: name }, act: web.shuts().and(web.say(ListSaid.Land { id: r.id.clone(), drop: std.json.encode(web.Dropped { zone: key.clone(), before: "" }) })) })
+    } }
     // Where the lanes are the stages this is how one is changed, by the key that does it everywhere.
     let is_stage = by.name == "stage"
-    out.push(part.Item { words: t"Move to", says: .Some(t"Puts it in another lane. Alt and an arrow does the same."), act: web.nothing(), sign: .Board, key: if is_stage { "S" } else { "M" }, more: hint.clone(), body: .Lines, lines })
+    out.push(part.Item { words: t"Move to", says: .Some(t"Puts it in another lane. Alt and an arrow does the same."), act: web.nothing(), sign: .Board, key: if is_stage { "S" } else { "B" }, more: hint.clone(), body: .Lines, lines })
     for one in all { if !one.quick && !(is_stage && one.key == "S") { out.push(one.clone()) } }
     out
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
 
-  import { localDay, localInstant, monthText, sendDay, sendTime, slotOf } from '../lib/format.ts';
+  import { localDay, localInstant, sendDay, sendTime, slotOf } from '../lib/format.ts';
   import { MAIL } from '../lib/route.ts';
   import { LOCALE, t } from '../lib/text.ts';
   import Button from '../ui/Button.svelte';
@@ -15,7 +15,7 @@
   import Skeleton from '../ui/Skeleton.svelte';
   import { letter } from './MailPreview.svelte';
   import { boxes, contacts, held } from './Recipients.svelte';
-  import { type Ground, type Looked, type Outcome, type Reason, type Sent, type State, drawn, look, move, reasonsIn, send as sendTo, senderChoice, sentCopy, stop, stopsIn, watchSent } from './store.ts';
+  import { type Ground, type Looked, type Outcome, type Reason, type Sent, type State, drawn, look, move, reasonsIn, send as sendTo, senderChoice, sentCopy, stop, stopsIn, watchSent, whyStopped } from './store.ts';
 
   let { id, saved, name, brand, onrecipients, oncopy }: { id: string; saved: boolean; name: string; brand: string; onrecipients: () => void; oncopy: () => void } = $props();
 
@@ -37,25 +37,47 @@
 
   let form = $state<{ from: string; when: 'now' | 'later'; day: string; hour: string }>({ from: '', when: 'now', day: DAYS.find((each) => each !== localDay(new Date())) ?? '', hour: '09:00' });
 
-  let now = $state.raw<{ open?: 'asking' | 'moving'; busy?: boolean; tone?: 'danger' | 'success'; said?: string }>({});
+  let now = $state.raw<{ open?: 'asking' | 'moving'; from?: string; busy?: boolean; tone?: 'danger' | 'success'; said?: string }>({});
+
+  const times = $derived(opens(form.day));
+
+  const hour = $derived(times.includes(form.hour) ? form.hour : (times[0] ?? form.hour));
+
+  const picked = $derived(localInstant(form.day, hour));
+
+  const at = $derived(form.when === 'later' ? picked : undefined);
+
+  let requested = 0;
+
+  let checking = $state(false);
 
   async function count() {
-    found = await look(id);
+    const mine = ++requested;
+    checking = true;
+    const result = await look(id, undefined, form.from || undefined, at?.toISOString());
+    if (mine !== requested || send) return;
+
+    // Leave the controls and the previous preview in place until both parts of the new one are ready.
+    if (result.ok) {
+      const { first } = result.body;
+      const seen = await drawn('email', id, { ...first?.values });
+      if (mine !== requested || send) return;
+      if (seen.ok) copy = { name: first?.name ?? '', email: first?.email ?? '', subject: seen.body.subject, html: seen.body.html };
+      else return void ([found, checking] = [seen, false]);
+    }
+
+    [found, checking] = [result, false];
   }
 
-  // The month in which it goes may stand in it, so another day can give another email.
-  $effect(() => {
-    if (!found?.ok || send) return;
+  function chooseSender(address: string) {
+    form.from = address;
+    refresh();
+  }
 
-    const { first } = found.body;
-    let old = false;
-
-    void drawn('email', id, { ...first?.values, month }).then((seen) => {
-      if (seen.ok && !old) copy = { name: first?.name ?? '', email: first?.email ?? '', subject: seen.body.subject, html: seen.body.html };
-    });
-
-    return () => (old = true);
-  });
+  function refresh() {
+    if (send) return;
+    void count();
+  }
 
   onDestroy(
     watchSent(initial(() => id), (answer) => {
@@ -64,7 +86,7 @@
       const last = answer.body;
       const before = send;
 
-      send = last && !(last.state === 'stopped' && last.gone === 0) ? last : null;
+      send = last && !(last.state === 'stopped' && last.gone === 0 && !last.leaving && !last.unsure) ? last : null;
 
       if (send && send.id !== before?.id) now = {};
 
@@ -96,16 +118,6 @@
   const senders = $derived((who?.senders ?? []).map(senderChoice));
 
   const from = $derived(senders.find((each) => each.value === form.from) ?? senders[0]);
-
-  const times = $derived(opens(form.day));
-
-  const hour = $derived(times.includes(form.hour) ? form.hour : (times[0] ?? form.hour));
-
-  const picked = $derived(localInstant(form.day, hour));
-
-  const at = $derived(form.when === 'later' ? picked : undefined);
-
-  const month = $derived(monthText(at ?? new Date()));
 
   const sender = $derived(send ? senderChoice({ name: send.sender_name ?? '', address: send.sender ?? '' }).label : (from?.label ?? ''));
 
@@ -141,7 +153,7 @@
       !who.list ? t('Choose a list first.')
       : who.refused ? t('Choose another list.')
       : !ground ? t('Choose what kind of mailing it is.')
-      : stops ? t(`stop.${stops}`)
+      : stops ? whyStopped(stops, who)
       : who.people.length === 0 ? t('The list is empty.')
       : who.only_tests === 0 ? t('Sending to customers is not switched on yet, so only test addresses can get the email, and there are none in this list. The person responsible for the CRM switches it on in Sending and automation.')
       : !who.gets ? t('Nobody in the list can get the email.')
@@ -159,6 +171,7 @@
       scheduled: { icon: 'clock', title: t('The email goes {when}', { when: due(new Date(send.goes_at ?? '')) }), lead: t('To about {who} in {list}, from {sender}. Consent is checked again then, so it can be a few fewer.', { who: to, list, sender }), note: t('The email is locked while it waits. If you stop the send it becomes a draft again, and you can change it.') },
       going: { icon: 'send', title: t('The email is on its way'), lead: t('It goes to {who} in {list}. It usually takes a few minutes.', { who: to, list }), note: t('Those who have already got the email are not affected.') },
       sent: { icon: 'circle-check', title: t('The email is sent'), lead: t('{who} in {list} got it.', { who: reached, list }), note: '' },
+      unsure: { icon: 'alert-triangle', title: t('Delivery uncertain'), lead: t('{who} in {list} got it.', { who: reached, list }), note: '' },
       stopped: { icon: 'x', title: t('The send was stopped'), lead: t('{who} got the email before it was stopped.', { who: reached }), note: '' },
     };
 
@@ -166,6 +179,7 @@
   });
 
   async function press() {
+    if (checking) return;
     if (!at && now.open !== 'asking') return void (now = { open: 'asking' });
 
     if (!who?.seen || !from) return;
@@ -187,13 +201,14 @@
 
     if (slot && DAYS.includes(slot.day)) form = { ...form, ...slot };
 
-    now = { open: 'moving' };
+    now = { open: 'moving', from: planned ?? '' };
   }
 
   async function change(mailing: string, to?: Date) {
+    const original = now.from ?? '';
     now = { busy: true };
 
-    const done = to ? await move(mailing, to.toISOString()) : await stop(mailing);
+    const done = to ? await move(mailing, to.toISOString(), original) : await stop(mailing);
 
     if (!now.said) now = done.ok ? {} : { tone: 'danger', said: done.message };
   }
@@ -201,8 +216,8 @@
 
 {#snippet pick()}
   <div class="button-row">
-    <MenuButton label={t('Day')} icon="calendar-event" options={DAYS.map((each) => ({ value: each, label: sendDay(localInstant(each, '12:00'), true) }))} value={form.day} onchange={(next) => (form.day = next)} />
-    <MenuButton label={t('Time')} icon="clock" options={times.map((each) => ({ value: each, label: sendTime(localInstant(form.day, each)) }))} value={hour} onchange={(next) => (form.hour = next)} />
+    <MenuButton label={t('Day')} icon="calendar-event" options={DAYS.map((each) => ({ value: each, label: sendDay(localInstant(each, '12:00'), true) }))} value={form.day} onchange={(next) => { form.day = next; refresh(); }} />
+    <MenuButton label={t('Time')} icon="clock" options={times.map((each) => ({ value: each, label: sendTime(localInstant(form.day, each)) }))} value={hour} onchange={(next) => { form.hour = next; refresh(); }} />
   </div>
 {/snippet}
 
@@ -233,6 +248,10 @@
       <span class="mark {status}"><Icon name={says.icon} /></span>
       <h2>{says.title}</h2>
       <p class="lead-line">{says.lead}</p>
+      {#if status === 'going' && send.waiting}<p class="lead-line">{t('{count} copies are waiting to go.', { count: send.waiting })}</p>{/if}
+      {#if send.leaving}<p class="lead-line">{t('{count} copies are already on their way.', { count: send.leaving })}</p>{/if}
+      {#if send.unsure}<Notice icon="alert-triangle">{t('{count} copies may have gone. Check before sending again.', { count: send.unsure })}</Notice>{/if}
+      {#if send.unsent}<p class="lead-line">{t('{count} copies did not go.', { count: send.unsent })}</p>{/if}
       {#if status === 'going'}
         <progress max={send.people} value={send.gone}></progress>
         <p class="hint">{t('{gone} of {count} have gone', { gone: (send.gone ?? 0).toLocaleString(LOCALE), count: send.people ?? 0 })}</p>
@@ -260,7 +279,7 @@
         {#if from}
           <div class="prop">
             <dt class="prop-label">{t('From')}</dt>
-            <dd class="prop-control">{#if senders.length > 1}<MenuButton label={t('From')} options={senders} value={from.value} onchange={(next) => (form.from = next)} />{:else}<span class="one-line">{sender}</span>{/if}</dd>
+            <dd class="prop-control">{#if senders.length > 1}<MenuButton label={t('From')} options={senders} value={from.value} onchange={chooseSender} />{:else}<span class="one-line">{sender}</span>{/if}</dd>
           </div>
         {/if}
         <div class="prop"><dt class="prop-label">{t('Subject')}</dt><dd class="prop-control"><span class="one-line">{subject}</span></dd></div>
@@ -295,12 +314,12 @@
             { value: 'later', label: t('At a certain time') },
           ]}
           value={form.when}
-          onchange={(next) => (form.when = next)}
+          onchange={(next) => { form.when = next; refresh(); }}
         />
         {#if at}{@render pick()}{/if}
       </div>
       {#if hinder !== undefined}<Notice>{hinder}</Notice>{/if}
-      <div class="wide"><Button variant="primary" size="large" icon={at ? 'clock' : 'send'} disabled={now.busy === true || hinder !== undefined} onclick={() => void press()}>{label}</Button></div>
+      <div class="wide"><Button variant="primary" size="large" icon={at ? 'clock' : 'send'} disabled={checking || now.busy === true || hinder !== undefined} onclick={() => void press()}>{label}</Button></div>
       <p class="hint">{at ? t('Until then you can change the time or stop the send.') : t('An email that has gone cannot be taken back. Send a test first if you are unsure.')}</p>
     {:else}
       <Skeleton width="lg" /><Skeleton /><Skeleton width="sm" />

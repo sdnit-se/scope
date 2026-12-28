@@ -176,6 +176,50 @@ test "one's own cards stand in their lane when a board by owner shows only what 
     assert in_order(p, ["Sven 1", "Network"])
 }
 
+/// A press on one of those that can be picked in what is open. The lists of the page and the closed lanes have the same names.
+fn picks_there(mut p: web.Trial, name: str) {
+    for i in 0..p.app.drawn.nodes.len() {
+        let node = i.to_u32()
+        if (p.app.drawn.attr(node, "role") ?? "") == "option" && p.called(node) == name { p.happens(web.Happened { what: "press", node: p.app.drawn.nodes[i].dom }); return }
+    }
+    assert name == "nothing there is called that"
+}
+test "a lane that somebody has hidden stays hidden, stands where they put it, and comes back with a press" {
+    let p = a_board("/deal?view=$C", "[{\"id\":\"$C\",\"name\":\"In work\",\"looks\":\"board\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"stage\",\"shown\":[\"meeting\",\"gone\",\"qualification\"],\"width\":200}}]")
+    p.settles()
+    assert in_order(p, ["In work 4", "Meeting 3", "Qualification 1"]) && !p.shows("Won 64") && !p.shows("Lost 61") && !p.reads().contains("Save ")
+    // What stands in it is not counted either, as in the screens before these, and what is no choice any more is not asked for.
+    assert p.sent.any({ one => one.contains("{\"field\":\"stage\",\"is\":[\"meeting\",\"qualification\"]}") }) && !p.sent.any({ one => one.contains("gone") })
+    p.press("Group by")
+    picks_there(mut p, "Won")
+    assert p.address() == "/deal?view=$C&by=${web.encoded("stage:meeting,qualification,won")}" && in_order(p, ["Meeting 3", "Qualification 1", "Won 0"]) && !p.shows("Lost 0") && !p.shows("Lost 61")
+}
+
+test "a lane is hidden on any board, and with all of them there is nothing to keep" {
+    let p = a_board("/deal?looks=board")
+    p.press("Group by")
+    picks_there(mut p, "Lost")
+    // Those without any stage are still there, though nobody has said so.
+    assert p.address() == "/deal?by=${web.encoded("stage:qualification,meeting,won,old,null")}&looks=board" && !p.shows("Lost 61") && p.shows("Won 64")
+    picks_there(mut p, "Lost")
+    assert p.address() == "/deal?looks=board" && p.shows("Lost 61")
+}
+
+test "M shows one's own and then all again, also on a board by whose they are" {
+    for by in ["", "&by=owner"] {
+        let p = a_board("/deal?looks=board$by")
+        let was = p.address()
+        p.hits("m")
+        assert p.address().contains("only=${web.encoded("[{\"field\":\"owner\",\"is\":\"me\"}]")}")
+        p.hits("m")
+        assert p.address() == was
+    }
+    // Where nothing has an owner it does nothing.
+    let none = a_list("/note")
+    none.hits("m")
+    assert none.address() == "/note"
+}
+
 test "the measure decides whether a number can be added" {
     for measure in ["amount", "count", "change", "days", "months", ""] {
         let f = scope.Field.plain("example", "Example", .Number)
@@ -185,4 +229,29 @@ test "the measure decides whether a number can be added" {
         f.holds = .Money
         assert summable(f) == (measure is "amount" | "count" | "")
     }
+}
+
+test "a card goes to a lane that is hidden, by its menu and by S" {
+    let p = a_board("/deal?looks=board&view=all&by=${web.encoded("stage:qualification,meeting,null")}")
+    assert !p.shows("Won 64")
+    p.happens(web.Happened { what: "menu", node: p.node_of("group"), text: A })
+    p.press("Move to Alt ← →")
+    picks_there(mut p, "Won")
+    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$A\",\"make\":false,\"set\":{\"stage\":\"won\"}")
+    p.settles()
+    assert p.shows("1 card moved to Won. Undo")
+}
+
+test "what has a stage that is not offered any more stays when another one is hidden, and can be hidden itself" {
+    let p = a_board("/deal?looks=board&view=all")
+    p.becomes("deal", "[${deal(A, "Network", "\"meeting\"", "1")},${deal(B, "Relic", "\"old\"", "2")},${deal(C, "Loose", "null", "3")}]")
+    p.press("Group by")
+    picks_there(mut p, "Lost")
+    p.settles()
+    assert p.shows("Relic") && p.shows("Loose") && p.sent.any({ one => one.contains("\"is\":[\"meeting\",\"old\",\"qualification\",\"won\"]") || one.contains("\"is\":[\"qualification\",\"meeting\",\"won\",\"old\"]") })
+    picks_there(mut p, "Old")
+    assert p.address().contains(web.encoded("stage:qualification,meeting,won,null"))
+    // It is offered again for as long as it is hidden.
+    picks_there(mut p, "Old")
+    assert p.address().contains(web.encoded("stage:qualification,meeting,won,null,old"))
 }

@@ -227,16 +227,16 @@ test "a day that was picked without a text is not there for the next one" {
 test "what is open on one company is not open on the next" {
     let p = opens("/customers/$B")
     p.press("When: Today")
-    assert p.shows("Next Monday")
+    assert p.shows("Yesterday")
     p.press("Öberg Data")
-    assert p.address() == "/customers/$A" && p.shows("When: Today") && !p.shows("Next Monday")
+    assert p.address() == "/customers/$A" && p.shows("When: Today") && !p.shows("Yesterday")
     // What only sorts or filters behind it lets it stand.
     p.press("When: Today")
     p.types("Search", "ö")
-    assert p.address() == "/customers/$A?words=%C3%B6" && p.shows("Next Monday")
+    assert p.address() == "/customers/$A?words=%C3%B6" && p.shows("Yesterday")
     // Nor is it when the browser goes back or forward.
     p.happens(web.Happened { what: "back", text: "/customers/$B" })
-    assert p.shows("When: Today") && !p.shows("Next Monday")
+    assert p.shows("When: Today") && !p.shows("Yesterday")
 }
 
 test "the arrows go on from a day that was typed" {
@@ -328,17 +328,19 @@ test "a note that waits is let go of when it is written in another tab" {
     p.writes("Write a note", "They want")
     p.press("Save")
     p.loses(401)
-    assert p.shows("Sign in") && p.shows("They want") && p.holds("Write a note") == ""
+    assert p.shows("They want") && p.holds("Write a note") == ""
     // The other tab begins with what is kept, and empties it when the server has it.
     p.happens(web.Happened { what: "kept", key: "note $B $ME", text: "\"They want\"" })
     assert p.shows("They want")
     p.happens(web.Happened { what: "kept", key: "note $B $ME", text: "\"\"" })
     assert !p.shows("They want") && p.holds("Write a note") == ""
-    p.waits(5_000)
+    p.loses(401)
+    assert p.shows("Sign in to Scope")
+    p.happens(web.Happened { what: "seen" })
     p.settles()
     let notes: u64 = 0
     for one in p.sent { if one.contains("They want") { notes += 1 } }
-    assert !p.shows("Sign in") && notes == 1
+    assert !p.shows("Sign in to Scope") && notes == 1
 }
 
 test "a day that is picked before the first letter stays, though another tab opens the same company or the program falls" {

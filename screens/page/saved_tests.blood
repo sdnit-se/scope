@@ -186,7 +186,7 @@ test "whatever today's screens can ask is said in words" {
     for (asked, said) in [
         ("{\"field\":\"closes\",\"from\":\"month-3m\",\"before\":\"month\"}", "Closes: last 3 months"), ("{\"field\":\"closes\",\"from\":\"today+1d\",\"before\":\"today+15d\"}", "Closes: next 14 days"), ("{\"field\":\"closes\",\"from\":\"quarter\",\"before\":\"quarter+3m\"}", "Closes: This quarter"),
         ("{\"field\":\"closes\",\"from\":\"quarter-6m\",\"before\":\"quarter\"}", "Closes: last 2 quarters"), ("{\"field\":\"closes\",\"before\":\"today\"}", "Closes: in the past"), ("{\"none\":[{\"field\":\"name\",\"has\":\"test\"}]}", "Name: not test"), ("{\"field\":\"company\",\"is\":\"$B\"}", "Company: Stenvik Energi"),
-        ("{\"any\":[{\"field\":\"name\",\"has\":\"a\"},{\"field\":\"name\",\"has\":\"b\"}]}", "More conditions"), ("{\"words\":\"net\"}", "With the words: net"), ("{\"field\":\"company.owner\",\"is\":\"me\"}", "Account owner: me"), ("{\"field\":\"company.city\",\"empty\":true}", "City: nothing"),
+        ("{\"any\":[{\"field\":\"name\",\"has\":\"a\"},{\"field\":\"name\",\"has\":\"b\"}]}", "Name: a or Name: b"), ("{\"words\":\"net\"}", "With the words: net"), ("{\"field\":\"company.owner\",\"is\":\"me\"}", "Account owner: me"), ("{\"field\":\"company.city\",\"empty\":true}", "City: nothing"),
     ] { std.test.assert_msg(chip_of(asked).contains(said), "$said is not in ${chip_of(asked)}") }
 }
 
@@ -276,4 +276,15 @@ test "whatever a list keeps of its groups besides stays, and a length of time is
     days.becomes("view", "[${one.replace("\"looks\":\"table\"", "\"looks\":\"calendar\"").replace("\"groups\":null", "\"groups\":{\"by\":\"closes\",\"per\":\"month\",\"hide_empty\":true}")}]")
     days.press("Save")
     assert last_sent(days).contains("\"set\":{\"groups\":{\"by\":\"closes\",\"hide_empty\":true,\"per\":\"week\"}}")
+}
+
+test "which lanes show is saved with the list, and what else today's screens keep of it stays" {
+    let p = with_saved("/deal?view=$MY_LIST")
+    let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}", "{\"kind\":\"deal\"}").replace("\"looks\":\"table\"", "\"looks\":\"board\"").replace("\"groups\":null", "\"groups\":{\"by\":\"stage\",\"shown\":[\"won\"],\"width\":200}")
+    p.becomes("view", "[$one]")
+    assert !p.reads().contains("Save ")
+    p.press("Group by")
+    picks_there(mut p, "Meeting")
+    p.press("Save")
+    assert last_sent(p).contains("\"set\":{\"groups\":{\"by\":\"stage\",\"width\":200,\"shown\":[\"won\",\"meeting\"]}}")
 }
