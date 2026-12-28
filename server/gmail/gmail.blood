@@ -242,11 +242,7 @@ pub struct Connect {
 }
 
 @derive(std.Json, scope.Ts)
-pub struct There {
-    pub url: str,
-    /// It holds for half an hour, so a page that stays open asks for another before that.
-    pub rests: Vec<str>,
-}
+pub struct There { pub url: str, @std.Json(omit_empty) pub rests: Vec<str> = [] }
 
 priv const SCOPE: str = "https://www.googleapis.com/auth/gmail."
 priv const HALF_AN_HOUR: i64 = 1_800
@@ -275,6 +271,8 @@ priv fn connect(ask: Connect) -> There needs { scope.Records, scope.Vault } fail
         purpose.push("~$hidden")
     }
     let state = signed(member, purpose, now())
+    // A page can stand open for longer than Google may be on its way back, and asks for another before this one is over.
+    let old = std.time.format_rfc3339(std.time.Timestamp { ns: (now() + HALF_AN_HOUR - 600) * 1_000_000_000 })
     let asked = form([
         ("client_id", client(ask.purpose)?.id), ("redirect_uri", "${scope.Records.address()}${door(ask.purpose)}"),
         ("response_type", "code"), ("scope", if sorts { allows } else { "openid email $allows" }),
@@ -282,8 +280,7 @@ priv fn connect(ask: Connect) -> There needs { scope.Records, scope.Vault } fail
         ("code_challenge_method", "S256"),
         ("code_challenge", std.enc.base64_str(scope.Vault.hash(proof(state)), .UrlNoPad)),
     ])
-    let until = scope.moment_after(scope.moment(), "20 minutes")
-    There { url: "${scope.outside("accounts.google.com/o/oauth2/v2/auth")?}?$asked", rests: ["clock:$until"] }
+    There { url: "${scope.outside("accounts.google.com/o/oauth2/v2/auth")?}?$asked", rests: ["connection", "setting", "member", "clock:$old"] }
 }
 
 /// The account whose mail is sorted, which need not be the one that somebody signs in with.

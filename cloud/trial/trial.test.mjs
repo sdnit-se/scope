@@ -6,17 +6,21 @@ import { createServer } from "node:http"
 import { connect } from "node:net"
 import { world } from "./world.mjs"
 
-let it, outside, url, busy = 0, most = 0
+let it, outside, url, waiting = 0
+const both = Promise.withResolvers(), answer = Promise.withResolvers()
 before(async () => {
   it = await world(); await it.start(); assert.equal((await it.ask("/make/2000")).text, "made")
-  // Another server, which takes its time and says how many it had at once.
+  // Hold the first two requests open until the independent echo has answered.
   outside = createServer(async (asks, answers) => {
-    most = Math.max(most, ++busy)
     const [, large, unsaid] = /^\/large\/(\d+)(-unsaid)?/.exec(asks.url) ?? []
-    if (large) { busy--; if (!unsaid) answers.setHeader("content-length", large); for (let left = Number(large); left > 0; left -= 65536) answers.write(Buffer.alloc(Math.min(left, 65536), 120)); return answers.end() }
-    if (asks.url === "/drop") { busy--; return asks.socket.destroy() }
+    if (large) { if (!unsaid) answers.setHeader("content-length", large); for (let left = Number(large); left > 0; left -= 65536) answers.write(Buffer.alloc(Math.min(left, 65536), 120)); return answers.end() }
+    if (asks.url === "/drop") { return asks.socket.destroy() }
     let body = ""; for await (const one of asks) body += one
-    await new Promise((r) => setTimeout(r, 200)); busy--
+    if (asks.method === "GET" && (asks.url === "/a" || asks.url === "/b")) {
+      if (++waiting === 2) both.resolve()
+      await answer.promise
+      waiting--
+    }
     answers.end(`${asks.method} ${asks.headers["x-turn"]}${asks.url}<${body}>`)
   }).listen(0, "127.0.0.1"); await new Promise((r) => outside.on("listening", r)); url = `http://127.0.0.1:${outside.address().port}`
 })
@@ -60,8 +64,13 @@ test("somebody with the word has it do something with their own hands", async ()
 })
 test("two that wait outside do not disturb each other nor anybody else", async () => {
   const two = Promise.all(["/a", "/b"].map((path) => text("/outside", { method: "POST", body: url + path })))
-  await new Promise((r) => setTimeout(r, 100)); const since = performance.now(); assert.equal(await text("/echo"), ""); assert.ok(performance.now() - since < 100)
-  assert.deepEqual(await two, ["a: 200 200 POST 2/a<GET 1/a<>>", "b: 200 200 POST 2/b<GET 1/b<>>"]); assert.equal(most, 2)
+  try {
+    // If the outside calls time out first, fail here as well as on their answers.
+    await Promise.race([both.promise, two])
+    assert.equal(waiting, 2)
+    assert.equal(await text("/echo"), "")
+  } finally { answer.resolve() }
+  assert.deepEqual(await two, ["a: 200 200 POST 2/a<GET 1/a<>>", "b: 200 200 POST 2/b<GET 1/b<>>"])
 })
 test("a program that may wait can call as deep as any other", async () => {
   assert.equal(await text("/deep/8000"), "4000"); assert.equal(await text("/outside", { method: "POST", body: "deep/8000" }), "8000: 4000")

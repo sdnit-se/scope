@@ -126,7 +126,10 @@ test("a program that throws says where, what it printed comes along, and each li
   assert.match(await runs(`return "x".repeat(30000)`), /^What the program gives back is 30002 characters, and 24000 is the most\. Count or pick/)
   assert.match(await runs(`await new Promise(() => {})`), /waits for something that never comes/)
   // What it wrote before it was stopped stands, and the refusal says how to take it back.
-  const many = await runs(`await scope("change", { changes: [{ kind: "company", id: "${uuid(40)}", make: true, set: { name: "Before the end" } }] }); for (;;) await scope("me")`, { id: uuid(902) })
+  // Finish the write first. Ask for the next thousand together so that the call limit wins even on a slow machine.
+  const many = await runs(`
+    await scope("change", { changes: [{ kind: "company", id: "${uuid(40)}", make: true, set: { name: "Before the end" } }] })
+    await Promise.all(Array.from({ length: 1000 }, () => scope("me")))`, { id: uuid(902) })
   assert.match(many, /^The program made more than 1000 calls and was stopped\. Ask for many records in one call/)
   assert.match(many, new RegExp(`stands: lines of history by kind {"company":1}, in 1000 calls\\. \`undo\` with the call ${uuid(902)} takes all of it back\\. A run after that takes a new id`))
   assert.equal((await asks({ do: "undo", with: { call: uuid(902) } })).status, 200)
