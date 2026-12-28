@@ -176,15 +176,17 @@ test "one's own cards stand in their lane when a board by owner shows only what 
     assert in_order(p, ["Sven 1", "Network"])
 }
 
+/// A press in what is open. The lists of the page have the same names as some of the lanes.
+fn offers(mut p: web.Trial, name: str) { p.happens(web.Happened { what: "press", node: p.node_called("button", name) }) }
 test "a lane that somebody has hidden stays hidden, stands where they put it, and comes back with a press" {
     let p = a_board("/deal?view=$C", "[{\"id\":\"$C\",\"name\":\"In work\",\"looks\":\"board\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"stage\",\"shown\":[\"meeting\",\"gone\",\"qualification\"],\"width\":200}}]")
     p.settles()
-    assert in_order(p, ["In work 4", "Meeting 3", "Qualification 1"]) && !p.shows("Won") && !p.shows("Lost") && !p.reads().contains("Save ")
+    assert in_order(p, ["In work 4", "Meeting 3", "Qualification 1"]) && !p.shows("Won 64") && !p.shows("Lost 61") && !p.reads().contains("Save ")
     // What stands in it is not counted either, as in the screens before these, and what is no choice any more is not asked for.
     assert p.sent.any({ one => one.contains("{\"field\":\"stage\",\"is\":[\"meeting\",\"qualification\"]}") }) && !p.sent.any({ one => one.contains("gone") })
     p.press("Group by")
-    p.press("Won")
-    assert p.address() == "/deal?view=$C&by=${web.encoded("stage:meeting,qualification,won")}" && in_order(p, ["Meeting 3", "Qualification 1", "Won 0"]) && !p.shows("Lost 0")
+    offers(mut p, "Won")
+    assert p.address() == "/deal?view=$C&by=${web.encoded("stage:meeting,qualification,won")}" && in_order(p, ["Meeting 3", "Qualification 1", "Won 0"]) && !p.shows("Lost 0") && !p.shows("Lost 61")
     p.press("Save")
     assert p.sent[p.sent.len() - 1].contains("\"set\":{\"groups\":{\"by\":\"stage\",\"shown\":[\"meeting\",\"qualification\",\"won\"],\"width\":200}}")
 }
@@ -192,9 +194,9 @@ test "a lane that somebody has hidden stays hidden, stands where they put it, an
 test "a lane is hidden on any board, and with all of them there is nothing to keep" {
     let p = a_board("/deal?looks=board")
     p.press("Group by")
-    p.press("Lost")
+    offers(mut p, "Lost")
     assert p.address() == "/deal?by=${web.encoded("stage:qualification,meeting,won")}&looks=board" && !p.shows("Lost 61") && p.shows("Won 64")
-    p.press("Lost")
+    offers(mut p, "Lost")
     assert p.address() == "/deal?looks=board" && p.shows("Lost 61")
 }
 
