@@ -811,6 +811,7 @@ fn Writing.puts_table(mut w: Writing) {
     w.stands(first, 0)
 }
 fn Writing.is_name(w: Writing, i: u64) -> bool { let deep = w.lines[i].within.len(); deep > 0 && w.is_title(i) }
+fn Writing.has_joined(w: Writing, t: Tabled, how: str) -> bool { [k for k in t.from..t.to].any({ k => held_number(w.lines[k].within[t.deep + 2].set, how) > 1 }) }
 fn Writing.does_table(mut w: Writing, how: str) {
     let (i, _, _, _) = w.span()
     let .Some(t) = w.table_at(i) else { return }
@@ -819,9 +820,9 @@ fn Writing.does_table(mut w: Writing, how: str) {
     let cells = w.cells(t.rows[row], t.deep)
     let column = 0u64
     for c in 0..cells.len() { if cells[c] <= i { column = c } }
-    // One in which cells are joined keeps its columns, since nobody can say which they are, and so do its rows.
-    let is_plain = [k for k in t.from..t.to].all({ k => !(w.lines[k].within[t.deep + 2].set.contains("span\":") && (held_number(w.lines[k].within[t.deep + 2].set, "colspan") > 1 || held_number(w.lines[k].within[t.deep + 2].set, "rowspan") > 1)) })
-    if !is_plain && !(how is "row" | "less table") { return }
+    // One in which cells are joined keeps its columns, since nobody can say which they are, and its rows where one cell stands in several.
+    let (joined, tall) = (w.has_joined(t, "colspan"), w.has_joined(t, "rowspan"))
+    if tall && how != "less table" || joined && !(how is "row" | "less row" | "less table") { return }
     match how {
         "row" => {
             let (after, id): (u64, u64) = (block_end(w.lines, t.rows[row], t.deep + 1), w.fresh())

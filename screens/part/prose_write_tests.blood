@@ -509,3 +509,19 @@ test "what is marked within one point or one cell is those lines, and nothing th
     holds("in a cell", t.lines)
     assert t.lines[0].within.len() == 3 && text_of(t.lines[0].runs) == "a" && text_of(t.lines[1].runs) == "d" && [l.id for l in t.lines if around_at(l, "table").is_some()].len() == 9
 }
+
+test "a table with joined cells keeps what joining them has made" {
+    for (how, rows, columns) in [("rowspan", 0u64, 0u64), ("colspan", 1, 0)] {
+        let w = text("|")
+        w.does(.Table("new"))
+        w.types("a")
+        w.lines[0].within[2].set = set_with("tableHeader", w.lines[0].within[2].set, how, "2")
+        let many = w.lines.len()
+        w.does(.Table("column"))
+        std.test.assert_msg(w.lines.len() == many + columns, "$how: a column")
+        w.does(.Table("row"))
+        std.test.assert_msg(w.lines.len() == many + rows * 3, "$how: a row")
+        w.does(.Table("less table"))
+        assert w.lines.len() == 1
+    }
+}
