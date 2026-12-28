@@ -45,6 +45,20 @@ test "light, dark and the language hold at once, and the server is told" {
     assert p.sent[p.sent.len() - 1].contains("{\"language\":\"sv-SE\"}")
 }
 
+test "how dates, times, numbers and the size of everything are lies with the colleague, and holds at once" {
+    let kinds = settings_kinds("\"see\"").replace("]}]", ",${field("dates", "Dates", "choice")},${field("times", "Times", "choice")},${field("size", "Text size", "choice")}]}]")
+    let site = web.Site { around: part.site, pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
+    let p = web.trial(site, "/settings/look", [("member", "[{\"id\":\"$SARA\",\"name\":\"Sara Lind\",\"dates\":null,\"times\":null,\"size\":null}]")], kinds: kinds)
+    assert p.shows("27 Dec 2025") && p.shows("Dec 27, 2025") && p.shows("2025-12-27") && !p.shows("A calendar begins on")
+    p.press("2:30 PM")
+    assert p.sent[p.sent.len() - 1].contains("{\"times\":\"12\"}")
+    p.settles()
+    p.press("Large")
+    assert p.sent[p.sent.len() - 1].contains("{\"size\":\"large\"}")
+    p.becomes("member", "[{\"id\":\"$SARA\",\"name\":\"Sara Lind\",\"dates\":\"month_first\",\"times\":\"12\",\"size\":\"large\"}]")
+    assert (p.kept.lookup("likes") ?? "").contains("\"dates\":\"month_first\"") && p.app.v.row == 40
+}
+
 test "a setting is found by what it does, and stands marked where it is" {
     let p = in_settings("/settings", "\"see\",\"change\"")
     p.types("Search settings", "phone num")

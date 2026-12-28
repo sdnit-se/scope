@@ -6,8 +6,6 @@ namespace scope
 pub service Records {
     /// Rows the caller may see.
     fn find(ask: Find) -> Found fails { Refusal };
-    /// For a file link only. The pass must still work and the file must still be visible to it.
-    fn file_visible(pass: str, file: Id, trashed: bool, upload: bool) -> bool fails { Refusal };
     fn beside(ask: Beside) -> Neighbours fails { Refusal };
     fn total(ask: Total) -> Totals fails { Refusal };
     /// A timer can count as a colleague. A caller can count only as themselves, including any narrower role.
@@ -283,14 +281,6 @@ priv fn worked(book: Book, by: Actor, id: Option<Id>) -> Work needs { Vault } {
 /// Scope once more for it.
 pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn find(ask: Find) -> Found fails { Refusal } { let w = at_home()?; rows_found(hand(w), w.by, ask)? }
-    fn file_visible(pass: str, file: Id, trashed: bool, upload: bool) -> bool fails { Refusal } {
-        let _ = at_home()?
-        let by = let_in(pass)?
-        if upload && !may(by, "file.done")? { return false }
-        let which = Where { field: .Some("id"), equals: .Some(.Str { value: "$file" }) }
-        let ask = Find { kind: "file", fields: .Some([]), fits: .Some(which), trashed }
-        !rows_found(by, by, ask)?.each<One>()?.is_empty()
-    }
     fn beside(ask: Beside) -> Neighbours fails { Refusal } { let w = at_home()?; neighbours(hand(w), w.by, ask)? }
     fn total(ask: Total) -> Totals fails { Refusal } { let w = at_home()?; added_up(hand(w), w.by, ask)? }
     fn total_for(member: Id, ask: Total) -> Totals fails { Refusal } {
