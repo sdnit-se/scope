@@ -53,6 +53,9 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside } fails { sc
         open: .Granted, knows: "It takes a picture only from what `find` has shown, and says nothing of it."
     )?
     b.reads("pictures", "Which records have a picture, and which file it is.", pictures)?
+    b.reads(
+        "house", "What the company is called, which file its logo is, and the pictures of colleagues.", house
+    )?
     b.door("GET", "/file/{file}", "file.get")
     b.reads("file.get", "Gives a file to whoever may see its record.", give, open: .Inside)?
     b.door("GET", "/logo", "logo.get")
@@ -61,7 +64,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside } fails { sc
         open: .Inside
     )?
     b.writes(
-        "files.tidy", "Erases what somebody began to send more than a day ago and never finished, and old logos.", tidy,
+        "files.tidy", "Erases incomplete uploads after a day, unsent reply files after 30 days, and old logos.", tidy,
         open: .Inside, every: "03:50"
     )?
     b.sends(
@@ -345,24 +348,56 @@ priv fn pictures(ask: Pictures) -> Seen needs { scope.Records } fails { scope.Re
     let (out, rests): (Vec<Picture>, Vec<str>) = ([], ["file"])
     for kind in scope.Records.kinds()? {
         if !there.any({ one => one.kind == kind.name }) { continue }
-        let at = kind.fields.find_index({ field => field.holds is .Link && field.links == .Some("file") }) ?? continue
-        let name = kind.fields[at].name.clone()
+        let .Some(some) = pictured(
+            kind, [scope.Where { field: .Some("id"), equals: .Some(these(ask.of)) }]
+        )? else { continue }
         rests.push(kind.name.clone())
-        let fits = scope.Where { field: .Some("id"), equals: .Some(these(ask.of)), all: .Some([
-            scope.Where { field: .Some(name.clone()), empty: .Some(false) },
-        ]) }
-        let found = scope.Records.find(scope.Find {
-            kind: kind.name.clone(), fields: .Some([name.clone()]), limit: .Some(2_000), fits: .Some(fits),
-        })?
-        for row in found.each<std.json.Value>()? {
-            let .Some(link) = row.get_view(name) else { continue }
-            let (of, file): (Row, Row) = (
-                scope.decoded(std.json.encode(row))?, scope.decoded(std.json.encode(link))?
-            )
-            out.push(Picture { of: of.id, file: file.id })
-        }
+        out.append_move(some)
     }
     Seen { pictures: out, rests }
+}
+
+/// Those of a kind that fit and have a picture, or nothing when that kind has none.
+priv fn pictured(
+    kind: scope.Kind, move fits: Vec<scope.Where>
+) -> Option<Vec<Picture>> needs { scope.Records } fails { scope.Refusal } {
+    let at = kind.fields.find_index({ field => field.holds is .Link && field.links == .Some("file") }) ?? return .None
+    let name = kind.fields[at].name.clone()
+    fits.push(scope.Where { field: .Some(name.clone()), empty: .Some(false) })
+    let found = scope.Records.find(scope.Find {
+        kind: kind.name.clone(), fields: .Some([name.clone()]), limit: .Some(2_000),
+        fits: .Some(scope.Where { all: .Some(fits) }),
+    })?
+    let out: Vec<Picture> = []
+    for row in found.each<std.json.Value>()? {
+        let .Some(link) = row.get_view(name) else { continue }
+        let (of, file): (Row, Row) = (scope.decoded(std.json.encode(row))?, scope.decoded(std.json.encode(link))?)
+        out.push(Picture { of: of.id, file: file.id })
+    }
+    .Some(out)
+}
+
+/// What stands around every page of the new screens, in one answer.
+@derive(std.Json, scope.Ts)
+pub struct House {
+    pub name: Option<str>, pub logo: Option<scope.Id>,
+    /// Of colleagues, by their ids.
+    pub faces: Vec<Picture>,
+    pub rests: Vec<str>,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Outside_ { name: Option<str>, logo: Option<scope.Id> }
+
+priv fn house(_ask: scope.Nothing) -> House needs { scope.Records } fails { scope.Refusal } {
+    let seen: Vec<Outside_> = scope.known_unseen("The name and the logo stand on the page where one signs in too.", sql"""
+        SELECT (SELECT value ->> '$$' FROM setting WHERE lower(name) = 'company') AS name,
+          (SELECT f.id FROM setting s JOIN record r ON r.uid = s.value ->> '$$' JOIN file f ON f.id = r.id
+            WHERE lower(s.name) = 'logo' AND f.type IS NOT NULL) AS logo
+        """)?
+    let faces: Vec<Picture> = []
+    for kind in scope.Records.kinds()? { if kind.name == "member" { faces = pictured(kind, [])? ?? [] } }
+    House { name: seen[0].name.clone(), logo: seen[0].logo, faces, rests: ["setting", "member"] }
 }
 
 // ── Out ──
@@ -474,10 +509,15 @@ priv fn logo_fits(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.
 priv fn tidy(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("unfinished-file")?
     let (day, week) = (scope.moment_after(scope.moment(), "-1 day"), scope.moment_after(scope.moment(), "-7 days"))
+    let month = scope.moment_after(scope.moment(), "-30 days")
+    // Only a draft can finish a member's upload without putting it on a record.
+    // Send sets "on" in the same transaction that writes the reply.
     let left: Vec<Row> = scope.known(sql"""
         SELECT f.id FROM file_all f JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made
           LEFT JOIN act t ON t.id = f.trashed
-        WHERE f.type IS NULL AND m.at < $day OR m.why = 'logo' AND t.at < $week LIMIT 500
+        WHERE (f.type IS NULL AND m.at < $day) OR (m.why = 'logo' AND t.at < $week)
+           OR (f.type IS NOT NULL AND f."on" IS NULL AND f.trashed = 0 AND m.by IS NOT NULL AND m.at < $month)
+        LIMIT 500
         """)?
     scope.Records.erase_all([one.id for one in left])?
     scope.Nothing {}

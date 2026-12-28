@@ -107,7 +107,17 @@ priv fn me() -> sql.Query needs { scope.Records } { scope.it(scope.Records.by().
 // ── What the panel begins with ──
 
 @derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Begin { pub id: scope.Id, @std.Json(omit_empty) pub with_contacts: Option<bool> = .None }
+
+@derive(std.Json, scope.Ts, scope.Row)
+pub struct Addressee { pub id: scope.Id, pub address: str }
+
+@derive(std.Json, scope.Ts)
 pub struct Begun {
+    @std.Json(omit_empty) pub rests: Vec<str> = [],
+    /// The people behind the suggested addresses, including a sole contact.
+    @std.Json(omit_empty) pub contacts: Vec<Addressee> = [],
     /// The address that you send from, or else why you cannot.
     @std.Json(omit_empty) pub sends: Option<str>,
     @std.Json(omit_empty) pub no_sending: Option<str>,
@@ -126,7 +136,13 @@ pub struct Begun {
 
 /// An address that Gmail lets somebody send from.
 @derive(std.Json, scope.Ts)
-pub struct Sender { pub address: str, pub name: str, pub reply_to: str, pub usual: bool }
+pub struct Sender {
+    pub address: str, pub name: str, pub reply_to: str, pub usual: bool,
+    @std.Json(omit_empty) pub signature: Option<Signature> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Signature { pub text: str, pub picture: bool, pub stamp: str }
 
 @derive(std.Json, scope.Ts, scope.Row)
 pub struct Earlier { pub note: scope.Id, pub subject: str, @std.Json(omit_empty) pub at: Option<str> }
@@ -134,12 +150,20 @@ pub struct Earlier { pub note: scope.Id, pub subject: str, @std.Json(omit_empty)
 @derive(std.Json)
 priv struct Desk { begun: Begun, read: Option<scope.gmail.Way> }
 
-priv fn begin(ask: About) -> Desk needs { scope.Records } fails { scope.Refusal } {
+priv fn begin(ask: Begin) -> Desk needs { scope.Records } fails { scope.Refusal } {
+    if !scope.Records.may("mail.write") && !scope.Records.may("mail.log") {
+        fail scope.Refusal.new(.Forbidden, "You cannot write or log mail.")
+    }
     let (sends, no_sending, _) = way_or_why("send")
     let (reads, no_reading, read) = way_or_why("read")
-    let (to, people) = recipients(ask.id)?
+    let more = ask.with_contacts == .Some(true)
+    let found = recipients(ask.id, more)?
+    let contacts = [Addressee { id: who.id, address: (who.email ?? "").lower() } for who in found if more]
+    let to: Vec<str> = if !found.is_empty() && found.all({ one => one.id == found[0].id }) { [(found[0].email ?? "").clone()] } else { [] }
+    let people: Vec<Person> = if found.len() == 1 { [] } else { [named_person(who) for who in found] }
+    let rests: Vec<str> = if more { ["person", "company", "deal", "candidate", "note", "member", "connection", "setting", "role", "holds"] } else { [] }
     let (threads, unsure) = (earlier(ask.id)?, unsure()?)
-    Desk { begun: Begun { sends, no_sending, reads, no_reading, senders: [], to, people, threads, unsure }, read }
+    Desk { begun: Begun { rests, contacts, sends, no_sending, reads, no_reading, senders: [], to, people, threads, unsure }, read }
 }
 
 /// The caller's address in Gmail for a purpose or else why there is none, and the way there.
@@ -156,7 +180,23 @@ priv fn only(account: str) -> Sender { Sender { address: account.clone(), name: 
 priv fn see_senders(desk: Desk) -> Vec<Sender> needs { scope.Outside, scope.Vault } {
     let .Some(account) = desk.begun.sends else { return [] }
     let .Some(way) = desk.read else { return [only(account)] }
-    try { senders_in(scope.gmail.opened(way)?, way.account)? } catch { scope.Refusal { .. } => [only(account)] }
+    try {
+        let gmail = scope.gmail.opened(way)?
+        let all = gmail.get<AllSendAs>("settings/sendAs")?.all
+        let senders = addresses_of(all, way.account)
+        if !desk.begun.rests.is_empty() {
+            for sender in mut senders {
+                if all.find({ one => one.address.lower() == sender.address }) is .Some(one) {
+                    let signed = signed_page(gmail, one.signature, "")
+                    sender.signature = .Some(Signature {
+                        text: signed.text.clone(), picture: has_picture(signed.page),
+                        stamp: std.enc.hex_str(scope.Vault.hash(std.json.encode(signed))),
+                    })
+                }
+            }
+        }
+        senders
+    } catch { scope.Refusal { .. } => [only(account)] }
 }
 
 priv fn begun(desk: Desk, senders: Vec<Sender>) -> Begun { Begun { senders: senders.clone(), ..desk.begun.clone() } }
@@ -176,14 +216,18 @@ priv struct AllSendAs { @std.Json(rename: "sendAs", omit_empty) all: Vec<SendAs>
 pub fn senders_in(gmail: scope.gmail.Gmail, account: str) -> Vec<Sender>
     needs { scope.Outside } fails { scope.Refusal }
 {
+    addresses_of(gmail.get<AllSendAs>("settings/sendAs")?.all, account)
+}
+
+priv fn addresses_of(all: Vec<SendAs>, account: str) -> Vec<Sender> {
     let out: Vec<Sender> = []
-    for one in gmail.get<AllSendAs>("settings/sendAs")?.all {
+    for one in all {
         if !(one.first || one.proven == "accepted") || scope.mail_address(one.address).is_none() { continue }
         let reply_to = scope.mail_address(one.reply_to) ?? ""
         out.push(Sender { address: one.address.lower(), name: one.name.trim().clone(), reply_to, usual: one.usual })
     }
-    if !out.any({ one => one.address == account }) { return [only(account)] }
-    if !out.any({ one => one.usual }) { for one in mut out { one.usual = one.address == account } }
+    if !out.any({ one => scope.same_mail(one.address, account) }) { return [only(account)] }
+    if !out.any({ one => one.usual }) { for one in mut out { one.usual = scope.same_mail(one.address, account) } }
     out
 }
 
@@ -229,6 +273,11 @@ priv fn address(text: str) -> str fails { scope.Refusal } {
     scope.mail_address(text) ?? fail scope.Refusal.on("to", "$text is not an e-mail address.")
 }
 
+priv fn to_review(ask: Draft) -> Plan needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if !scope.Records.may("mail.write") { fail scope.Refusal.new(.Forbidden, "You cannot send mail.") }
+    plan(ask)?
+}
+
 priv fn plan(ask: Draft) -> Plan needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let (draft, note) = (checked(ask)?, scope.Records.fresh()?)
     let alone = draft.to.len() == 1 && draft.cc.is_empty()
@@ -264,6 +313,22 @@ priv const COUNTS: [str; 2] = [
     "You have agreed that we see when you open this and which links you use.",
 ]
 
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Tracking { pub about: scope.Id, pub to: str }
+
+@derive(std.Json, scope.Ts)
+pub struct Footer { pub below: str, pub rests: Vec<str> }
+
+/// What stands under the letter even before it has a subject or text.
+priv fn tracking(ask: Tracking) -> Footer needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if !scope.Records.may("mail.write") { fail scope.Refusal.new(.Forbidden, "You cannot send mail.") }
+    let counts = scope.measuring.standing(address(ask.to)?, ask.about)?.says == .Some("yes")
+    Footer { below: if counts { counted_below() } else { "" }, rests: ["person", "deal", "address", "consent", "setting"] }
+}
+
+priv fn counted_below() -> str { "${COUNTS[0]} / ${COUNTS[1]}" }
+
 priv fn added(note: scope.Id, draft: Draft, measuring: str) -> Option<Adds>
     needs { scope.Records, scope.Vault } fails { scope.Refusal }
 {
@@ -275,7 +340,7 @@ priv fn added(note: scope.Id, draft: Draft, measuring: str) -> Option<Adds>
         return .Some(Adds { page, picture: "", below: "${ASKS[0]} / ${ASKS[1]}", way, link: "Svara här / Answer here" })
     }
     let (page, picture) = (marks.links(mail, true, page), marks.picture(mail, true))
-    .Some(Adds { page, picture, below: "${COUNTS[0]} / ${COUNTS[1]}", way, link: "Ändra det / Change that" })
+    .Some(Adds { page, picture, below: counted_below(), way, link: "Ändra det / Change that" })
 }
 
 @derive(std.Json)
@@ -290,16 +355,19 @@ priv struct Ready { mail: Reviewed, signed: Signed }
 
 /// Asks Gmail what only it knows: from whom, and the signature.
 priv fn made_ready(one: Plan) -> Ready needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    // A cached connection record does not say whether Google still accepts
+    // this particular send grant. Check before there can be a note or job.
+    if one.mail.from.is_empty() { let _ = scope.gmail.opened(one.send)? }
     let draft = one.mail.draft.clone()
     let (sender, signed): (Sender, Signed) = (only(one.send.account), Signed { how: "unread" })
     if one.read is .Some(way) {
         match (try as_sender(way, one.send.account, draft)) {
             .Ok(both) => { sender = both.0.clone(); signed = both.1.clone() },
             // What they chose cannot be, and that is not to be passed over.
-            .Err(e) => if e.field == .Some("from") { fail e.clone() } else { signed.how = "unreadable" },
+            .Err(e) => if e.field == .Some("from") || e.field == .Some("gmail") { fail e.clone() } else { signed.how = "unreadable" },
         }
     }
-    if draft.from is .Some(from) && from.trim().lower() != sender.address {
+    if draft.from is .Some(from) && !scope.same_mail(from, sender.address) {
         let instead = "Connect your Gmail for reading too, or send from ${one.send.account}."
         fail scope.Refusal.on("from", "Whether Gmail may send from $from cannot be seen right now. $instead")
     }
@@ -318,7 +386,7 @@ priv fn as_sender(way: scope.gmail.Way, account: str, draft: Draft) -> (Sender, 
 {
     let gmail = scope.gmail.opened(way)?
     let (all, chosen) = (senders_in(gmail, account)?, (draft.from ?? "").trim().lower())
-    let at = all.find_index { each => if draft.from.is_some() { each.address == chosen } else { each.usual } }
+    let at = all.find_index { each => if draft.from.is_some() { scope.same_mail(each.address, chosen) } else { each.usual } }
     let .Some(at) = at else {
         let why = "${draft.from ?? ""} is no address that your Gmail may send from. Choose another one."
         fail scope.Refusal.on("from", why)
@@ -328,9 +396,17 @@ priv fn as_sender(way: scope.gmail.Way, account: str, draft: Draft) -> (Sender, 
 
 /// The seal is made for this colleague and this mail. Nobody else can make it, so nothing is sent that was not
 /// reviewed.
-priv fn seal_of(mail: Reviewed) -> str needs { scope.Records, scope.Vault } {
+priv fn seal_of(mail: Reviewed) -> str needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    // Whose addresses they are is part of the review, even for somebody
+    // left out of Keep on. Only the seal leaves here.
+    let addresses = mail.draft.to.clone()
+    addresses.append_cloned(mail.draft.cc)
+    let people: Vec<Addressee> = scope.known_unseen("The seal changes when a recipient changes. It never gives out their identity.", sql"""
+        SELECT DISTINCT p.id, e.email AS address FROM person_email e JOIN person p ON p.id = e.person
+        WHERE e.email IN ${scope.listed(addresses)} ORDER BY address, p.id
+        """)?
     let who = if scope.Records.by().member is .Some(id) { "$id" } else { "" }
-    std.enc.hex_str(scope.Vault.sign("reviewed $who ${std.json.encode(mail)}"))
+    std.enc.hex_str(scope.Vault.sign("reviewed $who ${std.json.encode(mail)} ${std.json.encode(people)}"))
 }
 
 priv fn reviewed(one: Plan, ready: Ready) -> Review needs { scope.Records, scope.Vault } fails { scope.Refusal } {
@@ -347,7 +423,7 @@ priv fn reviewed(one: Plan, ready: Ready) -> Review needs { scope.Records, scope
         .Some(shown(page_of(draft.text, signed, looks), signed.pictures))
     }
     Review {
-        seal: seal_of(ready.mail), mail: ready.mail.clone(), page, signed: signed.how.clone(), answers,
+        seal: seal_of(ready.mail)?, mail: ready.mail.clone(), page, signed: signed.how.clone(), answers,
         links: proposed(draft.about, everybody, thread)?, just_sent: just_sent(draft.subject, ready.mail.from)?,
         no_mailings: scope.audience.want_none(everybody)?, counted: one.stands.says.clone(),
         asked_at: one.stands.asked_at.clone(), below,
@@ -379,6 +455,18 @@ pub struct Write {
     pub seal: str,
     /// The records that it is kept on: people, companies and deals.
     pub links: Vec<scope.Id>,
+    /// A deliberate repeat after being told when the same mail was sent.
+    pub once_more: bool = false,
+}
+
+/// Compare the words as typed, before adding signatures and tracking. Neither
+/// the order of the addresses nor moving one to Copies makes a new letter.
+priv fn same_mail(mail: Reviewed) -> str needs { scope.Vault } {
+    let addresses = mail.draft.to.clone()
+    addresses.append_cloned(mail.draft.cc)
+    addresses.sort()
+    let parts: Vec<str> = [mail.from.clone(), std.json.encode(addresses), mail.draft.subject.clone(), mail.draft.text.clone()]
+    std.enc.hex_str(scope.Vault.hash(std.json.encode(parts)))
 }
 
 priv fn heading(subject: str) -> str {
@@ -388,8 +476,8 @@ priv fn heading(subject: str) -> str {
 
 /// Writes the note, on the records that were chosen, and leaves the mail to be sent.
 priv fn write(ask: Write) -> About needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    if seal_of(ask.mail) != ask.seal {
-        let why = "The mail is not as it was when you looked it over. Look at it once more before it goes."
+    if seal_of(ask.mail)? != ask.seal {
+        let why = "The mail or one of its contacts has changed since you looked it over. Look at it once more before it goes."
         fail scope.Refusal.new(.Moved, why)
     }
     // Another answer than the one that they were told of has come since, from a colleague or from another tab of their own.
@@ -398,6 +486,20 @@ priv fn write(ask: Write) -> About needs { scope.Records, scope.Vault } fails { 
     }
     if ask.links.is_empty() { fail scope.Refusal.on("links", "Choose at least one record that the mail is kept on.") }
     let (mail, draft, now) = (ask.mail.clone(), ask.mail.draft.clone(), scope.moment())
+    let same = same_mail(mail)
+    // Runs in the write transaction, even if both previews passed together.
+    if !ask.once_more {
+        let recent: Vec<At> = scope.known_unseen(OWN, sql"""
+            SELECT m.at AS at ${sql.frag(SENT)}
+            WHERE x.same_mail = $same AND m.by IS ${me()} AND x.went IN ('sending', 'sent', 'unsure')
+              AND m.at > ${scope.moment_after(now, "-10 minutes")} ORDER BY m.at DESC LIMIT 1
+            """)?
+        if !recent.is_empty() {
+            let when = shown_there(.Some(recent[0].at.clone()))
+            let why = "You already asked to send this mail at $when. Check Sent in Gmail before sending it again."
+            fail scope.Refusal { code: .Taken, ..scope.Refusal.on("once_more", why) }
+        }
+    }
     let one = Message {
         id: "", thread: "", subject: draft.subject.clone(), at: .Some(now.clone()), from: .Some(bare(mail.from)),
         to: [bare(who) for who in draft.to], cc: [bare(who) for who in draft.cc], text: mail.said.clone(), files: [],
@@ -407,14 +509,14 @@ priv fn write(ask: Write) -> About needs { scope.Records, scope.Vault } fails { 
     // What is the colleague's own is written as theirs, so that it comes nowhere they could not write.
     let changes: Vec<scope.Change> = [scope.Change.make("note", mail.note, [
         scope.to("heading", heading(draft.subject)), scope.to("sort", "email"), scope.to("happened", now),
-        scope.to("body", kept_text(one, "Composed in the CRM and sent with Gmail ($through)")),
+        scope.to("body", kept_text(one, "Composed in Scope for Gmail ($through)", true)),
     ])]
     changes.append_move(linked(mail.note, ask.links)?)
     let _ = scope.Records.put(changes)?
     let (thread, leaves) = (if draft.answers is .Some(note) { answered(note)?.thread } else { "" }, scope.leaves_at()?)
     scope.Records.acting("mail-written")?
     let _ = scope.Records.put([scope.Change.to("note", mail.note, [
-        scope.to("sender", mail.from), scope.to("direction", "sent"), scope.to("thread_id", thread),
+        scope.to("sender", mail.from), scope.to("same_mail", same), scope.to("direction", "sent"), scope.to("thread_id", thread),
         // When it is due to leave, which for an agent's is two minutes from now. The five minutes that it has for leaving count from then.
         scope.to("mailed_at", leaves ?? now), scope.to("went", "sending"),
     ])])?
@@ -657,7 +759,7 @@ priv fn look(one: Sought) -> Named needs { scope.Outside, scope.Vault } fails { 
     let same: Vec<str> = []
     for each in gmail.get<Listed>("messages?maxResults=10&q=$asked")?.messages {
         let heads = headed(gmail, each.id, "Message-ID Subject From")?.heads
-        let ours = people_in(head_in(heads, "from")).any { who => who.address == one.sender }
+        let ours = people_in(head_in(heads, "from")).any { who => scope.same_mail(who.address, one.sender) }
         if ours && one_line(readable(head_in(heads, "subject"))) == one.subject {
             same.push(bare_id(head_in(heads, "message-id")))
         }

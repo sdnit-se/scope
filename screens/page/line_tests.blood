@@ -261,6 +261,7 @@ test "the page of keys has every key that a deed has" {
     p.hits("?")
     assert p.shows("Keys")
     for one in part.deeds() { if !one.key.is_empty() { assert p.shows(one.words.key) && p.shows(one.says.key) } }
+    assert p.reads().contains("M Only mine, or all again")
 }
 
 test "G and then a letter goes where it did in the screens before these, and the page of keys says so" {
@@ -319,7 +320,7 @@ test "a link is copied to the page one is on, and to a record, by its old name t
         looks_for(mut p, words)
         p.keys("Search Scope", "Enter")
         p.settles()
-        assert p.copied == "/customers?view=all&sort=-name" && p.shows("The link is copied.")
+        assert p.copied == "/customers?view=all&sort=-name" && p.shows("Copied.")
     }
     let p = a_line("/note")
     looks_for(mut p, "stenvik")
@@ -380,6 +381,40 @@ test "two tabs with a record each do not write over what the other has opened, a
 
 test "every kind that the line finds has a page that knows it" {
     for (kind, page) in [("note", "note"), ("task", "task"), ("file", "files"), ("deal", "deal"), ("assignment", "assignment")] { assert part.address_of(kind, A).starts_with("/$page/") }
+}
+
+test "a setting is found by what it does, after what an ordinary word leads to" {
+    let p = a_line()
+    looks_for(mut p, "dark mode")
+    p.settles()
+    assert p.shows("Dark mode, light or dark") && p.shows("Look and language")
+    p.keys("Search Scope", "Enter")
+    assert p.address().starts_with("/settings/look")
+    // A note that has the word in its title is what somebody looked for, so it stays first. The word itself is marked there.
+    let note = a_line("/customers?view=all", "[{\"id\":\"$B\",\"kind\":\"note\",\"name\":\"English version of the offer\"}]")
+    looks_for(mut note, "english")
+    assert in_order(note, ["version of the offer", "Language, English or Swedish"])
+    note.keys("Search Scope", "Enter")
+    assert note.address().starts_with("/note/$B")
+}
+
+test "a common word in what a setting was called leads to the note that has it, and not away" {
+    for (word, title) in [("fel", "Fel på fakturan"), ("wrong", "The wrong invoice"), ("model", "A model for prices")] {
+        let p = a_line("/customers?view=all", "[{\"id\":\"$B\",\"kind\":\"note\",\"name\":\"$title\"}]")
+        looks_for(mut p, word)
+        p.keys("Search Scope", "Enter")
+        assert p.address().starts_with("/note/$B")
+    }
+}
+
+test "the whole name of a setting leads there, in either language" {
+    for words in ["Something is wrong", "Något är fel", "Your profile"] {
+        let p = a_line()
+        looks_for(mut p, words)
+        assert !p.shows("Not here yet")
+        p.keys("Search Scope", "Enter")
+        assert p.address() == (if words == "Your profile" { "/settings/you" } else { "/settings/wrong" })
+    }
 }
 
 test "something new from a record is about that: a contact, a customer, or whom a task is for" {

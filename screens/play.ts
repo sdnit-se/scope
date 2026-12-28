@@ -3,7 +3,7 @@
 import { by_hand } from '../stand/day/scope.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, readFileSync } from 'node:fs'
-import { at, colleague, crowd, ends_by, engine, pictures, starts, wrote, type How, type Page } from './stage.ts'
+import { at, colleague, crowd, ends_by, engine, pictures, starts, wrote, type How, type Locator, type Page } from './stage.ts'
 
 const bad: string[] = []
 // A part can have two colleagues looking at different pages. Keep their evidence together, also when a wait to open one of them fails.
@@ -233,11 +233,12 @@ const conversations = async () => {
   const mine = await colleague(browser, { width: 390, as: 'admin' }), page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const id = crypto.randomUUID(), reply = crypto.randomUUID(), atOnce = Promise.withResolvers<void>()
-  const thread = { id, who: 'Kim', address: 'kim@example.test', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
+  const mailbox = { id: crypto.randomUUID(), name: 'Sales' }
+  const thread = { id, mailbox, who: 'Kim', address: 'kim@example.test', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
   const letter = crypto.randomUUID(), tried: string[] = []
   let loseAnswer = false, postpone: Promise<void> | undefined
   const from = { name: 'Sara', address: 'seller@example.test' }, to = { name: 'Kim', address: 'kim@example.test' }
-  const written = { reply, from, to, also: [], answers_go_to: '', subject: 'Re: A quote', text: 'Yes', html: '', files: [] }
+  const written = { reply, from, to, also: [], answers_go_to: 'info@example.test', subject: 'Re: A quote', text: 'Yes', html: '', files: [] }
   await page.route('**/do', async (route) => {
     const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
     if (steps.some((one) => ['reply.settle', 'letter.settle', 'reply.write'].includes(one.do))) {
@@ -257,6 +258,7 @@ const conversations = async () => {
     steps.forEach((one, i) => {
       if (one.do === 'screens.sends') said.answers[i].sends = true
       if (one.do === 'reply.senders') said.answers[i].senders = [{ ...from, own: true }]
+      if (one.with.kind === 'mailbox') said.answers[i].rows = [{ ...mailbox, address: written.answers_go_to }]
       if (one.with.kind === 'thread') said.answers[i].rows = [thread]
       if (one.with.kind === 'letter') said.answers[i].rows = [{ id: letter, subject: 'Visit', recipient: to.address, goes_by: 'letter.send', state: 'unsure' }]
       if (one.with.kind === 'reply') said.answers[i].rows = thread.state !== 'unsure' ? [] : [{ id: reply, thread: { id }, recipient: 'kim@example.test', state: 'unsure', body: 'Our answer', made_at: thread.latest, handed_at: thread.latest }]
@@ -309,6 +311,11 @@ const conversations = async () => {
     await page.goto(at + '/today?tray=team')
     await button('Kim, A quote').press('Enter')
     const draft = page.getByRole('textbox', { name: 'Write a reply' })
+    await page.getByText('Answers go to info@example.test', { exact: true }).waitFor()
+    await page.keyboard.press('r')
+    is('R puts the keyboard in the reply', await draft.evaluate(el => document.activeElement === el))
+    await page.keyboard.type('river')
+    is('an r in the reply is a letter', await draft.inputValue() === 'river')
     await draft.fill('Yes')
     const before = tried.length
     await draft.evaluate((node) => {
@@ -637,6 +644,21 @@ const lists = async () => {
     await page.getByRole('option', { name: 'City' }).click(); await page.waitForSelector('[popover] input'); await page.keyboard.type('umeå'); await page.keyboard.press('Enter')
     await page.waitForFunction(() => document.querySelectorAll('[role=row][tabindex]').length < 25); is('a filter stands as a chip and in the address', (await page.getByRole('group', { name: 'Filter by' }).innerText()).includes('City: umeå') && page.url().includes('only='))
   })
+  await tells(page, 'two rules', async () => {
+    const rules = page.getByRole('group', { name: 'Filter by' }), many = async () => Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')), two = JSON.stringify([{ field: 'stage', is: ['won'] }, { field: 'stage', is: ['meeting'] }])
+    await page.goto(`${at}/deal?view=all&only=${encodeURIComponent(two)}`); await rules.getByRole('button', { name: 'and', exact: true }).waitFor(); await page.waitForFunction(() => !document.querySelector('[role=row][tabindex]'))
+    const was = (await rules.boundingBox())!.height
+    await rules.getByRole('button', { name: 'and', exact: true }).focus(); await page.keyboard.press('Enter'); await row(0).waitFor()
+    const either = rules.getByRole('button', { name: 'or', exact: true }), some = await many()
+    is(`one of two rules is enough once "and" is pressed (${some})`, some > 1 && page.url().includes(encodeURIComponent('"any"')) && (await either.isVisible())); await reads(page, 'rules of which one is enough')
+    is(`and the keyboard stays there (${await page.evaluate(() => document.activeElement?.textContent)})`, await either.evaluate((one) => one === document.activeElement))
+    is(`and nothing below them moves (${was}, ${(await rules.boundingBox())!.height})`, (await rules.boundingBox())!.height === was)
+    // Of one's own there are more in the lists beside this one, and a press leads there with the same rule.
+    await page.goto(`${at}/customers?view=prospects&only=${encodeURIComponent(JSON.stringify([{ field: 'owner', is: 'me' }]))}`); const more = page.getByRole('link', { name: /^\d+ more under / }).first(); await more.waitFor()
+    const said = await more.innerText(); await more.click(); await page.waitForURL((url) => !url.search.includes('view=prospects')); await row(0).waitFor()
+    const [n, name] = said.split(' more under '), there = page.locator('nav [aria-current]', { hasText: name }).first(); await there.getByText(n!, { exact: true }).waitFor().catch(() => {})
+    is(`how many more there are elsewhere is so (${said}, ${(await there.innerText()).replace(/\s+/g, ' ')})`, (await there.innerText()).replace(/\s+/g, ' ') === `${name} ${n}`)
+  })
   await tells(page, 'what does not stand in the list', async () => {
     await page.goto(`${at}/customers`); const id = await row(0).getAttribute('data-key')
     await page.goto(`${at}/customers/${id}?view=prospects`); await page.locator('aside').getByRole('button', { name: 'More', exact: true }).click()
@@ -664,12 +686,26 @@ const logged = async () => {
     is('nothing of it stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.writes,.about-when')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
     await page.getByRole('button', { name: 'Save', exact: true }).tap(); await page.waitForSelector('text=Call saved.')
     const there = page.locator('article', { hasText: line }); await there.waitFor(); is('it stands there as a call', (await there.innerText()).includes('Call'))
+    is('and says whom it was with, or that nobody is named', /With (nobody named|\S+ \S+)/.test(await there.innerText()))
+    // What it was is put right where it stands, and nothing is wider than its place while it is.
+    await there.getByRole('button', { name: 'Activity type: Call' }).tap(); await page.getByRole('option', { name: 'Meeting' }).or(page.getByRole('menuitemradio', { name: 'Meeting' })).first().tap(); await there.getByText('Meeting', { exact: true }).waitFor(); good++
+    // Whom it was with is said afterwards, and taken back, by one press each once it is open.
+    if (await there.getByRole('button', { name: 'With nobody named' }).isVisible()) {
+      await there.getByRole('button', { name: 'With nobody named' }).tap(); const one = page.getByRole('menuitemcheckbox').or(page.getByRole('option')).first(), whom = (await one.innerText()).split('\n').at(-1)!.trim()
+      await page.waitForTimeout(500); await one.tap(); await there.getByRole('button', { name: `With ${whom}` }).waitFor(); good++
+    }
+    is('no line of the history is wider than its place', await page.evaluate(() => [...document.querySelectorAll('article,.by')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
     is('and the next one is a note', !page.url().includes('write=') && (await what.locator('[aria-current=page]').innerText()) === 'Note')
-    await page.getByRole('button', { name: 'Undo' }).last().tap(); await there.waitFor({ state: 'detached' }); good++
+    await there.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await there.waitFor({ state: 'detached' }); good++
+  })
+  await tells(page, 'whom to call', async () => {
+    await page.locator('aside').getByRole('button', { name: 'Call', exact: true }).last().tap(); const list = page.getByRole('menu').last(); await list.getByRole('menuitem').first().waitFor(); await page.waitForTimeout(300)
+    is('all of the list stands within the window', await list.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight && [...one.querySelectorAll('span')].every((part) => part.scrollWidth <= part.clientWidth + 1) }))
+    await page.keyboard.press('Escape'); await list.waitFor({ state: 'detached' })
   })
   await tells(page, 'the phone', async () => {
     const parts = page.getByRole('navigation', { name: 'Parts of it' }); await parts.getByRole('link', { name: /^People/ }).tap(); const phone = page.locator('aside').getByRole('button', { name: /^Call ./ }).first(), whom = (await phone.getAttribute('aria-label'))!.slice(5)
-    await phone.tap(); await page.getByRole('button', { name: `With ${whom}` }).waitFor(); is('a note of the call is ready when one is back', page.url().includes('write=call.') && await page.getByRole('textbox', { name: 'Write a note' }).isVisible())
+    await phone.tap(); await page.getByRole('group', { name: 'With whom' }).locator('[aria-pressed=true]', { hasText: whom.split(' ')[0]! }).waitFor(); is('a note of the call is ready when one is back', page.url().includes('write=call.') && await page.getByRole('textbox', { name: 'Write a note' }).isVisible())
   })
   await page.context().close()
 }
@@ -862,6 +898,11 @@ const keys = async () => {
     await press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type('an'); await offers.first().waitFor(); await page.getByRole('group', { name: 'Only one kind' }).getByRole('button', { name: 'People' }).click(); await page.waitForTimeout(200)
     is(`a press leaves one kind (${[...await sorts()]})`, [...await sorts()].join() === 'Person' && await page.evaluate(() => document.activeElement?.getAttribute('role')) === 'combobox'); await reads(page, 'the line with one kind'); await page.screenshot({ path: `${pictures}/narrowed.png` })
     await press('Escape'); await gone(page, '#offers')
+    await page.goto(`${at}/people`); await rows.nth(2).waitFor(); await rows.nth(1).focus(); await press('x'); await rows.nth(2).focus(); await press('x'); await press('f'); is('F on one of two that are picked keeps both', await page.getByText('2 are favorites, at the side.').waitFor().then(() => true, () => false))
+    await press('f'); is('and pressed again it lets go of both', await page.getByText('2 are no favorites any more.').waitFor().then(() => true, () => false)); await press('Escape')
+    const menu = page.getByRole('navigation', { name: 'Pages' }), list = page.locator('[role=grid]'), wide = async (what: ReturnType<Page['locator']>) => Math.round((await what.boundingBox())!.width), folds = async (words: string) => { await press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type(words); await page.locator('#offers [aria-selected=true]', { hasText: /fold/i }).waitFor(); await press('Enter'); await gone(page, '#offers'); await page.waitForTimeout(200) }
+    const [was, had] = [await wide(menu), await wide(list)]; await folds('Collapse sidebar'); is(`the menu folds to its signs, and the list has the room (${was} ${await wide(menu)}, ${had} ${await wide(list)})`, await wide(menu) < 90 && await wide(list) - had === was - await wide(menu)); await reads(page, 'the menu when it is folded')
+    await page.reload(); await rows.first().waitFor(); is('it stays so after a reload', await wide(menu) < 90); await folds('Unfold the menu'); is('and comes back', await wide(menu) === was)
     await press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); is('and the page of keys has them', await page.getByRole('dialog', { name: 'Keys' }).getByText('G then O').isVisible()); await reads(page, 'the page of keys, with those of two letters'); await page.screenshot({ path: `${pictures}/keys.png` })
   })
   await close(page.context())
@@ -1018,24 +1059,49 @@ const side = async () => {
     await reads(page, 'the menu at the side')
     is('the settings stay below, and what is above them scrolls', await page.evaluate(() => { const box = document.querySelector('nav a[href$="/settings"]')!.getBoundingClientRect(); return box.bottom <= innerHeight && box.bottom > innerHeight - 40 }))
   })
+  await tells(page, 'the menu is put in order', async () => {
+    const first = (of: string) => page.waitForFunction((of) => [...document.querySelectorAll('[data-rides^="pages "]')].map((one) => one.textContent!.trim()).join().startsWith(of), of)
+    await nav.getByRole('button', { name: 'The menu' }).click(); await page.getByRole('menuitem', { name: 'Arrange the menu' }).click()
+    const done = nav.getByRole('button', { name: 'Done' }); await done.waitFor(); is('the keyboard is where it ends', await done.evaluate((one) => one === document.activeElement))
+    await nav.getByRole('button', { name: 'Hide Mailings' }).click(); await nav.getByRole('button', { name: 'Show Mailings' }).waitFor()
+    const grip = nav.getByRole('button', { name: 'Move Figures' }), [from, to] = [(await grip.boundingBox())!, (await nav.getByRole('group', { name: 'Today' }).boundingBox())!]
+    await drags({ x: from.x + 14, y: from.y + 14 }, { x: to.x + 14, y: to.y + 4 }); await first('Figures,Today')
+    await grip.focus(); await page.keyboard.press('ArrowDown'); await first('Today,Figures')
+    is('a grip is moved by the arrows alone, and keeps the keyboard', await grip.evaluate((one) => one === document.activeElement))
+    await reads(page, 'the menu while it is put in order')
+    await done.click(); await nav.getByRole('link', { name: 'Figures' }).waitFor(); is('what is hidden is gone when that is done', !(await nav.getByRole('link', { name: 'Mailings' }).count()))
+    await nav.getByRole('button', { name: 'The menu' }).click(); await page.getByRole('menuitem', { name: 'Arrange the menu' }).click(); await nav.getByRole('button', { name: 'Show Mailings' }).click(); await nav.getByRole('button', { name: 'Hide Mailings' }).waitFor(); await done.click()
+  })
   await close(page.context())
-  const rail = await opens('/customers', { as: 'colleague', width: 950, touch: true }), cdp = await rail.context().newCDPSession(rail)
-  const touch = (type: string, x?: number, y?: number) => cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: x === undefined ? [] : [{ x, y: y! }] })
+  const rail = await opens('/customers', { as: 'colleague', width: 950, touch: engine !== 'firefox' }), cdp = engine === 'chromium' ? await rail.context().newCDPSession(rail) : undefined
+  const touch = (type: string, x?: number, y?: number) => cdp!.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: x === undefined ? [] : [{ x, y: y! }] })
+  const press = (one: Locator) => engine === 'firefox' ? one.click() : one.tap()
+  // Held still and let go, where the play has a finger, and else by the other button of a mouse.
+  const asks = async (one: Locator) => { if (!cdp) return one.click({ button: 'right' }); const box = (await one.boundingBox())!; await touch('touchStart', box.x + 30, box.y + 20); await rail.waitForTimeout(420); await touch('touchEnd') }
   await tells(rail, 'the rail', async () => {
     const nav = rail.locator('nav').first(), kept = nav.locator('[data-rides^="kept "]'); await kept.nth(2).waitFor()
     is('one\'s own stand on the rail and nothing of it is outside', await rail.evaluate(() => { const nav = document.querySelector('nav')!; return nav.scrollHeight <= nav.clientHeight + 1 && nav.getBoundingClientRect().width === 76 }))
     await reads(rail, 'the rail')
-    const box = (await kept.nth(0).boundingBox())!
     // Held still and let go it is asked what can be done with it. Held and moved it goes along.
-    await touch('touchStart', box.x + 30, box.y + 20); await rail.waitForTimeout(420); await touch('touchEnd')
+    await asks(kept.nth(0))
     await rail.getByRole('menuitem', { name: 'Take it away from the side' }).waitFor(); is('what is held and let go opens its menu', true)
     await rail.keyboard.press('Escape'); await gone(rail, '[role=menu]')
-    await nav.getByRole('button', { name: 'All', exact: true }).tap(); const all = rail.getByRole('dialog', { name: 'All that is kept at the side' }); await all.waitFor()
+    const opens_all = nav.getByRole('button', { name: 'All', exact: true }); await press(opens_all); const all = rail.getByRole('dialog', { name: 'All that is kept at the side' }); await all.waitFor()
     const beside = await all.evaluate((one) => { const box = one.getBoundingClientRect(); return [box.left, box.top, box.bottom, innerHeight].map(Math.round) })
     is(`all of it stands beside the rail (${beside})`, beside[0]! >= 76 && beside[1]! >= 0 && beside[2]! <= beside[3]!)
     await reads(rail, 'all of it beside the rail')
-    await all.getByRole('link').first().tap(); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
-    for (let n = await kept.count(); n; n--) { const box = (await kept.nth(0).boundingBox())!; await touch('touchStart', box.x + 30, box.y + 20); await rail.waitForTimeout(420); await touch('touchEnd'); await rail.getByRole('menuitem', { name: 'Take it away from the side' }).tap(); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
+    await press(all.getByRole('button', { name: 'Arrange the menu' })); const second = all.locator('[data-rides^="kept "]').nth(1), name = (await second.textContent())!.trim(); await all.getByRole('button', { name: 'Done' }).waitFor()
+    if (cdp) {
+      // By its grip a finger drags at once, and what is dragged is seen above the panel.
+      const [from, to] = [(await second.getByRole('button', { name: 'Move' }).boundingBox())!, (await all.locator('[data-rides^="kept "]').nth(0).boundingBox())!]
+      await touch('touchStart', from.x + 14, from.y + 14); for (const y of [from.y, (from.y + to.y) / 2, to.y + 4]) await touch('touchMove', from.x + 14, y)
+      is('what is dragged by its grip is seen above what it lies in', await rail.evaluate(() => !!document.querySelector('body > [data-lifted]:popover-open')));
+      await touch('touchEnd')
+    } else { await second.getByRole('button', { name: 'Move' }).focus(); await rail.keyboard.press('ArrowUp') }
+    await rail.waitForFunction((name) => document.querySelector('[popover] [data-rides^="kept "]')!.textContent!.trim() === name, name)
+    await reads(rail, 'the menu put in order beside the rail'); await press(all.getByRole('button', { name: 'Done' }))
+    await press(all.getByRole('link').first()); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
+    for (let n = await kept.count(); n; n--) { await asks(kept.nth(0)); await press(rail.getByRole('menuitem', { name: 'Take it away from the side' })); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
     is('without any the rail is as it was', !(await nav.getByRole('button', { name: 'All', exact: true }).count()))
   })
   await close(rail.context())
@@ -1249,6 +1315,34 @@ const figures = async () => {
       const tests = JSON.parse(new URL(page.url()).searchParams.get('only')!)
       is('a bar leads to its own stage', tests.length === 1 && tests[0].field === 'stage')
     })
+    if (engine === 'chromium') {
+      const tablet = await opens('/customers', { width: 950, touch: true })
+      await tells(tablet, 'the edge between two blocks on a tablet', async () => {
+        await tablet.goto(at + '/figures/' + id)
+        await tablet.locator('.plot-mark').first().waitFor()
+        const cdp = await tablet.context().newCDPSession(tablet)
+        const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number, y?: number) =>
+          cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: y! }] })
+        const block = tablet.getByRole('article', { name: 'Deals by stage' })
+        const box = (await block.boundingBox())!
+        await touch('touchStart', box.x + 10, box.y + 12)
+        await tablet.waitForTimeout(650)
+        await touch('touchEnd')
+        const handle = '[role=separator][aria-label="Width of Deals by stage"]'
+        await tablet.locator(handle).waitFor()
+        const edge = await middle(tablet, handle)
+        await touch('touchStart', edge.x, edge.y)
+        for (let i = 1; i <= 8; i++) await touch('touchMove', edge.x - i * 10, edge.y)
+        await touch('touchEnd')
+        const undo = tablet.getByRole('button', { name: 'Undo', exact: true })
+        await undo.waitFor()
+        is('dragging the right edge narrows the first block', (await block.boundingBox())!.width < box.width - 40)
+        await undo.tap()
+        await tablet.locator(handle + '[aria-valuenow="6"]').waitFor({ state: 'attached' })
+        is('undo restores the width', (await block.boundingBox())!.width === box.width)
+      })
+      await close(tablet.context())
+    }
   } finally {
     await change({ trash: true })
     await close(page.context())
@@ -1687,6 +1781,10 @@ const settings = async () => {
     const opens_it = async () => { const said = await fetch(`${process.env.SCOPE_SERVER}/do`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) }); return said.ok ? JSON.stringify((await said.json()).answers[0]) : `${said.status}` }
     const said = await opens_it()
     is(`the key that is shown opens Scope with its role (${said})`, said.includes('"recruiter"') && said.includes(name))
+    // A browser that lets nobody at the clipboard, by neither way.
+    await admin.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); document.execCommand = () => false })
+    await beside.getByRole('button', { name: 'Copy the key' }).click(); await admin.getByText(/It is marked now: press Ctrl C/).first().waitFor()
+    is('where the browser refuses the clipboard the key is marked where it stands', (await admin.evaluate(() => getSelection()!.toString().trim())) === key)
     await admin.reload(); await admin.getByRole('textbox', { name: 'What it is for' }).waitFor()
     is('and it is not shown again', !(await admin.innerText('body')).includes(key))
     await admin.getByRole('gridcell', { name }).click(); await beside.getByRole('button', { name: 'End the key' }).click(); await admin.getByRole('button', { name: 'End it for good' }).click()
@@ -1740,6 +1838,11 @@ const letter = async () => {
     await page.keyboard.press('Control+z'); await until(async () => (await order()) === first)
     await page.locator('[data-lies=two]').click({ position: { x: 5, y: 5 } }); const line = page.getByRole('separator', { name: 'Width of column 1' }); await line.focus(); await page.keyboard.press('ArrowRight')
     is('the line between two columns moves', await until(async () => (await line.getAttribute('aria-valuenow')) === '7')); await page.keyboard.press('Control+z')
+    // A section goes over another by its handle, and back.
+    await until(async () => (await order()) === first); await page.locator('[data-lies=two]').click({ position: { x: 5, y: 5 } })
+    const grip = page.getByRole('button', { name: 'The section' }).first(), from = (await grip.boundingBox())!, over = (await page.locator('[data-lies=one]').boundingBox())!
+    await page.mouse.move(from.x + 12, from.y + 12); await page.mouse.down(); await page.mouse.move(from.x + 14, from.y - 20, { steps: 3 }); await page.mouse.move(over.x + 40, over.y + 6, { steps: 5 }); await painted(page); await page.mouse.up()
+    is('a section is dragged over another', await until(async () => (await order()).startsWith('left right'))); await page.keyboard.press('Control+z'); await until(async () => (await order()) === first)
   })
   await tells(page, 'a picture', async () => {
     await page.getByRole('button', { name: 'Letter', exact: true }).click(); await page.getByRole('button', { name: 'Picture', exact: true }).click()
@@ -1752,10 +1855,24 @@ const letter = async () => {
   await tells(page, 'how it is shown', async () => {
     await page.getByRole('button', { name: 'On a phone' }).click(); is('a phone puts columns under each other', await until(async () => paper().evaluate(() => { const [a, b] = ['left', 'right'].map((id) => document.querySelector(`[data-id=${id}]`)!.getBoundingClientRect()); return innerWidth === 375 && b!.top > a!.top })))
     await page.getByRole('button', { name: 'On a computer' }).click()
+    await page.getByRole('button', { name: 'See it as somebody gets it' }).click(); await page.getByRole('menuitemradio', { name: 'In plain words, without pictures' }).click()
+    is('the letter is read as text alone', await until(async () => (await page.locator('pre').innerText()).includes('Within two hours.')))
+    await page.getByRole('button', { name: 'See it as somebody gets it' }).click(); await page.getByRole('menuitemradio', { name: 'Write in it' }).click(); await page.getByRole('button', { name: 'Heading: On site' }).waitFor()
   })
   await reads(page, 'a letter')
   const has = async () => (await asks({ do: 'find', with: { kind: 'draft', fields: ['content'], where: { field: 'id', is: own } } }))[0].rows[0].content.sections
   is('the server has all of it', await until(async () => { const all = await has(); return all.length === 3 && all[2].cols[0].parts[0].crop.w === 500 }))
+  await tells(page, 'designs and the brand', async () => {
+    await page.goto(`${at}/designs`); const card = page.getByRole('article').filter({ hasText: 'Played' }).first(); await card.waitFor()
+    await reads(page, 'the designs')
+    await card.getByRole('button', { name: 'Write a letter' }).click(); is('a letter in a design opens to be written', await until(async () => /\/designer\/[-0-9a-f]{36}$/.test(page.url().split('?')[0]!) && (await page.getByRole('textbox', { name: 'Name' }).inputValue()) === 'New letter'))
+    await page.goto(`${at}/designs?show=brand`); const why = page.getByRole('textbox', { name: 'Why somebody gets it' }), before = await why.inputValue(); await why.press('End'); await why.pressSequentially('!', { delay: 20 })
+    is('the foot of a letter says what the brand says', await until(async () => (await paper().locator('body').innerText()).includes(`${before}!`))); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
+    await reads(page, 'the brand')
+    await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); await page.waitForTimeout(500); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
+    is('and is taken back', (await asks({ do: 'find', with: { kind: 'brand', fields: ['kit'], limit: 1 } }))[0].rows[0].kit.why === before)
+    await page.goto(`${at}/designer/${own}`)
+  })
   // Without the small program that draws, the server does.
   await page.route('**/*letter.wasm*', (route) => route.abort()); await page.reload(); await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.getByRole('textbox', { name: 'Heading' }).fill('Slower')
   is('and a letter is written also when what draws it does not come', await until(async () => (await paper().locator('h1').innerText()) === 'Slower'))
@@ -1810,7 +1927,7 @@ const named = Object.entries({
   saved,
   side,
 }), only = process.argv.slice(2)
-const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => !['finger', 'saved', 'side'].includes(name) || engine === 'chromium')
+const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => !['finger', 'saved'].includes(name) || engine === 'chromium')
 const plays = ([name, one]: [string, () => Promise<unknown>]) => current.run({ name, pages: new Set() }, async () => {
   const part = current.getStore()!
   try { await one() }

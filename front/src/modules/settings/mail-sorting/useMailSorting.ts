@@ -10,6 +10,7 @@ import {
   useFind,
 } from 'scope';
 
+import { word } from '~/areas/word';
 import { defaultLabels } from './getExampleReview';
 
 export type Label = Operations['sort.preview']['with']['labels'][number];
@@ -441,7 +442,12 @@ export const useMailSorting = () => {
     start,
     forgetPlan,
     save,
-    stop: () => run('stop', () => scope.act('sort.off', {})),
+    stop: () =>
+      run('stop', async () => {
+        const { answer } = await scope.act('sort.off', {});
+
+        if (answer.finishing) setToast(word(answer.finishing));
+      }),
     undoAll: () => run('undo', () => scope.act('sort.undo', {})),
     undo: (sorted: string) =>
       run('undoEntry', () => scope.act('sort.undo', { sorted })),
@@ -450,11 +456,15 @@ export const useMailSorting = () => {
     disconnect: () =>
       run('disconnect', async () => {
         if (!status?.connection) return;
-        await scope.act('gmail.disconnect', {
+        const { answer } = await scope.act('gmail.disconnect', {
           connection: status.connection,
         });
         clearPreview();
-        setToast(t`Gmail disconnected. Your mail is unchanged.`);
+        setToast(
+          answer.finishing
+            ? word(answer.finishing)
+            : t`Gmail disconnected. Your mail is unchanged.`,
+        );
       }),
     sortByHand: (message: string, keys: string[]) =>
       run('correct', () =>

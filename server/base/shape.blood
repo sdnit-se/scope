@@ -564,7 +564,7 @@ priv fn kind_told(s: Shape, country: str, c: Caller, kind: AKindHere, sight: Sig
         let (called, open) = named_in_sql(s, c, kind, field)
         let phone = field.holds is .Phone | .Phones || shown_word(field.shown, "as") == "phone"
         fields.push(Field {
-            name: field.name.clone(), words: field.words.clone(), icon: field.icon.clone(), description: field.description.clone(), holds: field.holds, links: field.links.clone(), choices: field.choices.clone(), shown: field.shown.clone(),
+            name: field.name.clone(), words: in_english(field.words), icon: field.icon.clone(), description: field.description.clone(), holds: field.holds, links: field.links.clone(), choices: choices_in_english(field.choices), shown: field.shown.clone(),
             formula: if field.beside.is_empty() { field.formula.clone() } else { .Some("SELECT x.\"${field.name}\" FROM \"${field.beside}\" x WHERE x.id = t.id") },
             reads: if field.formula.is_some() { .Some(field.sources()) } else { .None }, country: if phone && !country.is_empty() { .Some(country.clone()) } else { .None },
             called, open, one: field.one, needed: field.needed && !field.trashed, fixed: field.fixed, common: false, sets: sight.sets.contains(field.name),
@@ -576,7 +576,12 @@ priv fn kind_told(s: Shape, country: str, c: Caller, kind: AKindHere, sight: Sig
         let (called, open) = if link { named_in_sql(s, c, kind, plain) } else { ("", "") }
         fields.push(Field { formula: .Some(common_at(name)), links: plain.links.clone(), called, open, common: true, sets: false, ..Field.plain(name, words, holds) })
     }
-    Kind { name: kind.name.clone(), words: kind.words.clone(), single: kind.single.clone(), icon: kind.icon.clone(), description: kind.description.clone(), opens: kind.opens.clone(), label: kind.label.clone(), may: sight.may.clone(), guarded: guarded(s, c, kind), fields }
+    Kind { name: kind.name.clone(), words: in_english(kind.words), single: if kind.single is .Some(one) { .Some(in_english(one)) } else { .None }, icon: kind.icon.clone(), description: kind.description.clone(), opens: kind.opens.clone(), label: kind.label.clone(), may: sight.may.clone(), guarded: guarded(s, c, kind), fields }
+}
+
+priv fn choices_in_english(all: Option<Vec<Choice>>) -> Option<Vec<Choice>> {
+    let .Some(some) = all else { return .None }
+    .Some([Choice { words: if one.words is .Some(it) { .Some(in_english(it)) } else { .None }, ..one.clone() } for one in some])
 }
 
 priv fn shown_word(shown: Option<std.json.Value>, key: str) -> str { if shown is .Some(all) && all.get_view(key) is .Some(.Str { value }) { value.clone() } else { "" } }
