@@ -9,6 +9,8 @@ pub struct Column {
     pub grows: bool = false, pub end: bool = false,
     /// It gets some of that too, since a name in it would be cut beside one that has more than it needs.
     pub gains: bool = false,
+    /// How wide the widest that stands in it is, or 0 where nobody knows.
+    pub needs: u64 = 0,
     /// Nothing in it can be come to, so the arrows pass it by.
     pub still: bool = false,
     /// What all of it comes to, below it, what sort of figure that is where it is no sum, and what else could stand there.
@@ -50,7 +52,7 @@ pub fn arranged(columns: Vec<Column>, own: Columns, scale: i64 = 100) -> Vec<Col
     let out: Vec<Column> = []
     for name in own.order { for one in columns { if one.key == name { out.push(one.clone()) } } }
     for one in columns { if !own.order.contains(one.key) { out.push(one.clone()) } }
-    for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false; one.gains = false } else { one.px = one.px * scale.to_u64() / 100 } }
+    for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false; one.gains = false; one.needs = 0 } else { one.px = one.px * scale.to_u64() / 100; one.needs = one.needs * scale.to_u64() / 100 } }
     out
 }
 
@@ -82,6 +84,8 @@ pub struct Table {
     pub compact: bool = false,
     /// How wide it is, when only the columns that have room there are to show. Else it scrolls to the others.
     pub room: Option<i64> = .None,
+    /// How wide it is in any case, so that what one column has too much goes to one that would be cut.
+    pub across: i64 = 0,
     /// Whether anything can be done with a row besides.
     pub menu: bool = false,
     /// Each begins with a mark or a face, over which the tick of one that is picked can lie.
@@ -151,7 +155,8 @@ pub fn table_with_mark(mut v: web.View, of: Table, key: u64 -> str, items: Which
     }
     let own = v.part<Columns, Shift>("${of.name}.columns", true, Columns {})
     let short = v.narrow || of.compact
-    let columns = if of.compact { one_line(of.columns) } else if v.narrow { on_a_phone(of.columns) } else if of.room is .Some(px) { within(arranged(of.columns, own.now, v.tongue.likes.scale()), px) } else { arranged(of.columns, own.now, v.tongue.likes.scale()) }
+    let its = arranged(of.columns, own.now, v.tongue.likes.scale())
+    let columns = if of.compact { one_line(of.columns) } else if v.narrow { on_a_phone(of.columns) } else { evened(if of.room is .Some(px) { within(its, px) } else { its }, of.across, v.tongue) }
     // Tab goes to the next that something can be written in.
     let next: Vec<str> = []
     for c in 0..columns.len() { let key: str = ""; for n in c + 1..columns.len() { if key.is_empty() && !columns[n].still { key = columns[n].key.clone() } }; next.push(key) }
@@ -335,7 +340,7 @@ fn dots(mut v: web.View, menu: web.Own<str>, id: str, items: Vec<Item>, quick: b
 fn tracks(short: bool, columns: Vec<Column>) -> Vec<web.Track> {
     if short {
         let out: Vec<web.Track> = []
-        for one in columns { out.push(match one.spot { .Below => .Share(2), .Corner => .Hug, _ => .Share(3) }) }
+        for one in columns { out.push(match one.spot { .Below => .Share(2), .Corner => .Px((if one.needs > 0 { one.needs } else { one.px }) * 6 / 7), _ => .Share(3) }) }
         return out
     }
     let out: Vec<web.Track> = [if one.grows { .Least(one.px) } else if one.gains { .Gains(one.px) } else { .Px(one.px) } for one in columns]
@@ -344,6 +349,23 @@ fn tracks(short: bool, columns: Vec<Column>) -> Vec<web.Track> {
 }
 /// With the space between them, and that at both ends.
 fn wide(columns: Vec<Column>) -> u64 { columns.fold(12u64, { sum, one => sum + one.px + 20 }) }
+/// None is wider than what stands in it needs, and those that would be cut share what that leaves. The rest is for the one that grows.
+fn evened(columns: Vec<Column>, across: i64, by: web.Tongue) -> Vec<Column> {
+    let out = columns
+    for one in mut out { if across > 0 && one.needs > 0 {
+        let said = std.num.max(letters_wide(by.says(one.words)) * 6 / 7 + 20, if one.sum.is_empty() { 0 } else { letters_wide(one.sum) + 20 })
+        one.needs = std.num.max(one.needs, said.to_u64())
+        one.px = std.num.min(one.px, one.needs)
+        one.gains = false
+    } }
+    while true {
+        let short = [i for i in 0..out.len() if out[i].needs > out[i].px]
+        let left = across - wide(out).to_i64()
+        if short.is_empty() || left < short.len().to_i64() { break }
+        for i in short { out[i].px += std.num.min(left.to_u64() / short.len(), out[i].needs - out[i].px) }
+    }
+    out
+}
 /// As many of them from the first as have room, where the one that grows may be as narrow as it needs.
 fn within(columns: Vec<Column>, px: i64) -> Vec<Column> {
     let out: Vec<Column> = []
