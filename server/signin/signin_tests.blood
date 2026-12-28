@@ -712,3 +712,34 @@ test "whoever was invited or is here already comes in with either spelling of th
         }
     }
 }
+
+test "an older database with both spellings of an address has one colleague for it, and all invitations to it are used at once" {
+    let (wire, local) = ("xn--lvsj-koa6i.example", "älvsjö.example")
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (olga, kim) = (olga()?, hired("Kim", ["seller"])?)
+            let soon = to("ends_at", moment_after(Db.now(), "+7 days"))
+            let _ = as_scope([Change.make("invitation", new_id(), [to("email", "nils@one.example"), to("role", "seller"), soon.clone()])])?
+            let _ = as_scope([Change.make("invitation", new_id(), [to("email", "nils@two.example"), to("role", "recruiter"), soon.clone()])])?
+            let _ = Db.ask(sql"UPDATE invitation_all SET email = ${"nils@$wire"} WHERE email = 'nils@one.example'")?
+            let _ = Db.ask(sql"UPDATE invitation_all SET email = ${"nils@$local"} WHERE email = 'nils@two.example'")?
+            let _ = Db.ask(sql"UPDATE member_all SET email = ${"kim@$wire"} WHERE id = ${it(kim.member)}")?
+            for at in [wire.clone(), local.clone()] {
+                // Whoever stands there by one spelling is not invited, nor their address given to another, by the other.
+                assert refusal(olga, "change", inviting("kim@$at", "seller")).contains("is a colleague already")
+                assert refusal(olga, "change", inviting("nils@$at", "seller")).contains("is invited already")
+                assert refusal(olga, "email.ask", scope.signin.AskEmail { email: "kim@$at" }).starts_with("taken")
+            }
+            let nils = uuid(who_is(session_from(through_google("nils@$wire", "g-8")?)))?
+            assert Db.ask(sql"SELECT group_concat(role) FROM holds WHERE member = $nils")? == "recruiter"
+            assert count(sql"SELECT 1 FROM invitation WHERE came = $nils")? == "2" && count(sql"SELECT 1 FROM invitation WHERE came IS NULL")? == "0"
+            // Of two who are both here, the one who signs in with Google already has the address.
+            let (first, second) = (hired("Ann", ["seller"])?, hired("Bea", ["seller"])?)
+            let _ = Db.ask(sql"UPDATE member_all SET email = ${"ann@$wire"} WHERE id = ${it(first.member)}")?
+            let _ = Db.ask(sql"UPDATE member_all SET email = ${"ann@$local"}, google = 'g-10' WHERE id = ${it(second.member)}")?
+            assert sent_on(through_google("ann@$wire", "g-11")?).contains("sorry")
+            assert who_is(session_from(through_google("ann@$wire", "g-10")?)) == whose(second)
+        }
+    }
+}

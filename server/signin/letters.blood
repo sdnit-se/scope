@@ -187,12 +187,16 @@ priv struct Invited {
 /// A new invitation goes by mail and lasts for 30 days, and so does one whose end somebody has emptied.
 priv fn invited(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     for line in lines {
+        let to: Option<Address> = scope.known_one(sql"SELECT email FROM invitation WHERE id = ${line.record}")?
+        let .Some(to) = to else { continue }
+        // Older records can have the address by its other spelling.
+        let either = scope.listed(scope.mail_spellings(to.email))
         let found: Option<Invited> = scope.known_one(sql"""
             SELECT i.email, i.role, i.ends_at, (SELECT m.name FROM act a JOIN record m ON m.id = a.by
               WHERE a.id = r.made) AS by,
-              EXISTS (SELECT 1 FROM member m WHERE lower(m.email) = lower(i.email) AND m.left_at IS NULL) AS here,
+              EXISTS (SELECT 1 FROM member m WHERE lower(m.email) IN $either AND m.left_at IS NULL) AS here,
               EXISTS (SELECT 1 FROM role x WHERE x.name = i.role AND NOT x.program) AS known,
-              (SELECT o.id FROM invitation o WHERE o.email = i.email AND o.id <> i.id AND o.came IS NULL
+              (SELECT o.id FROM invitation o WHERE lower(o.email) IN $either AND o.id <> i.id AND o.came IS NULL
                 AND o.ends_at > :now LIMIT 1) AS other
             FROM invitation i JOIN record r ON r.id = i.id WHERE i.id = ${line.record} AND i.came IS NULL
             """)?
@@ -240,7 +244,7 @@ priv fn address_in(said: str) -> str fails { scope.Refusal } {
 }
 
 priv fn free(email: str) needs { scope.Records } fails { scope.Refusal } {
-    if scope.known<scope.One>(sql"SELECT id FROM member_all WHERE lower(email) = $email")?.is_empty() { return }
+    if scope.known<scope.One>(sql"SELECT id FROM member_all WHERE lower(email) IN ${scope.listed(scope.mail_spellings(email))}")?.is_empty() { return }
     fail scope.Refusal { code: .Taken, ..scope.Refusal.on("email", "Somebody here has that address.") }
 }
 
