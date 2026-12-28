@@ -1049,20 +1049,20 @@ test "where something is to be done one more is a press away, the same as where 
     assert p.shows("Send the price") && p.has_attr("aria-label", "New task") && p.shows("1 more")
     p.press("New task")
     p.press("Thu 31 Dec")
-    p.types("What is to be done", "Book a visit")
+    p.types("What, and when", "Book a visit")
     p.press("Save")
     assert last_made(p).contains("Book a visit") && last_made(p).contains("\"target\":\"$B\"")
     // What somebody writes there stays when a colleague does the first of them meanwhile, or all.
     let slow = much()
     slow.press("New task")
     slow.press("Thu 31 Dec")
-    slow.types("What is to be done", "Book a visit")
+    slow.types("What, and when", "Book a visit")
     slow.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
-    assert slow.shows("Later") && slow.holds("What is to be done") == "Book a visit"
+    assert slow.shows("Later") && slow.holds("What, and when") == "Book a visit"
     // The box of another task is another one, so that a double press on the one before does nothing to it.
     assert box_of_first(slow) != box_of_first(much())
     slow.becomes("task", "[]")
-    assert slow.holds("What is to be done") == "Book a visit"
+    assert slow.holds("What, and when") == "Book a visit"
     slow.press("Save")
     assert last_made(slow).contains("Book a visit")
     // Nobody adds to what they may only see.
@@ -1075,7 +1075,7 @@ test "a day that was picked stands whatever the words say, and where the day is 
     p.becomes("task", "[]")
     p.press("New task")
     p.press("Thu 31 Dec")
-    p.types("What is to be done", "Send agenda for Monday")
+    p.types("What, and when", "Send agenda for Monday")
     p.press("Save")
     assert last_made(p).contains("\"title\":\"Send agenda for Monday\"") && last_made(p).contains("2026-12-31T09:00")
     let both = much()
@@ -1091,8 +1091,8 @@ test "a day that is set asks what is to be done, with a likely word, and a day i
     p.becomes("task", "[]")
     p.press("New task")
     p.press("Tomorrow")
-    assert p.holds("What is to be done") == "Follow up"
-    p.keys("What is to be done", "Enter")
+    assert p.has_attr("placeholder", "Follow up")
+    p.keys("What, and when", "Enter")
     assert p.sent.any({ one => one.contains("\"title\":\"Follow up\"") && one.contains("\"due\":\"2026-12-28T09:00\"") }) && in_order(p, ["Follow up", "Mon 28 Dec"])
     p.settles()
     assert p.shows("Follow up, Mon 28 Dec")
@@ -1240,14 +1240,14 @@ test "what somebody has begun in a small form is there again until it is saved" 
     assert p.holds("What, and when") == ""
     // The day that was picked as well, and words with a day in them stay whole.
     p.press("Tomorrow")
-    p.types("What is to be done", "Prepare for the meeting on Tuesday")
+    p.types("What, and when", "Prepare for the meeting on Tuesday")
     p.shuts()
     p.press("New task")
-    assert p.holds("What is to be done") == "Prepare for the meeting on Tuesday"
+    assert p.holds("What, and when") == "Prepare for the meeting on Tuesday"
     // Emptied and written anew it is the same form.
-    p.types("What is to be done", "")
-    assert p.has_attr("aria-label", "What is to be done")
-    p.types("What is to be done", "Prepare for the meeting on Tuesday")
+    p.types("What, and when", "")
+    assert p.has_attr("aria-label", "What, and when")
+    p.types("What, and when", "Prepare for the meeting on Tuesday")
     // When that day has passed another one is asked for, and the words are what they are.
     p.shuts()
     p.waits(3 * 86_400_000)
@@ -1258,7 +1258,7 @@ test "what somebody has begun in a small form is there again until it is saved" 
     // A day without words is nothing that somebody has begun.
     let alone = planning("")
     alone.press("Tomorrow")
-    assert alone.holds("What is to be done") == "Follow up"
+    assert alone.has_attr("placeholder", "Follow up")
     alone.shuts()
     alone.press("New task")
     assert alone.holds("What, and when") == ""
@@ -1280,24 +1280,23 @@ test "what somebody has begun in a small form is there again until it is saved" 
 test "after a day alone it is asked what is to be done, and half a day is nothing to do" {
     let next = planning("next Tuesday")
     next.keys("What, and when", "Enter")
-    assert next.holds("What is to be done") == "Follow up"
+    assert next.has_attr("placeholder", "Follow up") && next.holds("What, and when") == ""
     for half in ["next week", "30 feb", "8 j", "nästa vecka"] {
         let p = planning(half)
         p.press("Tomorrow")
-        assert p.holds("What is to be done") == "Follow up"
-        // Whoever goes back for another day keeps what they have written since.
-        p.types("What is to be done", "Send the price")
-        p.press("Mon 28 Dec")
-        assert p.holds("What, and when") == "Send the price"
-        p.press("Thu 31 Dec")
-        assert planned_for(p, "Send the price", "2026-12-31")
+        assert p.has_attr("placeholder", "Follow up")
+        assert p.focus == "plan" && p.holds("What, and when") == ""
+        // Enter takes the day that is pressed, and another press another one.
+        p.types("What, and when", "Send the price")
+        if half == "8 j" { p.keys("What, and when", "Enter"); assert planned_for(p, "Send the price", "2026-12-28") } else { p.press("Thu 31 Dec"); assert planned_for(p, "Send the price", "2026-12-31") }
     }
-    // Words with a day in them are what they are when only another day is picked.
+    // Words with a day in them are what they are where a day has been pressed.
     for title in ["Prepare for the meeting on Tuesday", "Send agenda for Monday"] {
         let p = planning("")
-        p.press("Tomorrow")
-        p.types("What is to be done", title)
-        p.press("Mon 28 Dec")
+        p.press("Thu 31 Dec")
+        p.types("What, and when", title)
+        // There is one line for it, and nothing that somebody has typed goes when the day is pressed again.
+        assert p.holds("What, and when") == title && !p.sent.any({ one => one.contains("\"kind\":\"task\",\"id\"") && one.contains("\"make\":true") })
         p.press("Next Monday")
         assert planned_for(p, title, "2026-12-28")
     }
