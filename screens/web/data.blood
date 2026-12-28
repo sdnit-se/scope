@@ -215,7 +215,7 @@ pub struct Data {
 }
 /// The steps that a page takes itself.
 @derive(std.Json)
-pub enum Said { Go(str), Focus(str), Copy(str), Pack { name: str, parts: Vec<Packs> },
+pub enum Said { Go(str), Focus(str), Copy(str), Pack { name: str, parts: Vec<Packs> }, Take { kinds: Vec<Taken> },
     /// What the form of this name asked about is made.
     Comes { form: str, to: str },
 }
@@ -755,10 +755,16 @@ pub fn Data.makes(mut d: Data, kind: str, id: str, field: str, from: str, to: st
 
 /// A file in an archive: a text, or what lies at an address of the server.
 @derive(std.Json)
-pub struct Packs { pub name: str, pub text: str = "", pub from: str = "",
-    /// The others are saved without it when it cannot be read, and it is named in `missing.txt`.
-    pub spare: bool = false,
-}
+pub struct Packs { pub name: str, pub text: str = "", pub from: str = "" }
+/// Has the browser read everything of these kinds, with the history and every file, and save it as one archive. `v.taking` says how far it is. Of no kinds is to stop.
+pub fn Data.takes_all(mut d: Data, kinds: Vec<Taken>) { d.steps.push(.Take { kinds: kinds.clone() }) }
+@derive(std.Json)
+pub struct Taken { pub kind: str, pub words: str, pub fields: Vec<TakenField> }
+@derive(std.Json)
+pub struct TakenField { pub name: str, pub words: str, pub type: scope.Holds, pub links: Option<str> = .None }
+/// `is` as `screens/host/taken.ts` says it, and nothing before the first one.
+@derive(std.Json)
+pub struct Taking { pub is: str = "", pub of: str = "", pub count: u64 = 0 }
 pub fn Data.packs(mut d: Data, name: str, parts: Vec<Packs>) { d.steps.push(.Pack { name: name.clone(), parts: parts.clone() }) }
 /// Letters to customers leave from here only for those whom the setting `screens.sends` names. A page shows all that it has to everybody, and its last press begins with
 /// `if !d.may_send() { d.tell(web.not_open().key, true); return }`, so that nothing lies here that would go once it is opened. It is false until the server has said yes.
@@ -903,7 +909,7 @@ pub enum Errand {
     Again { node: u32 },
     Keep { name: str, value: str, checking: str },
     /// One file of several, which the browser saves. It says when one of them could not be read, and saves nothing then.
-    Pack { name: str, parts: Vec<Packs> },
+    Pack { name: str, parts: Vec<Packs> }, Take { kinds: Vec<Taken> },
     OnClose { name: str, warn: bool, value: str },
     /// A large page aside, in this tab's recovery copy only.
     Aside { sheet: str },

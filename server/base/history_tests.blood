@@ -150,6 +150,34 @@ test "of what was there before history began nothing says that it was made, and 
     }
 }
 
+test "history that is read in parts has all of it, whatever was erased later and whatever is closed to whoever reads" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
+            let notes = [new_id() for _ in 0..6]
+            for id in notes { let _ = tried(sven, "change", these_changes([Change.make("note", id, [to("body", "One")])]))? }
+            // The first one is erased after all the others were written.
+            let _ = tried(olga, "change", these_changes([Change { kind: "note", id: notes[0], trash: .Some(true) }]))?
+            let _ = tried(olga, "erase", Erase { id: notes[0] })?
+            for limit in [1u64, 2, 5] {
+                let (after, seen, parts): (u64, Vec<Told>, u64) = (0, [], 0)
+                loop {
+                    let some: Lines = decoded(std.json.encode(tried(sven, "changes", Since { after: .Some(after), limit: .Some(limit) })?))?
+                    assert some.changes.len() <= limit
+                    seen.append_cloned(some.changes)
+                    parts += 1
+                    let .Some(last) = some.upto else { break }
+                    assert last > after && parts < 200
+                    after = last
+                }
+                let whole: Lines = decoded(std.json.encode(tried(sven, "changes", Since { after: .Some(0) })?))?
+                assert [one.n for one in seen] == [one.n for one in whole.changes] && whole.upto.is_none()
+                for id in notes[1..] { assert seen.any({ one => one.id == id }) }
+            }
+        }
+    }
+}
+
 test "every saving of a text can be taken back for a week, and is then one line for each minute" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
