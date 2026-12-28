@@ -110,16 +110,21 @@ struct Hit_ { id: scope.Id, kind: str, name: str }
 struct Rows_ { rows: Vec<web.Record> = [] }
 
 @derive(std.Json)
-struct Looking { words: str = "", after: i64 = 0 }
+struct Looking { words: str = "", after: i64 = 0, asked: Option<scope.Search> = .None }
 
 /// The names we have answer every letter. Ask for the rest once the person pauses.
 fn Line.further(s: Line, mut v: web.View, ask: scope.Search) -> (bool, Option<Hits_>) {
     let last = v.own("more matches", Looking {})
     let after = if last.now.words == ask.words { last.now.after } else { v.tongue.now + 220 }
-    if last.now.words != ask.words { v.becomes(last, Looking { words: ask.words.clone(), after }) }
-    if v.tongue.now < after { v.wakes(after); return (true, .None) }
-    // Until the names arrive we cannot tell whether to search everywhere or only among the other kinds.
-    if s.waiting && ask.kinds.is_none() { return (true, .None) }
+    if v.tongue.now < after { v.wakes(after) }
+    // Keep the last question open until the pause is over and we know which kinds still need asking.
+    // A note that still fits stays within reach of Enter while somebody types another letter.
+    if v.tongue.now < after || s.waiting && ask.kinds.is_none() {
+        if last.now.words != ask.words { v.becomes(last, Looking { words: ask.words.clone(), after, asked: last.now.asked.clone() }) }
+        let .Some(before) = last.now.asked else { return (true, .None) }
+        return (true, v.looks<scope.Search, Hits_>("search", before).1)
+    }
+    v.becomes(last, Looking { words: ask.words.clone(), after, asked: .Some(ask.clone()) })
     v.looks<scope.Search, Hits_>("search", ask)
 }
 
