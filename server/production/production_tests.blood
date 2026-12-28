@@ -126,13 +126,14 @@ test "whoever works here says that something is wrong, and only whoever runs Sco
             }
             let _ = tried(
                 sven, "wrong.tell",
-                scope.production.Tells { page: "/objects/companies", version: "4bf1", lost: [lost.clone()], words: "The list is empty." }
+                scope.production.Tells { page: "/objects/companies", presses: "Open · Save", stopped: "wasm:17", version: "4bf1", lost: [lost.clone()], words: "The list is empty." }
             )?
             assert refusal(sven, "find", asking("wrong", r#"{"fields":["page"]}"#)).starts_with("unknown")
             let told = tried(
                 olga()?, "find",
-                asking("wrong", r#"{"fields":["page","made_by","lost","words"],"where":{"field":"looked_at","empty":true}}"#)
+                asking("wrong", r#"{"fields":["page","made_by","lost","words","presses","stopped"],"where":{"field":"looked_at","empty":true}}"#)
             )?
+            assert at(told, "rows.0.presses") == "Open · Save" && at(told, "rows.0.stopped") == "wasm:17"
             assert at(told, "rows.0.words") == "The list is empty."
             assert at(
                 told, "rows.0.made_by.id"
@@ -145,6 +146,16 @@ test "whoever works here says that something is wrong, and only whoever runs Sco
                     [Change.to("wrong", uuid(at(told, "rows.0.id"))?, [to("looked_at", "2026-12-28T07:05:00Z")])]
                 )
             ) == "done"
+            let today = scope.inbox.Inbox { together: .Some(true) }
+            let id = uuid(at(told, "rows.0.id"))?
+            assert !std.json.encode(tried(sven, "inbox", today)?).contains("wrong:$id")
+            let answer = "Saving a note works again."
+            let finish = these_changes([Change.to("wrong", id, [to("answer", answer)])])
+            assert refusal(sven, "change", finish) != "done" && refusal(olga()?, "change", finish) == "done"
+            assert at(tried(sven, "inbox", today)?, "fixed.0.answer") == answer
+            assert !std.json.encode(tried(hired("Kim", ["seller"])?, "inbox", today)?).contains(answer)
+            let _ = tried(sven, "inbox.mark", scope.inbox.Mark { what: "wrong:$id", read: .Some(true) })?
+            assert !std.json.encode(tried(sven, "inbox", today)?).contains(answer)
         }
     }
 }

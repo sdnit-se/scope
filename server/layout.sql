@@ -1119,10 +1119,13 @@ CREATE TABLE "wrong_all" (
   id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
   trashed INTEGER NOT NULL DEFAULT 0,
   "page" TEXT,   -- Where
+  "presses" TEXT,   -- Last buttons pressed
+  "stopped" TEXT,   -- Where the page stopped
   "version" TEXT,   -- Version
   "browser" TEXT,   -- Browser
   "words" TEXT,   -- What they say is wrong
   "looked_at" TEXT,   -- Somebody has looked
+  "answer" TEXT,   -- What was fixed
   "lost" TEXT CHECK (json_valid("lost"))   -- Calls that came to nothing right before
 ) STRICT;
 CREATE VIEW "wrong" AS SELECT * FROM "wrong_all" WHERE NOT trashed;
