@@ -1577,11 +1577,16 @@ const interrupted = async () => {
     await again.waitFor()
     await text.fill('Next draft')
     is('opening the line needs no second version check', checks === 1)
+    const next = 'fedcba9876543210abcd.screens.wasm'
+    await page.route('**/next/index.html', (route) => route.fulfill({ contentType: 'text/html', body: `<html data-files='{"screens.wasm":"${next}"}'>` }))
+    await page.route('**/next/' + next, (route) => route.fulfill({ contentType: 'application/wasm', body: 'never run' }))
+    const kept = engine !== 'webkit' && page.waitForResponse((response) => response.url().endsWith(next))
     version = 'two'
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await again.waitFor({ state: 'hidden' })
     await page.getByText('Note saved.', { exact: true }).waitFor()
     await page.getByText('A new version is ready.', { exact: false }).waitFor()
+    if (kept) is('the new program is fetched while the old one keeps the draft', (await kept).ok())
     is('the release is announced just once', (await page.getByText('A new version is ready.', { exact: false }).count()) === 1)
     is('a lost answer and a sign-in keep the call id', calls.length === 3 && new Set(calls).size === 1)
     is('one note was made and the next draft is still here', (await page.locator('article', { hasText: note }).count()) === 1 && await wrote(text) === 'Next draft')
