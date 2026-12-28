@@ -792,7 +792,7 @@ const lists = async () => {
 const logged = async () => {
   const page = await opens('/customers?view=all&words=solg%C3%A5rden', { width: 952 })
   await tells(page, 'a call', async () => {
-    await page.locator('[role=row] a').first().tap(); const text = page.getByRole('textbox', { name: 'Write a note' }), what = page.getByRole('navigation', { name: 'What it is' }), line = `Trial call ${Date.now() % 100_000}`
+    await page.locator('[role=row] a').first().tap(); const text = page.getByRole('textbox', { name: 'Write a note' }), what = page.getByRole('navigation', { name: 'Activity type' }), line = `Trial call ${Date.now() % 100_000}`
     await text.click(); await page.keyboard.type(line); await what.getByRole('button', { name: 'Call' }).tap(); await page.getByLabel('What time').waitFor()
     is('what is written stays when it turns out to be a call', (await text.innerText()).includes(line)); await reads(page, 'a call that is written')
     is('nothing of it stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.writes,.about-when')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
@@ -811,7 +811,7 @@ const logged = async () => {
     await there.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await there.waitFor({ state: 'detached' }); good++
   })
   await tells(page, 'whom to call', async () => {
-    await page.locator('aside').getByRole('button', { name: 'Call', exact: true }).last().tap(); const list = page.getByRole('menu').last(); await list.getByRole('menuitem').first().waitFor(); await page.waitForTimeout(300)
+    await page.locator('aside').getByRole('button', { name: 'Call now', exact: true }).tap(); const list = page.getByRole('menu').last(); await list.getByRole('menuitem').first().waitFor(); await page.waitForTimeout(300)
     is('all of the list stands within the window', await list.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight && [...one.querySelectorAll('span')].every((part) => part.scrollWidth <= part.clientWidth + 1) }))
     await page.keyboard.press('Escape'); await list.waitFor({ state: 'detached' })
   })
@@ -1794,13 +1794,21 @@ const rollout = async () => {
   }
   await close(page.context())
 
-  const swedish = await colleague(browser, { sv: true }), retry = seen(await swedish.newPage())
+  const swedish = await colleague(browser, { locale: 'sv-SE' }), retry = seen(await swedish.newPage())
   await tells(retry, 'the first attempt to bring the Swedish words fails', async () => {
     let attempts = 0
     await retry.route('**/*sv.txt', (route) => ++attempts === 1 ? route.abort() : route.continue())
     await retry.goto(at + '/customers')
     await retry.waitForSelector('[role=row][tabindex]')
     is('Swedish comes through on the second attempt', attempts === 2 && await retry.locator('html').getAttribute('lang') === 'sv' && await retry.getByRole('link', { name: 'Företag', exact: true }).isVisible())
+  })
+  await tells(retry, 'the language chosen here, in today’s Scope, or by the browser', async () => {
+    await retry.evaluate(() => localStorage.setItem('scope-language', 'en'))
+    await retry.reload()
+    await retry.getByRole('link', { name: 'Companies', exact: true }).waitFor()
+    await retry.evaluate(() => localStorage.setItem('scope.language', 'sv'))
+    await retry.reload()
+    await retry.getByRole('link', { name: 'Företag', exact: true }).waitFor()
   })
   await close(swedish)
 
