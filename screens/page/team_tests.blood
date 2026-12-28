@@ -956,3 +956,41 @@ test "a failed or interrupted pick names the file and cannot get into a reply" {
     let answer = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
     assert preview.preview && answer.files.is_empty()
 }
+
+test "an unrelated upload does not hide a ready enclosure or drop the press on Send" {
+    let p = quick_answer()
+    p.drops_files("[{\"key\":\"local\",\"name\":\"Plan.txt\",\"size\":12}]")
+    p.settles()
+    let draft = std.json.decode<LetterDraft>(p.kept.lookup("reply $A $ME") ?? "")?
+    let file = draft.picked[0].id
+    p.poured()
+    p.settles()
+    p.becomes("file", "[{\"id\":\"$file\",\"name\":\"Plan.txt\",\"size\":12,\"type\":\"text/plain\"}]")
+    assert !p.shows("Uploading Plan.txt") && p.shows("Plan.txt")
+    p.happens(web.Happened { what: "said", text: "file" })
+    assert !p.shows("Uploading Plan.txt")
+    p.hits_in("Write a reply", "Mod+Enter")
+    assert p.shows("Sending…")
+    let previews = p.sent.filter({ q => q.contains("reply.write") && q.contains("$file") && q.contains("\"preview\":true") })
+    assert previews.len() == 1
+    let preview = std.json.decode<scope.Call>(previews[0])?
+    let .Some(id) = preview.id else { assert false; return }
+    p.happens(web.Happened { what: "said", text: "file" })
+    assert p.shows("Sending…")
+    let answer = QUICK_REPLY.replace("\"files\":[]", "\"files\":[\"Plan.txt\"]")
+    p.happens(web.Happened { what: "came", text: "preview:$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$answer],\"seen\":\"reviewed\",\"at\":\"2026-12-27T09:00:00Z\"}")
+    let writes = p.sent.filter({ q => q.contains("\"expect\":") && q.contains("reply.write") && q.contains("$file") })
+    assert writes.len() == 1 && writes[0].contains("$id")
+}
+
+test "a file picked before any text remains visible when somebody closes the thread" {
+    let p = quick_answer()
+    p.types("Write a reply", "")
+    p.drops_files("[{\"key\":\"local\",\"name\":\"Plan.txt\",\"size\":12}]")
+    p.settles()
+    p.becomes("thread", "[{\"id\":\"$A\",\"who\":\"Kim\",\"state\":\"done\",\"subject\":\"A quote\",\"latest\":\"2026-12-27T09:00:00Z\"}]")
+    assert p.shows("Plan.txt") && p.shows("Discard draft")
+    p.press("Remove Plan.txt")
+    p.settles()
+    assert !p.shows("Plan.txt") && p.sent.any({ q => q.contains("file.discard") })
+}
