@@ -194,7 +194,6 @@ pub fn field_of(v: web.View, kind: str, name: str) -> Option<scope.Field> {
     .None
 }
 
-const TOLD: web.Look = web.look("told", [.Row(.S4), .LowAtLeast(.Field), .Keep])
 /// What is longer than the room beside its name stands below that, and not cut.
 const TOLD_IN: web.Look = web.look("told-in", [.Grow, .Row(.S4), .Is("long", [.Stack(.None), .Across(.Stretch)])])
 const LONG: u64 = 17
@@ -249,7 +248,7 @@ pub const WAY_THERE: web.Look = web.look("way-there", [.Row(.None), .Centered, .
 pub fn title(mut v: web.View, kind: str, name: str, r: web.Record, less: bool = false) { if field_of(v, kind, name) is .Some(f) { v.el("div", TOLD_VALUE, [.Key("title $kind")]) { v => value(mut v, kind, f, r, place: .Title, short: less) } } }
 /// The same of a field that is made here, such as one whose choices are worked out.
 pub fn told_as(mut v: web.View, kind: str, f: scope.Field, r: web.Record) {
-    v.el("div", TOLD, [.Key("$kind ${f.name}")]) { v => v.el("div", TOLD_IN, []) { v =>
+    v.el("div", FACT, [.Key("$kind ${f.name}")]) { v => v.el("div", TOLD_IN, []) { v =>
         v.el("span", FACT_KEY, []) { v => v.text(v.tongue.word(f.words)) }
         v.el("div", TOLD_VALUE, []) { v => value(mut v, kind, f, r) }
     } }
@@ -267,7 +266,7 @@ pub fn sends_here(mut v: web.View) -> bool {
 /// A field of a record on a line of its own, called what the server calls it, with the way to where it leads. From a phone number that is the note of a call at `writes`, and then the call.
 pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "") {
     let .Some(f) = field_of(v, kind, name) else { return }
-    v.el("div", TOLD, [.Key("$kind $name")]) { v =>
+    v.el("div", FACT, [.Key("$kind $name")]) { v =>
         let is_long = !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
             v.el("span", FACT_KEY, []) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) }
@@ -336,7 +335,8 @@ fn phone_said(text: str, home: str) -> str {
 /// With all that makes it quicker to see: whom it leads to, how far something has come.
 pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false) {
     match f.holds {
-        .Link | .Any => { if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { linked(mut v, f.links ?? to.kind ?? "", to, short) } },
+        // Of what can be any kind, its sign says which.
+        .Link | .Any => { if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { linked(mut v, f.links ?? to.kind ?? "", to, short, f.links.is_none()) } },
         .Flag => { if now == "true" { sign(mut v, .Done) } else { v.text(said(v.tongue, f, now)) } },
         .Choice if stages(f) > 0 => {
             let held = (try std.json.decode<str>(now)).ok() ?? ""
@@ -357,11 +357,15 @@ fn stages(f: scope.Field) -> u64 {
     let .Some(all) = f.choices else { return 0 }
     if all.any({ one => one.value == "won" }) && all.any({ one => one.value == "lost" }) { all.len() - 2 } else { 0 }
 }
-fn linked(mut v: web.View, kind: str, to: web.Link, short: bool) {
+fn linked(mut v: web.View, kind: str, to: web.Link, short: bool, any: bool = false) {
     match kind {
         "member" => colleague(mut v, to, named: !short), "person" => contact(mut v, web.or_empty(to.name)),
         "company" => v.el("span", PERSON, []) { v =>
             logo(mut v, web.or_empty(to.name), .None)
+            named(mut v, web.or_empty(to.name))
+        },
+        _ if any => v.el("span", PERSON, []) { v =>
+            v.el("span", LEVEL, []) { v => sign(mut v, sign_of(kind)) }
             named(mut v, web.or_empty(to.name))
         },
         _ => v.text(web.or_empty(to.name)),
