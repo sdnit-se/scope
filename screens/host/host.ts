@@ -860,6 +860,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
     if (behind || writes_now()) {
       // Whoever writes goes on in the field where they are, with its looks, until the new page has it too.
       const ground = document.createElement('div')
+      ground.dataset.behind = ''
       if (behind) sheet.remove()
       behind = { ground, looks: behind?.looks ?? sheet, then: [], until: behind?.until ?? performance.now() + 15_000, timer: behind?.timer ?? setInterval(looks_in, 1_000) }
       sheet = sheet_(); numbers.set(ground, 0); nodes.set(0, ground)

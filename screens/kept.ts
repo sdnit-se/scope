@@ -11,12 +11,14 @@ const LETTERS = 'The cabinet in the cellar is full so we add one on the second f
 
 /** `ruin.any` programs in a row end at whatever they hear next, `ruin.begin` at their beginning, and one that begins takes `slow` milliseconds longer, as on an old computer. */
 const breaks = (page: Page) => page.addInitScript(() => {
-  const own = ((globalThis as any).ruin = { any: 0, begin: 0, slow: 0, fell: 0 }), { instantiate } = WebAssembly
+  const own = ((globalThis as any).ruin = { any: 0, begin: 0, slow: 0, fell: 0, told: 0 }), { instantiate } = WebAssembly
   WebAssembly.instantiate = (async (module: WebAssembly.Module, more: WebAssembly.Imports) => {
     if (own.slow && own.fell) await new Promise((done) => setTimeout(done, own.slow))
     const { exports } = await instantiate(module, more), all: Record<string, any> = { ...exports }
     for (const one of ['screens_begin', 'screens_happened']) all[one] = (...given: any[]) => {
-      const what = one === 'screens_begin' ? 'begin' : 'any'
+      // `told` is how often it falls once more, at what the next one is told of the letters that nobody had heard.
+      const told = one === 'screens_happened' && own.told > 0 && own.fell > 0 && /^(type|writes)$/.test(JSON.parse(new TextDecoder().decode(new Uint8Array((exports.memory as WebAssembly.Memory).buffer, given[1], given[2]))).what)
+      const what = one === 'screens_begin' ? 'begin' : told ? 'told' : 'any'
       if (own[what] > 0) { own[what]--; own.fell++; new Uint8Array((exports.memory as WebAssembly.Memory).buffer).fill(255) }
       return (exports as any)[one](...given)
     }
@@ -51,7 +53,14 @@ const opened = async (place: Place, how: How = {}) => {
   const waits = new Promise<void>((done) => { exchange = done })
   exchanges.set(page, exchange)
   await page.route('**/changed', async (route) => { await waits; await route.fulfill({ contentType: 'text/event-stream', body: 'retry: 100000\ndata: program\n\n' }).catch(() => {}) })
-  if (place.at) {
+  if (place.name === 'a letter') {
+    const run = (text: string) => ({ t: 'text', text, marks: { bold: false, italic: false, link: null } })
+    await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [
+      { kind: 'design', id: design, make: true, set: { name: 'Played', content: { page: { outer: '@paper' }, footer: { id: 'f', cols: [{ id: 'fc', share: 100, parts: [{ id: 'out', type: 'footer', align: 'center', size: 12 }] }] }, starter: [] } } },
+      { kind: 'draft', id: own, make: true, set: { name: 'Played letter', design, content: { subject: 'Hello', preheader: '', sections: [{ id: 'one', cols: [{ id: 'c1', share: 100, parts: [{ id: 'title', type: 'heading', level: 1, text: [run('On site')] }] }] }] } } },
+    ] } }] } })
+    await page.goto(at + place.at); await text(page, 'Name').waitFor()
+  } else if (place.at) {
     await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'note', id: there, make: true, set: { body: 'x' } }] } }] } })
     await page.goto(at + place.at); await text(page, 'Text').waitFor()
   } else { await page.goto(at + customer); await page.locator('[role=row] a').first().click(); await text(page, 'Write a note').waitFor() }
@@ -98,6 +107,21 @@ each('twice at the same letter', async (page, place) => {
   await types(page, () => ruins(page, { any: 2 })); await settled(page)
   await judge(page, `twice at the same letter, ${place.name}`, LETTERS, await stands(page))
 })
+each('falls at what it is told', async (page, place) => {
+  await types(page, () => ruins(page, { any: 1, told: 2, slow: 120 })); await settled(page)
+  await judge(page, `falls at what it is told, ${place.name}`, LETTERS, await stands(page))
+})
+/** A letter to many beside the field: its paper is there again, and what one presses on it lies where it did. */
+const [own, design] = [crypto.randomUUID(), crypto.randomUUID()]
+each('falls beside a letter', async (page) => {
+  const drawn = () => page.evaluate(() => ({ says: document.querySelector('iframe')?.contentDocument?.body?.innerText.replace(/\s+/g, ' ').trim() ?? '', lies: [...document.querySelectorAll('[data-lies]')].map((one) => { const { left, top, width, height } = one.getBoundingClientRect(); return [left, top, width, height].map(Math.round).join(' ') }).join(', ') }))
+  const is_there = async () => { for (let i = 0; i < 100 && !(await drawn()).says.includes('On site'); i++) await page.waitForTimeout(50); await page.waitForTimeout(500); return JSON.stringify(await drawn()) }
+  const before = await is_there(); await page.keyboard.type(' again')
+  await ruins(page, { any: 1 }); await page.evaluate(() => dispatchEvent(new Event('focus'))); await page.waitForFunction(() => (globalThis as any).ruin.fell === 1); await page.locator('#page:not([aria-busy])').waitFor({ state: 'attached' })
+  const after = await is_there(), name = await stands(page)
+  said.push(`falls beside a letter: ${before === after && before.includes('On site') ? 'it is as it was' : `${after.slice(0, 300)} and not ${before.slice(0, 300)}`}, and the name says ${name}`)
+  if (before === after && before.includes('On site') && name === 'Played letter again') good++; else bad.push('falls beside a letter')
+}, [{ name: 'a letter', at: `/designer/${own}`, opens: async (page) => { await text(page, 'Name').click(); await page.keyboard.press('End') } }])
 each('exchanged for a new program', async (page, place) => {
   await types(page, async () => { exchanges.get(page)!() }); await page.waitForFunction(() => (globalThis as any).ruin.renewed, undefined, { timeout: 30_000 }); await settled(page)
   await judge(page, `exchanged for a new program, ${place.name}`, LETTERS, await stands(page))

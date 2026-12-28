@@ -335,13 +335,20 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
       // What is left of it stays with the text, in case that it is not heard this time either.
       const left = [...all]
       waits_for.set(here, left)
-      for (const [i, text] of lines.entries()) {
+      // They stand on the page before they are told, so that they are there still when this program falls on them as well.
+      const others = lines.flatMap((text, i) => { const line = lines_of(here)[i]; return line && says(line) !== text ? [[i, text] as const] : [] })
+      for (const [i, text] of others) lines_of(here)[i]!.textContent = text
+      watching.takeRecords()
+      const stands = () => { const [first, last] = at ? [lines_of(here)[at[0]], lines_of(here)[at[2]]] : []; if (at && first && last && page() === here) getSelection()!.setBaseAndExtent(...spot(first, at[1]), ...spot(last, at[3])) }
+      // The caret as well, since letters may come between this program and the next.
+      stands()
+      for (const [i, text] of others) {
         const line = lines_of(here)[i]
-        if (!on() || !line || says(line) === text) continue
-        says_so(here, line, text, at?.[2] === i ? at[3] : text.length)
+        if (!on()) return
+        if (line) says_so(here, line, text, at?.[2] === i ? at[3] : text.length)
       }
-      const [first, last] = at ? [lines_of(here)[at[0]], lines_of(here)[at[2]]] : []
-      if (at && first && last && page() === here) getSelection()!.setBaseAndExtent(...spot(first, at[1]), ...spot(last, at[3]))
+      if (!on()) return
+      stands()
       if (!left.length || !on()) return
       const was = document.activeElement
       if (was !== here) here.focus({ preventScroll: true })
