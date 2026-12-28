@@ -70,6 +70,8 @@ try {
     const denied = await fetch(`${at}/next/${name}`), unknown = await fetch(`${at}/absent/${name}`)
     is(`the Worker sees /next/${name} before the asset store`, denied.status === 404 && await denied.text() === await unknown.text() && (await heard()).at(-1)?.path === `/next/${name}`)
   }
+  const bare = await fetch(`${at}/next?a=1`, { redirect: "manual" })
+  is("the address without its slash leads to the one with it", bare.status === 302 && bare.headers.get("location") === "/next/?a=1")
   const given = async (path: string) => (await fetch(`${at}/next/${path}`, { headers: { cookie: "twenty-session=named" } })).text(), pages = [await given(""), await given("people/one?sort=name"), await given("unknown"), await given("host.js")]
   is("a page has its own first file, and one without has the common one", pages.join() === "index.first,people.first,index.html,for named colleagues", pages)
   for (const name of ["people", "unknown", marked]) {
