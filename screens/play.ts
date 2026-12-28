@@ -1048,8 +1048,8 @@ const whole = async () => {
     await page.getByRole('button', { name: 'New task' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap()
     const what = page.getByRole('textbox', { name: 'What is to be done' }); await what.waitFor(); is('a likely word is marked, so that typing replaces it', await what.evaluate((it: HTMLInputElement) => document.activeElement === it && it.value.length > 0 && it.selectionStart === 0 && it.selectionEnd === it.value.length))
     await page.keyboard.type('Send the price'); await page.keyboard.press('Enter'); await page.locator('.next-step').getByRole('button', { name: 'Done' }).waitFor()
-    is('a day that is picked is the next step at once', (await page.locator('.next-step .tick-box').count()) === 1)
-    is('the next step says what is to be done', (await page.innerText('.next-step')).includes('Send the price')); await page.getByRole('status').getByText(/^Send the price, /).waitFor(); await page.getByRole('button', { name: 'Undo' }).last().tap(); await page.locator('.next-step .tick-box').waitFor({ state: 'detached' }); good++
+    is('a day that is picked is the next step at once', (await page.locator('.next-step').count()) === 1 && (await page.locator('.next-step').innerText()).includes('Send the price'))
+    is('the next step says what is to be done', (await page.innerText('.next-step')).includes('Send the price')); await page.getByRole('status').getByText(/^Send the price, /).waitFor(); await page.getByRole('button', { name: 'Undo' }).last().tap(); await page.locator('.next-step').waitFor({ state: 'detached' }); good++
   })
   await tells(page, 'somebody new', async () => {
     const name = `Trial Person${Date.now() % 100_000}`
@@ -1829,7 +1829,7 @@ const rooms = async () => {
         await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
         const headings = page.getByRole('grid').first().getByRole('columnheader')
         const shown = () => headings.evaluateAll(all => all.map(one => one.getAttribute('data-rides')!.split(' ').at(-1)).join(','))
-        is(`${view} keeps all its columns at ${width}`, await shown() === columns)
+        const all = await shown(); is(`${view} keeps all its columns at ${width} (${all})`, all === columns)
         if (view === 'people?view=all') {
           const last = headings.filter({ hasText: 'Senaste kontakt' })
           for (const order of ['ascending', 'descending']) {
