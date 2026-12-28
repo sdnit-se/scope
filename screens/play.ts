@@ -1639,12 +1639,20 @@ const side = async () => {
     await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
     is('a problem can be reported with nothing kept', rail.url().endsWith('/settings/wrong'))
     await rail.setViewportSize({ width: 390, height: 844 })
-    await rail.goto(`${at}/`)
+    await rail.goto(`${at}/people?words=PrivateSearchTerm`)
     await nav.getByRole('link', { name: 'Today', exact: true }).waitFor()
     await press(nav.getByRole('button', { name: 'More', exact: true }))
     await press(rail.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Report a problem' }))
     await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
     is('the same report is under More on a phone', rail.url().endsWith('/settings/wrong'))
+    await rail.context().setOffline(true)
+    await rail.getByRole('textbox', { name: 'What happened?' }).fill('My report from a phone')
+    const sent = rail.waitForRequest(request => request.url().endsWith('/do') && !!request.postData()?.includes('"do":"wrong.tell"'))
+    await press(rail.getByRole('button', { name: 'Send report' }))
+    const report = (await sent).postDataJSON().steps[0].with
+    is('the phone waits for a receipt, with context and no search text', report.page === '/people' && !JSON.stringify(report).includes('PrivateSearchTerm') && report.presses === 'More' && report.browser.includes('390') && !!report.version && !(await rail.getByText('Report received.', { exact: false }).count()))
+    await rail.context().setOffline(false)
+    await rail.getByText('Report received.', { exact: false }).last().waitFor({ timeout: 15_000 })
   })
   await close(rail.context())
 }
@@ -2336,11 +2344,26 @@ const ids = async () => {
   await close(page.context())
 }
 
+const reportPictures = async (page: Page, name: string, widths: number[]) => {
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await painted(page)
+      await page.screenshot({ path: `${pictures}/${name}-${width}-${colorScheme}.png`, animations: 'disabled' })
+    }
+  }
+}
+
 /** The program's memory is ruined under it, so that it ends as it would by a mistake of ours or of the browser. Nobody is to notice. */
 const fallen = async () => {
   const mine = await colleague(browser, { width: 950, builds: true }), page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const part = current.getStore()!
+  const reports: string[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/do') && request.postData()?.includes('"do":"wrong.tell"')) reports.push(request.postData()!)
+  })
   let fell = 0
   page.on('pageerror', (one) => { if (/unreachable|out of bounds|memory|table|stack|indirect/i.test(one.message)) fell++; else failed(`error after a fall: ${one.message} ${one.stack?.split('\n')[1] ?? ''}`, part) })
   await page.addInitScript(() => {
@@ -2383,6 +2406,7 @@ const fallen = async () => {
     const second = `Pressed once ${Date.now()}`
     await text.fill(second); await ruins('press'); await page.getByRole('button', { name: 'Save', exact: true }).click()
     await page.locator('article', { hasText: second }).waitFor()
+    is('a restart reports once without typed words, record ids or the stack message', reports.length === 1 && reports[0]!.includes('Restarted') && reports[0]!.includes('Save') && !reports[0]!.includes(second) && !reports[0]!.includes('The next one') && !reports[0]!.includes(was))
     is('a press that it falls on is done, once', (await page.locator('article', { hasText: second }).count()) === 1 && (await wrote(text)) === '')
     await undone(second)
     // A mistake of ours comes again each time that this is pressed.
@@ -2399,7 +2423,31 @@ const fallen = async () => {
   await tells(page, 'a program that falls each time', async () => {
     await ruins('begin', 99); await ruins('type', 99); await page.getByRole('textbox', { name: 'Search' }).pressSequentially('b')
     await page.getByRole('alert').filter({ hasText: 'This page has stopped' }).waitFor()
+    await page.getByText('Report received.').waitFor()
+    is('a terminal stop is reported once, including all failed restarts', reports.filter(one => one.includes('Stopped ·')).length === 1)
+    is('a stop leaves the keyboard and text with whoever was typing', await page.getByRole('textbox', { name: 'Search' }).evaluate(el => el === document.activeElement && document.elementFromPoint(el.getBoundingClientRect().left + 8, el.getBoundingClientRect().top + 8) === el))
+    await reportPictures(page, 'stopped', [950])
+    await page.getByRole('textbox', { name: 'What happened?' }).fill('Stopped after typing' + 'å'.repeat(35_000))
+    await page.getByRole('button', { name: 'Send more details' }).click()
+    await page.getByText('Shorten the text and try again.').waitFor()
+    const detail = page.getByRole('textbox', { name: 'What happened?' })
+    is('a refused report can be shortened without losing the text', await detail.isEditable() && (await detail.inputValue()).endsWith('å'.repeat(35_000)))
+    await detail.fill('Stopped after typing')
+    await page.getByRole('button', { name: 'Send more details' }).click()
+    await page.getByText('Report received.').nth(1).waitFor()
+    is('the seller can add their own words even after a stop', reports.at(-1)?.includes('Stopped after typing') === true)
     is('says so, and is left as it stands', await page.getByRole('textbox', { name: 'Search' }).inputValue() === 'ab')
+  })
+  await tells(page, 'a stop on a phone', async () => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`${at}/settings/you`)
+    await page.getByRole('group', { name: 'Job title' }).getByRole('button').click()
+    const field = page.getByRole('textbox', { name: 'Job title' })
+    await ruins('begin', 99); await ruins('type', 99)
+    await field.fill('Account manager')
+    await page.getByText('Report received.').waitFor()
+    is('a phone keeps the words in the field and out of the report', await field.inputValue() === 'Account manager' && !reports.at(-1)?.includes('Account manager'))
+    await reportPictures(page, 'stopped', [390])
   })
   await close(mine)
 }
@@ -2681,10 +2729,39 @@ const settings = async () => {
     await reads(admin, 'a shared mailbox')
     await admin.goto(`${at}/settings/health`); await admin.getByRole('button', { name: 'Storage' }).click(); await admin.getByText('Data size').waitFor()
     await reads(admin, 'how Scope stands')
-    await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send report' }).click(); await seller.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor()
-    await admin.getByRole('button', { name: 'Problem reports' }).click(); await admin.getByText('The list is empty').first().waitFor(); const many = await admin.getByRole('button', { name: 'I have looked' }).count()
-    await admin.getByRole('button', { name: 'I have looked' }).first().click(); await admin.waitForFunction((many) => document.querySelectorAll('button[aria-label="I have looked"]').length === many - 1, many)
-    is('what a colleague says is wrong is there at once, and goes when somebody has looked', true)
+    await seller.setViewportSize({ width: 950, height: 900 })
+    await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send report' }).click(); await seller.getByText('Report received.', { exact: false }).last().waitFor()
+    const reports = admin.getByRole('button', { name: 'Problem reports' })
+    await reports.click()
+    const report = admin.locator('article', { hasText: 'The list is empty' }).first()
+    await report.waitFor()
+    await seller.goto(`${at}/settings/wrong`)
+    await seller.getByRole('textbox', { name: 'What happened?' }).fill('Already resolved')
+    await seller.getByRole('button', { name: 'Send report' }).click()
+    const done = admin.locator('article', { hasText: 'Already resolved' }).first()
+    await done.getByRole('button', { name: 'I have looked' }).click()
+    await done.waitFor({ state: 'detached' })
+    await report.getByRole('textbox', { name: 'What was fixed' }).fill('The missing rows are back.')
+    await admin.reload()
+    await reports.click()
+    await done.waitFor({ state: 'detached' })
+    is('a reply draft survives leaving the page and acknowledged reports stay gone', await report.getByRole('textbox', { name: 'What was fixed' }).inputValue() === 'The missing rows are back.' && !(await done.count()))
+    await seller.goto(`${at}/today`)
+    await seller.getByRole('heading', { name: 'Today' }).first().waitFor({ state: 'attached' })
+    await report.getByRole('button', { name: 'Reply and close' }).click()
+    await admin.getByText('Your reply is in Today.').waitFor()
+    const mended = seller.getByRole('button', { name: 'Mended, The list is empty' })
+    await mended.waitFor()
+    is('a reply is a dated row before it opens', !!(await mended.locator('time').textContent()) && !(await seller.getByText('The missing rows are back.').count()))
+    await mended.click()
+    await seller.getByText('The missing rows are back.').waitFor()
+    await reportPictures(seller, 'mended', [390, 950])
+    await seller.getByRole('button', { name: 'Got it' }).first().click()
+    await seller.getByText('The missing rows are back.').waitFor({ state: 'detached' })
+    await seller.reload()
+    await seller.getByRole('heading', { name: 'Today' }).first().waitFor({ state: 'attached' })
+    await seller.locator('.today-row').first().waitFor()
+    is('the seller gets the reply once', !(await mended.count()))
   })
   await Promise.all([close(seller.context()), close(admin.context())])
 }

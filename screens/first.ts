@@ -43,7 +43,13 @@ for (const name of ['signs.svg', 'more.svg']) {
   const part = signs.replace(/<symbol id="([^"]+)"[^>]*>[\s\S]*?<\/symbol>/g, (symbol: string, id: string) => firstSigns.has(id) === (name === 'signs.svg') ? symbol : '')
   await Bun.write(`dist/${name}`, part)
 }
-await Bun.$`bun build host/begin.ts --minify --target browser --define ${'FIRST_SIGNS=' + JSON.stringify([...firstSigns])} --outfile dist/host.js`.quiet()
+const buttons = new Set(["All", "More", "Today", "People", "Companies", "Tasks", "Notes", "Files", "Shared mail", "Settings", "Save", "Cancel", "Search"])
+for (const dir of ['page', 'part']) for (const name of readdirSync(dir)) {
+  if (!name.endsWith('.blood') || name.endsWith('_tests.blood')) continue
+  const lines = await Bun.file(`${dir}/${name}`).text()
+  for (const match of lines.matchAll(/(?:button\(mut v, |Tab \{ words: |Item \{ words: )t"([^"$\\\n]{1,60})"/g)) buttons.add(match[1]!)
+}
+await Bun.$`bun build host/begin.ts --minify --target browser --define ${'BUTTONS=' + JSON.stringify([...buttons])} --define ${'PLACES=' + JSON.stringify(entries.map(one => one[1]))} --define ${'FIRST_SIGNS=' + JSON.stringify([...firstSigns])} --outfile dist/host.js`.quiet()
 
 // Each page names its own release's files, including those that this tab may first need tomorrow.
 const files: Record<string, string> = {}
