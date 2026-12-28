@@ -63,11 +63,13 @@ test "what is let go on another day gets that day, and keeps its time" {
 }
 
 test "a new one is made on the day that it is asked for on" {
-    let p = work("/deal?view=all&looks=calendar")
-    p.press("New deal in Thu 31 Dec")
-    p.types("New deal in Thu 31 Dec", "Lifts")
-    p.press("Save")
-    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Lifts\",\"closes\":\"2026-12-31\"}") }) && p.shows("Lifts")
+    for touch in [false, true] {
+        let p = work("/deal?view=all&looks=calendar", "[]", web.Begins { touch })
+        p.press("New deal in Thu 31 Dec")
+        p.types("New deal in Thu 31 Dec", "Lifts")
+        p.press("Save")
+        assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Lifts\",\"closes\":\"2026-12-31\"}") }) && p.shows("Lifts")
+    }
 }
 
 test "a card that is moved to a full day is seen there, and keeps the keyboard" {
@@ -129,6 +131,24 @@ test "a task in the list can be finished and keeps its company and full due time
     assert p.shows("Relations")
     p.press("Mark Stenvik · Send the quote done")
     assert p.sent.any({ one => one.contains("\"set\":{\"state\":\"done\"}") && one.contains("\"from\":{\"state\":\"doing\"}") })
+}
+
+test "a short task title is found by the company and the person and only one ring takes Tab" {
+    let p = work("/task?view=all")
+    let rows = r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Call","state":"todo","about":{"count":2,"first":[{"kind":"person","id":"00000000-0000-4000-8000-000000000059","name":"Emma"},{"kind":"company","id":"00000000-0000-4000-8000-000000000060","name":"Stenvik"}]}},{"id":"00000000-0000-4000-8000-000000000058","title":"Follow up","state":"doing","about":{"count":2,"first":[{"kind":"application","id":"00000000-0000-4000-8000-000000000061","name":"Application"},{"kind":"person","id":"00000000-0000-4000-8000-000000000062","name":"Bo Holm"}]}}]"#
+    p.becomes("task", rows)
+    assert p.shows("Call Stenvik") && p.shows("Follow up Bo Holm")
+    assert p.has_attr("aria-description", "In progress")
+    let stops: Vec<str> = []
+    for i in 0..p.app.drawn.nodes.len() {
+        let label = p.app.drawn.attr(i.to_u32(), "aria-label") ?? ""
+        if label.starts_with("Mark ") && label.ends_with(" done") { stops.push(p.app.drawn.attr(i.to_u32(), "tabindex") ?? "") }
+    }
+    assert stops == ["0", "-1"]
+    for search in ["Emma", "Stenvik"] {
+        p.goes("/task?view=all&words=$search")
+        assert p.shows("Call Stenvik") && !p.shows("Follow up")
+    }
 }
 
 test "an instruction that contains just the letters of a company still names it" {

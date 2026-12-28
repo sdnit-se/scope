@@ -39,6 +39,7 @@ const LANE_FOOT: web.Look = web.look("lane-foot", [.Row(.None), .Along(.Middle),
 const ENDS: web.Look = web.look("lane-ends", [.Row(.S4), .Above, .Pad(.S4, .S4), .Round(.Large), .Back(.Near), .Float])
 const END: web.Look = web.look("lane-end", [.Row(.S3), .Along(.Middle), .AtLeast(.Name), .High(.Bar), .Round(.Corner), .Edge(.All, .Edge), .Weight(.Firm), .Is("won", [.Ink(.Good)]), .Is("lost", [.Ink(.Late)])])
 const LANE_SUM: web.Look = web.look("lane-sum", [.Away, .Shrink, .Clips])
+const NEW_ON_DAY: web.Look = web.look("new-on-day", [.Hand, .Catch, .Round(.Small), .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)])])
 const LANE_WORDS: web.Look = web.look("lane-words", [.Shrink, .OneLine])
 const CARDS: web.Look = web.look("cards", [.Stack(.S4), .Grow, .Scrolls, .Pad(.S2, .S4), .PadSide(.Bottom, .S6), .Is("sheet", [.Stack(.S1), .Pad(.None, .S2)]), .Is("week", [.Pad(.None, .S2)]), .Is("agenda", [.Keep, .Pad(.None, .Line), .PadSide(.Bottom, .S4)])])
 const CARD: web.Look = web.look("card", [
@@ -99,7 +100,16 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
             v.el("section", LANE, [.Key(lane.key.clone()), .IsIf("stage", of.shape == .Lanes), .IsIf("sheet", sheet), .IsIf("agenda", of.shape == .Agenda), .IsIf("off", lane.is.contains("off") && of.shape != .Agenda), .Called(called.clone()), web.zone(of.name, lane.key)]) { v =>
                 v.el("div", LANE_HEAD, [.IsIf("sheet", sheet)]) { v =>
                     v.el("div", LANE_NAME, [.IsIf("today", lane.is.contains("today")), .IsIf("other", lane.is.contains("other"))]) { v =>
-                        v.el("h2", LANE_WORDS, [if of.shape != .Lanes { .Called(called.clone()) } else { .Attr("title", called.clone()) }]) { v => if sheet || of.shape == .Week { v.text(day_short(v.tongue, lane.key, sheet)) } else if of.totals is .Some(t) && t.hidden { lane_total(mut v, of, lane, t) } else { lane_named(mut v, of, lane) } }
+                        v.el("h2", LANE_WORDS, [if of.shape != .Lanes { .Called(called.clone()) } else { .Attr("title", called.clone()) }]) { v =>
+                            if v.touch && of.shape != .Lanes && lane.new is .Some(new) {
+                                let key = "new ${lane.key}"
+                                v.el("button", NEW_ON_DAY, [.Name("$key does ${new.words.key}"), .Attr("type", "button"), .Label(new.words.clone()), .Press(new.does(key))]) { v =>
+                                    v.text(if sheet || of.shape == .Week { day_short(v.tongue, lane.key, sheet) } else { called.clone() })
+                                }
+                            } else if sheet || of.shape == .Week { v.text(day_short(v.tongue, lane.key, sheet)) }
+                            else if of.totals is .Some(t) && t.hidden { lane_total(mut v, of, lane, t) } else { lane_named(mut v, of, lane) }
+                        }
+                        if v.touch && of.shape != .Lanes && lane.new is .Some(new) { bodied(mut v, "new ${lane.key}", new) }
                         if lane.week > 0 { v.says("span", FAINT, t"w. ${lane.week}") }
                         if of.totals is .Some(t) && !t.sums { if !t.hidden { lane_total(mut v, of, lane, t) } } else if !sheet && (lane.count > 0 || of.shape == .Lanes) { v.el("span", FAINT, [.Attr("data-count", "${lane.count}")]) { v => v.say(t"${lane.count}") } }
                         if of.totals is .Some(t) { if t.sums { v.el("div", LANE_SUM, []) { v => lane_total(mut v, of, lane, t, true) } } }

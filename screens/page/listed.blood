@@ -292,12 +292,12 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table_with_mark(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
                 let place = which.place({ id => s.place_of(id) })
                 if place is .Some(i) && i < s.order.len() { let r = s.row(i).to_owned(); (place, r.id.clone(), if which is .At(_) { [] } else if lay.own { part.can(k, on(s, at, lay, r, letters)) } else { s.with_copy(part.can(k, on(s, at, lay, r, letters)), names, r.id) }) } else { (place, "", []) }
-            }, { v, i =>
+            }, { v, i, now =>
                 if lay.kind == "task" && at.trashed.is_empty() {
                     let r = s.row(i)
                     if r.text("state") == "done" { v.el("span", FINISHED, [.Label(t"Done"), .Role("img")]) { v => part.sign(mut v, .Done, same: true) } }
                     else if k.may.contains("change") && fields.any({ f => f.name == "state" && f.sets }) && can_finish("task", r) is .Some(state) {
-                        part.task_ring(mut v, r.id, part.task_label(r.text("title"), task_company(r)), web.writes("task", r.id, "state", std.json.encode(state), v.tongue.says(t"Marked done.")).with("done"))
+                        part.task_ring(mut v, r.id, part.task_label(r.text("title"), task_subject(r)), web.writes("task", r.id, "state", std.json.encode(state), v.tongue.says(t"Marked done.")).with("done"), now, state == "doing")
                     }
                 }
             }) { v, i, key =>
@@ -366,7 +366,7 @@ fn nothing_yet(lay: Lay) -> scope.Kind { scope.Kind { name: lay.kind.clone(), wo
 
 const FINISHED: web.Look = web.look("task-finished", [.Keep, .Row(.None), .Ink(.Good)])
 const TASK_COMPANY: web.Look = web.look("task-company", [.OneLine, .Weight(.Plain), .Ink(.Soft)])
-const EMPTY_OWNER: web.Look = web.look("empty-owner", [.WhenNear])
+const EMPTY_OWNER: web.Look = web.look("empty-owner", [.WhenNearOrTapped])
 fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads: bool) {
     // Whose it is says the face alone, and on a phone so does everybody of ours.
     if !leads && f.name == "owner" && r.field(f.name) == "null" {
@@ -383,7 +383,7 @@ fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads
     if kind == "assignment" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.face(mut v, "member", web.Link { id, name: .Some(name.clone()) }) }
     if name.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"Without a name") } } else { part.named(mut v, name) }
     if kind == "task" {
-        let company = task_company(r)
+        let company = task_subject(r)
         if !part.task_mentions(name, company) { v.el("span", TASK_COMPANY, [.Attr("title", company.clone())]) { v => v.text(company) } }
     }
 }
