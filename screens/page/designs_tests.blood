@@ -141,3 +141,15 @@ test "whoever may see designs and no letters has the designs, and is not offered
     p.settles()
     assert p.shows("Winter") && !p.shows("Fetching") && !p.shows("Write a letter")
 }
+
+test "a design and the brand are each open to whoever may see just that" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    for (kind, open, shut) in [("design", "/designer/$DRAFT?what=design", "/designer/$DRAFT"), ("brand", "/designs?show=brand", "/designs")] {
+        let kinds = "[{\"name\":\"$kind\",\"words\":\"$kind\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]}]"
+        for (address, closed) in [(open.clone(), false), (shut.clone(), true)] {
+            let p = web.trial(site.clone(), address, [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]")], kinds: kinds.clone(), says: [("draft.open", "{\"id\":\"$DRAFT\",\"name\":\"Winter\",\"trashed\":false,\"revision\":5,\"content\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"design\"]}")])
+            p.settles()
+            std.test.assert_msg((p.shows("You may not see this") || p.shows("There is no page")) == closed, "$kind at $address: ${p.reads()}")
+        }
+    }
+}
