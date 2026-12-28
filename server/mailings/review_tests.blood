@@ -1,0 +1,248 @@
+namespace scope
+
+test "what was seen covers the fallback for the second reader and the list itself" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, people) = listed_people(by, ["first@acme.example", "last@acme.example"])?
+            let other = new_id()
+            wrote(by, [Change.make("list", other, [to("name", "News")]), on_the_list(other, people[0]), on_the_list(other, people[1])])?
+            let field = r#"{"t":"field","field":"firstName","fallback":"friend","marks":{"bold":false,"italic":false}}"#
+            let part = "{\"id\":\"h\",\"type\":\"heading\",\"level\":1,\"text\":[$field]}"
+            let draft = mail_to(by, list, "business", part)?
+            let seen = at(looked(by, draft)?, "seen")
+            let other_sender = scope.mailings.WriteMailing { draft, from: "olga@example.test", seen }
+            assert refusal(by, "mailing.write", other_sender).contains("sender changed")
+            let words = mail_of(part)
+            let changes = [
+                ("subject", to("content", as_json(words.replace("|du", "|other"))?)),
+                ("template", to("content", as_json(words.replace("|du", "|other").replace("friend", "stranger"))?)),
+                ("list", to("list", other)),
+            ]
+            for (what, change) in changes {
+                let seen = at(looked(by, draft)?, "seen")
+                wrote(by, [Change.to("draft", draft, [change.clone()])])?
+                let late = refusal(by, "mailing.write", scope.mailings.WriteMailing { draft, from: "hello@example.test", seen })
+                std.test.assert_msg(late.starts_with("moved:") && late.contains(what), late)
+            }
+            assert all_done()? == 0 && mail_out()?.is_empty()
+        }
+    }
+}
+
+test "stopping in the middle distinguishes letters leaving from letters in doubt after restart" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["n$i@acme.example" for i in 0..120])?
+            let mailing = uuid(pressed(by, mail_to(by, list, "business")?))?
+            assert due_one(working_book()?) && !cut_off(3)? && mail_out()?.len() == 100
+            stopped(by, mailing)?
+            let fields = "state gone leaving unsure unsent"
+            assert fields_of(by, "mailing", mailing, fields)? == "stopped 50 50 0 20"
+            assert nothing_in_hand()? && all_done()? == 0 && mail_out()?.len() == 100
+            assert fields_of(by, "mailing", mailing, fields)? == "unsure 50 0 50 20"
+        }
+    }
+}
+
+test "a blank subject for a later reader and a missing picture stop the whole mailing" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, people) = listed_people(by, ["first@acme.example", "last@acme.example"])?
+            let draft = mail_to(by, list, "business")?
+            let words = mail_of(heading("p", "Hej")).replace("Hej {{firstName|du}}", "{{firstName}}")
+            wrote(by, [
+                Change.to("person", people[1], [to("given", ""), to("family", "Last")]),
+                Change.to("draft", draft, [to("content", as_json(words)?)]),
+            ])?
+            assert at(looked(by, draft)?, "stops") == "[\"empty_subject\"]"
+            assert pressed(by, draft).contains("last@acme.example")
+            let sha = a_coast(100)?
+            let photo = mail_to(by, list, "business", image_of(sha))?
+            assert put_away(by, "picture", the_only("picture")?) == "done"
+            assert at(looked(by, photo)?, "stops") == "[\"lost_picture\"]"
+            assert pressed(by, photo).contains(sha)
+            assert all_done()? == 0 && mail_out()?.is_empty()
+        }
+    }
+}
+
+test "the preview takes the month of the chosen day in the company zone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["one@acme.example"])?
+            let draft = mail_to(by, list, "business")?
+            let words = mail_of(heading("p", "Hej")).replace("Hej {{firstName|du}}", "News {{month}}")
+            wrote(by, [Change.to("draft", draft, [to("content", as_json(words)?)])])?
+            let ask = json_of("{\"draft\":\"$draft\",\"at\":\"2127-01-31T23:30:00Z\"}")
+            let look = tried(by, "mailing.look", ask)?
+            assert at(look, "subject") == "News februari" && at(look, "first.values.month") == "februari"
+        }
+    }
+}
+
+test "a picture thrown away after pressing cannot leave as a broken link" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["one@acme.example"])?
+            let photo = mail_to(by, list, "business", image_of(a_coast(100)?))?
+            assert pressed(by, photo).len() == 36
+            assert put_away(by, "picture", the_only("picture")?) == "done"
+            assert all_done()? == 1 && mail_out()?.is_empty()
+        }
+    }
+}
+
+test "a second move from the same time is refused and the first stays" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["one@acme.example"])?
+            let mailing = pressed(by, mail_to(by, list, "business")?, .Some("2127-02-01T10:00:00Z"))
+            let ask = "{\"mailing\":\"$mailing\",\"from\":\"2127-02-01T11:00:00+01:00\",\"at\":\"2127-02-02T10:00:00Z\"}"
+            assert refusal(by, "mailing.move", json_of(ask)) == "done"
+            assert refusal(by, "mailing.move", json_of(ask.replace("02-02", "02-03"))).starts_with("moved:")
+            let old = scope.mailings.MoveMailing { mailing: uuid(mailing)?, at: "2127-02-04T10:00:00Z" }
+            assert refusal(by, "mailing.move", old).contains("load")
+            assert fields_of(by, "mailing", uuid(mailing)?, "goes_at")?.starts_with("2127-02-02")
+        }
+    }
+}
+
+test "a name removed after planning stops the first batch too" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, people) = listed_people(by, ["person$i@acme.example" for i in 0..51])?
+            let draft = mail_to(by, list, "business")?
+            let words = mail_of(heading("p", "Hej")).replace("Hej {{firstName|du}}", "{{firstName}}")
+            wrote(by, [Change.to("draft", draft, [to("content", as_json(words)?)])])?
+            assert pressed(by, draft).len() == 36
+            wrote(by, [Change.to("person", people[9], [to("given", ""), to("family", "Last")])])?
+            assert due_one(working_book()?) && mail_out()?.is_empty()
+        }
+    }
+}
+
+test "a queued wire spelling with no earlier address still identifies the letter after a restart" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["one@älvsjö.example"])?
+            let mailing = uuid(pressed(by, mail_to(by, list, "business")?))?
+            let old = std.enc.hex_str(Vault.hash("one@xn--lvsj-koa6i.example"))
+            let _ = Db.ask(sql"UPDATE job SET input = json_set(input, '$$.to[0].key', $old) WHERE record = $mailing")?
+            assert !cut_off(3)? && mail_out()?.len() == 1
+            let fields = "gone leaving unsure unsent"
+            assert fields_of(by, "mailing", mailing, fields)? == "0 1 0 0"
+            assert nothing_in_hand()? && all_done()? == 0 && mail_out()?.len() == 1
+            assert fields_of(by, "mailing", mailing, fields)? == "0 0 1 0"
+        }
+    }
+}
+
+test "the minute to stop a send counts as now but another time needs another preview" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["first@acme.example"])?
+            let draft = mail_to(by, list, "business")?
+            let seen = at(looked(by, draft)?, "seen")
+            let now = scope.mailings.WriteMailing {
+                draft, from: "hello@example.test", seen, at: .Some(moment_after(Db.now(), "+60 seconds")),
+            }
+            let later = scope.mailings.WriteMailing { at: .Some(moment_after(Db.now(), "+10 minutes")), ..now.clone() }
+            assert (try tried(by, "mailing.write", later)) is .Err(e) && e.code is .Moved && e.field == .Some("seen.sending_time") && e.sentence.contains("sending time")
+            assert refusal(by, "mailing.write", now) == "done"
+            assert all_done()? == 0 && mail_out()?.is_empty()
+        }
+    }
+}
+
+test "after stopping a mailing a refusal restores the draft before the retry" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["n$i@acme.example" for i in 0..100])?
+            let draft = mail_to(by, list, "business")?
+            let mailing = uuid(pressed(by, draft))?
+            let fields = "state gone leaving unsure unsent"
+            assert fields_of(by, "mailing", mailing, "waiting unsent")? == "100 0"
+            let (book, now) = (working_book()?, host.Errand { what: .Woken })
+            loop {
+                let answer = provide { Alarm.Unheard } { one_errand(book, now) }
+                match answer.end {
+                    .Again(knows) => now.again = .Some(knows.clone()),
+                    .On(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } },
+                    .Outside(job) => {
+                        assert fields_of(by, "mailing", mailing, "leaving waiting unsent")? == "50 50 0"
+                        stopped(by, mailing)?
+                        assert fields_of(by, "mailing", mailing, fields)? == "stopped 0 50 0 50"
+                        assert fields_of(by, "draft", draft, "state")? == "stopped"
+                        Posted.next(.Refused)
+                        let got = in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))
+                        now = host.Errand { what: .Back { job: job.clone(), got: .Some(got) } }
+                    },
+                    _ => break,
+                }
+            }
+            assert count(sql"SELECT 1 FROM job WHERE record = $mailing AND began IS NULL")? == "1"
+            for _ in 0..2 {
+                assert fields_of(by, "mailing", mailing, fields)? == "stopped 0 0 0 100"
+                assert fields_of(by, "mailing", mailing, "waiting")? == "0"
+                assert fields_of(by, "draft", draft, "state")? == "draft"
+                assert !std.json.encode(looked(by, draft)?).contains("under_way")
+                due_now()?
+                let _ = all_done()?
+            }
+            wrote(by, [Change.to("draft", draft, [to("name", "Ready")])])?
+            assert mail_out()?.is_empty()
+        }
+    }
+}
+
+test "stopping an agreed retry leaves the first handover in doubt until its receipt comes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            amazon_may_call()?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["bo@acme.example"])?
+            let draft = mail_to(by, list, "business")?
+            let mailing = uuid(pressed(by, draft))?
+            assert !cut_off(3)? && nothing_in_hand()? && went_to()? == "bo"
+            let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE record = $mailing")?)?
+            let again = TryAgain { job, once_more: true }
+            assert refusal(by, "job.again", again) == "done" && all_done()? == 0
+            let counts = "gone leaving unsure unsent waiting"
+            assert fields_of(by, "mailing", mailing, counts)? == "0 0 1 0 0"
+            stopped(by, mailing)?
+            assert fields_of(by, "mailing", mailing, counts)? == "0 0 1 0 0"
+            assert fields_of(by, "mailing", mailing, "state")? == "unsure"
+            assert fields_of(by, "draft", draft, "state")? == "unsure"
+            assert std.json.encode(looked(by, draft)?).contains("under_way")
+            due_now()?
+            let _ = all_done()?
+            assert went_to()? == "bo" && copies("$mailing")? == "bo:waits"
+            let arrived = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"smtpResponse\":\"250 ok\"}"
+            assert amazon_tells("m1", event_of(letter_to_name("bo")?, "Delivery", arrived, "bo@acme.example"))? == 200
+            assert fields_of(by, "mailing", mailing, counts)? == "1 0 0 0 0"
+            assert fields_of(by, "draft", draft, "state")? != "draft"
+            assert went_to()? == "bo" && copies("$mailing")? == "bo:sent"
+        }
+    }
+}
