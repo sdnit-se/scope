@@ -516,6 +516,25 @@ test "whoever gets the task of a form gets its conversation, and is done with bo
     }
 }
 
+test "a form that is taken back from the spam is waited for again in the shared inbox too" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, _, _) = answering_website()?
+            form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test","message":"One"}"#)?
+            let thread = uuid(of_submission(sven, "visit-0001", "thread.id")?)?
+            let was = thread_state(thread)?
+            assert was != "done"
+            wrote(sven, [Change.to("submission", form_id("visit-0001")?, [to("state", "spam")])])?
+            assert thread_state(thread)? == "done"
+            wrote(sven, [Change.to("submission", form_id("visit-0001")?, [to("state", "new")])])?
+            let _ = worked_off()?
+            assert of_submission(sven, "visit-0001", "state")? == "open" && thread_state(thread)? == was
+            // It is still answered once.
+            assert gone_to("kund.test").len() == 1
+        }
+    }
+}
+
 test "whoever may see a form sees what it answers and from where" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
