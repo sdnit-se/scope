@@ -15,6 +15,7 @@ pub struct Open {
     pub whole: web.Asked<web.Record> = web.Asked.none(),
     /// The same, when it lies in the trash.
     pub gone: web.Asked<web.Record> = web.Asked.none(),
+    own_mail: web.Learnt<scope.mail.Keeping> = web.Learnt.none(),
     pub notes: web.Asked<Note> = web.Asked.none(), pub tasks: web.Asked<Step> = web.Asked.none(), pub told: web.Learnt<scope.activity.Happenings> = web.Learnt.none(),
     /// What lies on it, and on the notes that are shown.
     pub files: web.Asked<Filed> = web.Asked.none(), pub enclosed: web.Asked<Filed> = web.Asked.none(),
@@ -32,7 +33,7 @@ pub struct Open {
     pub texts: Texts = Texts {},
 }
 @derive(std.Json, web.Row)
-pub struct Note { pub id: scope.Id, pub sender: Option<str> = .None, pub direction: Option<str> = .None, pub went: Option<str> = .None, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub happened: Option<str>, pub made_by: Option<web.Link>, pub about: Option<With> }
+pub struct Note { pub id: scope.Id, pub automatic: Option<bool> = .None, pub thread_id: Option<str> = .None, pub sender: Option<str> = .None, pub direction: Option<str> = .None, pub went: Option<str> = .None, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub happened: Option<str>, pub made_by: Option<web.Link>, pub about: Option<With> }
 /// What is written in it, as the server keeps it.
 fn Note.kept(n: Note) -> prose.Kept {
     let body = web.or_empty(n.body)
@@ -75,7 +76,7 @@ fn Way.id_(w: Way) -> Option<scope.Id> { (try scope.Id.parse(w.id)).ok() }
 
 @derive(std.Json)
 pub enum OpenSaid {
-    Mail(MailAction), Log(LogAction),
+    Mail(MailAction), Log(LogAction), Private(scope.Id),
     /// What a model wrote of it is not so.
     IsWrong, Newer,
     /// Leads to a note where it stands in the history, or leaves it.
@@ -119,7 +120,10 @@ pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     // What stands beside it, and whether they may see notes at all, is known once the kinds are.
     let known: Option<scope.Kind> = if d.kind(kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
     let .Some(k) = known else { return }
-    if d.kind("note").is_some() { d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(s.many), fits: .Some(scope.Where { all: .Some([web.is("about", id), scope.Where { field: .Some("said"), equals: .Some(.Bool { value: true }) }]) }) }) }
+    if d.kind("note").is_some() { d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(s.many), fits: .Some(scope.Where { all: .Some([web.is("about", id), scope.Where { field: .Some("said"), equals: .Some(.Bool { value: true }) }]) }) }, ["automatic"]) }
+    let mine = [s.notes.row(i).id for i in 0..s.notes.len() if s.notes.row(i).automatic == .Some(true)]
+    if mine.is_empty() || !d.named.contains("mail.keeping") { s.own_mail = web.Learnt.none() }
+    else { d.asks(mut s.own_mail, "mail.keeping", scope.mail.KeptPage { only: mine.slice(0, std.num.min(200, mine.len())) }) }
     if s.texts.stamp != s.notes.stamp() || s.texts.all.len() != s.notes.len() { s.texts = Texts { all: [s.notes.row(i).read() for i in 0..s.notes.len()], stamp: s.notes.stamp() } }
     if d.kind("task").is_some() { d.find(mut s.tasks, scope.Find { kind: "task", order: .Some(["due"]), limit: .Some(50), fits: .Some(scope.Where { all: .Some([web.is("about", id), scope.Where { field: .Some("state"), differs: .Some(.Str { value: "done" }) }]) }) }) }
     // Whoever takes that back is at its box again, once that is there. An answer from before can take it away once more, so a while is given to that.
@@ -161,6 +165,7 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         .InStage { application, was, drop } => s.move_applicant(application, was, drop, mut d),
         .Mail(it) => s.mail.on(id, it, mut d),
         .Log(it) => s.log.on(id, it, mut d),
+        .Private(note) => take_mail_back(scope.mail.RemoveAuto { note: .Some(note) }, mut d),
         .IsWrong => s.short.is_wrong(kind, id, mut d),
         .LeadsTo(note) => s.led_to = note,
         .Newer => s.short.newer(),
@@ -357,7 +362,8 @@ const ABOVE_BAR: web.Look = web.look("above-bar", [.Grow, .Scrolls, .Stack(.S5)]
 fn takes_files(v: web.View, k: scope.Kind, trashed: bool) -> web.Set { if !trashed && k.name != "file" && k.may.contains("change") && v.kind("file") is .Some(files) && files.may.contains("make") { .Files(one(.Files { picked: web.TYPED })) } else { .None } }
 
 /// By itself it has what belongs to it at its side, where both have room for whole lines.
-fn has_two(v: web.View, w: Way) -> bool { w.alone && v.wide >= 820 }
+/// Of an application there is too little besides what has happened, and that stands behind a tab.
+fn has_two(v: web.View, w: Way) -> bool { w.alone && w.kind != "application" && v.wide >= 820 }
 /// How wide the lines are at least, which the side, the paddings and the menu leave.
 fn room_in(mut v: web.View, w: Way) -> i64 { if !w.alone || v.narrow { part.panel_wide(mut v) } else { part.list_wide(mut v, false) - (if has_two(v, w) { 380 } else { 40i64 }) * v.tongue.likes.scale() / 100 } }
 
@@ -369,11 +375,12 @@ fn keys_between(before: str, after: str) -> Vec<web.Set> {
 
 /// One column: what has happened, or one of the things that belong to it.
 fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool) {
+    let note = unsealed(mut v, w.id)
     let two = has_two(v, w)
     // With one column it is arranged in the place of all of them.
     if s.arranging.on && !two { arranging(mut v, s, k, r); return }
     let applicants: Option<view Side> = if !trashed { s.applicants(k) } else { .None }
-    if two && applicants.is_none() { happened(mut v, s, w, k, r, name, trashed); return }
+    if two && applicants.is_none() { happened(mut v, s, w, k, r, name, trashed, note); return }
     let slot = web.encoded(web.TYPED)
     let first = applicants.is_some()
     let history = w.side == "history" || w.side.is_empty() && (!first || !w.writing.is_empty() || !w.told.is_empty())
@@ -407,9 +414,9 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
         return
     }
     part.tabs(mut v, t"Sections", tabs, false, room_in(mut v, w))
-    if history { happened(mut v, s, w, k, r, name, trashed); return }
+    if history { happened(mut v, s, w, k, r, name, trashed, note); return }
     if w.side == "details" { told_together(mut v, s, w, k, r); return }
-    for side in s.sides { if side.name == w.side { listed(mut v, w, k, side) } }
+    for side in s.sides { if side.name == w.side { listed(mut v, w, k, r, side) } }
 }
 
 fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>, trashed: bool) {
@@ -437,6 +444,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
                 part.button(mut v, t"Next", goes_to(w.after), kind: .Bare, sign: .Down, alone: true, off: w.after.is_empty())
             }
             if has_two(v, w) { part.actions(mut v, "head", w.calls, true) }
+            if k.name == "application" && !trashed { next_review(mut v, k, r) }
             // All else is behind the dots. By itself the page has room for two of them.
             let (wide, more): (bool, Vec<part.Item>) = (has_two(v, w), [])
             if wide { star(mut v, w, k, r, name, does) } else { more.append_cloned(w.calls) }
@@ -475,12 +483,11 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
 }
 
 /// What is next, a place to write, and what has been.
-fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool) {
+fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool, note: Unsealed) {
     if trashed { v.el("div", TRASHED, [.Role("status")]) { v =>
         part.sign(mut v, .Trash)
-        v.el("span", part.STRONG, []) { v =>
-            v.say(t"In the trash")
-        }
+        // The sign and what can be done say it already where there is little room.
+        v.says("span", if k.may.contains("trash") && room_in(mut v, w) < 340 { part.ONLY_SAID } else { part.STRONG }, t"In the trash")
         v.leaf("span", part.GAP, [])
         if k.may.contains("trash") { part.button(mut v, t"Restore", one(.Restore)) }
         if k.may.contains("erase") && k.name != "person" { erases(mut v, "erase", t"Erase $name and its history for good?", one(.Erase).and(web.go(w.shuts))) }
@@ -505,13 +512,14 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         let closed_ = k.name == "application" && is_over(r)
         in_short(mut v, s, w)
         if closed_ { case_step(mut v, s, w, k, r) } else if !w.has_task { next_step(mut v, s, w, k, r, may) }
+        if k.name == "application" && !closed_ { held(mut v, s, r) }
         if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, k, r) } else if !closed_ {
             // Whoever may write no notes here can still say what is to be done.
             v.el("div", TASK_ALONE, []) { v => new_task(mut v, s, w, k, r) }
         }
     }
     written_there(mut v, s)
-    confidential(mut v, s, w.id, k)
+    confidential(mut v, s, w.id, k, note)
     timeline(mut v, s, w, k)
 }
 

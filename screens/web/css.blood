@@ -130,6 +130,8 @@ pub enum Rule {
     Narrow(Vec<Rule>), Broad(Vec<Rule>), Unfolded(Vec<Rule>), Touch(Vec<Rule>), Print(Vec<Rule>),
     /// Only seen when a pointer or the keyboard is in the row that has it. By finger it is not, but for a menu that opens from it.
     WhenNear,
+    /// Such signs that lie over something which is pressed itself: until they are seen a press goes to that, as by a finger on a machine that has a mouse too.
+    NotUnseen,
     /// When a panel covers its neighbours, exclude them from focus and reading order too.
     BehindPanel,
 }
@@ -195,6 +197,7 @@ priv fn nested(mut out: str, whose: str, rule: Rule) {
         // What is written in there needs its room, and lies over what is beside it. (No `:has(input)`: a browser would ask that of each cell at every change.)
         .Cell => out.push("$whose[data-is~=writes]{overflow:visible;z-index:1}$whose:is([data-is~=end],[data-is~=corner],[data-is~=foot])>*{margin-inline-start:auto}\n"),
         .Catch => out.push(":where($whose){position:relative}@media(any-pointer:coarse){$whose::after{content:\"\";position:absolute;inset:min(0px,calc((100% - var(--catch))/2)) calc(var(--space-1)*-1)}}\n"),
+        .NotUnseen => out.push(":not(:hover,:focus-within)>$whose:not([data-is~=open]){pointer-events:none}\n"),
         .WhenNear => out.push("$whose{opacity:0}@media(hover:none) and (any-pointer:coarse){$whose{visibility:hidden}}:is(:hover,:focus-within)>$whose,$whose:is(:focus-within,[data-is~=open],[data-as~=hover] *,[data-as~=focus] *){opacity:1}\n"),
         .Gives => out.push("@media(prefers-reduced-motion:no-preference){$whose{transition:scale .09s ease-out,background-color .09s ease-out}$whose:active{scale:.97}}\n"),
         .BehindPanel => out.push("$whose:has(>aside)>:not(aside){visibility:hidden}\n"),
@@ -337,7 +340,7 @@ pub const GROUND: str = """
     blockquote,pre{margin:0}hr{border:0;margin:0}table{border-collapse:collapse}th{text-align:start;font-weight:inherit}td>*,th>*{min-width:0}img{height:auto}
     *,::before,::after{box-sizing:border-box}html{background:var(--ground);-webkit-tap-highlight-color:transparent}
     body,h1,h2,h3,h4,h5,h6,p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
-    body{font:var(--plain) var(--text)/var(--text-line) "Mona Sans",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+    body{font:var(--plain) var(--text)/var(--text-line) "Scope Sans",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
     h1,h2,h3,h4,h5,h6{font-size:inherit;line-height:inherit;font-weight:var(--strong)}
     a,button,input,textarea,select,kbd{font:inherit;letter-spacing:inherit;color:inherit;text-decoration:none}
     [data-apple]{--read:max(16px,calc(16px*var(--scale)))}:where([data-apple]) :is(input,textarea,select),:where([data-apple] [contenteditable=true],[data-apple] [data-typed]){font-size:max(16px,var(--text))}
@@ -355,7 +358,7 @@ pub const GROUND: str = """
     [data-insert=top]{outline:0;box-shadow:0 -3px var(--act-ink)!important}[data-insert=bottom]{outline:0;box-shadow:0 3px var(--act-ink)!important}
     [data-insert=left]{outline:0;box-shadow:-3px 0 var(--act-ink)!important}[data-insert=right]{outline:0;box-shadow:3px 0 var(--act-ink)!important}
     [data-ends]>[data-taken]{visibility:visible;pointer-events:none;background:var(--near)}[data-tick]>.sign{transform-origin:left center}
-    [data-ends]{position:fixed;left:50%;bottom:24px;translate:-50%;visibility:hidden}:has(article[data-origin])~[data-ends]{visibility:visible}@media(max-width:599px){[data-ends]{bottom:calc(var(--place) + 24px)}}
+    [data-ends]{position:fixed;left:50%;bottom:var(--chart);translate:-50%;visibility:hidden}:has(article[data-origin])~[data-ends]{visibility:visible}@media(max-width:599px){[data-ends]{bottom:calc(2 * var(--chart))}}
     [data-lifted]{z-index:3;opacity:.92}.said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
     @media print{:root,:root[data-theme]{color-scheme:light;background:white}dialog,[popover],[data-screen]{display:none!important}}
     @media(prefers-reduced-motion:no-preference){
