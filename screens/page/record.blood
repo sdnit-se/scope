@@ -285,8 +285,6 @@ const APPLIED: web.Look = web.look("applied", [.Pad(.S1, .None), .Type(.Large), 
 const NAMES: web.Look = web.look("names", [.Grow, .Shrink])
 /// It has its height from the first drawing on, and so has the name over it.
 const UNDER: web.Look = web.look("under", [.Row(.S5), .Keep, .Ink(.Soft), .OneLine, .LowAtLeast(.Who), .Is("page", [.Pad(.None, .S6)]), .Is("beside", [.Wrap])])
-/// Of somebody whom nobody knows there is more to say, which has a line of its own.
-const UNKNOWN: web.Look = web.look("unknown", [.Row(.S5), .Wrap, .LowAtLeast(.Who), .AtMost(.Whole)])
 const CALLED: web.Look = web.look("called", [.Shrink])
 const AS_WIDE: web.Look = web.look("as-wide", [.Keep, .AtMost(.Whole)])
 /// A name gives way before a stage or a sum does.
@@ -341,7 +339,7 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
                 v.el("aside", ASIDE, [.IsIf("half", w.halves), .Label(t"Related")]) { v =>
                     if k.name == "application" && !s.arranging.on {
                         sent_files(mut v, s, w)
-                        written_there(mut v, s, r)
+                        written_there(mut v, s, r, calls_from(v, w, k))
                         fetches_ahead(mut v, s)
                     }
                     belongs(mut v, s, w, k, r)
@@ -495,25 +493,33 @@ fn theirs(v: web.View, r: web.Record, f: scope.Field) -> Option<web.Link> { let 
 fn star(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>) {
     if r.raw != "{}" && does.any({ it => it.key == "F" }) { part.button(mut v, t"Favorite", part.keeps_it(k.name, w.id, name), kind: .Bare, sign: .Favorite, alone: true, on: part.is_kept(mut v, w.id)) }
 }
+/// Somebody who applied on the website and whom nobody knows, with the address that they gave. Who may make a person of them does that with a press, and nothing else asks who it is.
+fn applied_unknown(k: scope.Kind, r: web.Record) -> Option<part.Unknown> { if k.name == "application" && r.raw != "{}" && r.field("person") == "null" { part.unknown(text_in(r, "name")) } else { .None } }
+fn makes_them(v: web.View, k: scope.Kind, r: web.Record) -> bool { applied_unknown(k, r) is .Some(it) && it.is_new && k.may.contains("change") && part.may(v, "person make") }
 /// What a deal, a person or an application is, on one line. All of a customer stands among the details.
 fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
     // What is to be done says how far it is in its own line, which whoever may change it has.
     if k.name == "company" || k.name == "task" && k.may.contains("change") || r.raw == "{}" { return }
-    v.el("div", UNDER, [if w.alone { .Is("page") } else { .Is("beside") }]) { v =>
-                if k.name == "application" && r.raw != "{}" && r.field("person") == "null" { if part.field_of(v, k.name, "person") is .Some(f) { v.el("div", AS_WIDE, [.Key("person")]) { v => part.value(mut v, k.name, f, r, place: .Among, instead: .Some(t"Who is it?")) } } }
-                for name in under_name(k) { if part.field_of(v, k.name, name) is .Some(f) && r.field(name) != "null" { v.el("div", if f.holds is .Link | .Text { GIVES_WAY } else { AS_WIDE }, [.Key(name.clone())]) { v =>
-                // What it leads to is opened from here, and changed among the details.
-                if leads_on(f) && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(to) { v.el("a", web.PLAIN, [.To(part.address_of(web.or_empty(f.links), "${to.id}"))]) { v => part.shows(mut v, f, r.field(name)) } } else { part.value(mut v, k.name, f, r, place: .Among) }
-            } } }
+    let (unknown, makes) = (applied_unknown(k, r), makes_them(v, k, r))
+    // The address gives at its end where there is little room, and only a job beside it needs a second line for that.
+    let one_line = unknown.is_some() && (w.alone || r.field("opening") == "null")
+    v.el("div", UNDER, [if w.alone { .Is("page") } else if one_line { .None } else { .Is("beside") }]) { v =>
+        if k.name == "application" && r.field("person") == "null" && !makes { if part.field_of(v, k.name, "person") is .Some(f) { v.el("div", AS_WIDE, [.Key("person")]) { v => part.value(mut v, k.name, f, r, place: .Among, instead: .Some(t"Who is it?")) } } }
+        for name in under_name(k) { if part.field_of(v, k.name, name) is .Some(f) && r.field(name) != "null" { v.el("div", if f.holds is .Link | .Text { GIVES_WAY } else { AS_WIDE }, [.Key(name.clone())]) { v =>
+            // What it leads to is opened from here, and changed among the details.
+            if leads_on(f) && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(to) { v.el("a", web.PLAIN, [.To(part.address_of(web.or_empty(f.links), "${to.id}"))]) { v => part.shows(mut v, f, r.field(name)) } } else { part.value(mut v, k.name, f, r, place: .Among) }
+        } } }
+        // The address that they gave, and why nobody was chosen by it where that is not what the press says.
+        if unknown is .Some(it) {
+            v.el("a", GIVES_WAY, [.Key("address"), .To("mailto:${it.email}"), .Attr("title", it.email.clone())]) { v => v.text(it.email) }
+            if !makes && !it.why.is_empty() { v.el("span", GIVES_WAY, [.Key("why"), .Attr("title", it.why.clone())]) { v => v.text(it.why) } }
+            if makes { v.el("div", AS_WIDE, [.Key("makes")]) { v => part.button(mut v, t"Create person", one(.IsNew { name: part.applicant_name(r), email: it.email.clone() }), sign: .Assign, alone: !w.alone) } }
+        }
     }
-    // The address that they gave, and why nobody was chosen by it.
-    if k.name == "application" && r.field("person") == "null" && part.unknown(text_in(r, "name")) is .Some(it) { v.el("div", UNKNOWN, [.Key("unknown")]) { v =>
-        v.el("a", part.QUIET, [.To("mailto:${it.email}")]) { v => v.text(it.email) }
-        v.el("span", part.QUIET, []) { v => v.text(it.why) }
-        if it.is_new && k.may.contains("change") && part.may(v, "person make") { part.button(mut v, t"Create person", one(.IsNew { name: part.applicant_name(r), email: it.email.clone() }), sign: .New) }
-    } }
 }
 
+/// Where a call is written down that is made from here, or nothing for whoever may not write.
+fn calls_from(v: web.View, w: Way, k: scope.Kind) -> str { if k.may.contains("change") && part.may(v, "note make") { w.writes.replace(web.encoded(web.TYPED), "call") } else { "" } }
 /// What is next, a place to write, and what has been.
 fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool, note: Unsealed) {
     if trashed { v.el("div", TRASHED, [.Role("status")]) { v =>
@@ -561,7 +567,7 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         }
         if s.short.late { in_short(mut v, s, w) }
     }
-    if !(k.name == "application" && has_two(v, w)) { written_there(mut v, s, r) }
+    if !(k.name == "application" && has_two(v, w)) { written_there(mut v, s, r, calls_from(v, w, k)) }
     confidential(mut v, s, w.id, k, note)
     if !trashed && s.has_come(w.id) { makes_first(mut v, k, first_here(v, s, k)) }
     timeline(mut v, s, w, k)
