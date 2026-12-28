@@ -127,7 +127,7 @@ const alone = async () => {
   await page.getByRole('button', { name: 'Stop it' }).click()
   // The time that was chosen stays with it.
   await page.getByRole('button', { name: 'Plan for 3' }).waitFor()
-  await page.getByRole('button', { name: /^When/ }).click(); await page.getByRole('button', { name: 'Now', exact: true }).click(); await page.getByRole('button', { name: 'Send to 3' }).waitFor()
+  await page.getByRole('button', { name: /\d\d:\d\d$/ }).click(); await page.getByRole('button', { name: 'Now', exact: true }).click(); await page.getByRole('button', { name: 'Send to 3' }).waitFor()
   is('one that is stopped before anybody had it is a mail to write again', (await mailings()).at(-1)!.state === 'stopped' && (await came()).length === 1)
 
   const sends = async () => { await page.getByRole('button', { name: 'Send to 3' }).first().click(); await page.getByText('Send to 3 people?').waitFor(); await page.getByRole('dialog').getByRole('button', { name: 'Send to 3' }).dblclick() }
