@@ -22,7 +22,9 @@ export const over_words = (root: HTMLElement, ends: () => void) => {
       const { width, height } = bar.getBoundingClientRect(), view = visualViewport!, first = words[0], last = words.at(-1)
       if (finger) { bar.style.left = '0'; bar.style.top = `${view.offsetTop + view.height - height}px`; continue }
       bar.style.left = `${Math.max(4, Math.min(first!.left - 8, innerWidth - width - 4))}px`
-      bar.style.top = `${first!.top - height - 8 > 4 ? first!.top - height - 8 : Math.min(last!.bottom + 8, innerHeight - height - 4)}px`
+      // Over words, but under a picture that has a line above it, where one may want to read.
+      const over = first!.top - height - 8, under = last!.bottom + 8, is_under = whole && whole !== box.querySelector('[data-line]') && under + height + 4 <= innerHeight
+      bar.style.top = `${over > 4 && !is_under ? over : Math.min(under, innerHeight - height - 4)}px`
     }
     // The page ends where the bar begins, as it does for the keyboard, so that no line lies behind it, and all of it is there again when the bar has gone, with its text or without.
     ends()

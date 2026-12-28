@@ -132,16 +132,18 @@ fn set_inbox(mut v: web.View, m: Mine) {
             let .Some(why) = m.lacks(part.may(v, "sort.mail do")) else { part.stands(mut v, m.labels.state(), 0, t"Nothing yet."); return }
             part.sorry(mut v, i.why)
             v.el("p", part.PROSE, [.Role("status")]) { v => v.say(why) }
-            if !i.going.is_empty() { v.el("p", part.PROSE, []) { v => v.say(t"Mail on its way may not have been sorted.") } }
+            if !i.going.is_empty() { v.says("p", part.PROSE, t"Mail on its way may not have been sorted.") }
             part.buttons(mut v) { v =>
                 // Without having new mail sorted too.
                 if m.sorted_way().is_some() && m.labels.state() is .Here && part.may(v, "sort.mail do") { part.button(mut v, t"Make the labels", sorts(.Begin { names: [v.tongue.says(it.1) for it in part.labels_given()] }), kind: .Main) }
-                part.button(mut v, t"Your Gmail", web.go("/settings/mail?at=sort")); if !i.going.is_empty() { part.button(mut v, t"Sorting history", web.go("/settings/sorted"), kind: .Bare) } }
+                part.button(mut v, t"Your Gmail", web.go("/settings/mail?at=sort"))
+                if !i.going.is_empty() { part.button(mut v, t"Sorting history", web.go("/settings/sorted"), kind: .Bare) }
+            }
             return
         }
         let labels = m.judged_by()
         let mails = i.mails()
-        v.el("p", part.PROSE, []) { v => v.say(t"Nothing changes in Gmail until you press. Everything can be undone.") }
+        v.says("p", part.PROSE, t"Nothing changes in Gmail until you press. Everything can be undone.")
         let ready: Vec<scope.sorting.Pick> = []
         for one in mails { let said = scope.sorting.decide(labels, one); if said.outcome == "labelled" && i.goes_along(one.mail.id) { ready.push(as_shown(labels, one, said)) } }
         let n = ready.len()
@@ -161,7 +163,7 @@ fn set_inbox(mut v: web.View, m: Mine) {
             for some in i.looks { if some.now is .Some(it) { unread += it.unread } else if some.sorry.is_empty() { waits = true } else if some.sorry != said { said = some.sorry.clone(); part.sorry(mut v, said) } }
             if waits { part.waits(mut v) } else if mails.is_empty() && said.is_empty() && i.there.sorry.is_empty() && unread == 0 { part.stands(mut v, .Here, 0, t"There is no mail in your inbox.") }
         }
-        if unread > 0 { v.el("p", part.QUIET_LINES, []) { v => v.say(t"$unread could not be read.") } }
+        if unread > 0 { v.says("p", part.QUIET_LINES, t"$unread could not be read.") }
         if i.there.now is .Some(all) && i.shown < all.ids.len() && !waits { part.bar(mut v) { v => part.button(mut v, t"Show more", web.say(SettingsSaid.MoreMail)) } }
     }
 }
@@ -233,9 +235,9 @@ fn always(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: scope
     let address = one.mail.from.address
     let known = one.sender != "unknown" || one.mail.says.from_own_domain
     part.popup(mut v, t"Always from $address", "dialog", web.shuts()) { v => v.el("div", ALWAYS, []) { v =>
-        v.el("p", web.PLAIN, []) { v => v.say(t"Label all mail from $address, now and later.") }
-        if one.mail.says.list { v.el("p", part.STRONG, []) { v => v.say(t"This is a mailing list: the rule covers everyone who writes to it.") } }
-        if known { v.el("p", web.PLAIN, []) { v => v.say(t"Known sender: stays in the inbox unless you choose otherwise.") } }
+        v.says("p", web.PLAIN, t"Label all mail from $address, now and later.")
+        if one.mail.says.list { v.says("p", part.STRONG, t"This is a mailing list: the rule covers everyone who writes to it.") }
+        if known { v.says("p", web.PLAIN, t"Known sender: stays in the inbox unless you choose otherwise.") }
         for at in 0..labels.len() {
             let label = labels[at].clone()
             if !label.on { continue }
@@ -246,13 +248,13 @@ fn always(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: scope
             let (careful, bold) = (with_rule(labels, at, address, .Some(true), one), with_rule(labels, at, address, .None, one))
             v.el("div", COMES_OF, [.Key(label.key.clone())]) { v =>
                 if label.rules.any({ it => part.same_rule(it, "from", address) }) {
-                    v.el("span", part.QUIET_LINES, []) { v => v.say(t"$name has that rule already.") }
+                    v.says("span", part.QUIET_LINES, t"$name has that rule already.")
                 } else if !careful.labels.contains(label.key) {
                     let first = names_said(v, labels, careful.labels)
-                    v.el("span", part.QUIET_LINES, []) { v => v.say(t"Not $name: a rule for $first goes first.") }
+                    v.says("span", part.QUIET_LINES, t"Not $name: a rule for $first goes first.")
                 } else {
                     part.button(mut v, t"$name", rule_for(raw, address, true))
-                    v.el("span", part.QUIET_LINES, []) { v => v.text(comes_of(v, labels, careful, label.key)) }
+                    v.texts("span", part.QUIET_LINES, comes_of(v, labels, careful, label.key))
                 }
                 // Also for one whose rule leaves known senders be, which is changed then.
                 if known && bold.leaves && !careful.leaves && bold.labels.contains(label.key) { part.button(mut v, t"$name, and out of the inbox", rule_for(raw, address, false), kind: .Bare) }
