@@ -29,8 +29,13 @@ fn case_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
 /// When it is looked at again: a sign until there is a day, and the day after that.
 fn next_review(mut v: web.View, k: scope.Kind, r: web.Record) {
     let .Some(f) = part.field_of(v, "application", "review") else { return }
-    if r.raw == "{}" || is_over(r) || !f.sets || !k.may.contains("change") { return }
+    if r.raw == "{}" || is_over(r) { return }
     let when = web.moment(text_in(r, "review"))
+    // Whoever may not set the day still sees it.
+    if !f.sets || !k.may.contains("change") {
+        if when is .Some(at) { let (day, _) = v.tongue.clock(at); v.el("span", PLACED, [.Key("review"), .Attr("title", v.tongue.says(t"Next review"))]) { v => v.say(t"$day") } }
+        return
+    }
     let words = if when is .Some(at) { let (day, _) = v.tongue.clock(at); t"$day" } else { t"Next review" }
     part.actions(mut v, "review", [part.Item { words, act: web.nothing(), sign: .Date, body: .Value { field: f, now: r.field("review"), writes: web.writes("application", r.id, "review", r.field("review"), v.tongue.says(t"Next review saved.")) } }], when.is_none())
 }

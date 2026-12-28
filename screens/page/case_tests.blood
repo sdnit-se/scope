@@ -121,7 +121,7 @@ test "a customer says what it owes first, and nothing of the books to whoever ma
 
 test "an address that leads to no record says so, and nobody waits there" {
     let p = a_case("/application/0000-cut?full=yes", application: applying("open", "application"))
-    assert p.shows("This is not there any more, or closed to you.")
+    assert p.shows("Gone, or closed to you")
 }
 
 test "a master account says what it and the companies below it were invoiced together, and one that has none says nothing of that" {
@@ -141,6 +141,16 @@ test "what a customer owes is seen beside the list, in a narrow window and on a 
         p.settles()
         assert in_order(p, ["In the books", "40,000\u{a0}kr overdue since Mon 30 Nov, 2 invoices", "Details"])
     }
+}
+
+test "the day of the next review stands over an application, and a sign to set it where there is none" {
+    let on = applying("open", "application").replace("\"keeping\"", "\"review\":\"2027-01-08T08:00:00Z\",\"keeping\"")
+    let p = a_case("/application/$A?full=yes", application: on, sealed: false)
+    assert p.shows("Fri 8 Jan") && !p.shows("Next review")
+    let none = a_case("/application/$A?full=yes", application: applying("open", "application"), sealed: false)
+    assert none.has_attr("aria-label", "Next review")
+    // One that is closed is looked at for another reason, which stands on the page.
+    assert !a_case("/application/$A?full=yes", application: applying("over", "lost"), sealed: false).has_attr("aria-label", "Next review")
 }
 
 test "what goes on and is on legal hold keeps its next step, and says that nothing of it is erased" {
