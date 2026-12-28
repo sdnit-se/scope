@@ -47,8 +47,12 @@ fn asks_sums(ask: scope.Total, all: Vec<(str, str)>) -> scope.Total {
     scope.Total { sum: if sum.is_empty() { .None } else { .Some(sum) }, figures: if figures.is_empty() { .None } else { .Some(figures) }, ..ask.clone() }
 }
 
-/// Money goes to the hundredth. A number can be smaller than that.
-fn exactly(f: scope.Field, n: f64) -> str { without_noughts(std.text.fmt_f64_fixed(n, if f.holds is .Money { 2 } else { 6 })) }
+/// Money goes to the hundredth, and any other number as far as a row can have it. An average has as many digits as the field is written with, and without that few: a share to the tenth of a per cent, and what is larger than one to the hundredth.
+fn exactly(f: scope.Field, how: str, n: f64) -> str {
+    let few: u64 = if part.shown_as(f, "percent") { 3 } else if std.f64.abs(n) >= 1.0 { 2 } else { 6 }
+    let digits: u64 = if f.holds is .Money { 2 } else if how != "average" { 6 } else if part.decimals(f) is .Some(many) { if part.shown_as(f, "percent") { many + 2 } else { many } } else { few }
+    without_noughts(std.text.fmt_f64_fixed(n, digits))
+}
 /// Nothing in it, by the same rule as the server has.
 fn is_hollow(f: scope.Field, raw: str) -> bool { raw is "null" | "\"\"" | "[]" || f.holds is .Links && prose.held_number(raw, "count") == 0 }
 struct Heap { currency: str, sum: f64 = 0.0, n: f64 = 0.0, least: f64 = 0.0, most: f64 = 0.0 }
@@ -79,7 +83,7 @@ fn List.sums_here(s: List, all: Vec<(str, str)>, known: Vec<scope.Field>) -> str
         if is_day(f) && one.1 is "least" | "most" { out.push(if first.is_empty() { "null" } else if one.1 == "least" { first } else { last }); continue }
         match one.1 {
             "sum" | "average" | "least" | "most" => {
-                let some = ["${if f.holds is .Money { "${std.json.encode(it.currency)}:" } else { "" }}${exactly(f, match one.1 { "sum" => it.sum, "average" => it.sum / it.n, "least" => it.least, _ => it.most })}" for it in heaps]
+                let some = ["${if f.holds is .Money { "${std.json.encode(it.currency)}:" } else { "" }}${exactly(f, one.1, match one.1 { "sum" => it.sum, "average" => it.sum / it.n, "least" => it.least, _ => it.most })}" for it in heaps]
                 out.push(if f.holds is .Money { "{${std.text.join(some, ",")}}" } else if some.is_empty() { "null" } else { some[0].clone() })
             },
             "different" => out.push("${seen.len()}"),
@@ -104,7 +108,7 @@ fn sum_said(by: web.Tongue, f: scope.Field, how: str, answer: str) -> str {
     }
     if held == "null" { return "" }
     if f.holds is .Money { return std.text.join([if std.f64.abs(std.num.parse_f64(it.value) ?? 0.0) >= 100.0 { by.whole(it.value, it.name) } else { by.sum(it.value, it.name) } for it in by_currency(held)], " + ") }
-    if f.holds is .Number { return by.number(exactly(f, std.num.parse_f64(held) ?? 0.0)) }
+    if f.holds is .Number { return part.said(by, f, exactly(f, how, std.num.parse_f64(held) ?? 0.0)) }
     part.said(by, f, held)
 }
 fn without_noughts(number: str) -> str {

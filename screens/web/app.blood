@@ -137,7 +137,7 @@ pub struct App {
     typed: bool = false,
     /// When something was opened, and the path that was drawn last, which is where that belongs.
     opened: u64 = 0, path: str = "",
-    focus: str = "", has_focus: u32 = 0,
+    focus: str = "", gently: bool = false, has_focus: u32 = 0,
     /// What had the keyboard before it was begun anew, until that is drawn or somebody does something else.
     returns: u64 = 0, again: u64 = 0,
     /// What was known is forgotten, since whoever was here has been signed out, and which drawing was the last that they saw.
@@ -334,6 +334,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "away" => a.d.tell(AWAY),
         // Only the browser knows whether it did.
         "copied" => match w.status { 200 => { let says = std.mem.take(mut a.d.now_here.copying) ?? t"Copied."; a.d.tells(says) }, 409 => a.d.tell(t"Your browser did not let Scope copy it. It is marked now: press Ctrl C.".key, true), _ => a.d.tell(t"Your browser did not let Scope copy it.".key, true) },
+        "taking" => a.v.taking = Taking { is: w.key.clone(), of: w.text.clone(), count: w.status },
         "packed" => {
             let name = w.text.clone()
             let says = if name.is_empty() { t"The file is saved." } else { t"$name could not be read, so nothing was saved." }
@@ -458,8 +459,9 @@ priv fn App.meant(a: App, name: str) -> str {
 }
 priv fn App.follows(mut a: App, site: Site) {
     for one in std.mem.take(mut a.d.steps) { match one {
-        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = a.meant(name), .Copy(text) => a.out.push(.Copy { text: text.clone() }),
+        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = a.meant(name), .Gently(name) => { a.focus = a.meant(name); a.gently = true }, .Copy(text) => a.out.push(.Copy { text: text.clone() }),
         .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
+        .Take { kinds } => a.out.push(.Take { kinds: kinds.clone() }),
         // Whoever has gone on to something else is not taken from there.
         .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
     } }
@@ -780,13 +782,14 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     }
     if a.returns != 0 || a.again != 0 {
         for node in a.v.tree.nodes {
-            if node.id == a.returns { a.out.push(.Focus { node: node.dom, back: true }); a.returns = 0 }
+            if node.id == a.returns { a.out.push(.Focus { node: node.dom, back: true, gently: false }); a.returns = 0 }
             if node.id == a.again { a.out.push(.Again { node: node.dom }); a.again = 0 }
         }
     }
     if !a.focus.is_empty() {
-        for node in a.v.tree.nodes { if node.name == a.focus { a.out.push(.Focus { node: node.dom, back: false }) } }
+        for node in a.v.tree.nodes { if node.name == a.focus { a.out.push(.Focus { node: node.dom, back: false, gently: a.gently }) } }
         a.focus = ""
+        a.gently = false
     }
     std.mem.swap(mut a.drawn, mut a.v.tree)
     let turn = a.v.turn
