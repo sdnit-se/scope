@@ -30,6 +30,7 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = f
     ]
     for one in has { if one.0 == "nine" { kinds[9] = kinds[9].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
     if has.any({ one => one.0 == "stages" }) { kinds[2] = kinds[2].replace(field("amount", "Amount", "money"), "${field("amount", "Amount", "money")},${field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Signed\"}]")}") }
+    if has.any({ one => one.0 == "phrase" }) { kinds.push(a_kind("phrase", "Saved texts", "Saved text", [field("name", "Name", "text"), field("subject", "Subject", "text"), field("text", "Text", "prose")])) }
     if has.any({ one => one.0 == "sealed" }) { kinds.push(a_kind("application", "Applications", "Application", [field("name", "Name", "text")])); kinds.push(a_kind("sealed", "Confidential notes", "Confidential note", [field("written", "First written", "time")], "written")) }
     if has.any({ one => one.0 == "about" }) { kinds[5] = a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("sort", "Sort", "choice", ",\"choices\":[{\"is\":\"note\",\"words\":\"Note\"},{\"is\":\"call\",\"words\":\"Call\"},{\"is\":\"meeting\",\"words\":\"Met them\"},{\"is\":\"email\",\"words\":\"Email\"}]"), field("happened", "Happened", "time")], "title"); kinds.push(a_kind("about", "About", "About", [field("item", "Note", "link", ",\"links\":\"note\""), field("target", "Of", "link")], "item")) }
     if has.any({ one => one.0 == "only seen" }) { kinds[0] = kinds[0].replace("\"may\":[\"see\",\"make\",\"change\",\"trash\"]", "\"may\":[\"see\"]") }
@@ -611,6 +612,34 @@ test "whoever calls from a page by itself stays on it" {
     p.settles()
     p.press("Nora Nykund 070-123 45 67")
     assert p.address() == "/customers/$B?view=all&full=yes&write=call.$P1" && p.left == "tel:+46701234567"
+}
+
+/// What the browser knows the first box by.
+fn box_of_first(p: web.Trial) -> str { for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == "Done" { return "${p.app.drawn.nodes[i].id}" } }; "" }
+test "where something is to be done one more is a press away, the same as where nothing is" {
+    let p = much()
+    assert in_order(p, ["Send the price", "1 more to do"])
+    p.press("Set a date")
+    p.press("Thu 31 Dec")
+    p.types("What is to be done", "Book a visit")
+    p.press("Save")
+    assert last_made(p).contains("Book a visit") && last_made(p).contains("\"target\":\"$B\"")
+    // What somebody writes there stays when a colleague does the first of them meanwhile, or all.
+    let slow = much()
+    slow.press("Set a date")
+    slow.press("Thu 31 Dec")
+    slow.types("What is to be done", "Book a visit")
+    slow.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
+    assert slow.shows("Later") && slow.holds("What is to be done") == "Book a visit"
+    // The box of another task is another one, so that a double press on the one before does nothing to it.
+    assert box_of_first(slow) != box_of_first(much())
+    slow.becomes("task", "[]")
+    assert slow.holds("What is to be done") == "Book a visit"
+    slow.press("Save")
+    assert last_made(slow).contains("Book a visit")
+    // Nobody adds to what they may only see.
+    let seen = a_record("/customers/$B?full=yes", all_told(), [("only seen", ""), ("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")])
+    assert seen.shows("Send the price") && !seen.has_attr("aria-label", "Set a date")
 }
 
 test "a day that was picked stands whatever the words say, and where the day is asked the words can say both" {

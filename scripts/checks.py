@@ -61,6 +61,8 @@ def matrix(event, ref, paths):
     ['screens', 'cloud', 'server', 'front', 'own']
     >>> all(len(matrix(event, "refs/heads/try/check", [])) == 8 for event in ("push", "schedule", "workflow_dispatch", "merge_group"))
     True
+    >>> [p for p in (["screens/main.blood"], ["screens/part/written.json"], ["screens/package.blood"], ["screens/main.blood", "stand/day"], []) if any(j.get("screens") for j in matrix("merge_group", "", p))]
+    [['screens/main.blood'], ['screens/part/written.json']]
     >>> [job.get("of") for job in matrix("merge_group", "", ["server/a/a_tests.blood"]) if job["part"] == "front"]
     ['others']
     """
@@ -69,7 +71,10 @@ def matrix(event, ref, paths):
     if event == "merge_group" and paths:
         parts = reached(paths)
         if parts:
-            return [job for job in checks if job["part"] in parts or
+            # The Worker and its bill use their own fixtures. Front tests written.json, but the release does not read it.
+            screens = all(path.startswith("screens/") for path in paths)
+            return [dict(job, screens=True) if screens and job["part"] == "cloud" else job
+                    for job in checks if job["part"] in parts or
                     ("icons" in parts and job["part"] == "front" and job["of"] == "others")]
     return checks
 
