@@ -144,9 +144,11 @@ test "several are picked, and one press changes them all" {
     assert p.shows("2 picked") || p.shows("3 picked")
     p.press("Account owner")
     p.settles()
+    assert p.shows("Account owner on 3 companies")
     p.press("Åsa Ek")
     let sent = p.last()
     assert sent.split("\"set\":{\"owner\":\"$B\"}").len() == 4 && p.shows("ÅE")
+    assert sent.split("\"from\":{\"owner\":\"$A\"}").len() == 4
     p.settles()
     // What is said in passing stands over the bar, and leaves that to be pressed.
     assert p.has_attr("data-is", "foot")
@@ -203,14 +205,50 @@ test "several are given one sum, and what was half written for some is not there
     p.shuts()
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
     sums_them(mut p)
-    assert p.holds("Amount") == ""
+    assert p.holds("Amount") == "" && p.shows("Amount on 1 deal") && p.shows("Change 1 deal")
     p.shuts()
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
     sums_them(mut p)
     assert p.holds("Amount") == "250 tkr" && p.shows("Begin again")
-    p.press("Save")
+    assert p.shows("Amount on 2 deals") && !p.shows("own currency")
+    p.press("Change 2 deals")
     let sent = p.last()
     assert sent.split("\"set\":{\"amount\":{\"amount\":250000,\"currency\":\"SEK\"}}").len() == 3
+}
+
+test "what was seen goes with the sum through a live update, and only the one left out is changed anyway" {
+    let p = a_list("/deal?view=all")
+    for one in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: one.clone() }) }
+    assert p.has_attr("data-is", "under")
+    sums_them(mut p)
+    p.types("Amount", "4400")
+    let deal = "\"company\":null,\"stage\":\"won\",\"closes\":null,\"starts\":null"
+    p.becomes("deal", "[{\"id\":\"$A\",\"name\":\"Network\",\"amount\":{\"amount\":86000,\"currency\":\"SEK\"},$deal},{\"id\":\"$B\",\"name\":\"Switches\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},$deal}]")
+    p.settles()
+    p.answers.insert("change", "{\"touched\":1,\"skipped\":[\"$A\"]}")
+    p.press("Change 2 deals")
+    let sent = p.last()
+    assert sent.contains("\"skip_moved\":true") && sent.contains("\"from\":{\"amount\":{\"amount\":85000,") && !sent.contains("86000")
+    p.settles()
+    assert p.shows("1 changed. 1 left out: Network") && p.shows("Undo")
+    p.press("Change anyway")
+    let again = p.last()
+    assert again.contains(A) && !again.contains(B) && !again.contains("\"from\"") && again.contains("4400")
+}
+
+test "Undo of a change on the picked records names the one left alone and never offers to write over it" {
+    let p = a_list("/deal?view=all")
+    for one in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: one.clone() }) }
+    sums_them(mut p)
+    p.types("Amount", "44")
+    p.press("Change 2 deals")
+    p.settles()
+    p.press("Clear selection")
+    p.answers.insert("undo", "{\"touched\":1,\"skipped\":[\"$B\"]}")
+    p.press("Undo")
+    assert p.last().contains("\"skip_moved\":true")
+    p.settles()
+    assert p.shows("Switches has been changed since.") && !p.shows("Change anyway")
 }
 
 test "each of several keeps its currency unless another is said, and nothing empties them all" {
@@ -222,7 +260,9 @@ test "each of several keeps its currency unless another is said, and nothing emp
         p.settles()
         for one in [A, B, C] { let grid = p.node_of("grid"); p.happens(web.Happened { what: "pick", node: grid, text: one.clone() }) }
         sums_them(mut p)
+        assert p.shows("Amount on 3 deals") && p.shows("in each deal's own currency")
         p.types("Amount", typed)
+        assert p.shows("own currency") == (typed == "40 000" || typed.is_empty())
         p.keys_if("Amount", "Enter")
         p.settles()
         let sent = [one.clone() for one in p.sent if one.contains("\"do\":\"change\"")]
@@ -323,7 +363,20 @@ test "customers stand in the order of the days that one reads there" {
 
 test "what is done with a row and what it is sorted by is asked for also where it is no column" {
     let p = a_list("/company?columns=name&sort=-last_said")
-    assert p.sent.any({ one => one.contains("\"kind\":\"company\",\"fields\":[\"name\",\"owner\",\"last_said\"]") }) && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
+    assert p.sent.any({ one => one.contains("\"kind\":\"company\",\"fields\":[\"name\",\"owner\",\"last_said\",\"customer\"]") }) && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
+}
+
+test "picking asks for no other list, even after a colleague has added a row" {
+    let p = a_list("/company?columns=name")
+    p.sent.clear()
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
+    assert p.shows("1 picked") && p.sent.is_empty()
+    p.press("Clear selection")
+    let added = "00000000-0000-4000-8000-00000000000d"
+    p.becomes("company", companies().replace(A, added).replace("Öberg Data", "Draken"))
+    p.sent.clear()
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: added })
+    assert p.shows("1 picked") && p.shows("Draken") && p.sent.is_empty()
 }
 
 test "a new one gets only what a filter says for certain, and what may be written" {
