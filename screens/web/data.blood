@@ -153,6 +153,7 @@ pub struct Data {
     pub member: Option<scope.Id> = .None,
     /// Whether they may send mail from here, which the server says.
     pub mail_open: bool = false,
+    pub letters: Vec<str> = [],
     /// `signed_out` is that the server has once said so, and `ended` that it said it again when it was asked who is here, or that somebody else is. Then nothing of what was here is shown any more.
     pub signed_out: bool = false, pub ended: bool = false, anew: bool = false, pub again: i64 = 0, pub newer: bool = false, pub away: bool = false, wonders: bool = false,
     pub notices: Vec<Notice> = [],
@@ -308,6 +309,7 @@ pub struct Learnt<T> {
     pub now: Option<T>,
     /// Why there is none, once that is known.
     pub sorry: str,
+    pub refused_field: Option<str> = .None,
     priv ask: str, priv version: u64,
 }
 pub fn Learnt.none<T>() -> Learnt<T> { Learnt { now: .None, sorry: "", ask: "", version: 0 } }
@@ -325,6 +327,12 @@ impl<T> std.Json for Learnt<T> {
     fn absent() -> Self fails { std.json.Bad } { Learnt.none() }
 }
 const WOULD: str = "would "
+/// Operations which consult an outside service must travel alone.
+const APART: str = "apart "
+pub fn Data.apart<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) {
+    d.learns(mut into, "$APART${step(name, input)}")
+}
+pub fn Data.forget_apart<I: std.Json>(mut d: Data, name: str, input: I) { let _ = d.known.remove("$APART${step(name, input)}") }
 /// Asks how many records an operation would change, as `{"records": 3}`, and does nothing.
 pub fn Data.asks_before<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, "$WOULD${step(name, input)}") }
 /// It is asked anew, whatever was answered before.
@@ -336,6 +344,7 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     uses(mut d.known, ask, d.turn)
     let .Some(k) = d.known.get_view(ask) else { return }
     into.sorry = k.sorry.clone()
+    into.refused_field = if k.sorry_for.is_empty() { .None } else { .Some(k.sorry_for.clone()) }
     if k.version == 0 || k.version == into.version { return }
     into.version = k.version
     into.now = (try std.json.decode<T>(k.text)).ok()
@@ -817,7 +826,8 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
 priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
     // What something would do is asked in a call of its own, or all that goes with it would be a preview too.
     for one in asks { if one.starts_with(WOULD) { let id = "${d.fresh()}"; d.flights.push(Flight { id, steps: "[${one[WOULD.len()..]}]", asks: [one.clone()], preview: true, turn: d.turn }) } }
-    asks.retain({ one => !one.starts_with(WOULD) })
+    for one in asks { if one.starts_with(APART) { let id = "${d.fresh()}"; d.flights.push(Flight { id, steps: "[${one[APART.len()..]}]", asks: [one.clone()], turn: d.turn }) } }
+    asks.retain({ one => !one.starts_with(WOULD) && !one.starts_with(APART) })
     if asks.is_empty() { return }
     let id = "${d.fresh()}"
     d.flights.push(Flight { id, steps: "[${std.text.join(asks, ",")}]", asks, turn: d.turn })
