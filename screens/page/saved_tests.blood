@@ -322,6 +322,23 @@ test "what is over by now stays so when its first day is picked" {
     assert p.address().contains(web.encoded("\"from\":\"2026-12-01\",\"before\":\"now\"")) && p.shows("Starts: since Tue 1 Dec")
 }
 
+test "adding a column keeps one hidden by the tab and its width and total" {
+    let p = with_saved("/deal?view=$MY_LIST")
+    let ask = r#"{"kind":"deal","where":{"field":"stage","is":"meeting"}}"#
+    let stage = r#"{"field":"stage","width":135,"total":"count"}"#
+    let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}", ask)
+    p.becomes("view", "[${one.replace(r#"{"field":"stage"}"#, stage)}]")
+    p.press("Display")
+    p.press("Closes")
+    p.shuts()
+    let address = p.address()
+    assert in_order(p, ["Name", "Amount", "Closes"]) && !in_order(p, ["Name", "Sales stage", "Amount"])
+    p.press("Save")
+    assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"name\",\"width\":240},$stage,{\"field\":\"amount\",\"width\":120,\"total\":\"sum\"},{\"field\":\"closes\"}]}")
+    p.goes("$address&only=%5B%5D")
+    assert in_order(p, ["Name", "Sales stage", "Amount", "Closes"])
+}
+
 test "a column that the list is grouped by stays in it when another is added" {
     let p = with_saved("/deal?view=$MY_LIST")
     p.becomes("view", "[${a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}").replace("\"groups\":null", "\"groups\":{\"by\":\"stage\"}")}]")
