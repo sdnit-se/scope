@@ -88,7 +88,7 @@ test "the files of a stopped reply can go with its replacement and no earlier" {
     }
 }
 
-test "finished reply drafts expire after a month while a sent attachment stays" {
+test "finished drafts of a reply and of a note expire after a month, while what was sent or stands in a note stays" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
@@ -98,11 +98,19 @@ test "finished reply drafts expire after a month while a sent attachment stays" 
                 let _ = tried(sven, "file.done", scope.files.Finish { id, on: thread, size: 2, draft: true })?
             }
             let _ = tried(sven, "reply.write", scope.mailbox.WriteReply { files: [sent], ..reply_to(thread, "sven@boats.test", "Hi") })?
+            // The same for what somebody puts in a note about a company, once that is saved and when it never is.
+            let (company, note) = (a_company(sven, "Fjäll")?, new_id())
+            let left = sent_in(sven, "left.txt", b"Hi")?
+            let stands = sent_in(sven, "stands.txt", b"Hi")?
+            for id in [left, stands] { let _ = tried(sven, "file.done", scope.files.Finish { id, on: company, size: 2, draft: true })? }
+            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", "[stands.txt](/file/$stands)")])]))?
+            let _ = tried(sven, "file.done", scope.files.Finish { id: stands, on: note, size: 2 })?
             for days in ["-29 days", "-31 days"] {
-                let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), days)} WHERE id IN (SELECT made FROM record WHERE uid IN (${"$draft"}, ${"$sent"}))")?
+                let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), days)} WHERE id IN (SELECT made FROM record WHERE uid IN (${"$draft"}, ${"$sent"}, ${"$left"}, ${"$stands"}))")?
                 scope_does("files.tidy", Nothing {})?
                 assert fetched(sven, sent).bytes == b"Hi"
                 assert (fetched(sven, draft).status == 200) == (days == "-29 days")
+                assert (fetched(sven, left).status == 200) == (days == "-29 days") && fetched(sven, stands).bytes == b"Hi"
             }
         }
     }

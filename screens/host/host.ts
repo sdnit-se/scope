@@ -86,6 +86,8 @@ const becomes = (node: HTMLInputElement | HTMLTextAreaElement, was: string, now:
   node.value = before === undefined ? now : before + value
   if (document.activeElement === node && selectionStart !== null) { const at = selectionStart + (before?.length ?? 0); node.setSelectionRange(at, at) }
 }
+/** Pictures that somebody has put in a text here, by the address that they get. */
+const own = new Map<string, string>()
 const attribute = (node: Element, name: string, value: string | undefined) => {
   if (name === 'on') {
     const all = new Map<string, string[]>()
@@ -109,6 +111,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     if (node.tagName === 'use') void drawings(firstSigns.has(value.slice(1)) ? 'signs.svg' : 'more.svg')
     else value = href(mount, value)
   }
+  if (name === 'src' && value !== undefined) value = own.get(value) ?? value
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 /** Texts of many lines that are written in where they stand. */
@@ -177,7 +180,8 @@ const grows = new ResizeObserver((all) => { for (const { target } of all) {
 } })
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
-  const by = it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
+  const line = it.dataset.caret === undefined ? undefined : getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined
+  const by = line ?? (it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect())
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
@@ -260,7 +264,7 @@ addEventListener('pagehide', (event) => {
   if (onClose?.value && !event.persisted) localStorage.setItem(kept + onClose.name, onClose.value)
 })
 const taken = (node: Node | undefined, all: Iterable<File>) => {
-  const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size } })
+  const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size, type: file.type } })
   if (node && some.length) tell({ what: 'files', node: numbers.get(node)!, text: JSON.stringify(some) })
 }
 
@@ -318,8 +322,12 @@ const errand = (one: Errand) => {
   } else if (one.do === 'StopPour') {
     picked.delete(one.key)
     pouring.get(one.id)?.abort()
-  } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
-  else if (one.do === 'Stays') { under += one.on ? 1 : -1; warn() }
+  } else if (one.do === 'Pour') {
+    // A picture in a text that is still being written is nobody's to give but this browser's, which has it.
+    const file = picked.get(one.key)!, at = `/file/${one.id}`
+    if (file.type.startsWith('image/')) { own.set(at, URL.createObjectURL(file)); for (const it of root.querySelectorAll(`img[src="${at}"]`)) it.setAttribute('src', own.get(at)!) }
+    void pours(one.id, file)
+  } else if (one.do === 'Stays') { under += one.on ? 1 : -1; warn() }
   else if (one.do === 'Read') {
     const file = picked.get(one.key)
     picked.delete(one.key)
@@ -473,7 +481,7 @@ root.addEventListener('dragover', (event) => {
   if (node) { event.preventDefault(); node.setAttribute('data-drops', '') }
 })
 for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
-root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); taken(near(event.target, 'files'), all) } })
+root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); written.points(event); taken(near(event.target, 'files'), all) } })
 // Let go beside a place that takes files, one would be opened by the browser in place of Scope, with all that is half written there.
 for (const one of ['dragover', 'drop'] as const) addEventListener(one, (event) => {
   if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return
