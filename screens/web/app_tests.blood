@@ -517,6 +517,9 @@ impl Page<PadAt, str> for Drafts {
     fn view(_s: Self, _at: PadAt, mut v: View) {
         let draft = v.kept("wrong", "")
         v.leaf("input", PLAIN, [.Label(t"Draft"), .Value(draft.now.clone()), .Type(draft.set(TYPED))])
+        // In a small form it is known whether anybody has written at all.
+        let form = v.kept<Option<str>>("form x", .None)
+        v.leaf("input", PLAIN, [.Label(t"Form"), .Value((form.now ?? "").clone()), .Type(form.set(.Some(TYPED)))])
     }
 }
 fn drafts(kept: Map<str, str>) -> Trial { trial(Site { pages: [page<Drafts, PadAt, str>("drafts")], around }, "/drafts", [], begins: Begins { kept: kept.clone() }, waits: true) }
@@ -566,6 +569,14 @@ test "what somebody writes before the server has said who they are is theirs, an
     q.settles()
     // Neither of the two is lost.
     assert q.holds("Draft") == "A long one from yesterday\n\nC"
+    // One that was emptied is no text, and stands in the way of none.
+    let form = "form x 00000000-0000-4000-8000-0000000000ff"
+    let emptied: Map<str, str> = Map.new()
+    emptied.insert(form.clone(), "\"\"")
+    let r = drafts(emptied)
+    r.types("Form", "New")
+    r.settles()
+    assert r.holds("Form") == "New" && (r.kept.lookup(form) ?? "") == "\"New\""
 }
 
 test "whoever comes back to a tab that has signed out is asked for until there is an answer" {
