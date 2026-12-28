@@ -56,10 +56,12 @@ pub fn arranged(columns: Vec<Column>, own: Columns, scale: i64 = 100) -> Vec<Col
     out
 }
 
-/// A heading over the row with this number, how many stand under it, and what puts somebody there.
-pub struct Group { pub sums: Vec<web.Pair> = [], pub at: u64, pub words: web.Words, pub count: u64, pub why: Option<web.Words> = .None,
+/// A heading over the row with this number, and how many stand under it.
+pub struct Group { pub sums: Vec<web.Pair> = [], pub at: u64, pub words: web.Words, pub count: u64,
     /// How many of them are late.
     pub late: u64 = 0,
+    /// What tells it from another that is called the same, such as the id of a colleague.
+    pub key: str = "",
     /// What is done with all that stand under it at once.
     pub does: Option<Item> = .None,
 }
@@ -107,7 +109,6 @@ const GROUP_TITLE: web.Look = web.look("group-title", [.Row(.S4), .OneLine])
 const GROUP_NAME: web.Look = web.look("group-name", [.Weight(.Strong), .OneLine])
 const GROUP_SUM: web.Look = web.look("group-sum", [.OneLine])
 const GROUP_LATE: web.Look = web.look("group-late", [.Ink(.Late), .Weight(.Strong), .Type(.Small), .OneLine, .Keep])
-const GROUP_WHY: web.Look = web.look("group-why", [.Ink(.Soft), .Type(.Small), .OneLine])
 /// What one does most with a row, over its end. It is drawn for the row that is pointed at and for the one that has the keyboard, and not for all of them.
 /// Over the face of a row that somebody has picked.
 const DONE: web.Look = web.look("picked-mark", [.Over(.Left), .Row(.None), .Centered, .Apart(.All, .S4), .Square(.Who), .Round(.Small), .Back(.Act), .Ink(.OnAct)])
@@ -269,16 +270,13 @@ fn stands_in(of: Table, one: Column, narrow: bool, writes: bool) -> Vec<web.Set>
 fn group(mut v: web.View, g: Group, at: u64, lower: u64, columns: Vec<Column>, all: Vec<Column>) {
     let first = columns.find_index({ c => g.sums.any({ s => s.name == c.key }) }) ?? columns.len()
     let labels = v.narrow || columns.len() != all.len() || first == 0
-    let below = v.narrow && g.sums.is_empty()
-    v.el("div", GROUP, [.Key("group ${v.tongue.says(g.words)}"), .IsIf("labels", labels && !v.narrow), .IsIf("phone", v.narrow), .Attr("style", "top:${at * v.row + lower}px"), .Role("row"), .Aria("rowindex", "${at + 2}")]) { v =>
+    v.el("div", GROUP, [.Key("group ${if g.key.is_empty() { v.tongue.says(g.words) } else { g.key.clone() }}"), .IsIf("labels", labels && !v.narrow), .IsIf("phone", v.narrow), .Attr("style", "top:${at * v.row + lower}px"), .Role("row"), .Aria("rowindex", "${at + 2}")]) { v =>
         v.el("div", GROUP_TITLE, [.Role("gridcell"), if labels { .None } else { .Attr("style", "grid-column:span $first") }]) { v =>
             v.el("h2", GROUP_NAME, []) { v => v.say(g.words) }
             v.el("span", FAINT, []) { v => v.say(t"${g.count}") }
             if g.late > 0 { v.el("span", GROUP_LATE, []) { v => v.say(t"${g.late} late") } }
-            if !below && g.why is .Some(why) { v.el("span", GROUP_WHY, []) { v => v.say(why) } }
             if g.does is .Some(it) { actions(mut v, "under ${g.words.key}", [it.clone()]) }
         }
-        if below && g.why is .Some(why) { v.el("span", GROUP_WHY, [.Role("gridcell")]) { v => v.say(why) } }
         if labels {
             // The phone has room for one more line. Give it to the first column with a sum.
             for c in all { for sum in g.sums { if c.key == sum.name && !sum.value.is_empty() {
@@ -404,7 +402,7 @@ fn table_shown(mut v: web.View) {
     let list = Table {
         name: "shown", words: "", label: t"Companies", presses: Presses { leads: "/parts" }, menu: true, count: 4, state: .Here, nothing: t"Nothing here fits.", sort: "name", sorts: web.nothing(), chosen: .Some(1),
         columns: [Column { key: "name", words: t"Name", px: 160, leads: true, spot: .Name }, Column { key: "city", words: t"City", grows: true, spot: .Below }, Column { key: "sum", words: t"Invoiced", px: 80, end: true, spot: .Corner }],
-        groups: [Group { at: 0, words: t"Our turn", count: 1, why: .Some(t"They wrote last") }, Group { at: 1, words: t"In touch", count: 3 }],
+        groups: [Group { at: 0, words: t"Our turn", count: 1 }, Group { at: 1, words: t"In touch", count: 3 }],
     }
     v.el("div", TABLE_SHOWN, []) { v => table(mut v, list, { i => "$i" }, { which => (.None, match which { .Now { at, .. } | .At(at) => "$at", .Of(id) => id.clone() }, [Item { words: t"Write a note", act: web.nothing(), sign: .Note, quick: true }]) }) { v, i, key =>
         match key { "name" => { logo(mut v, ["Stenvik Energi", "Torsö Vård", "Alsjö Papper", "Kustfrys"][i], .None); named(mut v, ["Stenvik Energi", "Torsö Vård", "Alsjö Papper", "Kustfrys"][i]) }, "city" => v.text("Umeå"), _ => v.text("${(i + 1) * 100} 400") }
