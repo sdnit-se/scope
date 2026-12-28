@@ -280,16 +280,22 @@ pub fn kept(lines: Vec<Line>, was: Kept) -> Kept {
     body = trimmed(body)
     Kept { blocks: if is_all_said(lines, now, body) { "" } else { "$HEAD${std.text.join(now, ",")}$FOOT" }, body }
 }
+/// Which of `b` each of `a` is, for as many as are the same from the front, and then from the back. How many these are comes with it.
+fn from_both_ends(a: Vec<str>, b: Vec<str>) -> (Vec<Option<u64>>, u64, u64) {
+    let (out, front, back): (Vec<Option<u64>>, u64, u64) = ([Option<u64>.None for _ in a], 0, 0)
+    while front < a.len() && front < b.len() && a[front] == b[front] { out[front] = .Some(front); front += 1 }
+    while back < a.len() - front && back < b.len() - front && a[a.len() - 1 - back] == b[b.len() - 1 - back] { back += 1; out[a.len() - back] = .Some(b.len() - back) }
+    (out, front, back)
+}
 /// Which of the old blocks each of the new ones is: from the front, from the back, and between those in order.
 priv fn alike(old: Vec<str>, now: Vec<str>) -> Vec<Option<u64>> {
-    let out: Vec<Option<u64>> = [Option<u64>.None for _ in now]
-    let (front, back): (u64, u64) = (0, 0)
-    while front < old.len() && front < now.len() && old[front] == now[front] { out[front] = .Some(front); front += 1 }
-    while back < old.len() - front && back < now.len() - front && old[old.len() - 1 - back] == now[now.len() - 1 - back] { back += 1; out[now.len() - back] = .Some(old.len() - back) }
+    let (out, front, back) = from_both_ends(now, old)
     let next = front
     for i in front..now.len() - back { for at in next..old.len() - back { if old[at] == now[i] { out[i] = .Some(at); next = at + 1; break } } }
     out
 }
+/// The largest number that a line has, or anything that one stands in. The next one is new.
+fn last_id(lines: Vec<Line>) -> u64 { lines.fold(0u64, { most, l => l.within.fold(std.num.max(most, l.id), { most, a => std.num.max(most, a.id) }) }) }
 pub fn is_empty(lines: Vec<Line>) -> bool { lines.all({ l => l.runs.is_empty() && l.within.is_empty() && l.is == "paragraph" && l.set.is_empty() }) }
 
 pub fn stands_in(l: Line, id: u64) -> bool { l.within.any({ a => a.id == id }) }
