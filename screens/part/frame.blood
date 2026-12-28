@@ -89,6 +89,13 @@ pub fn empty(mut v: web.View, words: web.Words) { v.el("p", EMPTY, [.Role("statu
 const NOWHERE: web.Look = web.look("nowhere", [.Stack(.None), .Across(.Middle), .Keep, .PadSide(.Bottom, .S6)])
 /// What is not there, with a way on, so that nobody has to think of an address.
 pub fn nowhere(mut v: web.View, words: web.Words, way: web.Words, to: str) { v.el("div", NOWHERE, []) { v => { empty(mut v, words); button(mut v, way, web.go(to)) } } }
+const BEGIN: web.Look = web.look("begin-actions", [.Row(.S3), .Wrap, .Along(.Middle), .Pad(.None, .Line)])
+pub fn begin(mut v: web.View, words: web.Words, items: Vec<Item>) {
+    v.el("div", NOWHERE, []) { v =>
+        empty(mut v, words)
+        v.el("div", BEGIN, []) { v => actions(mut v, "begin", items) }
+    }
+}
 /// The same of a record that is erased, thrown away or closed to them, wherever that is, with the way back to where they came from.
 pub fn gone(mut v: web.View, back: str) { nowhere(mut v, t"This is not there any more, or closed to you.", t"Back to list", back) }
 const CHOICES_OF: web.Look = web.look("choices-of", [.Stack(.S3), .Across(.Start), .Pad(.S3, .Line)])
@@ -145,6 +152,11 @@ pub fn site(a: web.Around, mut v: web.View) {
             // Each has them in an order of their own, and leaves out what they never use.
             let s = side_of(mut v, all)
             let places = in_own_order(all, own)
+            places.retain({ one => own.contains(one.0) || match one.0 {
+                "assignment" => v.first.consulting,
+                "application" => v.first.hiring,
+                _ => true,
+            } })
             let here = s.here(a.address)
             if !v.narrow { finder(mut v) }
             if v.narrow {
@@ -237,7 +249,7 @@ fn menu_places(v: web.View, own: Vec<str>) -> Vec<(str, web.Words, Sign)> {
     if own.is_empty() && v.knows && !v.me.roles.contains("owner") && !v.me.roles.contains("admin") {
         if v.kind("deal").is_some() { first = ["today", "customers", "people", "deal", "note"] }
         else if v.letters.contains("mailing.write") && v.kind("mailing").is_some() { first = ["today", "mailings", "list", "people"] }
-        else if v.kind("application").is_some() { first = ["today", "application", "opening"] }
+        else if v.first.hiring && v.kind("application").is_some() { first = ["today", "application", "opening"] }
     }
     for key in (if own.is_empty() { first.clone() } else { own.clone() }) {
         let page = if key.starts_with("-") { key[1..].clone() } else { key.clone() }
