@@ -266,6 +266,7 @@ CREATE TABLE "connection_all" (
   "ended_at" TEXT,   -- Ran out
   "over_at" TEXT,   -- Disconnected
   "sorts" INTEGER CHECK ("sorts" IN (0, 1)),   -- Sorts new mail
+  "sort_run" TEXT,   -- Which requests to sort still stand
   "tried_at" TEXT,   -- Tried
   "failures" ANY CHECK (typeof("failures") <> 'text'),   -- Failures in a row
   "stopped" TEXT   -- Why sorting stopped
@@ -997,6 +998,7 @@ CREATE TABLE "sorted_all" (
   "keys" TEXT CHECK (json_valid("keys")),   -- Labels
   "names" TEXT CHECK (json_valid("names")),   -- Labels as they were called
   "leaves" INTEGER CHECK ("leaves" IN (0, 1)),   -- To leave the inbox
+  "pending" TEXT,   -- Change sent to Gmail
   "added" TEXT CHECK (json_valid("added")),   -- Labels that were put on it
   "left" INTEGER CHECK ("left" IN (0, 1)),   -- Left the inbox
   "held" TEXT,   -- Why it stayed

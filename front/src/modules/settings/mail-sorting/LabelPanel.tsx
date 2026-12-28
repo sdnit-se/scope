@@ -18,7 +18,7 @@ export const LabelPanel = (props: LabelPanelProps) => {
   const { canLeave } = decisions;
   const invalid = decisions.invalid || decisions.error;
   const { rules = [] } = label;
-  const fields: Record<string, string> = { from: t`Sender`, to: t`Recipient`, subject: t`Subject` };
+  const fields: Record<string, string> = { from: t`Sender`, to: t`To or Cc`, subject: t`Subject` };
   const hints: Record<string, string> = {
     from: t`@acme.se or name@acme.se`,
     to: t`team@acme.se`,
@@ -94,7 +94,10 @@ export const LabelPanel = (props: LabelPanelProps) => {
               </section>
               <section>
                 <h5>{t`Exact rules`}</h5>
-                <small>{t`Always match when any rule matches.`}</small>
+                <small>
+                  {t`Always match when any rule matches.`}{' '}
+                  {t`From and To (including Cc) match a whole address, domain and subdomains, or the whole part before @. Subject matches part of the text.`}
+                </small>
                 {rules.map(({ field, contains }, index) => (
                   <div className="rule" key={index}>
                     <UI.Select.Root
@@ -120,7 +123,7 @@ export const LabelPanel = (props: LabelPanelProps) => {
                       </UI.Select.Portal>
                     </UI.Select.Root>
                     <UI.Input
-                      aria-label={t`Contains`}
+                      aria-label={field === 'subject' ? t`Contains` : t`Address or domain`}
                       placeholder={hints[field]}
                       value={contains}
                       maxLength={255}
