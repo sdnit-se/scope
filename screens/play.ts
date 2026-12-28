@@ -168,9 +168,10 @@ const finding = async (page: Page, selector: string, name: string) => {
 const mailings = async () => {
   const mine = await colleague(browser, { as: 'marketer', width: 950 }), [draft, list, design] = Array.from({ length: 3 }, () => crypto.randomUUID()), mark = `${Date.now() % 100_000}`, name = `Play ${mark}`
   const does = async (what: string, input: object) => { const said = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: what, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
+  const audience = name.padEnd(80, 'W')
   const person = { id: crypto.randomUUID(), email: `play-${mark}@trial.example` }
   const footer = { id: 'footer', cols: [{ id: 'footer-col', share: 1, parts: [{ id: 'footer-text', type: 'footer', align: 'center', size: 12 }] }] }
-  await does('change', { changes: [{ kind: 'list', id: list, make: true, set: { name } },
+  await does('change', { changes: [{ kind: 'list', id: list, make: true, set: { name: audience } },
     { kind: 'person', id: person.id, make: true, set: { given: 'Playa', family: mark, email: person.email } },
     { kind: 'listed', id: crypto.randomUUID(), make: true, set: { list, person: person.id } },
     { kind: 'design', id: design, make: true, set: { name: `Design ${mark}`, content: { page: {}, footer, starter: [{ id: 'one', cols: [{ id: 'two', share: 1, parts: [{ id: 'three', type: 'spacer', h: 20 }] }] }] } } },
@@ -185,6 +186,14 @@ const mailings = async () => {
     is('a mail says how many each kind of mailing reaches', (await page.getByRole('radio').count()) === 2 && (await page.getByRole('radio', { checked: true }).innerText()).includes('Newsletter'))
     await page.getByRole('button', { name: /Has not said yes/ }).click()
     is('and names those who are left out', (await page.locator('aside a[href^="/people/"]').count()) === 1)
+    await page.setViewportSize({ width: 320, height: 256 })
+    const recipient = page.getByRole('button', { name: audience, exact: true })
+    await recipient.waitFor()
+    is('a long list name fits the envelope and can be read in full', await recipient.evaluate((el, text) => {
+      const box = el.getBoundingClientRect()
+      return box.left >= 0 && box.right <= innerWidth && box.width >= 24 && el.getAttribute('title') === text
+    }, audience))
+    await page.setViewportSize({ width: 950, height: 900 })
     await reads(page, 'a mail to many')
     // Its subject where it stands, and all else of it where letters are written, and back.
     await page.getByRole('button', { name: 'Change the subject' }).click(); await page.getByRole('textbox', { name: 'Change the subject' }).fill(`Subject ${mark}`); await page.keyboard.press('Enter'); await page.getByText('The subject is saved.').waitFor()
@@ -869,18 +878,18 @@ const whole = async () => {
   await tells(page, 'a file', async () => {
     const name = `Trial ${Date.now()}.txt`, chooser = page.waitForEvent('filechooser')
     await page.getByRole('button', { name: 'Add a file' }).tap(); await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.alloc(1_500_000, 'network ') })
-    await page.waitForSelector(`a.card:has-text("${name}")`); good++
-    await page.locator(`a.card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
+    await page.waitForSelector(`a.file-card:has-text("${name}")`); good++
+    await page.locator(`a.file-card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
     is('what is in a file is shown on its page', (await page.frameLocator('iframe').locator('body').innerText()).includes('network network'))
-    await page.goBack(); await page.waitForSelector(`a.card:has-text("${name}")`)
+    await page.goBack(); await page.waitForSelector(`a.file-card:has-text("${name}")`)
     // Opened and closed twice it leaves one step ahead, and none that whoever goes back has to go through.
     const steps = () => page.evaluate(() => history.length), before = await steps(), there = page.url()
     for (const _ of [1, 2]) {
-      await page.locator(`a.card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
+      await page.locator(`a.file-card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
       await page.keyboard.press('Escape'); await page.waitForSelector('iframe', { state: 'detached' }); await page.waitForURL(there)
     }
     is(`a file that is closed leaves nothing to go back through (${before}, ${await steps()})`, (await steps()) <= before + 1)
-    await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.card:has-text("${name}")`, { state: 'detached' }); good++
+    await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.file-card:has-text("${name}")`, { state: 'detached' }); good++
   })
   await tells(page, 'cells out of a sheet', async () => {
     // They come as words with a picture of them beside, and the words are what is meant.
@@ -1119,6 +1128,31 @@ const keys = async () => {
   await close(page.context())
 }
 
+/** How somebody wants it: the panel's width, where a record opens, how dates and times are written, and the size of everything. It is put back as it was, since others play as the same colleague. */
+const liked = async () => {
+  const page = await opens('/customers?view=all', { as: 'admin' }), panel = page.locator('aside'), wide = async () => Math.round((await panel.boundingBox())!.width), row = () => page.locator('[role=row][tabindex="0"]').first()
+  const likes = async (label: string, option: string) => { await page.goto(`${at}/settings/look`); const one = page.getByRole('radiogroup', { name: label }).getByRole('radio', { name: option, exact: true }); await one.click(); await page.waitForFunction(([l, o]) => [...document.querySelectorAll('[role=radiogroup]')].some((g) => g.getAttribute('aria-label') === l && [...g.querySelectorAll('[role=radio][aria-checked=true]')].some((r) => r.textContent === o)), [label, option]) }
+  await tells(page, 'how somebody wants it', async () => {
+    await row().focus(); await page.keyboard.press('Enter'); await panel.waitFor(); const was = await wide(), edge = page.getByRole('separator', { name: 'Width of what is open' }), box = (await edge.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, 400); await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 - 120, 400, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(150)
+    is(`the edge is dragged, and the panel is as much wider (${was} ${await wide()})`, Math.abs(await wide() - was - 120) < 3)
+    await edge.focus(); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(150); is(`and an arrow moves it (${await wide()})`, Math.abs(await wide() - was - 104) < 3)
+    await page.reload(); await panel.waitFor(); is('it is so after a reload', Math.abs(await wide() - was - 104) < 3)
+    const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('[role=grid]')!.getBoundingClientRect().right <= document.querySelector('aside')!.getBoundingClientRect().left + 1); is('and the list ends where it begins', fits)
+    await edge.dblclick(); await page.waitForTimeout(150); is(`a double press makes it as it was (${await wide()})`, Math.abs(await wide() - was) < 3)
+    await likes('Records open', 'On a page of their own'); await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').first().click(); is('a press opens a record by itself for whoever wants that', await page.waitForURL(/full=yes/).then(() => true, () => false)); await likes('Records open', 'Beside the list')
+    await page.goto(`${at}/customers?view=all`); await page.locator('[role=row]', { hasText: / 20\d\d/ }).first().waitFor(); await likes('Dates', (await page.goto(`${at}/settings/look`), (await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').nth(2).innerText())))
+    await page.goto(`${at}/customers?view=all`); is('dates are written as they want them', await page.locator('[role=row]', { hasText: /20\d\d-\d\d-\d\d/ }).first().waitFor().then(() => true, () => false))
+    await page.goto(`${at}/settings/look`); await likes('Dates', await page.getByRole('radiogroup', { name: 'Dates' }).getByRole('radio').first().innerText())
+    for (const [size, high] of [['Larger', 45], ['Smaller', 32], ['As usual', 36]] as const) {
+      await likes('Size of everything', size); await page.goto(`${at}/customers?view=all`); await row().waitFor(); await page.keyboard.press('Tab'); await row().focus(); await page.keyboard.press('End'); await page.waitForTimeout(400)
+      const [tall, seen] = await page.evaluate(() => { const one = document.activeElement!.getBoundingClientRect(), list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return [one.height, one.top >= list.top && one.bottom <= list.bottom + 1] })
+      is(`${size}: a row is ${high} high, and the last one is where the list ends (${tall} ${seen})`, tall === high && seen); await page.screenshot({ path: `${pictures}/size-${size.replace(' ', '-')}.png` })
+    }
+  })
+  await close(page.context())
+}
+
 /** What is half written stays with what it was written on, and nothing of it is lost. */
 const halves = async () => {
   const page = await opens('/customers?view=all&words=granlunda'), said: string[] = []
@@ -1203,7 +1237,8 @@ const finger = async () => {
 
 /** A list that somebody saves, changes where it stands, puts in order and throws away, with a finger and at half a screen. */
 const saved = async () => {
-  const page = await opens('/task?view=all', { width: 950, touch: true, as: 'recruiter' }), cdp = await page.context().newCDPSession(page)
+  // As wide as it takes for what is saved to stand beside To do, Done and All.
+  const page = await opens('/task?view=all', { width: 1190, touch: true, as: 'recruiter' }), cdp = await page.context().newCDPSession(page)
   const touch = (type: string, x?: number, y?: number) => cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: x === undefined ? [] : [{ x, y: y! }] })
   const lists = page.getByRole('navigation', { name: 'Lists' }), names = async () => (await lists.locator('[data-rides]').allInnerTexts()).map((one) => one.split('\n')[0]).join()
   await tells(page, 'a saved list', async () => {
@@ -1386,6 +1421,15 @@ const days = async () => {
     await page.setViewportSize({ width: 390, height: 844 }); await page.goto(`${at}/deal?looks=calendar`); await page.waitForSelector('article')
     is('on a phone the days stand under each other, with whole cards', await page.evaluate(() => { const [one, two] = document.querySelectorAll('article'); return one!.getBoundingClientRect().height > 70 && two!.getBoundingClientRect().top > one!.getBoundingClientRect().bottom })); await reads(page, 'the days on a phone')
   })
+  const phone = await opens('/deal', { width: 375, sv: true })
+  await tells(phone, 'a Swedish week', async () => {
+    await phone.goto(at + '/deal?view=all&looks=calendar&per=week&day=2025-12-16')
+    await phone.getByRole('button', { name: 'Veckan efter' }).tap()
+    const week = phone.getByRole('button', { name: 'Vecka 52', exact: true })
+    await week.waitFor()
+    is('the week number still fits beside the arrows', await week.locator('.named').evaluate(label => label.scrollWidth <= label.clientWidth + 1 && label.getBoundingClientRect().right <= innerWidth))
+  })
+  await phone.context().close()
   await page.context().close()
 }
 
@@ -1629,6 +1673,7 @@ const waiting = async () => {
     }
     await reads(page, 'the page of whoever waits for a role')
     await page.screenshot({ path: `${pictures}/waits-390.png` })
+    is('a browser can offer both parts of your own name', await page.getByRole('textbox', { name: 'First name' }).getAttribute('autocomplete') === 'given-name' && await page.getByRole('textbox', { name: 'Last name' }).getAttribute('autocomplete') === 'family-name')
     await page.getByRole('textbox', { name: 'Last name' }).fill('Lund'); await page.getByRole('button', { name: 'Save' }).click(); await page.getByText('Your name is saved.').waitFor()
     known = false; await page.reload(); await page.getByText(email).waitFor(); known = true; is('their name is theirs to put right', await page.getByRole('textbox', { name: 'Last name' }).inputValue() === 'Lund')
     await does('change', { changes: [{ kind: 'holds', id: crypto.randomUUID(), make: true, set: { member: id, role: 'seller' } }] })
@@ -1651,6 +1696,8 @@ const makes = async () => {
       await page.goto(`${at}/${{ company: 'customers', person: 'people', file: 'files' }[name] ?? name}?view=all`)
       await page.locator('header').first().waitFor(); await page.waitForFunction(() => !document.querySelector('main')!.innerText.includes('Fetching'))
       const button = page.locator('header').getByRole('button', { name: /^New / })
+      // It comes with the rights, which can be later than the head.
+      if (!without[as].split(' ').includes(name)) await button.first().waitFor().catch(() => {})
       if (!(await button.count())) { none.push(name); return }
       await button.first().click()
       for (let n = 0; n < 6 && !/[0-9a-f-]{36}/.test(page.url()); n++) {
@@ -1732,7 +1779,7 @@ const rollout = async () => {
         return Date.now() < until ? route.fulfill({ status: 404 }) : route.continue()
       })
       await next.goto(at + '/customers')
-      await next.getByText('Scope is trying again …').waitFor()
+      await next.getByText('Scope cannot be reached. It is trying again by itself …').waitFor()
       await next.waitForSelector('[role=row][tabindex]', { timeout: 24_000 })
       is(`${name} was tried again and the page opened`, attempts > 1 && !await next.$('#waiting'))
     })
@@ -2057,6 +2104,13 @@ const settings = async () => {
     is('a seller takes back what they have said of themselves', true)
     await reads(seller, 'one\'s own profile')
     await seller.getByRole('link', { name: 'Look and language' }).click(); await seller.getByRole('radio', { name: 'Dark' }).click()
+    await seller.setViewportSize({ width: 640, height: 512 })
+    await painted(seller)
+    is('language and appearance fit beside the settings menu at double size', await seller.getByRole('radio').evaluateAll(all => all.length > 0 && all.every(el => {
+      const box = el.getBoundingClientRect()
+      return box.left >= 0 && box.right <= innerWidth && box.width >= 24
+    })))
+    await seller.setViewportSize({ width: 950, height: 900 })
     const ground = () => seller.evaluate(() => getComputedStyle(document.querySelector('main')!).backgroundColor)
     is('dark is dark at once', (await ground()) === 'rgb(24, 25, 29)')
     await seller.reload(); await seller.getByRole('radio', { name: 'Dark' }).waitFor()
@@ -2174,7 +2228,16 @@ const door = async () => {
     is('whoever is out sees no page of Scope', !(await page.innerText('body')).includes('Companies'))
     await page.getByRole('link', { name: 'Continue with Google' }).click(); await page.getByText('Rut Rekryterare').click(); await page.waitForURL(/step=second/)
     await page.goto(`${at}/welcome?step=second`); await page.getByRole('textbox', { name: 'Code' }).waitFor()
+    const field = page.getByRole('textbox', { name: 'Code', exact: true })
+    const notice = page.getByText('It goes by itself after the sixth digit.', { exact: true })
+    is('the code field tells when it sends', await notice.isVisible() && !!await notice.getAttribute('id') && await field.getAttribute('aria-describedby') === await notice.getAttribute('id'))
     await reads(page, 'the page for the code')
+    await page.getByRole('button', { name: 'Lost your phone?' }).click()
+    const recovery = page.getByRole('textbox', { name: 'Recovery code' })
+    await recovery.waitFor()
+    is('a recovery code waits for Continue', !await notice.count() && !await recovery.getAttribute('aria-describedby'))
+    await page.getByRole('button', { name: 'I have my phone' }).click()
+    await field.waitFor()
     // Each code counts once. That of the last half minute and that of the next are good as well.
     await page.keyboard.type(await shows(secret)); await page.waitForURL(/customers/); await page.goto(`${at}/settings/signing-in`); await page.getByRole('button', { name: 'Take it away' }).waitFor()
     is('the sixth digit leads in, to where they were on their way', true)
@@ -2279,6 +2342,7 @@ const named = Object.entries({
   trash,
   forgotten,
   keys,
+  liked,
   record,
   whole,
   logged, short,

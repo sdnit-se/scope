@@ -4,7 +4,7 @@ namespace page
 @derive(std.Json)
 pub struct Import {
     kind: str = "", name: str = "", reading: str = "", error: str = "",
-    sheets: Vec<scope.preview.Sheet> = [], which: u64 = 0, head: u64 = 0, first: u64 = 0, can_pick_head: bool = false,
+    sheets: Vec<part.Sheet> = [], which: u64 = 0, head: u64 = 0, first: u64 = 0, can_pick_head: bool = false,
     saving: Saving = Saving {}, errors: bool = false,
     dirty: bool = false, checking: bool = false, restore: bool = false, plan: Vec<Planned> = [],
     replacement: Option<web.Pair> = .None,
@@ -199,8 +199,8 @@ fn Import.receives(mut s: Import, mut d: web.Data) {
     s.reading = ""
     if file.status != 200 { s.error = "The file could not be read."; return }
     if s.name.lower().ends_with(".xlsx") || file.bytes.len() >= 2 && file.bytes[0] == 'P' && file.bytes[1] == 'K' {
-        s.sheets = scope.preview.workbook(file.bytes) ?? []
-    } else if scope.preview.text_sheet(s.name, file.bytes) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
+        s.sheets = part.workbook(file.bytes) ?? []
+    } else if part.text_sheet(s.name, file.bytes) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
     if s.sheets.is_empty() { s.error = "Choose an Excel (.xlsx) or CSV file with headings and at least one row."; return }
     s.match_columns(0)
 }
@@ -244,7 +244,7 @@ fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
             d.now_here.local_files.push(.Read { key: s.reading.clone() })
         },
         .Template => {
-            let headings = [scope.preview.csv_cell(place.local) for place in s.where_to]
+            let headings = [part.csv_cell(place.local) for place in s.where_to]
             d.now_here.local_files.push(.Download { name: "$kind.csv", mime: "text/csv;charset=utf-8", body: "\u{feff}${std.text.join(headings, ",")}\n" })
         },
         .Sheet(which) => { let n = std.num.parse_u64(which) ?? return; if n < s.sheets.len() { s.which = n; s.match_columns(0) } },
@@ -297,7 +297,7 @@ fn Destination.label(p: Destination, by: web.Tongue) -> str {
     if p.key.ends_with(".amount") || words.len() == 1 { return main }
     "$main / ${by.word(words[1])}"
 }
-fn Import.heading_at(s: Import, mut v: web.View, row: scope.preview.SheetRow, col: u64) {
+fn Import.heading_at(s: Import, mut v: web.View, row: part.SheetRow, col: u64) {
     let key = "map $col"
     let word = row.at(col)
     let selected = s.goes[col]
@@ -316,7 +316,7 @@ fn Import.heading_at(s: Import, mut v: web.View, row: scope.preview.SheetRow, co
     }
     if !word.is_empty() && heading(word) != heading(name) { v.el("div", SHEET_FROM, [.IsIf("amount", amount)]) { v => v.say(t"From $word") } }
 }
-fn Import.cell(s: Import, mut v: web.View, k: scope.Kind, row: scope.preview.SheetRow, line: Planned, col: u64, name: str) {
+fn Import.cell(s: Import, mut v: web.View, k: scope.Kind, row: part.SheetRow, line: Planned, col: u64, name: str) {
     let field = s.goes[col]
     let nr = row.nr
     let bad = !line.field.is_empty() && line.field == field
@@ -336,7 +336,7 @@ fn Import.cell(s: Import, mut v: web.View, k: scope.Kind, row: scope.preview.She
         part.actions(mut v, edit, [part.Item { words: t"$text", bad: true, sign: .Warning, act: web.nothing(), body: .Lines, lines: options }])
         return
     }
-    if v.open == edit {
+    if v.open == edit && s.saving.whole.is_empty() {
         let draft = v.own(edit, text.clone())
         let apply = importing(.Cell { row: line.row, at: col, text: draft.now.clone() }).and(web.shuts())
         v.leaf("input", SHEET_VALUE, [.IsIf("amount", field.ends_with(".amount")), .IsIf("bad", bad), .Label(label), .Value(draft.now.clone()), .Type(draft.set(web.TYPED)), .First, .Leave(apply.clone()), .Keys("Enter", apply), .Keys("Escape", web.shuts()), .Attr("autocomplete", "off")])

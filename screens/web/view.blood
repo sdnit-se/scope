@@ -108,6 +108,8 @@ pub struct Slot {
     /// It goes along with a text and has begun anew, and this browser has not been told.
     pub anew: bool = false,
     @std.Json(omit_empty) pub elsewhere: Option<InTransit> = .None,
+    /// The name that it is kept by once Scope has said who is here, and what stood there first.
+    @std.Json(omit_empty) early: str = "", @std.Json(omit_empty) nothing: str = "",
 }
 
 pub const SPARE: u64 = 2
@@ -212,7 +214,7 @@ pub struct View {
     /// Where it stands among the attributes whether there is a bar at the foot, until the page has said so.
     foot: Option<u64> = .None,
     pub gallery: Vec<str> = [],
-    /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600.
+    /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600. With another size of everything it is that, to a whole pixel, as in the CSS.
     pub row: u64 = 36, pub touch: bool = false, pub pdf: bool = false, pub narrow: bool = false,
     /// What opens now comes from below on a phone, where a thumb is.
     pub sheet: bool = false,
@@ -249,13 +251,15 @@ pub struct View {
     pub still: bool = false,
     /// Where the page goes in what stands around it.
     pub hole: u32 = NONE, over: u32 = NONE,
+    /// The address of this page. What is written on it about one record or list is never there at another.
+    pub path: str = "",
     priv at: u32 = NONE,
     priv counts: Vec<(u64, u64)> = [],
 }
 
 fn nobody() -> scope.Me { scope.Me { member: .None, via: .None, roles: [], zone: "" } }
 /// After `touch` or `wide` has become another.
-pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = if v.narrow { 60 } else if v.touch { 40 } else { 36 } }
+pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = ((if v.narrow { 60 } else if v.touch { 40 } else { 36i64 }) * v.tongue.likes.scale() + 50).to_u64() / 100 }
 /// Whether they are in and nobody has given them a role that sees anything. Then no page asks for what is closed to them, and `site` says it.
 pub fn View.waits(v: View) -> bool { v.me.member.is_some() && v.me.roles.all({ one => one == "newcomer" }) }
 pub fn View.has(v: View, program: str) -> bool { v.programs.contains(program) }
@@ -272,12 +276,13 @@ pub enum Keeping {
     Everybodys,
 }
 /// All that is kept, by how its name begins. The longest that fits is meant. A test in which a page keeps something else falls, whether it does so by a slot or by `d.keep`.
-pub const KEPT: [(str, Keeping); 42] = [
+pub const KEPT: [(str, Keeping); 46] = [
+    ("form", .Draft), ("form given", .Draft),
     ("note", .Draft), ("reply", .Draft), ("mail", .Draft), ("mailing", .Draft), ("arrange", .Draft), ("other mail", .Draft), ("text", .Draft), ("brand", .Draft), ("letter", .Draft), ("letters left", .Draft), ("visitor", .Draft), ("sender", .Draft), ("wrong", .Draft), ("invites", .Draft),
     ("new kind", .Draft), ("new field", .Draft), ("new label", .Draft), ("choices", .Draft), ("dashboard", .Draft), ("chart", .Draft), ("block", .Draft),
     ("day", .Along), ("how", .Along), ("invites role", .Along), ("new kind one", .Along), ("new label says", .Along), ("before chart", .Along), ("queued mail", .Along), ("source", .Along), ("type", .Along),
     ("places", .Look), ("opens", .Look), ("folder", .Look), ("pause", .Look), ("import", .Look), ("character keys", .Look),
-    ("look", .Everybodys), ("lately", .Everybodys), ("folded", .Everybodys), ("columns", .Everybodys), ("drafts claimed", .Everybodys), ("language", .Everybodys),
+    ("look", .Everybodys), ("lately", .Everybodys), ("folded", .Everybodys), ("columns", .Everybodys), ("drafts claimed", .Everybodys), ("language", .Everybodys), ("panel", .Everybodys), ("likes", .Everybodys),
 ]
 pub fn keeping(name: str) -> Option<Keeping> {
     if name.ends_with(".columns") { return .Some(.Everybodys) }
@@ -722,18 +727,32 @@ pub fn View.returning(v: View, name: str) -> bool {
 pub fn View.is_folded(v: View) -> bool { if v.slots.get_view(mixed(7, "folded")) is .Some(s) { s.value == "true" } else { false } }
 
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
-    let (key, early) = (v.storage(name), mixed(11, name))
-    if key.is_empty() { return v.slot(early, "", first) }
-    let slot = mixed(7, key)
-    if v.slots.remove(early) is .Some(was) {
-        // What somebody wrote before Scope had said who they are is theirs, unless they had something there already.
+    let key = v.storage(name)
+    if key.is_empty() {
         let nothing = std.json.encode(first)
-        if was.value != nothing && (if v.slots.get_view(slot) is .Some(there) { there.value == nothing } else { true }) {
-            v.slots.insert(slot, Slot { kept: key.clone(), ..was })
-            v.changed.push(slot)
-        }
+        let own = v.slot(mixed(11, name), "", first)
+        if v.slots.lookup(own.slot) is .Some(s) && s.early.is_empty() { s.early = name.clone(); s.nothing = nothing; v.slots.insert(own.slot, s) }
+        return own
     }
-    v.slot(slot, key, first)
+    v.slot(mixed(7, key), key, first)
+}
+/// Who is here is known now. What they wrote before that is theirs, also when they have gone on to another page since.
+fn View.claims(mut v: View) {
+    let all: Vec<u64> = []
+    v.slots.for_each({ id, s => if !s.early.is_empty() { all.push(id) } })
+    for id in all {
+        let .Some(was) = v.slots.remove(id) else { continue }
+        let key = v.storage(was.early)
+        if was.value == was.nothing && was.sent.is_empty() || key.is_empty() { continue }
+        let slot = mixed(7, key)
+        // Of two texts none is lost: the one that was kept stands first.
+        let value = was.value.clone()
+        if v.slots.get_view(slot) is .Some(there) && there.value != was.nothing && there.value != was.value {
+            if (try std.json.decode<str>(there.value)).ok() is .Some(a) && (try std.json.decode<str>(was.value)).ok() is .Some(b) && !a.is_empty() { value = std.json.encode("$a\n\n$b") } else { continue }
+        }
+        v.slots.insert(slot, Slot { value, kept: key.clone(), early: "", ..was })
+        v.changed.push(slot)
+    }
 }
 
 /// Whether this part is drawn for the first time, and not again. What is written then is written once: two tabs that write the same thing whenever they are drawn would wake each other for ever.

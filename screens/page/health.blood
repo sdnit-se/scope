@@ -7,7 +7,7 @@ pub struct Told_ { pub id: scope.Id, pub page: Option<str>, pub words: Option<st
 pub struct Pause_ { pub id: scope.Id, pub starts_at: Option<str>, pub ends_at: Option<str>, pub link: Option<str> }
 
 const STOPPED: web.Look = web.look("job", [.Row(.S5), .Keep, .Wrap, .Pad(.S4, .S4), .Beyond(.S4), .Edge(.Top, .Line)])
-const HEALTH_LINE: web.Look = web.look("quiet-line", [.Ink(.Soft), .PadSide(.Top, .S4)])
+const HEALTH_LINE: web.Look = web.look("health-line", [.Ink(.Soft), .PadSide(.Top, .S4)])
 const JOB_WORDS: web.Look = web.look("job-words", [.Stack(.S1), .Grow, .AtLeast(.Name)])
 
 fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
@@ -77,18 +77,20 @@ fn pause(mut v: web.View, s: Settings, at: SettingsAt) {
             part.bar(mut v) { v => part.button(mut v, t"Remove the pause", web.does(part.Do.Trash { kind: "pause", ids: [r.id.clone()] }), sign: .Trash) }
             return
         }
-        let (starts, ends, link, told) = (v.own("starts", ""), v.own("ends", ""), v.own("link", ""), v.own("told", ""))
+        let (starts, ends, link, told) = (part.begun(mut v, "pause starts"), part.begun(mut v, "pause ends"), part.begun(mut v, "pause link"), v.own("told", ""))
         // Pressed twice it is told once. When the server says no, something in it is changed first.
-        let this = "${starts.now} ${ends.now} ${link.now}"
-        for (key, words, own) in [("starts", t"Begins", starts.now.clone()), ("ends", t"Ends", ends.now.clone())] { part.setting(mut v, key, words, .None, at.at == "pause" && key == "starts") { v =>
-            let act = if key == "starts" { starts.set(web.TYPED) } else { ends.set(web.TYPED) }
+        let this = "${starts.text} ${ends.text} ${link.text}"
+        for (key, words, own) in [("starts", t"Begins", starts.text.clone()), ("ends", t"Ends", ends.text.clone())] { part.setting(mut v, key, words, .None, at.at == "pause" && key == "starts") { v =>
+            let act = if key == "starts" { starts.types() } else { ends.types() }
             let said = if own.is_empty() { v.tongue.says(t"Choose a time") } else { own.replace("T", " ") }
             part.actions(mut v, "pause $key", [part.Item { words: t"$said", act: web.nothing(), sign: .Time, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain(key, words.key, .Time) }, now: "null", writes: act } }])
         } }
-        part.setting(mut v, "link", t"Read more at", .Some(t"An address that begins with https://"), false) { v => part.field(mut v, t"Read more at", link.now, link.set(web.TYPED)) }
+        part.setting(mut v, "link", t"Read more at", .Some(t"An address that begins with https://"), false) { v => part.field(mut v, t"Read more at", link.text, link.types()) }
+        part.sorry(mut v, link.sorry)
         part.bar(mut v) { v =>
+            part.begins_again(mut v, starts.was_there || ends.was_there || link.was_there, starts.clears().and(ends.clears()).and(link.clears()))
             v.leaf("span", part.GAP, [])
-            part.button(mut v, t"Tell everybody", runs(.Pause { starts: starts.now.clone(), ends: ends.now.clone(), link: link.now.clone() }).and(told.set(this)), kind: .Main, off: starts.now.is_empty() || ends.now.is_empty() || told.now == this)
+            part.button(mut v, t"Tell everybody", starts.goes(ends.goes(link.goes(runs(.Pause { starts: starts.text.clone(), ends: ends.text.clone(), link: link.text.clone() })))).and(told.set(this)), kind: .Main, off: starts.text.is_empty() || ends.text.is_empty() || told.now == this)
         }
     }
 }

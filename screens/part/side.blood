@@ -12,7 +12,7 @@ fn in_own_order(places: Vec<(str, web.Words, Sign)>, own: Vec<str>) -> Vec<(str,
     out
 }
 @derive(std.Json, web.Row)
-struct Placing { id: scope.Id, @std.Json(omit_empty) places: Option<Vec<str>> = .None, @std.Json(omit_empty) opens: Option<str> = .None }
+struct Placing { id: scope.Id, @std.Json(omit_empty) places: Option<Vec<str>> = .None }
 /// What whoever is here has chosen for themselves, as the server has it. Only what is open to them is asked for.
 fn own_choices(mut v: web.View) -> Option<Placing> {
     let me = v.me.member?
@@ -21,14 +21,9 @@ fn own_choices(mut v: web.View) -> Option<Placing> {
     let rows = v.rows<Placing>(scope.Find { kind: "member", fields: .Some(fields), fits: .Some(web.is("id", me)), limit: .Some(1) })?
     if rows.is_empty() { .None } else { .Some(rows[0].clone()) }
 }
-/// Whether a press on a name in a list opens it on a page of its own.
-pub fn opens_whole(mut v: web.View) -> bool {
-    // A role that sees no colleague cannot read its own row either, and has what this browser knows.
-    let was = v.kept("opens", "").now == "page"
-    if field_of(v, "member", "opens").is_none() { return was }
-    let .Some(own) = own_choices(mut v) else { return was }
-    own.opens == .Some("page")
-}
+/// Whether a press on a name in a list opens it on a page of its own. This browser knows it and not the server: there `opens` stands as "page" for nearly
+/// everybody, since the system before had it so and nobody chose it, and today's screens go by that.
+pub fn opens_whole(mut v: web.View) -> bool { v.kept("opens", "").now == "page" }
 /// How they stand for whoever sits here. This browser has them from the last time, so that nothing moves when the server has said it.
 fn own_places(mut v: web.View) -> Vec<str> {
     if v.me.member.is_none() { return [] }
@@ -110,7 +105,7 @@ fn side_of(mut v: web.View, places: Vec<(str, web.Words, Sign)>, whole: bool = f
                 if own || !is_all_of(list) || !has_place(places, of) { to = list_of(of).replace("view=all", "view=${it.id}"); sign = if list.looks == .Some("board") { .Board } else { sign_of(of) } }
             } } }
         } else if one.kind is .Some(kind) && v.kind(kind) is .Some(k) {
-            if own || !has_place(places, kind) { to = list_of(kind); sign = sign_of(kind); if name.is_empty() { name = v.tongue.word(k.words) } }
+            if own || !has_place(places, kind) { to = list_of(kind).split("?")[0].clone(); sign = sign_of(kind); if name.is_empty() { name = v.tongue.word(k.words) } }
         } else if one.address is .Some(there) && there.starts_with("https://") { to = there.clone(); sign = .Web; if name.is_empty() { name = there.clone() } }
         // What leads into the older screens, or to what is gone or closed, is left out.
         if to.is_empty() { continue }
