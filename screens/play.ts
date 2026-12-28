@@ -966,6 +966,14 @@ const steps = async () => {
   // A customer of its own, since others may play at the same time.
   const page = await opens('/today', { width: 952 }), id = crypto.randomUUID(), mark = `${Date.now() % 100_000}`
   const change = (one: object) => page.request.post(at + '/do', { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'company', id, ...one }] } }] } })
+  await tells(page, 'a long name gives way to what is drawn beside it', async () => {
+    const whole = async (changes: object[]) => (await page.request.post(at + '/do', { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })).ok(), firm = crypto.randomUUID(), long = `Säkerhetsgranskning och nätverksdrift på alla sju platser ${mark}`
+    is('a deal with a long name, and somebody with one', await whole([{ kind: 'company', id: firm, make: true, set: { name: `Long ${mark}` } }, { kind: 'deal', id: crypto.randomUUID(), make: true, set: { name: long, company: firm, stage: 'meeting', amount: { amount: 412500, currency: 'SEK' } } }, { kind: 'person', id: crypto.randomUUID(), make: true, set: { given: 'Maximiliana-Alexandra', family: `Rosenstjerna Lagercrantz ${mark}`, title: 'Nätverkstekniker', company: firm } }]))
+    await page.goto(`${at}/customers/${firm}?full=yes`); const row = page.locator('.belongs', { hasText: long }); await row.waitFor()
+    is('every step of it is seen whole', await row.locator('.how-far').evaluate((far) => { const its = far.getBoundingClientRect(), all = [...far.querySelectorAll('*')].map((one) => one.getBoundingClientRect()).filter((one) => one.width > 0); return all.length > 3 && all.every((one) => one.left >= its.left - 1 && one.right <= its.right + 1) && its.width > 25 }))
+    is('and the name is cut at its end', await row.locator('.name-of').evaluate((name) => name.scrollWidth > name.clientWidth))
+    is('what has no room for a few letters is not there', await page.locator('.belongs .named-and').evaluateAll((all) => all.every((one) => { const its = one.getBoundingClientRect(), most = one.querySelector('.says-most')?.getBoundingClientRect(); return !most || most.top >= its.bottom || most.width > 40 })))
+  })
   await tells(page, 'the keyboard goes to what is next', async () => {
     is('a customer to try it on', (await change({ make: true, set: { name: `Steps ${mark}` } })).ok()); await page.goto(`${at}/customers/${id}?full=yes`); await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
     const at_ = () => page.evaluate(() => { const it = document.activeElement!; return `${it.getAttribute('aria-label') ?? (it === document.body ? 'nothing' : it.textContent)}: ${it.closest('.next-step')?.querySelector('a')?.textContent ?? ''}` })
@@ -1627,14 +1635,14 @@ const side = async () => {
     await reads(rail, 'somebody beside the list')
     for (let n = await kept.count(); n; n--) { await asks(kept.nth(0)); await press(rail.getByRole('menuitem', { name: 'Remove from the menu' })); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
     await press(opens_all)
-    await press(all.getByRole('link', { name: 'Something is wrong' }))
+    await press(all.getByRole('link', { name: 'Report a problem' }))
     await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
     is('a problem can be reported with nothing kept', rail.url().endsWith('/settings/wrong'))
     await rail.setViewportSize({ width: 390, height: 844 })
     await rail.goto(`${at}/`)
     await nav.getByRole('link', { name: 'Today', exact: true }).waitFor()
     await press(nav.getByRole('button', { name: 'More', exact: true }))
-    await press(rail.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Something is wrong' }))
+    await press(rail.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Report a problem' }))
     await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
     is('the same report is under More on a phone', rail.url().endsWith('/settings/wrong'))
   })
@@ -1659,6 +1667,7 @@ const firsts = async () => {
     }
     const fits = () => page.evaluate(() => { const list = document.querySelector('[role=grid]')!; return list.scrollWidth <= list.clientWidth })
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); is('the deals fit on an unfolded phone', await fits())
+    is('only the right-aligned figures have digits of equal width', await page.locator('[role=gridcell][data-is~=end]').first().evaluate((cell) => getComputedStyle(cell).fontVariantNumeric === 'tabular-nums' && getComputedStyle(cell.parentElement!).fontVariantNumeric === 'normal'))
     await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); is('and the customers', await fits())
     await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
     is('beside a customer no column is cut', await fits())
@@ -1780,6 +1789,7 @@ const rooms = async () => {
               right = end
             }
             for (const one of head.querySelectorAll<HTMLElement>('nav span')) if (one.scrollWidth > one.clientWidth + 1) out.push(`${one.textContent} is cut`)
+            for (const word of document.querySelectorAll<HTMLElement>('[role=columnheader][aria-sort=none] button span')) if (word.scrollWidth > word.clientWidth + 1) out.push(`${word.textContent} is cut`)
             const field = head.querySelector('input')!; if (!field.closest('[data-is~=alone]') && field.clientWidth < 56) out.push(`the filter has ${field.clientWidth}`)
             return out
           })
@@ -1799,6 +1809,27 @@ const rooms = async () => {
       is('and says that it is on when it has closed', (await page.locator('header .finds').boundingBox())!.width < 40 && (await page.locator('header .finds[data-is~=alone][data-is~=on]').count()) === 1 && (await rows(page)).every((one) => /bygg/i.test(one!)))
     })
     await page.unrouteAll({ behavior: 'wait' })
+    if (sv) await tells(page, 'the columns beside a record', async () => {
+      for (const [view, width, columns] of [
+        ['customers?view=former', 1366, 'name,city,domain,last_said,owner'],
+        ['assignment?view=ended', 1366, 'name,company,role,since,last'],
+        ['application?view=closed', 1440, 'name,opening,why_not,closed_at,kept_until,owner'],
+        ['people?view=all', 1600, 'name,title,company,email,phone,last_said'],
+      ] as const) {
+        await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}/${view}&columns=${columns}`)
+        await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
+        const headings = page.getByRole('grid').first().getByRole('columnheader')
+        const shown = () => headings.evaluateAll(all => all.map(one => one.getAttribute('data-rides')!.split(' ').at(-1)).join(','))
+        is(`${view} keeps all its columns at ${width}`, await shown() === columns)
+        if (view === 'people?view=all') {
+          const last = headings.filter({ hasText: 'Senaste kontakt' })
+          for (const order of ['ascending', 'descending']) {
+            await last.getByRole('button').click()
+            is(`the heading stays in sight when sorted ${order}`, await last.getAttribute('aria-sort') === order && await shown() === columns)
+          }
+        }
+      }
+    })
     await close(mine)
   }))
 }

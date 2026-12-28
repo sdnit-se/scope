@@ -15,9 +15,9 @@ pub struct Settings {
 }
 @derive(std.Json, web.Row)
 pub struct Colleague { pub id: scope.Id, pub name: Option<str> }
-/// Asked for more of what sorting has done.
+/// What somebody asks for on the pages about their mail.
 @derive(std.Json)
-pub enum SettingsSaid { Earlier, Undoes(str), Takes(bool), Keep(KeepSaid) }
+pub enum SettingsSaid { Earlier, Undoes(str), Sorts(scope.sorting.SortMail), Looks, MoreMail, Takes(bool), Keep(KeepSaid) }
 impl web.Page<SettingsAt, SettingsSaid> for Settings {
     fn asks(mut s: Self, at: SettingsAt, mut d: web.Data) {
         if d.flights.any({ f => f.id == s.mine.keeping.month.call && !f.own }) { s.mine.keeping.month = LastMonth {} }
@@ -27,7 +27,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
                 if at.open == "entry" { s.ways.asks(at, mut d) }
                 s.asks_filled(mut d)
             },
-            "mail" | "mail-sorting" | "app-preferences" | "sorted" => s.mine.asks(at, mut d),
+            "mail" | "mail-sorting" | "app-preferences" | "sorted" | "inbox" => s.mine.asks(at, mut d),
             "health" => {
                 d.find(mut s.told, scope.Find { kind: "wrong", order: .Some(["-made_at"]), limit: .Some(50), fits: .Some(empty_field("looked_at", true)) })
                 d.find(mut s.pauses, scope.Find { kind: "pause", order: .Some(["starts_at"]), limit: .Some(1), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: d.moment()[..10].clone() }) }) })
@@ -39,7 +39,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             _ => { if d.member is .Some(me) { d.find(mut s.me, web.only("member", me)) } },
         }
     }
-    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Keep(it) => s.mine.keeping.on(it, mut d), .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d), .Takes(yes) => { let kinds = if yes { all_kinds(d.kinds) } else { [] }; d.takes_all(kinds) } } }
+    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Keep(it) => s.mine.keeping.on(it, mut d), .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d), .Sorts(ask) => s.mine.inbox.sorts(ask, mut d), .Looks => s.mine.inbox.anew(mut d), .MoreMail => s.mine.inbox.shown += MORE_MAIL, .Takes(yes) => { let kinds = if yes { all_kinds(d.kinds) } else { [] }; d.takes_all(kinds) } } }
     fn view(s: Self, at: SettingsAt, mut v: web.View) {
         if v.narrow && at.open.is_empty() { part.settings_places(mut v, "", true); return }
         match at.open {
@@ -53,6 +53,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             // Google brings people back to where the older screens have this.
             "mail" | "mail-sorting" | "app-preferences" => set_mail(mut v, s.mine, at),
             "sorted" => set_sorted(mut v, s.mine),
+            "inbox" => set_inbox(mut v, s.mine),
             "everything" => set_everything(mut v),
             _ => set_you(mut v, s, at),
         }
@@ -141,7 +142,7 @@ struct Filled {
     alone: bool = false,
 }
 fn set_company(mut v: web.View, s: Settings, at: SettingsAt) {
-    part.settings_page(mut v, "/settings/company", t"Company") { v =>
+    part.settings_page(mut v, "/settings/company", t"Company details") { v =>
         v.el("div", part.SET_GROUP, []) { v => filled_rows(mut v, s, at, [
             Filled { name: "logo", words: t"Logo" }, Filled { name: "company", words: t"Name" }, Filled { name: "zone", words: t"Time zone" }, Filled { name: "country", words: t"Country" },
             Filled { name: "privacy", words: t"Privacy policy" },

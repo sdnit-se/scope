@@ -10,11 +10,11 @@ fn company_kind() -> str {
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", choices)]
     "{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]}"
 }
-fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str = "", count: u64 = 3) -> web.Trial {
+fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str = "", count: u64 = 3, company: str = "Stenvik Energi") -> web.Trial {
     let deal: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"), field("amount", "Amount", "money"), field("closes", "Closes", "date"), field("starts", "Starts", "time"), field("others", "Others", "emails")]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[${if more.contains("\"name\":\"view\"") { "" } else { "$A_VIEW," }}${company_kind()},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}$more]"
-    let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
+    let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"$company\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
     let site = a_site([web.page<Customers, ListAt, ListSaid>("customers"), web.page<Import, ImportAt, ImportSaid>("import"), web.page<Any, ListAt, ListSaid>("*")])
     web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":$count}],\"rests\":[]}")])
 }
@@ -63,7 +63,7 @@ test "what somebody has made of a list is kept as a view" {
 
 test "it is not filtered by what leads to records whose names are kept from whoever asks" {
     let fields: Vec<str> = [field("name", "Name", "text"), field("mail", "What the address has said", "link", ",\"links\":\"address\""), field("firm", "Company", "link", ",\"links\":\"company\"")]
-    let p = a_list("/consent?view=all", "[]", "2026-12-25", ",{\"name\":\"address\",\"words\":\"Addresses\",\"single\":\"Address\",\"label\":\"key\",\"may\":[\"see\"],\"fields\":[${field("blocked", "Blocked", "flag")}]},{\"name\":\"consent\",\"words\":\"Consents\",\"single\":\"Consent\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${std.text.join(fields, ",")}]}")
+    let p = a_list("/consent?view=all&words=x", "[]", "2026-12-25", ",{\"name\":\"address\",\"words\":\"Addresses\",\"single\":\"Address\",\"label\":\"key\",\"may\":[\"see\"],\"fields\":[${field("blocked", "Blocked", "flag")}]},{\"name\":\"consent\",\"words\":\"Consents\",\"single\":\"Consent\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${std.text.join(fields, ",")}]}")
     p.press("Filter by")
     // It stands over its column, and not among what the list can be filtered by.
     assert p.reads().contains("Consents 0 Name Company Cancel") && p.reads().contains("What the address has said")
@@ -1110,6 +1110,14 @@ test "one search finds fields across Display and the chosen group stays in sight
     assert p.address().contains("sort=amount")
 }
 
+test "the writer of a note has a face with the name for a reader and for the pointer" {
+    let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
+    let note: Vec<str> = [field("title", "Title", "text"), field("made_by", "Created by", "link", ",\"links\":\"member\"")]
+    let kinds = "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${std.text.join(note, ",")}]}]"
+    let p = web.trial(site, "/note?view=all", [("note", "[{\"id\":\"$A\",\"title\":\"Lunch with Bo\",\"made_by\":{\"id\":\"$B\",\"name\":\"Kim Lind\"}}]")], kinds: kinds)
+    assert p.shows("Lunch with Bo") && !p.shows("Kim Lind") && p.node_of("img", "Kim Lind") != 0 && p.has_attr("title", "Kim Lind")
+}
+
 test "a company beside a name gets some of the room that is left, and a colleague gets none of it" {
     let (company, made_by) = (scope.Field.plain("company", "Company", .Link), scope.Field.plain("made_by", "Created by", .Link))
     company.links = .Some("company")
@@ -1126,4 +1134,61 @@ test "a stage column fits the bars and the longest name in the language of the l
     assert column(f, false).px >= 34 + 6 + part.letters_wide("Qualification").to_u64()
     assert column(f, false, swedish).px >= 34 + 6 + part.letters_wide("Första mötet med kunden").to_u64()
     assert column(f, false, swedish).px > column(f, false).px
+}
+
+fn tracks_of(p: web.Trial) -> str { for i in 0..p.app.drawn.nodes.len() { if (p.app.drawn.attr(i.to_u32(), "class") ?? "") == "body" { return p.app.drawn.attr(i.to_u32(), "style") ?? "" } }; "" }
+
+test "a column is as wide as what stands in it, and a name that would be cut gets what that leaves" {
+    let short = "Stenvik Energi"
+    let long = "Stenvik Energi och Fjärrvärme"
+    for (name, more) in [(short, 0u64), (long.clone(), 60)] {
+        let p = a_list("/deal?view=all", "[]", "2026-12-25", "", 3, name)
+        let px = part.letters_wide(name).to_u64() + 34
+        assert px > 90 + more && tracks_of(p).contains(" ${px}px ") && !tracks_of(p).contains(".8fr")
+    }
+    // A very long one does not take it all, and where there is no room even for that it gets what there is.
+    let longest = "$long i Norrbotten och Västerbotten AB"
+    let p = a_list("/deal/$A?view=all", "[]", "2026-12-25", "", 3, longest)
+    assert tracks_of(p).contains(" 300px ")
+    p.wide(800)
+    assert !tracks_of(p).contains(" 300px ") && !tracks_of(p).contains(" 150px ")
+    // One that somebody has made as wide as they want stays so.
+    let own = a_list("/deal?view=all", "[]", "2026-12-25", "", 3, long)
+    own.widens("Width of Company", 70)
+    assert tracks_of(own).contains(" 70px ")
+}
+
+test "on a phone each row keeps as much room at its end as the widest there needs, so that all of them stand straight" {
+    let p = a_list("/deal?view=all")
+    p.wide(390)
+    let small = end_of(p)
+    assert !tracks_of(p).contains("max-content") && small > 40
+    // A larger sum that is written meanwhile is read whole, and a smaller one moves nothing back.
+    p.becomes("deal", deal_of("12500000"))
+    let large = end_of(p)
+    assert large > small
+    p.becomes("deal", deal_of("1"))
+    assert end_of(p) == large
+    // Larger letters take more room.
+    let (usual, larger) = (a_list_liked("/deal?view=all", "\"size\":\"\""), a_list_liked("/deal?view=all", "\"size\":\"larger\""))
+    usual.wide(390)
+    larger.wide(390)
+    assert end_of(larger) > end_of(usual)
+}
+fn deal_of(amount: str) -> str { "[{\"id\":\"$A\",\"name\":\"Network\",\"stage\":\"meeting\",\"amount\":{\"amount\":$amount,\"currency\":\"SEK\"}}]" }
+fn end_of(p: web.Trial) -> u64 { let found: u64 = 0; for one in tracks_of(p).split(" ") { if !one.contains("(") { found = std.num.parse_u64(one.strip_suffix("px") ?? "") ?? found } }; found }
+
+test "nothing at all has no headings over it, while a search that finds nothing keeps them" {
+    let p = a_list("/note?view=all")
+    p.settles()
+    assert !p.has_attr("role", "columnheader")
+    let found = a_list("/deal?view=all&words=zebra")
+    found.settles()
+    assert found.has_attr("role", "columnheader") && !found.shows("Switches")
+}
+
+test "the field of a new one asks for its name, under the button that says what is made" {
+    let p = a_list("/deal?view=all")
+    p.press("New deal")
+    assert p.has_attr("aria-label", "New deal") && p.has_attr("placeholder", "Name")
 }

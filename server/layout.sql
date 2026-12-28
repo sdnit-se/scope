@@ -1012,6 +1012,7 @@ CREATE TABLE "sorted_all" (
   "subject" TEXT,   -- Subject
   "keys" TEXT CHECK (json_valid("keys")),   -- Labels
   "names" TEXT CHECK (json_valid("names")),   -- Labels as they were called
+  "shown" INTEGER CHECK ("shown" IN (0, 1)),   -- Whoever asked saw where it would go
   "leaves" INTEGER CHECK ("leaves" IN (0, 1)),   -- To leave the inbox
   "pending" TEXT,   -- Change sent to Gmail
   "added" TEXT CHECK (json_valid("added")),   -- Labels that were put on it
@@ -1175,6 +1176,12 @@ CREATE TABLE "deal_books" (
   months_since_won INTEGER,   -- Months since won
   invoiced_since_won INTEGER,   -- Invoiced since won
   invoiced_since_won_in TEXT AS (iif(invoiced_since_won IS NULL, NULL, 'SEK'))
+) STRICT;
+
+-- Recent single-use transfers of this file.
+CREATE TABLE "file_used" (
+  id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+  uses TEXT NOT NULL
 ) STRICT;
 
 -- When somebody last said something about each contact, company and deal, as `latest` but without finished tasks and
