@@ -250,10 +250,10 @@ priv fn task_goes_along(submissions: Vec<scope.Done>) needs { scope.Records } fa
             """)?
         let state = scope.to("state", if done { "done" } else { "todo" })
         let changes = [scope.Change.to("task", task.id, [state.clone()]) for task in tasks]
-        // And with the conversation that it began in the shared inbox, unless they have written again.
+        // And with the conversation that it began in the shared inbox, unless they have written again or somebody else has it.
         let threads: Vec<scope.One> = scope.known(sql"""
             SELECT h.id FROM submission s JOIN thread h ON h.id = s.thread WHERE s.id = ${one.record} AND (h.done_at IS NOT NULL) <> $done
-              AND ${sql.frag(scope.mailbox.is_form_alone("h"))}
+              AND ${sql.frag(scope.mailbox.is_form_alone("h"))} AND h.owner IS coalesce((SELECT k.owner FROM task k WHERE k.id = s.task), h.owner)
             """)?
         for thread in threads { changes.push(scope.Change.to("thread", thread.id, [scope.to("done_at", if done { scope.moment() } else { "" })])) }
         let _ = scope.Records.put(changes)?

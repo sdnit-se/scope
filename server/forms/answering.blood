@@ -151,10 +151,13 @@ priv fn sent_at_once(one: Sorting, form: Answer, email: str, letter: scope.Id) n
     let goes = letter_to(first_name(one.fields), form.answer_from, form.subject, form.text)?
     let set: Vec<(str, std.json.Value)> = [scope.to("answer", letter), scope.to("unanswered", std.json.Value.Null)]
     if one.came.sort == "application" {
-        // Few may know that somebody has applied, and the shared inbox is open to all who sell. So it stands on the application alone.
+        // Few may know that somebody has applied, and the shared inbox is open to all who sell. So it stands on the application alone, and what the applicant writes to
+        // it, such as a CV, comes to whoever answers for the form.
+        if one.came.address.is_empty() { fail scope.Refusal.on("owner", "Nobody answers for the form, so an applicant would have nobody to write to.") }
         scope.letters.write([scope.letters.Letter {
             id: letter, goes_by: "form.answer", to: email.clone(), subject: goes.subject.clone(), text: goes.text.clone(), html: goes.html.clone(),
-            from: goes.from.address.clone(), from_name: goes.from.name.clone(), headers: scope.mailbox.by_itself(),
+            from: goes.from.address.clone(), from_name: goes.from.name.clone(), reply_to: scope.letters.own_sender(one.came.address)? ?? one.came.address,
+            headers: scope.mailbox.by_itself(),
         }])?
     } else {
         let mailbox = form.answer_from ?? return

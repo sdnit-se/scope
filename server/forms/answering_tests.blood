@@ -151,6 +151,9 @@ test "an applicant is answered when the form says so, and nobody who sells hears
             let (sven, _, _) = answering_website("application")?
             form_sent("visit-0001", "site:contact", r#"{"email":"asa@fjall.test","name":"Åsa Fjäll","message":"I want to work with you."}"#)?
             std.test.assert_msg(gone_to("asa@fjall.test").len() == 1, "${Db.ask(sql"SELECT group_concat(concat_ws(' ', does, due, tries, trouble), ';') FROM job")?} ${Db.ask(sql"SELECT group_concat(concat_ws(' ', state, unanswered), ';') FROM submission")?}")
+            // What they write back, such as a CV, comes to Sven and not to all who sell.
+            let raw = gone_to("asa@fjall.test")[0]
+            std.test.assert_msg(raw.contains("Reply-To: ") && raw.split("Reply-To: ")[1].split("\n")[0].contains("sven@") && !raw.split(":")[0].contains("info@"), raw[..500])
             assert count(sql"SELECT 1 FROM application")? == "1" && count(sql"SELECT 1 FROM thread")? == "0"
                 && !std.json.encode(tried(sven, "find", asking("submission", "{}"))?).contains("I want to work")
             assert finds(hired("Rut", ["recruiter"])?, "submission", r#"{"fields":["answer_state"]}"#, "rows.0.answer_state")? == "sent"
@@ -247,6 +250,11 @@ test "whoever is erased takes the answer along, and so does a case whose time is
             let _ = answering_website()?
             form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test","firstname":"Kim","message":"One"}"#)?
             let kim = the_only("person")?
+            // The copy that the shared address got goes too.
+            let id = "${Db.ask(sql"SELECT l.known_as FROM letter l JOIN reply r ON r.letter = l.id")?}@eu.example.test"
+            let heads = "X-Scope-Reply: ${Db.ask(sql"SELECT uid FROM record WHERE kind = 'reply'")?}\r\nAuto-Submitted: auto-replied\r\n"
+            let _ = arrives(plain_mail("Boats <info@boats.test>", id, heads, "Hi Kim").replace("To: info@boats.test", "To: kim@kund.test"))?
+            assert count(sql"SELECT 1 FROM message")? == "2"
             let _ = as_scope([binned("person", kim)])?
             let _ = tried(olga()?, "erase", Erase { id: kim })?
             assert count(sql"SELECT 1 FROM submission_all UNION ALL SELECT 1 FROM thread_all UNION ALL SELECT 1 FROM message_all UNION ALL SELECT 1 FROM reply_all")? == "0"
@@ -271,6 +279,27 @@ test "a task that the company does not take undoes nothing of what came in" {
             let _ = as_scope([binned("mailbox", mailbox), Change.to("field", id_of("field:task.due"), [to("needed", true)])])?
             form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test","message":"One"}"#)?
             assert of_submission(sven, "visit-0001", "state")? == "open" && of_submission(sven, "visit-0001", "unanswered")? == "The shared address that it goes from is gone."
+        }
+    }
+}
+
+test "a conversation that somebody gives to another is theirs, and is not done when the form is" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, _, _) = answering_website()?
+            let eva = hired("Eva", ["seller"])?
+            form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test","message":"One"}"#)?
+            let thread = uuid(of_submission(sven, "visit-0001", "thread.id")?)?
+            wrote(sven, [Change.to("thread", thread, [to("owner", eva.member)])])?
+            assert at(tried(eva, "inbox", Nothing {})?, "items.*.kind") == "thread"
+            wrote(sven, [Change.to("submission", form_id("visit-0001")?, [to("state", "done")])])?
+            assert thread_state(thread)? == "needs_reply"
+            // Given as a form, both go.
+            form_sent("visit-0002", "site:contact", r#"{"email":"bo@kund.test","message":"Two"}"#)?
+            let other = uuid(of_submission(sven, "visit-0002", "thread.id")?)?
+            let _ = tried(sven, "form.assign", scope.forms.AssignForm { submission: form_id("visit-0002")?, to: eva.member ?? new_id() })?
+            wrote(eva, [Change.to("submission", form_id("visit-0002")?, [to("state", "done")])])?
+            assert thread_state(other)? == "done"
         }
     }
 }

@@ -375,7 +375,10 @@ priv fn made_of(submission: scope.Id) -> Vec<scope.Id> needs { scope.Records } f
         SELECT id FROM record WHERE id IN ${scope.these(made)}
           UNION SELECT task FROM submission_all WHERE id = $submission AND task IS NOT NULL
           UNION SELECT s.thread FROM submission_all s WHERE s.id = $submission AND s.thread IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM message_all m WHERE m.thread = s.thread AND NOT ${sql.frag(scope.mailbox.by_form("m"))})
+            AND NOT EXISTS (SELECT 1 FROM message_all m WHERE m.thread = s.thread AND NOT ${sql.frag(scope.mailbox.by_form("m"))}
+                AND ${sql.frag(scope.mailbox.copy_of("m"))} IS NULL)
+          UNION SELECT m.id FROM submission_all s JOIN message_all m ON m.thread = s.thread JOIN reply_all r ON r.id = ${sql.frag(scope.mailbox.copy_of("m"))}
+            WHERE s.id = $submission AND r.automatic
         """)?
     [one.id for one in all]
 }

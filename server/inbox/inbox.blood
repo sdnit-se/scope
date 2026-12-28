@@ -445,7 +445,7 @@ priv struct WaitingMail {
     id: str, subject: Option<str>, who: Option<str>, state: str, latest: str, until: Option<str>,
 }
 
-/// One that began with a form waits as that form, until they write again.
+/// One that began with a form waits as that form for whoever has both, until they write again.
 /// An unassigned conversation waits in the shared mailbox. When its owner
 /// has left, bring it to everyone who can give it to somebody else.
 priv fn conversations(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
@@ -459,7 +459,7 @@ priv fn conversations(mut a: Asked) -> Vec<Item> needs { scope.Records } fails {
         FROM ${kind.rows()}
         WHERE t.owner IS NOT NULL AND (t.owner = $mine OR $orphan) AND NOT t.trashed AND ${kind.guard()}
           AND state IN ('needs_reply', 'unsure')
-          AND NOT (EXISTS (SELECT 1 FROM submission s WHERE s.thread = t.id AND s.state = 'open') AND ${sql.frag(scope.mailbox.is_form_alone("t"))})
+          AND NOT (EXISTS (SELECT 1 FROM submission s JOIN task k ON k.id = s.task WHERE s.thread = t.id AND s.state = 'open' AND k.owner = t.owner) AND ${sql.frag(scope.mailbox.is_form_alone("t"))})
         ORDER BY coalesce(t.until > :now, 0), latest DESC LIMIT 500
         """)?
     let out: Vec<Item> = []
