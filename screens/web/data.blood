@@ -145,6 +145,8 @@ impl std.Json for Exchange {
 @derive(std.Json)
 pub struct Data {
     asks_to_stay: bool = false,
+    /// How far Scope's clock is ahead of this browser's, in milliseconds, once an answer has said it.
+    pub scope_ahead: Option<i64> = .None,
     /// Where this program stands on the company’s site, for links that leave and come back.
     @std.Json(omit_empty) pub mount: str = "",
     pub now_here: Exchange = Exchange {},
@@ -519,8 +521,16 @@ const COUNTS: i64 = 60_000
 pub fn Data.sends_here(mut d: Data, steps: Vec<scope.Step>, says: Words, own: bool = false) -> str {
     let id = d.fresh()
     d.past.push("")
-    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone() }, "$id", d.turn, "") })
+    // The call says so itself from the beginning: one that is held up on its way may come after the one that takes it back. By Scope's clock, since a browser's may be wrong by anything.
+    let until: Option<str> = if d.scope_ahead is .Some(ahead) { .Some(std.time.format_rfc3339(std.time.Timestamp { ns: (d.now + ahead + COUNTS) * 1_000_000 })) } else { .None }
+    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until }, "$id", d.turn, "") })
     "$id"
+}
+/// Each answer says how far Scope's clock was from this one when it was given. That is too little by at most what the answer took and the part of a second that nobody says, so what is known already
+/// stands while it lies within that, and a slow answer does not move it.
+pub fn Data.hears_clock(mut d: Data, least: i64, took: i64) {
+    if d.scope_ahead is .Some(known) && known >= least && known <= least + took + 1_000 { return }
+    d.scope_ahead = .Some(least)
 }
 /// Where it was pressed is known when that page is drawn next.
 const HERE: str = "?"

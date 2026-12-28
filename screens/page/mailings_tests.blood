@@ -422,7 +422,7 @@ test "another time and the switch upwards wait until sending is open, and what a
 test "it is never ready beside a refusal, and only tests are counted by who they are for either kind" {
     let no = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look("\"stops\":[],\"refused\":{\"code\":\"invalid\",\"sentence\":\"There are 2,001 people on it.\"},"))
     assert no.shows("There are 2,001 people on it.") && no.shows("Before it can go") && !no.shows("Ready to go")
-    let tests = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look("\"stops\":[],\"only_tests\":1,").replace("\"tests\":[\"sara@aspvik.example\"", "\"tests\":[\"nora@stenvik.example\"").replace("\"gets\":2", "\"gets\":1"))
+    let tests = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look("\"stops\":[],\"only_tests\":1,").replace("\"email\":\"nora@stenvik.example\"}", "\"email\":\"nora@stenvik.example\",\"test\":true}").replace("\"gets\":2", "\"gets\":1"))
     assert in_order(tests, ["1 Newsletter", "1 To business contacts", "3 do not get it", "1 No address for tests"])
 }
 
@@ -638,4 +638,36 @@ test "a time that has passed hides nothing of the mail, and is said until anothe
     p.press("When: Today 13:05")
     p.press("Now")
     assert p.shows("Send to 2") && !p.shows("The time that was chosen has passed.")
+}
+
+test "a press says itself until when it counts, by Scope's clock, however wrong the browser's is" {
+    for ahead in [600_000i64, -600_000, 0] {
+        let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look())
+        p.scope_ahead = .Some(ahead)
+        p.becomes("draft", "[${a_draft()}]")
+        // A slow answer says less than is so, and moves nothing.
+        p.happens(web.Happened { what: "came", text: "nobody", status: 200, clock: ahead - 20_000, took: 21_000 }, "{}")
+        p.press("When: now")
+        p.press("Use this time")
+        p.settles()
+        p.press("Plan for 2")
+        let sent = sent_with(p, "mailing.write")
+        let at = web.moment(web.Record { id: "", raw: sent[0].clone() }.field("until").replace("\"", ""))
+        let .Some(until) = at else { assert false; return }
+        // A minute from the press as Scope sees it, and never more.
+        let left = until.ms - (p.app.d.now + ahead)
+        assert left <= 60_000 && left > 58_000
+        // Sent once more it is the same call, so it cannot come later than that either, and a minute later the page lets go of it.
+        p.loses()
+        p.waits(400)
+        assert sent_with(p, "mailing.write")[1] == sent[0]
+    }
+}
+
+test "the latest test is told as it is: on its way, gone, or not gone" {
+    for (state, gone, said) in [("scheduled", 0u64, "The latest test is on its way"), ("going", 0, "The latest test is on its way"), ("sent", 1, "The latest test went"), ("sent", 0, "The latest test did not go"), ("stopped", 0, "The latest test did not go"), ("unsure", 0, "Nobody knows whether the latest test went")] {
+        let one = "[{\"id\":\"$C\",\"state\":\"$state\",\"gone\":$gone,\"goes_at\":\"2026-12-27T11:00:00Z\",\"test\":true}]"
+        let p = mail_trial("/mailings/$A", "[${a_draft()}]", one, a_look())
+        assert p.shows(said)
+    }
 }

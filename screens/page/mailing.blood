@@ -38,7 +38,7 @@ fn mail_split(look: scope.mailings.Look, ground: str) -> (u64, Vec<(str, Vec<u64
     for i in 0..look.people.len() {
         let why = if ground == "business" { look.people[i].business.clone() } else { look.people[i].newsletter.clone() }
         // While only addresses for tests get it, that holds for whichever kind one chooses.
-        if why.is_none() && look.only_tests.is_some() && !(look.people[i].email is .Some(email) && look.tests.contains(email.lower())) { why = .Some("only_tests") }
+        if why.is_none() && look.only_tests.is_some() && look.people[i].test != .Some(true) { why = .Some("only_tests") }
         if why is .Some(reason) { if out.find_index({ one => one.0 == reason }) is .Some(at) { out[at].1.push(i) } else { out.push((reason.clone(), [i])) } } else { gets += 1 }
     }
     out.sort_by { a, b => b.1.len().cmp(a.1.len()) }
@@ -319,7 +319,16 @@ fn mail_lacks(mut v: web.View, s: Mailings, all: Vec<web.Words>) {
         v.el("h2", web.PLAIN, []) { v => v.say(if all.is_empty() { t"Ready to go" } else { t"Before it can go" }) }
         for one in all { v.el("div", LACKS, [.Key(one.key.clone())]) { v => part.sign(mut v, .Warning); v.el("span", part.PROSE, []) { v => v.say(one) } } }
         v.el("div", LACKS, [.Key("test"), .Is("soft")]) { v =>
-            if s.tried.len() > 0 && web.moment(read_in(s.tried.row(0), "goes_at")) is .Some(when) { part.sign(mut v, .Done); v.say(t"The latest test went $when") } else { part.sign(mut v, .Mail); v.say(t"Nobody has seen a test yet") }
+            if s.tried.len() > 0 && web.moment(read_in(s.tried.row(0), "goes_at")) is .Some(when) {
+                // That one was asked for is not that it went.
+                let one = s.tried.row(0)
+                match read_in(one, "state") {
+                    "scheduled" | "going" => { part.sign(mut v, .Time); v.say(t"The latest test is on its way") },
+                    "sent" if number_in(one, "gone") > 0 => { part.sign(mut v, .Done); v.say(t"The latest test went $when") },
+                    "unsure" => { part.sign(mut v, .Warning); v.say(t"Nobody knows whether the latest test went, $when") },
+                    _ => { part.sign(mut v, .Warning); v.say(t"The latest test did not go, $when") },
+                }
+            } else { part.sign(mut v, .Mail); v.say(t"Nobody has seen a test yet") }
         }
     }
 }
