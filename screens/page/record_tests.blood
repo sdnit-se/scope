@@ -599,6 +599,21 @@ test "every field that the company has laid out is there, however many they are"
     assert p.shows("Field 0") && p.shows("Field 8")
 }
 
+fn with_top(top: str) -> str { "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"top\":$top,\"old\":\"Kim Lind <kim.lind@example.test>\",\"long\":12}]" }
+fn laid_in(rest: str) -> str { "[{\"id\":\"$C\",\"layout\":{\"tabs\":[{\"blocks\":[{\"type\":\"fields\",\"groups\":[{\"title\":\"Relations\",\"fields\":[\"firm\",\"top\"]},{\"title\":\"The rest\",\"fields\":$rest}]}]}]}}]" }
+test "a field stands once, at its first place, and nothing says again who the customer is" {
+    let more: Vec<str> = [field("top", "Account", "link", ",\"links\":\"company\",\"sets\":false"), field("old", "HubSpot owner", "text", ",\"sets\":false")]
+    let laid = laid_in("[\"long\",\"firm\",\"old\",\"long\"]")
+    let p = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(more, ",")), ("page", laid), ("boat", with_top("{\"id\":\"$B\",\"name\":\"Stenvik Energi\"}"))])
+    assert in_order(p, ["Relations", "Company", "The rest", "Length", "12", "HubSpot owner", "Kim Lind"])
+    let once = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(more, ",")), ("page", laid_in("[\"long\",\"old\"]")), ("boat", with_top("null"))])
+    assert p.reads() == once.reads()
+    assert !p.shows("Account") && !p.shows("kim.lind@example.test") && p.has_attr("title", "kim.lind@example.test")
+    // Of a company in a group the one at its top is somebody else.
+    p.becomes("boat", with_top("{\"id\":\"$C\",\"name\":\"Stenvik Group\"}"))
+    assert in_order(p, ["Relations", "Company", "Account", "Stenvik Group", "The rest"])
+}
+
 fn assigned(name: str, state: str, id: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"role\":null,\"since\":\"2026-03-02\",\"last\":null,\"state\":\"$state\"}" }
 test "of a quiet customer the consultants and the invoices tell the history, and who is there can be asked" {
     let months = "[{\"id\":\"$A\",\"name\":\"2026-12\",\"month\":\"2026-12-01\",\"amount\":{\"amount\":100000,\"currency\":\"SEK\"}},{\"id\":\"$B\",\"name\":\"2026-12\",\"month\":\"2026-12-01\",\"amount\":{\"amount\":38400,\"currency\":\"SEK\"}},{\"id\":\"$C\",\"name\":\"2026-11\",\"month\":\"2026-11-01\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"}},{\"id\":\"$P1\",\"name\":\"2026-10\",\"month\":\"2026-10-01\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"}}]"
