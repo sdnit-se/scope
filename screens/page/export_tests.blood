@@ -75,6 +75,36 @@ test "customer columns use the latest note and its day, all the consultants and 
     assert q.downloaded.split("\r\n")[1].contains(";57,00;")
 }
 
+test "a change overtakes a page on its way to a hidden export" {
+    let d = web.Data { turn: 1 }
+    let ask = scope.Find { kind: "deal" }
+    let out: Vec<web.Errand> = []
+    let _ = d.fresh_page(ask, true)
+    d.sends(mut out)
+    assert d.flights.len() == 1
+    let id = d.flights[0].id.clone()
+    d.hidden = true
+    d.touched(["*"])
+    let reply = std.bytes.of_str(r#"{"answers":[{"rows":[],"rests":["deal"]}]}"#)
+    d.turn += 1
+    d.came(id, 200, reply.view_of())
+    assert d.fresh_page(ask, false) is .Waits
+    // The list and the export can be asking the same question.
+    let _ = d.look<scope.Find, part.Rows_>("find", ask)
+    d.sends(mut out)
+    assert d.flights.len() == 1
+    let next = d.flights[0].id.clone()
+    d.turn += 1
+    d.came(next, 200, reply.view_of())
+    assert d.fresh_page(ask, false) is .Here(rows) && rows.is_empty()
+    // Once the export is over the hidden list can wait again.
+    d.turn += 1
+    d.touched(["deal"])
+    let _ = d.look<scope.Find, part.Rows_>("find", ask)
+    d.sends(mut out)
+    assert d.flights.is_empty()
+}
+
 test "two paged exports ask anew for every page and stop at an empty answer even after a short one" {
     let d = web.Data { turn: 1, kinds: [scope.Kind { name: "deal", label: "name", words: "Deals", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text)] }] }
     for name in ["First", "Revised"] {
