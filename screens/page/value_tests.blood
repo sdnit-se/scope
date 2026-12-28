@@ -238,6 +238,71 @@ test "a link is found by its name, and colleagues are all there with oneself fir
     assert said.contains("\"set\":{\"firm\":\"$C\"},\"from\":{\"firm\":null}")
 }
 
+test "a block on mailings is lifted only with a fresh reason, by the calendar or the keyboard" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Thing, ThingAt, str>("*")] }
+    let fields: Vec<str> = [field("blocked_at", "Mailings blocked", "time"), field("blocked_why", "Reason", "text")]
+    let given = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let before = "2027-01-08T13:30:00.000000Z"
+    let row = "[{\"id\":\"$K\",\"blocked_at\":\"$before\",\"blocked_why\":\"Away\"}]"
+    let name = "Mailings blocked: Fri 8 Jan"
+    let why = "Why they get mailings again"
+    for key in ["No date", "Delete", "Backspace"] {
+        let p = web.trial(site.clone(), "/person", [("person", row.clone())], kinds: given.clone())
+        if key == "No date" {
+            p.press(name)
+            assert p.shows("No date") && p.has_attr("aria-disabled", "true") && wrote(mut p).is_empty()
+            p.press("No date")
+        } else { p.keys(name, key) }
+        assert p.holds(why) == ""
+        p.types(why, "   ")
+        p.hits_in(why, "Enter")
+        assert wrote(mut p).is_empty()
+        p.types(why, "She asked today")
+        p.press("Save")
+        let sent = wrote(mut p)
+        assert sent.contains("\"kind\":\"person\",\"id\":\"$K\"")
+        assert sent.contains("\"set\":{\"blocked_at\":null,\"blocked_why\":\"She asked today\"}")
+        assert sent.contains("\"from\":{\"blocked_at\":\"$before\"}")
+    }
+    let leave = web.trial(site, "/person", [("person", row)], kinds: given)
+    leave.keys(name, "Delete")
+    shuts(mut leave)
+    assert wrote(mut leave).is_empty() && leave.shows("Fri 8 Jan") && leave.shows("Away")
+}
+
+test "when clearing a day is refused the saved day stays in sight" {
+    let p = things()
+    p.press("Starts: Fri 8 Jan")
+    p.refuses("The day has to stay.")
+    p.press("No date")
+    p.settles()
+    assert p.shows("The day has to stay.") && p.shows("Fri 8 Jan")
+    p.press("Starts: Fri 8 Jan")
+    assert p.shows("Take it away") && p.shows("Let it be")
+    p.press("Let it be")
+    assert p.shows("Fri 8 Jan")
+}
+
+test "only a local activity can have its type cleared" {
+    let sort = field("sort", "Activity type", "choice", ",\"choices\":[{\"is\":\"call\",\"words\":\"Call\"},{\"is\":\"note\",\"words\":\"Note\"}]")
+    let given = "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[${field("title", "Title", "text")},$sort,${field("origin", "HubSpot ID", "text")}]}]"
+    let row = "[{\"id\":\"$K\",\"title\":\"Our plans\",\"sort\":\"call\",\"origin\":\"123\"}]"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Thing, ThingAt, str>("*")] }
+    let imported = web.trial(site.clone(), "/note", [("note", row.clone())], kinds: given.clone())
+    imported.keys("Activity type: Call", "Delete")
+    assert imported.shows("An imported activity needs a type.") && wrote(mut imported).is_empty()
+    imported.press("Activity type: Call")
+    assert !imported.shows("None")
+    imported.press("Note")
+    assert wrote(mut imported).contains("\"set\":{\"sort\":\"note\"}")
+    let local = web.trial(site, "/note", [("note", row.replace("\"123\"", "null"))], kinds: given.clone())
+    local.press("Activity type: Call")
+    local.press("None")
+    assert wrote(mut local).contains("\"set\":{\"sort\":null}")
+    let list = opens_for(given, "note?view=all&columns=sort")
+    assert list.sent.any({ one => one.contains("\"kind\":\"note\"") && one.contains("\"sort\"") && one.contains("\"origin\"") })
+}
+
 test "a day is typed or pressed, and a time goes with its day" {
     let (p, said) = (things(), "")
     p.press("Closes: Fri 8 Jan")
