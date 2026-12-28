@@ -77,25 +77,47 @@ fn writes_there(mut v: web.View, w: Way) -> bool {
 }
 
 const SAID_THERE: web.Look = web.look("said-there", [.Stack(.S1), .Keep])
-/// What somebody filled in on the website. Only those who may read confidential notes are told.
-fn written_there(mut v: web.View, s: Open) {
+/// What somebody filled in on the website, the letter first, since that is what is read. What the page says already is not said again, and the rest is a line each. Only
+/// those who may read confidential notes are told.
+fn written_there(mut v: web.View, s: Open, r: web.Record) {
     let .Some(all) = s.answers.now else { return }
     let .Some(it) = all.answers else { return }
+    let form = web.or_empty(it.form)
+    let (letters, lines): (Vec<(str, str)>, Vec<(str, str)>) = ([], [])
+    let known = [part.applicant_name(r), form.clone(), if r.field("person") == "null" && part.unknown(text_in(r, "name")) is .Some(one) { one.email.clone() } else { "" }]
+    if it.said is .Object { keys, values } { for i in 0..keys.len() {
+        let (key, text) = (keys.get(i).clone(), (if values.get(i) is .Str { value } { value.clone() } else { std.json.encode(values.get(i)) }).trim().clone())
+        if text.is_empty() || text == "null" || known.any({ one => one.lower() == text.lower() }) || part_of_name(key, text, known[0]) { continue }
+        if key.lower() is "message" | "motivation" | "letter" || text.contains("\n") || text.char_count() > 80 { letters.push((key, text)) } else { lines.push((key, text)) }
+    } }
+    // The longest is the letter, whatever the website calls it.
+    letters.sort_by { a, b => b.1.len().cmp(a.1.len()) }
     v.el("section", SECTION, [.Key("answers"), .Is("over"), .Label(t"What they wrote")]) { v =>
         v.el("div", SECTION_TOP, []) { v =>
             part.sign(mut v, .Lock)
             v.el("h2", web.PLAIN, []) { v => v.say(t"What they wrote") }
-            let form = web.or_empty(it.form)
             if web.moment(it.received) is .Some(when) { v.el("span", part.QUIET_LINES, []) { v => if form.is_empty() { v.say(t"$when") } else { v.say(t"$form, $when") } } }
         }
-        if it.said is .Object { keys, values } { for i in 0..keys.len() {
-            let text = if values.get(i) is .Str { value } { value.clone() } else { std.json.encode(values.get(i)) }
-            if !text.is_empty() && text != "null" { v.el("div", SAID_THERE, [.Key(keys.get(i).clone())]) { v =>
-                v.el("span", part.QUIET_LINES, []) { v => v.text(keys.get(i)) }
-                v.el("p", part.PROSE, []) { v => v.text(text) }
-            } }
+        for i in 0..letters.len() { v.el("div", SAID_THERE, [.Key(letters[i].0.clone())]) { v =>
+            if i > 0 { v.el("span", part.QUIET_LINES, []) { v => v.text(as_label(letters[i].0)) } }
+            v.el("p", part.PROSE, []) { v => v.text(letters[i].1) }
+        } }
+        for (key, text) in lines { v.el("div", part.FACT, [.Key(key.clone())]) { v =>
+            v.el("span", REACHES_KEY, []) { v => v.text(as_label(key)) }
+            let to = leads_out(key, text)
+            if to.is_empty() { v.el("span", part.PROSE, []) { v => v.text(text) } } else { v.el("a", part.PROSE, [.To(to)]) { v => v.text(text) } }
         } }
     }
+}
+/// The first or the last name, of somebody whose whole name stands over the page.
+fn part_of_name(key: str, text: str, name: str) -> bool { key.lower() is "firstname" | "lastname" | "name" && " ${name.lower()} ".contains(" ${text.lower()} ") }
+/// The website names its fields in small letters.
+fn as_label(key: str) -> str { if key.is_empty() { return "" }; let one = std.text.decode_char(key, 0).len; "${key[..one].upper()}${key[one..]}" }
+fn leads_out(key: str, text: str) -> str {
+    let low = text.lower()
+    if low.starts_with("https://") { return text.clone() }
+    if key.lower() == "email" && text.contains("@") && !text.contains(" ") { return "mailto:$text" }
+    if key.lower() == "phone" && std.bytes.of_str(text).all({ c => std.text.is_ascii_digit(c) || c is '+' | ' ' | '-' | '(' | ')' }) { "tel:${text.replace(" ", "").replace("-", "").replace("(", "").replace(")", "")}" } else { "" }
 }
 
 /// A confidential note is written where the others stand. It lies in no browser while it is written, since whoever sits there next may not read it: it goes from the field once it is saved, and not before.

@@ -115,7 +115,9 @@ test "whoever may set tasks and write no notes has a new task there, and the wor
     // It is within reach also while somebody writes.
     let q = much()
     q.comes_to("Write a note")
-    assert q.shows("Save") && q.has_attr("aria-label", "New task")
+    q.press("Activity type")
+    assert q.shows("Save") && q.shows("New task") && q.app.drawn.nodes.any({ one => one.name == "next does New task" })
+    q.press("Activity type")
     q.unfolds("Went through the ring")
     assert q.app.drawn.nodes.any({ one => one.tag == "p" && one.text.contains("Went through the ring") })
     q.press("Show less")
@@ -401,6 +403,29 @@ test "a picture that has come just before its note was there is put on it at onc
     p.poured()
     let note = saves_what_is_there(mut p)
     assert p.app.d.files.is_empty() && saves_of(p, note).len() == 1 && saves_of(p, note)[0].contains("![Boat.png](/file/") && keeps_of(p, note) is "" | "\"\""
+}
+
+test "a photo that comes into a note right after it was saved is no news, and what its writer does to its words is" {
+    let photo = "![Boat.png](/file/$A)"
+    for (was, now, minutes, told) in [("Look", "Look\n\n$photo", "10:00:40", false), ("Boat.png", photo.clone(), "10:00:40", false), ("Look", "Look twice\n\n$photo", "10:00:40", true), ("Look", "Lo", "10:00:40", true), ("Look", "Look\n\n$photo", "11:00:00", true)] {
+        let field = "{\"name\":\"body\",\"was\":${std.json.encode(was)},\"now\":${std.json.encode(now)}}"
+        let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[${entry("2026-12-26T${minutes}Z", "changed", "note", N1, "Look", "Kim Lind", "\"$CALL\"", field)},${entry("2026-12-26T10:00:00Z", "linked", "note", N1, "Look", "Kim Lind", "", "", "\"note\"")}],\"more\":null,\"rests\":[\"note\"]}", [
+            ("note", "[{\"id\":\"$N1\",\"title\":\"Look\",\"body\":${std.json.encode(now)},\"at\":\"2026-12-26T10:00:00.000000Z\",\"sort\":\"note\",\"made_by\":{\"id\":\"$A\",\"name\":\"Kim Lind\"}}]"),
+        ])
+        std.test.assert_msg(p.shows("changed") == told, "$was becomes $now at $minutes: ${p.reads()}")
+    }
+}
+
+test "an address that somebody has begun for a link stays when the window becomes wider" {
+    let p = much("")
+    p.happens(web.Happened { what: "wide", text: "390" })
+    p.settles()
+    p.writes("Write a note", "Look")
+    p.press("Link")
+    p.types("Link address", "boats.exa")
+    p.happens(web.Happened { what: "wide", text: "700" })
+    p.settles()
+    assert p.app.drawn.attrs.any({ one => one.value == "boats.exa" })
 }
 
 test "a note that is not taken comes back with its picture, and nothing else is left of it" {
@@ -1166,7 +1191,8 @@ fn to_do(id: str, title: str, due: str, state: str) -> str { "{\"id\":\"$id\",\"
 test "what is late is seen in its row, and counted in the heading that it stands under" {
     let tasks: Vec<str> = [to_do(T1, "Send the price", "\"2026-12-20T10:00:00.000000Z\"", "todo"), to_do(T2, "Some day", "null", "todo"), to_do(A, "Next year", "\"2027-01-20T10:00:00.000000Z\"", "todo"), to_do(B, "Sent", "\"2026-12-19T10:00:00.000000Z\"", "done")]
     let p = a_record("/task?by=state&columns=title,due", nothing_told(), [("task", "[${std.text.join(tasks, ",")}]")])
-    assert in_order(p, ["3 1 late", "Send the price Sun 20 Dec late"]) && p.reads().split("late").len() == 3
+    assert in_order(p, ["3 1 late", "Send the price 20 Dec late"]) && p.reads().split("late").len() == 3
+    assert p.has_attr("title", "20 Dec 2026 11:00")
     // One reads it without that column too, and under the day itself the heading says so already.
     assert a_record("/task?by=state&columns=title", nothing_told(), [("task", "[${tasks[0]}]")]).shows("1 late")
     assert !a_record("/task?by=due&per=month&columns=title", nothing_told(), [("task", "[${tasks[0]}]")]).shows("late")
