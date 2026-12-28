@@ -42,10 +42,7 @@ priv fn allowed(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Re
         if !by.roles.contains("owner") || by.narrow.is_some() {
             fail scope.Refusal.new(.Forbidden, "Only an owner may allow automatic mail.")
         }
-        if !permitted()? {
-            let all: Vec<ReadKey> = scope.known(sql"SELECT id AS nr FROM mail_reading")?
-            for one in all { stop_reading(one.nr)? }
-        }
+        if !permitted()? { stop_all(sql"true")? }
     }
 }
 
@@ -56,16 +53,17 @@ priv fn disconnected(lines: Vec<scope.Done>) needs { scope.Records } fails { sco
     let ended = [line.record for line in lines if !line.value("ended_at").is_empty() || !line.value("over_at").is_empty()
         || !line.is_new() && line.touched("account") && line.before("account") != line.value("account")]
     if ended.is_empty() { return }
-    let all: Vec<ReadKey> = scope.known(sql"SELECT id AS nr FROM mail_reading WHERE id IN ${scope.these(ended)}")?
-    for one in all { stop_reading(one.nr)? }
+    stop_all(sql"id IN ${scope.these(ended)}")?
 }
 
 priv fn address_changed(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     let ids = [line.record for line in lines if !line.is_new() && line.touched("email") && line.before("email") != line.value("email")]
     if ids.is_empty() { return }
-    let all: Vec<ReadKey> = scope.known(sql"""
-        SELECT r.id AS nr FROM mail_reading r JOIN connection c ON c.id = r.id WHERE c.member IN ${scope.these(ids)}
-        """)?
+    stop_all(sql"id IN (SELECT id FROM connection WHERE member IN ${scope.these(ids)})")?
+}
+
+priv fn stop_all(which: sql.Query) needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<ReadKey> = scope.known(sql"SELECT id AS nr FROM mail_reading WHERE $which")?
     for one in all { stop_reading(one.nr)? }
 }
 

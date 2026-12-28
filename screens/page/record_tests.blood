@@ -171,7 +171,9 @@ test "of whom little is known there is no box that is empty" {
 test "what lies in the trash keeps what belongs to it" {
     for lies in [true, false] {
         let p = a_record("/customers/$N1?view=all&side=people&full=yes", nothing_told(), [(if lies { "company trashed" } else { "company" }, "[{\"id\":\"$N1\",\"name\":\"Gamla Bygg\"}]")])
-        assert p.shows("Nora Nykund") && p.has_attr("aria-label", "Add to people") != lies && p.has_attr("aria-label", "More for Nora Nykund") != lies
+        assert p.shows("Nora Nykund")
+        assert p.has_attr("aria-label", "Add to people") != lies
+        assert p.has_attr("aria-label", "More for Nora Nykund") != lies
     }
 }
 
@@ -1209,8 +1211,17 @@ test "after a day alone it is asked what is to be done, and half a day is nothin
         p.types("What is to be done", "Send the price")
         p.press("Mon 28 Dec")
         assert p.holds("What, and when") == "Send the price"
+        p.press("Thu 31 Dec")
+        assert planned_for(p, "Send the price", "2026-12-31")
+    }
+    // Words with a day in them are what they are when only another day is picked.
+    for title in ["Prepare for the meeting on Tuesday", "Send agenda for Monday"] {
+        let p = planning("")
+        p.press("Tomorrow")
+        p.types("What is to be done", title)
+        p.press("Mon 28 Dec")
         p.press("Next Monday")
-        assert planned_for(p, "Send the price", "2026-12-28")
+        assert planned_for(p, title, "2026-12-28")
     }
 }
 
@@ -1231,7 +1242,13 @@ test "a record hears the letters that a row does" {
     // Also where something else of it is open, since there is no place to write there.
     let people = much("?view=all&side=people")
     people.hits("n")
-    assert people.focus == "write" && people.address().contains("write=note")
+    assert people.focus == "write" && !people.address().contains("side=people")
+    // A call that is begun stays one when somebody comes back to it.
+    let call = much("?view=all&write=call")
+    call.writes("Write a note", "Asked for the price")
+    call.hits("n")
+    call.press("Save")
+    assert call.sent.any({ one => one.contains("Asked for the price") && one.contains("\"sort\":\"call\"") })
     // Where something is to be done already W goes to its box, and D still makes another.
     let p = much("?full=yes&view=all")
     p.hits("w")
@@ -1241,7 +1258,7 @@ test "a record hears the letters that a row does" {
 }
 
 test "somebody new comes with their phone number and address in one line" {
-    for (typed, name, phone, email) in [("Ebba Lind", "Ebba Lind", "", ""), ("Ebba Lind, 070-123 45 67, ebba@lind.example", "Ebba Lind", "070-123 45 67", "ebba@lind.example"), ("Ebba Lind <ebba@lind.example>", "Ebba Lind", "", "ebba@lind.example"), ("Ebba Lind 2", "Ebba Lind 2", "", "")] { let it = web.somebody(typed); assert it.0 == name && it.1 == phone && it.2 == email }
+    for (typed, name, phone, email) in [("Ebba Lind", "Ebba Lind", "", ""), ("Ebba Lind, 070-123 45 67, ebba@lind.example", "Ebba Lind", "070-123 45 67", "ebba@lind.example"), ("Ebba Lind <ebba@lind.example>", "Ebba Lind", "", "ebba@lind.example"), ("Ebba Lind 2", "Ebba Lind 2", "", ""), ("Ebba 2 Lind 4521 ebba@lind.example", "Ebba 2 Lind 4521", "", "ebba@lind.example"), ("070-123 45 67 Ebba Lind", "Ebba Lind", "070-123 45 67", "")] { let it = web.somebody(typed); assert it.0 == name && it.1 == phone && it.2 == email }
     let p = much("?full=yes&view=all")
     p.press("Add to people")
     p.types("Add to people", "Ebba Lind 070-123 45 67 ebba@lind.example")

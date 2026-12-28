@@ -76,7 +76,7 @@ fn Way.id_(w: Way) -> Option<scope.Id> { (try scope.Id.parse(w.id)).ok() }
 
 @derive(std.Json)
 pub enum OpenSaid {
-    Mail(MailAction), Log(LogAction), Private(scope.Id),
+    Mail(MailAction), Log(LogAction), Answer(AnswerSaid), Private(scope.Id),
     /// What a model wrote of it is not so.
     IsWrong, Newer,
     /// Leads to a note where it stands in the history, or leaves it.
@@ -166,6 +166,7 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         .InStage { application, was, drop } => s.move_applicant(application, was, drop, mut d),
         .Mail(it) => s.mail.on(id, it, mut d),
         .Log(it) => s.log.on(id, it, mut d),
+        .Answer(it) => s.answers_form(id, it, mut d),
         .Private(note) => take_mail_back(scope.mail.RemoveAuto { note: .Some(note) }, mut d),
         .IsWrong => s.short.is_wrong(kind, id, mut d),
         .LeadsTo(note) => s.led_to = note,
@@ -354,7 +355,7 @@ fn behind(does: Vec<part.Item>) -> Vec<part.Item> { [it.clone() for it in does i
 fn heard_here(v: web.View, s: Open, w: Way, k: scope.Kind, does: Vec<part.Item>) -> Vec<web.Set> {
     let plans = k.name != "application" && does.any({ one => one.key == "D" }) && part.may(v, "task make")
     let new = web.opens(NEW_TASK)
-    let out: Vec<web.Set> = [.Keys("w", if plans && s.steps().is_empty() { new.clone() } else { web.focus(s.next_place()) }), if plans { .Keys("d", new) } else { .None }, if does.any({ one => one.key == "N" }) { .Keys("n", web.go(w.writes.replace(web.encoded(web.TYPED), "note")).and(web.focus("write"))) } else { .None }]
+    let out: Vec<web.Set> = [.Keys("w", if plans && s.steps().is_empty() { new.clone() } else { web.focus(s.next_place()) }), if plans { .Keys("d", new) } else { .None }, if does.any({ one => one.key == "N" }) { .Keys("n", web.go(w.writes.replace(web.encoded(web.TYPED), "")).and(web.focus("write"))) } else { .None }]
     out.append_move(part.keys_of(if has_two(v, w) { "head" } else { "record" }, w.calls))
     out
 }
@@ -506,6 +507,7 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         if k.may.contains("erase") && k.name != "person" { erases(mut v, "erase", t"Erase $name and its history for good?", one(.Erase).and(web.go(w.shuts))) }
     } }
     if k.name == "file" { shown_file(mut v, w.id, r) }
+    if k.name == "form" && !trashed { form_answer(mut v, s, k, r) }
     // A note and a task are texts themselves, and nothing is written about them.
     if k.name == "task" && !trashed && k.may.contains("change") && w.id_() is .Some(id) {
         let done = r.field("state") == "\"done\""
@@ -535,6 +537,7 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
             if !w.has_task { next_step(mut v, s, w, k, r, may) }
             if k.name == "application" { held(mut v, s, r) }
         }
+        if s.short.late { in_short(mut v, s, w) }
     }
     written_there(mut v, s, r)
     confidential(mut v, s, w.id, k, note)

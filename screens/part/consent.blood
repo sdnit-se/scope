@@ -33,10 +33,10 @@ pub fn has_declined(mut v: web.View, person: str) -> bool {
 pub fn consents(mut v: web.View, r: web.Record) {
     if !has_consents(v) { return }
     let person = scope.Id.parse(r.id) catch { std.Malformed { .. } => return }
-    let email = text_in(r, "email")
+    let email = r.text("email")
     v.el("section", CONSENT, [.Key("consent ${r.id}"), .Label(t"Mailings to them")]) { v =>
         v.says("h2", web.PLAIN, t"Mailings to them")
-        let to = (try std.json.decode<web.Link>(r.field("address"))).ok()
+        let to = r.link("address")
         let address: Option<web.Record> = if to is .Some(it) { only_row(mut v, "address", it.id) } else { .None }
         // By the server's own rule for a mailbox, since either of two records can have the last word.
         let (_, holds) = v.looks<scope.audience.AskHolds, scope.audience.Holding>("consent.holds", scope.audience.AskHolds { person })
@@ -45,11 +45,11 @@ pub fn consents(mut v: web.View, r: web.Record) {
         let may = kind is .Some(k) && k.may.contains("change")
         // What nobody lifts by a yes comes first, since then nothing else matters.
         if address is .Some(a) && a.field("stopped_at") != "null" { stands_in_way(mut v, .Warning) { v =>
-            let why = text_in(a, "stopped_why")
+            let why = a.text("stopped_why")
             v.say(match why { "bounced" => t"No mail: bounced", "complained" => t"No mail: reported as spam", "" => t"No mail", _ => t"No mail: $why" })
         } }
-        if web.moment(text_in(r, "blocked_at")) is .Some(when) { stands_in_way(mut v, .Lock) { v =>
-            let why = text_in(r, "blocked_why")
+        if web.moment(r.text("blocked_at")) is .Some(when) { stands_in_way(mut v, .Lock) { v =>
+            let why = r.text("blocked_why")
             v.say(if why.is_empty() { t"Mailings stopped $when" } else { t"Mailings stopped $when: $why" })
         } }
         if email.is_empty() { v.says("p", QUIET, t"No mail address") } else if holds is .None { waits(mut v) } else if !asked.now && is_silent(holds) { v.el("div", CONSENT_LINE, [.Key("nothing")]) { v =>

@@ -828,14 +828,13 @@ pub fn parts_of_name(name: str) -> (str, str) {
 }
 /// `Kim Lind 070-123 45 67 kim@example.test`, as somebody types it or takes it from below a letter: the name, the phone number and the address.
 pub fn somebody(words: str) -> (str, str, str) {
-    let (name, phone, email): (Vec<str>, Vec<str>, str) = ([], [], "")
-    for one in words.replace(",", " ").replace(";", " ").replace("<", " ").replace(">", " ").split_whitespace() {
-        if email.is_empty() && one.contains("@") && one.contains(".") { email = one.replace("mailto:", "") } else if in_number(one) == one.len() { phone.push(one.clone()) } else { name.push(one.clone()) }
-    }
-    let number = std.text.join(phone, " ")
-    // A few numbers are part of what somebody is called.
-    if in_number(number, true) < 6 { return if email.is_empty() { (words.trim().clone(), "", "") } else { (std.text.join(name, " "), "", email) } }
-    (std.text.join(name, " "), number, email)
+    let all = words.replace(",", " ").replace(";", " ").replace("<", " ").replace(">", " ").split_whitespace()
+    let email = all.find({ one => one.contains("@") && one.contains(".") }) ?? ""
+    let number = std.text.join([one.clone() for one in all if in_number(one) == one.len()], " ")
+    // A few numbers are part of what somebody is called, and stay where they were written.
+    let has_phone = in_number(number, true) >= 6
+    if email.is_empty() && !has_phone { return (words.trim().clone(), "", "") }
+    (std.text.join([one.clone() for one in all if one != email && !(has_phone && in_number(one) == one.len())], " "), if has_phone { number } else { "" }, email.replace("mailto:", ""))
 }
 /// How many of its letters can stand in a phone number, or are digits.
 fn in_number(text: str, digits: bool = false) -> u64 {

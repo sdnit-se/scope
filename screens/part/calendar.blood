@@ -22,12 +22,14 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
     let typed = if beside is .Some(it) { it.clone() } else if what is .Some(it) && !it.said.is_empty() { v.own("typed ${it.said}", it.said.clone()) } else { v.own("typed", v.open_text.clone()) }
     // It stays open there: whoever takes a day means that one and not what they typed before, and looks on from it.
     let picks = if beside.is_some() { picks.clone().and(typed.set("")).and(at.set(web.TYPED)) } else { picks.clone() }
-    let said = day_said(typed.now, today, ahead)
+    // Words that stood there already are what they are, also with a day in them: only which day it is for is asked.
+    let as_it_was = what is .Some(it) && !it.said.is_empty() && typed.now == it.said
+    let said: Option<std.time.Date> = if as_it_was { .None } else { day_said(typed.now, today, ahead) }
     // Where it is asked what is to be done as well, both can be said at once: `call Adam on Tuesday`.
-    let (words, both): (str, Option<std.time.Date>) = if said.is_none() && what.is_some() { parted(typed.now, today) } else { ("", .None) }
+    let (words, both): (str, Option<std.time.Date>) = if as_it_was { (typed.now.trim().clone(), .None) } else if said.is_none() && what.is_some() { parted(typed.now, today) } else { ("", .None) }
     if said.is_none() { said = both }
     // `next week` and `8 j` are a day that is not finished or not understood, and nothing to do. Before a day that was found only `next` is none: `1:1` and `Jan` are.
-    let is_none = if both.is_none() { like_a_day(words) } else { words.lower() is "next" | "this" | "nästa" | "denna" }
+    let is_none = if as_it_was { false } else if both.is_none() { like_a_day(words) } else { words.lower() is "next" | "this" | "nästa" | "denna" }
     if is_none { words = "" }
     // Whichever way a day is taken, the words that were typed go along, those that name no day as well.
     // Both are said then, and nothing is left to ask.
