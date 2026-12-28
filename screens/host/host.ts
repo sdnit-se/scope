@@ -457,14 +457,17 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
   return undefined
 }
 // Losing focus when a file or a field changes must not send a key to the page underneath.
-const keyTarget = (event: Event) => event.target !== document.body && !(event.target instanceof HTMLElement && event.target.tagName === 'MAIN') ? event.target :
+const pageTarget = () =>
   [...root.querySelectorAll<HTMLElement>('[role="dialog"]')].reverse().find(el => !el.closest('[inert], [hidden], [popover]:not(:popover-open)') && el.getClientRects().length) ??
   root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild
+const keyTarget = (event: Event) => event.target === document.body || event.target instanceof HTMLElement && event.target.tagName === 'MAIN' ? pageTarget() : event.target
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
   // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
   if (changing) return false
   const from = key ? keyTarget(event) : event.target
-  const node = near(from, what, key)
+  let node = near(from, what, key)
+  // After following a link in the menu the keyboard may still be there. An unclaimed letter belongs to the page.
+  if (!node && what === 'keys' && key?.length === 1 && from instanceof HTMLAnchorElement && from.closest('nav') && !from.closest('main, [role="dialog"], [popover]')) node = near(pageTarget(), what, key)
   if (node && (what === 'enter' || presses.includes(what))) {
     // A list hears it for its rows, and is told which of them it was.
     const row = (event.target as Element).closest<HTMLElement>('[data-key]')
