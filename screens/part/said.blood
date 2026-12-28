@@ -20,7 +20,7 @@ fn one_of<T: std.Copy>(word: str, among: [(str, T)]) -> Option<T> {
 /// `2027-01-08`, `8 jan`, `8 jan 2027`, `8/1`, `fri`, `fri 8`, `8`, `today`, `tomorrow`, `+3`, `+2w` and `+1m`. A weekday and a number alone are the next one there is, and a day without a year is
 /// the one that is nearest, or with `ahead` the next one.
 pub fn day_said(text: str, today: std.time.Date, ahead: bool = false) -> Option<std.time.Date> {
-    let low = text.trim().lower()
+    let low = day_alone(text)
     if (try std.time.parse_date(low)).ok() is .Some(day) { return .Some(day) }
     match low { "today" | "idag" | "i dag" => return .Some(today), "tomorrow" | "imorgon" | "i morgon" => return .Some(after(today, 1)), "yesterday" | "igår" | "i går" => return .Some(after(today, -1)), _ => () }
     if low.starts_with("+") {
@@ -83,7 +83,8 @@ pub fn number_said(text: str) -> Option<str> {
         bare = bare.replace(thousands, "").replace(last, ".")
     } else {
         let parts = bare.replace(",", ".").split(".")
-        if parts.len() == 2 && parts[1].len() == 3 && parts[0].replace("-", "").len() > 0 && parts[0].replace("-", "") != "0" { return .None }
+        let whole = parts[0].replace("-", "")
+        if parts.len() == 2 && parts[1].len() == 3 && whole.len() > 0 && whole.len() <= 3 && whole != "0" { return .None }
         bare = bare.replace(",", ".")
     }
     if bare.is_empty() || bare.ends_with(".") || !(try std.num.parse_f64(bare)).is_ok() || std.bytes.of_str(bare).any({ c => !(std.text.is_ascii_digit(c) || c == '.' || c == '-') }) { .None } else { .Some(bare) }
@@ -95,4 +96,39 @@ pub fn sum_said(text: str, before: str) -> Option<(str, str)> {
     for c in text.trim().chars() { if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == 0x20ac || c == 0xa3 || c == '$' { letters.push(std.text.from_scalar(c)) } else { number.push(std.text.from_scalar(c)) } }
     let currency = match letters.upper() { "" => before.clone(), "KR" | "SEK" => "SEK", "€" => "EUR", "$$" => "USD", "£" => "GBP", other if other.len() == 3 => other.clone(), _ => return .None }
     .Some((number_said(number) ?? return .None, currency))
+}
+
+/// `tuesday` of `on Tuesday`, as somebody answers who is asked for a day.
+fn day_alone(text: str) -> str {
+    let low = text.trim().lower()
+    for one in ["on ", "på ", "den "] { if low.starts_with(one) { return low[one.len()..].trim().clone() } }
+    low
+}
+/// Whether there is nothing in it but what days are said with, also when it is no day yet: `next week`, `30 feb`, `8 j`.
+fn like_a_day(text: str) -> bool {
+    let words = [one.clone() for one in text.lower().replace("/", " ").replace(".", " ").replace(",", " ").split(" ") if !one.is_empty()]
+    !words.is_empty() && words.all({ one =>
+        one.starts_with("+") || std.text.is_ascii_digit(std.bytes.of_str(one)[0]) || " next this in on the day days week weeks month months nästa på om den dag dagar vecka veckan veckor månad månaden månader ".contains(" $one ")
+            || DAYS_SAID.any({ day => day.0.starts_with(one) }) || MONTHS_SAID.any({ month => month.0.starts_with(one) })
+    })
+}
+/// Words that may end with the day that they are for: `ring Adam på tisdag`, `skicka priset imorgon`. A name can be the beginning of a day, as Tor is, so a short one counts only after `on`.
+pub fn parted(text: str, today: std.time.Date) -> (str, Option<std.time.Date>) {
+    let words = [one.clone() for one in text.trim().split(" ") if !one.is_empty()]
+    for many in [4u64, 3, 2, 1] {
+        if words.len() <= many { continue }
+        let (from, tail): (u64, str) = (words.len() - many, std.text.join([words[i].clone() for i in words.len() - many..words.len()], " "))
+        let .Some(day) = day_said(tail, today, true) else { continue }
+        let before = words[from - 1].lower()
+        let led = before is "on" | "på" | "den"
+        // A number alone is a sum or a room as often as a day.
+        if before != "den" && (try std.num.parse_u64(tail)).ok().is_some() { continue }
+        let low = tail.lower()
+        if !led && !(low is "today" | "idag" | "i dag" | "tomorrow" | "imorgon" | "i morgon") && !DAYS_SAID.any({ one => one.0 == low.split(" ")[0] }) && !(many > 1 && MONTHS_SAID.any({ one => low.contains(one.0[..3]) })) && !low.starts_with("+") { continue }
+        let to = if led { from - 1 } else { from }
+        // `on the 8th` alone says no thing to do.
+        if to == 0 { return (text.trim().clone(), .None) }
+        return (std.text.join([words[i].clone() for i in 0..to], " "), .Some(day))
+    }
+    (text.trim().clone(), .None)
 }

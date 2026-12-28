@@ -123,7 +123,7 @@ test "what nobody may set is not dragged, and a board that is saved in another o
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
     let stage = field("state", "State", "choice", ",\"sets\":false,\"choices\":[{\"is\":\"on\",\"words\":\"On\"},{\"is\":\"off\",\"words\":\"Off\"}]")
     let p = web.trial(site, "/work?looks=board", [("work", "[{\"id\":\"$A\",\"name\":\"Kim\",\"state\":\"on\"}]")], kinds: "[{\"name\":\"work\",\"words\":\"Work\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},$stage]}]")
-    assert in_order(p, ["On 1", "Kim", "Off 0"]) && !p.app.drawn.attrs.any({ one => one.name == "data-drag" })
+    assert in_order(p, ["On 1", "Kim", "Off 0"]) && !p.app.drawn.attrs.any({ one => one.name == "data-drag" && !one.value.starts_with("pages ") })
     let by_amount = a_board("/deal?view=$C", "[{\"id\":\"$C\",\"name\":\"Largest\",\"looks\":\"board\",\"ask\":{\"kind\":\"deal\",\"order\":[\"-amount\"]},\"columns\":null,\"groups\":{\"by\":\"stage\"}}]")
     assert in_order(by_amount, ["Meeting 3", "Switches", "Network", "Cameras"])
     let before = by_amount.sent.len()
@@ -139,4 +139,11 @@ test "whoever drags nothing moves a card from its menu" {
     p.press("Qualification")
     // It stands first there, and nothing is open any more.
     assert p.sent[p.sent.len() - 1].contains("\"set\":{\"stage\":\"qualification\"") && in_order(p, ["Qualification 2", "Network", "Phones", "Meeting 2"]) && p.focus == "card $A" && !p.shows("Move to")
+}
+
+test "one's own cards stand in their lane when a board by owner shows only what is mine" {
+    let me = "\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\",\"name\":\"Sven\"}"
+    let p = a_board("/deal?looks=board&by=owner&only=${web.encoded("[{\"field\":\"owner\",\"is\":\"me\"}]")}")
+    p.becomes("deal", "[${deal(A, "Network", "\"meeting\"", "1").replace("\"owner\":null", me)}]")
+    assert in_order(p, ["Sven 1", "Network"])
 }

@@ -1,0 +1,198 @@
+/// A list that somebody has saved: what it keeps, how it is changed where it stands, whose it is, and in which order the lists stand. Today's screens show the same ones, so what they keep in one besides, such as how wide a
+/// column is, stays when it is saved from here.
+namespace page
+
+@derive(std.Json, web.Row)
+pub struct Saved {
+    pub id: scope.Id, pub name: Option<str>, pub looks: Option<str>, pub place: Option<f64>, pub owner: Option<web.Link>, pub changed_at: Option<str>, pub changed_by: Option<web.Link>,
+    /// As the server has them, since it holds what was seen against what stands there.
+    pub ask: Option<std.json.Value>, pub columns: Option<std.json.Value>, pub groups: Option<std.json.Value>,
+}
+@derive(std.Json)
+struct Asks { @std.Json(omit_empty) kind: str = "", @std.Json(rename: "where", omit_empty) fits: Option<scope.Where> = .None, @std.Json(omit_empty) order: Option<Vec<str>> = .None }
+@derive(std.Json)
+struct OneColumn { field: str, @std.Json(omit_empty) width: Option<std.json.Value> = .None, @std.Json(omit_empty) total: Option<std.json.Value> = .None }
+@derive(std.Json)
+struct By { by: str = "" }
+fn kept_in<T: std.Json>(raw: Option<std.json.Value>) -> Option<T> { if raw is .Some(it) { (try std.json.decode<T>(std.json.encode(it))).ok() } else { .None } }
+
+@derive(std.Json)
+pub enum SavedSaid {
+    /// As it stands now, for all who see it, or as another one of their own, with the columns in the order that they have them in.
+    Keep { columns: Vec<str> }, Another { name: str, columns: Vec<str> },
+    /// The columns in this order for all who see it, and nothing else.
+    Order { columns: Vec<str> },
+    Call { name: str }, For { everybody: bool },
+    /// `follows` are the mailing lists that go by it, as they are told of.
+    Trash { follows: str },
+    /// It is let go before another one, or after all that are seen: before `next`, which is the first that is not.
+    Place { id: str, drop: str, next: str },
+}
+fn saved(said: SavedSaid) -> web.Act { web.say(ListSaid.Saved { said: said.clone() }) }
+
+/// One's own first, since these are what one has made for oneself, and each part in the order that it is dragged to.
+fn List.in_order(s: List) -> Vec<u64> {
+    let (out, places): (Vec<u64>, Vec<str>) = ([i for i in 0..s.views.len()], [weighed(std.json.encode(s.views.row(i).place ?? 0.0)) for i in 0..s.views.len()])
+    out.sort_by { a, b =>
+        let (one, two) = (s.views.row(a), s.views.row(b))
+        if one.owner.is_some() != two.owner.is_some() { one.owner.is_none().cmp(two.owner.is_none()) } else if places[a] != places[b] { places[a].cmp(places[b]) } else { web.or_empty(one.name).cmp(web.or_empty(two.name)) }
+    }
+    out
+}
+fn List.saved_one(s: List, key: str) -> Option<view Saved> { s.views.at(key) }
+/// What it asks for, shows and is grouped by, which is read for the one that is open and not for all.
+fn List.filled(s: List, tab: Tab) -> Tab {
+    let .Some(one) = s.saved_one(tab.key) else { return tab.clone() }
+    let (ask, columns, groups) = (kept_in<Asks>(one.ask) ?? Asks {}, kept_in<Vec<OneColumn>>(one.columns) ?? [], kept_in<By>(one.groups) ?? By {})
+    // A calendar of today's screens is a table here, and by the day that it is laid out by there would be a heading for each.
+    Tab { fits: ask.fits.clone(), order: if ask.order is .Some(all) && !all.is_empty() { all[0].clone() } else { "" }, columns: [c.field.clone() for c in columns], by: if one.looks == .Some("calendar") { "" } else { groups.by.clone() }, looks: web.or_empty(one.looks), ..tab.clone() }
+}
+/// What it is filtered by, one by one. Of a list that a page is made with that is what somebody has added to it, and of a saved one all of it, so that each can be changed where it stands.
+fn tests_in(at: ListAt, tab: Tab) -> Vec<scope.Where> { if tab.saved && at.only.is_empty() { if tab.fits is .Some(fits) { part.each_of([fits.clone()]) } else { [] } } else { tests_of(at) } }
+/// All that it asks for, whoever has said it.
+fn all_tests(at: ListAt, tab: Tab) -> Vec<scope.Where> {
+    let out = tests_in(at, tab)
+    if !tab.saved && tab.fits is .Some(fits) { out.push(fits.clone()) }
+    out
+}
+/// From now on it is filtered by these. When they are those that it was saved with, the address says nothing of them.
+fn asks_by(mut at: ListAt, tab: Tab, tests: Vec<scope.Where>) {
+    at.only = ""
+    if tab.saved && std.json.encode(tests_in(at, tab)) == std.json.encode(tests) { return }
+    at.only = if tab.saved && tests.is_empty() { "[]" } else { kept_as(tests) }
+}
+/// Whether somebody has made another list of it than it was. The words that they look for are only theirs for now.
+fn differs(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> bool {
+    if at.only.is_empty() && at.columns.is_empty() && at.by.is_empty() && at.sort.is_empty() && at.looks.is_empty() { return false }
+    let was = ListAt { kind: at.kind.clone(), view: at.view.clone() }
+    let (now, before) = (std.text.join(columns_of(at, tab, lay, .Some(k.clone())), ","), std.text.join(columns_of(was, tab, lay, .Some(k.clone())), ","))
+    !tab.saved || !at.only.is_empty() || now != before || grouped_by(at, tab) != tab.by || !at.sort.is_empty() && at.sort != (if tab.order.is_empty() { k.label } else { tab.order }) || !at.looks.is_empty() && at.looks != (if tab.looks.is_empty() { "table" } else { tab.looks })
+}
+fn may_change(views: Option<view scope.Kind>, one: view Saved) -> bool { views is .Some(k) && k.may.contains("change") && (one.owner.is_some() || k.may.contains("do")) }
+
+fn List.on_saved(mut s: List, mut at: ListAt, lay: Lay, said: SavedSaid, mut d: web.Data) {
+    let k = if d.kind(lay.kind) is .Some(it) { it.to_owned() } else { return }
+    let tab = s.tab(at, lay)
+    if said is .Another { name, columns } {
+        let tests = all_tests(at, tab)
+        if !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
+        let (id, sort) = (d.fresh(), if at.sort.is_empty() { tab.order.clone() } else { at.sort.clone() })
+        let last = [s.views.row(i).place ?? 0.0 for i in 0..s.views.len()].fold(0.0, { most, one => if one > most { one } else { most } })
+        let puts: Vec<web.Put> = [
+            web.put("name", name.trim()), web.put("ask", Asks { kind: lay.kind.clone(), fits: all_of(tests), order: if sort.is_empty() { .None } else { .Some([sort]) } }), web.put("columns", s.its_columns(columns, tab, k)), web.shows_as("kind", lay.kind), web.put("place", last + 1.0),
+        ]
+        let (looks, by) = its_shape(at, tab, k)
+        puts.append_move([web.put("looks", looks), grouped_as(by)])
+        if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
+        d.change([web.make("view", id, puts)], t"The list is saved.")
+        // One of another kind than the page's stands where all of that kind do.
+        if lay.elsewhere is .Some(there) { d.go(web.to(there.0, ListAt { kind: there.1.clone(), view: "$id" })) } else { at = ListAt { kind: at.kind.clone(), view: "$id" } }
+        return
+    }
+    if said is .Place { id, drop, next } { s.goes_before(id, drop, next, mut d); return }
+    let one = if s.saved_one(tab.key) is .Some(it) { it.to_owned() } else { return }
+    match said {
+        .Keep(columns) => {
+            let puts: Vec<web.Put> = []
+            if !at.only.is_empty() || !at.sort.is_empty() {
+                let was = kept_in<Asks>(one.ask) ?? Asks {}
+                puts.push(web.put("ask", Asks { kind: lay.kind.clone(), fits: if at.only.is_empty() { was.fits.clone() } else { all_of(tests_of(at)) }, order: if at.sort.is_empty() { was.order.clone() } else { .Some([at.sort.clone()]) } }).from(one.ask))
+            }
+            if columns != columns_of(ListAt { columns: "", ..at.clone() }, tab, lay, .Some(k.clone())) { puts.push(web.put("columns", s.its_columns(columns, tab, k)).from(one.columns)) }
+            // Only what has become another is written, since a list may have more in it than is seen here.
+            let ((looks, by), before) = (its_shape(at, tab, k), its_shape(ListAt { by: "", looks: "", ..at.clone() }, tab, k))
+            if looks != before.0 || by != before.1 && tab.looks == "calendar" { puts.push(web.put("looks", looks).from(one.looks)) }
+            if by != before.1 { puts.push(grouped_as(by).from(one.groups)) }
+            if puts.is_empty() { return }
+            d.change([web.set("view", one.id, puts)], if one.owner.is_some() { t"The list is saved." } else { t"The list is saved for everybody." })
+            at.only = ""; at.sort = ""; at.columns = ""; at.by = ""; at.looks = ""
+        },
+        .Call(name) => { if !name.trim().is_empty() { d.change([web.set("view", one.id, [web.put("name", name.trim()).from(one.name)])], t"The list is called ${name.trim()} now.") } },
+        .For(everybody) => {
+            let me = d.member ?? return
+            if everybody == one.owner.is_none() { return }
+            d.change([web.set("view", one.id, [if everybody { web.put<Option<scope.Id>>("owner", .None) } else { web.put_link("owner", web.Link { id: me, name: .Some("") }) }])], if everybody { t"Everybody sees the list now." } else { t"Only you see the list now." })
+        },
+        .Trash(follows) => {
+            d.change([web.trash("view", one.id)], if follows.is_empty() { t"Moved to the trash." } else { t"Moved to the trash. These mailing lists go by it: $follows." })
+            at = ListAt { kind: at.kind.clone(), open: at.open.clone() }
+        },
+        .Order(columns) => d.change([web.set("view", one.id, [web.put("columns", s.its_columns(columns, tab, k)).from(one.columns)])], t"The list is saved for everybody."),
+        .Another { .. } | .Place { .. } => (),
+    }
+}
+/// The columns that show and are fields, each as wide as it was and with the same below it.
+fn List.its_columns(s: List, names: Vec<str>, tab: Tab, k: scope.Kind) -> Vec<OneColumn> {
+    let was: Vec<OneColumn> = if s.saved_one(tab.key) is .Some(one) { kept_in<Vec<OneColumn>>(one.columns) ?? [] } else { [] }
+    let out: Vec<OneColumn> = []
+    // Only what is a field can be asked for by whoever opens it elsewhere, such as in a chart.
+    for name in names { if named_in(k.fields, name).is_some() { out.push(if was.find_index({ one => one.field == name }) is .Some(i) { was[i].clone() } else { OneColumn { field: name.clone() } }) } }
+    // One that is closed to whoever saves it is there for others, and stays where it stood.
+    for i in 0..was.len() { if named_in(k.fields, was[i].field).is_none() { out.insert(std.num.min(i, out.len()), was[i].clone()) catch { std.NotFound { .. } => out.push(was[i].clone()) } } }
+    out
+}
+/// Whether it is a table or a board, and by what.
+fn its_shape(at: ListAt, tab: Tab, k: scope.Kind) -> (str, str) {
+    let lanes = as_board(at, tab, .Some(k.clone()))
+    (if lanes.is_some() { "board" } else { "table" }, if lanes is .Some(f) { f.name.clone() } else { grouped_by(at, tab) })
+}
+fn grouped_as(by: str) -> web.Put { if by.is_empty() { web.put<Option<By>>("groups", .None) } else { web.put("groups", By { by: by.clone() }) } }
+fn List.is_own(s: List, key: str) -> bool { s.saved_one(key) is .Some(one) && one.owner.is_some() }
+/// Those of everybody and one's own are two orders, and one that is let go among the others goes as near as it can.
+fn List.goes_before(s: List, id: str, drop: str, next: str, mut d: web.Data) {
+    let put = (try std.json.decode<web.Dropped>(drop)).ok() ?? return
+    let before: str = if put.before.is_empty() && put.zone == "tabs" { next.clone() } else { put.before.clone() }
+    let own = s.is_own(id)
+    let group = [s.views.key(i) for i in s.in_order() if s.is_own(s.views.key(i)) == own]
+    let rest = part.moved(group, id, if !own && s.is_own(before) { group[0].clone() } else { before })
+    let writes: Vec<web.Write> = []
+    for i in 0..rest.len() { if s.saved_one(rest[i]) is .Some(one) && one.place != .Some(i.to_f64()) { writes.push(web.set("view", one.id, [web.put("place", i)])) } }
+    if rest != group { d.change(writes, if own { web.Words { key: "" } } else { t"Moved for everybody." }) }
+}
+
+// ── Drawn ──
+
+@derive(std.Json)
+struct Followers { rows: Vec<Follower> = [] }
+@derive(std.Json)
+struct Follower { name: Option<str> = .None }
+fn a_name() -> scope.Field { scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) } }
+/// Keeps what somebody has made of a list as another one, which is one of the lists from then on.
+fn kept_anew(tab: Tab, order: Vec<str>) -> part.Item { part.Item { words: if tab.saved { t"Save as another list" } else { t"Keep this list" }, act: web.nothing(), sign: .Favorite, body: .Value { field: a_name(), now: "null", writes: saved(.Another { name: web.TYPED, columns: order.clone() }) } } }
+/// What can be done with a saved list, under a press on its name while it is open.
+fn List.its_items(s: List, mut v: web.View, at: ListAt, lay: Lay, tab: Tab, other: bool, moved: bool, order: Vec<str>, kept: Vec<str>, as_saved: web.Act) -> Vec<part.Item> {
+    let .Some(one) = s.saved_one(tab.key) else { return [] }
+    let (out, may): (Vec<part.Item>, bool) = ([], may_change(v.kind("view"), one))
+    if other && may { out.push(part.Item { words: if one.owner.is_some() { t"Save" } else { t"Save for everybody" }, act: saved(.Keep { columns: kept.clone() }), sign: .Done }) }
+    if moved && may && one.owner.is_none() { out.push(part.Item { words: t"The columns in this order for everybody", act: saved(.Order { columns: order.clone() }), sign: .Columns }) }
+    if other || moved { out.push(part.Item { words: t"As it was saved", act: as_saved.clone().and(web.go(lay.to(ListAt { kind: at.kind.clone(), view: at.view.clone(), open: at.open.clone(), words: at.words.clone() }))), sign: .Time }) }
+    out.push(part.Item { words: t"Favorite", act: part.keeps_it("view", "${one.id}", web.or_empty(one.name)), sign: .Favorite, on: part.is_kept(mut v, "${one.id}") })
+    if may {
+        out.push(part.Item { words: t"Call it something else", act: web.nothing(), sign: .Note, body: .Value { field: a_name(), now: std.json.encode(one.name), writes: saved(.Call { name: web.TYPED }) } })
+        if v.kind("view") is .Some(k) && k.may.contains("do") {
+            out.push(part.Item { words: t"Only you see it", act: saved(.For { everybody: false }), marks: .One, on: one.owner.is_some(), apart: true })
+            out.push(part.Item { words: t"Everybody sees it", act: saved(.For { everybody: true }), marks: .One, on: one.owner.is_none() })
+        }
+        if v.kind("view") is .Some(k) && k.may.contains("trash") { out.push(part.Item { words: t"Move to trash", act: saved(.Trash { follows: follows(mut v, one.id) }), sign: .Trash, bad: true, apart: true }) }
+    }
+    out.push(all_saved(lay.kind))
+    out
+}
+/// All that are saved of a kind, the one that nobody has changed for the longest first, where several can be thrown away at once.
+fn all_saved(kind: str) -> part.Item {
+    let of = kept_as([scope.Where { field: .Some("kind"), equals: .Some(.Str { value: kind.clone() }) }])
+    part.Item { words: t"All saved lists", act: web.go(web.to("*", ListAt { kind: "view", columns: "name,looks,changed_at,changed_by", sort: "changed_at", only: of })), sign: .List, apart: true }
+}
+/// The mailing lists that go by it, which would reach nobody without it.
+fn follows(mut v: web.View, id: scope.Id) -> str {
+    if v.kind("list").is_none() || v.open != "tab" { return "" }
+    let ask = scope.Find { kind: "list", fields: .Some(["name"]), fits: .Some(web.is("view", id)), limit: .Some(5) }
+    if v.looks<scope.Find, Followers>("find", ask).1 is .Some(all) { std.text.join([web.or_empty(one.name) for one in all.rows], ", ") } else { "" }
+}
+/// Who has changed it last, so that one sees whether anybody still does.
+fn List.last_said(s: List, tab: Tab) -> Option<web.Words> {
+    let one = s.saved_one(tab.key)?
+    let when = web.moment(web.or_empty(one.changed_at))?
+    let who = web.name_of(one.changed_by)
+    .Some(if who.is_empty() { t"Changed $when" } else { t"Changed by $who, $when" })
+}

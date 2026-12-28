@@ -6,11 +6,17 @@ pub struct BooksAt { pub open: str = "", pub at: str = "" }
 @derive(std.Json)
 pub struct Bookkeeping {
     /// The latest with all that it held back, and those before it by what they came to alone, since that is little.
-    night: web.Asked<Night> = web.Asked.none(), nights: web.Asked<ANight> = web.Asked.none(), companies: web.Asked<Paired> = web.Asked.none(),
+    night: web.Asked<Night> = web.Asked.none(), nights: web.Asked<ANight> = web.Asked.none(),
+    /// The last that was no trial, however many of those have been since.
+    real: web.Asked<ANight> = web.Asked.none(),
+    /// All companies as far as they are given at once, those among them all that have a number in Kleer, and those that a trial speaks of.
+    companies: web.Asked<Paired> = web.Asked.none(), numbered: web.Asked<Paired> = web.Asked.none(), spoken: web.Asked<Paired> = web.Asked.none(),
     /// What is filled in, drawn as among the settings.
     set: Settings = Settings {},
     /// Those that a trial speaks of, by their names.
     people: web.Asked<Colleague> = web.Asked.none(), deals: web.Asked<Colleague> = web.Asked.none(), assignments: web.Asked<OfCompany> = web.Asked.none(), months: web.Asked<OneMonth> = web.Asked.none(),
+    /// Months that would come back lie in the trash until then.
+    back: web.Asked<OneMonth> = web.Asked.none(),
 }
 @derive(std.Json, web.Row)
 pub struct Night {
@@ -46,17 +52,24 @@ impl web.Page<BooksAt, BooksSaid> for Bookkeeping {
         d.find(mut s.night, scope.Find { kind: "night", order: .Some(["-made_at"]), limit: .Some(1) })
         d.find(mut s.nights, scope.Find { kind: "night", order: .Some(["-made_at"]), limit: .Some(NIGHTS) })
         d.find(mut s.companies, scope.Find { kind: "company", order: .Some(["name"]), limit: .Some(2_000) })
+        d.find(mut s.real, scope.Find { kind: "night", order: .Some(["-made_at"]), limit: .Some(1), fits: .Some(scope.Where { none: .Some([scope.Where { field: .Some("trial"), equals: .Some(.Bool { value: true }) }]) }) })
+        if !d.kind("company").is_none() { d.find(mut s.numbered, scope.Find { kind: "company", order: .Some(["name"]), limit: .Some(2_000), fits: .Some(scope.Where { field: .Some("kleer_numbers"), empty: .Some(false) }) }) }
         if d.kind("setting").is_some() {
             d.find(mut s.set.filled, scope.Find { kind: "setting", fields: .Some(["name", "words", "type", "value", "secret"]), order: .Some(["name"]), limit: .Some(200) })
             d.find(mut s.set.colleagues, scope.Find { kind: "member", order: .Some(["name"]), limit: .Some(200) })
         }
         let held: Vec<HeldBack> = if s.night.len() > 0 { s.night.row(0).held.clone() ?? [] } else { [] }
-        for (kind, n) in [("person", 0u64), ("deal", 1u64), ("assignment", 2u64), ("month", 3u64)] {
+        for (kind, n) in [("person", 0u64), ("deal", 1u64), ("assignment", 2u64), ("month", 3u64), ("company", 4u64), ("month", 5u64)] {
             let ids: Vec<str> = []
-            for one in held { if one.kind == kind && !one.make && ids.len() < 2_000 && one.id is .Some(id) { ids.push("$id") } }
+            for one in held {
+                if one.kind == kind && !one.make && (n != 5 || one.trash == .Some(false)) && ids.len() < 2_000 && one.id is .Some(id) { ids.push("$id") }
+                // And whose it is, of what is new.
+                let at = if n == 4 { has_set(one, "company") } else { "" }
+                if !at.is_empty() && !ids.contains(at) && ids.len() < 2_000 { ids.push(at) }
+            }
             if ids.is_empty() { continue }
-            let ask = scope.Find { kind: kind.clone(), limit: .Some(2_000), fits: one_of("id", ids) }
-            if n == 0 { d.find(mut s.people, ask) } else if n == 1 { d.find(mut s.deals, ask) } else if n == 2 { d.find(mut s.assignments, ask) } else { d.find(mut s.months, ask) }
+            let ask = scope.Find { kind: kind.clone(), limit: .Some(2_000), fits: one_of("id", ids), trashed: n == 5 }
+            if n == 0 { d.find(mut s.people, ask) } else if n == 1 { d.find(mut s.deals, ask) } else if n == 2 { d.find(mut s.assignments, ask) } else if n == 3 { d.find(mut s.months, ask) } else if n == 4 { d.find(mut s.spoken, ask) } else { d.find(mut s.back, ask) }
         }
     }
     fn on(mut s: Self, mut _at: BooksAt, what: BooksSaid, mut d: web.Data) {
@@ -99,8 +112,15 @@ fn section(mut v: web.View, key: str, name: web.Words, why: Option<web.Words>, b
     v.el("div", web.PLAIN, [.Key(key.clone())]) { v => part.settings_group(mut v, name, why) { v => body(mut v) } }
 }
 /// The companies that have this number. One is who it is, and with two of them no night can tell.
-fn Bookkeeping.with_number(s: Bookkeeping, number: u64) -> Vec<u64> { [i for i in 0..s.companies.len() if s.companies.row(i).kleer_numbers is .Some(all) && all.contains("$number")] }
-fn Bookkeeping.numbers_of(s: Bookkeeping, id: scope.Id) -> Vec<str> { if s.companies.by(id) is .Some(it) { it.kleer_numbers.clone() ?? [] } else { [] } }
+fn Bookkeeping.with_number(s: Bookkeeping, number: u64) -> Vec<(scope.Id, str)> {
+    let out: Vec<(scope.Id, str)> = []
+    for i in 0..s.companies.len() + s.numbered.len() {
+        let it: view Paired = if i < s.companies.len() { s.companies.row(i) } else { s.numbered.row(i - s.companies.len()) }
+        if it.kleer_numbers is .Some(has) && has.contains("$number") && !out.any({ one => one.0 == it.id }) { out.push((it.id, web.or_empty(it.name))) }
+    }
+    out
+}
+fn Bookkeeping.numbers_of(s: Bookkeeping, id: scope.Id) -> Vec<str> { if s.companies.by(id) is .Some(it) { it.kleer_numbers.clone() ?? [] } else if s.numbered.by(id) is .Some(it) { it.kleer_numbers.clone() ?? [] } else { [] } }
 fn rounded(n: Option<f64>) -> u64 { (n ?? 0.0).to_u64() }
 
 const NIGHT: web.Look = web.look("night", [.Stack(.S4), .Keep, .Back(.Point), .Round(.Large), .Pad(.S5, .S5), .Is("late", [.Ring(.Late)])])
@@ -108,9 +128,9 @@ const NIGHT_LINE: web.Look = web.look("night-line", [.Row(.S4), .Wrap])
 const FIGURE_LINE: web.Look = web.look("figure-line", [.Row(.S5), .Wrap, .Ink(.Soft)])
 /// When it was last read, what that came to, and the two presses.
 fn last_night(mut v: web.View, s: Bookkeeping) {
-    if s.nights.len() == 0 && !(s.nights.state() is .Here) { part.stands(mut v, s.nights.state(), 0, t"Fetching ..."); return }
+    if s.real.len() == 0 && !(s.real.state() is .Here) { part.stands(mut v, s.real.state(), 0, t"Fetching ..."); return }
     let real: Option<ANight> = .None
-    for i in 0..s.nights.len() { if real.is_none() && s.nights.row(i).trial != .Some(true) { real = .Some(s.nights.row(i).to_owned()) } }
+    for i in 0..s.real.len() { if real.is_none() && s.real.row(i).trial != .Some(true) { real = .Some(s.real.row(i).to_owned()) } }
     let when: Option<web.Moment> = if real is .Some(one) { web.moment(web.or_empty(one.made_at)) } else { .None }
     // One is missing once a day and a half has gone.
     let late = when is .Some(at) && v.tongue.now - at.ms > 36 * 3_600_000
@@ -148,8 +168,7 @@ fn pairs(mut v: web.View, s: Bookkeeping, all: Vec<Unpaired>) {
             part.setting(mut v, "$number", t"$name", if day is .Some(it) { .Some(t"Number $number, last invoiced $it") } else { .Some(t"Number $number") }, false) { v =>
                 let whose = s.with_number(number)
                 if whose.len() > 1 { v.el("span", part.QUIET, []) { v => v.say(t"Several have that number, and only one can be it") } }
-                if !whose.is_empty() { for i in whose {
-                    let (id, called) = (s.companies.row(i).id, web.or_empty(s.companies.row(i).name))
+                if !whose.is_empty() { for (id, called) in whose {
                     v.el("div", NIGHT_LINE, [.Key("$id")]) { v =>
                         v.el("a", web.PLAIN, [.To(part.address_of("company", "$id"))]) { v => part.shows(mut v, scope.Field { links: .Some("company"), ..scope.Field.plain("company", "Company", .Link) }, std.json.encode(web.Link { id, name: .Some(called.clone()) })) }
                         part.button(mut v, t"It is not $called", web.say(BooksSaid.Unpair { number, company: id }), kind: .Bare, sign: .Close, alone: true)
@@ -359,10 +378,12 @@ struct CalledThere { names: Map<str, str> = Map.new(), at: Map<str, str> = Map.n
 fn Bookkeeping.called_there(s: Bookkeeping) -> CalledThere {
     let out = CalledThere {}
     for i in 0..s.companies.len() { let it = s.companies.row(i); out.names.insert("${it.id}", web.or_empty(it.name)) }
+    for i in 0..s.spoken.len() { let it = s.spoken.row(i); out.names.insert("${it.id}", web.or_empty(it.name)) }
     for i in 0..s.people.len() { let it = s.people.row(i); out.names.insert("${it.id}", web.or_empty(it.name)) }
     for i in 0..s.deals.len() { let it = s.deals.row(i); out.names.insert("${it.id}", web.or_empty(it.name)) }
     for i in 0..s.assignments.len() { let it = s.assignments.row(i); out.names.insert("${it.id}", web.or_empty(it.name)); out.at.insert("${it.id}", web.name_of(it.company)) }
     for i in 0..s.months.len() { let it = s.months.row(i); out.months.insert("${it.id}", web.or_empty(it.month)); out.at.insert("${it.id}", web.name_of(it.company)) }
+    for i in 0..s.back.len() { let it = s.back.row(i); out.months.insert("${it.id}", web.or_empty(it.month)); out.at.insert("${it.id}", web.name_of(it.company)) }
     out
 }
 

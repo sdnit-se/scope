@@ -51,7 +51,7 @@ fn writes_there(mut v: web.View, w: Way) -> bool {
     let is_open = false
     v.el("div", web.PLAIN, [.Key("writes ${w.id}")]) { v =>
         let open = v.own("writes", false)
-        is_open = open.now || !v.kept("note ${w.id}", "").now.trim().is_empty()
+        is_open = open.now || !w.writing.is_empty() || !v.kept("note ${w.id}", "").now.trim().is_empty()
         if !is_open { part.button(mut v, t"Write a note", open.set(true).and(web.focus("write")), kind: .Bare, sign: .Note, name: "write") }
     }
     is_open
@@ -123,11 +123,33 @@ fn sum_in(r: web.Record, name: str) -> Option<scope.Money> {
     let it = (try std.json.decode<scope.Money>(r.field(name))).ok() ?? return .None
     if (std.num.parse_f64(std.json.encode(it.amount)) ?? 0.0) > 0.0 { .Some(it) } else { .None }
 }
+@derive(std.Json)
+struct Group { invoiced_this_year: std.json.Value = .Null, invoiced_last_year: std.json.Value = .Null }
+@derive(std.Json)
+struct Groups_ { groups: Vec<Group> = [] }
+/// What a company and those below it have been invoiced together, on the one that the others lead to. Each has its own above, and nobody adds up two currencies.
+fn of_the_group(mut v: web.View, r: web.Record) -> Option<web.Words> {
+    let n = if (try std.json.decode<Below>(r.field("below"))).ok() is .Some(all) { all.count } else { 0 }
+    let .Some(id) = (try scope.Id.parse(r.id)).ok() else { return .None }
+    let sums = [name.clone() for name in ["invoiced_this_year", "invoiced_last_year"] if part.field_of(v, "company", name).is_some()]
+    if n == 0 || sums.len() < 2 { return .None }
+    let (_, got) = v.looks<scope.Total, Groups_>("total", scope.Total { kind: "company", fits: .Some(scope.Where { any: .Some([web.is("id", id), web.is("parent", id)]) }), sum: .Some(sums) })
+    let .Some(all) = got else { return .None }
+    if all.groups.is_empty() { return .None }
+    let said = [std.text.join([v.tongue.sum(one.value, one.name) for one in by_currency(std.json.encode(it))], " + ") for it in [all.groups[0].invoiced_this_year.clone(), all.groups[0].invoiced_last_year.clone()]]
+    if said[0].is_empty() && said[1].is_empty() { return .None }
+    let nothing = v.tongue.word("nothing")
+    let (now, before) = (if said[0].is_empty() { nothing.clone() } else { said[0].clone() }, if said[1].is_empty() { nothing } else { said[1].clone() })
+    .Some(t"With the $n [company|companies] below it: $now this year and $before last year")
+}
+@derive(std.Json)
+struct Below { count: u64 = 0 }
 const OWES: web.Look = web.look("owes", [.Row(.S4), .Keep, .Is("late", [.Ink(.Late), .Weight(.Strong)])])
 /// What the books say of a customer, for whoever may see sums: what is owed first, since somebody has to ask for it.
 fn in_the_books(mut v: web.View, r: web.Record) {
     let known = [name.clone() for name in ["invoiced_this_year", "invoiced_last_year", "brokered_this_year", "brokered_last_year", "unpaid", "overdue", "last_invoice"] if part.field_of(v, "company", name).is_some() && r.field(name) != "null"]
-    if known.is_empty() { return }
+    let group = of_the_group(mut v, r)
+    if known.is_empty() && group.is_none() { return }
     let (overdue, unpaid) = (sum_in(r, "overdue"), sum_in(r, "unpaid"))
     v.el("section", SECTION, [.Key("books"), .Label(t"In the books")]) { v =>
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"In the books") } }
@@ -140,5 +162,6 @@ fn in_the_books(mut v: web.View, r: web.Record) {
             let zero = name.starts_with("brokered_") && name != "brokered_for" && sum_in(r, name).is_none()
             if r.field(name) != "null" && r.field(name) != "[]" && !zero { part.told(mut v, "company", name, r) }
         }
+        if group is .Some(it) { v.el("p", part.PROSE, [.Key("group")]) { v => v.say(it) } }
     }
 }

@@ -28,6 +28,7 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = []) -> web.Trial {
         a_kind("boat", "Boats", "Boat", [field("name", "Name", "text"), field("berth", "Berth", "choice", ",\"choices\":[{\"is\":\"a\",\"words\":\"By the bridge\"}]"), field("firm", "Company", "link", ",\"links\":\"company\""), field("long", "Length", "number")]),
     ]
     for one in has { if one.0 == "nine" { kinds[9] = kinds[9].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
+    if has.any({ one => one.0 == "stages" }) { kinds[2] = kinds[2].replace(field("amount", "Amount", "money"), "${field("amount", "Amount", "money")},${field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Signed\"}]")}") }
     if has.any({ one => one.0 == "sealed" }) { kinds.push(a_kind("application", "Applications", "Application", [field("name", "Name", "text")])); kinds.push(a_kind("sealed", "Confidential notes", "Confidential note", [field("written", "First written", "time")], "written")) }
     if has.any({ one => one.0 == "only seen" }) { kinds[0] = kinds[0].replace("\"may\":[\"see\",\"make\",\"change\",\"trash\"]", "\"may\":[\"see\"]") }
     let rows: Vec<(str, str)> = [("company", companies()), ("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"long\":12}]")]
@@ -70,8 +71,9 @@ test "of whom little is known there is no box that is empty" {
     assert in_order(p, ["Nothing is planned", "Set a date", "Nothing has been written here yet.", "Add", "Person", "Deal"]) && !p.shows("People 0") && !p.shows("Invoiced")
     p.press("Set a date")
     p.press("Tue 29 Dec")
+    p.press("Save")
     let sent = p.sent[p.sent.len() - 1]
-    assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Stenvik Energi\"") && sent.contains("\"due\":\"2026-12-29T09:00\"") && sent.contains("\"target\":\"$B\"") && p.shows("Tue 29 Dec") && !p.shows("Nothing is planned")
+    assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Follow up\"") && sent.contains("\"due\":\"2026-12-29T09:00\"") && sent.contains("\"target\":\"$B\"") && p.shows("Tue 29 Dec") && !p.shows("Nothing is planned")
 }
 
 test "what has happened is narrowed to one sort of thing, and that stands in the address" {
@@ -328,6 +330,7 @@ test "of a quiet customer the consultants and the invoices tell the history, and
     assert in_order(p, ["Ask Disa & Petra how it is going", "They work there. Nothing has been noted yet.", "Invoiced 138,400\u{a0}kr", "December 2026", "2 more months", "Disa Lund started here", "2 Mar 2026"])
     p.press("Set a date")
     p.press("Tue 29 Dec")
+    p.press("Save")
     assert p.sent[p.sent.len() - 1].contains("\"title\":\"Ask Disa & Petra how it is going\"")
 }
 
@@ -392,4 +395,244 @@ test "a field of the company's own beside ours is there once while both say the 
     assert p.reads().split("Length").len() == 2
     p.becomes("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":null,\"long\":12,\"c_length\":14}]")
     assert p.reads().split("Length").len() == 3
+}
+
+/// The last call that made something.
+fn last_made(p: web.Trial) -> str { p.sent.fold("", { last, one => if one.contains("\"make\":true") { one.clone() } else { last } }) }
+test "a call says when it was and with whom by itself, and takes no more to save than a note" {
+    let p = much()
+    assert in_order(p, ["Note", "Call", "Meeting"]) && !p.shows("With Nora Nykund")
+    p.writes("Write a note", "She wants")
+    // What is written stays when it turns out to be a call.
+    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&view=all&write=call" })
+    assert p.address().ends_with("&write=call") && p.holds("Write a note") == "She wants" && p.shows("With Nora Nykund")
+    p.press("Save")
+    let sent = last_made(p)
+    assert sent.contains("\"sort\":\"call\"") && sent.contains("\"target\":\"$B\"") && sent.contains("\"target\":\"$P1\"") && !sent.contains("happened")
+    assert in_order(p, ["Call", "With Nora Nykund", "She wants"]) && !p.address().contains("write")
+    p.settles()
+    assert p.shows("Call saved.")
+}
+
+test "a meeting began when the last hour did, unless somebody says otherwise, and with nobody when that is picked" {
+    let p = much()
+    p.press("Meeting")
+    p.writes("Write a note", "Met")
+    p.press("With Nora Nykund")
+    p.press("Nobody")
+    assert p.shows("With whom")
+    p.types("What time", "09:30")
+    p.press("Save")
+    let sent = last_made(p)
+    assert sent.contains("\"sort\":\"meeting\"") && sent.contains("T08:30:00") && !sent.contains("\"target\":\"$P1\"")
+    // The next one is a note again. One that the server did not take comes back as what it was.
+    p.settles()
+    p.press("Meeting")
+    p.writes("Write a note", "Met again")
+    p.refuses("Not now.")
+    p.press("Save")
+    assert !p.address().contains("write")
+    p.settles()
+    assert p.holds("Write a note") == "Met again" && p.has_attr("aria-label", "What time") && p.shows("With Nora Nykund")
+}
+
+test "the phone beside somebody has a note of the call ready before it rings, and keeps nothing by itself" {
+    let p = much()
+    p.press("Call Nora Nykund")
+    assert p.left == "tel:+46701234567" && p.address().ends_with("&write=call.$P1") && p.shows("With Nora Nykund") && !p.sent.any({ one => one.contains("\"make\":true") })
+}
+
+test "a call that nobody saved is no call about the next one, and what is written stays a call wherever one looks meanwhile" {
+    let p = much()
+    p.press("Call Nora Nykund")
+    // Nobody answered, and nothing was written. The next record begins with a note, by its row, its arrow and its card.
+    p.press("The next one")
+    assert !p.address().contains("write=")
+    let beside = much("?view=all&write=call.$P1")
+    beside.press("Alnö Bygg")
+    assert beside.address() == "/customers/$C?view=all"
+    // Something is written, and then one looks at the details, and at somebody else.
+    let one = much("?view=all&write=call.$P1")
+    one.writes("Write a note", "She wants")
+    one.press("Details")
+    one.press("History")
+    assert one.has_attr("aria-label", "What time") && one.shows("With Nora Nykund")
+    one.press("Alnö Bygg")
+    assert !one.has_attr("aria-label", "What time")
+    one.press("Stenvik Energi")
+    assert !one.address().contains("write=") && one.holds("Write a note") == "She wants" && one.has_attr("aria-label", "What time") && one.shows("With Nora Nykund")
+    one.press("Save")
+    assert last_made(one).contains("\"sort\":\"call\"") && last_made(one).contains("\"target\":\"$P1\"")
+}
+
+test "a call that nobody answered makes no call of a note that was half written, here or in another tab" {
+    let p = much()
+    p.writes("Write a note", "Send the price")
+    p.press("Call Nora Nykund")
+    p.press("The next one")
+    p.press("The one before")
+    assert p.holds("Write a note") == "Send the price" && !p.has_attr("aria-label", "What time")
+    p.press("Save")
+    assert last_made(p).contains("\"sort\":\"note\"") && !last_made(p).contains("\"target\":\"$P1\"")
+    // This tab stands at a call, and in another one somebody writes a note there. Nothing is said back to that tab.
+    let left = much("?full=yes&view=all&write=call.$P1")
+    let whose = if p.kept.contains("note $B $ME") { " $ME" } else { "" }
+    left.happens(web.Happened { what: "kept", key: "note $B$whose", text: "\"S\"" })
+    assert !(left.kept.lookup("how $B$whose") ?? "").contains("call")
+    // The first letter that is written here says that it is one.
+    left.writes("Write a note", "he")
+    assert (left.kept.lookup("how $B$whose") ?? "").contains("call.$P1")
+}
+
+test "whoever calls from a page by itself stays on it" {
+    let p = much()
+    p.press("Call")
+    p.settles()
+    p.press("Nora Nykund 070-123 45 67")
+    assert p.address() == "/customers/$B?view=all&full=yes&write=call.$P1" && p.left == "tel:+46701234567"
+}
+
+test "a day that was picked stands whatever the words say, and where the day is asked the words can say both" {
+    let p = much()
+    p.becomes("task", "[]")
+    p.press("Set a date")
+    p.press("Thu 31 Dec")
+    p.types("What is to be done", "Send agenda for Monday")
+    p.press("Save")
+    assert last_made(p).contains("\"title\":\"Send agenda for Monday\"") && last_made(p).contains("2026-12-31T09:00")
+    let both = much()
+    both.becomes("task", "[]")
+    both.press("Set a date")
+    both.types("A day, such as fri 8 or +2w", "ring Nora på tisdag")
+    both.keys("A day, such as fri 8 or +2w", "Enter")
+    assert both.holds("What is to be done") == "ring Nora" && both.shows("Tue 29 Dec")
+}
+
+test "a day that is set asks what is to be done, with a likely word, and a day in the words is the day" {
+    let p = much("?full=yes&view=all")
+    p.becomes("task", "[]")
+    p.press("Set a date")
+    p.press("Tomorrow")
+    assert p.holds("What is to be done") == "Follow up"
+    p.keys("What is to be done", "Enter")
+    assert p.sent.any({ one => one.contains("\"title\":\"Follow up\"") && one.contains("\"due\":\"2026-12-28T09:00\"") }) && in_order(p, ["Follow up", "Mon 28 Dec"])
+    p.settles()
+    assert p.shows("Follow up, Mon 28 Dec")
+    for (text, words, day) in [("ring Adam på tisdag", "ring Adam", "2026-12-29"), ("Send the price on fri 8", "Send the price", "2027-01-08"), ("Skicka priset imorgon", "Skicka priset", "2026-12-28"), ("Book the room 8 jan", "Book the room", "2027-01-08"), ("Ring Tor", "Ring Tor", ""), ("Order 8", "Order 8", ""), ("Go on", "Go on", ""), ("Höj rabatten till 10", "Höj rabatten till 10", ""), ("Book it on 8", "Book it on 8", ""), ("Möte den 8", "Möte", "2027-01-08")] {
+        let (said, on) = part.parted(text, web.day("2026-12-27") ?? continue)
+        assert said == words
+        assert (if on is .Some(it) { std.time.format_date(it) } else { "" }) == day
+    }
+}
+
+test "how far a deal has come is one key away on its own page and beside its list, and by its menu" {
+    let deal = "[{\"id\":\"$T1\",\"name\":\"Cameras\",\"company\":null,\"amount\":null,\"stage\":\"meeting\"}]"
+    for address in ["/deal/$T1?full=yes", "/deal/$T1"] {
+        let p = a_record(address, nothing_told(), [("deal", deal.clone()), ("stages", "")])
+        p.hits("s")
+        p.press("Signed")
+        assert last_changed(p).contains("\"set\":{\"stage\":\"won\"},\"from\":{\"stage\":\"meeting\"}")
+        p.settles()
+        // The menu opens the same, where a press did nothing before.
+        p.press("More")
+        p.press("Change stage")
+        assert p.shows("Meeting") && p.shows("Signed")
+    }
+}
+fn last_changed(p: web.Trial) -> str { p.sent.fold("", { last, one => if one.contains("\"do\":\"change\"") { one.clone() } else { last } }) }
+
+test "the parts that have no room beside each other are behind a press that says how many they are" {
+    let p = a_record("/customers/$B?view=all", nothing_told(), [
+        ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":null,\"email\":null}]"),
+        ("deal", "[{\"id\":\"$T1\",\"name\":\"Cameras\",\"amount\":null}]"),
+        ("assignment", "[{\"id\":\"$T2\",\"name\":\"Vera Ahl\",\"role\":null,\"since\":\"2026-01-01\",\"last\":null,\"state\":\"ongoing\"}]"),
+    ])
+    p.happens(web.Happened { what: "wide", text: "950" })
+    assert in_order(p, ["History", "Details", "People 1", "+2"]) && !p.shows("Consultants 1")
+    p.press("+2")
+    p.press("Consultants 1")
+    // The one that is open always stands there.
+    assert p.address() == "/customers/$B?view=all&side=assignments" && in_order(p, ["History", "Consultants 1", "+3"]) && p.shows("Vera Ahl")
+}
+
+test "a record by itself has its parts at the side only where both have room, and else a press away" {
+    let p = much()
+    p.happens(web.Happened { what: "wide", text: "820" })
+    assert p.shows("Network manager") && !p.shows("History Details")
+    p.happens(web.Happened { what: "wide", text: "800" })
+    assert !p.shows("Network manager") && in_order(p, ["History", "Details", "People 1"]) && p.shows("All Notes 1")
+    p.press("People 1")
+    assert p.shows("Network manager")
+}
+
+test "what is typed where a day is asked goes along, whichever way the day is taken" {
+    // A press on a day, the two near ones, and a look at another month or the arrows before it: with a day in the words, and with none.
+    for (typed, words) in [("call Adam on Tuesday", "call Adam"), ("call Adam", "call Adam")] {
+        for (ways, day) in [("Tomorrow", "2026-12-28"), ("Next Monday", "2026-12-28"), ("Thu 31 Dec", "2026-12-31"), ("Month after, Tomorrow", "2026-12-28"), ("Month after, Month before, Thu 31 Dec", "2026-12-31")] {
+            let p = much("?full=yes&view=all")
+            p.becomes("task", "[]")
+            p.press("Set a date")
+            p.types("A day, such as fri 8 or +2w", typed)
+            for way in ways.split(", ") { p.press(way) }
+            assert p.holds("What is to be done") == words
+            p.press("Save")
+            assert p.sent.any({ one => one.contains("\"title\":\"$words\"") && one.contains("\"due\":\"${day}T09:00\"") })
+        }
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", typed)
+        p.hits_in("Days", "ArrowRight")
+        assert p.holds("A day, such as fri 8 or +2w") == typed
+        p.press("Tomorrow")
+        assert p.holds("What is to be done") == words
+    }
+    // Words without a day have an Enter too, and then the day is asked for, with the words in sight.
+    let p = much("?full=yes&view=all")
+    p.becomes("task", "[]")
+    p.press("Set a date")
+    p.types("A day, such as fri 8 or +2w", "call Adam")
+    p.keys("A day, such as fri 8 or +2w", "Enter")
+    assert p.shows("call Adam: on which day?") && p.holds("A day, such as fri 8 or +2w") == ""
+    p.types("A day, such as fri 8 or +2w", "fri 8")
+    p.keys("A day, such as fri 8 or +2w", "Enter")
+    assert p.holds("What is to be done") == "call Adam" && p.shows("Fri 8 Jan")
+}
+
+test "what somebody has said is to be done stays while the day is asked for, and half a day is nothing to do" {
+    for (answer, day) in [("on Tuesday", "Tue 29 Dec"), ("på tisdag", "Tue 29 Dec"), ("den 8", "Fri 8 Jan"), ("next Tuesday", "")] {
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", "call Adam")
+        p.keys("A day, such as fri 8 or +2w", "Enter")
+        p.types("A day, such as fri 8 or +2w", answer)
+        // One that is not understood is no day, and never what is to be done.
+        if day.is_empty() { p.press("Tomorrow") } else { p.keys("A day, such as fri 8 or +2w", "Enter"); assert p.shows(day) }
+        assert p.holds("What is to be done") == "call Adam"
+    }
+    // Before a day that was found nearly anything is a thing to do.
+    for (typed, words) in [("1:1 on Tuesday", "1:1"), ("Jan på tisdag", "Jan"), ("April on Friday", "April"), ("next Tuesday", "Follow up")] {
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", typed)
+        p.keys("A day, such as fri 8 or +2w", "Enter")
+        assert p.holds("What is to be done") == words
+    }
+    for half in ["next week", "30 feb", "8 j", "nästa vecka"] {
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", half)
+        p.press("Tomorrow")
+        assert p.holds("What is to be done") == "Follow up"
+        // Whoever goes back for another day keeps what they have written since.
+        p.types("What is to be done", "Send the price")
+        p.press("Mon 28 Dec")
+        assert p.shows("Send the price: on which day?")
+        p.types("A day, such as fri 8 or +2w", "call Eve")
+        p.press("Next Monday")
+        assert p.holds("What is to be done") == "Send the price"
+    }
 }

@@ -160,6 +160,10 @@ pub struct Scrolled { pub top: f64 = 0.0, pub high: f64 = 900.0, pub list: str =
 
 pub struct View {
     pub tree: Tree = Tree {},
+    question: str = "",
+    // A press belongs only to this page in this tab. Never put it in a kept slot.
+    pressed_for: str = "", pressed_at: str = "", expires: i64 = 0, waiting_here: bool = false,
+    approved: Act = Act {},
     pub deeds: Vec<Deed> = [],
     pub slots: Map<u64, Slot> = Map.new(),
     pub tongue: Tongue = Tongue {},
@@ -167,7 +171,7 @@ pub struct View {
     pub open: str = "", pub open_text: str = "",
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
     pub offline: bool = false,
-    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub files: Vec<Sending> = [], pub hears_turn: u64 = 0,
+    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub making: Making = Making {}, pub files: Vec<Sending> = [], pub pending: Vec<Pending> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
     /// See `Data.may_send`.
     pub mail_open: bool = false,
@@ -179,6 +183,8 @@ pub struct View {
     pub about: About = About {},
     /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600.
     pub row: u64 = 36, pub touch: bool = false, pub narrow: bool = false,
+    /// What opens now comes from below on a phone, where a thumb is.
+    pub sheet: bool = false,
     /// How wide the page is, in steps of fifty pixels.
     pub wide: u64 = 1_440,
     /// Somebody writes the screens here, and is shown what they are made of.
@@ -212,6 +218,8 @@ pub struct View {
 fn nobody() -> scope.Me { scope.Me { member: .None, via: .None, roles: [], zone: "" } }
 /// After `touch` or `wide` has become another.
 pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = if v.narrow { 60 } else if v.touch { 40 } else { 36 } }
+/// Whether they are in and nobody has given them a role that sees anything. Then no page asks for what is closed to them, and `site` says it.
+pub fn View.waits(v: View) -> bool { v.me.member.is_some() && v.me.roles.all({ one => one == "newcomer" }) }
 pub fn View.has(v: View, program: str) -> bool { v.programs.contains(program) }
 pub fn View.may_send(v: View) -> bool { v.mail_open }
 pub fn View.kind(v: View, name: str) -> Option<view scope.Kind> { kind_of(v.kinds, name) }
@@ -236,6 +244,15 @@ pub fn View.answer<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -
 /// Keep choices while the same question is asked again. Hide the old values
 /// while updating, or give their time if disconnected. When several answers
 /// make one figure they share an age and take the earliest time.
+/// Rows that a part asks for by itself, with what somebody has just changed in them, or nothing until they are there. A page has an `Asked` for that.
+pub fn View.rows<T: Row + std.Json>(mut v: View, ask: scope.Find) -> Option<Vec<T>> {
+    let text = step("find", ask)
+    uses(mut v.answers, text, v.hears_turn)
+    let .Some(k) = v.answers.get_view(text) else { return .None }
+    if k.version == 0 { return .None }
+    rows_now(k, v.pending, ask)
+}
+
 @derive(Copy)
 pub struct Age { pub updating: bool = false, pub since: i64 = 0 }
 pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I, mut age: Age) -> Answer<T> {
@@ -253,8 +270,17 @@ pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I, 
 
 /// A part asks for itself, as a picker does for those that one can pick, and is drawn again when the answer comes. Until then it has the answer to what it asked before, and
 /// the first one is `true`. An answer that is only asked for anew stands meanwhile, or what somebody is about to press would come and go.
-pub fn View.looks<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (bool, Option<T>) {
-    let ask = step(name, input)
+pub fn View.looks<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (bool, Option<T>) { v.looks_at(step(name, input)) }
+/// The same for what an operation would do, which does nothing. It is asked while it is drawn, such as in a question that is open. Whoever opens that begins with `d.forgets_before`.
+/// It gives what the operation itself would answer, or the sentence with which it would refuse. Until either is there, both are empty.
+pub fn View.looks_before<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (Option<T>, str) {
+    let ask = "$WOULD${step(name, input)}"
+    if v.looks_at<Before<T>>(ask).1 is .Some(it) { return (.Some(it.says), "") }
+    (.None, if v.answers.get_view(ask) is .Some(known) { known.sorry.clone() } else { "" })
+}
+@derive(std.Json)
+struct Before<T> { says: T }
+priv fn View.looks_at<T: std.Json>(mut v: View, ask: str) -> (bool, Option<T>) {
     let before = v.own("asked", ask.clone())
     let now = looked<T>(mut v.answers, ask, v.hears_turn).1
     if now is .Some(_) {
@@ -282,7 +308,35 @@ priv fn View.count(mut v: View, sort: u64) -> u64 {
     0
 }
 
+/// Ask for a preview once the question has stood unchanged for a moment.
+/// Leaving the field's page drops the request. A write still needs a press.
+pub fn View.when_still(mut v: View, ask: Act) {
+    if ask.steps.len() == 1 && ask.steps[0] is .Say(what) { v.question = what.clone() }
+}
+
+/// Only a freshly drawn, identical letter can finish a press. If its
+/// review needs attention, leave the checked action for a second press.
+pub fn View.send_after(mut v: View, key: str, ask: Act, checked: Act, pending: bool, caution: bool) -> Act {
+    if !v.may_send() { return nothing() }
+    if v.offline { return tells(not_sent().key) }
+    if !v.pressed_for.is_empty() {
+        if v.pressed_for == key {
+            v.waiting_here = pending
+            if !pending && !caution { v.approved = checked.clone() }
+        }
+        return nothing()
+    }
+    if !pending { return checked.clone() }
+    Act { steps: [.AwaitPreview(key.clone())] }.and(ask.clone())
+}
+
+pub fn View.waiting_to_send(v: View) -> bool { v.waiting_here }
+fn not_sent() -> Words { t"Not sent. Your draft is still here." }
+
 pub fn View.begin(mut v: View) {
+    v.waiting_here = false
+    v.approved = Act {}
+    v.question = ""
     v.tree.clear()
     v.deeds.clear()
     v.counts.clear()
@@ -550,9 +604,18 @@ pub fn View.returning(v: View, name: str) -> bool {
 }
 
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
-    let key = v.storage(name)
-    if key.is_empty() { return v.own(name, first) }
-    v.slot(mixed(7, key), key, first)
+    let (key, early) = (v.storage(name), mixed(11, name))
+    if key.is_empty() { return v.slot(early, "", first) }
+    let slot = mixed(7, key)
+    if v.slots.remove(early) is .Some(was) {
+        // What somebody wrote before Scope had said who they are is theirs, unless they had something there already.
+        let nothing = std.json.encode(first)
+        if was.value != nothing && (if v.slots.get_view(slot) is .Some(there) { there.value == nothing } else { true }) {
+            v.slots.insert(slot, Slot { kept: key.clone(), ..was })
+            v.changed.push(slot)
+        }
+    }
+    v.slot(slot, key, first)
 }
 
 /// Whether this part is drawn for the first time, and not again. What is written then is written once: two tabs that write the same thing whenever they are drawn would wake each other for ever.
