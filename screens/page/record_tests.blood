@@ -89,12 +89,37 @@ test "what is next is done with one press, and the one after it stands there" {
 
 test "of whom little is known there is no box that is empty" {
     let p = a_record("/customers/$B?full=yes&view=all", nothing_told())
-    assert in_order(p, ["Nothing is planned", "New task", "Nothing here yet.", "Add", "Person", "Deal"]) && !p.shows("People 0") && !p.shows("Invoiced")
+    assert in_order(p, ["New task", "Nothing here yet.", "Add", "Person", "Deal"]) && !p.shows("People 0") && !p.shows("Invoiced")
     p.press("New task")
     p.press("Tue 29 Dec")
     p.press("Save")
     let sent = p.last()
     assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Follow up\"") && sent.contains("\"due\":\"2026-12-29T09:00\"") && sent.contains("\"target\":\"$B\"") && p.shows("Tue 29 Dec") && !p.shows("Nothing is planned")
+}
+
+fn reached_by(phone: str, email: str) -> str { "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":$phone,\"email\":$email}]" }
+test "a field that is empty stands behind the press, but not one that was emptied just now, nor those of a record that has nothing" {
+    let (phone, email) = ("\"+46701234567\"", "\"nora@example.test\"")
+    let p = a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by(phone, email))])
+    assert in_order(p, ["Details", "Phone", "All fields"]) && p.shows("E-mail")
+    p.becomes("person", reached_by(phone, "null"))
+    assert p.shows("E-mail")
+    let late = a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by(phone, "null"))])
+    assert late.shows("Phone") && !late.shows("E-mail")
+    late.press("All fields")
+    assert late.shows("E-mail")
+    assert a_record("/people/$P1?full=yes", nothing_told(), [("person", reached_by("null", "null"))]).shows("E-mail")
+}
+
+test "what could not be taken in a field is seen with its reason, also when the empty ones are folded again" {
+    let p = a_record("/deal/$C?full=yes", nothing_told(), [("deal", "[{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"amount\":null}]")])
+    assert p.shows("Stenvik Energi") && !p.shows("Amount")
+    p.press("All fields")
+    p.press("Amount")
+    p.leaves_("Amount", "about 5000")
+    p.settles()
+    p.press("Less")
+    assert p.shows("about 5000")
 }
 
 test "on a phone a record is one and the same page, whichever way somebody came to it" {
@@ -379,12 +404,12 @@ test "beside its list it has one column, and each part of it is a press away" {
 
 test "a kind that the company has made itself has the same page without a line of ours" {
     let p = a_record("/boat/$A?full=yes", nothing_told())
-    assert in_order(p, ["Saltkråkan", "By the bridge", "Stenvik Energi", "Nothing is planned", "Details", "Length", "12"])
+    assert in_order(p, ["Saltkråkan", "By the bridge", "Stenvik Energi", "Details", "Length", "12"])
 }
 
 test "what lies in the trash says so and is taken out of it, and what is not there says that" {
     let p = a_record("/boat/$C?full=yes", nothing_told(), [("boat trashed", "[{\"id\":\"$C\",\"name\":\"Gamla ekan\",\"berth\":null,\"firm\":null,\"long\":null}]")])
-    assert in_order(p, ["Gamla ekan", "In the trash", "Restore"]) && !p.shows("Write a note") && !p.has_attr("aria-label", "Add a file") && !p.shows("Nothing is planned")
+    assert in_order(p, ["Gamla ekan", "In the trash", "Restore"]) && !p.shows("Write a note") && !p.has_attr("aria-label", "Add a file") && !p.shows("New task")
     p.press("Restore")
     assert p.last().contains("\"kind\":\"boat\",\"id\":\"$C\"") && p.last().contains("\"trash\":false")
     assert a_record("/boat/$C?full=yes", nothing_told()).shows("This is not there any more, or closed to you.")
@@ -472,7 +497,7 @@ test "confidential notes stand apart for those who may read them, and are not as
 
 test "whoever may only see a record is offered nothing that the server would refuse" {
     let p = a_record("/customers/$B?full=yes&view=all", all_told(), [("only seen", ""), ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":null,\"email\":null}]")])
-    assert p.shows("Nora Nykund") && !p.shows("Nothing is planned") && !p.shows("New task") && p.holds("Write a note") == "there is no Write a note"
+    assert p.shows("Nora Nykund") && !p.shows("New task") && p.holds("Write a note") == "there is no Write a note"
 }
 
 test "nothing of one record stands on the next: no confidential note, and no file of its notes" {
@@ -509,7 +534,7 @@ fn assigned(name: str, state: str, id: str) -> str { "{\"id\":\"$id\",\"name\":\
 test "of a quiet customer the consultants and the invoices tell the history, and who is there can be asked" {
     let months = "[{\"id\":\"$A\",\"name\":\"2026-12\",\"month\":\"2026-12-01\",\"amount\":{\"amount\":100000,\"currency\":\"SEK\"}},{\"id\":\"$B\",\"name\":\"2026-12\",\"month\":\"2026-12-01\",\"amount\":{\"amount\":38400,\"currency\":\"SEK\"}},{\"id\":\"$C\",\"name\":\"2026-11\",\"month\":\"2026-11-01\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"}},{\"id\":\"$P1\",\"name\":\"2026-10\",\"month\":\"2026-10-01\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"}}]"
     let p = a_record("/customers/$B?full=yes&view=all", nothing_told(), [("month", months), ("assignment", "[${assigned("Disa Lund", "ongoing", A)},${assigned("Petra Rask", "ongoing", B)},${assigned("Olle Dahl", "may_have_ended", C)}]")])
-    assert in_order(p, ["Ask Disa & Petra how it is going", "Nothing noted yet", "Invoiced 138,400\u{a0}kr", "December 2026", "2 more months", "Disa Lund started here", "2 Mar 2026"])
+    assert in_order(p, ["Ask Disa & Petra how it is going", "New task", "Invoiced 138,400\u{a0}kr", "December 2026", "2 more months", "Disa Lund started here", "2 Mar 2026"])
     p.press("New task")
     p.press("Tue 29 Dec")
     p.press("Save")
@@ -795,7 +820,7 @@ test "the keyboard goes on to what is next when something is done, and back to i
     p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
     // The last one leads to where one more is added.
     p.press("Done")
-    assert p.focus == "next does New task" && p.shows("Nothing is planned")
+    assert p.focus == "next does New task" && p.shows("New task")
     p.becomes("task", "[]")
     p.press("Undo")
     p.becomes("task", "[{\"id\":\"$T2\",\"title\":\"Later\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")
