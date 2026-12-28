@@ -283,7 +283,7 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         let groups = sheet.groups(usual, s.lists(k))
         let above = [name.clone() for name in under_name(k) if !(k.name == "company" || k.name == "task" && k.may.contains("change")) && part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
         // Nor what has a place of its own on the record: the same value twice would open and shut at once.
-        if k.name == "application" { if r.field("person") == "null" { above.push("person") }; if r.field("keeping") == "\"check\"" { above.push("closed_on") } }
+        if k.name == "application" { if r.field("person") == "null" && !makes_them(v, k, r) { above.push("person") }; if r.field("keeping") == "\"check\"" { above.push("closed_on") } }
         if k.name == "form" { above.append_cloned(ANSWER_FIELDS) }
         if k.name == "person" && is_candidate(r) { for (name, _) in POOL_FIELDS { above.push(name.clone()) } }
         let interests = if k.name == "company" { their_interests(v, s) } else { [] }
@@ -314,16 +314,16 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
             v.says("h2", web.PLAIN, t"Details")
             if holds_it { v.leaf("span", part.GAP, []); put_on_hold(mut v, s) }
         } }
-        if k.name == "application" { reached_at(mut v, s, if k.may.contains("change") && part.may(v, "note make") { w.writes.replace(web.encoded(web.TYPED), "call") } else { "" }) }
+        if k.name == "application" { reached_at(mut v, s, w, k, r) }
         if k.name == "setting" && r.field("name").starts_with("\"form.key.") { part.told(mut v, k.name, "secret", r) }
         // What is empty stands behind the press. But what was refused is seen until somebody lets it be, what was emptied while it is open stays where it is, and a record with nothing in these yet shows them all.
-        let filled = [f.name.clone() for f in fields if first.contains(f.name) && (r.field(f.name) != "null" || v.why(r.id, f.name).is_some() || f.name == "interests" && !interests.is_empty())]
+        let filled = [f.name.clone() for f in fields if first.contains(f.name) && (r.field(f.name) != "null" || v.why(r.id, f.name).is_some() || f.name == "interests" && !interests.is_empty() || k.name == "application" && f.name == "person")]
         let had = v.own("had", filled.clone())
         let were = had.now.clone()
         for name in filled { if !were.contains(name) { were.push(name.clone()) } }
         if were.len() > had.now.len() { v.becomes(had, were.clone()) }
         let hidden: u64 = 0
-        let writes = if k.may.contains("change") && part.may(v, "note make") { w.writes.replace(web.encoded(web.TYPED), "call") } else { "" }
+        let writes = calls_from(v, w, k)
         for g in groups {
             let shown: Vec<str> = []
             for name in g.fields { for f in fields { if f.name != name || !f.sets && !filled.contains(name) { continue }; if all.now || were.is_empty() && there.is_empty() || were.contains(name) { shown.push(name.clone()) } else { hidden += 1 } } }

@@ -2149,7 +2149,7 @@ const waiting = async () => {
 
 /** One of every kind that a role may make, through the form that its list has. What has no "New" needs a page of its own, or a program. */
 const makes = async () => {
-  const without = { seller: 'about hold note design draft section file mark unlike entry label view', recruiter: 'about hold design draft section file mark entry label view' }
+  const without = { seller: 'about hold note design draft section file mark unlike entry label view', recruiter: 'about hold design draft section file mark entry sealed label view' }
   await Promise.all((['seller', 'recruiter'] as const).map(async (as) => {
     const mine = await colleague(browser, { as }), page = seen(await mine.newPage()), none: string[] = [], refused: string[] = []
     page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000)
