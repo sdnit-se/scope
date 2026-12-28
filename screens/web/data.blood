@@ -1048,7 +1048,14 @@ pub fn Data.undoes(mut d: Data, calls: Vec<scope.Id>) {
     d.flights.push(Flight { id, steps: "[${step("undo", input)}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
 }
 
+/// Who they are and what they may see is asked anew. What was refused may be theirs now, and does not wait its turn.
+fn Data.knows_anew(mut d: Data) {
+    d.touched(["holds"])
+    d.known.for_each_mut({ _ask, mut k => { if !k.sorry.is_empty() { k.old = true; k.paid = 0 } } })
+}
 pub fn Data.line_opened(mut d: Data) {
+    // A phone that has slept has heard no goodbye, and is told only of kinds that it knew of before.
+    if d.now - d.line.heard > 2_000 { d.knows_anew() }
     d.away = false
     d.line.up = true
     d.line.begun = false
@@ -1070,7 +1077,8 @@ pub fn Data.line_said(mut d: Data, text: str) -> bool {
     if d.line.day != 0 && d.line.day != day { d.touched(["*"]) }
     d.line.day = day
     if text.is_empty() || text == "pong" { return false }
-    if text == "bye" { return true }
+    // Somebody may have been given a role, or had one taken: who they are and what they may see is asked anew.
+    if text == "bye" { d.knows_anew(); return true }
     d.touched(text.split(" "))
     false
 }

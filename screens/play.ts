@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 // Plays through the screens that `dev.ts` has standing, as people do, and says what did not go as it should: `./start company -- screens/play.ts`, about a minute.
+import { by_hand } from '../stand/day/scope.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, readFileSync } from 'node:fs'
 import { at, colleague, crowd, ends_by, engine, pictures, starts, wrote, type How, type Page } from './stage.ts'
@@ -1158,6 +1159,35 @@ const figures = async () => {
   }
 }
 
+/** Whoever has come in and has no role yet reads that at any address, is offered nothing that they may not open, and is let in without loading the page again. */
+const waiting = async () => {
+  const mine = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, ...(engine !== 'firefox' && { isMobile: true }) }), admin = await colleague(browser, { as: 'admin' })
+  const does = async (name: string, input: object) => { const said = await admin.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] } }); if (!said.ok()) throw new Error(await said.text()) }
+  const id = crypto.randomUUID(), email = `waits${Date.now()}@scope.example.test`
+  await does('change', { changes: [{ kind: 'member', id, make: true, set: { given: 'Sara', family: 'Lnd', email } }] })
+  await mine.request.get(`${process.env.CONTROL}/in?pass=${await by_hand('in', email)}&to=/`, { maxRedirects: 0 })
+  const page = seen(await mine.newPage()), refused: string[] = []
+  let known = false
+  page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000)
+  // The first question goes out with the page, before it is known who sits there.
+  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && known) refused.push((await one.text().catch(() => '')).slice(0, 160)) })
+  await tells(page, 'whoever waits for a role', async () => {
+    for (const address of ['/people', '/settings/you', '/customers']) {
+      known = false; await page.goto(at + address); await page.getByRole('heading', { name: 'You are in, and wait for a role' }).waitFor(); await page.getByText(email).waitFor(); known = true
+      is(`nothing else is offered at ${address}`, !(await page.locator('nav[aria-label=Pages]').count()) && !(await page.getByRole('button', { name: 'Search Scope' }).count()))
+    }
+    await reads(page, 'the page of whoever waits for a role')
+    await page.screenshot({ path: `${pictures}/waits-390.png` })
+    await page.getByRole('textbox', { name: 'Last name' }).fill('Lund'); await page.getByRole('button', { name: 'Save' }).click(); await page.getByText('Your name is saved.').waitFor()
+    known = false; await page.reload(); await page.getByText(email).waitFor(); known = true; is('their name is theirs to put right', await page.getByRole('textbox', { name: 'Last name' }).inputValue() === 'Lund')
+    await does('change', { changes: [{ kind: 'holds', id: crypto.randomUUID(), make: true, set: { member: id, role: 'seller' } }] })
+    await page.locator('[role=row][tabindex]').first().waitFor()
+    is('the page that they came for opens by itself once they have a role', new URL(page.url()).pathname.endsWith('/customers') && await page.locator('nav[aria-label=Pages]').count() === 1)
+  })
+  is(`nothing is said to be missing (${refused.join(' | ')})`, !refused.length)
+  await Promise.all([mine.close(), admin.close()])
+}
+
 /** One of every kind that a role may make, through the form that its list has. What has no "New" needs a page of its own, or a program. */
 const makes = async () => {
   const without = { seller: 'about hold note design draft section file mark unlike entry label view', recruiter: 'about hold design draft section file mark entry label view' }
@@ -1175,7 +1205,9 @@ const makes = async () => {
       for (let n = 0; n < 6 && !/[0-9a-f-]{36}/.test(page.url()); n++) {
         const box = page.locator('[popover]:popover-open'), finder = box.getByRole('combobox')
         if (await finder.count()) await box.getByRole('option').nth(n).click(); else { await box.getByRole('textbox').first().fill(`Tried ${name} ${as}`); await page.keyboard.press('Enter') }
-        await page.waitForTimeout(500)
+        // It opens when the server has it, or the next thing is asked for.
+        await page.waitForTimeout(300); for (const from = performance.now(); performance.now() - from < 5_000 && !/[0-9a-f-]{36}/.test(page.url()) && await page.locator('[popover]:popover-open').evaluate((one) => one.textContent!.includes('Fetching')).catch(() => true); ) await page.waitForTimeout(100)
+        await page.waitForTimeout(200)
       }
       is(`a new ${name} opens, as ${as}`, /[0-9a-f-]{36}/.test(page.url()) && !(await page.locator('[popover]:popover-open').count()))
     })
@@ -1633,6 +1665,7 @@ const named = Object.entries({
   rollout,
   roles,
   makes,
+  waiting,
   areas,
   ids,
   fallen,
