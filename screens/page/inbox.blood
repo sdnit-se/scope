@@ -38,7 +38,7 @@ fn Inbox.asks(mut i: Inbox, of: scope.Id, labels: Vec<scope.sorting.Label>, mut 
     let words = std.json.encode([one.asks.clone() for one in labels if one.on])
     if i.asked == words { return }
     let lacking: Vec<scope.sorting.Evidence> = []
-    for one in i.mails() { if !scope.sorting.unasked(labels, one).is_empty() { lacking.push(one) } }
+    for one in i.mails() { if !scope.sorting.unasked(labels, one).is_empty() { lacking.push(one.clone()) } }
     if lacking.is_empty() { return }
     once(mut d, mut i.again, "sort.decide", scope.sorting.DecideAgain { mails: lacking, labels: labels.clone(), ask: true })
     let .Some(all) = i.again.now.clone() else { return }
@@ -70,7 +70,7 @@ fn Inbox.sorts(mut i: Inbox, ask: scope.sorting.SortMail, mut d: web.Data) {
     i.why = ""
     let these = [web.Pair { name: one.message.clone(), value: i.known_as(one.message) } for one in new]
     i.nothing.retain({ id => !these.any({ it => it.name == id }) })
-    i.going.push(Going { mails: these, at: d.now, call: d.sends_here([scope.Step { name: "sort.mail", input: std.json.encode(scope.sorting.SortMail { mails: new, ..ask }) }], t"Your mail is being sorted.", true) })
+    i.going.push(Going { mails: these, at: d.now, call: d.sends_here([scope.Step { name: "sort.mail", input: std.json.encode(scope.sorting.SortMail { mails: new, ..ask.clone() }) }], t"Your mail is being sorted.", true) })
 }
 /// Asks until it is answered. An answer that was kept would be asked for anew when anything at all is saved, also in the moment in which it comes.
 fn once<I: std.Json, T: std.Json>(mut d: web.Data, mut into: web.Learnt<T>, name: str, input: I) { d.apart(mut into, name, input); if into.now.is_some() { d.forget_apart(name, input) } }
@@ -89,10 +89,10 @@ fn Inbox.mails(i: Inbox) -> Vec<scope.sorting.Evidence> { let out: Vec<scope.sor
 /// The labels in the order in which the server decides, which goes by the first that a rule fits.
 fn Mine.judged_by(m: Mine) -> Vec<scope.sorting.Label> {
     let out = [scope.sorting.Label { key: web.or_empty(one.key), name: web.or_empty(one.name), on: one.on == .Some(true), leaves: one.leaves == .Some(true), rules: part.rules_in(one.rules.clone() ?? .Null), asks: web.or_empty(one.asks) } for one in [m.labels.row(i).to_owned() for i in 0..m.labels.len()]]
-    let place = { key: str => scope.sorting.BUILT_IN.find_index({ it => it == key }) ?? scope.sorting.BUILT_IN.len() }
-    out.sort_by { a, b => place(a.key).cmp(place(b.key)) }
+    out.sort_by { a, b => place_among(a.key).cmp(place_among(b.key)) }
     out
 }
+fn place_among(key: str) -> u64 { scope.sorting.BUILT_IN.find_index({ it => it == key }) ?? scope.sorting.BUILT_IN.len() }
 /// Whether there is a mailbox that may be sorted, and something to sort it by.
 fn Mine.can_sort(m: Mine) -> bool { m.sorted_way().is_some() && m.labels.len() > 0 }
 fn Mine.sorted_way(m: Mine) -> Option<Connected> { if m.way("sort") is .Some(it) && it.ended_at.is_none() && it.changes == .Some(true) && it.stopped != .Some("disconnect") { .Some(it) } else { .None } }
@@ -210,17 +210,17 @@ fn always(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: scope
             for i in 0..m.labels.len() { if m.labels.row(i).key == .Some(label.key.clone()) { raw = .Some(m.labels.row(i).to_owned()) } }
             let .Some(raw) = raw else { continue }
             let (careful, bold) = (with_rule(labels, at, address, .Some(true), one), with_rule(labels, at, address, .None, one))
-            let writes = { careful: bool => sorts(.Rule { label: "${raw.id}", field: "from", contains: address.clone(), careful, was: raw.rules.clone() ?? .Null }).and(web.shuts()) }
             v.el("div", WHOS, [.Key(label.key.clone())]) { v =>
                 if label.rules.any({ it => part.same_rule(it, "from", address) }) { v.el("span", part.QUIET_LINES, []) { v => v.say(t"$name has that rule already.") }; return }
                 if !careful.labels.contains(label.key) { let first = names_said(v, labels, careful.labels); v.el("span", part.QUIET_LINES, []) { v => v.say(t"Not $name: a rule for $first goes first.") }; return }
-                part.button(mut v, t"$name", writes(true))
+                part.button(mut v, t"$name", rule_for(raw, address, true))
                 v.el("span", part.QUIET_LINES, []) { v => v.text(verdict_said(v, labels, careful)) }
-                if known && bold.leaves && !careful.leaves { part.button(mut v, t"$name, and out of the inbox", writes(false), kind: .Bare) }
+                if known && bold.leaves && !careful.leaves { part.button(mut v, t"$name, and out of the inbox", rule_for(raw, address, false), kind: .Bare) }
             }
         }
     } }
 }
+fn rule_for(label: Labelled, address: str, careful: bool) -> web.Act { sorts(.Rule { label: "${label.id}", field: "from", contains: address.clone(), careful, was: label.rules.clone() ?? .Null }).and(web.shuts()) }
 /// Where the mail would go if this label had the rule too.
 fn with_rule(labels: Vec<scope.sorting.Label>, at: u64, address: str, careful: Option<bool>, one: scope.sorting.Evidence) -> scope.sorting.Verdict {
     let all = labels.clone()
