@@ -432,6 +432,12 @@ test "a new mail is written in the designer, and its subject where it stands" {
     assert written.address() == "/designer/$A"
 }
 
+/// How many rows of a list have this in them.
+fn rows_of(p: web.Trial, name: str) -> u64 {
+    let n = 0u64
+    for i in 0..p.app.drawn.nodes.len() { if (p.app.drawn.attr(i.to_u32(), "role") ?? "") == "row" && p.reads_in(i.to_u32()).contains(name) { n += 1 } }
+    n
+}
 test "whatever the server says of a mailing, it stands in the list once, and there is something to read when it is opened" {
     // The mail that it was made of is a draft again only when the server says so.
     for (state, again) in [("scheduled", false), ("going", false), ("unsure", false), ("sent", false), ("stopped", true), ("stopped", false), ("never", false), ("something later", false)] {
@@ -440,7 +446,7 @@ test "whatever the server says of a mailing, it stands in the list once, and the
             let mail = a_draft(",\"state\":\"${if again { "draft" } else { state }}\"").replace("On call", "October news")
             // The list of those that are written has it only while the server calls it a draft.
             let list = mail_trial("/mailings", if again { "[$mail]" } else { "[]" }, one, a_look())
-            let rows = [i for i in 0..list.app.drawn.nodes.len() if list.app.drawn.attr(i.to_u32(), "role") == .Some("row") && list.reads_in(i.to_u32()).contains("October news")].len()
+            let rows = rows_of(list, "October news")
             // One that never went is under its heading, which is folded until somebody presses it.
             if state == "never" { assert rows == 0 && in_order(list, ["Reached nobody 1", "Show them"]); list.press("Show them"); assert list.shows("October news"); list.press("Fold them"); assert !list.shows("October news") } else { assert rows == 1 }
             for address in ["/mailings/$A", "/mailings/$C"] {
@@ -459,7 +465,7 @@ test "what reached nobody stands last and folded, and what nobody has counted sa
     let unknown = a_mailing("sent", ",\"counted\":false").replace("\"gone\":29,\"delivered\":27", none).replace("October news", "Autumn").replace(C, B)
     let p = mail_trial("/mailings", "[]", "[$nobody,$unknown]", a_look())
     assert in_order(p, ["Mailings 2", "Sent 1", "Autumn", "Reached nobody 1"]) && !p.shows("New e-mail") && !p.shows("0 of")
-    p.types("Search", "new e")
+    p.types("Search", "e-mail")
     assert p.shows("New e-mail") && !p.shows("Autumn")
     // Whoever has it open sees where it stands.
     let open = mail_trial("/mailings/$C", "[]", "[$nobody]", a_look())
