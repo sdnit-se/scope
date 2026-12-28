@@ -791,3 +791,30 @@ test "what the browser did not copy is not said to be copied, and what it did is
     p.hits("Mod+c")
     assert p.shows("3 rows copied.") && !p.shows("Copied.")
 }
+
+fn goes_on_to(mut p: web.Trial, address: str) { p.happens(web.Happened { what: "back", text: address.clone() }) }
+test "while somebody searches a list and its columns become others, what stands there is still read" {
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
+    let choices = ",\"choices\":[{\"is\":\"note\",\"words\":\"Note\"}]"
+    let note: Vec<str> = [field("title", "Title", "text"), field("sort", "Type", "choice", choices), field("origin", "Origin", "text", ",\"sets\":false")]
+    let kinds = "[{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${std.text.join(note, ",")}]}]"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let p = web.trial(site, "/note?view=all&by=sort&words=lunch&columns=title", [("note", "[{\"id\":\"$A\",\"title\":\"Lunch with Bo\",\"sort\":\"note\",\"origin\":null},{\"id\":\"$B\",\"title\":\"Called\",\"sort\":\"note\",\"origin\":null}]")], kinds: kinds)
+    assert p.shows("Lunch with Bo") && !p.shows("Called")
+    // The question is another one now, and the rows of the one before stand until its answer comes.
+    goes_on_to(mut p, "/note?view=all&by=sort&words=lunch&columns=title,origin")
+    assert p.shows("Lunch with Bo") && !p.shows("Called")
+    p.settles()
+    assert p.shows("Lunch with Bo") && !p.shows("Called")
+}
+
+test "two questions after each other, before the first is answered, leave no row of the one before" {
+    let p = a_list("/deal?view=all")
+    goes_on_to(mut p, "/deal?view=all&only=${web.encoded("[{\"field\":\"stage\",\"is\":\"won\"}]")}")
+    assert p.shows("Network")
+    // Of another company nothing of this stands there, not even while it waits.
+    goes_on_to(mut p, "/deal?view=all&only=${web.encoded("[{\"field\":\"company\",\"is\":\"$B\"}]")}")
+    assert !p.shows("Network")
+    p.settles()
+    assert p.shows("Network")
+}
