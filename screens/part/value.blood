@@ -290,7 +290,11 @@ pub fn said(by: web.Tongue, f: scope.Field, now: str) -> str {
         .Emails => std.text.join(list(now), ", "),
         .Phone => phone_said(text, f.country ?? "SE"),
         .Phones => std.text.join([phone_said(one, f.country ?? "SE") for one in list(now)], ", "),
-        .Number => "${by.number(now)}${if shown_as(f, "percent") { if by.language == .Swedish { "\u{a0}%" } else { "%" } } else { "" }}",
+        .Number => {
+            let share = shown_as(f, "percent")
+            let bare = if share { scaled(now, 100.0) } else { now.clone() }
+            "${by.number(if decimals(f) is .Some(n) { to_digits(bare, n) } else { bare })}${if share { per_cent(by) } else { "" }}"
+        },
         .Money => if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { by.sum(std.json.encode(sum.amount), sum.currency) } else { text },
         .Date => if web.day(text) is .Some(day) { by.day(day) } else { text },
         .Time => if web.moment(text) is .Some(moment) { by.says(t"$moment") } else { text },
@@ -311,6 +315,21 @@ fn word_for(by: web.Tongue, f: scope.Field, value: str) -> str {
 pub fn choice_called(c: scope.Choice) -> str { if c.words is .Some(it) { it.clone() } else { c.value.clone() } }
 /// How the server says that a field is shown, such as `{"as": "percent"}`.
 fn shown_as(f: scope.Field, how: str) -> bool { f.shown is .Some(it) && std.json.encode(it).contains("\"as\":\"$how\"") }
+/// How many digits somebody wants behind the point. Without it a number is written as it is, and a sum in whole kronor.
+pub fn decimals(f: scope.Field) -> Option<u64> { if f.shown is .Some(it) && it.get_view("decimals") is .Some(n) && n.as_f64() is .Some(many) && many >= 0.0 && many <= 6.0 { .Some(many.to_u64()) } else { .None } }
+/// A share is kept as one, 0.35, and is read and written as 35 %, as in today's screens. What a computer adds far behind the point is no part of it.
+fn scaled(number: str, by: f64) -> str {
+    let much = std.num.parse_f64(number) ?? return number.clone()
+    let out = std.json.encode(std.f64.round(much * by * 1_000_000_000.0) / 1_000_000_000.0)
+    out.strip_suffix(".0") ?? out
+}
+/// `12.345`, which among other numbers can be twelve thousand as well, and is neither thousand nor million as a percentage.
+fn digits_said(text: str) -> Option<str> {
+    let bare = text.replace("%", "").trim().replace(",", ".")
+    if std.bytes.of_str(bare).all({ c => std.text.is_ascii_digit(c) || c == '.' || c == '-' }) && (try std.num.parse_f64(bare)).is_ok() { .Some(bare) } else { .None }
+}
+fn per_cent(by: web.Tongue) -> str { if by.language == .Swedish { "\u{a0}%" } else { "%" } }
+fn to_digits(number: str, n: u64) -> str { if (try std.num.parse_f64(number)).ok() is .Some(much) { std.text.fmt_f64_fixed(much, n) } else { number.clone() } }
 
 /// A Swedish number as people write it, `070-123 45 67`, and any other with its country.
 fn phone_said(text: str, home: str) -> str {
@@ -344,7 +363,7 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false) {
     }
 }
 /// A sum as it is read: whole kronor, but for one so small that they would say something else.
-fn seen_sum(by: web.Tongue, f: scope.Field, now: str) -> str { if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) && std.f64.abs(std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0) >= 100.0 { by.whole(std.json.encode(sum.amount), sum.currency) } else { said(by, f, now) } }
+fn seen_sum(by: web.Tongue, f: scope.Field, now: str) -> str { if decimals(f) is .Some(n) && n > 0 && (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { by.sum(to_digits(std.json.encode(sum.amount), n), sum.currency) } else if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) && std.f64.abs(std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0) >= 100.0 { by.whole(std.json.encode(sum.amount), sum.currency) } else { said(by, f, now) } }
 /// How many steps there are to where something is won or lost, for a choice that has these two.
 fn stages(f: scope.Field) -> u64 {
     let .Some(all) = f.choices else { return 0 }
@@ -379,7 +398,7 @@ fn written(by: web.Tongue, f: scope.Field, now: str) -> str {
     if now == "null" || f.holds is .Secret { return "" }
     match f.holds {
         .Money => if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { let amount = std.json.encode(sum.amount); if by.signs().0 == "\u{a0}" { by.sum(amount, sum.currency).replace("\u{a0}", " ") } else { "${by.bare_number(amount)} ${if sum.currency == "SEK" { "kr" } else { sum.currency.clone() }}" } } else { (try std.json.decode<str>(now)).ok() ?? now.clone() },
-        .Number => if (try std.json.decode<str>(now)).ok() is .Some(text) { text } else { if by.signs().0 == "\u{a0}" { by.number(now).replace("\u{a0}", " ") } else { by.bare_number(now) } },
+        .Number => if (try std.json.decode<str>(now)).ok() is .Some(text) { text } else if shown_as(f, "percent") { by.bare_number(scaled(now, 100.0)) } else { if by.signs().0 == "\u{a0}" { by.number(now).replace("\u{a0}", " ") } else { by.bare_number(now) } },
         .Emails | .Phones | .Choices => std.text.join(list(now), "\n"),
         .Phone | .Link | .Any | .Choice => said(by, f, now),
         _ => (try std.json.decode<str>(now)).ok() ?? now.clone(),
@@ -391,6 +410,10 @@ fn read(f: scope.Field, text: str, before: str) -> Read {
     let bare = text.trim()
     if bare.is_empty() { return if f.needed { .Not(t"This cannot be empty.") } else { .Is("null") } }
     match f.holds {
+        .Number if shown_as(f, "percent") => {
+            let said: Option<str> = if number_said(bare) is .Some(n) { .Some(n) } else { digits_said(bare) }
+            if said is .Some(n) { .Is(scaled(n, 0.01)) } else { .Not(t"This has to be a percentage, such as 35 or 12.5.") }
+        },
         .Number => if number_said(bare) is .Some(n) { .Is(n) } else { .Not(t"This has to be a number, such as 1 250 or 0.5.") },
         .Money => {
             let was = if (try std.json.decode<scope.Money>(before)).ok() is .Some(sum) { sum.currency.clone() } else { "SEK" }
