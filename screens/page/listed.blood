@@ -3,6 +3,8 @@ namespace page
 
 @derive(std.Json)
 pub enum ListSaid {
+    /// All that the list shows are put on a mailing list, or on a new one of this name.
+    EnlistAll { list: str, name: str },
     Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 }, Tie { index: u64 },
     Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str, swedish: bool },
     Pick { id: str }, Reach { id: str }, PickAll, LetGo, Copy { id: str, columns: Vec<str> }, Put { field: str, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
@@ -114,6 +116,10 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             let by = web.Tongue { other: d.now_here.other.clone(), language: if d.now_here.other.is_empty() { .English } else { .Swedish }, ..clock_of(d) }
             d.copies(s.as_text(by, k, lay, columns, ids), if n == 1 { .None } else { .Some(t"$n rows copied.") })
         },
+        .EnlistAll { list, name } => {
+            let ids = [s.row(i).id.clone() for i in 0..s.order.len()]
+            if !ids.is_empty() { part.enlists(mut d, list, name, scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }, ids.len()) }
+        },
         .Put { field, value, shown } => {
             if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
             let writes: Vec<web.Write> = []
@@ -218,12 +224,11 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let names = [one.key.clone() for one in part.arranged(columns, v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now)]
     let fields = k.fields.clone()
     let letters = v.letters.clone()
-    let (before, after) = around(s, at, lay)
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
     let mine = mine_tab(mut v, at, tab, lay, k)
     let press = if !mine.to.is_empty() { mine.does.clone().and(web.go(mine.to)) } else if mine.on { web.say(ListSaid.Unonly { field: "owner" }) } else { web.say(ListSaid.Only { index: .None, field: "owner", how: "is", value: .Str { value: "me" } }) }
     if has_owners(v, lay, k) { keys.push(.Keys("m", press.clone())) }
-    if !lay.own { keys.append_move(keys_between(before, after)) }
+    keys.append_move(s.steps(at, lay))
     // While the page of what is open is being arranged, taking back is about that, also from the list and from nowhere.
     if !at.open.is_empty() { keys.append_move(undoes_here(s.one)) }
     let all: web.Set = if lay.own { .None } else { .Keys("Mod+a", web.say(ListSaid.PickAll)) }
@@ -233,7 +238,12 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     part.beside(mut v, keys) { v =>
         v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }, all.clone(), copies.clone()]) { v =>
             top(mut v, s, at, lay, k, tab, columns, mine, press)
-            for one in mut columns { one.sum = summed(v, s, one.key) }
+            let sums = sums_of(at, tab, k.fields)
+            // One row says all of it already, unless somebody has asked for more. What the page fills in itself is in no row, so nothing is worked out from that.
+            if !s.sums.is_empty() && sums.any({ one => names.contains(one.0) }) && (s.order.len() > 1 || !at.sums.is_empty()) { for n in 0..columns.len() { for f in k.fields { if f.name == columns[n].key && !lay.fills.contains(f.name) {
+                if sums.find_index({ one => one.0 == f.name }) is .Some(i) { columns[n].sum = sum_said(v.tongue, f, sums[i].1, s.sums); columns[n].sort_of = figure_is(f, sums[i].1) }
+                columns[n].below = .Some(sums_offered(at, lay, sums, f))
+            } } } }
             if v.narrow { finds(mut v, at) }
             tests_shown(mut v, s, at, tab, k)
             if lay.kind == "file" { v.gallery = [s.rows.key(i) for i in s.order] }
@@ -305,6 +315,12 @@ fn day_and_time(by: web.Tongue, text: str) -> str { if web.moment(text) is .Some
 fn keys_of_list(lay: Lay, at: ListAt, has_picked: bool) -> Vec<web.Set> {
     [.Keys("/", web.focus("words")), if has_picked { .Keys("Escape", web.say(ListSaid.LetGo)) } else if at.open.is_empty() { .None } else { .Keys("Escape", web.go(closed(lay, at))) }]
 }
+/// The next one and the one before: from the open one to another, and by J back into the list or the board, to where one was, when nothing is open and nothing has the keyboard. On a row the row hears them itself.
+fn List.steps(s: List, at: ListAt, lay: Lay) -> Vec<web.Set> {
+    if at.open.is_empty() { return [.Keys("j", web.focus(web.NOW))] }
+    let (before, after) = around(s, at, lay)
+    keys_between(before, after)
+}
 /// Where the records before and after the open one are, or nothing.
 fn around(s: List, at: ListAt, lay: Lay) -> (str, str) {
     let .Some(i) = s.place_of(at.open) else { return ("", "") }
@@ -346,13 +362,6 @@ fn opens_as(mut v: web.View, lay: Lay, at: ListAt) -> str { if at.full.is_empty(
 /// The list as it is without what is open in it.
 fn closed(lay: Lay, at: ListAt) -> str { lay.to(ListAt { open: "", full: "", told: "", side: "", write: "", ..at.clone() }) }
 fn to_another(lay: Lay, at: ListAt, open: str, full: str) -> str { lay.to(ListAt { open: open.clone(), full: full.clone(), side: "", write: "", ..at.clone() }) }
-/// What a column comes to, when it has sums and more than one row.
-fn summed(v: web.View, s: List, key: str) -> str {
-    let out: Vec<str> = []
-    // A sum of what has been fetched so far would look like the sum of all.
-    if s.order.len() > 1 && s.count <= MOST { for one in s.sums { if one.name == key { let two = one.value.split(" "); out.push(v.tongue.whole(two[0], two[1])) } } }
-    std.text.join(out, " + ")
-}
 /// What there is to draw with before the server has said what a kind has.
 fn nothing_yet(lay: Lay) -> scope.Kind { scope.Kind { name: lay.kind.clone(), words: "", label: "name", may: [], fields: [] } }
 
@@ -496,7 +505,9 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let people = s.owners.clone()
         if across && v.me.member is .Some(me) && !people.any({ one => one.id == me }) { let _ = try people.insert(0, web.Link { id: me }) }
         let (by_owner, has_mine) = (tests_in(at, tab).any({ one => is_on(one, "owner") }), !people.is_empty() && v.me.member == .Some(people[0].id))
-        let room = room_of(wide, v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len() + (if one.items.is_empty() { 0 } else { 3 }), one.on, one.count) for one in all], std.num.max(1, lay.tabs.len()), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, looks_of(at, tab, k).len())
+        // Everybody that the list shows can be put on a mailing list at once. One with more people than a list can show here is one that no mailing goes to. A calendar shows only some days of them.
+        let enlists = lay.kind == "person" && !lay.own && at.trashed.is_empty() && !v.narrow && s.order.len() > 0 && k.may.contains("change") && v.kind("listed").is_some() && s.count <= MOST && as_calendar(at, tab, .Some(k.clone())).is_none()
+        let room = room_of(wide - (if enlists { 36 } else { 0 }), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len() + (if one.items.is_empty() { 0 } else { 3 }), one.on, one.count) for one in all], std.num.max(1, lay.tabs.len()), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, looks_of(at, tab, k).len())
         // As many as there is room for, the one that is open among them, and the rest behind a press.
         let (first, more): (Vec<part.Tab>, Vec<part.Item>) = ([], [])
         let next: str = ""
@@ -516,7 +527,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             let on = its_shape(at, tab, k).0 == looks
             shapes.push(part.Item { words: words.clone(), act: web.go(lay.to(ListAt { looks: if !on { looks.clone() } else if tab.looks == looks { "table" } else { "" }, sort: "", per: "", day: "", ..at.clone() })), sign: look, on })
         }
-        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, v, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(at, lay, k, names) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(s, at, lay, tab, k) } else { [] } }])
+        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, v, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(at, lay, tab, k, names) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(s, at, lay, tab, k) } else { [] } }])
         // Those among the settings are short, and want none of it.
         // It stands there from the first drawing, so that nothing moves when the rows come.
         let files: Vec<part.Item> = []
@@ -547,6 +558,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             if saves { part.button(mut v, t"Save", saved(.Keep { columns: kept.clone() })) }
             part.actions(mut v, "keep", [kept_anew(tab, order)], true)
         }
+        if enlists { let n = s.order.len(); part.actions(mut v, "all", [part.Item { words: t"Add all $n to a mailing list", act: web.nothing(), sign: .Mailings, body: .Value { field: scope.Field { links: .Some("list"), needed: true, ..scope.Field.plain("list", "List", .Link) }, now: "null", writes: web.say(ListSaid.EnlistAll { list: web.TYPED, name: "" }), makes: part.new_list(v, web.say(ListSaid.EnlistAll { list: "", name: web.TYPED })) } }], true) }
         if lay.also is .Some(one) { part.actions(mut v, "also", [one.clone()], true) }
         if makes is .Some(it) { part.actions(mut v, "new", [it.clone()], !room.has_words, true) } else if awaited is .Some(words) { v.el("div", part.AROUND, []) { v => part.button(mut v, words, web.nothing(), kind: .Main, sign: .New, alone: !room.has_words, off: true) } }
     }
@@ -608,9 +620,14 @@ const OWNER: web.Look = web.look("owner", [.Row(.S2), .Pad(.S1, .S1), .Weight(.F
 /// What Scope keeps for itself about a record: where it stands by hand, its mark, and what it was merged into. Nobody groups, filters or lists by these.
 fn is_inner(f: scope.Field) -> bool { f.name is "place" | "logo" | "picture" | "merged_into" }
 /// Which fields show, by pressing on them, what it is grouped by, and a way to keep it all.
-fn columns_offered(at: ListAt, lay: Lay, k: scope.Kind, names: Vec<str>) -> Vec<part.Item> {
+fn columns_offered(at: ListAt, lay: Lay, s_tab: Tab, k: scope.Kind, names: Vec<str>) -> Vec<part.Item> {
     // All of the list's, also the one that it is grouped by, which is not drawn meanwhile, or it would be gone from the list when that is saved.
     let (out, now) = (Vec.new<part.Item>(), names.clone())
+    // Whether anything stands below them. What that is, is chosen there.
+    let on = sums_of(at, s_tab, k.fields).any({ one => now.contains(one.0) })
+    let money = [(f.name.clone(), "sum") for f in k.fields if f.holds is .Money && summable(f) && now.contains(f.name)]
+    let first: str = if money.is_empty() { "${k.label}=count" } else if s_tab.saved { sums_kept(money) } else { "" }
+    out.push(part.Item { words: t"Sums below", act: web.go(lay.to(ListAt { sums: if on { "none" } else { first }, ..at.clone() })), on, marks: .Any })
     for f in k.fields {
         if f.holds is .Data | .Id || f.name == k.label || is_inner(f) { continue }
         let on = now.contains(f.name)
@@ -853,7 +870,7 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: 
         let tab = s.tab(at, lay)
         if at.trashed.is_empty() { items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked")) }
         if n >= 2 && part.can_one("merge", k, all) is .Some(it) { items.push(it) }
-        for name in ["favorite", "turn_down", "erase", "trash", "restore", "erase_trashed"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
+        for name in ["favorite", "turn_down", "erase", "enlist", "trash", "restore", "erase_trashed"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
         items.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: names.clone() }), sign: .Files })
         // On a phone they would take a fifth of the screen from the rows, so they stand behind one press.
         if v.narrow { part.menu(mut v, "picked", t"What to do with them", items) } else { part.actions(mut v, "picked", items) }

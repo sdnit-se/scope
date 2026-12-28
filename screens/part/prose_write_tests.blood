@@ -265,3 +265,27 @@ test "links, folds, a line across, and signs that mark what stands between them"
     w.asks("deleteContentBackward")
     assert w.lines[0].within.is_empty() && w.lines[1].within.is_empty()
 }
+
+test "a text that may hold less than all gets nothing else, however it comes, and loses no words" {
+    let w = Writing { only: ["bulletList", "bold", "link"], ..text("|") }
+    w.types("## **b** *i* `c` @kim /he")
+    assert w.shown() == "\\#\\# **b** \\*i\\* \\`c\\` @kim /he|" && w.seeks() is .None
+    for did in [Did.Turn("heading 1"), .Turn("blockquote"), .Mark("italic"), .Rule, .Deeper] { w.does(did) }
+    assert w.lines.len() == 1 && w.lines[0].is == "paragraph" && w.lines[0].within.is_empty() && w.lines[0].set.is_empty()
+    w.does(.Turn("bulletList"))
+    assert w.lines[0].within.len() == 2
+    let from = text("## Rubrik\n\n- [ ] _att_ **göra**\n\n---\n\n> citat")
+    from.does(.Marks { at: "${from.lines[0].id} 0 ${from.lines[from.lines.len() - 1].id} 5" })
+    let there = Writing { only: ["bulletList", "bold", "link"], ..text("|") }
+    let (plain, own) = from.copied() ?? ("", "")
+    there.does(.Said(Said { how: "insertFromPaste", text: plain, own, from: there.marked.from, to: there.marked.to }))
+    std.test.assert_eq_str("what comes from another text of ours", there.shown(), "Rubrik\n\natt **göra**\n\ncitat|")
+}
+
+test "something of a page's own counts as one letter, and one step back takes it away" {
+    let w = text("Hej |, tack")
+    w.does(.Puts("{\"type\":\"field\",\"attrs\":{\"label\":\"Förnamn\",\"field\":\"firstName\"}}"))
+    assert w.lines[0].runs.len() == 3 && w.lines[0].runs[1].thing.contains("firstName") && w.marked.to.at == 5
+    w.does(.Undo)
+    assert w.shown() == "Hej |, tack"
+}

@@ -69,6 +69,19 @@ struct AList { id: scope.Id, kind: Option<str> = .None, looks: Option<str> = .No
 @derive(std.Json)
 struct Asked_ { @std.Json(rename: "where") fits: Option<std.json.Value> = .None }
 
+/// With the columns and grouping, the list can ask for its rows as soon as somebody presses it.
+fn lists_ask(kinds: Vec<scope.Kind>, rows: Vec<Kept>) -> Option<scope.Find> {
+    // In an order of their own, so that it is the same question when something has been moved.
+    let ids = ["${to.id}" for one in rows if one.target is .Some(to) && to.kind == .Some("view")]
+    if ids.is_empty() { return .None }
+    ids.sort_by { a, b => a.cmp(b) }
+    .Some(scope.Find { kind: "view", fields: .Some(open_to(kinds, "view", ["kind", "looks", "ask", "columns", "groups"])), limit: .Some(500), fits: .Some(scope.Where { field: .Some("id"), equals: (try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() }) })
+}
+pub fn lists_at_side(d: web.Data) -> Option<scope.Find> {
+    if d.kind("entry").is_none() { return .None }
+    lists_ask(d.kinds, d.remembers<Kept>(entries_ask(d.kinds)))
+}
+
 /// Something that is kept, and where it leads. `sign` is that of its kind when it has no face.
 struct Leading { id: str, name: str, to: str, face: web.Link, sign: Sign, folder: str, own: bool, gone: bool = false }
 /// A folder, or what stands in none: `mine` or `all`.
@@ -84,10 +97,7 @@ fn side_of(mut v: web.View, places: Vec<(str, web.Words, Sign)>, whole: bool = f
     in_places(mut rows)
     let out = Side {}
     for one in rows { if one.member.is_some() && one.sort == .Some("hides") { out.hidden = one.takes_away.clone() ?? []; out.hides = .Some(one.id) } }
-    // In an order of their own, so that it is the same question when something has been moved.
-    let ids = ["${to.id}" for one in rows if one.target is .Some(to) && to.kind == .Some("view")]
-    ids.sort_by { a, b => a.cmp(b) }
-    let lists: Lists = if ids.is_empty() { Lists {} } else { v.looks<scope.Find, Lists>("find", scope.Find { kind: "view", fields: .Some(open_to(v.kinds, "view", ["kind", "looks", "ask"])), limit: .Some(500), fits: .Some(scope.Where { field: .Some("id"), equals: (try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() }) }).1 ?? Lists {} }
+    let lists: Lists = if lists_ask(v.kinds, rows) is .Some(ask) { v.looks<scope.Find, Lists>("find", ask).1 ?? Lists {} } else { Lists {} }
     for one in rows { let gone = one.member.is_none() && out.hidden.contains("${one.id}"); if one.sort == .Some("folder") && (whole || !gone) { out.folders.push(Folder { key: "${one.id}", name: web.or_empty(one.name), own: one.member.is_some(), gone }) } }
     for one in rows {
         let (id, own) = ("${one.id}", one.member.is_some())
@@ -102,7 +112,7 @@ fn side_of(mut v: web.View, places: Vec<(str, web.Words, Sign)>, whole: bool = f
             if kind != "view" { to = beside_of(kind, "${it.id}"); sign = sign_of(kind) } else { for list in lists.rows { if list.id == it.id {
                 let of = web.or_empty(list.kind)
                 // All of a kind that has a place is that place.
-                if own || !is_all_of(list) || !has_place(places, of) { to = list_of(of).replace("view=all", "view=${it.id}"); sign = if list.looks == .Some("board") { .Board } else { sign_of(of) } }
+                if own || !is_all_of(list) || !has_place(places, of) { to = kept_list_of(of, "${it.id}"); sign = if list.looks == .Some("board") { .Board } else { sign_of(of) } }
             } } }
         } else if one.kind is .Some(kind) && v.kind(kind) is .Some(k) {
             if own || !has_place(places, kind) { to = list_of(kind).split("?")[0].clone(); sign = sign_of(kind); if name.is_empty() { name = v.tongue.word(k.words) } }
@@ -115,7 +125,7 @@ fn side_of(mut v: web.View, places: Vec<(str, web.Words, Sign)>, whole: bool = f
     out
 }
 fn is_all_of(list: AList) -> bool { list.looks != .Some("board") && !(list.ask is .Some(ask) && ask.fits.is_some()) }
-fn has_place(places: Vec<(str, web.Words, Sign)>, kind: str) -> bool { let to = list_of(kind).split("?")[0].clone(); places.any({ one => "/${one.0}" == to }) }
+fn has_place(places: Vec<(str, web.Words, Sign)>, kind: str) -> bool { let to = list_of(kind).split("?")[0].clone(); places.any({ one => way_of(one.0) == to }) }
 fn Side.in_folder(s: Side, key: str) -> Vec<Leading> { [one.clone() for one in s.things if one.folder == key] }
 /// Which of them one is at, if any: the list itself, or the very record.
 fn Side.here(s: Side, address: str) -> str {
@@ -406,7 +416,7 @@ fn behind_more(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)
     v.el("div", POPUP, [.Popup(shuts.clone()), .Attr("data-sheet", ""), .Role("dialog"), .Label(t"More")]) { v => v.el("div", PHONE_IN, []) { v =>
         if arranging { in_order_all(mut v, shown, all, places, done); return }
         v.el("div", PHONE_PLACES, [.Tracks([.Share(1), .Share(1), .Share(1)])]) { v =>
-            for i in std.num.min(3, shown.len())..shown.len() { let one = shown[i].clone(); place(mut v, a, one.0, one.1, one.2, [.Press(shuts.clone().and(web.go("/${one.0}")))], !here.is_empty(), shown.any({ it => it.0 == "list" })) }
+            for i in std.num.min(3, shown.len())..shown.len() { let one = shown[i].clone(); place(mut v, a, one.0, one.1, one.2, [.Press(shuts.clone().and(web.go(way_of(one.0))))], !here.is_empty(), shown.any({ it => it.0 == "list" })) }
             place(mut v, a, "settings", t"Settings", .Settings, [.Press(shuts.clone().and(web.go("/settings")))])
         }
         report_problem(mut v, shuts)

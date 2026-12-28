@@ -17,7 +17,7 @@ pub struct Settings {
 pub struct Colleague { pub id: scope.Id, pub name: Option<str> }
 /// What somebody asks for on the pages about their mail.
 @derive(std.Json)
-pub enum SettingsSaid { Earlier, Undoes(str), Sorts(scope.sorting.SortMail), Looks, MoreMail }
+pub enum SettingsSaid { Earlier, Undoes(str), Sorts(scope.sorting.SortMail), Looks, MoreMail, Takes(bool) }
 impl web.Page<SettingsAt, SettingsSaid> for Settings {
     fn asks(mut s: Self, at: SettingsAt, mut d: web.Data) {
         match at.open {
@@ -34,12 +34,12 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
                 d.asks(mut s.jobs, "jobs", scope.Nothing {})
                 d.asks(mut s.stands, "production.look", scope.Nothing {})
             },
-            "look" => (),
+            "look" | "everything" => (),
             // An address that nobody knows shows the profile.
             _ => { if d.member is .Some(me) { d.find(mut s.me, scope.Find { kind: "member", limit: .Some(1), fits: .Some(web.is("id", me)) }) } },
         }
     }
-    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d), .Sorts(ask) => s.mine.inbox.sorts(ask, mut d), .Looks => s.mine.inbox.anew(mut d), .MoreMail => s.mine.inbox.shown += MORE_MAIL } }
+    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d), .Sorts(ask) => s.mine.inbox.sorts(ask, mut d), .Looks => s.mine.inbox.anew(mut d), .MoreMail => s.mine.inbox.shown += MORE_MAIL, .Takes(yes) => { let kinds = if yes { all_kinds(d.kinds) } else { [] }; d.takes_all(kinds) } } }
     fn view(s: Self, at: SettingsAt, mut v: web.View) {
         if v.narrow && at.open.is_empty() { part.settings_places(mut v, "", true); return }
         match at.open {
@@ -54,6 +54,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             "mail" | "mail-sorting" | "app-preferences" => set_mail(mut v, s.mine, at),
             "sorted" => set_sorted(mut v, s.mine),
             "inbox" => set_inbox(mut v, s.mine),
+            "everything" => set_everything(mut v),
             _ => set_you(mut v, s, at),
         }
     }
