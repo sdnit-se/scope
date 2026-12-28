@@ -63,7 +63,9 @@ const meanwhile = async () => {
   is('a press that was left behind is never done, and nobody is asked to stay for it', !(await mailings()).length && !(await asks_to_stay()))
 
   // Planned, and then sending from here is closed again.
-  await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Send to 3' }).waitFor(); await plans(); await page.getByText('It goes').waitFor()
+  // The time that was chosen has stayed with the mail, though somebody was elsewhere.
+  await page.goto(`${at}/mailings/${draft}`); await page.getByRole('button', { name: 'Plan for 3' }).waitFor(); is('from whom and when stays with the mail while one is elsewhere', (await page.getByRole('button', { name: /^When: / }).innerText()) !== 'When: now')
+  await page.getByRole('button', { name: 'Plan for 3' }).click(); await page.getByText('It goes').waitFor()
   await lets(null); await Bun.sleep(3_500)
   const was = (await mailings())[0]!.goes_at
   await page.getByRole('button', { name: 'Another time' }).click(); await page.getByRole('textbox', { name: /^A day/ }).fill('+3w'); await page.getByRole('button', { name: 'Use this time' }).click(); await page.getByText('Sending from here is not open yet.').waitFor()
@@ -79,7 +81,7 @@ const meanwhile = async () => {
   await page.screenshot({ path: `${pictures}/stopping.png` })
   await page.goto(`${at}/mailings`); await page.getByText('Stopping').first().waitFor(); is('and stands in the list', true)
   await page.goto(`${at}/mailings/${draft}`)
-  await page.getByText('It was stopped. 3 got it before that').waitFor({ timeout: 20_000 })
+  await page.getByText('It was stopped. 3 got it before that').waitFor({ timeout: 20_000 }).catch(async (no) => { console.log('Scope says', JSON.stringify(await does('find', { kind: 'mailing', fields: ['state', 'gone', 'leaving', 'unsure'], where: { field: 'draft', is: draft } })), 'letters', (await came()).length); throw no })
   is(`those that were on their way got it once (${(await came()).length})`, (await came()).length === 3 && new Set((await came()).map((one) => one.to[0])).size === 3)
 }
 
