@@ -1,0 +1,112 @@
+namespace scope.prepared
+
+/// A few different views of the same record may be current at once. The signature covers the exact evidence,
+/// including the values of the visible fields. Even a change while a request is away invalidates its answer.
+@derive(std.Json)
+priv struct Version {
+    revision: str, until: str, sources: Vec<scope.Id>, answer: scope.Secret, flagged: bool = false,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Saved { id: i64, versions: Vec<Version> }
+
+priv fn saved(id: scope.Id) -> Option<Saved> needs { scope.Records } fails { scope.Refusal } {
+    let rows: Vec<Saved> = scope.known_unseen("The signature is checked against today's visible sources before opening a proposal.", sql"""
+        SELECT r.id, coalesce(p.versions, '[]') AS versions FROM record r LEFT JOIN proposals p ON p.id = r.id WHERE r.id = $id
+        """)?
+    rows.get_cloned(0)
+}
+
+priv fn replace(one: Saved) needs { scope.Records } fails { scope.Refusal } {
+    let versions = one.versions.filter { v => v.until > scope.moment() }
+    let columns: Vec<str> = ["id", "versions", "expires"]
+    if versions.is_empty() { scope.Records.keep("proposals", columns, [[sql.int(one.id)]])?; return }
+    let expires = versions[0].until.clone()
+    for v in versions { if v.until < expires { expires = v.until.clone() } }
+    scope.Records.keep("proposals", columns, [[sql.int(one.id), sql.text(std.json.encode(versions)), sql.text(expires)]])?
+}
+
+priv fn current(one: Plan) -> Proposal needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if one.evidence.sources.is_empty() { return Proposal { state: "empty" } }
+    if saved(one.target.record)? is .Some(row) {
+        for v in row.versions {
+            if v.revision != one.revision || v.until <= scope.moment() { continue }
+            let .Ok(text) = try scope.Vault.open(v.answer) else { continue }
+            let .Ok(answer) = try std.json.decode<Proposal>(text) else { continue }
+            return Proposal { flagged: v.flagged, revision: one.revision.clone(), ..answer }
+        }
+    }
+    Proposal { state: if limited(one.choice, used()?) { "limited" } else { "missing" } }
+}
+
+priv fn store(one: Plan, answer: Proposal) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let .Some(row) = saved(one.target.record)? else { return }
+    let until = scope.moment_after(scope.moment(), if answer.state == "ready" { "7 days" } else { "1 hour" })
+    let sources = one.evidence.links.clone()
+    for source in one.evidence.sources { sources.push(source.id) }
+    let versions: Vec<Version> = [Version { revision: one.revision.clone(), sources, until, answer: scope.Vault.seal(std.json.encode(answer), one.revision) }]
+    for v in row.versions { if v.revision != one.revision && versions.len() < 8 { versions.push(v.clone()) } }
+    replace(Saved { id: row.id, versions })?
+}
+
+priv fn read(target: Target) -> Proposal needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let .Some(choice) = setup() else { return Proposal { state: "off" } }
+    current(plan(target, choice)?)?
+}
+
+priv fn prepare(target: Target) -> State needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let found = read(target)?
+    if found.state != "missing" { return State { state: found.state.clone() } }
+    scope.later("prepared.make", target, "prepare ${target.record} ${std.enc.hex_str(scope.Vault.random(16))}", .None, .Some(target.record))?
+    State { state: "queued" }
+}
+
+priv fn wrong(ask: Wrong) -> State needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let answer = read(Target { kind: ask.kind.clone(), record: ask.record })?
+    if answer.state != "ready" || answer.revision != ask.revision {
+        fail scope.Refusal.on("revision", "Read the current proposal before marking it wrong.")
+    }
+    if !answer.flagged && saved(ask.record)? is .Some(row) {
+        for v in mut row.versions { if v.revision == ask.revision { v.flagged = true } }
+        replace(row)?
+        let today = used()?
+        today.wrong += 1
+        scope.Records.remember("prepared today", std.json.encode(today))?
+    }
+    State { state: "flagged" }
+}
+
+priv fn expire(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let rows: Vec<Saved> = scope.known_unseen("Drops expired copies without opening them.", sql"SELECT id, versions FROM proposals WHERE expires <= :now")?
+    for row in rows { replace(row)? }
+    scope.Nothing {}
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct ToDrop { id: i64 }
+
+priv fn discarded(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let ids: Vec<scope.Id> = []
+    let all = false
+    for line in lines {
+        if line.is_new() && !(line.kind is "about" | "message") { continue }
+        if ours(line)? || line.kind == "person" && line.touched("erased") { all = true }
+        if line.kind == "setting" { continue }
+        ids.push(line.record)
+        if line.kind == "message" && (try scope.Id.parse(line.value("thread"))).ok() is .Some(thread) { ids.push(thread) }
+        if line.kind == "about" {
+            for field in ["item", "target"] {
+                for value in [line.before(field), line.value(field)] {
+                    if (try scope.Id.parse(value)).ok() is .Some(id) { ids.push(id) }
+                }
+            }
+        }
+    }
+    if ids.is_empty() && !all { return }
+    let rows: Vec<ToDrop> = scope.known_unseen("Discards copies when the records behind them change.", sql"""
+        SELECT id FROM proposals p WHERE $all OR id IN ${scope.these(ids)}
+        OR EXISTS (SELECT 1 FROM json_each(p.versions) v, json_each(v.value, '$$.sources') s
+            WHERE s.value IN (SELECT value FROM json_each(${std.json.encode(ids)})))
+        """)?
+    if !rows.is_empty() { scope.Records.keep("proposals", ["id"], [[sql.int(row.id)] for row in rows])? }
+}

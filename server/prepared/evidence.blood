@@ -1,0 +1,75 @@
+namespace scope.prepared
+
+/// No SQL for evidence. In particular, being allowed to see a company does not give the right to read a note about it.
+priv fn sees(sights: Vec<scope.Sight>, kind: str, field: str) -> bool {
+    sights.any { one => one.kind == kind && one.may.contains("see") && one.sees.contains(field) }
+}
+
+priv fn equal<T: std.Json>(field: str, value: T) -> scope.Where {
+    scope.Where { field: .Some(field.clone()), equals: .Some(scope.to("", value).1) }
+}
+
+@derive(std.Json)
+priv struct Item {
+    id: scope.Id, title: Option<str> = .None, subject: Option<str> = .None, body: Option<str> = .None,
+    due: Option<str> = .None, state: Option<str> = .None, at: Option<str> = .None, direction: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct Source {
+    id: scope.Id, kind: str, text: str, at: str, state: str,
+}
+
+@derive(std.Json)
+priv struct Evidence {
+    kind: str, sources: Vec<Source> = [], links: Vec<scope.Id> = [],
+}
+
+priv fn clipped(text: str, limit: u64) -> str {
+    if text.len() <= limit { text.clone() } else { text[..text.floor_char_boundary(limit)].clone() }
+}
+
+priv fn gather(mut evidence: Evidence, sights: Vec<scope.Sight>, kind: str, link: str, fits: scope.Where)
+    needs { scope.Records } fails { scope.Refusal }
+{
+    if !sees(sights, kind, link) { return }
+    let names: Vec<str> = match kind {
+        "note" => ["title", "body", "at"],
+        "message" => ["subject", "body", "at", "direction"],
+        _ => ["title", "body", "due", "state"],
+    }
+    let fields: Vec<str> = [name.clone() for name in names if sees(sights, kind, name)]
+    let time = if kind == "task" { "changed_at" } else { "at" }
+    let order: Option<Vec<str>> = if sees(sights, kind, time) { .Some(["-$time"]) } else { Option<Vec<str>>.None }
+    let found = scope.Records.find(scope.Find { kind: kind.clone(), fields: .Some(fields), fits: .Some(fits.clone()), order, limit: .Some(8) })?
+    for row in found.each<Item>()? {
+        let heading = row.title ?? row.subject ?? ""
+        let text = "$heading\n${row.body ?? ""}"
+        if text.trim().is_empty() { continue }
+        evidence.sources.push(Source { id: row.id, kind: kind.clone(), text: clipped(text.trim(), 1_000),
+            at: (row.at ?? row.due ?? "").clone(), state: (row.state ?? row.direction ?? "").clone() })
+    }
+}
+
+priv fn evidence_for(target: Target) -> Evidence needs { scope.Records } fails { scope.Refusal } {
+    if !(target.kind is "company" | "person" | "deal") { fail scope.Refusal.on("kind", "Choose company, person or deal.") }
+    let sights = scope.Records.sights(scope.Records.by())?
+    let evidence = Evidence { kind: target.kind.clone() }
+    if !sights.any({ one => one.kind == target.kind && one.may.contains("see") }) || !scope.sees(target.kind, target.record)? { return evidence }
+    let about = equal("about", target.record)
+    for kind in ["note", "task"] { gather(mut evidence, sights, kind, "about", about)? }
+    if sees(sights, "thread", "about") {
+        let found = scope.Records.find(scope.Find { kind: "thread", fields: .Some([]), fits: .Some(about), limit: .Some(8) })?
+        evidence.links = [one.id for one in found.each<scope.One>()?]
+        if !evidence.links.is_empty() { gather(mut evidence, sights, "message", "thread", equal("thread", evidence.links))? }
+    }
+    evidence
+}
+
+priv struct Plan { target: Target, revision: str, evidence: Evidence, choice: Setup }
+
+priv fn plan(target: Target, choice: Setup) -> Plan needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let evidence = evidence_for(target)?
+    let revision = std.enc.hex_str(scope.Vault.sign("prepared 1 ${choice.model} ${std.json.encode(target)} ${std.json.encode(evidence)}"))
+    Plan { target: target.clone(), revision, evidence, choice: choice.clone() }
+}
