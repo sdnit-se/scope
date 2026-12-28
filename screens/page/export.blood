@@ -31,7 +31,7 @@ fn csv_fields(mut values: Vec<str>, f: scope.Field, text: str, decimal_comma: bo
     if f.holds is .Money {
         if (try std.json.decode<scope.Money>(text)).ok() is .Some(sum) {
             values.push(csv_number(std.json.encode(sum.amount), decimal_comma))
-            values.push(part.csv_cell(sum.currency))
+            values.push(scope.preview.csv_cell(sum.currency))
         } else { values.push(""); values.push("") }
         return
     }
@@ -39,7 +39,7 @@ fn csv_fields(mut values: Vec<str>, f: scope.Field, text: str, decimal_comma: bo
     let raw = exported_cell(f, text)
     // A phone number already normalized by Scope is data, including its international prefix.
     if f.holds is .Phone && raw.starts_with("+") && raw.len() > 1 && std.bytes.of_str(raw[1..]).all({ c => c >= '0' && c <= '9' }) { values.push(raw) }
-    else { values.push(part.csv_cell(raw)) }
+    else { values.push(scope.preview.csv_cell(raw)) }
 }
 /// What somebody gets in a cell, before quoting it for CSV.
 fn exported_cell(f: scope.Field, text: str) -> str {
@@ -58,13 +58,13 @@ fn exported_cell(f: scope.Field, text: str) -> str {
     }
 }
 fn Export.add(mut e: Export, k: scope.Kind, r: web.Record) {
-    let cells: Vec<str> = [part.csv_cell(r.id)]
+    let cells: Vec<str> = [scope.preview.csv_cell(r.id)]
     for column in e.columns {
         if e.own.contains(column.name) {
             let one = e.more.lookup(r.id) ?? ExtraCells {}
             cells.push(match column.name {
-                "heard" => part.csv_cell(one.heard), "placed" => part.csv_cell(one.placed),
-                "months" => csv_number(one.months, e.decimal_comma), _ => part.csv_cell(one.latest),
+                "heard" => scope.preview.csv_cell(one.heard), "placed" => scope.preview.csv_cell(one.placed),
+                "months" => csv_number(one.months, e.decimal_comma), _ => scope.preview.csv_cell(one.latest),
             })
         } else if named_in(k.fields, column.name) is .Some(f) { csv_fields(mut cells, f, r.field(f.name), e.decimal_comma) }
     }
@@ -88,7 +88,7 @@ fn List.export_csv(mut s: List, lay: Lay, at: ListAt, which: str, columns: Vec<w
         if which != "one" && lay.page == "customers" && has_headings(at, d.kinds, d.first.groups()) && lay.fills.contains(c.name) {
             e.own.push(c.name.clone())
             e.columns.push(c.clone())
-            headings.push(part.csv_cell(c.value))
+            headings.push(scope.preview.csv_cell(c.value))
             continue
         }
         // What a page adds to press, such as the ends of the months for an assignment, is nothing that a record holds.
@@ -96,9 +96,9 @@ fn List.export_csv(mut s: List, lay: Lay, at: ListAt, which: str, columns: Vec<w
         if f.holds is .Id | .Secret { continue }
         e.columns.push(c.clone())
         match f.holds {
-            .Money => { headings.push(part.csv_cell("${c.value} / $amount")); headings.push(part.csv_cell("${c.value} / $currency")) },
-            .Link | .Any => headings.push(part.csv_cell("${c.value} Id")),
-            _ => headings.push(part.csv_cell(c.value)),
+            .Money => { headings.push(scope.preview.csv_cell("${c.value} / $amount")); headings.push(scope.preview.csv_cell("${c.value} / $currency")) },
+            .Link | .Any => headings.push(scope.preview.csv_cell("${c.value} Id")),
+            _ => headings.push(scope.preview.csv_cell(c.value)),
         }
     }
     e.body = "\u{feff}${std.text.join(headings, if decimal_comma { ";" } else { "," })}\r\n"
