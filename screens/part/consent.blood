@@ -77,7 +77,9 @@ fn writes_down(mut v: web.View, person: scope.Id, email: str, about: str) {
         if !open { return }
         popup(mut v, about_words(about), "dialog", web.shuts()) { v => v.el("div", CONSENT_FORM, []) { v =>
             // Nothing is chosen for them: a yes that nobody gave is the one mistake that this must not invite.
-            let (yes, source, day) = (v.own("yes", ""), v.kept("consent $person $about", ""), v.own("day", ""))
+            let (yes, source) = (v.own("yes", ""), v.kept("consent $person $about", ""))
+            // The day goes along with the source, or what somebody said long ago would be written down as said today.
+            let day = v.along("consent day $person $about", source, "")
             v.el("h3", web.PLAIN, []) { v => v.say(about_words(about)) }
             v.el("span", QUIET, []) { v => v.text(email) }
             v.el("div", CONSENT_LINE, [.Role("group"), .Label(t"What they said")]) { v =>
@@ -91,7 +93,7 @@ fn writes_down(mut v: web.View, person: scope.Id, email: str, about: str) {
             let wrong = if when is .Some(it) { std.time.days_from_civil(it) > std.time.days_from_civil(today) } else { true }
             field(mut v, t"Day", day.now, day.set(web.TYPED), sign: .Date, wrong: wrong, says: if when is .Some(it) { .Some(t"$it") } else { .None })
             let ready = !wrong && !yes.now.is_empty() && !source.now.trim().is_empty()
-            let said_ = web.does(Do.Consent { person, email: email.clone(), about: about.clone(), yes: yes.now == "yes", source: source.now.trim(), day: if typed.is_empty() { "" } else if when is .Some(it) { iso(it) } else { "" } })
+            let said_ = web.does(Do.Consent { person, email: email.clone(), about: about.clone(), yes: yes.now == "yes", source: source.now.trim(), day: if when is .Some(it) && it != today { iso(it) } else { "" } })
             let writes = if ready { web.sends(source, "", said_).and(web.shuts()) } else { web.nothing() }
             button(mut v, t"Write it down", writes, kind: .Main, off: !ready)
         } }

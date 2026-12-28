@@ -139,7 +139,7 @@ test "mailings are stopped to those who are picked, people and companies alike, 
     for (kind, address, said) in [("person", "/people?view=all", "2 people get no more mailings."), ("company", "/company?view=all", "2 companies get no more mailings.")] {
         let kinds = "[{\"name\":\"$kind\",\"words\":\"All\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("blocked_at", "Mailings blocked", "time")},${field("blocked_why", "Reason", "text")},${field("address", "What the address has said", "link", ",\"links\":\"address\"")}]}]"
         let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
-        let p = web.trial(site, address, [("$kind", "[{\"id\":\"$A\",\"name\":\"North\",\"blocked_at\":null},{\"id\":\"$B\",\"name\":\"South\",\"blocked_at\":null}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}"), ("company.beneath", "{\"count\":3,\"rests\":[\"company\"]}")])
+        let p = web.trial(site, address, [("$kind", "[{\"id\":\"$A\",\"name\":\"North\",\"blocked_at\":null},{\"id\":\"$B\",\"name\":\"South\",\"blocked_at\":null},{\"id\":\"$C\",\"name\":\"West\",\"blocked_at\":\"2026-11-02T09:00:00Z\",\"blocked_why\":\"Never again\"}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}"), ("company.beneath", "{\"count\":3,\"rests\":[\"company\"]}")])
         p.hits("Mod+a")
         p.press("Stop mailings")
         p.settles()
@@ -156,7 +156,12 @@ test "mailings are stopped to those who are picked, people and companies alike, 
         p.settles()
         assert p.shows(said) && p.shows("Undo")
         assert sent.contains("\"kind\":\"$kind\",\"id\":\"$A\"") && sent.contains(B) && sent.contains("\"blocked_at\":\"2026-12-27T") && sent.contains("Asked by phone")
+        // One that is stopped already keeps its day and its reason, also when a colleague was first a moment ago.
+        assert !sent.contains(C) && sent.contains("\"from\":{\"blocked_at\":null}")
         // The number by which the server knows an address says nothing to anybody.
         assert !p.shows("What the address has said")
+        p.becomes(kind, "[{\"id\":\"$C\",\"name\":\"West\",\"blocked_at\":\"2026-11-02T09:00:00Z\"}]")
+        p.hits("Mod+a")
+        assert p.shows("1 picked") && !p.shows("Stop mailings")
     }
 }

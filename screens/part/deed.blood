@@ -147,9 +147,13 @@ pub fn deeds() -> Vec<Deed> {
             .Some(How { body: .Value { field: scope.Field { links: .Some("list"), needed: true, ..scope.Field.plain("list", "List", .Link) }, now: "null", writes: web.does(Do.Enlist { ids: on.which(), list: web.TYPED, name: "" }), makes: .Some(web.does(Do.Enlist { ids: on.which(), list: "", name: web.TYPED })) } })
         } },
         Deed { name: "mute", words: t"Stop mailings", says: t"No newsletter, and nothing else that goes to many.", sign: .Lock, undo: .Back, how: { k, on =>
-            if !(k.name is "person" | "company") || !k.fields.any({ f => f.name == "blocked_at" && f.sets }) || !k.may.contains("change") || !on.many() && !text_in(on.r, "blocked_at").is_empty() { return .None }
-            if k.name == "company" { return .Some(How { body: .Stops { ids: on.which(), name: if on.many() { "" } else { text_in(on.r, k.label) } } }) }
-            .Some(How { body: .Value { field: scope.Field.plain("why", "Reason", .Text), now: "null", writes: web.does(Do.Mute { kind: k.name.clone(), ids: on.which(), why: .Some(web.TYPED) }) } })
+            if !(k.name is "person" | "company") || !k.fields.any({ f => f.name == "blocked_at" && f.sets }) || !k.may.contains("change") { return .None }
+            // One that is stopped already keeps its day, its reason and who did it.
+            let rows = on.all()
+            let ids = if rows.is_empty() { on.which() } else { [r.id.clone() for r in rows if text_in(r, "blocked_at").is_empty()] }
+            if ids.is_empty() { return .None }
+            if k.name == "company" { return .Some(How { body: .Stops { ids, name: if ids.len() > 1 || rows.is_empty() { "" } else if rows.find({ r => r.id == ids[0] }) is .Some(r) { text_in(r, k.label) } else { "" } } }) }
+            .Some(How { body: .Value { field: scope.Field.plain("why", "Reason", .Text), now: "null", writes: web.does(Do.Mute { kind: k.name.clone(), ids, why: .Some(web.TYPED) }) } })
         } },
         Deed { name: "merge", words: t"Merge", says: t"Compare the records and choose which values to keep.", sign: .Merge, undo: .Back, how: { k, on =>
             if !may_merge(k) || on.ids.len() > 9 || !on.many() && on.leaves.is_empty() { return .None }
@@ -289,7 +293,7 @@ pub fn does(what: str, mut d: web.Data) {
         .Enlist { ids, list, name } => enlists(mut d, list, name, scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }, ids.len()),
         .Mute { kind, ids, why } => {
             let (writes, now): (Vec<web.Write>, str) = ([], d.moment())
-            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set(kind, id, [web.put("blocked_at", now), web.put("blocked_why", why)])) } }
+            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set(kind, id, [web.put("blocked_at", now), web.put("blocked_why", why)]).only_if("blocked_at", std.json.Value.Null)) } }
             let n = writes.len()
             if n > 0 { d.change(writes, if n == 1 { t"They get no more mailings." } else if kind == "company" { t"$n companies get no more mailings." } else { t"$n people get no more mailings." }) }
         },
