@@ -112,8 +112,7 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             if n > COPIES { d.tells(t"That is too much to copy. Export it as a file."); return }
             // The words of Swedish are lent while a page hears of something, and there are none in English.
             let by = web.Tongue { other: d.now_here.other.clone(), language: if d.now_here.other.is_empty() { .English } else { .Swedish }, ..clock_of(d) }
-            d.copies(s.as_text(by, k, lay, columns, ids))
-            d.tells(if n == 1 { t"Copied." } else { t"$n rows copied." })
+            d.copies(s.as_text(by, k, lay, columns, ids), if n == 1 { .None } else { .Some(t"$n rows copied.") })
         },
         .Put { field, value, shown } => {
             if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
@@ -281,7 +280,8 @@ fn List.as_text(s: List, by: web.Tongue, k: scope.Kind, lay: Lay, names: Vec<str
                 if lay.page == "customers" { let one = lay.for_file.lookup(r.id) ?? ExtraCells {}; cells.push(match name { "heard" => part.plain(one.heard), "placed" => one.placed.clone(), "months" => if one.months.is_empty() { "" } else { by.whole(one.months, "SEK") }, _ => day_and_time(by, one.latest) }) }
             } else if named_in(k.fields, name) is .Some(f) {
                 let raw = r.field(name)
-                cells.push(if f.holds is .Date | .Time { day_and_time(by, (try std.json.decode<str>(raw)).ok() ?? "") } else { part.said(by, f, raw) })
+                // An assignment that runs on has that where its last day would stand.
+                cells.push(if raw == "null" && k.name == "assignment" && name == "until" && r.field("runs_on") == "true" { by.says(t"Runs on") } else if f.holds is .Date | .Time { day_and_time(by, (try std.json.decode<str>(raw)).ok() ?? "") } else { part.said(by, f, raw) })
             }
         }
         rows.push(std.text.join([one.replace(TAB, " ").replace("\u{a}", " ") for one in cells], TAB))

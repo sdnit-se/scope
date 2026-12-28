@@ -159,7 +159,7 @@ const away = (node: Node) => {
   if (node.contains(document.activeElement)) { const to = (node as Element).previousElementSibling ?? node.parentElement; (to as HTMLElement | null)?.focus?.({ preventScroll: true }) }
   forget(node); (node as ChildNode).remove()
 }
-const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
+const forget = (node: Node) => { if (node instanceof HTMLElement && node.popover) grows.unobserve(node); nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
 
 /** What comes into one that is open may make it larger than the room that it was given. */
 const grows = new ResizeObserver((all) => { for (const { target } of all) {
@@ -341,7 +341,11 @@ const errand = (one: Errand) => {
     it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
   } else if (one.do === 'Ping') line?.send('ping')
   else if (one.do === 'Hang') line?.close()
-  else if (one.do === 'Go') history[one.push ? 'pushState' : 'replaceState'](null, '', mount + one.to)
+  else if (one.do === 'Go') {
+    // A file that was opened from the page closes back onto it, or each one would leave one more step to go back.
+    if (!one.push && location.pathname.startsWith(mount + '/files/') && history.state?.from === one.to) history.back()
+    else history[one.push ? 'pushState' : 'replaceState'](one.push ? { from: here() } : history.state, '', mount + one.to)
+  }
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Insert') {
     // Let the browser own the selection and undo. Input is heard once the patch has finished.

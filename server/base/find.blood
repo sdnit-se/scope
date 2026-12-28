@@ -427,7 +427,7 @@ priv fn matched(hand: Actor, kind: Kind, picked: str, sought: Vec<str>, mut rest
             let texts: Vec<Option<str>> = std.json.decode(std.json.encode(rows[i].get("$k") ?? .Null)) ?? []
             // Of all that it leads to, those that are called so.
             let those = [(one ?? "").clone() for one in texts if !(one ?? "").is_empty() && (!places[k].links || (one ?? "").lower().contains(places[k].sought.lower()))]
-            let words = std.text.join([worded(places[k].choices, one) for one in those], ", ")
+            let words = std.text.join([worded(places[k].choices, one, places[k].sought) for one in those], ", ")
             if around(words, places[k].sought) is .Some(quote) { found.push("{\"field\":\"${places[k].field}\",\"quote\":${std.json.encode(quote)}}") }
         }
         out.push("[${ids[i]},${std.json.encode("[${std.text.join(found, ",")}]")}]")
@@ -435,8 +435,13 @@ priv fn matched(hand: Actor, kind: Kind, picked: str, sought: Vec<str>, mut rest
     "[${std.text.join(out, ",")}]"
 }
 
-priv fn worded(choices: Vec<Choice>, value: str) -> str {
-    for one in choices { if one.value == value { return (one.words ?? one.value).clone() } }
+/// By the name that was looked for, where it has one in each language.
+priv fn worded(choices: Vec<Choice>, value: str, sought: str) -> str {
+    for one in choices { if one.value == value {
+        let names = names_of(one.words ?? one.value)
+        for name in names { if name.lower().contains(sought.lower()) { return name.clone() } }
+        return names[0].clone()
+    } }
     value.clone()
 }
 
