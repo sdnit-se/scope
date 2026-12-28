@@ -653,3 +653,27 @@ test "a hand-kept message can connect two parts of a private conversation withou
         }
     }
 }
+
+test "the monthly preview does not count a forward hidden in the body or a page where Gmail failed" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            Posted.answers("messages?maxResults=", 200, r#"{"messages":[{"id":"a"},{"id":"b"}]}"#)
+            arrived_mail("a", "m@boats.test")
+            arrived_mail("b", "n@boats.test")
+            Posted.answers("messages/b?format=full", 500, "{}")
+            let failed = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            assert at(failed, "retry") == "true" && at(failed, "approval").is_empty()
+            assert Db.ask(sql"SELECT busy FROM mail_reading")? == ""
+            let now = "${seconds_of(Db.now()) * 1_000 + 1_000}"
+            let hidden = std.enc.base64_str("Hi\n----- Forwarded message -----\nDo not share", .Standard)
+            Posted.answers("messages/b?format=full", 200, std.json.encode(from_gmail("b", now)).replace("SGVsbG8", hidden))
+            let page = tried(desk.sven, "mail.month", scope.sorting.Past {})?
+            assert at(page, "count") == "1"
+            let take = scope.sorting.Approved { approval: at(page, "approval") }
+            assert at(tried(desk.sven, "mail.import", take)?, "kept") == "1"
+            assert Db.ask(sql"SELECT message_id FROM note_mail")? == "m@boats.test"
+        }
+    }
+}
