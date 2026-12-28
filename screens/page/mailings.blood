@@ -73,7 +73,7 @@ pub struct Looks { pub draft: str = "", @std.Json(omit_empty) pub at: str = "", 
 @derive(std.Json)
 struct Moves { mailing: scope.Id, at: str, @std.Json(omit_empty) from: str = "" }
 /// Whether the server counts what is on its way and what nobody knows the end of. One from before that is asked for no more than it has.
-fn counts_all(d: web.Data) -> bool { d.kind("mailing") is .Some(k) && k.fields.any({ f => f.name == "leaving" }) }
+fn mail_counts_all(d: web.Data) -> bool { d.kind("mailing") is .Some(k) && k.fields.any({ f => f.name == "leaving" }) }
 /// How long somebody has to stop what goes now.
 const BRAKE: i64 = 60_000
 
@@ -88,7 +88,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         if d.bars("mailing") { return }
         let me = d.kind("draft").is_some()
         if me { d.find(mut s.drafts, scope.Find { kind: "draft", fields: .Some(DRAFTED.split(" ")), order: .Some(["-changed_at"]), limit: .Some(MOST), fits: .Some(is_so("state", "draft")) }) }
-        d.find(mut s.went, scope.Find { kind: "mailing", fields: .Some((if counts_all(d) { "$WENT leaving unsure unsent" } else { WENT }).split(" ")), order: .Some(["-goes_at"]), limit: .Some(MOST), fits: .Some(is_test(false)) })
+        d.find(mut s.went, scope.Find { kind: "mailing", fields: .Some((if mail_counts_all(d) { "$WENT leaving unsure unsent" } else { WENT }).split(" ")), order: .Some(["-goes_at"]), limit: .Some(MOST), fits: .Some(is_test(false)) })
         s.arrange(at)
         if !s.turns.is_empty() { match d.fate(s.turns) { .Goes | .Late => (), .Done => { s.turns = ""; s.turns_to = "" }, .No { why, code } => {
             s.turns = ""
@@ -116,7 +116,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         d.asks(mut s.whole, "draft.open", scope.designer.OpenMail { kind: .Draft, id })
         d.find(mut s.tried, scope.Find { kind: "mailing", fields: .Some(["goes_at", "state", "gone"]), order: .Some(["-goes_at"]), limit: .Some(1), fits: .Some(scope.Where { all: .Some([web.is("draft", id), is_test(true)]) }) })
         d.find(mut s.lists, scope.Find { kind: "list", fields: .Some(["name", "view", "people"]), order: .Some(["name"]), limit: .Some(MOST) })
-        s.asked = if counts_all(d) { Looks { draft: "$id", at: s.when.clone(), from: s.from.clone() } } else { Looks { draft: "$id" } }
+        s.asked = if mail_counts_all(d) { Looks { draft: "$id", at: s.when.clone(), from: s.from.clone() } } else { Looks { draft: "$id" } }
         d.asks(mut s.look, "mailing.look", s.asked)
         if s.look.now is .Some(look) {
             if !(s.last is .Some(it) && it.seen == look.seen) { s.last = .Some(look.clone()) }
@@ -195,7 +195,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
             .Stop(mailing) => d.does("mailing.stop", scope.mailings.Mailing { mailing }, t"No more of it goes.", true),
             .Move { mailing, at: when, was } => {
                 if !d.may_send() { d.tell(web.not_open().key, true); return }
-                let ask = Moves { mailing, at: when.clone(), from: if counts_all(d) { was.clone() } else { "" } }
+                let ask = Moves { mailing, at: when.clone(), from: if mail_counts_all(d) { was.clone() } else { "" } }
                 let _ = d.sends_here([scope.Step { name: "mailing.move", input: std.json.encode(ask) }], t"It has another time now.")
             },
         }
@@ -240,8 +240,8 @@ fn mail_more(v: web.View, of: Option<scope.Id>, name: str, kind: str, id: str) -
 }
 
 /// How it is with those that a stopped one was on its way to: whether that is known, and how many cannot be called back.
-enum Stopped { Before, Leaving(u64), After }
-fn stopped(r: web.Record) -> Stopped {
+enum MailStopped { Before, Leaving(u64), After }
+fn mail_stopped(r: web.Record) -> MailStopped {
     let (leaving, unsure) = (number_in(r, "leaving"), number_in(r, "unsure"))
     if leaving > 0 { return .Leaving(leaving) }
     if number_in(r, "gone") + unsure > 0 { return .After }
@@ -274,7 +274,7 @@ fn Mailings.arrange(mut s: Mailings, at: MailingsAt) {
         if !draft && read_in(r, "state") == "stopped" && link_in(r, "draft") is .Some(mail) && s.drafts.by(mail.id).is_some() { continue }
         // What a later server calls something else is looked into, and never lost.
         let head: u64 = if draft { 0 } else { 3 }
-        if !draft { let state = read_in(r, "state"); for one in STAGES { if one.0 == state { head = one.1 } }; if state == "stopped" && stopped(r) is .Leaving(_) { head = 2 } else if state == "stopped" && number_in(r, "unsure") > 0 { head = 3 } }
+        if !draft { let state = read_in(r, "state"); for one in STAGES { if one.0 == state { head = one.1 } }; if state == "stopped" && mail_stopped(r) is .Leaving(_) { head = 2 } else if state == "stopped" && number_in(r, "unsure") > 0 { head = 3 } }
         let list = web.name_of(link_in(r, "list"))
         let text = "${read_in(r, "name")} ${read_in(r, "subject")} $list ${read_in(r, "list_name")}".lower()
         if !words.all({ word => text.contains(word) }) { continue }
@@ -422,7 +422,7 @@ fn stands_in_it(mut v: web.View, s: Mailings, i: u64, key: str) {
         // Of a mail that is written it says who wrote in it last, and of one that waits the time, which is what matters.
         "when" => { if web.moment(read_in(r, if draft { "changed_at" } else { "goes_at" })) is .Some(when) { let (day, clock) = v.tongue.clock(when); v.el("span", QUIET_IN, []) { v =>
             let who = web.name_of(link_in(r, "changed_by")).split(" ")[0].clone()
-            if state == "scheduled" { v.text("${without_weekday(v.tongue.day(day))} $clock") } else if draft && !who.is_empty() { v.say(t"$who, $when") } else if state == "stopped" { v.say(if stopped(r) is .Leaving(_) { t"Stopping" } else { t"Stopped, $when" }) } else { v.say(t"$when") }
+            if state == "scheduled" { v.text("${without_weekday(v.tongue.day(day))} $clock") } else if draft && !who.is_empty() { v.say(t"$who, $when") } else if state == "stopped" { v.say(if mail_stopped(r) is .Leaving(_) { t"Stopping" } else { t"Stopped, $when" }) } else { v.say(t"$when") }
         } } },
         _ if draft || state is "scheduled" | "never" => { if key == "gone" && state == "scheduled" { v.el("span", QUIET_IN, []) { v => v.say(t"${number_in(r, "people")}") } } },
         "clicked" => { let of = number_in(r, "measured"); if of > 0 { v.say(t"${number_in(r, "clicked")} of $of") } },
@@ -483,7 +483,7 @@ fn mail_came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
 }
 
 /// What is known of one that was stopped, and what nobody knows.
-fn ended(gone: u64, unsure: u64) -> web.Words {
+fn mail_ended(gone: u64, unsure: u64) -> web.Words {
     if unsure == 0 { t"It was stopped. $gone got it before that" } else if gone == 0 { t"It was stopped, and nobody knows whether $unsure got it" } else { t"It was stopped. $gone got it, and nobody knows whether $unsure more did" }
 }
 /// How it stands with it now, and what can still be done.
@@ -496,20 +496,20 @@ fn mail_stands(mut v: web.View, s: Mailings, r: web.Record) {
             "scheduled" => if when is .Some(at) {
                 let (day, clock) = v.tongue.clock(at)
                 let left = (at.ms - v.tongue.now + 999) / 1_000
-                v.el("p", part.STRONG, []) { v => if left <= 90 { v.say(t"It leaves in less than two minutes, to $people [person|people]") } else { v.say(t"It goes $day at $clock${clock_of(v)}, to $people [person|people]") } }
+                v.el("p", part.STRONG, []) { v => if left <= 90 { v.say(t"It leaves in less than two minutes, to $people [person|people]") } else { v.say(t"It goes $day at $clock${mail_zone(v)}, to $people [person|people]") } }
                 v.el("p", part.PROSE, []) { v => v.say(t"Who may have it is asked once more as it leaves, so it can be a few fewer.") }
             },
             "going" => { v.el("p", part.STRONG, []) { v => v.say(t"$gone of $people have gone") } },
-            "stopped" => match stopped(r) {
+            "stopped" => match mail_stopped(r) {
                 .Before => { v.el("p", part.STRONG, []) { v => v.say(t"It was stopped before anybody got it") } },
                 .Leaving(n) => {
                     v.el("p", part.STRONG, []) { v => v.say(if n == 0 { t"Stopping" } else { t"Stopping. $n [is|are] on [its|their] way and cannot be called back" }) }
                     v.el("p", part.PROSE, []) { v => v.say(if gone == 0 { t"How many got it stands here as soon as that is known." } else { t"$gone got it before that." }) }
                 },
-                .After => { v.el("p", part.STRONG, []) { v => v.say(ended(gone, number_in(r, "unsure"))) } },
+                .After => { v.el("p", part.STRONG, []) { v => v.say(mail_ended(gone, number_in(r, "unsure"))) } },
             },
             "never" => { v.el("p", part.STRONG, []) { v => v.say(t"It was never sent") } },
-            "unsure" => { v.el("p", part.STRONG, []) { v => v.say(if read_in(r, "stopped_at").is_empty() { t"$gone of $people got it" } else { ended(gone, number_in(r, "unsure")) }) } },
+            "unsure" => { v.el("p", part.STRONG, []) { v => v.say(if read_in(r, "stopped_at").is_empty() { t"$gone of $people got it" } else { mail_ended(gone, number_in(r, "unsure")) }) } },
             _ if state != "sent" => { v.el("p", part.STRONG, []) { v => v.say(t"How it stands is not known here") } },
             _ => { v.el("p", part.STRONG, []) { v => v.say(t"Sent to $gone on $to") } },
         }
