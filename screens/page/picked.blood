@@ -26,7 +26,7 @@ fn List.as_text(s: List, by: web.Tongue, k: scope.Kind, lay: Lay, names: Vec<str
             } else if named_in(k.fields, name) is .Some(f) {
                 let raw = r.field(name)
                 // An assignment that runs on has that where its last day would stand.
-                cells.push(if raw == "null" && k.name == "assignment" && name == "until" && r.field("runs_on") == "true" { by.says(t"Runs on") } else if f.holds is .Date | .Time { day_and_time(by, (try std.json.decode<str>(raw)).ok() ?? "") } else { part.said(by, f, raw) })
+                cells.push(if raw == "null" && k.name == "assignment" && name == "until" && r.field("runs_on") == "true" { by.says(t"Runs on") } else if f.holds is .Date | .Time { day_and_time(by, web.text_in(raw)) } else { part.said(by, f, raw) })
             }
         }
         rows.push(std.text.join([one.replace(TAB, " ").replace("\u{a}", " ") for one in cells], TAB))
@@ -56,6 +56,7 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: 
     v.about.foot = true
     v.el("div", part.PICKED, [.Role("toolbar"), .Label(t"Picked")]) { v =>
         v.el("span", part.STRONG, [.Aria("live", "polite")]) { v => v.say(t"$n picked") }
+        part.button(mut v, t"Clear selection", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)
         // What is half written for these is never there for others.
         let path = v.path.clone()
         v.path = "$path ${std.crypto.siphash13(1, 2, std.bytes.of_str(std.text.join(s.picked, " ")))}"
@@ -69,11 +70,18 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: 
         let tab = s.tab(at, lay)
         if at.trashed.is_empty() { items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked")) }
         if n >= 2 && part.can_one("merge", k, all) is .Some(it) { items.push(it) }
-        for name in ["favorite", "turn_down", "erase", "enlist", "mute", "trash", "restore", "erase_trashed"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
-        items.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: names.clone() }), sign: .Files })
+        items.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: names.clone() }), sign: .Copy })
+        for name in ["favorite", "turn_down", "erase", "enlist", "mute", "restore", "erase_trashed", "trash"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
         // On a phone they would take a fifth of the screen from the rows, so they stand behind one press.
-        if v.narrow { part.menu(mut v, "picked", t"Actions", items) } else { part.actions(mut v, "picked", items) }
+        if v.narrow { part.menu(mut v, "picked", t"Actions", items) }
+        else {
+            let room = part.list_wide(mut v, !at.open.is_empty()) * 100 / v.tongue.likes.scale()
+            let full = items.fold(144i64, { total, it => total + 24 + (if it.sign == .None { 0 } else { 22 }) + 7 * v.tongue.says(it.words).len().to_i64() })
+            for it in items {
+                let alone = full > room && it.sign is .Assign | .Merge | .Copy | .Favorite | .Trash
+                part.actions(mut v, "picked", [it.clone()], alone)
+            }
+        }
         v.path = path
-        part.button(mut v, t"Clear selection", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)
     }
 }

@@ -51,8 +51,6 @@ pub enum Set {
     /// The row with this number among `v.many`, and its key. Its look has `.Over(.Top)` and `.High(.Row)`. What the list around it hears of a press or a menu in it has the key for `TYPED`, and of
     /// the keyboard coming to it the number and the key.
     At(u64, str),
-    /// It stands so many pixels lower than its number says.
-    Lower(u64),
     /// The keyboard goes there when it comes, and all its text is marked, or with `Last` the caret stands after it.
     First, Last,
     /// A text of many lines that is written in where it stands. The browser puts letters in and asks before anything else, and either is said as JSON where `TYPED` stands. What is marked is
@@ -174,8 +172,7 @@ pub struct View {
     /// The keyboard of a phone is up, which the browser says.
     pub typed_on: bool = false,
     pub spare: u64 = SPARE,
-    /// How much air there is in all between the rows that `many` draws next, such as over headings. Those below it say so with `.Lower`.
-    pub air: u64 = 0,
+    pub row_offsets: Vec<(u64, i64)> = [],
     /// In a test: whatever `.Is` says has to be in the look.
     pub strict: bool = false,
     /// While parts are shown and not used, none of them takes the keyboard.
@@ -302,6 +299,9 @@ fn View.into_over(mut v: View) -> bool {
 
 /// One with nothing in it, such as a field.
 pub fn View.leaf(mut v: View, tag: str, look: Look, move set: Vec<Set>) { let _ = v.opened(tag, look, set) }
+/// An element that only says something, and one that only holds a text as it is.
+pub fn View.says(mut v: View, tag: str, look: Look, words: Words) { v.el(tag, look, []) { v => v.say(words) } }
+pub fn View.texts(mut v: View, tag: str, look: Look, text: str) { v.el(tag, look, []) { v => v.text(text) } }
 
 /// Words of ours.
 pub fn View.say(mut v: View, words: Words) { v.text(v.tongue.says(words)) }
@@ -447,15 +447,14 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
                 match one {
                     .Px(n) => style.push("${n}px "), .Hug => style.push("max-content "), .Share(n) => style.push("minmax(0,${n}fr) "),
                     .Least(n) => style.push("minmax(${n}px,1fr) "),
-                    .Gains(n) => style.push("minmax(${n}px,.4fr) "),
+                    .Gains(n) => style.push("minmax(${n}px,.8fr) "),
                 }
             }
             style.push(";")
         },
-        .Lower(px) => { if px > 0 { style.push("margin-top:${px}px;") } },
         .Least(px) => style.push("min-width:${px}px;"),
         .At(i, key) => {
-            style.push("top:${i * v.row}px;height:${v.row}px;contain:strict;")
+            style.push("top:${v.row_top(i)}px;height:${v.row}px;contain:strict;")
             v.attr("data-at", "$i")
             v.attr("data-key", key)
             v.tree.nodes[node].reuses = true
@@ -498,17 +497,42 @@ pub fn seen_rows(s: Scrolled, count: u64, row: u64, spare: u64) -> (u64, u64) {
     (std.num.min(from, if count > high { count - high } else { 0 }), std.num.min(count, top + high + spare))
 }
 
-/// Many rows of one height in an element that has `.Scroll`. Only those that are seen are drawn, and `also`, such as where the keyboard is. Each sets `.At(i)` on itself.
+pub fn View.row_top(v: View, i: u64) -> u64 {
+    let (lo, hi) = (0u64, v.row_offsets.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if v.row_offsets[mid].0 <= i { lo = mid + 1 } else { hi = mid }
+    }
+    let shift = if lo == 0 { 0i64 } else { v.row_offsets[lo - 1].1 }
+    ((i * v.row).to_i64() + shift).to_u64()
+}
+
+fn View.row_at(v: View, count: u64, px: f64) -> u64 {
+    let (lo, hi) = (0u64, count)
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if v.row_top(mid).to_f64() <= px { lo = mid } else { hi = mid - 1 }
+    }
+    lo
+}
+
+fn View.window(v: View, s: Scrolled, count: u64) -> (u64, u64) {
+    if v.row_offsets.is_empty() { return seen_rows(s, count, v.row, v.spare) }
+    let top = std.num.min(s.top, std.num.max(0.0, v.row_top(count).to_f64() - s.high))
+    let first = v.row_at(count, top)
+    let last = v.row_at(count, top + s.high)
+    (if first > v.spare { first - v.spare } else { 0 }, std.num.min(count, last + 1 + v.spare))
+}
+
 @inline
 pub fn View.many(mut v: View, count: u64, also: Option<u64>, row: (mut View, u64) -> ()) {
-    // With air between them, a row stands up to that much lower than its number says, so some more are drawn before the first.
-    let air = std.mem.take(mut v.air)
-    let (from, to) = seen_rows(v.scrolled(), count, v.row, v.spare + (air + v.row - 1) / v.row)
+    let (from, to) = v.window(v.scrolled(), count)
     let rows: Vec<u64> = []
     if also is .Some(i) && i < from { rows.push(i) }
     for i in from..to { rows.push(i) }
     if also is .Some(i) && i >= to && i < count { rows.push(i) }
-    v.el("div", MANY, [.Attr("style", "height:${count * v.row + air}px"), .Attr("data-window", "${if from == 0 { 0 } else { from * v.row + air }} ${to * v.row}"), .Role("presentation")]) { v => for i in rows { row(mut v, i) } }
+    v.el("div", MANY, [.Attr("style", "height:${v.row_top(count)}px"), .Attr("data-window", "${v.row_top(from)} ${v.row_top(to)}"), .Role("presentation")]) { v => for i in rows { row(mut v, i) } }
+    v.row_offsets.clear()
 }
 const MANY: Look = look("many", [.Holds])
 
