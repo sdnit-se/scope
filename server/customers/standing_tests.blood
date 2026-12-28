@@ -167,6 +167,50 @@ test "a meeting comes due without a write, and a note on another company also br
     }
 }
 
+test "a task that fell due also comes back with another company's new note" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            Turned.it_is("2026-12-01T10:00:00Z")
+            let (sven, one, two, call) = (hired("Sven", ["seller"])?, a_customer("Boats"), a_customer("Cars"), new_id())
+            wrote(sven, [one.clone(), two.clone(), a_customer("Planes")])?
+            let _ = as_scope([
+                Change.make("task", call, [to("title", "Call back"), to("due", "2026-12-01T12:00:00Z")]),
+                about_it(call, one.id ?? new_id())?,
+            ])?
+            let all = tried(sven, "customers.standing", Nothing {})?
+            assert !std.json.encode(all).contains("Call back") && at(all, "rests.*").contains("clock:2026-12-01T12:00:00")
+            let after = customers.Standings { after: .Some(std.num.parse_u64(at(all, "revision")) ?? 0) }
+            Turned.it_is("2026-12-01T13:00:00Z")
+            let due = tried(sven, "customers.standing", after)?
+            assert at(due, "after") == at(all, "revision") && at(due, "customers.*.id") == "${one.id ?? new_id()}"
+            assert at(due, "customers.0.late.id") == "$call" && !at(due, "rests.*").contains("clock:")
+            wrote(sven, noted_on(two.id, "Visit", "2026-11-30"))?
+            let both = tried(sven, "customers.standing", after)?
+            assert at(both, "after") == at(all, "revision") && at(both, "customers.*.id").split("|").len() == 2
+            assert std.json.encode(both).contains("Call back") && std.json.encode(both).contains("Visit")
+        }
+    }
+}
+
+test "what an import wrote without a line of history calls for the whole answer" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, one, two) = (hired("Sven", ["seller"])?, a_customer("Boats"), a_customer("Cars"))
+            wrote(sven, [one.clone(), two.clone()])?
+            let _ = as_scope([works_at(one, "Bea", "ongoing")])?
+            let all = tried(sven, "customers.standing", Nothing {})?
+            let after = customers.Standings { after: .Some(std.num.parse_u64(at(all, "revision")) ?? 0) }
+            // Like put_untold on an existing assignment. Only the act says anything was done.
+            let _ = Db.ask(sql"INSERT INTO act (at, stays) VALUES (:now, 'untold')")?
+            let _ = Db.ask(sql"UPDATE assignment_all SET name = 'Ada' WHERE name = 'Bea'")?
+            wrote(sven, noted_on(two.id, "Visit", day_before("-1 day")?))?
+            let now = tried(sven, "customers.standing", after)?
+            assert at(now, "after").is_empty() && at(now, "customers.*.placed.*.name").contains("Ada")
+            assert now == tried(sven, "customers.standing", Nothing {})?
+        }
+    }
+}
+
 test "an answer from yesterday gives way to all the headings of today" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

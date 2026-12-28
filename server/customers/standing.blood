@@ -159,16 +159,23 @@ priv struct Added_ { id: scope.Id, kind: str }
 @derive(std.Json)
 priv struct Contact_ { company: Option<Named_> }
 
-/// A new note can reach several accounts and contacts. Read every link and note as the caller. If any is missing,
-/// or anything was edited, moved or taken away, only a whole answer is safe. Nothing about a record goes on the line.
-priv fn noted_since(after: u64) -> Option<Vec<scope.Id>> needs { scope.Records } fails { scope.Refusal } {
+/// What can have changed since that answer, including anything a new column will read:
+/// * The day moves the headings, placements and invoice months. Tomorrow takes the whole list.
+/// * Companies, contacts (including senders), members who wrote notes, assignments, months, rights and settings can affect other rows.
+///   Any edit, erasure, untold import or addition other than notes and their links takes the whole list too.
+/// * A new note can reach several companies directly or through contacts. A meeting can also have come due.
+///   Read the notes and their links as the caller. If in doubt, start over.
+/// * A task becomes late by the clock. Only the earliest outstanding task on each company is shown.
+priv fn changed_since(after: u64, tasks: Map<str, Late>) -> Option<Vec<scope.Id>> needs { scope.Records } fails { scope.Refusal } {
     let .Some(since) = scope.known_one<When_>(sql"SELECT at FROM act WHERE id = $after")? else { return .None }
     // At midnight the headings themselves can change, even for somebody with no notes.
     let zone = scope.setting<str>("zone") ?? "UTC"
     if scope.day_in(zone, since.at) != scope.day_in(zone, scope.moment()) { return .None }
     let first = (after + 1) * scope.ROOM.to_u64()
     let changed: Vec<Revision_> = scope.known_unseen("An erasure makes the answer whole. Nothing of what went is given.", sql"""
-        SELECT id AS n FROM change WHERE id >= $first UNION ALL SELECT id AS n FROM erased WHERE id >= $first LIMIT 1
+        SELECT id AS n FROM act WHERE id > $after AND stays = 'untold'
+        UNION ALL SELECT id AS n FROM change WHERE id >= $first
+        UNION ALL SELECT id AS n FROM erased WHERE id >= $first LIMIT 1
         """)?
     if !changed.is_empty() { return .None }
     let added: Vec<Added_> = scope.known(sql"SELECT id, kind FROM record WHERE id >= $first LIMIT 101")?
@@ -182,12 +189,18 @@ priv fn noted_since(after: u64) -> Option<Vec<scope.Id>> needs { scope.Records }
     if due.len() > 100 { return .None }
     let passed = ["${one.id}" for one in due]
     notes.append_cloned(passed)
-    if notes.is_empty() || links.is_empty() && passed.is_empty() { return .None }
-    let read: Vec<scope.One> = every("note", [], among("id", notes))?
+    if !added.is_empty() && (notes.is_empty() || links.is_empty()) { return .None }
+    let read: Vec<scope.One> = if notes.is_empty() { [] } else { every("note", [], among("id", notes))? }
     let about: Vec<Relation> = if links.is_empty() { [] } else { every("about", ["item", "target"], among("id", links))? }
     if read.len() != notes.len() || about.len() != links.len() { return .None }
     if !passed.is_empty() { about.append_move(every<Relation>("about", ["item", "target"], among("item", passed))?) }
     let (companies, people): (Vec<scope.Id>, Vec<str>) = ([], [])
+    for key in tasks.keys() {
+        if tasks.lookup(key) is .Some(task) && task.due >= since.at {
+            let .Some(id) = (try scope.Id.parse(key)).ok() else { return .None }
+            companies.push(id)
+        }
+    }
     for link in about {
         let .Some(item) = link.item else { return .None }
         let .Some(target) = link.target else { return .None }
@@ -207,7 +220,8 @@ priv fn noted_since(after: u64) -> Option<Vec<scope.Id>> needs { scope.Records }
 
 priv fn standing(ask: Standings) -> Standing needs { scope.Records } fails { scope.Refusal } {
     let revision = (scope.known_one<Revision_>(sql"SELECT coalesce(max(id), 0) AS n FROM act")? ?? Revision_ { n: 0 }).n
-    let only: Option<Vec<scope.Id>> = if ask.after is .Some(n) && n > 0 && n <= revision { noted_since(n)? } else { .None }
+    let tasks = late_tasks()?
+    let only: Option<Vec<scope.Id>> = if ask.after is .Some(n) && n > 0 && n <= revision { changed_since(n, tasks)? } else { .None }
     let which = if only is .Some(ids) { sql"AND c.id IN ${scope.these(ids)}" } else { sql"" }
     let wanted = is("customer", "current")
     if only is .Some(ids) {
@@ -245,7 +259,6 @@ priv fn standing(ask: Standings) -> Standing needs { scope.Records } fails { sco
     let knows = !months.is_empty()
     let check_all = !knows && only.is_some() && !of_month.is_empty()
 
-    let tasks = late_tasks()?
     let out: Vec<Customer> = []
     for company in companies {
         let heard: Option<Heard> = .None
@@ -277,8 +290,12 @@ priv fn standing(ask: Standings) -> Standing needs { scope.Records } fails { sco
             months: if of_month.contains("amount") && sums.any({ one => one > 0.0 }) { .Some(sums) } else { .None },
         })
     }
-    let rests = ["company", "person", "note", "about", "task", "assignment", "month", "clock.*"]
+    let rests: Vec<str> = ["company", "person", "member", "note", "about", "task", "assignment", "month", "setting", "holds", "clock.*"]
     if seen_of("note")?.contains("happened") && scope.known_one<When_>(sql"SELECT happened AS at FROM note WHERE happened > :now ORDER BY happened LIMIT 1")? is .Some(next) {
+        rests.push("clock:${next.at}")
+    }
+    let task = seen_of("task")?
+    if task.contains("due") && task.contains("state") && scope.known_one<When_>(sql"SELECT due AS at FROM task WHERE due > :now AND state IS NOT 'done' ORDER BY due LIMIT 1")? is .Some(next) {
         rests.push("clock:${next.at}")
     }
     Standing { customers: out, revision, after: if only.is_some() { ask.after } else { .None }, rests }
