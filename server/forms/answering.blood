@@ -4,7 +4,7 @@ namespace scope.forms
 
 priv fn answering(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
     b.rule("a-form-that-answers-has-words", ["form"], ["answers", "answer_from", "answer_subject", "answer_text", "sort"], words_fit, checks: true)?
-    b.rule("who-answers-applicants", ["form"], ["owner", "source"], owner_fits, checks: true)?
+    b.rule("who-answers-applicants", ["form"], ["owner", "source", "sort"], owner_fits, checks: true)?
     b.rule("an-answer-that-did-not-leave", ["letter"], ["held"], did_not_leave)?
     b.reads("form.letter", "How the answer looks that whoever writes through a form gets at once, with these words. It sends nothing.", look_at_answer, open: .Granted,
         untried: "It takes a shared mailbox that letters may come from.")?
@@ -44,10 +44,11 @@ priv fn owner_fits(forms: Vec<scope.Done>) needs { scope.Records } fails { scope
     if scope.Records.kinds()?.any({ kind => kind.name == "role" && kind.may.contains("change") }) { return }
     let took = "(o.sort IS 'application' OR EXISTS (SELECT 1 FROM change c WHERE c.record = o.id AND c.was ->> '$$.sort' = 'application'))"
     for one in forms {
-        let source = if one.touched("source") { one.value("source").trim() } else { "" }
+        // A form that takes applications under the name of another one that did is that one in the hands of somebody else.
         let of: Vec<scope.One> = scope.known(sql"""
-            SELECT o.id FROM form_all o WHERE (o.id = ${one.record} AND NOT ${one.is_new()} OR $source <> '' AND trim(o.source) = $source AND o.id <> ${one.record})
-              AND ${sql.frag(took)}
+            SELECT o.id FROM form_all n JOIN form_all o ON o.id = n.id AND ${!one.is_new() && (one.touched("owner") || one.touched("source"))}
+              OR o.id <> n.id AND n.sort = 'application' AND trim(o.source) = trim(n.source)
+            WHERE n.id = ${one.record} AND ${sql.frag(took)}
             """)?
         if !of.is_empty() {
             fail scope.Refusal { record: .Some(one.record), ..scope.Refusal.on("owner", "Only somebody who may read what applicants write can say who answers them.") }
