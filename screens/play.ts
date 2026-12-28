@@ -175,21 +175,21 @@ const people_lists = async () => {
   const page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   await tells(page, 'a list of people', async () => {
-    await page.goto(`${at}/lists/${list}`); await page.getByText('1 person is on the list').waitFor()
-    await page.getByRole('button', { name: 'Add the people of another list' }).click(); await page.getByRole('combobox').fill(`Other ${mark}`); await page.getByRole('option', { name: `Other ${mark}` }).click()
-    await page.getByText('3 people are on the list').waitFor(); good++
-    await page.getByRole('button', { name: `Take Some0 ${mark} off the list` }).click(); await page.getByText('2 people are on the list').waitFor(); good++
+    await page.goto(`${at}/lists/${list}`); await page.getByText('1 person', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Add from another list' }).click(); await page.getByRole('combobox').fill(`Other ${mark}`); await page.getByRole('option', { name: `Other ${mark}` }).click()
+    await page.getByText('3 people', { exact: true }).waitFor(); good++
+    await page.getByRole('button', { name: `Remove Some0 ${mark}` }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
     await reads(page, 'a list of people')
     // From a view, and by hand again, with those who were picked still there.
     await does('change', { changes: [{ kind: 'view', id: view, make: true, set: { name: `View ${mark}`, looks: 'table', ask: { kind: 'person', where: { field: 'family', is: mark } } } }] })
-    await page.reload(); await page.getByText('2 people are on the list').waitFor()
-    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people are on the list').waitFor()
-    is('nobody is taken off by hand from a list that follows a view', !(await page.getByRole('button', { name: /off the list$/ }).count()))
-    await page.getByRole('button', { name: `Those whom View ${mark} shows` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people are on the list').waitFor(); good++
+    await page.reload(); await page.getByText('2 people', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people', { exact: true }).waitFor()
+    is('nobody is taken off by hand from a list that follows a view', !(await page.getByRole('button', { name: /^Remove Some/ }).count()))
+    await page.getByRole('button', { name: `From View ${mark}` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
     // Somebody throws the view away that it goes by, and it is given other people here.
-    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people are on the list').waitFor()
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people', { exact: true }).waitFor()
     await does('change', { changes: [{ kind: 'view', id: view, trash: true }] }); await page.reload()
-    await page.getByRole('button', { name: 'A view that you cannot see' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people are on the list').waitFor(); good++
+    await page.getByRole('button', { name: 'A view closed to you' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
   })
   await tells(page, 'several people at once', async () => {
     await page.goto(`${at}/people?view=all&only=${encodeURIComponent(JSON.stringify([{ field: 'family', is: mark }]))}`); const rows_ = page.locator('[role=row][tabindex]'); await rows_.nth(2).waitFor()

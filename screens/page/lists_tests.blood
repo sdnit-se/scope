@@ -12,12 +12,12 @@ fn lists_trial(address: str, view: str = "null", follows: str = "", waits: bool 
 
 test "a list says who is on it, how many are reached and why the others are not, and lets a hand add and take off" {
     let p = lists_trial("/lists/$K")
-    assert in_order(p, ["Mailings", "Lists 1", "Customers", "Picked by hand", "3 people are on the list", "A newsletter reaches 1 of them now and leaves out 2. A mailing to business contacts reaches 2 and leaves out 1.", "Nora Nykund", "Olle Myr", "No consent to newsletters", "Somebody closed to you", "Closed to you"])
+    assert in_order(p, ["Mailings", "Lists 1", "Customers", "Picked by hand", "3 people", "A newsletter reaches 1 of them now and leaves out 2. A mailing to business contacts reaches 2 and leaves out 1.", "Nora Nykund", "Olle Myr", "No consent to newsletters", "Somebody closed to you", "Closed to you"])
     let all = lists_trial("/lists")
     assert in_order(all, ["Follows", "Changed", "Customers", "3", "20 Dec"])
     // Only what a hand put there is taken off by one.
-    assert !p.shows("Take Olle Myr off the list")
-    p.press("Take Nora Nykund off the list")
+    assert !p.shows("Remove Olle Myr")
+    p.press("Remove Nora Nykund")
     assert p.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"$C\"") && one.contains("\"trash\":true") })
     p.types("Search the list", "olle")
     assert p.shows("Olle Myr") && !p.shows("Nora Nykund")
@@ -33,11 +33,11 @@ test "a list takes its people from a view, and is not taken for one that is pick
     p.press("Umeå")
     assert p.sent.any({ one => one.contains("\"set\":{\"view\":\"$C\"},\"from\":{\"view\":null}") })
     let follows = lists_trial("/lists/$K", "{\"id\":\"$C\",\"name\":\"Umeå\"}")
-    assert follows.shows("Those whom Umeå shows") && !follows.shows("Take Nora Nykund off the list") && !follows.shows("Add somebody")
+    assert follows.shows("From Umeå") && !follows.shows("Remove Nora Nykund") && !follows.shows("Add somebody")
     let closed = lists_trial("/lists/$K", "null", "\"$K\"")
-    assert closed.shows("A view that you cannot see") && !closed.shows("Take Nora Nykund off the list") && !closed.shows("Add somebody") && !closed.shows("Picked by hand 3")
+    assert closed.shows("A view closed to you") && !closed.shows("Remove Nora Nykund") && !closed.shows("Add somebody") && !closed.shows("Picked by hand 3")
     // It may lie in the trash, and then nobody could mail to the list before somebody gave it other people.
-    closed.press("A view that you cannot see")
+    closed.press("A view closed to you")
     closed.press("Picked by hand")
     assert closed.sent.any({ one => one.contains("\"set\":{\"view\":null},\"from\":{\"view\":null}") })
     // A copy of it would have nobody on it, and so none is offered.
@@ -45,7 +45,7 @@ test "a list takes its people from a view, and is not taken for one that is pick
     copies.press("More")
     assert !copies.shows("Make a copy")
     let other = lists_trial("/lists/$K", "null", "\"$K\"")
-    other.press("A view that you cannot see")
+    other.press("A view closed to you")
     other.press("Umeå")
     assert other.sent.any({ one => one.contains("\"set\":{\"view\":\"$C\"},\"from\":{\"view\":null}") })
 }
@@ -89,13 +89,13 @@ test "those who are picked are put on a new list where one is picked, in one cal
 test "whoever has kept no list of people yet is told so where one would be picked, and led there" {
     let p = lists_trial("/lists/$K")
     p.press("Picked by hand")
-    assert p.shows("Umeå") && p.shows("Make another one from People")
+    assert p.shows("Umeå") && p.shows("Create another view")
     let none = lists_trial("/lists/$K")
     none.becomes("view", "[]")
     none.settles()
     none.press("Picked by hand")
-    assert none.shows("No list of people is kept yet. Make one")
-    none.press("No list of people is kept yet. Make one")
+    assert none.shows("Create a view")
+    none.press("Create a view")
     assert none.address() == "/people" && none.shows("Search or filter, and then press Keep this list.")
 }
 
@@ -118,13 +118,13 @@ test "each reason is said that somebody is left out for, and one is taken off a 
     let p = lists_trial("/lists/$K")
     p.answers.insert("audience", "{\"name\":\"Customers\",\"people\":[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"business\":\"private\"},{\"id\":\"$B\",\"name\":\"Olle Myr\",\"newsletter\":\"blocked\",\"business\":\"blocked\"}],\"rests\":[\"listed\"]}")
     p.becomes("listed", "[{\"id\":\"$C\",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"}}]")
-    assert in_order(p, ["Nora Nykund", "No mailing to business contacts: a private address", "Olle Myr", "Stopped by a colleague"]) && p.reads().split("No mailing to business contacts").len() == 2
+    assert in_order(p, ["Nora Nykund", "No business mailings: a private address", "Olle Myr", "Stopped by a colleague"]) && p.reads().split("No mailing to business contacts").len() == 2
     let full = lists_trial("/lists/$K", "null", "", true)
     // The server says no to the whole question, as it does for more than 2,000.
     full.closed.push("audience")
     full.settles()
     assert full.shows("It is gone, or closed to you.") && !full.shows("A newsletter reaches")
-    full.press("Take Nora Nykund off the list")
+    full.press("Remove Nora Nykund")
     assert full.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"$C\"") && one.contains("\"trash\":true") })
     // Those who were picked before the list went by a view are not said to be on it.
     for (view, follows) in [("null", "\"$K\""), ("{\"id\":\"$C\",\"name\":\"Umeå\"}", "\"$K\"")] {
