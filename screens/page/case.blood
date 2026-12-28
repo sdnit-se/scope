@@ -10,21 +10,21 @@ fn case_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         v.el("div", NEXT_WORDS, []) { v => match is {
             "over" => { v.el("span", part.STRONG, []) { v => if until is .Some(day) { v.say(t"Retention ended $day") } else { v.say(t"Retention ended") } } },
             "check" => {
-                v.el("span", part.STRONG, []) { v => v.say(t"No closing date") }
+                v.says("span", part.STRONG, t"No closing date")
                 if part.field_of(v, "application", "closed_on") is .Some(f) { part.value(mut v, "application", f, r, instead: if may { .Some(t"Add date") } else { .None }) }
             },
-            "unset" => { v.el("span", part.STRONG, []) { v => v.say(t"No time limit set") } },
+            "unset" => { v.says("span", part.STRONG, t"No time limit set") },
             _ => { v.el("span", web.PLAIN, []) { v => if until is .Some(day) { v.say(t"Kept as evidence until $day") } else { v.say(t"Kept as evidence") } } },
         } }
         // What can be done stays together, below the sentence where there is no room beside it.
         v.el("div", CASE_DOES, []) { v =>
             if is == "over" && k.may.contains("erase") { erases(mut v, "erase case", t"Erase the application of ${part.applicant_name(r)} for good?", one(.Erase).and(web.go(w.shuts))) }
-            if is == "check" && r.field("confirmed_at") == "null" { if v.kind("sealed").is_some() { part.button(mut v, t"Confirm changes", one(.Confirm), sign: .Done) } else { v.el("span", part.QUIET_LINES, []) { v => v.say(t"Needs confidential access to confirm") } } }
+            if is == "check" && r.field("confirmed_at") == "null" { if v.kind("sealed").is_some() { part.button(mut v, t"Confirm changes", one(.Confirm), sign: .Done) } else { v.says("span", part.QUIET_LINES, t"Needs confidential access to confirm") } }
             if is == "unset" && part.may(v, "setting change") { v.el("a", part.STRONG, [.To("/settings/company?at=recruitment.months")]) { v => v.say(t"Set time limit") } }
             if part.may(v, "hold make") { keeps_it(mut v, w.id) }
         }
     } }
-    if r.field("stage") == "\"hired\"" { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Share only terms and first day with HR.") } }
+    if r.field("stage") == "\"hired\"" { v.says("p", part.QUIET_LINES, t"Share only terms and first day with HR.") }
 }
 /// When it is looked at again: a sign until there is a day, and the day after that.
 fn next_review(mut v: web.View, k: scope.Kind, r: web.Record) {
@@ -56,7 +56,7 @@ fn keeps_it(mut v: web.View, id: str) {
                 part.field(mut v, t"Reason", why.text, why.types(), first: true)
                 part.field(mut v, t"Until", until.text, until.types(), sign: .Date, wrong: wrong, says: if day is .Some(it) { .Some(t"$it") } else { .None })
             }
-            v.el("p", part.QUIET_LINES, []) { v => v.say(t"Kept until somebody releases it.") }
+            v.says("p", part.QUIET_LINES, t"Kept until somebody releases it.")
             part.sorry(mut v, why.sorry)
             part.buttons(mut v) { v =>
                 part.button(mut v, t"Keep it", does, kind: .Main, off: why.text.trim().is_empty() || wrong)
@@ -95,17 +95,17 @@ fn written_there(mut v: web.View, s: Open, r: web.Record) {
     v.el("section", SECTION, [.Key("answers"), .Is("over"), .Label(t"What they wrote")]) { v =>
         v.el("div", SECTION_TOP, []) { v =>
             part.sign(mut v, .Lock)
-            v.el("h2", web.PLAIN, []) { v => v.say(t"What they wrote") }
+            v.says("h2", web.PLAIN, t"What they wrote")
             if web.moment(it.received) is .Some(when) { v.el("span", part.QUIET_LINES, []) { v => if form.is_empty() { v.say(t"$when") } else { v.say(t"$form, $when") } } }
         }
         for i in 0..letters.len() { v.el("div", SAID_THERE, [.Key(letters[i].0.clone())]) { v =>
-            if i > 0 { v.el("span", part.QUIET_LINES, []) { v => v.text(as_label(letters[i].0)) } }
-            v.el("p", part.PROSE, []) { v => v.text(letters[i].1) }
+            if i > 0 { v.texts("span", part.QUIET_LINES, as_label(letters[i].0)) }
+            v.texts("p", part.PROSE, letters[i].1)
         } }
         for (key, text) in lines { v.el("div", part.FACT, [.Key(key.clone())]) { v =>
-            v.el("span", REACHES_KEY, []) { v => v.text(as_label(key)) }
+            v.texts("span", REACHES_KEY, as_label(key))
             let to = leads_out(key, text)
-            if to.is_empty() { v.el("span", part.PROSE, []) { v => v.text(text) } } else { v.el("a", part.PROSE, [.To(to)]) { v => v.text(text) } }
+            if to.is_empty() { v.texts("span", part.PROSE, text) } else { v.el("a", part.PROSE, [.To(to)]) { v => v.text(text) } }
         } }
         part.fact(mut v, t"Answer at once", how_answered(v, web.or_empty(it.answer_state), web.or_empty(it.unanswered)))
     }
@@ -141,7 +141,7 @@ fn writes_sealed(mut v: web.View, s: Open, about: str, note: Unsealed) {
         v.leaf("textarea", part.WRITER, [.Label(t"Write a confidential note"), .Hint(t"Write a confidential note"), .Attr("rows", if begun { "3" } else { "1" }), .Attr("autocomplete", "off"), .Value(now.clone()), .Type(anew.clone().and(text.set(web.TYPED))), .Keys("Mod+Enter", sends.clone()), .Name("seal")])
         if begun { part.bar(mut v) { v =>
             part.date(mut v, "sealed when", t"First written", web.day(on), anew.clone().and(day.set(web.TYPED)), web.day(on).is_none())
-            v.el("span", part.QUIET, []) { v => v.say(t"Drafts aren't kept") }
+            v.says("span", part.QUIET, t"Drafts aren't kept")
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Save", sends, kind: .Main, sign: .Lock, waits: waits)
         } }
@@ -156,7 +156,7 @@ fn in_the_pool(mut v: web.View, r: web.Record) {
     let .Some(f) = part.field_of(v, "person", "pool") else { return }
     v.el("section", SECTION, [.Key("pool"), .Label(t"Talent pool")]) { v =>
         v.el("div", SECTION_TOP, []) { v =>
-            v.el("h2", web.PLAIN, []) { v => v.say(t"Talent pool") }
+            v.says("h2", web.PLAIN, t"Talent pool")
             v.leaf("span", part.GAP, [])
             if part.may(v, "person change") && r.field("pool") != "\"in\"" { part.button(mut v, t"Consent given today", web.writes("person", r.id, "pool_consent", r.field("pool_consent"), v.tongue.says(t"Kept for a year. Write down how you know.")).with(std.time.format_date(v.tongue.today())), sign: .Done) }
         }
@@ -199,12 +199,12 @@ fn in_the_books(mut v: web.View, r: web.Record) {
     if known.is_empty() && group.is_none() { return }
     let (overdue, unpaid) = (sum_in(r, "overdue"), sum_in(r, "unpaid"))
     v.el("section", SECTION, [.Key("books"), .Label(t"In the books")]) { v =>
-        v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"In the books") } }
+        v.el("div", SECTION_TOP, []) { v => v.says("h2", web.PLAIN, t"In the books") }
         if overdue is .Some(it) { v.el("div", OWES, [.Is("late")]) { v =>
             part.sign(mut v, .Warning, same: true)
             let n = (std.num.parse_f64(r.field("overdue_count")) ?? 0.0).to_u64()
             v.el("span", web.PLAIN, []) { v => if web.day(r.text("overdue_since")) is .Some(day) { v.say(t"$it overdue since $day, $n [invoice|invoices]") } else { v.say(t"$it overdue, $n [invoice|invoices]") } }
-        } } else if unpaid is .Some(it) { v.el("div", OWES, []) { v => v.say(t"$it unpaid, none overdue") } }
+        } } else if unpaid is .Some(it) { v.says("div", OWES, t"$it unpaid, none overdue") }
         for name in ["invoiced_this_year", "invoiced_last_year", "brokered_this_year", "brokered_last_year", "brokered_for", "buys", "invoiced_via", "last_invoice", "pays_after"] {
             // A year of more credits than invoices is below nothing, and is said.
             let zero = name == "invoiced_last_year" && (try std.json.decode<scope.Money>(r.field(name))).ok() is .Some(it) && (std.num.parse_f64(std.json.encode(it.amount)) ?? 1.0) == 0.0 || name.starts_with("brokered_") && name != "brokered_for" && sum_in(r, name).is_none()

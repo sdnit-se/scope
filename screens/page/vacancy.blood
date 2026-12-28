@@ -26,7 +26,8 @@ fn Open.move_applicant(s: Open, id: scope.Id, was: str, drop: str, mut d: web.Da
 
 const BY_STAGE: web.Look = web.look("by-stage", [.Stack(.None), .Keep])
 const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Keep])
-const EMPTY_STAGES: web.Look = web.look("empty-stages", [.Row(.S5), .Scrolls, .Keep, .Pad(.S3, .None)])
+const EMPTY_STAGES: web.Look = web.look("empty-stages", [.Scrolls, .MoreAcross, .Keep, .Pad(.S3, .None)])
+const EMPTY_ROW: web.Look = web.look("empty-row", [.Row(.S5)])
 const EMPTY_STAGE: web.Look = web.look("empty-stage", [.Row(.None), .LowAtLeast(.Button), .Ink(.Faint), .Type(.Small), .Keep, .OnOneLine])
 const APPLICANT_ROW: web.Look = web.look("applicant-row", [.Row(.S2), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Edge(.Bottom, .Line), .Hover([.Back(.Point)]), .Within([.Back(.Point)])])
 const APPLICANT: web.Look = web.look("applicant", [.Grow, .Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)])])
@@ -103,9 +104,11 @@ fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
 fn empty_stages(mut v: web.View, all: Vec<(str, str)>) {
     if all.is_empty() { return }
     // It scrolls sideways, by the keyboard too.
-    v.el("div", EMPTY_STAGES, [.Role("group"), .Label(t"Empty stages"), .Attr("tabindex", "0")]) { v => for one in all {
+    // Where they go on beyond the edge the last that is seen fades, rather than be cut in the middle of its word.
+    let across = all.fold(0i64, { sum, one => sum + part.letters_wide(one.1) * 13 / 14 + 14 })
+    v.el("div", EMPTY_STAGES, [.Role("group"), .Label(t"Empty stages"), .Attr("tabindex", "0"), .Attr("style", "--across:${across}px")]) { v => v.el("div", EMPTY_ROW, []) { v => for one in all {
         v.el("section", EMPTY_STAGE, [.Key("stage ${one.0}"), .Called(one.1.clone()), web.zone("applicants", one.0)]) { v => v.texts("h3", web.PLAIN, one.1) }
-    } }
+    } } }
 }
 
 fn applicant_columns(mut v: web.View) {

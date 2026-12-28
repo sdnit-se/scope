@@ -966,6 +966,14 @@ const steps = async () => {
   // A customer of its own, since others may play at the same time.
   const page = await opens('/today', { width: 952 }), id = crypto.randomUUID(), mark = `${Date.now() % 100_000}`
   const change = (one: object) => page.request.post(at + '/do', { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'company', id, ...one }] } }] } })
+  await tells(page, 'a long name gives way to what is drawn beside it', async () => {
+    const whole = async (changes: object[]) => (await page.request.post(at + '/do', { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })).ok(), firm = crypto.randomUUID(), long = `Säkerhetsgranskning och nätverksdrift på alla sju platser ${mark}`
+    is('a deal with a long name, and somebody with one', await whole([{ kind: 'company', id: firm, make: true, set: { name: `Long ${mark}` } }, { kind: 'deal', id: crypto.randomUUID(), make: true, set: { name: long, company: firm, stage: 'meeting', amount: { amount: 412500, currency: 'SEK' } } }, { kind: 'person', id: crypto.randomUUID(), make: true, set: { given: 'Maximiliana-Alexandra', family: `Rosenstjerna Lagercrantz ${mark}`, title: 'Nätverkstekniker', company: firm } }]))
+    await page.goto(`${at}/customers/${firm}?full=yes`); const row = page.locator('.belongs', { hasText: long }); await row.waitFor()
+    is('every step of it is seen whole', await row.locator('.how-far').evaluate((far) => { const its = far.getBoundingClientRect(), all = [...far.querySelectorAll('*')].map((one) => one.getBoundingClientRect()).filter((one) => one.width > 0); return all.length > 3 && all.every((one) => one.left >= its.left - 1 && one.right <= its.right + 1) && its.width > 25 }))
+    is('and the name is cut at its end', await row.locator('.name-of').evaluate((name) => name.scrollWidth > name.clientWidth))
+    is('what has no room for a few letters is not there', await page.locator('.belongs .named-and').evaluateAll((all) => all.every((one) => { const its = one.getBoundingClientRect(), most = one.querySelector('.says-most')?.getBoundingClientRect(); return !most || most.top >= its.bottom || most.width > 40 })))
+  })
   await tells(page, 'the keyboard goes to what is next', async () => {
     is('a customer to try it on', (await change({ make: true, set: { name: `Steps ${mark}` } })).ok()); await page.goto(`${at}/customers/${id}?full=yes`); await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
     const at_ = () => page.evaluate(() => { const it = document.activeElement!; return `${it.getAttribute('aria-label') ?? (it === document.body ? 'nothing' : it.textContent)}: ${it.closest('.next-step')?.querySelector('a')?.textContent ?? ''}` })

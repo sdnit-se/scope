@@ -503,7 +503,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                         part.named(mut v, if open.now || subject.is_empty() { label.clone() } else { "$label · $subject" })
                     }
                     if !open.now { return }
-                    if !subject.is_empty() { v.el("span", part.PROSE, []) { v => v.text(subject.clone()) } }
+                    if !subject.is_empty() { v.texts("span", part.PROSE, subject.clone()) }
                 }
                 let opens = m.direction == "received" && may_check(v) && !(m.answer_to ?? m.sender ?? "").is_empty()
                 let card = v.own("sender", false)
@@ -513,28 +513,28 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                         if opens {
                             v.el("button", part.PROSE, [.Attr("type", "button"), .Aria("expanded", "${card.now}"), .Press(card.set(!card.now))]) { v => v.text(from.clone()) }
                         } else {
-                            v.el("span", part.PROSE, []) { v => v.text(from.clone()) }
+                            v.texts("span", part.PROSE, from.clone())
                         }
                     }
-                    if web.moment(m.at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
+                    if web.moment(m.at) is .Some(when) { v.says("span", part.QUIET, t"$when") }
                     original(mut v, box.files, by, m.id)
                 }
                 if opens && card.now { from_letter(mut v, m, m.answer_to ?? m.sender ?? "", sender ?? "") }
                 v.el("div", MAIL_TEXT, []) { v =>
                     if m.direction == "received" && m.others is .Some(others) && !others.is_empty() {
                         let copies = std.text.join([mail_address(.Some(person.name.clone()), .Some(person.address.clone())) for person in others], ", ")
-                        v.el("span", part.PROSE, []) { v => v.say(t"Also to $copies") }
+                        v.says("span", part.PROSE, t"Also to $copies")
                     }
-                    if m.body is .Some(text) && !text.is_empty() { v.el("p", part.PROSE, []) { v => v.text(text.clone()) } }
+                    if m.body is .Some(text) && !text.is_empty() { v.texts("p", part.PROSE, text.clone()) }
                     mail_files(mut v, box.files, by, m.id)
                     if m.left_out is .Some(skipped) && !skipped.is_empty() {
                         let names = std.text.join(skipped, ", ")
-                        v.el("p", part.PROSE, []) { v => v.say(t"Too large to keep here. See the original for $names.") }
+                        v.says("p", part.PROSE, t"Too large to keep here. See the original for $names.")
                     }
                     if m.quoted is .Some(quote) && !quote.is_empty() {
                         let show = v.own("quoted", false)
                         part.unfold(mut v, t"Show earlier text", t"Hide earlier text", show)
-                        if show.now { v.el("p", part.PROSE, []) { v => v.text(quote.clone()) } }
+                        if show.now { v.texts("p", part.PROSE, quote.clone()) }
                     }
                 }
             }
@@ -551,11 +551,11 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                         if r.made_by is .Some(ours) { v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => part.colleague(mut v, ours, named: false) } }
                         v.el("span", part.PROSE, []) { v => if at_once { v.say(t"Scope, at once") } else { v.text(mail_address(if who.is_empty() { r.sender_name.clone() } else { .Some(who.clone()) }, r.sender.clone())) } }
                     }
-                    if web.moment(r.made_at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
+                    if web.moment(r.made_at) is .Some(when) { v.says("span", part.QUIET, t"$when") }
                 }
                 v.el("div", MAIL_TEXT, []) { v =>
                     if !resumed {
-                        v.el("p", part.PROSE, []) { v => v.text(r.body.clone()) }
+                        v.texts("p", part.PROSE, r.body.clone())
                         mail_files(mut v, box.files, by, r.id)
                     }
                     let recipients: Vec<str> = [web.or_empty(r.recipient)]
@@ -563,12 +563,12 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                     let to = std.text.join(recipients, ", ")
                     if r.state == "unsure" {
                         v.el("span", NOT_SENT, [.Role("status")]) { v => v.say(t"May not have arrived") }
-                        v.el("p", part.PROSE, []) { v => v.say(t"Look for a copy in the shared mailbox.") }
+                        v.says("p", part.PROSE, t"Look for a copy in the shared mailbox.")
                         if (c.state == "unsure" || at_once) && !sending { decision(mut v, r.id, box.review, false, r.handed_at) }
                     } else if r.state is "waiting" | "sending" {
-                        v.el("span", part.PROSE, []) { v => v.say(t"Sending to $to") }
+                        v.says("span", part.PROSE, t"Sending to $to")
                     } else if r.state == "sent" && to != web.or_empty(c.address) {
-                        v.el("span", part.PROSE, []) { v => v.say(t"Sent to $to") }
+                        v.says("span", part.PROSE, t"Sent to $to")
                     }
                     if r.state is "held" | "stopped" {
                         let why = v.tongue.word(web.or_empty(r.held))
@@ -618,9 +618,9 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
     }
     if v.waiting_to_send() { part.button(mut v, if composed.review { t"Review reply" } else { t"Sending…" }, web.nothing(), kind: .Main, off: true); return }
     let (send, quote) = (composed.send, composed.quote)
-    if more.now && !quote.is_empty() { v.el("p", SIGNED, []) { v => v.text(quote.clone()) } }
+    if more.now && !quote.is_empty() { v.texts("p", SIGNED, quote.clone()) }
     if v.kind("thread") is .Some(k) && k.may.contains("change") {
-        if at.open.starts_with("reply:") { v.el("span", part.STRONG, []) { v => v.say(t"Shared conversation") } }
+        if at.open.starts_with("reply:") { v.says("span", part.STRONG, t"Shared conversation") }
         v.el("div", ACTIONS, []) { v =>
             if v.may_send() && !composed.open && (c.state == "needs_reply" || !send.is_nothing() || c.state == "replied" && !draft.now.text.is_empty()) {
                 part.button(mut v, if composed.review { t"Review reply" } else { t"Send" }, send, kind: .Main, off: send.is_nothing(), name: if composed.review || send.is_nothing() || send.awaits_preview() { "" } else { "send checked reply" })
@@ -645,7 +645,7 @@ const SIGNED: web.Look = web.look("today-signature", [.Type(.Small), .Ink(.Soft)
 
 fn envelope(mut v: web.View, label: web.Words, value: str) {
     v.el("span", part.PROSE, []) { v =>
-        v.el("span", part.QUIET, []) { v => v.say(label) }
+        v.says("span", part.QUIET, label)
         v.text(" $value")
     }
 }
@@ -656,17 +656,17 @@ fn reviewed_text(mut v: web.View, text: str, draft: str, editable: bool) -> str 
     let written = draft.replace("\r\n", "\n").trim().clone()
     let rest = text.strip_prefix(written) ?? ""
     if !rest.starts_with("\n\n") {
-        if !editable || written != text { v.el("p", part.PROSE, []) { v => v.text(text.clone()) } }
+        if !editable || written != text { v.texts("p", part.PROSE, text.clone()) }
         return ""
     }
-    if !editable { v.el("p", part.PROSE, []) { v => v.text(written) } }
+    if !editable { v.texts("p", part.PROSE, written) }
     let tail = rest[2..].clone()
     let (signature, quote) = if tail.starts_with("—\n") {
         if (try tail.split_once("\n\n")).ok() is .Some(two) { (two.before.clone(), two.after.clone()) } else { (tail.clone(), "") }
     } else { ("", tail.clone()) }
-    if !signature.is_empty() { v.el("p", SIGNED, []) { v => v.text(signature) } }
+    if !signature.is_empty() { v.texts("p", SIGNED, signature) }
     if quote.starts_with("Den ") && quote.contains("\n> ") { return quote }
-    if !quote.is_empty() { v.el("p", part.PROSE, []) { v => v.text(quote) } }
+    if !quote.is_empty() { v.texts("p", part.PROSE, quote) }
     ""
 }
 
@@ -703,8 +703,8 @@ fn enclosure(mut v: web.View, file: Filed, without: web.Act) {
     card(mut v, file)
     if is_drawn(web.or_empty(file.type)) {
         v.el("span", TWO_LINES, []) { v =>
-            v.el("span", NAME_OF, []) { v => v.text(web.or_empty(file.name)) }
-            v.el("span", SECOND, []) { v => v.text(what_and_how_large(v.tongue, file)) }
+            v.texts("span", NAME_OF, web.or_empty(file.name))
+            v.texts("span", SECOND, what_and_how_large(v.tongue, file))
         }
     }
     let name = web.or_empty(file.name)
@@ -756,7 +756,7 @@ fn enclosures(mut v: web.View, box: Team, draft: web.Own<LetterDraft>, here: Vec
                     }
                 }
             }
-            v.el("span", SECOND, []) { v => v.text(size_of(v.tongue, it.size.to_f64())) }
+            v.texts("span", SECOND, size_of(v.tongue, it.size.to_f64()))
             part.button(mut v, t"Remove $name", without, sign: .Close, alone: true, kind: .Bare)
         }
     }
@@ -857,7 +857,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
             let items = [part.Item { words: t"${s.address}", act: draft.set(LetterDraft { from: .Some(s.address.clone()), ..draft.now.clone() }), marks: .One, on: from == s.address } for s in senders.senders]
             part.menu(mut v, "from", t"From", items, .Down)
         }
-        if different { v.el("span", part.QUIET, []) { v => v.say(t"Answers go to $address") } }
+        if different { v.says("span", part.QUIET, t"Answers go to $address") }
         if !others.is_empty() || !also.is_empty() || draft.now.all {
             let on = all
             let switch = draft.set(LetterDraft { all: !on, copies: [], ..draft.now.clone() })
@@ -868,7 +868,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     if letter is .Some(it) {
         if changed && (!required || open) {
             v.el("section", part.SAID, [.Label(t"Review reply")]) { v =>
-                if it.answered is .Some(said) { v.el("p", part.STRONG, []) { v => v.text(part.mail_warning(v.tongue, said)) } }
+                if it.answered is .Some(said) { v.texts("p", part.STRONG, part.mail_warning(v.tongue, said)) }
                 v.el("div", ADDRESS, []) { v =>
                     envelope(mut v, t"From", it.from.address)
                     envelope(mut v, t"To", it.to.address)
@@ -876,7 +876,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
                     envelope(mut v, t"Subject", it.subject)
                     if !it.answers_go_to.is_empty() && it.answers_go_to != it.from.address { envelope(mut v, t"Answers go to", it.answers_go_to) }
                 }
-                for name in it.files { v.el("span", part.PROSE, []) { v => v.text(name.clone()) } }
+                for name in it.files { v.texts("span", part.PROSE, name.clone()) }
                 if !complete { part.sorry(mut v, t"A file is missing. Check the reply before sending.".key) }
                 part.bar(mut v) { v =>
                     if open && !checked.is_nothing() { part.button(mut v, t"Send", checked, kind: .Main, name: "send checked reply") }
@@ -904,7 +904,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     if filled && senders.senders.find({ one => one.address == from && one.own }) is .Some(who) {
         if (try from.split_once("@")).ok() is .Some(pair) {
             let brand = if box.brand.len() > 0 { web.or_empty(box.brand.row(0).name) } else { "" }
-            v.el("p", SIGNED, []) { v => v.text("—\n${who.name}\n$brand\n$from\n${pair.after}") }
+            v.texts("p", SIGNED, "—\n${who.name}\n$brand\n$from\n${pair.after}")
         }
     }
     ReplyControls { send, review: required, begun: .Some(draft.now.clone()) }
@@ -925,7 +925,7 @@ fn Team.letter(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, shuts: str
         }
     }
     if box.busy(at) { box.pending(mut v, at); return }
-    v.el("p", part.PROSE, []) { v => v.say(t"Check with them first. They may get two copies.") }
+    v.says("p", part.PROSE, t"Check with them first. They may get two copies.")
     decision(mut v, id, box.review, true)
 }
 
