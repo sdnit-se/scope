@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Play through the release in a fresh invented company. Use --built to reuse it, --keys to measure typing.
+# Play through the release in a fresh invented company. Use --built to reuse it, --each for one part after another.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ ${1:-} = --built ]]; then
@@ -11,4 +11,12 @@ fi
 (cd front && bun install --silent --frozen-lockfile --ignore-scripts)
 unset START_PORT
 export SCREENS_TRIAL=1
-exec ./start company -- screens/dev.ts play "$@"
+[[ ${1:-} = --each ]] || exec ./start company -- screens/dev.ts play "$@"
+# Each part by itself in a company of its own, and the next one also when one has fallen: `--each keys line`, or `--each 2/4` for the second fourth of all.
+shift; parts=("$@") fell=0
+if [[ ${1:-} = */* ]]; then
+  mapfile -t all < <(sed -n '/^const named = Object.entries({/,/^})/p' screens/play.ts | sed '1d;s/^}).*//' | tr -d ' ' | tr ',' '\n' | grep .)
+  parts=(); for i in "${!all[@]}"; do (( i % ${1#*/} + 1 != ${1%/*} )) || parts+=("${all[i]}"); done
+fi
+for one in "${parts[@]}"; do echo "== $one"; ./start company -- screens/dev.ts play "$one" || fell=1; done
+exit $fell

@@ -22,7 +22,7 @@ The first line of each file says what is in it: `head -1 screens/page/*.blood`.
 
 ## Your first change
 
-1. `./start company -- screens/dev.ts` stands with an invented company behind it, and says where. What you change is there in two seconds, with the state as it was.
+1. `./start company -- screens/dev.ts` stands with an invented company behind it, and says where. What you change is there in four to ten seconds, the longer the more places use it, with the state as it was.
 2. Look at `/parts` before you make something. Each thing is made once.
 3. Write a test beside it, as in `page/customers_tests.blood`, and run it with `screens/try page/customers_tests.blood -k note`.
 4. `screens/try` is all tests, and `screens/hand/press` twenty seconds of the hand.
@@ -66,8 +66,8 @@ The first line of each file says what is in it: `head -1 screens/page/*.blood`.
 |---|---|
 | `screens/try` | what the compiler says and all tests, in some 15 seconds. `screens/try web` is the framework alone, `screens/try page/customers_tests.blood -k note` one test |
 | `screens/hand/press` | twenty seconds of a hand that presses at random, from another number each time. `300` for so many seconds, `again 4711` for one that broke |
-| `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in two seconds, with the state as it was |
-| `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
+| `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in four to ten seconds, nearly all of them the compiler's, with the state as it was |
+| `screens/make` | what people get, in `dist/`, and with `quick` in some ten seconds after a change, and larger |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `screens/play` | builds the release, makes a fresh company with the books filled in, and plays through all the screens with axe. It takes its own ports and leaves an open company alone |
 
