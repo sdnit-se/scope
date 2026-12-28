@@ -55,8 +55,8 @@ const opens = async (address: string, how: How = {}) => {
   const page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const part = current.getStore()!
-  // WebKit says the last of a request that was cut off because the page was loaded anew.
-  page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
+  // WebKit says the last of a request that was cut off because the page was loaded anew, and that what became larger is measured in the next frame.
+  page.on('pageerror', (one) => { if (!/due to access control checks|ResizeObserver loop completed/.test(one.message)) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is. Only of somebody who has been erased it is the answer that says so.
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && !one.request().postData()?.includes('"person.all"')) failed(`404 for ${one.request().postData()?.slice(0, 300)}`, part) })
   await page.goto(at + address)
@@ -114,7 +114,8 @@ const clocks = async () => {
       await due.evaluate((el, text) => {
         const data = new DataTransfer()
         data.setData('text/plain', text)
-        el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+        // Firefox gives an event that a script has made a clipboard of its own, which is empty.
+        el.dispatchEvent(Object.defineProperty(new ClipboardEvent('paste', { bubbles: true, cancelable: true }), 'clipboardData', { value: data }))
       }, pasted)
       const day = page.getByRole('textbox', { name: /^A day/ })
       await day.waitFor()
@@ -157,15 +158,15 @@ const finding = async (page: Page, selector: string, name: string) => {
   const list = await page.waitForSelector(selector), find = page.getByRole('textbox', { name, exact: true })
   const before = await list.evaluate((node) => { node.scrollTop = 320; return node.scrollTop })
   await painted(page)
-  // Where there is little room it is a sign until the keyboard is there.
-  await find.focus(); await find.fill('a'); await page.waitForURL(/words=a/); await painted(page)
+  // Where there is little room it is a sign that opens when somebody comes to it.
+  await find.focus(); await page.keyboard.type('a'); await page.waitForURL(/words=a/); await painted(page)
   is(`${name} begins with the first hit in the same list`, await list.evaluate((node) => node.isConnected && node.scrollTop === 0 && node.scrollHeight > node.clientHeight))
   await find.fill('no such task'); await page.waitForURL(/words=no/)
   await find.clear(); await painted(page)
   is(`clearing ${name} gives the old place back`, before > 0 && await list.evaluate((node) => node.isConnected && node.scrollTop) === before)
 }
 
-/** The lists that mail to many goes to: who is on one, and several people at once. */
+/** The lists that mail to many goes to: who is on one, what somebody has said, and several people at once. */
 const people_lists = async () => {
   const mine = await colleague(browser, { as: 'marketer', width: 950 }), [list, other, view] = Array.from({ length: 3 }, () => crypto.randomUUID()), mark = `${Date.now() % 100_000}`, lists: string[] = []
   const does = async (what: string, input: object) => { const said = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: what, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
@@ -192,12 +193,45 @@ const people_lists = async () => {
     await does('change', { changes: [{ kind: 'view', id: view, trash: true }] }); await page.reload()
     await page.getByRole('button', { name: 'A view that you cannot see' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people are on the list').waitFor(); good++
   })
+  await tells(page, 'what somebody has said', async () => {
+    await page.goto(`${at}/people/${person.id}?full=yes`); const said = page.getByRole('region', { name: 'Mailings to them' }); await said.waitFor()
+    await said.getByRole('button', { name: 'Write down a yes or a no' }).first().click(); await page.getByRole('button', { name: 'They say yes' }).click(); await page.getByRole('textbox', { name: 'Source' }).fill('A play')
+    await reads(page, 'writing down a yes'); await page.getByRole('button', { name: 'Write it down' }).click()
+    await said.getByText('A play').waitFor(); good++
+    await said.getByRole('button', { name: 'Stop mailings' }).click(); await page.getByRole('textbox', { name: 'Stop mailings' }).fill('Only trying'); await page.keyboard.press('Enter')
+    await said.getByText(/^Mailings stopped .*Only trying$/).waitFor(); good++
+    await page.getByRole('button', { name: 'Undo' }).last().click(); await said.getByRole('button', { name: 'Stop mailings' }).waitFor(); good++
+  })
   await tells(page, 'several people at once', async () => {
     await page.goto(`${at}/people?view=all&only=${encodeURIComponent(JSON.stringify([{ field: 'family', is: mark }]))}`); const rows_ = page.locator('[role=row][tabindex]'); await rows_.nth(2).waitFor()
     await page.getByRole('button', { name: 'Add all 3 to a mailing list' }).click(); await page.getByRole('combobox').fill(`New list ${mark}`); await page.getByRole('option', { name: `New: New list ${mark}` }).click()
     await page.getByText('3 added to the list.').waitFor()
     const fresh = (await does('find', { kind: 'list', fields: ['people'], where: { field: 'name', is: `New list ${mark}` } })).rows[0]; lists.push(fresh.id)
     is('all that a list shows are put on a new list', fresh.people.count === 3)
+    for (const n of [0, 1]) await rows_.nth(n).click({ modifiers: ['ControlOrMeta'], position: { x: 300, y: 18 } })
+    const bar = page.getByRole('toolbar', { name: 'Picked' }); await bar.getByRole('button', { name: 'Stop mailings' }).click(); await page.getByRole('textbox', { name: 'Stop mailings' }).fill('Only trying'); await page.keyboard.press('Enter')
+    await page.getByText('2 people get no more mailings.').waitFor()
+    is('mailings are stopped to those who are picked and to nobody else', (await does('find', { kind: 'person', fields: ['blocked_at'], where: { all: [{ field: 'family', is: mark }, { field: 'blocked_at', empty: false }] } })).rows.length === 2)
+    // The same press for companies, by somebody who may change these, and one press takes it back.
+    const seller = await colleague(browser, { as: 'seller', width: 950 }), theirs = await seller.newPage(); theirs.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+    const stopped = async () => (await does('find', { kind: 'company', fields: ['blocked_at'], where: { field: 'blocked_at', empty: false } })).rows.length, before = await stopped()
+    await theirs.goto(`${at}/customers?view=all`); const firms = theirs.locator('[role=row][tabindex]'); await firms.nth(2).waitFor()
+    for (const n of [0, 1]) await firms.nth(n).click({ modifiers: ['ControlOrMeta'], position: { x: 540, y: 18 } })
+    await theirs.getByRole('toolbar', { name: 'Picked' }).getByRole('button', { name: 'Stop mailings' }).click(); await theirs.getByRole('textbox', { name: 'Reason' }).fill('Only trying'); await theirs.getByRole('dialog').getByRole('button', { name: 'Stop mailings' }).click()
+    await theirs.getByText('2 companies get no more mailings.').waitFor(); const during = await stopped()
+    await theirs.getByRole('button', { name: 'Undo' }).last().click(); for (let n = 0; n < 20 && await stopped() !== before; n++) await theirs.waitForTimeout(200)
+    is('mailings are stopped to companies that are picked, and one press takes it back', during === before + 2 && await stopped() === before)
+    // One with others below it takes these along, at any depth, and the same press gives all of them back.
+    const [top, middle, leaf] = Array.from({ length: 3 }, () => crypto.randomUUID())
+    await does('change', { changes: [{ kind: 'company', id: top, make: true, set: { name: `Top ${mark}` } }, { kind: 'company', id: middle, make: true, set: { name: `Middle ${mark}`, parent: top } }, { kind: 'company', id: leaf, make: true, set: { name: `Leaf ${mark}`, parent: middle } }] })
+    const covered = async () => ((await does('find', { kind: 'company', fields: ['blocked_at_company'], where: { field: 'id', is: [middle, leaf] } })).rows as { blocked_at_company: string | null }[]).filter((one) => one.blocked_at_company).length
+    await theirs.goto(`${at}/customers/${top}?full=yes`); await theirs.getByRole('button', { name: 'More', exact: true }).first().click(); await theirs.getByRole('menuitem', { name: 'Stop mailings' }).click()
+    await theirs.getByText(`Stop mailings to Top ${mark} and 2 below it?`).waitFor(); await reads(theirs, 'stopping mailings to a company'); await theirs.getByRole('dialog').getByRole('button', { name: 'Stop mailings' }).click()
+    await theirs.getByText('They get no more mailings.').waitFor(); const along = await covered()
+    await theirs.getByRole('button', { name: 'Undo' }).last().click(); for (let n = 0; n < 20 && await covered(); n++) await theirs.waitForTimeout(200)
+    is('those below a company go along, and come back with it', along === 2 && await covered() === 0)
+    await does('change', { changes: [leaf, middle, top].map((id) => ({ kind: 'company', id, trash: true })) })
+    await seller.close()
   })
   await does('change', { changes: [...[list, other, ...lists].map((id) => ({ kind: 'list', id, trash: true })), ...[person.id, ...some].map((id) => ({ kind: 'person', id, trash: true }))] })
   await mine.close()
@@ -817,7 +851,7 @@ const lists = async () => {
     await page.goto(`${at}/customers?view=prospects&only=${encodeURIComponent(JSON.stringify([{ field: 'owner', is: 'me' }]))}`); const more = page.getByRole('link', { name: /^\d+ more under / }).first(); await more.waitFor()
     const said = await more.innerText(); await more.click(); await page.waitForURL((url) => !url.search.includes('view=prospects')); await row(0).waitFor()
     const [n, name] = said.split(' more under '), there = page.locator('nav [aria-current]', { hasText: name }).first(); await there.getByText(n!, { exact: true }).waitFor().catch(() => {})
-    is(`how many more there are elsewhere is so (${said}, ${(await there.innerText()).replace(/\s+/g, ' ')})`, (await there.innerText()).replace(/\s+/g, ' ') === `${name} ${n}`)
+    is(`how many more there are elsewhere is so (${said}, ${(await there.innerText()).replace(/\s+/g, ' ')})`, (await there.innerText()).trim().replace(/\s+/g, ' ') === `${name} ${n}`)
   })
   await tells(page, 'what does not stand in the list', async () => {
     await page.goto(`${at}/customers`); const id = await row(0).getAttribute('data-key')
@@ -1041,7 +1075,8 @@ const line = async () => {
     await page.locator('#offers [role=row][id]').filter({ hasText: letters }).first().waitFor()
   }
   await tells(page, 'the line', async () => {
-    const first = (await page.locator('[role=row] a').first().innerText()).split('\n').at(-1)!, half = first.slice(0, 5)
+    // Safari 26.0 ends what it reads with an empty line.
+    const first = (await page.locator('[role=row] a').first().innerText()).trim().split('\n').at(-1)!, half = first.slice(0, 5)
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await reads(page, 'the line before anything is written')
     await finds(half)
     is(`half a word finds a customer (${half}: ${(await names())[0]})`, (await names())[0]!.includes(half)); await reads(page, 'the line with what it has found')
@@ -1187,7 +1222,7 @@ const keys = async () => {
     await aside.evaluate((it) => { const text = document.createElement('textarea'); text.id = 'typed'; text.value = 'Wants to leave in May'; it.append(text) }); await aside.locator('button').first().focus(); await press('ControlOrMeta+Enter'); await page.waitForTimeout(200)
     is('Ctrl Enter on a button leaves a page where something typed stands', at_() === beside && await page.locator('#typed').inputValue() === 'Wants to leave in May')
     await page.locator('#typed').evaluate((it) => it.remove()); await aside.locator('button').first().focus(); await press('ControlOrMeta+Enter'); is('and leads on once nothing does', await page.waitForURL(/full=yes/).then(() => true, () => false))
-    const offers = page.locator('#offers [role=row][id]'), sorts = async () => new Set(await offers.evaluateAll((all) => all.map((one) => (one as HTMLElement).innerText.split('\n').at(-1)!.trim())))
+    const offers = page.locator('#offers [role=row][id]'), sorts = async () => new Set(await offers.evaluateAll((all) => all.map((one) => (one as HTMLElement).innerText.trim().split('\n').at(-1)!.trim())))
     await press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type('an'); await offers.first().waitFor(); await page.getByRole('group', { name: 'Only one kind' }).getByRole('button', { name: 'People' }).click(); await page.waitForTimeout(200)
     is(`a press leaves one kind (${[...await sorts()]})`, [...await sorts()].join() === 'Person' && await page.evaluate(() => document.activeElement?.getAttribute('role')) === 'combobox'); await reads(page, 'the line with one kind'); await page.screenshot({ path: `${pictures}/narrowed.png` })
     await press('Escape'); await gone(page, '#offers')
@@ -1592,9 +1627,12 @@ const rooms = async () => {
           await page.setViewportSize({ width, height: 900 })
           await painted(page)
           const now = await page.evaluate(() => {
-            const head = document.querySelector('header')!, box = head.getBoundingClientRect(), out: string[] = []; let right = box.left
+            const head = document.querySelector('header')!, box = head.getBoundingClientRect(), out: string[] = []; let right = box.left, foot = box.top
             for (const one of head.children) {
-              const { left, right: end, width } = one.getBoundingClientRect(); if (one.tagName === 'H1' || !width) continue
+              const { left, right: end, width, top, bottom } = one.getBoundingClientRect(); if (one.tagName === 'H1' || !width) continue
+              // Beside something that is open it has a second line, which begins from the left again.
+              if (top >= foot) right = box.left
+              foot = Math.max(foot, bottom)
               if (left < right - 0.5 || end > box.right + 0.5) out.push(`${one.textContent || one.className} from ${Math.round(left)} to ${Math.round(end)} of ${Math.round(box.right)}, after ${Math.round(right)}`)
               right = end
             }
@@ -1622,6 +1660,67 @@ const rooms = async () => {
   }))
 }
 
+/** What somebody does with an iPhone and an iPad, whose keyboard lies over the page and tells only `visualViewport` of it. */
+const apple = async () => {
+  for (const width of [390, 950]) {
+    const page = await opens('/customers?view=all', { width, touch: engine !== 'firefox', apple: true }), device = width < 500 ? 'an iPhone' : 'an iPad', press = (one: Locator) => engine === 'firefox' ? one.click() : one.tap()
+    const keyboard = (high: number) => page.evaluate((high) => { (globalThis as any).keyboard(high); return new Promise((done) => setTimeout(done, 150)) }, high), high = page.viewportSize()!.height
+    const above = async (one: Locator, over: number) => { const box = await one.boundingBox(); return !!box && box.y >= 0 && box.y + box.height <= high - over + 1 }
+    await tells(page, device, async () => {
+      const small = () => page.evaluate(() => [...document.querySelectorAll('input:not([type=checkbox],[type=radio]),textarea,select,[contenteditable=true]')].filter((one) => one.getClientRects().length && parseFloat(getComputedStyle(one).fontSize) < 16).map((one) => one.getAttribute('aria-label') ?? one.className))
+      const enough = async (where: string) => { const all = await small(); is(`no field makes the page of ${device} larger, ${where} (${all.join(', ')})`, !all.length) }
+      await enough('in a list')
+      // Firefox has no finger here, and is on no iPhone.
+      if (engine !== 'firefox') is(`and marks no words of a row that is held, on ${device}`, await page.locator('[role=row] a').first().evaluate((one) => (getComputedStyle(one) as any).webkitUserSelect === 'none'))
+      await press(page.locator('[role=row] a').nth(2)); const note = page.getByRole('textbox', { name: 'Write a note' }), save = page.getByRole('button', { name: 'Save', exact: true }), line = `Trial of ${device} ${Date.now() % 100_000}`
+      await enough('at a customer'); await press(note); await keyboard(336); await page.keyboard.type(line); await save.waitFor()
+      is(`what is written on ${device} stands above the keyboard`, await above(note.getByText(line), 336)); is(`and so does Save, on ${device}`, await above(save, 336))
+      is(`the page of ${device} itself has not moved`, await page.evaluate(() => scrollY === 0 && document.documentElement.scrollHeight <= innerHeight))
+      await press(save); await page.locator('article', { hasText: line }).waitFor(); await page.evaluate(() => (document.activeElement as HTMLElement).blur()); await keyboard(0)
+      is(`and the page of ${device} is whole when the keyboard goes`, await page.evaluate(() => Math.abs(document.querySelector('main')!.parentElement!.getBoundingClientRect().height - innerHeight) < 2))
+      // What one looks for is found and pressed with the keyboard up.
+      await page.goto(`${at}/today`); await page.locator('.today-row').first().waitFor(); await press(page.getByRole('button', { name: 'Search', exact: true }).first()); const looks = page.getByRole('combobox', { name: 'Search Scope' }); await looks.waitFor(); await enough('in the search'); await keyboard(336); await looks.fill('solgården')
+      const hit = page.locator('#offers [role=row][id]').first(); await page.locator('#offers [role=row][id]', { hasText: 'Solgården' }).first().waitFor(); is(`what is found on ${device} ends above the keyboard`, await above(hit, 336) && await page.evaluate((low) => document.querySelector('#offers')!.getBoundingClientRect().bottom <= low + 1, high - 336))
+      await press(page.locator('#offers [role=row][id]', { hasText: 'Solgården' }).first()); await page.waitForURL(/customers/); await keyboard(0)
+      // A calendar is there before the keyboard is, and its Save is not left under that.
+      await page.goto(`${at}/task?view=all`); await press(page.locator('[role=row] a').nth(2)); await press(page.locator('aside').getByRole('link', { name: 'Details' })); await press(value(page, 'Due date')); const days = page.locator('[popover]:popover-open'); await page.getByRole('textbox', { name: /^A day/ }).fill('fri 8')
+      await press(page.getByRole('textbox', { name: /^A day/ })); await keyboard(336); is(`a calendar with its Save stands above the keyboard of ${device}`, await above(days, 336)); await page.keyboard.press('Escape'); await keyboard(0)
+      await page.goto(`${at}/deal?view=all`); await press(page.locator('[role=row] a').nth(2)); await press(value(page, 'Amount').first()); const amount = page.getByRole('textbox', { name: 'Amount', exact: true }); await amount.fill('1250000 kr')
+      is(`all that is typed in a line is seen on ${device}`, await amount.evaluate((one) => one.scrollWidth <= one.clientWidth + 1)); await page.keyboard.press('Escape')
+      if (width > 500) return
+      await page.goto(`${at}/task?view=all&sort=title`); await page.waitForSelector('[role=row][tabindex]'); await press(page.getByRole('button', { name: 'How it is shown' })); await page.waitForTimeout(460); await press(page.getByRole('menuitem', { name: 'Keep this list' }))
+      const name = page.getByRole('textbox', { name: 'Keep this list' }); await press(name); await keyboard(336); is('what comes from below stands on the keyboard and not under it', await above(name, 336) && await above(page.locator('[data-sheet]'), 336))
+    })
+    await close(page.context())
+  }
+}
+/** What a seller does every day, with an iPhone and an iPad: something in Today is done, a call is written down, and a deal goes on to another stage. */
+const daily = async () => {
+  for (const width of [390, 950]) {
+    const page = await opens('/today', { width, touch: engine !== 'firefox', apple: true }), device = width < 500 ? 'an iPhone' : 'an iPad', press = (one: Locator) => engine === 'firefox' ? one.click() : one.tap()
+    const keyboard = (high: number) => page.evaluate((high) => { (globalThis as any).keyboard(high); return new Promise((done) => setTimeout(done, 150)) }, high), fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+    await tells(page, `Today on ${device}`, async () => {
+      const row = page.locator('.today-row', { hasText: 'Task' }).first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
+      await press(row); await page.waitForURL(/today\/task/); await press(page.getByRole('button', { name: 'Done', exact: true }).first()); await page.getByText(/done/i).first().waitFor()
+      is(`Today fits ${device} with something open (${words})`, await fits())
+      await page.goto(`${at}/today`); await all.first().waitFor(); await page.waitForFunction((n) => document.querySelectorAll('.today-row').length < n, before); good++
+    })
+    await tells(page, `a call on ${device}`, async () => {
+      const line = `Trial call on ${device} ${Date.now() % 100_000}`
+      await page.goto(`${at}/customers?view=all`); await press(page.locator('[role=row] a').nth(4)); const note = page.getByRole('textbox', { name: 'Write a note' }); await press(note); await press(page.getByRole('navigation', { name: 'Activity type' }).getByRole('button', { name: 'Call' })); await page.getByLabel('What time').waitFor()
+      const save = page.getByRole('button', { name: 'Save', exact: true }); await press(note); await keyboard(336); await page.keyboard.type(line)
+      await save.scrollIntoViewIfNeeded(); const box = (await save.boundingBox())!; is(`a call is saved over the keyboard of ${device} (${Math.round(box.y + box.height)})`, box.y + box.height <= page.viewportSize()!.height - 336 + 1)
+      await press(save); await page.getByText('Call saved.').waitFor(); await page.evaluate(() => (document.activeElement as HTMLElement).blur()); await keyboard(0)
+      is(`and stands there as a call, on ${device}`, (await page.locator('article', { hasText: line }).innerText()).includes('Call') && await fits())
+    })
+    await tells(page, `a deal on ${device}`, async () => {
+      await page.goto(`${at}/deal?view=all`); await press(page.locator('[role=row] a').nth(width < 500 ? 2 : 3)); await press(page.locator('aside').getByRole('link', { name: 'Details' })); const stage = value(page, 'Sales stage'); await stage.waitFor()
+      const was = await holds(page, 'Sales stage'); await press(stage); const other = page.getByRole('menuitemradio').filter({ hasNotText: was }).filter({ hasText: /Negotiation|Qualification|Meeting/ }).first(), words = (await other.innerText()).trim()
+      await page.waitForTimeout(460); await press(other); await gone(page, '[role=menuitemradio]'); is(`a deal goes on to another stage on ${device} (${was}, ${words}, ${await holds(page, 'Sales stage')})`, (await holds(page, 'Sales stage')).includes(words) && await fits())
+    })
+    await close(page.context())
+  }
+}
 const covered = async () => {
   const page = await opens('/deal?view=all', { width: 390 })
   const mark = crypto.randomUUID().slice(0, 8)
@@ -2519,6 +2618,7 @@ const named = Object.entries({
   board,
   days,
   narrow, covered,
+  apple, daily,
   rollout,
   roles,
   makes,
@@ -2538,7 +2638,8 @@ const named = Object.entries({
   saved,
   side,
 }), only = process.argv.slice(2)
-const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => !['finger', 'saved'].includes(name) || engine === 'chromium')
+// These two hold a finger down and cut the line by Chromium's own tools.
+const all = (only.length ? only.map((name) => named.find(([one]) => one === name)!) : named).filter(([name]) => !['finger', 'saved'].includes(name) || engine === 'chromium')
 const plays = ([name, one]: [string, () => Promise<unknown>]) => current.run({ name, pages: new Set() }, async () => {
   const part = current.getStore()!
   try { await one() }
