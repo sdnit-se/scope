@@ -202,7 +202,7 @@ const chance = () => {
 }
 /** What somebody has picked or dropped, by the key that the program knows it by, and how many are on their way. */
 const picked = new Map<string, File>()
-let under = 0
+let under = 0, asking = 0
 const PART = 1_048_576
 const pouring = new Map<string, AbortController>()
 const pours = async (id: string, file: File) => {
@@ -291,8 +291,8 @@ const copies = async (text: string) => {
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
-    early = undefined
-    mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
+    early = undefined; asking++
+    mine.then(({ status, body }) => { asking--; free(() => tell({ what: 'came', text: one.id, status }, body)) })
   } else if (one.do === 'StopPour') {
     picked.delete(one.key)
     pouring.get(one.id)?.abort()
@@ -357,7 +357,7 @@ const errand = (one: Errand) => {
 
 // ── Hands ──
 
-let down = false, moved = -Infinity, pointed: { x: number; y: number; at: number } | undefined
+let used = 0, down = false, moved = -Infinity, pointed: { x: number; y: number; at: number } | undefined
 const hand = hands(root, (node) => numbers.get(node)!, (what) => tell(what))
 /** What comes in waits while a button is down or a pointer is on its way, so that no row slips away under it. */
 const free = (go: () => void) => { if (down || hand.busy() || performance.now() - moved < 150) setTimeout(() => free(go), 50); else go() }
@@ -393,6 +393,7 @@ const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {},
 /** What stands in a field, or which row it is. */
 const typed = (event: Event) => (event.target as HTMLInputElement).value ?? (event.target as HTMLElement).dataset?.key ?? ''
 let touch = false
+for (const what of ['pointerdown', 'click', 'input', 'wheel', 'keydown']) addEventListener(what, () => { used = Date.now() }, { capture: true, passive: true })
 addEventListener('pointerdown', (event) => { down = true; touch = event.pointerType === 'touch' }, true)
 addEventListener('pointerup', () => { down = false }, true); addEventListener('pointercancel', () => { down = false }, true)
 let over: Element | null = null, rests: ReturnType<typeof setTimeout> | undefined
@@ -595,6 +596,22 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 const files: Record<string, string> = JSON.parse(document.documentElement.dataset.files ?? '{}')
 const file = (name: string) => files[name] ?? name
+/** Keep the next program for a reload. All tabs share the hour. WebKit has no idle callback and downloads it again. */
+export const ahead = (revision: string): number | undefined => window.requestIdleCallback?.(() => {
+  const key = 'scope-ahead', hour = 3_600_000, low = { ...programRequest, priority: 'low', redirect: 'error' } as const
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
+  const quiet = () => !asking && !under && (!reading || reading.signal.aborted) && !down && !hand.busy() && performance.now() - moved >= 150
+  if (Date.now() - used >= (document.hidden ? 60_000 : hour) || connection?.saveData || (connection?.effectiveType && connection.effectiveType !== '4g')) return
+  if (!quiet()) return setTimeout(() => ahead(revision), 1_000)
+  void navigator.locks?.request(key, async () => {
+    const last = JSON.parse(localStorage.getItem(key) ?? '{}')
+    if (revision === last.revision || Date.now() - last.at < hour || !quiet()) return
+    localStorage.setItem(key, JSON.stringify({ revision, at: Date.now() }))
+    const page = await fetch('index.html', { ...low, cache: 'no-store' })
+    const next = page.ok && (await page.text()).match(/"screens\.wasm":"([a-f0-9]{20}\.screens\.wasm)"/)?.[1]
+    if (next && next !== file('screens.wasm') && quiet()) await fetch(next, { ...low, keepalive: true }).then((r) => r.body?.pipeTo(new WritableStream()))
+  }).catch(() => {})
+}, { timeout: 5_000 })
 /** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
 const size = () => `${wide()} ${Math.floor(innerHeight / 50)}`
@@ -609,10 +626,11 @@ const words = async (language: string) => language === 'sv' ? swedish ??= fetch(
 let compiled: Promise<WebAssembly.Module> | undefined
 draws(() => fetch(file('letter.wasm')), () => tell({ what: 'has', text: 'letter' }))
 // Match the preload without crossorigin. WebKit downloads a CORS preload twice and remembers even a failed preload.
+const programRequest = { mode: 'no-cors', credentials: 'include' } as const
 let retries = 0
 const prepare = () => {
   const name = file('screens.wasm') + (retries ? `?again=${retries}` : '')
-  return compiled ??= WebAssembly.compileStreaming(fetch(name, { mode: 'no-cors', credentials: 'include' })).catch((e) => { retries++; compiled = undefined; throw e })
+  return compiled ??= WebAssembly.compileStreaming(fetch(name, programRequest)).catch((e) => { retries++; compiled = undefined; throw e })
 }
 /** Nothing waits between the copy of the old one and the new one, or a reply could get lost there. Until the new one has said how the page looks, the old one is the program. */
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
