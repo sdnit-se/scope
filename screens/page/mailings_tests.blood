@@ -438,24 +438,31 @@ fn rows_of(p: web.Trial, name: str) -> u64 {
     for i in 0..p.app.drawn.nodes.len() { if (p.app.drawn.attr(i.to_u32(), "role") ?? "") == "row" && p.reads_in(i.to_u32()).contains(name) { n += 1 } }
     n
 }
+/// One such mailing stands in the list once, under its heading, and says something when it is opened by its mail or by itself.
+fn stands_once(state: str, again: bool, counts: str) needs { std.test.Asserts } {
+    let one = "[${a_mailing(state, ",\"draft\":{\"id\":\"$A\",\"name\":\"October news\"},\"stopped_at\":\"2026-12-28T08:00:03Z\"$counts").replace("\"gone\":29", "\"gone\":0")}]"
+    // The mail that it was made of is a draft again only when the server says so, and only then in the list of those that are written.
+    let written = if again { "draft" } else { state.clone() }
+    let mail = "[${a_draft(",\"state\":\"$written\"").replace("On call", "October news")}]"
+    let list = mail_trial("/mailings", if again { mail.clone() } else { "[]" }, one, a_look())
+    if state == "never" {
+        assert rows_of(list, "October news") == 0 && in_order(list, ["Reached nobody 1", "Show them"])
+        list.press("Show them")
+        assert rows_of(list, "October news") == 1
+        list.press("Fold them")
+        assert rows_of(list, "October news") == 0
+    } else { assert rows_of(list, "October news") == 1 }
+    for address in ["/mailings/$A", "/mailings/$C"] {
+        let open = mail_trial(address, mail, one, a_look())
+        assert open.shows("October news") && !open.shows("This is not there any more")
+        assert ["Send to 2", "to 29 people", "0 of 29", "stopped", "Stopping", "It was never sent", "Sent to", "How it stands is not known here"].any({ said => open.shows(said) })
+        // Nobody is told that it was sent who does not know that.
+        assert state == "sent" || !open.shows("Sent to")
+    }
+}
 test "whatever the server says of a mailing, it stands in the list once, and there is something to read when it is opened" {
-    // The mail that it was made of is a draft again only when the server says so.
     for (state, again) in [("scheduled", false), ("going", false), ("unsure", false), ("sent", false), ("stopped", true), ("stopped", false), ("never", false), ("something later", false)] {
-        for counts in ["", ",\"leaving\":0,\"unsure\":0,\"unsent\":29", ",\"leaving\":29,\"unsure\":0,\"unsent\":0"] {
-            let one = "[${a_mailing(state, ",\"draft\":{\"id\":\"$A\",\"name\":\"October news\"},\"stopped_at\":\"2026-12-28T08:00:03Z\"$counts").replace("\"gone\":29", "\"gone\":0")}]"
-            let mail = a_draft(",\"state\":\"${if again { "draft" } else { state }}\"").replace("On call", "October news")
-            // The list of those that are written has it only while the server calls it a draft.
-            let list = mail_trial("/mailings", if again { "[$mail]" } else { "[]" }, one, a_look())
-            let rows = rows_of(list, "October news")
-            // One that never went is under its heading, which is folded until somebody presses it.
-            if state == "never" { assert rows == 0 && in_order(list, ["Reached nobody 1", "Show them"]); list.press("Show them"); assert list.shows("October news"); list.press("Fold them"); assert !list.shows("October news") } else { assert rows == 1 }
-            for address in ["/mailings/$A", "/mailings/$C"] {
-                let open = mail_trial(address, "[$mail]", one, a_look())
-                assert open.shows("October news") && !open.shows("This is not there any more") && ["Send to 2", "to 29 people", "0 of 29", "stopped", "Stopping", "It was never sent", "Sent to", "How it stands is not known here"].any({ one => open.shows(one) })
-                // Nobody is told that it was sent who does not know that.
-                assert state == "sent" || !open.shows("Sent to")
-            }
-        }
+        for counts in ["", ",\"leaving\":0,\"unsure\":0,\"unsent\":29", ",\"leaving\":29,\"unsure\":0,\"unsent\":0"] { stands_once(state, again, counts) }
     }
 }
 
