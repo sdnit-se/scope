@@ -322,6 +322,11 @@ pub struct DropPicture { pub of: scope.Id }
 priv fn drop_picture(ask: DropPicture) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     let kind = on_record(ask.of)?
     scope.Records.acting("file")?
+    // Without the one that somebody has chosen a company has its website's again, the next night at the latest. Whoever
+    // takes that one away wants none.
+    if kind == "company" && has_chosen(ask.of)? {
+        let _ = scope.Records.put([scope.Change.to("company", ask.of, [scope.to<Option<str>>("logo_of", .None)])])?
+    }
     shows(kind, ask.of, .None)?
     scope.Nothing {}
 }
@@ -512,9 +517,10 @@ priv fn tidy(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails
     let month = scope.moment_after(scope.moment(), "-30 days")
     // Only a draft can finish a member's upload without putting it on a record.
     // Send sets "on" in the same transaction that writes the reply.
+    // A finished file still on its record needs no look at who put it there or when.
     let left: Vec<Row> = scope.known(sql"""
-        SELECT f.id FROM file_all f JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made
-          LEFT JOIN act t ON t.id = f.trashed
+        SELECT f.id FROM (SELECT * FROM file_all WHERE type IS NULL OR "on" IS NULL OR trashed <> 0) f
+          JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made LEFT JOIN act t ON t.id = f.trashed
         WHERE (f.type IS NULL AND m.at < $day) OR (m.why = 'logo' AND t.at < $week)
            OR (f.type IS NOT NULL AND f."on" IS NULL AND f.trashed = 0 AND m.by IS NOT NULL AND m.at < $month)
         LIMIT 500

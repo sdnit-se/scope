@@ -63,8 +63,8 @@ pub struct Site { pub pages: Vec<PageOf>, pub aliases: Vec<(str, str)> = [], pub
 /// What the page that lies over the others knows of the rest: what is open, and where somebody is.
 @derive(std.Json)
 pub struct Over { pub open: str = "", pub address: str = "", pub cover: str = "", pub trashed: bool = false, pub under: str = "" }
-/// What stands around a page can show of the whole.
-pub struct Around { pub page: str, pub address: str, pub notices: Vec<Notice>, pub covered: bool = false, pub is_up: bool }
+/// What stands around a page can show of the whole. `signed_out` is where whoever was here comes back to when they have signed in again.
+pub struct Around { pub page: str, pub address: str, pub notices: Vec<Notice>, pub covered: bool = false, pub is_up: bool, pub signed_out: Option<str> = .None }
 
 /// What a browser tells: a press on an element, an answer from the server, that the clock has come so far.
 @derive(std.Json)
@@ -86,7 +86,7 @@ pub struct Happened {
 /// What it says once, when it begins.
 @derive(std.Json)
 pub struct Begins {
-    pub address: str = "/", pub mount: str = "", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub touch: bool = false, pub pdf: bool = false, pub wide: u64 = 1_440,
+    pub address: str = "/", pub mount: str = "", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub zone: str = "", pub touch: bool = false, pub pdf: bool = false, pub wide: u64 = 1_440,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
     /// The ids this tab was waiting for when it was reloaded.
     pub checking: Vec<str> = [],
@@ -136,6 +136,8 @@ pub struct App {
     focus: str = "", has_focus: u32 = 0,
     /// What had the keyboard before it was begun anew, until that is drawn or somebody does something else.
     returns: u64 = 0, again: u64 = 0,
+    /// What was known is forgotten, since whoever was here has been signed out, and which drawing was the last that they saw.
+    forgot: bool = false, saw: u64 = 0,
     /// Which answer the kinds are from.
     kinds_of: u64 = 0,
     ask_at: i64 = 0,
@@ -154,7 +156,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.home = b.home.clone()
     a.v.programs = b.programs.clone()
     a.v.fits()
-    a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
+    a.v.tongue = Tongue { language: b.language, ahead: b.ahead, there: b.zone.clone(), other: lines_of(b.words) }
     a.d.dice = b.dice
     a.v.dice = Dice { one: b.dice.two, two: b.dice.one }
     if b.was.is_none() { a.checking = b.checking.clone() }
@@ -426,7 +428,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
 }
 priv fn App.follows(mut a: App, site: Site) {
     for one in std.mem.take(mut a.d.steps) { match one {
-        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(),
+        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(), .Copy(text) => a.out.push(.Copy { text: text.clone() }),
         .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
         // Whoever has gone on to something else is not taken from there.
         .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
@@ -510,34 +512,6 @@ priv fn App.hears_ends(mut a: App, site: Site) {
     }
 }
 
-/// Before member keys, only the owner used these screens. Remove after
-/// the owner's browsers have each opened a release with this migration.
-/// Only the draft shapes shipped before the change are eligible.
-priv fn App.claim_drafts(mut a: App, me: scope.Id) {
-    let mark = "drafts claimed"
-    let slot = mixed(7, mark)
-    if a.v.slots.contains(slot) { return }
-    let old: Vec<str> = []
-    a.v.slots.for_each({ _, s =>
-        let parts = s.kept.split(" ")
-        if parts.len() == 2 && parts[0] is "note" | "day" && (try scope.Id.parse(parts[1])).ok().is_some()
-            || parts.len() == 3 && parts[0] is "dashboard" | "chart"
-            || parts.len() == 4 && s.kept.starts_with("before chart ") {
-            old.push(s.kept.clone())
-        }
-    })
-    for name in old {
-        let before = mixed(7, name)
-        let key = "$name $me"
-        let after = mixed(7, key)
-        if a.v.slots.contains(after) { continue }
-        let .Some(s) = a.v.slots.remove(before) else { continue }
-        a.keeps(after, Slot.read(key, s.value))
-        a.out.push(.Keep { name: name.clone(), value: "", checking: "" })
-    }
-    a.keeps(slot, Slot { kept: mark, value: "true" })
-}
-
 /// Recover a receipt after the same colleague signs back in. Another tab
 /// waits for proof of acceptance or expiry before looking up the same call.
 priv fn App.check_receipts(mut a: App, me: scope.Id) {
@@ -566,6 +540,8 @@ priv fn App.knows(mut a: App) {
     a.v.knows = a.d.knows
     if now == a.kinds_of { return }
     a.kinds_of = now
+    // The same browser, and another person in it, who signed in elsewhere while nobody looked here.
+    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(it) && a.d.member.is_some() && it.member.is_some() && it.member != a.d.member { a.d.gives_way(); return }
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
     let mail = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1
@@ -577,6 +553,35 @@ priv fn App.knows(mut a: App) {
         a.v.house = House { name: or_empty(it.name), logo: if it.logo is .Some(file) { "$file" } else { "" } }
         for one in it.faces { a.v.house.faces.insert("${one.of}", one.file) }
     }
+}
+/// Whoever was here has been signed out. What the server has told goes, and what they have written stays as it does for a program that begins anew: here until they are back, and what is kept in this
+/// browser also after that.
+priv fn App.forgets(mut a: App, site: Site) {
+    if a.forgot { return }
+    a.forgot = true
+    a.saw = a.v.turn
+    let (save, open, close) = (site.pages[a.page].save, site.pages[a.page].open, site.pages[a.page].close)
+    let written = save(a.state)
+    close(a.state)
+    a.state = open(written)
+    if site.over is .Some(over) && a.over != 0 { let shut = over.close; shut(a.over); a.over = 0 }
+    a.d.known = Map.new()
+    a.d.flights.retain({ f => f.asks.is_empty() })
+    a.d.notices = []
+    a.v.house = House {}
+    a.d.kinds = []
+    a.v.kinds = []
+    a.v.knows = false
+    a.d.knows = false
+    a.kinds_of = 0
+}
+/// Whoever was signed out is back. What was half written, and what was picked before the first letter, stays until the rows are there again that it stands in, as in a program that begins anew. What
+/// stood on no page then is as it was: a choice from last week that nothing was written to is none.
+priv fn App.comes_back(mut a: App) {
+    if !a.forgot { return }
+    a.forgot = false
+    let (stays, left) = (a.v.turn + WAITS, a.saw)
+    a.v.slots.for_each_mut({ _id, mut s => if s.kept.is_empty() || s.turn >= left { s.turn = stays } })
 }
 /// What is known stands with the data, and with the view while that is drawn.
 priv fn App.lends(mut a: App) {
@@ -593,9 +598,9 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.v.offline = a.d.away
     a.v.tongue.now = a.d.now
     if !a.focus.is_empty() { a.v.has = a.focus.clone() }
-    a.knows()
-    if a.d.member is .Some(me) {
-        a.claim_drafts(me)
+    if !a.d.ended { a.comes_back(); a.knows() }
+    if a.d.ended { a.forgets(site) }
+    if a.d.member is .Some(me) && !a.d.ended {
         if !a.checking.is_empty() { a.check_receipts(me) }
         if !a.d.kept("import").is_empty() {
             if (try std.json.decode<Counted>(a.d.kept("import"))).ok() is .Some(count) {
@@ -608,6 +613,8 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     }
     let (asks, view, address) = (site.pages[a.page].asks, site.pages[a.page].view, site.pages[a.page].address)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+    let stands = address(site.pages[a.page].name, a.at).clone()
+    a.d.is_at(stands.split("?")[0])
     if a.behind is .Some(b) && a.d.importing is .Some(it) && it.busy {
         let more = site.pages[b.page].asks
         more(b.state, b.at, mut a.d)
@@ -620,7 +627,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
             a.d.tell(words.key, false, "", words.holds, "", now.to)
         }
     }
-    if !a.v.waits() { asks(a.state, a.at, mut a.d) }
+    if !a.v.waits() && !a.d.ended { asks(a.state, a.at, mut a.d) }
     // Where an answer leads, as to a copy that is there now, somebody is taken at once and not at their next press.
     if !a.d.steps.is_empty() {
         std.mem.swap(mut a.d.kinds, mut a.v.kinds)
@@ -636,7 +643,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     if site.over is .Some(over) {
         let (open, wants) = (over.open, over.asks)
         if a.over == 0 { a.over = open("{}") }
-        if !a.v.waits() { wants(a.over, lies, mut a.d) }
+        if !a.v.waits() && !a.d.ended { wants(a.over, lies, mut a.d) }
     }
     a.lends()
     let last = std.mem.take(mut a.v.question)
@@ -653,10 +660,10 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         notices.push(Notice { id: std.u64.MAX, text: words.key, holds: words.holds, sheet: it.to.clone() })
     }
     if a.d.message() is .Some(words) { notices.push(Notice { id: 0, text: words.key.clone() }) }
-    around(Around { page: site.pages[a.page].name.clone(), address: under.clone(), notices, covered: !a.cover.is_empty(), is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
+    around(Around { page: site.pages[a.page].name.clone(), address: under.clone(), notices, covered: !a.cover.is_empty(), is_up: a.d.line.up || a.d.line.heard == 0, signed_out: if a.d.ended { .Some("${a.d.mount}$now") } else { .None } }, mut a.v)
     // Where the page may not be seen there is no place for it.
-    if a.v.into_hole() { view(a.state, a.at, mut a.v) }
-    if site.over is .Some(over) && a.v.into_over() { let draws = over.view; draws(a.over, lies, mut a.v) }
+    if !a.d.ended && a.v.into_hole() { view(a.state, a.at, mut a.v) }
+    if site.over is .Some(over) && !a.d.ended && a.v.into_over() { let draws = over.view; draws(a.over, lies, mut a.v) }
     for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.stored(), checking: "" }) } }
     a.lends()
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
@@ -695,7 +702,8 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     std.mem.swap(mut a.drawn, mut a.v.tree)
     let turn = a.v.turn
     let many = a.v.slots.len() > 400
-    a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || s.stays && !many })
+    // While nobody is in, nothing is drawn that anything half written could stand in, however long it takes.
+    if !a.d.ended { a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || s.stays && !many }) }
     // Whoever goes on typing in the same field has one step back from all of it.
     if now != a.address {
         // The link already in the address bar gets its usual name. Back must not open the same page again.
