@@ -30,6 +30,7 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 - **Below 600 pixels** `v.narrow` holds. A look has `.Narrow` and `.Broad`, and a column of a table says with `spot` where it stands in a row of two lines.
 
 - **`t"..."` is words of ours**, and `v.say` says them. A name from the database is a `str`, for `v.text`. One does not pass for the other. `t"$n [note|notes] by $day"` knows numbers, days, moments and sums. The Swedish of what you add stands in a file of your part, `words/NAME.txt`, and a test says what lacks it. `sv.txt` has the older ones, and nobody adds there.
+- **No text explains.** A heading, a label or a button says it alone, and one that cannot has the wrong name. Words of more than that are for what went wrong, for a question before something final, and for what a list has none of.
 - **A state of its own** is `let open = v.own("open", false)`, asked for inside the part's element. `open.now` is what it is, `open.set(true)` something to give to a button. `v.kept("name", ..)` stays in the browser. One that is more than set, such as columns, has an `on` and is asked for with `v.part` (`part/table.blood`).
 - **What a button does is a value**: `web.say(Msg.Open { id })`, `web.go(address)`, `open.set(false).and(..)`. What is typed, picked or dropped comes where `web.TYPED` stands: `web.say(Msg.Rename { id, name: web.TYPED })`.
 - **What somebody writes is never lost.** A text is sent with `web.sends(draft, "", web.say(..))`: the field is free at once, this browser keeps the words until the server has them, and they stand there again with the reason when it says no. What goes along with it, such as a day, is `v.along(..)` and `web.sends_along(..)`. What is asked for in a small form that somebody opens is `let name = part.begun(mut v, "what it is")`: `name.text` stands in the field, `name.types()` hears it, and `name.goes(act)` sends it. It is there again when they open the form next, with `part.begins_again(mut v, name.was_there, name.clears())` beside it. A secret is `v.own`, which is kept nowhere. What is typed belongs to a record, so `part.panel` and `part.value` want its id. In a field Ctrl+Z is the field's.
@@ -99,7 +100,7 @@ Anything else is a file in `page/` and a line in `main.blood`, with four things,
 
 **What can be done with a record is said once**, in `part/deed.blood`: its name, its key, a sentence, whether it can be taken back, and `how`, which gives nothing when it cannot be done now. A row, a menu, a key, the line, the page of keys and an agent take it from there.
 
-    Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. ..", sign: .Trash, undo: .Back, how: { k, on => .. } }
+    Deed { name: "trash", words: t"Move to trash", sign: .Trash, undo: .Back, how: { k, on => .. } }
 
 `part.can(k, part.On { r, opens })` is all of it for one record, as menu lines, and `part.can_one("trash", k, on)` one of them. What it writes is said with `web.does(part.Do.Trash { .. })`. The site hears that and not the page, so it works wherever somebody is, and `scope.does({ Trash: { kind, ids } })` in the browser is the same. A `web.Site` says `does: .Some(part.does)`, in a test too.
 
