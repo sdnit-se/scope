@@ -44,7 +44,17 @@ fn tellable(k: scope.Kind) -> Vec<scope.Field> {
     let owner: str = if owner_of(k) is .Some(f) { f.name.clone() } else { "" }
     [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks" | "said") && as_said(f.name, k) == f.name]
 }
-fn usual_fields(k: scope.Kind) -> Vec<str> { let all = tellable(k); [name.clone() for name in usual_of(k) if all.any({ f => f.name == name })] }
+fn usual_fields(k: scope.Kind) -> Vec<str> {
+    let all = tellable(k)
+    let usual = usual_of(k)
+    let mailing: Vec<str> = match k.name {
+        "company" => ["blocked_at", "blocked_by", "blocked_why", "blocked_at_company"],
+        "person" => ["blocked_at_company", "blocked_for_address"],
+        _ => [],
+    }
+    usual.append_cloned(mailing)
+    [name.clone() for name in usual if all.any({ f => f.name == name })]
+}
 
 /// What was kept in this browser, and whether what was given has come to everybody.
 fn Open.arranges_on(mut s: Open, kind: str, mut d: web.Data) {

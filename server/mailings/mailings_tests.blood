@@ -985,3 +985,51 @@ test "a new address is found by either spelling and cannot be written twice" {
         }
     }
 }
+
+test "a block on a parent after a mailing was approved counts before the batch leaves" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (top, below) = (new_id(), new_id())
+            let (list, people) = listed_people(by, ["a@oak.test", "b@oak.test"])?
+            wrote(by, [
+                Change.make("company", top, [to("name", "East")]),
+                Change.make("company", below, [to("name", "Bay"), to("parent", top)]),
+                Change.to("person", people[0], [to("company", below)]),
+            ])?
+            let draft = mail_to(by, list, "business")?
+            let mailing = pressed(by, draft)
+            wrote(by, [Change.to("company", top, [to("blocked_at", Db.now()), to("blocked_why", "No mailings")])])?
+            let reader = hired("Reader", ["seller"])?
+            let _ = as_scope([Change.to("rights", id_of("rights:seller.company"), [to("may", worded_list(""))])])?
+            let other = mail_to(by, list, "business")?
+            assert at(looked(by, other)?, "people.0.business") == "company"
+            assert at(looked(reader, other)?, "people.0.business") == "closed"
+            let _ = all_done()?
+            assert went_to()? == "b" && copies(mailing)? == "a:blocked b:sent"
+            assert finds(reader, "mailed", r#"{"fields":["held"],"where":{"field":"held","is":"blocked"}}"#, "rows.0.held")? == "blocked"
+            assert fields_of(by, "mailing", uuid(mailing)?, "state people gone")? == "sent 2 1"
+        }
+    }
+}
+
+test "a company stop between attempts is recorded alike on the letter and its copy" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, people) = listed_people(by, ["reed@oak.test"])?
+            let company = new_id()
+            wrote(by, [Change.make("company", company, [to("name", "Bay")]), Change.to("person", people[0], [to("company", company)])])?
+            let mailing = pressed(by, mail_to(by, list, "business")?)
+            Posted.answers("outbound-bulk", 200, r#"{"BulkEmailEntryResults":[{"Status":"ACCOUNT_THROTTLED","Error":"Too fast"}]}"#)
+            assert all_done()? == 1 && copies(mailing)? == "reed:waits"
+            wrote(by, [Change.to("company", company, [to("blocked_at", Db.now())])])?
+            due_now()?
+            let _ = all_done()?
+            assert copies(mailing)? == "reed:blocked"
+            assert Db.ask(sql"SELECT l.held FROM letter l JOIN mailed c ON c.letter = l.id")? == "blocked"
+        }
+    }
+}
