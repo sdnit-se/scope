@@ -2,6 +2,7 @@
 import { hands } from './hands.ts'
 import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
+import { names } from './names.ts'
 import { packs, type Part } from './pack.ts'
 import { takes, type Kind } from './taken.ts'
 import { writes } from './writes.ts'
@@ -90,6 +91,7 @@ const becomes = (node: HTMLInputElement | HTMLTextAreaElement, was: string, now:
 /** Pictures that somebody has put in a text here, by the address that they get. */
 const own = new Map<string, string>()
 const attribute = (node: Element, name: string, value: string | undefined) => {
+  if (name === 'title' && !(node instanceof HTMLIFrameElement)) name = 'data-hint'
   if (name === 'on') {
     const all = new Map<string, string[]>()
     for (const one of (value ?? '').split(' ')) { const [what = '', keys = ''] = one.split(':'); all.set(what, [...(all.get(what) ?? []), ...keys.split(',')]) }
@@ -143,6 +145,7 @@ const changes = (text: string) => {
     else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, page[i + 3] ? nodes.get(page[i + 3] as number)! : null); i += 4 }
     else { away(nodes.get(dom)!); i += 2 }
   }
+  titles.changed()
   for (const one of opened) if (one.isConnected) shows(one)
   // Safari does not say that one has grown when it becomes larger right after it was opened, such as a list whose names come a moment later.
   for (const one of root.querySelectorAll<HTMLElement>(PLACED)) in_sight(one)
@@ -451,6 +454,7 @@ const errand = (one: Errand) => {
 // ── Hands ──
 
 let used = 0, down = false, moved = -Infinity, pointed: { x: number; y: number; at: number } | undefined
+const titles = names(root, apple)
 const hand = hands(root, (node) => numbers.get(node)!, (what) => tell(what))
 /** What comes in waits while a button is down or a pointer is on its way, so that no row slips away under it. */
 const free = (go: () => void) => { if (down || hand.busy() || performance.now() - moved < 150) setTimeout(() => free(go), 50); else go() }
@@ -600,6 +604,7 @@ root.addEventListener('touchend', (event) => {
 root.addEventListener('touchstart', (event) => {
   const { clientX: x, clientY: y } = event.touches[0]!
   clearTimeout(holds); held = undefined
+  if (event.touches.length === 1 && titles.holds(event.target)) return
   if (event.touches.length === 1 && near(event.target, 'menu') && !(event.target as Element).closest('[data-drag],input,textarea')) holds = setTimeout(() => { held = { x, y }; navigator.vibrate?.(10) }, 500)
 }, { passive: true })
 root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
