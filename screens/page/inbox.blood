@@ -174,7 +174,7 @@ fn mail_there(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: s
     let last = i.last_of(mail.id)
     let free = i.is_free(mail.id)
     v.el("article", STOPPED, [.Key(mail.id.clone())]) { v =>
-        v.el("div", JOB_WORDS, []) { v =>
+        v.el("div", MAIL_WORDS, []) { v =>
             v.el("span", part.STRONG, []) { v => if mail.subject.is_empty() { v.say(t"Without a subject") } else { v.text(mail.subject) } }
             let who = if mail.from.name.is_empty() { mail.from.address.clone() } else { "${mail.from.name}, ${mail.from.address}" }
             v.el("span", part.QUIET_LINES, []) { v => if web.moment(mail.at) is .Some(when) { v.say(t"$who, $when") } else { v.text(who) } }
@@ -206,6 +206,15 @@ fn mail_there(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: s
     }
 }
 const ALWAYS: web.Look = web.look("always", [.Stack(.S3), .Pad(.S5, .S5), .Wide(.Beside), .Across(.Start)])
+const MAIL_WORDS: web.Look = web.look("mail-words", [.Stack(.S1), .Grow, .Shrink, .Narrow([.Wide(.Whole)])])
+const COMES_OF: web.Look = web.look("comes-of", [.Row(.S3), .Wrap])
+/// What a label does with a mail, beside its name.
+fn comes_of(v: web.View, labels: Vec<scope.sorting.Label>, said: scope.sorting.Verdict, key: str) -> str {
+    let out = v.tongue.says(if said.leaves { t"Out of the inbox" } else { t"Stays in the inbox" })
+    if labels.any({ it => it.key == key && it.leaves }) && held_since(web.or_empty(said.held)) is .Some(why) { out = "$out. ${v.tongue.says(why)}" }
+    let others = names_said(v, labels, [one.clone() for one in said.labels if one != key])
+    if others.is_empty() { out } else { "$out. ${v.tongue.says(t"Has $others too.")}" }
+}
 /// A rule for all that comes from one address: whom that is, and for each label what would come of it.
 fn always(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: scope.sorting.Evidence) {
     let address = one.mail.from.address
@@ -222,11 +231,11 @@ fn always(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: scope
             for i in 0..m.labels.len() { if m.labels.row(i).key == .Some(label.key.clone()) { raw = .Some(m.labels.row(i).to_owned()) } }
             let .Some(raw) = raw else { continue }
             let (careful, bold) = (with_rule(labels, at, address, .Some(true), one), with_rule(labels, at, address, .None, one))
-            v.el("div", WHOS, [.Key(label.key.clone())]) { v =>
+            v.el("div", COMES_OF, [.Key(label.key.clone())]) { v =>
                 if label.rules.any({ it => part.same_rule(it, "from", address) }) { v.el("span", part.QUIET_LINES, []) { v => v.say(t"$name has that rule already.") }; return }
                 if !careful.labels.contains(label.key) { let first = names_said(v, labels, careful.labels); v.el("span", part.QUIET_LINES, []) { v => v.say(t"Not $name: a rule for $first goes first.") }; return }
                 part.button(mut v, t"$name", rule_for(raw, address, true))
-                v.el("span", part.QUIET_LINES, []) { v => v.text(verdict_said(v, labels, careful)) }
+                v.el("span", part.QUIET_LINES, []) { v => v.text(comes_of(v, labels, careful, label.key)) }
                 if known && bold.leaves && !careful.leaves { part.button(mut v, t"$name, and out of the inbox", rule_for(raw, address, false), kind: .Bare) }
             }
         }
