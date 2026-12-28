@@ -297,6 +297,8 @@ const puts = async () => {
     await alone(); await keys.type('abc'); await reads(page, 'letters come into a line under it', ['', 'abc|'])
     await keys.press('ControlOrMeta+a'); await keys.press('ControlOrMeta+c'); await empties(page); await keys.type('word'); await keys.press('Shift+Home'); await keys.press('ControlOrMeta+c')
     await alone(); await keys.press('ControlOrMeta+v'); await reads(page, 'what is pasted does too', ['', 'word|'])
+    await empties(page); await keys.type('some words'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace')
+    await keys.press('ControlOrMeta+a'); await keys.type('y'); await reads(page, 'what is typed over words and a picture takes the place of both', ['y|'])
     await alone(); await keys.press('Enter'); await keys.type('x'); await reads(page, 'and Enter makes one', ['', 'x|'])
     await alone(); await keys.press('Backspace'); await reads(page, 'and Backspace takes it away', ['|'])
     if (engine === 'chromium') { const cdp = await page.context().newCDPSession(page); await alone(); await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 }); await cdp.send('Input.insertText', { text: '日本' }); await reads(page, 'a word that is composed as well', ['', '日本|']) }

@@ -167,7 +167,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   const watching = new MutationObserver((all) => heard(all))
 
   /** Nobody can write in a picture, and a browser that finds the caret there lets go of the letter. So the text makes a line under it first, and the browser goes on in that. */
-  const makes_room = (here?: HTMLElement) => { const it = here && ends(); if (it && shut(here, it[1])) tell({ what: 'writes', node: number(here), text: '"Below"' }) }
+  const makes_room = (here?: HTMLElement) => { const it = here && ends(); if (it && it[0].line === it[1].line && shut(here, it[1])) tell({ what: 'writes', node: number(here), text: '"Below"' }) }
   const shut = (here: HTMLElement, at: Place) => here.querySelector<HTMLElement>(`[data-line="${at.line}"]`)?.contentEditable === 'false'
   root.addEventListener('keydown', (event) => {
     // The keyboard of an Android phone does not say which key it was, and that can be the one that takes the picture away. There it is the word that begins.
