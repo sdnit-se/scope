@@ -1,12 +1,12 @@
 namespace page
 
-fn automatic_mail(allowed: bool, on: bool, notes: str = "[]", letters: str = "") -> web.Trial {
+fn automatic_mail(allowed: bool, on: bool, notes: str = "[]", letters: str = "", held: u64 = 0) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
     let kinds = "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email")])},${a_kind("person", "People", "Person", [field("name", "Name", "text")])},${a_kind("note", "Notes", "Note", [field("title", "Title", "text")], "title")}]"
     let queries: Vec<(str, str)> = [
         ("screens.sends", r#"{"sends":true,"letters":["mail.log"],"may":["mail.keeping","mail.automatic","mail.remove","mail.restore","mail.month","mail.import"],"rests":["setting"]}"#),
         ("gmail.connect", "{\"url\":\"https://accounts.google.com/x\"}"),
-        ("mail.keeping", "{\"allowed\":$allowed,\"on\":$on,\"notes\":$notes,\"stale\":false,\"more\":false,\"former\":[],\"rests\":[\"note\"]}"),
+        ("mail.keeping", "{\"allowed\":$allowed,\"held\":$held,\"on\":$on,\"notes\":$notes,\"stale\":false,\"more\":false,\"former\":[],\"rests\":[\"note\"]}"),
         ("mail.month", "{\"count\":2,\"people\":[\"$P1\"],\"next\":\"\",\"approval\":\"reviewed only\"}"),
         ("mail.import", "{\"kept\":1}"),
     ]
@@ -89,4 +89,11 @@ test "the first ten conversations have a subject each, and Show more reaches the
     assert p.shows("Appointment 0") && p.shows("Appointment 10") && !p.shows("Appointment 11")
     p.press("Show more")
     assert p.shows("Appointment 11") && !p.shows("Show more")
+}
+
+test "Gmail settings report the legal holds left after stopping" {
+    let one = automatic_mail(false, false, "[]", "", 1)
+    assert one.shows("One message must stay on legal hold.")
+    let several = automatic_mail(false, false, "[\"$N1\"]", "", 2)
+    assert several.shows("2 messages must stay on legal hold.") && several.shows("Remove all mine")
 }
