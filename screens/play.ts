@@ -737,6 +737,15 @@ const values = async () => {
 /** The list with a hand on it: the row that one points at, rows that are picked, letters for what one does, and what it is filtered by. */
 const lists = async () => {
   const page = await opens('/customers'), row = (n: number) => page.locator('[role=row][tabindex]').nth(n), picked = async () => ((await page.locator('[role=toolbar]').allInnerTexts())[0] ?? '').split('\n')[0]
+  await tells(page, 'the keys of the list from the menu', async () => {
+    const link = page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Companies', exact: true })
+    const before = page.url()
+    await link.press('m')
+    await page.waitForURL((url) => url.searchParams.get('only')?.includes('"owner","is":"me"') ?? false)
+    await link.press('m')
+    await page.waitForURL(before)
+    is('M brings Mine and M again returns to the same list', page.url() === before)
+  })
   await tells(page, 'the list by hand', async () => {
     is('customers stand under headings, each with how many they are and no more', /^Our turn\s*\d+\s*$/.test((await page.locator('[role=row] h2').first().locator('..').innerText()).replace(/\n/g, ' ')))
     // By what they are, since another part of this writes to the first one at the same time, which moves it.
@@ -909,7 +918,7 @@ const steps = async () => {
   await tells(page, 'the keyboard goes to what is next', async () => {
     is('a customer to try it on', (await change({ make: true, set: { name: `Steps ${mark}` } })).ok()); await page.goto(`${at}/customers/${id}?full=yes`); await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
     const at_ = () => page.evaluate(() => { const it = document.activeElement!; return `${it.getAttribute('aria-label') ?? (it === document.body ? 'nothing' : it.textContent)}: ${it.closest('.next-step')?.querySelector('a')?.textContent ?? ''}` })
-    const adds = async (what: string) => { await page.locator('.next-step').first().getByRole('button', { name: 'Set a date' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap(); const field = page.getByRole('textbox', { name: 'What is to be done' }); await field.fill(what); await field.press('Enter'); await field.waitFor({ state: 'detached' }) }
+    const adds = async (what: string) => { await page.locator('.next-step').first().getByRole('button', { name: 'New task' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap(); const field = page.getByRole('textbox', { name: 'What is to be done' }); await field.fill(what); await field.press('Enter'); await field.waitFor({ state: 'detached' }) }
     await adds(`One ${mark}`); await adds(`Two ${mark}`); await page.getByText('1 more to do').waitFor()
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); await page.keyboard.press('w'); await page.waitForTimeout(200); const first = await at_()
     is('Done says which task it will finish', await page.evaluate(() => {
@@ -918,7 +927,7 @@ const steps = async () => {
     }))
     is('one key leads to the first box', first.startsWith('Done: ')); await page.keyboard.press('Enter'); await page.waitForTimeout(400); const second = await at_()
     is('done with Enter, the keyboard is at the next box', second.startsWith('Done: ') && second !== first); await page.keyboard.press('Enter'); await page.waitForTimeout(400)
-    is('and after the last one where one more is added', (await at_()).startsWith('Set a date'))
+    is('and after the last one where one more is added', (await at_()).startsWith('New task'))
     const back = async (what: string) => { await page.keyboard.press('ControlOrMeta+z'); await page.locator('.next-step').getByText(second.slice(6)).waitFor(); await page.waitForTimeout(100); is(what, (await at_()) === second) }
     await back('taken back at once, it is at that box again when the task is there'); await page.waitForTimeout(1000); is('and still is a moment later', (await at_()) === second)
     await page.keyboard.press('Enter'); await page.waitForTimeout(1500); await back('taken back later too')
@@ -977,7 +986,7 @@ const whole = async () => {
   await tells(page, 'the next step', async () => {
     // One that an earlier round has left is done first.
     while (await page.getByRole('button', { name: 'Done' }).count()) { const n = await page.locator('.next-step').first().innerText(); await page.getByRole('button', { name: 'Done' }).first().tap(); await page.waitForFunction((n) => document.querySelector<HTMLElement>('.next-step')?.innerText !== n, n) }
-    await page.getByRole('button', { name: 'Set a date' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap()
+    await page.getByRole('button', { name: 'New task' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap()
     const what = page.getByRole('textbox', { name: 'What is to be done' }); await what.waitFor(); is('a likely word is marked, so that typing replaces it', await what.evaluate((it: HTMLInputElement) => document.activeElement === it && it.value.length > 0 && it.selectionStart === 0 && it.selectionEnd === it.value.length))
     await page.keyboard.type('Send the price'); await page.keyboard.press('Enter'); await page.locator('.next-step').getByRole('button', { name: 'Done' }).waitFor()
     is('a day that is picked is the next step at once', !(await page.innerText('.next-step')).includes('Nothing is planned'))
@@ -2231,13 +2240,13 @@ const interrupted = async () => {
     await text.fill('')
   })
   await tells(page, 'an import over which somebody else signs in', async () => {
-    let batches = 0, other = false; const whoever = crypto.randomUUID()
-    page.on('framenavigated', () => { other = false })
+    let batches = 0, other = false
     // Nothing of it comes into the company: the first five hundred are said to be saved, and then the session is another's, until the page is loaded anew.
-    await page.unroute('**/do'); await page.route('**/do', async (route) => {
+    await page.unroute('**/do'); await page.route('**/do', (route) => {
       const said = JSON.parse(route.request().postData() ?? '{}')
       if (said.through === 'import') { if (++batches === 1) return route.fulfill({ json: { id: said.id, answers: [{}], changes: [] } }); other = true; return route.fulfill({ status: 401, body: '' }) }
-      if (other && said.steps?.[0]?.do === 'me') { const answer = await (await route.fetch()).json(); answer.answers[0].member = whoever; return route.fulfill({ json: answer }).catch(() => {}) }
+      // Only the session check asks for me alone. A page refresh can ask for me and seven other things first.
+      if (other && said.steps?.length === 1 && said.steps[0]?.do === 'me') { other = false; return route.fulfill({ json: { id: said.id, answers: [{ member: crypto.randomUUID(), via: null, roles: ['seller'], zone: 'Europe/Stockholm' }], changes: [] } }) }
       return route.continue()
     })
     await page.goto(page.url().replace(/\/customers.*/, '/import/deal'))

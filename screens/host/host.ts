@@ -274,9 +274,9 @@ const takes_all = (kinds: Kind[]) => {
 }
 /** The browser asks whoever leaves while something is on its way that would be lost with the page. */
 const stays = (event: Event) => event.preventDefault()
-let onClose: { name: string; value: string } | undefined
+let onClose: Extract<Errand, { do: 'OnClose' }> | undefined
 const warn = () => {
-  if (under || onClose) addEventListener('beforeunload', stays)
+  if (under || onClose?.warn) addEventListener('beforeunload', stays)
   else removeEventListener('beforeunload', stays)
 }
 addEventListener('pagehide', (event) => {
@@ -408,7 +408,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Aside') aside = one.sheet
-  else if (one.do === 'OnClose') { onClose = one.warn ? one : undefined; warn() }
+  else if (one.do === 'OnClose') { onClose = one; warn() }
   else if (one.do === 'Keep') {
     // Several windows write in a text by turns. One that has not heard what another has just written there hears that first, and nothing is written over.
     if (one.name.startsWith('text ')) { if (differs(one.name)) return }
@@ -463,14 +463,17 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
   return undefined
 }
 // Losing focus when a file or a field changes must not send a key to the page underneath.
-const keyTarget = (event: Event) => event.target !== document.body && !(event.target instanceof HTMLElement && event.target.tagName === 'MAIN') ? event.target :
+const pageTarget = () =>
   [...root.querySelectorAll<HTMLElement>('[role="dialog"]')].reverse().find(el => !el.closest('[inert], [hidden], [popover]:not(:popover-open)') && el.getClientRects().length) ??
   root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild
+const keyTarget = (event: Event) => event.target === document.body || event.target instanceof HTMLElement && event.target.tagName === 'MAIN' ? pageTarget() : event.target
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
   // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
   if (changing) return false
   const from = key ? keyTarget(event) : event.target
-  const node = near(from, what, key)
+  let node = near(from, what, key)
+  // After following a link in the menu the keyboard may still be there. An unclaimed letter belongs to the page.
+  if (!node && what === 'keys' && key?.length === 1 && from instanceof HTMLAnchorElement && from.closest('nav') && !from.closest('main, [role="dialog"], [popover]')) node = near(pageTarget(), what, key)
   if (node && (what === 'enter' || presses.includes(what))) {
     // A list hears it for its rows, and is told which of them it was.
     const row = (event.target as Element).closest<HTMLElement>('[data-key]')
