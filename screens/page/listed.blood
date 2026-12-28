@@ -331,10 +331,12 @@ fn looks_of(at: ListAt, tab: Tab, k: scope.Kind) -> Vec<(str, web.Words, part.Si
     if days_by(at, tab, k).is_some() { out.push(("calendar", t"Calendar", .Date)) }
     out
 }
+/// How many there are in the list that is open, once that is known.
+fn List.many(s: List, lay: Lay) -> Option<u64> { if lay.count is .Some(n) { .Some(n) } else if s.rows.state() is .Waits { .None } else { .Some(s.order.len()) } }
 fn new_said(v: web.View, lay: Lay, k: scope.Kind) -> web.Words { if lay.new is .Some(words) { words.clone() } else { t"New ${v.tongue.word(part.one_called(k)).lower()}" } }
 fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>) {
     v.el("header", part.TOP, [.List("views")]) { v =>
-        let all: Vec<part.Tab> = [part.Tab { words: one.words.clone(), to: lay.to(ListAt { kind: at.kind.clone(), view: one.key.clone(), open: if one.kind == tab.kind { at.open.clone() } else { "" }, looks: if lay.tabs.any({ own => own.key == one.key }) { at.looks.clone() } else { "" } }), on: one.key == tab.key, count: if one.key == tab.key { .Some(lay.count ?? s.order.len()) } else { .None }, key: if one.saved { one.key.clone() } else { "" } } for one in s.tabs(lay)]
+        let all: Vec<part.Tab> = [part.Tab { words: one.words.clone(), to: lay.to(ListAt { kind: at.kind.clone(), view: one.key.clone(), open: if one.kind == tab.kind { at.open.clone() } else { "" }, looks: if lay.tabs.any({ own => own.key == one.key }) { at.looks.clone() } else { "" } }), on: one.key == tab.key, count: if one.key == tab.key { s.many(lay) } else { .None }, counts: one.key == tab.key, key: if one.saved { one.key.clone() } else { "" } } for one in s.tabs(lay)]
         // On a phone, where the faces have no room, one's own are a list, so that they are a press away.
         if v.narrow && lay.elsewhere.is_none() && has_owners(v, lay, k) {
             let (key, only) = (if lay.mine.is_empty() { s.tabs(lay)[0].key.clone() } else { lay.mine.clone() }, kept_as([scope.Where { field: .Some("owner"), equals: .Some(.Str { value: "me" }) }]))

@@ -129,7 +129,7 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
     v.el("section", part.PANE, [.Label(t"Mailings")]) { v =>
         v.el("header", part.TOP, []) { v =>
             v.el("h1", HIDDEN, []) { v => v.say(t"Mailings") }
-            mail_tabs(mut v, "mailings", .Some(s.lines.all.len()))
+            mail_tabs(mut v, "mailings", if s.drafts.state() is .Waits || s.went.state() is .Waits { .None } else { .Some(s.lines.all.len()) })
             v.leaf("div", part.GAP, [])
             if !v.narrow { finds_mail(mut v, at) }
         }
@@ -156,7 +156,7 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
 fn finds_mail(mut v: web.View, at: MailingsAt) { v.el("div", part.FINDS, []) { v => part.field(mut v, t"Search", at.words, web.say(MailingsSaid.Filter { words: web.TYPED }), sign: .Find, name: "words") } }
 /// The places that belong to mail to many, on each of them.
 fn mail_tabs(mut v: web.View, here: str, count: Option<u64>) {
-    let all: Vec<part.Tab> = [part.Tab { words: t"Mailings", to: "/mailings", on: here == "mailings", count }]
+    let all: Vec<part.Tab> = [part.Tab { words: t"Mailings", to: "/mailings", on: here == "mailings", count, counts: here == "mailings" }]
     if v.kind("list").is_some() { all.push(part.Tab { words: t"Lists", to: "/list", on: here == "list" }) }
     if v.kind("design").is_some() { all.push(part.Tab { words: t"Designs", to: "/designs", on: here == "designs" }) }
     if v.kind("brand").is_some() { all.push(part.Tab { words: t"Brand", to: "/designs?show=brand", on: here == "brand" }) }
@@ -210,13 +210,14 @@ fn came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
     let r = if s.live() is .Some(it) { it.to_owned() } else if s.went.at(at.open) is .Some(it) { it.to_owned() } else if s.draft.at(at.open) is .Some(it) { it.to_owned() } else if s.drafts.at(at.open) is .Some(it) { it.to_owned() } else { web.Record { id: at.open.clone(), raw: "{}" } }
     let (name, shuts) = (read_in(r, "name"), web.to("mailings", MailingsAt { open: "", ..at.clone() }))
     part.panel(mut v, at.open, name, shuts) { v =>
+        if r.raw == "{}" && s.mailing.state() is .Here { part.gone(mut v, shuts); return }
         part.bar(mut v) { v =>
             v.el("h2", part.TODAY_HEAD, []) { v => v.text(name) }
             // What has been noted about it, and all else that is known of it, stands on the page that every kind has.
             part.menu(mut v, "record", t"More", [part.Item { words: t"Notes and all fields", sign: .Note, act: web.go("/${if s.live().is_some() || s.went.at(at.open).is_some() { "mailing" } else { "draft" }}/${r.id}?full=yes") }])
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
-        if r.raw == "{}" { part.stands(mut v, s.mailing.state(), s.mailing.len(), t"This is not there any more, or closed to you."); return }
+        if r.raw == "{}" { part.stands(mut v, s.mailing.state(), s.mailing.len(), t"Fetching ..."); return }
         if s.live().is_none() && s.went.at(at.open).is_none() {
             // It is written still.
             v.el("div", web.PLAIN, [.Key("facts")]) { v => for name in ["list", "ground"] { part.told(mut v, "draft", name, r) } }
