@@ -2,7 +2,7 @@
 namespace page
 
 fn applied_for(id: str, name: str, stage: str, more: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"stage\":\"$stage\",\"opening\":{\"id\":\"$B\",\"name\":\"Network engineer\"},\"made_at\":\"2026-12-20T09:00:00Z\"$more}" }
-fn recruits(address: str, wide: u64 = 1440, may_change: bool = true) -> web.Trial {
+fn recruits(address: str, wide: u64 = 1440, may_change: bool = true, settings: bool = false) -> web.Trial {
     let stages = ",\"choices\":[{\"is\":\"application\",\"words\":\"Application\"},{\"is\":\"interview\",\"words\":\"Interview 1\"},{\"is\":\"hired\",\"words\":\"Hired\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"
     let keeping = ",\"sets\":false,\"choices\":[{\"is\":\"kept\",\"words\":\"Kept as evidence\"},{\"is\":\"over\",\"words\":\"Its time is over: erase it\"}]"
     let why = ",\"choices\":[{\"is\":\"not_a_fit\",\"words\":\"Not a fit\"},{\"is\":\"declined\",\"words\":\"Declined\"}]"
@@ -11,6 +11,7 @@ fn recruits(address: str, wide: u64 = 1440, may_change: bool = true) -> web.Tria
     let opening: Vec<str> = [field("name", "Name", "text"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"open\",\"words\":\"Open now\"}]"), field("applications", "Applications", "links", ",\"sets\":false,\"links\":\"application\",\"reads\":[\"application.opening\"]")]
     let kinds: Vec<str> = []
     for (name, words, fields) in [("application", "Applications", application), ("person", "People", person), ("opening", "Jobs", opening)] { kinds.push("{\"name\":\"$name\",\"words\":\"$words\",\"single\":\"$name\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"erase\"],\"fields\":[${std.text.join(fields, ",")}]}") }
+    if settings { kinds.push("{\"name\":\"setting\",\"words\":\"Settings\",\"single\":\"Setting\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]}") }
     if !may_change { kinds[0] = kinds[0].replace("\"change\",", "") }
     let kim = applied_for(A, "Kim Ek <kim@example.test> · nobody has that address · Apply", "application", ",\"person\":null,\"keeping\":\"kept\",\"kept_until\":\"2027-03-01\"")
     let nora = applied_for(B, "Nora N · Apply", "interview", ",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"},\"keeping\":\"over\"")
@@ -51,7 +52,7 @@ test "what is closed stands under what somebody has to do with it" {
 
 test "the talent pool says of whom to ask again, and jobs are a list beside" {
     let p = recruits("/application?view=pool")
-    assert in_order(p, ["Consent expired 1", "Bo Alm", "In the talent pool 1", "Nora Nykund"]) && p.sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("{\"field\":\"pool\",\"empty\":false}") })
+    assert in_order(p, ["Consent expired: ask again or erase 1", "Bo Alm", "In the talent pool 1", "Nora Nykund"]) && p.sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("{\"field\":\"pool\",\"empty\":false}") })
     // The Jobs tab keeps the recruitment view. Jobs at the side opens the full list.
     assert p.has_attr("href", "/application?view=jobs")
     p.happens(web.Happened { what: "go", text: "/application?view=jobs" })
@@ -255,4 +256,14 @@ test "on a short head the count of another list goes with it behind More lists" 
     assert p.shows("Open 2") && !p.shows("Closed 2")
     p.press("More lists")
     assert p.shows("Closed 2")
+}
+
+test "applications without a time limit lead to where one is set, for whoever may set it" {
+    let p = recruits("/application?view=closed")
+    p.becomes("application", "[${applied_for(B, "Nora N", "lost", ",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"},\"keeping\":\"unset\"")}]")
+    assert p.shows("No time limit set 1") && !p.shows("Set time limit")
+    let may = recruits("/application?view=closed", 1440, true, true)
+    may.becomes("application", "[${applied_for(B, "Nora N", "lost", ",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"},\"keeping\":\"unset\"")}]")
+    may.press("Set time limit")
+    assert may.address() == "/settings/company?at=recruitment.months"
 }
