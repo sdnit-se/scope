@@ -19,7 +19,7 @@ test "a dropped spreadsheet is a preview and an unanswered part is retried with 
     assert p.sent[p.sent.len() - 1] == first
     p.settles()
     assert p.shows("2 of 2 rows saved")
-    p.press("Take all of it back")
+    p.press("Undo import")
     p.settles()
     assert p.sent.any({ sent => sent.contains("\"do\":\"undo\"") }) && p.shows("Taken back")
 }
@@ -47,23 +47,23 @@ test "one refusal leaves the other row to go under a fresh id" {
 
 test "the rows needing attention stand first and stay put while a date is typed" {
     let p = dropped_sheet("Name,Sales stage,Closes\nKiruna,Meeting,2027-01-08\nBoden,Unknown,2027-02-13\nSund,Meeting,February")
-    assert in_order(p, ["To look at 2", "Boden", "There is no stage called Unknown. Choose one.", "Sund", "Give the day, month and four-digit year.", "New 1", "Kiruna"])
+    assert in_order(p, ["To fix 2", "Boden", "No stage called Unknown. Choose one.", "Sund", "Enter a full date.", "New 1", "Kiruna"])
     assert !p.shows("Leave out row 3") && !p.shows("Not saved")
     p.press("Row 4, Closes")
     p.types("Row 4, Closes", "8 January 2027")
-    assert p.shows("To look at 2")
+    assert p.shows("To fix 2")
     p.leaves("Row 4, Closes", "8 January 2027")
-    assert in_order(p, ["To look at 1", "Boden", "New 2", "Kiruna", "Sund"])
+    assert in_order(p, ["To fix 1", "Boden", "New 2", "Kiruna", "Sund"])
     p.press("Unknown")
     p.press("Won")
-    assert p.shows("Import 3 deals") && !p.shows("To look at")
+    assert p.shows("Import 3 deals") && !p.shows("To fix")
 }
 
 test "one choice can fix every occurrence in its column" {
     let p = dropped_sheet("Name,Sales stage\nKiruna,Contract sent\nBoden,Contract sent")
     p.press("Contract sent")
     p.press("Won for all 2 rows")
-    assert p.shows("Import 2 deals") && !p.shows("To look at")
+    assert p.shows("Import 2 deals") && !p.shows("To fix")
 }
 
 test "the preview and the planned write survive a new version of the screens" {
@@ -85,7 +85,7 @@ test "a missing name stops a new company but leaves an existing name untouched" 
     p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Id,Name,City,Quarter bonus\n$A,,Lund,Stock A\n,Björksund Verkstad,Kiruna,Stock B\n,,Piteå,Stock C")
     p.settles()
     assert p.shows("From Quarter bonus") && p.shows("Leave out")
-    assert in_order(p, ["To look at 1", "Fill in Name.", "Changes what is here 1", "Lund", "New 1", "Björksund Verkstad"])
+    assert in_order(p, ["To fix 1", "Fill in Name.", "Updated 1", "Lund", "New 1", "Björksund Verkstad"])
     p.press("Import 2 companies")
     let write = p.sent[p.sent.len() - 1]
     assert !write.contains("\"name\":\"\"")
@@ -134,7 +134,7 @@ test "the import goes on under another page and the same sheet can be taken back
     assert p.shows("501 of 501 rows saved")
     p.press("Show import")
     assert p.shows("sales.csv") && p.shows("501 of 501 rows saved")
-    p.press("Take all of it back")
+    p.press("Undo import")
     p.settles()
     assert p.shows("0 of 501 rows saved") && p.shows("Taken back")
     assert [s.clone() for s in p.sent if s.contains("\"do\":\"undo\"")].len() == 2
@@ -157,7 +157,7 @@ test "Stop keeps the final count once on return, without a warning on the way ou
     let next = back_at_import(p)
     assert next.shows("Import stopped at 500 of 501 rows.") && next.app.d.kept("import").is_empty()
     assert !next.sent.any({ sent => sent.contains("Deal 500") })
-    p.press("Take all of it back")
+    p.press("Undo import")
     p.settles()
     assert p.shows("Taken back") && !p.warns
     assert !back_at_import(p).shows("Import stopped.")
@@ -177,7 +177,7 @@ test "the last confirmed count survives closing the tab and a running import sur
     p.falls()?
     p.settles()
     p.press("Show import")
-    assert p.shows("Take all of it back")
+    assert p.shows("Undo import")
 }
 
 test "undo after importing a sheet never takes back the change before it" {
@@ -189,7 +189,7 @@ test "undo after importing a sheet never takes back the change before it" {
     p.settles()
     assert p.app.d.past.contains(A) && !p.sent.any({ sent => sent.contains("\"do\":\"undo\"") })
     assert p.shows("Take the import back on its page.")
-    p.press("Take all of it back")
+    p.press("Undo import")
     p.settles()
     assert p.app.d.latest() == .Some(A.clone())
 }
@@ -220,7 +220,7 @@ test "a company in a sheet is found by its web address as stored" {
     p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
     p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Name,Domain\nStenvik AB,https://www.Stenvik.se/contact\nAgain,www.stenvik.se")
     p.settles()
-    assert p.shows("Changes what is here 1") && p.shows("This record occurs twice in the file.")
+    assert p.shows("Updated 1") && p.shows("Duplicate row.")
     p.press("Import 1 company")
     let write = p.sent[p.sent.len() - 1]
     assert write.contains(A) && write.contains("\"domain\":\"stenvik.se\"") && !write.contains("\"make\":true")
@@ -232,7 +232,7 @@ test "forty tonnes in a sheet are not forty thousand" {
 
 test "a currency beside one amount is mapped and a scale never becomes a currency" {
     let p = dropped_sheet("Name;Amount;Valuta\nVästerås;150;EUR\nStockholm;850 tkr;SEK\nKarlstad;1,25 mkr;SEK\nÖrebro;500 EUR;SEK\nFalun;950 000:-;SEK")
-    assert p.shows("Import 4 deals") && p.shows("To look at 1")
+    assert p.shows("Import 4 deals") && p.shows("To fix 1")
     p.press("Import 4 deals")
     let write = p.sent[p.sent.len() - 1]
     assert write.contains("\"currency\":\"EUR\"") && write.contains("850000") && write.contains("1250000") && write.contains("950000") && !write.contains("Örebro")
@@ -246,7 +246,7 @@ test "a currency beside one amount is mapped and a scale never becomes a currenc
 
 test "a sheet needs a full year and accepts a day also where it expects a time" {
     let p = dropped_sheet("Name;Closes;Starts\nBoden;20270131;31/1 2027\nÖn;2027-1-5;24.12.2026 kl 8.30\nNorr;2026-12-24 08:30:00;2026-12-24 08:30:00\nSöder;261224;25:00")
-    assert p.shows("Import 3 deals") && p.shows("To look at 1")
+    assert p.shows("Import 3 deals") && p.shows("To fix 1")
     p.press("Import 3 deals")
     let write = p.sent[p.sent.len() - 1]
     assert write.contains("2027-01-31") && write.contains("2027-01-05") && write.contains("2026-12-24T08:30") && !write.contains("Söder")
@@ -275,7 +275,7 @@ test "one currency beside two amounts never silently turns euros into kronor" {
     let p = web.trial(site, "/import/deal", [], kinds: kinds)
     p.drops_files(r#"[{"key":"file-1","name":"prices.csv","size":100}]"#)
     p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Name,Cost,Price,Currency\nLund,100,150,EUR")
-    assert p.shows("Choose which currency goes with this amount.") && !p.shows("Import 1 deal")
+    assert p.shows("Choose a currency.") && !p.shows("Import 1 deal")
 }
 
 test "the corrected sheet survives opening a record and coming back before saving" {
@@ -340,7 +340,7 @@ test "the list exported from People comes back with no change to any field, even
     let p = exported_people()
     let file = p.downloaded.clone()
     take_people_back(mut p, file)
-    assert p.shows("Unchanged 2") && !p.shows("To look at") && !p.shows("Changes what is here")
+    assert p.shows("Unchanged 2") && !p.shows("To fix") && !p.shows("Updated")
     assert !p.sent.any({ sent => sent.contains("\"through\":\"import\"") })
     p.press("Row 2, Job title")
     p.types("Row 2, Job title", "Editor")
@@ -417,7 +417,7 @@ test "on return the import checks links again and protects the new values it has
     let before = p.sent.len()
     p.happens(web.Happened { what: "back", text: to })
     p.settles()
-    assert p.sent.len() > before && !p.shows("No record matches.") && p.shows("This row changed while you were away.")
+    assert p.sent.len() > before && !p.shows("No record matches.") && p.shows("This row has changed.")
     p.press("Import 1 person")
     let sent = p.sent[p.sent.len() - 1]
     assert sent.contains("\"others\":[\"via@example.test\",\"new@example.test\"]") && sent.contains("\"company\":\"$K\"")
