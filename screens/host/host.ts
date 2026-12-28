@@ -10,6 +10,7 @@ type Errand =
   | { do: 'Aside'; sheet: string }
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
+  | { do: 'Stays'; on: boolean }
   | { do: 'Pack'; name: string; parts: Part[] }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Leave'; to: string }
@@ -297,6 +298,7 @@ const errand = (one: Errand) => {
     picked.delete(one.key)
     pouring.get(one.id)?.abort()
   } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
+  else if (one.do === 'Stays') { under += one.on ? 1 : -1; warn() }
   else if (one.do === 'Read') {
     const file = picked.get(one.key)
     picked.delete(one.key)

@@ -135,21 +135,41 @@ const finding = async (page: Page, selector: string, name: string) => {
   is(`clearing ${name} gives the old place back`, before > 0 && await list.evaluate((node) => node.isConnected && node.scrollTop) === before)
 }
 
-/** Mail to many: the list, and one that was sent. The company has some after `letters.ts`, and there is nothing to try here before that. */
+/** Mail to many: the list, and a mail with who gets it. Sending is pressed through by `mailed.ts`, which counts the letters. */
 const mailings = async () => {
-  const mine = await colleague(browser, { width: 950 }), page = await mine.newPage()
+  const mine = await colleague(browser, { as: 'marketer', width: 950 }), [draft, list, design] = Array.from({ length: 3 }, () => crypto.randomUUID()), mark = `${Date.now() % 100_000}`, name = `Play ${mark}`
+  const does = async (what: string, input: object) => { const said = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: what, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
+  const person = { id: crypto.randomUUID(), email: `play-${mark}@trial.example` }
+  const footer = { id: 'footer', cols: [{ id: 'footer-col', share: 1, parts: [{ id: 'footer-text', type: 'footer', align: 'center', size: 12 }] }] }
+  await does('change', { changes: [{ kind: 'list', id: list, make: true, set: { name } },
+    { kind: 'person', id: person.id, make: true, set: { given: 'Playa', family: mark, email: person.email } },
+    { kind: 'listed', id: crypto.randomUUID(), make: true, set: { list, person: person.id } },
+    { kind: 'design', id: design, make: true, set: { name: `Design ${mark}`, content: { page: {}, footer, starter: [{ id: 'one', cols: [{ id: 'two', share: 1, parts: [{ id: 'three', type: 'spacer', h: 20 }] }] }] } } },
+    { kind: 'draft', id: draft, make: true, set: { name, list, ground: 'newsletter', content: { subject: name, preheader: '', sections: [] } } }] })
+  const page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+  const made: string[] = [], open = () => new URL(page.url()).pathname.split('/')[2]!
   await tells(page, 'mail to many', async () => {
-    await page.goto(`${at}/mailings`); await page.getByRole('grid', { name: 'Mailings' }).waitFor(); await page.waitForTimeout(500)
-    const sent = page.getByRole('link', { name: 'October news' })
-    if (await sent.count()) {
-      await reads(page, 'the list of mailings')
-      await sent.click(); await page.getByText(/^Sent to \d+ on/).waitFor(); await page.getByTitle('The letter').or(page.locator('iframe')).first().waitFor()
-      await reads(page, 'a mailing that went')
-      is('and what became of it stands in one row', new Set(await page.locator('aside section > div > div').evaluateAll((all) => all.slice(0, 4).map((one) => one.getBoundingClientRect().top))).size === 1)
-      await page.keyboard.press('Escape'); await page.waitForURL(/mailings$/); good++
-    }
+    await page.goto(`${at}/mailings`); await page.getByRole('link', { name, exact: true }).waitFor()
+    await reads(page, 'the list of mailings')
+    await page.getByRole('link', { name, exact: true }).click(); await page.getByRole('radio', { name: /Newsletter/ }).waitFor()
+    is('a mail says how many each kind of mailing reaches', (await page.getByRole('radio').count()) === 2 && (await page.getByRole('radio', { checked: true }).innerText()).includes('Newsletter'))
+    await page.getByRole('button', { name: /Has not said yes/ }).click()
+    is('and names those who are left out', (await page.locator('aside a[href^="/people/"]').count()) === 1)
+    await reads(page, 'a mail to many')
+    await page.getByRole('button', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Make a copy' }).click(); await page.getByRole('button', { name: `Name: Copy of ${name}` }).waitFor(); made.push(open())
+    await page.getByRole('radio', { name: /Newsletter/ }).waitFor()
+    is('a copy goes to the same list', (await does('find', { kind: 'draft', fields: ['list', 'ground'], where: { field: 'id', is: made[0] } })).rows[0]?.list?.id === list)
+    await page.setViewportSize({ width: 390, height: 844 }); await page.locator('.mailing-name').waitFor()
+    is('nothing of it stands beyond the edge of a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('header button')].every((one) => one.getBoundingClientRect().right <= innerWidth)))
+    await reads(page, 'a mail to many on a phone'); await page.setViewportSize({ width: 950, height: 900 })
+    await page.getByRole('button', { name: 'Mailings', exact: true }).click(); await page.waitForURL(/mailings$/)
+    await page.getByRole('button', { name: 'New mailing' }).click(); await page.getByRole('option', { name: `Design ${mark}` }).click(); await page.waitForURL(/mailings\/./); made.push(open())
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Name')); await page.keyboard.type(`New ${mark}`); await page.keyboard.press('Enter'); await page.getByText('Name is saved.').waitFor()
+    const begun = (await does('find', { kind: 'draft', fields: ['name', 'content', 'design'], where: { field: 'id', is: made[1] } })).rows[0]
+    is(`a new mail follows its design, begins with what that begins with, and is called what is typed first (${begun?.name})`, begun?.name === `New ${mark}` && begun.design?.id === design && begun.content.sections[0]?.cols[0].parts[0].h === 20 && begun.content.sections[0].id !== 'one')
   })
+  await does('change', { changes: [...[draft, ...made].map((id) => ({ kind: 'draft', id, trash: true })), { kind: 'list', id: list, trash: true }, { kind: 'person', id: person.id, trash: true }, { kind: 'design', id: design, trash: true }] })
   await mine.close()
 }
 

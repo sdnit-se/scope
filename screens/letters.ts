@@ -68,7 +68,7 @@ await changes([...gone, planned, ...written].map((one) => one.change))
 
 // A seller writes mailings, and only an owner may send one to customers before somebody has given a seller that right.
 const goes = async (key: string, at?: string) => {
-  const look = await does(admin, 'mailing.look', { draft: key })
+  const look = await does(admin, 'mailing.look', { draft: key, ...(at && { at }) })
   if (look.stops.length || !look.gets) throw new Error(`It cannot go: ${JSON.stringify({ stops: look.stops, gets: look.gets, refused: look.refused })}`)
   return (await does(admin, 'mailing.write', { draft: key, from: look.senders[0].address, seen: look.seen, ...(at && { at }) })).mailing as string
 }
