@@ -553,6 +553,9 @@ root.addEventListener('click', (event) => {
   }
   // A press in a field is the field's: it moves the caret, or marks a word.
   if (in_field(event)) return
+  // So is one on a line of a text, where that lies on something that a press chooses.
+  const text = target.closest('[contenteditable=true]')
+  if (text && press && !link && !text.contains(press)) return
   const chooses = near(event.target, 'choose')
   if (chooses) { const field = Object.assign(document.createElement('input'), { type: 'file', multiple: true }); field.onchange = () => taken(near(chooses, 'files'), field.files!); field.click(); return }
   // On a row it picks that one too, or all as far as there. A name in it is a link, and opens in a tab of its own as links do.
