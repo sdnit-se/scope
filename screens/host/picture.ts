@@ -1,13 +1,13 @@
 // A picture for letters: read, cut and made smaller here, since only a browser can, and given to the server in parts. Outlook on Windows shows nothing but PNG and JPEG, and no letter is wider
 // than what is kept.
-export type Cut = { wide: number; high: number; across: number; down: number; closer: number }
+export type Cut = { wide: number; high: number; across: number; down: number; closer: number; own?: boolean }
 type Answer = { status: number; body: Uint8Array<ArrayBuffer> }
 const WIDEST = 1440, PART = 600_000, encoder = new TextEncoder()
 const no = (sentence: string): Answer => ({ status: 400, body: encoder.encode(JSON.stringify({ sentence, code: 'invalid' })) })
 
 /** What stays of a picture so wide and so high, in thousandths of it: as large as this shape can be in it, or closer, and where between the edges. */
-export const stays = (width: number, height: number, { wide, high, across, down, closer }: Cut) => {
-  const shape = wide && high ? wide / high : width / height, whole = width / height
+export const stays = (width: number, height: number, { wide, high, across, down, closer, own }: Cut) => {
+  const whole = width / height, shape = wide && high ? (wide / high) * (own ? whole : 1) : whole
   const w = Math.max(80, Math.round((1000 * Math.min(1, shape / whole) * 100) / closer)), h = Math.max(80, Math.round((1000 * Math.min(1, whole / shape) * 100) / closer))
   return { x: Math.round(((1000 - w) * across) / 100), y: Math.round(((1000 - h) * down) / 100), w, h }
 }
