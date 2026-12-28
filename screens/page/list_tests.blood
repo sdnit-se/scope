@@ -21,7 +21,7 @@ fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str =
 
 test "customers stand under headings that say why, in the order that matters" {
     let p = a_list("/customers")
-    assert in_order(p, ["Our turn 1 They wrote last", "Stenvik Energi", "Could you be there at weekends too?", "In touch 2", "Öberg Data", "Lunch with Bo", "Alnö Bygg"]) && !p.shows("Out of touch")
+    assert in_order(p, ["Our turn 1", "Stenvik Energi", "Could you be there at weekends too?", "In touch 2", "Öberg Data", "Lunch with Bo", "Alnö Bygg"]) && !p.shows("Out of touch")
     // The arrows pass over the headings.
     p.hits("End")
     assert p.focus == "row $C"
@@ -67,6 +67,17 @@ test "it is not filtered by what leads to records whose names are kept from whoe
     p.press("Filter by")
     // It stands over its column, and not among what the list can be filtered by.
     assert p.reads().contains("Consents 0 Name Company Cancel") && p.reads().contains("What the address has said")
+}
+
+fn firm_of(n: str, who: str) -> str { "{\"id\":\"00000000-0000-4000-8000-0000000001$n\",\"name\":\"Firm $n\",\"owner\":{$who,\"name\":\"Kim Lind\"}}" }
+test "each colleague is one group, however their rows came to be theirs, and two of the same name are two" {
+    let p = a_list("/customers?view=all&by=owner")
+    // The second was given to Kim here, and the server has not answered yet.
+    p.becomes("company", "[${firm_of("10", "\"id\":\"$A\"")},${firm_of("11", "\"id\":\"$A\",\"kind\":\"member\"")},${firm_of("12", "\"id\":\"$B\"")},${firm_of("13", "\"id\":\"$A\"")}]")
+    p.settles()
+    let ids: Set<u64> = Set.new()
+    for one in p.app.drawn.nodes { assert ids.insert(one.id) }
+    assert in_order(p, ["Kim Lind 3", "Firm 10", "Firm 11", "Firm 13", "Kim Lind 1", "Firm 12"])
 }
 
 test "it is filtered by any field, and that stands in the address" {
@@ -435,7 +446,7 @@ test "whose assignment ends within two months stands alone at the customer, with
     let there = "{\"id\":\"$B\",\"stands\":\"ending\",\"placed\":[{\"id\":\"$A\",\"name\":\"Elin Sand\",\"may_have_ended\":false,\"until\":\"2027-01-31\"},{\"id\":\"$C\",\"name\":\"Nils Falk\",\"may_have_ended\":false}]}"
     let site = web.Site { around: part.site, pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
     let p = web.trial(site, "/customers", [("company", companies())], kinds: "[${company_kind()}]", says: [("customers.standing", "{\"customers\":[$there],\"rests\":[]}")])
-    assert in_order(p, ["Assignment ending 1 Within two months", "NF", "ES", "31 Jan"])
+    assert in_order(p, ["Assignment ending 1", "NF", "ES", "31 Jan"])
 }
 
 test "each kind begins with what one comes for" {
