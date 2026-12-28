@@ -22,6 +22,7 @@ priv struct Returns {
 @derive(std.Json, Ts)
 pub struct Undone {
     pub touched: u64,
+    @std.Json(omit_empty) pub skipped: Vec<Id> = [],
     /// What could not come back, in words for whoever asked.
     @std.Json(omit_empty) pub says: Option<str> = .None,
 }
@@ -43,13 +44,24 @@ priv struct SinceThen { value: std.json.Value, hands: Vec<Option<i64>> }
 /// or somebody else has written there, or when some of it has left Scope, and it needs the rights to make every change
 /// that was made. What followed goes with what it followed from. What it made and somebody has thrown away since stays
 /// where it lies. What has been erased since does not come back, and that is said.
-priv fn taken_back(w: Work, ids: Vec<Id>) -> Undone needs { Db, Vault, Working } fails { Refusal } {
+priv fn taken_back(w: Work, ids: Vec<Id>, skip_moved: bool) -> Undone needs { Db, Vault, Working } fails { Refusal } {
     let asked = acts_of(ids)?
     let acts = followed_from(asked)?
     let (lines, records) = gone_through(w, asked, acts)?
     let lost = erased_since(w.by, acts)?
     if lines.is_empty() { fail if lost == 0 { nothing_there() } else { cannot_be_brought(.None) } }
-    allowed_back(w.by, lines, records)?
+    let separate = skip_moved && ids.len() == 1 && acts.len() == 1 && lost == 0 && lines.len() == records.len()
+        && lines[0].names.len() == 1 && lines[0].names[0] != "trashed_at"
+        && lines.all({ one => one.own && one.asked && !one.acted && one.why.is_none() && !one.made && one.names == lines[0].names })
+        && records.all({ r => r.kind.name == records[0].kind.name && !is_of_shape(r.kind.name) })
+        && Db.ask(sql"SELECT 1 FROM job WHERE act IN ${numbers(acts)} LIMIT 1")?.is_empty()
+    allowed_back(w.by, lines, records, separate)?
+    let skipped: Vec<Id> = []
+    for one in lines { if one.moved.is_some() {
+        skipped.push(uuid(records[one.of].row.uid)?)
+        records[one.of].to = []
+    } }
+    if skipped.len() == lines.len() { return Undone { touched: 0, skipped } }
     let act = act_of(w)?
     // It writes fields that its caller could not, and whoever did that may take it back in turn.
     let _ = Db.ask(sql"UPDATE act SET acted = 1 WHERE id = ${act.id}")?
@@ -66,7 +78,7 @@ priv fn taken_back(w: Work, ids: Vec<Id>) -> Undone needs { Db, Vault, Working }
         1 => .Some("One record has been erased for good since, and did not come back."),
         _ => .Some("$lost records have been erased for good since, and did not come back.")
     }
-    Undone { touched: lines.len(), says }
+    Undone { touched: lines.len() - skipped.len(), says, skipped }
 }
 
 /// How many records that these acts had changed have been erased since, as far as `by` may hear of them. One that they
@@ -280,7 +292,7 @@ priv fn held_now(kind: Kind, one: Reached, lines: Vec<Past>) -> Map<str, std.jso
 }
 
 /// Refuses for the newest line that cannot go back, with the reason.
-priv fn allowed_back(by: Actor, lines: Vec<Back>, records: Vec<Returns>) needs { Db } fails { Refusal } {
+priv fn allowed_back(by: Actor, lines: Vec<Back>, records: Vec<Returns>, skip_moved: bool) needs { Db } fails { Refusal } {
     if lines.any({ one => one.why == .Some(RELEASED) }) {
         fail Refusal.new(.Forbidden, "That came with a release of Scope, so it is not taken back.")
     }
@@ -289,7 +301,7 @@ priv fn allowed_back(by: Actor, lines: Vec<Back>, records: Vec<Returns>) needs {
     let open: Vec<u64> = []
     for one in lines {
         let (kind, record): (view Kind, Option<Id>) = (records[one.of].kind, .Some(uuid(records[one.of].row.uid)?))
-        if one.moved is .Some(name) {
+        if !skip_moved && one.moved is .Some(name) {
             // Whether something is in the trash is no field, so it has no words.
             if name == "trashed_at" { fail thrown_since(record) }
             fail Refusal {
