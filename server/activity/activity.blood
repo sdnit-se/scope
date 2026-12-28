@@ -222,6 +222,8 @@ priv fn ticked(tasks: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
     let now = scope.moment()
     let changes: Vec<scope.Change> = []
     for task in tasks {
+        // A merge brings the time of the original tick, even when that time is unknown.
+        if task.rule == .Some("merge") { continue }
         let done = task.value("state") == "done"
         if done != (task.before("state") == "done") { changes.push(scope.Change.to("task", task.record, [scope.to("finished_at", if done { now } else { "" })])) }
     }
@@ -279,5 +281,5 @@ priv fn recovered(ask: CheckNotes) -> scope.Nothing needs { scope.Records } fail
 
 /// Whoever writes only the text, such as an agent, replaces what the editor kept.
 priv fn written_as_text(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let _ = scope.Records.put([scope.Change.to(line.kind, line.record, [scope.to("blocks", "")]) for line in lines if !line.is_new() && !line.touched("blocks")])?
+    let _ = scope.Records.put([scope.Change.to(line.kind, line.record, [scope.to("blocks", "")]) for line in lines if !line.is_new() && line.rule != .Some("merge") && !line.touched("blocks")])?
 }

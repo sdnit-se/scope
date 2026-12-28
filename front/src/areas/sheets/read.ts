@@ -153,13 +153,15 @@ export const isCurrencies = (heading: string, cells: string[]) => {
 
 /**
  * Where each column goes by what its heading says, no two to the same place. What is only called an amount is that, and not its currency. A
- * column that says a currency and not of what goes with the amount, when there is one alone. The ids of another program are none here.
+ * column that says a currency and not of what goes with the amount, when there is one alone. The ids of another program are none here. A sheet
+ * may have its headings in Swedish though whoever brings it in reads English, so `also` says the same places in Swedish.
  */
 export const meantBy = (
   headings: string[],
   all: Place[],
   called: (place: Place) => string,
   rows: string[][] = [],
+  also: (place: Place) => string = called,
 ) => {
   const taken = new Set<string>();
   const goes = headings.map((heading, column) => {
@@ -171,8 +173,16 @@ export const meantBy = (
       const id = idOf(one);
       const names =
         part === 'currency' || by
-          ? [called(one), id]
-          : [called(one), id, field.name, field.words, called({ field })];
+          ? [called(one), also(one), id]
+          : [
+              called(one),
+              also(one),
+              id,
+              field.name,
+              field.words,
+              called({ field }),
+              also({ field }),
+            ];
 
       return (
         !taken.has(id) &&
@@ -208,11 +218,14 @@ export const choiceIn = (
   text: string,
   choices: Choice[],
   word: (english: string) => string,
+  also: (english: string) => string = word,
 ) =>
   choices.find(
     ({ is, words }) =>
       is === text ||
-      [is, words ?? is, word(words ?? is)].map(plain).includes(plain(text)),
+      [is, words ?? is, word(words ?? is), also(words ?? is)]
+        .map(plain)
+        .includes(plain(text)),
   )?.is;
 
 /** What a cell of several says: a list as a file from Scope has it, or parted by commas, semicolons or lines. */
@@ -256,6 +269,8 @@ const hostIn = (text: string): string | undefined => {
 
 export type Meant = {
   word: (english: string) => string;
+  /** The same in Swedish, which a sheet may be in whatever language is read here. */
+  also?: (english: string) => string;
   /** What somebody has said that the words in a column mean, by the words. `null` is nothing. */
   choices?: Record<string, string | null>;
 };
@@ -271,7 +286,7 @@ export type Read = {
 export const read = (
   cell: string,
   { field: to, part, by }: Place,
-  { word, choices }: Meant,
+  { word, also, choices }: Meant,
 ): Read => {
   // What a link is found by is written as the field that has it: a company by its web address, and a colleague by their e-mail.
   const field = by ?? to;
@@ -334,7 +349,7 @@ export const read = (
       const said = choices?.[text];
       if (said === null) return {};
 
-      return kept(said ?? choiceIn(text, there, word));
+      return kept(said ?? choiceIn(text, there, word, also));
     }
     case 'choices': {
       const all = severalIn(text);
@@ -343,7 +358,7 @@ export const read = (
       const found = all.map((one) =>
         choices?.[one] === null
           ? null
-          : (choices?.[one] ?? choiceIn(one, there, word)),
+          : (choices?.[one] ?? choiceIn(one, there, word, also)),
       );
       if (found.includes(undefined)) return { wrong: true };
       const values = [...new Set(found.filter((one) => one !== null))];

@@ -61,7 +61,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside } fails { sc
         open: .Inside
     )?
     b.writes(
-        "files.tidy", "Erases what somebody began to send more than a day ago and never finished, and old logos.", tidy,
+        "files.tidy", "Erases incomplete uploads after a day, files of an unsent reply or an unsaved note after 30 days, and old logos.", tidy,
         open: .Inside, every: "03:50"
     )?
     b.sends(
@@ -491,10 +491,15 @@ priv fn logo_fits(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.
 priv fn tidy(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("unfinished-file")?
     let (day, week) = (scope.moment_after(scope.moment(), "-1 day"), scope.moment_after(scope.moment(), "-7 days"))
+    let month = scope.moment_after(scope.moment(), "-30 days")
+    // Only a draft can finish a member's upload without putting it on a record.
+    // Send sets "on" in the same transaction that writes the reply.
     let left: Vec<Row> = scope.known(sql"""
         SELECT f.id FROM file_all f JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made
           LEFT JOIN act t ON t.id = f.trashed
-        WHERE f.type IS NULL AND m.at < $day OR m.why = 'logo' AND t.at < $week LIMIT 500
+        WHERE (f.type IS NULL AND m.at < $day) OR (m.why = 'logo' AND t.at < $week)
+           OR (f.type IS NOT NULL AND f."on" IS NULL AND f.trashed = 0 AND m.by IS NOT NULL AND m.at < $month)
+        LIMIT 500
         """)?
     scope.Records.erase_all([one.id for one in left])?
     scope.Nothing {}

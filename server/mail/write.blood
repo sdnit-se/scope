@@ -182,8 +182,8 @@ pub fn senders_in(gmail: scope.gmail.Gmail, account: str) -> Vec<Sender>
         let reply_to = scope.mail_address(one.reply_to) ?? ""
         out.push(Sender { address: one.address.lower(), name: one.name.trim().clone(), reply_to, usual: one.usual })
     }
-    if !out.any({ one => one.address == account }) { return [only(account)] }
-    if !out.any({ one => one.usual }) { for one in mut out { one.usual = one.address == account } }
+    if !out.any({ one => scope.same_mail(one.address, account) }) { return [only(account)] }
+    if !out.any({ one => one.usual }) { for one in mut out { one.usual = scope.same_mail(one.address, account) } }
     out
 }
 
@@ -299,7 +299,7 @@ priv fn made_ready(one: Plan) -> Ready needs { scope.Outside, scope.Vault } fail
             .Err(e) => if e.field == .Some("from") { fail e.clone() } else { signed.how = "unreadable" },
         }
     }
-    if draft.from is .Some(from) && from.trim().lower() != sender.address {
+    if draft.from is .Some(from) && !scope.same_mail(from, sender.address) {
         let instead = "Connect your Gmail for reading too, or send from ${one.send.account}."
         fail scope.Refusal.on("from", "Whether Gmail may send from $from cannot be seen right now. $instead")
     }
@@ -318,7 +318,7 @@ priv fn as_sender(way: scope.gmail.Way, account: str, draft: Draft) -> (Sender, 
 {
     let gmail = scope.gmail.opened(way)?
     let (all, chosen) = (senders_in(gmail, account)?, (draft.from ?? "").trim().lower())
-    let at = all.find_index { each => if draft.from.is_some() { each.address == chosen } else { each.usual } }
+    let at = all.find_index { each => if draft.from.is_some() { scope.same_mail(each.address, chosen) } else { each.usual } }
     let .Some(at) = at else {
         let why = "${draft.from ?? ""} is no address that your Gmail may send from. Choose another one."
         fail scope.Refusal.on("from", why)
@@ -657,7 +657,7 @@ priv fn look(one: Sought) -> Named needs { scope.Outside, scope.Vault } fails { 
     let same: Vec<str> = []
     for each in gmail.get<Listed>("messages?maxResults=10&q=$asked")?.messages {
         let heads = headed(gmail, each.id, "Message-ID Subject From")?.heads
-        let ours = people_in(head_in(heads, "from")).any { who => who.address == one.sender }
+        let ours = people_in(head_in(heads, "from")).any { who => scope.same_mail(who.address, one.sender) }
         if ours && one_line(readable(head_in(heads, "subject"))) == one.subject {
             same.push(bare_id(head_in(heads, "message-id")))
         }

@@ -12,9 +12,20 @@ pub struct Saved {
 struct Asks { @std.Json(omit_empty) kind: str = "", @std.Json(rename: "where", omit_empty) fits: Option<scope.Where> = .None, @std.Json(omit_empty) order: Option<Vec<str>> = .None }
 @derive(std.Json)
 struct OneColumn { field: str, @std.Json(omit_empty) width: Option<std.json.Value> = .None, @std.Json(omit_empty) total: Option<std.json.Value> = .None }
-/// By what it is grouped, and into how long stretches where that is a day.
+/// By what it is grouped, into how long stretches where that is a day, and which of the choices show, or nothing when all do.
 @derive(std.Json, Eq)
-struct By { by: str = "", @std.Json(omit_empty) per: str = "" }
+struct By { by: str = "", @std.Json(omit_empty) per: str = "", @std.Json(omit_empty) shown: Option<Vec<Option<str>>> = .None }
+/// As the address says it, but for the stretch.
+fn By.said(b: By) -> str {
+    let shown = std.text.join([if one is .Some(key) { key.clone() } else { "null" } for one in b.shown ?? []], ",")
+    if b.by.is_empty() || shown.is_empty() { b.by.clone() } else { "${b.by}:$shown" }
+}
+fn shown_in(by: str) -> Option<Vec<Option<str>>> {
+    let (rest, all): (str, Vec<Option<str>>) = (rest_of_by(by), [])
+    if rest.is_empty() { return .None }
+    for key in rest.split(",") { if key == "null" { all.push(.None) } else { all.push(.Some(key.clone())) } }
+    .Some(all)
+}
 fn kept_in<T: std.Json>(raw: Option<std.json.Value>) -> Option<T> { if raw is .Some(it) { (try std.json.decode<T>(std.json.encode(it))).ok() } else { .None } }
 
 @derive(std.Json)
@@ -45,7 +56,7 @@ fn List.saved_one(s: List, key: str) -> Option<view Saved> { s.views.at(key) }
 fn List.filled(s: List, tab: Tab) -> Tab {
     let .Some(one) = s.saved_one(tab.key) else { return tab.clone() }
     let (ask, columns, groups) = (kept_in<Asks>(one.ask) ?? Asks {}, kept_in<Vec<OneColumn>>(one.columns) ?? [], kept_in<By>(one.groups) ?? By {})
-    Tab { fits: ask.fits.clone(), order: if ask.order is .Some(all) && !all.is_empty() { all[0].clone() } else { "" }, columns: [c.field.clone() for c in columns], by: groups.by.clone(), per: groups.per.clone(), looks: web.or_empty(one.looks), ..tab.clone() }
+    Tab { fits: ask.fits.clone(), order: if ask.order is .Some(all) && !all.is_empty() { all[0].clone() } else { "" }, columns: [c.field.clone() for c in columns], by: groups.said(), per: groups.per.clone(), looks: web.or_empty(one.looks), ..tab.clone() }
 }
 /// What it is filtered by, one by one. Of a list that a page is made with that is what somebody has added to it, and of a saved one all of it, so that each can be changed where it stands.
 fn tests_in(at: ListAt, tab: Tab) -> Vec<scope.Where> { if tab.saved && at.only.is_empty() { if tab.fits is .Some(fits) { part.each_of([fits.clone()]) } else { [] } } else { tests_of(at) } }
@@ -133,16 +144,17 @@ fn List.its_columns(s: List, names: Vec<str>, tab: Tab, k: scope.Kind) -> Vec<On
 }
 /// Whether it is a table, a board or a calendar, and by what. How long a stretch is only counts where that is a day.
 fn its_shape(at: ListAt, tab: Tab, k: scope.Kind) -> (str, By) {
-    let (lanes, days, by) = (as_board(at, tab, .Some(k.clone())), as_calendar(at, tab, .Some(k.clone())), grouped_by(at, tab))
+    let (lanes, days, by, shown) = (as_board(at, tab, .Some(k.clone())), as_calendar(at, tab, .Some(k.clone())), grouped_by(at, tab), shown_in(whole_by(at, tab)))
     let per: str = if days.is_none() && !(named_in(k.fields, by) is .Some(f) && is_day(f)) { "" } else if at.per.is_empty() { tab.per.clone() } else { at.per.clone() }
-    if lanes is .Some(f) { ("board", By { by: f.name.clone() }) } else if days is .Some(f) { ("calendar", By { by: f.name.clone(), per }) } else { ("table", By { by, per }) }
+    if lanes is .Some(f) { ("board", By { by: f.name.clone(), shown: if f.name == by { shown } else { .None } }) } else if days is .Some(f) { ("calendar", By { by: f.name.clone(), per }) } else { ("table", By { by, per, shown }) }
 }
-/// A list keeps more of its groups than is seen here, such as which of them are hidden, and a mailing list that follows it goes by those. So all of that stays for as long as it is by the same.
+/// A list keeps more of its groups than is seen here, such as how wide a lane is. So all of that stays for as long as it is by the same.
 fn grouped_as(by: By, was: Option<std.json.Value> = .None) -> web.Put {
     if by.by.is_empty() { return web.put<Option<By>>("groups", .None) }
     if was is .Some(.Object { keys, values }) && (kept_in<By>(was) ?? By {}).by == by.by {
-        let all: Vec<str> = ["${std.json.encode(keys.get(i))}:${std.json.encode(values.get(i))}" for i in 0..keys.len() if keys.get(i) != "per"]
+        let all: Vec<str> = ["${std.json.encode(keys.get(i))}:${std.json.encode(values.get(i))}" for i in 0..keys.len() if !(keys.get(i) is "per" | "shown")]
         if !by.per.is_empty() { all.push("\"per\":${std.json.encode(by.per)}") }
+        if by.shown is .Some(shown) { all.push("\"shown\":${std.json.encode(shown)}") }
         if (try std.json.decode<std.json.Value>("{${std.text.join(all, ",")}}")).ok() is .Some(it) { return web.put("groups", it) }
     }
     web.put("groups", by)
