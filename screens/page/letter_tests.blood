@@ -704,3 +704,20 @@ test "a letter with nothing in it takes the language of the design that it is gi
         assert last_save(p).contains("\"lang\":\"en\"") != begun
     }
 }
+
+test "a design that says no language takes none from a letter in English that has nothing in it yet" {
+    let empty = "{\"subject\":\"Hi\",\"preheader\":\"\",\"sections\":[],\"lang\":\"en\"}"
+    let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
+    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]"), ("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, empty)), ("draft.save", "{\"revision\":7}")])
+    opens_design(mut p)
+    p.press("No design")
+    p.settles()
+    p.answers.insert("draft.open", opened_as(6, empty).replace("\"look\":{", "\"design\":\"$OTHER_DESIGN\",\"design_name\":\"Winter\",\"look\":{"))
+    p.press("Winter")
+    p.settles()
+    p.waits(500)
+    assert last_save(p).is_empty()
+    p.types("Subject", "Hello")
+    p.waits(500)
+    assert last_save(p).contains("\"lang\":\"en\"")
+}
