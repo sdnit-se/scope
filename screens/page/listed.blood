@@ -161,10 +161,12 @@ pub fn List.place_of(s: List, id: str) -> Option<u64> {
     for i in 0..s.order.len() { if s.rows.key(s.order[i]) == id { return .Some(i) } }
     .None
 }
+/// What a note is called whose title says nothing. Nothing where it has one, and for all other kinds.
+fn begun(r: web.Record) -> str { part.first_words(text_in(r, "begins")) }
 /// An application is called by who has applied.
 fn called(r: web.Record, kind: Option<view scope.Kind>) -> str {
     if kind is .Some(k) && k.name == "application" { return part.applicant_name(r) }
-    let begins = if kind is .Some(k) && k.name == "note" { part.first_words(text_in(r, "begins")) } else { "" }
+    let begins = begun(r)
     if !begins.is_empty() { return begins }
     (try std.json.decode<str>(r.field(if kind is .Some(k) { k.label.clone() } else { "name" }))).ok() ?? ""
 }
@@ -365,7 +367,8 @@ fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads
     // Whose it is says the face alone, and on a phone so does everybody of ours.
     if !leads { part.value(mut v, kind, f, r, place: .Cell, short: f.name == "owner" || v.narrow && f.links == .Some("member")); return }
     let name = if kind == "file" { file_called(v.tongue, text_in(r, "name"), text_in(r, "type"), text_in(r, "made_at")) } else { part.said(v.tongue, f, r.field(f.name)) }
-    if kind == "note" { let begins = part.first_words(text_in(r, "begins")); if !begins.is_empty() { name = begins } }
+    let begins = begun(r)
+    if !begins.is_empty() { name = begins }
     if kind == "file" { file_mark(mut v, r) }
     if (try scope.Id.parse(r.id)).ok() is .Some(id) && kind is "company" | "person" | "member" { part.face(mut v, kind, web.Link { id, name: .Some(name.clone()) }, (try std.json.decode<web.Link>(r.field(if kind == "company" { "logo" } else { "picture" }))).ok()) }
     // Who works at a customer is one of ours.
