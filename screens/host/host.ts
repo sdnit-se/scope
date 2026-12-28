@@ -144,7 +144,7 @@ const changes = (text: string) => {
   if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
   for (const one of then) errand(one)
   // Go must put the new page in history before it gets its name.
-  const title = root.firstElementChild?.getAttribute('data-title') ?? 'Scope'
+  const title = (mail ? '✉ ' : '') + (root.firstElementChild?.getAttribute('data-title') ?? 'Scope')
   if (document.title !== title) document.title = title
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // Follow a newly chosen row without taking focus from its reader or undoing a later scroll by hand.
@@ -206,6 +206,8 @@ const asks = (body: string, began = performance.now()) => fetch('/do', { method:
 /** What this page asks first, which goes while the program is still on its way. Which that is stands here since the program was built. */
 declare const FIRST: Record<string, string>
 const opening = FIRST[`/${location.pathname.slice(mount.length).split('/')[1]}`]
+let hidden = document.hidden
+let mail = false
 const call = opening && `{"id":"${crypto.randomUUID()}"${opening}`
 let answered = none
 let early = call && asks(call).then((reply) => { if (!program && reply.status === 200) answered = reply.body; return reply })
@@ -346,7 +348,12 @@ const errand = (one: Errand) => {
     // Startup already asks for the version. Ask again only when a lost line comes back.
     it.onopen = () => { tell({ what: 'up' }); if (disconnected) document.dispatchEvent(new Event('line')) }
     it.onclose = () => { disconnected = true; if (line === it) line = undefined; tell({ what: 'down' }) }
-    it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
+    it.onmessage = ({ data }) => {
+      // Some browsers miss the change when a link opens another tab.
+      if (document.hidden !== hidden) visibility()
+      if (hidden && String(data).split(' ').includes('message')) mail = true
+      tell({ what: 'said', text: String(data) })
+    }
   } else if (one.do === 'Ping') line?.send('ping')
   else if (one.do === 'Hang') line?.close()
   else if (one.do === 'Go') {
@@ -542,6 +549,31 @@ document.addEventListener('paste', (event) => {
   // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.
   if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain') && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
   const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
+const closeBox = (box: HTMLElement, key = '') => {
+  box.hidePopover()
+  // The next key may arrive before toggle. Close the picker in the page too.
+  if (box.isConnected && !box.matches(':popover-open')) tell({ what: 'shut', node: numbers.get(box)!, key })
+}
+// A form can already have an answer from an earlier step or from a paste.
+// Keep Tab in the form until Save, Cancel or Escape. A menu of choices
+// closes only after the browser has taken focus past its last item.
+const tabInPopup = (event: KeyboardEvent) => {
+  const box = [...root.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
+  if (!box) return
+  if (!box.querySelector(writable)) {
+    setTimeout(() => {
+      if (box.matches(':popover-open') && !box.contains(document.activeElement)) closeBox(box, 'Tab')
+    }, 0)
+    return
+  }
+  const stops = [...box.querySelectorAll<HTMLElement>(`${writable},button,a[href],[tabindex]`)].filter(el =>
+    el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') && el.getClientRects().length && getComputedStyle(el).visibility === 'visible')
+  const first = stops[0], last = stops.at(-1)
+  if (first && last && (!box.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last))) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+  }
+}
 /** G and then P is one key of two letters. The first of them is a letter that nothing hears and that stands in no word. */
 let first: { letter: string; at: number } | undefined, lastLetter = -Infinity, jumps: ReturnType<typeof setTimeout> | undefined
 document.addEventListener('keydown', (event) => {
@@ -573,9 +605,7 @@ document.addEventListener('keydown', (event) => {
   const top = key === 'Escape' && [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
   if (top) {
     event.preventDefault()
-    top.hidePopover()
-    // The next key may arrive before toggle. Close the picker in the page too.
-    if (top.isConnected && !top.matches(':popover-open')) tell({ what: 'shut', node: numbers.get(top)! })
+    closeBox(top)
     return
   }
   // Enter on a button in a row is the button's.
@@ -601,6 +631,7 @@ document.addEventListener('keydown', (event) => {
   if (!(letter && in_field(event)) && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
   // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
   if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
+  if (event.key === 'Tab' && !event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey) tabInPopup(event)
   if (plain && !in_field(event) && since > 300) first = { letter: event.key.toLowerCase(), at: performance.now() }
 })
 const waiting = new WeakSet<HTMLElement>()
@@ -634,12 +665,18 @@ addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' |
   if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
   else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 addEventListener('pagehide', () => tell({ what: 'gone' }))
+// Keep following the list in a visible window, even while somebody works beside it.
+const visibility = () => {
+  hidden = document.hidden
+  if (!hidden) mail = false
+  tell({ what: hidden ? 'hidden' : 'seen' })
+}
 // Somebody who signs in in a window beside this one comes back to it, and nothing has hidden it.
-addEventListener('focus', () => tell({ what: 'seen' }))
+addEventListener('focus', () => { if (!document.hidden) tell({ what: 'seen' }) })
 // A page that has slept, or that one goes back to, may have been told nothing of what was kept meanwhile.
 const wakes = () => { for (const key of Object.keys(localStorage)) if (key.startsWith(kept + 'text ')) differs(key.slice(kept.length)) }
 addEventListener('pageshow', (event) => { if (event.persisted) wakes() })
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakes(); tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }) })
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wakes(); visibility() })
 
 // ── Beginning, and beginning again with a new version ──
 
@@ -693,7 +730,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, mount, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language, hidden, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)

@@ -16,6 +16,8 @@ pub struct Known {
     /// What to ask next when the caller can put a partial answer together with this one.
     @std.Json(omit_empty) pub next: str = "",
     pub old: bool = true, pub flies: bool = false, pub used: u64 = 0,
+    /// A page of an export is asked for even when the tab is hidden and the list already has an answer.
+    download: bool = false,
     /// Until when it has asked ahead of its turn.
     pub paid: i64 = 0,
 }
@@ -182,11 +184,14 @@ pub struct Data {
     /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
     @std.Json(omit_empty) pub kinds: Vec<scope.Kind> = [],
     /// Whether they have come. There may be none for somebody who has no role yet.
+    pub first: scope.menu.First = scope.menu.First {},
     pub knows: bool = false,
     pub turn: u64 = 0, pub now: i64 = 0, pub ahead: i64 = 0, pub zone: str = "",
     /// When something was refused, so that what showed it goes back.
     pub refused: u64 = 0,
     pub hidden: bool = false,
+    /// Old rows can still be on screen when the tab comes back.
+    checking_changes: bool = false,
     pub dice: Dice = Dice {},
     pub versions: u64 = 0,
     @std.Json(omit_empty) pub files: Vec<Sending> = [],
@@ -298,7 +303,7 @@ pub fn Data.fresh_page(mut d: Data, ask: scope.Find, start: bool) -> Answer<Vec<
     let key = step("find", ask)
     uses(mut d.known, key, d.turn)
     if start {
-        let _ = d.known.modify(key, { mut k => { k.old = true; k.paid = 0; k.sorry = "" } })
+        let _ = d.known.modify(key, { mut k => { k.download = true; k.old = true; k.paid = 0; k.sorry = "" } })
         return .Waits
     }
     let .Some(k) = d.known.get_view(key) else { return .Waits }
@@ -876,7 +881,7 @@ fn Data.after_write(d: Data) -> i64 {
 
 fn Known.ask_at(k: Known, after: i64) -> i64 { std.num.max(k.paid - 3 * TURN, if k.version > 0 { after } else { 0 }) }
 
-/// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
+/// Sends what is wanted by now. A question that nobody has open is not asked again, and refreshing an answer can wait while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     out.append_move(std.mem.take(mut d.now_here.local_files))
     let stays = d.flights.any({ f => !f.here.is_empty() })
@@ -893,7 +898,8 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     let (turn, now, hidden, asks): (u64, i64, bool, Vec<str>) = (d.turn, d.now, d.hidden, [])
     d.known.for_each_mut({ ask, mut k =>
         for rest in k.rests { if rest == "clock" && now - k.came >= 60_000 || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms { k.old = true } }
-        if k.used == turn && k.old && !k.flies && !(hidden && k.version > 0) && k.ask_at(after) <= now {
+        if k.used == turn && k.old && !k.flies && (!hidden || k.version == 0 || k.download) && k.ask_at(after) <= now {
+            k.download = false
             k.flies = true
             k.old = false
             k.asked = turn
@@ -965,7 +971,7 @@ pub fn Data.due(d: Data) -> i64 {
     for n in d.notices { at = std.num.min(at, n.until) }
     if !d.line.begun && d.line.next > 0 { at = std.num.min(at, d.line.next) }
     d.known.for_each({ _ask, k =>
-        if k.used == turn && k.old && !k.flies && !d.hidden { at = std.num.min(at, k.ask_at(after)) }
+        if k.used == turn && k.old && !k.flies && (!d.hidden || k.version == 0 || k.download) { at = std.num.min(at, k.ask_at(after)) }
         if k.used == turn && !k.old && !k.flies { for rest in k.rests { if rest == "clock" { at = std.num.min(at, k.came + 60_000) } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now { at = std.num.min(at, m.ms) } } }
     })
     std.num.max(at, d.now + 1)
@@ -1277,10 +1283,19 @@ pub fn Data.line_said(mut d: Data, text: str) -> bool {
     false
 }
 
+/// Leave the warning up until every answer that still stands on this page is current.
+fn Data.caught_up(mut d: Data, drawn: u64) {
+    if !d.checking_changes { return }
+    let (turn, waiting) = (d.turn, false)
+    d.known.for_each({ _ask, k => if (k.used == turn || k.used == drawn) && k.version > 0 && (k.old || k.flies || !k.sorry.is_empty()) { waiting = true } })
+    d.checking_changes = waiting
+}
+
 /// Only one line, for as long as it is true. Its stable key keeps it quiet while the page changes underneath.
 pub fn Data.message(d: Data) -> Option<Words> {
     if d.signed_out { return .None }
     if d.away || d.flights.any({ f => f.asks.is_empty() && f.tries >= 2 }) { return .Some(t"Reconnecting to Scope. Keep this tab open.") }
+    if d.checking_changes { return .Some(t"This page may be out of date.") }
     if d.newer { return .Some(t"A new version is ready. Finish writing here, then reload.") }
     .None
 }

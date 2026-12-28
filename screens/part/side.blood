@@ -436,12 +436,19 @@ fn in_order_all(mut v: web.View, shown: Vec<(str, web.Words, Sign)>, all: Vec<(s
 fn arranged_lines(mut v: web.View, shown: Vec<(str, web.Words, Sign)>, all: Vec<(str, web.Words, Sign)>, own: Vec<str>) {
     // Where each place stands, those that are hidden with their `-`.
     let now: Vec<str> = [one.clone() for one in own if all.any({ it => it.0 == one || "-${it.0}" == one })]
-    for one in all { if !now.contains(one.0) && !now.contains("-${one.0}") { now.push(one.0.clone()) } }
-    v.el("div", SIDE_PAGES, [.Key("arrange pages"), .List("pages"), web.zone("pages", "all")]) { v => for key in now {
+    for one in shown { if !now.contains(one.0) { now.push(one.0.clone()) } }
+    // A place waiting for its first record can be shown, but has no saved position or minus sign yet.
+    let lines = now.clone()
+    for one in all { if !now.contains(one.0) && !now.contains("-${one.0}") { lines.push("-${one.0}") } }
+    v.el("div", SIDE_PAGES, [.Key("arrange pages"), .List("pages"), web.zone("pages", "all")]) { v => for key in lines {
         let (gone, name) = (key.starts_with("-"), if key.starts_with("-") { key[1..].clone() } else { key.clone() })
         for one in all { if one.0 == name {
-            let act = if gone { keeps(.Show { which: name.clone(), now: now.clone() }) } else { keeps(.Hide { which: name.clone(), now: now.clone() }) }
-            arranged_one(mut v, Arranged { list: "pages", key: key.clone(), name: v.tongue.says(one.1), sign: one.2, gone, drop: .Some(keeps(.Put { which: key.clone(), to: web.TYPED, now: now.clone() })), turns: .Some(act) })
+            let placed = now.contains(key)
+            let chosen = now.clone()
+            if !placed { chosen.push(key.clone()) }
+            let act = if gone { keeps(.Show { which: name.clone(), now: chosen }) } else { keeps(.Hide { which: name.clone(), now: chosen }) }
+            let drop: Option<web.Act> = if placed { .Some(keeps(.Put { which: key.clone(), to: web.TYPED, now: now.clone() })) } else { .None }
+            arranged_one(mut v, Arranged { list: "pages", key: key.clone(), name: v.tongue.says(one.1), sign: one.2, gone, rides: placed, drop, turns: .Some(act) })
         } }
     } }
     // A place that is hidden is a place all the same, and what is everybody's that leads to it is left out as in the menu itself.
