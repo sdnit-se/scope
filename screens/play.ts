@@ -1801,6 +1801,15 @@ const rooms = async () => {
       is('and says that it is on when it has closed', (await page.locator('header .finds').boundingBox())!.width < 40 && (await page.locator('header .finds[data-is~=alone][data-is~=on]').count()) === 1 && (await rows(page)).every((one) => /bygg/i.test(one!)))
     })
     await page.unrouteAll({ behavior: 'wait' })
+    if (sv) await tells(page, 'sorting beside a person', async () => {
+      await page.setViewportSize({ width: 1600, height: 900 }); await page.goto(at + '/people')
+      await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
+      const last = page.getByRole('columnheader').filter({ hasText: 'Senaste kontakt' })
+      for (const order of ['ascending', 'descending']) {
+        await last.getByRole('button').click()
+        is(`the whole heading stays in sight when sorted ${order}`, await last.getAttribute('aria-sort') === order && await last.locator('button span').evaluate(word => word.scrollWidth <= word.clientWidth + 1))
+      }
+    })
     await close(mine)
   }))
 }
