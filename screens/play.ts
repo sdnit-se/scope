@@ -1298,6 +1298,44 @@ const rooms = async () => {
   }))
 }
 
+const covered = async () => {
+  const page = await opens('/deal?view=all', { width: 390 })
+  const mark = crypto.randomUUID().slice(0, 8)
+  for (const count of [8, 200]) {
+    const name = `Phone ${mark} ${count}`
+    for (let start = 0; start < count; start += 100) {
+      const changes = Array.from({ length: Math.min(100, count - start) }, (_, i) => ({ kind: 'deal', id: crypto.randomUUID(), make: true, set: { name: `${name} ${start + i}` } }))
+      const reply = await page.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })
+      if (!reply.ok()) throw Error(`Making ${count} deals gave ${reply.status()}`)
+    }
+    await page.goto(`${at}/deal?view=all&only=${encodeURIComponent(JSON.stringify([{ field: 'name', has: name }]))}`)
+    const grid = page.locator(`main [role=grid][aria-rowcount="${count + 1}"]`)
+    await grid.waitFor()
+    if (count === 200) await grid.evaluate((el) => { el.scrollTop = Math.floor(el.scrollHeight / 2) })
+    const line = grid.locator(`[aria-rowindex="${count === 8 ? 4 : 105}"] a`).first()
+    await line.scrollIntoViewIfNeeded()
+    await painted(page)
+    const top = () => grid.evaluate((el) => el.scrollTop)
+    const before = await top(), y = (await line.boundingBox())!.y
+    await line.tap()
+    const panel = page.locator('.beside > aside')
+    await panel.getByRole('textbox', { name: 'Write a note' }).fill('Meet us at the side door')
+    // A keyboard takes part of the window and gives it back while the list is covered.
+    for (const height of [535, 844]) {
+      await page.setViewportSize({ width: 390, height })
+      await painted(page)
+      is(`the ${count} deals keep their place without taking focus`, !await grid.isVisible() && await grid.evaluate((el) => el.clientHeight > 0) && await top() === before)
+    }
+    await panel.getByRole('button', { name: 'Close', exact: true }).tap()
+    await panel.waitFor({ state: 'hidden' })
+    await painted(page)
+    is(`all ${count} deals are still there`, count === 8 ? await grid.locator('[role=row][tabindex]').count() === 8 : before > 0 && await grid.isVisible())
+    is(`the same deal of ${count} comes back under the finger`, await top() === before && Math.abs((await line.boundingBox())!.y - y) < 2)
+  }
+  await close(page.context())
+}
+
+
 const narrow = async () => {
   const page = await opens('/customers', { width: 390 })
   await tells(page, 'a phone', async () => {
@@ -1993,7 +2031,7 @@ const named = Object.entries({
   firsts,
   board,
   days,
-  narrow,
+  narrow, covered,
   rollout,
   roles,
   makes,
