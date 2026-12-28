@@ -35,7 +35,7 @@ first['/'] = first[home]!
 // Keep each drawing in one file. The frame and the first list need only a few of them.
 const signs = await Bun.file('part/signs.svg').text()
 for (const name of ['signs.svg', 'more.svg']) {
-  const part = signs.replace(/<symbol id="([^"]+)"[^>]*>[\s\S]*?<\/symbol>/g, (symbol, id) => firstSigns.has(id) === (name === 'signs.svg') ? symbol : '')
+  const part = signs.replace(/<symbol id="([^"]+)"[^>]*>[\s\S]*?<\/symbol>/g, (symbol: string, id: string) => firstSigns.has(id) === (name === 'signs.svg') ? symbol : '')
   await Bun.write(`dist/${name}`, part)
 }
 await Bun.$`bun build host/begin.ts --minify --target browser --define ${'FIRST_SIGNS=' + JSON.stringify([...firstSigns])} --define ${'FIRST=' + JSON.stringify(first)} --outfile dist/host.js`.quiet()
