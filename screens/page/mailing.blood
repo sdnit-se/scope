@@ -100,8 +100,8 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
             }
             // There is no room for all of it on a phone.
             let more = mail_more(v, if s.whole.now.is_some() { .Some(id) } else { .None }, read_in(r, "name"), "draft", r.id)
+            mail_tested(mut v, s)
             if v.narrow { let tests = mail_tests(look, id, address); for one in tests { more.push(one.clone()) } } else {
-                mail_tested(mut v, s)
                 mail_tests_it(mut v, look, id, address)
                 if may_write { part.button(mut v, t"Write", web.go(writes), kind: .Bare, sign: .Note, alone: true) }
             }
@@ -125,7 +125,11 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
                     v.el("h2", web.PLAIN, []) { v => v.say(t"Send to $gets [person|people]?") }
                     v.el("div", web.PLAIN, []) { v =>
                         for (sign, text) in [(part.Sign.List, web.name_of(list)), (part.Sign.Mail, address.clone())] { v.el("div", LACKS, [.Key(text.clone())]) { v => part.sign(mut v, sign); v.el("span", ONE_LINE, []) { v => v.text(text) } } }
-                        if s.tried.len() == 0 { v.el("div", LACKS, [.Is("soft")]) { v => part.sign(mut v, .Unseen); v.say(t"No test sent") } }
+                        match mail_test_went(s) {
+                            .None => v.el("div", LACKS, [.Is("soft")]) { v => part.sign(mut v, .Unseen); v.say(t"No test sent") },
+                            // One that went is no news. Any other is told in words, since no finger rests on a sign.
+                            .Some((sign, words)) => if sign != .Done { v.el("div", LACKS, []) { v => part.sign(mut v, sign); v.say(words) } },
+                        }
                     }
                     part.bar(mut v) { v =>
                         part.button(mut v, t"Cancel", web.shuts(), kind: .Bare)
@@ -214,16 +218,18 @@ fn mail_tests_it(mut v: web.View, look: Option<scope.mailings.Look>, draft: scop
     let all = mail_tests(look, draft, from)
     if all.len() == 1 { part.button(mut v, all[0].words, all[0].act, kind: .Bare, sign: .Mail, alone: true) } else if all.len() > 1 { part.menu(mut v, "tests", t"Send a test", all, .Mail) }
 }
-/// What became of the latest test, as a sign.
-fn mail_tested(mut v: web.View, s: Mailings) {
-    if s.tried.len() == 0 { return }
+/// What became of the latest test, or nothing where none was asked for.
+fn mail_test_went(s: Mailings) -> Option<(part.Sign, web.Words)> {
+    if s.tried.len() == 0 { return .None }
     let one = s.tried.row(0)
-    let .Some(when) = web.moment(read_in(one, "goes_at")) else { return }
+    let when = web.moment(read_in(one, "goes_at"))?
     // That one was asked for is not that it went.
-    let (sign, words): (part.Sign, web.Words) = match read_in(one, "state") {
+    .Some(match read_in(one, "state") {
         "scheduled" | "going" => (.Time, t"Test on its way"), "sent" if number_in(one, "gone") > 0 => (.Done, t"Test sent $when"), "unsure" => (.Warning, t"Test may not have been sent, $when"), _ => (.Warning, t"Test not sent, $when"),
-    }
-    v.el("span", web.PLAIN, [.Key("tested"), .Role("img"), .Label(words.clone()), .Attr("title", v.tongue.says(words))]) { v => part.sign(mut v, sign) }
+    })
+}
+fn mail_tested(mut v: web.View, s: Mailings) {
+    if mail_test_went(s) is .Some(it) { v.el("span", web.PLAIN, [.Key("tested"), .Role("img"), .Label(it.1.clone()), .Attr("title", v.tongue.says(it.1))]) { v => part.sign(mut v, it.0) } }
 }
 
 /// What somebody has seen, without when that was: the parts between the seconds and what signs them all, or the one part of a server from before them.

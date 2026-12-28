@@ -705,16 +705,19 @@ test "a press says itself until when it counts, by Scope's clock, however wrong 
 }
 
 test "the latest test is told as it is: on its way, gone, or not gone" {
-    for (state, gone, said) in [("scheduled", 0u64, "Test on its way"), ("going", 0, "Test on its way"), ("sent", 1, "Test sent"), ("sent", 0, "Test not sent"), ("stopped", 0, "Test not sent"), ("unsure", 0, "Test may not have been sent")] {
+    for (state, gone, said) in [("scheduled", 0u64, "Test on its way"), ("going", 0, "Test on its way"), ("sent", 1, "Test sent"), ("sent", 0, "Test not sent"), ("stopped", 0, "Test not sent"), ("unsure", 0, "Test may not have been sent")] { for wide in [390u64, 950] {
         let one = "[{\"id\":\"$C\",\"state\":\"$state\",\"gone\":$gone,\"goes_at\":\"2026-12-27T11:00:00Z\",\"test\":true}]"
-        let p = web.trial(mailing_site(), "/mailings/$A", mailing_has("[${a_draft()}]", "[]"), kinds: mailing_kinds(), says: mailing_says(a_look()), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm" }, waits: true)
+        let p = web.trial(mailing_site(), "/mailings/$A", mailing_has("[${a_draft()}]", "[]"), kinds: mailing_kinds(), says: mailing_says(a_look()), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm", wide }, waits: true)
         // Two things are asked of the mailings: the one that the mail became, which is none, and the latest test.
         while !p.fetches.is_empty() {
             if p.fetches.any({ it => it.1.contains("[\"goes_at\",\"state\",\"gone\"]") }) { p.has_now("mailing", one) } else { p.has_now("mailing", "[]") }
             p.settles_once()
         }
         assert [i for i in 0..p.app.drawn.nodes.len() if (p.app.drawn.attr(i.to_u32(), "aria-label") ?? "").starts_with(said)].len() == 1
-    }
+        // On a phone no finger rests on a sign, so one that did not go is told in words before anything is sent.
+        p.press("Send to 2")
+        assert p.shows("Send to 2 people?") && p.shows(said) == (gone == 0) && !p.shows("No test sent")
+    } }
 }
 
 test "a list with a long name is cut where there is no room, and says its whole name to whoever rests on it" {

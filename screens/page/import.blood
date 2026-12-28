@@ -286,7 +286,8 @@ const SHEET_TOP: web.Look = web.look("sheet-top", [.Back(.Sheet), .Weight(.Firm)
 const SHEET_VALUE: web.Look = web.look("sheet-value", [.Row(.S3), .Wide(.Whole), .AtLeast(.Column), .High(.Field), .Round(.Small), .Pad(.None, .S4), .AtStart, .OnOneLine, .Is("amount", [.AtEnd, .Along(.End)]), .Hand, .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)]), .Is("bad", [.Ink(.Late), .Edge(.All, .Late)])])
 const SHEET_ROW: web.Look = web.look("sheet-row", [.Row(.S2), .High(.Field), .Keep, .OneLine])
 const SHEET_GROUP: web.Look = web.look("sheet-group", [.Back(.Well), .Weight(.Strong), .AtStart, .Pad(.S3, .S4), .Type(.Small)])
-const SHEET_WRONG: web.Look = web.look("sheet-wrong", [.Ink(.Late), .Type(.Small), .OneLine, .Pad(.S2, .S3), .AtMost(.Menu)])
+/// Why a row is not saved is read, and may say what somebody has to do first, so it is never cut.
+const SHEET_WRONG: web.Look = web.look("sheet-wrong", [.Ink(.Late), .Type(.Small), .Lines, .Pad(.S2, .S3), .AtMost(.Menu)])
 const SHEET_END: web.Look = web.look("sheet-end", [.Row(.S4), .Wrap, .Keep, .Edge(.Top, .Line), .PadSide(.Top, .S4)])
 fn sheet_drop() -> web.Set { .Files(importing(.File { picked: web.TYPED })) }
 fn sheet_pick(what: ImportSaid) -> web.Act { web.shuts().and(importing(what)) }
@@ -521,7 +522,9 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
             if ready {
                 let known = s.plan.fold(0u64, { total, line => total + if line.change.is_some() && !line.existing.is_empty() { 1 } else { 0 } })
                 let add = count - known
-                import_bar(mut v, [("act", t"New", add), ("soft", t"Updated", known), ("late", t"To fix", bad)])
+                // What somebody leaves out is as they want it.
+                let out = s.plan.fold(0u64, { total, line => total + if line.why == "Left out" { 1 } else { 0 } })
+                import_bar(mut v, [("act", t"New", add), ("soft", t"Updated", known), ("late", t"To fix", bad - out)])
                 let what = if count == 1 { v.tongue.word(part.one_called(k)).lower() } else { title.lower() }
                 part.button(mut v, t"Import $count $what", importing(.Save), kind: .Main, off: count == 0 || s.dirty)
             } else {
