@@ -564,3 +564,75 @@ test "a record by itself has its parts at the side only where both have room, an
     p.press("People 1")
     assert p.shows("Network manager")
 }
+
+test "what is typed where a day is asked goes along, whichever way the day is taken" {
+    // A press on a day, the two near ones, and a look at another month or the arrows before it: with a day in the words, and with none.
+    for (typed, words) in [("call Adam on Tuesday", "call Adam"), ("call Adam", "call Adam")] {
+        for (ways, day) in [("Tomorrow", "2026-12-28"), ("Next Monday", "2026-12-28"), ("Thu 31 Dec", "2026-12-31"), ("Month after, Tomorrow", "2026-12-28"), ("Month after, Month before, Thu 31 Dec", "2026-12-31")] {
+            let p = much("?full=yes&view=all")
+            p.becomes("task", "[]")
+            p.press("Set a date")
+            p.types("A day, such as fri 8 or +2w", typed)
+            for way in ways.split(", ") { p.press(way) }
+            assert p.holds("What is to be done") == words
+            p.press("Save")
+            assert p.sent.any({ one => one.contains("\"title\":\"$words\"") && one.contains("\"due\":\"${day}T09:00\"") })
+        }
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", typed)
+        p.hits_in("Days", "ArrowRight")
+        assert p.holds("A day, such as fri 8 or +2w") == typed
+        p.press("Tomorrow")
+        assert p.holds("What is to be done") == words
+    }
+    // Words without a day have an Enter too, and then the day is asked for, with the words in sight.
+    let p = much("?full=yes&view=all")
+    p.becomes("task", "[]")
+    p.press("Set a date")
+    p.types("A day, such as fri 8 or +2w", "call Adam")
+    p.keys("A day, such as fri 8 or +2w", "Enter")
+    assert p.shows("call Adam: on which day?") && p.holds("A day, such as fri 8 or +2w") == ""
+    p.types("A day, such as fri 8 or +2w", "fri 8")
+    p.keys("A day, such as fri 8 or +2w", "Enter")
+    assert p.holds("What is to be done") == "call Adam" && p.shows("Fri 8 Jan")
+}
+
+test "what somebody has said is to be done stays while the day is asked for, and half a day is nothing to do" {
+    for (answer, day) in [("on Tuesday", "Tue 29 Dec"), ("på tisdag", "Tue 29 Dec"), ("den 8", "Fri 8 Jan"), ("next Tuesday", "")] {
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", "call Adam")
+        p.keys("A day, such as fri 8 or +2w", "Enter")
+        p.types("A day, such as fri 8 or +2w", answer)
+        // One that is not understood is no day, and never what is to be done.
+        if day.is_empty() { p.press("Tomorrow") } else { p.keys("A day, such as fri 8 or +2w", "Enter"); assert p.shows(day) }
+        assert p.holds("What is to be done") == "call Adam"
+    }
+    // Before a day that was found nearly anything is a thing to do.
+    for (typed, words) in [("1:1 on Tuesday", "1:1"), ("Jan på tisdag", "Jan"), ("April on Friday", "April"), ("next Tuesday", "Follow up")] {
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", typed)
+        p.keys("A day, such as fri 8 or +2w", "Enter")
+        assert p.holds("What is to be done") == words
+    }
+    for half in ["next week", "30 feb", "8 j", "nästa vecka"] {
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", half)
+        p.press("Tomorrow")
+        assert p.holds("What is to be done") == "Follow up"
+        // Whoever goes back for another day keeps what they have written since.
+        p.types("What is to be done", "Send the price")
+        p.press("Mon 28 Dec")
+        assert p.shows("Send the price: on which day?")
+        p.types("A day, such as fri 8 or +2w", "call Eve")
+        p.press("Next Monday")
+        assert p.holds("What is to be done") == "Send the price"
+    }
+}
