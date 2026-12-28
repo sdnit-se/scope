@@ -9,7 +9,7 @@ priv const FIRST: [str; 40] = [
     "Ida", "Ingrid", "Ivar", "Jonna", "Karin", "Kim", "Lars", "Lea", "Love", "Majken", "Mats", "Nils", "Oskar", "Petra", "Ragna", "Sixten", "Stina", "Sven", "Tove", "Ylva",
 ]
 priv const LAST: [str; 20] = ["Ahlgren", "Alm", "Asp", "Backlund", "Berg", "Björk", "Blom", "Boström", "Dahl", "Ek", "Falk", "Fors", "Gran", "Hed", "Holm", "Kvist", "Lind", "Nord", "Sjö", "Ström"]
-priv const TITLES: [str; 8] = ["IT-chef", "Inköpare", "VD", "Driftansvarig", "Nätverkstekniker", "Ekonomichef", "Projektledare", "Systemutvecklare"]
+priv const TITLES: [str; 8] = ["IT-chef", "Inköpare", "VD", "Driftansvarig för nätverk och telefoni", "Nätverkstekniker", "Ekonomichef", "Projektledare", "Systemutvecklare / Projektledare Infrastruktur"]
 priv const CITIES: [str; 6] = ["Umeå", "Växjö", "Falun", "Visby", "Kalmar", "Luleå"]
 
 priv const COMPANIES: u64 = 140
@@ -80,9 +80,11 @@ pub fn company(now: i64) -> Vec<str> {
     }
     for n in 0..PEOPLE {
         let (first, last) = (FIRST[n % 40], LAST[n / 40 % 20])
-        let set: Vec<(str, std.json.Value)> = [("given", text(first)), ("family", text(last)), ("phone", text("+4670174${1000 + n}")), ("title", one_of(TITLES, n))]
         let place = if n < at_work(0) { "example.test" } else { "${plain(company_name(n % COMPANIES))}.example.test" }
-        set.push(("email", text("${plain(first)}.${plain(last)}@$place")))
+        let address = "${plain(first)}.${plain(last)}@$place"
+        let set: Vec<(str, std.json.Value)> = [("phone", text("+4670174${1000 + n}")), ("title", one_of(TITLES, n + n / 40)), ("email", text(address))]
+        // Of some it is only known where they get their mail.
+        if n > at_work(0) && n % 200 == 80 { set.push(("given", text(address))) } else { set.append_move([("given", text(first)), ("family", text(last))]) }
         if n < CONSULTANTS { set.append_move([("subcontractor", .Bool(true)), ("known_as", texts(["broker"]))]) }
         else if n < at_work(0) { set.append_move([("known_as", texts(["recruitment"])), ("candidate", one_of(["warm_up", "hot_lead", "not_ready"], n))]) }
         else { set.append_move([("known_as", texts(["customer"])), ("company", led(COMPANY, n % COMPANIES))]) }

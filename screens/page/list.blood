@@ -117,7 +117,7 @@ pub struct List {
     /// The list in which nothing stands in what it goes by, and the rows of which that was found out. As soon as something stands there it goes by that again.
     pub unordered: str = "", pub ordered: str = "",
     /// How wide the widest is that stands in a column, and of which list and rows that was found out.
-    pub needs: Map<str, u64> = Map.new(), pub measured: str = "",
+    pub needs: Map<str, Needs> = Map.new(), pub measured: str = "",
 }
 @derive(std.Json)
 pub struct Grouped { pub key: str, pub at: u64, pub count: u64, pub late: u64 = 0, pub totals: Vec<GroupSum> = [] }
@@ -315,7 +315,7 @@ fn List.finds_order(mut s: List, at: ListAt, tab: Tab, lay: Lay, is_large: bool)
     let nothing = !is_large && s.rows.len() < MOST && s.rows.len() >= ENOUGH && (for i in 0..s.rows.len() { if !(s.rows.row(i).field(by) is "null" | "\"\"") { break false } } else { true })
     s.unordered = if nothing { list } else { "" }
 }
-/// How much room the columns need, once the rows are there. One mad name does not take it all. While somebody stays in a list a column only becomes wider, for what is written in it meanwhile.
+/// How much room the columns need, once the rows are there. A few long names do not take it from all others. While somebody stays in a list a column only becomes wider, for what is written in it meanwhile.
 fn List.measures(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, by: web.Tongue) {
     let list = "${which_list(at, tab, lay)} ${at.columns} "
     let now = "$list${s.rows.stamp()}"
@@ -327,17 +327,27 @@ fn List.measures(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, by:
         if !shown.contains(f.name) { continue }
         let may = match f.holds { .Time | .Link | .Any => true, .Text | .Email | .Web | .Phone | .Money | .Date => !lay.extra.any({ x => x.key == f.name }), _ => false }
         if !may || f.name == "owner" { continue }
-        let widest: i64 = 0
+        // Who wrote a note is a face, and its heading is wider than that.
+        if k.name == "note" && f.name == "made_by" { s.needs.insert(f.name.clone(), Needs { most: 30, widest: 30 }); continue }
+        // With a face before it, and as much behind it as what one points at has around it.
+        let around: i64 = if f.holds is .Link | .Any || f.name == k.label && k.name is "company" | "person" | "member" | "assignment" | "application" | "file" { 34 } else { 6 }
+        let all: Vec<i64> = []
         for i in 0..s.rows.len() {
             let said = part.said(by, f, s.rows.row(i).field(f.name))
+            if said.is_empty() { continue }
             // A task has its company after its name, on the same line.
             if k.name == "task" && f.name == k.label { let company = task_subject(s.rows.row(i)); if !part.task_mentions(said, company) { said.push("  $company") } }
-            widest = std.num.max(widest, part.letters_wide(said))
+            all.push(std.num.min(part.letters_wide(said) + around, 300))
         }
-        // With a face before it, and as much behind it as what one points at has around it.
-        if widest > 1 { s.needs.insert(f.name.clone(), std.num.max(s.needs.lookup(f.name) ?? 0, std.num.min(widest + (if f.holds is .Link | .Any || f.name == k.label && k.name is "company" | "person" | "member" | "assignment" | "application" | "file" { 34 } else { 6 }), 300).to_u64())) }
+        if all.is_empty() { continue }
+        all.sort_by { a, b => a.cmp(b) }
+        let was = s.needs.lookup(f.name) ?? Needs {}
+        s.needs.insert(f.name.clone(), Needs { most: std.num.max(was.most, all[all.len() * (if f.name == k.label { 98 } else { 90 }) / 100].to_u64()), widest: std.num.max(was.widest, all[all.len() - 1].to_u64()) })
     }
 }
+/// How wide what stands in a column is in nine rows of ten, or nearly all where it is what a row is called, and the widest.
+@derive(std.Json, Copy)
+pub struct Needs { pub most: u64 = 0, pub widest: u64 = 0 }
 /// The columns as they show: without those that nothing stands in, but for what the list goes by, unless somebody has said themselves which there are.
 fn List.columns_shown(s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<str> {
     let names = columns_of(at, tab, lay, .Some(k.clone()))

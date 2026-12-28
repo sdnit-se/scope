@@ -6,6 +6,8 @@ namespace page
 pub struct Side {
     /// When a third record joins the two, the field of that which leads to the other one.
     pub other: str = "",
+    /// What it belongs to lies in the trash, where nothing is put on it or taken off.
+    pub stays: bool = false,
     pub name: str, pub words: str, pub kind: str, pub field: str, pub fields: Vec<str>, pub order: str, pub rows: web.Asked<web.Record> = web.Asked.none() }
 
 /// All that leads to a kind by a field of its own, as the server says it.
@@ -100,7 +102,7 @@ fn first_here(v: web.View, s: Open, k: scope.Kind) -> Vec<Side> {
 /// What puts one more there: one that is there already, or a new one that is called what is typed.
 fn joins_here(v: web.View, side: Side) -> Vec<part.Item> {
     let .Some(there) = v.kind(side.kind) else { return [] }
-    if !there.may.contains("change") || !there.fields.any({ f => f.name == side.field && f.sets }) { return [] }
+    if side.stays || !there.may.contains("change") || !there.fields.any({ f => f.name == side.field && f.sets }) { return [] }
     let makes: Option<web.Act> = if part.by_name_alone(there, [side.field.clone()]) { .Some(one(.Make { kind: side.kind.clone(), field: side.field.clone(), name: web.TYPED })) } else { .None }
     if !side.other.is_empty() {
         if !there.may.contains("make") { return [] }
@@ -117,13 +119,16 @@ const AT_FIRST: u64 = 5
 fn listed(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, side: Side) {
     v.el("section", SECTION, [.Key("side ${side.name}"), .Label(side_words(k, side))]) { v =>
         let (open, n) = (v.own("all", false), side.rows.len())
-        v.el("div", SECTION_TOP, []) { v =>
+        // Its tab says what it is and how many.
+        let by_tab = w.side == side.name && !has_two(v, w)
+        if !by_tab { v.el("div", SECTION_TOP, []) { v =>
             v.says("h2", web.PLAIN, side_words(k, side))
             v.says("span", part.FAINT, t"$n")
             v.leaf("span", part.GAP, [])
             part.actions(mut v, "add ${side.name}", joins_here(v, side), true)
-        }
+        } }
         v.el("div", LINES_OF, [.Key("lines")]) { v => for i in 0..(if open.now || w.side == side.name { n } else { std.num.min(n, AT_FIRST) }) { belonging(mut v, w, side, side.rows.row(i), r.text(k.label)) } }
+        if by_tab { part.actions(mut v, "add ${side.name}", joins_here(v, side)) }
         if n > AT_FIRST && w.side != side.name { let more = n - AT_FIRST; part.unfold(mut v, t"$more more", t"Less", open) }
     }
 }
@@ -179,7 +184,7 @@ fn reaches(mut v: web.View, w: Way, side: Side, r: web.Record, name: str) {
 }
 /// What stands behind its dots, or nothing where one could only open it. Who has come to the wrong place is taken off again. What only the program fills is not.
 fn behind_it(v: web.View, side: Side, k: scope.Kind, r: web.Record) -> Vec<part.Item> {
-    if !k.may.contains("change") { return [] }
+    if side.stays || !k.may.contains("change") { return [] }
     let to = part.address_of(side.kind, r.id)
     let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(to), sign: .Beside }]
     if k.name == "application" && part.can_one("stage", k, part.On { r: r.clone(), opens: to.clone() }) is .Some(change) { items.push(change) }
@@ -198,7 +203,7 @@ fn joined(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
             if kind is "person" | "company" | "member" { part.face(mut v, kind, to) }
             v.el("span", NAME_OF, []) { v => if name.is_empty() { v.say(t"Without a name") } else { v.text(name) } }
         }
-        if k.may.contains("trash") && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.button(mut v, t"Remove $name from here", one(.Unlink { kind: side.kind.clone(), id }), kind: .Bare, sign: .Close, alone: true) }
+        if !side.stays && k.may.contains("trash") && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.button(mut v, t"Remove $name from here", one(.Unlink { kind: side.kind.clone(), id }), kind: .Bare, sign: .Close, alone: true) }
     }
 }
 const NAME_OF: web.Look = web.look("name-of", [.Weight(.Firm), .OneLine, .Shrink, .AtMost(.Whole)])
@@ -276,7 +281,7 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         let usual = usual_fields(k)
         if k.name == "company" && !v.first.groups() { usual.retain({ name => name != "customer" }) }
         let groups = sheet.groups(usual, s.lists(k))
-        let above = [name.clone() for name in under_name(k) if k.name != "company" && part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
+        let above = [name.clone() for name in under_name(k) if !(k.name == "company" || k.name == "task" && k.may.contains("change")) && part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
         // Nor what has a place of its own on the record: the same value twice would open and shut at once.
         if k.name == "application" { if r.field("person") == "null" { above.push("person") }; if r.field("keeping") == "\"check\"" { above.push("closed_on") } }
         if k.name == "form" { above.append_cloned(ANSWER_FIELDS) }
@@ -291,6 +296,15 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
             let told = [name.clone() for name in ["person", "opening", "review", "why_not"] if if name == "why_not" { r.field("stage") != "\"lost\"" } else { name == "review" || r.field(name) != "null" }]
             first.retain({ name => !told.contains(name) })
             for g in mut groups { g.fields.retain({ name => !told.contains(name) }) }
+        }
+        // A task has a line of its own for whoever may change it, with its day, or that it is done. With one column that stands behind another tab.
+        if k.name == "task" && has_two(v, w) && k.may.contains("change") && s.whole.at(w.id).is_some() { above.push(if r.field("state") == "\"done\"" { "state" } else { "due" }) }
+        // What the head leads to is said there. Who wants another one there finds it with all other fields, but where a company has arranged them itself they stand as it wants.
+        let there: Vec<str> = []
+        if groups.len() == 1 && groups[0].key.is_empty() {
+            there = [name.clone() for name in under_name(k) if k.name != "company" && part.field_of(v, k.name, name) is .Some(f) && leads_on(f) && r.field(name) != "null" && v.why(r.id, name).is_none()]
+            first.retain({ name => !there.contains(name) })
+            groups[0].fields = [name.clone() for name in groups[0].fields if !there.contains(name)]
         }
         let fields = [f.clone() for f in tellable(k) if !above.contains(f.name) && !(k.name == "person" && f.name is "blocked_at" | "blocked_why" && part.has_consents(v))]
         said_once(v, r, first, mut fields)
@@ -311,7 +325,7 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         let writes = if k.may.contains("change") && part.may(v, "note make") { w.writes.replace(web.encoded(web.TYPED), "call") } else { "" }
         for g in groups {
             let shown: Vec<str> = []
-            for name in g.fields { for f in fields { if f.name != name || !f.sets && !filled.contains(name) { continue }; if all.now || were.is_empty() || were.contains(name) { shown.push(name.clone()) } else { hidden += 1 } } }
+            for name in g.fields { for f in fields { if f.name != name || !f.sets && !filled.contains(name) { continue }; if all.now || were.is_empty() && there.is_empty() || were.contains(name) { shown.push(name.clone()) } else { hidden += 1 } } }
             if shown.is_empty() { continue }
             if !g.title.trim().is_empty() { v.el("h3", GROUP_HEAD, [.Key("group ${g.key}")]) { v => v.text(v.tongue.word(g.title)) } }
             for name in shown { detail(mut v, k, name, r, writes, interests) }

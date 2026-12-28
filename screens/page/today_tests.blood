@@ -49,6 +49,14 @@ test "from a task to the website answer and back, without closing either first" 
     provide { std.sys.Host } { p.with_server()? }
 }
 
+test "on a phone the list has a search of its own beside the search of all Scope" {
+    let p = today_trial([waiting("task", A, "Call"), waiting("task", B, "Write")])
+    p.wide(390)
+    assert p.node_called("button", "Search") != 0
+    p.types("Search the list", "wri")
+    assert p.shows("Write") && !p.shows("Call")
+}
+
 test "set aside and dismissed items are separate and only the facts I saw are dismissed" {
     let p = today_trial([waiting("task", A, "Call"), waiting("task", B, "Write", ",\"until\":\"2027-01-01T10:00:00Z\""), waiting("task", C, "Ask").replace("\"dismissed\":false", "\"dismissed\":true")])
     assert !p.shows("Write") && !p.shows("Ask")
@@ -366,4 +374,16 @@ test "on a deal the company link heads its own history" {
     p.wide(390)
     assert in_order(p, ["New office", "Oak AB", "History"]) && !p.shows("Ida")
     assert p.has_attr("href", part.address_of("company", B))
+}
+
+test "a reply to my report has a row and stays until I acknowledge it" {
+    let report = waiting("wrong", A, "The list is empty", ",\"text\":\"A phone can open the list again.\",\"at\":\"2026-12-22T09:00:00Z\"").replace("Ida", "")
+    let p = today_trial([report])
+    assert p.shows("Mended") && p.shows("The list is empty") && p.shows("22 Dec") && !p.shows("A phone can open the list again.")
+    p.press("Mended, The list is empty")
+    p.settles()
+    assert p.shows("The list is empty") && p.shows("A phone can open the list again.")
+    assert !p.sent.any({ q => q.contains("inbox.mark") })
+    p.press("Got it")
+    assert p.sent.any({ a => a.contains("inbox.mark") && a.contains("wrong:$A") && a.contains("\"read\":true") })
 }
