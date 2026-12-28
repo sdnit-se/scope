@@ -189,11 +189,14 @@ pub struct View {
     pub open: str = "", pub open_text: str = "",
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
     pub offline: bool = false,
+    pub first: scope.menu.First = scope.menu.First {},
     pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub making: Making = Making {}, pub files: Vec<Sending> = [], pub pending: Vec<Pending> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
     pub character_keys: bool = true,
     /// See `Data.may_send`.
     pub mail_open: bool = false,
+    /// The rows of a sheet are being sent by this tab.
+    pub imports: bool = false,
     pub letters: Vec<str> = [],
     /// See `Data.named`.
     pub named: Vec<str> = [],
@@ -253,6 +256,59 @@ pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = if v.narrow { 6
 pub fn View.waits(v: View) -> bool { v.me.member.is_some() && v.me.roles.all({ one => one == "newcomer" }) }
 pub fn View.has(v: View, program: str) -> bool { v.programs.contains(program) }
 pub fn View.may_send(v: View) -> bool { v.mail_open }
+/// What becomes of something that this browser keeps when whoever is here signs out.
+pub enum Keeping {
+    /// Somebody has written it, and it is not sent. It goes with them, and that is said before.
+    Draft,
+    /// It belongs to a draft, such as the day of a note, and is nothing without it. It goes with them too.
+    Along,
+    /// How things look to one of them, or what they have seen. It stays.
+    Look,
+    /// The same for whoever sits here. It stays.
+    Everybodys,
+}
+/// All that is kept, by how its name begins. The longest that fits is meant. A test in which a page keeps something else falls, whether it does so by a slot or by `d.keep`.
+pub const KEPT: [(str, Keeping); 42] = [
+    ("note", .Draft), ("reply", .Draft), ("mail", .Draft), ("mailing", .Draft), ("arrange", .Draft), ("other mail", .Draft), ("text", .Draft), ("brand", .Draft), ("letter", .Draft), ("letters left", .Draft), ("visitor", .Draft), ("sender", .Draft), ("wrong", .Draft), ("invites", .Draft),
+    ("new kind", .Draft), ("new field", .Draft), ("new label", .Draft), ("choices", .Draft), ("dashboard", .Draft), ("chart", .Draft), ("block", .Draft),
+    ("day", .Along), ("how", .Along), ("invites role", .Along), ("new kind one", .Along), ("new label says", .Along), ("before chart", .Along), ("queued mail", .Along), ("source", .Along), ("type", .Along),
+    ("places", .Look), ("opens", .Look), ("folder", .Look), ("pause", .Look), ("import", .Look), ("character keys", .Look),
+    ("look", .Everybodys), ("lately", .Everybodys), ("folded", .Everybodys), ("columns", .Everybodys), ("drafts claimed", .Everybodys), ("language", .Everybodys),
+]
+pub fn keeping(name: str) -> Option<Keeping> {
+    if name.ends_with(".columns") { return .Some(.Everybodys) }
+    let (bare, found, longest): (str, Option<Keeping>, u64) = (if name.starts_with(UNSAVED) { name[UNSAVED.len()..].clone() } else { name.clone() }, .None, 0)
+    for one in KEPT { if (bare == one.0 || bare.starts_with("${one.0} ")) && one.0.len() > longest { found = .Some(one.1); longest = one.0.len() } }
+    found
+}
+/// Whether whoever is here has begun something in this browser that is not sent, or a sheet is on its way. What others have begun here is theirs, and stays when this one goes.
+pub fn View.has_begun(v: View) -> bool {
+    let .Some(me) = v.me.member else { return false }
+    let found = v.imports
+    v.slots.for_each({ _id, s => if s.kept.ends_with(" $me") && keeping(s.kept) is .Some(.Draft) && !says_nothing((try std.json.decode<std.json.Value>(s.all())).ok() ?? .Null) { found = true } })
+    found
+}
+/// The names of what goes with them: all of their own but how things look. What no page knows any more goes too.
+pub fn View.goes_with(v: View, me: str) -> Vec<str> {
+    let out: Vec<str> = []
+    v.slots.for_each({ _id, s => if s.kept.ends_with(" $me") && !(keeping(s.kept) is .Some(.Look | .Everybodys)) { out.push(s.kept.clone()) } })
+    out
+}
+/// A form where nothing is filled in is no draft, whatever fields it has. Whom a letter goes to is filled in for them for as long as it `follows` the page, so that alone is none either. Whoever has
+/// changed that by hand, or added somebody who gets a copy, has begun.
+fn says_nothing(it: std.json.Value) -> bool {
+    if it.get_view("text").is_some() {
+        if it.get_view("follows") is .Some(.Bool { value }) && !value && it.get_view("to") is .Some(.Str { .. }) { return false }
+        for name in ["text", "subject", "files", "picked", "copies", "answers"] { if it.get_view(name) is .Some(one) && !says_nothing(one) { return false } }
+        return true
+    }
+    match it {
+        .Str { value } => value.trim().is_empty(),
+        .List { items } | .Object { values: items, .. } => { for i in 0..items.len() { if !says_nothing(items.get(i)) { return false } }; true },
+        .Bool { value } => !value,
+        _ => true,
+    }
+}
 pub fn View.kind(v: View, name: str) -> Option<view scope.Kind> { kind_of(v.kinds, name) }
 /// See `Data.bars`.
 pub fn View.bars(v: View, kind: str) -> bool { !kind.is_empty() && v.knows && v.kind(kind).is_none() }
@@ -634,9 +690,10 @@ pub fn View.own<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
 /// A draft belongs to whoever wrote it, across all of their tabs. Until
 /// Scope says who is here, no private slot can be read or written.
 priv fn View.storage(v: View, name: str) -> str {
-    // Appearance and column widths belong to the browser. Recent records
-    // have had their own member key since before drafts did.
-    if name == "look" || name == "folded" || name.ends_with(".columns") || name == "lately" || name.starts_with("lately ") { return name.clone() }
+    let sort = keeping(name)
+    assert !v.strict || sort.is_some()
+    // Recent records have had their own member key since before drafts did.
+    if sort is .Some(.Everybodys) { return name.clone() }
     let .Some(me) = v.me.member else { return "" }
     "$name $me"
 }

@@ -85,18 +85,22 @@ priv fn reading(condition: sql.Query) -> Option<Reader> needs { scope.Records } 
 priv fn readers(visit: scope.Visit) -> Vec<Reader> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let way = sql"t.id = (SELECT address FROM way_out WHERE token = ${hash_of(visit.names[0])})"
     let .Some(one) = reading(way)? else { return [] }
-    let email: Option<Address> = scope.known_one(sql"""
-        SELECT e.email FROM address_all a JOIN person_email e ON e.hash = lower(a.key)
-          WHERE a.id = ${one.id} LIMIT 1
-        """)?
-    if email is .Some(found) {
-        let keys = scope.address_keys(found.email)
-        if keys.len() > 1 {
-            let other = sql"t.id <> ${one.id} AND lower(t.key) IN ${scope.listed(keys)}"
-            if reading(other)? is .Some(also) { return [one.clone(), also.clone()] }
-        }
+    let keys = keys_of(one.id)?
+    if keys.len() > 1 {
+        let other = sql"t.id <> ${one.id} AND lower(t.key) IN ${scope.listed(keys)}"
+        if reading(other)? is .Some(also) { return [one.clone(), also.clone()] }
     }
     [one.clone()]
+}
+
+/// How it stands with the mailbox now.
+@derive(std.Json, scope.Row)
+priv struct Now { measuring: Option<str>, personal: Option<str> }
+
+priv fn stands_now(one: Reader) -> Now needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let keys = scope.listed(keys_of(one.id)?)
+    let asks = sql"SELECT ${last_word(keys, "measuring")} AS measuring, ${last_word(keys, "personal")} AS personal"
+    scope.known_one<Now>(asks)? ?? fail scope.Refusal.broken()
 }
 
 /// Whether they come from a colleague's own mail, where they are asked about that and nothing else.
@@ -107,13 +111,13 @@ priv fn show_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, sc
     let who = scope.designer.html(scope.designer.brand_name()?)
     let all = readers(visit)?
     if all.is_empty() { return paper(404, who, GONE) }
-    let agreed: Vec<str> = []
-    if all.any({ one => one.measuring == .Some("yes") }) { agreed.push("<p>${MEASURED.replace("{brand}", who)}</p>") }
-    if all.any({ one => one.personal == .Some("yes") }) { agreed.push("<p>${FOLLOWED.replace("{brand}", who)}</p>") }
+    let (agreed, now): (Vec<str>, Now) = ([], stands_now(all[0])?)
+    if now.measuring == .Some("yes") { agreed.push("<p>${MEASURED.replace("{brand}", who)}</p>") }
+    if now.personal == .Some("yes") { agreed.push("<p>${FOLLOWED.replace("{brand}", who)}</p>") }
     let took_back = "<form method=\"post\">${std.text.join(agreed, "")}$STOP</form>"
     let stop = if agreed.is_empty() { "" } else { took_back }
     if !is_personal(visit) { return paper(200, who, "$TITLE$stop$ASK") }
-    if all.any({ one => one.personal == .Some("yes") }) { return paper(200, who, "$TITLE$stop") }
+    if now.personal == .Some("yes") { return paper(200, who, "$TITLE$stop") }
     let policy: str = scope.setting("privacy") ?? ""
     let asks = std.text.join([scope.designer.html(line) for line in FOLLOWS], "</p><p>").replace("{brand}", who)
     paper(200, who, "$MAY_WE<p>$asks</p>$YES_OR_NO_THANKS${if policy.is_empty() { "" } else { POLICY }}")
@@ -128,6 +132,8 @@ priv fn press_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, s
     if all.is_empty() { return paper(404, who, GONE) }
     scope.Records.acting("way-out")?
     let made: Vec<scope.Change> = []
+    // A yes is written once, and is there already only when it is the last word of either record.
+    if asked == "yes" { all[0].personal = stands_now(all[0])?.personal }
     for i in 0..all.len() {
         if i > 0 && asked == "yes" { break }
         made.append_move(choices(all[i], asked, who, i == 0)?)
