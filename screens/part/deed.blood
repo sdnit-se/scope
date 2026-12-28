@@ -107,6 +107,9 @@ pub fn deeds() -> Vec<Deed> {
             let kind = text_in(on.r, "kind")
             if on.many() || k.name != "view" || kind.is_empty() { .None } else { .Some(How { act: web.go(list_of(kind).replace("view=all", "view=${on.r.id}")) }) }
         } },
+        Deed { name: "favorite", words: t"Favorite", says: t"Keeps it at the side, for you alone, or takes it away from there.", sign: .Favorite, key: "F", undo: .Back, how: { k, on =>
+            if on.many() || SETTLED.contains(k.name) { .None } else { .Some(How { act: keeps_it(k.name, on.r.id, text_in(on.r, k.label)) }) }
+        } },
         Deed { name: "pick", words: t"Pick", says: t"Picks it, so that something is done with several at once.", sign: .Done, key: "X", how: { k, on =>
             if on.many() || on.picks.is_nothing() || SETTLED.contains(k.name) { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Let go") } else { .None } }) }
         } },
@@ -158,7 +161,7 @@ pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
 pub enum Do {
-    Trash { kind: str, ids: Vec<str> }, Restore { kind: str, ids: Vec<str> }, EraseTrashed { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str },
+    Keeps { said: Keeps }, Trash { kind: str, ids: Vec<str> }, Restore { kind: str, ids: Vec<str> }, EraseTrashed { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str },
     /// What somebody has answered of something new, in the form that is open by this name.
     Give { form: str, new: Newly, field: str, value: std.json.Value, shown: std.json.Value },
     /// The day on which an application is looked at again, and what is said when one is closed.
@@ -166,6 +169,8 @@ pub enum Do {
     /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
     Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
     Access { said: Access }, Shape { said: Shape },
+    /// One's own name, also for whoever may see no colleague yet.
+    Called { given: str, family: str },
 }
 
 /// Each is one change and can be taken back, all but erasing.
@@ -173,7 +178,9 @@ pub fn does(what: str, mut d: web.Data) {
     let said = std.json.decode<Do>(what) catch { std.json.Bad { .. } => return }
     match said {
         .Access(it) => does_access(it, mut d),
+        .Keeps(it) => does_keeps(it, mut d),
         .Shape(it) => does_shape(it, mut d),
+        .Called { given, family } => d.does("profile.change", scope.signin.ProfileChange { given: .Some(given.clone()), family: .Some(family.clone()) }, t"Your name is saved.", true),
         .Trash { kind, ids } => {
             let writes = [web.trash(kind, id) for id in ids_of(ids)]
             let n = writes.len()
@@ -242,7 +249,7 @@ pub fn keys_in_lists() -> Vec<(str, web.Words)> {
 }
 /// The sign of what is not somebody and has no logo.
 pub fn sign_of(kind: str) -> Sign {
-    match kind { "company" => .Customers, "person" => .People, "deal" => .Deals, "task" => .Tasks, "note" => .Note, "file" => .Files, "mailing" | "letter" | "thread" | "message" => .Mail, "assignment" => .Consultants, "application" | "opening" => .Recruitment, _ => .Link }
+    match kind { "dashboard" => .Figures, "view" => .List, "company" => .Customers, "person" => .People, "deal" => .Deals, "task" => .Tasks, "note" => .Note, "file" => .Files, "mailing" | "letter" | "thread" | "message" => .Mail, "assignment" => .Consultants, "application" | "opening" => .Recruitment, _ => .Link }
 }
 
 /// What a colleague has opened in this browser, the last one first. Only which it was is kept, and never what it is called: that is asked of the server each time, so what has been erased or closed
@@ -254,6 +261,30 @@ pub fn lately(mut v: web.View) -> Vec<Lately> {
     if !v.kept<Vec<web.Link>>("lately", []).now.is_empty() { v.keeps<Vec<web.Link>>("lately", []) }
     if v.me.member is .Some(me) { v.kept<Vec<Lately>>("lately $me", []).now } else { [] }
 }
+/// What stands beside the name of those that are looked for most, and the field with their mark.
+pub const HELD: [(str, str, str); 3] = [("company", "city", "logo"), ("person", "company", ""), ("deal", "company", "")]
+/// One of them as the server knows it now. `r` is nothing until it has come, and what is gone or closed to them by now is not among them.
+pub struct Opened { pub kind: str, pub id: scope.Id, pub name: str = "", pub r: Option<web.Record> = .None }
+pub fn lately_known(mut v: web.View) -> Vec<Opened> {
+    let own = lately(mut v)
+    let (kinds, rows, late): (Vec<str>, Vec<(str, str, web.Record)>, Vec<str>) = (scope.once_each([one.kind.clone() for one in own]), [], [])
+    for kind in kinds {
+        let known: Option<scope.Kind> = if v.kind(kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
+        let .Some(k) = known else { continue }
+        let ids: Vec<std.json.Value> = [.Str { value: "${one.id}" } for one in own if one.kind == kind]
+        let fields = [f.name.clone() for f in k.fields if f.name == k.label || HELD.any({ one => one.0 == kind && (f.name == one.1 || f.name == one.2) })]
+        let (_, got) = v.looks<scope.Find, OpenedRows>("find", scope.Find { kind: kind.clone(), fields: .Some(fields), limit: .Some(20), fits: .Some(scope.Where { field: .Some("id"), equals: .Some((try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() ?? .Null) }) })
+        if got is .Some(all) { for r in all.rows { rows.push((kind.clone(), text_in(r, k.label), r.clone())) } } else { late.push(kind.clone()) }
+    }
+    let out: Vec<Opened> = []
+    for one in own {
+        if late.contains(one.kind) { out.push(Opened { kind: one.kind.clone(), id: one.id }); continue }
+        for (kind, name, r) in rows { if r.id == "${one.id}" && kind == one.kind && !name.is_empty() { out.push(Opened { kind: kind.clone(), id: one.id, name: name.clone(), r: .Some(r.clone()) }) } }
+    }
+    out
+}
+@derive(std.Json)
+struct OpenedRows { rows: Vec<web.Record> = [] }
 /// It is said within the part that shows the record, once that is there.
 pub fn was_opened(mut v: web.View, kind: str, id: scope.Id) {
     let .Some(me) = v.me.member else { return }
