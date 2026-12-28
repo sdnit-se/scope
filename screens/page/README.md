@@ -67,4 +67,4 @@ assert p.shows("Stenvik Energi")
 
 `p.with_server()?` holds what a page asks for against the fields that the server names.
 
-`hand/` presses at random: it opens a page with an invented company behind it, does what people do in any order and lets the answers come late, lost or refused. After each step nothing typed may be gone without a word, no two things have one key, and in the end the same address opened anew shows the same. It says what broke as a number and the few steps that it takes, which make the test. `hand/take.ts` writes down anew what the server says when kinds or answers have changed.
+`hand/` presses at random: it opens a page with an invented company behind it, does what people do in any order and lets the answers come late, lost or refused, and a new release while somebody writes. After each step nothing typed may be gone without a word, no two things have one key, and in the end the same address opened anew shows the same. It says what broke as a number and the few steps that it takes, which make the test. `hand/take.ts` writes down anew what the server says when kinds or answers have changed.

@@ -364,6 +364,14 @@ priv fn word(mut words: str, one: str) {
     if !words.is_empty() { words.push(" ") }
     words.push(one)
 }
+/// Whether what is typed goes into something that has a name and stays in this browser.
+priv fn View.is_kept(v: View, act: Act) -> bool {
+    let hole = std.json.encode(TYPED)
+    act.steps.any({ one => match one {
+        .Own { slot, value } => value.contains(hole) && v.slots.get_view(slot) is .Some(s) && !s.kept.is_empty(),
+        _ => false,
+    } })
+}
 priv fn View.hears(mut v: View, node: u32, on: Hears, move act: Act, mut hears: str, said: str, keys: str = "") {
     if act.is_nothing() && on != .Scroll { return }
     word(mut hears, said)
@@ -385,7 +393,11 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         .Value(value) => v.attr("value", value),
         .Hint(words) => { let said = v.tongue.says(words); v.attr("placeholder", said) },
         .Press(act) => v.hears(node, .Press, act, mut hears, "press"),
-        .Type(act) => v.hears(node, .Type, act, mut hears, "type"),
+        .Type(act) => {
+            // The host keeps nothing of a field while the page begins anew that this browser does not keep anyway.
+            if v.is_kept(act) { v.attr("data-keeps", "") }
+            v.hears(node, .Type, act, mut hears, "type")
+        },
         .Enter(act) => v.hears(node, .Enter, act, mut hears, "enter"),
         .Leave(act) => v.hears(node, .Leave, act, mut hears, "leave"),
         .Menu(act) => v.hears(node, .Menu, act, mut hears, "menu"),
