@@ -11,6 +11,8 @@ pub struct Lists {
     whole: web.Asked<web.Record> = web.Asked.none(), people: web.Learnt<scope.audience.Audience> = web.Learnt.none(), placed: web.Asked<OnList> = web.Asked.none(),
     views: web.Asked<OfPeople> = web.Asked.none(), follows: web.Learnt<scope.audience.Following> = web.Learnt.none(),
     of: str = "", words: str = "", many: u64 = 50,
+    /// What a letter to them is begun in the language of.
+    brand: web.Asked<web.Record> = web.Asked.none(),
 }
 @derive(std.Json, web.Row)
 pub struct OnList { pub id: scope.Id, pub person: Option<web.Link> }
@@ -33,6 +35,7 @@ impl web.Page<ListsAt, ListsSaid> for Lists {
     fn asks(mut s: Self, at: ListsAt, mut d: web.Data) {
         d.find(mut s.lists, scope.Find { kind: "list", fields: .Some(["name", "description", "view", "people", "changed_at"]), order: .Some(["name"]), limit: .Some(MOST) })
         d.asks(mut s.follows, "list.follows", scope.Nothing {})
+        if d.kind("brand").is_some() { d.find(mut s.brand, BRAND.clone()) }
         let sort = if at.sort.is_empty() { "name" } else { at.sort.clone() }
         s.shown.picks(s.lists, sort, at.words, { r, field => if field == "people" { "${1_000_000 + on_it(r)}" } else if field == "changed_at" { read_in(r, field) } else { part.sorts_as(read_in(r, "name")) } }, { r => "${read_in(r, "name")} ${read_in(r, "description")} ${web.name_of(r.link("view"))}" })
         if s.of != at.open { s.of = at.open.clone(); s.words = ""; s.many = 50 }
@@ -76,8 +79,8 @@ impl web.Page<ListsAt, ListsSaid> for Lists {
                 d.change([web.set("list", list, [put.from(was)])], if view.is_some() { t"People now come from $name." } else { t"People are now picked by hand." })
             },
             .WriteTo { list, name } => {
-                let id = d.fresh()
-                d.change([web.make("draft", id, [web.put("name", name), web.shows_as("state", "draft"), web.put("content", scope.designer.Mail {}), web.put_link("list", web.Link { id: list, name: .Some(name.clone()) })])], t"$name added.")
+                let (id, lang) = (d.fresh(), letter.lang_of(if s.brand.len() > 0 { s.brand.row(0).field("kit") } else { "{}" }))
+                d.change([web.make("draft", id, [web.put("name", name), web.shows_as("state", "draft"), web.put("content", content_of(letter.in_lang("{\"subject\":\"\",\"preheader\":\"\",\"sections\":[]}", lang))), web.put_link("list", web.Link { id: list, name: .Some(name.clone()) })])], t"$name added.")
                 d.go(web.to("mailings", MailingsAt { open: "$id" }))
             },
         }

@@ -134,7 +134,7 @@ test "a colleague who was first is not written over without a word" {
 
 fn opens_design(mut p: web.Trial) needs { std.test.Asserts } {
     p.press("More")
-    p.press("Design")
+    p.press("Design and language")
 }
 
 test "a letter that has gone is only read" {
@@ -661,10 +661,63 @@ test "where the letter is drawn here its words are written in it, and the side h
     assert !p.has_attr("data-writes", "text") && !p.shows("Letter Section")
 }
 
+test "the language of a letter is one quiet choice, and one in Swedish is kept as all were before" {
+    let p = designer()
+    opens_design(mut p)
+    p.press("English")
+    p.waits(500)
+    assert last_save(p).contains("\"lang\":\"en\"")
+    p.settles()
+    // What comes in for whoever has no name is in that language.
+    p.press("Heading: On site")
+    p.press("Insert")
+    p.press("First name")
+    p.waits(500)
+    assert last_save(p).contains("\"fallback\":\"there\"")
+    p.settles()
+    opens_design(mut p)
+    p.press("Swedish")
+    p.waits(500)
+    assert !last_save(p).contains("lang")
+}
+
 test "nothing can be typed over the letter before it has come" {
     let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
     let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, body_of()))], waits: true)
     assert p.has_attr("readonly", "")
     p.settles()
     assert !p.has_attr("readonly", "") && p.holds("Subject") == "On call"
+}
+
+test "a letter with nothing in it takes the language of the design that it is given, and one that is written keeps its own" {
+    for begun in [false, true] {
+        let empty = "{\"subject\":\"Hi\",\"preheader\":\"\",\"sections\":[]}"
+        let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
+        let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]"), ("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, if begun { body_of() } else { empty })), ("draft.save", "{\"revision\":7}")])
+        opens_design(mut p)
+        p.press("No design")
+        p.settles()
+        p.answers.insert("draft.open", opened_as(6, if begun { body_of() } else { empty }).replace("\"look\":{", "\"design\":\"$OTHER_DESIGN\",\"design_name\":\"Winter\",\"look\":{\"lang\":\"en\","))
+        p.press("Winter")
+        p.settles()
+        p.waits(500)
+        assert last_save(p).contains("\"lang\":\"en\"") != begun
+    }
+}
+
+test "a design that says no language takes none from a letter in English that has nothing in it yet" {
+    let empty = "{\"subject\":\"Hi\",\"preheader\":\"\",\"sections\":[],\"lang\":\"en\"}"
+    let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
+    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]"), ("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, empty)), ("draft.save", "{\"revision\":7}")])
+    opens_design(mut p)
+    p.press("No design")
+    p.settles()
+    p.answers.insert("draft.open", opened_as(6, empty).replace("\"look\":{", "\"design\":\"$OTHER_DESIGN\",\"design_name\":\"Winter\",\"look\":{"))
+    p.press("Winter")
+    p.settles()
+    p.waits(500)
+    assert last_save(p).is_empty()
+    p.types("Subject", "Hello")
+    p.waits(500)
+    assert last_save(p).contains("\"lang\":\"en\"")
 }

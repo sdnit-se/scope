@@ -1,13 +1,13 @@
 namespace page
 
-fn lists_trial(address: str, view: str = "null", follows: str = "", waits: bool = false) -> web.Trial {
+fn lists_trial(address: str, view: str = "null", follows: str = "", waits: bool = false, brand: str = "{}") -> web.Trial {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let list = std.text.join([field("name", "Name", "text"), field("description", "Description", "text"), field("view", "Follows a view of people", "link", ",\"links\":\"view\"")], ",")
-    let kinds = "[${std.text.join(["{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[$list]}", "{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}", "{\"name\":\"draft\",\"words\":\"Mails\",\"label\":\"name\",$may,\"fields\":[]}", "{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}"], ",")}]"
+    let kinds = "[${std.text.join(["{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[$list]}", "{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}", "{\"name\":\"draft\",\"words\":\"Mails\",\"label\":\"name\",$may,\"fields\":[]}", "{\"name\":\"brand\",\"words\":\"Brand\",\"label\":\"id\",$may,\"fields\":[]}", "{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]}"], ",")}]"
     let people = "{\"name\":\"Customers\",\"people\":[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\"},{\"id\":\"$B\",\"name\":\"Olle Myr\",\"newsletter\":\"no_consent\"},{\"newsletter\":\"closed\",\"business\":\"closed\"}],\"rests\":[\"listed\"]}"
     let site = a_site([web.page<Lists, ListsAt, ListsSaid>("lists"), web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")])
     let lists = "[{\"id\":\"$K\",\"name\":\"Customers\",\"description\":\"All of them\",\"view\":$view,\"people\":{\"count\":3,\"first\":[]},\"changed_at\":\"2026-12-20T09:00:00Z\"}]"
-    web.trial(site, address, [("list", lists), ("listed", "[{\"id\":\"$C\",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"}}]"), ("view", "[{\"id\":\"$C\",\"name\":\"Umeå\",\"owner\":null}]"), ("person", "[{\"id\":\"$B\",\"name\":\"Olle Myr\"}]")], kinds: kinds, says: [("audience", people), ("list.follows", "{\"lists\":[$follows],\"rests\":[\"list\"]}")], waits: waits)
+    web.trial(site, address, [("brand", "[{\"id\":\"$K\",\"kit\":$brand}]"), ("list", lists), ("listed", "[{\"id\":\"$C\",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"}}]"), ("view", "[{\"id\":\"$C\",\"name\":\"Umeå\",\"owner\":null}]"), ("person", "[{\"id\":\"$B\",\"name\":\"Olle Myr\"}]")], kinds: kinds, says: [("audience", people), ("list.follows", "{\"lists\":[$follows],\"rests\":[\"list\"]}")], waits: waits)
 }
 
 test "a list says who is on it, how many are reached and why the others are not, and lets a hand add and take off" {
@@ -61,6 +61,11 @@ test "a copy has the same people in one call, and one can write to a list with o
     let writes = lists_trial("/lists/$K")
     writes.press("Write to them")
     assert writes.address().starts_with("/mailings/") && writes.sent.any({ one => one.contains("\"kind\":\"draft\"") && one.contains("\"list\":\"$K\"") })
+    // It is in the language of the brand.
+    assert !writes.sent.any({ one => one.contains("\"lang\"") })
+    let english = lists_trial("/lists/$K", "null", "", false, "{\"lang\":\"en\"}")
+    english.press("Write to them")
+    assert english.sent.any({ one => one.contains("\"kind\":\"draft\"") && one.contains("\"lang\":\"en\"") })
 }
 
 test "everybody that a list of people shows is put on a mailing list, and nobody that it does not show" {

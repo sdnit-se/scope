@@ -144,6 +144,7 @@ const BRAND: scope.Find = scope.Find { kind: "brand", fields: .Some(["kit"]), li
 fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
     let content = std.json.encode(it.content)
     s.trashed = it.trashed
+    let (followed, empty) = (s.design.clone(), s.here && s.what == "draft" && s.letter().body.is_empty())
     s.design = if it.design is .Some(id) { "$id" } else { "" }
     s.design_name = web.or_empty(it.design_name)
     s.ground = web.or_empty(it.ground)
@@ -171,6 +172,11 @@ fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
         // One that is only begun is begun with its subject.
         if !s.here && s.what == "draft" && s.letter().subject.is_empty() && !s.trashed { d.focus("subject") }
         s.here = true
+    }
+    // One with nothing in it yet is in English when it is given a design that is. A design that says nothing takes nothing back.
+    if empty && !s.trashed && !s.design.is_empty() && s.design != followed {
+        let l = s.letter()
+        if l.lang != "en" && letter.lang_of(s.look) == "en" { l.lang = "en"; let _ = s.stands(l.content(), "lang", mut d) }
     }
 }
 /// What was written here before and may never have arrived. It is kept by whom it is from, so this waits until that is known.
@@ -347,6 +353,7 @@ const UNNAMED: Vec<str> = ["New mailing", "Nytt utskick", "New letter"]
 fn Writes.names(mut s: Writes, name: str, text: str, mut d: web.Data) {
     if name == "name" { s.name = text.clone(); s.saves(400, mut d); return }
     let l = s.letter()
+    if name == "lang" { l.lang = text.clone(); let _ = s.stands(l.content(), name, mut d); return }
     if name != "subject" { l.preheader = text.clone(); let _ = s.stands(l.content(), name, mut d); return }
     // Until somebody gives it a name of its own, a letter is called by its subject. One step back takes both.
     let before = s.name.clone()

@@ -3,7 +3,8 @@ namespace part
 
 @derive(std.Json)
 pub enum Sorts {
-    Leave { connection: str, sorting: bool }, On, Off, Now, UndoAll, Undo { sorted: str }, Keep { sorted: str },
+    /// `whole` is all that is connected at the same address.
+    Leave { connection: str, sorting: bool, whole: bool }, On { names: Vec<str> }, Off, Now, UndoAll, Undo { sorted: str }, Keep { sorted: str },
     /// The eight that everybody has. They stand there once somebody has sorting, and are changed like all others.
     /// `names` are what they are called in the language of whoever makes them, since Gmail shows them so, and one that is there already by that name is used.
     Begin { names: Vec<str> }, Label { name: str, says: str },
@@ -20,8 +21,8 @@ pub fn labels_given() -> Vec<(str, web.Words, web.Words)> {
 pub fn does_sorts(said: Sorts, mut d: web.Data) {
     let me = d.member ?? return
     match said {
-        .Leave { connection, sorting } => { if (try scope.Id.parse(connection)).ok() is .Some(id) { d.does("gmail.disconnect", scope.gmail.Disconnect { connection: id }, if sorting { t"Gmail is disconnected. Your mail is as it was." } else { t"Gmail is disconnected. What is kept here stays." }, true) } },
-        .On => d.does("sort.on", scope.Nothing {}, t"New mail is sorted from now on.", true),
+        .Leave { connection, sorting, whole } => { if (try scope.Id.parse(connection)).ok() is .Some(id) { d.does("gmail.disconnect", scope.gmail.Disconnect { connection: id, whole }, if !whole && !sorting { t"It is off. What is kept here stays." } else if sorting && !whole { t"Sorting is disconnected. Your mail is as it was." } else if sorting { t"Gmail is disconnected. Your mail is as it was." } else { t"Gmail is disconnected. What is kept here stays." }, true) } },
+        .On(names) => d.does("sort.on", scope.sorting.TurnOn { names: names.clone() }, t"New mail is sorted from now on.", true),
         .Off => d.does("sort.off", scope.Nothing {}, t"New mail stays as it comes.", true),
         .Now => d.does("sort.now", scope.Nothing {}, t"Scope looks for new mail.", true),
         .UndoAll => d.does("sort.undo", scope.sorting.UndoSorting {}, t"All of it is being undone, and sorting has stopped.", true),

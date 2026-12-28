@@ -733,9 +733,12 @@ fn Writing.out(mut w: Writing) {
         let outer = d >= 3 && w.lines[i].within[d - 2].is is "listItem" | "taskItem"
         let (new, rest) = (w.fresh(), w.fresh())
         let around = if outer { w.lines[i].within[d - 2].clone() } else { list.clone() }
+        // One that is done stays done.
+        let own = w.lines[i].within[d].clone()
+        let set = if own.is == around.is { own.set } else { "" }
         for k in first..end {
             let kept = w.lines[k].within.slice(0, if outer { d - 2 } else { d - 1 })
-            if outer { kept.push(Around { id: new, is: around.is.clone() }) }
+            if outer { kept.push(Around { id: new, is: around.is.clone(), set: set.clone() }) }
             kept.append_cloned(w.lines[k].within.slice(d + 1, w.lines[k].within.len()))
             w.lines[k].within = kept
         }
@@ -743,7 +746,7 @@ fn Writing.out(mut w: Writing) {
         for k in end..w.lines.len() {
             if !stands_in(w.lines[k], around.id) { break }
             if stands_in(w.lines[k], list.id) { w.lines[k].within[d - 1].id = rest }
-            if outer { w.lines[k].within[d - 2] = Around { id: new, is: around.is.clone() } }
+            if outer { w.lines[k].within[d - 2] = Around { id: new, is: around.is.clone(), set: set.clone() } }
         }
         i = end
     }
@@ -1239,11 +1242,14 @@ pub fn Writing.link(w: Writing) -> Option<(u64, u64, str)> {
     for k in 0..w.lines[i].runs.len() {
         let r = w.lines[i].runs[k]
         let much = units(r.text)
-        if at >= n && at < n + much || at == n + much && k + 1 == w.lines[i].runs.len() || at == n + much && !w.lines[i].runs[k + 1].is("link") { for mark in r.marks { if mark_is(mark, "link") { return .Some((n, n + much, held_text(held(mark, "attrs"), "href"))) } } }
+        if at >= n && at < n + much || at == n + much && k + 1 == w.lines[i].runs.len() || at == n + much && !w.lines[i].runs[k + 1].is("link") { for mark in r.marks { if mark_is(mark, "link") { let to = held_text(held(mark, "attrs"), "href"); return .Some((w.link_from(i, k, n, mark), w.link_to_end(i, k, n + much, mark), to)) } } }
         n += much
     }
     .None
 }
+/// A link goes on through letters of another sort, as when half of it is bold.
+fn Writing.link_from(w: Writing, i: u64, k: u64, at: u64, link: str) -> u64 { let (k, at) = (k, at); while k > 0 && w.lines[i].runs[k - 1].marks.contains(link) { k -= 1; at -= units(w.lines[i].runs[k].text) }; at }
+fn Writing.link_to_end(w: Writing, i: u64, k: u64, end: u64, link: str) -> u64 { let (k, end) = (k + 1, end); while k < w.lines[i].runs.len() && w.lines[i].runs[k].marks.contains(link) { end += units(w.lines[i].runs[k].text); k += 1 }; end }
 /// What somebody types for where a link leads, as an address: `boats.example` is on the web, and `kim@boats.example` gets mail.
 pub fn led_to(typed: str) -> str {
     let to = typed.trim()
@@ -1340,19 +1346,25 @@ pub fn drafted(draft: str) -> Vec<Line> {
     let lines: Vec<Line> = []
     // What is no JSON was typed where there was only plain text.
     for one in draft.split("\n") { if !one.is_empty() { lines.push((try std.json.decode<Line>(one)).ok() ?? Line { id: 1_000_000 + lines.len(), runs: [Run { text: one.clone() }] }) } }
-    // Of two with the same number the later one keeps it, since that is the one that somebody writes in now.
-    let (most, seen): (u64, Set<u64>) = (last_id(lines), Set.new())
-    let twice = lines.len()
+    // Of two with the same number the later one keeps it, since that is the one that somebody writes in now. All before it get others, as often as it takes: three drafts can lie under each other.
+    while first_twice(lines) is .Some(until) {
+        let most = last_id(lines) + 1
+        for i in 0..until {
+            lines[i].id += most
+            for a in mut lines[i].within { a.id += most }
+        }
+    }
+    lines
+}
+/// The end of the lines that have a number which a later one has too.
+fn first_twice(lines: Vec<Line>) -> Option<u64> {
+    let seen: Set<u64> = Set.new()
     for k in 0..lines.len() {
         let i = lines.len() - 1 - k
-        if seen.contains(lines[i].id) { twice = i + 1; break }
+        if seen.contains(lines[i].id) { return .Some(i + 1) }
         let _ = seen.insert(lines[i].id)
     }
-    if twice < lines.len() { for i in 0..twice {
-        lines[i].id += most
-        for a in mut lines[i].within { a.id += most }
-    } }
-    lines
+    .None
 }
 @overflow(wrap)
 fn seal_of(text: str) -> u64 {
