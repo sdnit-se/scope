@@ -112,7 +112,8 @@ fn sorts(said: part.Sorts) -> web.Act { web.does(part.Do.Sorts { said: said.clon
 fn came_back(m: Mine) -> Option<web.Words> {
     // Sorting can be for a mailbox that is not the one somebody signs in with.
     if m.came == "wrong" && m.came_for == "sort" && m.way("sort") is .Some(it) { let name = web.or_empty(it.account); return .Some(t"Wrong Google account. Choose $name.") }
-    match m.came { "" => .None, "connected" => .Some(t"Gmail is connected."), _ if m.came.starts_with("without_") => .Some(t"Gmail is connected."), "cancelled" => .Some(t"Nothing was connected."), "read_only" => .Some(t"Gmail connected for reading only."), "send_only" => .Some(t"Gmail connected for sending only."), "wrong" => .Some(t"Choose the Google account you use for Scope."), _ => .Some(t"Couldn't connect. Try again.") }
+    // Once it is connected the mailbox and its switches say so.
+    match m.came { "" | "connected" => .None, _ if m.came.starts_with("without_") => .None, "cancelled" => .Some(t"Nothing was connected."), "read_only" => .Some(t"Gmail connected for reading only."), "send_only" => .Some(t"Gmail connected for sending only."), "wrong" => .Some(t"Choose the Google account you use for Scope."), _ => .Some(t"Couldn't connect. Try again.") }
 }
 
 fn set_mail(mut v: web.View, m: Mine, at: SettingsAt) {
@@ -123,7 +124,8 @@ fn set_mail(mut v: web.View, m: Mine, at: SettingsAt) {
         } else {
             for account in m.boxes() { mailbox(mut v, m, account, at) }
             let missing = m.missing(v.letters, part.may(v, "sort.on do"))
-            for (account, all) in m.trips_for(missing) { if !m.boxes().contains(account) { to_connect(mut v, m, all, at) } }
+            let begin = [all.clone() for (account, all) in m.trips_for(missing) if !m.boxes().contains(account)]
+            for all in begin { to_connect(mut v, m, all, at, m.boxes().len() + begin.len() > 1) }
             // It is not set up, or the server does not answer.
             let sorry = m.trip(std.text.join(missing, " ")).sorry
             if !sorry.is_empty() { v.texts("p", part.QUIET_LINES, v.tongue.word(sorry)) }
@@ -136,8 +138,10 @@ fn set_mail(mut v: web.View, m: Mine, at: SettingsAt) {
 }
 fn purpose_said(purpose: str) -> web.Words { match purpose { "read" => t"Find customer mail", "send" => t"Send as me", _ => t"Sort my inbox" } }
 /// What one trip to Google will ask for, all of it on until somebody turns it off.
-fn to_connect(mut v: web.View, m: Mine, all: Vec<str>, at: SettingsAt) {
-    part.settings_group(mut v, t"Gmail") { v =>
+fn to_connect(mut v: web.View, m: Mine, all: Vec<str>, at: SettingsAt, headed: bool) {
+    v.el("section", part.SET_GROUP, [.Label(t"Gmail")]) { v =>
+        // Alone on the page it is under the title already.
+        if headed { v.says("h2", part.TOGETHER, t"Gmail") }
         for one in all { let words = purpose_said(one); part.setting(mut v, one, words, m.kept_back(one), at.at == one) { v => part.switch(mut v, words, !m.less.contains(one), web.say(SettingsSaid.Without(one.clone()))) } }
         let to = m.still(all)
         v.el("div", part.SET_DOES, []) { v => if to.is_empty() { part.button(mut v, t"Connect Gmail", web.nothing(), kind: .Main, off: true) } else { to_google(mut v, t"Connect Gmail", m.trip(to), true) } }
@@ -211,7 +215,7 @@ fn gmail_labels(mut v: web.View, m: Mine, at: SettingsAt) {
         let name = v.kept("new label", "")
         let says = v.along("new label says", name, "")
         let open = v.own("new", false)
-        if !open.now && name.now.is_empty() { part.bar(mut v) { v => part.button(mut v, t"New label", open.set(true), sign: .New) }; return }
+        if !open.now && name.now.is_empty() { v.el("div", part.SET_DOES, []) { v => part.button(mut v, t"New label", open.set(true), sign: .New) }; return }
         v.el("div", ASKED, [.Key("new")]) { v =>
             // One that is emptied to be written anew is still being written.
             part.field(mut v, t"Label name", name.now, name.set(web.TYPED).and(open.set(true)), first: true)
