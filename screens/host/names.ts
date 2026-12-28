@@ -10,20 +10,22 @@ const beside = (sign: HTMLElement, name: HTMLElement) => {
   const across = sign.closest('nav') && box.right + width <= right
   const x = across ? box.right : (box.left + box.right - width) / 2
   const y = across ? (box.top + box.bottom - height) / 2 : box.top - height >= top ? box.top - height : box.bottom
-  name.style.left = Math.max(left, Math.min(x, right - width)) + 'px'
-  name.style.top = Math.max(top, Math.min(y, bottom - height)) + 'px'
+  const at = Math.max(left, Math.min(x, right - width)), down = Math.max(top, Math.min(y, bottom - height))
+  name.style.left = at + 'px'
+  name.style.top = down + 'px'
+  return new DOMRect(at, down, width, height)
 }
 
 export const names = (root: HTMLElement, apple: boolean) => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let sign: HTMLElement | null = null, name: HTMLElement | undefined, timer: ReturnType<typeof setTimeout> | undefined
-  let next = 0, keyboard = false, held = false
+  let box: DOMRect | undefined, next = 0, keyboard = false, held = false
   const hide = () => {
     clearTimeout(timer)
     if (name) {
       if (sign?.getAttribute('aria-describedby') === name.id) sign.removeAttribute('aria-describedby')
       name.remove()
-      name = undefined
+      name = box = undefined
     }
     sign = null
     next = 0
@@ -43,7 +45,7 @@ export const names = (root: HTMLElement, apple: boolean) => {
     if (sign.getAttribute('aria-label') !== text && !sign.hasAttribute('aria-describedby')) sign.setAttribute('aria-describedby', name.id)
     document.body.append(name)
     name.showPopover()
-    beside(sign, name)
+    box = beside(sign, name)
   }
   const wait = (one: HTMLElement) => {
     clearTimeout(timer)
@@ -55,18 +57,18 @@ export const names = (root: HTMLElement, apple: boolean) => {
     hide()
     next = soon
   }
-  root.addEventListener('pointermove', (event) => {
+  document.addEventListener('pointermove', (event) => {
     if (event.buttons || event.pointerType === 'touch') return
+    if (box && event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom) return
     const one = named(event.target)
-    if (!one || one === sign && name) return
-    if (one !== sign && sign) leave()
+    if (one === sign && name) return
+    if (one !== sign && sign && (one || !keyboard || sign !== document.activeElement)) leave()
+    if (!one) return
     if (reduced.matches || performance.now() < next) { sign = one; show() }
     else wait(one)
   }, { passive: true })
   document.addEventListener('pointerout', (event) => {
-    if (!sign || event.pointerType === 'touch' || keyboard && sign === document.activeElement) return
-    const to = event.relatedTarget as Node | null
-    if (!sign.contains(to) && !name?.contains(to)) leave()
+    if (!event.relatedTarget && !keyboard && event.pointerType !== 'touch') hide()
   })
   addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && name) { event.preventDefault(); event.stopPropagation() }
@@ -99,10 +101,9 @@ export const names = (root: HTMLElement, apple: boolean) => {
   return {
     holds(target: EventTarget | null) {
       const one = named(target)
-      if (!one || one.closest('[data-drag],[data-widen],input,textarea,[contenteditable]')) return false
+      if (!one || one.closest('[data-drag],[data-widen],input,textarea,[contenteditable]')) return
       held = true
       wait(one)
-      return true
     },
     changed() {
       if (sign && (!sign.isConnected || name && words(sign) !== name.firstChild?.textContent)) hide()

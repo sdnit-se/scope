@@ -604,8 +604,9 @@ root.addEventListener('touchend', (event) => {
 root.addEventListener('touchstart', (event) => {
   const { clientX: x, clientY: y } = event.touches[0]!
   clearTimeout(holds); held = undefined
-  if (event.touches.length === 1 && titles.holds(event.target)) return
-  if (event.touches.length === 1 && near(event.target, 'menu') && !(event.target as Element).closest('[data-drag],input,textarea')) holds = setTimeout(() => { held = { x, y }; navigator.vibrate?.(10) }, 500)
+  if (event.touches.length !== 1) return
+  if (!near(event.target, 'menu')) { titles.holds(event.target); return }
+  if (!(event.target as Element).closest('[data-drag],input,textarea')) holds = setTimeout(() => { held = { x, y }; navigator.vibrate?.(10) }, 500)
 }, { passive: true })
 root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
