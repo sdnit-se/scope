@@ -172,8 +172,8 @@ const forget = (node: Node) => { if (node instanceof HTMLElement && node.popover
 
 // An iPhone and an iPad, which says that it is a Mac.
 const apple = /iP(hone|ad)/.test(navigator.userAgent) || navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1, port = window.visualViewport
-// An iPhone makes the whole page larger when somebody comes to a field with letters below 16 px, and leaves it so. This keeps it from that, and two fingers still do it there. In other browsers they would not.
-if (apple) document.querySelector<HTMLMetaElement>('meta[name=viewport]')!.content += ',maximum-scale=1'
+// An iPhone makes the whole page larger when somebody comes to a field with letters below 16 px, and leaves it so. The look has them larger by this.
+if (apple) document.documentElement.dataset.apple = ''
 const keyboard = () => apple && !!port && port.scale <= 1.01 && !!document.activeElement?.matches(writable)
 /** How much of the window one sees. The keyboard of an iPhone lies over the page, where others make the window lower. */
 const high = () => keyboard() ? Math.round(port!.height) : innerHeight
