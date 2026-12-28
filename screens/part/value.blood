@@ -322,6 +322,11 @@ fn scaled(number: str, by: f64) -> str {
     let out = std.json.encode(std.f64.round(much * by * 1_000_000_000.0) / 1_000_000_000.0)
     out.strip_suffix(".0") ?? out
 }
+/// `12.345`, which among other numbers can be twelve thousand as well, and is neither thousand nor million as a percentage.
+fn digits_said(text: str) -> Option<str> {
+    let bare = text.replace("%", "").trim().replace(",", ".")
+    if std.bytes.of_str(bare).all({ c => std.text.is_ascii_digit(c) || c == '.' || c == '-' }) && (try std.num.parse_f64(bare)).is_ok() { .Some(bare) } else { .None }
+}
 fn per_cent(by: web.Tongue) -> str { if by.language == .Swedish { "\u{a0}%" } else { "%" } }
 fn to_digits(number: str, n: u64) -> str { if (try std.num.parse_f64(number)).ok() is .Some(much) { std.text.fmt_f64_fixed(much, n) } else { number.clone() } }
 
@@ -399,7 +404,7 @@ fn read(f: scope.Field, text: str, before: str) -> Read {
     let bare = text.trim()
     if bare.is_empty() { return if f.needed { .Not(t"This cannot be empty.") } else { .Is("null") } }
     match f.holds {
-        .Number if shown_as(f, "percent") => if number_said(bare) is .Some(n) { .Is(scaled(n, 0.01)) } else { .Not(t"This has to be a percentage, such as 35 or 12.5.") },
+        .Number if shown_as(f, "percent") => if (if number_said(bare) is .Some(it) { .Some(it) } else { digits_said(bare) }) is .Some(n) { .Is(scaled(n, 0.01)) } else { .Not(t"This has to be a percentage, such as 35 or 12.5.") },
         .Number => if number_said(bare) is .Some(n) { .Is(n) } else { .Not(t"This has to be a number, such as 1 250 or 0.5.") },
         .Money => {
             let was = if (try std.json.decode<scope.Money>(before)).ok() is .Some(sum) { sum.currency.clone() } else { "SEK" }

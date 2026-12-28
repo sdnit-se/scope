@@ -408,9 +408,11 @@ test "signing in never gives a colleague a draft with no owner" {
 test "whoever may see no notes has the customers by name, and nothing that says where we stand" {
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("city", "City", "text")},${field("owner", "Owner", "link", ",\"links\":\"member\"")},${field("customer", "Type of customer", "choice")}]}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
-    let p = web.trial(site, "/customers", [("company", companies())], kinds: kinds, says: [("customers.standing", "{\"customers\":[{\"id\":\"$A\",\"placed\":[]},{\"id\":\"$B\",\"placed\":[]}],\"rests\":[]}")])
+    let there = "{\"id\":\"$A\",\"placed\":[{\"id\":\"$C\",\"name\":\"Test Consultant\",\"may_have_ended\":false}],\"months\":[1,0,0,0,0,0,0,0,0,0,0,0]}"
+    let p = web.trial(site, "/customers", [("company", companies())], kinds: kinds, says: [("customers.standing", "{\"customers\":[$there,{\"id\":\"$B\",\"placed\":[]}],\"rests\":[]}")])
     p.settles()
-    assert in_order(p, ["Name", "City", "Owner", "Alnö Bygg", "Stenvik Energi", "Öberg Data"])
+    assert in_order(p, ["Name", "City", "Consultants", "Invoiced", "Owner", "Alnö Bygg", "Stenvik Energi", "Öberg Data"])
+    assert p.has_attr("title", "Test Consultant") && p.has_attr("aria-label", "Invoiced in twelve months")
     for one in headings() { assert !p.shows(one.words.key) }
     for one in ["Latest", "When", "Last in touch"] { assert !p.shows(one) }
     // Nor is it asked for, once it is known what they may see.
