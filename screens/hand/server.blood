@@ -9,8 +9,8 @@ struct Colleague { kinds: AllKinds, answers: Map<str, std.json.Value> }
 @derive(std.Json)
 struct AllKinds { kinds: Vec<scope.Kind> }
 
-/// A record as it was before a call.
-struct Was { kind: str, id: str, row: Option<std.json.Value> }
+/// A record as it was before a call, and as that left it.
+struct Was { kind: str, id: str, row: Option<std.json.Value>, after: Option<std.json.Value> = .None }
 pub struct Server {
     pub now: i64 = 0, pub me: str = "", who: str = "",
     kinds: Vec<scope.Kind> = [], said: Map<str, str> = Map.new(),
@@ -222,6 +222,7 @@ struct Refusal_ { code: str, sentence: str, field: str = "" }
 fn Server.remembers(mut s: Server, call: str, kind: str, id: str) {
     let row = s.row(kind, id)
     let was = s.past.lookup(call) ?? []
+    if was.any({ one => one.kind == kind && one.id == id }) { return }
     was.push(Was { kind: kind.clone(), id: id.clone(), row })
     s.past.insert(call.clone(), was)
 }
@@ -275,6 +276,26 @@ fn Server.takes_back(mut s: Server, call: str) {
     let _ = s.past.remove(call)
 }
 
+/// Somebody takes a call back later. Only what it changed goes back, and not when somebody has changed that since.
+fn Server.undoes(mut s: Server, call: str) fails { Refusal_ } {
+    let was = s.past.lookup(call) ?? return
+    let back: Vec<(str, str, Option<std.json.Value>)> = []
+    for one in was {
+        let now = s.row(one.kind, one.id)
+        if now is .Some(row) && one.row is .Some(before) && one.after is .Some(.Object { keys, values }) {
+            for i in 0..keys.len() {
+                let name = keys.get(i).clone()
+                if std.json.encode(at(before, name)) == std.json.encode(values.get(i)) { continue }
+                if std.json.encode(at(row, name)) != std.json.encode(values.get(i)) { fail Refusal_ { code: "moved", sentence: "Somebody has changed it since.", field: name } }
+                row = with(row, name, at(before, name))
+            }
+            back.push((one.kind.clone(), one.id.clone(), .Some(row)))
+        } else { back.push((one.kind.clone(), one.id.clone(), one.row.clone())) }
+    }
+    for (kind, id, row) in back { s.puts(kind, id, row) }
+    let _ = s.past.remove(call)
+}
+
 @derive(std.Json)
 struct Call_ { id: str = "", steps: Vec<Step_>, preview: bool = false, @std.Json(omit_empty) expect: str = "", @std.Json(omit_empty) until: str = "" }
 @derive(std.Json)
@@ -303,7 +324,9 @@ pub fn Server.answers(mut s: Server, body: str, writes: bool) -> Reply {
         }
     }
     let reply = "{\"id\":\"${call.id}\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":[${std.text.join(told, ",")}],\"later\":[]${if call.preview { ",\"seen\":\"seen\",\"at\":\"${moment_of(s.now)}\"" } else { "" }}}"
-    if call.preview { s.takes_back(call.id) } else { s.done.insert(call.id.clone(), reply.clone()); if writes { s.taken.push(body); s.taken.push("\n") } }
+    if call.preview { s.takes_back(call.id) } else {
+        if s.past.lookup(call.id) is .Some(was) { for i in 0..was.len() { was[i].after = s.row(was[i].kind, was[i].id) }; s.past.insert(call.id.clone(), was) }
+        s.done.insert(call.id.clone(), reply.clone()); if writes { s.taken.push(body); s.taken.push("\n") } }
     Reply { status: 200, body: reply }
 }
 fn read_as<T: std.Json>(input: str) -> T fails { Refusal_ } { std.json.decode<T>(input) catch { bad => fail Refusal_ { code: "invalid", sentence: "This cannot be read: ${bad.format()}" } } }
@@ -317,7 +340,7 @@ fn Server.one(mut s: Server, call: str, name: str, input: str, writes: bool, mut
             let me = (try scope.Id.parse(s.me)).ok()
             return "{\"touched\":${s.changes(call, [scope.Change { kind: "member", id: me, set: .Some(std.json.decode<std.json.Value>(input) ?? .Null) }], mut told)?}}"
         },
-        "undo" => { let of = read_as<UndoOf>(input)?; s.takes_back(of.call); for one in of.also { s.takes_back(one) }; return "{\"touched\":1}" },
+        "undo" => { let of = read_as<UndoOf>(input)?; s.undoes(of.call)?; for one in of.also { s.undoes(one)? }; return "{\"touched\":1}" },
         "search" => {
             let words = text_at(std.json.decode<std.json.Value>(input) ?? .Null, "words").lower()
             let hits: Vec<str> = []
