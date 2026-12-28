@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks, tests and builds the front end. The pipeline does it on three machines at once: `check.sh tests 1/2`, `check.sh tests 2/2` and `check.sh others`.
+# Checks, tests and builds the front end. The tests and the other checks share the install and generated client.
 # `check.sh types` only sees whether the screens still fit the server, which is all that a change to the server can break.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -19,7 +19,14 @@ case ${1:-} in
   types) bun run typecheck ;;
   tests) bun run test --shard="$2" ;;
   others) others ;;
-  "") # Side by side, and all that does not hold is said, not only what is first.
+  "")
+    # On a runner the three Jest workers need all the memory once the type checks finish.
+    if [[ -n ${SCOPE_CI:-} ]]; then
+      others
+      bun run test --maxWorkers=3
+      exit
+    fi
+    # Side by side, and all that does not hold is said, not only what is first.
     bun run packages; said=$(mktemp) bad=0
     ( others ) > "$said" 2>&1 & rest=$!
     trap 'pkill -P $rest || true; kill $rest 2> /dev/null || true; rm -f "$said"; exit 1' INT TERM

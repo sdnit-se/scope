@@ -752,6 +752,37 @@ const logged = async () => {
   await page.context().close()
 }
 
+/** What a model has prepared about a customer, with answers that are only pretended, so that no model is asked. */
+const short = async () => {
+  const page = await opens('/today', { width: 952 }); let state = 'missing', from = ''
+  await page.route('**/do', async (route) => {
+    const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
+    if (steps.some((one) => ['prepare', 'prepared.wrong'].includes(one.do))) return route.fulfill({ json: { id: route.request().postDataJSON().id, answers: steps.map(() => ({ state: 'queued' })), changes: [], later: [] } })
+    const answer = await route.fetch().catch(() => undefined), said = await answer?.json().catch(() => undefined)
+    if (!answer) return
+    if (said?.answers) steps.forEach((one, i) => {
+      const note = one.do === 'find' && one.with.kind === 'note' && said.answers[i].rows?.find((it: { body?: string }) => (it.body ?? '').length > 20); if (note) from ||= JSON.stringify([note.id, note.body.slice(0, 20)])
+      if (one.do === 'prepared') { const [id, quote] = JSON.parse(from || '["0a0b0c0d-0000-4000-800c-000000000003","Nothing"]'); said.answers[i] = { state, revision: 'r', flagged: false, rests: ['setting', 'note'], lines: state === 'missing' ? [] : Array.from({ length: 5 }, (_, n) => ({ text: `Line ${n + 1} of what they said about both sites and the price for weekends.`, sources: [{ kind: 'note', id, at: '2026-12-20T10:00:00Z', quote, sort: 'call' }] })) } }
+    })
+    await route.fulfill({ status: answer.status(), json: said ?? {} }).catch(() => {})
+  })
+  const there = page.getByRole('region', { name: 'In short' }), text = page.getByRole('textbox', { name: 'Write a note' }), top = async () => Math.round((await text.boundingBox())!.y), at_ = '/customers/0a0b0c0d-0000-4000-800c-000000000003?full=yes'
+  await tells(page, 'what is prepared', async () => {
+    await page.goto(at + at_); await there.getByText('Being written ...').waitFor(); await page.waitForFunction(() => !document.body.innerText.includes('Fetching')); const before = await top()
+    // Something new has been said, so all that rests on it is asked for again.
+    state = 'ready'; await text.click(); const line = `Trial short ${Date.now() % 100_000}`; await page.keyboard.type(line); await page.getByRole('button', { name: 'Save', exact: true }).tap(); await there.getByRole('button', { name: 'Show 5 lines' }).waitFor()
+    is('what is written meanwhile does not move the place where one writes', Math.abs((await top()) - before) <= 1)
+    const note = page.locator('article', { hasText: line }); await note.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await note.waitFor({ state: 'detached' })
+    await page.goto(at + at_); await there.getByRole('button', { name: /^Line 1/ }).waitFor()
+    is('three lines stand there, and how many more', await there.getByRole('button', { name: /^Line/ }).count() === 3 && await there.getByRole('button', { name: '2 more' }).isVisible()); await reads(page, 'what is prepared')
+    await there.getByRole('button', { name: /^Line 3/ }).tap(); const source = page.getByRole('dialog', { name: 'Where it comes from' }); await source.locator('mark').waitFor(); await page.waitForTimeout(300)
+    is('its source stands within the window', await source.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight })); await reads(page, 'where it comes from')
+    await page.keyboard.press('Escape'); await source.waitFor({ state: 'detached' })
+    await there.getByRole('button', { name: 'This is wrong' }).tap(); await there.waitFor({ state: 'detached' }); good++
+  })
+  await page.context().close()
+}
+
 /** A customer by itself: what is next, what has happened, what belongs to it, and files. */
 const whole = async () => {
   const page = await opens('/customers?view=all&words=solg%C3%A5rden', { width: 952 }), aside = page.getByRole('complementary')
@@ -1108,9 +1139,19 @@ const side = async () => {
     } else { await second.getByRole('button', { name: 'Move' }).focus(); await rail.keyboard.press('ArrowUp') }
     await rail.waitForFunction((name) => document.querySelector('[popover] [data-rides^="kept "]')!.textContent!.trim() === name, name)
     await reads(rail, 'the menu put in order beside the rail'); await press(all.getByRole('button', { name: 'Done' }))
-    await press(all.getByRole('link').first()); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
+    await press(all.locator('[data-rides^="kept "]').first().getByRole('link')); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
     for (let n = await kept.count(); n; n--) { await asks(kept.nth(0)); await press(rail.getByRole('menuitem', { name: 'Take it away from the side' })); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
-    is('without any the rail is as it was', !(await nav.getByRole('button', { name: 'All', exact: true }).count()))
+    await press(opens_all)
+    await press(all.getByRole('link', { name: 'Something is wrong' }))
+    await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
+    is('a problem can be reported with nothing kept', rail.url().endsWith('/settings/wrong'))
+    await rail.setViewportSize({ width: 390, height: 844 })
+    await rail.goto(`${at}/`)
+    await nav.getByRole('link', { name: 'Today', exact: true }).waitFor()
+    await press(nav.getByRole('button', { name: 'More', exact: true }))
+    await press(rail.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Something is wrong' }))
+    await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
+    is('the same report is under More on a phone', rail.url().endsWith('/settings/wrong'))
   })
   await close(rail.context())
 }
@@ -1923,7 +1964,7 @@ const named = Object.entries({
   keys,
   record,
   whole,
-  logged,
+  logged, short,
   values,
   halves,
   rooms,
