@@ -494,20 +494,22 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
         }
         else {
             part.bar(mut v) { v =>
-                v.el("div", UPCOMING, []) { v =>
+                if i.kind == "deal" {
+                    v.el("h2", part.TODAY_HEAD, [.Is("deal"), .Name("today heading"), .Attr("tabindex", "-1"), .Attr("title", title.clone())]) { v => v.text(title) }
+                } else { v.el("div", UPCOMING, []) { v =>
                     if !about.is_empty() {
-                        if i.kind == "deal" || i.kind == "task" && i.person.is_none() { part.logo(mut v, i.about, part.face_of(i)) }
+                        if i.kind == "task" && i.person.is_none() { part.logo(mut v, i.about, part.face_of(i)) }
                         else { part.sign(mut v, part.today_kind(i.kind).1) }
                         if i.kind == "reply" { v.texts("span", NOT_SENT, v.tongue.word(i.about)) }
                         else if s.customer(at) is .Some((kind, id)) && v.kind(kind).is_some() {
                             v.el("a", CUSTOMER_NAME, [.To(part.address_of(kind, "$id")), .Attr("title", about.clone())]) { v => v.text(about) }
                         } else { v.texts("span", part.STRONG, about) }
                     } else { v.say(label) }
-                }
+                } }
                 if i.kind is "task" | "deal" { today_actions(mut v, s, at, i, next) }
                 part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
             }
-            v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(title) }
+            if i.kind != "deal" { v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(title) } }
             // A conversation in the trash has no link to open. Its writer
             // can still read and dismiss what was held.
             if i.kind == "contact" && i.email is .Some(email) && email != title {
@@ -554,6 +556,7 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
 }
 
 const CUSTOMER_NAME: web.Look = web.look("today-customer", [.OneLine, .Weight(.Strong), .Hover([.Underlined])])
+const CUSTOMER_LINK: web.Look = web.look("today-company", [.Row(.S4), .Weight(.Strong), .Hover([.Underlined])])
 const CUSTOMER_PANEL: web.Look = web.look("today-panel", [.Stack(.S5), .Keep, .Edge(.Top, .Line), .PadSide(.Top, .S5)])
 
 priv fn customer_panel(mut v: web.View, s: Today, at: TodayAt, shuts: str, has_task: bool) {
@@ -567,8 +570,16 @@ priv fn customer_panel(mut v: web.View, s: Today, at: TodayAt, shuts: str, has_t
         side: at.side.clone(), leads: web.to("today", TodayAt { side: web.TYPED, ..at.clone() }),
         writing: at.write.clone(), writes: web.to("today", TodayAt { write: web.TYPED, side: "", ..at.clone() }),
     }
-    v.el("section", CUSTOMER_PANEL, [.Key("record $id"), .Called(called(r, .Some(k)))]) { v =>
-        in_turn(mut v, s.one, w, k, r, called(r, .Some(k)), false)
+    let name = called(r, .Some(k))
+    v.el("section", CUSTOMER_PANEL, [.Key("record $id"), .Called(name.clone())]) { v =>
+        if !has_task {
+            let logo = (try std.json.decode<web.Link>(r.field("logo"))).ok()
+            v.el("a", CUSTOMER_LINK, [.To(w.turns.clone()), .Attr("title", name.clone())]) { v =>
+                part.logo(mut v, name, logo)
+                part.named(mut v, name)
+            }
+        }
+        in_turn(mut v, s.one, w, k, r, name, false)
     }
 }
 
