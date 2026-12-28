@@ -43,3 +43,67 @@ test "a reply takes files along, and what is signed has the company's logo" {
         }
     }
 }
+
+test "a draft upload is private until Send and discard can never remove a colleague's or a sent file" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, asa, thread) = (hired("Sven", ["seller"])?, hired("Asa", ["seller"])?, kim_writes()?)
+            let file = sent_in(sven, "private.txt", b"mine")?
+            let wrong = sent_in(sven, "wrong.txt", b"no")?
+            let part = sent_in(sven, "unfinished.txt", b"no")?
+            for (id, size) in [(file, 4u64), (wrong, 2u64)] {
+                let _ = tried(sven, "file.done", scope.files.Finish { id, on: thread, size, draft: true })?
+            }
+            assert fetched(sven, file).bytes == b"mine" && fetched(asa, file).status == 404
+            let _ = tried(asa, "file.discard", scope.files.Gone { files: [file, wrong] })?
+            assert fetched(sven, file).status == 200 && fetched(sven, wrong).status == 200
+            let _ = tried(sven, "file.discard", scope.files.Gone { files: [wrong, part] })?
+            assert fetched(sven, wrong).status == 404
+            assert refusal(sven, "file.done", done_with(part, thread, 2)).starts_with("unknown")
+            let other = scope.mailbox.WriteReply { files: [file], ..reply_to(thread, "asa@boats.test", "Hi") }
+            assert refusal(asa, "reply.write", other).starts_with("invalid: A file is gone")
+            let ask = scope.mailbox.WriteReply { files: [file], ..reply_to(thread, "sven@boats.test", "Attached") }
+            let _ = calls(sven, Call { id: .Some(new_id()), preview: true, steps: [step("reply.write", ask)] })?
+            assert fetched(asa, file).status == 404
+            let _ = tried(sven, "reply.write", ask)?
+            let _ = tried(sven, "file.discard", scope.files.Gone { files: [file] })?
+            assert fetched(asa, file).bytes == b"mine"
+        }
+    }
+}
+
+test "the files of a stopped reply can go with its replacement and no earlier" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let file = sent_in(sven, "x.txt", b"Hi")?
+            let _ = tried(sven, "file.done", done_with(file, thread, 2))?
+            let ask = scope.mailbox.WriteReply { files: [file], ..reply_to(thread, "sven@boats.test", "Hi") }
+            let _ = tried(sven, "reply.write", ask)?
+            assert refusal(sven, "reply.write", ask).starts_with("taken")
+            let _ = Db.ask(sql"UPDATE job SET due = NULL, tries = 8 WHERE does = 'reply.send'")?
+            let again = tried(sven, "reply.write", ask)?
+            assert at(again, "files.0") == "x.txt"
+        }
+    }
+}
+
+test "finished reply drafts expire after a month while a sent attachment stays" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let draft = sent_in(sven, "draft.txt", b"Hi")?
+            let sent = sent_in(sven, "sent.txt", b"Hi")?
+            for id in [draft, sent] {
+                let _ = tried(sven, "file.done", scope.files.Finish { id, on: thread, size: 2, draft: true })?
+            }
+            let _ = tried(sven, "reply.write", scope.mailbox.WriteReply { files: [sent], ..reply_to(thread, "sven@boats.test", "Hi") })?
+            for days in ["-29 days", "-31 days"] {
+                let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), days)} WHERE id IN (SELECT made FROM record WHERE uid IN (${"$draft"}, ${"$sent"}))")?
+                scope_does("files.tidy", Nothing {})?
+                assert fetched(sven, sent).bytes == b"Hi"
+                assert (fetched(sven, draft).status == 200) == (days == "-29 days")
+            }
+        }
+    }
+}

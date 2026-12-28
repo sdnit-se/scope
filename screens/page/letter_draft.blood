@@ -3,17 +3,23 @@
 namespace page
 
 @derive(std.Json, std.Eq)
+struct Enclosure { id: scope.Id, name: str, size: u64 }
+
+@derive(std.Json, std.Eq)
 struct LetterDraft {
     text: str = "", from: Option<str> = .None, to: str = "", subject: str = "",
     began_on: Option<scope.Id> = .None,
-    copies: Vec<str> = [], all: bool = false, files: Vec<scope.Id> = [], source: str = "",
+    copies: Vec<str> = [], all: bool = false, files: Vec<scope.Id> = [], picked: Vec<Enclosure> = [], source: str = "",
 }
 
 fn letter_draft(mut v: web.View, key: str) -> web.Own<LetterDraft> {
     let returning = v.returning(key)
     let draft = v.kept(key, LetterDraft {})
     // Delete, replace and Undo in this field all keep the same envelope.
-    if returning && draft.now.text.trim().is_empty() && draft.now != (LetterDraft {}) {
+    // A new draft may begin with a file. Clearing a restored answer and
+    // leaving still discards its original recipients and enclosures together.
+    let just_files = !draft.now.picked.is_empty()
+    if returning && !just_files && draft.now.text.trim().is_empty() && draft.now != (LetterDraft {}) {
         draft.now = LetterDraft {}
         v.becomes(draft, draft.now)
     }

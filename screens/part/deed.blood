@@ -10,7 +10,7 @@ pub struct Deed {
     pub sign: Sign, pub key: str = "", pub undo: Undo = .Nothing,
     /// It stands in the row itself, after a line in the menu, and in the colour of what is thrown away.
     pub quick: bool = false, pub apart: bool = false, pub bad: bool = false,
-    /// It is done with what lies in the trash, and all others with what does not. To open and to pick are for both.
+    /// It is done with what lies in the trash, and all others with what does not. To open, to pick and to see everything about somebody are for both.
     pub in_trash: bool = false,
     /// How it is done with this one, or nothing when it cannot be done now.
     pub how: fn(scope.Kind, On) -> Option<How>,
@@ -27,7 +27,7 @@ pub struct On {
     /// Where it opens, and where one goes when it is thrown away while it is open.
     pub opens: str, pub leaves: str = "",
     /// Where one writes about it, when that is another place: a page of its own that is open stays.
-    pub writes: str = "",
+    pub writes: str = "", pub letters: Vec<str> = [],
     /// In a list it can be picked, or is.
     pub picks: web.Act = web.Act {}, pub picked: bool = false,
     /// It lies in the trash. Then nothing else is done with it than what is done there.
@@ -47,6 +47,7 @@ fn On.many(on: On) -> bool { on.ids.len() > 1 }
 fn On.all(on: On) -> Vec<web.Record> { if on.ids.is_empty() { [on.r.clone()] } else if on.rows.len() < on.ids.len() { [] } else { on.rows.clone() } }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
 
+pub fn mail_at(to: str) -> str { if to.contains("?") { "$to&write=mail" } else { "$to?write=mail" } }
 pub fn may_merge(k: scope.Kind) -> bool { k.may.contains("merge") }
 
 fn where_one_writes(on: On) -> str { if on.writes.is_empty() { on.opens.clone() } else { on.writes.clone() } }
@@ -67,6 +68,14 @@ pub fn deeds() -> Vec<Deed> {
         Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { k, on =>
             // A text is not written about another, and nothing on what one may only see.
             if on.many() || SETTLED.contains(k.name) || k.name is "note" | "task" | "file" | "message" | "reply" | "mailing" | "draft" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(where_one_writes(on)).and(web.focus("write")) }) }
+        } },
+        Deed { name: "mail", words: t"Write mail", says: t"Write a personal email from this record.", sign: .Mail, how: { k, on =>
+            if !on.letters.contains("mail.write") || on.many() || !(k.name is "company" | "person" | "deal") || !k.may.contains("change") { .None }
+            else { .Some(How { act: web.go(mail_at(where_one_writes(on))) }) }
+        } },
+        Deed { name: "log", words: t"Log mail", says: t"Save an existing email on this record.", sign: .Mail, how: { k, on =>
+            if !on.letters.contains("mail.log") || on.many() || !(k.name is "company" | "person" | "deal") || !k.may.contains("change") { .None }
+            else { .Some(How { act: web.go(mail_at(where_one_writes(on)).replace("write=mail", "write=log")) }) }
         } },
         Deed { name: "call", words: t"Call", says: t"Rings them, and has a note of the call ready for when one is back.", sign: .Call, key: "C", quick: true, how: { k, on =>
             let phone = text_in(on.r, "phone")
@@ -124,11 +133,12 @@ pub fn deeds() -> Vec<Deed> {
             let act = web.does(Do.Erase { ids })
             .Some(How { body: .Sure { sentence: t"$n [application goes|applications go] for good, with what was sent from the website. Nobody can bring [it|them] back.", act: if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } } })
         } },
-        Deed { name: "merge", words: t"Merge", says: t"Compare the records and choose which one stays.", sign: .Beside, undo: .Back, how: { k, on =>
+        Deed { name: "merge", words: t"Merge", says: t"Compare the records and choose which values to keep.", sign: .Beside, undo: .Back, how: { k, on =>
             if !may_merge(k) || on.ids.len() > 9 || !on.many() && on.leaves.is_empty() { return .None }
             let ids = if on.ids.is_empty() { on.r.id.clone() } else { std.text.join(on.ids, ",") }
             .Some(How { act: web.go("/doubles/${k.name}?ids=${web.encoded(ids)}"), words: if on.many() { .None } else { .Some(t"Merge with another") } })
         } },
+        Deed { name: "everything", words: t"Everything about this person", says: t"All that is kept about them, to read, to give to them, or to erase.", sign: .Files, apart: true, how: { k, on => if on.many() || k.name != "person" { .None } else { .Some(How { act: web.go("/everything/${on.r.id}") }) } } },
         Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. It can be fetched back from the trash.", sign: .Trash, undo: .Back, bad: true, apart: true, how: { k, on =>
             // A colleague leaves, and is not thrown away.
             if !k.may.contains("trash") || k.name == "member" { return .None }
@@ -149,7 +159,7 @@ pub fn deeds() -> Vec<Deed> {
     ]
 }
 
-fn Deed.fits(one: Deed, on: On) -> bool { one.in_trash == on.trashed || one.name is "open" | "pick" }
+fn Deed.fits(one: Deed, on: On) -> bool { one.in_trash == on.trashed || one.name is "open" | "pick" | "everything" }
 fn Deed.item(one: Deed, how: How) -> Item {
     Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, says: .Some(one.says.clone()), act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: one.key.clone(), quick: one.quick, apart: one.apart, bad: one.bad }
 }
@@ -176,8 +186,11 @@ pub enum Do {
     /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
     Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
     Access { said: Access }, Shape { said: Shape }, Runs { said: Runs },
+    Unmute { id: str, why: str, was: str },
     /// One's own name, also for whoever may see no colleague yet.
     Called { given: str, family: str },
+    /// The picture of a person, a colleague or a company, or our own logo: another, none, or not the one that is on its way.
+    Picture { of: scope.Id, picked: str }, Unpicture { of: scope.Id }, StopFile { id: scope.Id },
 }
 
 /// Each is one change and can be taken back, all but erasing.
@@ -188,7 +201,17 @@ pub fn does(what: str, mut d: web.Data) {
         .Keeps(it) => does_keeps(it, mut d),
         .Shape(it) => does_shape(it, mut d),
         .Runs(it) => does_runs(it, mut d),
+        .Unmute { id, why, was } => {
+            let at = (try scope.Id.parse(id)).ok() ?? return
+            let before = std.json.decode<std.json.Value>(was) ?? return
+            for name in ["blocked_at", "blocked_why"] { d.stands_wrong(id, name, "", "") }
+            let change = web.set("person", at, [web.put<Option<str>>("blocked_at", .None), web.put("blocked_why", why)])
+            d.change([change.only_if("blocked_at", before)], t"The block on mailings is lifted.")
+        },
         .Called { given, family } => d.does("profile.change", scope.signin.ProfileChange { given: .Some(given.clone()), family: .Some(family.clone()) }, t"Your name is saved.", true),
+        .Picture { of, picked } => d.sends_files(picked, of, true),
+        .Unpicture(of) => d.does("picture.drop", scope.files.DropPicture { of }, t"The picture is taken away.", true),
+        .StopFile(id) => d.stops_file(id),
         .Trash { kind, ids } => {
             let writes = [web.trash(kind, id) for id in ids_of(ids)]
             let n = writes.len()
@@ -253,7 +276,7 @@ pub fn keys_everywhere() -> Vec<(str, web.Words)> {
 }
 /// What a list hears besides, and Today.
 pub fn keys_in_lists() -> Vec<(str, web.Words)> {
-    [("↑ ↓", t"The row above or below"), ("Home End", t"The first row or the last"), ("← →", t"Along what stands in a row"), ("Ctrl A", t"Pick all of them"), ("Ctrl C", t"Copy the row, or all that are picked"), ("Alt ↑ ↓", t"The record before or after the open one"), ("J K", t"The next one in Today, or the one before")]
+    [("M", t"Only mine, or all again"), ("↑ ↓", t"The row above or below"), ("Home End", t"The first row or the last"), ("← →", t"Along what stands in a row"), ("Ctrl A", t"Pick all of them"), ("Ctrl C", t"Copy the row, or all that are picked"), ("Alt ↑ ↓", t"The record before or after the open one"), ("J K", t"The next one in Today, or the one before")]
 }
 /// The sign of what is not somebody and has no logo.
 pub fn sign_of(kind: str) -> Sign {

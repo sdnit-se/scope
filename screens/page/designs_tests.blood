@@ -1,0 +1,143 @@
+/// The designs and the brand, without a browser.
+namespace page
+
+const ONE_DESIGN: str = "22222222-2222-4222-8222-222222222222"
+fn designs_page(address: str = "/designs", kept: str = "", late: bool = false) -> web.Trial {
+    let keeps: Map<str, str> = Map.new()
+    if !kept.is_empty() { keeps.insert("unsaved brand $ME", kept.clone()) }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    let starter = "{\"id\":\"s\",\"cols\":[{\"id\":\"c\",\"share\":1,\"parts\":[{\"id\":\"h\",\"type\":\"heading\",\"level\":1}]}]}"
+    let content = PAGE_OF_IT.replace("\"footer\":", "\"starter\":[$starter],\"footer\":")
+    web.trial(site, address, [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("design", "[{\"id\":\"$ONE_DESIGN\",\"name\":\"Winter\",\"content\":$content,\"changed_at\":null,\"trashed_at\":null}]"), ("draft", "[]")], begins: web.Begins { kept: keeps }, says_no: if late { "It is too late for that." } else { "" }, says_code: if late { "late" } else { "" }, kinds: mail_kinds(), says: [("total", "{\"groups\":[{\"key\":{\"id\":\"$ONE_DESIGN\"},\"count\":3}],\"rests\":[\"draft\"]}")])
+}
+fn sent_last(t: web.Trial, what: str) -> str {
+    let out: str = ""
+    for one in t.sent { if one.contains(what) { out = one.clone() } }
+    out
+}
+
+test "a design shows how many letters follow it, and a letter in it begins with its sections under ids of their own" {
+    let p = designs_page()
+    assert p.shows("Winter") && p.shows("3 letters follow it")
+    p.press("Write a letter")
+    let made = sent_last(p, "\"make\":true")
+    assert made.contains("\"kind\":\"draft\"") && made.contains("\"design\":\"$ONE_DESIGN\"") && made.contains("\"type\":\"heading\"") && !made.contains("\"id\":\"h\"")
+    assert p.address().starts_with("/designer/")
+}
+
+test "the brand is changed where it is seen, saved over what was seen, and taken back" {
+    let p = designs_page("/designs?show=brand")
+    p.types("Who it is from", "Aspvik AB")
+    // Nobody can be from nobody, and half a colour is none.
+    p.types("Name, where there is no picture", " ")
+    p.press("Accent: #555555")
+    p.types("Code of a colour", "#12")
+    p.waits(500)
+    let sent = sent_last(p, "\"kit\"")
+    assert sent.contains("Aspvik AB") && sent.contains("\"from\"") && sent.contains("\"name\":\"Scope\"") && sent.contains("\"accent\":\"#555555\"")
+    p.settles()
+    assert p.shows("Saved")
+    p.types("Code of a colour", "#1A5F7A")
+    p.waits(500)
+    assert sent_last(p, "\"kit\"").contains("\"accent\":\"#1a5f7a\"")
+    p.settles()
+    p.press("Undo")
+    p.waits(500)
+    assert sent_last(p, "\"kit\"").contains("\"accent\":\"#555555\"")
+    p.refuses("Somebody was first.", "moved")
+    p.settles()
+    assert p.shows("Somebody has changed the brand since you opened it")
+}
+
+test "what is written while the brand is on its way is saved over it, and not taken for a colleague's" {
+    let p = designs_page("/designs?show=brand")
+    p.types("Who it is from", "Aspvik")
+    p.waits(500)
+    let first = p.sent.len()
+    p.types("Who it is from", "Aspvik AB")
+    p.waits(500)
+    assert p.sent.len() == first && p.shows("Saving ...")
+    p.settles()
+    p.waits(500)
+    let sent = sent_last(p, "\"kit\"")
+    assert sent.contains("\"sender\":\"Aspvik AB\"") && sent.contains("\"sender\":\"Aspvik\"")
+    p.settles()
+    assert p.shows("Saved") && p.holds("Who it is from") == "Aspvik AB"
+}
+
+test "what was written of the brand before the tab was closed goes when somebody is here again, and a logo finds its way after they have left the page" {
+    let p = designs_page("/designs?show=brand")
+    p.types("Who it is from", "Aspvik AB")
+    let kept = p.kept.lookup("unsaved brand $ME") ?? ""
+    assert kept.contains("Aspvik AB")
+    let q = designs_page("/designs?show=brand", kept, true)
+    q.waits(500)
+    q.settles()
+    let sent = sent_last(q, "\"from\"")
+    assert sent.contains("Aspvik AB") && !sent.contains("until") && q.shows("Saved") && q.holds("Who it is from") == "Aspvik AB"
+    q.drops_files("[{\"key\":\"k1\",\"name\":\"logo.png\",\"size\":10}]")
+    let call = q.app.d.pictures[0].call.clone()
+    q.happens(web.Happened { what: "go", text: "/deal" })
+    q.happens(web.Happened { what: "pictured", text: call, status: 200 }, "{\"src\":\"${"cd".repeat(32)}\"}")
+    q.happens(web.Happened { what: "go", text: "/designs?show=brand" })
+    q.settles()
+    q.waits(500)
+    assert sent_last(q, "\"from\"").contains("cdcd")
+}
+
+test "a brand colour that is emptied waits for the next one, and a save whose answer was lost is asked for again and not taken for a colleague's" {
+    let p = designs_page("/designs?show=brand")
+    p.press("Accent: #555555")
+    let before = p.sent.len()
+    p.types("Code of a colour", "")
+    p.waits(500)
+    assert p.sent.len() == before && p.shows("Saved")
+    p.types("Code of a colour", "#1a5f7a")
+    p.waits(500)
+    let first = sent_last(p, "\"from\"")
+    p.loses()
+    p.types("Who it is from", "Aspvik AB")
+    p.waits(500)
+    // The same goes again before anything else does.
+    assert sent_last(p, "\"from\"") == first && p.sent.len() == before + 2
+    p.settles()
+    p.waits(500)
+    assert sent_last(p, "\"from\"").contains("Aspvik AB") && sent_last(p, "\"from\"").contains("\"accent\":\"#1a5f7a\"")
+    p.settles()
+    assert p.shows("Saved") && p.holds("Who it is from") == "Aspvik AB"
+}
+
+test "a save that was answered while another page was open is known when somebody is back, and what they wrote after it goes over it" {
+    let p = designs_page("/designs?show=brand")
+    p.types("Who it is from", "Aspvik")
+    p.waits(500)
+    p.types("Who it is from", "Aspvik AB")
+    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/designs?show=brand" })
+    p.settles()
+    assert p.holds("Who it is from") == "Aspvik AB"
+    p.types("Who it is from", "Aspvik AB, Umeå")
+    p.waits(500)
+    p.settles()
+    p.waits(500)
+    let sent = sent_last(p, "\"from\"")
+    assert sent.contains("\"sender\":\"Aspvik AB, Umeå\"") && sent.contains("\"sender\":\"Aspvik\"")
+}
+
+test "the designs that are used most come first" {
+    let p = designs_page()
+    p.becomes("design", "[{\"id\":\"$DRAFT\",\"name\":\"Autumn\",\"content\":$PAGE_OF_IT},{\"id\":\"$ONE_DESIGN\",\"name\":\"Winter\",\"content\":$PAGE_OF_IT}]")
+    let all = p.reads()
+    assert (all.find("Winter") ?? 0) < (all.find("Autumn") ?? 0) && all.contains("No letter follows it")
+}
+
+test "whoever may see designs and no letters has the designs, and is not offered to write one" {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Any, ListAt, ListSaid>("*")] }
+    let kinds = "[{\"name\":\"design\",\"words\":\"Designs\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}]"
+    let p = web.trial(site, "/deal", [("design", "[{\"id\":\"$ONE_DESIGN\",\"name\":\"Winter\",\"content\":$PAGE_OF_IT}]")], kinds: kinds)
+    p.closed.push("total")
+    p.happens(web.Happened { what: "go", text: "/designs" })
+    p.settles()
+    assert p.shows("Winter") && !p.shows("Fetching") && !p.shows("Write a letter")
+}

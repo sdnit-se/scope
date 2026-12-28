@@ -2,6 +2,7 @@
 import { hands } from './hands.ts'
 import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
+import { packs, type Part } from './pack.ts'
 import { writes } from './writes.ts'
 import { pictured, type Cut } from './picture.ts'
 
@@ -9,8 +10,9 @@ type Errand =
   | { do: 'Aside'; sheet: string }
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
-  | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Chance' } | { do: 'Leave'; to: string }
+  | { do: 'Pack'; name: string; parts: Part[] }
+  | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
@@ -52,6 +54,9 @@ let spare = '', aside = '', returns = 0n
 export const tell = (what: Happened, body = none) => {
   // While it is begun anew nothing is heard. What comes from the server then is asked for again.
   if (!program) return
+  // Whoever goes elsewhere has written all that they will here.
+  // Ctrl Z beside a text takes back the last thing that was done, which may be a point that was ticked in it just now.
+  if (what.what === 'go' || what.what === 'back' || what.key === 'Escape' || what.key === 'Mod+z' && (document.activeElement as HTMLElement | null)?.contentEditable !== 'true') written.all_rest()
   let about = 0n
   try {
     if (what.node) about = where(program, what.node)
@@ -93,6 +98,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   }
   if (name === 'letters') { written.letters(node as HTMLElement, value ?? '[]'); return }
   if (name === 'marked') { written.marks(node as HTMLElement, value ?? ''); return }
+  if (name === 'data-unsaved') { written.unsaved(node as HTMLElement, value); return }
   if (name === 'copies') { written.copies(node as HTMLElement, value ?? '[]'); return }
   if (name === 'contenteditable') written.opens(node as HTMLElement)
   // A sign leads to its drawing in the page, and all else to an address.
@@ -150,18 +156,26 @@ const away = (node: Node) => {
 }
 const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
 
+/** What comes into one that is open may make it larger than the room that it was given. */
+const grows = new ResizeObserver((all) => { for (const { target } of all) {
+  const it = target as HTMLElement, { height, right, bottom } = it.getBoundingClientRect()
+  // From the edge it has all of the window to be as wide as it wants.
+  if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
+  if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
+} })
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
-  const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
+  const by = it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
   const { width, height } = it.getBoundingClientRect()
-  // One of the rail's stands beside it. From the lower half it goes upwards, since more may come into it.
+  // One of the rail's stands beside it, wherever the pointer was a moment ago. From the lower half it goes upwards, since more may come into it.
   if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > innerHeight / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
   const under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
+  grows.observe(it)
 }
 
 // ── What it is asked to do ──
@@ -190,21 +204,26 @@ const chance = () => {
 const picked = new Map<string, File>()
 let under = 0
 const PART = 1_048_576
+const pouring = new Map<string, AbortController>()
 const pours = async (id: string, file: File) => {
+  const controller = new AbortController()
+  pouring.set(id, controller)
   let next = 0, status = 200, said = none
   under++
   warn()
   const part = async (n: number) => {
     for (const wait of [300, 1_500, 0]) {
-      const answer = await fetch(`/file/${id}/${n}`, { method: 'POST', body: file.slice(n * PART, (n + 1) * PART) }).catch(() => undefined)
-      if (answer?.ok) return
+      const answer = await fetch(`/file/${id}/${n}`, { method: 'POST', signal: controller.signal, body: file.slice(n * PART, (n + 1) * PART) }).catch(() => undefined)
+      if (controller.signal.aborted || answer?.ok) return
       if (!wait || (answer && answer.status < 500)) { status = answer?.status ?? 0; said = answer ? new Uint8Array(await answer.arrayBuffer()) : none; return }
       await new Promise((go) => setTimeout(go, wait))
     }
   }
-  await Promise.all([0, 1, 2].map(async () => { while (status === 200 && next * PART < file.size) await part(next++) }))
+  await Promise.all([0, 1, 2].map(async () => { while (!controller.signal.aborted && status === 200 && next * PART < file.size) await part(next++) }))
   under--
   warn()
+  pouring.delete(id)
+  if (controller.signal.aborted) return
   if (status === 200) for (const [key, one] of picked) if (one === file) picked.delete(key)
   tell({ what: 'poured', text: id, status }, said)
 }
@@ -224,17 +243,72 @@ const taken = (node: Node | undefined, all: Iterable<File>) => {
 }
 
 let disconnected = false
+// A bounded read from the same file store as a picture. Never follow a redirect.
+let reading: AbortController | undefined
+const readFile = async (path: string, controller: AbortController) => {
+  const timeout = setTimeout(() => controller.abort(), 15000)
+  try {
+    const response = await fetch(path, { redirect: 'error', signal: controller.signal })
+    const limit = 8_000_000
+    if (!response.ok || !response.body || Number(response.headers.get('Content-Length')) > limit) throw Error()
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      const part = await reader.read()
+      if (part.done) break
+      size += part.value.length
+      if (size > limit) throw Error()
+      chunks.push(part.value)
+    }
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length }
+    return bytes
+  } finally { clearTimeout(timeout); controller.abort() }
+}
+
+/** What the program knows to be kept of a text, and whether that is another now, which it is told at once. */
+const had = new Map<string, string>()
+const differs = (name: string) => {
+  const now = localStorage.getItem(kept + name) ?? '""'
+  if (now === (had.get(name) ?? '""')) return false
+  had.set(name, now); queueMicrotask(() => tell({ what: 'kept', key: name, text: now })); return true
+}
+/** A browser can refuse the clipboard, by what somebody has chosen there or since a page is not safe enough. Then the older way is tried, which needs no leave. When that fails too, the text is marked
+ * where it stands, for whoever sits there to copy. 200 is that it is copied, 409 that it is marked, and 403 that neither went. */
+const copies = async (text: string) => {
+  try { await navigator.clipboard.writeText(text); return 200 } catch { /* The older way, below. */ }
+  let took = false
+  const gives = (event: ClipboardEvent) => { event.clipboardData?.setData('text/plain', text); event.preventDefault(); event.stopImmediatePropagation(); took = true }
+  addEventListener('copy', gives, true)
+  try { if (document.execCommand('copy') && took) return 200 } finally { removeEventListener('copy', gives, true) }
+  const there = [...root.querySelectorAll<HTMLElement>('*')].find((one) => one.textContent === text && one.checkVisibility())
+  if (!there) return 403
+  getSelection()?.selectAllChildren(there)
+  return 409
+}
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
     early = undefined
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
+  } else if (one.do === 'StopPour') {
+    picked.delete(one.key)
+    pouring.get(one.id)?.abort()
   } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
   else if (one.do === 'Read') {
     const file = picked.get(one.key)
     picked.delete(one.key)
     const failed = () => tell({ what: 'read', text: one.key, status: 0 })
-    if (!file) queueMicrotask(failed)
+    if (/^\/file\/[a-f0-9-]{36}$/.test(one.key)) {
+      // A late answer from the first A must not finish the last read in A → B → A.
+      reading?.abort()
+      const current = reading = new AbortController()
+      void readFile(one.key, current).then(bytes => {
+        if (reading === current) tell({ what: 'read', text: one.key, status: 200 }, bytes)
+      }, () => { if (reading === current) failed() })
+    } else if (!file) queueMicrotask(failed)
     else void file.arrayBuffer().then((bytes) => tell({ what: 'read', text: one.key, status: 200 }, new Uint8Array(bytes)), failed)
   } else if (one.do === 'Download') {
     const link = document.createElement('a')
@@ -245,7 +319,9 @@ const errand = (one: Errand) => {
   }
   else if (one.do === 'Picture') {
     const from = one.of ? fetch(`/platform/api/mail/assets/${one.of}`).then((it) => it.blob()) : Promise.resolve(picked.get(one.key) ?? new Blob())
-    void from.catch(() => new Blob()).then((it) => pictured(it, one.name, one.cut ?? undefined, asks)).then(({ status, body }) => { picked.delete(one.key); tell({ what: 'pictured', text: one.call, status }, body) })
+    under++
+    warn()
+    void from.catch(() => new Blob()).then((it) => pictured(it, one.name, one.cut ?? undefined, asks)).then(({ status, body }) => { picked.delete(one.key); under--; warn(); tell({ what: 'pictured', text: one.call, status }, body) })
   }
   else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
@@ -262,6 +338,8 @@ const errand = (one: Errand) => {
   else if (one.do === 'Aside') aside = one.sheet
   else if (one.do === 'OnClose') { onClose = one.warn ? one : undefined; warn() }
   else if (one.do === 'Keep') {
+    // Several windows write in a text by turns. One that has not heard what another has just written there hears that first, and nothing is written over.
+    if (one.name.startsWith('text ')) { if (differs(one.name)) return; had.set(one.name, one.value) }
     localStorage.setItem(kept + one.name, one.value)
     // Only the tab which handed this over may check it on reload. Another tab opening must not withdraw a send.
     const receipt = 'checking.' + one.name
@@ -270,7 +348,9 @@ const errand = (one: Errand) => {
     if (one.name === 'look') lights()
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
-  else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
+  else if (one.do === 'CopyLink') void navigator.clipboard.writeText(location.href)
+  else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
+  else if (one.do === 'Copy') void copies(one.text).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance() }))
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
@@ -287,15 +367,19 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
     const keys = hears.get(node)?.get(what)
     if (keys && (key === undefined || keys.includes(key))) return node as HTMLElement
     // A key or a press in what lies on top does nothing in the list under it. Taking back does, wherever one is.
+    if (key && !key.startsWith('Mod+') && (node as Element).getAttribute?.('role') === 'dialog') return undefined
     if ((key ? !key.startsWith('Mod+') : presses.includes(what)) && (node as Element).hasAttribute?.('popover')) return undefined
   }
   return undefined
 }
+// Losing focus when a file or a field changes must not send a key to the page underneath.
+const keyTarget = (event: Event) => event.target !== document.body ? event.target :
+  [...root.querySelectorAll<HTMLElement>('[role="dialog"]')].reverse().find(el => !el.closest('[inert], [hidden], [popover]:not(:popover-open)') && el.getClientRects().length) ??
+  root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
   // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
   if (changing) return false
-  // A key that is hit while nothing has the keyboard is for the page as a whole.
-  const from = event.target === document.body ? root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild : event.target
+  const from = key ? keyTarget(event) : event.target
   const node = near(from, what, key)
   if (node && (what === 'enter' || presses.includes(what))) {
     // A list hears it for its rows, and is told which of them it was.
@@ -390,6 +474,20 @@ const menu = (event: Event, x: number, y: number) => {
 root.addEventListener('contextmenu', (event) => menu(event, event.clientX, event.clientY))
 // An iPhone says nothing of a finger that is held still. The menu comes when it is lifted, since a browser shuts whatever has opened under a finger that is down.
 let holds: ReturnType<typeof setTimeout> | undefined, held: { x: number; y: number } | undefined
+// On a surface that asks for it, a horizontal swipe acts like an arrow key.
+const zoomed = () => (window.visualViewport?.scale ?? 1) > 1
+let swipe: Touch | undefined
+root.addEventListener('touchcancel', () => { swipe = undefined }, { passive: true })
+root.addEventListener('touchstart', (event) => {
+  swipe = !zoomed() && event.touches.length === 1 && (event.target as Element).closest('[data-swipe]') ? event.touches[0] : undefined
+}, { passive: true })
+root.addEventListener('touchend', (event) => {
+  const start = swipe, end = event.changedTouches[0]
+  swipe = undefined
+  if (!start || !end || zoomed() || start.identifier !== end.identifier) return
+  const dx = end.clientX - start.clientX, dy = end.clientY - start.clientY
+  if (Math.abs(dx) > Math.max(60, Math.abs(dy) * 2)) hears_it(event, 'writing', {}, dx < 0 ? 'ArrowRight' : 'ArrowLeft')
+}, { passive: true })
 root.addEventListener('touchstart', (event) => {
   const { clientX: x, clientY: y } = event.touches[0]!
   clearTimeout(holds); held = undefined
@@ -415,8 +513,9 @@ document.addEventListener('keydown', (event) => {
   // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
   const mod = event.ctrlKey || event.metaKey, named = event.key === ' ' ? 'Space' : mod ? event.key.replace(/^.$/, (one) => one.toLowerCase()) : event.key
   const key = `${mod ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && (mod || event.key.length > 1) ? 'Shift+' : ''}${named}`
-  // Whoever has marked some words means those.
-  if (key === 'Mod+c' && getSelection()?.isCollapsed === false) return
+  // In a field these are its own, and whoever has marked some words means those.
+  if ((key === 'Mod+a' || key === 'Mod+c') && in_field(event) || key === 'Mod+c' && getSelection()?.isCollapsed === false) return
+  if ((key === 'ArrowLeft' || key === 'ArrowRight') && (event.target as Element).closest('[data-scroll-keys]')) return
   // The line takes the place of what is open. A value that is written there is saved first, as whenever one leaves it. A box says that it was shut only a moment later. A note keeps each letter
   // by itself, and is left as it is, or nobody would find the way back to where they were in it.
   const boxes = key === 'Mod+k' ? [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')] : []
@@ -447,7 +546,7 @@ document.addEventListener('keydown', (event) => {
   if (letter && document.activeElement === writtenIn && performance.now() - lastInput < 500 && /^[\p{L}]$/u.test(event.key)) return
   // A value that can be written in takes the first letter before a shortcut around it.
   if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
-  const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(event.target === document.body ? root.firstElementChild : event.target, 'keys', both)
+  const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(keyTarget(event), 'keys', both)
   if (to) {
     // Whoever writes a word that nothing takes means none of its letters, so this waits a moment for the next one.
     event.preventDefault(); jumps = setTimeout(() => tell({ what: 'keys', node: numbers.get(to)!, key: both }), 300)
@@ -486,9 +585,13 @@ addEventListener('resize', () => { for (const node of nodes.values()) if (hears.
 addEventListener('popstate', () => { if (document.activeElement?.matches(writable)) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') lights()
-  if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
+  if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
+  else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 addEventListener('pagehide', () => tell({ what: 'gone' }))
-document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
+// A page that has slept, or that one goes back to, may have been told nothing of what was kept meanwhile.
+const wakes = () => { for (const key of Object.keys(localStorage)) if (key.startsWith(kept + 'text ')) differs(key.slice(kept.length)) }
+addEventListener('pageshow', (event) => { if (event.persisted) wakes() })
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakes(); tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }) })
 
 // ── Beginning, and beginning again with a new version ──
 
@@ -507,11 +610,17 @@ const words = async (language: string) => language === 'sv' ? swedish ??= fetch(
 }).catch((e) => { swedish = undefined; throw e }) : ''
 let compiled: Promise<WebAssembly.Module> | undefined
 draws(() => fetch(file('letter.wasm')), () => tell({ what: 'has', text: 'letter' }))
-const prepare = () => compiled ??= WebAssembly.compileStreaming(fetch(file('screens.wasm'))).catch((e) => { compiled = undefined; throw e })
+// Match the preload without crossorigin. WebKit downloads a CORS preload twice and remembers even a failed preload.
+let retries = 0
+const prepare = () => {
+  const name = file('screens.wasm') + (retries ? `?again=${retries}` : '')
+  return compiled ??= WebAssembly.compileStreaming(fetch(name, { mode: 'no-cors', credentials: 'include' })).catch((e) => { retries++; compiled = undefined; throw e })
+}
 /** Nothing waits between the copy of the old one and the new one, or a reply could get lost there. Until the new one has said how the page looks, the old one is the program. */
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
   const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
+  for (const [name, value] of Object.entries(all)) if (name.startsWith('text ')) had.set(name, value!)
   it.__wasm_call_ctors?.()
   const body = lent(it, was ? none : answered)
   if (body[1]) early = undefined
@@ -519,7 +628,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)

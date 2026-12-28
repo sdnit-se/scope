@@ -149,10 +149,10 @@ impl web.Page<TodayAt, TodaySaid> for Today {
 
     fn view(s: Self, at: TodayAt, mut v: web.View) {
         let .Some(box) = s.inbox.now else {
-            if !s.inbox.sorry.is_empty() || s.inbox.stamp() > 0 {
+            v.el("section", part.PANE, [.Label(t"Today")]) { v => if !s.inbox.sorry.is_empty() || s.inbox.stamp() > 0 {
                 part.sorry(mut v, s.inbox.sorry)
-                part.button(mut v, t"Try again", web.say(TodaySaid.Refresh))
-            } else { part.empty(mut v, t"Fetching ...") }
+                part.bar(mut v) { v => part.button(mut v, t"Try again", web.say(TodaySaid.Refresh)) }
+            } else { part.empty(mut v, t"Fetching ...") } }
             return
         }
         let mine: Option<web.Link> = if v.me.member is .Some(id) && s.mine.by(id) is .Some(person) {
@@ -167,11 +167,12 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         let here = rows.find_index({ i => i.what == at.open })
         let outside = if here.is_none() && s.team.thread(at) is .Some(id) {
             let draft = letter_draft(mut v, "reply $id")
-            !draft.now.text.is_empty() || v.sending(draft)
+            !draft.now.text.is_empty() || !draft.now.picked.is_empty() || !draft.now.files.is_empty() || v.sending(draft)
         } else { false }
         let next = if here is .Some(n) { n + 1 } else { 0u64 }
         let keys: Vec<web.Set> = [.Label(t"Today")]
         if v.open.is_empty() && (!overview || preview) {
+            if s.team.thread(at).is_some() { keys.push(.Keys("r", web.focus("write"))) }
             if next < rows.len() { keys.push(.Keys("j", open_waiting(rows[next]))) }
             if here is .Some(n) && n > 0 { keys.push(.Keys("k", open_waiting(rows[n - 1]))) }
         }
@@ -276,7 +277,7 @@ fn fits_today(i: scope.inbox.Item, at: TodayAt) -> bool {
     let tray = if i.dismissed { "dismissed" } else if i.until.is_some() { "later" } else { "" }
     if at.tray != tray || !at.only.is_empty() && i.kind != at.only { return false }
     if at.words.is_empty() { return true }
-    let text = "${i.title} ${i.about} ${i.state} ${i.email ?? ""} ${i.written ?? ""}".lower()
+    let text = "${i.title} ${i.about} ${std.text.join(scope.names_of(i.state), " ")} ${i.email ?? ""} ${i.written ?? ""}".lower()
     at.words.lower().split(" ").all({ word => text.contains(word) })
 }
 

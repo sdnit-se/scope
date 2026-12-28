@@ -512,3 +512,23 @@ test "two who answer the same mail of a colleague's have a conversation each, un
         }
     }
 }
+
+test "the shared inbox recognises the older wire spelling before and after a person changes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (by, _) = (hired("Sven", ["seller"])?, shared_mailbox()?)
+            let (wire, local) = ("hello@xn--lvsj-koa6i.example", "hello@älvsjö.example")
+            let person = new_person(by, "first@acme.example")?
+            let _ = Db.ask(sql"UPDATE person_all SET email = $wire WHERE id = $person")?
+            let _ = Db.ask(sql"UPDATE person_email SET email = $wire, hash = ${std.enc.hex_str(Vault.hash(wire))} WHERE person = $person")?
+            let _ = arrives(plain_mail("Hello <$wire>", "a1@kund.test", "", "Hello"))?
+            assert at(threads(by, r#"["person"]"#)?, "rows.0.person.id") == "$person"
+            assert count(sql"SELECT 1 FROM about WHERE target = $person")? == "1"
+            let _ = Db.ask(sql"DELETE FROM mail_mark WHERE mark = $local")?
+            let _ = Db.ask(sql"INSERT OR IGNORE INTO mail_mark (id, mark) SELECT id, $wire FROM message")?
+            let _ = Db.ask(sql"DELETE FROM about_all WHERE target = $person")?
+            wrote(by, [Change.to("person", person, [to("email", local)])])?
+            assert count(sql"SELECT 1 FROM about WHERE target = $person")? == "1"
+        }
+    }
+}
