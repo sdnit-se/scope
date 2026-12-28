@@ -14,6 +14,8 @@ export const over_words = (root: HTMLElement) => {
       if (bar.matches(':popover-open') !== shows) { if (shows) bar.showPopover(); else bar.hidePopover() }
       if (!shows || stays) continue
       bar.style.width = finger ? '100%' : ''; bar.style.borderRadius = finger ? '0' : ''; bar.toggleAttribute('data-low', finger)
+      // A thumb needs more room than a pointer.
+      bar.style.padding = finger ? '6px 12px' : ''; (bar.firstElementChild as HTMLElement).style.gap = finger ? '16px' : ''
       const { width, height } = bar.getBoundingClientRect(), view = visualViewport!, first = words[0], last = words.at(-1)
       if (finger) { bar.style.left = '0'; bar.style.top = `${view.offsetTop + view.height - height}px`; continue }
       bar.style.left = `${Math.max(4, Math.min(first!.left - 8, innerWidth - width - 4))}px`

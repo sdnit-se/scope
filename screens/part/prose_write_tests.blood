@@ -45,7 +45,7 @@ fn becomes(words: str, does: str, after: str) needs { std.test.Asserts } {
         match one {
             "enter" => w.asks("insertParagraph"), "break" => w.asks("insertLineBreak"), "back" => w.asks("deleteContentBackward"), "delete" => w.asks("deleteContentForward"), "undo" => w.does(.Undo), "redo" => w.does(.Redo),
             "tab" => w.does(.Deeper), "out" => w.does(.Out), "bold" | "italic" | "code" | "strike" | "underline" => w.does(.Mark(one.clone())),
-            "rule" => w.does(.Rule),
+            "rule" => w.does(.Rule), "up" | "down" | "copy" | "gone" => w.does(.Block(one.clone())),
             _ => { if one.starts_with("link ") { w.does(.Link(one[5..].clone())) } else if one.starts_with("turn ") { w.does(.Turn(one[5..].clone())) } else if one.starts_with("paste ") { w.asks("insertText", one[6..].clone().replace("/", "\n")) } else { w.types(one) } },
         }
         holds("$words, $does", w.lines)
@@ -302,4 +302,18 @@ test "a line is made under a picture only where that alone is marked, and what i
         w.does(.Said(Said { how: "insertText", text: "new", was: "${a.line} ${a.at} ${b.line} ${b.at}", from: a, to: b }))
         std.test.assert_eq_str(body, words(w.lines), "new")
     }
+}
+
+test "a block changes places with its neighbours, comes twice or goes, with all that stands under it" {
+    for (was, does, after) in [
+        ("one\n\ntwo|\n\nthree", "up", "two|\n\none\n\nthree"), ("one\n\ntwo|\n\nthree", "down", "one\n\nthree\n\ntwo|"), ("one|\n\ntwo", "up", "one|\n\ntwo"), ("one\n\ntwo|", "down", "one\n\ntwo|"),
+        // A point goes with what is under it, and stays in its list.
+        ("- a\n- b|\n  - c\n- d", "down", "- a\n- d\n- b|\n  - c"), ("- a\n  - c\n- b|", "up", "- b|\n- a\n  - c"), ("- a|\n- b\n\nend", "up", "- a|\n- b\n\nend"), ("- a\n- b|\n\nend", "down", "- a\n- b|\n\nend"),
+        // All of a list is one for what stands beside it, and so is a quote.
+        ("x|\n\n- a\n- b\n\nend", "down", "- a\n- b\n\nx|\n\nend"), ("> a|\n>\n> b\n\nend", "down", "end\n\n> a|\n>\n> b"),
+        ("|one\n\ntwo|\n\nthree", "down", "three\n\n|one\n\ntwo|"), ("one\n\n|two\n\nthree|", "up", "|two\n\nthree|\n\none"),
+        ("one|\n\ntwo", "copy", "one\n\n|one\n\ntwo"), ("- a|\n  - b\n- c", "copy", "- a\n  - b\n- |a\n  - b\n- c"),
+        ("one|\n\ntwo", "gone", "|two"), ("one\n\ntwo|", "gone", "one|"), ("one|", "gone", "|"), ("- a|\n  - b\n- c", "gone", "- |c"), ("|one\n\ntwo|\n\nthree", "gone", "|three"),
+        ("one\n\ntwo|", "up, down", "one\n\ntwo|"), ("one\n\ntwo|", "up, undo", "one\n\ntwo|"),
+    ] { becomes(was, does, text(after).shown()) }
 }
