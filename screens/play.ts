@@ -1563,7 +1563,9 @@ const figures = async () => {
       await page.getByText('No blocks on this tab').waitFor()
       await tabs.getByText('Today').click()
       const table = page.getByRole('button', { name: 'Show table' })
-      await table.click()
+      const box = (await table.boundingBox())!
+      is('the grip leaves the whole table button clear', (await handle.boundingBox())!.x >= box.x + box.width)
+      await table.click({ position: { x: box.width - 2, y: box.height / 2 } })
       await page.getByRole('table', { name: 'Deals by stage' }).waitFor()
       await reads(page, 'a dashboard')
       await page.getByRole('button', { name: 'Show chart' }).click()

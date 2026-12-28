@@ -1,17 +1,18 @@
 namespace page
 
 const ON_PAPER: web.Look = web.look("dash-paper", [.Gone, .Print([.Seen, .Weight(.Strong)])])
-const DASH: web.Look = web.look("dash", [.Grow, .Stack(.S3), .Scrolls, .Pad(.S5, .Line), .Narrow([.Pad(.S4, .Line)]), .Print([.Seen, .Flow])])
+const DASH: web.Look = web.look("dash", [.Grow, .Stack(.S3), .Scrolls, .Pad(.S5, .Line), .PadSide(.Right, .S6), .Narrow([.Pad(.S4, .Line)]), .Print([.Seen, .Flow])])
 const DASH_HEAD: web.Look = web.look("dash-head", [.Row(.S3), .Wrap, .Keep])
 const DASH_NAME: web.Look = web.look("dash-name", [.Type(.Read), .Weight(.Strong), .Grow, .Lines])
 const ROW_OF_TABS: web.Look = web.look("dash-tabs", [.Row(.S3), .Scrolls, .Keep, .Pad(.S2, .S2), .Print([.Gone])])
 const ARRANGED: web.Look = web.look("arranged", [.Grid(.S6), .Keep, .Across(.Stretch), .Narrow([.Stack(.S5)]), .Print([.Seen])])
-const BLOCK: web.Look = web.look("dash-block", [.Stack(.S3), .Shrink, .Holds, .Apart(.Bottom, .S6), .Narrow([.Apart(.Bottom, .None)]), .Back(.Sheet), .Edge(.Top, .Line), .Pad(.S4, .None), .Print([.Seen, .Flow])])
+// The 20px between tracks and 12px at the end of the block leave the whole width handle outside its contents.
+const BLOCK: web.Look = web.look("dash-block", [.Stack(.S3), .Shrink, .Holds, .Apart(.Bottom, .S6), .Is("resizable", [.Apart(.Right, .S5), .Print([.Apart(.Right, .None)])]), .Narrow([.Apart(.Bottom, .None)]), .Back(.Sheet), .Edge(.Top, .Line), .Pad(.S4, .None), .Print([.Seen, .Flow])])
 const TOOLS: web.Look = web.look("dash-tools", [.Over(.Top), .Pad(.S4, .S7), .Row(.None), .Along(.End), .Through, .Above, .Is("quiet", [.WhenNear]), .Print([.Gone])])
 const TOOL: web.Look = web.look("dash-tool", [.Solid, .Back(.Sheet), .Row(.None)])
 const BLOCK_TITLE: web.Look = web.look("dash-title", [.LowAtLeast(.Button), .Middle, .Weight(.Strong)])
 const GRIP: web.Look = web.look("dash-grip", [.Row(.None), .High(.Button), .Wide(.Button), .Round(.Corner), .Along(.Middle), .NoMarking, .Solid, .Catch, .Hover([.Back(.Press)])])
-const WIDTH: web.Look = web.look("dash-width", [.Over(.Right), .Beyond(.Line), .Above, .Widens, .StillUnderFinger, .NoMarking, .Pad(.S6, .S5), .Catch, .Round(.Corner), .Hover([.Back(.Chosen)]), .Is("quiet", [.WhenNear]), .Print([.Gone])])
+const WIDTH: web.Look = web.look("dash-width", [.Over(.Right), .Beyond(.S7), .Above, .Widens, .StillUnderFinger, .NoMarking, .Pad(.S6, .S5), .Round(.Corner), .Hover([.Back(.Chosen)]), .Is("quiet", [.WhenNear]), .Print([.Gone])])
 const WIDTH_LINE: web.Look = web.look("dash-width-line", [.High(.Whole), .Edge(.Left, .EdgeSeen)])
 const FORM: web.Look = web.look("dash-form", [.Stack(.S4), .Pad(.S4, .S4), .Back(.Well), .Round(.Corner), .Keep, .Print([.Gone])])
 const CONTENTS: web.Look = web.look("dash-contents", [.Stack(.S4), .Keep])
@@ -182,7 +183,8 @@ fn Piece.draw(p: Piece, blocks: Vec<Piece>, i: u64, changes: bool, at: FiguresAt
     let id = p.id.clone()
     let handles = v.own("handles $id", false)
     let quiet = !handles.now && v.open != "block $id"
-    v.el("article", BLOCK, [.Key(id.clone()), if changes { .Menu(handles.set(true)) } else { .None }, if changes { .Keys("Escape", handles.set(false)) } else { .None }, if changes { .Leave(handles.set(false)) } else { .None }, .Called(title.clone()), .Rides { list: "blocks", key: id.clone() }, .Attr("style", "grid-column-end:span ${p.at.columns};break-inside:avoid")]) { v =>
+    let resizable = changes && !v.narrow
+    v.el("article", BLOCK, [.Key(id.clone()), .IsIf("resizable", resizable), if changes { .Menu(handles.set(true)) } else { .None }, if changes { .Keys("Escape", handles.set(false)) } else { .None }, if changes { .Leave(handles.set(false)) } else { .None }, .Called(title.clone()), .Rides { list: "blocks", key: id.clone() }, .Attr("style", "grid-column-end:span ${p.at.columns};break-inside:avoid")]) { v =>
         let edit = v.own("edit", "")
         let what = p.text("type")
         let page = "${at.open} ${at.tab}"
@@ -225,8 +227,9 @@ fn Piece.draw(p: Piece, blocks: Vec<Piece>, i: u64, changes: bool, at: FiguresAt
             else if what == "text" { part.block_text(mut v, p.value("body")) }
             else if what == "table" {
                 // Twelve tracks between the page margins, with a 20px gutter and space for a scrollbar.
-                let room = (part.list_wide(v, false) - 32 - 16 + 20) * p.at.columns.to_i64() / 12 - 20
-                part.block_list(mut v, id, title, p.text("view"), std.num.parse_u64(p.value("limit").encode()) ?? 10, .Some(room))
+                let gap = if resizable { 32 } else { 20 }
+                let room = (part.list_wide(v, false) - 36 - 16 + 20) * p.at.columns.to_i64() / 12 - gap
+                part.block_list(mut v, id, title, p.text("view"), std.num.parse_u64(p.value("limit").encode()) ?? 10, .Some(room), flush: true)
             }
             else { part.empty(mut v, t"This block could not be read.") }
         }

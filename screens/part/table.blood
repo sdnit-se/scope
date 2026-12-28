@@ -95,9 +95,9 @@ const LIST: web.Look = web.look("list", [.Grow, .Scrolls, .Holds])
 const BODY: web.Look = web.look("body", [.Pad(.None, .S4), .Narrow([.Pad(.None, .S4)])])
 const HEADS: web.Look = web.look("heads", [.Grid(.S6), .Sticks(.Top), .High(.Field), .Back(.Sheet), .Pad(.None, .S4), .Ink(.Faint), .Type(.Small)])
 const HEAD: web.Look = web.look("head", [.Holds, .Row(.None), .Shrink, .High(.Whole), .Is("end", [.Along(.End)])])
-const SORT: web.Look = web.look("sort", [.Row(.S1), .High(.Tab), .Pad(.None, .S3), .Beyond(.S3), .Round(.Corner), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)]), .Is("by", [.Ink(.Ink)])])
-/// It lies in the middle of the space between two columns.
-const EDGE: web.Look = web.look("edge", [.Over(.Right), .Beyond(.S6), .Pad(.S4, .S5), .Above, .Widens, .StillUnderFinger, .NoMarking, .Catch, .Is("last", [.Beyond(.S5)])])
+const SORT: web.Look = web.look("sort", [.Row(.S1), .High(.Tab), .Apart(.Right, .S3), .Is("last", [.Apart(.Right, .S5)]), .Round(.Corner), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)]), .Is("by", [.Ink(.Ink)])])
+/// Leave the five pixels inside the column (nine at the end) clear of the sort button.
+const EDGE: web.Look = web.look("edge", [.Over(.Right), .Beyond(.S6), .Pad(.S4, .S5), .Above, .Widens, .StillUnderFinger, .NoMarking, .Is("last", [.Beyond(.Line)])])
 const EDGE_LINE: web.Look = web.look("edge-line", [.High(.Whole), .Edge(.Left, .Edge)])
 const LINE: web.Look = web.look("line", [
     .Over(.Top), .Grid(.S6), .Tall(.Row), .Pad(.None, .S4), .Round(.Corner), .Under, .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Focus([.Ring(.ActInk)]), .Is("chosen", [.Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("picked", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
@@ -354,16 +354,17 @@ fn heads(mut v: web.View, of: Table, own: web.Own<Columns>, columns: Vec<Column>
     v.el("div", HEADS, [.Role("row")]) { v => for one in columns {
         let (up, down) = (of.sort == one.key, of.sort == "-${one.key}")
         let said = v.tongue.says(one.words)
+        let last = one.key == columns[columns.len() - 1].key
         let what = "column ${of.name} ${one.key}"
         v.el("div", HEAD, [.Key(one.key.clone()), .Role("columnheader"), .IsIf("end", one.end), .Aria("sort", if up { "ascending" } else if down { "descending" } else { "none" }), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v =>
-            v.el("button", SORT, [.Attr("type", "button"), .Menu(web.opens(what, web.TYPED)), .IsIf("by", up || down), .Press(if one.sorts { of.sorts.with(if up { "-${one.key}" } else { one.key.clone() }) } else { web.nothing() }), web.drags(list: of.name.clone(), key: one.key.clone(), called: said.clone(), drop: own.tell(Shift.Move { column: one.key.clone(), before: web.TYPED, now: now.clone() }))]) { v =>
+            v.el("button", SORT, [.IsIf("last", last), .Attr("type", "button"), .Menu(web.opens(what, web.TYPED)), .IsIf("by", up || down), .Press(if one.sorts { of.sorts.with(if up { "-${one.key}" } else { one.key.clone() }) } else { web.nothing() }), web.drags(list: of.name.clone(), key: one.key.clone(), called: said.clone(), drop: own.tell(Shift.Move { column: one.key.clone(), before: web.TYPED, now: now.clone() }))]) { v =>
                 v.el("span", NAMED, []) { v => v.say(one.words) }
                 sign(mut v, if up { .Up } else if down { .Down } else { .None }, same: true)
             }
             if v.open == what { column_place(mut v, one, own, now) }
-            v.el("div", EDGE, [web.widens(list: of.name.clone(), key: one.key.clone(), now: one.px, least: 36, most: 1_200, called: v.tongue.says(t"Width of $said"), done: own.tell(Shift.Widen { column: one.key.clone(), px: web.TYPED })), .IsIf("last", one.key == columns[columns.len() - 1].key)]) { v =>
+            v.el("div", EDGE, [web.widens(list: of.name.clone(), key: one.key.clone(), now: one.px, least: 36, most: 1_200, called: v.tongue.says(t"Width of $said"), done: own.tell(Shift.Widen { column: one.key.clone(), px: web.TYPED })), .IsIf("last", last)]) { v =>
                 // At the very end it would lie over the last letter of what stands there.
-                if !(one.end && one.key == columns[columns.len() - 1].key) { v.leaf("div", EDGE_LINE, []) }
+                if !(one.end && last) { v.leaf("div", EDGE_LINE, []) }
             }
         }
     } }
