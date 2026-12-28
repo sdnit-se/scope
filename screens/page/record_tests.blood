@@ -256,8 +256,13 @@ fn saves_with_photo(mut p: web.Trial, words: str, away: bool = false) -> str nee
     if !words.is_empty() { p.writes("Write a note", words) }
     p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
     p.settles()
+    saves_what_is_there(mut p, away)
+}
+fn saves_what_is_there(mut p: web.Trial, away: bool = false) -> str needs { std.test.Asserts } {
     p.press("Save")
     if away { p.happens(web.Happened { what: "hidden" }) }
+    // What was written before it goes first.
+    if !p.sent.any({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") }) { p.settles_once() }
     let made = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })
     assert made.len() == 1 && !made[0].contains("/file/") && !made[0].contains("file.done")
     let id = made[0].split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
@@ -278,7 +283,7 @@ test "the words of a note wait for no picture, which is put on it when it has co
         assert p.holds("Write a note") == "" && p.shows("Sending Boat.png") && saves_of(p, note).is_empty()
         let was = if words.is_empty() { "Boat.png" } else { words.clone() }
         // However long it takes, and another window hears all the while that this one has it.
-        for _i in 0..4 { let before = keeps_of(p, note); p.waits(3_000); assert keeps_of(p, note) != before && !before.is_empty(); p.settles() }
+        for _i in 0..4 { let before = keeps_of(p, note); p.waits(31_000); assert keeps_of(p, note) != before && !before.is_empty(); p.settles() }
         assert saves_of(p, note).is_empty()
         let last = p.app.d.latest()
         p.poured()
@@ -289,6 +294,17 @@ test "the words of a note wait for no picture, which is put on it when it has co
         // Whoever takes back the last thing they did takes back the note, and not the picture alone.
         assert last.is_some() && p.app.d.latest() == last
     }
+}
+
+test "a picture that has come just before its note was there is put on it at once" {
+    let p = much()
+    p.writes("Write a note", "Look")
+    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.settles()
+    // All of it is sent, and the server has not said so yet.
+    p.poured()
+    let note = saves_what_is_there(mut p)
+    assert p.app.d.files.is_empty() && saves_of(p, note).len() == 1 && saves_of(p, note)[0].contains("![Boat.png](/file/") && keeps_of(p, note) is "" | "\"\""
 }
 
 test "a note that is not taken comes back with its picture, and nothing else is left of it" {
