@@ -18,11 +18,13 @@ export const frame = ({ page, css }: Drawing, narrow: boolean) => {
       parent.inside += tag === '#' ? inside : `<${tag}${attrs}>${inside}` + (['input', 'img', 'br'].includes(tag) ? '' : `</${tag}>`)
     } else throw Error('A first draw changes an existing node.')
   }
-  return `<style media="(${narrow ? 'max-width:599px' : 'min-width:600px'})">${css}#waiting .${narrow ? 'broad' : 'narrow'}{display:none}</style><div inert aria-hidden="true" class="${narrow ? 'narrow' : 'broad'}">${nodes[0]!.inside}</div>`
+  const size = narrow ? 'narrow' : 'broad'
+  return `<style media="(${narrow ? 'max-width:599px' : 'min-width:600px'})">${css}#waiting>.${size}{display:block}</style><div inert aria-hidden="true" class="${size}">${nodes[0]!.inside}</div>`
 }
 
 // Use the same row height and colours as the list, including on a phone and in the dark.
 export const waiting = `<style>
+#waiting>div{display:none}
 #waiting .list{overflow:hidden}
 #waiting .empty{display:none}
 #waiting .many{height:100vh!important;background:repeating-linear-gradient(to bottom,transparent 0 calc(var(--row) - 1px),var(--line) 0 var(--row))}
