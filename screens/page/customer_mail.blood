@@ -62,7 +62,11 @@ fn MyMail.on(mut s: MyMail, what: KeepSaid, mut d: web.Data) {
 }
 
 fn LastMonth.send(mut m: LastMonth, step: scope.Step, mut d: web.Data) {
-    m.call = d.sends_here([step.clone()], t"Done.", true)
+    let left = if !m.importing { t"Preview closed. No messages were kept." }
+        else if m.approvals.len() > 1 { t"Import stopped. Look at the last 30 days again to keep the rest." }
+        else { t"Import finished. Check the saved messages in Your Gmail." }
+    m.call = d.sends_here([step.clone()], left, true)
+    d.stays()
     d.flights[d.flights.len() - 1].report = true
 }
 
@@ -232,6 +236,7 @@ fn month_actions(mut v: web.View, m: LastMonth) {
             v.el("p", part.PROSE, []) { v => v.say(if n == 1 { t"One message" } else { t"$n messages" }) }
             if names.len() == m.people.len() && !names.contains("") {
                 v.el("p", part.PROSE, []) { v => v.text(std.text.join(names, ", ")) }
+                if m.approvals.len() > 1 { v.el("p", part.PROSE, []) { v => v.say(t"Stay on this page until all messages are saved.") } }
                 v.el("div", KEEP_CUSTOMER_MAIL, []) { v =>
                     part.button(mut v, t"Keep these messages", kept_action(.Accept), kind: .Main)
                     part.button(mut v, t"Cancel", kept_action(.Cancel))

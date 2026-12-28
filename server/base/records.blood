@@ -20,6 +20,7 @@ pub service Records {
 
     /// The only way to write. Says how many records it touched. Many at once cost little more than one.
     fn put(changes: Vec<Change>) -> u64 fails { Refusal };
+    fn mail_targets(member: Id, people: Vec<Id>, companies: Vec<Id>) -> bool fails { Refusal };
     /// One new automatic note and its links, made with the current rights of
     /// the colleague whose Gmail was read. Only mail metadata is program-owned.
     fn keep_mail(member: Id, changes: Vec<Change>) fails { Refusal };
@@ -313,6 +314,16 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn put_untold(changes: Vec<Change>) -> u64 fails { Refusal } {
         let w = Work { untold: true, ..at_home()? }
         if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? }
+    }
+    fn mail_targets(member: Id, people: Vec<Id>, companies: Vec<Id>) -> bool fails { Refusal } {
+        let w = at_home()?
+        if !w.free { fail Refusal.broken() }
+        let by = if w.by.member == .Some(member) { w.by.clone() } else { colleague(member, "Gmail")? }
+        for (name, ids) in [("person", people.clone()), ("company", companies.clone())] {
+            let kind = shape(by, name)?
+            if Db.ask(sql"SELECT count(*) FROM ${kind.rows()} WHERE t.id IN ${these(ids)} AND t.trashed = 0 AND ${kind.guard()}")? != "${ids.len()}" { return false }
+        }
+        true
     }
     fn keep_mail(member: Id, changes: Vec<Change>) fails { Refusal } {
         let w = at_home()?

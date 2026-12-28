@@ -9,7 +9,7 @@ pub struct CustomerMail { pub people: Vec<scope.Id>, pub companies: Vec<scope.Id
 
 /// No address guesses, no suggestions from the domain alone. Check candidates before
 /// taking out colleagues, even where nobody reading the note may see applications.
-pub fn customer_mail(found: SafeMail, ours: Ours) -> Option<CustomerMail>
+pub fn customer_mail(member: scope.Id, found: SafeMail, ours: Ours) -> Option<CustomerMail>
     needs { scope.Records, scope.Vault } fails { scope.Refusal }
 {
     let mail = found.mail.clone()
@@ -42,6 +42,7 @@ pub fn customer_mail(found: SafeMail, ours: Ours) -> Option<CustomerMail>
         if !is_public(address) { domains.push(domain) }
     }
     if contacts.is_empty() || unknown.any({ d => !domains.contains(d) }) { return .None }
+    if !scope.Records.mail_targets(member, contacts, companies)? { return .None }
     .Some(CustomerMail { people: contacts, companies })
 }
 
@@ -80,7 +81,8 @@ pub fn safe_mail(raw: GmailMessage, excluded: Vec<str>, known: Vec<str>, since: 
         if !(field is "from" | "to" | "cc" | "bcc" | "reply-to") { continue }
         let people = people_in(values[0])
         let decoded = readable(values[0])
-        if people.is_empty() || people.len() != decoded.split("@").len() - 1 || people.len() != values[0].split("@").len() - 1
+        let addresses = people.len() + people.filter({ p => p.name.lower() == p.address }).len()
+        if people.is_empty() || addresses != decoded.split("@").len() - 1 || addresses != values[0].split("@").len() - 1
             || field == "from" && people.len() != 1 || decoded.lower().contains("undisclosed") { return .None }
         if field is "bcc" | "reply-to" { for p in people { hidden.push(p.address.clone()) } }
     }

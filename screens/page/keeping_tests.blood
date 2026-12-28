@@ -117,3 +117,56 @@ test "the timeline asks for the automatic flag only when visible" {
         assert notes.any({ one => one.contains("\"automatic\"") }) == !hidden
     }
 }
+
+test "leaving during a preview or a partial import never promises completion or offers undo" {
+    let p = automatic_mail(true, true)
+    p.press("Look first")
+    p.goes("/settings/look")
+    p.settles()
+    assert p.shows("Preview closed. No messages were kept.") && !p.shows("Undo")
+    p.goes("/settings/mail")
+    p.settles()
+    let last = p.answers.lookup("mail.month") ?? ""
+    p.answers.insert("mail.month", last.replace("\"next\":\"\"", "\"next\":\"more\"").replace("reviewed only", "first"))
+    p.press("Look first")
+    p.settles_once()
+    p.answers.insert("mail.month", last)
+    p.settles()
+    assert p.shows("4 messages") && p.shows("Stay on this page until all messages are saved.")
+    p.press("Keep these messages")
+    p.goes("/settings/look")
+    p.settles()
+    assert p.shows("Import stopped. Look at the last 30 days again to keep the rest.") && !p.shows("Undo")
+    p.goes("/settings/mail")
+    p.settles()
+    assert p.shows("Look first") && !std.text.join(p.sent, "").contains("\"approval\":\"reviewed only\"")
+}
+
+test "folding two messages does not draw an unfetched call below the first 24 notes" {
+    let ids = ["00000000-0000-4000-8000-0000000000$n" for n in 10..34]
+    let notes = ["{\"id\":\"$id\",\"title\":\"Our visit\",\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"email\",\"thread_id\":\"${if id == ids[1] { ids[0] } else { id }}\"}" for id in ids]
+    let older = entry("2026-12-23T09:00:00Z", "linked", "note", N1, "Unfetched call", "Kim Lind", "", "", "\"call\"")
+    let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[$older],\"more\":null,\"rests\":[\"note\"]}", [("note", "[${std.text.join(notes, ",")}]")])
+    assert p.shows("Our visit") && p.shows("Show older") && !p.shows("Unfetched call")
+}
+
+test "a busy mailbox keeps the previous pages and retries the same preview and import" {
+    let p = automatic_mail(true, true)
+    let last = p.answers.lookup("mail.month") ?? ""
+    p.answers.insert("mail.month", last.replace("\"next\":\"\"", "\"next\":\"more\"").replace("reviewed only", "first"))
+    p.press("Look first")
+    p.settles_once()
+    p.answers.insert("mail.month", last)
+    p.refuses("New mail is being checked.", "busy")
+    p.settles()
+    p.waits(500)
+    p.settles()
+    assert p.shows("4 messages") && p.shows("Kim Lund")
+    p.press("Keep these messages")
+    p.settles_once()
+    p.refuses("New mail is being checked.", "busy")
+    p.settles()
+    p.waits(500)
+    p.settles()
+    assert p.shows("2 messages kept.")
+}

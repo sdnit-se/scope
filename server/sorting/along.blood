@@ -47,7 +47,7 @@ priv struct Matched { id: str, on: scope.mail.CustomerMail }
 priv struct CheckedMail { own: Vec<str> = [], check: Vec<CheckMail> = [] }
 
 priv fn allowed_mail(one: scope.mail.GmailMessage, names: GmailLabels, since: str) -> Option<scope.mail.SafeMail> {
-    let excluded = [it.id.clone() for it in names.labels if scope.mail.private_words(it.name) || it.name.is_empty()]
+    let excluded = [it.id.clone() for it in names.labels if it.name.is_empty() || it.kind != "system" && scope.mail.private_words(it.name)]
     scope.mail.safe_mail(one, excluded, [it.id.clone() for it in names.labels], since)
 }
 
@@ -77,7 +77,7 @@ priv fn matches_for(member: scope.Id, all: CheckedMail) -> Vec<Matched> needs { 
     let ours = scope.mail.ours(all.own)?
     let out: Vec<Matched> = []
     for one in all.check {
-        if scope.mail.customer_mail(one.item, ours)? is .Some(on)
+        if scope.mail.customer_mail(member, one.item, ours)? is .Some(on)
             && scope.mail.wanted_by(member, one.item.mail.id)? {
             out.push(Matched { id: one.id.clone(), on })
         }
@@ -143,7 +143,7 @@ priv fn together(one: Reading, plan: Collect) -> Found needs { scope.Outside, sc
     let heads = Heads {}
     let own = if all.is_empty() { [] } else { own_in(gmail, r.account) }
     let names = if all.is_empty() && labelled.is_empty() { GmailLabels {} } else { gmail.get<GmailLabels>("labels")? }
-    let private_labels = [label.id.clone() for label in names.labels if scope.mail.private_words(label.name)]
+    let private_labels = [label.id.clone() for label in names.labels if label.kind != "system" && scope.mail.private_words(label.name)]
     let private_ids = [change.message.id.clone() for change in labelled if change.labels.any({ id => private_labels.contains(id) })]
     let customer = checked_mail(gmail, scope.once_each(all), r.since, own, sorting, mut heads, names)?
     customer.check = customer.check.filter({ m => !private_ids.contains(m.id) })

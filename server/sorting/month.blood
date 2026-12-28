@@ -51,7 +51,7 @@ priv fn for_month() -> Collect needs { scope.Records } fails { scope.Refusal } {
     let way = scope.gmail.way("read")?
     let all = scope.mail.readers(sql"c.id = ${way.connection}")?
     if all.get_view(0) is .Some(r) && !r.place.is_empty() && scope.Records.may("mail.log") && r.current()? {
-        if r.busy > scope.moment() { fail scope.Refusal.new(.Invalid, "New mail is being checked. Try again shortly.") }
+        if r.busy > scope.moment() { fail scope.Refusal.new(.Busy, "New mail is being checked. Try again shortly.") }
         return Collect { reader: r.to_owned(), way }
     }
     fail scope.Refusal.new(.Forbidden, "Turn on automatic mail first.")
@@ -164,6 +164,11 @@ priv fn selected(ask: Approved) -> TakePage needs { scope.Records, scope.Vault }
     let saved = scope.Secret.found(ask.approval, bound_to(plan.reader, "keep"))
     let page = scope.decoded<Selection>(scope.Vault.open(saved)?)?
     check_window(page.until)?
+    let visible: Vec<Matched> = []
+    for one in page.matched {
+        if scope.Records.mail_targets(plan.reader.member, one.on.people, one.on.companies)? { visible.push(one.clone()) }
+    }
+    page.matched = move visible
     TakePage { plan: reserved(plan)?, page }
 }
 
