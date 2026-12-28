@@ -677,6 +677,8 @@ const record = async () => {
       const writing = Promise.withResolvers<void>(), sentence = composes ? 'Not while composing.' : 'Not now.'
       await page.route('**/do', async (route) => { if (!route.request().postData()!.includes('"The first"')) return route.fallback(); await writing.promise; await route.fulfill({ status: 400, json: { sentence } }) })
       const refused = page.waitForResponse((answer) => answer.status() === 400)
+      // Two presses on Save within half a second are one, and nobody writes a note as fast as this does.
+      await page.waitForTimeout(460)
       await text.fill('The first'); await page.getByRole('button', { name: 'Save', exact: true }).click()
       await text.click(); await page.keyboard.type('The ')
       const cdp = composes ? await page.context().newCDPSession(page) : undefined
@@ -1789,7 +1791,7 @@ const narrow = async () => {
     // The keyboard of a phone makes the window lower, and what opened upwards stays where it was.
     await page.setViewportSize({ width: 390, height: 600 })
     // The day of a note is there once somebody writes one.
-    await page.locator('aside').getByRole('textbox', { name: 'Write a note' }).tap(); await page.waitForTimeout(460); await page.locator('.to-write').evaluate((one) => { one.style.marginTop = '260px' })
+    await page.locator('aside').getByRole('textbox', { name: 'Write a note' }).tap(); await page.waitForTimeout(460); await page.locator('section[aria-label="Write a note"]').evaluate((one) => { one.style.marginTop = '260px' })
     const when = page.locator('aside').getByRole('button', { name: /^When/ }), days = page.locator('[popover]:popover-open'); await when.tap(); await days.waitFor()
     const [pressed, before] = [(await when.boundingBox())!, (await days.boundingBox())!]; is(`a calendar in the lower half opens upwards (${Math.round(before.y)} to ${Math.round(before.y + before.height)}, over ${Math.round(pressed.y)})`, before.y >= 0 && before.y + before.height <= pressed.y)
     await page.setViewportSize({ width: 390, height: 370 }); await page.waitForTimeout(150); is('and stays in sight when the keyboard comes', (await days.boundingBox())!.y >= 0)
@@ -1811,7 +1813,7 @@ const looks = async (dark: boolean) => {
   await reads(list, `the list, ${dark ? 'dark' : 'light'}`)
   is('every sign is drawn', await list.evaluate(() => { const all = [...document.querySelectorAll<SVGUseElement>('#page use')]; return all.length > 10 && all.every((one) => one.getBoundingClientRect().width > 0) }))
   await tells(list, 'the calendar', async () => {
-    await list.locator('[role=row] a').nth(1).click(); await list.waitForSelector('aside'); await list.locator('aside').getByRole('button', { name: /^When/ }).click(); await list.waitForSelector('[popover]')
+    await list.locator('[role=row] a').nth(1).click(); await list.waitForSelector('aside'); await list.locator('aside').getByRole('textbox', { name: 'Write a note' }).click(); await list.waitForTimeout(460); await list.locator('aside').getByRole('button', { name: /^When/ }).click(); await list.waitForSelector('[popover]')
     await reads(list, `the calendar, ${dark ? 'dark' : 'light'}`)
   })
   await list.screenshot({ path: `${pictures}/open-${dark ? 'dark' : 'light'}.png` })
@@ -2419,7 +2421,7 @@ const settings = async () => {
     is(`and by the keyboard (${await order()})`, (await order()) === 'draft,ended,signed')
     await reads(admin, 'the choices of a field')
     await beside.getByRole('button', { name: 'Turn State off' }).click(); await beside.getByRole('button', { name: 'Erase' }).click(); await admin.getByRole('button', { name: 'Remove it for good' }).click()
-    await admin.getByText('Erased.').waitFor()
+    await admin.getByText('It is erased for good.').waitFor()
     is('what is off can go for good', true)
   })
   await tells(admin, 'keys, mailboxes and how Scope stands', async () => {
@@ -2433,7 +2435,7 @@ const settings = async () => {
     is(`the key that is shown opens Scope with its role (${said})`, said.includes('"recruiter"') && said.includes(name))
     // A browser that lets nobody at the clipboard, by neither way.
     await admin.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); document.execCommand = () => false })
-    await beside.getByRole('button', { name: 'Copy the key' }).click(); await admin.getByText(/It is marked now: press Ctrl C/).first().waitFor()
+    await beside.getByRole('button', { name: 'Copy the key' }).click(); await admin.getByText('Couldn’t copy. Press Ctrl C.').first().waitFor()
     is('where the browser refuses the clipboard the key is marked where it stands', (await admin.evaluate(() => getSelection()!.toString().trim())) === key)
     await admin.reload(); await admin.getByRole('textbox', { name: 'Key name' }).waitFor()
     is('and it is not shown again', !(await admin.innerText('body')).includes(key))
