@@ -330,7 +330,6 @@ fn recent_ones(mut v: web.View, s: Side, address: str) -> Vec<Leading> {
 
 /// The rail, where there is room for a sign and two words: as many of one's own as it has the height for, and all of it behind a press.
 fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, shown: Vec<(str, web.Words, Sign)>, all: Vec<(str, web.Words, Sign)>, places: Vec<str>, arranging: bool, arranges: web.Act, done: web.Act) {
-    if s.things.is_empty() && !arranging { return }
     let own = s.in_folder(MINE)
     // The mark, Find and Settings, the line and the last sign take their part, and each of these is 62 at most.
     let left = v.high.to_i64() - 24 - 54 - 48 * (shown.len().to_i64() + 3) - 14
@@ -352,7 +351,7 @@ fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, shown: Vec<(st
     v.el("div", SIDE_ROW_ALL, [.Key("side all")]) { v =>
         v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "${open.now || arranging}"), .Aria("haspopup", "dialog"), .Press(open.set(!open.now))]) { v => { sign(mut v, .More, place: true); v.say(t"All") } }
         if open.now || arranging { v.el("div", SIDE_PANEL, [.Popup(open.set(false).and(done.clone())), .Attr("data-beside", ""), .Role("dialog"), .Label(t"All that is kept at the side")]) { v =>
-            if arranging { in_order_all(mut v, shown, all, places, done) } else { side_lists(mut v, s, address, here, open.set(false)); to_arrange(mut v, open.set(true).and(arranges.clone())) }
+            if arranging { in_order_all(mut v, shown, all, places, done) } else { report_problem(mut v, open.set(false)); side_lists(mut v, s, address, here, open.set(false)); to_arrange(mut v, open.set(true).and(arranges.clone())) }
         } }
     }
 }
@@ -380,6 +379,7 @@ fn behind_more(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)
             for i in std.num.min(3, shown.len())..shown.len() { let one = shown[i].clone(); place(mut v, a, one.0, one.1, one.2, [.Press(shuts.clone().and(web.go("/${one.0}")))], !here.is_empty(), shown.any({ it => it.0 == "list" })) }
             place(mut v, a, "settings", t"Settings", .Settings, [.Press(shuts.clone().and(web.go("/settings")))])
         }
+        report_problem(mut v, shuts)
         side_lists(mut v, s, a.address, here, shuts)
         to_arrange(mut v, arranges)
     } }
@@ -393,6 +393,15 @@ const MENU_LINE: web.Look = web.look("menu-line", [
 const ARRANGE_GRIP: web.Look = web.look("arrange-grip", [.Row(.None), .Centered, .Square(.Button), .Round(.Corner), .Keep, .Ink(.Faint), .Hand, .Catch, .Hover([.Ink(.Ink)]), .Focus([.Ring(.ActInk)])])
 const ARRANGE_NAME: web.Look = web.look("arrange-name", [.Grow, .OneLine])
 const ARRANGE_HEAD: web.Look = web.look("arrange-head", [.Row(.S3), .Keep, .High(.Bar), .PadSide(.Left, .S4)])
+
+/// A colleague can report a problem even with an empty menu.
+fn report_problem(mut v: web.View, shuts: web.Act) {
+    let to = "/settings/wrong"
+    v.el("a", SIDE_ONE, [.Key("wrong"), .To(to.clone()), if shuts.is_nothing() { .None } else { .Press(shuts.clone().and(web.go(to))) }]) { v =>
+        v.el("span", LEVEL, []) { v => sign(mut v, .Warning) }
+        v.say(t"Something is wrong")
+    }
+}
 
 /// The way to put it in order, last where all of it lies.
 fn to_arrange(mut v: web.View, arranges: web.Act) {

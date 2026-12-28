@@ -1065,7 +1065,10 @@ const side = async () => {
     await reads(rail, 'the menu put in order beside the rail'); await press(all.getByRole('button', { name: 'Done' }))
     await press(all.getByRole('link').first()); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
     for (let n = await kept.count(); n; n--) { await asks(kept.nth(0)); await press(rail.getByRole('menuitem', { name: 'Take it away from the side' })); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
-    is('without any the rail is as it was', !(await nav.getByRole('button', { name: 'All', exact: true }).count()))
+    await press(opens_all)
+    await press(all.getByRole('link', { name: 'Something is wrong' }))
+    await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
+    is('a problem can be reported with nothing kept', rail.url().endsWith('/settings/wrong'))
   })
   await close(rail.context())
 }
