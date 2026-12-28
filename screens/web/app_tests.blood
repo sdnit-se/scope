@@ -214,7 +214,7 @@ test "a value is written from where it stands, shows at once, and what was not t
     assert p.shows("\"Beta\" in \"Kiruna\"") && !p.shows("not \"Luleå\"")
 }
 
-test "a change waits for the same colleague to come back, with one message throughout" {
+test "a change waits for the same colleague to come back, and is not sent for another" {
     let p = trial(shops(), "/shops", [("company", two_shops())])
     p.leaves("Name of Alpha", "Changed")
     let body = p.sent[1].clone()
@@ -222,16 +222,15 @@ test "a change waits for the same colleague to come back, with one message throu
     p.happens(Happened { what: "newer" })
     p.happens(Happened { what: "down" })
     p.happens(Happened { what: "down" })
-    assert p.shows("Sign in") && !p.shows("Reconnecting") && !p.shows("new version") && p.shows("Changed")
-    let me = Tried {}.me
-    p.answers.insert("me", me.replace("00ff", "00ee"))
-    p.waits(5_000)
-    p.settles()
-    assert p.sent.len() == 3 && p.sent[2].contains("\"me\"") && p.shows("Sign in")
-    p.answers.insert("me", me)
+    // Who is here is asked once more before anything goes, and only that.
+    assert p.sent.len() == 3 && p.sent[2].contains("\"me\"") && p.shows("Changed")
+    p.loses(401)
+    assert !p.shows("Changed") && !p.shows("Beta") && !p.shows("Reconnecting") && !p.shows("new version")
+    p.waits(60_000)
+    assert p.sent.len() == 3
     p.happens(Happened { what: "seen" })
     p.settles()
-    assert p.sent[4] == body && !p.shows("Sign in")
+    assert p.sent[4] == body && p.shows("Beta")
     p.happens(Happened { what: "up" })
     assert p.shows("new version") && !p.shows("Reconnecting")
 }

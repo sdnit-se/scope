@@ -1,0 +1,107 @@
+/// A session that ends while a tab is open: what stood there goes, by whichever way it ended.
+namespace page
+
+const SOMEBODY_ELSE: str = "{\"member\":\"$B\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}"
+const THE_SAME: str = "{\"member\":\"00000000-0000-4000-8000-0000000000ff\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}"
+/// A company is open, with half a note on it.
+fn at_work() -> web.Trial needs { std.test.Asserts } {
+    let p = opens("/customers/$B?view=all")
+    p.types("Search", "e")
+    p.settles()
+    p.writes("Write a note", "They want")
+    assert p.shows("Stenvik Energi") && p.shows("Luleå")
+    p
+}
+fn shows_nothing(p: web.Trial) -> bool { p.shows("Sign in to Scope") && !p.shows("Stenvik") && !p.shows("Luleå") && !p.shows("Called them") && !p.shows("They want") && !p.shows("Companies") }
+/// Something is asked, as it is when a colleague has changed a company.
+fn asks_again(mut p: web.Trial) { p.waits(10_000); p.happens(web.Happened { what: "said", text: "company" }) }
+
+test "who is signed out in another tab, has left, or was signed out from elsewhere leaves nothing on the page" {
+    let p = at_work()
+    asks_again(mut p)
+    p.loses(401)
+    // The first no can be from before somebody signed in. So it is asked once more, and then it is certain.
+    assert p.shows("Stenvik Energi") && last_sent(p).contains("\"do\":\"me\"")
+    p.loses(401)
+    assert shows_nothing(p) && p.has_attr("href", "/auth/google?back=${web.encoded("/customers/$B?view=all&words=e")}")
+    // Nor does the program hold it any longer, and nobody is asked for ever after.
+    assert !p.app.save(p.site).contains("Stenvik") && !p.app.save(p.site).contains("Called them")
+    let asked = p.sent.len()
+    p.waits(600_000)
+    assert p.sent.len() == asked && shows_nothing(p)
+}
+
+test "a tab that nobody looks at finds out by the line that is shut, before anybody looks" {
+    let p = at_work()
+    p.happens(web.Happened { what: "up" })
+    p.happens(web.Happened { what: "hidden" })
+    p.happens(web.Happened { what: "down" })
+    p.happens(web.Happened { what: "down" })
+    assert last_sent(p).contains("\"do\":\"me\"")
+    p.loses(401)
+    p.loses(401)
+    assert shows_nothing(p)
+}
+
+test "whoever comes back finds what they were writing, on the page where they were" {
+    let p = at_work()
+    p.press("Save")
+    asks_again(mut p)
+    p.writes("Write a note", "And one more")
+    p.loses(401)
+    p.loses(401)
+    assert shows_nothing(p) && !p.shows("And one more")
+    p.happens(web.Happened { what: "seen" })
+    p.settles()
+    let notes = [one.clone() for one in p.sent if one.contains("They want")]
+    assert p.address() == "/customers/$B?view=all&words=e" && p.shows("Stenvik Energi") && p.shows("And one more")
+    // It has the same id as the first time, so it is written once.
+    assert notes.all({ one => one == notes[0] })
+}
+
+test "when somebody else has signed in the page is loaded anew, and nothing is sent in their name" {
+    // By the way of a no, and without one, where the other had signed in before anything was asked.
+    for refused in [true, false] {
+        let p = at_work()
+        if refused {
+            p.press("Save")
+            p.loses(401)
+            p.answers.insert("me", SOMEBODY_ELSE.clone())
+            p.settles()
+        } else {
+            p.happens(web.Happened { what: "up" })
+            p.happens(web.Happened { what: "down" })
+            p.answers.insert("me", SOMEBODY_ELSE.clone())
+            p.now += 200_000.0
+            p.happens(web.Happened { what: "up" })
+            p.settles()
+        }
+        assert p.left == "anew" && shows_nothing(p)
+        let sent = p.sent.len()
+        p.waits(600_000)
+        p.happens(web.Happened { what: "seen" })
+        assert [one.clone() for one in p.sent if one.contains("They want")].len() == (if refused { 1 } else { 0 }) && p.sent.len() <= sent + 1
+        // It is there for whom it belongs to, under their name.
+        assert (p.kept.lookup("note $B 00000000-0000-4000-8000-0000000000ff") ?? "").contains("They want")
+    }
+}
+
+test "a line that is gone, a server that is away and one no that is old are no session that has ended" {
+    let p = at_work()
+    p.happens(web.Happened { what: "up" })
+    for _ in 0..5 { p.happens(web.Happened { what: "down" }); p.loses(0); p.waits(6_000) }
+    assert p.shows("Stenvik Energi") && !p.shows("Sign in to Scope") && p.shows("Reconnecting to Scope")
+    p.settles()
+    p.happens(web.Happened { what: "up" })
+    asks_again(mut p)
+    p.loses(401)
+    // Nobody answers the second time, so nobody knows yet.
+    p.loses(0)
+    p.waits(5_000)
+    p.loses(500)
+    assert p.shows("Stenvik Energi") && !p.shows("Sign in to Scope")
+    p.answers.insert("me", THE_SAME.clone())
+    p.waits(5_000)
+    p.settles()
+    assert p.shows("Stenvik Energi") && p.left == ""
+}

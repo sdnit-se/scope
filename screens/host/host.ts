@@ -10,7 +10,7 @@ type Errand =
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Chance' } | { do: 'Leave'; to: string }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
@@ -293,6 +293,7 @@ const errand = (one: Errand) => {
     if (one.name === 'look') lights()
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
+  else if (one.do === 'Anew') { onClose = undefined; warn(); location.reload() }
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
   else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance() }))
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
@@ -378,7 +379,7 @@ root.addEventListener('click', (event) => {
   if (chooses) { const field = Object.assign(document.createElement('input'), { type: 'file', multiple: true }); field.onchange = () => taken(near(chooses, 'files'), field.files!); field.click(); return }
   // On a row it picks that one too, or all as far as there. A name in it is a link, and opens in a tab of its own as links do.
   if (!link && (event.metaKey || event.ctrlKey || event.shiftKey) && hears_it(event, event.shiftKey ? 'reach' : 'pick')) return event.preventDefault()
-  if (link && (link.target === '_blank' || link.hasAttribute('download') || event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/'))) return
+  if (link && (link.target === '_blank' || link.hasAttribute('download') || event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/') || /^\/auth\b/.test(link.getAttribute('href')!))) return
   if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
 root.addEventListener('compositionstart', (event) => { composing = { node: event.target as Node, was: typed(event) } })
@@ -510,6 +511,8 @@ addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') 
   if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
   else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 addEventListener('pagehide', () => tell({ what: 'gone' }))
+// Somebody who signs in in a window beside this one comes back to it, and nothing has hidden it.
+addEventListener('focus', () => tell({ what: 'seen' }))
 // A page that has slept, or that one goes back to, may have been told nothing of what was kept meanwhile.
 const wakes = () => { for (const key of Object.keys(localStorage)) if (key.startsWith(kept + 'text ')) differs(key.slice(kept.length)) }
 addEventListener('pageshow', (event) => { if (event.persisted) wakes() })
@@ -545,7 +548,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)

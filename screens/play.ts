@@ -1473,22 +1473,26 @@ const interrupted = async () => {
     let version = 'one', checks = 0
     await page.route('**/version', (route) => { checks++; return route.fulfill({ json: { revision: version } }) })
     await Promise.all([page.waitForResponse((r) => r.url().endsWith('/version')), page.reload()])
-    const calls: string[] = []
+    const calls: string[] = []; let gone_ = false
     const note = `One note ${Date.now()}`, text = page.getByRole('textbox', { name: 'Write a note' })
     await page.locator('[role=row] a').first().click()
     await text.fill(note)
     await page.route('**/do', async (route) => {
       const body = route.request().postData()!
-      if (!body.includes(note)) return route.continue()
-      calls.push(body)
-      if (calls.length === 1) { await route.fetch(); return route.abort() }
-      if (calls.length === 2) return route.fulfill({ status: 401, body: '' })
+      if (body.includes(note)) {
+        calls.push(body)
+        if (calls.length === 1) { await route.fetch(); return route.abort() }
+        if (calls.length === 2) gone_ = true
+      }
+      if (gone_) return route.fulfill({ status: 401, body: '' })
       return route.continue()
     })
     await page.getByRole('button', { name: 'Save', exact: true }).click()
-    const again = page.getByText('Sign in to Scope again', { exact: false })
-    await again.waitFor()
     await text.fill('Next draft')
+    const again = page.getByRole('link', { name: 'Continue with Google' })
+    await again.waitFor()
+    is('of whoever is signed out nothing is left on the page', !(await page.innerText('body')).includes(note) && !(await page.innerText('body')).includes('Next draft') && !(await page.locator('[role=row]').count()))
+    gone_ = false
     is('opening the line needs no second version check', checks === 1)
     version = 'two'
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
