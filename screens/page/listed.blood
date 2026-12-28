@@ -237,8 +237,18 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             if v.narrow { finds(mut v, at) }
             tests_shown(mut v, s, at, tab, k)
             if lay.kind == "file" { v.gallery = [s.rows.key(i) for i in s.order] }
+            let nothing = if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." }
+            let start: Vec<part.Item> = []
+            if !v.first.consulting && !lay.own && s.order.is_empty() && at.view.is_empty() && at.words.is_empty() && at.only.is_empty() && at.trashed.is_empty() && k.may.contains("make") && k.name is "company" | "person" | "deal" {
+                nothing = match k.name {
+                    "company" => t"Add a company to keep its contacts, deals and conversations together.",
+                    "person" => t"Add the people you work with and how to reach them.",
+                    _ => t"Add a deal to follow a sale from first contact to a decision.",
+                }
+                start.push(part.Item { words: t"Import a spreadsheet", sign: .Files, act: import_to(lay, at) })
+            }
             let list = part.Table {
-                name: "${lay.kind}-${tab.key}", marked: lay.kind is "company" | "person" | "member" | "assignment" | "application", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing: if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." },
+                name: "${lay.kind}-${tab.key}", marked: lay.kind is "company" | "person" | "member" | "assignment" | "application", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing, start,
                 chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
                 leads: lay.to(ListAt { open: web.TYPED, write: "", full: opens_as(mut v, lay, at), ..at.clone() }), enters: lay.to(ListAt { open: web.TYPED, write: "", ..at.clone() }), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(mut v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
                 picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),
@@ -331,8 +341,8 @@ fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
     w.calls = [it.clone() for it in does if it.sign == .Call]
     s.one.draws(w, first, [it.clone() for it in does if it.key != "Enter" && it.key != "X" && it.key != "N"], mut v)
 }
-/// A job opens with its applicants and the job side by side. Enter always opens beside the list.
-fn opens_as(mut v: web.View, lay: Lay, at: ListAt) -> str { if at.full.is_empty() && !lay.own && !v.narrow && (lay.kind == "opening" || v.tongue.likes.opens == "page") { "yes" } else { at.full.clone() } }
+/// A press on a name opens it beside the list, or on a page of its own when whoever presses likes that better. A job opens with its applicants and the job side by side. Enter opens it beside for everybody.
+fn opens_as(mut v: web.View, lay: Lay, at: ListAt) -> str { if at.full.is_empty() && !lay.own && !v.narrow && (lay.kind == "opening" || part.opens_whole(mut v)) { "yes" } else { at.full.clone() } }
 /// The list as it is without what is open in it.
 fn closed(lay: Lay, at: ListAt) -> str { lay.to(ListAt { open: "", full: "", told: "", side: "", write: "", ..at.clone() }) }
 fn to_another(lay: Lay, at: ListAt, open: str, full: str) -> str { lay.to(ListAt { open: open.clone(), full: full.clone(), side: "", write: "", ..at.clone() }) }
@@ -368,10 +378,10 @@ fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) ->
                 let leaves: str = if ids.contains(at.open) { closed(lay, at) } else { "" }
                 if part.can_one(h.deed, k, part.On { r: s.row(g.at).to_owned(), ids, rows: [s.row(i).to_owned() for i in g.at..g.at + g.count], opens: "", leaves }) is .Some(it) { let words = v.tongue.says(it.words); does = .Some(part.Item { words: if n == 1 { it.words.clone() } else { t"$words these $n" }, ..it.clone() }) }
             }
-            out.push(part.Group { at: g.at, sums: sums.clone(), words: h.words.clone(), count: g.count, why: h.why.clone(), does })
+            out.push(part.Group { at: g.at, sums: sums.clone(), words: h.words.clone(), count: g.count, late: g.late, why: h.why.clone(), does })
         } } } else { for f in k.fields { if f.name == by {
             let name = if is_day(f) { if g.key == "null" { "" } else { part.key_said(v.tongue, .None, .Some(per_of(at, tab)), value_of(g.key)) } } else { part.said(v.tongue, f, g.key) }
-            out.push(part.Group { at: g.at, sums: sums.clone(), words: if name.is_empty() { t"None" } else { t"$name" }, count: g.count })
+            out.push(part.Group { at: g.at, sums: sums.clone(), words: if name.is_empty() { t"None" } else { t"$name" }, count: g.count, late: g.late })
         } } }
     }
     out
