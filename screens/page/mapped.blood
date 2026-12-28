@@ -177,7 +177,7 @@ fn Import.lookup(mut s: Import, k: scope.Kind, places: Vec<Mapped>, mut d: web.D
                 let ask = scope.Find { kind: kind.clone(), fields: .Some(ask_for), fits: .Some(scope.Where { field: .Some(field.clone()), equals: .Some(as_value(some)) }), trashed, limit: .Some(2_000) }
                 let found = match move d.fresh_page(ask, fresh) {
                     .Waits => { waiting = true; continue },
-                    .Sorry(_) => { s.error = "The existing records could not be checked. Try again."; return .None },
+                    .Sorry(_) => { s.error = "Couldn't check existing records. Try again."; return .None },
                     .Here(records) => records,
                 }
                 for record in found {
@@ -238,10 +238,10 @@ fn plan_row(k: scope.Kind, i: u64, row: part.SheetRow, places: Vec<Mapped>, besi
         let mark = "${p.key} ${value.lower()}"
         if p.by.is_none() { ids.push(mark.clone()) }
         if found.get_view(mark) is .Some(one) {
-            if one.several || p.by.is_none() && !line.existing.is_empty() && line.existing != one.record.id { line.why = "More than one record matches."; return line }
+            if one.several || p.by.is_none() && !line.existing.is_empty() && line.existing != one.record.id { line.why = "Matches several records."; return line }
             if p.by.is_some() {
                 if one.trashed { line.why = "The linked record is in the trash."; line.field = p.key.clone(); return line }
-                if links.lookup(p.field.name) is .Some(other) && other != one.record.id { line.why = "More than one record matches."; return line }
+                if links.lookup(p.field.name) is .Some(other) && other != one.record.id { line.why = "Matches several records."; return line }
                 links.insert(p.field.name.clone(), one.record.id.clone())
             } else {
                 line.existing = one.record.id.clone()
@@ -253,11 +253,11 @@ fn plan_row(k: scope.Kind, i: u64, row: part.SheetRow, places: Vec<Mapped>, besi
     }
     if !line.existing.is_empty() { ids.push(line.existing.clone()) }
     for mark in ids {
-        if seen.lookup(mark).is_some() { line.why = "This record occurs twice in the file."; return line }
+        if seen.lookup(mark).is_some() { line.why = "Duplicate row."; return line }
         seen.insert(mark.clone(), i)
     }
     if line.trashed && !restore { line.why = "In the trash"; return line }
-    if !k.may.contains(if previous.is_some() { "change" } else { "make" }) { line.why = "You cannot save this row."; return line }
+    if !k.may.contains(if previous.is_some() { "change" } else { "make" }) { line.why = "Your role can't save this row."; return line }
     let puts: Vec<(str, std.json.Value)> = []
     let full = ""
     for p in places {
@@ -271,7 +271,7 @@ fn plan_row(k: scope.Kind, i: u64, row: part.SheetRow, places: Vec<Mapped>, besi
             continue
         }
         if f.holds is .Money && currencies.lookup(f.name).is_none() && beside.any({ col => !row.at(col).trim().is_empty() }) {
-            line.why = "Choose which currency goes with this amount."; line.field = p.key.clone(); return line
+            line.why = "Choose a currency."; line.field = p.key.clone(); return line
         }
         if previous.is_some() && as_exported(f, before, row.at(p.column), currency) { continue }
         let value: Option<std.json.Value> = if links.lookup(f.name) is .Some(id) { .Some(.Str { value: id.clone() }) } else { sheet_value(f, text, before, currency) }
@@ -282,7 +282,7 @@ fn plan_row(k: scope.Kind, i: u64, row: part.SheetRow, places: Vec<Mapped>, besi
             puts.push((f.name.clone(), v.clone()))
         }
         else {
-            line.why = match f.holds { .Choice => "Unknown choice", .Date | .Time => "Give the day, month and four-digit year.", _ => "Check this value." }
+            line.why = match f.holds { .Choice => "Unknown choice", .Date | .Time => "Enter a full date.", _ => "Check this value." }
             line.field = p.key.clone()
             return line
         }
