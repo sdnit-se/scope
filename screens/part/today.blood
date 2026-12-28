@@ -70,7 +70,7 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
     else if i.kind == "thread" && i.state == "unsure" { v.tongue.says(t"Check before replying") }
     else if i.kind == "submission" || i.title.is_empty() { state } else if i.kind == "task" { task_title(i.title, name) } else { i.title.clone() }
     v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen),
-        .Called("$name, $subject"), if i.kind == "application" { .Aria("description", what.clone()) } else { .None },
+        .Called("$name, $subject"), .Flag("data-reveal", chosen), if i.kind == "application" { .Aria("description", what.clone()) } else { .None },
         if chosen { .Aria("current", "true") } else { .None }]) { v =>
         if i.kind == "deal" || i.kind == "task" && i.person.is_none() { logo(mut v, name, .None) }
         else { contact(mut v, name, named: false) }
@@ -141,7 +141,8 @@ fn these_ids(kind: str, ids: Vec<scope.Id>) -> scope.Find {
 pub fn Older.includes(o: Older, i: scope.inbox.Item, now: i64) -> bool {
     if !old_due(i, now) { return false }
     if o.needs_reminders {
-        if !(o.reminders.state() is .Here) { return false }
+        // Few have one. So until that is known they lie with the others that are old, or all of them would stand in the queue for a moment and then go.
+        if !(o.reminders.state() is .Here) { return true }
         for n in 0..o.reminders.len() {
             let mark = o.reminders.row(n)
             if mark.what == i.what && mark.until.is_some() { return false }

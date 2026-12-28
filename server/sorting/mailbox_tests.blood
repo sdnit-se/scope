@@ -789,3 +789,52 @@ test "Google refusing an undo after it was requested leaves it available after r
         }
     }
 }
+
+test "what somebody asks for by hand while sorting is paused goes again when Gmail is busy" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            assert mailbox()?.starts_with("off")
+            in_gmail("a1")
+            Posted.answers("/modify", 429, "")
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail {
+                mails: [scope.sorting.Pick { message: "a1", labels: .Some(["nyhetsbrev"]) }],
+            })?
+            let _ = worked_off()?
+            assert stands()?.starts_with("a1 meant") && asked_out("/modify") == 1
+            Posted.answers("/modify", 200, r#"{"id":"it"}"#)
+            due_now()?
+            let _ = worked_off()?
+            assert stands()?.starts_with("a1 done Label_9") && asked_out("/modify") == 2
+        }
+    }
+}
+
+test "an undo that Gmail surely did not do leaves the change as certain as it was" {
+    for busy_first in [false, true] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let box = a_sorted_mailbox()?
+                sorted_for_months(box.sven.member, 1)?
+                in_gmail("1000", "\"Label_9\"")
+                let ask = scope.sorting.UndoSorting { sorted: .Some(the_sorted("state", "done")?) }
+                Posted.answers("/modify", if busy_first { 429 } else { 401 }, "")
+                let _ = tried(box.sven, "sort.undo", ask)?
+                let _ = worked_off()?
+                if busy_first {
+                    assert stands()?.starts_with("1000 undoing")
+                    Posted.answers("/token", 400, r#"{"error":"invalid_grant"}"#)
+                    due_now()?
+                    let _ = worked_off()?
+                }
+                assert stands()? == "1000 done Label_9 left" && asked_out("/modify") == 1
+                let _ = as_scope([Change.to("connection", box.connection, [to("ended_at", "")])])?
+                Posted.answers("/token", 200, r#"{"access_token":"for an hour"}"#)
+                Posted.answers("/modify", 200, r#"{"id":"it"}"#)
+                let _ = tried(box.sven, "sort.undo", ask)?
+                let _ = worked_off()?
+                assert stands()? == "1000 undone Label_9 left"
+            }
+        }
+    }
+}

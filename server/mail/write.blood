@@ -537,7 +537,11 @@ priv struct Going { note: scope.Id, plan: Option<Plan>, why: str, date: str }
 
 /// How it ended: `sent`, `not_sent` or `unsure`.
 @derive(std.Json)
-priv struct Ended { went: str, why: str = "", gmail: str = "", id: str = "", shut: bool = false }
+priv struct Ended {
+    went: str, why: str = "", gmail: str = "", id: str = "", shut: bool = false,
+    /// It is the connection for reading that Google has ended, and not the one for sending.
+    reading: bool = false,
+}
 
 /// One that has been on its way for this long is one that nobody knows the end of.
 priv fn too_long() -> sql.Query needs { scope.Records } {
@@ -587,7 +591,11 @@ priv fn send(one: Going) -> Ended needs { scope.Outside, scope.Vault } {
 }
 
 priv fn handed_over_to(plan: Plan, date: str) -> Ended needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
-    let ready = made_ready(plan)?
+    let ready = made_ready(plan) catch { e => {
+        // Whom it is from was said in the review, so all that is asked here goes by the connection for reading.
+        if !scope.gmail.is_shut(e) || plan.read.is_none() || plan.mail.from.is_empty() { fail e }
+        return Ended { went: "not_sent", why: e.sentence.clone(), shut: true, reading: true }
+    } }
     if ready.mail != plan.mail {
         if ready.signed.how == "unreadable" {
             fail scope.Refusal.new(.Busy, "Gmail does not answer right now. Try again in a moment.")
@@ -618,7 +626,9 @@ priv fn thread_of(gmail: scope.gmail.Gmail, id: str) -> str needs { scope.Outsid
 }
 
 priv fn keep(one: Going, end: Ended) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    if end.shut && one.plan is .Some(plan) { scope.gmail.ended(plan.send.connection)? }
+    if end.shut && one.plan is .Some(plan) {
+        if end.reading { if plan.read is .Some(way) { scope.gmail.ended(way.connection)? } } else { scope.gmail.ended(plan.send.connection)? }
+    }
     scope.Records.acting("mail-${end.went.replace("_", "-")}")?
     let found: Option<Named> = heading_of(one.note)?
     let .Some(there) = found else { return scope.Nothing {} }
