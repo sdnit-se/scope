@@ -351,9 +351,9 @@ const copies = async (text: string) => {
 }
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
-    const first = early
+    const first = early, address = location.href
     const mine = first && one.body.endsWith(first.steps) ? first.answer.then((reply) => {
-      if (!reply || location.href !== first.address) return asks(one.body)
+      if (!reply || location.href !== address) return asks(one.body)
       return { status: 200, ...clocks(reply.date, first.began), body: reply.body }
     }) : asks(one.body)
     early = undefined; asking++

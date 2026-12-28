@@ -2136,6 +2136,19 @@ const rollout = async () => {
   if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
     const old = await page.request.get(at + '/next/today.wasm')
     is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
+    const home = await colleague(browser), today = seen(await home.newPage()), answer = Promise.withResolvers<void>()
+    let visits = 0
+    await today.route('**/do', async (route) => {
+      if (route.request().postData()?.includes('"do":"house"')) { visits++; await answer.promise }
+      await route.continue().catch(() => {})
+    })
+    try {
+      await today.goto(at + '/next/', { waitUntil: 'commit' })
+      await today.waitForURL(at + '/next/today', { waitUntil: 'commit' })
+    } finally { answer.resolve() }
+    await today.waitForSelector('.today-row')
+    is('Today keeps the pending answer when the home address takes its name', visits === 1)
+    await close(home)
     const slow = await colleague(browser, { width: 390 }), list = seen(await slow.newPage()), font = Promise.withResolvers<void>()
     await list.route('**/*.scope.woff2', async (route) => { await font.promise; await route.continue().catch(() => {}) })
     await tells(list, 'the letters come after the first rows', async () => {
