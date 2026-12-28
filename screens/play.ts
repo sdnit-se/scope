@@ -280,10 +280,10 @@ const mailings = async () => {
     is('nothing of it stands beyond the edge of a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('header button')].every((one) => one.getBoundingClientRect().right <= innerWidth)))
     await reads(page, 'a mail to many on a phone'); await page.setViewportSize({ width: 950, height: 900 })
     await page.getByRole('button', { name: 'Mailings', exact: true }).click(); await page.waitForURL(/mailings$/)
-    await page.getByRole('button', { name: 'New mailing' }).click(); await page.getByRole('option', { name: `Design ${mark}` }).click(); await page.waitForURL(/mailings\/./); made.push(open())
-    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Name')); await page.keyboard.type(`New ${mark}`); await page.keyboard.press('Enter'); await page.getByText('Name is saved.').waitFor()
+    await page.getByRole('button', { name: 'New mailing' }).click(); await page.getByRole('option', { name: `Design ${mark}` }).click(); await page.waitForURL(/designer\/./); made.push(open())
+    const subject = page.getByRole('textbox', { name: 'Subject', exact: true }); await subject.waitFor(); await page.waitForFunction(() => document.activeElement?.matches('input')); await page.keyboard.type(`New ${mark}`); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
     const begun = (await does('find', { kind: 'draft', fields: ['name', 'content', 'design'], where: { field: 'id', is: made[1] } })).rows[0]
-    is(`a new mail follows its design, begins with what that begins with, and is called what is typed first (${begun?.name})`, begun?.name === `New ${mark}` && begun.design?.id === design && begun.content.sections[0]?.cols[0].parts[0].h === 20 && begun.content.sections[0].id !== 'one')
+    is(`a new mail follows its design, begins with what that begins with, and is called by its subject (${begun?.name})`, begun?.name === `New ${mark}` && begun.design?.id === design && begun.content.sections[0]?.cols[0].parts[0].h === 20 && begun.content.sections[0].id !== 'one')
   })
   await does('change', { changes: [...[draft, ...made].map((id) => ({ kind: 'draft', id, trash: true })), { kind: 'list', id: list, trash: true }, { kind: 'person', id: person.id, trash: true }, { kind: 'design', id: design, trash: true }] })
   await mine.close()
@@ -2528,6 +2528,19 @@ const letter = async () => {
     is('what is typed stands in the letter', await until(async () => (await paper().locator('h1 b').innerText()) === 'soon'))
     await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
     await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); is('and is taken back', await until(async () => (await paper().locator('h1').innerText()) === 'On site'))
+    // What is put in by mistake goes by the key that takes back, from the field that the keyboard is in, and its words do not come again.
+    const tile = async (name: string) => { await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.locator('aside').getByRole('button', { name, exact: true }).last().click(); await until(async () => (await order()) !== first) }
+    const again = async () => (await until(async () => (await order()) === first)) && (await until(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Heading: On site')))
+    await tile('Button'); await page.waitForFunction(() => document.activeElement?.matches('aside input')); await page.keyboard.press('Control+z'); is('a new button goes by a key from its field', await again())
+    await tile('Text'); await page.waitForFunction(() => document.activeElement?.matches('aside [role=textbox]')); await page.keyboard.type('By mistake'); await until(async () => (await paper().locator('body').innerText()).includes('By mistake')); await page.waitForTimeout(1_100)
+    const reads_ = async () => paper().locator('body').innerText()
+    // In the middle of the words, back and on again, and the next letter goes where those were.
+    for (let i = 0; i < 7; i++) await page.keyboard.press('ArrowLeft'); await page.keyboard.type('great '); await until(async () => (await reads_()).includes('By great mistake')); await page.waitForTimeout(1_100)
+    await page.keyboard.press('Control+z'); await until(async () => !(await reads_()).includes('great')); await page.keyboard.press('Control+Shift+z'); await until(async () => (await reads_()).includes('By great mistake')); await page.keyboard.type('big '); is('a step on is taken by a key, and the caret stands where the words went on', await until(async () => (await reads_()).includes('By great big mistake')))
+    // The browser's own way to take back, as a shake of a phone, is the same.
+    const own = (how: string) => page.evaluate((inputType) => document.activeElement!.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })), how)
+    await page.keyboard.press('Control+z'); await until(async () => !(await reads_()).includes('big')); await own('historyRedo'); is('what a key took back comes again by the browser', await until(async () => (await reads_()).includes('great big'))); await own('historyUndo'); is('and goes by it', await until(async () => !(await reads_()).includes('big')))
+    for (let i = 0; i < 12 && await page.evaluate(() => !!document.activeElement?.matches('aside [role=textbox]')); i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(150) } is('and a new text goes with what was written in it', await again())
   })
   await tells(page, 'dragging', async () => {
     const a = await box(/^Heading: On site/), b = await box(/^Text: Within/)

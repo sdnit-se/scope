@@ -43,9 +43,9 @@ fn keeps_it(mut v: web.View, id: str) {
             }
             v.el("p", part.QUIET_LINES, []) { v => v.say(t"Kept until somebody releases it.") }
             part.sorry(mut v, why.sorry)
-            part.bar(mut v) { v =>
-                part.begins_again(mut v, why.was_there || until.was_there, why.clears().and(until.clears()))
+            part.buttons(mut v) { v =>
                 part.button(mut v, t"Keep it", does, kind: .Main, off: why.text.trim().is_empty() || wrong)
+                part.begins_again(mut v, why.was_there || until.was_there, why.clears().and(until.clears()))
             }
         } } }
     }
@@ -130,14 +130,14 @@ fn sum_in(r: web.Record, name: str) -> Option<scope.Money> {
 @derive(std.Json)
 struct Group { invoiced_this_year: std.json.Value = .Null, invoiced_last_year: std.json.Value = .Null }
 @derive(std.Json)
-struct Groups_ { groups: Vec<Group> = [] }
+struct Groups { groups: Vec<Group> = [] }
 /// What a company and those below it have been invoiced together, on the one that the others lead to. Each has its own above, and nobody adds up two currencies.
 fn of_the_group(mut v: web.View, r: web.Record) -> Option<web.Words> {
     let n = if (try std.json.decode<Below>(r.field("below"))).ok() is .Some(all) { all.count } else { 0 }
     let .Some(id) = (try scope.Id.parse(r.id)).ok() else { return .None }
     let sums = [name.clone() for name in ["invoiced_this_year", "invoiced_last_year"] if part.field_of(v, "company", name).is_some()]
     if n == 0 || sums.len() < 2 { return .None }
-    let (_, got) = v.looks<scope.Total, Groups_>("total", scope.Total { kind: "company", fits: .Some(scope.Where { any: .Some([web.is("id", id), web.is("parent", id)]) }), sum: .Some(sums) })
+    let (_, got) = v.looks<scope.Total, Groups>("total", scope.Total { kind: "company", fits: .Some(scope.Where { any: .Some([web.is("id", id), web.is("parent", id)]) }), sum: .Some(sums) })
     let .Some(all) = got else { return .None }
     if all.groups.is_empty() { return .None }
     let said = [std.text.join([v.tongue.whole(one.value, one.name) for one in by_currency(std.json.encode(it))], " + ") for it in [all.groups[0].invoiced_this_year.clone(), all.groups[0].invoiced_last_year.clone()]]
