@@ -224,6 +224,14 @@ const saves = async () => {
     await page.waitForFunction(() => document.querySelector('[contenteditable=true] [role=checkbox]')?.getAttribute('aria-checked') === 'false').then(() => { good++ }, () => bad.push('Ctrl Z at once takes a tick back: it stays'))
     await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 6; i++) await keys.press('Backspace'); await stands(page, ['Price > 900 & more', 'two three four']); await saved(page)
   })
+  await tells('a picture in a note that is saved already', async () => {
+    const has = (page: Page, many: number) => page.waitForFunction((many) => [...document.querySelectorAll<HTMLImageElement>('[contenteditable=true] img')].filter((one) => one.naturalWidth === 40).length === many, many).then(() => true, () => false)
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await gives(page, 'paste', 'Boat.png', 'image/png'); is('it stands there', await has(page, 1)); await saved(page)
+    const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(there); await mine(theirs).waitFor(); is('a colleague has it from the server', await has(theirs, 1))
+    await keys.press('ControlOrMeta+z'); await page.waitForTimeout(1_300); await saved(page); is('taken back it is gone for them too', await has(theirs, 0))
+    await keys.press('ControlOrMeta+Shift+z'); await page.waitForTimeout(1_300); await saved(page); is('and it comes back', await has(theirs, 1)); await theirs.reload(); await mine(theirs).waitFor(); is('also from the server, out of the trash', await has(theirs, 1))
+    await keys.press('ControlOrMeta+z'); await page.waitForTimeout(1_300); await saved(page); await theirs.context().close(); is('and all is as it was', await stands(page, ['Price > 900 & more', 'two three four']))
+  })
   await tells('in two windows', async () => {
     const other = await page.context().newPage(); await other.goto(there); await mine(other).waitFor()
     await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); is('the other window shows it at once', await stands(other, ['Price > 900 & more', 'two three four!']))
@@ -243,23 +251,24 @@ const saves = async () => {
   await page.context().close()
 }
 
+/** A red square, as somebody pastes what they have cut out of the screen. No script can put a file into what is pasted in Firefox, so there it is dropped. */
+const gives = (page: Page, how: 'paste' | 'drop', name: string, type: string) => page.evaluate(async ([how, name, type]) => {
+  const here = document.querySelector('[contenteditable=true]')!, data = new DataTransfer()
+  let blob = new Blob(['a plan'], { type })
+  if (type === 'image/png') { const paper = Object.assign(document.createElement('canvas'), { width: 40, height: 30 }); const pen = paper.getContext('2d')!; pen.fillStyle = 'red'; pen.fillRect(0, 0, 40, 30); blob = await new Promise((done) => paper.toBlob((it) => done(it!), type)) }
+  data.items.add(new File([blob], name!, { type }))
+  const line = here.querySelector('[data-line]')!, at = line.getBoundingClientRect(), more = { bubbles: true, cancelable: true }
+  line.dispatchEvent(how === 'paste' && !navigator.userAgent.includes('Firefox') ? new ClipboardEvent('paste', { ...more, clipboardData: data }) : new DragEvent('drop', { ...more, dataTransfer: data, clientX: how === 'paste' ? at.right - 1 : at.left + 1, clientY: at.top + at.height / 2 }))
+}, [how, name, type] as const)
+
 /** Pictures and files in a text, whom one names after `@`, and what a line can be after `/`. */
 const puts = async () => {
   const page = await opens(5), keys = page.keyboard, box = page.getByRole('listbox', { name: 'What is found' })
-  // A red square, as somebody pastes what they have cut out of the screen. No script can put a file into what is pasted in Firefox, so there it is dropped.
-  const gives = (how: 'paste' | 'drop', name: string, type: string) => page.evaluate(async ([how, name, type]) => {
-    const here = document.querySelector('[contenteditable=true]')!, data = new DataTransfer()
-    let blob = new Blob(['a plan'], { type })
-    if (type === 'image/png') { const paper = Object.assign(document.createElement('canvas'), { width: 40, height: 30 }); const pen = paper.getContext('2d')!; pen.fillStyle = 'red'; pen.fillRect(0, 0, 40, 30); blob = await new Promise((done) => paper.toBlob((it) => done(it!), type)) }
-    data.items.add(new File([blob], name!, { type }))
-    const line = here.querySelector('[data-line]')!, at = line.getBoundingClientRect(), more = { bubbles: true, cancelable: true }
-    line.dispatchEvent(how === 'paste' && !navigator.userAgent.includes('Firefox') ? new ClipboardEvent('paste', { ...more, clipboardData: data }) : new DragEvent('drop', { ...more, dataTransfer: data, clientX: how === 'paste' ? at.right - 1 : at.left + 1, clientY: at.top + at.height / 2 }))
-  }, [how, name, type] as const)
   await tells('a picture in a note', async () => {
-    await text(page).click(); await keys.type('Before'); await gives('paste', 'Boat.png', 'image/png')
+    await text(page).click(); await keys.type('Before'); await gives(page, 'paste', 'Boat.png', 'image/png')
     const picture = text(page).locator('img'); await picture.waitFor(); await page.waitForFunction(() => (document.querySelector('[contenteditable=true] img') as HTMLImageElement)?.naturalWidth === 40); good++
     await keys.type('After'); await reads(page, 'one writes on below it', ['Before', '', 'After|'])
-    await gives('drop', 'Plan.txt', 'text/plain'); await text(page).getByText('Plan.txt').waitFor(); good++
+    await gives(page, 'drop', 'Plan.txt', 'text/plain'); await text(page).getByText('Plan.txt').waitFor(); good++
     is('nothing of it is on the customer yet', await page.locator('aside article').filter({ hasText: 'Plan.txt' }).count(), 0)
     await page.waitForTimeout(600); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
     const note = page.locator('aside article').filter({ hasText: 'After' }).first(); await note.locator('img').waitFor()
