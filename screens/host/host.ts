@@ -504,7 +504,12 @@ root.addEventListener('click', (event) => {
   // Shift marks the words between two presses as well, which nobody means who picks rows by it.
   if (!link && (event.metaKey || event.ctrlKey || event.shiftKey) && hears_it(event, event.shiftKey ? 'reach' : 'pick')) { getSelection()?.removeAllRanges(); return event.preventDefault() }
   if (link && (link.target === '_blank' || link.hasAttribute('download') || event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/') || /^\/(auth|privacy)\b/.test(link.getAttribute('href')!))) return
-  if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
+  if (link && !(press && link.contains(press))) {
+    event.preventDefault()
+    // The pointer has reached its link. The answer for the new page need not wait for it.
+    if (event.detail) moved = -Infinity
+    tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) })
+  } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
 root.addEventListener('compositionstart', (event) => { composing = { node: event.target as Node, was: typed(event) } })
 root.addEventListener('compositionend', (event) => {

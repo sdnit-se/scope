@@ -124,7 +124,13 @@
     return people.map((person, at) => ({ person, at })).filter(({ person }) => !needle || [person.name, person.email, person.company].some((field) => field?.toLocaleLowerCase(LOCALE).includes(needle)));
   });
 
-  const named = (person: Looked['people'][number]): string => [person.name ?? t('Unknown'), person.email, person.company].filter(Boolean).join(' · ');
+  const block = (person: Looked['people'][number]) => {
+    if (!ground || person[ground] !== 'company') return undefined;
+    if (person.blocked_for_address) return t('Another record with this address has mailings blocked at {shared}', { shared: person.blocked_for_address });
+    return person.blocked_at_company ? t('Mailings blocked at {company}', { company: person.blocked_at_company }) : t('Mailings blocked at their company');
+  };
+
+  const named = (person: Looked['people'][number]): string => [person.name ?? t('Unknown'), person.email, block(person) ?? person.company].filter(Boolean).join(' · ');
 </script>
 
 {#snippet numbers(list: Looked, reach: number | undefined)}
@@ -276,7 +282,7 @@
                   avatar: person.name ?? '',
                   meta: [person.company, person.email].filter(Boolean).join(' · ') || undefined,
                   badge: !ground || person[ground] ? undefined : t('Gets the email'),
-                  under: ground && person[ground] ? upper(t(`reason.${person[ground] as Reason}`)) : undefined,
+                  under: ground && person[ground] ? block(person) ?? upper(t(`reason.${person[ground] as Reason}`)) : undefined,
                 }))}
               />
               {#if everyone.length === 0}<p class="hint">{t('Nobody in the list matches that.')}</p>{/if}
