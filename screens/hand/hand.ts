@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Has many hands press at random (`hand.blood`), each by a number of its own, and says what broke with as few steps as it takes. It leaves steps out until it no longer breaks.
 //
-//     bun screens/hand/hand.ts PROGRAM                 twenty seconds, from a number that is new each time
+//     screens/hand/press                                twenty seconds, from a number that is new each time. It builds PROGRAM first
 //     bun screens/hand/hand.ts PROGRAM 300             so many seconds
 //     bun screens/hand/hand.ts PROGRAM 20 4711         from this number on. What it says when something breaks begins with the number that breaks it
 //     bun screens/hand/hand.ts PROGRAM again 4711      this one alone, cut down
@@ -61,5 +61,5 @@ await Promise.all(Array.from({ length: many }, async () => {
   }
 }))
 for (const { number, ran, times } of [...broke.values()].sort((a, b) => b.times - a.times)) await told(number, ran, times)
-console.log(`\n${steps} steps by ${next - first} hands from ${first} on: ${held} held${broke.size ? `, and ${broke.size} things broke. One of them again: bun screens/hand/hand.ts PROGRAM again NUMBER` : '.'}`)
+console.log(`\n${steps} steps by ${next - first} hands from ${first} on: ${held} held${broke.size ? `, and ${broke.size} things broke. One of them again: screens/hand/press again NUMBER` : '.'}`)
 process.exit(broke.size ? 1 : 0)

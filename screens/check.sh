@@ -8,7 +8,7 @@ git diff --exit-code -- screens/page/every.blood || { echo "There is another par
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 ./try screens & tests=$!
 screens/make quick & build=$!
-(export BLOOD_DB=$(./try stores)/screens-hand; mkdir -p .look; blood pkg fetch > /dev/null; blood build hand.main --dev -o .look/hand) & hand=$!
+screens/hand/press build & hand=$!
 bun test screens/link.test.ts screens/picture.test.ts screens/pack.test.ts
 (cd front && bun install --silent --frozen-lockfile --ignore-scripts)
 front/node_modules/.bin/tsc -p screens/tsconfig.json
@@ -17,4 +17,4 @@ bun test screens/letter/letter.test.ts
 wait "$tests"
 # A hand that presses at random, from another number each time. What it says when something breaks is how to have the same once more.
 wait "$hand"
-bun screens/hand/hand.ts .look/hand "${HAND:-20}"
+bun screens/hand/hand.ts .look/hand 20
