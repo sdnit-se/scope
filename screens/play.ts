@@ -661,6 +661,13 @@ const lists = async () => {
     const finds = page.getByRole('textbox', { name: 'Search' }); await finds.fill('net'); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('x'); await painted(page)
     is(`in a field the same keys are its own (${await finds.inputValue()})`, (await finds.inputValue()) === 'x' && !(await picked()))
   })
+  await tells(page, 'what stands below a column', async () => {
+    await page.goto(`${at}/deal?view=all`); const below = page.getByRole('button', { name: /^Below Amount/ }), foot = async () => (await below.getAttribute('aria-label')) ?? ''; await below.waitFor(); const sum = await foot(), bottom = (await below.boundingBox())!.height
+    await below.focus(); await page.keyboard.press('Enter'); await page.getByRole('option', { name: 'Average' }).waitFor(); await reads(page, 'what can stand below a column'); await page.getByRole('option', { name: 'Average' }).click(); await page.waitForURL(/sums=amount%3Daverage/)
+    await page.getByRole('button', { name: /^Below Amount: Average / }).waitFor(); is(`the figure below a column is chosen there (${sum}, ${await foot()})`, /^Below Amount: \d/.test(sum) && (await foot()) !== sum && (await below.boundingBox())!.height === bottom)
+    await page.getByRole('button', { name: 'Below Name', exact: true }).click(); await page.getByRole('option', { name: 'How many', exact: true }).click(); const many = page.getByRole('button', { name: /^Below Name: How many / }); await many.waitFor()
+    is(`and one says how many there are (${await many.getAttribute('aria-label')})`, (await many.getAttribute('aria-label')) === `Below Name: How many ${Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')) - 1}`); await reads(page, 'figures below the columns')
+  })
   await tells(page, 'two rules', async () => {
     const rules = page.getByRole('group', { name: 'Filter by' }), many = async () => Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')), two = JSON.stringify([{ field: 'stage', is: ['won'] }, { field: 'stage', is: ['meeting'] }])
     await page.goto(`${at}/deal?view=all&only=${encodeURIComponent(two)}`); await rules.getByRole('button', { name: 'and', exact: true }).waitFor(); await page.waitForFunction(() => !document.querySelector('[role=row][tabindex]'))

@@ -9,8 +9,8 @@ pub struct Column {
     pub grows: bool = false, pub end: bool = false,
     /// Nothing in it can be come to, so the arrows pass it by.
     pub still: bool = false,
-    /// What all of it comes to, below it, and what else could stand there.
-    pub sum: str = "", pub below: Option<Item> = .None,
+    /// What all of it comes to, below it, what sort of figure that is where it is no sum, and what else could stand there.
+    pub sum: str = "", pub sort_of: Option<web.Words> = .None, pub below: Option<Item> = .None,
     /// Where it stands on a phone, where a row has two lines.
     pub spot: Spot = .Nowhere,
 }
@@ -111,8 +111,11 @@ const GROUP_WHY: web.Look = web.look("group-why", [.Ink(.Soft), .Type(.Small), .
 const DONE: web.Look = web.look("picked-mark", [.Over(.Left), .Row(.None), .Centered, .Apart(.All, .S4), .Square(.Who), .Round(.Small), .Back(.Act), .Ink(.OnAct)])
 const FOOT: web.Look = web.look("foot-row", [.Grid(.S6), .Sticks(.Bottom), .High(.Field), .Back(.Sheet), .Pad(.None, .S4), .Edge(.Top, .Line), .Weight(.Firm)])
 /// Sums in several currencies are wider than their column, and go on over the empty ones before it.
-const SUM: web.Look = web.look("sum", [.Row(.None), .Along(.End), .OnOneLine, .Holds, .High(.Whole)])
-const SUM_PRESS: web.Look = web.look("sum-press", [.Row(.None), .Along(.End), .Wide(.Whole), .High(.Whole), .Hand, .OnOneLine, .Round(.Corner), .Hover([.Back(.Point)])])
+const SUM: web.Look = web.look("sum", [.Row(.None), .Along(.End), .OnOneLine, .Holds, .High(.Whole), .Is("begins", [.Along(.Start)])])
+const SUM_PRESS: web.Look = web.look("sum-press", [.Row(.S2), .Along(.End), .Wide(.Whole), .High(.Whole), .Hand, .OnOneLine, .Round(.Corner), .Hover([.Back(.Point)]), .Is("begins", [.Along(.Start)])])
+const KEEPS: web.Look = web.look("keeps", [.Keep])
+/// It gives way, so that the figure itself is always whole.
+const SORT_OF: web.Look = web.look("sort-of", [.Ink(.Soft), .Weight(.Plain), .Type(.Small), .OneLine, .Shrink])
 const QUICK: web.Look = web.look("quick", [.Over(.Right), .Apart(.All, .S1), .Row(.S1), .PadSide(.Right, .S2), .PadSide(.Left, .S7), .Round(.Corner), .Fades, .WhenNear])
 
 /// `key` says which record a row is, `items` where the one that is asked for stands, its key and what can be done with it, and `cell` draws one of its columns by the key of that. What can be done is behind the dots at its end, and under a right
@@ -171,9 +174,17 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
                     },
                 }
             }
-            if !v.narrow && columns.any({ one => !one.sum.is_empty() }) { v.el("div", FOOT, [.Role("row")]) { v => for one in columns { v.el("div", SUM, [.Key(one.key.clone()), .Role("gridcell"), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v =>
+            if !v.narrow && columns.any({ one => !one.sum.is_empty() }) { v.el("div", FOOT, [.Role("row")]) { v => for one in columns { v.el("div", SUM, [.Key(one.key.clone()), .Role("gridcell"), .IsIf("begins", !one.end), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v =>
                 if one.below is .Some(offers) {
-                    v.el("button", SUM_PRESS, [.Attr("type", "button"), .Called("${v.tongue.says(offers.words)}${if one.sum.is_empty() { "" } else { ": ${one.sum}" }}"), .Press(offers.does("sum ${one.key}")), .Aria("haspopup", "true")]) { v => v.text(one.sum) }
+                    let sort: str = if one.sort_of is .Some(words) { v.tongue.says(words) } else { "" }
+                    let said = if sort.is_empty() { one.sum.clone() } else { "$sort ${one.sum}" }
+                    v.el("button", SUM_PRESS, [.Attr("type", "button"), .IsIf("begins", !one.end), .Called("${v.tongue.says(offers.words)}${if said.is_empty() { "" } else { ": $said" }}"), .Attr("title", said.clone()), .Press(offers.does("sum ${one.key}")), .Aria("haspopup", "true")]) { v =>
+                        // Figures that stand at the end of their column do so here as well.
+                        if one.end && !one.sum.is_empty() { sign(mut v, .Down) }
+                        if !sort.is_empty() { v.el("span", SORT_OF, []) { v => v.text(sort) } }
+                        v.el("span", KEEPS, []) { v => v.text(one.sum) }
+                        if !one.end && !one.sum.is_empty() { sign(mut v, .Down) }
+                    }
                     bodied(mut v, "sum ${one.key}", offers)
                 } else { v.text(one.sum) }
             } } } }
