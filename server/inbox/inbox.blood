@@ -23,6 +23,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     // One that began with the link would take the place of the link's own, which has all.
     b.index("measured", "trashed note", "the mails that somebody clicked in", only: CLICKED)
 
+    writers_book(mut b)?
     b.more("address")
     b.field("not_suggested", "Declined as a contact", .Flag, program: true)
     b.right("seller", "person.answer", "do")
@@ -293,13 +294,18 @@ priv struct MarkRow { what: str, read_at: Option<str>, until: Option<str>, dismi
 pub struct Inbox {
     /// Group a review with its task, and use the applicant or visitor and the job or form as their names.
     @std.Json(omit_empty) pub together: Option<bool> = .None,
-    /// Include people who have written to us and might be contacts of yours.
+    /// Ask separately for just the people who might be contacts of yours.
     @std.Json(omit_empty) pub contacts: Option<bool> = .None,
 }
 
 priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let by = scope.Records.by()
     let together = ask.together ?? false
+    if ask.contacts == .Some(true) {
+        let a = Asked { by, together, now: scope.moment(), open: scope.Records.kinds()?, marks: [], rests: [] }
+        let items = contacts(mut a)?
+        return Contents { items, unread: items.len(), missing: [], rests: scope.once_each(a.rests) }
+    }
     let mine = sql"member = ${scope.it(by.member)}"
     let marks: Vec<MarkRow> = scope.known_unseen(
         MINE, sql"SELECT what, read_at, until, dismissed_as FROM mark WHERE $mine"
@@ -333,7 +339,6 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
         let own: Option<str> = if together { one.title.clone() } else { .None }
         items.push(Item { title, about, email, written: own, state, late: a.is_over(one.due), ..of("application", one)? })
     }
-    if ask.contacts == .Some(true) { items.append_move(contacts(mut a)?) }
     items.append_move(conversations(mut a)?)
     items.append_move(kept_back(mut a)?)
     items.append_move(undone(a)?)
@@ -368,15 +373,18 @@ priv fn contacts(mut a: Asked) -> Vec<Item> needs { scope.Records, scope.Vault }
     let .Some(p) = a.sees("person", "email more_emails given family company") else { return [] }
     if !p.may.contains("make") || a.sees("about", "item target").is_none() { return [] }
     let .Some(c) = a.sees("company", "owner name domain") else { return [] }
+    let domains = owned(c, a.by.member)?
+    if domains.is_empty() { return [] }
+    let since = scope.moment_after(a.now, "-90 days")
     a.rests_on("address")
     let writers: Vec<Writer> = []
     if a.sees("message", "thread direction machine sender sender_name answer_to answer_name at") is .Some(m)
         && a.sees("thread", "about").is_some() && a.sees("reply", "thread handed_at").is_some() {
         a.rests_on("letter")
-        writers.append_move(shared_writers(m)?)
+        writers.append_move(shared_writers(m, domains, since)?)
     }
     if a.sees("note", "thread_id direction mailed_at went sender body") is .Some(n) {
-        writers.append_move(replies_to_us(n)?)
+        writers.append_move(replies_to_us(n, domains, since)?)
     }
     proposals(c, a.by.member, move writers)?
 }

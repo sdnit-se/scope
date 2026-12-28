@@ -8,6 +8,7 @@ pub struct TodayAt { pub form: str = "", pub skip: str = "", pub open: str = "",
 @derive(std.Json)
 pub struct Today {
     inbox: web.Learnt<scope.inbox.Contents> = web.Learnt.none(),
+    contacts: web.Learnt<scope.inbox.Contents> = web.Learnt.none(),
     team: Team = Team {},
     submissions: Submissions = Submissions {},
     older: part.Older = part.Older {},
@@ -53,6 +54,9 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         s.submissions.asks(at, mut d)
         d.asks(mut s.inbox, "inbox", today_inbox())
         if team_tray(at) { return }
+        if s.inbox.now.is_some() && at.tray.is_empty() && at.pile.is_empty() && (at.only.is_empty() || at.only == "contact") {
+            d.apart(mut s.contacts, "inbox", scope.inbox.Inbox { contacts: .Some(true) })
+        }
         if d.member is .Some(id) && d.kind("member") is .Some(k) && k.fields.any({ f => f.name == "name" }) {
             d.find(mut s.mine, scope.Find { kind: "member", fields: .Some(["name"]), fits: .Some(web.is("id", id)) })
         }
@@ -133,8 +137,16 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     [web.put_link("person", made).from(Option<scope.Id>.None)])], t"Person created.")
             },
             .Contact(answer) => {
-                if !(s.inbox.now is .Some(box) && box.items.any({ i => i.kind == "contact" && i.id == answer.proposal })) { return }
-                d.does("person.answer", answer, if answer.add { t"Person created." } else { t"This address will not be suggested again." })
+                if !(s.contacts.now is .Some(box) && box.items.any({ i => i.kind == "contact" && i.id == answer.proposal })) { return }
+                if answer.add { d.does("person.answer", answer, t"Person created.") }
+                else {
+                    let id = d.fresh()
+                    let steps: Vec<scope.Step> = [scope.Step { name: "person.answer", input: std.json.encode(answer) }]
+                    let back = scope.inbox.AnswerContact { undo: .Some(id), ..answer }
+                    let undo: Vec<scope.Step> = [scope.Step { name: "person.answer", input: std.json.encode(back) }]
+                    d.other_ways.push(web.Pair { name: "$id", value: std.json.encode(undo) })
+                    d.flights.push(web.Flight { id: "$id", steps: std.json.encode(steps), says: std.json.encode(t"This address will not be suggested again."), turn: d.turn })
+                }
                 if at.open == "contact:${answer.proposal}" { at.open = "" }
             },
             .Done(key) => {
@@ -160,6 +172,9 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                 part.bar(mut v) { v => part.button(mut v, t"Try again", web.say(TodaySaid.Refresh)) }
             } else { part.empty(mut v, t"Fetching ...") } }
             return
+        }
+        if s.contacts.now is .Some(offers) {
+            for one in offers.items { if one.kind == "contact" { box.items.push(one.clone()) } }
         }
         let mine: Option<web.Link> = if v.me.member is .Some(id) && s.mine.by(id) is .Some(person) {
             .Some(web.Link { id, name: (try std.json.decode<str>(person.field("name"))).ok() })
@@ -236,7 +251,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
     }
 }
 
-fn today_inbox() -> scope.inbox.Inbox { scope.inbox.Inbox { together: .Some(true), contacts: .Some(true) } }
+fn today_inbox() -> scope.inbox.Inbox { scope.inbox.Inbox { together: .Some(true) } }
 
 fn home(at: TodayAt) -> bool {
     at.open.is_empty() && at.tray.is_empty() && at.words.is_empty() && at.only.is_empty() && at.pile.is_empty()
