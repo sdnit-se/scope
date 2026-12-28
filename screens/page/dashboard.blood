@@ -154,7 +154,7 @@ fn Layout.draw(l: Layout, at: FiguresAt, changes: bool, saved: std.json.Value, m
     if changes {
         let picked = v.kept("type ${at.open} ${current.id}", "chart")
         if menu.now == "add" || menu.now.is_empty() && unfinished(mut v, "${at.open} ${current.id}", "", picked.now) {
-            add_block(mut v, at.open, current.id, picked, menu.set("").and(picked.set("chart")))
+            add_block(mut v, at.open, current.id, picked, menu)
         }
     }
     let .Some(blocks) = pieces else { part.empty(mut v, t"The dashboard could not be read."); return }
@@ -230,18 +230,19 @@ fn unfinished(mut v: web.View, page: str, id: str, what: str) -> bool {
     draft.now.is_some() && !v.sending(draft)
 }
 
-fn add_block(mut v: web.View, page: str, tab: str, picked: web.Own<str>, cancel: web.Act) {
+fn add_block(mut v: web.View, page: str, tab: str, picked: web.Own<str>, menu: web.Own<str>) {
+    let close = menu.set("")
     v.el("div", DASH_HEAD, []) { v =>
         for pair in [("chart", t"Chart"), ("table", t"List"), ("text", t"Text"), ("web", t"Web page")] {
-            part.button(mut v, pair.1, picked.set(pair.0), on: picked.now == pair.0, kind: .Bare)
+            part.button(mut v, pair.1, menu.set("add").and(picked.set(pair.0)), on: picked.now == pair.0, kind: .Bare)
         }
     }
     if picked.now != "chart" {
         let p = Piece { id: "", title: "", at: WhereOn {}, whole: Map.new() }
         p.set("type", picked.now)
-        other_form(mut v, "$page $tab", p, cancel)
+        other_form(mut v, "$page $tab", p, close, .Some(picked.clone()))
         return
     }
     let kind = if v.kind("company").is_some() { "company" } else if v.kinds.find_index({ k => k.may.contains("see") }) is .Some(i) { v.kinds[i].name.clone() } else { return }
-    chart_form(mut v, "$page $tab", "", part.Question { looks: .Number, ask: scope.Total { kind } }, cancel)
+    chart_form(mut v, "$page $tab", "", part.Question { looks: .Number, ask: scope.Total { kind } }, close)
 }

@@ -10,13 +10,13 @@ fn company_kind() -> str {
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", choices)]
     "{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]}"
 }
-fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str = "") -> web.Trial {
+fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str = "", count: u64 = 3) -> web.Trial {
     let deal: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"), field("amount", "Amount", "money"), field("closes", "Closes", "date"), field("starts", "Starts", "time"), field("others", "Others", "emails")]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[${if more.contains("\"name\":\"view\"") { "" } else { "$A_VIEW," }}${company_kind()},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}$more]"
     let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Import, ImportAt, ImportSaid>("import"), web.page<Any, ListAt, ListSaid>("*")] }
-    web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
+    web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":$count}],\"rests\":[]}")])
 }
 
 test "customers stand under headings that say why, in the order that matters" {
@@ -576,4 +576,10 @@ test "with a record open beside the list its keys are heard wherever the keyboar
     p.hits("Escape")
     p.settles()
     assert p.address() == "/deal?view=all"
+}
+
+test "a heading never gives a sum of only the rows that fit in the first request" {
+    let p = a_list("/deal?view=all&by=stage&columns=name,amount", "[]", "2026-12-25", "", 2_001)
+    assert p.shows("Meeting") && p.shows("Cameras") && p.shows("Switches")
+    assert !p.shows("219,000\u{a0}kr")
 }

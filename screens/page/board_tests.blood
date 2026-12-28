@@ -6,7 +6,7 @@ fn sek(n: u64) -> str { "{\"amount\":$n,\"currency\":\"SEK\"}" }
 /// Four deals: Network, Switches and Cameras in a meeting, in that order by their places, and Phones in qualification.
 fn a_board(address: str, views: str = "[]") -> web.Trial {
     let stages = ",\"choices\":[{\"is\":\"qualification\",\"words\":\"Qualification\",\"usual\":true},{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"},{\"is\":\"old\",\"words\":\"Old\",\"retired\":true}]"
-    let fields: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", stages), field("amount", "Amount", "money"), field("owner", "Seller", "link", ",\"links\":\"member\""), field("place", "Place", "number"), field("chance", "Win probability", "number", r#","shown":{"as":"percent"}"#), field("weighted", "Weighted amount", "number", r#","shown":{"as":"short"}"#)]
+    let fields: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", stages), field("amount", "Amount", "money"), field("owner", "Seller", "link", ",\"links\":\"member\""), field("place", "Place", "number"), field("chance", "Win probability", "number", r#","shown":{"as":"percent"}"#), field("weighted", "Weighted amount", "number", r#","shown":{"as":"short","measure":"amount"}"#)]
     let kinds = "[$A_VIEW,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     let deals = "[${deal(A, "Network", "\"meeting\"", "1", sek(85_000))},${deal(B, "Switches", "\"meeting\"", "2", sek(210_000))},${deal(C, "Cameras", "\"meeting\"", "4")},${deal(K, "Phones", "\"qualification\"", "null", sek(9_000))}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
@@ -174,4 +174,12 @@ test "one's own cards stand in their lane when a board by owner shows only what 
     let p = a_board("/deal?looks=board&by=owner&only=${web.encoded("[{\"field\":\"owner\",\"is\":\"me\"}]")}")
     p.becomes("deal", "[${deal(A, "Network", "\"meeting\"", "1").replace("\"owner\":null", me)}]")
     assert in_order(p, ["Sven 1", "Network"])
+}
+
+test "the measure decides whether a number can be added" {
+    for measure in ["amount", "count", "change", "days", "months", ""] {
+        let f = scope.Field.plain("example", "Example", .Number)
+        if !measure.is_empty() { f.shown = .Some(std.json.decode("{\"measure\":\"$measure\"}") ?? .Null) }
+        assert summable(f) == (measure is "amount" | "count")
+    }
 }
