@@ -45,7 +45,7 @@ fn becomes(words: str, does: str, after: str) needs { std.test.Asserts } {
         match one {
             "enter" => w.asks("insertParagraph"), "break" => w.asks("insertLineBreak"), "back" => w.asks("deleteContentBackward"), "delete" => w.asks("deleteContentForward"), "undo" => w.does(.Undo), "redo" => w.does(.Redo),
             "tab" => w.does(.Deeper), "out" => w.does(.Out), "bold" | "italic" | "code" | "strike" | "underline" => w.does(.Mark(one.clone())),
-            "rule" => w.does(.Rule),
+            "rule" => w.does(.Rule), "up" | "down" | "copy" | "gone" => w.does(.Block(one.clone())),
             _ => { if one.starts_with("link ") { w.does(.Link(one[5..].clone())) } else if one.starts_with("turn ") { w.does(.Turn(one[5..].clone())) } else if one.starts_with("paste ") { w.asks("insertText", one[6..].clone().replace("/", "\n")) } else { w.types(one) } },
         }
         holds("$words, $does", w.lines)
@@ -302,4 +302,68 @@ test "a line is made under a picture only where that alone is marked, and what i
         w.does(.Said(Said { how: "insertText", text: "new", was: "${a.line} ${a.at} ${b.line} ${b.at}", from: a, to: b }))
         std.test.assert_eq_str(body, words(w.lines), "new")
     }
+}
+
+test "a block changes places with its neighbours, comes twice or goes, with all that stands under it" {
+    for (was, does, after) in [
+        ("one\n\ntwo|\n\nthree", "up", "two|\n\none\n\nthree"), ("one\n\ntwo|\n\nthree", "down", "one\n\nthree\n\ntwo|"), ("one|\n\ntwo", "up", "one|\n\ntwo"), ("one\n\ntwo|", "down", "one\n\ntwo|"),
+        // A point goes with what is under it, and stays in its list.
+        ("- a\n- b|\n  - c\n- d", "down", "- a\n- d\n- b|\n  - c"), ("- a\n  - c\n- b|", "up", "- b|\n- a\n  - c"), ("- a|\n- b\n\nend", "up", "- a|\n- b\n\nend"), ("- a\n- b|\n\nend", "down", "- a\n- b|\n\nend"),
+        // All of a list is one for what stands beside it, and so is a quote.
+        ("x|\n\n- a\n- b\n\nend", "down", "- a\n- b\n\nx|\n\nend"), ("> a|\n>\n> b\n\nend", "down", "end\n\n> a|\n>\n> b"),
+        ("|one\n\ntwo|\n\nthree", "down", "three\n\n|one\n\ntwo|"), ("one\n\n|two\n\nthree|", "up", "|two\n\nthree|\n\none"),
+        ("one|\n\ntwo", "copy", "one\n\n|one\n\ntwo"), ("- a|\n  - b\n- c", "copy", "- a\n  - b\n- |a\n  - b\n- c"),
+        ("one|\n\ntwo", "gone", "|two"), ("one\n\ntwo|", "gone", "one|"), ("one|", "gone", "|"), ("- a|\n  - b\n- c", "gone", "- |c"), ("|one\n\ntwo|\n\nthree", "gone", "|three"),
+        // What is marked from one thing into another goes and comes twice as it is marked, and takes the rest of its list along to another place.
+        ("one\n\n|two\n\n- a\n- b|\n\nend", "gone", "one\n\n|end"), ("|two\n\n- a\n- b|\n  - under\n- c\n- d", "gone", "- |c\n- d"), ("- a\n- |b\n- c\n\ntwo|\n\nend", "gone", "- a\n\n|end"), ("|two\n\n- a|\n- b", "copy", "two\n\n- a\n- b\n\n|two\n\n- a"), ("|two\n\n- a|\n- b\n\nend", "down", "end\n\n|two\n\n- a|\n- b"), ("- a\n  - |b\n- c|\n- d", "gone", "- a\n- |d"), ("one\n\n- a\n- |b\n\ntwo|", "up", "- a\n- |b\n\ntwo|\n\none"),
+        // A line of which not a letter is marked is not meant.
+        ("|one\n\n|two\n\nthree", "gone", "|two\n\nthree"),
+        ("one\n\ntwo|", "up, down", "one\n\ntwo|"), ("one\n\ntwo|", "up, undo", "one\n\ntwo|"),
+    ] { becomes(was, does, text(after).shown()) }
+}
+
+test "a picture that is marked gets a width and a side, and what else is set on it stays" {
+    let w = writing(read(Kept { body: "Look\n\n![Boat](/file/1)" }).lines)
+    let was = w.lines[1].set.clone()
+    w.marked = Marked { from: Place { line: w.lines[0].id, at: 0 }, to: Place { line: w.lines[0].id, at: 0 } }
+    w.does(.Shapes { name: "width", value: "160" })
+    assert w.lines[0].set.is_empty() && w.lines[1].set == was
+    let p = Place { line: w.lines[1].id, at: 0 }
+    w.marked = Marked { from: p, to: p }
+    w.does(.Shapes { name: "width", value: "160" })
+    w.does(.Shapes { name: "align", value: "\"right\"" })
+    assert held_number(w.lines[1].set, "width") == 160 && held_text(w.lines[1].set, "align") == "right" && held_text(w.lines[1].set, "src") == "/file/1" && held_text(w.lines[1].set, "alt") == "Boat"
+    assert w.picture() is .Some(_)
+    w.does(.Undo)
+    w.does(.Undo)
+    assert w.lines[1].set == was
+}
+
+test "a picture in a point or under the name of a part is a block by itself, and takes the place of neither" {
+    for body in ["- a\n\n  ![p](/file/1)\n\n  under\n- b", "- [ ] a\n\n  ![p](/file/1)\n\n  under"] {
+        let w = writing(read(Kept { body: body.clone() }).lines)
+        let i = w.lines.find_index({ l => l.is == "image" }) ?? 0
+        let p = Place { line: w.lines[i].id, at: 0 }
+        w.marked = Marked { from: p, to: p }
+        let was = document(w.lines)
+        w.does(.Block("up"))
+        std.test.assert_eq_str("up", document(w.lines), was)
+        w.does(.Block("down"))
+        assert w.lines[i].is == "paragraph" && w.lines[i + 1].is == "image" && w.marked_whole() != 0
+        w.does(.Block("gone"))
+        holds("gone", w.lines)
+        assert !w.lines.any({ l => l.is == "image" }) && w.lines[0].runs[0].text == "a" && words(w.lines).contains("under")
+    }
+    let w = text("name|")
+    w.does(.Turn("toggle"))
+    w.types("\nin it")
+    assert w.lines.len() == 2 && w.lines[1].within.len() == 1 && w.lines[1].within[0].is == "toggle"
+    let was = document(w.lines)
+    w.does(.Block("up"))
+    std.test.assert_eq_str("under a name", document(w.lines), was)
+    // The name takes all of it along.
+    w.marked = Marked { from: Place { line: w.lines[0].id, at: 0 }, to: Place { line: w.lines[0].id, at: 0 } }
+    w.does(.Block("copy"))
+    holds("copied", w.lines)
+    assert w.lines.len() == 4 && w.lines[2].within[0].id != w.lines[0].within[0].id && w.lines[3].within[0].id == w.lines[2].within[0].id
 }

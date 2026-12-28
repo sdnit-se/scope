@@ -168,7 +168,7 @@ priv fn next_page(round: Round) -> host.Answer needs { host.Database, host.Crypt
     let .Some(place) = round.place else { return host.Answer {} }
     let (text, next) = page(place)?
     let n = round.n + 1
-    let sealed = sealed(name_of(round.copy, n), text)
+    let sealed = sealed(name_of(round.copy, n), text)?
     host.Answer { end: .Alone(job(Round { what: .Page, copy: round.copy.clone(), n, bytes: round.bytes + sealed.len(), place: next, asked: round.asked, only: round.only }, sealed)) }
 }
 
@@ -246,28 +246,32 @@ pub fn gone(names: Vec<str>, now: i64) -> Vec<str> {
 
 // ── Sealing ──
 
-priv fn key() -> Vec<u8> needs { host.Crypto, host.Settings } { host.Crypto.hmac(.Sha256, b"scope: copies", host.Settings.setting("SCOPE_SECRET") ?? "") }
+priv fn key() -> Vec<u8> needs { host.Crypto, host.Settings } fails { host.Refused } {
+    let word = host.Settings.setting("SCOPE_SECRET") ?? ""
+    if word.len() < 32 { fail host.Refused { why: .Wrong, said: "SCOPE_SECRET must be 32 characters or more, and without it no copy is made or opened" } }
+    host.Crypto.hmac(.Sha256, b"scope: copies", word)
+}
 
-priv fn sealed(at: str, text: str) -> Vec<u8> needs { host.Crypto, std.sys.Random, host.Settings } {
+priv fn sealed(at: str, text: str) -> Vec<u8> needs { host.Crypto, std.sys.Random, host.Settings } fails { host.Refused } {
     let packed: Vec<u8> = []
     let scratch = std.compress.deflate.CompressScratch.new()
     let _ = std.compress.gzip.compress_level_with_scratch_into(text, 3, mut scratch, mut packed)
-    sealed_bytes(at, packed)
+    sealed_bytes(at, packed)?
 }
 
-priv fn sealed_bytes(at: str, bytes: [u8]) -> Vec<u8> needs { host.Crypto, std.sys.Random, host.Settings } {
+priv fn sealed_bytes(at: str, bytes: [u8]) -> Vec<u8> needs { host.Crypto, std.sys.Random, host.Settings } fails { host.Refused } {
     let nonce = std.sys.Random.bytes(12) catch { std.os.Errno { .. } => [] }
     // Without chance there is no seal.
     assert nonce.len() == 12
     let out = nonce.clone()
-    out.append_copy(host.Crypto.seal(key(), nonce, at, bytes))
+    out.append_copy(host.Crypto.seal(key()?, nonce, at, bytes))
     out
 }
 
 priv fn unsealed(at: str, bytes: [u8]) -> str needs { host.Crypto, host.Settings } fails { host.Refused } {
     let broken = host.Refused { why: .Wrong, said: "$at cannot be opened: it is damaged, or was sealed with another word" }
     if bytes.len() < 28 { fail broken }
-    let packed = host.Crypto.unseal(key(), bytes[..12], at, bytes[12..]) ?? fail broken
+    let packed = host.Crypto.unseal(key()?, bytes[..12], at, bytes[12..]) ?? fail broken
     let text: Vec<u8> = []
     let _ = std.compress.gzip.decompress_into(packed, 64_000_000, mut text) catch { _ => fail broken }
     std.text.from_utf8(text) catch { _ => fail broken }

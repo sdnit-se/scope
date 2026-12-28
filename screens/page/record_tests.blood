@@ -626,6 +626,21 @@ test "every field that the company has laid out is there, however many they are"
     assert p.shows("Field 0") && p.shows("Field 8")
 }
 
+fn with_top(top: str) -> str { "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"top\":$top,\"by\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"old\":\"Kim Lind <kim.lind@example.test>\",\"long\":12}]" }
+fn laid_in(rest: str) -> str { "[{\"id\":\"$C\",\"layout\":{\"tabs\":[{\"blocks\":[{\"type\":\"fields\",\"groups\":[{\"title\":\"Relations\",\"fields\":[\"firm\",\"top\",\"by\"]},{\"title\":\"The rest\",\"fields\":$rest}]}]}]}}]" }
+test "a field stands once, at its first place, and nothing says again who the customer is" {
+    let more: Vec<str> = [field("top", "Account", "link", leads_by("company", "firm")), field("by", "Blocked by", "link", ",\"links\":\"company\",\"sets\":false"), field("old", "HubSpot owner", "text", ",\"sets\":false")]
+    let laid = laid_in("[\"long\",\"firm\",\"old\",\"long\"]")
+    let p = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(more, ",")), ("page", laid), ("boat", with_top("{\"id\":\"$B\",\"name\":\"Stenvik Energi\"}"))])
+    assert in_order(p, ["Relations", "Company", "Blocked by", "The rest", "Length", "12", "HubSpot owner", "Kim Lind"])
+    let once = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(more, ",")), ("page", laid_in("[\"long\",\"old\"]")), ("boat", with_top("{\"id\":\"$B\",\"name\":\"Stenvik Energi\"}"))])
+    assert p.reads() == once.reads()
+    assert !p.shows("Account") && !p.shows("kim.lind@example.test") && p.has_attr("title", "kim.lind@example.test")
+    // Of a company in a group the one at its top is somebody else.
+    p.becomes("boat", with_top("{\"id\":\"$C\",\"name\":\"Stenvik Group\"}"))
+    assert in_order(p, ["Relations", "Company", "Account", "Stenvik Group", "The rest"])
+}
+
 fn assigned(name: str, state: str, id: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"role\":null,\"since\":\"2026-03-02\",\"last\":null,\"state\":\"$state\"}" }
 test "of a quiet customer the consultants and the invoices tell the history, and who is there can be asked" {
     let months = "[{\"id\":\"$A\",\"name\":\"2026-12\",\"month\":\"2026-12-01\",\"amount\":{\"amount\":100000,\"currency\":\"SEK\"}},{\"id\":\"$B\",\"name\":\"2026-12\",\"month\":\"2026-12-01\",\"amount\":{\"amount\":38400,\"currency\":\"SEK\"}},{\"id\":\"$C\",\"name\":\"2026-11\",\"month\":\"2026-11-01\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"}},{\"id\":\"$P1\",\"name\":\"2026-10\",\"month\":\"2026-10-01\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"}}]"
@@ -1191,7 +1206,8 @@ fn to_do(id: str, title: str, due: str, state: str) -> str { "{\"id\":\"$id\",\"
 test "what is late is seen in its row, and counted in the heading that it stands under" {
     let tasks: Vec<str> = [to_do(T1, "Send the price", "\"2026-12-20T10:00:00.000000Z\"", "todo"), to_do(T2, "Some day", "null", "todo"), to_do(A, "Next year", "\"2027-01-20T10:00:00.000000Z\"", "todo"), to_do(B, "Sent", "\"2026-12-19T10:00:00.000000Z\"", "done")]
     let p = a_record("/task?by=state&columns=title,due", nothing_told(), [("task", "[${std.text.join(tasks, ",")}]")])
-    assert in_order(p, ["3 1 late", "Send the price Sun 20 Dec late"]) && p.reads().split("late").len() == 3
+    assert in_order(p, ["3 1 late", "Send the price 20 Dec late"]) && p.reads().split("late").len() == 3
+    assert p.has_attr("title", "20 Dec 2026 11:00")
     // One reads it without that column too, and under the day itself the heading says so already.
     assert a_record("/task?by=state&columns=title", nothing_told(), [("task", "[${tasks[0]}]")]).shows("1 late")
     assert !a_record("/task?by=due&per=month&columns=title", nothing_told(), [("task", "[${tasks[0]}]")]).shows("late")

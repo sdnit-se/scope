@@ -3,11 +3,11 @@
 namespace letter
 
 @derive(Eq, std.Json)
-struct Marks_ { bold: bool = false, italic: bool = false, link: Option<str> = .None }
+struct LetterMarks { bold: bool = false, italic: bool = false, link: Option<str> = .None }
 @derive(std.Json)
-struct Run_ { t: str, @std.Json(omit_empty) text: str = "", @std.Json(omit_empty) field: str = "", @std.Json(omit_empty) fallback: str = "", marks: Marks_ = Marks_ {} }
+struct LetterRun { t: str, @std.Json(omit_empty) text: str = "", @std.Json(omit_empty) field: str = "", @std.Json(omit_empty) fallback: str = "", marks: LetterMarks = LetterMarks {} }
 @derive(std.Json)
-struct Block_ { list: bool, inline: Vec<Run_> }
+struct LetterBlock { list: bool, inline: Vec<LetterRun> }
 
 pub const FIELDS: Vec<str> = ["firstName", "company", "title", "ownerName", "month"]
 /// Where one books a time is known when the letter leaves. Until then it is this address, since a link leads somewhere.
@@ -15,7 +15,7 @@ pub const BOOKING: str = "https://booking.scope.invalid"
 
 /// `lines` is whether it is paragraphs and points, or the words of a heading. `json` is what the part has, and `called` says what each field is called to whoever writes.
 pub fn written(json: str, lines: bool, called: Vec<(str, str)>) -> prose.Writing {
-    let all: Vec<Block_> = if lines { (try std.json.decode<Vec<Block_>>(json)).ok() ?? [] } else { [Block_ { list: false, inline: (try std.json.decode<Vec<Run_>>(json)).ok() ?? [] }] }
+    let all: Vec<LetterBlock> = if lines { (try std.json.decode<Vec<LetterBlock>>(json)).ok() ?? [] } else { [LetterBlock { list: false, inline: (try std.json.decode<Vec<LetterRun>>(json)).ok() ?? [] }] }
     let (out, next, list): (Vec<prose.Line>, u64, u64) = ([], 1, 0)
     for b in all {
         let within: Vec<prose.Around> = []
@@ -30,7 +30,7 @@ pub fn written(json: str, lines: bool, called: Vec<(str, str)>) -> prose.Writing
     }
     prose.Writing { only: if lines { ["bold", "italic", "link", "field", "bulletList"] } else { ["bold", "italic", "link", "field"] }, ..prose.writing(out) }
 }
-fn runs_for(runs: Vec<Run_>, called: Vec<(str, str)>) -> Vec<prose.Run> {
+fn runs_for(runs: Vec<LetterRun>, called: Vec<(str, str)>) -> Vec<prose.Run> {
     let out: Vec<prose.Run> = []
     for r in runs {
         let marks: Vec<str> = []
@@ -54,8 +54,8 @@ pub fn field(name: str, fallback: str, called: Vec<(str, str)>) -> str {
 /// The same back, as the server has it.
 pub fn text_of(all: Vec<prose.Line>, lines: bool) -> str {
     if !lines {
-        let out: Vec<Run_> = []
-        for i in 0..all.len() { if i > 0 { out.push(Run_ { t: "break" }) }; out.append_move(runs_of(all[i].runs)) }
+        let out: Vec<LetterRun> = []
+        for i in 0..all.len() { if i > 0 { out.push(LetterRun { t: "break" }) }; out.append_move(runs_of(all[i].runs)) }
         return runs_raw(out)
     }
     if all.len() == 1 && all[0].runs.is_empty() && all[0].within.is_empty() { return "[]" }
@@ -65,26 +65,26 @@ pub fn text_of(all: Vec<prose.Line>, lines: bool) -> str {
 fn leads_to(to: str) -> Option<str> { if to == BOOKING { .Some("{{bookingLink}}") } else if to.starts_with("/") || to.lower().starts_with("tel:") { .None } else { link_of(to) } }
 /// Whether something in it leads where a letter cannot.
 pub fn leads_astray(all: Vec<prose.Line>) -> bool { all.any({ l => l.runs.any({ r => r.marks.any({ m => prose.mark_is(m, "link") && leads_to(prose.held_text(prose.held(m, "attrs"), "href")).is_none() }) }) }) }
-fn runs_of(runs: Vec<prose.Run>) -> Vec<Run_> {
-    let out: Vec<Run_> = []
+fn runs_of(runs: Vec<prose.Run>) -> Vec<LetterRun> {
+    let out: Vec<LetterRun> = []
     for r in runs {
         let link: Option<str> = .None
         for m in r.marks { if prose.mark_is(m, "link") { let to = prose.held_text(prose.held(m, "attrs"), "href"); link = leads_to(to) } }
-        let marks = Marks_ { bold: r.is("bold"), italic: r.is("italic"), link }
+        let marks = LetterMarks { bold: r.is("bold"), italic: r.is("italic"), link }
         if prose.is_field(r.thing) {
             let a = prose.held(r.thing, "attrs")
-            out.push(Run_ { t: "field", field: prose.held_text(a, "field"), fallback: prose.held_text(a, "fallback"), marks })
+            out.push(LetterRun { t: "field", field: prose.held_text(a, "field"), fallback: prose.held_text(a, "fallback"), marks })
             continue
         }
         let rows = r.text.split("\n")
         for i in 0..rows.len() {
-            if i > 0 { out.push(Run_ { t: "break" }) }
+            if i > 0 { out.push(LetterRun { t: "break" }) }
             // Whoever writes a field with its braces means it.
             let rest = rows[i].clone()
             while !rest.is_empty() {
                 let (before, field, after) = first_field(rest)
-                if !before.is_empty() { out.push(Run_ { t: "text", text: before, marks: marks.clone() }) }
-                if field is .Some(f) { out.push(Run_ { t: "field", field: f.0.clone(), fallback: f.1.clone(), marks: marks.clone() }) }
+                if !before.is_empty() { out.push(LetterRun { t: "text", text: before, marks: marks.clone() }) }
+                if field is .Some(f) { out.push(LetterRun { t: "field", field: f.0.clone(), fallback: f.1.clone(), marks: marks.clone() }) }
                 rest = after
             }
         }
@@ -103,7 +103,7 @@ fn first_field(text: str) -> (str, Option<(str, str)>, str) {
     }
     (text.clone(), .None, "")
 }
-fn runs_raw(runs: Vec<Run_>) -> str {
+fn runs_raw(runs: Vec<LetterRun>) -> str {
     let all: Vec<str> = []
     for r in runs {
         let marks = "\"marks\":${std.json.encode(r.marks)}"
@@ -120,14 +120,14 @@ pub fn fields_in(json: str) -> Vec<(str, str)> {
 }
 /// The same words, with something else for whoever has none of this.
 pub fn with_fallback(json: str, name: str, fallback: str) -> str {
-    if (try std.json.decode<Vec<Block_>>(json)).ok() is .Some(blocks) { return list_of(["{\"list\":${b.list},\"inline\":${runs_raw(for_none(b.inline, name, fallback))}}" for b in blocks]) }
+    if (try std.json.decode<Vec<LetterBlock>>(json)).ok() is .Some(blocks) { return list_of(["{\"list\":${b.list},\"inline\":${runs_raw(for_none(b.inline, name, fallback))}}" for b in blocks]) }
     runs_raw(for_none(all_runs(json), name, fallback))
 }
-fn for_none(runs: Vec<Run_>, name: str, fallback: str) -> Vec<Run_> { [if r.t == "field" && r.field == name { Run_ { fallback: fallback.clone(), ..r.clone() } } else { r.clone() } for r in runs] }
-fn all_runs(json: str) -> Vec<Run_> {
-    if (try std.json.decode<Vec<Run_>>(json)).ok() is .Some(runs) { return runs }
-    let out: Vec<Run_> = []
-    for b in (try std.json.decode<Vec<Block_>>(json)).ok() ?? [] { out.append_cloned(b.inline) }
+fn for_none(runs: Vec<LetterRun>, name: str, fallback: str) -> Vec<LetterRun> { [if r.t == "field" && r.field == name { LetterRun { fallback: fallback.clone(), ..r.clone() } } else { r.clone() } for r in runs] }
+fn all_runs(json: str) -> Vec<LetterRun> {
+    if (try std.json.decode<Vec<LetterRun>>(json)).ok() is .Some(runs) { return runs }
+    let out: Vec<LetterRun> = []
+    for b in (try std.json.decode<Vec<LetterBlock>>(json)).ok() ?? [] { out.append_cloned(b.inline) }
     out
 }
 /// Whether nobody has written anything in it: no letter in any line, and nothing that is filled in for whoever gets it.
@@ -135,7 +135,7 @@ pub fn is_unwritten(json: str) -> bool { !all_runs(json).any({ r => r.t == "fiel
 /// The first line of it as whoever has nothing of what the fields ask for reads it.
 pub fn first_line(json: str) -> str {
     let out: str = ""
-    let blocks = (try std.json.decode<Vec<Block_>>(json)).ok()
+    let blocks = (try std.json.decode<Vec<LetterBlock>>(json)).ok()
     for r in if blocks is .Some(all) { if all.is_empty() { [] } else { all[0].inline.clone() } } else { all_runs(json) } { if r.t == "break" { break }; out.push(if r.t == "field" { r.fallback.clone() } else { r.text.clone() }) }
     out.trim().clone()
 }

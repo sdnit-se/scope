@@ -96,7 +96,7 @@ fn sign_choice(mut v: web.View, r: web.Record) {
     let at = all.find_index({ one => one.0 == now }) ?? 0
     let lines = [part.Item { words: one.2.clone(), sign: one.1, on: one.0 == all[at].0, act: web.shuts().and(web.writes("kind", r.id, "icon", was, "Saved.").with_value(if one.0.is_empty() { "null" } else { std.json.encode(one.0) }, if one.0.is_empty() { "null" } else { std.json.encode(one.0) })) } for one in all]
     line_of(mut v, "icon") { v =>
-        v.el("span", LINE_WORDS, []) { v => v.say(t"Icon") }
+        v.says("span", LINE_WORDS, t"Icon")
         part.actions(mut v, "icon", [part.Item { words: all[at].2.clone(), act: web.nothing(), sign: if all[at].1 == .None { .Down } else { all[at].1 }, body: .Lines, lines: lines.clone() }])
     }
 }
@@ -138,17 +138,17 @@ fn field_open(mut v: web.View, s: Shapes, at: ListAt, lay: Lay, f: Shaped, is_of
             // What was brought here in Swedish is said in English to whoever reads that.
             let raw = web.or_empty(f.words)
             let said = scope.in_english(raw)
-            if said != raw { v.el("p", part.QUIET_LINES, []) { v => v.say(t"English name – $said") } }
+            if said != raw { v.says("p", part.QUIET_LINES, t"English name – $said") }
             part.told(mut v, "field", "description", r)
         }
         section_of(mut v, t"Field type") { v =>
             line_of(mut v, "sort") { v =>
-                v.el("span", LINE_WORDS, []) { v => v.say(part.sort_of(web.or_empty(f.type), web.or_empty(f.links), f.shown.clone() ?? .Null)) }
+                v.says("span", LINE_WORDS, part.sort_of(web.or_empty(f.type), web.or_empty(f.links), f.shown.clone() ?? .Null))
                 let there = if v.kind(web.or_empty(f.links)) is .Some(k) { v.tongue.word(k.words) } else { "" }
-                if web.or_empty(f.type) == "link" { v.el("span", part.LOW, []) { v => v.text(there) } }
+                if web.or_empty(f.type) == "link" { v.texts("span", part.LOW, there) }
             }
             digits_of(mut v, f, r.id)
-            if f.is_scopes() { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Automatic") } } else {
+            if f.is_scopes() { v.says("p", part.QUIET_LINES, t"Automatic") } else {
                 // Its place is there before the answer, so that nothing below it moves under a finger.
                 v.el("p", part.QUIET_LINES, []) { v => if s.used(name) is .Some(use) { v.say(t"Used in ${use.filled} [record|records]") } else { v.text("\u{a0}") } }
                 if web.or_empty(f.type) is "text" | "prose" | "email" | "emails" { switched(mut v, r, "searched", t"Found by search", f.searched == .Some(true)) }
@@ -158,7 +158,7 @@ fn field_open(mut v: web.View, s: Shapes, at: ListAt, lay: Lay, f: Shaped, is_of
         if web.or_empty(f.type) is "choice" | "choices" && !f.is_scopes() { choices_of(mut v, s, f, r.id, kind, name) }
         if s.used(name) is .Some(use) && (!use.used_in.is_empty() || use.private > 0) { section_of(mut v, t"Used in") { v =>
             for one in use.used_in { v.el("p", web.PLAIN, [.Key(one.clone())]) { v => v.text(one) } }
-            if use.private > 0 { v.el("p", part.QUIET_LINES, []) { v => v.say(t"${use.private} private") } }
+            if use.private > 0 { v.says("p", part.QUIET_LINES, t"${use.private} private") }
         } }
         let is_heading = v.kind(kind) is .Some(k) && k.label == name
         if !is_heading { off_and_on(mut v, "field", r.id, words, is_off, name.starts_with("c_"), t"Erase $words and all its values? This can't be undone.") }
@@ -176,7 +176,7 @@ fn digits_of(mut v: web.View, f: Shaped, id: str) {
     let lines: Vec<part.Item> = []
     for i in 0..ways.len() { let to = with_digits(was, ways[i].0); lines.push(part.Item { words: ways[i].1.clone(), on: i == at, marks: .One, act: web.shuts().and(web.writes("field", id, "shown", was, "Saved.").with_value(to, to)) }) }
     line_of(mut v, "decimals") { v =>
-        v.el("span", LINE_WORDS, []) { v => v.say(t"Decimals") }
+        v.says("span", LINE_WORDS, t"Decimals")
         part.actions(mut v, "decimals", [part.Item { words: ways[at].1.clone(), act: web.nothing(), sign: .Down, body: .Lines, lines: lines.clone() }])
     }
 }
@@ -193,7 +193,7 @@ fn Shapes.kind_of(s: Shapes, v: web.View, lay: Lay, at: ListAt, kind: str) -> Op
 }
 fn switched(mut v: web.View, r: web.Record, field: str, words: web.Words, on: bool) {
     line_of(mut v, field) { v =>
-        v.el("span", LINE_WORDS, []) { v => v.say(words) }
+        v.says("span", LINE_WORDS, words)
         part.switch(mut v, words, on, web.writes("field", r.id, field, "$on", "Saved.").with_value("${!on}", "${!on}"))
     }
 }
@@ -257,11 +257,11 @@ fn listed_choices(mut v: web.View, id: str, all: Vec<scope.Choice>, was: std.jso
         v.leaf("textarea", part.WRITER, [.Label(t"One on each line"), .Hint(t"One on each line"), .Value(mine.text.clone()), .Type(draft.set(.Some(Listing { text: web.TYPED, was: mine.was.clone() }))), .Keys("Mod+Enter", saves.clone()), .Last, .Attr("rows", "8"), .Attr("spellcheck", "false")])
         part.sorry(mut v, sorry)
         v.el("div", part.LINES_CLOSE, [.Role("status")]) { v =>
-            if moved { v.el("p", part.PROSE, []) { v => v.say(t"Choices changed. Review your edits.") } }
-            for one in it.renamed { let (before, now) = one.clone(); v.el("p", part.PROSE, []) { v => v.say(t"$before → $now") } }
-            if !it.new.is_empty() { let names = std.text.join(it.new, ", "); v.el("p", part.PROSE, []) { v => v.say(t"New: $names") } }
-            if !it.let_go.is_empty() { let names = std.text.join(it.let_go, ", "); v.el("p", part.PROSE, []) { v => v.say(t"Hidden choices – $names") } }
-            if !same && it.new.is_empty() && it.renamed.is_empty() && it.let_go.is_empty() { v.el("p", part.PROSE, []) { v => v.say(t"Order changed") } }
+            if moved { v.says("p", part.PROSE, t"Choices changed. Review your edits.") }
+            for one in it.renamed { let (before, now) = one.clone(); v.says("p", part.PROSE, t"$before → $now") }
+            if !it.new.is_empty() { let names = std.text.join(it.new, ", "); v.says("p", part.PROSE, t"New: $names") }
+            if !it.let_go.is_empty() { let names = std.text.join(it.let_go, ", "); v.says("p", part.PROSE, t"Hidden choices – $names") }
+            if !same && it.new.is_empty() && it.renamed.is_empty() && it.let_go.is_empty() { v.says("p", part.PROSE, t"Order changed") }
         }
         part.buttons(mut v) { v =>
             if moved { part.button(mut v, t"Apply to current choices", draft.set(.Some(Listing { text: mine.text.clone(), was: was.clone() }))) }
@@ -310,7 +310,7 @@ fn new_kind(mut v: web.View, s: Shapes, at: ListAt, lay: Lay, shuts: str) {
         let like = [part.Alike { role: web.or_empty(s.rights.row(i).role), may: s.rights.row(i).may.clone() ?? [] } for i in 0..s.rights.len()]
         let lacks = many.now.trim().is_empty() || one.now.trim().is_empty() || !(s.rights.state() is .Here && s.off.state() is .Here)
         part.bar(mut v) { v =>
-            v.el("span", part.QUIET_LINES, []) { v => v.say(t"Same access as customers") }
+            v.says("span", part.QUIET_LINES, t"Same access as customers")
             part.button(mut v, t"Create kind", web.sends(many, "", web.sends_along(one, "", shape(.Kind { many: many.now.clone(), one: one.now.clone(), like: like.clone(), taken: s.names("") }))), kind: .Main, off: lacks)
         }
     }
@@ -329,15 +329,15 @@ fn new_field(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
         section_of(mut v, t"Field type") { v =>
             v.el("div", FIELD_SORTS, [.Role("radiogroup"), .Label(t"Field type")]) { v => for one in part.sorts() {
                 v.el("button", SORT_LINE, [.Key(one.0.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "${holds.now == one.0}"), .IsIf("on", holds.now == one.0), .Press(holds.set(one.0.clone()))]) { v =>
-                    v.el("span", part.STRONG, []) { v => v.say(one.1) }
-                    v.el("span", part.QUIET_LINES, []) { v => v.say(one.2) }
+                    v.says("span", part.STRONG, one.1)
+                    v.says("span", part.QUIET_LINES, one.2)
                 }
             } }
             if holds.now == "link" {
                 let to = [part.Item { words: web.Words { key: k.words.clone() }, act: links.set(k.name.clone()).and(web.shuts()), on: links.now == k.name, marks: .One } for k in v.kinds if !(k.name is "rights" | "holds" | "about" | "pass" | "second" | "mark" | "entry")]
                 let now = if v.kind(links.now) is .Some(k) { v.tongue.word(k.words) } else { "" }
                 line_of(mut v, "links") { v =>
-                    v.el("span", LINE_WORDS, []) { v => v.say(t"Leads to") }
+                    v.says("span", LINE_WORDS, t"Leads to")
                     part.actions(mut v, "links", [part.Item { words: t"$now", act: web.nothing(), sign: .Down, body: .Lines, lines: to.clone() }])
                 }
             }
