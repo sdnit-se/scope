@@ -57,7 +57,8 @@ fn belongs(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     for name in sheet.order(s.lists(k)) { at_its_place(mut v, s, w, k, r, sheet, name) }
     // One in the trash has nobody in the middle.
     if s.applicants(k) is .Some(side) && s.gone.at(w.id).is_some() && side.rows.len() > 0 { listed(mut v, w, k, r, side) }
-    adds(mut v, s, k, r)
+    // Beside the history, which offers these itself.
+    adds(mut v, s, k, r, [one.name.clone() for one in first_here(v, s, k)])
 }
 /// One of the things that stand at the side, where the company has it. What the books say of a customer goes with the fields.
 fn at_its_place(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet: Sheet, name: str) {
@@ -74,16 +75,26 @@ fn told_together(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record)
     adds(mut v, s, k, r)
 }
 /// What stands below the fields, with one column too: what a candidate and a person have said yes to, and what can be put there.
-fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
+fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record, offered: Vec<str> = []) {
     if k.name == "person" && s.has_come(r.id) { in_the_pool(mut v, r); part.consents(mut v, r) }
     // What there is nothing of is no empty box, but a press that makes the first.
     let job = s.applicants(k).is_some() && s.gone.at(r.id).is_none()
-    let lacks = [side.clone() for side in s.sides if !(job && side.name == "applications") && side.rows.len() == 0 && side.rows.state() is .Here &&
+    let lacks = [side.clone() for side in s.sides if !offered.contains(side.name) && !(job && side.name == "applications") && side.rows.len() == 0 && side.rows.state() is .Here &&
         (v.first.hiring || !(side.kind is "opening" | "application")) && (v.first.consulting || side.kind != "assignment") && !joins_here(v, side).is_empty()]
     if !lacks.is_empty() { v.el("section", SECTION, [.Key("add")]) { v =>
         v.el("div", SECTION_TOP, []) { v => v.says("h2", web.PLAIN, t"Add") }
-        v.el("div", PILLS, []) { v => for side in lacks { part.actions(mut v, "add ${side.name}", [part.Item { words: if side.kind != k.name && side.other.is_empty() && v.kind(side.kind) is .Some(it) { web.Words { key: part.one_called(it) } } else { web.Words { key: side.words.clone() } }, sign: .New, ..it.clone() } for it in joins_here(v, side)]) } }
+        makes_first(mut v, k, lacks)
     } }
+}
+
+fn makes_first(mut v: web.View, k: scope.Kind, lacks: Vec<Side>) {
+    if lacks.is_empty() { return }
+    v.el("div", PILLS, [.Key("first")]) { v => for side in lacks { part.actions(mut v, "add ${side.name}", [part.Item { words: if side.kind != k.name && side.other.is_empty() && v.kind(side.kind) is .Some(it) { web.Words { key: part.one_called(it) } } else { web.Words { key: side.words.clone() } }, sign: .New, ..it.clone() } for it in joins_here(v, side)]) } }
+}
+/// A customer that somebody has just made has nobody and nothing yet. Where its history would stand it offers who is there and what they may buy.
+fn first_here(v: web.View, s: Open, k: scope.Kind) -> Vec<Side> {
+    if k.name != "company" || s.sides.any({ side => side.rows.len() > 0 || !(side.rows.state() is .Here) }) { return [] }
+    [side.clone() for side in s.sides if side.kind is "person" | "deal" && !joins_here(v, side).is_empty()]
 }
 
 /// What puts one more there: one that is there already, or a new one that is called what is typed.
@@ -122,6 +133,11 @@ const BELONGS_TO: web.Look = web.look("belongs-to", [.Grow, .Shrink, .Row(.S4)])
 /// What one does with it comes in the place of what stands last. A finger finds it where the line leads.
 const BELONGS_DOES: web.Look = web.look("belongs-does", [.Over(.Right), .Row(.S1), .PadSide(.Left, .S7), .PadSide(.Right, .S2), .Round(.Corner), .Fades, .WhenNear, .NotUnseen])
 const TWO_LINES: web.Look = web.look("two-lines", [.Grow, .Stack(.None)])
+/// Its name and what says most of it, on one line. What has no room for some six letters goes on in the next line, which nobody sees, so it stands there or not at all. A name that is too long by itself is cut at its end.
+const NAMED_AND: web.Look = web.look("named-and", [.Grow, .Row(.S4), .Wrap, .High(.TextLine), .Clips])
+const SAYS_MOST: web.Look = web.look("says-most", [.Grow, .Ink(.Soft), .OneLine, .AtLeast(.SixLetters)])
+/// How far a deal has come is drawn, and half of that is wrong.
+const HOW_FAR: web.Look = web.look("how-far", [.Keep, .Row(.None), .Ink(.Soft)])
 const SECOND: web.Look = web.look("second", [.Grow, .Ink(.Soft), .OneLine])
 const LAST_OF_IT: web.Look = web.look("last-of-it", [.Keep, .Type(.Small), .Ink(.Soft)])
 /// One of them on one line: who or what it is, what says most of it, and how much or since when. With a finger somebody's line opens where it stands, since what one does with them has no other place there.
@@ -137,9 +153,13 @@ fn belonging(mut v: web.View, w: Way, side: Side, r: web.Record, here: str) {
         v.el("div", BELONGS, [if items.is_empty() { .None } else { .Menu(web.opens(what)) }]) { v =>
             let leads: Vec<web.Set> = if opens { [.Attr("type", "button"), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now))] } else { [.To(to.clone())] }
             v.el(if opens { "button" } else { "a" }, BELONGS_TO, leads) { v =>
-                if (try scope.Id.parse(r.id)).ok() is .Some(id) { let it = web.Link { id, name: .Some(name.clone()) }; if side.kind == "assignment" { part.colleague(mut v, it, named: false) } else if side.kind is "person" | "company" { part.face(mut v, side.kind, it, r.link(if side.kind == "company" { "logo" } else { "picture" })) } }
-                v.el("span", NAME_OF, []) { v => if name.is_empty() { v.say(t"Without a name") } else { v.text(name) } }
-                v.el("span", SECOND, []) { v => what_it_is(mut v, side, k, r, here) }
+                if (try scope.Id.parse(r.id)).ok() is .Some(id) { let it = web.Link { id, name: .Some(name.clone()) }; if side.kind == "assignment" { part.colleague(mut v, it, named: false) } else if side.kind is "person" | "company" { part.face(mut v, side.kind, it, (try std.json.decode<web.Link>(r.field(if side.kind == "company" { "logo" } else { "picture" }))).ok()) } }
+                let drawn = side.kind == "deal"
+                v.el("span", NAMED_AND, []) { v =>
+                    v.el("span", NAME_OF, []) { v => if name.is_empty() { v.say(t"Without a name") } else { v.text(name) } }
+                    if !drawn { v.el("span", SAYS_MOST, []) { v => what_it_is(mut v, side, k, r, here) } }
+                }
+                if drawn { v.el("span", HOW_FAR, []) { v => what_it_is(mut v, side, k, r, here) } }
                 if (try std.json.decode<scope.Money>(r.field("amount"))).ok() is .Some(sum) { v.says("span", LAST_OF_IT, t"$sum") } else { since_when(mut v, side, r) }
             }
             if !(opens && open.now) && (reached || !items.is_empty()) { v.el("div", BELONGS_DOES, [.IsIf("open", v.open == what)]) { v => reaches(mut v, w, side, r, name); if !items.is_empty() { part.menu(mut v, what, t"More for $name", items) } } }
@@ -181,14 +201,14 @@ fn joined(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
         if k.may.contains("trash") && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.button(mut v, t"Remove $name from here", one(.Unlink { kind: side.kind.clone(), id }), kind: .Bare, sign: .Close, alone: true) }
     }
 }
-const NAME_OF: web.Look = web.look("name-of", [.Weight(.Firm), .OneLine, .Shrink])
+const NAME_OF: web.Look = web.look("name-of", [.Weight(.Firm), .OneLine, .Shrink, .AtMost(.Whole)])
 /// Since when somebody works there, or until when. The books know months, and only somebody of ours knows the last day.
 fn since_when(mut v: web.View, side: Side, r: web.Record) {
     if side.kind != "assignment" { return }
     let (since, last, until) = (web.day(r.text("since")), web.day(r.text("last")), web.day(r.text("until")))
     v.el("span", LAST_OF_IT, []) { v =>
         if until is .Some(day) { v.say(t"until $day") } else if r.field("runs_on") == "true" { v.say(t"runs on") } else if r.field("state") is "\"may_have_ended\"" | "\"ended\"" {
-            if last is .Some(day) { let month = v.tongue.month_of(day); v.say(t"last invoiced $month") }
+            if last is .Some(day) { let month = v.tongue.month_of(day); v.el("span", web.PLAIN, [.Attr("title", v.tongue.says(t"last invoiced $month"))]) { v => v.say(t"to $month") } }
         } else if since is .Some(day) { let month = v.tongue.month_of(day); v.say(t"since $month") }
     }
 }
