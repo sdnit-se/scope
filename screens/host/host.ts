@@ -309,7 +309,8 @@ const taken = (node: Node | undefined, all: Iterable<File>) => {
 
 let disconnected = false
 // A bounded read from the same file store as a picture. Never follow a redirect.
-let reading: AbortController | undefined
+/** The files that are being read, by where they are. What waits for one that is on its way already hears the same answer. */
+const reading = new Map<string, AbortController>()
 const readFile = async (path: string, controller: AbortController) => {
   const timeout = setTimeout(() => controller.abort(), 15000)
   try {
@@ -376,12 +377,14 @@ const errand = (one: Errand) => {
     picked.delete(one.key)
     const failed = () => tell({ what: 'read', text: one.key, status: 0 })
     if (/^\/file\/[a-f0-9-]{36}$/.test(one.key)) {
-      // A late answer from the first A must not finish the last read in A → B → A.
-      reading?.abort()
-      const current = reading = new AbortController()
-      void readFile(one.key, current).then(bytes => {
-        if (reading === current) tell({ what: 'read', text: one.key, status: 200 }, bytes)
-      }, () => { if (reading === current) failed() })
+      if (reading.has(one.key)) return
+      // The page and what lies over it may each wait for one. Whoever leafs through many does not wait for all of those.
+      const oldest = reading.size > 2 ? reading.keys().next().value : undefined
+      if (oldest) { reading.get(oldest)!.abort(); reading.delete(oldest); queueMicrotask(() => tell({ what: 'read', text: oldest, status: 0 })) }
+      const current = new AbortController()
+      reading.set(one.key, current)
+      const over = () => reading.get(one.key) === current && reading.delete(one.key)
+      void readFile(one.key, current).then((bytes) => { if (over()) tell({ what: 'read', text: one.key, status: 200 }, bytes) }, () => { if (over()) failed() })
     } else if (!file) queueMicrotask(failed)
     else void file.arrayBuffer().then((bytes) => tell({ what: 'read', text: one.key, status: 200 }, new Uint8Array(bytes)), failed)
   } else if (one.do === 'Download') {
@@ -783,7 +786,7 @@ const file = (name: string) => files[name] ?? name
 export const ahead = (revision: string): number | undefined => window.requestIdleCallback?.(() => {
   const key = 'scope-ahead', hour = 3_600_000, low = { ...programRequest, priority: 'low', redirect: 'error' } as const
   const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
-  const quiet = () => !asking && !under && (!reading || reading.signal.aborted) && !down && !hand.busy() && performance.now() - moved >= 150
+  const quiet = () => !asking && !under && !reading.size && !down && !hand.busy() && performance.now() - moved >= 150
   if (Date.now() - used >= (document.hidden ? 60_000 : hour) || connection?.saveData || (connection?.effectiveType && connection.effectiveType !== '4g')) return
   if (!quiet()) return setTimeout(() => ahead(revision), 1_000)
   void navigator.locks?.request(key, async () => {

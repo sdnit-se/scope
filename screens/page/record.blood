@@ -170,7 +170,7 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
     match what {
         .InStage { application, was, drop } => s.move_applicant(application, was, drop, mut d),
         .Mail(it) => { if s.mails_to(kind, open) is .Some(whom) { s.mail.on(whom, it, mut d) } },
-        .Log(it) => s.log.on(id, it, mut d),
+        .Log(it) => { if s.mails_to(kind, open) is .Some(whom) { s.log.on(whom, it, mut d) } },
         .Answer(it) => s.answers_form(id, it, mut d),
         .Private(note) => take_mail_back(scope.mail.RemoveAuto { note: .Some(note) }, mut d),
         .IsWrong => s.short.is_wrong(kind, id, mut d),
@@ -406,7 +406,7 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
     let applicants: Option<view Side> = if !trashed { s.applicants(k) } else { .None }
     if two && applicants.is_none() { happened(mut v, s, w, k, r, name, trashed, note); return }
     // A place that has nothing in it is no empty page.
-    let w = if w.side is "" | "history" | "details" | "applications" | "closed" || s.sides.any({ side => side.name == w.side && (side.rows.len() > 0 || !(side.rows.state() is .Here)) }) { w.clone() } else { Way { side: "", ..w.clone() } }
+    let w = if w.side is "" | "history" | "details" | "applications" | "closed" || is_cv(w.side) || s.sides.any({ side => side.name == w.side && (side.rows.len() > 0 || !(side.rows.state() is .Here)) }) { w.clone() } else { Way { side: "", ..w.clone() } }
     let slot = web.encoded(web.TYPED)
     let first = applicants.is_some()
     let has_cv = k.name == "application" && !two && !s.sent().is_empty()

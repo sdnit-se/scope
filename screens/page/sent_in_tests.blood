@@ -52,7 +52,7 @@ test "beside the list it stands behind a tab, and whoever goes on to the next st
     assert in_order(p, ["History", "CV", "Details"]) && !p.has_attr("src", CV_AT)
     p.press("CV")
     p.settles()
-    assert p.has_attr("src", CV_AT) && p.address().contains("side=cv")
+    assert p.has_attr("src", CV_AT) && p.address().contains("side=cv") && !p.has_attr("aria-label", "Write a note")
     let lay = Lay { page: "application", kind: "application" }
     assert to_another(lay, ListAt { open: A, side: "cv.$P1" }, B, "").contains("side=cv") && !to_another(lay, ListAt { open: A, side: "cv.$P1" }, B, "").contains(P1)
     assert !to_another(lay, ListAt { open: A, side: "details" }, B, "").contains("side=")
@@ -97,4 +97,34 @@ test "a CV has half of the page, and where nothing is sent the details are no wi
     let none = a_case(ALONE_AT, application: applying("open", "application"), files: "[]", sealed: false)
     p.settles(); none.settles()
     assert halves(p) && !halves(none)
+}
+
+test "mail that is looked for from an application is opened for the person who has applied" {
+    let p = a_case("$ALONE_AT&write=log", application: applying("open", "application"), mails: true)
+    p.settles()
+    let what = scope.mail.Open { about: scope.Id.parse(B)?, message: .Some("m1") }
+    p.happens(web.Happened { what: "say", text: std.json.encode(Carries.One { said: .Log(.Open(what)) }) })
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"do\":\"mail.begin\"") && one.contains(B) }) && p.sent.any({ one => one.contains("\"do\":\"mail.open\"") && one.contains("\"about\":\"$B\"") })
+}
+
+test "a document whose answer was missed is asked for once more, and one answer is for all who wait for it" {
+    let d = web.Data { turn: 1 }
+    let file = filed_as(P1, "CV.csv", "text/csv")?
+    let (page, over) = (FileView { id: P1 }, FileView { id: P1 })
+    page.reads(file, mut d)
+    assert d.now_here.local_files.len() == 1 && page.reading
+    d.turn += 1
+    page.reads(file, mut d)
+    assert d.now_here.local_files.len() == 1
+    // Somebody was elsewhere, where the answer came to nobody.
+    d.turn += 5
+    page.reads(file, mut d)
+    assert d.now_here.local_files.len() == 2 && page.reading
+    over.reads(file, mut d)
+    d.turn += 1
+    d.now_here.read = .Some(web.Read { key: "/file/$P1", status: 200, bytes: std.bytes.of_str("Name,Town\nNora,Boden\n") })
+    page.reads(file, mut d)
+    over.reads(file, mut d)
+    assert !page.reading && !over.reading && page.sheets.len() == 1 && over.sheets.len() == 1
 }

@@ -8,6 +8,8 @@ struct FileView {
     id: str = "", trashed: bool = false, info: web.Asked<Filed> = web.Asked.none(),
     reading: bool = false, asked: bool = false, failed: bool = false, large: bool = false, unavailable: bool = false,
     partial: bool = false,
+    /// The turn in which it was waited for last. Whoever has been elsewhere meanwhile may have missed the answer.
+    waited: u64 = 0,
     sheets: Vec<scope.preview.Sheet> = [], widths: Vec<Vec<u64>> = [], passages: Vec<scope.preview.Passage> = [],
 }
 
@@ -29,15 +31,19 @@ fn FileView.reads(mut s: FileView, file: Filed, mut d: web.Data) {
     let word = low.ends_with(".docx")
     if !is_ours_to_read(name) { return }
     let path = "/file/$id"
-    if !s.asked {
+    let is_here = d.now_here.read is .Some(it) && it.key == path
+    let missed = s.reading && s.waited + 1 < d.turn && !is_here
+    s.waited = d.turn
+    if !s.asked || missed {
         s.asked = true
         if (file.size ?? 0.0) > 8_000_000.0 { s.large = true; s.failed = true; return }
         s.reading = true
         d.now_here.local_files.push(.Read { key: path })
         return
     }
-    if !s.reading || !(d.now_here.read is .Some(it) && it.key == path) { return }
-    let file_read = std.mem.take(mut d.now_here.read) ?? return
+    if !s.reading || !is_here { return }
+    // A page and what lies over it can both wait for the same file, so nobody takes it from the other.
+    let .Some(file_read) = d.now_here.read else { return }
     s.reading = false
     s.failed = true
     if file_read.status != 200 { s.unavailable = true; return }
