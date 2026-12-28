@@ -15,6 +15,7 @@ The state is data, what happens is data, and a page is a function of the state:
 | `letter/` | the small program that draws letters to many |
 | `words/` | the Swedish, a file for each part. `sv.txt` has the older ones, and nobody adds there |
 | `hand/` | a hand that presses at random until something breaks |
+| `BRAND.md` | [how Scope looks and speaks](BRAND.md): colours, letters, room, words. Read it before you draw or write anything that a person sees |
 | `main.blood` | which page stands at which address |
 
 The first line of each file says what is in it: `head -1 screens/page/*.blood`.
@@ -45,7 +46,7 @@ The first line of each file says what is in it: `head -1 screens/page/*.blood`.
 | Today, the shared inbox, a mail | `page/today.blood`, `page/team.blood`, `page/mail.blood` |
 | mail to many | `page/mailings.blood`, `page/mailing.blood`, `page/lists.blood`, and the letter itself `page/letter.blood` |
 | charts and dashboards | `page/figures.blood`, `part/chart.blood`, `part/groups.blood` |
-| a colour, a size, a space | `web/css.blood`. A sign: `part/sign.blood` |
+| a colour, a size, a space | `BRAND.md` first, and then `web/css.blood`. A sign: `part/sign.blood` |
 | what is asked of the server and when | `web/data.blood` |
 | a whole page | a file in `page/`, a line in `main.blood`, and [page/README.md](page/README.md) |
 
