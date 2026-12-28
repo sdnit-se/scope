@@ -368,3 +368,30 @@ test "Mine and M keep the open company, search, columns, order and other filters
         assert p.address() == before
     }
 }
+
+test "choosing a column while Mine is on keeps the owner for the whole list" {
+    let p = a_list("/customers?view=all")
+    p.hits("m")
+    p.settles()
+    assert p.shows("Account owner: me") && !p.shows("Owner")
+    p.press("Display")
+    p.press("Domain name")
+    p.shuts()
+    p.hits("m")
+    p.settles()
+    assert p.address().contains("columns=") && p.shows("Owner") && !p.shows("Account owner: me")
+}
+
+test "Display stays open when saving columns needs room beside an open deal" {
+    let p = with_saved("/deal/$B?view=$ALL_LIST")
+    p.becomes("view", "[${a_saved(ALL_LIST, "Sales meetings", ",\"owner\":null")}]")
+    p.happens(web.Happened { what: "wide", text: "1200" })
+    p.press("Display")
+    assert p.has_attr("aria-label", "Find a field")
+    p.press("Closes")
+    assert p.has_attr("aria-label", "Find a field") && p.shows("Save")
+    p.press("Starts")
+    p.shuts()
+    p.press("Save")
+    assert last_sent(p).contains("\"field\":\"closes\"") && last_sent(p).contains("\"field\":\"starts\"") && !p.has_attr("aria-label", "Find a field")
+}
