@@ -5,8 +5,8 @@ const PREPARED_RESTS: str = "\"rests\":[\"setting\",\"proposals\"]"
 fn short_line(text: str, quote: str) -> str { "{\"text\":\"$text\",\"sources\":[{\"kind\":\"note\",\"id\":\"$N1\",\"at\":\"2026-12-24T10:00:00.000000Z\",\"quote\":\"$quote\",\"sort\":\"call\"}]}" }
 fn ready() -> str { "{\"state\":\"ready\",\"revision\":\"r1\",\"lines\":[${short_line("They asked about the harbor.", "The harbor is not connected")},${short_line("A second thing.", "ring")},${short_line("A third thing.", "ring")},${short_line("A fourth thing.", "ring")}],\"customers\":[],\"draft\":\"\",\"flagged\":false,$PREPARED_RESTS}" }
 fn stands_as(state: str, flagged: str = "false") -> str { "{\"state\":\"$state\",\"revision\":\"r1\",\"lines\":[],\"customers\":[],\"draft\":\"\",\"flagged\":$flagged,$PREPARED_RESTS}" }
-fn with_short(says: str, more: str = "?full=yes&view=all") -> web.Trial {
-    a_record("/customers/$B$more", all_told(), [("prepared", says.clone()),
+fn with_short(says: str, more: str = "?full=yes&view=all", told: str = "") -> web.Trial {
+    a_record("/customers/$B$more", if told.is_empty() { all_told() } else { told.clone() }, [("prepared", says.clone()),
         ("note", "[{\"id\":\"$N1\",\"title\":\"Went through the ring\",\"body\":\"Went through the **ring**\\nThe harbor is not connected\\nCall in January\",\"at\":\"2026-12-24T10:00:00.000000Z\",\"sort\":\"call\",\"made_by\":{\"id\":\"$A\",\"name\":\"Kim Lind\"}}]"),
         ("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]"),
     ])
@@ -100,4 +100,29 @@ test "a kind that nothing is prepared for keeps no place for it" {
     p.settles()
     assert p.shows("Saltkråkan") && !p.shows("In short")
     for i in 0..p.app.drawn.nodes.len() { assert !(p.app.drawn.attr(i.to_u32(), "class") ?? "").contains("in-short") }
+}
+test "whoever signs in again sees nothing of what stood there before" {
+    let p = with_short(ready())
+    asks_again(mut p)
+    p.loses(401)
+    p.loses(401)
+    assert shows_nothing(p) && !p.app.save(p.site).contains("They asked about the harbor.")
+    // Some of what the lines were made from is no longer theirs to see.
+    p.answers.insert("prepared", stands_as("missing").replace("r1", ""))
+    p.happens(web.Happened { what: "seen" })
+    p.settles()
+    assert p.shows("Stenvik Energi") && !p.shows("They asked about the harbor.")
+}
+test "what lies further down the history than is shown is opened by itself" {
+    let near = with_short(ready())
+    near.press("They asked about the harbor. Thu 24 Dec")
+    near.settles()
+    assert near.shows("Show it in the history")
+    let set = "{\"name\":\"city\",\"was\":\"Umeå\",\"now\":\"Luleå\"}"
+    let all: Vec<str> = [entry("2026-12-26T10:${if i < 10 { "0$i" } else { "$i" }}:00Z", "changed", "company", B, "Stenvik Energi", "Kim Lind", "\"$CALL\"", set) for i in 0..40]
+    all.push(entry("2026-12-24T10:00:00Z", "linked", "note", N1, "Went through the ring", "Kim Lind", "", "", "\"call\""))
+    let far = with_short(ready(), "?full=yes&view=all", "{\"entries\":[${std.text.join(all, ",")}],\"more\":null,\"rests\":[\"note\",\"company\"]}")
+    far.press("They asked about the harbor. Thu 24 Dec")
+    far.settles()
+    assert !far.shows("Show it in the history") && far.shows("Open")
 }
