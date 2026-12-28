@@ -167,8 +167,8 @@ fn day_count(mut v: web.View, n: u64, says: web.Words, list: Option<scope.Find>)
 pub fn Short.asks_day(mut s: Short, is_drawn: bool, mut d: web.Data) {
     d.asks(mut s.said, "prepared", Prepares { kind: "day" })
     let today = (d.now / 1_000 + d.ahead) / 86_400
-    // Whoever is back here before the server has heard that it was read does not meet it again.
-    let is_ready = s.said.now is .Some(now) && now.state == "ready" && !now.flagged && now.revision != d.kept("read day")
+    // The numbers come with every answer, and nothing here waits for words of a model. Whoever has read them today does not meet them again.
+    let is_ready = s.said.now is .Some(now) && !(now.state is "off" | "empty") && !now.flagged && now.facts.is_some() && d.kept("read day") != "$today"
     // What came on an earlier day says nothing of this one. The list is of then too, and is drawn anew with what comes now.
     let is_of_today = (d.came_at(s.said) / 1_000 + d.ahead) / 86_400 == today
     if s.on_day == 0 && s.said.now.is_some() && !is_of_today { s.on_day = 1 }
@@ -193,7 +193,7 @@ fn Short.reads(mut s: Short, mut d: web.Data) {
     let revision: str = if s.shown is .Some(it) { it.revision.clone() } else { return }
     s.about = revision.clone()
     s.shown = .None
-    d.keep("read day", revision)
+    d.keep("read day", "${(d.now / 1_000 + d.ahead) / 86_400}")
     let _ = d.sends_own([scope.Step { name: "prepared.read", input: std.json.encode(HasRead { kind: "day", revision }) }])
 }
 

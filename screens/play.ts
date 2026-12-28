@@ -274,7 +274,7 @@ const today = async () => {
   })
   await tells(page, 'the first letter in a value', async () => {
     await page.goto(at + '/today')
-    await page.getByText('Look first', { exact: true }).first().click()
+    await page.locator('.today-task').first().click()
     const task = value(page, 'Assignee')
     await task.waitFor()
     const here = page.url()
@@ -302,7 +302,7 @@ const twice = async () => {
   for (const touch of engine === 'chromium' ? [false, true] : [false]) {
     const page = await opens('/today', { touch })
     await tells(page, touch ? 'two taps on Done' : 'a double click on Done', async () => {
-      await page.getByText('Look first', { exact: true }).first().click()
+      await page.locator('.today-task').first().click()
       const done = page.getByRole('button', { name: 'Done', exact: true })
       await done.waitFor()
       // The DOM can already show the next task while Playwright still reports the old URL.
