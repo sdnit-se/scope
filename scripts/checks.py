@@ -1,4 +1,4 @@
-"""Which checks a commit in the queue can reach. Everything else gets the whole suite, except the push that refreshes the caches."""
+"""Which checks a commit in the queue can reach. Everything else gets the whole suite, except the timer that refreshes the caches."""
 import json
 import os
 import subprocess
@@ -27,7 +27,7 @@ def reached(paths):
     True
     >>> all("front" in reached([p]) for p in ["server/mail/rights.txt", "server/designer/room.json", "server/client/live.ts"])
     True
-    >>> all(matrix("merge_group", "", [p]) == checks for p in ["server/base/phone.blood", "server/a/a.blood", "try", "package.lock", "unknown"])
+    >>> all(matrix("merge_group", [p]) == checks for p in ["server/base/phone.blood", "server/a/a.blood", "try", "package.lock", "unknown"])
     True
     """
     parts = {"cloud"}
@@ -54,7 +54,7 @@ def reached(paths):
     return parts
 
 
-def matrix(event, paths, refresh=False):
+def matrix(event, paths, *, refresh=False):
     """
     >>> [(j["part"], j.get("of")) for j in matrix("schedule", [], refresh=True)]
     [('cloud', None), ('server', 'others'), ('front', 'others'), ('screens', None)]
@@ -107,4 +107,4 @@ if __name__ == "__main__":
     if event == "merge_group" and base:
         names = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"])
         changed = os.fsdecode(names).split("\0")[:-1]
-    print(json.dumps({"include": matrix(event, changed, os.environ.get("REFRESH") == "true")}))
+    print(json.dumps({"include": matrix(event, changed, refresh=os.environ.get("REFRESH") == "true")}))
