@@ -30,7 +30,11 @@ const serving = Bun.serve<Line, never>({
   async fetch(request, self) {
     const { pathname, search } = new URL(request.url)
     if (pathname === '/version') return fetch(`${server}/version`)
-    if (pathname.startsWith('/next/')) return file(pathname.slice(6), request.headers.get('accept-encoding') ?? '')
+    if (pathname.startsWith('/next/')) {
+      const path = pathname.slice(6), own = `${path.split('/')[0] || 'index'}.first`
+      const asset = !path.includes('/') && Object.hasOwn(kinds, path.split('.').at(-1)!)
+      return file(asset ? path : still && existsSync(`${here}/dist/${own}`) ? own : 'index.html', request.headers.get('accept-encoding') ?? '')
+    }
     if (pathname === '/live') {
       const to = new WebSocket(`${server.replace('http', 'ws')}/live${search}`, { headers: { cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } } as unknown as string[])
       return self.upgrade(request, { data: { to, waits: [] } }) ? undefined : new Response('', { status: 400 })

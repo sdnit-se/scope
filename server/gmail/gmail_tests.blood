@@ -180,3 +180,26 @@ test "a key that Google does not take any more is marked, and one that works aga
         }
     }
 }
+
+test "connecting in the writer returns there and keeps each permission actually granted" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            google_set_up()?
+            let back = "/customers/${new_id()}?full=yes&write=mail.${new_id()}"
+            let ask = scope.gmail.Connect { purpose: "mail", back: .Some(back.clone()) }
+            assert refusal(sven, "gmail.connect", scope.gmail.Connect { back: .Some("//outside.test/"), ..ask.clone() }).starts_with("invalid:")
+            let url = at(tried(sven, "gmail.connect", ask)?, "url")
+            assert url.contains("gmail.readonly") && url.contains("gmail.send") && !url.contains("customers")
+            assert comes_back(sven, url, "error=denied")? == "https://scope.example.test$back&gmail=cancelled"
+            let read = "https://www.googleapis.com/auth/gmail.readonly"
+            let send = "https://www.googleapis.com/auth/gmail.send"
+            Posted.answers("userinfo", 200, r#"{"email":"Sven@example.test"}"#)
+            for (granted, outcome, count) in [(read.clone(), "read_only", "1"), ("$read $send", "connected", "2")] {
+                Posted.answers("/token", 200, "{\"access_token\":\"a\",\"refresh_token\":\"r\",\"scope\":\"openid $granted\"}")
+                assert comes_back(sven, url)? == "https://scope.example.test$back&gmail=$outcome"
+                assert Db.ask(sql"SELECT count(*) FROM connection WHERE purpose IN ('read','send') AND over_at IS NULL")? == count
+            }
+        }
+    }
+}
