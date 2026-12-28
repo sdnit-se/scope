@@ -29,12 +29,12 @@ impl web.Page<ListAt, ListSaid> for Doors {
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { s.list.on(mut at, doors_lay(at), what, mut d) }
     fn view(s: Self, at: ListAt, mut v: web.View) {
         let lay = doors_lay(at)
-        s.list.beside(at, lay, mut v, { v, r, key => if key == "address" { part.named(mut v, text_in(r, "address")) } else { v.text(s.role_called(v.tongue, text_in(r, "role"))) } }) { v, shuts => match at.open {
+        s.list.beside(at, lay, mut v, { v, r, key => if key == "address" { part.named(mut v, r.text("address")) } else { v.text(s.role_called(v.tongue, r.text("role"))) } }) { v, shuts => match at.open {
             "new" => if lay.kind == "pass" { new_key(mut v, s, shuts) } else { new_mailbox(mut v, s, shuts) },
             "agents" => agents(mut v, shuts),
             _ => {
                 let r = s.list.opened(s.one, at.open)
-                let name = text_in(r, if lay.kind == "pass" { "name" } else { "address" })
+                let name = r.text(if lay.kind == "pass" { "name" } else { "address" })
                 part.panel(mut v, r.id, name, shuts) { v =>
                     opened_top(mut v, name, shuts, .None)
                     if r.raw == "{}" { if s.one.state() is .Here { part.gone(mut v, shuts) } else { part.stands(mut v, s.one.state(), 0, t"Fetching ...") }; return }
@@ -62,15 +62,15 @@ fn roles_offered(mut v: web.View, all: Vec<scope.colleagues.RoleSums>, now: str,
 }
 
 fn key_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
-    let ends = web.moment(text_in(r, "ends_at"))
+    let ends = web.moment(r.text("ends_at"))
     let over = r.field("why") != "null" && !(ends is .None) || ends is .Some(at) && at.ms <= v.tongue.now
     v.el("p", part.PROSE, []) { v =>
         if over { if ends is .Some(at) { v.say(t"Inactive since $at.") } else { v.say(t"Inactive.") } } else if ends is .Some(at) { v.say(t"Expires $at.") } else { v.say(t"No expiry date.") }
         v.text(" ")
-        if web.moment(text_in(r, "used_at")) is .Some(at) { v.say(t"Last used $at.") } else { v.say(t"Never used.") }
+        if web.moment(r.text("used_at")) is .Some(at) { v.say(t"Last used $at.") } else { v.say(t"Never used.") }
     }
     if over { return }
-    section_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, text_in(r, "role"), runs(.KeyRole { key: r.id.clone(), role: web.TYPED })) } }
+    section_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, r.text("role"), runs(.KeyRole { key: r.id.clone(), role: web.TYPED })) } }
     part.bar(mut v) { v => part.surely(mut v, "end ${r.id}", t"Revoke key", t"Revoke $name immediately? This can't be undone.", runs(.KeyEnd { key: r.id.clone() }), false, .Some(t"Revoke")) }
 }
 
@@ -124,7 +124,7 @@ fn agents(mut v: web.View, shuts: str) {
 
 fn mailbox_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
     v.el("div", web.PLAIN, [.Key("facts")]) { v => part.told(mut v, "mailbox", "name", r) }
-    let to = text_in(r, "forwards_to")
+    let to = r.text("forwards_to")
     section_of(mut v, t"Forward $name to") { v =>
         to_copy(mut v, t"Copy the address", to)
     }
@@ -138,7 +138,7 @@ fn mailbox_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
 fn new_mailbox(mut v: web.View, s: Doors, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"New mailbox"), shuts) { v =>
         opened_top(mut v, v.tongue.says(t"New mailbox"), shuts, .None)
-        let domain = if s.filled.len() > 0 { text_in(s.filled.row(0), "value") } else { "" }
+        let domain = if s.filled.len() > 0 { s.filled.row(0).text("value") } else { "" }
         if domain.is_empty() {
             if s.filled.state() is .Waits { part.empty(mut v, t"Fetching ..."); return }
             v.el("p", part.PROSE, []) { v => v.say(t"Resend isn't configured.") }
