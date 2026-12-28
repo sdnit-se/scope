@@ -25,6 +25,8 @@ const PLUS: web.Look = web.look("letter-plus", [.Over(.Bottom), .Row(.None), .Al
 const PLUS_IN: web.Look = web.look("letter-plus-in", [.Solid, .Round(.Corner), .Back(.Near), .Float, .Row(.None)])
 const BAND_GRIP: web.Look = web.look("letter-grip", [.Over(.Left), .Row(.None), .Square(.Button), .Centered, .Round(.Corner), .Back(.Near), .Float, .Hand, .NoMarking, .Above, .Apart(.All, .S1)])
 const EMPTY_LANE: web.Look = web.look("letter-empty", [.Over(.All), .Row(.None), .Along(.Middle), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Well)])
+const LINE_AT: web.Look = web.look("letter-line", [.Over(.Right), .Beyond(.S4), .Pad(.None, .S4), .Widens, .StillUnderFinger, .Above, .Catch])
+const LINE_IN: web.Look = web.look("letter-line-in", [.High(.Whole), .Edge(.Left, .ActInk)])
 /// Beside what it is about, in the margin of the letter.
 const WARNS: web.Look = web.look("letter-warns", [.Over(.Left), .Row(.None), .Centered, .Hand, .Solid, .Ink(.Late)])
 const TOLD_BAR: web.Look = web.look("desk-told", [.Row(.S5), .Keep, .Pad(.S3, .Line), .LowAtLeast(.Catch), .Back(.UsGround), .Ink(.UsInk), .Wrap])
@@ -40,7 +42,7 @@ fn somebody(at: LetterAt) -> scope.designer.Values {
 fn Writes.draws(s: Writes, at: LetterAt, mut v: web.View) {
     let l = s.letter()
     let locked = s.is_locked() || v.kind(s.what) is .Some(k) && !k.may.contains("change")
-    let on = if !s.on.is_empty() && (s.on == "page" || l.find(s.on).is_some() || l.section(s.on).is_some()) { s.on.clone() } else { "" }
+    let on = if !s.on.is_empty() && (s.on is "page" | "history" || l.find(s.on).is_some() || l.section(s.on).is_some()) { s.on.clone() } else { "" }
     let part_on = l.find(on).is_some()
     v.el("section", DESK, [
         .Key(s.id.clone()), .Called(s.name.clone()), .List("parts"), .Keys("Mod+z", if locked { web.nothing() } else { presses(.Undo) }), .Keys("Mod+Shift+z Mod+y", if locked { web.nothing() } else { presses(.Redo) }),
@@ -67,7 +69,7 @@ fn Writes.stands_with(s: Writes, locked: bool) -> web.Words {
 }
 fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool) {
     v.el("header", part.TOP, []) { v =>
-        part.button(mut v, if s.what == "design" { t"Designs" } else { t"The mailing" }, web.go(if s.what == "design" { "/design" } else { "/mailings/${s.id}" }), kind: .Bare, sign: .Left, alone: true)
+        part.button(mut v, if s.what == "design" { t"Designs" } else { t"The mailing" }, web.go(if s.what == "design" { "/designs" } else { "/mailings/${s.id}" }), kind: .Bare, sign: .Left, alone: true)
         v.leaf("input", DESK_NAME, [.Label(t"Name"), .Value(s.name.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(sets(said, "", "name", .Text))])
         if !v.narrow { v.el("span", DESK_STANDS, [.Role("status")]) { v => v.say(s.stands_with(locked)) } }
         if !locked && !v.narrow {
@@ -90,7 +92,7 @@ fn way_to_see(mut v: web.View, words: web.Words, sign: part.Sign, on: bool, to: 
 fn Writes.more(s: Writes, at: LetterAt, v: web.View, locked: bool) -> Vec<part.Item> {
     let out: Vec<part.Item> = []
     if v.narrow && !locked {
-        out.push(part.Item { words: t"Put something in", act: presses(.On, "page"), sign: .New })
+        out.push(part.Item { words: t"Add and settings", act: presses(.On, "page"), sign: .New })
         out.push(part.Item { words: t"Undo", act: presses(.Undo), sign: .Undo })
     }
     if !locked { out.push(part.Item { words: t"Do it again", act: presses(.Redo), sign: .Right, key: "Ctrl Shift Z" }) }
@@ -99,6 +101,7 @@ fn Writes.more(s: Writes, at: LetterAt, v: web.View, locked: bool) -> Vec<part.I
         out.push(part.Item { words: t"As Anna gets it, who has a name", act: web.go(web.to("designer", LetterAt { by: "", ..at.clone() })), marks: .One, on: at.by.is_empty(), apart: true })
         out.push(part.Item { words: t"As somebody without a name gets it", act: web.go(web.to("designer", LetterAt { by: "nobody", ..at.clone() })), marks: .One, on: !at.by.is_empty() })
     }
+    if s.what == "design" { out.push(part.Item { words: t"How it was before", act: presses(.On, "history"), sign: .Time, apart: true }) }
     out.push(part.Item { words: t"Make a copy", act: presses(.Copy), sign: .Files, apart: true })
     out
 }
@@ -155,7 +158,7 @@ fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, on: 
         if !v.has("letter") && !s.done.is_empty() { v.el("p", part.QUIET, [.Role("status")]) { v => v.say(t"What you change shows in the letter once it is saved.") } }
         v.el("div", SHELL, [.Key("shell")]) { v => v.el("div", LETTER_PAPER, []) { v =>
             page_of_it(mut v, if looks && !page.is_empty() && at.dark.is_empty() { "" } else { ask }, wide, t"The letter as it looks", page)
-            if at.preview.is_empty() && !locked { s.over(mut v, l, on) } else { v.leaf("div", OVER, []) }
+            if at.preview.is_empty() && !locked { { let phone = on_phone(at, v); s.over(mut v, l, on, phone) } } else { v.leaf("div", OVER, []) }
         } }
     }
 }
@@ -165,8 +168,16 @@ fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, on: 
 fn page_of_it(mut v: web.View, ask: str, wide: u64, words: web.Words, page: str = "") {
     v.leaf("iframe", SHEET, [.Attr("srcdoc", "<!doctype html>"), .Attr("sandbox", "allow-same-origin"), .Attr("data-wide", "$wide"), .Attr("tabindex", "-1"), .Attr("style", "display:block;border:0;background:#fff"), .Label(words.clone()), .Attr("letter-page", page.clone()), .Attr("letter", ask.clone())])
 }
+/// The same to look at, with nothing in it that can be pressed.
+fn sheet(mut v: web.View, ask: str, wide: u64, words: web.Words) {
+    v.el("div", SHELL, []) { v => v.el("div", LETTER_PAPER, []) { v =>
+        page_of_it(mut v, ask, wide, words)
+        v.leaf("div", OVER, [])
+    } }
+}
+
 /// Sections, their columns and the parts in them, each laid by the browser over where it stands in the letter.
-fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
+fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str, phone: bool) {
     let misfits = l.misfits()
     let order: Vec<str> = []
     for one in l.sections() { if !l.is_fixed(one.id) { for c in one.cols { for p in c.parts { order.push(p.id()) } } } }
@@ -181,7 +192,7 @@ fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
         ]) { v =>
             if fixed { return }
             if body { v.leaf("div", BETWEEN, [web.zone("parts", "over ${one.id}")]) }
-            for i in 0..one.cols.len() { v.el("div", LANE, [.Key(one.cols[i].id.clone()), .Attr("data-lies", one.cols[i].id.clone()), web.zone("parts", one.cols[i].id)]) { v =>
+            for i in 0..one.cols.len() { v.el("div", LANE, [.Key(one.cols[i].id.clone()), .Attr("data-lies", one.cols[i].id.clone()), web.zone("parts", one.cols[i].id), if l.is_design { .None } else { .Files(sets(said, one.cols[i].id, "", .File)) }]) { v =>
                 let c = one.cols[i]
                 for k in 0..c.parts.len() {
                     let p = c.parts[k]
@@ -190,7 +201,7 @@ fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
                     let at = order.find_index({ it => it == id }) ?? 0
                     v.el("div", BOX, [
                         .Key(id.clone()), .Name("box $id"), .Attr("data-lies", id.clone()), .Role("button"), .Attr("tabindex", if id == first { "0" } else { "-1" }), .Called(if words.is_empty() { v.tongue.says(sort) } else { "${v.tongue.says(sort)}: $words" }),
-                        .Aria("pressed", "${id == on}"), .IsIf("on", id == on), .IsIf("lacks", lacks), .Press(presses(.On, id).and(web.focus("box $id"))), .Rides { list: "parts", key: id.clone() },
+                        if p.sort() is "image" | "video" && !l.is_design { .Files(sets(said, id, "src", .File)) } else { .None }, .Aria("pressed", "${id == on}"), .IsIf("on", id == on), .IsIf("lacks", lacks), .Press(presses(.On, id).and(web.focus("box $id"))), .Rides { list: "parts", key: id.clone() },
                         web.drags(list: "parts", key: id.clone(), called: v.tongue.says(sort), drop: puts(id, web.TYPED)),
                         .Keys("Enter Space", presses(.On, id).and(web.focus("panel first"))), .Menu(presses(.On, id).and(web.opens("part"))),
                         .Keys("ArrowDown ArrowRight", web.focus("box ${order[(at + 1) % order.len()]}")), .Keys("ArrowUp ArrowLeft", web.focus("box ${order[(at + order.len() - 1) % order.len()]}")),
@@ -203,15 +214,17 @@ fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
                     } } } }
                 }
                 if c.parts.is_empty() { v.el("div", EMPTY_LANE, []) { v => part.menu(mut v, "into ${c.id}", t"Put something here", puts_in("in ${c.id} "), .New) } }
+                if one.id == on && i + 1 < one.cols.len() && (!phone || one.set.is("keepMobile")) {
+                    let now = one.twelfths()
+                    v.el("div", LINE_AT, [web.widens(list: "lines", key: "${one.id} $i", now: now[i], least: 1, most: now[i] + now[i + 1] - 1, called: v.tongue.says(t"Width of column ${i + 1}"), done: sets(said, one.id, "line $i", .Number { least: 1, most: 11 }))]) { v => v.leaf("div", LINE_IN, []) }
+                }
             } }
-            if holds && body { v.el("button", BAND_GRIP, [.Attr("type", "button"), .Label(t"The section"), .Attr("title", v.tongue.says(t"Drag the section, or press for what can be done with it")), .Name("box ${one.id}"), .Press(presses(.On, one.id)), web.drags(list: "sections", key: one.id.clone(), called: v.tongue.says(name), drop: puts(one.id, web.TYPED))]) { v => part.sign(mut v, .Grip) } }
+            if holds && body { v.el("button", BAND_GRIP, [.Attr("type", "button"), .Label(t"The section"), .Attr("title", v.tongue.says(t"Drag the section, or press for how it looks")), .Name("box ${one.id}"), .Press(presses(.On, one.id)), web.drags(list: "sections", key: one.id.clone(), called: v.tongue.says(name), drop: puts(one.id, web.TYPED))]) { v => part.sign(mut v, .Grip) } }
         }
     } }
 }
 /// Everything that can be put in there.
-fn puts_in(to: str) -> Vec<part.Item> { [part.Item { words: letter.called(sort), sign: sign_of(sort), act: puts("new $sort", to) } for sort in PUT_IN] }
-/// A picture and a film are put in once one can choose them here.
-const PUT_IN: Vec<str> = ["heading", "text", "button", "divider", "spacer", "quote", "event", "consultant", "social"]
+fn puts_in(to: str) -> Vec<part.Item> { [part.Item { words: letter.called(sort), sign: sign_of(sort), act: puts("new $sort", to) } for sort in letter.SORTS] }
 fn sign_of(sort: str) -> part.Sign {
     match sort { "heading" => .Heading, "text" => .Words, "image" => .Picture, "button" => .Press, "divider" => .Rule, "spacer" => .Room, "social" => .Share, "video" => .Film, "consultant" => .Consultants, "event" => .Date, "quote" => .Quote, "logo" => .Scope, "footer" => .Mail, _ => .Board }
 }

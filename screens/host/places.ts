@@ -25,6 +25,12 @@ export const places = (node: HTMLElement, list: HTMLElement, name: string) => {
       return lane && position(lane, cards(lane, name)[at])
     }
     let to = at + way
+    // Days on a sheet: above and below is another week.
+    const across = Number(list.dataset.across)
+    if (across && !along) {
+      const days = [...list.querySelectorAll<HTMLElement>('[data-zone]')], day = days[days.indexOf(home) + way * across]
+      return day && position(day)
+    }
     if (grid && !along) {
       const from = card.getBoundingClientRect()
       let nearest = Infinity
@@ -46,7 +52,11 @@ export const places = (node: HTMLElement, list: HTMLElement, name: string) => {
     copy.setAttribute('aria-hidden', 'true')
     copy.dataset.lifted = ''
     Object.assign(copy.style, { position: 'fixed', pointerEvents: 'none', left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px`, overflow: 'hidden', boxShadow: 'var(--float)' })
+    // What lies on nothing of its own would be read together with what it passes over.
+    if (getComputedStyle(card).backgroundColor === 'rgba(0, 0, 0, 0)') copy.style.background = 'var(--near)'
     document.body.append(copy)
+    // Out of something that lies over the page it goes above that.
+    if (node.closest('[popover]')) { Object.assign(copy.style, { margin: 0, border: 0, right: 'auto', bottom: 'auto', padding: getComputedStyle(card).padding }); copy.popover = 'manual'; copy.showPopover() }
     card.dataset.origin = ''
     let frame = 0, target: HTMLElement | undefined, drop: string | undefined
     const follow = (left: number, top: number) => {

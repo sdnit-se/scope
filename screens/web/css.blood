@@ -22,7 +22,7 @@ pub enum Weight { Plain, Firm, Strong }
 pub enum Round { None, Small, Corner, Large, Full, TopLeft }
 /// Heights, things that are square, and widths.
 @derive(Copy, Eq)
-pub enum Size { Tab, Button, Field, Row, Catch, Bar, Place, Bars, Chart, Dot, Sign, SignPlace, Who, WhoLarge, LogoLarge, MonthSide, Rail, Side, Settings, Waits, Panel, Beside, Menu, Offers, Dialog, Reading, Paper, Name, Column, Half, Whole, Hug, Fit, Screen }
+pub enum Size { DaySheet, Tab, Button, Field, Row, Catch, Bar, Place, Bars, Chart, Dot, Sign, SignPlace, Who, WhoLarge, LogoLarge, MonthSide, Rail, Side, Settings, Waits, Panel, Beside, Menu, Offers, Dialog, Reading, Paper, Name, Column, Half, Whole, Hug, Fit, Screen }
 @derive(Copy, Eq)
 pub enum Side { Top, Right, Bottom, Left, All }
 @derive(Copy, Eq)
@@ -39,7 +39,7 @@ pub enum Rule {
     /// The same from the bottom up.
     Upwards,
     /// In columns that whoever draws it gives with `.Tracks`, in lines that are so high, and where in it a child stands: which column and which line.
-    Grid(Space), Tall(Size), Spot(u64, u64),
+    Grid(Space), Tall(Size), EvenRows(Size), Spot(u64, u64),
     /// Where the children stand along the way they go, and across it.
     Along(Along), Across(Along),
     /// Takes what is left, may get smaller than its words, keeps its size, goes on in a new line, or stands at the far end.
@@ -189,6 +189,7 @@ priv fn said(rule: Rule) -> str {
     match rule {
         .Row(gap) => "display:flex;flex-direction:row;align-items:center;gap:${gap.css()};",
         .Stack(gap) => "display:flex;flex-direction:column;gap:${gap.css()};",
+        .EvenRows(size) => "grid-auto-rows:minmax(${size.css()},1fr);",
         .Grid(gap) => "display:grid;grid-template-columns:var(--tracks);align-items:center;column-gap:${gap.css()};",
         .Upwards => "display:flex;flex-direction:column-reverse;",
         .Tall(size) => "grid-auto-rows:${size.css()};",
@@ -253,7 +254,7 @@ priv fn said(rule: Rule) -> str {
         .AtEnd => "text-align:end;justify-items:end;",
         .Flow => "overflow:visible;height:auto;max-height:none;min-height:0;",
         .Clips => "overflow:clip;",
-        .Sticks(side) => "position:sticky;${if side == .Bottom { "bottom" } else { "top" }}:0;z-index:2;",
+        .Sticks(side) => "position:sticky;${match side { .Left => "left", .Right => "right", .Bottom => "bottom", _ => "top" }}:0;z-index:2;",
         .Holds => "position:relative;",
         .Over(side) => "position:absolute;${match side { .Top => "inset:0 0 auto 0", .Right => "inset:0 0 0 auto", .Bottom => "inset:auto 0 0 0", .Left => "inset:0 auto 0 0", .All => "inset:0" }};",
         .Above => "z-index:1;",
@@ -278,7 +279,7 @@ priv fn said(rule: Rule) -> str {
 pub fn Space.css(s: Space) -> str { match s { .None => "0", .S1 => "var(--space-1)", .S2 => "var(--space-2)", .S3 => "var(--space-3)", .S4 => "var(--space-4)", .S5 => "var(--space-5)", .S6 => "var(--space-6)", .S7 => "var(--space-7)", .Line => "calc(2*var(--space-4))" } }
 pub fn Size.css(s: Size) -> str {
     match s {
-        .Tab => "var(--tab)", .Button => "var(--button)", .Field => "var(--field)", .Row => "var(--row)", .Catch => "var(--catch)", .Bar => "var(--bar)", .Place => "var(--place)", .Bars => "var(--bars)", .Chart => "var(--chart)", .Dot => "var(--dot)", .Sign => "var(--sign)",
+        .DaySheet => "var(--day-sheet)", .Tab => "var(--tab)", .Button => "var(--button)", .Field => "var(--field)", .Row => "var(--row)", .Catch => "var(--catch)", .Bar => "var(--bar)", .Place => "var(--place)", .Bars => "var(--bars)", .Chart => "var(--chart)", .Dot => "var(--dot)", .Sign => "var(--sign)",
         .SignPlace => "var(--sign-place)", .Who => "var(--who)", .WhoLarge => "var(--who-large)", .LogoLarge => "var(--logo-large)", .MonthSide => "var(--month-side)", .Rail => "var(--rail)", .Side => "var(--side)", .Settings => "var(--settings)", .Waits => "var(--waits)", .Panel => "var(--panel)", .Half => "var(--half)", .Screen => "100dvh", .Beside => "var(--beside)", .Menu => "var(--menu)",
         .Offers => "min(460px,60dvh)", .Dialog => "var(--dialog)", .Reading => "var(--reading)", .Paper => "calc(100dvh - 160px)", .Name => "var(--name)", .Column => "var(--column)", .Whole => "100%", .Hug => "max-content", .Fit => "fit-content",
     }
@@ -302,7 +303,7 @@ priv fn Back.css(b: Back) -> str {
 pub const GROUND: str = """
     :root{color-scheme:light dark;--tiny:10px;--tiny-line:12px;--small:12px;--small-line:16px;--text:14px;--text-line:20px;--read:16px;--read-line:24px;--large:21px;--large-line:28px;--plain:430;--firm:540;--strong:620;--closer:-.012em;
     --space-1:2px;--space-2:4px;--space-3:6px;--space-4:8px;--space-5:12px;--space-6:20px;--space-7:32px;
-    --tab:26px;--button:28px;--field:32px;--row:36px;--catch:40px;--bar:52px;--place:46px;--bars:16px;--chart:64px;--dot:6px;--sign:16px;--sign-place:20px;--who:24px;--who-large:36px;--logo-large:44px;--month-side:32px;
+    --tab:26px;--button:28px;--field:32px;--row:36px;--catch:40px;--bar:52px;--place:46px;--bars:16px;--chart:64px;--day-sheet:112px;--dot:6px;--sign:16px;--sign-place:20px;--who:24px;--who-large:36px;--logo-large:44px;--month-side:32px;
     --rail:76px;--side:224px;--settings:184px;--waits:340px;--panel:420px;--half:24px;--beside:296px;--menu:232px;--dialog:640px;--reading:720px;--name:150px;--column:112px;--corner-small:4px;--corner:8px;--corner-large:14px;--tail:2px;
     --ground:light-dark(#eff1f8,#0e1013);--well:light-dark(#eef0f7,#0f1114);--sheet:light-dark(#fff,#18191d);--near:light-dark(#fff,#25272d);--point:light-dark(#f2f4fa,#22242a);--press:light-dark(#e1e5f0,#30333b);--chosen:light-dark(#e9ebff,#282a52);
     --line:light-dark(#e6e8f0,#2a2c32);--edge:light-dark(#d0d4e1,#3d4049);--edge-seen:light-dark(#7e8395,#7a7f8d);--ink:light-dark(#18191d,#f3f4f6);--soft:light-dark(#4b4f56,#b6b8be);--faint:light-dark(#5f636c,#999da6);

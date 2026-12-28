@@ -24,7 +24,7 @@ fn commands() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malf
 }
 
 /// What is not here yet. A line goes when it has a place, and nobody adds one without knowing.
-const NOWHERE: str = "Edit layout | Stop automatic mailings | Consent to mail | Add to a mailing list | Add everybody here to a mailing list | Duplicate list | Take everything with you | Export | Import | Merge records | Merge with another | Restore | Permanently delete | See deleted records | Hide deleted records | Trash | Find doubles | Everything about this person | Apps preferences | Send mail | Add to Favorites | Remove from Favorites | Set up | Running Scope | Something is wrong | Mail sorting | Data model | Layout | Developers | Source code | Logout | Collapse sidebar"
+const NOWHERE: str = "Edit layout | Stop automatic mailings | Consent to mail | Add to a mailing list | Add everybody here to a mailing list | Duplicate list | Take everything with you | Apps preferences | Send mail | Add to Favorites | Remove from Favorites | Set up | Mail sorting | Layout | Source code | Logout | Collapse sidebar"
 
 test "every command that the screens before these had is known here, and it is said which lead nowhere yet" {
     let nowhere = std.text.join([one.was.key.clone() for one in part.before() if one.now is .Not(says) && says.key == "Not here yet"], " | ")
@@ -61,6 +61,20 @@ fn enters(words: str, address: str = "/note") -> str needs { std.test.Asserts } 
     p.address()
 }
 
+test "the old names in Search lead only to the consultant’s places" {
+    let kinds = [for_kind(one.0, one.1) for one in [("company", "Companies"), ("person", "People"), ("task", "Tasks"), ("note", "Notes"), ("file", "Files")]]
+    for words in ["mailing", "Utskick", "shared inbox", "Delad inkorg", "forms", "reports", "kleer", "Profile"] {
+        let site = web.Site { around: part.site, does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+        let p = web.trial(site, "/note", [("note", "[]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("search", "{\"hits\":[]}")])
+        looks_for(mut p, words)
+        for name in ["Mail to many", "Shared inbox", "Forms", "Reports", "Kleer"] { assert !p.shows(name) }
+        if words == "Profile" {
+            p.keys("Search Scope", "Enter")
+            assert p.address() == "/settings/you"
+        }
+    }
+}
+
 test "the two that made a company of their own name lead where they did" {
     assert enters("Create person") == "New person: " && enters("Shared inbox") == "/today?tray=team"
 }
@@ -77,6 +91,16 @@ test "whoever writes what a place was called sees beside its name that this is i
     let p = before_line("/note")
     looks_for(mut p, "shared inbox")
     assert p.reads().replace("  ", " ").contains("Conversations Shared inbox")
+}
+
+test "what is done with a record says that it needs one, and does it once there is one" {
+    let p = before_line("/note")
+    looks_for(mut p, "Log mail")
+    assert p.shows("Open a record first, or pick some in a list") && !p.shows("New company")
+    let open = before_line("/customers/$B?view=all")
+    looks_for(mut open, "Ta bort")
+    open.keys("Search Scope", "Enter")
+    assert open.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") })
 }
 
 test "one that has nothing here yet says so by its name, and nothing else is offered in its place" {
@@ -97,13 +121,12 @@ test "an ordinary word leads where it did before the old words were known" {
 
 test "whoever writes the whole name of a place gets that, and never throws away what is open or picked" {
     for words in ["Trash", "Papperskorgen", "trash"] {
-        assert enters(words, "/customers/$B?view=all") == "/customers/$B?view=all"
+        assert enters(words, "/customers/$B?view=all") == "/trash"
         let p = before_line("/customers?view=all")
         for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
         looks_for(mut p, words)
-        assert p.shows("Not here yet")
         p.keys_if("Search Scope", "Enter")
-        assert !p.sent.any({ one => one.contains("\"trash\":true") })
+        assert p.address() == "/trash" && !p.sent.any({ one => one.contains("\"trash\":true") })
     }
     // Whoever writes what the deed is called does it.
     let p = before_line("/customers/$B?view=all")

@@ -68,8 +68,14 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
             } }
         }
         v.el("div", NEAR_DAYS, []) { v =>
-            button(mut v, t"Tomorrow", picks.with(iso(after(today, 1))))
-            button(mut v, t"Next Monday", picks.with(iso(after(today, 7 - weekday(today)))))
+            // What has happened did so today or yesterday, and all else is most likely soon.
+            if !ahead && value is .Some(day) && iso(day) <= iso(today) {
+                button(mut v, t"Today", picks.with(iso(today)))
+                button(mut v, t"Yesterday", picks.with(iso(after(today, -1))))
+            } else {
+                button(mut v, t"Tomorrow", picks.with(iso(after(today, 1))))
+                button(mut v, t"Next Monday", picks.with(iso(after(today, 7 - weekday(today)))))
+            }
             if empties is .Some(act) {
                 v.leaf("span", GAP, [])
                 button(mut v, t"No date", act, kind: .Bare)
@@ -85,7 +91,7 @@ pub const GAP: web.Look = web.look("gap", [.Grow])
 /// From there the arrows go, and what was typed is behind them.
 fn day_goes(at: web.Own<str>, looks: web.Act, to: std.time.Date) -> web.Act { at.set(iso(to)).and(looks.clone()).and(web.focus("day ${iso(to)}")) }
 /// The week that has the Thursday, as the calendars here count them.
-fn number_of_week(monday: std.time.Date) -> i64 {
+pub fn number_of_week(monday: std.time.Date) -> i64 {
     let thursday = after(monday, 3)
     (std.time.days_from_civil(thursday) - std.time.days_from_civil(std.time.Date { month: std.time.Month(1), day: std.time.Day(1), ..thursday })) / 7 + 1
 }

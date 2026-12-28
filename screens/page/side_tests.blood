@@ -15,6 +15,8 @@ fn side_entries() -> str {
     let mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
     "[{\"id\":\"$FAV\",\"place\":0,\"sort\":\"record\",\"target\":{\"id\":\"$STEN\",\"name\":\"Stenvik Energi\",\"kind\":\"company\"},$mine},{\"id\":\"$FAV2\",\"place\":1,\"sort\":\"record\",\"target\":{\"id\":\"$VIEW\",\"name\":\"Won lately\",\"kind\":\"view\"},$mine},{\"id\":\"$A_FOLDER\",\"place\":2,\"name\":\"This spring\",\"sort\":\"folder\",$mine},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"member\":null},{\"id\":\"$ALL_DEALS\",\"place\":1,\"sort\":\"record\",\"target\":{\"id\":\"$ALL_DEALS\",\"name\":\"Alla affärer\",\"kind\":\"view\"},\"member\":null}]"
 }
+/// What the server has of somebody's own order from now on.
+fn has_places(mut p: web.Trial, places: str) { p.settles(); p.becomes("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$places}]") }
 fn with_side(address: str, wide: u64 = 1_440, entries: str = "", may: str = "\"see\",\"make\",\"change\",\"trash\"", places: str = "null") -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     let others = std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}," for one in ["company", "assignment", "application", "mailing", "dashboard"]], "")
@@ -139,4 +141,100 @@ test "two tabs of which one is behind do not write over each other for ever" {
     p.kept.insert(key.clone(), others.clone())
     p.happens(web.Happened { what: "kept", key: key.clone(), text: others.clone() })
     assert p.kept.lookup(key) == .Some(others) && in_order(p, ["Deals", "Today"])
+}
+
+test "the menu is put in order where it stands, by a grip and an eye on each line, until one is done" {
+    let p = with_side("/people", 1_440, "", "\"see\",\"make\",\"change\",\"trash\",\"do\"", "[\"deal\",\"-mailings\"]")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    // What is hidden is there too, where it stood, and nothing leads away meanwhile.
+    assert in_order(p, ["Done", "Deals", "Mailings", "Today", "Companies", "Favorites", "Stenvik Energi", "Won lately", "This spring", "For everybody", "Tasks", "Settings"]) && !p.has_attr("href", "/deal")
+    p.press("Show Mailings")
+    assert last_sent(p).contains("\"places\":[\"deal\",\"mailings\",\"today\"")
+    has_places(mut p, "[\"deal\",\"mailings\"]")
+    p.press("Hide Companies")
+    assert last_sent(p).contains("\"-customers\"") && p.shows("Companies")
+    has_places(mut p, "[\"deal\",\"mailings\",\"-customers\"]")
+    p.drops("Companies", "{\"zone\":\"all\",\"before\":\"deal\"}")
+    assert last_sent(p).contains("\"places\":[\"-customers\",\"deal\"")
+    has_places(mut p, "[\"-customers\",\"deal\",\"mailings\"]")
+    // What is everybody's is hidden for oneself, and comes back by itself.
+    p.press("Hide Tasks")
+    assert last_sent(p).contains("\"takes_away\":[\"$SHARED\"]") && p.shows("Tasks")
+    p.settles()
+    let has = side_entries()
+    p.becomes("entry", "${has[..has.len() - 1]},{\"id\":\"$C\",\"place\":9,\"sort\":\"hides\",\"member\":{\"id\":\"$SIDE_ME\"},\"takes_away\":[\"$SHARED\"]}]")
+    p.press("Show Tasks")
+    assert last_sent(p).contains("\"trash\":true") && p.shows("Tasks")
+    p.settles()
+    // One's own is a favorite or it is none.
+    p.press("Stenvik Energi is no favorite")
+    assert last_sent(p).contains("\"id\":\"$FAV\"") && !p.shows("Stenvik Energi")
+    p.settles()
+    p.press("Done")
+    assert !p.shows("Done") && !p.shows("Companies") && p.has_attr("href", "/deal") && p.has_attr("href", "/mailings")
+}
+
+test "a folder goes before another by its grip" {
+    let mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
+    let p = with_side("/people", 1_440, "[{\"id\":\"$FAV\",\"place\":0,\"name\":\"This spring\",\"sort\":\"folder\",$mine},{\"id\":\"$A_FOLDER\",\"place\":1,\"name\":\"Later\",\"sort\":\"folder\",$mine}]")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    p.drops("Later", "{\"zone\":\"mine\",\"before\":\"$FAV\"}")
+    assert in_order(p, ["Later", "This spring"]) && last_sent(p).contains("\"id\":\"$A_FOLDER\",\"make\":false,\"set\":{\"place\":0}")
+}
+
+test "on the rail it is the last line under All, on a phone the last behind More, and with nothing kept a place has it" {
+    let rail = with_side("/people", 950)
+    rail.press("All")
+    assert in_order(rail, ["Favorites", "For everybody", "Arrange the menu"])
+    rail.press("Arrange the menu")
+    assert rail.shows("Done") && in_order(rail, ["Arrange the menu", "Today", "Companies", "Favorites", "Stenvik Energi"])
+    rail.press("Done")
+    assert !rail.shows("Done") && rail.shows("Arrange the menu")
+    let phone = with_side("/people", 390)
+    phone.press("More")
+    phone.press("Arrange the menu")
+    // The first three beside Search are arranged there as well.
+    phone.press("Hide Today")
+    assert last_sent(phone).contains("\"-today\"")
+    let bare = with_side("/people", 950, "[]")
+    // The list of people has an "All" too, after the settings.
+    assert !in_order(bare, ["Figures", "All", "Settings"])
+    bare.menu("Deals")
+    bare.press("Arrange the menu")
+    assert bare.shows("Done")
+    bare.press("Done")
+    assert !bare.shows("Done") && !in_order(bare, ["Figures", "All", "Settings"])
+}
+
+/// The element that is called this, or none.
+fn dom_called(p: web.Trial, name: str) -> u32 {
+    for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == name { return p.app.drawn.nodes[i].dom } }
+    0
+}
+test "what is in a hidden folder comes back with the folder, and has no eye of its own meanwhile" {
+    let mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
+    let p = with_side("/people", 1_440, "[{\"id\":\"$A_FOLDER\",\"place\":0,\"name\":\"Offers\",\"sort\":\"folder\",\"member\":null},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"folder\":{\"id\":\"$A_FOLDER\"},\"member\":null},{\"id\":\"$C\",\"place\":9,\"sort\":\"hides\",$mine,\"takes_away\":[\"$A_FOLDER\"]}]")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    assert in_order(p, ["For everybody", "Offers", "Tasks"]) && dom_called(p, "Show Tasks") == 0 && dom_called(p, "Hide Tasks") == 0
+    p.press("Show Offers")
+    assert last_sent(p).contains("\"trash\":true") && dom_called(p, "Hide Tasks") != 0
+}
+
+test "what leads to a place that is hidden is not shown as kept while the menu is put in order" {
+    let p = with_side("/people", 1_440, "", "\"see\"", "[\"-deal\"]")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    assert p.shows("Tasks") && !p.shows("Alla affärer")
+}
+
+test "the eye keeps the keyboard when a place is hidden, and shows it again" {
+    let p = with_side("/people")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    let eye = dom_called(p, "Hide Mailings")
+    p.press("Hide Mailings")
+    assert eye != 0 && dom_called(p, "Show Mailings") == eye
 }

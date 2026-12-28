@@ -264,3 +264,27 @@ test "a column that is closed to whoever saves the list stays there for the othe
     p.press("Save")
     assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"name\",\"width\":240},{\"field\":\"margin\",\"width\":90},{\"field\":\"amount\",\"width\":120,\"total\":\"sum\"},{\"field\":\"closes\"}]}")
 }
+
+test "whatever a list keeps of its groups besides stays, and a length of time is no change where there are no days" {
+    let groups = "{\"by\":\"stage\",\"shown\":[\"won\"],\"total\":{\"field\":\"amount\",\"total\":\"sum\"}}"
+    let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}")
+    let p = with_saved("/deal?view=$MY_LIST&per=week")
+    p.becomes("view", "[${one.replace("\"groups\":null", "\"groups\":$groups")}]")
+    assert !p.reads().contains("Save ")
+    // A calendar goes from months to weeks, and keeps the rest of what it had.
+    let days = with_saved("/deal?view=$MY_LIST&per=week")
+    days.becomes("view", "[${one.replace("\"looks\":\"table\"", "\"looks\":\"calendar\"").replace("\"groups\":null", "\"groups\":{\"by\":\"closes\",\"per\":\"month\",\"hide_empty\":true}")}]")
+    days.press("Save")
+    assert last_sent(days).contains("\"set\":{\"groups\":{\"by\":\"closes\",\"hide_empty\":true,\"per\":\"week\"}}")
+}
+
+test "which lanes show is saved with the list, and what else today's screens keep of it stays" {
+    let p = with_saved("/deal?view=$MY_LIST")
+    let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}", "{\"kind\":\"deal\"}").replace("\"looks\":\"table\"", "\"looks\":\"board\"").replace("\"groups\":null", "\"groups\":{\"by\":\"stage\",\"shown\":[\"won\"],\"width\":200}")
+    p.becomes("view", "[$one]")
+    assert !p.reads().contains("Save ")
+    p.press("Group by")
+    picks_there(mut p, "Meeting")
+    p.press("Save")
+    assert last_sent(p).contains("\"set\":{\"groups\":{\"by\":\"stage\",\"width\":200,\"shown\":[\"won\",\"meeting\"]}}")
+}
