@@ -1,0 +1,352 @@
+/// Arranging the page of a kind where it stands, on a real record: what is taken away, put there and moved is seen by whoever does it alone, until they give it to everybody.
+namespace page
+
+/// What somebody is doing with the page of a kind. It lies in their browser until it is given to everybody or let go.
+@derive(std.Json)
+pub struct Arranging {
+    /// It is being arranged now. Each step is the whole layout, the last one as it stands.
+    pub on: bool = false, pub steps: Vec<std.json.Value> = [],
+    /// What everybody had when it was begun, and the call that has given it.
+    pub saw: std.json.Value = .Null, pub given: str = "",
+    /// What was given, since somebody can go on while it is on its way.
+    pub sent: std.json.Value = .Null,
+    /// What was taken away last, and what it stood before.
+    pub gone: Option<Gone> = .None,
+}
+@derive(std.Json)
+pub struct Gone { pub words: str, pub before: str, pub how: Went }
+/// A list is still on the record, a block of its own is not, and a field is behind All fields.
+@derive(Copy, Eq, std.Json)
+pub enum Went { Off, Own, Folded }
+
+@derive(std.Json)
+pub enum Arranges {
+    Begin, Stop, Undo, Give,
+    /// As everybody has it now, which ends it, or as Scope made it.
+    Everybody, Scopes,
+    Move { name: str, before: str }, Drop { name: str, words: str }, Add { name: str }, Own { block: std.json.Value }, Says { name: str, key: str, value: str },
+    /// `drop` is where a field was let go: the group, and what it stands before.
+    Field { name: str, drop: str }, Fold { name: str, words: str }, Unfold { name: str, key: str }, Title { key: str, title: str }, NewGroup, DropGroup { key: str, words: str }, MoveGroup { key: str, before: str },
+}
+fn arranges(what: Arranges) -> web.Act { one(.Arrange { what: what.clone() }) }
+
+/// How it stands for whoever looks: as they arrange it, or as everybody has it. Without either nothing is said, and all has its own place.
+fn Open.layout(s: Open) -> std.json.Value { if s.arranging.on && !s.arranging.steps.is_empty() { s.arranging.steps[s.arranging.steps.len() - 1].clone() } else { s.everybodys() } }
+fn Open.everybodys(s: Open) -> std.json.Value { if s.laid.len() > 0 { s.laid.row(0).layout.clone() } else { .Null } }
+fn Open.sheet(s: Open) -> Sheet { sheet_of(s.layout()) ?? sheet_of(.Null) ?? Sheet { layout: Layout { whole: Map.new(), tabs: [] }, tabs: [], beside: Beside {} } }
+/// The lists that can stand at the side. Those who have applied for a job stand in the middle of its page, which nobody arranges.
+fn Open.lists(s: Open, k: scope.Kind) -> Vec<Listed> {
+    let middle: str = if s.applicants(k) is .Some(side) { side.name.clone() } else { "" }
+    [Listed { name: one.name.clone(), words: one.words.clone(), last: one.kind == "month" } for one in s.sides if one.name != middle]
+}
+/// Fields that can stand among the details. The name and the picture are over them, and some are only for the program.
+fn tellable(k: scope.Kind) -> Vec<scope.Field> {
+    let owner: str = if owner_of(k) is .Some(f) { f.name.clone() } else { "" }
+    [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks" | "said") && as_said(f.name, k) == f.name]
+}
+fn usual_fields(k: scope.Kind) -> Vec<str> { let all = tellable(k); [name.clone() for name in usual_of(k) if all.any({ f => f.name == name })] }
+
+/// What was kept in this browser, and whether what was given has come to everybody.
+fn Open.arranges_on(mut s: Open, kind: str, mut d: web.Data) {
+    // Whoever may not arrange pages any more sees them as everybody does.
+    let kept = if d.kind("page") is .Some(k) && k.may.contains("change") { d.kept("arrange $kind") } else { "" }
+    s.arranging = if kept.is_empty() { Arranging {} } else { (try std.json.decode<Arranging>(kept)).ok() ?? Arranging {} }
+    if s.arranging.steps.is_empty() || !s.laid.answers() { return }
+    let there = s.everybodys()
+    if !s.arranging.given.is_empty() {
+        // It is on its way while it is among what waits, taken once it is done there, and refused when it is there no more. One that was refused stays as it is arranged, and can be given again.
+        let its = [p.done for p in d.pending if p.call == s.arranging.given]
+        if its.contains(0) { return }
+        s.arranging.given = ""
+        if !its.is_empty() {
+            let last = s.arranging.steps[s.arranging.steps.len() - 1].clone()
+            // Whatever was done since is still only theirs who did it, and goes on from what everybody has now.
+            if last.encode() == s.arranging.sent.encode() { s.arranging = Arranging {} } else { s.arranging.saw = s.arranging.sent.clone(); s.arranging.steps = [s.arranging.sent.clone(), last] }
+        }
+    } else if there.encode() == s.arranging.steps[s.arranging.steps.len() - 1].encode() && there.encode() != s.arranging.saw.encode() {
+        // It was taken while this window was away.
+        s.arranging = Arranging {}
+    } else { return }
+    s.keeps_arranging(kind, mut d)
+}
+fn Open.keeps_arranging(s: Open, kind: str, mut d: web.Data) { d.keep("arrange $kind", if s.arranging.steps.is_empty() { "" } else { std.json.encode(s.arranging) }) }
+
+const MOST_STEPS: u64 = 40
+fn Open.arrange(mut s: Open, kind: str, what: Arranges, mut d: web.Data) {
+    let .Some(k) = d.kind(kind) else { return }
+    let (k, kinds, lists) = (k.to_owned(), d.kinds.clone(), s.lists(k))
+    let (usual, every) = (usual_fields(k), every_field(k))
+    match what {
+        .Begin => {
+            if s.arranging.steps.is_empty() {
+                let now = s.everybodys()
+                if sheet_of(now.clone()).is_none() { d.tell("The page is arranged in a way that cannot be read here, so it is not changed.", true); return }
+                s.arranging = Arranging { saw: now.clone(), steps: [if now is .Null { usual_page(k, kinds) } else { now }] }
+            }
+            s.arranging.on = true
+        },
+        .Stop => { if s.arranging.steps.len() <= 1 { s.arranging = Arranging {} } else { s.arranging.on = false; s.arranging.gone = .None } },
+        .Everybody => s.arranging = Arranging {},
+        .Undo => { if s.arranging.steps.len() > 1 { let _ = s.arranging.steps.try_remove(s.arranging.steps.len() - 1) }; s.arranging.gone = .None },
+        .Give => {
+            // What nobody has written anything in is no block for everybody.
+            let filled = s.sheet()
+            for tab in mut filled.tabs { tab.retain({ p => !p.is_blank() }) }
+            let (now, was, usual) = (filled.layout(), s.everybodys(), usual_page(k, kinds))
+            if now.encode() != s.layout().encode() { s.arranging.steps.push(now.clone()) }
+            let says = t"Everybody sees it like this now."
+            s.arranging.sent = now.clone()
+            if s.laid.len() > 0 {
+                let id = s.laid.row(0).id
+                // One that is as nobody has arranged it needs no record, in today's Scope either.
+                d.change([if now.encode() == usual.encode() { web.trash("page", id) } else { web.set("page", id, [web.put("layout", now).from(was)]) }], says)
+                s.arranging.given = d.pending[d.pending.len() - 1].call.clone()
+            } else if now.encode() == usual.encode() { s.arranging = Arranging {} } else {
+                let id = d.fresh()
+                d.change([web.make("page", id, [web.put("sort", "record"), web.put("kind", kind), web.put("layout", now)])], says)
+                s.arranging.given = d.pending[d.pending.len() - 1].call.clone()
+            }
+        },
+        _ => {
+            if !s.arranging.on { return }
+            let sheet = s.sheet()
+            let (before, gone): (str, Option<Gone>) = (sheet.layout().encode(), .None)
+            match what {
+                .Scopes => { if sheet_of(usual_page(k, kinds)) is .Some(it) { sheet = it } },
+                // The keyboard stays with what was moved, so that the next arrow moves it on.
+                .Move { name, before: to } => { sheet.moves(name, to, lists); d.focus("grip $name") },
+                .Drop { name, words } => {
+                    let order = sheet.order(lists)
+                    let at = order.find_index({ one => one == name }) ?? return
+                    gone = .Some(Gone { words: words.clone(), before: if at + 1 < order.len() { order[at + 1].clone() } else { "" }, how: if name.starts_with("#") { .Own } else { .Off } })
+                    sheet.drops(name, lists)
+                },
+                .Add(name) => sheet.adds(name, .None, lists),
+                .Own(block) => { let p = piece_of(block); if !p.id.is_empty() { sheet.adds("", .Some(p), lists) } },
+                .Says { name, key, value } => { for tab in mut sheet.tabs { for p in mut tab { if "#${p.id}" == name { if key == "body" { p.other_fields(OtherBlock { body: value.clone(), ..p.other() }) } else { p.set(key, value) } } } } },
+                .Field { name, drop } => {
+                    let .Some(to) = (try std.json.decode<web.Dropped>(drop)).ok() else { return }
+                    // Before it is written down a group has no key, and then it is the first.
+                    sheet.has_groups(usual, every, lists)
+                    // A field that today's page has by itself is no group that another can go to.
+                    let zone = to.zone.clone()
+                    if zone == sheet.alone(name) && !zone.is_empty() { return }
+                    if !zone.contains(" ") { for g in sheet.groups(usual, lists) { if !zone.contains(" ") && g.key.contains(" ") { zone = g.key.clone() } } }
+                    sheet.puts_field(name, zone, to.before)
+                    d.focus("grip field $name")
+                },
+                .Fold { name, words } => { gone = .Some(Gone { words: words.clone(), before: DETAILS, how: .Folded }); sheet.has_groups(usual, every, lists); sheet.folds([name.clone()]) },
+                .Unfold { name, key } => { sheet.has_groups(usual, every, lists); sheet.puts_field(name, if key.is_empty() { sheet.groups(usual, lists)[0].key.clone() } else { key.clone() }, "") },
+                .Title { key, title } => { sheet.has_groups(usual, every, lists); sheet.in_group(key) { all, n => all[n].insert("title", as_value(title.trim())) } },
+                .NewGroup => { sheet.has_groups(usual, every, lists); sheet.new_group("") },
+                .DropGroup { key, words } => { gone = .Some(Gone { words: words.clone(), before: DETAILS, how: .Folded }); sheet.has_groups(usual, every, lists); sheet.drops_group(key) },
+                .MoveGroup { key, before: to } => { sheet.has_groups(usual, every, lists); d.focus("grip group ${sheet.moves_group(key, to)}") },
+                _ => (),
+            }
+            let next = sheet.layout()
+            if next.encode() == before { return }
+            s.arranging.gone = gone
+            s.arranging.steps.push(next)
+            if s.arranging.steps.len() > MOST_STEPS { let _ = s.arranging.steps.try_remove(1) }
+        },
+    }
+    s.keeps_arranging(kind, mut d)
+}
+
+// ── What stands at the side ──
+
+fn Piece.is_blank(p: Piece) -> bool { match p.text("type") { "text" => { let was = p.document(); !was.strange && prose.words(was.lines).trim().is_empty() }, "web" => p.text("address").trim() is "" | "https://", _ => false } }
+const GROUP_HEAD: web.Look = web.look("group-head", [.Weight(.Firm), .Ink(.Soft), .Type(.Small), .PadSide(.Top, .S4)])
+/// A block of its own, with G's parts as they are in Figures.
+fn own_block(mut v: web.View, p: Piece) {
+    let (what, title) = (p.text("type"), p.title.clone())
+    if what == "chart" { if (try std.json.decode<part.Question>(std.json.encode(p.whole))).ok() is .Some(q) { part.question(mut v, q) } else { part.empty(mut v, t"This chart is not available.") }; return }
+    if !title.trim().is_empty() { v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.text(title) } } }
+    match what {
+        "text" => part.block_text(mut v, p.value("body")), "web" => part.block_page(mut v, title, p.text("address")),
+        _ => part.block_list(mut v, p.id, if title.trim().is_empty() { v.tongue.says(t"List") } else { title }, p.text("view"), std.num.parse_u64(p.value("limit").encode()) ?? 5, .Some(300)),
+    }
+}
+
+const ARRANGED_HERE: web.Look = web.look("arranged-here", [.Stack(.S5), .Keep, .PadSide(.Bottom, .S6)])
+const STANDS: web.Look = web.look("stands", [.Stack(.None), .Keep, .Pad(.S2, .S3), .Round(.Large), .Edge(.All, .Edge), .Back(.Near)])
+const STANDS_LINE: web.Look = web.look("stands-line", [.Row(.S2), .Keep, .LowAtLeast(.Field)])
+const STANDS_SAYS: web.Look = web.look("stands-says", [.Ink(.Soft), .Type(.Small), .OneLine, .Pad(.None, .S7), .PadSide(.Bottom, .S4)])
+const STANDS_OWN: web.Look = web.look("stands-own", [.Stack(.None), .Pad(.S2, .S3)])
+/// The grip and the cross are as quiet as each other, and full only where the pointer or the keyboard is.
+const QUIET_SIGN: web.Look = web.look("quiet-sign", [.Row(.None), .Centered, .Square(.Button), .Hand, .NoMarking, .Keep, .Round(.Corner), .Catch, .Ink(.Faint), .Hover([.Back(.Point), .Ink(.Ink)]), .Focus([.Ink(.Ink)]), .Is("grips", [.StillUnderFinger])])
+const GROUP_TITLE: web.Look = web.look("group-title", [.Grow, .High(.Button), .Weight(.Firm), .Back(.None), .Round(.Corner), .Pad(.None, .S2), .Edge(.Bottom, .Line), .Focus([.Ring(.ActInk)])])
+const STANDS_FIELD: web.Look = web.look("stands-field", [.Wide(.Column), .Keep, .Ink(.Soft), .OneLine])
+const STANDS_VALUE: web.Look = web.look("stands-value", [.Grow, .OneLine])
+const GONE_LINE: web.Look = web.look("gone-line", [.Row(.S4), .Keep, .Ink(.Soft), .Type(.Small)])
+const GONE_SAYS: web.Look = web.look("gone-says", [.Grow, .Shrink])
+/// The bar lies over the foot of the page, and what stands there can be scrolled out from under it.
+const UNDER_BAR: web.Look = web.look("under-bar", [.High(.Chart), .Keep])
+/// Ctrl Z takes back what was arranged, wherever the keyboard is on the record, and never what was saved before.
+fn undoes_here(s: Open) -> Vec<web.Set> { if s.arranging.on { [.Keys("Mod+z", arranges(.Undo).and(web.focus("arrange bar"))), .Attr("tabindex", "-1")] } else { [] } }
+fn grips(mut v: web.View, words: web.Words, drag: web.Set, name: str) { v.el("button", QUIET_SIGN, [.Name("grip $name"), .Is("grips"), .Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), drag.clone()]) { v => part.sign(mut v, .Grip, same: true) } }
+fn takes_off(mut v: web.View, words: web.Words, act: web.Act) { v.el("button", QUIET_SIGN, [.Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .Press(act.clone())]) { v => part.sign(mut v, .Close, same: true) } }
+
+/// All that stands there as blocks that are as low as they can be, so that the whole page is seen at once. A list says what it has here, and each field has its value.
+fn arranging(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
+    let (sheet, lists, usual) = (s.sheet(), s.lists(k), usual_fields(k))
+    let order = sheet.order(lists)
+    v.el("div", ARRANGED_HERE, [.Key("arranging"), .List("arranged"), .Role("group"), .Label(t"What stands on the page"), .Keys("Escape", arranges(.Stop))]) { v =>
+        for name in order {
+            was_there(mut v, s, name)
+            if name == DETAILS { fields_arranged(mut v, sheet.groups(usual, lists), k, r); continue }
+            let side = s.sides.find({ one => one.name == name })
+            let own = sheet.own(name)
+            let words = if side is .Some(it) { v.tongue.word(it.words) } else if own is .Some(p) { p.called(v.tongue) } else { name.clone() }
+            v.el("section", STANDS, [.Key(name.clone()), .Called(words.clone()), .Rides { list: "arranged", key: name.clone() }]) { v =>
+                v.el("div", STANDS_LINE, []) { v =>
+                    grips(mut v, t"Move $words", web.drags(list: "arranged", key: name.clone(), called: words.clone(), drop: arranges(.Move { name: name.clone(), before: web.TYPED })), name)
+                    v.el("span", part.STRONG, []) { v => v.text(words) }
+                    v.leaf("span", part.GAP, [])
+                    takes_off(mut v, t"Take $words off the page", arranges(.Drop { name: name.clone(), words: words.clone() }).and(web.focus("gone")))
+                }
+                if side is .Some(it) { v.el("div", STANDS_SAYS, []) { v => holds_here(mut v, it) } } else if own is .Some(p) { own_said(mut v, k, name, p) }
+            }
+        }
+        was_there(mut v, s, "")
+        v.el("div", web.PLAIN, [.Key("add")]) { v => part.actions(mut v, "arrange", [part.Item { words: t"Add block", act: web.nothing(), sign: .New, body: .Lines, lines: if part.is_open(v, "arrange", t"Add block") { blocks_to_add(mut v, s, k, order) } else { [] } }]) }
+        v.leaf("div", UNDER_BAR, [.Key("under bar")])
+    }
+}
+fn Piece.called(p: Piece, by: web.Tongue) -> str { if !p.title.trim().is_empty() { p.title.clone() } else { by.says(match p.text("type") { "text" => t"Text", "table" => t"List", "web" => t"Web page", _ => t"Chart" }) } }
+/// Where something was taken away just now.
+fn was_there(mut v: web.View, s: Open, before: str) {
+    let .Some(it) = s.arranging.gone else { return }
+    if it.before != before { return }
+    let words = it.words.clone()
+    v.el("div", GONE_LINE, [.Key("gone"), .Role("status")]) { v =>
+        v.el("span", GONE_SAYS, []) { v => match it.how {
+            .Off => v.say(t"$words is off the page. Nothing is lost: it is still on the record, and can be added again."), .Own => v.say(t"$words is off the page."), .Folded => v.say(t"$words stands behind All fields now. Nothing is lost."),
+        } }
+        part.button(mut v, t"Undo", arranges(.Undo).and(web.focus("arrange bar")), kind: .Bare, sign: .Undo, name: "gone")
+    }
+}
+/// The first two that it has on this record, and how many more.
+fn holds_here(mut v: web.View, side: Side) {
+    if side.kind == "month" { v.say(t"What was invoiced each month"); return }
+    let (n, names): (u64, Vec<str>) = (side.rows.len(), [])
+    for i in 0..std.num.min(n, 2) { let r = side.rows.row(i); let name = if side.other.is_empty() { called(r, v.kind(side.kind)) } else { web.name_of((try std.json.decode<web.Link>(r.field(side.other))).ok()) }; if !name.is_empty() { names.push(name) } }
+    if n == 0 { v.say(t"Nothing here on this one") } else { let (first, more) = (std.text.join(names, ", "), n - names.len()); if more == 0 { v.text(first) } else { v.say(t"$first and $more more") } }
+}
+/// What somebody types lies in the browser from the first letter, and is a step once they are done with it. `saves` makes it one, and is nothing while there is nothing to save.
+struct Typed { now: str, types: web.Act, saves: web.Act }
+fn typed_over(typed: web.Own<Option<str>>, was: str, saves: web.Act) -> Typed {
+    let now = typed.now.clone() ?? was.clone()
+    Typed { types: typed.set(.Some(web.TYPED)), saves: if typed.now.is_none() { web.nothing() } else if now == was { typed.set(.None) } else { saves.with(now).and(typed.set(.None)) }, now }
+}
+fn typed_in(mut v: web.View, k: scope.Kind, name: str, p: Piece) -> Typed {
+    let is_text = p.text("type") == "text"
+    let typed = v.kept<Option<str>>("arrange typed ${k.name} $name", .None)
+    typed_over(typed, if is_text { prose.words(p.document().lines) } else { p.text("address") }, arranges(.Says { name: name.clone(), key: if is_text { "body" } else { "address" }, value: web.TYPED }))
+}
+fn titled_in(mut v: web.View, k: scope.Kind, g: FieldsOf) -> Typed {
+    let typed = v.kept<Option<str>>("arrange title ${k.name} ${g.key}", .None)
+    typed_over(typed, g.title, arranges(.Title { key: g.key.clone(), title: web.TYPED }))
+}
+/// All that was typed and is no step yet, as when the page went while somebody wrote. It is given with the rest.
+fn typed_still(mut v: web.View, s: Open, k: scope.Kind) -> web.Act {
+    let (sheet, out): (Sheet, web.Act) = (s.sheet(), web.nothing())
+    for tab in sheet.tabs { for p in tab { if p.text("type") == "web" || p.text("type") == "text" && is_plain(p) { out = out.and(typed_in(mut v, k, "#${p.id}", p).saves.clone()) } } }
+    for g in sheet.groups(usual_fields(k), s.lists(k)) { if g.key.contains(" ") { out = out.and(titled_in(mut v, k, g).saves.clone()) } }
+    out
+}
+/// What is written in a text or an address is written where it stands. A chart and a list are what they are in Figures and among the lists.
+fn own_said(mut v: web.View, k: scope.Kind, name: str, p: Piece) {
+    let what = p.text("type")
+    if what is "chart" | "table" { v.el("div", STANDS_SAYS, []) { v => v.say(if what == "chart" { t"A chart, as it stands in Figures" } else { t"A shared list. Today's Scope shows none on a record" }) }; return }
+    if what == "text" && !is_plain(p) { v.el("div", STANDS_OWN, []) { v => part.block_text(mut v, p.value("body")) }; return }
+    let it = typed_in(mut v, k, name, p)
+    // Escape is out of the text, with what was written in it, and only the next one ends the arranging.
+    let out = it.saves.clone().and(web.focus("grip $name"))
+    v.el("div", STANDS_OWN, []) { v => if what == "text" { v.leaf("textarea", part.WRITER, [.Label(t"Text"), .Hint(t"Text"), .Attr("rows", "3"), .Value(it.now.clone()), .Type(it.types.clone()), .Leave(it.saves.clone()), .Keys("Mod+Enter", it.saves.clone()), .Keys("Escape", out)]) } else {
+        v.el("div", web.PLAIN, [.Leave(it.saves.clone()), .Keys("Enter", it.saves.clone()), .Keys("Escape", out)]) { v => part.field(mut v, t"HTTPS address", it.now, it.types, wrong: !it.now.is_empty() && !it.now.starts_with("https://")) }
+    } }
+}
+/// Whether it is nothing but words, which is what can be written here without losing how it looks.
+fn is_plain(p: Piece) -> bool { let was = p.document(); !was.strange && (prose.words(was.lines).is_empty() || prose.document(was.lines) == prose.document(prose.lines_of(prose.words(was.lines)))) }
+
+/// The groups with their fields. A field goes to another place in its group, or to another group.
+fn fields_arranged(mut v: web.View, groups: Vec<FieldsOf>, k: scope.Kind, r: web.Record) {
+    let all = tellable(k)
+    let others = [f.clone() for f in all if !groups.any({ g => g.fields.any({ name => as_said(name, k) == f.name }) })]
+    v.el("section", STANDS, [.Key(DETAILS.clone()), .Label(t"Details"), .Rides { list: "arranged", key: DETAILS.clone() }]) { v =>
+        v.el("div", STANDS_LINE, []) { v =>
+            grips(mut v, t"Move the details", web.drags(list: "arranged", key: DETAILS.clone(), called: v.tongue.says(t"Details"), drop: arranges(.Move { name: DETAILS.clone(), before: web.TYPED })), DETAILS)
+            v.el("span", part.STRONG, []) { v => v.say(t"Details") }
+        }
+        let n = [g.key.clone() for g in groups if g.key.contains(" ") || g.key.is_empty()].len()
+        v.el("div", web.PLAIN, [.List("fields")]) { v => v.el("div", web.PLAIN, [.List("groups")]) { v => for g in groups {
+            let whole = g.key.contains(" ") || g.key.is_empty()
+            v.el("div", web.PLAIN, [.Key("group ${g.key}"), .Rides { list: "groups", key: g.key.clone() }, web.zone("fields", g.key)]) { v =>
+                if whole && (n > 1 || !g.title.is_empty()) { group_head(mut v, k, g, n) }
+                for name in g.fields { for f in all { if f.name == as_said(name, k) {
+                    let words = v.tongue.word(f.words)
+                    v.el("div", STANDS_LINE, [.Key("field $name"), .Rides { list: "fields", key: name.clone() }]) { v =>
+                        grips(mut v, t"Move $words", web.drags(list: "fields", key: name.clone(), called: words.clone(), drop: arranges(.Field { name: name.clone(), drop: web.TYPED })), "field $name")
+                        v.el("span", STANDS_FIELD, [.Attr("title", words.clone())]) { v => v.text(words) }
+                        v.el("span", STANDS_VALUE, []) { v => v.text(part.said(v.tongue, f, r.field(f.name))) }
+                        takes_off(mut v, t"Take $words off the page", arranges(.Fold { name: name.clone(), words: words.clone() }).and(web.focus("gone")))
+                    }
+                } } }
+                if whole && !others.is_empty() { part.actions(mut v, "field ${g.key}", [part.Item { words: t"Add field", act: web.nothing(), sign: .New, body: .Lines, lines: if part.is_open(v, "field ${g.key}", t"Add field") { [part.Item { words: web.Words { key: f.words.clone() }, act: arranges(.Unfold { name: f.name.clone(), key: g.key.clone() }).and(web.shuts()) } for f in others] } else { [] } }], false, false, true) }
+            }
+        } } }
+    }
+}
+fn group_head(mut v: web.View, k: scope.Kind, g: FieldsOf, n: u64) {
+    let it = titled_in(mut v, k, g)
+    let words = if g.title.is_empty() { v.tongue.says(t"the group") } else { g.title.clone() }
+    v.el("div", STANDS_LINE, [.Key("head")]) { v =>
+        if n > 1 { grips(mut v, t"Move $words", web.drags(list: "groups", key: g.key.clone(), called: words.clone(), drop: arranges(.MoveGroup { key: g.key.clone(), before: web.TYPED })), "group ${g.key}") }
+        v.leaf("input", GROUP_TITLE, [.Label(t"Name of the group"), .Hint(t"Name of the group"), .Value(it.now.clone()), .Type(it.types.clone()), .Leave(it.saves.clone()), .Keys("Enter", it.saves.clone()), .Keys("Escape", it.saves.clone().and(web.focus("grip group ${g.key}"))), .Attr("autocomplete", "off")])
+        if n > 1 { takes_off(mut v, t"Remove $words, and fold its fields", arranges(.DropGroup { key: g.key.clone(), words: words.clone() }).and(web.focus("gone"))) }
+    }
+}
+
+@derive(std.Json)
+struct Charted { rows: Vec<Dashboard> = [] }
+/// What does not stand there: the lists that lead to it, a group for fields, the charts that Figures has, the lists that everybody has, a text and a page of the web.
+fn blocks_to_add(mut v: web.View, s: Open, k: scope.Kind, order: Vec<str>) -> Vec<part.Item> {
+    let out: Vec<part.Item> = []
+    let lists = s.lists(k)
+    for one in s.sides { if !order.contains(one.name) && lists.any({ it => it.name == one.name }) { out.push(part.Item { words: web.Words { key: one.words.clone() }, act: arranges(.Add { name: one.name.clone() }).and(web.shuts()), sign: part.sign_of(one.kind) }) } }
+    out.push(part.Item { words: t"Group of fields", act: arranges(.NewGroup).and(web.shuts()), sign: .Columns })
+    out.push(part.Item { words: t"Text", act: adds_own("text", "", "", ""), sign: .Words })
+    if v.kind("dashboard").is_some() { if v.looks<scope.Find, Charted>("find", scope.Find { kind: "dashboard", fields: .Some(["name", "layout"]), order: .Some(["name"]), limit: .Some(100) }).1 is .Some(found) {
+        for one in found.rows { if one.read() is .Some(l) { for i in 0..l.tabs.len() { for p in l.blocks(i) ?? [] { if p.text("type") == "chart" { let (title, its) = (p.title.clone(), p.clone()); its.set("id", p.id.clone()); out.push(part.Item { words: t"Chart: $title", act: arranges(.Own { block: as_value(its.whole) }).and(web.shuts()), sign: .Figures, more: web.or_empty(one.name) }) } } } } }
+    } }
+    if v.kind("view").is_some() { if v.looks<scope.Find, Available>("find", scope.Find { kind: "view", fields: .Some(["name", "kind", "owner"]), fits: .Some(scope.Where { field: .Some("owner"), empty: .Some(true) }), order: .Some(["name"]), limit: .Some(500) }).1 is .Some(found) {
+        for one in found.rows { if v.kind(one.kind) is .Some(k) { let (name, words) = (web.or_empty(one.name), v.tongue.word(k.words)); out.push(part.Item { words: t"List: $name", act: adds_own("table", name, "${one.id}", ""), sign: .List, more: words }) } }
+    } }
+    out.push(part.Item { words: t"Web page", act: adds_own("web", v.tongue.says(t"Web page"), "", "https://"), sign: .Web })
+    out
+}
+@derive(std.Json)
+struct OwnBlock { id: str, type: str, title: str, @std.Json(omit_empty) view: Option<str> = .None, @std.Json(omit_empty) limit: Option<u64> = .None, @std.Json(omit_empty) address: Option<str> = .None }
+fn adds_own(what: str, title: str, view_: str, address: str) -> web.Act {
+    arranges(.Own { block: as_value(OwnBlock { id: what.clone(), type: what.clone(), title: title.clone(), view: if view_.is_empty() { .None } else { .Some(view_.clone()) }, limit: if view_.is_empty() { .None } else { .Some(5) }, address: if address.is_empty() { .None } else { .Some(address.clone()) } }) }).and(web.shuts())
+}
+
+const ARRANGE_BAR: web.Look = web.look("arrange-bar", [.Row(.S4), .Keep, .Over(.Bottom), .Above, .Apart(.All, .S5), .Pad(.S4, .S5), .Round(.Large), .Back(.Near), .Float])
+const ARRANGE_SAYS: web.Look = web.look("arrange-says", [.Grow, .Stack(.None)])
+/// Who sees it, and what becomes of it. Where there is little room it is one line.
+fn arrange_bar(mut v: web.View, s: Open, k: scope.Kind, short: bool) {
+    let (changed, waits) = (s.layout().encode() != (if s.arranging.saw is .Null { s.arranging.steps[0].encode() } else { s.arranging.saw.encode() }), !s.arranging.given.is_empty())
+    let moved = s.laid.answers() && s.everybodys().encode() != s.arranging.saw.encode() && !waits
+    let words = v.tongue.word(k.words).lower()
+    let still = typed_still(mut v, s, k)
+    v.el("div", ARRANGE_BAR, [.Key("arrange bar"), .Role("toolbar"), .Label(t"Arranging the page"), .Name("arrange bar"), .Attr("tabindex", "-1")]) { v =>
+        v.el("div", ARRANGE_SAYS, []) { v => if short { v.el("span", part.STRONG, []) { v => if moved { v.say(t"Changed by somebody else") } else { v.say(t"Only you see it") } } } else {
+            v.el("span", part.STRONG, []) { v => v.say(t"The page of all $words") }
+            v.el("span", HELD_BY, []) { v => if moved { v.say(t"Somebody else has arranged it since you began. If you give yours to everybody, it takes the place of theirs.") } else { v.say(t"Only you see it like this, until you give it to everybody, in today's Scope too") } }
+        } }
+        part.button(mut v, t"Undo", arranges(.Undo), sign: .Undo, alone: short, off: s.arranging.steps.len() <= 1)
+        part.actions(mut v, "arrange back", [part.Item { words: t"As it was", act: web.nothing(), sign: .Time, body: .Lines, lines: [part.Item { words: t"As everybody has it", act: arranges(.Everybody).and(web.shuts()), sign: .People }, part.Item { words: t"As Scope made it", act: arranges(.Scopes).and(web.shuts()), sign: .Scope }] }], short)
+        part.button(mut v, t"Give it to everybody", still.clone().and(arranges(.Give)), kind: .Main, off: !changed && still.is_nothing(), waits: waits)
+    }
+}
