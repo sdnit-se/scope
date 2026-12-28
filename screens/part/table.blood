@@ -77,6 +77,8 @@ pub struct Table {
     pub chosen: Option<u64> = .None,
     /// Where a row leads, with `TYPED` for its key, and where Enter does, when that is somewhere else.
     pub leads: str, pub enters: str = "",
+    /// What can be done with all that are picked by a key. On one of them the key means them all.
+    pub many: Vec<Item> = [],
     /// How wide it is, when only the columns that have room there are to show. Else it scrolls to the others.
     pub room: Option<i64> = .None,
     /// Whether anything can be done with a row besides.
@@ -229,11 +231,17 @@ fn listens(v: web.View, of: Table, h: Hands, columns: Vec<Column>, ends: Vec<(u6
         .Press(if of.picked.is_empty() { web.go(of.leads) } else { of.picks.clone() }), .Pick(of.picks.clone()), .Reach(of.reaches.clone()),
         if of.menu { .Menu(h.menu.set(web.TYPED)) } else { .None }, if of.menu { .Near(h.near.set(web.TYPED)) } else { .None }, .Enter(h.at.set(web.TYPED)),
         .Keys("Enter", web.go(if of.enters.is_empty() { of.leads } else { of.enters })),
+        // These are the row's, also when the keyboard stands on a value in it.
+        if h.id.is_empty() { .None } else { .Keys("Mod+Enter", web.go(if of.enters.is_empty() { of.leads } else { of.enters }).with(h.id)) }, if picks && !h.id.is_empty() { .Keys("X", of.reaches.with(h.id)) } else { .None },
         .Keys("ArrowRight", if c < stops.len() { web.focus("cell ${h.id} ${stops[c]}") } else { web.nothing() }), .Keys("ArrowLeft", web.focus(if c > 1 { "cell ${h.id} ${stops[c - 2]}" } else { "row ${h.id}" })),
     ]
     if ends.len() == 4 { for i in 0..4 { out.push(.Keys(["ArrowUp", "ArrowDown", "Home", "End"][i].clone(), h.goes(of, ends[i], column))) } }
     // On the row itself letters are what one does with it.
-    if column.is_empty() && !does.is_empty() { for item in does[0].1 { if !item.hears().is_empty() { out.push(.Keys(item.hears(), item.does(does[0].0))) } } }
+    let together = of.picked.contains(h.id)
+    if column.is_empty() && !does.is_empty() { for item in does[0].1 { if !item.hears().is_empty() {
+        let act = if together && of.many.find_index({ one => one.key == item.key }) is .Some(n) { of.many[n].does("picked") } else { item.does(does[0].0) }
+        out.push(.Keys(item.hears(), act))
+    } } }
     if !of.picked.is_empty() { out.push(.Keys("Escape", of.lets_go.clone())) }
     out
 }
