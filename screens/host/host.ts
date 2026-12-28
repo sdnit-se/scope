@@ -152,12 +152,12 @@ const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (con
 
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
-  const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
+  const by = it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
   const { width, height } = it.getBoundingClientRect()
-  // One of the rail's stands beside it. From the lower half it goes upwards, since more may come into it.
+  // One of the rail's stands beside it, wherever the pointer was a moment ago. From the lower half it goes upwards, since more may come into it.
   if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > innerHeight / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
   const under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
