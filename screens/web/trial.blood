@@ -8,8 +8,10 @@ pub struct Trial {
     has: Map<str, str> = Map.new(),
     /// What the operations answer that only look.
     pub answers: Map<str, str> = Map.new(),
+    /// Operations that the server refuses from now on, as when what they are about is gone.
+    pub closed: Vec<str> = [],
     pub downloaded: str = "",
-    pub copied: str = "", pub left: str = "",
+    pub copied: str = "", pub left: str = "", pub packed: str = "", pub packs: Vec<Packs> = [],
     /// What a preview would change: `[{"kind":"company","id":".."}]`.
     pub would: str = "[]",
     /// Files whose bytes the browser is to send. `t.poured()` has sent them.
@@ -72,6 +74,7 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
             },
             .Chance => t.happens(Happened { what: "chance", text: "x".repeat(43) }),
             .Copy { text } => t.copied = text.clone(), .Leave { to } => t.left = to.clone(),
+            .Pack { name, parts } => { t.packed = name.clone(); t.packs = parts.clone() },
             .Download { body, .. } => t.downloaded = body.clone(),
             .Pour { id, .. } => t.pours.push(id.clone()),
             .Keep { name, value, .. } => t.kept.insert(name.clone(), value.clone()),
@@ -205,6 +208,7 @@ pub fn Trial.settles_once(mut t: Trial) {
             t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
             continue
         }
+        if steps.any({ one => t.closed.contains(one.name) }) { t.happens(Happened { what: "came", text: id.clone(), status: 404 }, "{\"code\":\"unknown\",\"sentence\":\"It is gone, or closed to you.\"}"); continue }
         if !t.had.contains(id) { for one in steps { for c in one.input.changes { if !c.make { t.keeps(c) } } } }
         let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(if one.input.trashed { "${one.input.kind} trashed" } else { one.input.kind.clone() }) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
         t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}")

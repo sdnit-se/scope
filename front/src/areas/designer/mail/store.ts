@@ -42,7 +42,7 @@ const watched = <Body>(ask: () => Promise<{ body: Body; rests: string[] }>, show
 /** A mail or a design as a window opens it. */
 export type Opened = { doc: Doc; trashed: boolean; revision: number; state: State; ground: Ground | null; followers: Follower[] };
 
-export type State = 'draft' | 'scheduled' | 'going' | 'sent' | 'stopped';
+export type State = 'draft' | 'scheduled' | 'going' | 'sent' | 'unsure' | 'stopped';
 
 async function opened(kind: Kind, id: Id): Promise<{ body: Opened; rests: string[] }> {
   const steps: Step[] = [{ do: 'draft.open', with: { kind: KIND[kind], id } }];
@@ -281,13 +281,20 @@ export function reasonsIn(people: Reached[], ground: Ground): [Reason, Reached[]
 }
 
 /** What stands in the way of a mailing. `only_tests` only makes it smaller. */
-type Stop = 'only_tests' | 'customers' | 'off' | 'under_way' | 'no_sender' | 'no_subject' | 'heavy';
+type Stop = 'only_tests' | 'customers' | 'off' | 'under_way' | 'no_sender' | 'no_subject' | 'empty_subject' | 'lost_picture' | 'heavy';
 
 export const stopsIn = ({ only_tests, stops }: Looked) => [...(typeof only_tests === 'number' ? ['only_tests'] : []), ...stops] as Stop[];
 
+export function whyStopped(stop: Stop, who: Looked): string {
+  if (stop === 'empty_subject') return t('The subject is empty for {email}. Give the field a fallback.', { email: who.empty_subject ?? '' });
+  if (stop === 'lost_picture') return t('Picture {picture} is missing for everyone. Restore or replace it before sending.', { picture: who.lost_picture ?? '' });
+
+  return t(`stop.${stop}`);
+}
+
 /** Who would get a mail now. With `set`, after choosing the list or the kind of mailing. */
-export const look = (id: Id, set?: { list: Id } | { ground: Ground }): Promise<Outcome<Looked>> =>
-  tried(scope.call([...(set ? [{ do: 'change', with: { changes: [{ kind: 'draft', id, set }] } }] : []), { do: 'mailing.look', with: { draft: id } }]).then(({ answers }) => answers.at(-1)));
+export const look = (id: Id, set?: { list: Id } | { ground: Ground }, from?: string, at?: string): Promise<Outcome<Looked>> =>
+  tried(scope.call([...(set ? [{ do: 'change', with: { changes: [{ kind: 'draft', id, set }] } }] : []), { do: 'mailing.look', with: { draft: id, from, at } }]).then(({ answers }) => answers.at(-1)));
 
 export type List = { id: Id; name: string; view: boolean; byHand: boolean; people: number | undefined; at: string };
 
@@ -326,7 +333,7 @@ export const lists = (): Promise<Outcome<List[]>> =>
     })(),
   );
 
-const SENT = ['name', 'subject', 'sender', 'sender_name', 'list_name', 'people', 'goes_at', 'state', 'gone', 'delivered', 'bounced', 'complained', 'left'] as const;
+const SENT = ['name', 'subject', 'sender', 'sender_name', 'list_name', 'people', 'goes_at', 'state', 'gone', 'waiting', 'leaving', 'unsure', 'unsent', 'delivered', 'bounced', 'complained', 'left'] as const;
 
 export type Sent = Row<'mailing', (typeof SENT)[number]>;
 
@@ -338,7 +345,7 @@ export const sentCopy = (mailing: Id) => tried(scope.act('mailing.shown', { mail
 
 export const send = (draft: Id, from: string, seen: string, at?: string) => tried(scope.act('mailing.write', { draft, from, seen, ...(at !== undefined && { at }) }));
 
-export const move = (mailing: Id, at: string) => tried(scope.act('mailing.move', { mailing, at }));
+export const move = (mailing: Id, at: string, from: string) => tried(scope.act('mailing.move', { mailing, at, from }));
 
 export const stop = (mailing: Id) => tried(scope.act('mailing.stop', { mailing }));
 

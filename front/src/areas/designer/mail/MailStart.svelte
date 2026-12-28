@@ -86,7 +86,7 @@
     told = { words: archived ? ARCHIVED[kind](one.name) : t(`The ${kind} {name} is back.`, { name: one.name }), tone: 'success', undo: () => shelve(kind, one, !archived) };
   }
 
-  const STATE = { scheduled: t('Waits'), going: t('On its way'), sent: t('Sent'), stopped: t('Stopped') } as const;
+  const STATE = { scheduled: t('Waits'), going: t('On its way'), sent: t('Sent'), unsure: t('Delivery uncertain'), stopped: t('Stopped') } as const;
 </script>
 
 <PageTitle title={{ emails: t('Mail'), designs: t('Designs'), brand: t('Brand'), archive: t('Archive') }[tab]} />

@@ -88,7 +88,7 @@ const SITE: web.Look = web.look("site", [.Row(.None), .Across(.Stretch), .Holds,
 const SIDE: web.Look = web.look("side", [.Stack(.S1), .Pad(.S5, .S3), .Wide(.Rail), .Keep, .Broad([.Wide(.Side), .Stack(.None)]), .Narrow([.Row(.None), .Wide(.Whole), .Pad(.S3, .S2), .Back(.Sheet), .Edge(.Top, .Line)]), .Is("report", [.Print([.Gone])])])
 const BRAND: web.Look = web.look("brand", [.Row(.S4), .Centered, .Keep, .High(.Bar), .Weight(.Strong), .Type(.Read), .Broad([.Along(.Start), .Pad(.None, .S4)]), .Narrow([.Gone])])
 const BRAND_SIGN: web.Look = web.look("brand-sign", [.Square(.Who), .Keep, .Is("drawn", [.Fits, .Round(.Small)])])
-const ONLY_BROAD: web.Look = web.look("only-broad", [.Gone, .Broad([.Seen])])
+const ONLY_BROAD: web.Look = web.look("only-broad", [.Gone, .Shrink, .OneLine, .Broad([.Seen])])
 const PLACE: web.Look = web.look("place", [
     .Stack(.S1), .Across(.Middle), .Along(.Middle), .High(.Place), .Keep, .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .Close, .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Near), .Ink(.Ink), .Lift, .Hover([.Back(.Near)])]),
     .Broad([.Row(.S4), .Along(.Start), .High(.Field), .Pad(.None, .S4), .Type(.Text)]), .Narrow([.Grow, .Is("here", [.Back(.None), .Flat])]),
@@ -109,31 +109,36 @@ pub fn site(a: web.Around, mut v: web.View) {
     for one in jumps(v) { keys.push(.Keys("g>${one.letter.lower()}", web.go(one.to))) }
     v.el("div", SITE, keys) { v =>
         v.el("nav", SIDE, [.IsIf("report", a.page == "figures"), .Label(t"Pages")]) { v =>
+            let all = places(v)
+            if v.builds { all.push(("parts", t"Parts", .Board)) }
+            let own_ = v.own("arranges", false)
+            let (arranging, arranges, done) = (own_.now, web.shuts().and(own_.set(true)).and(web.focus("arranged")), own_.set(false))
             v.el("div", BRAND, []) { v =>
                 our_logo(mut v, BRAND_SIGN)
                 v.el("span", ONLY_BROAD, []) { v => v.text(if v.house.logo.is_empty() || v.house.name.is_empty() { "Scope" } else { v.house.name.clone() }) }
+                // Where there is room for names what is done with the menu stands above it, and what ends that stands where it began.
+                if v.wide >= 1_200 { v.leaf("div", GAP, []); if arranging { arranged_done(mut v, done) } else { menu(mut v, "the menu", t"The menu", [Item { words: t"Arrange the menu", act: arranges.clone(), sign: .Grip }, new_folder(false)]) } }
             }
-            let places = places(v)
-            if v.builds { places.push(("parts", t"Parts", .Board)) }
             // Each has them in an order of their own, and leaves out what they never use.
-            let (own, s) = (own_places(mut v), side_of(mut v, places))
-            places = in_own_order(places, own)
+            let (own, s) = (own_places(mut v), side_of(mut v, all))
+            let places = in_own_order(all, own)
             let here = s.here(a.address)
             if !v.narrow { finder(mut v) }
             if v.narrow {
                 // A phone has room for three beside Search, and the rest is behind the fifth.
                 for i in 0..std.num.min(3, places.len()) { place(mut v, a, places[i].0, places[i].1, places[i].2) }
                 finder(mut v)
-                behind_more(mut v, a, [places[i].clone() for i in 3..std.num.max(3, places.len())], s, here)
+                behind_more(mut v, a, places, s, here, all, own, arranging, own_.set(true), done)
             } else if v.wide >= 1_200 {
                 v.el("div", SIDE_IN, []) { v => {
-                    placed(mut v, a, places, own, !here.is_empty())
+                    if arranging { arranged_lines(mut v, places, all, own); return }
+                    placed(mut v, a, places, own, !here.is_empty(), arranges)
                     side_lists(mut v, s, a.address, here, web.nothing())
                 } }
                 place(mut v, a, "settings", t"Settings", .Settings)
             } else {
-                placed(mut v, a, places, own, !here.is_empty())
-                on_the_rail(mut v, s, a.address, here, places.len())
+                placed(mut v, a, places, own, !here.is_empty(), arranges)
+                on_the_rail(mut v, s, a.address, here, places, all, own, arranging, own_.set(true), done)
                 v.leaf("div", SIDE_GAP, [])
                 place(mut v, a, "settings", t"Settings", .Settings)
             }

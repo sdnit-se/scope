@@ -50,20 +50,22 @@ fn belongs(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     // They come together, or each would push down the one below it.
     if !s.has_come(w.id) || s.sides.any({ side => side.rows.state() is .Waits }) { part.empty(mut v, t"Fetching ..."); return }
     if s.arranging.on { arranging(mut v, s, k, r); return }
-    for name in s.sheet().order(listed_in(s.sides)) { at_its_place(mut v, s, w, k, r, name) }
+    let sheet = s.sheet()
+    for name in sheet.order(listed_in(s.sides)) { at_its_place(mut v, s, w, k, r, sheet, name) }
     adds(mut v, s, k, r)
 }
 /// One of the things that stand at the side, where the company has it. What the books say of a customer goes with the fields.
-fn at_its_place(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str) {
-    if name == DETAILS { if k.name == "company" { in_the_books(mut v, r) }; details(mut v, s, w, k, r); return }
+fn at_its_place(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet: Sheet, name: str) {
+    if name == DETAILS { if k.name == "company" { in_the_books(mut v, r) }; details(mut v, s, w, k, r, sheet); return }
     for side in s.sides { if side.name == name && side.rows.len() > 0 { if side.kind == "month" { by_month(mut v, w, side) } else { listed(mut v, w, k, side) } } }
-    if s.sheet().own(name) is .Some(p) && !p.is_blank() { v.el("section", SECTION, [.Key(name.clone())]) { v => own_block(mut v, p) } }
+    // Some blocks of today's page are for a phone alone, or for all but that.
+    if sheet.own(name) is .Some(p) && !p.is_blank() && p.text("only") != (if v.narrow { "screen" } else { "phone" }) { v.el("section", SECTION, [.Key(name.clone())]) { v => own_block(mut v, p) } }
 }
 fn by_month(mut v: web.View, w: Way, side: Side) { if part.field_of(v, "month", "amount").is_some() { v.el("section", SECTION, [.Key("side ${side.name}")]) { v => part.invoiced(mut v, w.id, web.go("/month?view=all&only=${web.encoded(web.TYPED)}")) } } }
 /// With one column, what is no list stands together: money first, or nobody would see there that something is overdue.
 fn told_together(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
-    let order = s.sheet().order(listed_in(s.sides))
-    for name in order { if name == DETAILS || name.starts_with("#") || s.sides.any({ side => side.name == name && side.kind == "month" }) { at_its_place(mut v, s, w, k, r, name) } }
+    let sheet = s.sheet()
+    for name in sheet.order(listed_in(s.sides)) { if name == DETAILS || name.starts_with("#") || s.sides.any({ side => side.name == name && side.kind == "month" }) { at_its_place(mut v, s, w, k, r, sheet, name) } }
     adds(mut v, s, k, r)
 }
 /// What stands below the fields, with one column too: how long it is kept, and what can be put there.
@@ -184,12 +186,12 @@ fn said_once(v: web.View, r: web.Record, first: Vec<str>, mut fields: Vec<scope.
 }
 
 /// The fields that the company looks at, those with something in them first, and all others behind a press.
-fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
+fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet: Sheet) {
     // What is not here yet is not empty.
     if !s.has_come(w.id) { part.empty(mut v, t"Fetching ..."); return }
     v.el("section", SECTION, [.Key("details"), .Label(t"Details")]) { v =>
         let all = v.own("all", false)
-        let groups = s.sheet().groups(usual_fields(k), listed_in(s.sides))
+        let groups = sheet.groups(usual_fields(k), listed_in(s.sides))
         let above = [name.clone() for name in under_name(k) if part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
         // Nor what has a place of its own on the record: the same value twice would open and shut at once.
         if k.name == "application" { if r.field("person") == "null" { above.push("person") }; if r.field("keeping") == "\"check\"" { above.push("closed_on") } }
@@ -201,15 +203,16 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"Details") } }
         if k.name == "setting" && r.field("name").starts_with("\"form.key.") { part.told(mut v, k.name, "secret", r) }
         let hidden: u64 = 0
+        let writes = if k.may.contains("change") && part.may(v, "note make") { w.writes.replace(web.encoded(web.TYPED), "call") } else { "" }
         for g in groups {
             let its = [as_said(name, k) for name in g.fields]
             let shown: Vec<str> = []
             for name in its { for f in fields { if f.name == name && (r.field(name) != "null" || f.sets) { shown.push(name.clone()) } } }
             if shown.is_empty() { continue }
             if !g.title.trim().is_empty() { v.el("h3", GROUP_HEAD, [.Key("group ${g.key}")]) { v => v.text(v.tongue.word(g.title)) } }
-            for name in shown { part.told(mut v, k.name, name, r) }
+            for name in shown { part.told(mut v, k.name, name, r, false, "", writes) }
         }
-        for f in fields { if (!first.contains(f.name) || r.field(f.name) == "null" && !f.sets) { if all.now && (f.sets || r.field(f.name) != "null") && !first.contains(f.name) { part.told(mut v, k.name, f.name, r) } else if f.sets || r.field(f.name) != "null" { hidden += 1 } } }
+        for f in fields { if (!first.contains(f.name) || r.field(f.name) == "null" && !f.sets) { if all.now && (f.sets || r.field(f.name) != "null") && !first.contains(f.name) { part.told(mut v, k.name, f.name, r, false, "", writes) } else if f.sets || r.field(f.name) != "null" { hidden += 1 } } }
         if hidden > 0 || all.now { v.el("div", web.PLAIN, []) { v => part.button(mut v, if all.now { t"Less" } else { t"All fields" }, all.set(!all.now), kind: .Bare, sign: if all.now { .Up } else { .Down }) } }
     }
 }
