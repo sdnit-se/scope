@@ -10,13 +10,14 @@ fn a_case(address: str, there: There = There {}) -> web.Trial {
     let of_application: Vec<str> = [field("name", "Name", "text"), field("person", "Person", "link", ",\"links\":\"person\""), field("opening", "Job", "link", ",\"links\":\"opening\""), field("stage", "Stage", "choice", ",\"choices\":[{\"is\":\"application\",\"words\":\"Application\"},{\"is\":\"lost\",\"words\":\"Lost\"},{\"is\":\"hired\",\"words\":\"Hired\"}]"), field("keeping", "Retention", "choice", keeping), field("closed_on", "Case closed on (from source)", "date"), field("confirmed_at", "Confirmed", "time", ",\"sets\":false"), field("kept_until", "Evidence kept until", "date", ",\"sets\":false"), field("review", "Next review", "time"), field("owner", "Owner", "link", ",\"links\":\"member\"")]
     let of_person: Vec<str> = [field("name", "Name", "text"), field("candidate", "Candidate status", "choice", ",\"choices\":[{\"is\":\"warm_up\",\"words\":\"To warm up\"}]"), field("pool", "Talent pool", "choice", ",\"sets\":false,\"choices\":[{\"is\":\"in\",\"words\":\"In the talent pool\"},{\"is\":\"review\",\"words\":\"No reason to keep it: ask or erase\"}]"), field("pool_consent", "Talent pool consent given", "date"), field("pool_evidence", "Talent pool consent evidence", "text"), field("pool_until", "Talent pool consent expires", "date", ",\"sets\":false")]
     let of_company: Vec<str> = [field("name", "Name", "text")]
-    for (name, words, holds) in [("invoiced_this_year", "Invoiced this year", "money"), ("brokered_this_year", "Brokered this year", "money"), ("unpaid", "Unpaid, with VAT", "money"), ("overdue", "Overdue, with VAT", "money"), ("overdue_count", "Overdue invoices", "number"), ("overdue_since", "Overdue since", "date")] { of_company.push(field(name, words, holds, ",\"sets\":false")) }
+    for (name, words, holds) in [("invoiced_this_year", "Invoiced this year", "money"), ("brokered_this_year", "Brokered this year", "money"), ("unpaid", "Unpaid, with VAT", "money"), ("overdue", "Overdue, with VAT", "money"), ("invoiced_last_year", "Invoiced last year", "money"), ("below", "Account entities", "links"), ("overdue_count", "Overdue invoices", "number"), ("overdue_since", "Overdue since", "date")] { of_company.push(field(name, words, holds, ",\"sets\":false")) }
     let kinds: Vec<str> = []
     let all: Vec<(str, Vec<str>)> = [("application", of_application), ("person", of_person), ("company", of_company), ("hold", [field("why", "Why", "text")])]
     if there.sealed { all.push(("sealed", [field("written", "First written", "time")])) }
     for (name, fields) in all { kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"single\":\"$name\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}") }
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Recruitment, ListAt, ListSaid>("application"), web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     let says: Vec<(str, str)> = [("sealed.read", "{\"notes\":[{\"id\":\"$NOTE_ONE\",\"text\":\"Asked for a quiet room\",\"made_at\":\"2026-12-24T10:00:00Z\",\"by\":\"Rut Ek\",\"written\":null}],\"rests\":[\"sealed\"]}"), ("application.answers", "{\"answers\":{\"received\":\"2026-12-20T09:00:00Z\",\"form\":\"Apply\",\"page\":null,\"said\":{\"motivation\":\"I like networks\",\"phone\":\"\"},\"withheld\":[]},\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":1}],\"rests\":[]}")]
+    if there.company.contains("\"below\"") { says.push(("total", "{\"groups\":[{\"count\":3,\"invoiced_this_year\":{\"SEK\":450000},\"invoiced_last_year\":null}],\"rests\":[\"company\"]}")) }
     web.trial(site, address, [("application", "[${there.application}]"), ("person", "[${there.person}]"), ("company", "[${there.company}]"), ("hold", "[]")], kinds: "[${std.text.join(kinds, ",")}]", says: says)
 }
 fn applying(keeping: str, stage: str, person: str = "") -> str {
@@ -114,6 +115,25 @@ test "a customer says what it owes first, and nothing of the books to whoever ma
 test "an address that leads to no record says so, and nobody waits there" {
     let p = a_case("/application/0000-cut?full=yes", application: applying("open", "application"))
     assert p.shows("This is not there any more, or closed to you.")
+}
+
+test "a master account says what it and the companies below it were invoiced together, and one that has none says nothing of that" {
+    let p = a_case("/customers/$C?full=yes", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\",\"below\":{\"count\":2,\"first\":[]},\"invoiced_this_year\":{\"amount\":210000,\"currency\":\"SEK\"}}")
+    p.settles()
+    assert in_order(p, ["In the books", "Invoiced this year", "210,000\u{a0}kr", "With the 2 companies below it: 450,000\u{a0}kr this year and nothing last year"])
+    assert p.sent.any({ one => one.contains("\"any\":[{\"field\":\"id\",\"is\":\"$C\"},{\"field\":\"parent\",\"is\":\"$C\"}]") && one.contains("\"sum\":[\"invoiced_this_year\",\"invoiced_last_year\"]") })
+    assert !a_case("/customers/$C?full=yes", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\",\"invoiced_this_year\":{\"amount\":210000,\"currency\":\"SEK\"}}").shows("below it")
+}
+
+test "what a customer owes is seen beside the list, in a narrow window and on a phone too" {
+    let owes = "{\"id\":\"$C\",\"name\":\"Stenvik Energi\",\"unpaid\":{\"amount\":50000,\"currency\":\"SEK\"},\"overdue\":{\"amount\":40000,\"currency\":\"SEK\"},\"overdue_count\":2,\"overdue_since\":\"2026-11-30\"}"
+    for (address, wide) in [("/customers/$C?view=all", "1200"), ("/customers/$C?full=yes", "700"), ("/customers/$C", "390")] {
+        let p = a_case(address, company: owes.clone())
+        p.happens(web.Happened { what: "wide", text: wide.clone() })
+        p.press("Details")
+        p.settles()
+        assert in_order(p, ["In the books", "40,000\u{a0}kr is overdue since Mon 30 Nov, on 2 invoices", "Details"])
+    }
 }
 
 test "what goes on and is on legal hold keeps its next step, and says that nothing of it is erased" {

@@ -1,0 +1,64 @@
+namespace part
+
+test "a saved csv cell is read as text including a quote, a line break and a harmless leading equals sign" {
+    let bytes = std.bytes.Bytes.new()
+    let name = "=1+2, \"Ångström\"\nÖ"
+    let cell = csv_cell(name)
+    assert cell.starts_with("\"\u{200d}=")
+    bytes.push_str("\u{feff}Name,City\r\n$cell,Kiruna\r\n")
+    assert text_sheet("people.csv", bytes.view_of()) is .Some(s) && s.rows.len() == 2 && s.rows[0].at(0) == "Name" && s.rows[1].at(0) == name && s.rows[1].at(1) == "Kiruna"
+}
+test "a Swedish sheet with a title uses semicolons and keeps the original row numbers" {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("December\n\nNamn;Pris\nÖn;1,20\n")
+    assert text_sheet("deals.csv", bytes.view_of()) is .Some(s) && s.rows.len() == 3 && s.rows[2].nr == 4 && s.rows[2].at(1) == "1,20"
+}
+test "the workbook follows the sheet id, decodes runs and leaves the gap before an Excel date" {
+    let a = zip.Archive.new()
+    for pair in [
+        ("xl/workbook.xml", r#"<workbook><sheets><sheet name="Kunder" r:id="rId3"/></sheets></workbook>"#),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="rId3" Target="worksheets/sheet7.xml"/></Relationships>"#),
+        ("xl/styles.xml", r#"<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>"#),
+        ("xl/sharedStrings.xml", r#"<sst><si><r><t>Å &amp; </t></r><r><t>Ö</t></r></si></sst>"#),
+        ("xl/worksheets/sheet7.xml", r#"<worksheet><sheetData><row r="2"><c r="A2" t="inlineStr"><is><t>Name</t></is></c></row><row r="5"><c r="A5" t="s"><v>0</v></c><c r="C5" s="1"><v>25569</v></c></row></sheetData></worksheet>"#),
+    ] { a.put(pair.0, std.bytes.of_str(pair.1), .Deflated)? }
+    let book = workbook(a.to_bytes()) ?? []
+    assert book.len() == 1 && book[0].name == "Kunder"
+    let rows = book[0].rows
+    assert rows.len() == 2 && rows[0].at(0) == "Name" && rows[1].nr == 5
+    assert rows[1].at(0) == "Å & Ö" && rows[1].at(1) == "" && rows[1].at(2) == "1970-01-01"
+}
+
+test "an Excel CSV saved as Windows-1252 keeps Swedish letters and the euro sign" {
+    let bytes: Vec<u8> = ['N', 'a', 'm', 'n', ';', 'K', 'r', '\n', 197, 's', 'a', ' ', 214, 'b', 'e', 'r', 'g', ';', '1', '0', 128]
+    assert text_sheet("people.csv", bytes) is .Some(s) && s.rows.len() == 2 && s.rows[1].at(0) == "Åsa Öberg" && s.rows[1].at(1) == "10€"
+}
+test "Excel Unicode text starts with a little endian byte order mark" {
+    let bytes = std.bytes.Bytes.new()
+    for u in std.utf16.utf8_to_utf16("\u{feff}Namn\tOrt\r\nÅsa\tÖrebro") { bytes.push_u16_le(u) }
+    assert text_sheet("people.tsv", bytes.view_of()) is .Some(s) && s.rows.len() == 2 && s.rows[1].at(0) == "Åsa" && s.rows[1].at(1) == "Örebro"
+}
+
+test "the number in a workbook keeps its currency and is scaled only once" {
+    let a = zip.Archive.new()
+    for pair in [
+        ("xl/workbook.xml", r#"<workbook><sheets><sheet name="Deals" r:id="r1"/></sheets></workbook>"#),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="r1" Target="worksheets/sheet.xml"/></Relationships>"#),
+        ("xl/styles.xml", r##"<styleSheet><numFmts>
+          <numFmt numFmtId="164" formatCode="#,##0 &quot;tkr&quot;"/>
+          <numFmt numFmtId="165" formatCode="#,##0, &quot;tkr&quot;"/>
+          <numFmt numFmtId="166" formatCode="[$€-1] #,##0.00"/>
+          <numFmt numFmtId="167" formatCode="[$-41D]000 00"/>
+          <numFmt numFmtId="168" formatCode="&quot;+46 &quot;0"/>
+        </numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="9"/></cellXfs></styleSheet>"##),
+        ("xl/worksheets/sheet.xml", r#"<worksheet><sheetData><row>
+          <c s="1"><v>850</v></c><c s="2"><v>850123</v></c><c s="3"><v>875</v></c>
+          <c s="4"><v>1145</v></c><c s="5"><v>317001234</v></c><c s="6"><v>0.125</v></c>
+          <c><v>124.375</v></c><c t="e"><v>#N/A</v></c>
+        </row></sheetData></worksheet>"#),
+    ] { a.put(pair.0, std.bytes.of_str(pair.1), .Deflated)? }
+    let book = workbook(a.to_bytes()) ?? []
+    assert book.len() == 1
+    let row = book[0].rows[0]
+    assert std.text.join(row.cells, "|") == "850 tkr|850123 kr|875 €|011 45|+46 317001234|12.5%|124.3750|"
+}

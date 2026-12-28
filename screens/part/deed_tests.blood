@@ -24,6 +24,9 @@ test "a deed is there only when it can be done" {
     assert names(kind("person", ["see"]), on("{\"name\":\"Kim\",\"phone\":null}")) == "open favorite"
     assert names(kind("person", ["see"]), on("{\"name\":\"Kim\",\"phone\":\"+46701234567\"}")) == "call open favorite"
     assert names(kind("task", ["see", "change", "trash"]), on("{}")) == "open favorite trash"
+    // A deal is begun with somebody or a company, by whoever may make one.
+    let sells = On { makes: ["deal"], ..on("{}") }
+    assert names(kind("person", ["see"]), sells) == "deal open favorite" && names(kind("company", ["see"]), sells) == "call deal open favorite" && names(kind("task", ["see"]), sells) == "open favorite"
     // With several there is only what is done with all of them at once.
     assert names(kind("company", ["see", "change", "trash"], [owner]), on("{}", [A, "b"])) == "trash"
 }
@@ -31,4 +34,10 @@ test "a deed is there only when it can be done" {
 fn key(k: scope.Kind, o: On) -> str { if can_one("call", k, o) is .Some(it) { it.key.clone() } else { "none" } }
 test "a call has its key, to somebody and to a company" {
     assert key(kind("company", ["see"]), on("{}")) == "C" && key(kind("person", ["see"]), on("{\"phone\":\"+46701234567\"}")) == "C"
+}
+
+fn link_to(name: str, kind_: str) -> scope.Field { scope.Field { sets: true, links: .Some(kind_.clone()), ..scope.Field.plain(name, name, .Link) } }
+test "something new leads to a contact or a customer, and is never given to a colleague by standing on their page" {
+    let deal = kind("deal", ["see", "make"], [link_to("owner", "member"), link_to("company", "company"), link_to("contact", "person")])
+    assert leads_back(deal, kind("person", ["see"])) == .Some("contact") && leads_back(deal, kind("company", ["see"])) == .Some("company") && leads_back(deal, kind("member", ["see"])).is_none()
 }
