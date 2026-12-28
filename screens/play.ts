@@ -1418,7 +1418,7 @@ const side = async () => {
     await rail.getByRole('textbox', { name: 'What happened?' }).waitFor()
     is('a problem can be reported with nothing kept', rail.url().endsWith('/settings/wrong'))
     await rail.setViewportSize({ width: 390, height: 844 })
-    await rail.goto(`${at}/`)
+    await rail.goto(`${at}/people?words=PrivateSearchTerm`)
     await nav.getByRole('link', { name: 'Today', exact: true }).waitFor()
     await press(nav.getByRole('button', { name: 'More', exact: true }))
     await press(rail.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Something is wrong' }))
@@ -1429,7 +1429,7 @@ const side = async () => {
     const sent = rail.waitForRequest(request => request.url().endsWith('/do') && !!request.postData()?.includes('"do":"wrong.tell"'))
     await press(rail.getByRole('button', { name: 'Send it' }))
     const report = (await sent).postDataJSON().steps[0].with
-    is('the phone waits for a receipt, with context and no search text', report.page !== '/settings/wrong' && report.browser.includes('390') && !!report.version && !(await rail.getByText('Whoever runs Scope sees it now.', { exact: false }).count()))
+    is('the phone waits for a receipt, with context and no search text', report.page === '/people' && !JSON.stringify(report).includes('PrivateSearchTerm') && report.presses === 'More' && report.browser.includes('390') && !!report.version && !(await rail.getByText('Whoever runs Scope sees it now.', { exact: false }).count()))
     await rail.context().setOffline(false)
     await rail.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor({ timeout: 15_000 })
   })
