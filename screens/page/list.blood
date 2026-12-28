@@ -14,7 +14,7 @@ pub struct ListAt {
     /// Whether the record that is open stands by itself, which part of what has happened with it is shown, and which part of it where there is one column.
     pub full: str = "", pub told: str = "", pub side: str = "",
     /// What is written there, when that is no note: `call`, `meeting` or `mail`, and with a dot after it whom it was with.
-    pub write: str = "",
+    pub write: str = "", pub gmail: str = "",
     /// `board`, `calendar` or `table`, when that is another than the list has by itself. How long a stretch of time is that it is grouped by or that a calendar shows, and a day in that.
     pub looks: str = "", pub per: str = "", pub day: str = "",
     /// A board can add a field of its own, even when it is not on the cards.
@@ -330,7 +330,31 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     if board is .Some(f) {
         s.lays_lanes(lay, f, if kind is .Some(k) && f.name == grouped { those_shown(at, tab, k) } else { [] }, amount, tests, mut d)
     }
-    if !lay.own && !at.open.is_empty() { s.one.asks(lay.kind, at.open, mut d) }
+    if !lay.own && !at.open.is_empty() {
+        s.one.asks(lay.kind, at.open, mut d)
+        if lay.kind is "person" | "company" | "deal" && (try scope.Id.parse(at.open)).ok() is .Some(id) {
+            let back = lay.to(ListAt { gmail: "", ..asked.clone() })
+            if !asked.gmail.is_empty() {
+                let message = match asked.gmail {
+                    "connected" => t"Gmail connected.",
+                    "read_only" => t"Gmail connected for reading. Connect again to send mail.",
+                    "send_only" => t"Gmail connected for sending. Connect again to read your signature and log mail.",
+                    "cancelled" => t"You cancelled the connection to Gmail.",
+                    "wrong" => t"Choose the Gmail account you use to sign in to Scope.",
+                    _ => t"Could not connect Gmail. Try again.",
+                }
+                d.tell(message.key, asked.gmail != "connected")
+                d.go(back)
+            }
+            // A server redirect returns to the mounted screens. A local go already adds the mount.
+            let outside = "${d.mount}$back"
+            if d.letters.contains("mail.write") && (at.write == "mail" || at.write.starts_with("mail.")) { s.one.mail.asks(id, at.write, outside, mut d) }
+            if at.write == "log" && d.letters.contains("mail.log") {
+                d.apart(mut s.one.mail.begun, "mail.begin", scope.mail.Begin { id, with_contacts: .Some(true) })
+                s.one.log.asks(s.one.mail.begun, outside, mut d)
+            }
+        }
+    }
 }
 
 fn named_in(known: Vec<scope.Field>, name: str) -> Option<scope.Field> {

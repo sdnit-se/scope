@@ -70,15 +70,15 @@ priv fn reviewed_mail(by: Actor, draft: scope.mail.Draft) -> std.json.Value
     tried(by, "mail.review", draft)?
 }
 
-priv fn written_mail(review: std.json.Value, links: Vec<Id>) -> std.json.Value {
+priv fn written_mail(review: std.json.Value, links: Vec<Id>, repeat: bool = false) -> std.json.Value {
     let seal = std.json.encode(at(review, "seal"))
-    std.json.decode("{\"mail\":${at(review, "mail")},\"seal\":$seal,\"links\":${std.json.encode(links)}}") ?? .Null
+    std.json.decode("{\"once_more\":$repeat,\"mail\":${at(review, "mail")},\"seal\":$seal,\"links\":${std.json.encode(links)}}") ?? .Null
 }
 
 /// Reviews a mail to Kim and has it written, and gives its note.
-priv fn written_to_kim(desk: Desk) -> Id needs { Db, Vault, Outside } fails { Refusal } {
+priv fn written_to_kim(desk: Desk, repeat: bool = false) -> Id needs { Db, Vault, Outside } fails { Refusal } {
     let review = reviewed_mail(desk.sven, a_draft(desk.kim))?
-    uuid(at(tried(desk.sven, "mail.write", written_mail(review, [desk.kim]))?, "id"))?
+    uuid(at(tried(desk.sven, "mail.write", written_mail(review, [desk.kim], repeat))?, "id"))?
 }
 
 /// What stands in the note `n` of a mail `x`.
@@ -122,6 +122,11 @@ test "a mail goes as it was reviewed, once, and is a note on the records that we
             let begun = tried(desk.sven, "mail.begin", scope.mail.About { id: desk.company })?
             assert at(begun, "sends") == "sven@example.test" && at(begun, "reads") == "sven@example.test"
             assert at(begun, "to.0") == "kim@boats.test" && at(begun, "senders.*.usual") == "false|true"
+            assert !std.json.encode(begun).contains("\"contacts\":") && !std.json.encode(begun).contains("\"rests\":")
+            let current = tried(desk.sven, "mail.begin", scope.mail.Begin { id: desk.company, with_contacts: .Some(true) })?
+            assert at(current, "contacts.0.id") == "${desk.kim}" && at(current, "contacts.0.address") == "kim@boats.test"
+            let rests = at(current, "rests.*").split("|")
+            assert rests.contains("person") && rests.contains("connection") && !rests.contains("*") && !rests.contains("task")
             assert at(begun, "senders.*.address") == "sven@example.test|sven@other.test"
             let review = reviewed_mail(desk.sven, a_draft(desk.kim))?
             assert at(review, "mail.from") == "sven@other.test" && at(review, "mail.from_name") == "Sven Öberg"
@@ -308,11 +313,11 @@ test "two tabs that were looked at within the same minute send one mail" {
             let _ = tried(desk.sven, "mail.write", written_mail(reviewed_mail(desk.sven, draft)?, [desk.kim]))?
             // Both say that he has answered, and at which minute.
             let (one, other) = (reviewed_mail(desk.sven, draft)?, reviewed_mail(desk.sven, draft)?)
-            assert refusal(desk.sven, "mail.write", written_mail(one, [desk.kim])) == "done"
-            let again = refusal(desk.sven, "mail.write", written_mail(other, [desk.kim]))
+            assert refusal(desk.sven, "mail.write", written_mail(one, [desk.kim], true)) == "done"
+            let again = refusal(desk.sven, "mail.write", written_mail(other, [desk.kim], true))
             std.test.assert_msg(again.starts_with("taken: You answered this at "), again)
             // What he has looked at once more goes.
-            assert refusal(desk.sven, "mail.write", written_mail(reviewed_mail(desk.sven, draft)?, [desk.kim])) == "done"
+            assert refusal(desk.sven, "mail.write", written_mail(reviewed_mail(desk.sven, draft)?, [desk.kim], true)) == "done"
         }
     }
 }
@@ -328,7 +333,7 @@ test "only what Gmail surely did not take is not sent, and for the rest a person
                 (503, "", "unsure"), (408, "", "unsure"), (200, "{", "unsure"),
             ] {
                 Posted.answers("messages/send", status, answer)
-                let note = written_to_kim(desk)?
+                let note = written_to_kim(desk, true)?
                 let _ = worked_off()?
                 let said = in_note(note, "x.went")?
                 std.test.assert_msg(said == went, "$status: $said")
@@ -357,7 +362,7 @@ test "only what Gmail surely did not take is not sent, and for the rest a person
             assert in_note(uuid(open[1])?, "n.heading")? == "Email (not sent): Båten"
             // A key that has run out is marked, so that the page of connections says so.
             Posted.answers("messages/send", 401, "")
-            let _ = written_to_kim(desk)?
+            let _ = written_to_kim(desk, true)?
             let _ = worked_off()?
             assert Db.ask(sql"SELECT group_concat(purpose, ' ') FROM connection WHERE ended_at IS NOT NULL")? == "send"
             let no = "Google does not let Scope into sven@example.test any more"
@@ -427,7 +432,7 @@ test "the review says what to think of, and mail about recruitment is not put on
             assert at(answer, "answers.known") == "true" && at(answer, "answers.subject") == "Båten"
             Posted.answers("rfc822msgid", 200, r#"{"messages":[{"id":"a1","threadId":"77"}]}"#)
             in_gmail_is("a1", "second@gmail.test", "", "")
-            let _ = tried(desk.sven, "mail.write", written_mail(answer, [desk.kim]))?
+            let _ = tried(desk.sven, "mail.write", written_mail(answer, [desk.kim], true))?
             let _ = worked_off()?
             let under = "In-Reply-To: <real@mail.gmail.test>\r\nReferences: <real@mail.gmail.test>\r\n"
             assert handed_over().contains(under)
@@ -437,7 +442,7 @@ test "the review says what to think of, and mail about recruitment is not put on
     }
 }
 
-test "whoever sees people and no notes begins a mail without them, and to whom a record is closed hears nothing of it" {
+test "a role without mail sees no contacts, addresses or threads through the writer" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let desk = at_a_desk()?
@@ -445,9 +450,10 @@ test "whoever sees people and no notes begins a mail without them, and to whom a
             let _ = worked_off()?
             let about = scope.mail.About { id: desk.kim }
             assert at(tried(desk.sven, "mail.begin", about)?, "threads.*.subject") == "Båten"
-            let begun = tried(hired("Rut", ["recruiter"])?, "mail.begin", about)?
-            assert at(begun, "to") == r#"["kim@boats.test"]"# && at(begun, "threads") == "[]"
-            assert refusal(hired("Nils", ["newcomer"])?, "mail.begin", about).starts_with("unknown:")
+            let rut = hired("Rut", ["recruiter"])?
+            assert refusal(rut, "mail.begin", about).starts_with("forbidden:")
+            assert refusal(rut, "mail.review", a_draft(desk.kim)).starts_with("forbidden:")
+            assert refusal(hired("Nils", ["newcomer"])?, "mail.begin", about).starts_with("forbidden:")
         }
     }
 }
@@ -625,6 +631,106 @@ test "a conversation in Gmail is read whole or not at all" {
             assert refusal(eva, "mail.search", looks) == "forbidden: Your Gmail is not connected for reading."
             let pasted = scope.mail.Open { about: desk.kim, source: .Some(PASTED) }
             assert (try tried(eva, "mail.open", pasted)).is_ok()
+        }
+    }
+}
+
+test "two browsers reviewing the same words before either sends must choose to repeat them" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let draft = scope.mail.Draft { cc: ["also@example.test"], ..a_draft(desk.kim) }
+            let other = scope.mail.Draft { to: draft.cc.clone(), cc: draft.to.clone(), about: desk.company, ..draft.clone() }
+            let (a, b) = (reviewed_mail(desk.sven, draft)?, reviewed_mail(desk.sven, other)?)
+            let _ = tried(desk.sven, "mail.write", written_mail(a, [desk.kim]))?
+            let again = written_mail(b, [desk.company])
+            assert refusal(desk.sven, "mail.write", again).starts_with("taken: You already asked to send this mail at ")
+            assert worked_off()? == 1 && all_handed_over().len() == 1
+            assert refusal(desk.sven, "mail.write", again).starts_with("taken:")
+            assert refusal(desk.sven, "mail.write", written_mail(b, [desk.company], true)) == "done"
+            Turned.it_is(moment_after(Db.now(), "+11 minutes"))
+            assert refusal(desk.sven, "mail.write", written_mail(reviewed_mail(desk.sven, draft)?, [desk.kim])) == "done"
+        }
+    }
+}
+
+test "a revoked Gmail grant refuses review before a note or job can be made" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            Posted.answers("/token", 400, r#"{"error":"invalid_grant"}"#)
+            assert refusal(desk.sven, "mail.review", a_draft(desk.kim)).contains("Connect it again.")
+            assert Db.ask(sql"SELECT count(*) FROM note_mail")? == "0" && handed_over().is_empty()
+        }
+    }
+}
+
+test "the alias and signature under an empty writer match the review, until Gmail changes them" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            Posted.answers("settings/sendAs", 200, SEND_AS.replace("\"isDefault\":true", "\"signature\":\"<b>Sven</b>\",\"isDefault\":true"))
+            signs_with("<b>Sven</b>")
+            let begun = tried(desk.sven, "mail.begin", scope.mail.Begin { id: desk.kim, with_contacts: .Some(true) })?
+            assert at(begun, "senders.1.signature.text") == "Sven" && at(begun, "senders.1.reply_to") == "hello@other.test"
+            let stamp = at(begun, "senders.1.signature.stamp")
+            assert stamp == at(reviewed_mail(desk.sven, a_draft(desk.kim))?, "mail.signature")
+            signs_with("Another")
+            assert stamp != at(reviewed_mail(desk.sven, a_draft(desk.kim))?, "mail.signature")
+        }
+    }
+}
+
+test "the writer offers other addresses and company contacts on a deal, and rechecks an unchecked contact" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let (deal, eva) = (new_id(), new_id())
+            let _ = as_scope([
+                Change.to("person", desk.kim, [to("more_emails", worded_list("extra@boats.test"))]),
+                Change.make("person", eva, [to("given", "Eva"), to("company", desk.company), to("more_emails", worded_list("eva@boats.test"))]),
+                Change.make("deal", deal, [to("name", "Ten boats"), to("company", desk.company)]),
+            ])?
+            let ask = scope.mail.Begin { id: deal, with_contacts: .Some(true) }
+            let begun = tried(desk.sven, "mail.begin", ask)?
+            assert at(begun, "people.*.address") == "eva@boats.test|kim@boats.test|extra@boats.test"
+            let sole = tried(desk.sven, "mail.begin", scope.mail.Begin { id: eva, ..ask.clone() })?
+            assert at(sole, "to.0") == "eva@boats.test"
+            let review = reviewed_mail(desk.sven, scope.mail.Draft { cc: ["eva@boats.test"], ..a_draft(deal) })?
+            let _ = as_scope([Change { kind: "person", id: .Some(eva), trash: .Some(true) }])?
+            assert refusal(desk.sven, "mail.write", written_mail(review, [deal])).starts_with("moved:")
+            assert handed_over().is_empty()
+        }
+    }
+}
+
+test "the same personal mail can be read for two minutes before it is sent" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let ask = written_mail(reviewed_mail(desk.sven, a_draft(desk.kim))?, [desk.kim])
+            let write = Call { id: .Some(new_id()), steps: [step("mail.write", ask)] }
+            let look = calls(desk.sven, Call { preview: true, ..write.clone() })?
+            Turned.it_is(moment_after(Db.now(), "+2 minutes"))
+            let sent = calls(desk.sven, Call { expect: .Some(at(look, "seen")), ..write.clone() })?
+            let note = uuid(at(sent, "answers.0.id"))?
+            assert in_note(note, "n.happened")? == Db.now() && in_note(note, "x.went")? == "sending"
+        }
+    }
+}
+
+test "a personal mail with different words cannot use the earlier preview" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let ask = written_mail(reviewed_mail(desk.sven, a_draft(desk.kim))?, [desk.kim])
+            let write = Call { id: .Some(new_id()), steps: [step("mail.write", ask)] }
+            let look = calls(desk.sven, Call { preview: true, ..write.clone() })?
+            let draft = scope.mail.Draft { text: "Other words", ..a_draft(desk.kim) }
+            let other = written_mail(reviewed_mail(desk.sven, draft)?, [desk.kim])
+            let changed = Call { expect: .Some(at(look, "seen")), steps: [step("mail.write", other)], ..write.clone() }
+            assert (try calls(desk.sven, changed)) is .Err(e) && e.code is .Moved
+            assert worked_off()? == 0 && handed_over().is_empty()
         }
     }
 }

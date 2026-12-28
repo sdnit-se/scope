@@ -766,9 +766,11 @@ CREATE TABLE "note_mail" (
   "thread_id" TEXT,   -- Email thread
   "mailed_at" TEXT,   -- Email sent
   "went" TEXT,   -- Send status
+  "same_mail" TEXT,   -- Fingerprint of a personal mail
   "went_why" TEXT   -- Why it was not sent
 ) STRICT;
 CREATE UNIQUE INDEX "note.message_id: Email message ID is the same as on another record." ON "note_mail" (lower("message_id"));
+CREATE INDEX "note.same_mail" ON "note_mail" ("same_mail") WHERE same_mail IS NOT NULL;   -- identical personal mails
 CREATE INDEX "note.went" ON "note_mail" ("went") WHERE went IN ('sending', 'unsure');   -- the mails that nobody knows the end of
 
 -- Jobs
