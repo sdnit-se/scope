@@ -81,7 +81,7 @@ const meanwhile = async () => {
   await page.screenshot({ path: `${pictures}/stopping.png` })
   await page.goto(`${at}/mailings`); await page.getByText('Stopping').first().waitFor(); is('and stands in the list', true)
   await page.goto(`${at}/mailings/${draft}`)
-  await page.getByText('It was stopped. 3 got it before that').waitFor({ timeout: 20_000 })
+  await page.getByText('It was stopped. 3 got it before that').waitFor({ timeout: 20_000 }).catch(async (no) => { console.log('Scope says', JSON.stringify(await does('find', { kind: 'mailing', fields: ['state', 'gone', 'leaving', 'unsure'], where: { field: 'draft', is: draft } })), 'letters', (await came()).length); throw no })
   is(`those that were on their way got it once (${(await came()).length})`, (await came()).length === 3 && new Set((await came()).map((one) => one.to[0])).size === 3)
 }
 
