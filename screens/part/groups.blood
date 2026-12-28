@@ -297,11 +297,16 @@ fn percentage(by: web.Tongue, q: Question, reply: Groups, of: Groups) -> Point {
 }
 
 const SERIES: web.Look = web.look("series", [.Row(.S5), .Wrap, .Keep, .Pad(.S2, .S2)])
+/// The field that a question adds up or takes the middle of, if that holds shares.
+pub fn share_of(v: web.View, ask: scope.Total) -> Option<scope.Field> {
+    if ask.sum.is_none() && ask.figures is .Some(some) && some.any({ one => one.works is .Different | .Filled | .Yes }) { return .None }
+    let f = path(v, ask.kind, measure(ask).1)?
+    if shown_as(f, "percent") { .Some(f) } else { .None }
+}
 /// A share, which is kept as 0.35, comes as so many per cent, as a sum of money comes by its currency.
 fn in_per_cent(v: web.View, ask: scope.Total, move all: Groups) -> Groups {
-    let (name, field) = measure(ask)
-    if ask.sum.is_none() && ask.figures is .Some(some) && some.any({ one => one.works is .Different | .Filled | .Yes }) { return all }
-    if !(path(v, ask.kind, field) is .Some(f) && shown_as(f, "percent")) { return all }
+    if share_of(v, ask).is_none() { return all }
+    let name = measure(ask).0
     // One where nothing is filled in is among them, or it would be a series of its own.
     for row in mut all.groups {
         let much = if (row.lookup(name) ?? .Null).as_f64() is .Some(n) { scaled(std.json.encode(n), 100.0) } else { "null" }
@@ -334,7 +339,9 @@ fn Question.axes_for(q: Question, v: web.View, first: Option<scope.Field>) -> Ax
     let across = q.lying && q.looks == .Bars
     let below = if names is "x" | "both" { if across { amount.clone() } else { group.clone() } } else { "" }
     let side = if names is "y" | "both" { if across { group.clone() } else { amount.clone() } } else { "" }
-    Axes { below, side, least: q.least.as_f64(), most: q.most.as_f64() }
+    // The limits are kept as what they limit is.
+    let times = if share_of(v, q.ask).is_some() { 100.0 } else { 1.0 }
+    Axes { below, side, least: if q.least.as_f64() is .Some(n) { .Some(n * times) } else { .None }, most: if q.most.as_f64() is .Some(n) { .Some(n * times) } else { .None } }
 }
 
 pub fn question(mut v: web.View, q: Question) {
