@@ -66,7 +66,11 @@ priv fn blank(file: Begun, part: u64) fails { scope.Refusal } {
 }
 
 @derive(std.Json)
-priv struct Used { nonce: str, until: str, waiting: Option<u64> }
+priv struct Used {
+    nonce: str, until: str, waiting: Option<u64>,
+    /// The request that took the place. Another one with the same link can neither end it nor give it back.
+    @std.Json(omit_empty) call: str = "",
+}
 
 @derive(std.Json, scope.Row)
 priv struct Ledger { id: i64, uses: Vec<Used> }
@@ -74,13 +78,13 @@ priv struct Ledger { id: i64, uses: Vec<Used> }
 priv fn again() -> scope.Refusal { scope.Refusal.new(.Unknown, "That link is no longer available. Ask for a new file link.") }
 
 /// The host asks twice for an upload, and the first time spends the link. What was begun in time may end after it.
-priv fn redeem(token: str, id: scope.Id, part: Option<u64>, storing: bool) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn redeem(token: str, id: scope.Id, part: Option<u64>, storing: bool, call: str = "") needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let data = scope.Vault.open(scope.Secret.found(token, PLACE)) catch { _ => fail again() }
     let ticket: Ticket = std.json.decode(data) catch { _ => fail again() }
     if ticket.id != id || ticket.part != part || !storing && ticket.until <= scope.Records.now() { fail again() }
     let shown = scope.Records.file_visible(ticket.pass, id, false, part.is_some()) ?? false
     if !shown && (part.is_some() || !(scope.Records.file_visible(ticket.pass, id, true, false) ?? false)) { fail again() }
-    transfer(ticket, storing) catch { _ => fail again() }
+    transfer(ticket, storing, call: call) catch { _ => fail again() }
 }
 
 /// An outstanding write keeps its place also when the caller walks away, since a slow host must never overwrite part of
@@ -103,20 +107,20 @@ priv fn available(id: scope.Id, part: Option<u64>) needs { scope.Records } fails
 }
 
 /// Until the host has stored this part, no other transfer may write it.
-priv fn transfer(ticket: Ticket, storing: bool, replacing: bool = false) needs { scope.Records } fails { scope.Refusal } {
+priv fn transfer(ticket: Ticket, storing: bool, replacing: bool = false, call: str = "") needs { scope.Records } fails { scope.Refusal } {
     let (id, part) = (ticket.id, ticket.part)
     let ledger = recent(id)?
     let index = ledger.uses.find_index({ one => one.nonce == ticket.nonce })
     if storing {
         let .Some(i) = index else { fail again() }
-        if part.is_none() || ledger.uses[i].waiting != part { fail again() }
+        if part.is_none() || ledger.uses[i].waiting != part || ledger.uses[i].call != call { fail again() }
         // The browser may send the same part once more. A link that is spent stays so.
         if replacing { let _ = ledger.uses.try_remove(i) } else { ledger.uses[i].waiting = .None }
     } else {
         if index.is_some() || part.is_some() && ledger.uses.any({ one => one.waiting == part }) { fail again() }
         if !replacing && part is .Some(n) { blank(unfinished(id)?, n)? }
         let until = if part.is_some() { scope.moment_after(scope.Records.now(), "+10 minutes") } else { ticket.until.clone() }
-        ledger.uses.push(Used { nonce: ticket.nonce.clone(), until, waiting: part })
+        ledger.uses.push(Used { nonce: ticket.nonce.clone(), until, waiting: part, call: call.clone() })
     }
     scope.Records.keep("file_used", ["id", "uses"], [[sql.int(ledger.id), sql.text(std.json.encode(ledger.uses))]])?
 }

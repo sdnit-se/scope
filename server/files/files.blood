@@ -147,7 +147,7 @@ priv fn take_part(visit: scope.Visit) -> scope.Page needs { scope.Records, scope
     // Only the host that began this part can say that nothing comes of it.
     let cancel = visit.header("x-scope-cancel").is_some()
     let file = if once is .Some(token) {
-        redeem(token, id, .Some(part), storing || cancel)?
+        redeem(token, id, .Some(part), storing || cancel, visit.header("x-scope-call") ?? "")?
         if cancel { return scope.Page.json(200, scope.Nothing {}) }
         unfinished(id)?
     } else {
@@ -158,6 +158,8 @@ priv fn take_part(visit: scope.Visit) -> scope.Page needs { scope.Records, scope
         if !storing && !cancel { available(id, .Some(part))? }
         transfer(Ticket { id, part: .Some(part), nonce, pass: "", until: "" }, storing || cancel, true)?
         if cancel { return scope.Page.json(200, scope.Nothing {}) }
+        // What lies there is written over from now on. Until the new part has arrived nobody knows what it is.
+        if !storing && own.parts is .Some(parts) && part < parts.len() && parts[part] != 0 { received(own, part, 0, [])? }
         own
     }
     if !storing {

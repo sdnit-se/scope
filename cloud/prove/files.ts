@@ -194,6 +194,7 @@ sys.stdout.buffer.write(b.getvalue())
   const freed = await call("file.put", hello), closed = await call("file.done", { id: slow, on, size: 5 })
   is("and once it has ended the part can be sent again", freed.status === 200 && closed.status === 200, [freed.said, closed.said])
 
+  const back_of = (file: string) => fetch(`${it.at}/file/${file}`, { headers: { cookie } })
   // The storage fails, and the part goes again by the same way.
   for (const way of ["call", "browser", "link"]) {
     const file = await start("Fails.txt")
@@ -213,6 +214,16 @@ sys.stdout.buffer.write(b.getvalue())
   const whole_now = await fetch(link, { method: "POST", body: "hello" }), ends = await call("file.done", { id: cut, on, size: 5 })
   is("an upload that is cut off leaves nothing behind", whole_now.status === 200 && ends.status === 200, [whole_now.status, ends.said])
   is("and its link works once all the same", (await fetch(link, { method: "POST", body: "again" })).status === 404)
+
+  // Two come with one link. The second loses its answer, and gives nothing back that the first is still writing.
+  const both = await start("Both.txt"), same = (await one("file.upload", { id: both })).url
+  await puts([1_500])
+  const slowly = fetch(same, { method: "POST", body: "first" })
+  await Bun.sleep(400)
+  await it.ask("/bill?lose", { method: "POST", body: JSON.stringify("begin") })
+  const second = await fetch(same, { method: "POST", body: "other" }), between = await call("file.put", { id: both, text: "third" })
+  const arrived = await slowly, over = await call("file.done", { id: both, on, size: 5 })
+  is("a second one with the same link gives back nothing of the first", second.status === 503 && between.status === 503 && arrived.status === 200 && over.status === 200 && await (await back_of(both)).text() === "first", [second.status, between.said, arrived.status, over.said])
 
   // The largest part goes in as it comes out, in base64.
   const large = await start("Large.txt"), b64 = Buffer.from(full).toString("base64")

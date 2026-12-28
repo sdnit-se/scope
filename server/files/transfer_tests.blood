@@ -165,6 +165,13 @@ test "a part that never came gives its place back, by whichever way it was sent,
             assert come(guest, "file.part", send).status == 200 && refusal(by, "file.put", put).starts_with("busy")
             let cancel = Visit { head: "${send.head}x-scope-cancel: yes\n", ..send.clone() }
             assert come(guest, "file.part", cancel).status == 200 && come(guest, "file.part", send).status == 404
+            // Another request with the same link gives nothing back that the first is still sending.
+            let link = file_visit(id, at(tried(by, "file.upload", scope.files.Upload { id })?, "url"))
+            let one = Visit { method: "POST", names: ["$id", "0"], head: "x-scope-has: 4\nx-scope-call: first\n", ..link.clone() }
+            let other = Visit { head: "x-scope-has: 4\nx-scope-call: second\nx-scope-cancel: yes\n", ..one.clone() }
+            assert come(guest, "file.part", one).status == 200 && come(guest, "file.part", other).status == 404
+            assert refusal(by, "file.put", put).starts_with("busy")
+            assert come(guest, "file.part", Visit { head: "${one.head}x-scope-cancel: yes\n", ..one.clone() }).status == 200
             // From the screens, on a server that gives its calls no names. The same part is sent again at once.
             let post = Visit { method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 4\n", content: "" }
             for _ in 0..2 {
@@ -176,6 +183,29 @@ test "a part that never came gives its place back, by whichever way it was sent,
             assert come(seller, "file.part", Visit { head: "${post.head}x-scope-cancel: yes\n", ..post.clone() }).status != 200
             let _ = tried(by, "file.done", done_with(id, on, 4))?
             assert fetched(seller, id).bytes == std.bytes.of_str("Lake")
+        }
+    }
+}
+
+/// The host says of what was begun so that it lies there.
+priv fn has_arrived(id: Id, begun: Visit) -> Visit { Visit { head: "${begun.head}x-scope-takes: $id/0\n", content: "TGFrZQ==", ..begun.clone() } }
+
+test "a part that is sent once more counts for nothing until the new one has arrived" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let (on, id) = (a_company(seller, "Fjäll")?, new_id())
+            wrote(seller, [Change.make("file", id, [to("name", "Visit.txt")])])?
+            let begin = Visit { method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 4\nx-scope-call: first\n", content: "" }
+            assert come(seller, "file.part", begin).status == 200 && come(seller, "file.part", has_arrived(id, begin)).status == 200
+            // Its bytes lie there, and the host never heard whether they were taken.
+            let more = Visit { head: "x-scope-has: 4\nx-scope-call: second\n", ..begin.clone() }
+            assert come(seller, "file.part", more).status == 200
+            assert come(seller, "file.part", Visit { head: "${more.head}x-scope-cancel: yes\n", ..more.clone() }).status == 200
+            assert refusal(seller, "file.done", done_with(id, on, 4)).starts_with("invalid: Not all of Visit.txt has come.")
+            assert come(seller, "file.part", more).status == 200 && come(seller, "file.part", has_arrived(id, more)).status == 200
+            Outside.keep_part(id, 0, b"Lake")?
+            let _ = tried(seller, "file.done", done_with(id, on, 4))?
         }
     }
 }
