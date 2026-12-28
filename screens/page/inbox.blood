@@ -16,8 +16,8 @@ pub struct Inbox {
     /// The Gmail that all of this lies in. With another one it begins anew.
     of: str = "",
     there: web.Learnt<scope.sorting.Latest> = web.Learnt.none(), looks: Vec<web.Learnt<scope.sorting.Previewed>> = [], again: web.Learnt<scope.sorting.Previewed> = web.Learnt.none(),
-    /// The labels that the first look went out with, and what the model has been asked about since: what somebody has written of theirs.
-    by: Vec<scope.sorting.Label> = [], asked: str = "",
+    /// What the model has been asked about since the first look: what somebody has written of their labels.
+    asked: str = "",
     put: web.Asked<Put_> = web.Asked.none(), going: Vec<Going> = [], nothing: Vec<str> = [], why: str = "", shown: u64 = MORE_MAIL,
     /// What somebody has asked to have sorted since they last looked. Only of that it is said why it was not.
     pressed: Vec<str> = [],
@@ -30,10 +30,9 @@ fn Inbox.asks(mut i: Inbox, of: scope.Id, labels: Vec<scope.sorting.Label>, mut 
     let .Some(there) = i.there.now.clone() else { return }
     let ids = there.ids.slice(0, std.num.min(i.shown, there.ids.len()))
     if ids.is_empty() { return }
-    if i.looks.all({ some => some.now.is_none() }) { i.by = labels.clone() }
     for n in 0..(ids.len() + FEW - 1) / FEW {
         if i.looks.len() <= n { i.looks.push(web.Learnt.none()) }
-        if i.looks[n].now.is_none() { once(mut d, mut i.looks[n], "sort.preview", scope.sorting.Preview { ids: ids.slice(n * FEW, std.num.min((n + 1) * FEW, ids.len())), own: there.own.clone(), labels: i.by.clone(), connection: .Some(of) }) }
+        if i.looks[n].now.is_none() { once(mut d, mut i.looks[n], "sort.preview", scope.sorting.Preview { ids: ids.slice(n * FEW, std.num.min((n + 1) * FEW, ids.len())), own: there.own.clone(), labels: labels.clone(), connection: .Some(of) }) }
     }
     d.find(mut i.put, scope.Find { kind: "sorted", fields: .Some(["message", "names", "state", "held"]), order: .Some(["-made_at"]), limit: .Some(500), fits: .Some(scope.Where { field: .Some("message"), equals: json_list(ids) }) })
     // What has just come of it may be the end of what is on its way.
@@ -99,7 +98,7 @@ fn Inbox.is_free(i: Inbox, mail: str) -> bool { !i.goes(mail) && (if i.last_of(m
 /// Why it was left alone when it was last to be sorted, which is nothing where somebody has taken it back themselves.
 fn Inbox.left_since(i: Inbox, mail: str) -> Option<web.Words> { if i.last_of(mail) is .Some(it) && it.state == .Some("kept") { not_sorted_since(web.or_empty(it.held)) } else { .None } }
 /// Whether what is shown of it is no longer so, and nothing but another look tells what is.
-fn Inbox.is_past(i: Inbox, mail: str) -> bool { i.pressed.contains(mail) && !i.goes(mail) && (if i.last_of(mail) is .Some(it) { it.state == .Some("kept") && web.or_empty(it.held) is "renamed" | "outside" } else { false }) }
+fn Inbox.is_past(i: Inbox, mail: str) -> bool { i.pressed.contains(mail) && !i.goes(mail) && (if i.last_of(mail) is .Some(it) { it.state == .Some("kept") && web.or_empty(it.held) is "changed" | "renamed" | "outside" } else { false }) }
 /// Whether it goes along with all the others. What somebody has taken back goes only by itself.
 fn Inbox.goes_along(i: Inbox, mail: str) -> bool { i.is_free(mail) && !i.is_past(mail) && (i.last_of(mail).is_none() || i.left_since(mail).is_some()) }
 fn Inbox.mails(i: Inbox) -> Vec<scope.sorting.Evidence> { let out: Vec<scope.sorting.Evidence> = []; for some in i.looks { if some.now is .Some(it) { for one in it.mails { if one.evidence.mail.inbox { out.push(one.evidence.clone()) } } } }; out }

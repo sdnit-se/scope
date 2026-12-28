@@ -52,11 +52,11 @@ test "each state of a mail is said as it is, and what was taken back is sorted a
     p.press("Sort it")
     p.settles()
     is_now(mut p, "kept", ",\"held\":\"changed\"", A_LABEL)
-    assert p.shows("Not sorted, since something had changed.") && p.shows("Sort these 1")
+    assert p.shows("Not sorted, since something had changed.") && !p.shows("Sort these 1") && !p.shows("Sort it")
 }
 
 test "what stops a mail is said at once, and where only another look helps that is what is offered" {
-    for (held, says, past) in [("paused", "since sorting was stopped.", false), ("unread", "since it could not be read.", false), ("renamed", "since its label has another name in Gmail now.", true), ("outside", "since it has left the inbox.", true)] {
+    for (held, says, past) in [("paused", "since sorting was stopped.", false), ("unread", "since it could not be read.", false), ("changed", "since something had changed.", true), ("renamed", "since its label has another name in Gmail now.", true), ("outside", "since it has left the inbox.", true)] {
         let p = inbox_at("\"a1\"", looked("a1", "Invoice 7"))
         // One from another day is nobody's question today.
         is_now(mut p, "kept", ",\"held\":\"$held\"")
@@ -167,6 +167,15 @@ test "a few go together and more come when they are asked for" {
     p.press("Show more")
     p.settles()
     assert asked_for(p, "sort.preview") == 4
+}
+
+test "more mail is looked at by the labels that there are by then" {
+    let ids: Vec<str> = ["\"b$i\"" for i in 0..14]
+    let p = inbox_at(std.text.join(ids, ","), "")
+    p.becomes("label", HALDEN.replace("\"asks\":\"\"", "\"asks\":\"Boats\""))
+    p.press("Show more")
+    p.settles()
+    assert asked_for(p, "sort.preview") == 4 && p.sent.filter({ one => one.contains("sort.preview") && one.contains("\"asks\":\"Boats\"") }).len() == 1
 }
 
 test "why nothing can be sorted is said as it is" {

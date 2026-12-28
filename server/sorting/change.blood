@@ -11,6 +11,8 @@ priv struct Step {
     id: scope.Id, message: str, keys: Vec<str>, leaves: bool, back: bool, added: Vec<str>, left: bool,
     /// Nobody knew how it had ended when somebody asked to have it undone.
     doubt: bool,
+    /// It came by itself, and nobody has pressed anything.
+    incoming: bool,
 }
 
 @derive(std.Json)
@@ -48,7 +50,7 @@ priv fn take(ask: Apply) -> Work needs { scope.Records } fails { scope.Refusal }
     let step: Option<Step> = scope.known_one(sql"""
         SELECT id, message, coalesce(keys, '[]') AS keys, coalesce(leaves, false) AS leaves, state = 'undoing' AS back,
           coalesce(added, '[]') AS added, coalesce("left", false) AS "left",
-          pending IS NOT NULL AS doubt
+          pending IS NOT NULL AS doubt, source IS 'incoming' AS incoming
         FROM sorted WHERE +member = ${box.member} AND ${sql.frag(UNDER_WAY)} AND state <> 'going'
           AND (state = 'undoing' OR source IS NOT 'incoming' OR ${box.sorts})
         ORDER BY state = 'undoing' DESC, id LIMIT 1
@@ -123,10 +125,10 @@ priv fn inspect_mail(work: Work) -> Plan needs { scope.Outside, scope.Vault } {
             let own: Vec<GmailLabel> = if work.labels.is_empty() { [] } else {
                 gmail.get<GmailLabels>("labels")?.labels.filter({ one => one.kind == "user" })
             }
-            // Somebody has made something else of one in Gmail. It is let go of, and one with our name is found or made
-            // the next time.
+            // Somebody has made something else of one in Gmail, and whoever presses here reads our name. It is let go of,
+            // and one with our name is found or made the next time. New mail goes on into what they call it now.
             plan.labels = [Given { key: label.key.clone(), gmail: "", called: "" } for label in work.labels
-                if own.any({ one => one.id == label.gmail && !is_ours(label, one.name) })]
+                if !step.incoming && own.any({ one => one.id == label.gmail && !is_ours(label, one.name) })]
             if !plan.labels.is_empty() { plan.how = "renamed" } else {
                 let ids = in_gmail(gmail, own, work.labels, mut plan.labels)?
                 plan.added = scope.once_each([one.gmail.clone() for one in ids if !has.contains(one.gmail)])
@@ -152,10 +154,10 @@ priv fn taking_back(step: Step, has: Vec<str>) -> str {
     if !step.added.any({ one => has.contains(one) }) && (!step.left || inside) { "undone" } else { "kept" }
 }
 
-/// Whether a label in Gmail is called as here, or as it was here until lately.
+/// Whether a label in Gmail is called as here, or as it was here until lately, also where it lies under another one.
 priv fn is_ours(label: Kept, name: str) -> bool {
     let now = name.trim().lower()
-    now == label.name.trim().lower() || now == label.called.trim().lower()
+    [label.name.trim().lower(), label.called.trim().lower()].any { ours => !ours.is_empty() && (now == ours || now.ends_with("/$ours")) }
 }
 
 /// The id in Gmail of each label. One that is there under the same name, whatever its capitals, is taken, and one that

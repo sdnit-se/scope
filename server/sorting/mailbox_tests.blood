@@ -465,6 +465,29 @@ test "a label that is called something else in Gmail by now gets no mail, and on
             let _ = tried(box.sven, "sort.mail", ask)?
             let _ = worked_off()?
             assert stands()? == "a1 kept, a1 done Label_1" && asked_out("Label_77") == 0
+            // One that lies under another in Gmail is still ours.
+            let _ = as_scope([Change.to("label", label, [to("gmail", "Label_77"), to("called", "kunder")])])?
+            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Work/Kunder","type":"user"}]}"#)
+            in_gmail("a2")
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a2", labels: .Some(["kunder"]) }] })?
+            let _ = worked_off()?
+            assert stands()?.ends_with("a2 done Label_77")
+        }
+    }
+}
+
+test "new mail goes on into a label that somebody has called something else in Gmail" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            let _ = tried(box.sven, "sort.on", Nothing {})?
+            let _ = worked_off()?
+            let _ = as_scope([Change.to("label", label_called(box.sven, "nyhetsbrev")?, [to("gmail", "Label_77"), to("called", "Letters")])])?
+            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"To read","type":"user"}]}"#)
+            in_gmail("a1")
+            arrived(["a1"], "110")
+            next_look()?
+            assert stands()? == "a1 done Label_77 left"
         }
     }
 }
