@@ -82,6 +82,19 @@ pub fn stands(mut v: web.View, state: web.State, count: u64, nothing: web.Words)
     }
 }
 pub fn empty(mut v: web.View, words: web.Words) { v.el("p", EMPTY, [.Role("status")]) { v => v.say(words) } }
+const NOWHERE: web.Look = web.look("nowhere", [.Stack(.None), .Across(.Middle), .Keep, .PadSide(.Bottom, .S6)])
+/// What is not there, with a way on, so that nobody has to think of an address.
+pub fn nowhere(mut v: web.View, words: web.Words, way: web.Words, to: str) { v.el("div", NOWHERE, []) { v => { empty(mut v, words); button(mut v, way, web.go(to)) } } }
+/// The same of a record that is erased, thrown away or closed to them, wherever that is, with the way back to where they came from.
+pub fn gone(mut v: web.View, back: str) { nowhere(mut v, t"This is not there any more, or closed to you.", t"Back to list", back) }
+const CHOICES_OF: web.Look = web.look("choices-of", [.Stack(.S3), .Across(.Start), .Pad(.S3, .Line)])
+/// Of what kind, where an address does not say. `to` is that address, without the kind.
+pub fn of_which(mut v: web.View, heading: web.Words, kinds: Vec<str>, to: str) {
+    v.el("section", PANE, [.Label(heading.clone())]) { v =>
+        v.el("header", TOP, []) { v => v.el("h1", TOP_NAME, []) { v => v.say(heading) } }
+        v.el("div", CHOICES_OF, []) { v => for name in kinds { if v.kind(name) is .Some(k) { let words = web.Words { key: k.words.clone() }; button(mut v, words, web.go("$to/$name"), sign: sign_of(name)) } } }
+    }
+}
 
 /// The places stand at the side with a sign over each word, as a list where there is room, and at the bottom of a phone.
 const SITE: web.Look = web.look("site", [.Row(.None), .Across(.Stretch), .Holds, .High(.Screen), .Narrow([.Upwards]), .Is("report", [.Print([.Seen, .Flow])])])
@@ -99,6 +112,7 @@ const PAGE: web.Look = web.look("page", [.Grow, .Row(.None), .Across(.Stretch), 
 
 /// The pages at the side, the one that is open, and what is said in passing.
 pub fn site(a: web.Around, mut v: web.View) {
+    if a.signed_out is .Some(back) { v.el("div", SITE, []) { v => signed_out(mut v, back) }; return }
     // What they were on their way to is not drawn, and there is nowhere to go.
     if v.waits() { v.el("div", SITE, []) { v => waiting(mut v); notices(mut v, a.notices) }; return }
     // A list has a search of its own on this key.
@@ -154,8 +168,22 @@ pub fn site(a: web.Around, mut v: web.View) {
     }
 }
 fn first_of(a: web.Around) -> str { let parts = a.address.split("?")[0].split("/"); if a.page == "*" && parts.len() > 1 { parts[1].clone() } else { a.page.clone() } }
-/// What stands where a page would be of which whoever sits here may see nothing.
+/// The kinds that Scope has itself. An address with one of these is closed to whoever does not have it, and so is one that a company has made, which begins with `c_`. Any other leads nowhere.
+pub const OWN_KINDS: str = "about address application assignment brand company connection consent dashboard deal design domain draft entry field file form hold holds invitation kind label letter list listed mailbox mailed mailing mark measured member message month news night note opening page pass pause person phrase picture reply report rights role sealed second section setting sorted submission task thread unlike view wrong"
+/// The page that somebody most likely meant with an address that is none, such as `/deals`: by what a kind or a place is called, one of them or all.
+fn nearest(v: web.View, page: str) -> Option<(web.Words, str)> {
+    let word = page.lower()
+    for one in places(v) { if v.tongue.says(one.1).lower() == word || one.1.key.lower() == word { return .Some((one.1.clone(), "/${one.0}")) } }
+    for k in v.kinds { if k.words.lower() == word || web.or_empty(k.single).lower() == word || "${k.name}s" == word { return .Some((web.Words { key: k.words.clone() }, list_of(k.name))) } }
+    .None
+}
+/// What stands where a page would be of which whoever sits here may see nothing, or where there is none.
 pub fn shut(mut v: web.View, page: str) {
+    if !page.is_empty() && !page.starts_with("c_") && !OWN_KINDS.split(" ").contains(page) && !all_places().any({ one => one.0 == page }) {
+        let (words, to) = nearest(v, page) ?? (t"Today", "/today")
+        v.el("section", PANE, []) { v => nowhere(mut v, t"There is no page called $page.", t"Go to $words", to) }
+        return
+    }
     let what = ""
     for one in all_places() { if one.0 == page { what = v.tongue.says(one.1).lower() } }
     v.el("section", PANE, []) { v => empty(mut v, if what.is_empty() { t"You may not see this." } else { t"You may not see $what." }) }
