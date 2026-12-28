@@ -27,7 +27,7 @@ pub struct On {
     /// Where it opens, and where one goes when it is thrown away while it is open.
     pub opens: str, pub leaves: str = "",
     /// Where one writes about it, when that is another place: a page of its own that is open stays.
-    pub writes: str = "",
+    pub writes: str = "", pub letters: Vec<str> = [],
     /// In a list it can be picked, or is.
     pub picks: web.Act = web.Act {}, pub picked: bool = false,
     /// It lies in the trash. Then nothing else is done with it than what is done there.
@@ -47,6 +47,7 @@ fn On.many(on: On) -> bool { on.ids.len() > 1 }
 fn On.all(on: On) -> Vec<web.Record> { if on.ids.is_empty() { [on.r.clone()] } else if on.rows.len() < on.ids.len() { [] } else { on.rows.clone() } }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
 
+pub fn mail_at(to: str) -> str { if to.contains("?") { "$to&write=mail" } else { "$to?write=mail" } }
 pub fn may_merge(k: scope.Kind) -> bool { k.may.contains("merge") }
 
 fn where_one_writes(on: On) -> str { if on.writes.is_empty() { on.opens.clone() } else { on.writes.clone() } }
@@ -67,6 +68,14 @@ pub fn deeds() -> Vec<Deed> {
         Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { k, on =>
             // A text is not written about another, and nothing on what one may only see.
             if on.many() || SETTLED.contains(k.name) || k.name is "note" | "task" | "file" | "message" | "reply" | "mailing" | "draft" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(where_one_writes(on)).and(web.focus("write")) }) }
+        } },
+        Deed { name: "mail", words: t"Write mail", says: t"Write a personal email from this record.", sign: .Mail, how: { k, on =>
+            if !on.letters.contains("mail.write") || on.many() || !(k.name is "company" | "person" | "deal") || !k.may.contains("change") { .None }
+            else { .Some(How { act: web.go(mail_at(where_one_writes(on))) }) }
+        } },
+        Deed { name: "log", words: t"Log mail", says: t"Save an existing email on this record.", sign: .Mail, how: { k, on =>
+            if !on.letters.contains("mail.log") || on.many() || !(k.name is "company" | "person" | "deal") || !k.may.contains("change") { .None }
+            else { .Some(How { act: web.go(mail_at(where_one_writes(on)).replace("write=mail", "write=log")) }) }
         } },
         Deed { name: "call", words: t"Call", says: t"Rings them, and has a note of the call ready for when one is back.", sign: .Call, key: "C", quick: true, how: { k, on =>
             let phone = text_in(on.r, "phone")
@@ -105,7 +114,7 @@ pub fn deeds() -> Vec<Deed> {
             .Some(How { act: web.does(Do.Ends { ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() }, day: "", runs_on: !runs, quiet: false }), words: if runs { .Some(t"Does not run on") } else { .None } })
         } },
         Deed { name: "open", words: t"Open beside", says: t"Shows all of it beside the list.", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
-        Deed { name: "link", words: t"Copy link", says: t"The address of it, for a colleague.", sign: .Link, how: { k, on => if on.many() { .None } else { .Some(How { act: web.copies_place(address_of(k.name, on.r.id)).and(web.tells("The link is copied.")) }) } } },
+        Deed { name: "link", words: t"Copy link", says: t"The address of it, for a colleague.", sign: .Link, how: { k, on => if on.many() { .None } else { .Some(How { act: web.copies_place(address_of(k.name, on.r.id)) }) } } },
         Deed { name: "list", words: t"Open the list", says: t"Shows what is in it.", sign: .List, quick: true, how: { k, on =>
             let kind = text_in(on.r, "kind")
             if on.many() || k.name != "view" || kind.is_empty() { .None } else { .Some(How { act: web.go(list_of(kind).replace("view=all", "view=${on.r.id}")) }) }
@@ -180,6 +189,7 @@ pub enum Do {
     /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
     Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
     Access { said: Access }, Shape { said: Shape }, Runs { said: Runs },
+    Unmute { id: str, why: str, was: str },
     /// One's own name, also for whoever may see no colleague yet.
     Called { given: str, family: str },
 }
@@ -192,6 +202,13 @@ pub fn does(what: str, mut d: web.Data) {
         .Keeps(it) => does_keeps(it, mut d),
         .Shape(it) => does_shape(it, mut d),
         .Runs(it) => does_runs(it, mut d),
+        .Unmute { id, why, was } => {
+            let at = (try scope.Id.parse(id)).ok() ?? return
+            let before = std.json.decode<std.json.Value>(was) ?? return
+            for name in ["blocked_at", "blocked_why"] { d.stands_wrong(id, name, "", "") }
+            let change = web.set("person", at, [web.put<Option<str>>("blocked_at", .None), web.put("blocked_why", why)])
+            d.change([change.only_if("blocked_at", before)], t"The block on mailings is lifted.")
+        },
         .Called { given, family } => d.does("profile.change", scope.signin.ProfileChange { given: .Some(given.clone()), family: .Some(family.clone()) }, t"Your name is saved.", true),
         .Trash { kind, ids } => {
             let writes = [web.trash(kind, id) for id in ids_of(ids)]

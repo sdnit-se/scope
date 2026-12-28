@@ -8,20 +8,24 @@ namespace scope.mail
 priv fn signature(gmail: scope.gmail.Gmail, address: str, text: str) -> Signed needs { scope.Outside } {
     try {
         let page = gmail.get<SendAs>("settings/sendAs/${scope.gmail.percent(address)}")?.signature
-        let words = said_on(cleaned(page))
-        if words.is_empty() && !has_picture(page) { return Signed { how: "none" } }
-        if !words.is_empty() && one_line(text).ends_with(one_line(words)) { return Signed { how: "in_text" } }
-        let (pictures, names): (Vec<Inside>, Vec<(str, str)>) = ([], [])
-        for src in private_pictures(page) {
-            let picture = if names.len() == 5 { Option<Inside>.None } else { picture(gmail, src) }
-            let .Some(one) = picture else { return Signed { how: "no_picture" } }
-            names.push((src.clone(), "cid:${one.cid}"))
-            if !pictures.any({ each => each.cid == one.cid }) { pictures.push(one) }
-        }
-        let good = cleaned(page, names)
-        if words.is_empty() && !good.contains(" src=") { return Signed { how: "none" } }
-        Signed { how: "added", text: words, page: good, pictures }
+        signed_page(gmail, page, text)
     } catch { scope.Refusal { .. } => Signed { how: "unreadable" } }
+}
+
+priv fn signed_page(gmail: scope.gmail.Gmail, page: str, text: str) -> Signed needs { scope.Outside } {
+    let words = said_on(cleaned(page))
+    if words.is_empty() && !has_picture(page) { return Signed { how: "none" } }
+    if !words.is_empty() && one_line(text).ends_with(one_line(words)) { return Signed { how: "in_text" } }
+    let (pictures, names): (Vec<Inside>, Vec<(str, str)>) = ([], [])
+    for src in private_pictures(page) {
+        let picture = if names.len() == 5 { Option<Inside>.None } else { picture(gmail, src) }
+        let .Some(one) = picture else { return Signed { how: "no_picture" } }
+        names.push((src.clone(), "cid:${one.cid}"))
+        if !pictures.any({ each => each.cid == one.cid }) { pictures.push(one) }
+    }
+    let good = cleaned(page, names)
+    if words.is_empty() && !good.contains(" src=") { return Signed { how: "none" } }
+    Signed { how: "added", text: words, page: good, pictures }
 }
 
 priv fn one_line(text: str) -> str { std.text.join(text.split_whitespace(), " ") }
