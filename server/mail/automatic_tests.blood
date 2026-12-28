@@ -940,3 +940,23 @@ test "a customer hidden from the reader costs no body and other customers in the
         }
     }
 }
+
+test "the page of kept mail starts after hidden copies even when they fill a whole page" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let member = desk.sven.member ?? fail Refusal.broken()
+            let other = olga()?.member ?? fail Refusal.broken()
+            let _ = as_scope([Change.make("field", new_id(), [
+                to("kind", "note"), to("name", "c_reader"), to("words", "Reader"), to("type", "link"), to("links", "member"), to("closed", false),
+            ])])?
+            let _ = as_scope([Change.to("kind", id_of("kind:note"), [to("mine", "c_reader")])])?
+            let visible = new_id()
+            let _ = as_scope([Change.make("note", visible, [to("heading", "Mine"), to("c_reader", member)])])?
+            let _ = as_scope([Change.make("note", new_id(), [to("heading", "Other $i"), to("c_reader", other)]) for i in 0..50])?
+            let _ = Db.ask(sql"INSERT INTO mail_sources (id, members, deliveries, related) SELECT id, json_array(${"$member"}), '[]', '[]' FROM note")?
+            let page = tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?
+            assert at(page, "notes.0") == "$visible" && at(page, "notes.1").is_empty() && at(page, "more") == "false"
+        }
+    }
+}
