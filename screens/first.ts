@@ -46,15 +46,19 @@ const files: Record<string, string> = {}
 const open = await Bun.file('host/open.ts').text()
 const hash = new Bun.CryptoHasher('sha256').update(open).digest('base64')
 if (!(await Bun.file('../server/base/screens.blood').text()).includes(`'sha256-${hash}'`)) throw Error(`The hash of host/open.ts in server/base/screens.blood must be 'sha256-${hash}'`)
-let page = (await Bun.file('host/index.html').text()).replace('</script>', () => open + '</script>')
+let page: string = await Bun.file('host/index.html').text()
 if (release) {
   for (const name of readdirSync('dist').sort().filter((name) => /\.(wasm|js|woff2|txt|svg)$/.test(name))) {
     const hash = new Bun.CryptoHasher('sha256').update(await Bun.file(`dist/${name}`).arrayBuffer()).digest('hex').slice(0, 20)
     files[name] = `${hash}.${name}`
+    page = page.replaceAll(name, files[name]!)
     renameSync(`dist/${name}`, `dist/${files[name]}`)
   }
-  page = page.replace('host.js', files['host.js']!).replace('mona-sans.woff2', files['mona-sans.woff2']!).replace('mona-sans-ext.woff2', files['mona-sans-ext.woff2']!).replace('<html', `<html data-files='${JSON.stringify(files)}'`)
+  page = page.replace('<html', `<html data-files='${JSON.stringify(files)}'`)
   page = page.replace('<style>', `<link rel="preload" href="${files['screens.wasm']}" as="fetch" type="application/wasm">\n<style>`)
+}
+page = page.replace('</script>', () => open + '</script>')
+if (release) {
   frames['/'] = frames[home]!
   for (const [name, html] of Object.entries(frames)) {
     await Bun.write(`dist/${name.slice(1) || 'index'}.first`, page.replace('<!-- frame -->', () => waiting + html))

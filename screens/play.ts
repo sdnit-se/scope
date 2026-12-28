@@ -2124,7 +2124,15 @@ const roles = async () => {
 }
 
 const rollout = async () => {
+  const letters = async (page: Page) => {
+    const files = await page.evaluate(async () => {
+      await document.fonts.ready
+      return performance.getEntriesByType('resource').filter((file) => file.name.endsWith('.woff2')).map((file) => file.name)
+    })
+    is('one file has all the letters of the first list', files.length === 1 && files[0]!.endsWith('scope.woff2'))
+  }
   const page = await opens('/customers')
+  await letters(page)
   if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
     const old = await page.request.get(at + '/next/today.wasm')
     is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
@@ -2152,6 +2160,7 @@ const rollout = async () => {
     await retry.route('**/*sv.txt', (route) => ++attempts === 1 ? route.abort() : route.continue())
     await retry.goto(at + '/customers')
     await retry.waitForSelector('[role=row][tabindex]')
+    await letters(retry)
     is('Swedish comes through on the second attempt', attempts === 2 && await retry.locator('html').getAttribute('lang') === 'sv' && await retry.getByRole('link', { name: 'Företag', exact: true }).isVisible())
   })
   await tells(retry, 'the language chosen here, in today’s Scope, or by the browser', async () => {
