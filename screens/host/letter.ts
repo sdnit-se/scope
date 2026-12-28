@@ -61,6 +61,7 @@ const soon = (frame: HTMLIFrameElement, it: Letter) => {
   it.timer = setTimeout(() => (follows ? go() : requestAnimationFrame(() => { it.timer = setTimeout(go) })), follows ? 60 : 0)
 }
 export const letter = (frame: HTMLIFrameElement, name: string, value: string) => {
+  listens()
   let it = letters.get(frame)
   if (!it) { letters.set(frame, (it = { ask: '', page: '', shown: '', at: -Infinity })); const made = it; frame.addEventListener('load', () => { made.shown = ''; shows(frame) }) }
   if (name === 'letter') it.ask = value; else it.page = value
@@ -68,6 +69,7 @@ export const letter = (frame: HTMLIFrameElement, name: string, value: string) =>
   soon(frame, it)
 }
 
+const AIR = 6
 /** The letter and what lies over it stand in one thing, as wide as the letter, and that in another, which is as wide as there is room. */
 const shell = (frame: HTMLIFrameElement) => frame.parentElement!.parentElement!
 export const lays = () => {
@@ -79,7 +81,7 @@ export const lays = () => {
     const high = Math.ceil(page.body.getBoundingClientRect().height), scale = Math.min(1, around.clientWidth / wide)
     frame.style.height = `${high}px`
     Object.assign(paper.style, { width: `${wide}px`, height: `${high}px`, transformOrigin: '0 0', transform: scale < 1 ? `scale(${scale})` : '', marginInlineStart: `${Math.max(0, (around.clientWidth - wide * scale) / 2)}px` })
-    around.style.height = `${high * scale}px`
+    around.style.height = `${high * scale}px`; paper.style.setProperty('--larger', `${1 / scale}`)
     const at = new Map<Element, DOMRect>()
     for (const one of paper.querySelectorAll<HTMLElement>('[data-lies]')) {
       const box = page.querySelector(`[data-id="${CSS.escape(one.dataset.lies!)}"]`)?.getBoundingClientRect(), outer = at.get(one.parentElement!.closest('[data-lies]')!)
@@ -87,7 +89,44 @@ export const lays = () => {
       one.style.display = box?.height ? '' : 'none'
       if (!box) continue
       at.set(one, box)
-      Object.assign(one.style, { left: `${box.left - (outer?.left ?? 0)}px`, top: `${box.top - (outer?.top ?? 0)}px`, width: `${box.width}px`, height: `${box.height}px` })
+      // The line around a part stands a little beside its words, and not on the first letter of each line.
+      const air = one.matches('[aria-pressed]') ? AIR : 0
+      Object.assign(one.style, { left: `${box.left - (outer?.left ?? 0) - air}px`, top: `${box.top - (outer?.top ?? 0)}px`, width: `${box.width + 2 * air}px`, height: `${box.height}px` })
     }
   }
+  follows()
+}
+
+/** Where somebody writes is seen in the letter: as far into the words of the part as the caret stands in the field. And a part that is chosen is seen when it is. */
+let chosen = ''
+const follows = () => {
+  const box = document.querySelector<HTMLElement>('[data-lies][aria-pressed=true]'), id = box?.dataset.lies ?? '', is_new = id !== chosen
+  const frame = box && [...letters.keys()].find((one) => one.parentElement!.contains(box)), part = frame?.contentDocument?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)
+  const text = document.activeElement?.matches('[data-text] [role=textbox]') ? document.activeElement : undefined, caret = getSelection()
+  if (!box) chosen = ''
+  if (!frame || !part || !(text || is_new)) return
+  chosen = id
+  let share = 0
+  if (text && caret?.focusNode && text.contains(caret.focusNode)) { const before = document.createRange(); before.setStart(text, 0); before.setEnd(caret.focusNode, caret.focusOffset); share = before.toString().length / Math.max(1, text.textContent!.length) }
+  let left = Math.round(part.textContent!.length * share), at = part.getBoundingClientRect()
+  for (const all = frame.contentDocument!.createTreeWalker(part, NodeFilter.SHOW_TEXT); text && all.nextNode();) {
+    const node = all.currentNode as Text, line = frame.contentDocument!.createRange()
+    if (node.length && left <= node.length) { line.setStart(node, Math.max(0, left - 1)); line.setEnd(node, Math.max(1, left)); at = line.getBoundingClientRect(); break }
+    left -= node.length
+  }
+  let stage: HTMLElement | null = frame.parentElement
+  while (stage && !['auto', 'scroll'].includes(getComputedStyle(stage).overflowY)) stage = stage.parentElement
+  if (!stage) return
+  const scale = frame.getBoundingClientRect().width / frame.offsetWidth, top = frame.getBoundingClientRect().top + at.top * scale, high = Math.min(at.height * scale, stage.clientHeight), seen = stage.getBoundingClientRect()
+  if (top < seen.top + 8 || top + high > seen.bottom - 8) stage.scrollTop += top + high / 2 - (seen.top + seen.height / 2)
+}
+let follow = 0
+const again = () => { cancelAnimationFrame(follow); follow = requestAnimationFrame(follows) }
+let hears = false
+/** From the first letter on, since whoever only draws one has no page. */
+const listens = () => {
+  if (hears) return
+  hears = true
+  document.addEventListener('selectionchange', () => { if (letters.size) again() })
+  addEventListener('resize', () => { if (letters.size) again() })
 }

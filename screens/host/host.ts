@@ -3,6 +3,7 @@ import { hands } from './hands.ts'
 import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
 import { packs, type Part } from './pack.ts'
+import { takes, type Kind } from './taken.ts'
 import { writes } from './writes.ts'
 import { pictured, type Cut } from './picture.ts'
 
@@ -11,7 +12,7 @@ type Errand =
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Stays'; on: boolean }
-  | { do: 'Pack'; name: string; parts: Part[] }
+  | { do: 'Pack'; name: string; parts: Part[] } | { do: 'Take'; kinds: Kind[] }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Insert'; node: number; text: string }
   | { do: 'Knock'; name: string; to: string; body: string } | { do: 'Sent'; to: string; forgets?: string[] | null }
@@ -253,6 +254,18 @@ const pours = async (id: string, file: File) => {
   if (status === 200) for (const [key, one] of picked) if (one === file) picked.delete(key)
   tell({ what: 'poured', text: id, status }, said)
 }
+/** Reads everything for the archive, one at a time. Without kinds it stops the one that is being read. */
+let taking: AbortController | undefined
+const takes_all = (kinds: Kind[]) => {
+  taking?.abort()
+  if (!kinds.length) return
+  under++; warn()
+  const mine = takes(kinds, ({ is, of, count }) => {
+    if (is === 'saved' || is === 'stopped' || is === 'no') { under--; warn(); if (taking === mine) taking = undefined; else return }
+    if (taking === mine || !taking) tell({ what: 'taking', key: is, text: of, status: count })
+  })
+  taking = mine
+}
 /** The browser asks whoever leaves while something is on its way that would be lost with the page. */
 const stays = (event: Event) => event.preventDefault()
 let onClose: { name: string; value: string } | undefined
@@ -406,6 +419,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Anew') { removeEventListener('beforeunload', stays); location.reload() }
   else if (one.do === 'CopyLink') void copies(location.href).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
+  else if (one.do === 'Take') takes_all(one.kinds)
   else if (one.do === 'Copy') void copies(one.is_place ? location.origin + href(mount, one.text) : one.text).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Knock') void fetch(one.to, one.body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: one.body } : { redirect: 'manual' })
     .then(async (answer) => ({ status: answer.type === 'opaqueredirect' ? 302 : answer.status, body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, body: none })).then(({ status, body }) => tell({ what: 'heard', key: one.name, status }, body))
@@ -734,9 +748,20 @@ export const ahead = (revision: string): number | undefined => window.requestIdl
 }, { timeout: 5_000 })
 /** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
-const size = () => `${wide()} ${Math.floor(innerHeight / 50)}`
+/** How much of it one sees. The keyboard of an iPhone lies over the page and leaves it as high as it was, where others make it lower. Who has drawn the page larger sees less of it too, and is left alone. */
+const high = () => (zoomed() ? innerHeight : Math.round(visualViewport?.height ?? innerHeight))
+/** Whether the keyboard of a phone is up: somebody writes, and what one sees is much lower than it has been at this width. A small phone is low without one. */
+let tallest = [wide(), high()]
+const is_typed = () => {
+  if (tallest[0] !== wide()) tallest = [wide(), high()]
+  tallest[1] = Math.max(tallest[1]!, high())
+  return !!document.activeElement?.matches('input,textarea,[contenteditable]') && tallest[1]! - high() > 150
+}
+const size = () => `${wide()} ${Math.floor(high() / 50)} ${is_typed()}`
 let was_size = size()
-addEventListener('resize', () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: innerHeight }) } })
+const sized = () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high(), key: is_typed() ? 'typed' : '' }) } }
+addEventListener('resize', sized)
+visualViewport?.addEventListener('resize', () => { sized(); if (is_typed() && high() < innerHeight) scrollTo(0, 0) })
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
   if (!r.ok) throw Error(r.statusText)
