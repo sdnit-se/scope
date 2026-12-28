@@ -379,7 +379,10 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
             .Focus(name) => a.focus = name.clone(),
             .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
-            .Saves { kind, id, set, from, slot, call, gone, back } => a.d.saves(kind, id, set, from, slot, call, gone, back),
+            .Saves { kind, id, set, from, slot, call, gone, back, files } => {
+                a.d.saves(kind, id, set, from, slot, call, gone, back)
+                if (try scope.Id.parse(id)).ok() is .Some(on) { a.d.puts_on([(scope.Id.parse(one.name) ?? on, std.num.parse_u64(one.value) ?? 1) for one in files], on) }
+            },
             .Encloses { slot, picked, on, draft } => {
                 let all = a.d.encloses(picked, on, draft, slot)
                 if a.v.slots.lookup(slot) is .Some(s) { s.heard.push("{\"Files\":{\"all\":${std.json.encode(all)}}}"); a.v.slots.insert(slot, s) }
@@ -447,7 +450,7 @@ priv fn App.keeps(mut a: App, slot: u64, move s: Slot) {
 /// What stands there goes with the call that has just been made. When none was, it stays.
 priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: str) {
     let call: str = ""
-    for f in a.d.flights { if f.turn == a.d.turn && !f.looks() && (expected.is_empty() || f.id == expected) { call = f.id.clone() } }
+    for f in a.d.flights { if f.turn == a.d.turn && !f.looks() && !f.own && (expected.is_empty() || f.id == expected) { call = f.id.clone() } }
     let .Some(s) = a.v.slots.lookup(slot) else { return }
     // It may come back when nothing of the part is left, and then stands nowhere unless this browser keeps it.
     assert !a.v.strict || !s.kept.is_empty()
