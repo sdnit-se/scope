@@ -9,20 +9,20 @@ fn a_look(more: str = "\"stops\":[],", ground: str = "newsletter", list: str = K
 fn a_draft(more: str = "", ground: str = "\"newsletter\"") -> str { "{\"id\":\"$A\",\"name\":\"On call\",\"list\":{\"id\":\"$K\",\"name\":\"Customers\"},\"ground\":$ground,\"changed_at\":\"2026-12-27T09:00:00Z\",\"changed_by\":{\"id\":\"$B\",\"name\":\"Sara Lind\"}$more}" }
 fn a_mailing(state: str, more: str = "") -> str { "{\"id\":\"$C\",\"name\":\"October news\",\"subject\":\"Two new colleagues\",\"state\":\"$state\",\"list\":{\"id\":\"$K\",\"name\":\"Customers\"},\"goes_at\":\"2026-12-28T08:00:00Z\",\"people\":29,\"gone\":29,\"delivered\":27,\"bounced\":2,\"complained\":0,\"left\":1,\"measured\":10,\"opened\":7,\"clicked\":3,\"links\":[{\"link\":\"https://example.com/ten\",\"people\":3}]$more}" }
 fn mail_trial(address: str, drafts: str, mailings: str, look: str) -> web.Trial {
-    web.trial(mail_site(), address, mail_has(drafts, mailings), kinds: mail_kinds(), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm" }, says: mail_says(look))
+    web.trial(mailing_site(), address, mailing_has(drafts, mailings), kinds: mailing_kinds(), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm" }, says: mailing_says(look))
 }
-fn mail_site() -> web.Site { web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")] } }
-fn mail_has(drafts: str, mailings: str) -> Vec<(str, str)> {
+fn mailing_site() -> web.Site { web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Any, ListAt, ListSaid>("*")] } }
+fn mailing_has(drafts: str, mailings: str) -> Vec<(str, str)> {
     let lists = "[{\"id\":\"$K\",\"name\":\"Customers\",\"view\":null,\"people\":{\"count\":4,\"first\":[]}},{\"id\":\"$B\",\"name\":\"Prospects\",\"view\":{\"id\":\"$C\",\"name\":\"All\"},\"people\":null}]"
     [("draft", drafts.clone()), ("mailing", mailings.clone()), ("list", lists)]
 }
-fn mail_kinds() -> str {
+fn mailing_kinds() -> str {
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let ground = ",\"choices\":[{\"is\":\"newsletter\",\"words\":\"Newsletter\"},{\"is\":\"business\",\"words\":\"To business contacts\"}]"
     let draft = std.text.join([field("name", "Name", "text"), field("list", "Goes to", "link", ",\"links\":\"list\""), field("ground", "Kind of mailing", "choice", ground)], ",")
     "[{\"name\":\"draft\",\"words\":\"Mails to many\",\"label\":\"name\",$may,\"fields\":[$draft]},{\"name\":\"mailing\",\"words\":\"Mailings\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${field("name", "Name", "text")},${field("email", "E-mail", "email")}]}]"
 }
-fn mail_says(look: str) -> Vec<(str, str)> {
+fn mailing_says(look: str) -> Vec<(str, str)> {
     [
         ("mailing.look", look.clone()), ("draft.draw", "{\"subject\":\"On site within two hours\",\"preheader\":\"\",\"html\":\"<p>Hi Nora</p>\",\"text\":\"\",\"misfits\":[]}"), ("mailing.shown", "{\"subject\":\"Two new colleagues\",\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\",\"html\":\"<p>Hi</p>\"}"),
         ("draft.open", "{\"id\":\"$A\",\"name\":\"On call\",\"design\":\"$B\",\"design_name\":\"Spring\"}"),
@@ -680,7 +680,7 @@ test "a press says itself until when it counts, by Scope's clock, however wrong 
 test "the latest test is told as it is: on its way, gone, or not gone" {
     for (state, gone, said) in [("scheduled", 0u64, "The latest test is on its way"), ("going", 0, "The latest test is on its way"), ("sent", 1, "The latest test went"), ("sent", 0, "The latest test did not go"), ("stopped", 0, "The latest test did not go"), ("unsure", 0, "Nobody knows whether the latest test went")] {
         let one = "[{\"id\":\"$C\",\"state\":\"$state\",\"gone\":$gone,\"goes_at\":\"2026-12-27T11:00:00Z\",\"test\":true}]"
-        let p = web.trial(mail_site(), "/mailings/$A", mail_has("[${a_draft()}]", "[]"), kinds: mail_kinds(), says: mail_says(a_look()), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm" }, waits: true)
+        let p = web.trial(mailing_site(), "/mailings/$A", mailing_has("[${a_draft()}]", "[]"), kinds: mailing_kinds(), says: mailing_says(a_look()), begins: web.Begins { ahead: 3_600, zone: "Europe/Stockholm" }, waits: true)
         // Two things are asked of the mailings: the one that the mail became, which is none, and the latest test.
         while !p.fetches.is_empty() {
             p.has_now("mailing", if p.fetches.any({ one => one.1.contains("[\"goes_at\",\"state\",\"gone\"]") }) { one.clone() } else { "[]" })
