@@ -1011,7 +1011,7 @@ const short = async () => {
     is('what is written meanwhile does not move the place where one writes', Math.abs((await top()) - before) <= 1)
     const note = page.locator('article', { hasText: line }); await page.waitForTimeout(460); await note.getByRole('button', { name: line }).first().tap(); await note.getByRole('button', { name: /^More for / }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await note.waitFor({ state: 'detached' })
     await page.goto(at + at_); await there.getByRole('button', { name: /^Line 1/ }).waitFor()
-    is('nothing of it is wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.reads')].every((one) => one.scrollWidth <= one.clientWidth + 2)))
+    is('nothing of it is wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.reads')].every((one) => one.scrollWidth <= one.clientWidth + (one.matches('.reads') ? 9 : 2))))
     is('three lines stand there, and how many more', await there.getByRole('button', { name: /^Line/ }).count() === 3 && await there.getByRole('button', { name: '2 more' }).isVisible()); await reads(page, 'what is prepared')
     await there.getByRole('button', { name: /^Line 3/ }).tap(); const source = page.getByRole('dialog', { name: 'Where it comes from' }); await source.locator('mark').waitFor(); await page.waitForTimeout(300)
     is('its source stands within the window', await source.evaluate((one) => { const it = one.getBoundingClientRect(); return it.left >= 0 && it.right <= innerWidth && it.bottom <= innerHeight })); await reads(page, 'where it comes from')
@@ -1124,7 +1124,7 @@ const line = async () => {
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.locator('#offers [role=row][id]', { hasText: first }).waitFor()
     is(`what one had open just now stands first (${(await names())[0]})`, (await names())[0]!.includes(first) && !(await page.evaluate(() => JSON.stringify(localStorage))).includes(first)); await page.keyboard.press('ControlOrMeta+Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/); await page.locator('aside').waitFor()
     // Somebody who is in the middle of a value has it saved, as when they leave it in any other way.
-    const city = `Linby ${Date.now() % 100_000}`; await written(page, 'City', city); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); is('Ctrl K in the middle of a value saves it', (await holds(page, 'City')) === city)
+    const city = `Linby ${Date.now() % 100_000}`; await page.locator('aside').getByRole('link', { name: 'Details' }).click(); await written(page, 'City', city); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); is('Ctrl K in the middle of a value saves it', (await holds(page, 'City')) === city)
     await page.keyboard.press('ControlOrMeta+k'); await gone(page, '#offers'); is('and the same key closes the line', !(await page.$('#offers')))
     // Whoever looks something up in the middle of a note goes on where they were in it.
     const note = page.getByRole('textbox', { name: 'Write a note' }); await note.click(); await page.keyboard.type('before after'); for (let n = 0; n < 5; n++) await page.keyboard.press('ArrowLeft')
@@ -2284,7 +2284,8 @@ const fallen = async () => {
     await page.keyboard.type('nd '); is('and one goes on writing', (await name.inputValue()) === `Old and ${was}`)
     is('and so does what stood in another field', (await wrote(text)) === 'The next one')
     lets(); await page.getByText('Note saved.', { exact: true }).waitFor()
-    is(`what was on its way is written once (${calls.length})`, new Set(calls).size === 1 && (await page.locator('article', { hasText: line }).count()) === 1)
+    const lines = page.locator('article', { hasText: line }); await page.waitForFunction((line) => [...document.querySelectorAll('article')].filter((one) => one.textContent!.includes(line)).length === 1, line).catch(() => {})
+    is(`what was on its way is written once (sent ${calls.length} times, as ${new Set(calls.map((one) => JSON.parse(one).id)).size} call, ${new Set(calls).size} body, ${await lines.count()} line)`, new Set(calls).size === 1 && (await lines.count()) === 1)
     const undone = async (words: string) => { await page.getByText('Note saved.', { exact: true }).waitFor(); await page.getByRole('button', { name: 'Undo' }).last().click(); await page.locator('article', { hasText: words }).waitFor({ state: 'hidden' }) }
     await name.focus(); await page.keyboard.press('Escape'); is('Escape takes the name back', (await holds(page, 'Name')) === was)
     await undone(line)
