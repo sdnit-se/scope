@@ -49,6 +49,8 @@ A page says what is there and what one can do, and explains nothing. The name of
 
 - No sentence under a heading, beside a label or under a button. Not in a tooltip instead.
 - What went wrong: what happened and what to do, in one sentence.
+- What somebody has to do and is told nowhere else stays, in one sentence, and so does what they would guess wrong about what is theirs: `Nothing leaves the trash by itself.`
+- Whatever gets another name is still found by the earlier one in the search (`part/before.blood`).
 - Before what cannot be undone, or goes to people: the question with its number and name, and a button that says the act.
 - Nothing there: what there is none of, and the button that makes one.
 - Plain English in sentence case. A button is a verb and what it does it to. The same thing has the same name everywhere. Swedish is just as short.

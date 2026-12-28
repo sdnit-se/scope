@@ -2,7 +2,7 @@
 
 ## A text: a note, a task, a mail
 
-`part/prose.blood` is a text as data: lines, and what each stands in. `prose.read(prose.Kept { body, blocks })` reads what the server has of a note or a task, and `prose.kept(lines, was)` gives what it is to have, with every block that nobody touched byte for byte as it was. `part/prose_words.blood` is the same in words with Markdown's marks. `part/written.json` is what the old editor makes of each block and mark, written by its own test, and the tests here hold all of that there and back.
+`part/prose.blood` is a text as data: lines, and what each stands in. `prose.read(prose.Kept { body, blocks })` reads what the server has of a note or a task, and `prose.kept(lines, was)` gives what it is to have, with every block that nobody touched byte for byte as it was. `part/prose_words.blood` writes the same in words with Markdown's marks, `part/prose_read.blood` reads them line by line, and `part/prose_marks.blood` the marks within a line. `part/written.json` is what the old editor makes of each block and mark, written by its own test, and the tests here hold all of that there and back.
 
 `part.read_text(title, prose.Kept { body, blocks })` is what one reads of it: without the empty rows of old letters, without its title once more, and of a long one the beginning, with `is_cut`. `part.written_text(mut v, lines)` draws it. To write in one, ask for the draft first, since what has just been written comes in there, and then for what goes by it:
 

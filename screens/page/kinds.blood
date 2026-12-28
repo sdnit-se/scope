@@ -94,7 +94,7 @@ fn shaped(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
     part.panel(mut v, at.open, words, shuts) { v =>
         shape_top(mut v, words, shuts, .None)
         if r.raw == "{}" { if s.fields.state() is .Here && s.one.state() is .Here && s.gone.state() is .Here { part.gone(mut v, shuts) } else { part.empty(mut v, t"Fetching ...") }; return }
-        v.el("div", web.PLAIN, [.Key("facts")]) { v => for name in ["words", "single", "description"] { part.told(mut v, "kind", name, r) }; heading_field(mut v, s, r, kind) }
+        v.el("div", web.PLAIN, [.Key("facts")]) { v => for name in ["words", "single", "description"] { part.told(mut v, "kind", name, r) }; heading_field(mut v, s, r, kind); if kind.starts_with("c_") { sign_choice(mut v, r) } }
         let (all, records): (Vec<Shaped>, u64) = (s.of(kind), if s.uses.now is .Some(it) { it.records } else { 0 })
         section_of(mut v, t"Fields") { v =>
             v.el("p", part.QUIET_LINES, []) { v => if s.uses.now.is_some() { v.say(t"$records [record|records]") } else { v.text("\u{a0}") } }
@@ -103,6 +103,17 @@ fn shaped(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
             if !is_off { part.bar(mut v) { v => part.button(mut v, t"New field", web.go(lay.to(ListAt { open: "new-${r.id}", ..at.clone() })), sign: .New) } }
         }
         off_and_on(mut v, "kind", r.id, words, is_off, kind.starts_with("c_"), t"Erase $words and all records, notes and files? This can't be undone.")
+    }
+}
+/// The sign of a kind that the company has made itself. Those that Scope came with have theirs.
+fn sign_choice(mut v: web.View, r: web.Record) {
+    let (now, was) = (text_in(r, "icon"), r.field("icon"))
+    let all = part.signs_named()
+    let at = all.find_index({ one => one.0 == now }) ?? 0
+    let lines = [part.Item { words: one.2.clone(), sign: one.1, on: one.0 == all[at].0, act: web.shuts().and(web.writes("kind", r.id, "icon", was, "Saved.").with_value(if one.0.is_empty() { "null" } else { std.json.encode(one.0) }, if one.0.is_empty() { "null" } else { std.json.encode(one.0) })) } for one in all]
+    line_of(mut v, "icon") { v =>
+        v.el("span", LINE_WORDS, []) { v => v.say(t"Icon") }
+        part.actions(mut v, "icon", [part.Item { words: all[at].2.clone(), act: web.nothing(), sign: if all[at].1 == .None { .Down } else { all[at].1 }, body: .Lines, lines: lines.clone() }])
     }
 }
 /// By which field a record is called.
