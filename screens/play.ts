@@ -1258,6 +1258,34 @@ const figures = async () => {
       const tests = JSON.parse(new URL(page.url()).searchParams.get('only')!)
       is('a bar leads to its own stage', tests.length === 1 && tests[0].field === 'stage')
     })
+    if (engine === 'chromium') {
+      const tablet = await opens('/customers', { width: 950, touch: true })
+      await tells(tablet, 'the edge between two blocks on a tablet', async () => {
+        await tablet.goto(at + '/figures/' + id)
+        await tablet.locator('.plot-mark').first().waitFor()
+        const cdp = await tablet.context().newCDPSession(tablet)
+        const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number, y?: number) =>
+          cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: y! }] })
+        const block = tablet.getByRole('article', { name: 'Deals by stage' })
+        const box = (await block.boundingBox())!
+        await touch('touchStart', box.x + 10, box.y + 12)
+        await tablet.waitForTimeout(650)
+        await touch('touchEnd')
+        const handle = '[role=separator][aria-label="Width of Deals by stage"]'
+        await tablet.locator(handle).waitFor()
+        const edge = await middle(tablet, handle)
+        await touch('touchStart', edge.x, edge.y)
+        for (let i = 1; i <= 8; i++) await touch('touchMove', edge.x - i * 10, edge.y)
+        await touch('touchEnd')
+        const undo = tablet.getByRole('button', { name: 'Undo', exact: true })
+        await undo.waitFor()
+        is('dragging the right edge narrows the first block', (await block.boundingBox())!.width < box.width - 40)
+        await undo.tap()
+        await tablet.locator(handle + '[aria-valuenow="6"]').waitFor({ state: 'attached' })
+        is('undo restores the width', (await block.boundingBox())!.width === box.width)
+      })
+      await close(tablet.context())
+    }
   } finally {
     await change({ trash: true })
     await close(page.context())

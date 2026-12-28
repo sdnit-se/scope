@@ -8,7 +8,7 @@ pub struct Export {
     more: Map<str, ExtraCells> = Map.new(), own: Vec<str> = [],
     columns: Vec<web.Pair> = [],
     ask: Option<scope.Find> = .None, started: bool = false,
-    body: str = "", count: u64 = 0,
+    body: str = "", count: u64 = 0, swedish: bool = false,
 }
 /// What a record that is open holds. When it was made and by whom does not come along with it, so that would be columns with nothing in them.
 fn own_columns(k: scope.Kind) -> Vec<part.Column> { [column(f, false) for f in k.fields if !f.common] }
@@ -16,26 +16,29 @@ fn list_csv(mut v: web.View, lay: Lay, tab: Tab, columns: Vec<part.Column>, whic
     let own = v.kept("${lay.kind}-${tab.key}.columns", part.Columns {})
     let fields = [web.Pair { name: c.key.clone(), value: v.tongue.says(c.words) } for c in part.arranged(columns, own.now)]
     part.Item { words: match which { "one" => t"Export record as CSV", "picked" => t"Export picked rows as CSV", _ => t"Export list as CSV" }, sign: .Down,
-        act: web.say(ListSaid.Export { which: which.clone(), columns: fields, amount: v.tongue.says(t"Amount"), currency: v.tongue.says(t"Currency") }) }
+        foot: .Some(t"CSV uses commas, 2026-03-15 and 1250.50. For Swedish Excel, export in Swedish."),
+        act: web.say(ListSaid.Export { which: which.clone(), columns: fields, amount: v.tongue.says(t"Amount"), currency: v.tongue.says(t"Currency"), swedish: v.tongue.language == .Swedish }) }
 }
-fn csv_number(text: str) -> str {
+fn csv_number(text: str, swedish: bool = false) -> str {
     let two = text.split(".")
-    if two.len() == 2 && two[1].len() == 3 && two[0].replace("-", "") != "0" && two[0].replace("-", "").len() <= 3 { "${text}0" } else { text.clone() }
+    let value = if two.len() == 2 && two[1].len() == 3 && two[0].replace("-", "") != "0" && two[0].replace("-", "").len() <= 3 { "${text}0" } else { text.clone() }
+    if swedish { value.replace(".", ",") } else { value }
 }
 @derive(std.Json)
 struct LinkedNames { count: u64 = 0, first: Vec<web.Link> = [] }
-fn csv_fields(mut values: Vec<str>, f: scope.Field, text: str) {
+fn csv_fields(mut values: Vec<str>, f: scope.Field, text: str, swedish: bool = false) {
     if f.holds is .Secret | .Id { return }
     if f.holds is .Money {
         if (try std.json.decode<scope.Money>(text)).ok() is .Some(sum) {
-            values.push(csv_number(std.json.encode(sum.amount)))
+            values.push(csv_number(std.json.encode(sum.amount), swedish))
             values.push(part.csv_cell(sum.currency))
         } else { values.push(""); values.push("") }
         return
     }
+    if f.holds is .Number { values.push(if text == "null" { "" } else { csv_number(text, swedish) }); return }
     let raw = exported_cell(f, text)
     // A phone number already normalized by Scope is data, including its international prefix.
-    if f.holds is .Number || f.holds is .Phone && raw.starts_with("+") && raw.len() > 1 && std.bytes.of_str(raw[1..]).all({ c => c >= '0' && c <= '9' }) { values.push(raw) }
+    if f.holds is .Phone && raw.starts_with("+") && raw.len() > 1 && std.bytes.of_str(raw[1..]).all({ c => c >= '0' && c <= '9' }) { values.push(raw) }
     else { values.push(part.csv_cell(raw)) }
 }
 /// What somebody gets in a cell, before quoting it for CSV.
@@ -63,9 +66,9 @@ fn Export.add(mut e: Export, k: scope.Kind, r: web.Record) {
                 "heard" => part.csv_cell(one.heard), "placed" => part.csv_cell(one.placed),
                 "months" => one.months.clone(), _ => part.csv_cell(one.latest),
             })
-        } else if named_in(k.fields, column.name) is .Some(f) { csv_fields(mut cells, f, r.field(f.name)) }
+        } else if named_in(k.fields, column.name) is .Some(f) { csv_fields(mut cells, f, r.field(f.name), e.swedish) }
     }
-    e.body.push(std.text.join(cells, ","))
+    e.body.push(std.text.join(cells, if e.swedish { ";" } else { "," }))
     e.body.push("\r\n")
     e.count += 1
 }
@@ -74,13 +77,13 @@ fn Export.done(mut e: Export, kind: str, mut d: web.Data) {
     else { d.now_here.local_files.push(.Download { name: "$kind.csv", mime: "text/csv;charset=utf-8", body: std.mem.take(mut e.body) }) }
     e = Export {}
 }
-fn List.export_csv(mut s: List, lay: Lay, at: ListAt, which: str, columns: Vec<web.Pair>, amount: str, currency: str, mut d: web.Data) {
+fn List.export_csv(mut s: List, lay: Lay, at: ListAt, which: str, columns: Vec<web.Pair>, amount: str, currency: str, swedish: bool, mut d: web.Data) {
     let .Some(kind) = d.kind(lay.kind) else { return }
     let k = kind.to_owned()
     // The rows of the list before stand there until those of this one come.
     if which == "all" && !s.rows.answers() { d.tell("The list is not here yet. Try again in a moment.", true); return }
     let headings: Vec<str> = ["Id"]
-    let e = Export { more: lay.for_file.clone() }
+    let e = Export { more: lay.for_file.clone(), swedish }
     for c in columns {
         if which != "one" && lay.page == "customers" && has_headings(at, d.kinds) && lay.fills.contains(c.name) {
             e.own.push(c.name.clone())
@@ -98,7 +101,7 @@ fn List.export_csv(mut s: List, lay: Lay, at: ListAt, which: str, columns: Vec<w
             _ => headings.push(part.csv_cell(c.value)),
         }
     }
-    e.body = "\u{feff}${std.text.join(headings, ",")}\r\n"
+    e.body = "\u{feff}${std.text.join(headings, if swedish { ";" } else { "," })}\r\n"
     if which == "one" {
         if s.one.whole.at(at.open) is .Some(r) { e.add(k, r) }
     } else if which == "all" && s.count > MOST {
