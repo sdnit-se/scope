@@ -109,15 +109,22 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   /** What is marked in the text that has the keyboard, for everything that is told. */
   const marked = () => { const it = ends(); return (told = it ? `${it[0].line} ${it[0].at} ${it[1].line} ${it[1].at}` : '') }
 
+  const shut = (here: HTMLElement, at: Place) => here.querySelector<HTMLElement>(`[data-line="${at.line}"]`)?.contentEditable === 'false'
+  /** Marks from there to there. Where more is marked than a picture the end lies beside it, since a browser marks nothing that goes from where one can write into where one cannot. */
+  const marks_from = (first: HTMLElement, from: number, last: HTMLElement, to: number) => {
+    const back = !!(last.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING), end = (line: HTMLElement, at: number, after: boolean): [Node, number] => first !== last && line.contentEditable === 'false' ? [line.parentNode!, place_of(line) + (after ? 1 : 0)] : spot(line, at)
+    getSelection()!.setBaseAndExtent(...end(first, from, back), ...end(last, to, !back))
+  }
   /** After Blood has changed the page: what is marked is what it says, and what it has done itself is no news. */
   const settles = () => {
     const here = page(), wants = here && marks.get(here)
     // Some browsers mark an empty text from outside of its line, and a word that is composed there would take the place of the line.
-    const it = getSelection(), outside = !line_of(it?.anchorNode) || !line_of(it?.focusNode)
+    const it = getSelection(), lies = (node?: Node | null, offset = 0) => { const at = node && !line_of(node) && here ? place(node, offset) : undefined; return !!line_of(node) || !!at && !it!.isCollapsed && shut(here!, at) }
+    const outside = !lies(it?.anchorNode, it?.anchorOffset) || !lies(it?.focusNode, it?.focusOffset)
     if (here && wants && !composing && (marked() !== wants || outside)) {
       const [a, from, b, to] = wants.split(' ').map(Number) as [number, number, number, number], line = (id: number) => here.querySelector<HTMLElement>(`[data-line="${id}"]`)
       const [first, last] = [line(a), line(b)]
-      if (first && last) { getSelection()!.setBaseAndExtent(...spot(first, from), ...spot(last, to)); told = wants; seen(last) }
+      if (first && last) { marks_from(first, from, last, to); told = wants; seen(last) }
     }
     watching.takeRecords()
   }
@@ -168,12 +175,24 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
 
   /** Nobody can write in a picture, and a browser that finds the caret there lets go of the letter. So the text makes a line under it first, and the browser goes on in that. */
   const makes_room = (here?: HTMLElement) => { const it = here && ends(); if (it && it[0].line === it[1].line && shut(here, it[1])) tell({ what: 'writes', node: number(here), text: '"Below"' }) }
-  const shut = (here: HTMLElement, at: Place) => here.querySelector<HTMLElement>(`[data-line="${at.line}"]`)?.contentEditable === 'false'
+  /** Chromium does nothing with what is marked from a picture on, neither when it is to go nor when a letter is to take its place. So that goes first, and the letter comes into what is left. */
+  const clears = (event: KeyboardEvent, writes: boolean) => {
+    const here = text_of(event.target as Node), it = here && ends(), goes = event.key === 'Backspace' || event.key === 'Delete'
+    if (!here || !it || it[0].line === it[1].line || !shut(here, it[0]) && !shut(here, it[1]) || !goes && (!writes || event.ctrlKey || event.metaKey)) return
+    asks(here, { how: 'deleteContentBackward', text: '', own: '', was: marked(), from: it[0], to: it[1], when: Date.now() })
+    if (goes) event.preventDefault()
+  }
   root.addEventListener('keydown', (event) => {
     // The keyboard of an Android phone does not say which key it was, and that can be the one that takes the picture away. There it is the word that begins.
     // Safari pastes nothing where nobody can write, and says nothing of it either.
     const writes = event.key === 'Process' || event.key === 'Dead' || [...event.key].length === 1 && (event.getModifierState('AltGraph') || !event.ctrlKey && !event.metaKey || !event.altKey && event.key.toLowerCase() === 'v')
     if (writes && !event.isComposing) makes_room(text_of(event.target as Node))
+    clears(event, writes)
+    // From within a picture a browser marks no more than that, and Safari marks nothing when one stands at an end of the text.
+    const here = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a' ? text_of(event.target as Node) : undefined, it = here && ends()
+    const all = here?.querySelectorAll<HTMLElement>('[data-line]'), first = all?.[0], last = all?.[all.length - 1]
+    if (!here || !it || !first || !last || ![first, last].some((one) => one.contentEditable === 'false') && !shut(here, it[1])) return
+    event.preventDefault(); marks_from(first, 0, last, says(last).length)
   }, true)
   root.addEventListener('paste', (event) => makes_room(text_of(event.target as Node)), true)
   root.addEventListener('beforeinput', (event) => {
@@ -181,7 +200,8 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     if (!here) return
     // What a browser has asked first it does at once or not at all.
     before = true; setTimeout(() => { before = false })
-    const how = event.inputType, it = ends(), range = event.getTargetRanges()[0]
+    // What is marked over several lines is meant as it is marked, though Safari takes less when a picture is at its end.
+    const how = event.inputType, it = ends(), range = it && it[0].line !== it[1].line ? undefined : event.getTargetRanges()[0]
     const from = (range && place(range.startContainer, range.startOffset)) ?? it?.[0], to = (range && place(range.endContainer, range.endOffset)) ?? it?.[1]
     if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); tell({ what: 'writes', node: number(here), text: how === 'historyUndo' ? '"Undo"' : '"Redo"' }); return }
     if (!from || !to || !it) return
