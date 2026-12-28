@@ -1486,8 +1486,9 @@ const settings = async () => {
 
 /** A letter to many: words, parts, columns, a picture and a design, each by a hand of its own kind, and what the server has of it in the end. */
 const letter = async () => {
+  const part = current.getStore()!
   const mine = await colleague(browser, { width: 950, touch: engine !== 'firefox' }), page = seen(await mine.newPage()), [own, design] = [crypto.randomUUID(), crypto.randomUUID()]
-  page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000); page.on('pageerror', (one) => failed(`error in the letter: ${one.message}`))
+  page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000); page.on('pageerror', (one) => failed(`error in the letter: ${one.message} ${one.stack?.slice(0, 400)}`, part))
   const asks = async (...steps: object[]) => { const it = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps } }); if (!it.ok()) throw Error(await it.text()); return ((await it.json()) as { answers: any[] }).answers }
   const run = (text: string) => ({ t: 'text', text, marks: { bold: false, italic: false, link: null } }), column = (id: string, ...parts: object[]) => ({ id, share: 100, parts })
   await asks({ do: 'change', with: { changes: [
