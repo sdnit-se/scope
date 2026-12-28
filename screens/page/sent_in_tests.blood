@@ -71,17 +71,24 @@ test "a mail to an applicant is kept on the person, and there is none before it 
     assert open.mails_to("application", A).is_none() && open.mails_to("person", B) is .Some(_) && open.mails_to("opening", B).is_none()
 }
 
-fn ahead(p: web.Trial) -> Vec<str> { [p.app.drawn.attr(i.to_u32(), "href") ?? "" for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "rel") == .Some("prefetch")] }
+fn ahead(p: web.Trial, by: str, rel: str) -> Vec<str> { [p.app.drawn.attr(i.to_u32(), by) ?? "" for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), rel) is .Some(_) && p.app.drawn.nodes[i].tag == (if by == "src" { "iframe" } else { "link" })] }
 test "the first file of the next one in the list is fetched ahead, and that of nobody else" {
     let two = "${applying("open", "application")},${applying("open", "application").replace("\"id\":\"$A\"", "\"id\":\"$C\"")}"
     let files = "[${sends(P1, "CV.pdf", "application/pdf")},${sends(P2, "Letter.pdf", "application/pdf")}]"
     let p = a_case(ALONE_AT, application: two.clone(), files: files.clone())
     p.settles()
-    assert ahead(p) == ["/file/$P1"] && p.sent.any({ one => one.contains("{\"field\":\"on\",\"is\":\"$C\"}") })
+    assert ahead(p, "src", "inert") == ["/file/$P1"] && p.sent.any({ one => one.contains("{\"field\":\"on\",\"is\":\"$C\"}") })
     // The last one has nobody after it.
-    let last = a_case(ALONE_AT.replace(A, C), application: two, files: files)
+    let last = a_case(ALONE_AT.replace(A, C), application: two.clone(), files: files)
     last.settles()
-    assert ahead(last).is_empty()
+    assert ahead(last, "src", "inert").is_empty() && last.has_attr("src", CV_AT)
+    // A document that is read here is kept for that, and what nobody can see here is not fetched at all.
+    let word = a_case(ALONE_AT, application: two.clone(), files: "[${sends(P1, "CV.docx", "application/zip")}]")
+    word.settles()
+    assert ahead(word, "href", "rel").is_empty()
+    let odd = a_case(ALONE_AT, application: two, files: "[${sends(P1, "CV.pages", "application/zip")}]")
+    odd.settles()
+    assert ahead(odd, "href", "rel").is_empty() && ahead(odd, "src", "inert").is_empty()
 }
 
 fn halves(p: web.Trial) -> bool { [i for i in 0..p.app.drawn.nodes.len()].any({ i => p.app.drawn.nodes[i].tag == "aside" && (p.app.drawn.attr(i.to_u32(), "data-is") ?? "").contains("half") }) }

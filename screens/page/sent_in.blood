@@ -102,12 +102,15 @@ fn sent_files(mut v: web.View, s: Open, w: Way) {
     }
 }
 fn takes_down(mut v: web.View, src: str) { v.el("a", part.BUTTON, [.Is("bare"), .Is("alone"), .Label(t"Download"), .Attr("title", v.tongue.says(t"Download")), .To("$src?save=1"), .Attr("download", "")]) { v => part.sign(mut v, .Download) } }
-/// The next one's first file, fetched when nothing else is. The browser asks for it again when it is opened, and hears that it has it.
+/// The next one's first file, for whoever has read this one. When it is opened the browser asks whether it may still show it, and has the rest.
 fn fetches_ahead(mut v: web.View, s: Open) {
     let next = in_reading_order(lying_in(s.sent_in.ahead), lying_in(s.sent_in.ahead_on_them), [])
     if next.is_empty() || s.sent_in.shown.reading || (next[0].size ?? 0.0) > 8_000_000.0 { return }
-    let src = "/file/${next[0].id}"
-    v.leaf("link", web.PLAIN, [.Key("ahead $src"), .Attr("rel", "prefetch"), .Attr("href", src)])
+    let (type, src) = (web.or_empty(next[0].type), "/file/${next[0].id}")
+    // What is shown in a frame a browser keeps for frames alone, so it is one that nobody sees.
+    if type is "application/pdf" | "text/plain" {
+        if !v.narrow && (v.pdf || type == "text/plain") { v.leaf("iframe", part.ONLY_SAID, [.Key("ahead $src"), .Attr("src", src), .Attr("title", ""), .Attr("tabindex", "-1"), .Aria("hidden", "true"), .Attr("inert", "")]) }
+    } else if is_drawn(type) || is_ours_to_read(web.or_empty(next[0].name)) { v.leaf("link", web.PLAIN, [.Key("ahead $src"), .Attr("rel", "prefetch"), .Attr("href", src)]) }
 }
 /// How one reaches whoever has applied, which stands on them and not on the application.
 fn reached_at(mut v: web.View, s: Open, writes: str) {
