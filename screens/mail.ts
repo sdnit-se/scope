@@ -154,6 +154,23 @@ try {
     const sent = mails[0].mail
     assert(sent.to[0].address === 'nora@example.test' && sent.cc[0].address === 'dee@example.test')
     assert(sent.text.includes(words) && sent.text.includes('Sven Säljare'))
+    // Clearing the first words in an addressed letter must leave the next keystroke in the same field.
+    const { contacts } = await act('mail.begin', { id: customer.pathname.split('/').pop(), with_contacts: true })
+    const named = new URL(customer)
+    named.searchParams.set('write', 'mail.' + contacts[0].id)
+    await page.goto(named.href)
+    await field('Subject').waitFor()
+    assert(await field('Subject').evaluate((node) => node === document.activeElement))
+    for (const name of ['Write mail', 'Copies to']) {
+      if (name === 'Copies to') await button('Copies').click()
+      const box = field(name)
+      await box.fill('First')
+      await box.fill('')
+      await page.keyboard.type('Next')
+      assert.equal(await box.inputValue(), 'Next')
+      assert.equal(await field('Subject').inputValue(), '')
+      await box.fill('')
+    }
     await mine.request.get(control + '/in?pass=start-admin&to=/', { maxRedirects: 0 })
     await page.reload()
     await field('Subject').fill('Admin draft')
