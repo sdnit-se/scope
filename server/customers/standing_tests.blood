@@ -94,6 +94,26 @@ test "what a system logged by itself is not the last that was heard of anybody" 
     }
 }
 
+test "what was said last includes a contact, breaks ties by the note and takes in what has since come due" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let one = a_customer("Boats")
+            let kim = Change.make("person", new_id(), [to("given", "Kim"), to("company", one.id)])
+            wrote(sven, [one.clone(), kim.clone()])?
+            let day = day_before("-2 days")?
+            wrote(sven, noted_on(one.id, "At the company", day))?
+            wrote(sven, noted_on(kim.id, "With Kim", day))?
+            wrote(sven, noted_on(one.id, "To come", day_before("+2 days")?))?
+            assert at(tried(sven, "customers.standing", Nothing {})?, "customers.0.heard.line") == "With Kim"
+            wrote(sven, noted_on(one.id, "Just passed", day_before("-1 day")?))?
+            // As it stood the day before yesterday, with no further change to tell us that the time has passed.
+            let _ = Db.ask(sql"UPDATE last_said SET again = at, at = NULL WHERE id IN (SELECT id FROM company)")?
+            assert at(tried(sven, "customers.standing", Nothing {})?, "customers.0.heard.line") == "Just passed"
+        }
+    }
+}
+
 test "a company that is there already begins with the same days that the rule keeps from then on" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
