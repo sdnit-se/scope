@@ -11,8 +11,7 @@ test "formatted money, links, numbers and a secret in a file" {
 
 test "the file follows the filter, visible columns and order of the list" {
     let p = a_list("/deal?sort=-amount&columns=name,amount&words=c")
-    p.press("Files")
-    assert p.shows("For Swedish Excel, switch Scope to Swedish first.")
+    p.press("Display")
     p.press("Export list as CSV")
     assert p.downloaded == "\u{feff}Id,Name,Amount / Amount,Amount / Currency\r\n$B,Switches,210000,SEK\r\n$C,Cameras,9000,SEK\r\n"
 }
@@ -21,14 +20,23 @@ test "a Swedish file for Excel has semicolons between columns and decimal commas
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
     let rows = "[{\"id\":\"$A\",\"name\":\"Åsa; Bo\",\"amount\":{\"amount\":1250.75,\"currency\":\"SEK\"},\"closes\":\"2026-03-15\"}]"
     let kinds: Vec<scope.Kind> = [k]
-    let p = web.trial(site, "/deal?view=all&columns=name,amount,closes", [("deal", rows)], kinds: std.json.encode(kinds), begins: web.Begins { language: .Swedish })
-    p.press("Files")
+    let p = web.trial(site.clone(), "/deal?view=all&columns=name,amount,closes", [("deal", rows.clone())], kinds: std.json.encode(kinds), begins: web.Begins { language: .Swedish })
+    p.press("Display")
     p.press("Export list as CSV")
     if !(p.downloaded.starts_with("\u{feff}Id;")) { std.test.fail_msg(p.downloaded) }
     if !(p.downloaded.contains("\r\n$A;\"Åsa; Bo\";1250,75;SEK;2026-03-15\r\n")) { std.test.fail_msg(p.downloaded) }
     let bytes = std.bytes.Bytes.new()
     bytes.push_str(p.downloaded)
     assert part.text_sheet("deal.csv", bytes.view_of()) is .Some(s) && s.rows[1].at(1) == "Åsa; Bo" && s.rows[1].at(2) == "1250,75"
+    let english = web.trial(site, "/deal?view=all&columns=name,amount,closes", [("deal", rows)], kinds: std.json.encode(kinds))
+    english.happens(web.Happened { what: "kept", key: "likes", text: "{\"numbers\":\"dot_comma\"}" })
+    english.press("Display")
+    english.press("Export list as CSV")
+    assert english.downloaded.contains("\r\n$A;\"Åsa; Bo\";1250,75;SEK;2026-03-15\r\n")
+    p.happens(web.Happened { what: "kept", key: "likes", text: "{\"numbers\":\"comma_dot\"}" })
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded.contains(",1250.75,SEK,2026-03-15\r\n")
     assert csv_number("124.375", true) == "124,3750"
     assert as_exported(scope.Field.plain("amount", "Amount", .Money), r#"{"amount":124.375,"currency":"EUR"}"#, "124,3750", "EUR")
     assert as_exported(scope.Field.plain("hours", "Hours", .Number), "124.375", "124,3750", "")
@@ -36,11 +44,11 @@ test "a Swedish file for Excel has semicolons between columns and decimal commas
 test "a list that has not come yet is not said to be empty" {
     let p = a_list("/deal")
     p.happens(web.Happened { what: "go", text: "/deal?view=won" })
-    p.press("Files")
+    p.press("Display")
     p.press("Export list as CSV")
     assert p.shows("The list is not here yet.") && !p.shows("There is nothing to export.") && p.downloaded.is_empty()
     p.settles()
-    p.press("Files")
+    p.press("Display")
     p.press("Export list as CSV")
     assert p.downloaded.contains("Network")
 }
@@ -63,7 +71,7 @@ test "customer columns use the latest note and its day, all the consultants and 
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("customer", "Type of customer", "choice", ",\"choices\":[]")},${field("owner", "Owner", "link")},${field("last_said", "Last in touch", "time")},${field("months", "Months", "links")}]}]"
     let stood = "{\"id\":\"$A\",\"stands\":\"in_touch\",\"heard\":{\"at\":\"2026-03-19T13:00:00Z\",\"line\":\"A call, a visit\"},\"placed\":[{\"id\":\"$B\",\"name\":\"Åsa\",\"may_have_ended\":false},{\"id\":\"$C\",\"name\":\"Kim\",\"may_have_ended\":false}],\"months\":[12,0,45],\"late\":{\"title\":\"Call them\",\"due\":\"2026-03-20T09:00:00Z\"}}"
     let p = web.trial(site, "/customers", [("company", companies())], kinds: kinds.clone(), says: [("customers.standing", "{\"customers\":[$stood],\"rests\":[\"company\"]}")])
-    p.press("Files")
+    p.press("Display")
     p.press("Export list as CSV")
     assert p.downloaded.contains("Name,Latest,When,Consultants,Invoiced,Owner Id")
     assert p.downloaded.split("\r\n")[1] == "$A,Öberg Data,\"A call, a visit\",2026-03-19T13:00:00Z,\"Åsa, Kim\",57.00,$A"
@@ -71,7 +79,7 @@ test "customer columns use the latest note and its day, all the consultants and 
     // The sum that the page adds is written as the other amounts of the same file are.
     let again = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
     let q = web.trial(again, "/customers", [("company", companies())], kinds: kinds, says: [("customers.standing", "{\"customers\":[$stood],\"rests\":[\"company\"]}")], begins: web.Begins { language: .Swedish })
-    q.press("Files")
+    q.press("Display")
     q.press("Export list as CSV")
     assert q.downloaded.split("\r\n")[1].contains(";57,00;")
 }
