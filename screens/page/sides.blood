@@ -117,13 +117,16 @@ const AT_FIRST: u64 = 5
 fn listed(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, side: Side) {
     v.el("section", SECTION, [.Key("side ${side.name}"), .Label(side_words(k, side))]) { v =>
         let (open, n) = (v.own("all", false), side.rows.len())
-        v.el("div", SECTION_TOP, []) { v =>
+        // Its tab says what it is and how many.
+        let by_tab = w.side == side.name
+        if !by_tab { v.el("div", SECTION_TOP, []) { v =>
             v.says("h2", web.PLAIN, side_words(k, side))
             v.says("span", part.FAINT, t"$n")
             v.leaf("span", part.GAP, [])
             part.actions(mut v, "add ${side.name}", joins_here(v, side), true)
-        }
+        } }
         v.el("div", LINES_OF, [.Key("lines")]) { v => for i in 0..(if open.now || w.side == side.name { n } else { std.num.min(n, AT_FIRST) }) { belonging(mut v, w, side, side.rows.row(i), text_in(r, k.label)) } }
+        if by_tab { part.actions(mut v, "add ${side.name}", joins_here(v, side)) }
         if n > AT_FIRST && w.side != side.name { let more = n - AT_FIRST; part.unfold(mut v, t"$more more", t"Less", open) }
     }
 }
@@ -281,6 +284,14 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
             let told = [name.clone() for name in ["person", "opening", "review", "why_not"] if if name == "why_not" { r.field("stage") != "\"lost\"" } else { name == "review" || r.field(name) != "null" }]
             first.retain({ name => !told.contains(name) })
             for g in mut groups { g.fields.retain({ name => !told.contains(name) }) }
+        }
+        // Nor the day of a task, which is written in its own line, and there how far it is stands here.
+        if k.name == "task" && k.may.contains("change") { above.retain({ name => name != "state" }); if r.field("state") != "\"done\"" { above.push("due") } }
+        // What the head leads to is said there. Who wants another one there finds it with all other fields, but where a company has arranged them itself they stand as it wants.
+        if groups.len() == 1 && groups[0].title.trim().is_empty() {
+            let there = [name.clone() for name in under_name(k) if k.name != "company" && part.field_of(v, k.name, name) is .Some(f) && leads_on(f) && r.field(name) != "null" && v.why(r.id, name).is_none()]
+            first.retain({ name => !there.contains(name) })
+            groups[0].fields = [name.clone() for name in groups[0].fields if !there.contains(name)]
         }
         let fields = [f.clone() for f in tellable(k) if !above.contains(f.name) && !(k.name == "person" && f.name is "blocked_at" | "blocked_why" && part.has_consents(v))]
         said_once(v, r, first, mut fields)

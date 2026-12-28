@@ -200,7 +200,7 @@ const people_lists = async () => {
   })
   await tells(page, 'what somebody has said', async () => {
     await page.goto(`${at}/people/${person.id}?full=yes`); const said = page.getByRole('region', { name: 'Mailings to them' }); await said.waitFor()
-    await said.getByRole('button', { name: 'Write down a yes or a no' }).first().click(); await page.getByRole('button', { name: 'They say yes' }).click(); await page.getByRole('textbox', { name: 'Source' }).fill('A play')
+    await said.getByRole('button', { name: 'Write down a yes or a no' }).click(); await said.getByRole('button', { name: 'Nothing said' }).first().click(); await page.getByRole('button', { name: 'They say yes' }).click(); await page.getByRole('textbox', { name: 'Source' }).fill('A play')
     await reads(page, 'writing down a yes'); await page.getByRole('button', { name: 'Write it down' }).click()
     await said.getByText('A play').waitFor(); good++
     await said.getByRole('button', { name: 'Stop mailings' }).click(); await page.getByRole('textbox', { name: 'Stop mailings' }).fill('Only trying'); await page.keyboard.press('Enter')
@@ -970,7 +970,7 @@ const steps = async () => {
     is('a customer to try it on', (await change({ make: true, set: { name: `Steps ${mark}` } })).ok()); await page.goto(`${at}/customers/${id}?full=yes`); await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
     const at_ = () => page.evaluate(() => { const it = document.activeElement!; return `${it.getAttribute('aria-label') ?? (it === document.body ? 'nothing' : it.textContent)}: ${it.closest('.next-step')?.querySelector('a')?.textContent ?? ''}` })
     const adds = async (what: string) => { await page.locator('.to-write').getByRole('button', { name: 'New task' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap(); const field = page.getByRole('textbox', { name: 'What is to be done' }); await field.fill(what); await field.press('Enter'); await field.waitFor({ state: 'detached' }) }
-    await adds(`One ${mark}`); await adds(`Two ${mark}`); await page.getByRole('button', { name: '1 more to do' }).waitFor()
+    await adds(`One ${mark}`); await adds(`Two ${mark}`); await page.getByRole('button', { name: '1 more', exact: true }).waitFor()
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); await page.keyboard.press('w'); await page.waitForTimeout(200); const first = await at_()
     is('Done says which task it will finish', await page.evaluate(() => {
       const box = document.activeElement!, task = box.closest('.next-step')?.querySelector('a')

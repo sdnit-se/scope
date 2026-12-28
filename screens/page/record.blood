@@ -277,19 +277,19 @@ const APPLIED: web.Look = web.look("applied", [.Pad(.S1, .None), .Type(.Large), 
 /// A long name goes on below, since it is the one thing that is never cut.
 const NAMES: web.Look = web.look("names", [.Grow, .Shrink])
 /// It has its height from the first drawing on, and so has the name over it.
-const UNDER: web.Look = web.look("under", [.Row(.S5), .Keep, .Ink(.Soft), .OneLine, .LowAtLeast(.Who), .Is("page", [.Pad(.None, .S6)])])
+const UNDER: web.Look = web.look("under", [.Row(.S5), .Keep, .Ink(.Soft), .OneLine, .LowAtLeast(.Who), .Is("page", [.Pad(.None, .S6)]), .Is("beside", [.Wrap])])
 /// Of somebody whom nobody knows there is more to say, which has a line of its own.
 const UNKNOWN: web.Look = web.look("unknown", [.Row(.S5), .Wrap, .LowAtLeast(.Who), .AtMost(.Whole)])
 const CALLED: web.Look = web.look("called", [.Shrink])
 const AS_WIDE: web.Look = web.look("as-wide", [.Keep, .AtMost(.Whole)])
 /// A name gives way before a stage or a sum does.
-const GIVES_WAY: web.Look = web.look("gives-way", [.Shrink, .OneLine])
+const GIVES_WAY: web.Look = web.look("gives-way", [.Shrink, .OneLine, .AtMost(.Whole)])
 const HEAD_DOES: web.Look = web.look("head-does", [.Row(.S2), .Keep, .Away])
 const PLACED: web.Look = web.look("placed", [.Ink(.Soft), .Type(.Small), .OneLine])
 const TRASHED: web.Look = web.look("trashed", [.Row(.S4), .Keep, .Back(.Point), .Round(.Large), .Pad(.S4, .S5)])
 
 /// What stands under the name, so that one sees at once what this is. What is typed stands last, since it takes more room while it is.
-const UNDER_NAME: [(str, str); 6] = [("company", "customer city"), ("person", "company title"), ("deal", "stage company amount"), ("application", "stage opening"), ("assignment", "role company"), ("opening", "state company")]
+const UNDER_NAME: [(str, str); 6] = [("company", "customer city"), ("person", "company title"), ("deal", "stage amount company"), ("application", "stage opening"), ("assignment", "role company"), ("opening", "state company")]
 fn under_name(k: scope.Kind) -> Vec<str> {
     for it in UNDER_NAME { if it.0 == k.name { return it.1.split(" ") } }
     let out: Vec<str> = []
@@ -390,6 +390,8 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
     if s.arranging.on && !two { arranging(mut v, s, k, r); return }
     let applicants: Option<view Side> = if !trashed { s.applicants(k) } else { .None }
     if two && applicants.is_none() { happened(mut v, s, w, k, r, name, trashed, note); return }
+    // A place that has nothing in it is no empty page.
+    let w = if w.side is "" | "history" | "details" | "applications" | "closed" || s.sides.any({ side => side.name == w.side && (side.rows.len() > 0 || !(side.rows.state() is .Here)) }) { w.clone() } else { Way { side: "", ..w.clone() } }
     let slot = web.encoded(web.TYPED)
     let first = applicants.is_some()
     let history = w.side == "history" || w.side.is_empty() && (!first || !w.writing.is_empty() || !w.told.is_empty())
@@ -475,8 +477,9 @@ fn star(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
 }
 /// What a deal, a person or an application is, on one line. All of a customer stands among the details.
 fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
-    if k.name == "company" || r.raw == "{}" { return }
-    v.el("div", UNDER, [.IsIf("page", w.alone)]) { v =>
+    // What is to be done says how far it is in its own line.
+    if k.name is "company" | "task" || r.raw == "{}" { return }
+    v.el("div", UNDER, [if w.alone { .Is("page") } else { .Is("beside") }]) { v =>
                 if k.name == "application" && r.raw != "{}" && r.field("person") == "null" { if part.field_of(v, k.name, "person") is .Some(f) { v.el("div", AS_WIDE, [.Key("person")]) { v => part.value(mut v, k.name, f, r, place: .Among, instead: .Some(t"Who is it?")) } } }
                 for name in under_name(k) { if part.field_of(v, k.name, name) is .Some(f) && r.field(name) != "null" { v.el("div", if f.holds is .Link | .Text { GIVES_WAY } else { AS_WIDE }, [.Key(name.clone())]) { v =>
                 // What it leads to is opened from here, and changed among the details.
@@ -509,7 +512,7 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
             // A list need not have its day, and what is not known yet is not said.
             if !s.has_come(w.id) { return }
             part.sign(mut v, if done { .Done } else { .Date })
-            v.el("div", NEXT_WORDS, []) { v => if done { v.say(t"Done") } else if web.moment((try std.json.decode<str>(r.field("due"))).ok() ?? "") is .Some(when) { let (day, _) = v.tongue.clock(when); v.el("span", DUE, [.IsIf("late", day < v.tongue.today())]) { v => v.say(t"$day") } } else { v.say(t"No date") } }
+            v.el("div", NEXT_WORDS, []) { v => if done { v.say(t"Done") } else if part.field_of(v, "task", "due") is .Some(f) { part.value(mut v, "task", f, r, place: .Among, instead: .Some(t"No date")) } }
             part.button(mut v, if done { t"Reopen" } else { t"Done" }, one(.Tick { id, done: !done }), sign: if done { .Undo } else { .Done })
         }
     }
@@ -681,8 +684,6 @@ const NEXT_STEPS: web.Look = web.look("next-steps", [.Stack(.S2), .Keep])
 const NEXT_STEP: web.Look = web.look("next-step", [.Row(.S4), .Keep, .LowAtLeast(.Button)])
 const STEP_WORDS: web.Look = web.look("step-words", [.Grow, .Shrink, .Row(.S4)])
 const STEP_NAME: web.Look = web.look("step-name", [.Grow, .OneLine])
-/// Empty until it is done.
-const TICK_BOX: web.Look = web.look("tick-box", [.Square(.SignPlace), .Keep, .Round(.Small), .Back(.Near), .Edge(.All, .EdgeSeen), .Hand, .Catch, .Hover([.Back(.Chosen), .Ring(.ActInk)]), .Pressed([.Back(.Act)])])
 const NEXT_WORDS: web.Look = web.look("next-words", [.Grow, .Row(.S4), .AtLeast(.Name), .Wrap])
 const DUE: web.Look = web.look("due", [.Ink(.Soft), .Keep, .Is("late", [.Ink(.Late), .Weight(.Strong)])])
 /// Whoever closes it has left what they did there. The next time it begins with what is so then, and nothing takes the keyboard.
@@ -719,13 +720,13 @@ fn next_step(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, cha
             // The first has one place, whichever it is, so that what somebody writes there stays when another one becomes the first.
             // Its box is its own, or the second of two quick presses would do the next one too.
             v.el("div", NEXT_STEP, [.Key(if i == 0 { "next" } else { "${it.id}" })]) { v =>
-                if may { v.leaf("button", TICK_BOX, [.Key("done ${it.id}"), .Attr("type", "button"), .Label(t"Done"), .Aria("describedby", "step-${it.id}"), .Attr("title", v.tongue.says(t"Done")), .Name(box_of(it.id)), .Press(one(.Tick { id: it.id, done: true }).and(web.focus(s.next_place(i, true))))]) } else { part.sign(mut v, .Date) }
+                if may { part.ring(mut v, [.Key("done ${it.id}"), .Label(t"Done"), .Aria("describedby", "step-${it.id}"), .Attr("title", v.tongue.says(t"Done")), .Name(box_of(it.id)), .Press(one(.Tick { id: it.id, done: true }).and(web.focus(s.next_place(i, true))))]) } else { part.sign(mut v, .Date) }
                 v.el("div", STEP_WORDS, []) { v =>
                     v.el("a", STEP_NAME, [.Attr("id", "step-${it.id}"), .To(part.address_of("task", "${it.id}"))]) { v => if web.or_empty(it.title).is_empty() { v.say(t"Without a name") } else { v.text(web.or_empty(it.title)) } }
                     if web.moment(web.or_empty(it.due)) is .Some(when) { let (day, _) = v.tongue.clock(when); v.el("span", DUE, [.IsIf("late", day < v.tongue.today())]) { v => v.say(t"$day") } }
                     if it.owner is .Some(who) && v.me.member != .Some(who.id) { part.colleague(mut v, who, named: false) }
                 }
-                if i == 0 && all.len() > 1 { let more = all.len() - 1; part.button(mut v, if open.now { t"Show less" } else { t"$more more to do" }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down }, alone: true, opens: .Some(open.now), count: if open.now { .None } else { .Some(more) }) }
+                if i == 0 && all.len() > 1 { let more = all.len() - 1; part.button(mut v, if open.now { t"Show less" } else { t"$more more" }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down }, opens: .Some(open.now)) }
             }
         }
     }
