@@ -114,7 +114,8 @@ export default function Stop() {
   );
   const one = people.length === 1 ? people[0] : undefined;
   const missing = ids.length - people.length;
-  const employer = one?.blocked_at_company;
+  const at = one?.blocked_at_company;
+  const employer = typeof at === 'string' ? at : at?.name;
   const shared = one?.blocked_for_address;
   const address = answer?.other;
   const stoppedElsewhere =
@@ -182,7 +183,7 @@ export default function Stop() {
         <>
           <h3>{t`What else stands in the way`}</h3>
           <ul>
-            {employer && <li>{whyNot('company', employer.name)}</li>}
+            {employer && <li>{whyNot('company', employer)}</li>}
             {shared && <li>{whyNot('company', null, shared.name)}</li>}
             {address?.stopped_at && (
               <li>{t`Nothing is sent to the address: ${whyStopped(address.stopped_why)}`}</li>
