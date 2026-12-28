@@ -233,11 +233,12 @@ const conversations = async () => {
   const mine = await colleague(browser, { width: 390, as: 'admin' }), page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const id = crypto.randomUUID(), reply = crypto.randomUUID(), atOnce = Promise.withResolvers<void>()
-  const thread = { id, who: 'Kim', address: 'kim@example.test', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
+  const mailbox = { id: crypto.randomUUID(), name: 'Sales' }
+  const thread = { id, mailbox, who: 'Kim', address: 'kim@example.test', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
   const letter = crypto.randomUUID(), tried: string[] = []
   let loseAnswer = false, postpone: Promise<void> | undefined
   const from = { name: 'Sara', address: 'seller@example.test' }, to = { name: 'Kim', address: 'kim@example.test' }
-  const written = { reply, from, to, also: [], answers_go_to: '', subject: 'Re: A quote', text: 'Yes', html: '', files: [] }
+  const written = { reply, from, to, also: [], answers_go_to: 'info@example.test', subject: 'Re: A quote', text: 'Yes', html: '', files: [] }
   await page.route('**/do', async (route) => {
     const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
     if (steps.some((one) => ['reply.settle', 'letter.settle', 'reply.write'].includes(one.do))) {
@@ -257,6 +258,7 @@ const conversations = async () => {
     steps.forEach((one, i) => {
       if (one.do === 'screens.sends') said.answers[i].sends = true
       if (one.do === 'reply.senders') said.answers[i].senders = [{ ...from, own: true }]
+      if (one.with.kind === 'mailbox') said.answers[i].rows = [{ ...mailbox, address: written.answers_go_to }]
       if (one.with.kind === 'thread') said.answers[i].rows = [thread]
       if (one.with.kind === 'letter') said.answers[i].rows = [{ id: letter, subject: 'Visit', recipient: to.address, goes_by: 'letter.send', state: 'unsure' }]
       if (one.with.kind === 'reply') said.answers[i].rows = thread.state !== 'unsure' ? [] : [{ id: reply, thread: { id }, recipient: 'kim@example.test', state: 'unsure', body: 'Our answer', made_at: thread.latest, handed_at: thread.latest }]
@@ -309,6 +311,11 @@ const conversations = async () => {
     await page.goto(at + '/today?tray=team')
     await button('Kim, A quote').press('Enter')
     const draft = page.getByRole('textbox', { name: 'Write a reply' })
+    await page.getByText('Answers go to info@example.test', { exact: true }).waitFor()
+    await page.keyboard.press('r')
+    is('R puts the keyboard in the reply', await draft.evaluate(el => document.activeElement === el))
+    await page.keyboard.type('river')
+    is('an r in the reply is a letter', await draft.inputValue() === 'river')
     await draft.fill('Yes')
     const before = tried.length
     await draft.evaluate((node) => {

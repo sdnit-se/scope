@@ -7,6 +7,7 @@ fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, be
     let owner = field("owner", "Assignee", "link", ",\"links\":\"member\"")
     let later = field("until", "Set aside until", "time")
     let kinds = "[{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[]},{\"name\":\"reply\",\"words\":\"Replies\",\"label\":\"recipient\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"subject\",\"may\":[\"see\",\"change\"],\"fields\":[$owner,$later]}]"
+    kinds = "[${a_kind("mailbox", "Shared mailboxes", "Shared mailbox", [field("address", "Address", "email")])},${kinds[1..]}"
     if contacts { kinds = "[${contact_kinds()},${kinds[1..]}" }
     let one = "{\"id\":\"$A\",\"who\":\"Kim\",\"address\":\"kim@example.test\",\"state\":\"$state\",\"subject\":\"A quote\",\"words\":\"Weekends?\",\"latest\":\"2026-12-27T09:00:00Z\"}"
     let two = "{\"id\":\"$B\",\"who\":\"Bo\",\"state\":\"needs_reply\",\"subject\":\"Meeting\",\"words\":\"Friday?\",\"latest\":\"2026-12-26T09:00:00Z\"}"
@@ -910,6 +911,26 @@ test "from the archive a new follow-up names the earlier writer before it goes" 
     let _ = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answered\":\"Bo Holm answered this at 10:32.\",\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Bring boots.\",\"html\":\"\",\"files\":[]}")?
     p.press("Review reply")
     assert p.shows("Bo Holm answered this at 10:32.") && p.has("send checked reply")
+}
+
+test "R goes straight to the reply and the customer's return address is visible before a word is written" {
+    let p = team_trial()
+    p.becomes("thread", "[{\"id\":\"$A\",\"who\":\"Kim\",\"address\":\"kim@example.test\",\"mailbox\":{\"id\":\"$B\",\"name\":\"Sales\"},\"state\":\"needs_reply\",\"subject\":\"A quote\",\"words\":\"Weekends?\",\"latest\":\"2026-12-27T09:00:00Z\"}]")
+    p.becomes("mailbox", "[{\"id\":\"$B\",\"address\":\"info@example.test\"}]")
+    p.press("Shared inbox 1")
+    p.press("Kim, A quote")
+    p.settles()
+    assert p.shows("From seller@example.test") && p.shows("Answers go to info@example.test")
+    assert p.has_attr("title", "Write a reply (R)") && p.has_attr("aria-keyshortcuts", "R")
+    p.hits("r")
+    assert p.focus == "write"
+    p.types("Write a reply", "Ready")
+    p.press("From")
+    p.press("info@example.test")
+    assert !p.shows("Answers go to") && p.holds("Write a reply") == "Ready"
+    p.press("From")
+    p.press("seller@example.test")
+    assert p.shows("Answers go to info@example.test")
 }
 
 test "a failed or interrupted pick names the file and cannot get into a reply" {
