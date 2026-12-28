@@ -241,6 +241,30 @@ test "one trip gives what is ticked at Google, each with a key of its own, and n
     }
 }
 
+test "a trip asks for what it is for and no more, whatever the same person has given the project before" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            clients_are("77-mail", "77-sign")?
+            // Another tool of the company has something of theirs, and sorting is there already.
+            let _ = Posted.told("POST /google/token", r#"{"account":"sven@example.test","scopes":["https://www.googleapis.com/auth/webmasters.readonly"],"client":"77-sign"}"#)?
+            assert goes_to_google(sven, "sort", "sven@example.test")? == "connected"
+            for (purpose, rights) in [("read send", "gmail.readonly gmail.send"), ("read", "gmail.readonly"), ("send", "gmail.send"), ("sort", "gmail.modify")] {
+                let ask = scope.gmail.Connect { purpose: purpose.clone(), changes: true }
+                let call = Call { steps: [step("gmail.connect", ask)] }
+                let (book, whole) = (whole_book("https://scope.example.test")?, "https://www.googleapis.com/auth/")
+                let shown = std.text.from_utf8_lossy(Outside.web(Ask.get(at(decoded(as_a_call({ => try done(book, call, sven) })?)?, "answers.0.url")))?.body)
+                let home: Visit = std.json.decode(at_google(sven, purpose, "sven@example.test")?)?
+                let given = std.url.query_param(home.query, "scope") catch { _ => fail Refusal.broken() }
+                for one in ["gmail.readonly", "gmail.send", "gmail.modify", "webmasters.readonly"] {
+                    let is_for = rights.split(" ").contains(one)
+                    assert shown.contains("value=\"$whole$one\"") == is_for && given.split(" ").contains("$whole$one") == is_for
+                }
+            }
+        }
+    }
+}
+
 test "one more is one more trip, and leaves the keys of the others and what somebody has said about keeping mail" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -256,7 +280,7 @@ test "one more is one more trip, and leaves the keys of the others and what some
             assert goes_to_google(sven, "read", "sven@example.test")? == "connected" && Db.ask(keys)? != before
             assert Db.ask(sql"SELECT group_concat(choice, ' ') FROM mail_reading")? == "yes"
             ends(sven, "read")?
-            // Google names it still, since it was given once. What is off and was not asked for stays off.
+            // What is off and was not asked for stays off.
             assert goes_to_google(sven, "send", "sven@example.test")? == "connected" && those_that_work(sven)? == "send, sort"
             assert goes_to_google(sven, "read", "sven@example.test")? == "connected" && Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
         }
