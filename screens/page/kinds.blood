@@ -152,8 +152,9 @@ fn field_open(mut v: web.View, s: Shapes, at: ListAt, lay: Lay, f: Shaped, is_of
             line_of(mut v, "sort") { v =>
                 v.el("span", LINE_WORDS, []) { v => v.say(part.sort_of(web.or_empty(f.type), web.or_empty(f.links), f.shown.clone() ?? .Null)) }
                 let there = if v.kind(web.or_empty(f.links)) is .Some(k) { v.tongue.word(k.words) } else { "" }
-                if web.or_empty(f.type) == "link" { v.el("span", LOW, []) { v => v.text(there) } }
+                if web.or_empty(f.type) == "link" { v.el("span", part.LOW, []) { v => v.text(there) } }
             }
+            digits_of(mut v, f, r.id)
             if f.is_scopes() { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Scope fills it in by itself.") } } else {
                 // Its place is there before the answer, so that nothing below it moves under a finger.
                 v.el("p", part.QUIET_LINES, []) { v => if s.used(name) is .Some(use) { v.say(t"${use.filled} [record has|records have] something in it") } else { v.text("\u{a0}") } }
@@ -170,6 +171,28 @@ fn field_open(mut v: web.View, s: Shapes, at: ListAt, lay: Lay, f: Shaped, is_of
         if !is_heading { off_and_on(mut v, "field", r.id, words, is_off, name.starts_with("c_"), t"Turned off, $words is nowhere to be seen, and what is in it stays.", t"$words goes for good with what every record has in it, and nobody can bring it back.") }
     }
 }
+/// How exactly a number or a sum is written. A day is written in one way everywhere.
+fn digits_of(mut v: web.View, f: Shaped, id: str) {
+    let holds = web.or_empty(f.type)
+    if !(holds is "number" | "money") { return }
+    let was = std.json.encode(f.shown.clone() ?? .Null)
+    let now = part.decimals(scope.Field { shown: f.shown.clone(), ..scope.Field.plain("shown", "Decimals", .Number) })
+    let ways: Vec<(Option<u64>, web.Words)> = if holds == "money" { [(.None, t"In whole kronor"), (.Some(2), t"With öre")] } else { [(.None, t"As it was written"), (.Some(0), t"${0u64} [decimal|decimals]"), (.Some(1), t"${1u64} [decimal|decimals]"), (.Some(2), t"${2u64} [decimal|decimals]"), (.Some(3), t"${3u64} [decimal|decimals]")] }
+    // One that was given in today's screens and is none of these reads as what it comes to.
+    let at = ways.find_index({ one => one.0 == now }) ?? if holds == "money" && (now ?? 0) > 0 { 1 } else { 0 }
+    let lines: Vec<part.Item> = []
+    for i in 0..ways.len() { let to = with_digits(was, ways[i].0); lines.push(part.Item { words: ways[i].1.clone(), on: i == at, marks: .One, act: web.shuts().and(web.writes("field", id, "shown", was, "Saved.").with_value(to, to)) }) }
+    line_of(mut v, "decimals") { v =>
+        v.el("span", LINE_WORDS, []) { v => v.say(t"Decimals") }
+        part.actions(mut v, "decimals", [part.Item { words: ways[at].1.clone(), act: web.nothing(), sign: .Down, body: .Lines, lines: lines.clone() }])
+    }
+}
+/// The same with so many decimals. All else that is said of how it is shown stays.
+fn with_digits(was: str, n: Option<u64>) -> str {
+    let all: Map<str, std.json.Value> = (try std.json.decode<Map<str, std.json.Value>>(was)).ok() ?? Map.new()
+    if n is .Some(many) { all.insert("decimals", (try std.json.decode<std.json.Value>("$many")).ok() ?? .Null) } else { let _ = all.remove("decimals") }
+    if all.is_empty() { "null" } else { std.json.encode(all) }
+}
 /// What the kind of a field is called, and the way back to it.
 fn Shapes.kind_of(s: Shapes, v: web.View, lay: Lay, at: ListAt, kind: str) -> Option<(str, str)> {
     for i in 0..s.list.rows.len() { let r = s.list.rows.row(i); if text_in(r, "name") == kind { return .Some((v.tongue.word(text_in(r, "words")), lay.to(ListAt { open: r.id.clone(), ..at.clone() }))) } }
@@ -183,7 +206,7 @@ fn switched(mut v: web.View, r: web.Record, field: str, words: web.Words, on: bo
 }
 
 const FIELD_CHOICES: web.Look = web.look("choices", [.Stack(.None)])
-const FIELD_CHOICE: web.Look = web.look("choice", [.Row(.S2), .LowAtLeast(.Field), .Round(.Corner), .Back(.Sheet), .Is("off", [.Ink(.Faint)])])
+const FIELD_CHOICE: web.Look = web.look("field-choice", [.Row(.S2), .LowAtLeast(.Field), .Round(.Corner), .Back(.Sheet), .Is("off", [.Ink(.Faint)])])
 const CHOICE_GRIP: web.Look = web.look("choice-grip", [.Row(.None), .Centered, .Square(.Button), .Hand, .StillUnderFinger, .NoMarking, .Round(.Corner), .Catch, .Hover([.Back(.Point)])])
 /// What it may be, in the order in which it is offered. Each is dragged, called something else, no longer offered, or taken away.
 fn choices_of(mut v: web.View, s: Shapes, f: Shaped, id: str, kind: str, name: str) {
