@@ -305,7 +305,7 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
         does.push(part.Item { words: if s.arranging.on { t"Stop arranging" } else if !s.arranging.steps.is_empty() { t"Go on arranging this page" } else { t"Arrange this page" }, act: arranges(if s.arranging.on { .Stop } else { .Begin }), sign: .Columns })
     }
     if w.alone {
-        let keys: Vec<web.Set> = [.Key(w.id.clone()), .Called(name.clone()), takes_files(v, k), .Keys("Escape", web.go(w.shuts))]
+        let keys: Vec<web.Set> = [.Key(w.id.clone()), .Called(name.clone()), takes_files(v, k, trashed), .Keys("Escape", web.go(w.shuts))]
         keys.append_move(keys_between(w.before, w.after))
         keys.append_move(part.keys_of("record", behind(does)))
         keys.append_move(undoes_here(s))
@@ -313,7 +313,7 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
         v.el("section", ALONE, keys) { v =>
             if nowhere { part.gone(mut v, w.shuts); return }
             opened_last(mut v, w, name, trashed)
-            head(mut v, w, k, r, name, does)
+            head(mut v, w, k, r, name, does, trashed)
             if !has_two(v, w) { v.el("div", MIDDLE, [.Key("one")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }; if s.arranging.on { arrange_bar(mut v, s, k, true, true) }; return }
             v.el("div", COLUMNS, []) { v =>
                 v.el("div", MIDDLE, [.Key("said"), .IsIf("pale", s.arranging.on), if s.arranging.on { .Attr("inert", "") } else { .None }]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }
@@ -323,13 +323,13 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
         }
         return
     }
-    let heard = heard_beside(v, s, k, does)
+    let heard = heard_beside(v, s, k, does, trashed)
     heard.append_move(undoes_here(s))
     heard.push(.IsIf("footed", s.arranging.on))
     part.panel_of_record(mut v, w.id, name, w.shuts, w.turns) { v => v.el("div", DROPS, heard.clone()) { v =>
         if nowhere { part.gone(mut v, w.shuts); return }
         opened_last(mut v, w, name, trashed)
-        head(mut v, w, k, r, name, does)
+        head(mut v, w, k, r, name, does, trashed)
         if !s.arranging.on { in_turn(mut v, s, w, k, r, name, trashed); return }
         v.el("div", ABOVE_BAR, [.Key("above bar")]) { v => in_turn(mut v, s, w, k, r, name, trashed) }
         arrange_bar(mut v, s, k, true, false)
@@ -337,8 +337,8 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, move does: Vec<par
 }
 /// What stands behind the dots, since it has no place of its own on the page. Its letters are heard on all of it.
 fn behind(does: Vec<part.Item>) -> Vec<part.Item> { [it.clone() for it in does if !it.quick] }
-fn heard_beside(v: web.View, s: Open, k: scope.Kind, does: Vec<part.Item>) -> Vec<web.Set> {
-    let out: Vec<web.Set> = [takes_files(v, k), .Keys("w", web.focus(s.next_place()))]
+fn heard_beside(v: web.View, s: Open, k: scope.Kind, does: Vec<part.Item>, trashed: bool) -> Vec<web.Set> {
+    let out: Vec<web.Set> = [takes_files(v, k, trashed), .Keys("w", web.focus(s.next_place()))]
     out.append_move(part.keys_of("record", behind(does)))
     out
 }
@@ -346,8 +346,8 @@ fn heard_beside(v: web.View, s: Open, k: scope.Kind, does: Vec<part.Item>) -> Ve
 fn opened_last(mut v: web.View, w: Way, name: str, trashed: bool) { if !name.is_empty() && !trashed && w.id_() is .Some(id) { part.was_opened(mut v, w.kind, id) } }
 const DROPS: web.Look = web.look("drops", [.Stack(.S5), .Keep, .Dropped([.Ring(.ActInk), .Back(.Chosen)]), .Is("footed", [.Grow])])
 const ABOVE_BAR: web.Look = web.look("above-bar", [.Grow, .Scrolls, .Stack(.S5)])
-/// Whoever may change a record puts files on it, by dropping them anywhere on it.
-fn takes_files(v: web.View, k: scope.Kind) -> web.Set { if k.name != "file" && k.may.contains("change") && v.kind("file") is .Some(files) && files.may.contains("make") { .Files(one(.Files { picked: web.TYPED })) } else { .None } }
+/// Whoever may change a record puts files on it, by dropping them anywhere on it. In the trash it takes none.
+fn takes_files(v: web.View, k: scope.Kind, trashed: bool) -> web.Set { if !trashed && k.name != "file" && k.may.contains("change") && v.kind("file") is .Some(files) && files.may.contains("make") { .Files(one(.Files { picked: web.TYPED })) } else { .None } }
 
 /// By itself it has what belongs to it at its side, where both have room for whole lines.
 fn has_two(v: web.View, w: Way) -> bool { w.alone && v.wide >= 820 }
@@ -401,7 +401,7 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
     for side in s.sides { if side.name == w.side { listed(mut v, w, k, side) } }
 }
 
-fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>) {
+fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>, trashed: bool) {
     v.el("div", HEAD_OF, [.IsIf("beside", !w.alone)]) { v =>
         if k.name is "company" | "person" | "member" && w.id_() is .Some(id) {
             let mark = (try std.json.decode<web.Link>(r.field(if k.name == "company" { "logo" } else { "picture" }))).ok()
@@ -415,7 +415,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
                 // One that somebody has made by hand without a person has a name that is written there.
                 if k.name == "application" && (r.field("person") != "null" || part.unknown(text_in(r, "name")).is_some()) { v.el("div", APPLIED, [.IsIf("less", !w.alone)]) { v => v.text(name) } } else if r.raw != "{}" { part.title(mut v, k.name, k.label, r, !w.alone) }
             }
-            if w.alone { under(mut v, w, k, r, name, does) }
+            if w.alone { under(mut v, w, k, r, name, does, trashed) }
         }
         if has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", OWNED, []) { v =>
             v.el("span", PLACED, []) { v => v.text(v.tongue.word(f.words)) }
@@ -427,7 +427,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
                 part.button(mut v, t"The one before", goes_to(w.before), kind: .Bare, sign: .Up, alone: true, off: w.before.is_empty())
                 part.button(mut v, t"The next one", goes_to(w.after), kind: .Bare, sign: .Down, alone: true, off: w.after.is_empty())
             }
-            if has_two(v, w) { does_with(mut v, w, k, r) }
+            if has_two(v, w) { does_with(mut v, w, k, trashed) }
             star(mut v, w, k, r, name, does)
             let more = [it.clone() for it in behind(does) if it.key != "F"]
             if !more.is_empty() { part.menu(mut v, "record", t"More", more) }
@@ -435,11 +435,11 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
             part.button(mut v, t"Close", web.go(w.shuts), kind: .Bare, sign: .Close, alone: true)
         }
     }
-    if !w.alone { under(mut v, w, k, r, name, does) }
+    if !w.alone { under(mut v, w, k, r, name, does, trashed) }
 }
 /// A file on it, and how one calls them.
-fn does_with(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
-    if r.raw != "{}" && r.field("trashed_at") == "null" && !(k.name is "note" | "task" | "message" | "reply") && !(takes_files(v, k) is .None) { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Add a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true) } }
+fn does_with(mut v: web.View, w: Way, k: scope.Kind, trashed: bool) {
+    if !(k.name is "note" | "task" | "message" | "reply") && !(takes_files(v, k, trashed) is .None) { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Add a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true) } }
     part.actions(mut v, "head", w.calls, true)
 }
 /// Keeps it at the side with a press, or no more.
@@ -447,7 +447,7 @@ fn star(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
     if r.raw != "{}" && does.any({ it => it.key == "F" }) { part.button(mut v, t"Favorite", part.keeps_it(k.name, w.id, name), kind: .Bare, sign: .Favorite, alone: true, on: part.is_kept(mut v, w.id)) }
 }
 /// What it is, and whose. Beside a list it has a line of its own, so that the name has the room to the left of the signs.
-fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>) {
+fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>, trashed: bool) {
     v.el("div", UNDER, []) { v =>
                 if !has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", AS_WIDE, [.Key("owner")]) { v => part.value(mut v, k.name, f, r, short: true) } } }
                 if k.name == "application" && r.raw != "{}" && r.field("person") == "null" { if part.field_of(v, k.name, "person") is .Some(f) { v.el("div", AS_WIDE, [.Key("person")]) { v => part.value(mut v, k.name, f, r, place: .Among, instead: .Some(t"Who is it?")) } } }
@@ -455,7 +455,7 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does:
                 // What it leads to is opened from here, and changed among the details.
                 if leads_on(f) && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(to) { v.el("a", web.PLAIN, [.To(part.address_of(web.or_empty(f.links), "${to.id}"))]) { v => part.shows(mut v, f, r.field(name)) } } else { part.value(mut v, k.name, f, r, place: .Among) }
             } } }
-                if !has_two(v, w) { v.el("div", CALLS, [.Key("calls")]) { v => does_with(mut v, w, k, r) } }
+                if !has_two(v, w) { v.el("div", CALLS, [.Key("calls")]) { v => does_with(mut v, w, k, trashed) } }
                 // The address that they gave, and why nobody was chosen by it.
                 if k.name == "application" && r.field("person") == "null" && part.unknown(text_in(r, "name")) is .Some(it) { v.el("div", UNDER, [.Key("unknown")]) { v =>
                     v.el("a", part.QUIET, [.To("mailto:${it.email}")]) { v => v.text(it.email) }
@@ -532,8 +532,8 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record) {
         let addressee = if (try scope.Id.parse(whom)).ok().is_some() { whom.clone() } else { "" }
         let goes_on = if whom.is_empty() { "" } else { ".$whom" }
         // At rest it is one line. It opens when somebody comes to it, and stays open while something is begun there.
-        let opens = v.own("opens", "")
-        let open = opens.now == "open" || !draft.is_empty() || !writing.is_empty() || !picked.now.is_empty()
+        let opens = v.own("opens", false)
+        let open = opens.now || !draft.is_empty() || !writing.is_empty() || !picked.now.is_empty()
         let writes = if v.touch { web.nothing() } else { web.focus("write") }
         let sorts = [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else if one.0 == "mail" && addressee.is_empty() { "mail" } else { "${one.0}$goes_on" }), does: if one.0 == "mail" { web.nothing() } else { is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }).and(if open { web.nothing() } else { writes.clone() }) }, on: open && one.0 == sort } for one in SORTS if (one.0 != "mail" || can_mail) && (open || one.0 != "note")]
         let (today, day) = (v.tongue.today(), web.day(picked.now) ?? v.tongue.today())
@@ -560,8 +560,8 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record) {
             web.sends(draft.text, "", web.sends_along(picked, "", web.sends_along(how, How_ {}, one(.Write { text: draft.text.now.clone(), sort: sort.clone(), at: at.clone(), with: with.clone() }))))
                 .and(if w.writing.is_empty() { web.nothing() } else { web.go(w.writes.replace(slot, "")) })
         }
-        // Once it is saved it is one line again. The keyboard comes back to it, which opens nothing until somebody writes.
-        let saves = if draft.is_empty() { sends } else { sends.and(opens.set(if v.touch { "" } else { "saved" })).and(writes) }
+        // Once it is saved it is one line again, and the keyboard is on the record itself, where its letters are keys.
+        let saves = if draft.is_empty() { sends } else { sends.and(opens.set(false)).and(web.focus("record")) }
         // One, two and three are whom it was with, wherever the keyboard is here but in the text.
         v.el("div", WRITES, if sort == "note" { [] } else { whom_by_number(w, how, sort, slot, whoms) }) { v =>
             if sort != "note" { v.el("div", ABOUT_WHEN, []) { v =>
@@ -570,7 +570,7 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record) {
                 asks_whom(mut v, w, how, sort, slot, whoms)
             } }
             v.el("div", TO_WRITE, [.Key("to write"), .IsIf("rests", !open)]) { v =>
-                part.writer(mut v, t"Write a note", draft, saves, w.id_(), if open { .Sends } else { .Rests { comes: opens.set(if opens.now == "saved" { "" } else { "open" }), press: opens.set("open") } }, name: "write")
+                part.writer(mut v, t"Write a note", draft, saves, w.id_(), if open { .Sends } else { .Rests(opens.set(true)) }, name: "write")
                 if !open { part.tabs(mut v, t"Activity type", sorts) }
             }
         }
