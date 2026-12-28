@@ -23,7 +23,8 @@ impl std.Json for Short {
     }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
-        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
+        // A tab that was open when it was kept has it in another form, and loses nothing else for that.
+        let _ = std.Json.from_json_at<std.json.Value>(bytes, mut at, depth)?
         Short {}
     }
     fn absent() -> Self fails { std.json.Bad } { Short {} }
@@ -77,8 +78,10 @@ const SHORT: web.Look = web.look("in-short", [.Stack(.None), .Keep])
 /// As high as three lines, so that little moves when they come with all else.
 const SHORT_PLACE: web.Look = web.look("in-short-place", [.Keep, .LowAtLeast(.DaySheet)])
 const SHORT_TOP: web.Look = web.look("in-short-top", [.Row(.S4), .Keep, .LowAtLeast(.Button)])
+/// At the end of its row, where nothing may reach past.
+const CALLS_WRONG: web.Look = web.look("calls-wrong", [.Hand, .Keep, .LowAtLeast(.Button), .Round(.Small), .Type(.Small), .Ink(.Soft), .Hover([.Ink(.Ink)])])
 const SHORT_ROW: web.Look = web.look("in-short-row", [.Holds, .Row(.None), .Keep])
-const SHORT_LINE: web.Look = web.look("in-short-line", [.Grow, .Row(.S5), .Across(.Start), .LowAtLeast(.Button), .Pad(.S2, .S4), .Beyond(.S4), .Round(.Corner), .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("last", [.LowAtLeast(.Bar)])])
+const SHORT_LINE: web.Look = web.look("in-short-line", [.Grow, .Row(.S5), .Across(.Start), .LowAtLeast(.Button), .Pad(.S2, .None), .Round(.Small), .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("last", [.LowAtLeast(.Bar)])])
 /// How many more there are stands below the day of the last one, where its words never come.
 const SHORT_MORE: web.Look = web.look("in-short-more", [.Over(.Right), .Row(.None), .Across(.End)])
 const SHORT_SAYS: web.Look = web.look("in-short-says", [.Grow, .Shrink, .Lines])
@@ -104,7 +107,7 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
             else if shut { let n = lines.len(); part.button(mut v, t"Show $n [line|lines]", opened.set(true), kind: .Bare) }
             // What the server no longer has cannot be called wrong there.
             else if it.is_old() { if state == "ready" { part.button(mut v, t"Show newer lines", one(.Newer), kind: .Bare) } else { v.el("span", part.QUIET, []) { v => v.say(t"Something has been said since") } } }
-            else { v.el("button", MET, [.Attr("type", "button"), .Press(one(.IsWrong))]) { v => v.say(t"This is wrong") } }
+            else { v.el("button", CALLS_WRONG, [.Attr("type", "button"), .Press(one(.IsWrong))]) { v => v.say(t"This is wrong") } }
         }
         if shut { return }
         // Where there is little room the writer would come too far down.

@@ -226,7 +226,7 @@ pub struct Data {
 }
 /// The steps that a page takes itself.
 @derive(std.Json)
-pub enum Said { Go(str), Focus(str), Copy(str), Pack { name: str, parts: Vec<Packs> },
+pub enum Said { Go(str), Focus(str), Gently(str), Copy(str), Pack { name: str, parts: Vec<Packs> },
     /// What the form of this name asked about is made.
     Comes { form: str, to: str },
 }
@@ -296,6 +296,12 @@ pub fn Data.rows<T: Row + std.Json>(mut d: Data, ask: scope.Find) -> Option<Vec<
     let .Some(k) = d.known.get_view(text) else { return .None }
     if k.version == 0 { return .None }
     rows_now(k, d.pending, ask)
+}
+/// What the browser already has, without starting a question or keeping it open.
+pub fn Data.remembers<T: Row + std.Json>(d: Data, ask: scope.Find) -> Vec<T> {
+    let .Some(k) = d.known.get_view(step("find", ask)) else { return [] }
+    if k.version == 0 || !k.sorry.is_empty() { return [] }
+    rows_now<T>(k, d.pending, ask) ?? []
 }
 
 /// The records that a question is about, by the ids in it. Another order or another word is still about the same.
@@ -818,7 +824,7 @@ pub fn Data.packs(mut d: Data, name: str, parts: Vec<Packs>) { d.steps.push(.Pac
 /// Letters to customers leave from here only for those whom the setting `screens.sends` names. A page shows all that it has to everybody, and its last press begins with
 /// `if !d.may_send() { d.tell(web.not_open().key, true); return }`, so that nothing lies here that would go once it is opened. It is false until the server has said yes.
 pub fn Data.may_send(d: Data) -> bool { d.mail_open }
-pub fn not_open() -> Words { t"Sending from here is not open yet." }
+pub fn not_open() -> Words { t"You can’t send mail here yet. Use your usual Scope tab." }
 
 /// Says something to a door. What it answers is there under this name from then on, until something else is said there.
 pub fn Data.knock(mut d: Data, name: str, to: str, body: str) {
@@ -842,10 +848,12 @@ pub fn Data.hears(mut d: Data, name: str) -> Option<Heard> {
 pub fn Data.leave(mut d: Data, to: str, forgets: Option<Vec<str>> = .None) { d.leaves = to.clone(); d.forgets = forgets.clone() }
 
 /// Whether what a call did stands, or is on its way to. It does not when it was refused, or has been taken back.
-pub fn Data.stands(d: Data, call: str) -> bool { d.past.contains(call) || d.flights.any({ f => f.id == call }) }
+pub fn Data.stands(d: Data, call: str) -> bool { d.past.contains(call) || d.flights.any({ f => f.id == call && !f.back }) }
 /// This moment as the server writes one.
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
 pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
+/// The same for what comes later than the press that it follows. Whoever has begun to write meanwhile keeps the keyboard.
+pub fn Data.focus_gently(mut d: Data, name: str) { d.steps.push(.Gently(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Into the clipboard.
@@ -953,7 +961,7 @@ pub enum Errand {
     Go { to: str, push: bool },
     Insert { node: u32, text: str },
     /// `back` is to what had the keyboard when the program was begun anew.
-    Focus { node: u32, back: bool }, Scroll { node: u32, top: f64 },
+    Focus { node: u32, back: bool, gently: bool }, Scroll { node: u32, top: f64 },
     /// What it fell on is told again, about this.
     Again { node: u32 },
     Keep { name: str, value: str, checking: str },
