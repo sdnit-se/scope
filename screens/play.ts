@@ -785,7 +785,7 @@ const lists = async () => {
 const logged = async () => {
   const page = await opens('/customers?view=all&words=solg%C3%A5rden', { width: 952 })
   await tells(page, 'a call', async () => {
-    await page.locator('[role=row] a').first().tap(); const text = page.getByRole('textbox', { name: 'Write a note' }), what = page.getByRole('navigation', { name: 'What it is' }), line = `Trial call ${Date.now() % 100_000}`
+    await page.locator('[role=row] a').first().tap(); const text = page.getByRole('textbox', { name: 'Write a note' }), what = page.getByRole('navigation', { name: 'Activity type' }), line = `Trial call ${Date.now() % 100_000}`
     await text.click(); await page.keyboard.type(line); await what.getByRole('button', { name: 'Call' }).tap(); await page.getByLabel('What time').waitFor()
     is('what is written stays when it turns out to be a call', (await text.innerText()).includes(line)); await reads(page, 'a call that is written')
     is('nothing of it stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.writes,.about-when')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
