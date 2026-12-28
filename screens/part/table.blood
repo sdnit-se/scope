@@ -165,8 +165,9 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
                     .Heading(g) => group(mut v, of, of.groups[g], at, columns),
                     .Row(i) => {
                         let id = key(i)
+                        let picked = of.presses.picked.contains(id)
                         v.el("div", LINE, line(of, hands, i, at, id, v.narrow && !of.compact)) { v =>
-                            for c in 0..columns.len() { let one = columns[c]; v.el("div", CELL, stands_in(of, one, short, v.open == "$id ${one.key} cell")) { v =>
+                            for c in 0..columns.len() { let one = columns[c]; v.el("div", CELL, stands_in(of, one, short, v.open == "$id ${one.key} cell", picked && c == 0)) { v =>
                                 v.cell = "cell $id ${one.key}"
                                 v.next = if next[c].is_empty() { "" } else { "cell $id ${next[c]}" }
                                 // While some are picked a press anywhere on a row picks it too, or lets it go, also on its name.
@@ -176,7 +177,7 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
                                 v.cell = ""
                                 v.next = ""
                             } }
-                            if of.presses.picked.contains(id) { v.el("div", DONE, [.Aria("hidden", "true")]) { v => sign(mut v, .Done, same: true) } }
+                            if picked { v.el("div", DONE, [.Aria("hidden", "true")]) { v => sign(mut v, .Done, same: true) } }
                             for one in does { if one.0 == id { quick(mut v, hands, id, one.1) } }
                         }
                     },
@@ -282,8 +283,8 @@ fn line(of: Table, h: Hands, i: u64, at: u64, key: str, two: bool) -> Vec<web.Se
     let (is_chosen, is_picked) = (of.chosen is .Some(c) && c == i, of.presses.picked.contains(key))
     [.At(at, key.clone()), .IsIf("two", two), .Role("row"), .Name("row $key"), .Aria("rowindex", "${at + 1 + of.headers()}"), .Aria("selected", "${is_picked || is_chosen && of.presses.picked.is_empty()}"), .IsIf("chosen", is_chosen), .IsIf("picked", is_picked), .Attr("tabindex", if at == h.now { "0" } else { "-1" }), .Flag("data-now", at == h.now)]
 }
-fn stands_in(of: Table, one: Column, narrow: bool, writes: bool) -> Vec<web.Set> {
-    [.Key(one.key.clone()), .Role("gridcell"), .IsIf("writes", writes), .IsIf("under", narrow && of.marked && one.spot == .Below), .IsIf("end", one.end && !narrow), if narrow { .IsIf(match one.spot { .Below => "below", .Corner => "corner", .Foot => "foot", _ => "end" }, one.spot is .Below | .Corner | .Foot) } else { .Rides { list: of.name.clone(), key: one.key.clone() } }]
+fn stands_in(of: Table, one: Column, narrow: bool, writes: bool, tick: bool) -> Vec<web.Set> {
+    [.Key(one.key.clone()), .Role("gridcell"), .IsIf("writes", writes), .IsIf("under", narrow && of.marked && one.spot == .Below || tick && !(of.marked && one.leads)), .IsIf("end", one.end && !narrow), if narrow { .IsIf(match one.spot { .Below => "below", .Corner => "corner", .Foot => "foot", _ => "end" }, one.spot is .Below | .Corner | .Foot) } else { .Rides { list: of.name.clone(), key: one.key.clone() } }]
 }
 /// The heading has the space up to the first sum. Where the columns are
 /// folded away, say what each sum is of instead.
