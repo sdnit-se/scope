@@ -790,8 +790,16 @@ fn Writing.does_block(mut w: Writing, how: str) {
     // A line of which not a letter is marked is not meant.
     if b > a && end_at == 0 && has_letters(w.lines[b].is) { b -= 1 }
     let (from, to, deep) = w.block_at(a)
-    // More than one goes along when they stand in the same.
-    while to <= b && w.block_at(to).2 == deep && w.block_at(to).0 == to { to = w.block_at(to).1 }
+    // When more is marked it is all that both ends stand in together, such as a heading with the list after it. No table is taken apart by that.
+    if to <= b {
+        let (one, two, shared): (Vec<Around>, Vec<Around>, u64) = (w.lines[a].within.clone(), w.lines[b].within.clone(), 0)
+        while shared < one.len() && shared < two.len() && one[shared].id == two[shared].id { shared += 1 }
+        while shared > 0 && one[shared - 1].is is "table" | "tableRow" { shared -= 1 }
+        deep = std.num.min(deep, shared)
+        from = a
+        while one.len() > deep && !w.is_first(from, deep) { from -= 1 }
+        to = if two.len() > deep { block_end(w.lines, b, deep) } else { b + 1 }
+    }
     let its: Vec<Line> = w.lines.slice(from, to)
     let around = its[0].within.slice(0, deep)
     match how {
