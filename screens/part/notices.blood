@@ -1,12 +1,15 @@
 namespace part
 
 const NOTICES: web.Look = web.look("notices", [.Over(.Bottom), .Above, .Stack(.S4), .Across(.Middle), .Pad(.S6, .S6), .Through])
+/// As high as the bar at the foot, so that neither lies over the other.
+const OVER_FOOT: web.Look = web.look("notices-over", [.High(.Chart), .Keep])
 const NOTICE: web.Look = web.look("notice", [.Row(.S4), .LowAtLeast(.Catch), .Pad(.S2, .S5), .Round(.Large), .Tail(.Right), .Back(.Message), .Ink(.MessageInk), .Float, .AtMost(.Dialog), .Solid])
 const NOTICE_ACT: web.Look = web.look("notice-act", [.Row(.S3), .High(.Button), .Pad(.None, .S3), .Round(.Corner), .Ink(.MessageAct), .Weight(.Firm), .Hand, .Keep, .Catch])
 
 /// What is said in passing: that something is done, with a way back, or why it was not.
 pub fn notices(mut v: web.View, all: Vec<web.Notice>) {
-    v.el("div", NOTICES, [.Role("status"), .Aria("live", "polite")]) { v => for one in all {
+    let foot = v.about.foot
+    v.el("div", NOTICES, [.Key("notices"), .Role("status"), .Aria("live", "polite")]) { v => for one in all {
         v.el("div", NOTICE, [.Key("${one.id}")]) { v =>
             if one.bad { sign(mut v, .Warning, same: true) }
             v.el("span", web.PLAIN, []) { v => if one.holds.is_empty() { v.text(v.tongue.word(if one.bad { mail_warning(v.tongue, one.text) } else { one.text.clone() })) } else { v.say(web.Words { key: one.text.clone(), holds: one.holds.clone() }) } }
@@ -14,7 +17,7 @@ pub fn notices(mut v: web.View, all: Vec<web.Notice>) {
             if !one.undo.is_empty() { v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.takes_back(one.undo))]) { v => v.say(t"Undo") } }
             if !one.sheet.is_empty() { v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.go(one.sheet))]) { v => v.say(t"Show import") } }
         }
-    } }
+    }; if foot && !all.is_empty() { v.leaf("div", OVER_FOOT, [.Key("over foot")]) } }
 }
 /// A refusal appears both in the draft and in a notice, even after leaving the record.
 pub fn mail_warning(tongue: web.Tongue, sentence: str) -> str {
